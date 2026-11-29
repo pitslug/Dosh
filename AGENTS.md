@@ -81,4 +81,10 @@ Copied from `docs/BRIEF.md` section 12. If the two differ, the brief wins and th
 - Funded ahead and the runway use `Need.DueInPeriod` (what falls due). The displayed Week and Fortnight figure uses `SetAsideInPeriod` (what to set aside). They are never swapped.
 - A hand-entered transaction always has a category, income, a split or a no-effect transfer. Only starting balances, `IsBalancing` rows and uncleared imports may lack one.
 - Tests that only need some category use `TestApi.Spending()`. Budget tests give income before allocating, since an allocation beyond Unallocated is refused.
+- Sign-in settings the app can change are read only through `SignInSettingsService.Current`. After writing their rows, call `Reload()` then `OidcSchemeManager.Apply(...)`.
+- The OIDC client secret is stored only through `SignInSettingsService.SecretProtector` and is never returned.
+- Every outbound request to an identity provider uses `OidcHttpHandlerFactory`; tests swap in `StubProvider` through it.
+- A single-sign-on round trip carries its mode, the settings version and the starting user in the protected state (`OidcFlow`). Refusals redirect with a fixed code, never by throwing.
+- Never log provider responses or exception messages; log only the exception type name.
+- Sign-in tests needing provider round trips use `AuthApp` (`tests/Api.Tests/Auth/OidcTestKit.cs`).
 - Follow-ups file: `TODO.md`; closed items file: None; history file: None
