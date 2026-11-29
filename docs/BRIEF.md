@@ -368,7 +368,16 @@ Things that must never be broken. Carry these into AGENTS.md.
 
 ### 13.1 Progress
 
-Build order steps 1 and 2 are done. `docs/SPEC.md` is the build specification for steps 3 to 5 and lists, in its section 10, the technical decisions made without the owner that he should confirm.
+As of 30 November 2026:
+
+- Steps 1 and 2 are done.
+- Step 3 (engine) is done for everything in v1 scope and independently reviewed.
+- Step 4 (schema and API, including ingest and sign-in) is done and independently reviewed, with a Postgres migration.
+- Step 5 (real web UI) is done for sign-in, the Budget page in the List layout, the Accounts page, and the set-up screens an empty instance needs. The Runway and Board layouts, undo and redo, and creating splits are not built.
+- Steps 6 and 7 (YNAB and bank file import) are not started. The ingest endpoint they will use exists.
+- Step 8: the image is built and published by GitHub Actions; `docs/DEPLOY.md` and `deploy/compose.traefik.yml` cover installing it. It has not been deployed.
+
+`docs/SPEC.md` is the build specification; its section 10 lists the technical decisions made without the owner. `TODO.md` lists open follow-ups, with the ones that need his decision marked **owner**.
 
 ## 14. Open questions for the owner
 
