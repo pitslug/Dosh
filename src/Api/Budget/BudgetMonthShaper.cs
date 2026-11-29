@@ -74,7 +74,8 @@ public static class BudgetMonthShaper
             c.Row(BudgetCalculator.UncategorisedId).Available.Cents,
             planPay.Cents,
             leafFigures.Values.Sum(f => f.PlanCents),
-            new FundedAheadView(c.OverallFundedAhead.Weeks, c.OverallFundedAhead.CoveredThrough),
+            // With no needs there is nothing to cover, so no figure rather than the engine's 104-week cap.
+            c.FundedWeeks.Count == 0 ? null : new FundedAheadView(c.OverallFundedAhead.Weeks, c.OverallFundedAhead.CoveredThrough),
             Weekdays.CountInMonth(month, s.Weekday),
             s.Weekday,
             WeeksToPay(pays, s.Today, s.Weekday),
@@ -108,12 +109,12 @@ public static class BudgetMonthShaper
     {
         var s = c.Snapshot;
         var row = s.NeedRows.FirstOrDefault(n => n.CategoryId == categoryId);
-        if (row is not null) return (new NeedView(row.Kind, row.AmountCents), null, null);
+        if (row is not null) return (NeedView.From(row), null, null);
         if (!s.BillByCategory.TryGetValue(categoryId, out var item)) return (null, null, null);
 
         var dueDate = c.Needs.GetValueOrDefault(categoryId) is BillNeed bill ? bill.NextUnpaid(c.Month) : null;
         var billView = new BillView(item.Id, item.AmountCents, ScheduledRules.NextDue(item, s.Settlements, s.Today), s.Settlements.LatestSettled(item.Id, c.Month.Last));
-        return (new NeedView(NeedKind.Bill, item.AmountCents, item.Id), dueDate, billView);
+        return (NeedView.ForBill(item.AmountCents, item.Id), dueDate, billView);
     }
 
     /// <summary>The next pay on or after today among the largest pays (ties: earliest), and the nominated weekdays until the day before it.</summary>

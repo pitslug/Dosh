@@ -49,10 +49,61 @@ public class NeedTests
     }
 
     [Fact]
-    public void Weekly_and_monthly_needs_ignore_carry_over()
+    public void Set_aside_weekly_and_monthly_needs_ignore_carry_over()
     {
-        Assert.Equal(Dollars(1600), new WeeklyNeed(Dollars(400)).NeededForMonth(Dec2026, Friday, Dollars(900), Money.Zero));
-        Assert.Equal(Dollars(250), new MonthlyNeed(Dollars(250)).NeededForMonth(Dec2026, Friday, Dollars(900), Money.Zero));
+        Assert.Equal(Dollars(1600), new WeeklyNeed(Dollars(400), NeedMode.SetAside).NeededForMonth(Dec2026, Friday, Dollars(900), Money.Zero));
+        Assert.Equal(Dollars(1600), new WeeklyNeed(Dollars(400), NeedMode.SetAside).NeededForMonth(Dec2026, Friday, Dollars(100), Money.Zero));
+        Assert.Equal(Dollars(250), new MonthlyNeed(Dollars(250), NeedMode.SetAside).NeededForMonth(Dec2026, Friday, Dollars(900), Money.Zero));
+    }
+
+    [Fact]
+    public void Top_up_is_the_default_mode()
+    {
+        Assert.Equal(NeedMode.TopUp, new WeeklyNeed(Dollars(400)).Mode);
+        Assert.Equal(NeedMode.TopUp, new MonthlyNeed(Dollars(250)).Mode);
+    }
+
+    [Fact]
+    public void Top_up_weekly_need_counts_the_carry_over_towards_the_month()
+    {
+        // Owner's numbers: 400.00 a week, Friday, December 2026 has four Fridays.
+        var need = new WeeklyNeed(Dollars(400), NeedMode.TopUp);
+        Assert.Equal(Dollars(1500), need.NeededForMonth(Dec2026, Friday, Dollars(100), Money.Zero));
+        Assert.Equal(Money.Zero, need.NeededForMonth(Dec2026, Friday, Dollars(2000), Money.Zero));
+        Assert.Equal(Dollars(2000), need.NeededForMonth(Jan2027, Friday, Money.Zero, Money.Zero));
+    }
+
+    [Fact]
+    public void Top_up_floors_a_negative_carry_at_zero_and_ignores_settled_earlier()
+    {
+        var weekly = new WeeklyNeed(Dollars(400), NeedMode.TopUp);
+        Assert.Equal(Dollars(1600), weekly.NeededForMonth(Dec2026, Friday, Dollars(-300), Money.Zero));
+        Assert.Equal(Dollars(1500), weekly.NeededForMonth(Dec2026, Friday, Dollars(100), Dollars(100)));
+        var monthly = new MonthlyNeed(Dollars(250), NeedMode.TopUp);
+        Assert.Equal(Dollars(150), monthly.NeededForMonth(Dec2026, Friday, Dollars(100), Money.Zero));
+        Assert.Equal(Money.Zero, monthly.NeededForMonth(Dec2026, Friday, Dollars(900), Money.Zero));
+    }
+
+    [Fact]
+    public void Mode_changes_the_month_figure_only_not_plan_or_shorter_period_figures()
+    {
+        var topUp = new WeeklyNeed(Dollars(400), NeedMode.TopUp);
+        var setAside = new WeeklyNeed(Dollars(400), NeedMode.SetAside);
+        foreach (var scale in new[] { Scale.Week, Scale.Fortnight, Scale.Month, Scale.Year })
+            Assert.Equal(setAside.PlanFigure(scale), topUp.PlanFigure(scale));
+        foreach (var scale in new[] { Scale.Week, Scale.Fortnight, Scale.Year })
+            Assert.Equal(
+                setAside.NowFigure(scale, D(2026, 12, 2), Friday, Dollars(100), Money.Zero),
+                topUp.NowFigure(scale, D(2026, 12, 2), Friday, Dollars(100), Money.Zero));
+        Assert.Equal(Dollars(1500), topUp.NowFigure(Scale.Month, D(2026, 12, 2), Friday, Dollars(100), Money.Zero));
+        Assert.Equal(Dollars(1600), setAside.NowFigure(Scale.Month, D(2026, 12, 2), Friday, Dollars(100), Money.Zero));
+    }
+
+    [Fact]
+    public void Unknown_need_mode_is_rejected()
+    {
+        Assert.ThrowsAny<ArgumentException>(() => new WeeklyNeed(Dollars(1), (NeedMode)7));
+        Assert.ThrowsAny<ArgumentException>(() => new MonthlyNeed(Dollars(1), (NeedMode)7));
     }
 
     [Fact]
@@ -206,5 +257,9 @@ public class NeedTests
         Assert.Equal(Money.Zero, Need.Underfunded(Dollars(1600), Dollars(2000)));
         var weekly = new WeeklyNeed(Dollars(400));
         Assert.Equal(Dollars(1500), weekly.Underfunded(Jan2027, Friday, Money.Zero, Money.Zero, Dollars(500)));
+        // Top up counts the carry before the allocation; set aside does not.
+        Assert.Equal(Dollars(1000), weekly.Underfunded(Dec2026, Friday, Dollars(100), Money.Zero, Dollars(500)));
+        var setAside = new WeeklyNeed(Dollars(400), NeedMode.SetAside);
+        Assert.Equal(Dollars(1100), setAside.Underfunded(Dec2026, Friday, Dollars(100), Money.Zero, Dollars(500)));
     }
 }

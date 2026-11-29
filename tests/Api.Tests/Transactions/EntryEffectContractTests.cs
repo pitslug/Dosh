@@ -35,7 +35,7 @@ public class EntryEffectContractTests(TestHost host) : IClassFixture<TestHost>
     public async Task Card_income_is_refused_on_patch()
     {
         var card = await Card("Income Patch Card");
-        var row = await _api.CreateTransaction(new { accountId = card, date = "2026-11-05", amountCents = 100 });
+        var row = await _api.CreateTransaction(new { accountId = card, date = "2026-11-05", amountCents = 100, categoryId = await _api.Spending() });
         await Refused(await _api.Patch($"/api/transactions/{row.Id()}", new { isIncome = true }));
     }
 
@@ -81,7 +81,7 @@ public class EntryEffectContractTests(TestHost host) : IClassFixture<TestHost>
     {
         var card = await Card("Patch Transfer Card");
         var loan = await Loan("Patch Transfer Loan");
-        var row = await _api.CreateTransaction(new { accountId = card, date = "2026-11-05", amountCents = -100 });
+        var row = await _api.CreateTransaction(new { accountId = card, date = "2026-11-05", amountCents = -100, categoryId = await _api.Spending() });
         await Refused(await _api.Patch($"/api/transactions/{row.Id()}", new { transferAccountId = loan }));
     }
 
@@ -91,7 +91,7 @@ public class EntryEffectContractTests(TestHost host) : IClassFixture<TestHost>
         var cash = await _api.CreateAccount("Move Leg Cash");
         var card = await Card("Move Leg Card");
         var loan = await Loan("Move Leg Loan");
-        var row = await _api.CreateTransaction(new { accountId = cash, date = "2026-11-05", amountCents = -100, transferAccountId = loan });
+        var row = await _api.CreateTransaction(new { accountId = cash, date = "2026-11-05", amountCents = -100, transferAccountId = loan, categoryId = await _api.Spending() });
         await Refused(await _api.Patch($"/api/transactions/{row.Id()}", new { accountId = card }));
     }
 
@@ -128,7 +128,7 @@ public class EntryEffectContractTests(TestHost host) : IClassFixture<TestHost>
     {
         var card = await Card("Payment Patch Card");
         var payment = await PaymentCategoryOf(card);
-        var row = await _api.CreateTransaction(new { accountId = card, date = "2026-11-05", amountCents = -100 });
+        var row = await _api.CreateTransaction(new { accountId = card, date = "2026-11-05", amountCents = -100, categoryId = await _api.Spending() });
         await Refused(await _api.Patch($"/api/transactions/{row.Id()}", new { categoryId = payment }));
     }
 
@@ -161,10 +161,10 @@ public class EntryEffectContractTests(TestHost host) : IClassFixture<TestHost>
     {
         var card = await Card("Payment Bulk Card");
         var payment = await PaymentCategoryOf(card);
-        var row = await _api.CreateTransaction(new { accountId = card, date = "2026-11-05", amountCents = -100 });
+        var row = await _api.CreateTransaction(new { accountId = card, date = "2026-11-05", amountCents = -100, categoryId = await _api.Spending() });
 
         await Refused(await _api.Post("/api/transactions/bulk", new { ids = new[] { row.Id() }, action = "setCategory", categoryId = payment }));
-        Assert.Equal(JsonValueKind.Null, (await _api.Transaction(card, row.Id())).GetProperty("categoryId").ValueKind);
+        Assert.Equal(await _api.Spending(), (await _api.Transaction(card, row.Id())).GetProperty("categoryId").GetGuid());
     }
 
     [Fact]

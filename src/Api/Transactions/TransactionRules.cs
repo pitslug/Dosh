@@ -6,11 +6,24 @@ namespace Budgeting.Api.Transactions;
 public static class TransactionRules
 {
     /// <summary>
-    /// A transaction waiting for approval cannot be cleared (approved) until the budget knows what it is:
-    /// it has a category, is income, is a transfer, or is split into categorised lines.
+    /// SPEC 3, "everything needs a category": a category, the income flag, a split (whose lines each carry one),
+    /// or a transfer with no budget effect. A transfer between cash and a loan or tracking account has a budget
+    /// effect, so it needs a category or the income flag like anything else.
     /// </summary>
-    public static bool CanClear(bool needsApproval, Guid? categoryId, bool isIncome, bool isTransfer, bool isSplit) =>
-        !needsApproval || categoryId is not null || isIncome || isTransfer || isSplit;
+    public static bool HasCategory(Guid? categoryId, bool isIncome, bool isSplit, bool isTransferWithoutBudgetEffect) =>
+        categoryId is not null || isIncome || isSplit || isTransferWithoutBudgetEffect;
+
+    /// <summary>
+    /// The system rows that may exist, and be cleared, without a category: starting balances and the balancing row
+    /// reconcile adds on a card or loan. (Imported rows may too, but only while uncleared.)
+    /// </summary>
+    public static bool MayBeUncategorised(Transaction row) => row.IsStartingBalance || row.IsBalancing;
+
+    /// <summary>True when neither leg of a transfer between these accounts carries a budget effect.</summary>
+    public static bool IsTransferWithoutBudgetEffect(AccountGroup leg, AccountGroup otherLeg) =>
+        !LegCarriesBudgetEffect(leg, otherLeg) && !LegCarriesBudgetEffect(otherLeg, leg);
+
+    public const string ChooseCategory = "Choose a category for this transaction.";
 
     /// <summary>
     /// In a transfer, only the cash leg of a transfer with a loan or tracking account carries a budget effect

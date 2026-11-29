@@ -15,7 +15,10 @@ public abstract record Need
     /// </summary>
     /// <param name="month">The budget month.</param>
     /// <param name="nominatedWeekday">The budget-wide weekday used to count weeks in a month.</param>
-    /// <param name="carryIn">The category's carry-over into the month. Negative is treated as zero. Only bills use it.</param>
+    /// <param name="carryIn">
+    /// The category's carry-over into the month. Negative is treated as zero. Bills and top-up needs subtract it;
+    /// set-aside needs ignore it.
+    /// </param>
     /// <param name="settledEarlier">
     /// The total of payments made in this month that settle occurrences dated before the month's first day
     /// (a late bill paid this month). It is taken off the carry-over, because that carry-over has been spent.
@@ -58,24 +61,52 @@ public abstract record Need
 
     private protected static Money RequireNotNegative(Money amount, string paramName) =>
         amount.IsNegative ? throw new ArgumentOutOfRangeException(paramName, amount, "A need cannot be negative.") : amount;
+
+    private protected static NeedMode RequireMode(NeedMode mode) =>
+        mode is NeedMode.TopUp or NeedMode.SetAside ? mode : throw new ArgumentOutOfRangeException(nameof(mode), mode, "Unknown need mode.");
+
+    /// <summary>
+    /// SPEC 2.2 modes: top up asks for the month's figure less the carry-over (floored at zero both ways); set aside
+    /// asks for the whole figure whatever is carried in.
+    /// </summary>
+    private protected static Money ApplyMode(NeedMode mode, Money monthFigure, Money carryIn) =>
+        mode == NeedMode.TopUp ? (monthFigure - carryIn.ClampToZero()).ClampToZero() : monthFigure;
+}
+
+/// <summary>How a weekly or monthly need treats money carried in from last month (SPEC 2.2).</summary>
+public enum NeedMode
+{
+    /// <summary>Top up to the month's figure: money left over from last month counts towards it. The default.</summary>
+    TopUp = 0,
+
+    /// <summary>Set aside the whole figure every month, whatever is carried in, so a balance builds over time.</summary>
+    SetAside = 1,
 }
 
 /// <summary>
-/// A set amount each week. The month's need is the amount times the number of times the nominated weekday
-/// falls in the month (4 or 5). Carry-over is ignored: this is "set aside another".
+/// A set amount each week. The month's figure is the amount times the number of times the nominated weekday
+/// falls in the month (4 or 5); <see cref="Mode"/> decides whether the carry-over counts towards it.
 /// </summary>
 public sealed record WeeklyNeed : Need
 {
     /// <summary>Creates the need.</summary>
-    /// <exception cref="ArgumentOutOfRangeException">The amount is negative.</exception>
-    public WeeklyNeed(Money perWeek) => PerWeek = RequireNotNegative(perWeek, nameof(perWeek));
+    /// <exception cref="ArgumentOutOfRangeException">The amount is negative or the mode is unknown.</exception>
+    public WeeklyNeed(Money perWeek, NeedMode mode = NeedMode.TopUp)
+    {
+        PerWeek = RequireNotNegative(perWeek, nameof(perWeek));
+        Mode = RequireMode(mode);
+    }
 
     /// <summary>The amount per week.</summary>
     public Money PerWeek { get; }
 
+    /// <summary>Top up (carry-over counts) or set aside (it does not).</summary>
+    public NeedMode Mode { get; }
+
     /// <inheritdoc />
+    /// <remarks><paramref name="settledEarlier"/> is for bills and is ignored.</remarks>
     public override Money NeededForMonth(YearMonth month, DayOfWeek nominatedWeekday, Money carryIn, Money settledEarlier) =>
-        PerWeek * Weekdays.CountInMonth(month, nominatedWeekday);
+        ApplyMode(Mode, PerWeek * Weekdays.CountInMonth(month, nominatedWeekday), carryIn);
 
     /// <inheritdoc />
     public override Money PlanFigure(Scale scale) => ScaleMaths.PlanFigure(PerWeek, new Fraction(52, 1), scale);
@@ -85,18 +116,27 @@ public sealed record WeeklyNeed : Need
         PerWeek * Weekdays.CountInRange(period.Start, period.End, nominatedWeekday);
 }
 
-/// <summary>A set amount each month. Carry-over is ignored: this is "set aside another".</summary>
+/// <summary>A set amount each month; <see cref="Mode"/> decides whether the carry-over counts towards it.</summary>
 public sealed record MonthlyNeed : Need
 {
     /// <summary>Creates the need.</summary>
-    /// <exception cref="ArgumentOutOfRangeException">The amount is negative.</exception>
-    public MonthlyNeed(Money amount) => Amount = RequireNotNegative(amount, nameof(amount));
+    /// <exception cref="ArgumentOutOfRangeException">The amount is negative or the mode is unknown.</exception>
+    public MonthlyNeed(Money amount, NeedMode mode = NeedMode.TopUp)
+    {
+        Amount = RequireNotNegative(amount, nameof(amount));
+        Mode = RequireMode(mode);
+    }
 
     /// <summary>The amount per month.</summary>
     public Money Amount { get; }
 
+    /// <summary>Top up (carry-over counts) or set aside (it does not).</summary>
+    public NeedMode Mode { get; }
+
     /// <inheritdoc />
-    public override Money NeededForMonth(YearMonth month, DayOfWeek nominatedWeekday, Money carryIn, Money settledEarlier) => Amount;
+    /// <remarks><paramref name="settledEarlier"/> is for bills and is ignored.</remarks>
+    public override Money NeededForMonth(YearMonth month, DayOfWeek nominatedWeekday, Money carryIn, Money settledEarlier) =>
+        ApplyMode(Mode, Amount, carryIn);
 
     /// <inheritdoc />
     public override Money PlanFigure(Scale scale) => ScaleMaths.PlanFigure(Amount, new Fraction(12, 1), scale);

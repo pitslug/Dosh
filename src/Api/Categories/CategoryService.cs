@@ -2,12 +2,21 @@ using Budgeting.Api.Accounts;
 using Budgeting.Api.Data;
 using Budgeting.Api.Payees;
 using Budgeting.Api.Scheduled;
+using Budgeting.Engine.Needs;
 using Microsoft.EntityFrameworkCore;
 
 namespace Budgeting.Api.Categories;
 
-/// <summary>A category's need. For a bill, <see cref="ScheduledItemId"/> is the bill and the amount is each occurrence's.</summary>
-public sealed record NeedView(NeedKind Kind, long AmountCents, Guid? ScheduledItemId = null);
+/// <summary>
+/// A category's need. <see cref="Mode"/> is top up or set aside for a weekly or monthly need and null for a bill;
+/// for a bill, <see cref="ScheduledItemId"/> is the bill and the amount is each occurrence's.
+/// </summary>
+public sealed record NeedView(NeedKind Kind, long AmountCents, NeedMode? Mode, Guid? ScheduledItemId)
+{
+    public static NeedView From(Need need) => new(need.Kind, need.AmountCents, need.Mode, null);
+
+    public static NeedView ForBill(long amountCents, Guid scheduledItemId) => new(NeedKind.Bill, amountCents, null, scheduledItemId);
+}
 
 public sealed record CategoryNode(
     Guid Id, string Name, CategoryKind Kind, int SortOrder, bool IsHidden, NeedView? Need, IReadOnlyList<CategoryNode> Items);
@@ -25,7 +34,7 @@ public sealed record CreateCategoryInput(Guid? GroupId, Guid? ParentId, string? 
 
 public sealed record PatchCategoryInput(Guid? GroupId, Guid? ParentId, string? Name, int? SortOrder, bool? IsHidden);
 
-public sealed record NeedInput(NeedKind? Kind, long? AmountCents);
+public sealed record NeedInput(NeedKind? Kind, long? AmountCents, NeedMode? Mode);
 
 public sealed class CategoryService(AppDbContext db)
 {
@@ -155,6 +164,7 @@ public sealed class CategoryService(AppDbContext db)
         }
         need.Kind = kind;
         need.AmountCents = amount;
+        need.Mode = input.Mode ?? NeedMode.TopUp;
         await db.SaveChangesAsync();
     }
 
@@ -202,11 +212,11 @@ public sealed class CategoryService(AppDbContext db)
     private async Task<Dictionary<Guid, NeedView>> NeedsAsync(Guid? categoryId)
     {
         var needs = await db.Set<Need>().Where(n => categoryId == null || n.CategoryId == categoryId)
-            .ToDictionaryAsync(n => n.CategoryId, n => new NeedView(n.Kind, n.AmountCents));
+            .ToDictionaryAsync(n => n.CategoryId, NeedView.From);
         var bills = await db.Set<ScheduledItem>()
             .Where(s => s.Kind == ScheduledKind.Bill && s.CategoryId != null && (categoryId == null || s.CategoryId == categoryId))
             .ToListAsync();
-        foreach (var bill in bills) needs.TryAdd(bill.CategoryId!.Value, new NeedView(NeedKind.Bill, bill.AmountCents, bill.Id));
+        foreach (var bill in bills) needs.TryAdd(bill.CategoryId!.Value, NeedView.ForBill(bill.AmountCents, bill.Id));
         return needs;
     }
 

@@ -43,8 +43,8 @@ public class AccountsTests(TestHost host) : IClassFixture<TestHost>
     public async Task Balance_is_summed_from_transactions_not_stored()
     {
         var id = await _api.CreateAccount("Gum Tree Cheque", openingCents: 10000);
-        await _api.CreateTransaction(new { accountId = id, date = "2026-11-03", amountCents = -2500 });
-        await _api.CreateTransaction(new { accountId = id, date = "2026-11-04", amountCents = -1500, cleared = true });
+        await _api.CreateTransaction(new { accountId = id, date = "2026-11-03", amountCents = -2500, categoryId = await _api.Spending() });
+        await _api.CreateTransaction(new { accountId = id, date = "2026-11-04", amountCents = -1500, cleared = true, categoryId = await _api.Spending() });
 
         var account = await _api.Account(id);
         Assert.Equal(6000, account.Cents("balanceCents"));
@@ -159,7 +159,7 @@ public class AccountsTests(TestHost host) : IClassFixture<TestHost>
         var detail = await TestApi.Problem(refused, HttpStatusCode.Conflict);
         Assert.Contains("$20.00", detail);
 
-        await _api.CreateTransaction(new { accountId = id, date = "2026-11-10", amountCents = -2000 });
+        await _api.CreateTransaction(new { accountId = id, date = "2026-11-10", amountCents = -2000, categoryId = await _api.Spending() });
         var closed = await _api.Ok(_api.Post($"/api/accounts/{id}/close", null));
         Assert.True(closed.GetProperty("isClosed").GetBoolean());
 

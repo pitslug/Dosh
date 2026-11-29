@@ -61,7 +61,7 @@ public sealed record BudgetMonthView(
     long UncategorisedCents,
     long PlanPayCents,
     long PlanCostsCents,
-    FundedAheadView FundedAhead,
+    FundedAheadView? FundedAhead,
     int WeeksInMonth,
     DayOfWeek WeekCountWeekday,
     WeeksToPayView? WeeksToPay,

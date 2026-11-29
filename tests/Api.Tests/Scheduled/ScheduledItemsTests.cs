@@ -40,6 +40,7 @@ public class ScheduledItemsTests
         var need = tree.EnumerateArray().SelectMany(g => g.GetProperty("categories").EnumerateArray()).Single(c => c.Id() == internet).GetProperty("need");
         Assert.Equal("bill", need.Str("kind"));
         Assert.Equal(bill.Id(), need.GetProperty("scheduledItemId").GetGuid());
+        Assert.Equal(JsonValueKind.Null, need.GetProperty("mode").ValueKind);
     }
 
     [Fact]

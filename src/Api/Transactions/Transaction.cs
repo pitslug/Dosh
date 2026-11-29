@@ -33,6 +33,12 @@ public sealed class Transaction
 
     public bool IsIncome { get; set; }
     public bool IsStartingBalance { get; set; }
+
+    /// <summary>
+    /// The balancing row reconcile adds. On a card or loan it may stay uncategorised, like a starting balance
+    /// (SPEC 3); on a cash account it is income.
+    /// </summary>
+    public bool IsBalancing { get; set; }
     public string? ImportId { get; set; }
     public Guid? TransferAccountId { get; set; }
     public Guid? TransferPairId { get; set; }

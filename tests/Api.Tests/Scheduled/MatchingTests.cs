@@ -93,7 +93,7 @@ public class MatchingTests
 
         var created = await app.Api.Post("/api/transactions", new { accountId = cash, date = "0001-01-01", amountCents = -100 });
         Assert.Contains("date", await TestApi.Problem(created, HttpStatusCode.BadRequest));
-        var row = await app.Api.CreateTransaction(new { accountId = cash, date = "2026-11-02", amountCents = -100 });
+        var row = await app.Api.CreateTransaction(new { accountId = cash, date = "2026-11-02", amountCents = -100, categoryId = await app.Api.Spending() });
         await TestApi.Problem(await app.Api.Patch($"/api/transactions/{row.Id()}", new { date = "3000-01-01" }), HttpStatusCode.BadRequest);
         var ingest = await app.Api.Post($"/api/ingest/accounts/{cash}/transactions",
             new { source = "testbank", transactions = new[] { new { importId = "d:1", date = "1899-12-31", amountCents = -100, payeeName = "Old Shop" } } });

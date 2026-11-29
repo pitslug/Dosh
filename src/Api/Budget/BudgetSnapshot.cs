@@ -59,7 +59,7 @@ public sealed class BudgetSnapshot
         foreach (var row in NeedRows)
         {
             var amount = Money.FromCents(row.AmountCents);
-            needs[row.CategoryId] = row.Kind == NeedKind.Weekly ? new WeeklyNeed(amount) : new MonthlyNeed(amount);
+            needs[row.CategoryId] = row.Kind == NeedKind.Weekly ? new WeeklyNeed(amount, row.Mode) : new MonthlyNeed(amount, row.Mode);
         }
         foreach (var (categoryId, bill) in BillByCategory)
             needs.TryAdd(categoryId, new BillNeed(Money.FromCents(bill.AmountCents), ScheduleMapping.ToEngine(bill), Settlements.PaidThrough(bill, asAt)));

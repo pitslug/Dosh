@@ -56,6 +56,7 @@ public sealed class Reconciler(AppDbContext db, TimeProvider time)
         Memo = BalancingMemo,
         State = TransactionState.Cleared,
         IsIncome = account.Group == AccountGroup.Cash,
+        IsBalancing = true,
         CreatedAt = time.GetUtcNow(),
     };
 }
