@@ -18,7 +18,11 @@ export interface ProblemDetails {
   title?: string;
   status?: number;
   detail?: string;
+  /** On a 403 for a change that needs a fresh sign-in: what the server will accept as proof (SPEC 4.1a). */
+  freshSignIn?: FreshSignIn;
 }
+
+export type FreshSignIn = 'password' | 'oidc';
 
 // ---------- 4.1 Sign-in ----------
 
@@ -32,7 +36,11 @@ export interface AuthConfig {
 
 export interface SetupRequest { username: string; displayName: string; password: string }
 export interface LoginRequest { username: string; password: string }
-export interface Me { id: Id; username: string; displayName: string; isAdmin: boolean }
+/**
+ * The signed-in user. `hasPassword` and `hasOidc` are not in the server's /auth/me yet (asked for); until
+ * they are, the client works without them and lets the server decide.
+ */
+export interface Me { id: Id; username: string; displayName: string; isAdmin: boolean; hasPassword?: boolean; hasOidc?: boolean }
 
 export interface UserSummary {
   id: Id;
@@ -43,6 +51,48 @@ export interface UserSummary {
   hasPassword: boolean;
   hasOidc: boolean;
 }
+// ---------- 4.1a Sign-in settings ----------
+
+/** A setting's effective value and whether the server's environment fixed it (then it cannot be changed here). */
+export interface SettingValue<T> { value: T; fromEnvironment: boolean }
+
+export interface SignInSettings {
+  passwordEnabled: SettingValue<boolean>;
+  oidc: {
+    issuer: SettingValue<string | null>;
+    clientId: SettingValue<string | null>;
+    scopes: SettingValue<string>;
+    label: SettingValue<string>;
+    autoCreate: SettingValue<boolean>;
+    /** Whether a client secret is stored. The secret itself is never returned. */
+    secretSet: boolean;
+    secretFromEnvironment: boolean;
+    /** The address to give the provider as the redirect or callback. */
+    callbackUrl: string;
+    /** People connected under the current issuer. */
+    linkedUsers: number;
+  };
+  /** False when the signing keys are not kept in the data folder: no secret can be stored and password sign-in cannot be turned off. */
+  keysInDataDir: boolean;
+  warnings: string[];
+}
+
+/** PUT /auth/settings: only the fields being changed. Null clears a field back to its default. */
+export interface SignInSettingsUpdate {
+  currentPassword?: string;
+  passwordEnabled?: boolean;
+  oidc?: {
+    issuer?: string | null;
+    clientId?: string | null;
+    clientSecret?: string | null;
+    scopes?: string | null;
+    label?: string | null;
+    autoCreate?: boolean;
+  };
+}
+
+export interface ProviderTest { ok: boolean; detail: string }
+
 export interface CreateUserRequest { username: string; displayName: string; password?: string; isAdmin: boolean }
 export interface UpdateUserRequest { displayName?: string; isAdmin?: boolean; isDisabled?: boolean; password?: string }
 

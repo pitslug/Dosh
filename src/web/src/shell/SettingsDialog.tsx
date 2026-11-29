@@ -7,6 +7,8 @@ import { L } from '../labels';
 import { keys, useSettings } from '../queries';
 import { Dialog } from '../ui/Dialog';
 import { useToast } from '../ui/Toast';
+import { MySignIn } from './MySignIn';
+import { SignInPanel } from './SignInPanel';
 
 function WeekdaySetting() {
   const { data, error } = useSettings();
@@ -57,13 +59,16 @@ function UserRow({ u, me, onError }: { u: UserSummary; me: Me; onError: (m: stri
   }
   async function reset(e: FormEvent) {
     e.preventDefault();
-    if (await update({ password }, `New password set for ${u.displayName}. Their other sessions have ended.`)) { setResetting(false); setPassword(''); }
+    const sent = password;
+    setPassword(''); // never kept after a request, whatever the answer
+    if (await update({ password: sent }, `New password set for ${u.displayName}. Their other sessions have ended.`)) setResetting(false);
   }
   return (
     <li>
       <span>
         <b>{u.displayName}</b> {u.username}
-        <small>{[u.isAdmin && 'Administrator', u.isDisabled && 'Turned off', u.hasPassword && 'Password', u.hasOidc && 'Single sign-on', u.id === me.id && 'You'].filter(Boolean).join(', ')}</small>
+        <small>{[u.id === me.id && 'You', u.isAdmin && 'Administrator', u.isDisabled && 'Turned off', u.hasPassword ? 'Has a password' : 'No password',
+          u.hasOidc ? 'Single sign-on connected' : 'Single sign-on not connected'].filter(Boolean).join(', ')}</small>
       </span>
       <span className="acts">
         {resetting ? (
@@ -96,8 +101,10 @@ function AddUser({ onError }: { onError: (m: string) => void }) {
     e.preventDefault();
     onError('');
     setBusy(true);
+    const password = f.password;
+    setF((p) => ({ ...p, password: '' })); // never kept after a request, whatever the answer
     try {
-      const u = await api.createUser({ username: f.username.trim(), displayName: f.displayName.trim(), isAdmin: f.isAdmin, ...(f.password ? { password: f.password } : {}) });
+      const u = await api.createUser({ username: f.username.trim(), displayName: f.displayName.trim(), isAdmin: f.isAdmin, ...(password ? { password } : {}) });
       await qc.invalidateQueries({ queryKey: keys.users });
       toast(`${u.displayName} added`);
       setF({ username: '', displayName: '', password: '', isAdmin: false });
@@ -129,7 +136,6 @@ function Users({ me }: { me: Me }) {
   const [problem, setProblem] = useState('');
   return (
     <>
-      <h3>People</h3>
       {error && <p className="err" role="alert">{error.message}</p>}
       {users && <ul className="mlist">{users.map((u) => <UserRow key={u.id} u={u} me={me} onError={setProblem} />)}</ul>}
       {problem && <p className="err" role="alert">{problem}</p>}
@@ -138,13 +144,42 @@ function Users({ me }: { me: Me }) {
   );
 }
 
-/** The household's settings and, for an administrator, the people who can sign in. */
-export function SettingsDialog({ me, onClose }: { me: Me; onClose: () => void }) {
+export type SettingsTab = 'budget' | 'me' | 'people' | 'signin';
+const TABS: readonly (readonly [SettingsTab, string, boolean])[] = [
+  ['budget', 'This budget', false], ['me', 'My sign-in', false], ['people', 'People', true], ['signin', 'Signing in', true],
+];
+
+/**
+ * Settings, in sections: the budget's own settings and the user's own sign-in
+ * for everyone; the people who can sign in and how they sign in for an
+ * administrator. `notice` is a message brought back from a single-sign-on round trip.
+ */
+export function SettingsDialog({ me, onClose, initialTab = 'budget', notice = '' }: { me: Me; onClose: () => void; initialTab?: SettingsTab; notice?: string }) {
+  const tabs = TABS.filter(([, , adminOnly]) => !adminOnly || me.isAdmin);
+  const [tab, setTab] = useState<SettingsTab>(tabs.some(([t]) => t === initialTab) ? initialTab : 'budget');
   return (
-    <Dialog label={L.settings} onClose={onClose} wide={me.isAdmin}>
+    <Dialog label={L.settings} onClose={onClose} wide>
       <h2>{L.settings}</h2>
-      <WeekdaySetting />
-      {me.isAdmin && <Users me={me} />}
+      <div className="tabs" role="tablist" aria-label="Settings sections">
+        {tabs.map(([t, text]) => (
+          <button key={t} type="button" role="tab" id={`tab-${t}`} aria-selected={t === tab} aria-controls={`panel-${t}`} onClick={() => setTab(t)}>{text}</button>
+        ))}
+      </div>
+      {notice && <p className="err" role="alert">{notice}</p>}
+      <div className="tabpanel" role="tabpanel" id={`panel-${tab}`} aria-labelledby={`tab-${tab}`}>
+        {tab === 'budget' && <WeekdaySetting />}
+        {tab === 'me' && <MySignIn me={me} />}
+        {tab === 'people' && me.isAdmin && (
+          <>
+            <p className="note">
+              To add someone who will sign in with single sign-on, give them a temporary password here. They sign in with it, then choose
+              Connect single sign-on under My sign-in themselves.
+            </p>
+            <Users me={me} />
+          </>
+        )}
+        {tab === 'signin' && me.isAdmin && <SignInPanel />}
+      </div>
       <div className="btnrow"><button type="button" className="btn ghost" onClick={onClose}>Close</button></div>
     </Dialog>
   );

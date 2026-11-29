@@ -162,6 +162,36 @@ describe('fixture api', () => {
     await expect(api.setAllocation('2026-12', 'household', 5000)).resolves.toMatchObject({ unallocatedCents: 39200 });
   });
 
+  it('asks for the current password before a sign-in change, and keeps the secret write-only', async () => {
+    const api = signedIn();
+    await expect(api.updateSignInSettings({ oidc: { issuer: 'https://id.example.test', clientId: 'budget', clientSecret: 's3cret' } }))
+      .rejects.toMatchObject({ status: 403, freshSignIn: 'password' });
+    const saved = await api.updateSignInSettings({ currentPassword: 'right', oidc: { issuer: 'https://id.example.test', clientId: 'budget', clientSecret: 's3cret' } });
+    expect(saved.oidc.secretSet).toBe(true);
+    expect(JSON.stringify(saved)).not.toContain('s3cret');
+    // A label is not sensitive: no password needed.
+    await expect(api.updateSignInSettings({ oidc: { label: 'Household sign-in' } })).resolves.toMatchObject({ oidc: { label: { value: 'Household sign-in' } } });
+  });
+
+  it('refuses to turn password sign-in off before your own account is connected', async () => {
+    const api = signedIn();
+    await api.updateSignInSettings({ currentPassword: 'right', oidc: { issuer: 'https://id.example.test', clientId: 'budget' } });
+    await expect(api.updateSignInSettings({ currentPassword: 'right', passwordEnabled: false })).rejects.toMatchObject({ status: 409 });
+    await api.startOidcLink({ currentPassword: 'right', returnUrl: '/budget?settings=me' });
+    await expect(api.updateSignInSettings({ currentPassword: 'right', passwordEnabled: false })).resolves.toMatchObject({ passwordEnabled: { value: false } });
+    // Now single sign-on is the way in: a change needs the provider round trip instead of a password.
+    await expect(api.updateSignInSettings({ oidc: { autoCreate: true } })).rejects.toMatchObject({ status: 403, freshSignIn: 'oidc' });
+  });
+
+  it('refuses to disconnect when it would leave no way in', async () => {
+    const api = signedIn();
+    await api.updateSignInSettings({ currentPassword: 'right', oidc: { issuer: 'https://id.example.test', clientId: 'budget' } });
+    await api.startOidcLink({ currentPassword: 'right', returnUrl: '/' });
+    await expect(api.unlinkOidc({})).rejects.toMatchObject({ status: 403, freshSignIn: 'password' });
+    await expect(api.unlinkOidc({ currentPassword: 'right' })).resolves.toBeUndefined();
+    expect((await api.getMe()).hasOidc).toBe(false);
+  });
+
   it('refuses to delete a category that holds money', async () => {
     await expect(signedIn().deleteCategory('groceries')).rejects.toMatchObject({ status: 409 });
   });

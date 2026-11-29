@@ -94,5 +94,13 @@ export const SIGN_IN_ERROR: Record<string, string> = {
   oidc_disabled: 'Your account here has been turned off. Ask the administrator.',
   oidc_failed: 'Single sign-on did not complete. Try again.',
   oidc_setup_required: 'This server has no account yet. Create the first one with a password before using single sign-on.',
+  oidc_settings_changed: 'The single sign-on settings changed while you were away. Start again.',
+  oidc_link_in_use: 'That single sign-on identity is already connected to another account here.',
+  oidc_session_mismatch: 'You were signed in as someone else when single sign-on finished, so nothing was connected. Sign in again and try once more.',
+  oidc_reauth_mismatch: 'Single sign-on confirmed a different identity from the one connected to your account. Nothing was changed.',
+  oidc_reauth_not_fresh: 'The provider did not ask you to sign in again, so it could not confirm it was you. Try again.',
 };
-export const SIGN_IN_ERROR_UNKNOWN = 'Signing in did not complete. Try again.';
+/** The words for a code the server put on ?error=, or '' for anything else (a crafted link puts nothing on the page). */
+export function signInErrorText(code: string | null): string {
+  return code && Object.prototype.hasOwnProperty.call(SIGN_IN_ERROR, code) ? SIGN_IN_ERROR[code] ?? '' : '';
+}

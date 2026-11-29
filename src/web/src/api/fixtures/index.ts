@@ -4,7 +4,7 @@
 // figures are canned, and its schedule preview dates are invented.
 import { ApiError, type Api } from '../api';
 import type {
-  Account, AuthConfig, BudgetCategory, BudgetGroup, BudgetMonth, CategoryGroup, CategoryItem, CategorySummary, Figures, Mode,
+  Account, AuthConfig, FreshSignIn, SignInSettings, SignInSettingsUpdate, BudgetCategory, BudgetGroup, BudgetMonth, CategoryGroup, CategoryItem, CategorySummary, Figures, Mode,
   Need, Payee, Priority, Scale, ScheduledItem, Transaction, UserSummary, Valuation,
 } from '../types';
 import { orderRegister } from '../../register/logic';
@@ -25,8 +25,8 @@ function roundDiv(a: number, b: number): number {
 const DIVISOR: Record<Scale, number> = { week: 52, fortnight: 26, month: 12, year: 1 };
 const clone = <T>(v: T): T => structuredClone(v);
 const wait = <T>(v: T): Promise<T> => new Promise((resolve) => setTimeout(() => resolve(clone(v)), 60));
-const fail = (status: number, detail: string): Promise<never> =>
-  new Promise((_, reject) => setTimeout(() => reject(new ApiError(status, detail)), 60));
+const fail = (status: number, detail: string, freshSignIn: FreshSignIn | null = null): Promise<never> =>
+  new Promise((_, reject) => setTimeout(() => reject(new ApiError(status, detail, freshSignIn)), 60));
 
 export type SignInCase = 'both' | 'password' | 'sso' | 'setup';
 export const SIGN_IN_CASES: [SignInCase, string][] = [
@@ -43,6 +43,13 @@ export function getSignInCase(): SignInCase {
   return v === 'password' || v === 'sso' || v === 'setup' ? v : 'both';
 }
 export function setSignInCase(v: SignInCase): void { store()?.setItem(CASE_KEY, v); }
+
+/** How sign-in is set up on the invented server: in the app's own settings, or fixed by the server's environment. */
+export type SignInSetup = 'database' | 'environment';
+export const SIGN_IN_SETUPS: [SignInSetup, string][] = [['database', 'Set up in the app'], ['environment', 'Fixed by the server']];
+const SETUP_KEY = 'fixtures-sign-in-setup';
+export function getSignInSetup(): SignInSetup { return store()?.getItem(SETUP_KEY) === 'environment' ? 'environment' : 'database'; }
+export function setSignInSetup(v: SignInSetup): void { store()?.setItem(SETUP_KEY, v); }
 
 export interface FixtureOptions { onUnauthorised?: () => void; signedIn?: boolean }
 
@@ -116,7 +123,7 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
       const v = fn();
       return v instanceof Promise ? v : wait(v);
     } catch (e) {
-      return e instanceof ApiError ? fail(e.status, e.message) : Promise.reject(e);
+      return e instanceof ApiError ? fail(e.status, e.message, e.freshSignIn) : Promise.reject(e);
     }
   };
   const txView = (t: SeedTransaction): Omit<Transaction, 'runningBalanceCents'> => ({
@@ -252,7 +259,83 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
   };
   const move = <T>(list: T[], from: number, to: number) => { const [x] = list.splice(from, 1); if (x !== undefined) list.splice(Math.max(0, Math.min(list.length, to)), 0, x); };
 
-  const users: UserSummary[] = [{ id: 'u1', username: 'alex', displayName: 'Alex', isAdmin: true, isDisabled: false, hasPassword: true, hasOidc: false }];
+  const users: UserSummary[] = [
+    { id: 'u1', username: 'alex', displayName: 'Alex', isAdmin: true, isDisabled: false, hasPassword: true, hasOidc: false },
+    { id: 'u2', username: 'jordan', displayName: 'Jordan', isAdmin: false, isDisabled: false, hasPassword: false, hasOidc: true },
+  ];
+
+  // ---------- sign-in settings (SPEC 4.1a) ----------
+  // What the app's own settings hold; in the "environment" set-up the server's values win and are fixed.
+  const signIn = { passwordEnabled: true, issuer: null as string | null, clientId: null as string | null, scopes: null as string | null,
+    label: null as string | null, autoCreate: false, secretSet: false };
+  const ENV = { passwordEnabled: true, issuer: 'https://id.example.test', clientId: 'household-budget', secretSet: true };
+  let reauthed = false;
+  const me = (): UserSummary => {
+    const u = users[0];
+    if (!u) throw new ApiError(401, 'Sign in first.');
+    return u;
+  };
+  const signInView = (): SignInSettings => {
+    const env = getSignInSetup() === 'environment';
+    const issuer = env ? ENV.issuer : signIn.issuer;
+    const v = <T,>(value: T, fromEnvironment: boolean) => ({ value, fromEnvironment });
+    return {
+      passwordEnabled: v(env ? ENV.passwordEnabled : signIn.passwordEnabled, env),
+      oidc: {
+        issuer: v(issuer, env), clientId: v(env ? ENV.clientId : signIn.clientId, env),
+        scopes: v(signIn.scopes ?? 'openid profile email', false), label: v(signIn.label ?? 'Single sign-on', false),
+        autoCreate: v(signIn.autoCreate, false), secretSet: env ? ENV.secretSet : signIn.secretSet, secretFromEnvironment: env,
+        callbackUrl: `${window.location.origin}/signin-oidc`, linkedUsers: issuer ? users.filter((u) => u.hasOidc).length : 0,
+      },
+      // The environment set-up also shows the notice for keys kept outside the data folder.
+      keysInDataDir: !env,
+      warnings: signIn.autoCreate ? ['Automatic account creation is on: anyone the provider lets use this client will get an account here.'] : [],
+    };
+  };
+  /** The fresh sign-in rule: the current password while it is usable, otherwise a recent single-sign-on round trip. */
+  const requireFresh = (currentPassword: string | undefined) => {
+    const u = me();
+    if (signInView().passwordEnabled.value && u.hasPassword) {
+      if (!currentPassword) throw new ApiError(403, 'Enter your current password to make this change.', 'password');
+      if (currentPassword === 'wrong') throw new ApiError(403, 'That is not your current password.', 'password');
+      return;
+    }
+    if (!reauthed) throw new ApiError(403, 'Sign in again with single sign-on to make this change.', 'oidc');
+  };
+  const updateSignIn = (body: SignInSettingsUpdate): SignInSettings => {
+    const cur = signInView();
+    const o = body.oidc ?? {};
+    const fixed: [boolean, boolean, string][] = [
+      ['passwordEnabled' in body, cur.passwordEnabled.fromEnvironment, 'Password sign-in'], ['issuer' in o, cur.oidc.issuer.fromEnvironment, 'The issuer'],
+      ['clientId' in o, cur.oidc.clientId.fromEnvironment, 'The client id'], ['clientSecret' in o, cur.oidc.secretFromEnvironment, 'The client secret'],
+    ];
+    for (const [sent, env, name] of fixed) if (sent && env) throw new ApiError(409, `${name} is set by the server's environment and cannot be changed here.`);
+    if (o.issuer && !o.issuer.startsWith('https://')) throw new ApiError(400, 'The issuer must be an https address.');
+    const issuer = 'issuer' in o ? o.issuer ?? null : cur.oidc.issuer.value;
+    const clientId = 'clientId' in o ? o.clientId ?? null : cur.oidc.clientId.value;
+    if (body.passwordEnabled === false) {
+      if (!issuer || !clientId) throw new ApiError(409, 'Password sign-in cannot be turned off until single sign-on is set up.');
+      if (!cur.keysInDataDir) throw new ApiError(409, 'Password sign-in cannot be turned off while the signing keys are not being kept in the data directory.');
+      if (!me().hasOidc) throw new ApiError(409, 'Connect your own account to single sign-on before turning password sign-in off.');
+    }
+    if (o.clientSecret && !cur.keysInDataDir) {
+      throw new ApiError(409, 'A client secret cannot be stored while the signing keys are not being kept in the data directory: it could not be read back after a restart.');
+    }
+    const sensitive = 'passwordEnabled' in body || 'issuer' in o || 'clientId' in o || 'clientSecret' in o || 'autoCreate' in o;
+    if (sensitive) requireFresh(body.currentPassword);
+    if (body.passwordEnabled !== undefined) signIn.passwordEnabled = body.passwordEnabled;
+    if ('issuer' in o) {
+      if (o.issuer !== cur.oidc.issuer.value && !('clientSecret' in o)) signIn.secretSet = false;
+      signIn.issuer = o.issuer ?? null;
+    }
+    if ('clientId' in o) signIn.clientId = o.clientId ?? null;
+    if ('clientSecret' in o) signIn.secretSet = !!o.clientSecret;
+    if ('scopes' in o) signIn.scopes = o.scopes ?? null;
+    if ('label' in o) signIn.label = o.label ?? null;
+    if (o.autoCreate !== undefined) signIn.autoCreate = o.autoCreate;
+    reauthed = false;
+    return signInView();
+  };
 
   const reconcileNow = (accountId: string) => {
     let locked = 0;
@@ -300,7 +383,7 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
     getMe: () => {
       const u = users[0];
       if (!signedIn || !u) return fail(401, 'Sign in first.');
-      return wait({ id: u.id, username: u.username, displayName: u.displayName, isAdmin: u.isAdmin });
+      return wait({ id: u.id, username: u.username, displayName: u.displayName, isAdmin: u.isAdmin, hasPassword: u.hasPassword, hasOidc: u.hasOidc });
     },
     oidcStartUrl: (returnUrl) => {
       // No provider in fixtures: signing in by SSO lands straight back in the app.
@@ -308,6 +391,34 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
       return returnUrl.startsWith('/') && !returnUrl.startsWith('//') ? returnUrl : '/';
     },
     listUsers: () => requireSignIn(() => users),
+    getSignInSettings: () => requireSignIn(signInView),
+    updateSignInSettings: (body) => requireSignIn(() => updateSignIn(body)),
+    testSignInProvider: (issuer) => requireSignIn(() => {
+      if (!issuer.startsWith('https://')) return { ok: false, detail: 'The issuer must be an https address.' };
+      if (issuer.includes('fail')) return { ok: false, detail: 'The provider could not be reached.' };
+      return { ok: true, detail: 'The provider answered and names this issuer.' };
+    }),
+    oidcReauthUrl: (returnUrl) => {
+      // No provider in fixtures: the round trip counts as done and lands straight back.
+      reauthed = true;
+      return returnUrl;
+    },
+    startOidcLink: (body) => requireSignIn(() => {
+      if (!signInView().oidc.issuer.value) throw new ApiError(404, 'Single sign-on is not set up on this server.');
+      if (me().hasOidc) throw new ApiError(409, 'Your account is already connected to single sign-on.');
+      requireFresh(body.currentPassword);
+      me().hasOidc = true;
+      return { url: body.returnUrl };
+    }),
+    unlinkOidc: (body) => requireSignIn(() => {
+      const u = me();
+      if (!u.hasOidc) throw new ApiError(409, 'Your account is not connected to single sign-on.');
+      if (!(signInView().passwordEnabled.value && u.hasPassword)) {
+        throw new ApiError(409, 'Disconnecting would leave you no way to sign in. You need a password, with password sign-in turned on, first.');
+      }
+      requireFresh(body.currentPassword);
+      u.hasOidc = false;
+    }),
     createUser: (body) => requireSignIn(() => {
       if (users.some((u) => u.username.toLowerCase() === body.username.toLowerCase())) throw new ApiError(409, 'That username is already in use.');
       const u: UserSummary = { id: newId('u'), username: body.username, displayName: body.displayName, isAdmin: body.isAdmin, isDisabled: false, hasPassword: !!body.password, hasOidc: false };

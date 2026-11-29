@@ -4,9 +4,10 @@ import type {
   Account, AuthConfig, BudgetMonth, BulkRequest, BulkResult, CategoryGroup, CategoryGroupRequest, CategoryGroupSummary,
   CategorySummary, CategoryTransaction, CreateAccountRequest, CreateCategoryRequest, CreateTransactionRequest,
   CreateUserRequest, FundUnderfundedResult, Id, IngestRequest, IngestResult, IsoMonth, LoginRequest, Me, Mode, NeedRequest,
-  Payee, ReconcileRequest, SchedulePreview, SchedulePreviewRequest, ReconcileResult, Register, RegisterQuery, Runway, Scale, ScheduledItem, ScheduledItemRequest,
+  Payee, ProviderTest, ReconcileRequest, SchedulePreview, SchedulePreviewRequest, SignInSettings, SignInSettingsUpdate, ReconcileResult, Register, RegisterQuery, Runway, Scale, ScheduledItem, ScheduledItemRequest,
   Settings, SetupRequest, Transaction, UpdateAccountRequest, UpdateCategoryRequest, UpdateTransactionRequest,
   UpdateUserRequest, UserSummary, Valuation, ValuationRequest,
+  FreshSignIn,
 } from './types';
 
 export interface Api {
@@ -22,6 +23,16 @@ export interface Api {
   listUsers(): Promise<UserSummary[]>;
   createUser(body: CreateUserRequest): Promise<UserSummary>;
   updateUser(id: Id, body: UpdateUserRequest): Promise<UserSummary>;
+
+  // 4.1a Sign-in settings (admin) and the signed-in user's own single-sign-on link
+  getSignInSettings(): Promise<SignInSettings>;
+  updateSignInSettings(body: SignInSettingsUpdate): Promise<SignInSettings>;
+  testSignInProvider(issuer: string): Promise<ProviderTest>;
+  /** GET /auth/oidc/reauth/start is a browser redirect: the single-sign-on proof of a fresh sign-in. */
+  oidcReauthUrl(returnUrl: string): string;
+  /** "Connect single sign-on": returns the address to send the browser to. Needs a fresh sign-in, like a settings change. */
+  startOidcLink(body: { currentPassword?: string; returnUrl: string }): Promise<{ url: string }>;
+  unlinkOidc(body: { currentPassword?: string }): Promise<void>;
 
   // 4.2 Accounts
   listAccounts(): Promise<Account[]>;
@@ -75,10 +86,13 @@ export interface Api {
 /** An error response from the API, carrying the problem details' human `detail`. */
 export class ApiError extends Error {
   readonly status: number;
-  constructor(status: number, message: string) {
+  /** Set on a 403 that asks for a fresh sign-in: what proof the server wants. */
+  readonly freshSignIn: FreshSignIn | null;
+  constructor(status: number, message: string, freshSignIn: FreshSignIn | null = null) {
     super(message);
     this.name = 'ApiError';
     this.status = status;
+    this.freshSignIn = freshSignIn;
   }
 }
 

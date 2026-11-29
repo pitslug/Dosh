@@ -46,6 +46,16 @@ tr.row:focus-visible { outline: 3px solid var(--mode); outline-offset: -3px; }
 .reg input[aria-invalid="true"] { border-color: var(--over); box-shadow: 0 0 0 1px var(--over); }
 .preview { display: grid; gap: 2px; padding: 8px 10px; border: 1px dashed var(--line); border-radius: 8px; font-size: 14px; }
 .subform { display: grid; gap: 12px; padding-top: 12px; border-top: 1px solid var(--line); }
+/* Settings sections, as a row of tabs in the segmented style. */
+.tabs { display: flex; flex-wrap: wrap; gap: 4px; border-bottom: 1px solid var(--line); }
+.tabs button { border: 0; background: none; padding: 8px 12px; border-radius: 6px 6px 0 0; color: var(--muted); font-weight: 500; margin-bottom: -1px; border-bottom: 2px solid transparent; }
+.tabs button[aria-selected="true"] { color: var(--ink); border-bottom-color: var(--ink); font-weight: 600; }
+.tabpanel { display: grid; gap: 12px; }
+.tabpanel p { margin: 0; }
+.inline { display: flex; gap: 6px; align-items: center; }
+.inline input { flex: 1; min-width: 0; }
+.fixed { display: block; color: var(--muted); font-style: italic; }
+.field.sm input[readonly] { background: var(--paper); color: var(--muted); }
 .btn.sm { padding: 3px 9px; font-size: 13px; font-weight: 500; }
 .acts { display: inline-flex; flex-wrap: wrap; gap: 4px; align-items: center; margin-left: auto; }
 .acts [role="alert"] { font-size: 13.5px; margin-right: 4px; }

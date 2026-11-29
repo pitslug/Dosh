@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { useQueryClient } from '@tanstack/react-query';
 import { api, ApiError, useFixtures } from '../api';
-import { SIGN_IN_ERROR, SIGN_IN_ERROR_UNKNOWN } from '../labels';
+import { signInErrorText } from '../labels';
 import { getSignInCase, setSignInCase, SIGN_IN_CASES, type SignInCase } from '../api/fixtures';
 import { safeReturnUrl } from '../api/http';
 import { keys, useAuthConfig } from '../queries';
@@ -29,7 +29,7 @@ export function SignInPage() {
   const returnUrl = safeReturnUrl(params.get('returnUrl'));
   const refusal = params.get('error');
   // A refused single sign-on arrives as /login?error=<code>. Only known codes have words; the code itself is never shown.
-  const refusalText = refusal ? SIGN_IN_ERROR[refusal] ?? SIGN_IN_ERROR_UNKNOWN : '';
+  const refusalText = signInErrorText(refusal);
 
   const setup = !!config?.needsSetup && config.passwordEnabled;
 

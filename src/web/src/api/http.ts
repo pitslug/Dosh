@@ -67,7 +67,8 @@ export function createHttpApi(options: HttpOptions = {}): Api {
       } catch {
         // not JSON; the message falls back to the status
       }
-      throw new ApiError(res.status, problemMessage(res.status, problem));
+      const fresh = res.status === 403 && (problem?.freshSignIn === 'password' || problem?.freshSignIn === 'oidc') ? problem.freshSignIn : null;
+      throw new ApiError(res.status, problemMessage(res.status, problem), fresh);
     }
     if (res.status === 204) return undefined as T;
     const text = await res.text();
@@ -90,6 +91,13 @@ export function createHttpApi(options: HttpOptions = {}): Api {
     listUsers: () => get('/users'),
     createUser: (body) => post('/users', body),
     updateUser: (id, body) => patch(`/users/${enc(id)}`, body),
+
+    getSignInSettings: () => get('/auth/settings'),
+    updateSignInSettings: (body) => put('/auth/settings', body),
+    testSignInProvider: (issuer) => post('/auth/settings/test', { issuer }),
+    oidcReauthUrl: (returnUrl) => '/api/auth/oidc/reauth/start' + qs({ returnUrl }),
+    startOidcLink: (body) => post('/auth/oidc/link/start', body),
+    unlinkOidc: (body) => post('/auth/oidc/unlink', body),
 
     listAccounts: () => get('/accounts'),
     createAccount: (body) => post('/accounts', body),
