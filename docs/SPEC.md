@@ -60,8 +60,12 @@ Because the offset can move an occurrence into the next month, `Occurrences` mus
 
 A leaf category has at most one need. The UI word is "Needed".
 
-- `WeeklyNeed(perWeek)`: needed for month = perWeek x number of times the budget's nominated weekday falls in that month (4 or 5). Carry-over is ignored.
-- `MonthlyNeed(amount)`: needed = amount. Carry-over is ignored.
+- `WeeklyNeed(perWeek, mode)`: the month's figure is perWeek x number of times the budget's nominated weekday falls in that month (4 or 5).
+- `MonthlyNeed(amount, mode)`: the month's figure is the amount.
+- Both take a **mode**, chosen by the owner per category (decided 30 November 2026):
+  - `TopUp` (the default): needed = max(0, the month's figure - carry), with carry floored at zero. Money left over from last month counts, so 400.00 a week in a four-week month with 100.00 left over needs 1,500.00.
+  - `SetAside`: needed = the month's figure, whatever the carry. This builds a balance over time.
+  - Plan figures and the Week, Fortnight and Year Now figures do not depend on the mode.
 - `BillNeed(amount, schedule, paidThrough)`: `paidThrough` is the date of the latest occurrence that a real transaction has settled, or none. A bill is rarely debited on its exact due date, so the engine never infers "paid" from dates or balances; the API tells it (section 3, `Transaction.ScheduledDate`). Let `next` be the first occurrence after `paidThrough`, or with no `paidThrough` the first occurrence on or after the first of the month. Let `carry` be the category's carry-over into the month, floored at zero, less `settledEarlier`: the total of payments made in this month that settle occurrences dated before the month's first day (again floored at zero). A carry-over that has just been spent on a late bill is not available for this month's one, and without this the figure would depend on whether the user paid or allocated first.
   - If `next` is in this month or earlier (due now or overdue): needed = max(0, amount x number of occurrences from `next` to the end of this month - carry).
   - Otherwise: n = number of months from this month to `next`'s month inclusive; needed = ceiling((amount - carry) / n), floored at zero.
@@ -164,7 +168,7 @@ EF Core entities, one folder per feature under `src/Api`. Ids are `Guid`. Money 
 | `Transaction` | AccountId, Date, AmountCents, PayeeId?, CategoryId?, Memo, State (`Uncleared, Cleared, Reconciled`), NeedsApproval, IsIncome, IsStartingBalance, ImportId?, TransferAccountId?, TransferPairId?, SplitParentId?, ScheduledItemId?, ScheduledDate? (the bill or pay occurrence this row settles), CreatedAt |
 | `ImportTombstone` | AccountId, ImportId; unique together. Written when an imported transaction is deleted |
 | `Allocation` | Month, CategoryId, AmountCents; unique on (Month, CategoryId) |
-| `Need` | CategoryId (unique), Kind (`Weekly, Monthly`), AmountCents |
+| `Need` | CategoryId (unique), Kind (`Weekly, Monthly`), AmountCents, Mode (`TopUp, SetAside`) |
 | `ScheduledItem` | Kind (`Bill, Pay`), Name, AmountCents, CategoryId? (bills), AccountId?, StartDate (the first occurrence that counts; nothing before it is ever expected or owed), the schedule fields of 2.1, IsActive |
 | `LoanTerms` | AccountId (unique), RepaymentCents, Frequency (`Weekly, Fortnightly, Monthly`), NextDue, OffsetAccountId? |
 | `LoanRate` | AccountId, FromDate, RateBasisPoints |
@@ -184,7 +188,7 @@ Rules enforced in the API, each with a test:
 - A CardPayment or LoanPayment category cannot be deleted or hidden while its account exists. It is created with the account.
 - An account's group cannot change once it has transactions. It can close only at a zero balance. Nothing deletes an account with history.
 - A balance is always the sum of `AmountCents` over the account's rows with no `SplitParentId`. No column stores one. Tracking accounts report their latest `Valuation`.
-- A transaction with `NeedsApproval` cannot become Cleared without a category (or being a transfer or a split).
+- **Everything needs a category** (owner, 30 November 2026). A transaction cannot be saved by hand, or become Cleared however it arrived, without one. "Has a category" means: a category, or flagged income, or a split whose lines each have one, or a transfer (a transfer between cash and a loan or tracking account needs a category or the income flag like anything else). The only rows that may exist without one are imported rows still waiting to be categorised (always Uncleared), starting balances, and the balancing row reconcile adds on a card or loan.
 
 Migrations are created once for Postgres after the wave 1 work merges (section 9). Tests build the schema from the model on sqlite, so avoid provider-specific SQL; where a case-insensitive unique index is needed, store a normalised column.
 
@@ -312,7 +316,7 @@ These came out of implementing wave 1 and are part of the contract.
 
 - **Schedule JSON.** `pattern` is `everyNWeeks`, `monthlyOnDay`, `monthlyLastDay`, `monthlyNthWeekday` or `twiceMonthly`. `nth` is `first`, `second`, `third`, `fourth` or `last`. `weekendRule` is `none`, `previousWeekday` or `nextWeekday`. `anchor` is a date; for monthly patterns it is stored as the first day of its month. `everyN` defaults to 1, `offsetDays` to 0. Unused fields are null. Anything the engine rejects is a 400 beginning "The schedule is not valid:".
 - **Scheduled items.** `amountCents` is zero or more; the sign comes from the kind. A bill needs a Normal leaf category with no other need (409 if it has one); a pay takes no category. A pay's account must be cash; a bill's cash or a card. `nextDue` for a bill is its first unpaid occurrence (which may be overdue), for a pay the next occurrence from today, and null when inactive. Deleting an item unlinks the transactions that settled it, and is 409 if any is reconciled.
-- **Category tree.** `need` is `{ kind: weekly | monthly | bill, amountCents, scheduledItemId }`. `PUT /categories/{id}/need` cannot set a bill. `GET /categories/{id}/transactions?limit=` returns `[{ id, date, payeeName, amountCents, accountId }]`, newest first, including split lines; default 5, clamped to 1 to 50.
+- **Category tree.** `need` is `{ kind: weekly | monthly | bill, amountCents, mode: topUp | setAside | null, scheduledItemId }`; `mode` is null for a bill. `PUT /categories/{id}/need` takes `{ kind, amountCents, mode? }` with `mode` defaulting to `topUp`. `PUT /categories/{id}/need` cannot set a bill. `GET /categories/{id}/transactions?limit=` returns `[{ id, date, payeeName, amountCents, accountId }]`, newest first, including split lines; default 5, clamped to 1 to 50.
 - **Transactions.** T gains `scheduledItemId`, `scheduledDate` and `expectedAmountCents` (the item's amount with the row's sign). PATCH takes `scheduledItemId` with `scheduledDate` to link, `scheduledItemId: null` to unlink, or `scheduledDate` alone to move the link. E gains `kind` (`bill` or `pay`). `from` and `to` are inclusive.
 - **Matching.** A new, edited, bulk-recategorised or imported transaction is linked to the earliest unsettled occurrence whose due date is between 10 days after and 25 days before the transaction date (that is, paid up to 10 days early or 25 days late). A bill matches money out of its category. A pay matches money in that is income or uncategorised, on the pay's account, whose payee or memo contains the pay's name. Transfers, split lines and starting balances are never matched. Amounts are not compared. Creating a bill does not link transactions that already exist.
 - **Paid-through** for a bill is the latest linked `scheduledDate` among transactions dated on or before the date in question, never earlier than the day before `startDate`.
@@ -369,9 +373,9 @@ Wave 2, after wave 1 merges: scheduled items and the budget endpoints (4.3, 4.6)
 ## 10. Decisions for the owner to confirm
 
 0. Everything tagged **(coordinator)** above, and the spec review changes of 30 November 2026: bills track a paid-through date, `OIDC_AUTO_CREATE` defaults to false, deleted imports leave a tombstone, uncategorised cash spending counts as overspending until categorised.
-1. Weekly and monthly needs ignore carry-over ("set aside another"); bills subtract it (2.2).
+1. ~~Weekly and monthly needs ignore carry-over~~ Decided 30 November 2026: each weekly or monthly need has a mode, top up (default) or set aside; bills are unchanged (2.2).
 2. How monthly needs appear at the Week and Fortnight scales in Now mode (2.3).
-3. The definition of funded ahead (2.6).
+3. ~~The definition of funded ahead~~ Confirmed 30 November 2026: "if I had no more pays, how many weeks could I cover" (2.6). An empty budget shows no figure, not the cap.
 4. `FutureDraw`: allocating ahead reduces today's Unallocated only by what future income does not cover (2.4).
 5. Fund underfunded goes in display order and stops when Unallocated hits zero (4.6).
 6. Sqlite for tests, Postgres in production (section 3).

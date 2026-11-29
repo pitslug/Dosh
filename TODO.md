@@ -38,7 +38,6 @@ Open items found during the build that were not fixed in the slice that found th
 - The Fund underfunded button's accessible name is its tooltip text, not its label. `src/web/src/pages/budget`.
 - Splits can be displayed but not created in the web client. `src/web/src/pages/account`.
 - No endpoint deletes a category group, and none lists transactions needing a category across accounts (the client reads every register). `src/Api/Categories`, `src/Api/Transactions`.
-- A transaction typed by hand can be cleared without a category; only imported rows are held back. Brief 5.2 reads as if it applied to all. **owner**
 - `docs/SPEC.md` 4.3 table predates the built shapes for settings, groups, categories and `need`; 4.8 and 4.9 are correct. Tidy the table.
 - Switching a category between a plain need and a bill is two calls from the client; if the second fails the first has already removed the old one. Add one server call that replaces a category's need atomically. `src/web/src/pages/budget/NeedDialog.tsx:58`, `src/Api/Categories`.
 - In a new register row "=*2" or "=/2" saves a $0.00 row: the leading-operator check does not strip a leading "=". `src/web/src/register/entry.ts:37`.
