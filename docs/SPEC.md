@@ -113,7 +113,7 @@ Months are calculated in order from the first month with any data. For a categor
 1. `carry = max(0, available(m-1))`. A negative balance never carries.
 2. `available = carry + allocated + cashActivity + creditActivity`.
 3. `overspent = max(0, -available)`. `creditSpend = max(0, -(sum of creditActivity over cards))`. `creditOverspent = min(overspent, creditSpend)`. `cashOverspent = overspent - creditOverspent`.
-4. Money moved to each card's payment category: that card's spend in c, less its share of `creditOverspent`. The unfunded part is taken only from cards with positive spend in c, in ascending account-id order, and never more than that card's spend. A card with net refunds in c (negative spend) is never given a share; it takes its refund back out of its payment category, but no more than that payment category's positive balance at that point (categories are processed in ascending id order). Any remainder of the refund simply reduces the card's debt. This cap stops a refund on a purchase that was never funded from pulling money out of the budget.
+4. Money moved to each card's payment category: that card's spend in c, less its share of `creditOverspent`. The unfunded part is taken only from cards with positive spend in c, in ascending account-id order, and never more than that card's spend. A card with net refunds in c (negative spend) is never given a share; it takes the whole refund back out of its payment category. If that leaves the payment category negative, the shortfall is cash overspending like any other. The take-back is deliberately not capped: the refund always adds to the category, so the payment category must give up the same amount or the budget would hold more money than the accounts do.
 
 A payment category follows the same steps, with `available = carry + allocated + moved in from categories + payment activity`. If it goes negative (the card was paid more than was set aside) the shortfall is cash overspending.
 
@@ -130,7 +130,7 @@ Allocations are only ever made to leaf categories. An allocation to a category t
 
 Outputs per month and category: carry, allocated, activity, available, cashOverspent, creditOverspent. Per month: income, unallocated. Parents in the category tree are sums of their leaves and are computed by a separate rollup helper, not stored.
 
-Required tests (write them before the code, brief 5.5): funded card spending moves money to the payment category; unfunded card spending moves nothing and becomes credit overspending; a mix of the two; a refund reverses the move; paying the card reduces the payment category and nothing else; cash overspending reduces next month's Unallocated and the category restarts at zero; credit overspending does not reduce Unallocated; allocating to a future month; rollover of a positive balance; two cards spending from one category with partial funding; one card spending and another refunding in the same category; a refund in a later month for a purchase that was funded, and for one that was not; an uncategorised cash outflow reduces next month's Unallocated and stops doing so once categorised; a cash starting balance is income; a redraw from a loan flagged as income; `IsIncome` on a card throws.
+Required tests (write them before the code, brief 5.5): funded card spending moves money to the payment category; unfunded card spending moves nothing and becomes credit overspending; a mix of the two; a refund reverses the move; paying the card reduces the payment category and nothing else; cash overspending reduces next month's Unallocated and the category restarts at zero; credit overspending does not reduce Unallocated; allocating to a future month; rollover of a positive balance; two cards spending from one category with partial funding; one card spending and another refunding in the same category; a refund in a later month for a purchase that was funded, for one that was funded and already paid off, and for one that was never funded (in every case total category balances plus Unallocated must still equal total cash less uncovered card debt); an uncategorised cash outflow reduces next month's Unallocated and stops doing so once categorised; a cash starting balance is income; a redraw from a loan flagged as income; `IsIncome` on a card throws.
 
 ### 2.5 Loans (`Budgeting.Engine.Loans`)
 
@@ -140,10 +140,8 @@ Required tests (write them before the code, brief 5.5): funded card spending mov
 
 Given today, each leaf category's available balance and need, and Unallocated:
 
-A category's **funds** = its positive available balance in the current month plus everything allocated to it in later months. Money allocated ahead is still money in hand; leaving it out would hide exactly the pay that lands at the end of one month to fund the next.
-
-- **Per category:** the number of whole weeks from the Monday of today's week for which cumulative Now need (2.3, Week scale) is covered by the category's funds. A category with no need reports none.
-- **Overall:** pool = sum of funds of categories that have a need, plus positive Unallocated. Walk forward week by week adding every category's weekly Now need; the answer is the number of whole weeks fully covered, and the date that run ends. Cap the walk at 104 weeks.
+- **Per category:** the number of whole weeks from the Monday of today's week for which cumulative Now need (2.3, Week scale) is covered by the category's positive available balance in the current month. A category with no need reports none. Money allocated to it in later months is not counted here.
+- **Overall:** pool = sum of positive current-month available balances of categories that have a need, plus `max(0, Unallocated + FutureDraw)`. `Unallocated + FutureDraw` is the cash in hand that the current and earlier months have not allocated, so it includes money already allocated ahead (the pay that lands at the end of one month to fund the next) without counting any future income. Walk forward week by week adding every category's weekly Now need; the answer is the number of whole weeks fully covered, and the date that run ends. Cap the walk at 104 weeks.
 
 **(coordinator)** This is the first concrete definition of the owner's "how many weeks can I budget forward".
 
@@ -210,6 +208,7 @@ Rules:
 - OIDC: standard code flow with PKCE against `OIDC_ISSUER`. A user is identified by the pair (issuer, `sub`) and by nothing else: never link or match on username or email. No provider is named or special-cased.
 - Who gets an account. `OIDC_AUTO_CREATE` defaults to **false**: an unknown OIDC identity is refused with a clear message. When true, any identity the issuer accepts gets a non-admin account, so it is only safe when the provider itself limits who can use this client.
 - First user. Whichever way it happens, creating the first user is one database transaction that also inserts the unique `Setting` key `setup_complete`; a second concurrent attempt fails on that key. With password sign-in enabled the first user comes from `/auth/setup`. With no users at all, the first successful OIDC sign-in becomes the admin under the same guard, whatever `OIDC_AUTO_CREATE` says.
+- The OIDC callback path is `/signin-oidc`, outside `/api`, because the provider may post to it as a form and the request guard would reject that under `/api`.
 - `returnUrl` is honoured only if it starts with a single `/` and its second character is neither `/` nor `\`; anything else becomes `/`.
 - Forwarded headers are honoured only from the proxies in `TRUSTED_PROXIES` (comma-separated addresses or CIDR ranges; default: loopback and the private IPv4 ranges).
 - Settings are read through options when a request needs them, not captured while services are being registered, so the test host can supply them.
