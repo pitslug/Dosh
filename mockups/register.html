@@ -1,0 +1,270 @@
+<!doctype html>
+<html lang="en-AU">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Account register mock-up</title>
+<link rel="stylesheet" href="assets/dosh.css">
+</head>
+<body class="app">
+<div id="app"></div>
+<script src="assets/common.js"></script>
+<script src="assets/txns.js"></script>
+<script>
+let cur = 9, adding = false, query = '';
+/* Reconcile happens here on the account page. rec: null | ask | enter | dig | done */
+let rec = null, bank = null, lockedCount = 0, lastRec = '30 Nov';
+const PADLOCK = '<svg viewBox="0 0 12 12" width="11" height="11" aria-hidden="true"><rect x="2.5" y="5.5" width="7" height="5" rx="1" fill="currentColor"/><path d="M4 5.5V4a2 2 0 0 1 4 0v1.5" fill="none" stroke="currentColor" stroke-width="1.4"/></svg>';
+const realTx = () => TXNS.filter(t => !t.expected);
+const clearedBal = () => OPENING + realTx().filter(t => t.state !== 'u').reduce((s, t) => s + t.amt, 0);
+function lockAll() { lockedCount = realTx().filter(t => t.state === 'c').length; realTx().forEach(t => { if (t.state === 'c') t.state = 'r'; }); rec = 'done'; lastRec = 'Today, ' + fmt(clearedBal()); }
+function compare() { const v = applyEntry($('#sb').value, 0); if (v === null) return toast('Enter the balance from your bank'); bank = v; rec = 'dig'; if (bank === clearedBal()) { remember(); lockAll(); toast('Everyday is reconciled'); } }
+function recPanel() {
+  if (!rec) return '';
+  const c = clearedBal(); let h;
+  if (rec === 'ask') h = `<h2>Does the bank show <b>${fmt(c)}</b> for Everyday?</h2>
+    <p>That is your cleared balance. If the bank agrees, the account is reconciled.</p>
+    <div class="btnrow"><button class="btn" data-go="yes">Yes, it matches</button><button class="btn ghost" data-go="no">No, it is different</button><button class="btn ghost" data-go="close">Not now</button></div>`;
+  else if (rec === 'enter') h = `<h2>What does the bank show?</h2><p>Your cleared total is ${fmt(c)}.</p>
+    <div class="field"><label for="sb">Bank balance for Everyday</label><input id="sb" inputmode="decimal" placeholder="0.00" value="${bank === null ? '' : (bank / 100).toFixed(2)}"></div>
+    <div class="btnrow"><button class="btn" data-go="compare">Compare</button><button class="btn ghost" data-go="ask">Back</button></div>`;
+  else if (rec === 'dig' && bank === c) h = `<h2>That is it. Both show <b>${fmt(bank)}</b>.</h2><p>Lock these transactions to finish.</p>
+    <div class="btnrow"><button class="btn" data-go="lock">Lock and finish</button></div>`;
+  else if (rec === 'dig') h = `<h2>You are out by <b style="color:var(--short)">${fmt(Math.abs(bank - c))}</b></h2>
+    <p>The bank shows ${fmt(bank)}, which is ${bank < c ? 'less' : 'more'} than your cleared total of ${fmt(c)}. Go looking in the list below: clear what the bank shows, unclear what it does not, and this figure updates. Or skip the search and balance it.</p>
+    <div class="btnrow"><button class="btn" data-go="balance">Add a balancing transaction of ${fmt(bank - c)}</button><button class="btn ghost" data-go="no">Change the bank balance</button><button class="btn ghost" data-go="close">Stop for now</button></div>`;
+  else h = `<h2>Everyday is reconciled at <b>${fmt(c)}</b></h2><p>Everything the bank has shown is settled and carries a padlock. ${realTx().filter(t => t.state === 'u').length} transactions the bank has not shown yet stay open for next time.</p>
+    <div class="btnrow"><button class="btn" data-go="close">Done</button></div>`;
+  return `<section class="pane ask" aria-live="polite">${h}</section>`;
+}
+const STATE_NAME = { u: 'Entered, not at the bank yet', c: 'Cleared by the bank', r: 'Reconciled' };
+
+/* Undo and redo: a snapshot before every change to the transactions. */
+const undoStack = [], redoStack = [];
+const snap = () => JSON.stringify({ tx: TXNS, lastRec });
+function remember() { undoStack.push(snap()); redoStack.length = 0; }
+function restore(from, to, word) {
+  if (!from.length) return toast('Nothing to ' + word.toLowerCase());
+  to.push(snap()); const st = JSON.parse(from.pop());
+  TXNS.length = 0; TXNS.push(...st.tx); lastRec = st.lastRec; picked.clear(); rec = null; bank = null; toast(word === 'Undo' ? 'Undone' : 'Redone');
+}
+const picked = new Set();   /* multi-select holds transaction objects, any state */
+let lastPick = null, onlyTodo = false;
+const CATS = ['Unallocated'].concat(allItems().flatMap(leaves).map(l => l.name));
+/* Filter: which dates and columns the register shows. A floating window; changes apply straight away. */
+const RANGES = [['month', 'This month'], ['lastmonth', 'Last month'], ['3months', 'Last 3 months'], ['year', 'This year'], ['lastyear', 'Last year'], ['all', 'All dates']];
+const view = { range: 'all', from: '2026-11', to: '2026-12', showRec: true, showRun: true, showNote: true };
+let viewOpen = false;
+function span() {
+  const y = TODAY.getFullYear(), m = TODAY.getMonth(), ym = s => { const [a, b] = s.split('-').map(Number); return [a, b - 1]; };
+  switch (view.range) {
+    case 'month': return [new Date(y, m, 1), new Date(y, m + 1, 1)];
+    case 'lastmonth': return [new Date(y, m - 1, 1), new Date(y, m, 1)];
+    case '3months': return [new Date(y, m - 2, 1), new Date(y, m + 1, 1)];
+    case 'year': return [new Date(y, 0, 1), new Date(y + 1, 0, 1)];
+    case 'lastyear': return [new Date(y - 1, 0, 1), new Date(y, 0, 1)];
+    case 'custom': { const [fy, fm] = ym(view.from), [ty, tm] = ym(view.to); return [new Date(fy, fm, 1), new Date(ty, tm + 1, 1)]; }
+    default: return null;
+  }
+}
+function inView(t) { const sp = span(), d = iso(t.d); return (view.showRec || t.state !== 'r') && (!sp || (d >= sp[0] && d < sp[1])); }
+function viewLabel() { const name = view.range === 'custom' ? 'Custom dates' : RANGES.find(r => r[0] === view.range)[1]; return name + (view.showRec ? '' : ', reconciled hidden'); }
+function viewPanel() {
+  if (!viewOpen) return '';
+  const box = (k, label) => `<label><input type="checkbox" data-view="${k}" ${view[k] ? 'checked' : ''}> ${label}</label>`;
+  return `<div class="viewpanel" role="dialog" aria-label="Filter transactions"><h2>Filter</h2><div class="seg" role="group" aria-label="Dates">${RANGES.map(([v, t]) => `<button data-go="range:${v}" aria-pressed="${view.range === v}">${t}</button>`).join('')}</div>
+    <div class="vrow"><label>From <input type="month" data-view="from" value="${view.from}"></label><label>To <input type="month" data-view="to" value="${view.to}"></label></div>
+    <div class="vrow">${box('showRec', 'Show reconciled transactions')}${box('showRun', 'Show running total')}${box('showNote', 'Show notes')}
+      <button class="btn ghost" data-go="view" style="margin-left:auto">Close</button></div></div>`;
+}
+const ICON = {
+  filter: '<svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true"><path d="M2 3.5h12M4.5 8h7M7 12.5h2" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>',
+  import: '<svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true"><path d="M8 2v8M4.8 7 8 10.2 11.2 7M2.5 13.5h11" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+  undo: '<svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true"><path d="M5.5 3 2.5 6l3 3M2.5 6h6.5a3.5 3.5 0 0 1 0 7H6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+  redo: '<svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true"><path d="M10.5 3l3 3-3 3M13.5 6H7a3.5 3.5 0 0 0 0 7h3" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+  add: '<svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true"><path d="M8 3v10M3 8h10" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>',
+};
+const filtered = () => view.range !== 'all' || !view.showRec || !view.showRun || !view.showNote;
+/* Remembered payees: every payee used before, with the category it last had. */
+function payees() { const m = new Map(); TXNS.forEach(t => { if (!t.transfer && !t.payee.startsWith('Pay,')) m.set(t.payee, t.cat && t.cat !== 'Split' ? t.cat : (m.get(t.payee) || '')); }); return m; }
+const needsCat = t => !t.expected && !t.cat;
+const todo = t => !t.expected && (t.fresh || !t.cat);
+function todoBanner() {
+  const real = TXNS.filter(t => !t.expected), nA = real.filter(t => t.fresh).length, nC = real.filter(needsCat).length;
+  if (!nA && !nC) return onlyTodo ? `<div class="todo done"><b>All caught up.</b><button class="btn ghost" data-go="todo">Show all transactions</button></div>` : '';
+  const parts = [];
+  if (nA) parts.push(`<b>${nA}</b> to approve`);
+  if (nC) parts.push(`<b>${nC}</b> to categorise`);
+  return `<div class="todo" role="status"><span>${parts.join(' and ')}.${nC ? ' A transaction needs a category before it can be approved.' : ''}</span>
+    <button class="btn ghost" data-go="todo">${onlyTodo ? 'Show all transactions' : 'Show only these'}</button></div>`;
+}
+function rows() {
+  /* Newest at the top. Not-cleared rows sit above everything settled whatever their date, expected rows above those.
+     The running total follows this order from the bottom up, so the top settled row is the cleared balance. */
+  const rank = t => t.expected ? 2 : t.state === 'u' ? 1 : 0;
+  let bal = OPENING;
+  return TXNS.map((t, i) => ({ t, i }))
+    .sort((a, b) => rank(a.t) - rank(b.t) || a.t.d.localeCompare(b.t.d) || a.i - b.i)
+    .map(r => { bal += r.t.amt; return { ...r, bal }; }).reverse()
+    .filter(r => inView(r.t) && (!onlyTodo || todo(r.t)) && (!query || (r.t.payee + ' ' + r.t.cat).toLowerCase().includes(query.toLowerCase())));
+}
+function selBar() {
+  if (!picked.size) return '';
+  const list = [...picked], net = list.reduce((s, t) => s + t.amt, 0), fresh = list.filter(t => t.fresh).length;
+  return `<div class="selbar" role="toolbar" aria-label="Actions for selected transactions"><b>${picked.size} selected</b><span>adds up to ${fmt(net)}</span>
+
+    <button class="btn ghost" data-bulk="clear">Mark cleared</button><button class="btn ghost" data-bulk="unclear">Mark not cleared</button>
+    <button class="btn ghost" data-bulk="category">Change category</button><button class="btn ghost" data-bulk="delete">Delete</button>
+    <button class="btn ghost" data-bulk="none">Clear selection</button></div>`;
+}
+function render() {
+  const keep = $('.reg .scroll') ? $('.reg .scroll').scrollTop : 0;
+  const rs = rows(), real = TXNS.filter(t => !t.expected);
+  const balance = OPENING + real.reduce((s, t) => s + t.amt, 0);
+  const cleared = OPENING + real.filter(t => t.state !== 'u').reduce((s, t) => s + t.amt, 0);
+  const visible = rs.filter(r => !r.t.expected), allPicked = visible.length && visible.every(r => picked.has(r.t));
+  const body = rs.map(({ t, i, bal }) => {
+    const pick = t.expected ? '' : `<input type="checkbox" data-pick="${i}" ${picked.has(t) ? 'checked' : ''} aria-label="Select ${esc(t.payee)}, ${fmt(t.amt)}">`;
+    const st = t.expected ? '' : `<button class="st ${t.state}" data-st="${i}" title="${STATE_NAME[t.state]}" aria-label="${STATE_NAME[t.state]}">${t.state === 'r' ? PADLOCK : '&#10003;'}</button>`;
+    let memo = t.flag ? `<span class="flag">${esc(t.flag)}</span>` : esc(t.memo || '');
+    if (t.fresh) memo = `<small>${t.cat ? 'From the bank, tick to approve' : 'From the bank, choose a category first'}</small> ${memo}`;
+    const cat = needsCat(t) ? `<select class="catpick" data-cat="${i}" aria-label="Category for ${esc(t.payee)}"><option value="">Choose a category</option>${CATS.map(c => `<option>${esc(c)}</option>`).join('')}</select>` : esc(t.cat);
+    let h = `<tr class="${t.expected ? 'expected' : ''}${t.fresh ? ' fresh' : ''}${picked.has(t) ? ' picked' : ''}${i === cur ? ' cur' : ''}" data-row="${i}">
+      <td>${pick}</td><td>${day(iso(t.d), { day: 'numeric', month: 'short' })}</td><td>${esc(t.payee)}</td><td>${cat}</td><td class="hide-s">${memo}</td>
+      <td class="num">${t.amt < 0 ? fmt(-t.amt) : ''}</td><td class="num">${t.amt > 0 ? fmt(t.amt) : ''}</td><td class="num hide-s">${fmt(bal)}</td><td>${st}</td></tr>`;
+    if (t.splits) h += t.splits.map(s => `<tr class="split"><td></td><td></td><td>${esc(s[0])}</td><td></td><td class="hide-s"></td><td class="num">${fmt(-s[1])}</td><td></td><td class="hide-s"></td><td></td></tr>`).join('');
+    return h;
+  }).join('');
+  const addRow = adding ? `<tr class="cur"><td></td><td>10 Dec</td><td><input type="text" id="np" list="payees" autocomplete="off" placeholder="Payee, start typing" aria-label="Payee"><datalist id="payees">${[...payees().keys()].map(p => `<option value="${esc(p)}">`).join('')}</datalist></td>
+    <td><input type="text" id="nc" list="cats" autocomplete="off" placeholder="Category" aria-label="Category"><datalist id="cats">${CATS.map(c => `<option value="${esc(c)}">`).join('')}</datalist></td><td class="hide-s"></td>
+    <td><input type="text" id="na" placeholder="0.00" aria-label="Amount out" inputmode="decimal"></td><td></td><td class="hide-s"><small>Enter saves, Esc cancels</small></td><td></td></tr>` : '';
+  $('#app').innerHTML = navHtml('Accounts') + `
+    <main class="shell side top"><aside class="pane accounts">${accountsHtml('everyday')}</aside>
+      <div class="col">
+      <header class="acct-head">
+        <div class="titlerow"><div><h1>Everyday</h1><small>Cash account. Last reconciled ${lastRec}</small></div>
+          <button class="btn blue" data-go="ask">Reconcile</button></div>
+        <div class="sum" aria-label="Cleared plus not cleared equals balance">
+          <div class="fact"><span>Cleared</span><b>${fmt(cleared)}</b></div><i>+</i>
+          <div class="fact"><span>Not cleared</span><b>${fmt(balance - cleared)}</b></div><i>=</i>
+          <div class="fact"><span>Balance</span><b>${fmt(balance)}</b></div></div>
+        <div class="toolrow"><button class="btn ic" data-go="add">${ICON.add}Add transaction</button>
+          <button class="btn ghost ic" data-go="undo" ${undoStack.length ? '' : 'disabled'} title="Undo, Ctrl+Z">${ICON.undo}Undo</button>
+          <button class="btn ghost ic" data-go="redo" ${redoStack.length ? '' : 'disabled'} title="Redo, Ctrl+Y">${ICON.redo}Redo</button>
+          <span class="right"><input id="q" type="search" placeholder="Search payee or category" value="${esc(query)}" aria-label="Search">
+            <span class="anchor"><button class="btn ghost ic" data-go="view" aria-expanded="${viewOpen}" aria-haspopup="dialog" title="${viewLabel()}">${ICON.filter}Filter${filtered() ? '<em class="dot" aria-label="filter is on"></em>' : ''}</button>${viewPanel()}</span>
+            <button class="btn ghost ic" data-act="import" title="Import a bank file">${ICON.import}Import</button></span></div>
+      </header>
+      ${recPanel()}<section class="pane reg">${todoBanner()}${selBar()}<div class="scroll"><table class="${view.showRun ? '' : 'no-run'} ${view.showNote ? '' : 'no-note'}">
+        <thead><tr><th><input type="checkbox" data-pick="all" ${allPicked ? 'checked' : ''} aria-label="Select all"></th><th>Date</th><th>Payee</th><th>Category</th><th class="hide-s">Note</th><th class="num">Out</th><th class="num">In</th><th class="num hide-s">Running total</th><th></th></tr></thead>
+        <tbody>${addRow}${body}</tbody></table></div>
+        <div class="keys"><span><span class="st u"></span>Entered, not at the bank yet</span><span><span class="st c">&#10003;</span>Cleared by the bank</span><span><span class="st r">${PADLOCK}</span>Reconciled</span><span>Bold rows came from the bank. Tick one to approve it; that clears it.</span></div>
+        <div class="keys"><span><kbd>&uarr;</kbd> <kbd>&darr;</kbd> move</span><span><kbd>Space</kbd> select</span><span><kbd>C</kbd> tick or untick</span><span><kbd>N</kbd> new transaction, payees are remembered</span><span><kbd>R</kbd> reconcile</span><span><kbd>Ctrl</kbd> <kbd>Z</kbd> undo</span>
+          <span><kbd>/</kbd> search</span><span><kbd>Esc</kbd> cancel</span><span>Shift-click a box to select a range. Grey italic rows are expected from bills and pay; their running total is a projection.</span></div></section></div></main>`;
+  $('.reg .scroll').scrollTop = adding ? 0 : keep;
+  if (adding) $('#np').focus();
+  if (rec === 'enter') $('#sb').focus();
+}
+function afterChange() { if (rec === 'dig' && bank === clearedBal()) { lockAll(); toast('Everyday is reconciled'); } }
+function toggle(i) {
+  const t = TXNS[i]; if (!t || t.expected) return;
+  if (t.state === 'r') return toast('Reconciled. Unlock it first to change it.');
+  if (t.state === 'u' && !t.cat) return toast('Choose a category first. It cannot be approved without one.');
+  remember();
+  t.state = t.state === 'u' ? 'c' : 'u'; if (t.state === 'c') t.fresh = false;
+  afterChange();
+}
+function approve(list) {
+  const todo = list.filter(t => t && t.fresh); if (!todo.length) return toast('Nothing here needs approving');
+  todo.forEach(t => { t.fresh = false; t.state = 'c'; });
+  toast(todo.length === 1 ? 'Approved and cleared' : `Approved and cleared ${todo.length}`); afterChange();
+}
+function pick(i, shift) {
+  const t = TXNS[i]; if (!t || t.expected) return;
+  if (shift && lastPick !== null) { const [a, b] = [Math.min(lastPick, i), Math.max(lastPick, i)]; for (let k = a; k <= b; k++) if (!TXNS[k].expected) picked.add(TXNS[k]); }
+  else picked.has(t) ? picked.delete(t) : picked.add(t);
+  lastPick = i;
+}
+function bulk(what) {
+  const list = [...picked];
+  if (what === 'none') picked.clear();
+  else if (what === 'approve') approve(list);
+  else if (what === 'clear' || what === 'unclear') {
+    const nocat = what === 'clear' ? list.filter(t => t.state === 'u' && !t.cat).length : 0;
+    const unlocked = list.filter(t => t.state !== 'r' && !(what === 'clear' && !t.cat)), skipped = list.length - unlocked.length - nocat;
+    remember(); unlocked.forEach(t => { t.state = what === 'clear' ? 'c' : 'u'; if (what === 'clear') t.fresh = false; });
+    toast(`${unlocked.length} marked ${what === 'clear' ? 'cleared' : 'not cleared'}${skipped ? `, ${skipped} reconciled left alone` : ''}${nocat ? `, ${nocat} still need a category` : ''}`); afterChange();
+  } else toast('Not built in the mock-up');
+}
+function saveNew() {
+  const cents = Math.round(parseFloat($('#na').value || '0') * 100);
+  if (!$('#np').value || !cents) return toast('Enter a payee and an amount');
+  const at = TXNS.findIndex(t => t.expected);
+  remember();
+  TXNS.splice(at, 0, { d: '2026-12-10', payee: $('#np').value, cat: $('#nc').value, amt: -cents, state: 'u' });
+  cur = at; adding = false; toast('Saved');
+}
+document.addEventListener('click', e => {
+  if (viewOpen && !e.target.closest('.anchor')) { viewOpen = false; render(); return; }
+  const s = e.target.closest('[data-st]'), r = e.target.closest('[data-row]'), a = e.target.closest('[data-act]'), g = e.target.closest('[data-go]');
+  const p = e.target.closest('[data-pick]'), ap = e.target.closest('[data-approve]'), bk = e.target.closest('[data-bulk]');
+  if (g) {
+    const go = g.dataset.go;
+    if (go === 'yes' || go === 'lock') { remember(); lockAll(); toast('Everyday is reconciled'); }
+    else if (go === 'todo') onlyTodo = !onlyTodo;
+    else if (go === 'view') viewOpen = !viewOpen;
+    else if (go === 'add') adding = true;
+    else if (go === 'undo') restore(undoStack, redoStack, 'Undo');
+    else if (go === 'redo') restore(redoStack, undoStack, 'Redo');
+    else if (go.startsWith('range:')) view.range = go.slice(6);
+    else if (go === 'ask') rec = 'ask';
+    else if (go === 'no') rec = 'enter';
+    else if (go === 'close') { rec = null; bank = null; }
+    else if (go === 'compare') compare();
+    else if (go === 'balance') { remember(); const at = TXNS.findIndex(t => t.expected); TXNS.splice(at, 0, { d: '2026-12-10', payee: 'Balancing transaction', cat: 'Unallocated', amt: bank - clearedBal(), state: 'c' }); lockAll(); toast('Balanced and reconciled'); }
+    return render();
+  }
+  if (bk) { bulk(bk.dataset.bulk); return render(); }
+  if (a) return toast('Not built in the mock-up');
+  if (p && p.dataset.pick === 'all') { const vis = rows().filter(x => !x.t.expected); const all = vis.every(x => picked.has(x.t)); vis.forEach(x => all ? picked.delete(x.t) : picked.add(x.t)); return render(); }
+  if (e.target.closest('select,[data-view]')) return;
+  if (r) cur = +r.dataset.row;
+  if (p) pick(+p.dataset.pick, e.shiftKey);
+  else if (ap) approve([TXNS[+ap.dataset.approve]]);
+  else if (s) toggle(+s.dataset.st);
+  if (p || ap || s || r) render();
+});
+document.addEventListener('change', e => { const v = e.target.closest('[data-view]'); if (!v) return;
+  const k = v.dataset.view; if (v.type === 'checkbox') view[k] = v.checked; else if (v.value) { view[k] = v.value; view.range = 'custom'; if (view.from > view.to) view[k === 'from' ? 'to' : 'from'] = v.value; }
+  render(); });
+document.addEventListener('change', e => { const c = e.target.closest('[data-cat]'); if (c && c.value) { const t = TXNS[+c.dataset.cat]; remember(); t.cat = c.value; toast(t.payee + ' is now ' + c.value); render(); } });
+document.addEventListener('input', e => { if (e.target.id === 'np') { const c = payees().get(e.target.value); if (c) { $('#nc').value = c; $('#na').focus(); } } });
+document.addEventListener('input', e => { if (e.target.id === 'q') { query = e.target.value; render(); const q = $('#q'); q.focus(); q.setSelectionRange(query.length, query.length); } });
+document.addEventListener('keydown', e => {
+  const typing = e.target.matches('input[type=text],input[type=search],input[type=month],#sb,select');
+  if (e.key === 'Escape' && viewOpen) { viewOpen = false; render(); return; }
+  if (e.key === 'Escape') { adding = false; query = ''; picked.clear(); render(); return; }
+  if (adding && e.key === 'Enter') { saveNew(); render(); return; }
+  if (e.key === 'Enter' && e.target.id === 'sb') { compare(); render(); return; }
+  if (typing) return;
+  if (e.ctrlKey || e.metaKey || e.altKey) {
+    const z = e.key.toLowerCase();
+    if (z === 'z' && !e.shiftKey) restore(undoStack, redoStack, 'Undo'); else if (z === 'y' || (z === 'z' && e.shiftKey)) restore(redoStack, undoStack, 'Redo'); else return;
+    e.preventDefault(); return render();
+  }
+  const ids = rows().map(r => r.i), at = ids.indexOf(cur), k = e.key.toLowerCase();
+  if (e.key === 'ArrowDown') cur = ids[Math.min(ids.length - 1, at + 1)];
+  else if (e.key === 'ArrowUp') cur = ids[Math.max(0, at - 1)];
+  else if (e.key === ' ') pick(cur, e.shiftKey);
+  else if (k === 'a') approve(picked.size ? [...picked] : [TXNS[cur]]);
+  else if (k === 'c') toggle(cur);
+  else if (k === 'n') adding = true;
+  else if (k === 'r') rec = rec || 'ask';
+  else if (e.key === '/') { e.preventDefault(); $('#q').focus(); return; }
+  else return;
+  e.preventDefault(); render();
+});
+render();
+</script>
+</body>
+</html>

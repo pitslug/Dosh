@@ -1,0 +1,16 @@
+bin/
+obj/
+node_modules/
+dist/
+.vs/
+*.user
+.env
+.env.*
+!.env.example
+TestResults/
+coverage/
+*.ofx
+*.qfx
+*.qif
+samples/
+secrets/

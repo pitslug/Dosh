@@ -67,6 +67,8 @@ In:
 8. Scale toggle with Plan and Now modes
 9. Import: YNAB data, and bank export files (CSV and OFX)
 10. Responsive layout, usable in a phone browser
+11. Budgeting forward into future months, and the funded-ahead measure (5.4)
+12. Nested categories (5.4)
 
 Out of v1 (see section 11): native apps, offline entry queue, live bank feeds, cash-flow timeline, net worth screens, reports, rules, shares.
 
@@ -81,17 +83,43 @@ Every account has a **kind**, not just an on/off budget flag:
 - `loan` (mortgage, personal loan): debt account with a payment category
 - `property`, `super`, `investment`: tracking only, schema hooks for later
 
+Decided with the owner, 30 November 2026, from the mock-up:
+
+- **Side panel grouping.** Accounts are grouped as Cash, Credit cards, Loans, Tracking and Closed, each group with its total and collapsible. Property, super and investment accounts all sit under Tracking. Closed is collapsed by default.
+- **Adding an account** asks for a name, a kind, and an opening figure with an "as at" date. For budget accounts the opening figure is saved as a starting transaction, so the no-stored-balance invariant holds. For tracking accounts it is the first entry in the valuation series (section 10).
+- A credit card or loan creates its system-owned payment category when the account is added. A loan also captures rate, repayment amount, how often, next repayment date and an optional linked offset account. Changing the rate adds to the rate history from a given date; it never rewrites earlier repayments.
+- **Editing.** The name and loan terms can change. The kind cannot change once the account has transactions. The balance is not editable; the fix for a wrong balance is to reconcile.
+- **Closing, not deleting.** An account with history is closed and hidden, never deleted. It can only be closed at a zero balance and can be reopened.
+
 ### 5.2 Transactions
 
 - Date, amount in cents, payee, category, memo, cleared state
 - Splits across categories
 - Transfers between accounts as a linked pair
-- States: uncleared, cleared, reconciled
+- States: uncleared, cleared, reconciled. Each has its own symbol in the register (owner, 29 November 2026): an empty grey circle for entered but not yet at the bank, a green tick in a green circle outline for cleared by the bank, a green padlock in the same circle for reconciled. Dosh's own symbols, not YNAB's letter-in-a-circle. An uncleared transaction is never reconciled.
 - An `import_id` used for de-duplication (section 8)
+- **Register layout** (owner, 29 November 2026): the left-hand column is a selection box, so any number of transactions can be selected whatever their state and acted on together (approve, mark cleared or not cleared, change category, delete). The state symbol sits at the right-hand end of the row, after the running total. Bulk actions never change a reconciled transaction without an unlock.
+- **Filter on the register** (owner, 30 November 2026), a floating window opened from a Filter button: date range presets (this month, last month, last 3 months, this year, last year, all dates) plus a custom from and to month; toggles to show or hide reconciled transactions, the running total and the notes column. Changes apply straight away, and the choice is remembered per account. The running total stays the true account balance whatever is filtered out.
+- **Account page layout** (owner, 30 November 2026): the accounts side panel runs from the top of the page, with the account name beside it. Reconcile sits top right, above the figures, in dark blue. The three figures read as a sum, cleared plus not cleared equals balance. Below them, Add transaction, Undo and Redo on the left; Search, Filter and Import on the right (short labels with icons).
+- **Undo and redo** (owner, 30 November 2026) on the account page, by button and Ctrl+Z / Ctrl+Y, covering every change to transactions including a reconcile. Because the server is authoritative (A1), each change the API accepts must be reversible by a compensating change the client can send; undo history lasts for the session.
+- **Remembered payees** (owner, 30 November 2026): every payee used before is offered as the user types (typing "Woo" offers Woolworths), and choosing one fills in the category it last had. Payees are their own table, not free text on the transaction.
+- **Default order** (owner, 29 November 2026): newest at the top. Uncleared transactions always sit above cleared and reconciled ones, whatever their date. Expected rows from bills and pay sit above those. The running total follows the displayed order from the bottom up, so the top settled row shows the cleared balance and the top uncleared row shows the account balance.
+- **Approving.** A transaction that arrives from the bank (import, and later the feeder) waits for approval. Approving it marks it cleared. There is no separate approve button: clicking the row's tick approves and clears in one action. **A transaction cannot be approved without a category** (owner, 30 November 2026); the same holds for bulk actions, which skip uncategorised rows and say so. The account page shows a banner counting transactions to approve and to categorise, with a filter to show only those. A transaction typed in by hand has nothing to approve and is cleared by hand or by matching an import. Confirmed by the owner.
+- The account register shows a **running total** column (owner, 29 November 2026): the account balance after each transaction, derived, never stored. On expected rows from bills and pay it continues as a projection.
 
 ### 5.3 Reconciliation
 
-Enter the statement balance, tick off cleared transactions, lock them as reconciled. If the cleared balance and statement balance differ, offer an adjustment transaction. Reconciled transactions need a deliberate action to edit.
+Flow decided by the owner, 29 November 2026 (he likes how his current app does it; the behaviour is kept, the wording and look are Dosh's own):
+
+1. Hit reconcile. Dosh shows the cleared balance and asks whether the bank shows the same.
+2. Yes: every cleared transaction is locked as reconciled. Done in one click.
+3. No: enter the bank's balance. Dosh shows the difference, and the user either goes looking (ticking and unticking transactions, with the difference updating live) or adds a balancing transaction for the difference.
+
+Reconciling is something done to the **account**, not to transactions (owner, 29 November 2026). If the balance agrees, the account is reconciled and everything behind that balance is settled in one go; the user is never asked to lock transactions. As soon as the cleared balance equals the bank's figure, including part-way through going looking, the account is reconciled without a further confirmation. Transactions the bank has not shown yet (uncleared) are not part of the agreed balance and stay open. A reconciled transaction is marked with a small green padlock in the same style as the cleared tick.
+
+Reconcile has no page of its own (owner, 29 November 2026). It runs as a panel on the account page, above the register, so "going looking" happens in the same list the user already works in.
+
+Reconciled transactions need a deliberate action to edit.
 
 ### 5.4 Budget
 
@@ -99,7 +127,14 @@ Enter the statement balance, tick off cleared transactions, lock them as reconci
 - Assign money per category per month
 - Available = carried over + assigned + activity; rolls into the next month
 - One prominent figure for money not yet assigned
+- **Type a sum into the allocated amount** (owner, 29 November 2026, "crucial"): click the allocated figure and type `+23.15` to add to what is there, `-10` to take away, or a plain amount to replace it. Parsed to integer cents, no floating point.
 - Overspending behaviour must be defined and tested explicitly (cash overspending versus credit overspending)
+
+Added by the owner, 29 November 2026:
+
+- **Budgeting forward.** Money can be assigned to future months. Required, not optional (see 6.4 for why the owner's pay needs it).
+- **Funded-ahead measure.** A headline figure answering "with the cash I have, how many weeks forward from today am I covered?" It walks forward week by week through bills and targets until the money runs out. The owner regards this as an important measure, so it moves into v1 from the "days-of-buffer" idea in section 11. Exact definition to be settled when the engine is designed.
+- **Nested categories.** A category can hold line items, for example a "Utilities" category under a "Bills" group containing electricity, gas and water. Shape confirmed by the owner from the mock-ups: three levels at most (group, category, line item); money is allocated and spent at the lowest level only; a parent shows the sum of its children and can be collapsed.
 
 ### 5.5 Credit cards
 
@@ -140,6 +175,13 @@ Bills and pay both use one recurrence engine. A rule is a **base pattern plus a 
 
 The offset is a hard requirement. Standard calendar recurrence rules cannot express the owner's pay day on their own.
 
+The engine should cover every common pay and bill pattern, not just the owner's (owner, 29 November 2026): weekly, fortnightly, every four weeks, same day every month, last day of the month, twice a month, and offset rules like the owner's.
+
+Proposed additions, not yet confirmed by the owner:
+
+- **Last day of the month** as its own pattern, and "monthly on day N" clamps to the last day in shorter months (the 31st becomes the 30th or 28th).
+- **Weekend adjustment:** an optional rule per schedule to move a date that lands on a weekend to the previous or next weekday. Common for Australian salaries and direct debits. Public holidays are out of scope for v1.
+
 Required test cases:
 
 - **"The Wednesday after the last Friday of the month"** = last Friday of the month, plus 5 days. This sometimes lands in the following calendar month (last Friday 27 November 2026 gives Wednesday 2 December 2026). Gaps between pays are 4 or 5 weeks.
@@ -156,11 +198,18 @@ From a bill the app derives:
 1. **The set-aside.** Amount still needed divided by months remaining until due, so a six-monthly bill is fully funded on time. The first cycle catches up from whatever is already available; after that the set-aside is steady.
 2. **An expected transaction.** Matched to the real transaction when it is entered or imported. Flag it if the amount differs or it does not arrive.
 
+Refinement accepted by the owner, 29 November 2026: "divided by months remaining" only works for bills on a cycle longer than a month. The rule for any month should be:
+
+- Bills due this month (weekly, fortnightly, monthly): the need is the sum of the occurrences that fall in the month. A fortnightly bill needs two payments in most months and three in some.
+- Bills on a longer cycle: (amount less what is already available) divided by the number of months up to and including the due month.
+
 Example the owner gave: a streaming subscription on the 14th of every month for a fixed amount, and council rates every six months for a larger amount, with the app working out the monthly set-aside so the money is there in time.
 
 ### 6.3 Pay
 
 An income schedule mirrors a bill: source, amount, recurrence, next date. It produces expected income transactions and feeds Now mode (section 7) and the later cash-flow timeline.
+
+Pay setup (owner, 29 November 2026): a household has any number of income streams, each with its own schedule. Setting one up asks who or what the source is, how much, and how often, using the patterns in 6.1. The owner's household has two: one fortnightly, one on the Wednesday after the last Friday of the month.
 
 ### 6.4 Targets
 
@@ -168,7 +217,15 @@ An income schedule mirrors a bill: source, amount, recurrence, next date. It pro
 - A simple monthly target remains for categories that are not bills
 - **Weekly targets:** a category can be set per week, and the app works out how many weeks the current period holds, so a five-week stretch needs more than a four-week one
 
-Open design question: how to count weeks in a calendar month. Recommended: count occurrences of a nominated weekday in the month (gives 4 or 5), since that matches a weekly shop. Alternative: days in month divided by 7. Confirm with the owner.
+**Decided (owner, 29 November 2026): how to count weeks in a calendar month.**
+
+- Weeks are always whole numbers (4 or 5), never a fraction. Days in month divided by 7 is rejected.
+- The count is the number of occurrences of one nominated weekday in the calendar month.
+- The weekday is a single budget-wide setting, not per category. A weekly target is not tied to a shopping day; it is an amount per week multiplied by the number of weeks in the period (400 per week needs 1,600 in a four-week month and 2,000 in a five-week month).
+- The owner's setting is Friday. With his pay rule (6.1), the number of Fridays in a month equals the number of weeks between the pay that funds that month and the next pay. Example: pay on 2 December 2026, December has 4 Fridays, next pay 30 December (4 weeks). January 2027 has 5 Fridays, next pay 3 February (5 weeks).
+- The owner regards this as an edge case specific to his pay rule. Other households just pick a weekday; the default should be sensible without configuration.
+
+Consequence to design for: the owner's pay lands anywhere from the 27th to the 5th, so the pay that funds a month is often dated in the previous calendar month (30 December funds January). The budget must allow money to be assigned to a future month.
 
 ### 6.5 Why this exists
 
@@ -215,6 +272,10 @@ The owner currently uses a paid feeder service to push Australian bank transacti
 - **Clickable mock-ups come first.** Before engine work, build clickable mock-ups with fake data of the three screens that carry the app: budget, account register, reconcile. Offer two or three genuinely different layout directions for the budget page and let the owner choose.
 - The mock-ups must show the Dosh-specific features: bills and pay, the scale toggle, Plan and Now modes.
 
+**Side panel from the top** (owner, 30 November 2026): on both the budget and account pages the accounts side panel starts directly under the navigation bar, and the page's headline figures and controls sit beside it, not above it. The accounts panel shows on all three budget layouts.
+
+**Fixed frame** (owner, 30 November 2026): the page itself never scrolls on a desktop-width screen. On the account page only the transaction list scrolls; the header, figures, toolbar and banner stay put. On the budget page only the budget frame scrolls; the headline figures and controls stay put. The side panels scroll on their own if they are too tall. Scroll position is kept when a row is changed. Phone-width screens scroll normally.
+
 Qualities worth having (ideas, not designs to copy):
 
 - One unmissable figure for unassigned money
@@ -222,7 +283,34 @@ Qualities worth having (ideas, not designs to copy):
 - A side panel that explains the selected category
 - A register that can be driven entirely from the keyboard
 
-Not yet gathered: the owner's specific likes and annoyances with his current budget page. Ask for three likes and two annoyances before the mock-ups.
+Gathered from the owner, 29 November 2026:
+
+- Likes the current budget page overall: categories in a list, available cash readable at a glance.
+- Likes seeing the accounts and their balances in a side panel.
+- Wants nested line items inside a category (5.4), which his current app cannot do.
+- No specific annoyances given beyond the pay-cycle problem in 6.5.
+
+### 9.1 Dosh's names
+
+Decided with the owner, 29 November 2026. Labels live in one place in the client so they can change.
+
+| Concept | Dosh's name | Status |
+|---|---|---|
+| Money not yet given a job | **Unallocated** (verb: allocate) | Owner offered "Unassigned" or "Unallocated"; Unallocated chosen as further from YNAB's wording |
+| Budget lines | **Categories** | Decided |
+| How much a category needs | **Needed** | Decided. "Budget" was rejected because it already means the whole page and reads as the amount allocated; "Target" is a YNAB product term (ground rule 2). Sections of this brief written earlier still say "target"; in the UI it is "Needed". |
+
+### 9.2 Budget layouts
+
+Decided by the owner, 29 November 2026, after seeing the mock-ups in `mockups/`: **all three budget layouts ship**, as switchable views over the same data.
+
+- **List:** accounts on the left, nested categories in a table, an explain panel on the right.
+- **Runway:** time across the page, showing how far ahead each category is funded, where bills and pays land, and the funded-ahead line.
+- **Board:** categories as tiles with a strip of upcoming pays and bills. Also the phone layout.
+
+Build order within step 5 of section 13: List first, since it is the daily screen and the one needed for the parallel-run month; Board second, because the phone layout is in v1 scope; Runway third. All three share one data contract from the API and one explain panel, so the engine and API must return per-period figures (needed for Runway), not just a month total.
+
+The reconcile mock-up was reworked to the ask-first flow in 5.3.
 
 ## 10. Data model hooks for later
 
@@ -242,7 +330,12 @@ In rough priority order:
 4. Net worth: super performance, mortgage and home equity, LVR tracking
 5. Mortgage projections. The owner has an existing payoff and LVR model from earlier work (a simulation with extra repayments, annual step-ups, lump sums, redraws and property growth). Port it as a projection panel on the loan account, fed by real balances.
 6. Shares. Needs a price feed. Until then, a portfolio is one manually valued account.
-7. Reports, rules, a days-of-buffer measure
+7. Reports (the owner expects these to sit in the top navigation bar beside Budget and Accounts), rules (the days-of-buffer idea moved into v1 as the funded-ahead measure, 5.4)
+
+Flagged by the owner on 30 November 2026 as needing design later, not in the v1 mock-ups:
+
+- **A different account page for loans.** The transaction register suits cash and card accounts. A mortgage needs its own treatment: balance over time, interest versus principal per repayment, rate history, the linked offset and its effect, and later the projections in item 5. In v1 a loan uses the standard register; the schema already stores the loan terms this page will need (5.6).
+- **A bank link method.** How an account gets connected to a source of bank transactions: which feeder or aggregator, how an account is matched to it, where its credentials live (never in the repo, never returned by the API), how often it pulls, and what the user sees when a link breaks. Everything it brings in goes through the ingest API (A3) and waits for approval (5.2). Constrained by 8.4: no home-built bank feed.
 
 Also worth a look before designing net worth: an existing Australian product called Bickie covers super, offset accounts, property and shares.
 
@@ -274,9 +367,14 @@ Things that must never be broken. Carry these into AGENTS.md.
 
 ## 14. Open questions for the owner
 
-1. How to count weeks in a month for weekly targets (6.4)
-2. Three likes and two annoyances about the current budget page (section 9)
-3. Sample export files from both banks (8.3)
-4. Dosh's own names for its core concepts (the unassigned-money figure, categories, targets)
+1. ~~How to count weeks in a month for weekly targets (6.4)~~ Answered 29 November 2026, recorded in 6.4
+2. ~~Three likes and two annoyances about the current budget page (section 9)~~ Answered 29 November 2026, recorded in section 9
+3. Sample export files from both banks (8.3). Deferred to the bank import step (build order step 7); files stay outside the repo.
+4. ~~Dosh's own names for its core concepts~~ Answered, recorded in 9.1
+5. ~~Nested categories~~ Confirmed, three levels (5.4)
+6. Weekend adjustment and last-day-of-month recurrence patterns (6.1). Proposed, awaiting the owner.
+7. ~~The refined set-aside rule for bills~~ Accepted (6.2)
+8. ~~Budget layout direction~~ All three ship (9.2)
+9. ~~The reconcile screen~~ Answered: ask-first flow, recorded in 5.3
 
 Settled: the repo is private. The owner does not want any financial data reaching a public repo. The no-real-data invariant in section 12 applies anyway, because making the repo public later would publish its entire history.

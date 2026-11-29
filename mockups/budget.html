@@ -1,0 +1,232 @@
+<!doctype html>
+<html lang="en-AU">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Budget mock-up</title>
+<link rel="stylesheet" href="assets/dosh.css">
+</head>
+<body class="app">
+<div id="app"></div>
+<script src="assets/common.js"></script>
+<script>
+const DIRS = [['a', 'List'], ['b', 'Runway'], ['c', 'Board']];
+let dir = (location.hash || '#a').slice(1);
+if (!DIRS.some(d => d[0] === dir)) dir = 'a';
+const per = () => ({ week: 'week', fortnight: 'fortnight', month: 'month', year: 'year' }[state.scale]);
+
+/* ---------- shared parts ---------- */
+function headline() {
+  const u = state.unallocated, cls = u === 0 ? 'zero' : u < 0 ? 'negv' : 'pos';
+  const next = PAYS.slice().sort((a, b) => a.next.localeCompare(b.next))[0];
+  return `<section class="headline">
+    <div class="unalloc ${cls}"><span>${LABELS.unallocated}</span><b>${fmt(u)}</b></div>
+    <div class="fact"><span>Funded ahead</span><b>${FUNDED_WEEKS} weeks</b><span>to ${day(fundedUntil())}</span></div>
+    <div class="fact hide-s"><span>Next pay</span><b>${fmt(next.amount, true)}</b><span>${esc(next.who)}, ${day(iso(next.next))}</span></div>
+    <div class="controls">
+      ${segHtml('dir', DIRS, dir)}
+      ${segHtml('scale', [['week', 'Week'], ['fortnight', 'Fortnight'], ['month', 'Month'], ['year', 'Year']], state.scale)}
+      <span class="seg mode" role="group" aria-label="mode">
+        <button data-mode="now" aria-pressed="${state.mode === 'now'}">Now</button>
+        <button data-mode="plan" aria-pressed="${state.mode === 'plan'}">Plan</button></span>
+    </div></section>`;
+}
+function modebar() {
+  if (state.mode === 'now') {
+    const extra = state.scale === 'year' ? 'The whole year at each item’s real cadence.'
+      : `December has ${WEEKS_IN_MONTH} Fridays, so weekly categories need ${WEEKS_IN_MONTH} weeks of money. ${WEEKS_TO_PAY} weeks until Alex is paid.`;
+    return `<p class="modebar"><b>Now: actual figures.</b> ${PERIOD_LABEL[state.scale]}. ${extra}</p>`;
+  }
+  const inc = planIncome(state.scale), cost = planCosts(state.scale);
+  return `<p class="modebar"><b>Plan: averaged figures.</b> A year of pay and costs divided by ${DIVISOR[state.scale]}.
+    Pay ${fmt(inc, true)}, costs ${fmt(cost, true)}, left over <b>${fmt(inc - cost, true)}</b> a ${per()}. No real ${per()} looks exactly like this.</p>`;
+}
+function why(it) {
+  if (it.children) return `Adds up its ${it.children.length} line items. Money is allocated to the line items, not here.`;
+  if (it.note) return it.note;
+  if (it.kind === 'weekly') return `${fmt(it.perWeek, true)} a week × ${WEEKS_IN_MONTH} Fridays in December = ${fmt(it.perWeek * WEEKS_IN_MONTH, true)}. January has 5 Fridays, so it will need ${fmt(it.perWeek * 5, true)}.`;
+  if (it.kind === 'bill' && it.everyMonths > 1) return `${fmt(it.amount)} is due ${day(iso(it.due), { day: 'numeric', month: 'long', year: 'numeric' })}. ${fmt(it.available)} is already set aside, so ${fmt(it.need)} a month gets it there on time.`;
+  if (it.kind === 'bill') return `One payment of ${fmt(it.amount)} falls in December.`;
+  return `A flat ${fmt(it.perMonth, true)} every month.`;
+}
+const canAlloc = it => !it.children && !(it.kind === 'system' && !it.perMonth);
+function allocCell(it, where) {
+  const key = where + ':' + it.id;
+  if (!canAlloc(it)) return fmt(it.children ? figures(it).monthAllocated : it.allocated);
+  if (state.editing === key) return `<input class="alloc" data-commit="${it.id}" value="${(it.allocated / 100).toFixed(2)}" inputmode="decimal" aria-label="${LABELS.allocated} for ${esc(it.name)}. Type +23.15 to add to it.">`;
+  return `<button class="edit" data-edit="${key}" title="Click, then type +23.15 to add to it">${fmt(it.allocated)}</button>`;
+}
+function commit(input) {
+  const it = find(input.dataset.commit), v = applyEntry(input.value, it.allocated);
+  state.editing = null;
+  if (v === null) return toast('Could not read that amount');
+  const delta = v - it.allocated; if (!delta) return;
+  it.allocated = v; it.available += delta; state.unallocated -= delta;
+  toast(`${it.name}: ${delta > 0 ? 'added ' + fmt(delta) : 'took back ' + fmt(-delta)}, now ${fmt(v)}`);
+}
+function detail() {
+  const it = find(state.sel) || find('groceries'), f = figures(it), st = status(it);
+  const perWeek = it.kind === 'weekly' && f.available > 0 ? `<dt>A week until pay (${WEEKS_TO_PAY} weeks)</dt><dd>${fmt(Math.floor(f.available / WEEKS_TO_PAY))}</dd>` : '';
+  const txns = { groceries: [['Sat 5 Dec', 'Harvest Lane Grocer', 21840], ['Tue 8 Dec', 'Corner Fruit Shop', 3460], ['Wed 9 Dec', 'Harvest Lane Grocer', 17980]],
+    eating: [['Fri 4 Dec', 'Saltbush Kitchen', 14200], ['Sun 6 Dec', 'Pier Fish and Chips', 5850], ['Wed 9 Dec', 'Laneway Dumplings', 16500]] }[it.id] || [];
+  return `<aside class="pane pad detail" aria-live="polite">
+    <h2>${esc(it.name)}</h2>
+    <p class="sub">${cadence(it)}${it.due ? '. ' + dueText(it) : ''}</p>
+    <span class="pill ${st}" style="text-align:left">${STATUS_TEXT[st]}</span>
+    <div class="pair">
+      <div class="n"><small>Now, this ${per()}</small><b>${fmt(f.need, true)}</b><small>actual</small></div>
+      <div class="p"><small>Plan, a ${per()}</small><b>${fmt(f.plan, true)}</b><small>averaged</small></div>
+    </div>
+    <p class="why">${why(it)}</p>
+    <dl><dt>${LABELS.allocated} in December${canAlloc(it) ? '<small class="hint" style="margin-top:0">Click it and type +23.15 to add</small>' : ''}</dt><dd>${allocCell(it, 'detail')}</dd>
+      <dt>${LABELS.needed} in December</dt><dd>${fmt(f.monthNeed)}</dd>
+      <dt>${LABELS.available} now</dt><dd class="${f.available < 0 ? 'neg' : ''}">${fmt(f.available)}</dd>${perWeek}
+      <dt>Funded for</dt><dd>${Math.min(...leaves(it).map(l => l.cover))} weeks</dd></dl>
+    ${txns.length ? `<h3 style="font-size:14px">Latest spending</h3><ul class="mini">${txns.map(t => `<li><span>${t[0]}, ${t[1]}</span><span>${fmt(t[2])}</span></li>`).join('')}</ul>` : ''}
+    <div class="btnrow">
+      <button class="btn ghost" data-act="move">Move money</button>
+      <button class="btn ghost" data-act="edit">Edit schedule</button></div>
+  </aside>`;
+}
+
+/* ---------- A: list ---------- */
+function rowA(it, child) {
+  const f = figures(it), st = status(it), kids = it.children;
+  const twist = kids ? `<button class="twist" data-twist="${it.id}" aria-expanded="${!!state.open[it.id]}" aria-label="Show line items">${state.open[it.id] ? '▾' : '▸'}</button>` : '';
+  const cols = state.mode === 'now'
+    ? `<td class="num">${fmt(f.need)}</td><td class="num hide-s">${state.scale === 'month' ? allocCell(it, 'row') : fmt(f.allocated)}</td><td class="num hide-s">${fmt(f.spent)}</td>`
+    : `<td class="num">${fmt(f.plan)}</td><td class="num hide-s">${(f.plan / planIncome(state.scale) * 100).toFixed(1)}%</td>`;
+  let h = `<tr class="row${child ? ' child' : ''}${state.sel === it.id ? ' sel' : ''}" data-sel="${it.id}" tabindex="0">
+    <td class="name">${twist}${esc(it.name)}<small>${cadence(it)}${it.due ? ', ' + dueText(it).replace(/^./, c => c.toLowerCase()) : ''}</small></td>${cols}
+    <td class="num"><span class="pill ${st}">${fmt(f.available)}</span></td></tr>`;
+  if (kids && state.open[it.id]) h += kids.map(k => rowA(k, true)).join('');
+  return h;
+}
+function viewA() {
+  const head = state.mode === 'now'
+    ? `<th class="num">${LABELS.needed}</th><th class="num hide-s">${LABELS.allocated}</th><th class="num hide-s">${LABELS.spent}</th><th class="num">${LABELS.available}</th>`
+    : `<th class="num">Averaged cost a ${per()}</th><th class="num hide-s">Share of pay</th><th class="num">${LABELS.available} <span class="tag now">actual</span></th>`;
+  const body = GROUPS.map(g => {
+    const t = figures({ children: g.items });
+    const tot = state.mode === 'now'
+      ? `<td class="num">${fmt(t.need)}</td><td class="num hide-s">${fmt(t.allocated)}</td><td class="num hide-s">${fmt(t.spent)}</td>`
+      : `<td class="num">${fmt(t.plan)}</td><td class="num hide-s">${(t.plan / planIncome(state.scale) * 100).toFixed(1)}%</td>`;
+    return `<tr class="group"><td>${esc(g.name)}</td>${tot}<td class="num">${fmt(t.available)}</td></tr>` + g.items.map(i => rowA(i)).join('');
+  }).join('');
+  return `<div class="inner">
+    <section class="pane" style="overflow:auto"><table><thead><tr><th>Category</th>${head}</tr></thead><tbody>${body}</tbody></table></section>${detail()}</div>`;
+}
+
+/* ---------- B: runway ---------- */
+function periods() {
+  const out = [], s = state.scale;
+  if (s === 'week' || s === 'fortnight') {
+    const step = s === 'week' ? 7 : 14, n = s === 'week' ? 8 : 6;
+    for (let i = 0; i < n; i++) { const a = addDays(new Date(2026, 11, 7), i * step); out.push({ start: a, end: addDays(a, step), label: day(a, { day: 'numeric', month: 'short' }) }); }
+  } else {
+    const n = s === 'month' ? 6 : 12;
+    for (let i = 0; i < n; i++) { const a = new Date(2026, 11 + i, 1); out.push({ start: a, end: new Date(2026, 12 + i, 1), label: day(a, { month: 'short', year: '2-digit' }) }); }
+  }
+  return out;
+}
+const colScale = () => state.scale === 'year' ? 'month' : state.scale;
+const inP = (d, p) => d >= p.start && d < p.end;
+function fridays(p) { let n = 0; for (let d = p.start; d < p.end; d = addDays(d, 1)) if (d.getDay() === 5) n++; return n; }
+function dues(it) { if (!it.due) return []; const o = [], step = it.everyMonths || 1; for (let i = 0; i < 24; i++) o.push(addMonths(iso(it.due), i * step)); return o; }
+function cellB(it, p) {
+  const ls = leaves(it);
+  if (state.mode === 'plan') return `<td class="cell full"><i>${fmt(ls.reduce((t, l) => t + planNeed(l, colScale()), 0), true)}</i></td>`;
+  let amt = 0, due = false;
+  for (const l of ls) {
+    if (l.kind === 'weekly') amt += l.perWeek * fridays(p);
+    else if (l.due) { const n = dues(l).filter(d => inP(d, p)).length; if (n) { due = true; amt += n * (l.amount || l.perMonth); } }
+    else if (l.perMonth) { for (let d = p.start; d < p.end; d = addDays(d, 1)) if (d.getDate() === 1 || +d === +new Date(2026, 11, 7)) { amt += l.perMonth; break; } }
+  }
+  const cover = addDays(TODAY, Math.min(...ls.map(l => l.cover)) * 7), full = addDays(p.end, -1) <= cover || (p.start <= TODAY && cover > TODAY);
+  return `<td class="cell${full ? ' full' : ''}${due ? ' due' : ''}${due && !full ? (p.start <= fundedUntil() ? ' gap' : ' later') : ''}"><i>${amt ? fmt(amt, true) : '&nbsp;'}</i></td>`;
+}
+function rowB(it, ps, child) {
+  const f = figures(it), st = status(it), kids = it.children;
+  const twist = kids ? `<button class="twist" data-twist="${it.id}" aria-expanded="${!!state.open[it.id]}" aria-label="Show line items">${state.open[it.id] ? '▾' : '▸'}</button>` : '';
+  let h = `<tr class="row${child ? ' child' : ''}${state.sel === it.id ? ' sel' : ''}" data-sel="${it.id}" tabindex="0"><td class="name">${twist}${esc(it.name)}</td>
+    <td class="num"><span class="pill ${st}">${fmt(f.available, true)}</span></td>${ps.map(p => cellB(it, p)).join('')}</tr>`;
+  if (kids && state.open[it.id]) h += kids.map(k => rowB(k, ps, true)).join('');
+  return h;
+}
+function viewB() {
+  const ps = periods(), edge = fundedUntil();
+  const head = ps.map(p => {
+    const pays = PAYS.filter(pay => pay.dates.some(d => inP(iso(d), p))).map(pay => pay.who);
+    return `<th class="per${inP(TODAY, p) ? ' cur' : ''}${inP(edge, p) && state.mode === 'now' ? ' edge' : ''}">${p.label}${state.mode === 'now' && pays.length ? `<span class="payflag">Pay: ${pays.join(', ')}</span>` : ''}</th>`;
+  }).join('');
+  const payrow = `<tr class="payrow"><td>Pay coming in</td><td></td>${ps.map(p => {
+    const amt = state.mode === 'plan' ? planIncome(colScale()) : PAYS.reduce((t, pay) => t + pay.amount * pay.dates.filter(d => inP(iso(d), p)).length, 0);
+    return `<td class="cell">${amt ? fmt(amt, true) : ''}</td>`; }).join('')}</tr>`;
+  const body = GROUPS.map(g => `<tr class="group"><td colspan="${ps.length + 2}">${esc(g.name)}</td></tr>` + g.items.map(i => rowB(i, ps)).join('')).join('');
+  const legend = state.mode === 'now'
+    ? `<span><i style="background:var(--now-bg)"></i>Money is there</span><span><i style="background:repeating-linear-gradient(135deg,#fff 0 5px,#c9d2d0 5px 6px)"></i>Not funded yet</span>
+       <span><i style="outline:2px solid var(--ink);outline-offset:-2px"></i>Bill falls here</span><span><i style="outline:2px solid var(--over);outline-offset:-2px"></i>Bill not covered</span>
+       <span><i style="width:3px;background:var(--over)"></i>Funded-ahead line, ${day(edge)}</span>`
+    : `<span><i style="background:var(--plan-bg)"></i>Every column is the same averaged amount. Switch to Now to see when money is really needed.</span>`;
+  return `<div class="inner"><section class="pane runway"><table><thead><tr><th>Category</th><th class="num">${LABELS.available}</th>${head}</tr></thead>
+    <tbody>${payrow}${body}</tbody></table><div class="legend">${legend}</div></section>${detail()}</div>`;
+}
+
+/* ---------- C: board ---------- */
+function coming() {
+  const ev = [];
+  PAYS.forEach(p => p.dates.forEach(d => ev.push({ d: iso(d), t: 'Pay, ' + p.who, a: p.amount, k: 'in' })));
+  allItems().flatMap(leaves).forEach(l => dues(l).forEach(d => ev.push({ d, t: l.name, a: -(l.amount || l.perMonth), k: 'out' })));
+  const end = addDays(TODAY, 21);
+  return `<div class="coming" aria-label="Coming up in the next three weeks">${ev.filter(e => e.d >= TODAY && e.d < end).sort((a, b) => a.d - b.d).map(e =>
+    `<div class="${e.k}"><small>${day(e.d)}</small><b>${esc(e.t)}</b>${e.a > 0 ? '+' : ''}${fmt(e.a, true)}</div>`).join('')}</div>`;
+}
+function tile(it) {
+  const f = figures(it), st = status(it), pct = f.monthNeed ? Math.min(100, Math.round(f.monthAllocated / f.monthNeed * 100)) : 100;
+  const line = state.mode === 'now' ? `${fmt(f.allocated, true)} of ${fmt(f.need, true)} ${LABELS.needed.toLowerCase()}` : `Averages ${fmt(f.plan, true)} a ${per()}`;
+  const kids = it.children ? `<ul>${it.children.map(k => `<li><span>${esc(k.name)}</span><span>${fmt(k.available, true)}</span></li>`).join('')}</ul>` : '';
+  return `<button class="tile ${st}${it.children ? ' wide' : ''}${state.sel === it.id ? ' sel' : ''}" data-sel="${it.id}">
+    <span>${esc(it.name)}</span><span class="big">${fmt(f.available, true)}</span>${kids}
+    <small>${line}</small><small>${it.due ? dueText(it) : cadence(it)}</small>
+    <span class="meter" aria-hidden="true"><i style="width:${pct}%"></i></span></button>`;
+}
+function viewC() {
+  const groups = GROUPS.map(g => { const t = figures({ children: g.items });
+    return `<h2>${esc(g.name)}<span>${fmt(t.available, true)} ${LABELS.available.toLowerCase()}</span></h2><div class="tiles">${g.items.map(tile).join('')}</div>`; }).join('');
+  return `${coming()}<div class="inner"><section class="board">${groups}</section>${detail()}</div>`;
+}
+
+/* ---------- wiring ---------- */
+function render() {
+  document.body.classList.toggle('plan', state.mode === 'plan');
+  const pos = ['.inner > section', '.inner > .detail'].map(q => $(q) ? [$(q).scrollTop, $(q).scrollLeft] : [0, 0]);
+  $('#app').innerHTML = navHtml('Budget') + `<main class="shell side top budget"><aside class="pane accounts">${accountsHtml()}</aside><div class="col">${headline()}${modebar()}${{ a: viewA, b: viewB, c: viewC }[dir]()}</div></main>`;
+  ['.inner > section', '.inner > .detail'].forEach((q, i) => { if ($(q)) { $(q).scrollTop = pos[i][0]; $(q).scrollLeft = pos[i][1]; } });
+  const inp = $('input.alloc'); if (inp) { inp.focus(); inp.select(); }
+}
+document.addEventListener('click', e => {
+  if (e.target.matches('input.alloc')) return;
+  const t = e.target.closest('[data-edit],[data-scale],[data-mode],[data-dir],[data-twist],[data-act],[data-sel]'); if (!t) return;
+  const d = t.dataset;
+  if (d.edit) { state.editing = d.edit; state.sel = d.edit.split(':')[1]; }
+  else if (d.scale) state.scale = d.scale;
+  else if (d.mode) state.mode = d.mode;
+  else if (d.dir) { dir = d.dir; history.replaceState(null, '', '#' + dir); }
+  else if (d.twist) state.open[d.twist] = !state.open[d.twist];
+  else if (d.act) return toast('Not built in the mock-up');
+  else if (d.sel) state.sel = d.sel;
+  save(); render();
+});
+document.addEventListener('keydown', e => {
+  if (e.target.matches('input.alloc')) {
+    if (e.key === 'Enter') { commit(e.target); render(); }
+    else if (e.key === 'Escape') { state.editing = null; render(); }
+    return;
+  }
+  if (e.key === 'Enter' && e.target.matches('tr[data-sel]')) { state.sel = e.target.dataset.sel; render(); }
+});
+document.addEventListener('focusout', e => { if (e.target.matches('input.alloc') && state.editing) { commit(e.target); setTimeout(render, 0); } });
+render();
+</script>
+</body>
+</html>

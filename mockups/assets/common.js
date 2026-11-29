@@ -1,0 +1,233 @@
+/* Dosh mock-ups. Every figure here is invented. Money is integer cents. */
+const APP_NAME = 'Dosh';
+const LABELS = { unallocated: 'Unallocated', needed: 'Needed', allocated: 'Allocated', spent: 'Spent', available: 'Available' };
+
+const TODAY = new Date(2026, 11, 10);          // Thursday 10 December 2026
+const WEEKS_IN_MONTH = 4;                      // December 2026 has 4 Fridays
+const WEEKS_TO_PAY = 3;                        // Fridays left before 30 December
+const FUNDED_WEEKS = 6;                        // funded-ahead measure
+const DIVISOR = { week: 52, fortnight: 26, month: 12, year: 1 };
+const PERIOD_LABEL = { week: 'This week, 7 to 13 Dec', fortnight: 'This fortnight, 7 to 20 Dec', month: 'December 2026', year: '2026' };
+
+/* group: cash | credit | loan | tracking. Tracking accounts are not part of the budget. */
+const ACCOUNTS = [
+  { id: 'everyday', name: 'Everyday', group: 'cash', balance: 481240, hasTxns: true },
+  { id: 'bills', name: 'Bills account', group: 'cash', balance: 295000, hasTxns: true },
+  { id: 'offset', name: 'Offset', group: 'cash', balance: 2150000, hasTxns: true },
+  { id: 'card', name: 'Credit card', group: 'credit', balance: -128455, hasTxns: true },
+  { id: 'mortgage', name: 'Home loan', group: 'loan', balance: -41230000, hasTxns: true, rate: '5.50', repay: '3200.00', every: 'Monthly', nextDue: '2026-12-21', offset: 'offset' },
+  { id: 'super-a', name: 'Super, Alex', group: 'tracking', sub: 'Super', balance: 8420000 },
+  { id: 'super-j', name: 'Super, Jordan', group: 'tracking', sub: 'Super', balance: 6175000 },
+  { id: 'home', name: 'Home, valuation', group: 'tracking', sub: 'Property', balance: 78000000 },
+  { id: 'oldsave', name: 'Old savings', group: 'cash', balance: 0, hasTxns: true, closed: true },
+];
+
+const PAYS = [
+  { who: 'Jordan', amount: 245000, rule: 'Every fortnight on Thursday', perYear: 26, next: '2026-12-17', dates: ['2026-12-17', '2026-12-31', '2027-01-14', '2027-01-28', '2027-02-11'] },
+  { who: 'Alex', amount: 790000, rule: 'Wednesday after the last Friday of the month', perYear: 12, next: '2026-12-30', dates: ['2026-12-30', '2027-02-03', '2027-03-03'] },
+];
+
+/* kind: weekly | monthly | bill | system. need/allocated/spent/available are December figures. cover = weeks funded from today. */
+const GROUPS = [
+  { id: 'bills', name: 'Bills', items: [
+    { id: 'utilities', name: 'Utilities', children: [
+      { id: 'power', name: 'Electricity', kind: 'bill', amount: 42000, everyMonths: 3, due: '2027-01-19', need: 14000, allocated: 14000, spent: 0, available: 28000, cover: 9 },
+      { id: 'gas', name: 'Gas', kind: 'bill', amount: 16000, everyMonths: 2, due: '2026-12-22', need: 8000, allocated: 8000, spent: 0, available: 16000, cover: 10 },
+      { id: 'water', name: 'Water', kind: 'bill', amount: 31000, everyMonths: 3, due: '2027-02-08', need: 10334, allocated: 6000, spent: 0, available: 16332, cover: 5 },
+      { id: 'internet', name: 'Internet', kind: 'bill', amount: 8900, everyMonths: 1, due: '2026-12-18', need: 8900, allocated: 8900, spent: 0, available: 8900, cover: 5 },
+    ] },
+    { id: 'rates', name: 'Council rates', kind: 'bill', amount: 114000, everyMonths: 6, due: '2027-02-15', need: 19000, allocated: 19000, spent: 0, available: 76000, cover: 7 },
+    { id: 'insurance', name: 'Home and car insurance', kind: 'bill', amount: 18600, everyMonths: 1, due: '2026-12-28', need: 18600, allocated: 18600, spent: 0, available: 18600, cover: 6 },
+    { id: 'streaming', name: 'Streaming', kind: 'bill', amount: 2299, everyMonths: 1, due: '2026-12-14', need: 2299, allocated: 2299, spent: 0, available: 2299, cover: 8 },
+    { id: 'phones', name: 'Phones', kind: 'bill', amount: 6500, everyMonths: 1, due: '2026-12-09', need: 6500, allocated: 6500, spent: 6500, available: 0, cover: 4, paid: true },
+    { id: 'rego', name: 'Car registration', kind: 'bill', amount: 78000, everyMonths: 12, due: '2027-05-03', need: 6500, allocated: 0, spent: 0, available: 45500, cover: 3 },
+  ] },
+  { id: 'living', name: 'Living', items: [
+    { id: 'groceries', name: 'Groceries', kind: 'weekly', perWeek: 40000, need: 160000, allocated: 160000, spent: 43280, available: 116720, cover: 3 },
+    { id: 'fuel', name: 'Fuel', kind: 'weekly', perWeek: 7000, need: 28000, allocated: 28000, spent: 9415, available: 18585, cover: 3 },
+    { id: 'eating', name: 'Eating out', kind: 'weekly', perWeek: 8000, need: 32000, allocated: 32000, spent: 36550, available: -4550, cover: 0 },
+    { id: 'household', name: 'Household', kind: 'monthly', perMonth: 15000, need: 15000, allocated: 10000, spent: 3900, available: 6100, cover: 2 },
+  ] },
+  { id: 'debt', name: 'Loans and cards', items: [
+    { id: 'homeloan', name: 'Home loan repayment', kind: 'system', perMonth: 320000, due: '2026-12-21', need: 320000, allocated: 320000, spent: 0, available: 320000, cover: 6, note: 'Owned by the Home loan account. Splits into about $1,890 interest and $1,310 principal at 5.5%.' },
+    { id: 'cardpay', name: 'Credit card payment', kind: 'system', perMonth: 0, need: 0, allocated: 0, spent: 0, available: 123905, cover: 6, note: 'Owned by the Credit card account. Fills itself when you spend on the card from a funded category. $45.50 of the card balance is not covered: Eating out went over.' },
+  ] },
+  { id: 'later', name: 'Later', items: [
+    { id: 'holiday', name: 'Holiday', kind: 'monthly', perMonth: 30000, need: 30000, allocated: 30000, spent: 0, available: 184000, cover: 6 },
+    { id: 'buffer', name: 'Rainy day', kind: 'monthly', perMonth: 20000, need: 20000, allocated: 20000, spent: 0, available: 310000, cover: 6 },
+    { id: 'gifts', name: 'Christmas and gifts', kind: 'monthly', perMonth: 10000, need: 10000, allocated: 10000, spent: 21480, available: 38520, cover: 6 },
+  ] },
+];
+
+const state = { scale: 'month', mode: 'now', unallocated: 34200, sel: 'groceries', open: { utilities: true } };
+try { Object.assign(state, JSON.parse(localStorage.getItem('mock-state') || '{}')); } catch (e) {}
+function save() { try { localStorage.setItem('mock-state', JSON.stringify({ scale: state.scale, mode: state.mode })); } catch (e) {} }
+
+/* ---------- helpers ---------- */
+const $ = (s, el = document) => el.querySelector(s);
+const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+function fmt(c, whole) {
+  const neg = c < 0, a = Math.abs(c);
+  const d = Math.floor(a / 100).toLocaleString('en-AU');
+  return (neg ? '−$' : '$') + d + (whole ? '' : '.' + String(a % 100).padStart(2, '0'));
+}
+const iso = s => { const [y, m, d] = s.split('-').map(Number); return new Date(y, m - 1, d); };
+const day = (d, opt) => d.toLocaleDateString('en-AU', opt || { weekday: 'short', day: 'numeric', month: 'short' });
+const addDays = (d, n) => new Date(d.getFullYear(), d.getMonth(), d.getDate() + n);
+const addMonths = (d, n) => new Date(d.getFullYear(), d.getMonth() + n, d.getDate());
+
+function leaves(it) { return it.children ? it.children.flatMap(leaves) : [it]; }
+function allItems() { return GROUPS.flatMap(g => g.items); }
+function find(id) { for (const it of allItems()) { if (it.id === id) return it; for (const c of it.children || []) if (c.id === id) return c; } }
+function annual(it) {
+  if (it.kind === 'weekly') return it.perWeek * 52;
+  if (it.kind === 'bill') return Math.round(it.amount * 12 / it.everyMonths);
+  return (it.perMonth || 0) * 12;
+}
+/* Plan: annualise, then divide. Now: the real current period. */
+function planNeed(it, scale) { return Math.round(annual(it) / DIVISOR[scale]); }
+function nowFactor(scale) { return { week: 1 / WEEKS_IN_MONTH, fortnight: 2 / WEEKS_IN_MONTH, month: 1, year: 12 }[scale]; }
+function nowNeed(it, scale) {
+  if (scale === 'year') return annual(it);
+  if (it.kind === 'weekly') return it.perWeek * { week: 1, fortnight: 2, month: WEEKS_IN_MONTH }[scale];
+  return Math.round(it.need * nowFactor(scale));
+}
+function figures(it) {
+  const ls = leaves(it), sum = f => ls.reduce((t, l) => t + f(l), 0);
+  const sf = { week: 0.3, fortnight: 0.55, month: 1, year: 11.4 }[state.scale];
+  return {
+    plan: sum(l => planNeed(l, state.scale)),
+    need: sum(l => nowNeed(l, state.scale)),
+    allocated: sum(l => Math.round(l.allocated * nowFactor(state.scale))),
+    spent: sum(l => Math.round(l.spent * sf)),
+    available: sum(l => l.available),
+    monthNeed: sum(l => l.need), monthAllocated: sum(l => l.allocated),
+  };
+}
+function status(it) {
+  const f = figures(it);
+  if (f.available < 0) return 'over';
+  if (f.monthAllocated < f.monthNeed) return 'short';
+  return 'ok';
+}
+const STATUS_TEXT = { over: 'Overspent', short: 'Short this month', ok: 'Covered' };
+function cadence(it) {
+  if (it.children) return it.children.length + ' line items';
+  if (it.kind === 'weekly') return fmt(it.perWeek, true) + ' a week';
+  if (it.kind === 'monthly') return fmt(it.perMonth, true) + ' a month';
+  if (it.kind === 'system') return it.perMonth ? fmt(it.perMonth, true) + ' a month' : 'Fills from card spending';
+  const every = { 1: 'every month', 2: 'every 2 months', 3: 'every 3 months', 6: 'every 6 months', 12: 'every year' }[it.everyMonths];
+  return fmt(it.amount) + ' ' + every;
+}
+function dueText(it) { return it.due ? (it.paid ? 'Paid ' : 'Due ') + day(iso(it.due)) : ''; }
+function planIncome(scale) { return Math.round(PAYS.reduce((t, p) => t + p.amount * p.perYear, 0) / DIVISOR[scale]); }
+function planCosts(scale) { return GROUPS.flatMap(g => g.items).flatMap(leaves).reduce((t, l) => t + planNeed(l, scale), 0); }
+function fundedUntil() { return addDays(TODAY, FUNDED_WEEKS * 7); }
+
+/* Amount entry with sums: "+23.15" adds to what is there, "-10" takes away, "*2" doubles, "450" or "400+50" sets it.
+   Mock-up only: the real client parses to integer cents without floating point. */
+function applyEntry(text, currentCents) {
+  let t = String(text).replace(/[$,\s]/g, '').replace(/^=/, '');
+  if (!t || !/^[\d.+\-*\/()]+$/.test(t)) return null;
+  if (/^[+\-*\/]/.test(t)) t = '(' + (currentCents / 100) + ')' + t;
+  try { const v = Function('"use strict";return (' + t + ')')(); return Number.isFinite(v) ? Math.round(v * 100) : null; } catch (e) { return null; }
+}
+
+function toast(msg) {
+  let t = $('#toast'); if (!t) { t = document.createElement('div'); t.id = 'toast'; t.setAttribute('role', 'status'); document.body.appendChild(t); }
+  t.textContent = msg; t.classList.add('show'); clearTimeout(toast.h); toast.h = setTimeout(() => t.classList.remove('show'), 2200);
+}
+
+/* ---------- shared chrome ---------- */
+function navHtml(active) {
+  const links = [['budget.html', 'Budget'], ['register.html', 'Accounts'], ['index.html', 'All mock-ups']];
+  return `<header class="nav"><a class="brand" href="index.html">${APP_NAME}</a><nav>${links.map(([h, t]) =>
+    `<a href="${h}"${t === active ? ' aria-current="page"' : ''}>${t}</a>`).join('')}</nav><span class="fake">Mock-up, invented figures</span></header>`;
+}
+/* ---------- accounts side panel: grouped, collapsible, with add and edit ---------- */
+const ACCT_GROUPS = [['cash', 'Cash'], ['credit', 'Credit cards'], ['loan', 'Loans'], ['tracking', 'Tracking'], ['closed', 'Closed']];
+const acctOpen = { cash: true, credit: true, loan: true, tracking: true, closed: false };
+const PENCIL = '<svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true"><path d="M3 13l.6-2.9L11 2.7l2.3 2.3-7.4 7.4L3 13z" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/></svg>';
+function accountsHtml(activeId) {
+  const groups = ACCT_GROUPS.map(([g, label]) => {
+    const list = ACCOUNTS.filter(a => g === 'closed' ? a.closed : !a.closed && a.group === g);
+    if (!list.length) return '';
+    const total = list.reduce((t, a) => t + a.balance, 0), open = acctOpen[g];
+    return `<button class="grp" data-grp="${g}" aria-expanded="${open}"><span>${open ? '▾' : '▸'} ${label}</span>${g === 'closed' ? '' : `<b class="${total < 0 ? 'neg' : ''}">${fmt(total)}</b>`}</button>` +
+      (open ? list.map(a => `<div class="acct${a.id === activeId ? ' on' : ''}"><a href="register.html">${esc(a.name)}</a>
+        <button class="pen" data-acct-edit="${a.id}" aria-label="Edit ${esc(a.name)}">${PENCIL}</button><b class="${a.balance < 0 ? 'neg' : ''}">${fmt(a.balance)}</b></div>`).join('') : '');
+  }).join('');
+  return `<div class="acct-list"><h2>Accounts</h2>${groups}<button class="btn ghost addacct" data-acct-add="1">+ Add account</button></div>`;
+}
+
+/* The add and edit window. form: null, or the account being added or edited. */
+let acctForm = null;
+const KIND_OPTS = [['cash', 'Everyday, savings or offset', 'In the budget'], ['credit', 'Credit card', 'In the budget'], ['loan', 'Home loan or personal loan', 'In the budget'],
+  ['Property', 'Property', 'Tracking only'], ['Super', 'Super', 'Tracking only'], ['Investment', 'Shares or investments', 'Tracking only']];
+const kindOf = a => a.group === 'tracking' ? a.sub : a.group;
+function acctFormHtml() {
+  const f = acctForm; if (!f) return '';
+  const isNew = !f.id, kind = kindOf(f), locked = !isNew && f.hasTxns;
+  const inp = (key, label, attrs = '') => `<div class="field sm"><label for="af-${key}">${label}</label><input id="af-${key}" data-af="${key}" value="${esc(f[key] || '')}" ${attrs}></div>`;
+  const sections = ['In the budget', 'Tracking only'].map(sec => `<optgroup label="${sec}">${KIND_OPTS.filter(k => k[2] === sec).map(k => `<option value="${k[0]}" ${k[0] === kind ? 'selected' : ''}>${k[1]}</option>`).join('')}</optgroup>`).join('');
+  const amountLabel = { cash: 'Balance today', credit: 'Amount owing today', loan: 'Amount owing today' }[f.group] || 'Value today';
+  const opening = isNew
+    ? `<div class="two">${inp('amount', amountLabel, 'inputmode="decimal" placeholder="0.00"')}${inp('asAt', 'As at', 'type="date"')}</div>
+       <p class="note">${f.group === 'tracking' ? 'Saved as the first valuation. You update the value from time to time; it is never part of the budget.' : 'Saved as a starting transaction on that date, so the balance always comes from transactions.'}</p>`
+    : `<p class="note">${f.group === 'tracking' ? `Valued at ${fmt(f.balance)}. Add a new valuation from the account page.` : `Balance ${fmt(f.balance)}. It comes from the transactions, so it is not edited here. If it is wrong, reconcile the account.`}</p>`;
+  const extra = f.group === 'credit' ? `<p class="note">${isNew ? 'Creates' : 'Has'} a payment category in the budget, named after the card. Spending on the card moves money into it.</p>`
+    : f.group === 'loan' ? `<div class="two">${inp('rate', 'Interest rate, % a year', 'inputmode="decimal" placeholder="0.00"')}${isNew ? '' : inp('rateFrom', 'Rate applies from', 'type="date"')}</div>
+        <div class="two">${inp('repay', 'Repayment', 'inputmode="decimal" placeholder="0.00"')}
+          <div class="field sm"><label for="af-every">How often</label><select id="af-every" data-af="every">${['Weekly', 'Fortnightly', 'Monthly'].map(o => `<option ${o === (f.every || 'Monthly') ? 'selected' : ''}>${o}</option>`).join('')}</select></div></div>
+        <div class="two">${inp('nextDue', 'Next repayment', 'type="date"')}
+          <div class="field sm"><label for="af-offset">Linked offset account</label><select id="af-offset" data-af="offset"><option value="">None</option>${ACCOUNTS.filter(a => a.group === 'cash' && !a.closed).map(a => `<option value="${a.id}" ${a.id === f.offset ? 'selected' : ''}>${esc(a.name)}</option>`).join('')}</select></div></div>
+        <p class="note">${isNew ? 'Creates' : 'Has'} a payment category in the budget. Each repayment splits into interest and principal using the rate.${isNew ? '' : ' Changing the rate keeps the old rate for earlier repayments.'}</p>`
+    : '';
+  const closeBtn = isNew ? '' : f.closed ? `<button class="btn ghost" data-af-go="reopen">Reopen account</button>`
+    : `<button class="btn ghost" data-af-go="close" ${f.balance ? 'disabled title="Bring the balance to zero first"' : ''}>Close account</button>`;
+  return `<div class="veil"><div class="dialog" role="dialog" aria-modal="true" aria-label="${isNew ? 'Add an account' : 'Edit ' + esc(f.name)}">
+    <h2>${isNew ? 'Add an account' : 'Edit account'}</h2>
+    ${inp('name', 'Name', 'placeholder="For example, Everyday"')}
+    <div class="field sm"><label for="af-kind">Kind of account</label><select id="af-kind" data-af="kind" ${locked ? 'disabled' : ''}>${sections}</select></div>
+    ${locked ? '<p class="note">The kind cannot change once the account has transactions.</p>' : ''}
+    ${opening}${extra}
+    ${!isNew && f.balance && !f.closed ? '<p class="note">An account closes once its balance is zero. It is hidden, not deleted, so its history stays.</p>' : ''}
+    <div class="btnrow"><button class="btn blue" data-af-go="save">${isNew ? 'Add account' : 'Save changes'}</button><button class="btn ghost" data-af-go="cancel">Cancel</button><span style="margin-left:auto">${closeBtn}</span></div>
+  </div></div>`;
+}
+function drawAcctForm(focus) {
+  let m = $('#modal'); if (!m) {
+    m = document.createElement('div'); m.id = 'modal'; document.body.appendChild(m);
+    /* Keep clicks and keys inside the window away from the page behind it. */
+    m.addEventListener('keydown', e => { e.stopPropagation(); if (e.key === 'Escape') { acctForm = null; drawAcctForm(); } if (e.key === 'Enter' && e.target.matches('input')) acctGo('save'); });
+    m.addEventListener('click', e => { e.stopPropagation(); const g = e.target.closest('[data-af-go]'); if (g) acctGo(g.dataset.afGo); else if (e.target.classList.contains('veil')) { acctForm = null; drawAcctForm(); } });
+    m.addEventListener('change', e => { const k = e.target.dataset.af; if (!k) return;
+      if (k === 'kind') { const v = e.target.value; if (['cash', 'credit', 'loan'].includes(v)) { acctForm.group = v; acctForm.sub = null; } else { acctForm.group = 'tracking'; acctForm.sub = v; } drawAcctForm(); }
+      else acctForm[k] = e.target.value; });
+    m.addEventListener('input', e => { const k = e.target.dataset.af; if (k && k !== 'kind') acctForm[k] = e.target.value; });
+  }
+  m.innerHTML = acctFormHtml();
+  if (acctForm && focus) $('#af-name').focus();
+}
+function acctGo(what) {
+  const f = acctForm; if (!f) return;
+  if (what === 'save') {
+    if (!f.name || !f.name.trim()) return toast('Give the account a name');
+    if (!f.id) {
+      const cents = applyEntry(f.amount || '0', 0); if (cents === null) return toast('Could not read that amount');
+      f.id = 'new' + Date.now(); f.balance = f.group === 'credit' || f.group === 'loan' ? -Math.abs(cents) : cents; f.hasTxns = f.group !== 'tracking' && cents !== 0;
+      ACCOUNTS.push(f); acctOpen[f.group] = true; toast(f.name + ' added');
+    } else { Object.assign(ACCOUNTS.find(a => a.id === f.id), f); toast(f.name + ' saved'); }
+  } else if (what === 'close' || what === 'reopen') { const a = ACCOUNTS.find(x => x.id === f.id); a.closed = what === 'close'; acctOpen.closed = true; toast(a.name + (a.closed ? ' closed' : ' reopened')); }
+  acctForm = null; drawAcctForm(); if (typeof render === 'function') render();
+}
+document.addEventListener('click', e => {
+  const g = e.target.closest('[data-grp]'), ed = e.target.closest('[data-acct-edit]'), add = e.target.closest('[data-acct-add]');
+  if (g) { acctOpen[g.dataset.grp] = !acctOpen[g.dataset.grp]; if (typeof render === 'function') render(); }
+  else if (ed) { e.preventDefault(); acctForm = { ...ACCOUNTS.find(a => a.id === ed.dataset.acctEdit) }; drawAcctForm(true); }
+  else if (add) { acctForm = { name: '', group: 'cash', asAt: '2026-12-10', every: 'Monthly' }; drawAcctForm(true); }
+});
+function segHtml(name, opts, cur) {
+  return `<div class="seg" role="group" aria-label="${name}">${opts.map(([v, t]) =>
+    `<button data-${name}="${v}" aria-pressed="${v === cur}">${t}</button>`).join('')}</div>`;
+}
