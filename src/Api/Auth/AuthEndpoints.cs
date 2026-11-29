@@ -1,4 +1,3 @@
-using System.Net;
 using Budgeting.Api.Data;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.EntityFrameworkCore;
@@ -26,19 +25,19 @@ public static class AuthEndpoints
         auth.MapPost("/login", LoginAsync).AllowAnonymous();
         auth.MapPost("/logout", (Delegate)LogoutAsync).AllowAnonymous(); // cast: otherwise it binds as a RequestDelegate and the result is dropped
         auth.MapGet("/me", MeAsync);
-        auth.MapGet("/oidc/start", StartOidc).AllowAnonymous();
+        auth.MapGet("/oidc/start", StartOidcAsync).AllowAnonymous();
     }
 
-    private static async Task<ConfigResponse> GetConfigAsync(IOptions<AuthSettings> options, FirstUserSetup firstUser, CancellationToken ct)
+    private static async Task<ConfigResponse> GetConfigAsync(IOptions<AuthSettings> environment, SignInSettingsService settings, FirstUserSetup firstUser, CancellationToken ct)
     {
-        var s = options.Value;
-        return new ConfigResponse(s.AppName, s.PasswordEnabled, s.OidcEnabled, s.OidcLabel, NeedsSetup: !await firstUser.IsCompleteAsync(ct));
+        var s = settings.Current;
+        return new ConfigResponse(environment.Value.AppName, s.PasswordEnabled.Value, s.OidcEnabled, s.Label.Value, NeedsSetup: !await firstUser.IsCompleteAsync(ct));
     }
 
-    private static async Task<IResult> SetupAsync(SetupRequest body, HttpContext http, IOptions<AuthSettings> options,
+    private static async Task<IResult> SetupAsync(SetupRequest body, HttpContext http, SignInSettingsService settings,
         FirstUserSetup firstUser, PasswordHasher hasher, PasswordHashingGate gate, CancellationToken ct)
     {
-        if (!options.Value.PasswordEnabled)
+        if (!settings.Current.PasswordEnabled.Value)
             return Problem(StatusCodes.Status400BadRequest, "Password sign-in is turned off",
                 "Password sign-in is turned off, so the first account is created by signing in with single sign-on.");
 
@@ -58,15 +57,15 @@ public static class AuthEndpoints
         return Results.NoContent();
     }
 
-    private static async Task<IResult> LoginAsync(LoginRequest body, HttpContext http, IOptions<AuthSettings> options,
+    private static async Task<IResult> LoginAsync(LoginRequest body, HttpContext http, SignInSettingsService settings,
         AppDbContext db, PasswordHasher hasher, PasswordHashingGate gate, LoginThrottle throttle, CancellationToken ct)
     {
-        if (!options.Value.PasswordEnabled)
+        if (!settings.Current.PasswordEnabled.Value)
             return Problem(StatusCodes.Status400BadRequest, "Password sign-in is turned off", "Password sign-in is turned off. Use single sign-on.");
 
         // Reserve the attempt before touching the database or the hasher, so parallel requests cannot outrun the limit.
         var normalised = UsernameRules.Normalise(body.Username ?? "");
-        var address = ClientAddress(http);
+        var address = ClientAddress.Of(http);
         if (!throttle.TryBeginAttempt(normalised, address))
             return Problem(StatusCodes.Status429TooManyRequests, "Too many attempts", "Too many sign-in attempts. Wait a few minutes and try again.");
 
@@ -110,25 +109,37 @@ public static class AuthEndpoints
         return user is null ? Results.Unauthorized() : Results.Ok(new MeResponse(user.Id, user.Username, user.DisplayName, user.IsAdmin));
     }
 
-    private static IResult StartOidc(string? returnUrl, IOptions<AuthSettings> options)
+    private static async Task<IResult> StartOidcAsync(string? returnUrl, HttpContext http, SignInSettingsService settings)
     {
-        if (!options.Value.OidcEnabled)
-            return Problem(StatusCodes.Status404NotFound, "Single sign-on is not set up", "Single sign-on is not set up on this server.");
-
-        var properties = new AuthenticationProperties { RedirectUri = ReturnUrl.MakeSafe(returnUrl), IsPersistent = true };
-        return Results.Challenge(properties, [AuthNames.OidcScheme]);
+        var current = settings.Current;
+        if (!current.OidcEnabled) return OidcNotSetUp();
+        return await ChallengeAsync(http, OidcFlow.SignInProperties(returnUrl ?? "/", current.Version), OidcFlowMode.SignIn);
     }
 
-    private static Task SignInAsync(HttpContext http, User user) =>
+    /// <summary>
+    /// Starts a round trip to the provider. If the provider cannot be used (unreachable, or its discovery document
+    /// names another issuer) the browser is sent back with the generic code instead of an error page.
+    /// </summary>
+    internal static async Task<IResult> ChallengeAsync(HttpContext http, AuthenticationProperties properties, OidcFlowMode mode)
+    {
+        try
+        {
+            await http.ChallengeAsync(AuthNames.OidcScheme, properties);
+            return Results.Empty;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException && !http.Response.HasStarted)
+        {
+            http.RequestServices.GetRequiredService<ILoggerFactory>().CreateLogger(typeof(AuthEndpoints))
+                .LogWarning("Single sign-on could not start ({FailureType}).", ex.GetType().Name);
+            return Results.Redirect(OidcSetup.FailureTarget(mode, properties.RedirectUri, OidcSetup.ErrorFailed));
+        }
+    }
+
+    internal static IResult OidcNotSetUp() =>
+        Problem(StatusCodes.Status404NotFound, "Single sign-on is not set up", "Single sign-on is not set up on this server.");
+
+    internal static Task SignInAsync(HttpContext http, User user) =>
         http.SignInAsync(AuthNames.CookieScheme, AuthPrincipal.Create(user), new AuthenticationProperties { IsPersistent = true });
-
-    /// <summary>The client address after trusted forwarded headers have been applied; IPv4-mapped IPv6 is folded to IPv4.</summary>
-    private static string ClientAddress(HttpContext http)
-    {
-        var address = http.Connection.RemoteIpAddress;
-        if (address is null) return "unknown";
-        return (address.IsIPv4MappedToIPv6 ? address.MapToIPv4() : address).ToString();
-    }
 
     private static IResult SetupAlreadyDone() =>
         Problem(StatusCodes.Status409Conflict, "Already set up", "This server already has its first account. Sign in instead.");

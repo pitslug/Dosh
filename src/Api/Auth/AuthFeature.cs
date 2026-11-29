@@ -10,34 +10,46 @@ using Microsoft.Extensions.Options;
 namespace Budgeting.Api.Auth;
 
 /// <summary>
-/// Sign-in: the session cookie, password sign-in, generic OIDC, first-run setup and user management.
-/// Every setting is read through <see cref="AuthSettings"/> options when first needed, never while services are
-/// being registered, so the test host and secret files can supply them.
+/// Sign-in: the session cookie, password sign-in, generic OIDC, first-run setup, user management and the sign-in
+/// settings an admin can change in the app. Settings that can come from the environment or the database are read
+/// only through <see cref="SignInSettingsService"/>; nothing is captured while services are being registered.
 /// </summary>
 public sealed class AuthFeature : IFeature
 {
     public void AddServices(IServiceCollection services, IConfiguration configuration)
     {
         services.AddOptions<AuthSettings>().Configure<IConfiguration>((settings, config) => settings.Load(config));
+        services.AddSingleton<SignInSettingsService>();
 
         // The cookie is the default scheme. The default authorisation policy is left as Program.cs made it
         // ("an authenticated user", no named scheme), so the test host can substitute its own scheme.
         services.AddAuthentication(o => o.DefaultScheme = AuthNames.CookieScheme)
             .AddCookie(AuthNames.CookieScheme, CookieSetup.Configure);
 
-        // OIDC is registered as a scheme only when it is configured; with it unset, password sign-in works alone.
-        services.AddOptions<AuthenticationOptions>().Configure<IOptions<AuthSettings>>(OidcSetup.AddSchemeWhenEnabled);
+        // OIDC is registered as a scheme only when it is configured. At start-up that happens here; after a change
+        // saved in the app, OidcSchemeManager adds, reconfigures or removes it without a restart.
+        services.AddOptions<AuthenticationOptions>().Configure<SignInSettingsService>(OidcSetup.AddSchemeWhenEnabled);
         services.TryAddTransient<OpenIdConnectHandler>();
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IPostConfigureOptions<OpenIdConnectOptions>, OpenIdConnectPostConfigureOptions>());
+        // Registered after the framework's post-configuration, so it wraps the discovery source that one builds.
+        services.TryAddEnumerable(ServiceDescriptor.Singleton<IPostConfigureOptions<OpenIdConnectOptions>, PinIssuerPostConfigure>());
         services.AddOptions<OpenIdConnectOptions>(AuthNames.OidcScheme)
-            .Configure<IOptions<AuthSettings>>((o, s) => OidcSetup.Configure(o, s.Value));
+            .Configure<SignInSettingsService, OidcHttpHandlerFactory>((o, s, handlers) => OidcSetup.Configure(o, s.Current, handlers));
+        services.AddSingleton<OidcSchemeManager>();
+        services.AddSingleton<OidcHttpHandlerFactory>();
+        services.AddSingleton<OidcDiscoveryProbe>();
+
+        // The framework's OIDC handler logs provider error messages; those must never reach the log.
+        services.Configure<LoggerFilterOptions>(o =>
+            o.Rules.Add(new LoggerFilterRule(null, "Microsoft.AspNetCore.Authentication.OpenIdConnect", LogLevel.None, null)));
 
         services.AddAuthorizationBuilder()
             .AddPolicy(AuthNames.AdminPolicy, p => p.RequireAuthenticatedUser().RequireRole(AuthNames.AdminRole));
 
         services.AddDataProtection().SetApplicationName(DataProtectionSetup.ApplicationName);
-        services.AddOptions<KeyManagementOptions>()
-            .Configure<IOptions<AuthSettings>, ILoggerFactory>((o, s, logging) => DataProtectionSetup.Configure(o, s.Value, logging));
+        services.AddSingleton<KeyStorageState>();
+        services.AddSingleton<IConfigureOptions<KeyManagementOptions>, DataProtectionSetup>();
+        services.AddSingleton<KeyStorageStatus>();
 
         services.AddOptions<ForwardedHeadersOptions>()
             .Configure<IOptions<AuthSettings>>((o, s) => ForwardedHeadersSetup.Configure(o, s.Value));
@@ -47,13 +59,20 @@ public sealed class AuthFeature : IFeature
         services.AddSingleton<PasswordHasher>();
         services.AddSingleton(_ => new PasswordHashingGate());
         services.AddSingleton<LoginThrottle>();
+        services.AddSingleton<FreshSignIn>();
         services.AddScoped<FirstUserSetup>();
         services.AddScoped<OidcAccountService>();
+        services.AddScoped<OidcLinkService>();
+        services.AddScoped<OidcReauthService>();
+        services.AddScoped<RecoveryFile>();
+        services.AddHostedService<SignInStartup>();
     }
 
     public void MapEndpoints(IEndpointRouteBuilder api)
     {
         AuthEndpoints.Map(api);
         UserEndpoints.Map(api);
+        SignInSettingsEndpoints.Map(api);
+        OidcLinkEndpoints.Map(api);
     }
 }

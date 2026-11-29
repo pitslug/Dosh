@@ -214,14 +214,14 @@ public class OidcTests
     }
 
     [Fact]
-    public async Task The_same_subject_from_another_issuer_is_a_different_identity()
+    public async Task An_identity_from_any_issuer_but_the_configured_one_is_refused_even_with_a_known_subject()
     {
         await using var host = OidcHost(autoCreate: false);
         await ResolveAsync(host, Identity("subject-1"));
 
         var result = await ResolveAsync(host, Identity("subject-1", issuer: "https://other.example.test"));
 
-        Assert.Equal(OidcRefusal.NoAccount, result.Refusal);
+        Assert.Equal(OidcRefusal.Failed, result.Refusal);
     }
 
     [Fact]

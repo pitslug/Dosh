@@ -1,0 +1,60 @@
+namespace Budgeting.Api.Auth;
+
+/// <summary>
+/// Proof of a fresh sign-in, required for changes to who the app trusts, so a stolen session cookie alone is not
+/// enough. A user with a usable password (one, while password sign-in is on) re-enters it in the same request;
+/// it goes through the throttle and the hashing gate, so it cannot be used to guess. Anyone else needs a
+/// single-sign-on re-authentication in the last five minutes, recorded in the session by the server.
+/// </summary>
+public sealed class FreshSignIn(PasswordHasher hasher, PasswordHashingGate gate, LoginThrottle throttle, TimeProvider time)
+{
+    /// <summary>Returned in the 403 problem body as <c>freshSignIn</c>, so the client knows what to ask for.</summary>
+    public const string NeedsPassword = "password";
+    public const string NeedsSingleSignOn = "oidc";
+
+    /// <summary>Returns null when the proof is good, otherwise the response to send.</summary>
+    public async Task<IResult?> RequireAsync(HttpContext http, User user, SignInSnapshot settings, string? currentPassword, CancellationToken ct)
+    {
+        if (settings.PasswordEnabled.Value && user.PasswordHash is not null)
+        {
+            if (string.IsNullOrEmpty(currentPassword))
+                return Refused(NeedsPassword, "Enter your current password to make this change.");
+
+            var address = ClientAddress.Of(http);
+            if (!throttle.TryBeginAttempt(user.NormalisedUsername, address))
+                return AuthEndpoints.Problem(StatusCodes.Status429TooManyRequests, "Too many attempts", "Too many sign-in attempts. Wait a few minutes and try again.");
+
+            var hash = user.PasswordHash;
+            var (ran, matches) = await gate.TryRunAsync(() => currentPassword.Length <= UsernameRules.MaxPasswordLength && hasher.Verify(currentPassword, hash), ct);
+            if (!ran)
+            {
+                throttle.CancelAttempt(user.NormalisedUsername, address);
+                return AuthEndpoints.Busy();
+            }
+            if (!matches) return Refused(NeedsPassword, "That is not your current password.");
+            throttle.RecordSuccess(user.NormalisedUsername, address);
+            return null;
+        }
+
+        var reauthAt = AuthPrincipal.ReauthAt(http.User);
+        var age = time.GetUtcNow() - reauthAt;
+        if (reauthAt is null || age > OidcReauthService.MaxAge || age < -TimeSpan.FromMinutes(1))
+            return Refused(NeedsSingleSignOn, "Sign in again with single sign-on to make this change.");
+        return null;
+    }
+
+    private static IResult Refused(string needs, string detail) =>
+        Results.Problem(detail: detail, statusCode: StatusCodes.Status403Forbidden, title: "Confirm it is you",
+            extensions: new Dictionary<string, object?> { ["freshSignIn"] = needs });
+}
+
+/// <summary>The client address after trusted forwarded headers have been applied; IPv4-mapped IPv6 is folded to IPv4.</summary>
+public static class ClientAddress
+{
+    public static string Of(HttpContext http)
+    {
+        var address = http.Connection.RemoteIpAddress;
+        if (address is null) return "unknown";
+        return (address.IsIPv4MappedToIPv6 ? address.MapToIPv4() : address).ToString();
+    }
+}

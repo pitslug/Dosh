@@ -1,0 +1,144 @@
+using System.Net;
+using System.Net.Http.Json;
+using Budgeting.Api.Auth;
+using Microsoft.AspNetCore.Authentication;
+using Microsoft.AspNetCore.Authentication.OpenIdConnect;
+using Microsoft.AspNetCore.WebUtilities;
+using Microsoft.Extensions.Options;
+using Microsoft.IdentityModel.Protocols.OpenIdConnect;
+using static Budgeting.Api.Tests.Auth.AuthTestKit;
+
+namespace Budgeting.Api.Tests.Auth;
+
+/// <summary>
+/// Whole single-sign-on round trips against the stub provider: run-time reconfiguration, issuer pinning,
+/// stale callbacks and sign-in.
+/// </summary>
+public class OidcRoundTripTests
+{
+    private static Task<HttpResponseMessage> Put(HttpClient client, object body) => client.PutAsJsonAsync("/api/auth/settings", body);
+
+    [Fact]
+    public async Task The_first_sign_in_through_a_provider_set_in_the_environment_works_end_to_end()
+    {
+        await using var app = AuthApp.Start(settings: AuthApp.EnvOidc(("AUTH_PASSWORD_ENABLED", "false")));
+        var client = app.Client();
+
+        var callback = await app.RoundTripAsync(client, "/api/auth/oidc/start?returnUrl=/budget", "first-subject", preferredUsername: "first.person");
+
+        Assert.Equal(HttpStatusCode.Redirect, callback.StatusCode);
+        Assert.Equal("/budget", callback.Headers.Location!.OriginalString);
+        var me = await client.GetFromJsonAsync<AuthEndpoints.MeResponse>("/api/auth/me");
+        Assert.Equal(("first.person", true), (me!.Username, me.IsAdmin));
+    }
+
+    [Fact]
+    public async Task Single_sign_on_configured_in_the_app_is_added_changed_and_removed_without_a_restart()
+    {
+        await using var app = AuthApp.Start();
+        var admin = app.Client();
+        await AuthApp.SetUpAdminAsync(admin);
+        Assert.Equal(HttpStatusCode.NotFound, (await app.Client().GetAsync("/api/auth/oidc/start")).StatusCode);
+
+        Assert.Equal(HttpStatusCode.OK, (await Put(admin, new { currentPassword = AdminPassword, oidc = new { issuer = StubProvider.Issuer, clientId = "first-client" } })).StatusCode);
+        var first = await app.Client().GetAsync("/api/auth/oidc/start");
+        Assert.Equal("first-client", QueryHelpers.ParseQuery(first.Headers.Location!.Query)["client_id"]);
+
+        Assert.Equal(HttpStatusCode.OK, (await Put(admin, new { currentPassword = AdminPassword, oidc = new { clientId = "second-client" } })).StatusCode);
+        var second = await app.Client().GetAsync("/api/auth/oidc/start");
+        Assert.Equal("second-client", QueryHelpers.ParseQuery(second.Headers.Location!.Query)["client_id"]);
+
+        Assert.Equal(HttpStatusCode.OK, (await Put(admin, new { currentPassword = AdminPassword, oidc = new { issuer = (string?)null } })).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await app.Client().GetAsync("/api/auth/oidc/start")).StatusCode);
+        Assert.Null(await app.Service<IAuthenticationSchemeProvider>().GetSchemeAsync(AuthNames.OidcScheme));
+    }
+
+    [Fact]
+    public async Task Changing_the_issuer_drops_the_cached_discovery_document()
+    {
+        await using var app = AuthApp.Start();
+        var admin = app.Client();
+        await AuthApp.SetUpAdminAsync(admin);
+        await Put(admin, new { currentPassword = AdminPassword, oidc = new { issuer = StubProvider.Issuer, clientId = StubProvider.ClientId } });
+        Assert.StartsWith(StubProvider.Issuer + "/authorize", (await app.Client().GetAsync("/api/auth/oidc/start")).Headers.Location!.ToString());
+
+        await Put(admin, new { currentPassword = AdminPassword, oidc = new { issuer = "https://second.example.test" } });
+
+        Assert.StartsWith("https://second.example.test/authorize", (await app.Client().GetAsync("/api/auth/oidc/start")).Headers.Location!.ToString());
+    }
+
+    [Fact]
+    public async Task A_provider_whose_discovery_document_names_another_issuer_is_never_used_even_when_set_in_the_environment()
+    {
+        await using var app = AuthApp.Start(settings: AuthApp.EnvOidc());
+        app.Stub.DiscoveryIssuerOverride = "https://impostor.example.test";
+
+        var start = await app.Client().GetAsync("/api/auth/oidc/start");
+
+        Assert.Equal(HttpStatusCode.Redirect, start.StatusCode);
+        Assert.Equal("/login?error=oidc_failed", start.Headers.Location!.OriginalString);
+        Assert.DoesNotContain(StubProvider.Marker, app.Logs.All);
+    }
+
+    [Fact]
+    public async Task A_token_whose_issuer_is_not_the_configured_one_is_refused()
+    {
+        await using var app = AuthApp.Start(settings: AuthApp.EnvOidc(("AUTH_PASSWORD_ENABLED", "false")));
+        app.Stub.TokenIssuerOverride = "https://impostor.example.test";
+        var client = app.Client();
+
+        var callback = await app.RoundTripAsync(client, "/api/auth/oidc/start", "subject-1");
+
+        Assert.Equal("/login?error=oidc_failed", callback.Headers.Location!.OriginalString);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await client.GetAsync("/api/auth/me")).StatusCode);
+    }
+
+    [Fact]
+    public async Task The_handler_accepts_only_the_configured_issuer_whatever_the_discovery_cache_holds()
+    {
+        await using var app = AuthApp.Start(settings: AuthApp.EnvOidc());
+        var options = app.Service<IOptionsMonitor<OpenIdConnectOptions>>().Get(AuthNames.OidcScheme);
+
+        Assert.IsType<PinnedIssuerConfigurationManager>(options.ConfigurationManager);
+        Assert.Equal([StubProvider.Issuer], options.TokenValidationParameters.ValidIssuers);
+        Assert.Equal(OpenIdConnectResponseMode.Query, options.ResponseMode);
+    }
+
+    [Fact]
+    public async Task A_callback_started_before_the_settings_changed_is_refused()
+    {
+        await using var app = AuthApp.Start(settings: AuthApp.EnvOidc(("OIDC_AUTO_CREATE", "true")));
+        var admin = app.Client();
+        await AuthApp.SetUpAdminAsync(admin);
+        var client = app.Client();
+
+        var callback = await app.RoundTripAsync(client, "/api/auth/oidc/start", "subject-1",
+            beforeCallback: () => Put(admin, new { oidc = new { label = "Changed meanwhile" } }));
+
+        Assert.Equal("/login?error=oidc_settings_changed", callback.Headers.Location!.OriginalString);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await client.GetAsync("/api/auth/me")).StatusCode);
+    }
+
+    [Fact]
+    public async Task A_provider_error_at_the_token_endpoint_never_reaches_the_log_or_the_browser()
+    {
+        await using var app = AuthApp.Start(settings: AuthApp.EnvOidc(("AUTH_PASSWORD_ENABLED", "false")));
+        app.Stub.TokenEndpointFails = true;
+
+        var callback = await app.RoundTripAsync(app.Client(), "/api/auth/oidc/start", "subject-1");
+
+        Assert.Equal("/login?error=oidc_failed", callback.Headers.Location!.OriginalString);
+        Assert.DoesNotContain(StubProvider.Marker, app.Logs.All);
+        Assert.DoesNotContain(StubProvider.Marker, await callback.Content.ReadAsStringAsync());
+    }
+
+    [Fact]
+    public async Task With_password_sign_in_on_and_no_users_a_first_oidc_sign_in_is_sent_to_setup()
+    {
+        await using var app = AuthApp.Start(settings: AuthApp.EnvOidc(("OIDC_AUTO_CREATE", "true")));
+
+        var callback = await app.RoundTripAsync(app.Client(), "/api/auth/oidc/start", "subject-1");
+
+        Assert.Equal("/login?error=oidc_setup_required", callback.Headers.Location!.OriginalString);
+    }
+}
