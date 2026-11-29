@@ -1,0 +1,103 @@
+using Budgeting.Api.Data;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Options;
+
+namespace Budgeting.Api.Auth;
+
+/// <summary>
+/// What a validated OIDC sign-in tells us. <see cref="Issuer"/> and <see cref="Subject"/> are the identity.
+/// The other two are standard OIDC claims used only to name an automatically created account.
+/// </summary>
+public sealed record OidcIdentity(string Issuer, string Subject, string? PreferredUsername, string? Name);
+
+public enum OidcRefusal
+{
+    /// <summary>No user has this identity and automatic account creation is off.</summary>
+    NoAccount,
+
+    /// <summary>The user exists but has been disabled.</summary>
+    Disabled,
+}
+
+public sealed record OidcSignInResult(User? User, OidcRefusal? Refusal)
+{
+    public static OidcSignInResult SignIn(User user) => new(user, null);
+    public static OidcSignInResult Refuse(OidcRefusal refusal) => new(null, refusal);
+}
+
+/// <summary>
+/// Turns a validated OIDC identity into a user, or refuses it. Kept apart from the OIDC handler so the
+/// account rules can be tested without an identity provider. The rules, in order:
+/// <list type="number">
+/// <item>Look the user up by (issuer, subject) and by nothing else. Never by username or email.</item>
+/// <item>If setup is not complete, this identity becomes the first admin, whatever <c>OIDC_AUTO_CREATE</c> says.</item>
+/// <item>Otherwise create a non-admin account only if <c>OIDC_AUTO_CREATE</c> is true; if not, refuse.</item>
+/// </list>
+/// </summary>
+public sealed class OidcAccountService(AppDbContext db, FirstUserSetup firstUser, IOptions<AuthSettings> settings, ILogger<OidcAccountService> logger)
+{
+    public async Task<OidcSignInResult> ResolveAsync(OidcIdentity identity, CancellationToken ct = default)
+    {
+        var existing = await FindAsync(identity, ct);
+        if (existing is not null) return existing.IsDisabled ? OidcSignInResult.Refuse(OidcRefusal.Disabled) : OidcSignInResult.SignIn(existing);
+
+        if (!await firstUser.IsCompleteAsync(ct))
+        {
+            var admin = await NewUserAsync(identity, ct);
+            if (await firstUser.TryCreateFirstAdminAsync(admin, ct))
+            {
+                logger.LogInformation("The first single sign-on user was created as the administrator.");
+                return OidcSignInResult.SignIn(admin);
+            }
+            // Another attempt completed setup first. Fall through to the normal rules.
+        }
+
+        if (!settings.Value.OidcAutoCreate)
+        {
+            logger.LogWarning("A single sign-on identity with no account here was refused because automatic account creation is off.");
+            return OidcSignInResult.Refuse(OidcRefusal.NoAccount);
+        }
+
+        var user = await NewUserAsync(identity, ct);
+        db.Add(user);
+        try
+        {
+            await db.SaveChangesAsync(ct);
+        }
+        catch (DbUpdateException)
+        {
+            // Most likely the same identity signing in twice at once: use the account the other request made.
+            db.ChangeTracker.Clear();
+            var raced = await FindAsync(identity, ct);
+            if (raced is null) throw;
+            return raced.IsDisabled ? OidcSignInResult.Refuse(OidcRefusal.Disabled) : OidcSignInResult.SignIn(raced);
+        }
+        logger.LogInformation("A single sign-on account was created automatically.");
+        return OidcSignInResult.SignIn(user);
+    }
+
+    private Task<User?> FindAsync(OidcIdentity identity, CancellationToken ct) =>
+        db.Set<User>().SingleOrDefaultAsync(u => u.OidcIssuer == identity.Issuer && u.OidcSubject == identity.Subject, ct);
+
+    private Task<bool> UsernameTakenAsync(string username, CancellationToken ct)
+    {
+        var normalised = UsernameRules.Normalise(username);
+        return db.Set<User>().AnyAsync(u => u.NormalisedUsername == normalised, ct);
+    }
+
+    /// <summary>A new non-admin user for this identity, with a free username derived from the claims.</summary>
+    private async Task<User> NewUserAsync(OidcIdentity identity, CancellationToken ct)
+    {
+        var baseName = UsernameRules.Sanitise(identity.PreferredUsername) ?? UsernameRules.Sanitise(identity.Name) ?? "user";
+        var username = baseName;
+        for (var n = 2; await UsernameTakenAsync(username, ct); n++)
+            username = $"{baseName}-{n}";
+
+        var displayName = string.IsNullOrWhiteSpace(identity.Name) ? username : identity.Name.Trim();
+        if (displayName.Length > UsernameRules.MaxDisplayNameLength) displayName = displayName[..UsernameRules.MaxDisplayNameLength];
+
+        var user = new User { DisplayName = displayName, OidcIssuer = identity.Issuer, OidcSubject = identity.Subject };
+        user.SetUsername(username);
+        return user;
+    }
+}

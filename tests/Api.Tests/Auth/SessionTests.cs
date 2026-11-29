@@ -1,0 +1,98 @@
+using System.Net;
+using Budgeting.Api.Auth;
+using Microsoft.AspNetCore.Authentication.Cookies;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Options;
+using static Budgeting.Api.Tests.Auth.AuthTestKit;
+
+namespace Budgeting.Api.Tests.Auth;
+
+public class SessionTests
+{
+    [Fact]
+    public async Task An_api_call_without_a_session_gets_401_and_no_redirect()
+    {
+        await using var host = NewHost();
+        var response = await NewClient(host).GetAsync("/api/auth/me");
+        Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
+        Assert.Null(response.Headers.Location);
+    }
+
+    [Fact]
+    public async Task A_signed_in_non_admin_gets_403_from_admin_endpoints_and_no_redirect()
+    {
+        await using var host = NewHost();
+        var admin = NewClient(host);
+        await SetUpAdminAsync(admin);
+        await CreateUserAsync(admin, "member.one", "member-password-1");
+
+        var member = NewClient(host);
+        await Login(member, "member.one", "member-password-1");
+        var response = await member.GetAsync("/api/users");
+
+        Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
+        Assert.Null(response.Headers.Location);
+    }
+
+    [Fact]
+    public async Task The_session_cookie_is_httponly_lax_not_secure_over_http_and_lasts_30_days()
+    {
+        await using var host = NewHost();
+        var response = await PostJson(NewClient(host), "/api/auth/setup", new { username = "first", displayName = "First", password = "a-long-enough-password" });
+
+        var cookie = Assert.Single(response.Headers.GetValues("Set-Cookie"), c => c.StartsWith(CookieSetup.CookieName + "="));
+        Assert.Contains("httponly", cookie, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("samesite=lax", cookie, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("secure", cookie, StringComparison.OrdinalIgnoreCase);
+
+        var expires = DateTimeOffset.Parse(cookie.Split(';').Select(p => p.Trim()).Single(p => p.StartsWith("expires=", StringComparison.OrdinalIgnoreCase))[8..]);
+        Assert.InRange(expires - DateTimeOffset.UtcNow, TimeSpan.FromDays(29.9), TimeSpan.FromDays(30.1));
+
+        var options = host.Services.GetRequiredService<IOptionsMonitor<CookieAuthenticationOptions>>().Get(AuthNames.CookieScheme);
+        Assert.True(options.SlidingExpiration);
+        Assert.Equal(TimeSpan.FromDays(30), options.ExpireTimeSpan);
+    }
+
+    [Fact]
+    public async Task Logging_out_ends_the_session()
+    {
+        await using var host = NewHost();
+        var client = NewClient(host);
+        await SetUpAdminAsync(client);
+
+        Assert.Equal(HttpStatusCode.NoContent, (await client.PostAsync("/api/auth/logout", null)).StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await client.GetAsync("/api/auth/me")).StatusCode);
+    }
+
+    [Fact]
+    public async Task Disabling_a_user_ends_their_existing_session()
+    {
+        await using var host = NewHost();
+        var admin = NewClient(host);
+        await SetUpAdminAsync(admin);
+        var id = await CreateUserAsync(admin, "member.one", "member-password-1");
+        var member = NewClient(host);
+        await Login(member, "member.one", "member-password-1");
+        Assert.Equal(HttpStatusCode.OK, (await member.GetAsync("/api/auth/me")).StatusCode);
+
+        await PatchJson(admin, $"/api/users/{id}", new { isDisabled = true });
+
+        Assert.Equal(HttpStatusCode.Unauthorized, (await member.GetAsync("/api/auth/me")).StatusCode);
+    }
+
+    [Fact]
+    public async Task Removing_admin_rights_takes_effect_on_the_next_request()
+    {
+        await using var host = NewHost();
+        var admin = NewClient(host);
+        await SetUpAdminAsync(admin);
+        var id = await CreateUserAsync(admin, "second.admin", "second-password-1", isAdmin: true);
+        var second = NewClient(host);
+        await Login(second, "second.admin", "second-password-1");
+        Assert.Equal(HttpStatusCode.OK, (await second.GetAsync("/api/users")).StatusCode);
+
+        await PatchJson(admin, $"/api/users/{id}", new { isAdmin = false });
+
+        Assert.Equal(HttpStatusCode.Forbidden, (await second.GetAsync("/api/users")).StatusCode);
+    }
+}
