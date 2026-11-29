@@ -54,6 +54,9 @@ tr.row:focus-visible { outline: 3px solid var(--mode); outline-offset: -3px; }
 .tabpanel p { margin: 0; }
 .inline { display: flex; gap: 6px; align-items: center; }
 .inline input { flex: 1; min-width: 0; }
+.warnbox { display: grid; gap: 8px; padding: 12px 14px; border: 2px solid var(--over); border-radius: 10px; background: var(--over-bg); color: var(--over); }
+.warnbox p { color: var(--ink); }
+.warnbox .check { color: var(--ink); font-weight: 600; }
 .fixed { display: block; color: var(--muted); font-style: italic; }
 .field.sm input[readonly] { background: var(--paper); color: var(--muted); }
 .btn.sm { padding: 3px 9px; font-size: 13px; font-weight: 500; }

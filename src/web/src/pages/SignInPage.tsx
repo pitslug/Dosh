@@ -1,9 +1,9 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
-import { useNavigate, useSearchParams } from 'react-router-dom';
+import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { useQueryClient } from '@tanstack/react-query';
-import { api, ApiError, useFixtures } from '../api';
+import { api, ApiError } from '../api';
+import { SignInCasePreview } from '../dev/preview';
 import { signInErrorText } from '../labels';
-import { getSignInCase, setSignInCase, SIGN_IN_CASES, type SignInCase } from '../api/fixtures';
 import { safeReturnUrl } from '../api/http';
 import { keys, useAuthConfig } from '../queries';
 import { useBodyClass } from '../ui/useBodyClass';
@@ -30,6 +30,9 @@ export function SignInPage() {
   const refusal = params.get('error');
   // A refused single sign-on arrives as /login?error=<code>. Only known codes have words; the code itself is never shown.
   const refusalText = signInErrorText(refusal);
+  // A notice the app itself sent here, such as after an administrator changed their own password.
+  const state: unknown = useLocation().state;
+  const notice = state && typeof state === 'object' && 'notice' in state && typeof state.notice === 'string' ? state.notice : '';
 
   const setup = !!config?.needsSetup && config.passwordEnabled;
 
@@ -67,8 +70,7 @@ export function SignInPage() {
     window.location.assign(api.oidcStartUrl(returnUrl));
   }
 
-  function previewCase(c: SignInCase) {
-    setSignInCase(c);
+  function previewCase() {
     setError('');
     void qc.invalidateQueries({ queryKey: keys.authConfig });
   }
@@ -77,7 +79,7 @@ export function SignInPage() {
   if (!config) return null;
 
   const shown = error || refusalText;
-  const err = shown ? <div className="error" role="alert">{shown}</div> : null;
+  const err = shown ? <div className="error" role="alert">{shown}</div> : notice ? <p role="status"><b>{notice}</b></p> : null;
   const showPassword = config.passwordEnabled;
   const showSso = config.oidcEnabled;
 
@@ -115,13 +117,7 @@ export function SignInPage() {
           </>
         )}
       </form>
-      {useFixtures && (
-        <div className="switch" role="group" aria-label="Which set-up to preview">
-          {SIGN_IN_CASES.map(([c, text]) => (
-            <button key={c} type="button" aria-pressed={c === getSignInCase()} onClick={() => previewCase(c)}>{text}</button>
-          ))}
-        </div>
-      )}
+      <SignInCasePreview onChange={previewCase} />
     </div>
   );
 }

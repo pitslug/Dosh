@@ -192,6 +192,19 @@ describe('fixture api', () => {
     expect((await api.getMe()).hasOidc).toBe(false);
   });
 
+  it('asks the administrator to confirm it is them before adding a person or giving more access, not for renaming or turning off', async () => {
+    const api = signedIn();
+    const newcomer = { username: 'sam', displayName: 'Sam', password: 'temporary-pass-1', isAdmin: false };
+    await expect(api.createUser(newcomer)).rejects.toMatchObject({ status: 403, freshSignIn: 'password' });
+    const sam = await api.createUser({ ...newcomer, currentPassword: 'right' });
+    await expect(api.updateUser(sam.id, { isAdmin: true })).rejects.toMatchObject({ status: 403, freshSignIn: 'password' });
+    await expect(api.updateUser(sam.id, { password: 'another-pass-1' })).rejects.toMatchObject({ status: 403 });
+    await expect(api.updateUser(sam.id, { displayName: 'Samantha' })).resolves.toMatchObject({ displayName: 'Samantha' });
+    await expect(api.updateUser(sam.id, { isDisabled: true })).resolves.toMatchObject({ isDisabled: true });
+    await expect(api.updateUser(sam.id, { isDisabled: false })).rejects.toMatchObject({ status: 403 });
+    await expect(api.updateUser(sam.id, { isDisabled: false, currentPassword: 'right' })).resolves.toMatchObject({ isDisabled: false });
+  });
+
   it('refuses to delete a category that holds money', async () => {
     await expect(signedIn().deleteCategory('groceries')).rejects.toMatchObject({ status: 409 });
   });

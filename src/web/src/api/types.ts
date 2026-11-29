@@ -93,8 +93,10 @@ export interface SignInSettingsUpdate {
 
 export interface ProviderTest { ok: boolean; detail: string }
 
-export interface CreateUserRequest { username: string; displayName: string; password?: string; isAdmin: boolean }
-export interface UpdateUserRequest { displayName?: string; isAdmin?: boolean; isDisabled?: boolean; password?: string }
+/** Creating a person needs the acting administrator's fresh sign-in (`currentPassword`, or a recent single-sign-on confirmation). */
+export interface CreateUserRequest { username: string; displayName: string; password?: string; isAdmin: boolean; currentPassword?: string }
+/** Setting a password, making an administrator or turning someone back on needs the same proof; renaming, demoting and turning off do not. */
+export interface UpdateUserRequest { displayName?: string; isAdmin?: boolean; isDisabled?: boolean; password?: string; currentPassword?: string }
 
 // ---------- 4.2 Accounts ----------
 

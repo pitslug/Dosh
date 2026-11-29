@@ -420,6 +420,7 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
       u.hasOidc = false;
     }),
     createUser: (body) => requireSignIn(() => {
+      requireFresh(body.currentPassword);
       if (users.some((u) => u.username.toLowerCase() === body.username.toLowerCase())) throw new ApiError(409, 'That username is already in use.');
       const u: UserSummary = { id: newId('u'), username: body.username, displayName: body.displayName, isAdmin: body.isAdmin, isDisabled: false, hasPassword: !!body.password, hasOidc: false };
       users.push(u);
@@ -428,6 +429,7 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
     updateUser: (id, body) => requireSignIn(() => {
       const u = users.find((x) => x.id === id);
       if (!u) throw new ApiError(404, 'There is no such user.');
+      if (body.password || body.isAdmin === true || body.isDisabled === false) requireFresh(body.currentPassword);
       const losing = u.isAdmin && !u.isDisabled && (body.isAdmin === false || body.isDisabled === true);
       if (losing && !users.some((x) => x.id !== id && x.isAdmin && !x.isDisabled)) {
         throw new ApiError(409, 'There must always be at least one enabled administrator. Make someone else an administrator first.');

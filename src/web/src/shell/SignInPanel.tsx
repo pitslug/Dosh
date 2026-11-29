@@ -1,7 +1,7 @@
-import { useEffect, useState, type ReactNode } from 'react';
+import { useState, type ReactNode } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { api, errorText, useFixtures } from '../api';
-import { getSignInSetup, setSignInSetup, SIGN_IN_SETUPS, type SignInSetup } from '../api/fixtures';
+import { api, errorText } from '../api';
+import { SignInSetupPreview } from '../dev/preview';
 import type { ProviderTest, SignInSettings } from '../api/types';
 import { keys } from '../queries';
 import { useToast } from '../ui/Toast';
@@ -35,23 +35,24 @@ function Editor({ settings, onSaved }: { settings: SignInSettings; onSaved: (s: 
   });
   const [test, setTest] = useState<ProviderTest | null>(null);
   const [testing, setTesting] = useState(false);
-  const [confirmIssuer, setConfirmIssuer] = useState(false);
+  // Changing the issuer disconnects everyone connected through it: Save waits for an explicit "I understand".
+  const [understood, setUnderstood] = useState(false);
   const [copied, setCopied] = useState(false);
   const fresh = useFreshSignIn();
   const toast = useToast();
-  const set = <K extends keyof SignInForm>(k: K, v: SignInForm[K]) => { setF((p) => ({ ...p, [k]: v })); setConfirmIssuer(false); };
+  const set = <K extends keyof SignInForm>(k: K, v: SignInForm[K]) => { setF((p) => ({ ...p, [k]: v })); if (k === 'issuer') setUnderstood(false); };
   const o = settings.oidc;
   const body = changedFields(settings, f);
   const issuerChange = changesIssuer(body);
+  const disconnects = issuerChange && o.linkedUsers > 0;
 
   async function save(withPassword = false) {
-    if (!body) return;
-    if (issuerChange && o.linkedUsers > 0 && !confirmIssuer) { setConfirmIssuer(true); return; }
+    if (!body || (disconnects && !understood)) return;
     const saved = await fresh.run((pw) => api.updateSignInSettings(pw ? { ...body, currentPassword: pw } : body), withPassword);
     // The secret is never kept once a request has been made, whether it worked or not.
     setF((p) => ({ ...p, clientSecret: '' }));
     if (saved) {
-      setConfirmIssuer(false);
+      setUnderstood(false);
       setF(formFromSettings(saved));
       onSaved(saved);
       toast('Sign-in settings saved');
@@ -143,17 +144,24 @@ function Editor({ settings, onSaved }: { settings: SignInSettings; onSaved: (s: 
         </div>
       </div>
 
-      {confirmIssuer && (
-        <p className="err" role="alert">
-          Changing the issuer stops {o.linkedUsers === 1 ? 'the 1 connection' : `all ${o.linkedUsers} connections`} through this provider working. Anyone who
-          only signs in that way is signed out and will need to connect again. Save again to go ahead.
-        </p>
+      {disconnects && (
+        <div className="warnbox" role="alert">
+          <b>{o.linkedUsers === 1 ? '1 person will be disconnected' : `${o.linkedUsers} people will be disconnected`} from single sign-on.</b>
+          <p>
+            A new issuer is a different provider, so every connection through the current one stops working. Anyone who can only sign in that way is
+            signed out and must be given a password, or connect again, before they can get back in.
+          </p>
+          <label className="check">
+            <input type="checkbox" checked={understood} onChange={(e) => setUnderstood(e.target.checked)} />
+            I understand {o.linkedUsers === 1 ? '1 person' : `${o.linkedUsers} people`} will be disconnected
+          </label>
+        </div>
       )}
       <div className="btnrow">
-        <button type="button" className="btn blue" disabled={!body || fresh.busy} onClick={() => void save()}>
-          {confirmIssuer ? 'Change the issuer and save' : 'Save sign-in settings'}
+        <button type="button" className="btn blue" disabled={!body || fresh.busy || (disconnects && !understood)} onClick={() => void save()}>
+          Save sign-in settings
         </button>
-        <button type="button" className="btn ghost" disabled={fresh.busy} onClick={() => { setF(formFromSettings(settings)); setConfirmIssuer(false); fresh.reset(); }}>
+        <button type="button" className="btn ghost" disabled={fresh.busy} onClick={() => { setF(formFromSettings(settings)); setUnderstood(false); fresh.reset(); }}>
           Undo changes
         </button>
       </div>
@@ -167,19 +175,11 @@ function Editor({ settings, onSaved }: { settings: SignInSettings; onSaved: (s: 
 export function SignInPanel() {
   const { data, error, refetch } = useQuery({ queryKey: keys.signInSettings, queryFn: () => api.getSignInSettings() });
   const qc = useQueryClient();
-  const [setup, setSetup] = useState<SignInSetup>(getSignInSetup);
-  useEffect(() => { if (useFixtures) void refetch(); }, [setup, refetch]);
   if (error) return <p className="err" role="alert">{error.message}</p>;
   if (!data) return <p aria-busy="true">Loading</p>;
   return (
     <>
-      {useFixtures && (
-        <div className="seg" role="group" aria-label="Which set-up to preview">
-          {SIGN_IN_SETUPS.map(([v, text]) => (
-            <button key={v} type="button" aria-pressed={v === setup} onClick={() => { setSignInSetup(v); setSetup(v); }}>{text}</button>
-          ))}
-        </div>
-      )}
+      <SignInSetupPreview onChange={() => void refetch()} />
       <Editor key={JSON.stringify(data)} settings={data}
         onSaved={(s) => {
           qc.setQueryData(keys.signInSettings, s);
