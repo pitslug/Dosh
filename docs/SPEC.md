@@ -62,11 +62,12 @@ A leaf category has at most one need. The UI word is "Needed".
 
 - `WeeklyNeed(perWeek)`: needed for month = perWeek x number of times the budget's nominated weekday falls in that month (4 or 5). Carry-over is ignored.
 - `MonthlyNeed(amount)`: needed = amount. Carry-over is ignored.
-- `BillNeed(amount, schedule, paidThrough)`: `paidThrough` is the date of the latest occurrence that a real transaction has settled, or none. A bill is rarely debited on its exact due date, so the engine never infers "paid" from dates or balances; the API tells it (section 3, `Transaction.ScheduledDate`). Let `next` be the first occurrence after `paidThrough`, or with no `paidThrough` the first occurrence on or after the first of the month. Let `carry` be the category's carry-over into the month, floored at zero.
+- `BillNeed(amount, schedule, paidThrough)`: `paidThrough` is the date of the latest occurrence that a real transaction has settled, or none. A bill is rarely debited on its exact due date, so the engine never infers "paid" from dates or balances; the API tells it (section 3, `Transaction.ScheduledDate`). Let `next` be the first occurrence after `paidThrough`, or with no `paidThrough` the first occurrence on or after the first of the month. Let `carry` be the category's carry-over into the month, floored at zero, less `settledEarlier`: the total of payments made in this month that settle occurrences dated before the month's first day (again floored at zero). A carry-over that has just been spent on a late bill is not available for this month's one, and without this the figure would depend on whether the user paid or allocated first.
   - If `next` is in this month or earlier (due now or overdue): needed = max(0, amount x number of occurrences from `next` to the end of this month - carry).
   - Otherwise: n = number of months from this month to `next`'s month inclusive; needed = ceiling((amount - carry) / n), floored at zero.
   - No occurrence ever: needed = 0.
-  - Required tests: paid on time, paid a month early, paid a month late, never paid and overdue, and a fortnightly bill in a three-occurrence month. In none of them may a paid occurrence be asked for again.
+  - The API always supplies `paidThrough`: the latest settled occurrence as it stood at the end of the month being calculated, or for a bill never paid, the day before its `StartDate`. `paidThrough` may be any date, not only an occurrence date.
+  - Required tests: paid on time, paid a month early, paid a month late (with the realistic carry: 80.00 monthly on the 14th, October funded but unpaid, paid 5 November, needs 80.00 for November), never paid and overdue from an earlier month, and a fortnightly bill in a three-occurrence month. In none of them may a paid occurrence be asked for again.
 
 Check: 1,140.00 every six months, funded from empty, needs 190.00 a month and in the due month needs 1,140.00 - 950.00 = 190.00.
 
@@ -144,6 +145,7 @@ Required tests (write them before the code, brief 5.5): funded card spending mov
 Given today, each leaf category's available balance and need, and Unallocated:
 
 - **Per category:** the number of whole weeks from the Monday of today's week for which cumulative Now need (2.3, Week scale) is covered by the category's positive available balance in the current month. A category with no need reports none. Money allocated to it in later months is not counted here.
+- **Overdue bills come first.** A bill's unpaid occurrences dated before the Monday of today's week (from the first occurrence after `paidThrough`) are charged in week 0, on top of that week's own need, in both the per-category and overall walks. Otherwise money owed to a late bill would be counted as covering future weeks.
 - **Overall:** pool = sum of positive current-month available balances of categories that have a need, plus `max(0, Unallocated + FutureDraw)`. `Unallocated + FutureDraw` is the cash in hand that the current and earlier months have not allocated, so it includes money already allocated ahead (the pay that lands at the end of one month to fund the next) without counting any future income. Walk forward week by week adding every category's weekly Now need; the answer is the number of whole weeks fully covered, and the date that run ends. Cap the walk at 104 weeks.
 
 **(coordinator)** This is the first concrete definition of the owner's "how many weeks can I budget forward".
@@ -163,7 +165,7 @@ EF Core entities, one folder per feature under `src/Api`. Ids are `Guid`. Money 
 | `ImportTombstone` | AccountId, ImportId; unique together. Written when an imported transaction is deleted |
 | `Allocation` | Month, CategoryId, AmountCents; unique on (Month, CategoryId) |
 | `Need` | CategoryId (unique), Kind (`Weekly, Monthly`), AmountCents |
-| `ScheduledItem` | Kind (`Bill, Pay`), Name, AmountCents, CategoryId? (bills), AccountId?, the schedule fields of 2.1, IsActive |
+| `ScheduledItem` | Kind (`Bill, Pay`), Name, AmountCents, CategoryId? (bills), AccountId?, StartDate (the first occurrence that counts; nothing before it is ever expected or owed), the schedule fields of 2.1, IsActive |
 | `LoanTerms` | AccountId (unique), RepaymentCents, Frequency (`Weekly, Fortnightly, Monthly`), NextDue, OffsetAccountId? |
 | `LoanRate` | AccountId, FromDate, RateBasisPoints |
 | `Valuation` | AccountId, Date, AmountCents |
@@ -234,7 +236,7 @@ Rules:
 | POST `/category-groups`, PATCH `/category-groups/{id}` | `{ name, sortOrder? }` | the group |
 | POST `/categories`, PATCH `/categories/{id}`, DELETE `/categories/{id}` | `{ groupId, parentId?, name, sortOrder? }` | the category; delete only when it has no transactions or allocations |
 | PUT `/categories/{id}/need` | `{ kind, amountCents }` or `null` | 204 |
-| GET `/scheduled-items` | | `[{ id, kind, name, amountCents, categoryId, accountId, schedule, isActive, nextDue }]` |
+| GET `/scheduled-items` | | `[{ id, kind, name, amountCents, categoryId, accountId, startDate, schedule, isActive, nextDue }]` |
 | POST `/scheduled-items`, PATCH and DELETE `/scheduled-items/{id}` | the same fields without `nextDue` | the item |
 
 `schedule` is `{ pattern, anchor, everyN, dayOfMonth, secondDayOfMonth, nth, weekday, offsetDays, weekendRule }` with unused fields null.

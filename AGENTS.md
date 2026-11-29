@@ -24,6 +24,9 @@ Copied from `docs/BRIEF.md` section 12. If the two differ, the brief wins and th
 - Credit card and loan payment categories are system-owned and cannot be deleted while the account exists. (The card and loan model depends on them, brief 5.5 and 5.6.)
 - Every ledger entry has exactly one defined budget effect; no money enters or leaves a cash account with no effect. (Otherwise Unallocated drifts from the bank balance. `docs/SPEC.md` 2.4.)
 - Deleting an imported transaction leaves an import-id tombstone. (Re-running an import must never bring back something the user deleted.)
+- A bill's carry-over is only spendable on occurrences on or after the month's first day. Money spent in the month on an earlier occurrence must not also reduce the month's need. (`docs/SPEC.md` 2.2.)
+- A scheduled bill or pay has a stored start date; nothing before it is expected or owed. (Recurrence patterns run backwards without limit.)
+- Every budget engine scenario test goes through `Scenario.Run`, which checks conservation: positive available + Unallocated + FutureDraw - the month's cash overspending = cash held.
 - The budget engine is a pure, separately testable library with no database or HTTP dependencies.
 - No code copied from Actual Budget. No YNAB terminology or visual design in the UI. (Written from scratch, ground rules 1 and 2. Dosh's own names are in brief 9.1.)
 - No identity provider is named or special-cased in code. OIDC is configuration only. (Other people may self-host it.)
