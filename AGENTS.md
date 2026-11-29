@@ -41,4 +41,12 @@ Copied from `docs/BRIEF.md` section 12. If the two differ, the brief wins and th
 - No `float`, `double` or `decimal` for money or rates. Use `Budgeting.Engine.Money` (integer cents) and integer basis points.
 - Tests are written first for engine rules (brief 5.5). Test names say the rule in plain words.
 - `mockups/` is the design reference for the web client. Port it; do not redesign it.
-- Follow-ups file: None; closed items file: None; history file: None
+- Months in engine inputs and outputs are `YearMonth`, never an `int` key. `default(YearMonth)` is invalid input.
+- A bill need always takes `settledEarlier` alongside the carry-over, passed explicitly.
+- A credit card can only transfer to or from a Cash account or another card; the engine throws otherwise.
+- The Uncategorised bucket is `BudgetCalculator.UncategorisedId` (`Guid.Empty`). No real category may use that id.
+- Admin-only endpoints use `RequireAuthorization(AuthNames.AdminPolicy)`, which checks the `admin` role claim and no named scheme, so it works under the test host.
+- A sign-in scheme that depends on configuration is registered inside `Configure<AuthenticationOptions>`, not at registration time; an unconfigured OIDC handler breaks every request.
+- A minimal-API handler taking only `HttpContext` and returning `Task<IResult>` must be cast to `Delegate` in `Map*`, or its result is dropped.
+- Problem-details bodies carry a per-request `traceId`; tests comparing two error bodies remove it first.
+- Follow-ups file: `TODO.md`; closed items file: None; history file: None
