@@ -9,6 +9,7 @@ Dosh is a self-hosted, envelope-style budgeting app for one household per instan
 - Lint / type-check: the .NET build is the type-check. For the web client, `npm run lint` and `npm run build` (runs `tsc`).
 - Shared build outputs: Yes. All four .NET projects share one solution: build once, then run selectors with `--no-build`. Never run two `dotnet build` or `dotnet test` commands at the same time in one working tree; they fight over `obj/` and `bin/`.
 - Migrations: after changing any entity, run `dotnet tool restore` then `dotnet ef migrations add NameOfChange --project src/Api --output-dir Data/Migrations`. `MigrationTests` fails if you forget. Postgres applies migrations at start-up; sqlite (tests) builds the schema from the model.
+- Run the whole app locally (sqlite, no Docker): in `src/web` run `npm ci` and `npm run build`, copy `src/web/dist/*` into `src/Api/wwwroot/`, then `dotnet run --no-launch-profile --project src/Api -- --urls http://localhost:5080 --DB_PROVIDER sqlite --DB_SQLITE "Data Source=../../.devdata/dev.db" --DATA_DIR ../../.devdata`. Without `--no-launch-profile` the launch settings take over the port. For client work, run the API the same way and `npm run dev` in `src/web`.
 - Mock-ups: static HTML in `mockups/`, no build step. Serve with `python -m http.server 5173 --bind 127.0.0.1 --directory mockups`.
 - Known blockers: No Docker and no Postgres on the owner's Windows machine. API tests run on sqlite locally (see `tests/Api.Tests/TestHost.cs`); the Postgres run and the image build happen only in GitHub Actions.
 - Required services / env: None for tests.
@@ -70,4 +71,7 @@ Copied from `docs/BRIEF.md` section 12. If the two differ, the brief wins and th
 - Code that changes a transaction's category, date, amount or payee calls `OccurrenceMatcher.MatchAsync` before the single `SaveChanges`.
 - Dates and months that reach the engine are checked with `DateBounds` (1900-01-01 to 2999-12-31) before anything is saved.
 - A transaction settles a bill or pay only if `OccurrenceMatcher.Fits` passes, and each occurrence is settled by at most one transaction.
+- The web client's sign-in route is `/login`, because the server redirects OIDC refusals to `/login?error=<code>`; only known codes get words on the page.
+- Budget figures come only from the server; the client never works out schedule dates (previews come from `POST /scheduled-items/preview`).
+- A refused request shows the server's `detail`; the client does not pre-empt server rules.
 - Follow-ups file: `TODO.md`; closed items file: None; history file: None

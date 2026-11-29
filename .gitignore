@@ -15,3 +15,9 @@ coverage/
 samples/
 secrets/
 .claude/worktrees/
+src/Api/wwwroot/*
+!src/Api/wwwroot/.gitkeep
+*.db
+*.db-shm
+*.db-wal
+.devdata/
