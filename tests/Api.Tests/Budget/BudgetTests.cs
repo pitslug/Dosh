@@ -185,6 +185,7 @@ public class BudgetTests
     public async Task Six_monthly_bill_of_1140_from_empty_needs_190_a_month_and_190_in_the_due_month()
     {
         using var app = new FixedDateApp("2026-11-30");
+        await app.Api.CreateAccount("Everyday", openingCents: 200000, asAt: "2026-11-01");
         var rates = await app.Category("Council rates");
         await app.CreateScheduled(new
         {
@@ -347,6 +348,7 @@ public class BudgetTests
     public async Task Allocation_goes_to_leaves_and_payment_categories_but_not_a_category_with_line_items()
     {
         using var app = new FixedDateApp("2026-11-30");
+        await app.Api.CreateAccount("Everyday", openingCents: 100000, asAt: "2026-11-01");
         var card = await app.Api.CreateAccount("Rewards card", group: "credit", asAt: "2026-11-01");
         var paymentCategory = (await app.Api.Account(card)).GetProperty("paymentCategoryId").GetGuid();
         var group = await app.Api.CreateGroup("Bills");

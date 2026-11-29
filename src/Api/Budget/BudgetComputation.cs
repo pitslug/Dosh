@@ -46,17 +46,7 @@ public sealed class BudgetComputation
     public static BudgetComputation Run(BudgetSnapshot snapshot, YearMonth month)
     {
         var current = snapshot.CurrentMonth;
-        var from = month < current ? month : current;
-        var to = month > current ? month : current;
-        E.BudgetResult result;
-        try
-        {
-            result = E.BudgetCalculator.Calculate(snapshot.ToEngineInputs(), from, to);
-        }
-        catch (ArgumentException e)
-        {
-            throw ApiProblem.Conflict($"The budget could not be worked out from the stored data: {e.Message}");
-        }
+        var result = Calculate(snapshot, month);
 
         var monthResult = result.Month(month);
         var currentResult = result.Month(current);
@@ -85,6 +75,27 @@ public sealed class BudgetComputation
             FundedWeeks = fundedWeeks,
             Leaves = leaves,
         };
+    }
+
+    /// <summary>The engine's Unallocated for the month and for today's month, from the budget calculation alone.</summary>
+    public static (Money InMonth, Money InCurrentMonth) Unallocated(BudgetSnapshot snapshot, YearMonth month)
+    {
+        var result = Calculate(snapshot, month);
+        return (result.Month(month).Unallocated, result.Month(snapshot.CurrentMonth).Unallocated);
+    }
+
+    /// <summary>Runs the engine over the requested month and today's month (and everything between).</summary>
+    private static E.BudgetResult Calculate(BudgetSnapshot snapshot, YearMonth month)
+    {
+        var current = snapshot.CurrentMonth;
+        try
+        {
+            return E.BudgetCalculator.Calculate(snapshot.ToEngineInputs(), month < current ? month : current, month > current ? month : current);
+        }
+        catch (ArgumentException e)
+        {
+            throw ApiProblem.Conflict($"The budget could not be worked out from the stored data: {e.Message}");
+        }
     }
 
     /// <summary>The month's engine row for a category, or zeros for one the engine does not report.</summary>

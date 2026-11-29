@@ -28,8 +28,25 @@ public sealed class BudgetService(AppDbContext db, BudgetSnapshotLoader loader)
             throw ApiProblem.Conflict($"{category.Name} holds line items. Allocate to its line items instead.");
 
         var row = await db.Set<Allocation>().FirstOrDefaultAsync(a => a.Month == month.Key && a.CategoryId == categoryId);
+        if (amount > (row?.AmountCents ?? 0)) await RequireMoneyInHandAsync(month, categoryId, amount);
         Put(row, month, categoryId, amount);
         await db.SaveChangesAsync();
+    }
+
+    /// <summary>
+    /// SPEC 4.6, only allocate money you have: an increase is refused if afterwards Unallocated would be below zero
+    /// in the month being allocated or in today's month. A decrease never comes here, so it is always allowed.
+    /// </summary>
+    private async Task RequireMoneyInHandAsync(YearMonth month, Guid categoryId, long amount)
+    {
+        var snapshot = await loader.LoadAsync();
+        var after = BudgetComputation.Unallocated(snapshot.WithAllocation(month, categoryId, amount), month);
+        if (!after.InMonth.IsNegative && !after.InCurrentMonth.IsNegative) return;
+
+        var before = BudgetComputation.Unallocated(snapshot, month);
+        var (binding, held) = after.InMonth.IsNegative ? (month, before.InMonth) : (snapshot.CurrentMonth, before.InCurrentMonth);
+        var inHand = held.IsPositive ? $"Only {CentsText.Format(held.Cents)} is unallocated in {binding}" : $"Nothing is unallocated in {binding}";
+        throw ApiProblem.Conflict($"{inHand}, so this allocation would spend money you do not have. Allocate less, or add income first.");
     }
 
     /// <summary>
