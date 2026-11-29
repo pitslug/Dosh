@@ -53,4 +53,7 @@ Copied from `docs/BRIEF.md` section 12. If the two differ, the brief wins and th
 - Test classes share one `TestHost` through `IClassFixture`, so the database is shared within a class: give each test its own accounts and names, and never assert global counts.
 - On sqlite, sort `DateTimeOffset` in memory, never in SQL.
 - Request bodies where a field may be cleared to null use `PatchBody<T>` and check `Has("field")`.
+- Every Argon2 hash or verify goes through `PasswordHashingGate.TryRunAsync`; never call `PasswordHasher` directly from an endpoint.
+- A rate-limited attempt is counted by reserving it before the work, not by recording the result afterwards.
+- Anything that changes a user's credentials or disables them calls `User.EndAllSessions()`.
 - Follow-ups file: `TODO.md`; closed items file: None; history file: None
