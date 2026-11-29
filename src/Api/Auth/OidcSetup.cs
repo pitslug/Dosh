@@ -16,6 +16,14 @@ public static class OidcSetup
     public const string ErrorNoAccount = "oidc_no_account";
     public const string ErrorDisabled = "oidc_disabled";
     public const string ErrorFailed = "oidc_failed";
+    public const string ErrorSetupRequired = "oidc_setup_required";
+
+    public static string ErrorCodeFor(OidcRefusal refusal) => refusal switch
+    {
+        OidcRefusal.Disabled => ErrorDisabled,
+        OidcRefusal.SetupRequired => ErrorSetupRequired,
+        _ => ErrorNoAccount,
+    };
 
     public static void Configure(OpenIdConnectOptions options, AuthSettings settings)
     {
@@ -75,9 +83,7 @@ public static class OidcSetup
     private static Task OnRemoteFailure(RemoteFailureContext context)
     {
         var refused = context.Failure as OidcRefusedException ?? context.Failure?.InnerException as OidcRefusedException;
-        var code = refused is null ? ErrorFailed
-            : refused.Refusal == OidcRefusal.Disabled ? ErrorDisabled
-            : ErrorNoAccount;
+        var code = refused is null ? ErrorFailed : ErrorCodeFor(refused.Refusal);
         if (code == ErrorFailed)
         {
             var logger = context.HttpContext.RequestServices.GetRequiredService<ILoggerFactory>().CreateLogger(typeof(OidcSetup));
@@ -103,7 +109,12 @@ public static class OidcSetup
 
 /// <summary>Raised inside the OIDC handler when a validated identity may not sign in. Carries no identity data.</summary>
 public sealed class OidcRefusedException(OidcRefusal refusal)
-    : Exception(refusal == OidcRefusal.Disabled ? "This account has been disabled." : "There is no account here for this sign-in, and new accounts are not created automatically.")
+    : Exception(refusal switch
+    {
+        OidcRefusal.Disabled => "This account has been disabled.",
+        OidcRefusal.SetupRequired => "The first account must be created through set-up before single sign-on can be used.",
+        _ => "There is no account here for this sign-in, and new accounts are not created automatically.",
+    })
 {
     public OidcRefusal Refusal { get; } = refusal;
 }

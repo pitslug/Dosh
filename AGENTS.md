@@ -27,6 +27,8 @@ Copied from `docs/BRIEF.md` section 12. If the two differ, the brief wins and th
 - A bill's carry-over is only spendable on occurrences on or after the month's first day. Money spent in the month on an earlier occurrence must not also reduce the month's need. (`docs/SPEC.md` 2.2.)
 - A scheduled bill or pay has a stored start date; nothing before it is expected or owed. (Recurrence patterns run backwards without limit.)
 - Every budget engine scenario test goes through `Scenario.Run`, which checks conservation: positive available + Unallocated + FutureDraw - the month's cash overspending = cash held.
+- Every transaction write path refuses the shapes `docs/SPEC.md` 2.4 calls invalid (income on a card, a card transfer with a loan or tracking account, card spending on a non-Normal category) before saving. (The engine throws on them, so one bad row would break every budget calculation.)
+- A starting-balance row cannot become a transfer, a split, income or categorised. (The engine always treats it as a starting balance, so the API would show something the budget ignores.)
 - The budget engine is a pure, separately testable library with no database or HTTP dependencies.
 - No code copied from Actual Budget. No YNAB terminology or visual design in the UI. (Written from scratch, ground rules 1 and 2. Dosh's own names are in brief 9.1.)
 - No identity provider is named or special-cased in code. OIDC is configuration only. (Other people may self-host it.)
@@ -53,4 +55,12 @@ Copied from `docs/BRIEF.md` section 12. If the two differ, the brief wins and th
 - Test classes share one `TestHost` through `IClassFixture`, so the database is shared within a class: give each test its own accounts and names, and never assert global counts.
 - On sqlite, sort `DateTimeOffset` in memory, never in SQL.
 - Request bodies where a field may be cleared to null use `PatchBody<T>` and check `Has("field")`.
+- Every Argon2 hash or verify goes through `PasswordHashingGate.TryRunAsync`; never call `PasswordHasher` directly from an endpoint.
+- A rate-limited attempt is counted by reserving it before the work, not by recording the result afterwards.
+- Anything that changes a user's credentials or disables them calls `User.EndAllSessions()`.
+- Web money input is parsed only with `parseAmountEntry` or `parseRateBasisPoints`, never `parseFloat` or `Number`. Percentages are computed in integers.
+- `src/web/src/styles/tokens-and-layout.css` is a word-for-word copy of `mockups/assets/dosh.css`. Change the mock-up first, then copy it across; React-only additions go in `app.css`.
+- Web fixtures load only through `src/web/src/api/index.ts`, behind `useFixtures`, so they stay out of production builds. `npm run dev:fixtures` runs the client without the API.
+- The web root element id stays `app`; the `body.app`, `body.plan` and `body.signin` classes drive the fixed-frame layout and Plan colours.
+- Web toolchain: TypeScript 5 (typescript-eslint 8 does not support 7) and Vitest 5, which needs Node 22.12 or later.
 - Follow-ups file: `TODO.md`; closed items file: None; history file: None

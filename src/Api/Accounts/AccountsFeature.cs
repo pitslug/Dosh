@@ -1,4 +1,5 @@
 using Budgeting.Api.Infrastructure;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 
 namespace Budgeting.Api.Accounts;
 
@@ -6,6 +7,7 @@ public sealed class AccountsFeature : IFeature
 {
     public void AddServices(IServiceCollection services, IConfiguration configuration)
     {
+        services.TryAddSingleton(TimeProvider.System);
         services.AddScoped<AccountService>();
         services.AddScoped<Reconciler>();
     }

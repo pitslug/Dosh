@@ -57,7 +57,7 @@ public sealed class TransactionWriter(AppDbContext db, PayeeDirectory payees, Oc
 
         var row = new Transaction { CreatedAt = DateTimeOffset.UtcNow };
         db.Add(row);
-        await ApplyAsync(row, pair: null, children: [], draft, checkedDraft, replaceSplits: true);
+        await ApplyAsync(row, pair: null, children: [], draft, checkedDraft, replaceSplits: true, rememberCategory: true);
         await matcher.MatchAsync(row, isSplit: draft.Splits is not null);
         await db.SaveChangesAsync();
         return row.Id;
@@ -79,8 +79,11 @@ public sealed class TransactionWriter(AppDbContext db, PayeeDirectory payees, Oc
         }
 
         TransactionRules.RequireNotReconciled(row);
+        if (row.IsStartingBalance && StartingBalanceChange(input, patch) is string field)
+            throw ApiProblem.Conflict($"A starting balance has only a date, an amount and a memo, so its {field} cannot be set.");
         var pair = await OtherLegAsync(row);
         var draft = await DraftFromRowAsync(row, pair, children);
+        var (originalCategoryId, originalPayeeName) = (draft.CategoryId, draft.PayeeName);
 
         if (patch.Has("accountId")) draft.AccountId = input.AccountId ?? throw ApiProblem.BadInput("accountId cannot be empty.");
         if (patch.Has("date")) draft.Date = input.Date ?? throw ApiProblem.BadInput("date cannot be empty.");
@@ -113,8 +116,11 @@ public sealed class TransactionWriter(AppDbContext db, PayeeDirectory payees, Oc
         if (row.ImportId is not null && draft.AccountId != row.AccountId)
             throw ApiProblem.Conflict("An imported transaction stays on the account it was imported into.");
 
+        // Only an edit that changes the category or the payee says anything new about the payee's category.
+        var rememberCategory = draft.CategoryId != originalCategoryId
+            || Payee.Normalise(draft.PayeeName ?? "") != Payee.Normalise(originalPayeeName ?? "");
         var checkedDraft = await CheckAsync(draft, row);
-        await ApplyAsync(row, pair, children, draft, checkedDraft, replaceSplits: patch.Has("splits"));
+        await ApplyAsync(row, pair, children, draft, checkedDraft, replaceSplits: patch.Has("splits"), rememberCategory);
         await LinkScheduledAsync(row, patch, isSplit: draft.Splits is not null);
         await db.SaveChangesAsync();
     }
@@ -175,6 +181,7 @@ public sealed class TransactionWriter(AppDbContext db, PayeeDirectory payees, Oc
 
         var wanted = ids.Distinct().ToList();
         var rows = await db.Set<Transaction>().Where(t => t.SplitParentId == null && wanted.Contains(t.Id)).ToListAsync();
+        if (category is not null) await RequireUsableOnEveryRowAsync(category, rows);
         int changed = 0, skippedReconciled = 0, skippedNoCategory = 0;
         var removed = new HashSet<Guid>();
 
@@ -208,7 +215,7 @@ public sealed class TransactionWriter(AppDbContext db, PayeeDirectory payees, Oc
                     break;
 
                 case BulkAction.SetCategory:
-                    if (row.IsTransfer || children.Count > 0 || row.CategoryId == category!.Id) continue;
+                    if (row.IsTransfer || row.IsStartingBalance || children.Count > 0 || row.CategoryId == category!.Id) continue;
                     row.CategoryId = category.Id;
                     row.IsIncome = false;
                     await RememberCategoryAsync(row.PayeeId, category.Id);
@@ -254,6 +261,8 @@ public sealed class TransactionWriter(AppDbContext db, PayeeDirectory payees, Oc
             other = await db.Set<Account>().FindAsync(otherId) ?? throw ApiProblem.BadInput($"There is no account with id {otherId}.");
             if (other.IsClosed && existing?.TransferAccountId != other.Id)
                 throw ApiProblem.Conflict($"{other.Name} is closed. Reopen it to transfer to it.");
+            if (!TransactionRules.IsAllowedTransfer(account.Group, other.Group))
+                throw ApiProblem.BadInput("A card can only transfer to or from a cash account or another card, not a loan or tracking account.");
         }
 
         if (draft.Splits is not null)
@@ -264,7 +273,9 @@ public sealed class TransactionWriter(AppDbContext db, PayeeDirectory payees, Oc
             long total = 0;
             foreach (var line in draft.Splits)
             {
-                await CategoryRules.RequireLeafAsync(db, line.CategoryId ?? throw ApiProblem.BadInput("Every split line needs a categoryId."));
+                var lineCategory = await CategoryRules.RequireLeafAsync(db, line.CategoryId ?? throw ApiProblem.BadInput("Every split line needs a categoryId."));
+                CategoryRules.RequireUsableOn(lineCategory, account.Group);
+                FieldLimits.Check(line.Memo?.Trim(), FieldLimits.Memo, "A split line's memo");
                 total += line.AmountCents ?? throw ApiProblem.BadInput("Every split line needs an amountCents.");
             }
             if (total != draft.AmountCents)
@@ -274,7 +285,7 @@ public sealed class TransactionWriter(AppDbContext db, PayeeDirectory payees, Oc
         if (draft.CategoryId is Guid categoryId)
         {
             if (draft.IsIncome) throw ApiProblem.BadInput("Income goes to Unallocated, so it takes no category.");
-            await CategoryRules.RequireLeafAsync(db, categoryId);
+            CategoryRules.RequireUsableOn(await CategoryRules.RequireLeafAsync(db, categoryId), account.Group);
         }
 
         var mainLegCarries = true;
@@ -299,13 +310,14 @@ public sealed class TransactionWriter(AppDbContext db, PayeeDirectory payees, Oc
         return new CheckedDraft(account, other, mainLegCarries);
     }
 
-    private async Task ApplyAsync(Transaction row, Transaction? pair, List<Transaction> children, Draft draft, CheckedDraft checkedDraft, bool replaceSplits)
+    private async Task ApplyAsync(
+        Transaction row, Transaction? pair, List<Transaction> children, Draft draft, CheckedDraft checkedDraft, bool replaceSplits, bool rememberCategory)
     {
         var isTransfer = checkedDraft.TransferAccount is not null;
         var mainLegCarries = !isTransfer || checkedDraft.MainLegCarriesEffect;
 
         Payee? payee = isTransfer || draft.PayeeName is null ? null : await payees.FindOrCreateAsync(draft.PayeeName);
-        if (payee is not null && draft.CategoryId is not null) payee.LastCategoryId = draft.CategoryId;
+        if (rememberCategory && payee is not null && draft.CategoryId is not null) payee.LastCategoryId = draft.CategoryId;
 
         row.AccountId = draft.AccountId;
         row.Date = draft.Date;
@@ -403,6 +415,23 @@ public sealed class TransactionWriter(AppDbContext db, PayeeDirectory payees, Oc
         db.Remove(row);
     }
 
+    /// <summary>Bulk setCategory refuses the whole request if a payment category would land on card spending.</summary>
+    private async Task RequireUsableOnEveryRowAsync(Category category, List<Transaction> rows)
+    {
+        if (CategoryRules.CanBeUsedOn(category, AccountGroup.Credit)) return;
+        var accountIds = rows.Where(r => !r.IsTransfer && !r.IsStartingBalance && r.State != TransactionState.Reconciled).Select(r => r.AccountId).Distinct().ToList();
+        if (await db.Set<Account>().AnyAsync(a => accountIds.Contains(a.Id) && a.Group == AccountGroup.Credit))
+            CategoryRules.RequireUsableOn(category, AccountGroup.Credit);
+    }
+
+    /// <summary>The first field a PATCH would set that a starting balance cannot have, or null.</summary>
+    private static string? StartingBalanceChange(PatchTransactionInput input, PatchBody<PatchTransactionInput> patch) =>
+        patch.Has("transferAccountId") && input.TransferAccountId is not null ? "transfer account"
+        : patch.Has("splits") && input.Splits is { Count: > 0 } ? "splits"
+        : patch.Has("categoryId") && input.CategoryId is not null ? "category"
+        : patch.Has("isIncome") && input.IsIncome == true ? "income flag"
+        : null;
+
     private async Task RememberCategoryAsync(Guid? payeeId, Guid categoryId)
     {
         if (payeeId is not Guid id) return;
@@ -446,7 +475,8 @@ public sealed class TransactionWriter(AppDbContext db, PayeeDirectory payees, Oc
 
     private static List<SplitInput>? NormaliseSplits(List<SplitInput>? splits) => splits is { Count: > 0 } ? splits : null;
 
-    private static string? CleanName(string? name) => string.IsNullOrWhiteSpace(name) ? null : name.Trim();
+    private static string? CleanName(string? name) =>
+        string.IsNullOrWhiteSpace(name) ? null : FieldLimits.Check(name.Trim(), FieldLimits.Name, "payeeName");
 
-    private static string CleanMemo(string? memo) => memo?.Trim() ?? "";
+    private static string CleanMemo(string? memo) => FieldLimits.Check(memo?.Trim(), FieldLimits.Memo, "memo") ?? "";
 }

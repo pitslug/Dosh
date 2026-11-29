@@ -127,5 +127,5 @@ public sealed class ScheduledItemService(AppDbContext db, TimeProvider clock)
         await db.Set<ScheduledItem>().FindAsync(id) ?? throw ApiProblem.NotFound($"There is no scheduled item with id {id}.");
 
     private static string RequireName(string? name) =>
-        string.IsNullOrWhiteSpace(name) ? throw ApiProblem.BadInput("A name is required.") : name.Trim();
+        string.IsNullOrWhiteSpace(name) ? throw ApiProblem.BadInput("A name is required.") : FieldLimits.Check(name.Trim(), FieldLimits.Name, "name")!;
 }

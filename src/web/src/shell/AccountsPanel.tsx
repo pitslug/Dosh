@@ -1,0 +1,36 @@
+import { useState } from 'react';
+import { Link } from 'react-router-dom';
+import { ACCOUNT_GROUP_LABEL, L } from '../labels';
+import { formatMoney } from '../money';
+import { useAccounts } from '../queries';
+import { PencilIcon } from '../ui/icons';
+import { groupAccounts, type PanelGroup } from './accountGroups';
+
+const neg = (c: number) => (c < 0 ? 'neg' : undefined);
+
+export function AccountsPanel({ activeId, onAdd, onEdit }: { activeId: string | undefined; onAdd: () => void; onEdit: (id: string) => void }) {
+  const { data: accounts } = useAccounts();
+  const [open, setOpen] = useState<Record<PanelGroup, boolean>>({ cash: true, credit: true, loan: true, tracking: true, closed: false });
+
+  return (
+    <div className="acct-list">
+      <h2>{L.accounts}</h2>
+      {groupAccounts(accounts ?? []).map(({ group, accounts: list, totalCents }) => (
+        <div key={group}>
+          <button type="button" className="grp" aria-expanded={open[group]} onClick={() => setOpen({ ...open, [group]: !open[group] })}>
+            <span>{open[group] ? '▾' : '▸'} {ACCOUNT_GROUP_LABEL[group]}</span>
+            {group !== 'closed' && <b className={neg(totalCents)}>{formatMoney(totalCents)}</b>}
+          </button>
+          {open[group] && list.map((a) => (
+            <div key={a.id} className={'acct' + (a.id === activeId ? ' on' : '')}>
+              <Link to={`/accounts/${encodeURIComponent(a.id)}`} aria-current={a.id === activeId ? 'page' : undefined}>{a.name}</Link>
+              <button type="button" className="pen" aria-label={`Edit ${a.name}`} onClick={() => onEdit(a.id)}><PencilIcon /></button>
+              <b className={neg(a.balanceCents)}>{formatMoney(a.balanceCents)}</b>
+            </div>
+          ))}
+        </div>
+      ))}
+      <button type="button" className="btn ghost addacct" onClick={onAdd}>+ Add account</button>
+    </div>
+  );
+}

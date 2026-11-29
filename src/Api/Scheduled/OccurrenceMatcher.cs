@@ -64,8 +64,8 @@ public sealed class OccurrenceMatcher(AppDbContext db)
     {
         var item = (await ItemsAsync()).FirstOrDefault(i => i.Id == itemId)
             ?? throw ApiProblem.BadInput($"There is no scheduled item with id {itemId}.");
-        if (row.IsTransfer || isSplit)
-            throw ApiProblem.BadInput("A transfer or a split cannot settle a bill or pay.");
+        if (row.IsTransfer || isSplit || row.IsStartingBalance)
+            throw ApiProblem.BadInput("A transfer, a split or a starting balance cannot settle a bill or pay.");
         if (date < item.StartDate || !ScheduleMapping.ToEngine(item).Occurrences(date, date).Any())
             throw ApiProblem.BadInput($"{item.Name} is not due on {date:yyyy-MM-dd}. Choose one of its occurrences on or after {item.StartDate:yyyy-MM-dd}.");
         row.ScheduledItemId = itemId;

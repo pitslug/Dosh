@@ -57,7 +57,7 @@ public sealed class ScheduledItemConfiguration : IEntityTypeConfiguration<Schedu
     {
         builder.ToTable("ScheduledItems");
         builder.HasKey(s => s.Id);
-        builder.Property(s => s.Name).HasMaxLength(200);
+        builder.Property(s => s.Name).HasMaxLength(FieldLimits.Name);
         builder.Property(s => s.Kind).HasConversion<string>().HasMaxLength(20);
         builder.Property(s => s.Pattern).HasConversion<string>().HasMaxLength(30);
         builder.Property(s => s.Nth).HasConversion<string>().HasMaxLength(20);

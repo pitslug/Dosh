@@ -22,6 +22,19 @@ public static class CategoryRules
         return category;
     }
 
+    /// <summary>
+    /// Card spending is credit activity on a normal category. A payment category on a card row is input the
+    /// budget engine refuses (SPEC 2.4), so it is never saved.
+    /// </summary>
+    public static bool CanBeUsedOn(Category category, AccountGroup accountGroup) =>
+        accountGroup != AccountGroup.Credit || category.Kind == CategoryKind.Normal;
+
+    public static void RequireUsableOn(Category category, AccountGroup accountGroup)
+    {
+        if (!CanBeUsedOn(category, accountGroup))
+            throw ApiProblem.BadInput($"{category.Name} is a payment category. Spending on a card must use a normal category.");
+    }
+
     public static Task<bool> HasItemsAsync(AppDbContext db, Guid categoryId) =>
         db.Set<Category>().AnyAsync(c => c.ParentId == categoryId);
 

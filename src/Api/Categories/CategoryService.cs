@@ -214,5 +214,5 @@ public sealed class CategoryService(AppDbContext db)
         categories.OrderBy(c => c.SortOrder).ThenBy(c => c.Name, StringComparer.OrdinalIgnoreCase);
 
     private static string RequireName(string? name) =>
-        string.IsNullOrWhiteSpace(name) ? throw ApiProblem.BadInput("A name is required.") : name.Trim();
+        string.IsNullOrWhiteSpace(name) ? throw ApiProblem.BadInput("A name is required.") : FieldLimits.Check(name.Trim(), FieldLimits.Name, "name")!;
 }

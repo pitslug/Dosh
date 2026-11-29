@@ -90,8 +90,20 @@ public sealed class Ingester(AppDbContext db, PayeeDirectory payees, OccurrenceM
             if (string.IsNullOrWhiteSpace(row.ImportId)) throw ApiProblem.BadInput($"Transaction {i + 1} has no importId. Nothing was imported.");
             if (row.Date is null) throw ApiProblem.BadInput($"Transaction {i + 1} ({row.ImportId}) has no date. Nothing was imported.");
             if (row.AmountCents is null) throw ApiProblem.BadInput($"Transaction {i + 1} ({row.ImportId}) has no amountCents. Nothing was imported.");
+            FieldLimits.Check(row.ImportId, FieldLimits.ImportId, $"Transaction {i + 1}'s importId");
+            FieldLimits.Check(row.PayeeName?.Trim(), FieldLimits.Name, $"Transaction {i + 1}'s payeeName");
+            FieldLimits.Check(row.Memo?.Trim(), FieldLimits.Memo, $"Transaction {i + 1}'s memo");
         }
     }
+
+    /// <summary>
+    /// The payee's last category is offered only if it is still a leaf and suits the account: a payment
+    /// category never lands on card spending.
+    /// </summary>
+    private async Task<bool> LastCategoryFitsAsync(Guid categoryId, Account account) =>
+        await db.Set<Category>().FindAsync(categoryId) is Category category
+        && CategoryRules.CanBeUsedOn(category, account.Group)
+        && !await CategoryRules.HasItemsAsync(db, categoryId);
 
     /// <summary>
     /// An imported row waits for approval, uncleared, with the payee's last category if it has one.
@@ -101,7 +113,7 @@ public sealed class Ingester(AppDbContext db, PayeeDirectory payees, OccurrenceM
     {
         Payee? payee = string.IsNullOrWhiteSpace(row.PayeeName) ? null : await payees.FindOrCreateAsync(row.PayeeName);
         Guid? categoryId = null;
-        if (payee?.LastCategoryId is Guid last && !await CategoryRules.HasItemsAsync(db, last)) categoryId = last;
+        if (payee?.LastCategoryId is Guid last && await LastCategoryFitsAsync(last, account)) categoryId = last;
 
         var transaction = new Transaction
         {

@@ -45,6 +45,7 @@ public sealed class AuthFeature : IFeature
 
         services.TryAddSingleton(TimeProvider.System);
         services.AddSingleton<PasswordHasher>();
+        services.AddSingleton(_ => new PasswordHashingGate());
         services.AddSingleton<LoginThrottle>();
         services.AddScoped<FirstUserSetup>();
         services.AddScoped<OidcAccountService>();

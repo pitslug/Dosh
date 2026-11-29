@@ -6,7 +6,7 @@ using Microsoft.EntityFrameworkCore;
 namespace Budgeting.Api.Accounts;
 
 /// <summary>Adds, edits, closes and lists accounts.</summary>
-public sealed class AccountService(AppDbContext db)
+public sealed class AccountService(AppDbContext db, TimeProvider time)
 {
     public async Task<List<AccountView>> ListAsync()
     {
@@ -210,7 +210,10 @@ public sealed class AccountService(AppDbContext db)
     };
 
     private static string RequireName(string? name) =>
-        string.IsNullOrWhiteSpace(name) ? throw ApiProblem.BadInput("A name is required.") : name.Trim();
+        string.IsNullOrWhiteSpace(name) ? throw ApiProblem.BadInput("A name is required.") : FieldLimits.Check(name.Trim(), FieldLimits.Name, "name")!;
 
-    internal static DateOnly Today() => DateOnly.FromDateTime(DateTime.Now);
+    private DateOnly Today() => Today(time);
+
+    /// <summary>Today's date in the server's time zone, from the clock in DI so tests can fix it.</summary>
+    internal static DateOnly Today(TimeProvider time) => Scheduled.Clock.Today(time);
 }

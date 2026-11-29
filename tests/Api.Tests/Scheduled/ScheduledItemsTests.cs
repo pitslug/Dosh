@@ -114,6 +114,7 @@ public class ScheduledItemsTests
         await Refused(new { kind = "pay", name = "Pay", amountCents = 100, accountId = card, startDate = "2026-12-01", schedule = Monthly(1) });
         await Refused(new { kind = "pay", name = "Pay", amountCents = -100, startDate = "2026-12-01", schedule = Monthly(1) });
         await Refused(new { kind = "pay", name = "Pay", amountCents = 100, schedule = Monthly(1) });
+        await Refused(new { kind = "pay", name = new string('n', 201), amountCents = 100, startDate = "2026-12-01", schedule = Monthly(1) });
     }
 
     [Fact]
