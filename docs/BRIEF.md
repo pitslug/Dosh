@@ -127,6 +127,8 @@ Reconciled transactions need a deliberate action to edit.
 - Assign money per category per month
 - Available = carried over + assigned + activity; rolls into the next month
 - One prominent figure for money not yet assigned
+- **Priority** (owner, 30 November 2026): every category with a need has one of three priorities. When money is short, the most critical are funded first: "if you run out, I want it to be Netflix, not the mortgage."
+- **Only allocate money you have** (owner, 30 November 2026): an allocation that would take Unallocated below zero is refused. Allocating to a later month before that month's pay arrives comes off the current month.
 - **Fund underfunded** (owner, 30 November 2026): a button beside Unallocated shows the total still needed this month and tops up every underfunded category in one click, in list order, stopping when Unallocated reaches zero.
 - **Type a sum into the allocated amount** (owner, 29 November 2026, "crucial"): click the allocated figure and type `+23.15` to add to what is there, `-10` to take away, or a plain amount to replace it. Parsed to integer cents, no floating point.
 - Overspending behaviour must be defined and tested explicitly (cash overspending versus credit overspending)
