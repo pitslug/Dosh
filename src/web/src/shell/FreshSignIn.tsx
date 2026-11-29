@@ -24,7 +24,7 @@ export function useFreshSignIn() {
   const [busy, setBusy] = useState(false);
 
   /** Sends `send`; resolves to its result, or undefined when it was refused (the message is then shown). */
-  async function run<T>(send: (currentPassword?: string) => Promise<T>, withPassword = false): Promise<T | undefined> {
+  async function run<T>(send: (currentPassword?: string) => Promise<T>, withPassword = false, onRefused?: (e: unknown) => void): Promise<T | undefined> {
     setBusy(true);
     const proof = withPassword ? password : undefined;
     setPassword('');
@@ -35,6 +35,7 @@ export function useFreshSignIn() {
     } catch (e) {
       if (e instanceof ApiError && e.status === 403 && e.freshSignIn) setState({ need: e.freshSignIn, message: e.message });
       else setState({ need: null, message: errorText(e) });
+      onRefused?.(e);
       return undefined;
     } finally {
       setBusy(false);

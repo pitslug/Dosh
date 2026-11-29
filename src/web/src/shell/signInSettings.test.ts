@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { changedFields, changesIssuer, draftOf, formFromSettings, withDraft, type SignInForm } from './signInSettings';
+import { changedFields, changesIssuer, draftOf, formFromSettings, isStaleSettings, withDraft, type SignInForm } from './signInSettings';
+import { ApiError } from '../api/api';
 import type { SignInSettings } from '../api/types';
 
 const v = <T,>(value: T, fromEnvironment = false) => ({ value, fromEnvironment });
@@ -55,5 +56,13 @@ describe('the draft kept across the single-sign-on round trip', () => {
     const s = settings();
     expect(withDraft(formFromSettings(s), '{not json')).toEqual(formFromSettings(s));
     expect(withDraft(formFromSettings(s), JSON.stringify({ label: 7, clientSecret: 'x' }))).toEqual(formFromSettings(s));
+  });
+});
+
+describe('isStaleSettings', () => {
+  it('knows the 409 for settings changed by someone else, and only that one', () => {
+    expect(isStaleSettings(new ApiError(409, 'The sign-in settings were changed by someone else while you were editing them. Reload and try again.'))).toBe(true);
+    expect(isStaleSettings(new ApiError(409, 'Password sign-in cannot be turned off until single sign-on is set up.'))).toBe(false);
+    expect(isStaleSettings(new ApiError(400, 'Reload and try again.'))).toBe(false);
   });
 });

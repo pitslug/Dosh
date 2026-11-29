@@ -1,15 +1,17 @@
 import { useRef, useState, type FormEvent } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { api } from '../api';
+import { api, ApiError } from '../api';
 import { SIGN_IN_PATH } from '../api/http';
 import type { Me, UpdateUserRequest, UserSummary } from '../api/types';
 import { keys } from '../queries';
 import { useToast } from '../ui/Toast';
 import { FreshProof, useFreshSignIn } from './FreshSignIn';
 
-/** Shown on the sign-in page after an administrator changes their own password, which ends their sessions. */
-export const OWN_PASSWORD_CHANGED = 'Your password was changed, so you were signed out. Sign in with the new password.';
+/** After an administrator changes their own password: this browser stays signed in, every other session ends. */
+export const OWN_PASSWORD_CHANGED = 'Your password was changed. Other devices have been signed out.';
+/** Shown on the sign-in page if, after that, this browser turns out to be signed out too. */
+export const OWN_PASSWORD_SIGNED_OUT = 'Your password was changed, so you were signed out. Sign in with the new password.';
 
 type Send = (currentPassword?: string) => Promise<UserSummary>;
 type Act = (send: Send, done: (u: UserSummary) => void) => Promise<boolean>;
@@ -24,13 +26,19 @@ function UserRow({ u, me, act }: { u: UserSummary; me: Me; act: Act }) {
 
   function update(body: UpdateUserRequest, done: string) {
     return act((pw) => api.updateUser(u.id, pw ? { ...body, currentPassword: pw } : body), () => {
+      void qc.invalidateQueries({ queryKey: keys.users });
       if (self && body.password) {
-        // The server ended every session of this account, this one included.
-        qc.clear();
-        navigate(SIGN_IN_PATH, { replace: true, state: { notice: OWN_PASSWORD_CHANGED } });
+        // The server keeps this browser signed in and ends the others. Check the session rather than assume it.
+        void qc.fetchQuery({ queryKey: keys.me, queryFn: () => api.getMe(), staleTime: 0 })
+          .then(() => toast(OWN_PASSWORD_CHANGED))
+          .catch((e: unknown) => {
+            if (e instanceof ApiError && e.status === 401) {
+              qc.clear();
+              navigate(SIGN_IN_PATH, { replace: true, state: { notice: OWN_PASSWORD_SIGNED_OUT } });
+            } else toast(OWN_PASSWORD_CHANGED);
+          });
         return;
       }
-      void qc.invalidateQueries({ queryKey: keys.users });
       toast(done);
     });
   }
@@ -38,7 +46,7 @@ function UserRow({ u, me, act }: { u: UserSummary; me: Me; act: Act }) {
     e.preventDefault();
     const sent = password;
     setPassword(''); // the box is emptied as the request goes
-    if (await update({ password: sent }, `New password set for ${u.displayName}. Their other sessions have ended.`)) setResetting(false);
+    if (await update({ password: sent }, `New password set for ${u.displayName}. They have been signed out everywhere.`)) setResetting(false);
   }
 
   return (

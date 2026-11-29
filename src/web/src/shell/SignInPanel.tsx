@@ -1,12 +1,12 @@
-import { useState, type ReactNode } from 'react';
+import { useRef, useState, type ReactNode } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { api, errorText } from '../api';
+import { api, ApiError, errorText } from '../api';
 import { SignInSetupPreview } from '../dev/preview';
-import type { ProviderTest, SignInSettings } from '../api/types';
+import type { ProviderTest, SignInSettings, SignInSettingsUpdate } from '../api/types';
 import { keys } from '../queries';
 import { useToast } from '../ui/Toast';
 import { FreshProof, useFreshSignIn } from './FreshSignIn';
-import { changedFields, changesIssuer, DRAFT_KEY, draftOf, formFromSettings, withDraft, type SignInForm } from './signInSettings';
+import { changedFields, changesIssuer, isStaleSettings, DRAFT_KEY, draftOf, formFromSettings, withDraft, type SignInForm } from './signInSettings';
 
 const FROM_ENV = 'Set by the server’s configuration';
 
@@ -25,7 +25,7 @@ function Row({ id, label, fixed, children, note }: { id: string; label: string; 
   );
 }
 
-function Editor({ settings, onSaved }: { settings: SignInSettings; onSaved: (s: SignInSettings) => void }) {
+function Editor({ settings, onSaved, onStale }: { settings: SignInSettings; onSaved: (s: SignInSettings) => void; onStale: (message: string) => void }) {
   // A draft kept across the single-sign-on round trip is laid over the saved values once, then dropped.
   const [f, setF] = useState<SignInForm>(() => {
     const store = session();
@@ -46,12 +46,22 @@ function Editor({ settings, onSaved }: { settings: SignInSettings; onSaved: (s: 
   const issuerChange = changesIssuer(body);
   const disconnects = issuerChange && o.linkedUsers > 0;
 
+  // A change the server refused only for want of proof, held in memory (never stored) so Confirm resends exactly
+  // it, typed secret included, although the secret box was emptied when it was first sent.
+  const pending = useRef<SignInSettingsUpdate | null>(null);
+
   async function save(withPassword = false) {
-    if (!body || (disconnects && !understood)) return;
-    const saved = await fresh.run((pw) => api.updateSignInSettings(pw ? { ...body, currentPassword: pw } : body), withPassword);
-    // The secret is never kept once a request has been made, whether it worked or not.
+    const send = withPassword && pending.current ? pending.current : body;
+    if (!send || (!withPassword && disconnects && !understood)) return;
+    pending.current = send;
+    const saved = await fresh.run((pw) => api.updateSignInSettings(pw ? { ...send, currentPassword: pw } : send), withPassword, (e) => {
+      if (!(e instanceof ApiError && e.status === 403 && e.freshSignIn)) pending.current = null;
+      if (isStaleSettings(e)) onStale(e.message);
+    });
+    // The secret box is emptied once a request has been made, whether it worked or not.
     setF((p) => ({ ...p, clientSecret: '' }));
     if (saved) {
+      pending.current = null;
       setUnderstood(false);
       setF(formFromSettings(saved));
       onSaved(saved);
@@ -161,7 +171,7 @@ function Editor({ settings, onSaved }: { settings: SignInSettings; onSaved: (s: 
         <button type="button" className="btn blue" disabled={!body || fresh.busy || (disconnects && !understood)} onClick={() => void save()}>
           Save sign-in settings
         </button>
-        <button type="button" className="btn ghost" disabled={fresh.busy} onClick={() => { setF(formFromSettings(settings)); setUnderstood(false); fresh.reset(); }}>
+        <button type="button" className="btn ghost" disabled={fresh.busy} onClick={() => { setF(formFromSettings(settings)); setUnderstood(false); fresh.reset(); pending.current = null; }}>
           Undo changes
         </button>
       </div>
@@ -175,13 +185,20 @@ function Editor({ settings, onSaved }: { settings: SignInSettings; onSaved: (s: 
 export function SignInPanel() {
   const { data, error, refetch } = useQuery({ queryKey: keys.signInSettings, queryFn: () => api.getSignInSettings() });
   const qc = useQueryClient();
+  // Someone else saved first: their settings are loaded into a fresh form (nothing typed into the secret or a
+  // password survives), and the server's message stays above it until the next save.
+  const [stale, setStale] = useState('');
+  const [reloads, setReloads] = useState(0);
   if (error) return <p className="err" role="alert">{error.message}</p>;
   if (!data) return <p aria-busy="true">Loading</p>;
   return (
     <>
       <SignInSetupPreview onChange={() => void refetch()} />
-      <Editor key={JSON.stringify(data)} settings={data}
+      {stale && <p className="err" role="alert">{stale}</p>}
+      <Editor key={`${reloads}:${JSON.stringify(data)}`} settings={data}
+        onStale={(message) => { setStale(message); void refetch().then(() => setReloads((n) => n + 1)); }}
         onSaved={(s) => {
+          setStale('');
           qc.setQueryData(keys.signInSettings, s);
           void qc.invalidateQueries({ queryKey: keys.authConfig });
           void qc.invalidateQueries({ queryKey: keys.users });

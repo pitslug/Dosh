@@ -36,11 +36,8 @@ export interface AuthConfig {
 
 export interface SetupRequest { username: string; displayName: string; password: string }
 export interface LoginRequest { username: string; password: string }
-/**
- * The signed-in user. `hasPassword` and `hasOidc` are not in the server's /auth/me yet (asked for); until
- * they are, the client works without them and lets the server decide.
- */
-export interface Me { id: Id; username: string; displayName: string; isAdmin: boolean; hasPassword?: boolean; hasOidc?: boolean }
+/** The signed-in user. `hasOidc` is a link under the current issuer. */
+export interface Me { id: Id; username: string; displayName: string; isAdmin: boolean; hasPassword: boolean; hasOidc: boolean }
 
 export interface UserSummary {
   id: Id;

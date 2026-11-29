@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQueryClient } from '@tanstack/react-query';
 import { api } from '../api';
 import type { Me } from '../api/types';
 import { keys, useAuthConfig } from '../queries';
@@ -19,11 +19,8 @@ async function connectSingleSignOn(currentPassword: string | undefined, returnUr
 /** Every user's own sign-in: whether single sign-on is connected, and connecting or disconnecting it. */
 export function MySignIn({ me }: { me: Me }) {
   const { data: config } = useAuthConfig();
-  // /auth/me does not say yet whether the account is connected; an administrator can read it from the people list.
-  const { data: users } = useQuery({ queryKey: keys.users, queryFn: () => api.listUsers(), enabled: me.isAdmin && me.hasOidc === undefined });
-  const listed = users?.find((u) => u.id === me.id);
-  const connected = me.hasOidc ?? listed?.hasOidc;
-  const hasPassword = me.hasPassword ?? listed?.hasPassword;
+  const connected = me.hasOidc;
+  const hasPassword = me.hasPassword;
   const fresh = useFreshSignIn();
   const [action, setAction] = useState<'connect' | 'disconnect' | null>(null);
   const qc = useQueryClient();
@@ -51,14 +48,14 @@ export function MySignIn({ me }: { me: Me }) {
   return (
     <>
       <p>
-        {connected === true && <>Your account is connected to single sign-on. You can sign in with the {config?.oidcLabel ?? 'single sign-on'} button.</>}
-        {connected === false && <>Your account is not connected to single sign-on.</>}
-        {connected === undefined && <>Connect your account to sign in with the {config?.oidcLabel ?? 'single sign-on'} button, or disconnect it.</>}
+        {connected
+          ? <>Your account is connected to single sign-on. You can sign in with the {config?.oidcLabel ?? 'single sign-on'} button.</>
+          : <>Your account is not connected to single sign-on.</>}
       </p>
-      {hasPassword === false && <p className="note">You have no password here, so single sign-on is your only way in and cannot be disconnected.</p>}
+      {connected && !hasPassword && <p className="note">You have no password here, so single sign-on is your only way in and cannot be disconnected.</p>}
       <div className="btnrow">
-        {connected !== true && <button type="button" className="btn blue" disabled={fresh.busy} onClick={() => void connect()}>Connect single sign-on</button>}
-        {connected !== false && <button type="button" className="btn ghost" disabled={fresh.busy} onClick={() => void disconnect()}>Disconnect</button>}
+        {!connected && <button type="button" className="btn blue" disabled={fresh.busy} onClick={() => void connect()}>Connect single sign-on</button>}
+        {connected && <button type="button" className="btn ghost" disabled={fresh.busy} onClick={() => void disconnect()}>Disconnect</button>}
       </div>
       <FreshProof fresh={fresh} idPrefix="mine" tab="me"
         onRetry={() => void (action === 'disconnect' ? disconnect(true) : connect(true))} />

@@ -1,6 +1,7 @@
 // The "Signing in" form: what was typed, read into the smallest PUT /auth/settings
 // body. Pure, so the rules are tested without a browser. Nothing here ever keeps
 // the client secret or a password beyond the form itself.
+import { ApiError } from '../api/api';
 import type { SignInSettings, SignInSettingsUpdate } from '../api/types';
 
 /** The form's fields. `clientSecret` is write-only: empty means "leave it". */
@@ -79,3 +80,9 @@ export function withDraft(base: SignInForm, stored: string | null): SignInForm {
     return base;
   }
 }
+
+/**
+ * The server's 409 when someone else saved the settings after this form loaded them. The server marks it only in
+ * its wording ("... Reload and try again."), so other 409s, which are about the change itself, keep what was typed.
+ */
+export const isStaleSettings = (e: unknown): e is ApiError => e instanceof ApiError && e.status === 409 && /reload and try again/i.test(e.message);
