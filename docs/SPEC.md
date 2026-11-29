@@ -233,7 +233,7 @@ Rules:
 - Forwarded headers are honoured only from the proxies in `TRUSTED_PROXIES` (comma-separated addresses or CIDR ranges; default: loopback and the private IPv4 ranges).
 - Settings are read through options when a request needs them, not captured while services are being registered, so the test host can supply them.
 
-### 4.1a Sign-in settings in the app (design, under review)
+### 4.1a Sign-in settings in the app
 
 Owner, 30 November 2026: users and single sign-on are set up in the app's admin settings, not only in the container's environment.
 
@@ -251,17 +251,26 @@ Owner, 30 November 2026: users and single sign-on are set up in the app's admin 
 
 Rules:
 
-- Changes take effect without a restart: the OIDC scheme is added, reconfigured or removed at run time and its cached options and discovery document are dropped.
-- The issuer must be an absolute `https` URL (plain `http` is allowed only for a loopback host). The test call fetches only `<issuer>/.well-known/openid-configuration`, with a short timeout and a size limit, does not follow redirects to another host, and returns a fixed summary, never the response body.
-- **No lock-out.** Password sign-in cannot be turned off unless single sign-on is configured and the admin making the change has a single-sign-on link on their own account. Single sign-on cannot be removed or broken while password sign-in is off. Turning `autoCreate` on shows a warning that anyone the provider lets use this client will get an account.
-- Every change to these settings is logged with who made it, never with the secret.
+- **The issuer is pinned.** The discovery document's `issuer` must equal the configured issuer exactly; this is checked when settings are saved, by the test call, and at every discovery refresh. A token is accepted only if its `iss` equals the configured issuer. (Otherwise a provider someone controls could publish the real provider's issuer string and sign tokens for any linked user.) This applies however the issuer was configured, environment included.
+- **Changing the issuer clears the stored client secret** unless the same request supplies a new one, so the old secret is never sent to a new host.
+- **Sensitive changes need a fresh sign-in.** Changing the issuer, client id, secret, `passwordEnabled` or `autoCreate`, and connecting or disconnecting single sign-on, require the password to be re-entered in the same request (`currentPassword`), or for an account with no password a single-sign-on round trip that asks the provider to re-authenticate (`max_age=0`) and returns an `auth_time` no more than five minutes old. A stolen session cookie alone cannot change who the app trusts.
+- **Changes take effect without a restart.** The OIDC scheme is added, reconfigured or removed at run time and its cached options and discovery document are dropped. Each saved change bumps a settings version; the version is carried in the protected sign-in state and a callback started under an older version is refused.
+- **Outbound requests.** The issuer must be an absolute `https` URL (plain `http` only for a loopback host). Private network addresses are allowed, since a self-hosted provider usually lives on the same network. Link-local, cloud metadata and unspecified addresses are refused, and the rule is checked against the address actually connected to, not just the name, for the test call, the discovery fetch, the key set and the token endpoint. The test call fetches only `<issuer>/.well-known/openid-configuration`, with a short timeout and a size limit, follows no redirect to another host, and returns a fixed summary, never the response body or an exception message.
+- **No lock-out.** All of these read the effective value, environment first.
+  - Password sign-in cannot be turned off unless single sign-on is configured, the signing keys are being kept in `DATA_DIR` (not the temporary fallback), and the admin making the change has a link under the current issuer.
+  - While password sign-in is off, the issuer, client id and secret cannot be changed or cleared. Turn password sign-in on first.
+  - A client secret cannot be stored unless the signing keys are being kept in `DATA_DIR`, because it could not be read back after a restart.
+  - "Can still sign in" counts a password only when password sign-in is on, and a single-sign-on link only when it is under the current issuer.
+  - Turning `autoCreate` on shows a warning that anyone the provider lets use this client will get an account.
+- **Recovery.** A one-shot start-up setting, `AUTH_RESET_ADMIN_PASSWORD_FILE`, names a file holding `username` and a new password on two lines. At start-up, if the file exists, that user is given the password, made an enabled admin, has their sessions ended, and password sign-in is forced on for that run; the app logs that it happened (never the password) and that the setting should now be removed. This is the way back in for an instance whose only admin signed in through a provider that is gone.
+- **Logging.** Every change to these settings is logged with who made it. The secret, the merged settings object, and a provider's responses or exceptions are never written to the log. The secret has its own data-protection purpose.
 
 **Linking a person to single sign-on.** A user is still identified by (issuer, `sub`) only. Two ways to get a link, neither of which matches on username or email:
 
-- **Connect my account.** A signed-in user chooses "Connect single sign-on" in Settings. `GET /auth/oidc/link/start` begins the normal flow with a marker in the protected state; on return the (issuer, `sub`) is attached to the signed-in user. Refused if that identity is already attached to someone else. `POST /auth/oidc/unlink` removes it, refused if it would leave the user with no way to sign in.
-- **Invite.** An admin creates the user (`POST /users`) with a temporary password; the person signs in with it and connects their account. `GET /users` shows who has a link.
+- **Connect my account.** A signed-in user chooses "Connect single sign-on" in Settings. `GET /auth/oidc/link/start` begins the flow in **link mode**: the protected state carries the starting user's id and session stamp. In link mode the callback never looks up or creates a user from the identity, never creates the first admin and never changes who is signed in. It refuses unless the browser's current session belongs to the same user with the same stamp, and refuses if that identity is already attached to someone else. On success it attaches (issuer, `sub`) to that user and bumps their session stamp, re-issuing the current session. `POST /auth/oidc/unlink` removes the link, refused if it would leave the user unable to sign in.
+- **Invite.** An admin creates the user (`POST /users`) with a temporary password; the person signs in with it and connects their account. `GET /users` shows who has a link under the current issuer.
 
-Changing the issuer does not delete existing links, but they stop matching, so the page warns how many users are linked before an issuer change is saved.
+**Changing the issuer** does not delete existing links, but they stop matching. Before saving, the page says how many users are linked. On saving, the sessions of users whose only way in was the old link are ended.
 
 ### 4.2 Accounts
 
