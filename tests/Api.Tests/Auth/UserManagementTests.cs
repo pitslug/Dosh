@@ -13,7 +13,7 @@ public class UserManagementTests
         await using var host = NewHost();
         var admin = NewClient(host);
         await SetUpAdminAsync(admin);
-        await PostJson(admin, "/api/users", new { username = "no.password", displayName = "No Password", isAdmin = false });
+        await PostJson(admin, "/api/users", new { username = "no.password", displayName = "No Password", isAdmin = false, currentPassword = AdminPassword });
 
         var users = await admin.GetFromJsonAsync<List<UserEndpoints.UserResponse>>("/api/users");
 
@@ -42,7 +42,7 @@ public class UserManagementTests
         await using var host = NewHost();
         var admin = NewClient(host);
         await SetUpAdminAsync(admin);
-        var response = await PostJson(admin, "/api/users", new { username = AdminUsername.ToUpperInvariant(), displayName = "Copy", password = "copy-password-1", isAdmin = false });
+        var response = await PostJson(admin, "/api/users", new { username = AdminUsername.ToUpperInvariant(), displayName = "Copy", password = "copy-password-1", isAdmin = false, currentPassword = AdminPassword });
         Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
     }
 
@@ -52,7 +52,7 @@ public class UserManagementTests
         await using var host = NewHost();
         var admin = NewClient(host);
         await SetUpAdminAsync(admin);
-        var response = await PostJson(admin, "/api/users", new { username = "short.one", displayName = "Short", password = "too-short", isAdmin = false });
+        var response = await PostJson(admin, "/api/users", new { username = "short.one", displayName = "Short", password = "too-short", isAdmin = false, currentPassword = AdminPassword });
         Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
     }
 
@@ -109,7 +109,7 @@ public class UserManagementTests
         await SetUpAdminAsync(admin);
         var id = await CreateUserAsync(admin, "member.one", "member-password-1");
 
-        Assert.Equal(HttpStatusCode.OK, (await PatchJson(admin, $"/api/users/{id}", new { password = "member-password-2" })).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await PatchJson(admin, $"/api/users/{id}", new { password = "member-password-2", currentPassword = AdminPassword })).StatusCode);
 
         Assert.Equal(HttpStatusCode.Unauthorized, (await Login(NewClient(host), "member.one", "member-password-1")).StatusCode);
         Assert.Equal(HttpStatusCode.NoContent, (await Login(NewClient(host), "member.one", "member-password-2")).StatusCode);

@@ -115,9 +115,17 @@ public sealed class SignInSettingsService(
 
         var password = _passwordForcedOn ? new SettingValue<bool>(true, true) : Bool(env.EnvPasswordEnabled, AuthSettingKeys.PasswordEnabled, true);
 
+        var issuer = Text(env.EnvOidcIssuer, AuthSettingKeys.OidcIssuer);
         string? secret = env.EnvOidcClientSecret;
         var unreadable = false;
-        if (secret is null && Row(AuthSettingKeys.OidcClientSecret) is { } protectedSecret)
+        var storedSecret = secret is null ? Row(AuthSettingKeys.OidcClientSecret) : null;
+        if (storedSecret is not null && !string.Equals(rows.GetValueOrDefault(AuthSettingKeys.OidcClientSecretIssuer), issuer.Value ?? "", StringComparison.Ordinal))
+        {
+            // Saved for a different issuer (for example the environment now names another one): never send it.
+            storedSecret = null;
+            logger.LogWarning("The stored single sign-on client secret was saved for a different issuer, so it is not used. Enter it again in Settings.");
+        }
+        if (storedSecret is { } protectedSecret)
         {
             try
             {
@@ -133,7 +141,7 @@ public sealed class SignInSettingsService(
         return new SignInSnapshot
         {
             PasswordEnabled = password,
-            Issuer = Text(env.EnvOidcIssuer, AuthSettingKeys.OidcIssuer),
+            Issuer = issuer,
             ClientId = Text(env.EnvOidcClientId, AuthSettingKeys.OidcClientId),
             Scopes = TextOr(env.EnvOidcScopes, AuthSettingKeys.OidcScopes, SignInSnapshot.DefaultScopes),
             Label = TextOr(env.EnvOidcLabel, AuthSettingKeys.OidcLabel, SignInSnapshot.DefaultLabel),

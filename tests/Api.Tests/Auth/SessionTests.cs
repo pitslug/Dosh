@@ -106,7 +106,7 @@ public class SessionTests
         var cookie = await CaptureSessionCookieAsync(host, "member.one", "member-password-1");
         Assert.Equal(HttpStatusCode.OK, (await ReplayAsync(host, cookie, "/api/auth/me")).StatusCode);
 
-        await PatchJson(admin, $"/api/users/{id}", new { password = "member-password-2" });
+        await PatchJson(admin, $"/api/users/{id}", new { password = "member-password-2", currentPassword = AdminPassword });
 
         Assert.Equal(HttpStatusCode.Unauthorized, (await ReplayAsync(host, cookie, "/api/auth/me")).StatusCode);
     }
@@ -121,7 +121,7 @@ public class SessionTests
         var cookie = await CaptureSessionCookieAsync(host, "member.one", "member-password-1");
 
         await PatchJson(admin, $"/api/users/{id}", new { isDisabled = true });
-        await PatchJson(admin, $"/api/users/{id}", new { isDisabled = false });
+        await PatchJson(admin, $"/api/users/{id}", new { isDisabled = false, currentPassword = AdminPassword });
 
         Assert.Equal(HttpStatusCode.Unauthorized, (await ReplayAsync(host, cookie, "/api/auth/me")).StatusCode);
     }

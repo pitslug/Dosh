@@ -13,6 +13,9 @@ public static class AuthSettingKeys
     /// <summary>Encrypted with the data-protection purpose <see cref="SignInSettingsService.SecretPurpose"/>; never stored in clear.</summary>
     public const string OidcClientSecret = "auth.oidc.client_secret";
 
+    /// <summary>The issuer the stored client secret was saved for. The secret is used only while the effective issuer still equals it.</summary>
+    public const string OidcClientSecretIssuer = "auth.oidc.client_secret_issuer";
+
     public const string OidcScopes = "auth.oidc.scopes";
     public const string OidcLabel = "auth.oidc.label";
     public const string OidcAutoCreate = "auth.oidc.auto_create";
@@ -25,5 +28,5 @@ public static class AuthSettingKeys
 
     /// <summary>The keys <see cref="SignInSettingsService"/> reads. An array so EF can turn <c>Contains</c> into SQL.</summary>
     public static readonly string[] All =
-        [PasswordEnabled, OidcIssuer, OidcClientId, OidcClientSecret, OidcScopes, OidcLabel, OidcAutoCreate, SettingsVersion];
+        [PasswordEnabled, OidcIssuer, OidcClientId, OidcClientSecret, OidcClientSecretIssuer, OidcScopes, OidcLabel, OidcAutoCreate, SettingsVersion];
 }

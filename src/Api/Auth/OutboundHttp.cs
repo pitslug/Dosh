@@ -42,7 +42,13 @@ public static class OutboundHttp
     /// </summary>
     public static bool IsAllowedAddress(IPAddress address)
     {
-        if (address.IsIPv4MappedToIPv6) address = address.MapToIPv4();
+        if (address.AddressFamily == AddressFamily.InterNetworkV6)
+        {
+            var b = address.GetAddressBytes();
+            if (b[0] == 0xfe && (b[1] & 0xc0) == 0xc0) return false;     // site-local fec0::/10 (deprecated)
+            // An IPv4 address carried inside an IPv6 one is judged by the IPv4 rules.
+            if (EmbeddedIPv4(address, b) is { } embedded) return IsAllowedAddress(embedded);
+        }
         if (address.AddressFamily == AddressFamily.InterNetwork)
         {
             var b = address.GetAddressBytes();
@@ -61,6 +67,20 @@ public static class OutboundHttp
             return true;
         }
         return false;
+    }
+
+    /// <summary>
+    /// The IPv4 address inside an IPv4-mapped (<c>::ffff:a.b.c.d</c>), IPv4-compatible (<c>::a.b.c.d</c>),
+    /// NAT64 (<c>64:ff9b::/96</c>) or 6to4 (<c>2002:aabb:ccdd::/48</c>) address, or null if there is none.
+    /// </summary>
+    private static IPAddress? EmbeddedIPv4(IPAddress address, byte[] b)
+    {
+        if (address.IsIPv4MappedToIPv6) return address.MapToIPv4();
+        if (b[0] == 0x20 && b[1] == 0x02) return new IPAddress(b[2..6]);                    // 6to4
+        var nat64 = b[0] == 0x00 && b[1] == 0x64 && b[2] == 0xff && b[3] == 0x9b && b[4..12].All(x => x == 0);
+        if (nat64) return new IPAddress(b[12..16]);
+        var compatible = b[..12].All(x => x == 0) && !address.Equals(IPAddress.IPv6Any) && !address.Equals(IPAddress.IPv6Loopback);
+        return compatible ? new IPAddress(b[12..16]) : null;
     }
 
     /// <summary>
