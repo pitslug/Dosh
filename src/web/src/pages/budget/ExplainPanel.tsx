@@ -1,25 +1,44 @@
+import { Link } from 'react-router-dom';
 import type { BudgetCategory, BudgetMonth } from '../../api/types';
-import { canAllocate, weeksToMainPay } from '../../budget/logic';
+import { canAllocate } from '../../budget/logic';
 import { cadenceText, dueText, whyText, type TextContext } from '../../budget/text';
-import { today } from '../../clock';
-import { monthName } from '../../dates';
+import { dayText, monthName, shortDate } from '../../dates';
 import { COMING_LATER, L, STATUS_TEXT } from '../../labels';
 import { formatMoney } from '../../money';
+import { useCategoryTransactions } from '../../queries';
 import { AllocCell } from './AllocCell';
 import type { Allocate } from './useAllocate';
 import { PILL } from './ListLayout';
 import type { BudgetView } from './useBudgetView';
 
-/** The side panel that explains the selected category (brief 9). */
-export function ExplainPanel({ category: c, monthCategory, data, view, ctx, allocate }: {
-  category: BudgetCategory; monthCategory: BudgetCategory | undefined; data: BudgetMonth; view: BudgetView; ctx: TextContext; allocate: Allocate;
+function LatestSpending({ categoryId, ctx }: { categoryId: string; ctx: TextContext }) {
+  const { data, error } = useCategoryTransactions(categoryId);
+  if (error) return <p role="alert">{error.message}</p>;
+  if (!data) return null;
+  if (!data.length) return <p className="sub">Nothing spent from it yet.</p>;
+  const accountName = (id: string) => ctx.accounts.find((a) => a.id === id)?.name ?? '';
+  return (
+    <ul className="mini">
+      {data.map((t) => (
+        <li key={t.id}>
+          <Link to={`/accounts/${encodeURIComponent(t.accountId)}`} title={accountName(t.accountId)}>{shortDate(t.date)}, {t.payeeName ?? accountName(t.accountId)}</Link>
+          <span className={t.amountCents < 0 ? undefined : 'pos'}>{formatMoney(t.amountCents)}</span>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+/** The side panel that explains the selected category (brief 9). Every figure is the server's. */
+export function ExplainPanel({ category: c, data, view, ctx, allocate, onEditNeed }: {
+  category: BudgetCategory; data: BudgetMonth; view: BudgetView; ctx: TextContext; allocate: Allocate; onEditNeed: () => void;
 }) {
   const f = c.figures;
   const month = monthName(data.month);
-  const monthNeeded = monthCategory?.figures.neededCents ?? (view.scale === 'month' ? f.neededCents : 0);
   const due = dueText(c);
-  const toPay = weeksToMainPay(data.pays, today(), data.weekCountWeekday);
+  const toPay = data.weeksToPay;
   const weekly = c.need?.kind === 'weekly' && f.availableCents > 0 && toPay && toPay.weeks > 0;
+  const leaf = c.items.length === 0;
 
   return (
     <aside className="pane pad detail" aria-live="polite" aria-label={`About ${c.name}`}>
@@ -30,20 +49,35 @@ export function ExplainPanel({ category: c, monthCategory, data, view, ctx, allo
         <div className="n"><small>{L.now}, this {view.scale}</small><b>{formatMoney(f.neededCents, true)}</b><small>{L.actual}</small></div>
         <div className="p"><small>{L.plan}, a {view.scale}</small><b>{formatMoney(f.planCents, true)}</b><small>{L.averaged}</small></div>
       </div>
-      <p className="why">{whyText(c, ctx, monthNeeded)}</p>
+      <p className="why">{whyText(c, ctx, f.monthNeededCents)}</p>
       <dl>
         <dt>{L.allocated} in {month}{canAllocate(c) && <small className="hint" style={{ marginTop: 0 }}>Click it and type +23.15 to add</small>}</dt>
         <dd><AllocCell category={c} where="detail" allocate={allocate} /></dd>
-        <dt>{L.needed} in {month}</dt><dd>{formatMoney(monthNeeded)}</dd>
-        <dt>{L.available} now</dt><dd className={f.availableCents < 0 ? 'neg' : undefined}>{formatMoney(f.availableCents)}</dd>
+        <dt>{L.needed} in {month}</dt><dd>{formatMoney(f.monthNeededCents)}</dd>
+        <dt>{L.spent} in {month}</dt><dd>{formatMoney(-f.activityCents)}</dd>
+        <dt>{L.available}</dt><dd className={f.availableCents < 0 ? 'neg' : undefined}>{formatMoney(f.availableCents)}</dd>
+        {f.cashOverspentCents > 0 && <><dt>Overspent in cash</dt><dd className="neg">{formatMoney(f.cashOverspentCents)}</dd></>}
+        {f.creditOverspentCents > 0 && <><dt>Overspent on a card</dt><dd className="neg">{formatMoney(f.creditOverspentCents)}</dd></>}
         {weekly && toPay && (
           <><dt>A week until pay ({toPay.weeks} {toPay.weeks === 1 ? 'week' : 'weeks'})</dt><dd>{formatMoney(Math.floor(f.availableCents / toPay.weeks))}</dd></>
         )}
         {f.fundedWeeks !== null && <><dt>{L.fundedFor}</dt><dd>{f.fundedWeeks} {f.fundedWeeks === 1 ? 'week' : 'weeks'}</dd></>}
+        {c.bill && (
+          <>
+            <dt>Paid up to</dt><dd>{c.bill.paidThrough ? dayText(c.bill.paidThrough) : 'Not paid yet'}</dd>
+            <dt>Next due</dt><dd>{c.bill.nextDue ? dayText(c.bill.nextDue) : 'Not active'}</dd>
+          </>
+        )}
       </dl>
+      {leaf && (
+        <>
+          <h3 className="minihead">Latest spending</h3>
+          <LatestSpending categoryId={c.id} ctx={ctx} />
+        </>
+      )}
       <div className="btnrow">
         <button type="button" className="btn ghost" disabled title={COMING_LATER}>Move money</button>
-        <button type="button" className="btn ghost" disabled title={COMING_LATER}>Edit schedule</button>
+        {leaf && <button type="button" className="btn ghost" onClick={onEditNeed}>Set what this needs</button>}
       </div>
     </aside>
   );

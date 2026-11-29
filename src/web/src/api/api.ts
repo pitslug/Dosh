@@ -1,11 +1,12 @@
 // One function per endpoint in docs/SPEC.md section 4. The HTTP client and the
 // fixtures both implement this interface.
 import type {
-  Account, AuthConfig, BudgetMonth, BulkRequest, BulkResult, Category, CategoryGroup, CategoryGroupRequest,
-  CategoryRequest, CreateAccountRequest, CreateTransactionRequest, CreateUserRequest, FundUnderfundedResult, Id,
-  IngestRequest, IngestResult, IsoMonth, LoginRequest, Me, Mode, NeedRequest, Payee, ReconcileRequest,
-  ReconcileResult, Register, RegisterQuery, Runway, Scale, ScheduledItem, ScheduledItemRequest, Settings,
-  SetupRequest, Transaction, UpdateAccountRequest, UpdateTransactionRequest, UpdateUserRequest, UserSummary,
+  Account, AuthConfig, BudgetMonth, BulkRequest, BulkResult, CategoryGroup, CategoryGroupRequest, CategoryGroupSummary,
+  CategorySummary, CategoryTransaction, CreateAccountRequest, CreateCategoryRequest, CreateTransactionRequest,
+  CreateUserRequest, FundUnderfundedResult, Id, IngestRequest, IngestResult, IsoMonth, LoginRequest, Me, Mode, NeedRequest,
+  Payee, ReconcileRequest, SchedulePreview, SchedulePreviewRequest, ReconcileResult, Register, RegisterQuery, Runway, Scale, ScheduledItem, ScheduledItemRequest,
+  Settings, SetupRequest, Transaction, UpdateAccountRequest, UpdateCategoryRequest, UpdateTransactionRequest,
+  UpdateUserRequest, UserSummary, Valuation, ValuationRequest,
 } from './types';
 
 export interface Api {
@@ -14,6 +15,7 @@ export interface Api {
   setup(body: SetupRequest): Promise<void>;
   login(body: LoginRequest): Promise<void>;
   logout(): Promise<void>;
+  /** The session check on load. Rejects with a 401 ApiError when signed out, without redirecting. */
   getMe(): Promise<Me>;
   /** GET /auth/oidc/start is a browser redirect, so this returns its URL rather than fetching it. */
   oidcStartUrl(returnUrl: string): string;
@@ -28,19 +30,25 @@ export interface Api {
   closeAccount(id: Id): Promise<Account>;
   reopenAccount(id: Id): Promise<Account>;
   reconcileAccount(id: Id, body: ReconcileRequest): Promise<ReconcileResult>;
+  listValuations(accountId: Id): Promise<Valuation[]>;
+  addValuation(accountId: Id, body: ValuationRequest): Promise<Valuation>;
+  deleteValuation(id: Id): Promise<void>;
 
   // 4.3 Categories, needs and scheduled items
   listCategories(): Promise<CategoryGroup[]>;
-  createCategoryGroup(body: CategoryGroupRequest): Promise<CategoryGroup>;
-  updateCategoryGroup(id: Id, body: CategoryGroupRequest): Promise<CategoryGroup>;
-  createCategory(body: CategoryRequest): Promise<Category>;
-  updateCategory(id: Id, body: CategoryRequest): Promise<Category>;
+  createCategoryGroup(body: CategoryGroupRequest & { name: string }): Promise<CategoryGroupSummary>;
+  updateCategoryGroup(id: Id, body: CategoryGroupRequest): Promise<CategoryGroupSummary>;
+  createCategory(body: CreateCategoryRequest): Promise<CategorySummary>;
+  updateCategory(id: Id, body: UpdateCategoryRequest): Promise<CategorySummary>;
   deleteCategory(id: Id): Promise<void>;
   setNeed(categoryId: Id, body: NeedRequest): Promise<void>;
+  categoryTransactions(categoryId: Id, limit?: number): Promise<CategoryTransaction[]>;
   listScheduledItems(): Promise<ScheduledItem[]>;
   createScheduledItem(body: ScheduledItemRequest): Promise<ScheduledItem>;
   updateScheduledItem(id: Id, body: Partial<ScheduledItemRequest>): Promise<ScheduledItem>;
   deleteScheduledItem(id: Id): Promise<void>;
+  /** The first occurrences on or after startDate (default 6, at most 24). An invalid schedule is a 400 with the reason. */
+  previewSchedule(body: SchedulePreviewRequest): Promise<SchedulePreview>;
 
   // 4.4 Transactions
   getRegister(accountId: Id, query: RegisterQuery): Promise<Register>;
@@ -55,8 +63,8 @@ export interface Api {
 
   // 4.6 Budget
   getBudget(month: IsoMonth, scale: Scale, mode: Mode): Promise<BudgetMonth>;
-  setAllocation(month: IsoMonth, categoryId: Id, allocatedCents: number): Promise<BudgetMonth>;
-  fundUnderfunded(month: IsoMonth, categoryIds?: Id[]): Promise<FundUnderfundedResult>;
+  setAllocation(month: IsoMonth, categoryId: Id, allocatedCents: number, scale?: Scale, mode?: Mode): Promise<BudgetMonth>;
+  fundUnderfunded(month: IsoMonth, categoryIds?: Id[], scale?: Scale, mode?: Mode): Promise<FundUnderfundedResult>;
   getRunway(month: IsoMonth, scale: Scale): Promise<Runway>;
 
   // 4.7 Settings
@@ -72,4 +80,9 @@ export class ApiError extends Error {
     this.name = 'ApiError';
     this.status = status;
   }
+}
+
+/** The words to show for a failed request: the server's own detail, or a plain fallback when it never answered. */
+export function errorText(e: unknown, fallback = 'Could not reach the server. Try again.'): string {
+  return e instanceof ApiError ? e.message : fallback;
 }

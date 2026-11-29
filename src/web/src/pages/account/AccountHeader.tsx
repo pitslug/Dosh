@@ -10,7 +10,9 @@ import { isFiltered, viewLabel, type RegisterView } from './useRegisterView';
 
 function lastReconciledText(at: string | null): string {
   if (!at) return 'Not reconciled yet';
-  const day = at.slice(0, 10);
+  // A timestamp, often in UTC: the local calendar day is the one to show.
+  const parsed = new Date(at);
+  const day = Number.isNaN(parsed.getTime()) ? at.slice(0, 10) : toIso(parsed);
   return `Last reconciled ${day === toIso(today()) ? 'today' : shortDate(parseIso(day))}`;
 }
 

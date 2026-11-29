@@ -10,11 +10,11 @@ import type { Allocate } from './useAllocate';
  * away, a plain amount replaces it (brief 5.4). Enter or leaving the box saves;
  * Escape cancels.
  */
-export function AllocCell({ category, where, allocate, editable = true }: { category: BudgetCategory; where: string; allocate: Allocate; editable?: boolean }) {
+export function AllocCell({ category, where, allocate }: { category: BudgetCategory; where: string; allocate: Allocate }) {
   const key = `${where}:${category.id}`;
   const done = useRef(false);
   const amount = category.figures.allocatedCents;
-  if (!editable || !canAllocate(category)) return <>{formatMoney(amount)}</>;
+  if (!canAllocate(category)) return <>{formatMoney(amount)}</>;
 
   if (allocate.editing !== key) {
     return (

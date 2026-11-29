@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { countWeekday, dayText, longDate, monthName, parseIso, periodLabel, rangeDates, startOfWeek, toIso } from './dates';
+import { addMonths, countWeekday, dayText, longDate, monthName, monthTitle, parseIso, parseMonthParam, periodLabel, rangeDates, startOfWeek, toIso } from './dates';
 
 const thu10Dec = parseIso('2026-12-10');
 const custom = { from: '2026-11', to: '2026-12' };
@@ -63,4 +63,21 @@ describe('rangeDates', () => {
   it('last month from January is December of the year before', () => {
     expect(rangeDates('lastmonth', parseIso('2027-01-15'), custom)).toEqual({ from: '2026-12-01', to: '2026-12-31' });
   });
+});
+
+describe('month navigation', () => {
+  it('moves across year ends both ways', () => {
+    expect(addMonths('2026-12', 1)).toBe('2027-01');
+    expect(addMonths('2027-01', -1)).toBe('2026-12');
+    expect(addMonths('2026-03', -15)).toBe('2024-12');
+  });
+  it('never leaves the months the server accepts', () => {
+    expect(addMonths('2999-12', 1)).toBe('2999-12');
+    expect(addMonths('1900-01', -1)).toBe('1900-01');
+  });
+  it('reads a month from the address bar only when it is valid', () => {
+    expect(parseMonthParam('2026-11')).toBe('2026-11');
+    for (const bad of [null, '', '2026-13', '2026-1', '1899-12', '3000-01', 'soon']) expect(parseMonthParam(bad), String(bad)).toBeNull();
+  });
+  it('titles a month', () => expect(monthTitle('2027-01')).toBe('January 2027'));
 });

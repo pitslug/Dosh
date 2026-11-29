@@ -1,8 +1,8 @@
 import { useState, type FormEvent, type ReactNode } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useQueryClient } from '@tanstack/react-query';
-import { api, ApiError } from '../api';
-import type { Account, AccountGroup, CreateAccountRequest, LoanFrequency, LoanTerms, TrackingKind, UpdateAccountRequest } from '../api/types';
+import { api, errorText } from '../api';
+import type { Account, AccountGroup, CreateAccountRequest, LoanFrequency, LoanTermsRequest, TrackingKind, UpdateAccountRequest } from '../api/types';
 import { ACCOUNT_KIND_OPTIONS, LOAN_FREQUENCY_LABEL } from '../labels';
 import { centsToEntry, formatMoney, parseAmountEntry, parseRateBasisPoints } from '../money';
 import { keys, useAccounts } from '../queries';
@@ -26,7 +26,7 @@ interface Form {
 function initialForm(account: Account | undefined): Form {
   const loan = account?.loan;
   // Basis points read like cents: 550 -> "5.50".
-  const rate = loan ? centsToEntry(loan.rateBasisPoints) : '';
+  const rate = loan && loan.rateBasisPoints !== null ? centsToEntry(loan.rateBasisPoints) : '';
   return {
     name: account?.name ?? '', kind: account ? kindOf(account) : 'cash', amount: '', asAt: toIso(today()),
     rate, rateFrom: '', repay: loan ? centsToEntry(loan.repaymentCents) : '', every: loan?.frequency ?? 'monthly',
@@ -61,7 +61,7 @@ export function AccountDialog({ target, onClose }: { target: DialogTarget; onClo
   const group = groupOf(f.kind);
   const locked = !!account?.hasTransactions;
 
-  function loanTerms(): LoanTerms | null | 'invalid' {
+  function loanTerms(): LoanTermsRequest | null | 'invalid' {
     if (group !== 'loan') return null;
     const rate = parseRateBasisPoints(f.rate);
     const repay = parseAmountEntry(f.repay, 0);
@@ -78,7 +78,7 @@ export function AccountDialog({ target, onClose }: { target: DialogTarget; onClo
       onClose();
       if (isNew) navigate(`/accounts/${encodeURIComponent(a.id)}`);
     } catch (e) {
-      toast(e instanceof ApiError ? e.message : 'Could not save. Try again.');
+      toast(errorText(e));
     } finally {
       setBusy(false);
     }
@@ -184,7 +184,7 @@ export function AccountDialog({ target, onClose }: { target: DialogTarget; onClo
           </>
         )}
 
-        {!isNew && account.balanceCents !== 0 && !account.isClosed && (
+        {!isNew && group !== 'tracking' && account.balanceCents !== 0 && !account.isClosed && (
           <p className="note">An account closes once its balance is zero. It is hidden, not deleted, so its history stays.</p>
         )}
         <div className="btnrow">
@@ -193,8 +193,8 @@ export function AccountDialog({ target, onClose }: { target: DialogTarget; onClo
           <span style={{ marginLeft: 'auto' }}>
             {!isNew && (account.isClosed
               ? <button className="btn ghost" type="button" disabled={busy} onClick={closeOrReopen}>Reopen account</button>
-              : <button className="btn ghost" type="button" disabled={busy || account.balanceCents !== 0}
-                  title={account.balanceCents !== 0 ? 'Bring the balance to zero first' : undefined} onClick={closeOrReopen}>Close account</button>)}
+              : <button className="btn ghost" type="button" disabled={busy || (group !== 'tracking' && account.balanceCents !== 0)}
+                  title={group !== 'tracking' && account.balanceCents !== 0 ? 'Bring the balance to zero first' : undefined} onClick={closeOrReopen}>Close account</button>)}
           </span>
         </div>
       </form>

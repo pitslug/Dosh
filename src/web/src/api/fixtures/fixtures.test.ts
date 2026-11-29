@@ -27,8 +27,8 @@ describe('fixture api', () => {
     expect(transactions[0]?.state).toBe('uncleared');
     expect(transactions[0]?.runningBalanceCents).toBe(481240);
     expect(transactions.at(-1)?.isStartingBalance).toBe(true);
-    // Bills paid from Everyday that fall due in the next 31 days.
-    expect(expected.map((e) => e.name).sort()).toEqual(['Reelhouse', 'Southern Mobile', 'Wattle Broadband']);
+    // Bills and pay on Everyday that fall due in the next 31 days.
+    expect(expected.map((e) => `${e.kind}:${e.name}`).sort()).toEqual(['bill:Reelhouse', 'bill:Southern Mobile', 'bill:Wattle Broadband', 'pay:Alex', 'pay:Jordan']);
   });
 
   it('keeps the true running total when reconciled rows are filtered out', async () => {
@@ -86,5 +86,33 @@ describe('fixture api', () => {
     expect((await api.ingest('everyday', batch)).results[0]?.status).toBe('duplicate');
     await api.deleteTransaction(must(first.results[0]?.transactionId ?? undefined));
     expect((await api.ingest('everyday', batch)).results[0]?.status).toBe('previouslyDeleted');
+  });
+
+  it('returns the server figures the budget page shows, with no second fetch needed', async () => {
+    const month = await signedIn().getBudget('2026-12', 'week', 'now');
+    const groceries = month.groups.flatMap((g) => g.categories).find((c) => c.id === 'groceries');
+    expect(groceries?.figures.neededCents).toBe(40000);
+    expect(groceries?.figures.monthNeededCents).toBe(160000);
+    expect(month.planPayCents).toBeGreaterThan(0);
+    expect(month.weeksToPay?.name).toBe('Alex');
+    expect(month.uncategorisedCents).toBe(-(16730 + 1250));
+  });
+
+  it('keeps valuations for tracking accounts only, and never deletes the last', async () => {
+    const api = signedIn();
+    const [only] = await api.listValuations('home');
+    await expect(api.deleteValuation(must(only).id)).rejects.toMatchObject({ status: 409 });
+    await api.addValuation('home', { date: '2026-12-01', amountCents: 79000000 });
+    expect(must((await api.listAccounts()).find((a) => a.id === 'home')).balanceCents).toBe(79000000);
+    await expect(api.listValuations('everyday')).rejects.toMatchObject({ status: 409 });
+  });
+
+  it('lists the latest spending, split lines included, newest first', async () => {
+    const rows = await signedIn().categoryTransactions('groceries', 5);
+    expect(rows.map((r) => r.amountCents)).toEqual([-3460, -21840, -18420]);
+  });
+
+  it('refuses to delete a category that holds money', async () => {
+    await expect(signedIn().deleteCategory('groceries')).rejects.toMatchObject({ status: 409 });
   });
 });

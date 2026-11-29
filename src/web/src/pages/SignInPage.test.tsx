@@ -16,11 +16,11 @@ vi.mock('../api', async (importOriginal) => {
 
 const { SignInPage } = await import('./SignInPage');
 
-function show(c: Partial<AuthConfig>) {
+function show(c: Partial<AuthConfig>, url = '/login') {
   config.current = { appName: 'Household', passwordEnabled: true, oidcEnabled: false, oidcLabel: 'Company sign-in', needsSetup: false, ...c };
   render(
     <QueryClientProvider client={new QueryClient()}>
-      <MemoryRouter><SignInPage /></MemoryRouter>
+      <MemoryRouter initialEntries={[url]}><SignInPage /></MemoryRouter>
     </QueryClientProvider>,
   );
 }
@@ -58,5 +58,22 @@ describe('sign-in page', () => {
     expect(await screen.findByLabelText('Your name')).toBeTruthy();
     expect(screen.getByLabelText('Password again')).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Create account and sign in' })).toBeTruthy();
+  });
+
+  it('says why single sign-on was refused, for each code the server sends', async () => {
+    const codes: [string, RegExp][] = [
+      ['oidc_no_account', /has no account here/], ['oidc_disabled', /turned off/], ['oidc_failed', /did not complete/], ['oidc_setup_required', /no account yet/],
+    ];
+    for (const [code, text] of codes) {
+      show({ oidcEnabled: true }, `/login?error=${code}`);
+      expect((await screen.findByRole('alert')).textContent).toMatch(text);
+      cleanup();
+    }
+  });
+
+  it('never puts an unknown code on the page', async () => {
+    show({ oidcEnabled: true }, '/login?error=<b>free text</b>');
+    const alert = await screen.findByRole('alert');
+    expect(alert.textContent).toBe('Signing in did not complete. Try again.');
   });
 });

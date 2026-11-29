@@ -1,4 +1,4 @@
-import { api, ApiError } from '../../api';
+import { api, errorText } from '../../api';
 import type { BulkAction, BulkResult, Transaction } from '../../api/types';
 import { tickCheck } from '../../register/logic';
 import { useInvalidateMoney } from '../../queries';
@@ -25,17 +25,19 @@ export function useRegisterActions() {
       toast(message(r));
       return r;
     } catch (e) {
-      toast(e instanceof ApiError ? e.message : 'Could not save that. Try again.');
+      toast(errorText(e));
       return undefined;
     }
   };
 
   return {
-    /** The row's tick: approve and clear, or untick. Not without a category, never on a reconciled row. */
+    /**
+     * The row's tick: approve and clear, or untick. A reconciled row needs an
+     * unlock first. The approve-needs-a-category rule is the server's: the
+     * request is sent and its refusal shown in its own words.
+     */
     toggle(t: Transaction) {
-      const check = tickCheck(t);
-      if (check === 'reconciled') return toast('Reconciled. Unlock it first to change it.');
-      if (check === 'needsCategory') return toast('Choose a category first. It cannot be approved without one.');
+      if (tickCheck(t) === 'reconciled') return toast('Reconciled. Edit it to unlock it first.');
       const state = t.state === 'uncleared' ? 'cleared' : 'uncleared';
       void run(() => api.updateTransaction(t.id, { state }), () =>
         state === 'cleared' ? (t.needsApproval ? 'Approved and cleared' : 'Marked cleared') : 'Marked not cleared');

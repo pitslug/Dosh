@@ -4,7 +4,8 @@ import type { Transaction } from '../api/types';
 
 const tx = (over: Partial<Transaction>): Transaction => ({
   id: 'x', accountId: 'a', date: '2026-12-01', amountCents: -100, payeeId: null, payeeName: 'Shop', categoryId: 'groceries', categoryName: 'Groceries',
-  memo: null, state: 'uncleared', needsApproval: false, isIncome: false, isStartingBalance: false, transferAccountId: null, splits: [], runningBalanceCents: 0, ...over,
+  memo: '', state: 'uncleared', needsApproval: false, isIncome: false, isStartingBalance: false, transferAccountId: null, splits: [], runningBalanceCents: 0,
+  scheduledItemId: null, scheduledDate: null, expectedAmountCents: null, ...over,
 });
 const names = (id: string) => ({ bills: 'Bills account' }[id]);
 
@@ -13,7 +14,7 @@ describe('needsCategory and tickCheck', () => {
     expect(needsCategory(tx({ categoryId: null, categoryName: null }))).toBe(true);
     expect(needsCategory(tx({ categoryId: null, transferAccountId: 'bills' }))).toBe(false);
     expect(needsCategory(tx({ categoryId: null, isIncome: true }))).toBe(false);
-    expect(needsCategory(tx({ categoryId: null, splits: [{ id: 's', categoryId: 'g', categoryName: 'G', amountCents: -1, memo: null }] }))).toBe(false);
+    expect(needsCategory(tx({ categoryId: null, splits: [{ id: 's', categoryId: 'g', categoryName: 'G', amountCents: -1, memo: '' }] }))).toBe(false);
   });
   it('cannot tick a transaction without a category', () => {
     expect(tickCheck(tx({ categoryId: null, categoryName: null }))).toBe('needsCategory');
@@ -54,8 +55,8 @@ describe('orderRegister', () => {
 describe('projectExpected', () => {
   it('continues the running total from the balance, oldest expected first, shown newest first', () => {
     const rows = projectExpected([
-      { scheduledItemId: 'i', date: '2026-12-18', name: 'Internet', amountCents: -8900, categoryId: 'internet' },
-      { scheduledItemId: 's', date: '2026-12-14', name: 'Streaming', amountCents: -2299, categoryId: 'streaming' },
+      { scheduledItemId: 'i', date: '2026-12-18', name: 'Internet', amountCents: -8900, categoryId: 'internet', kind: 'bill' },
+      { scheduledItemId: 's', date: '2026-12-14', name: 'Streaming', amountCents: -2299, categoryId: 'streaming', kind: 'bill' },
     ], 100000);
     expect(rows.map((r) => [r.name, r.runningCents])).toEqual([['Internet', 88801], ['Streaming', 97701]]);
   });
@@ -76,7 +77,7 @@ describe('row text', () => {
   it('names transfers and income the way the mock-up does', () => {
     expect(categoryText(tx({ transferAccountId: 'bills', categoryId: null, categoryName: null }))).toBe('Transfer');
     expect(categoryText(tx({ isIncome: true, categoryId: null, categoryName: null }))).toBe('Unallocated');
-    expect(categoryText(tx({ categoryId: null, categoryName: null, splits: [{ id: 's', categoryId: 'g', categoryName: 'G', amountCents: -1, memo: null }] }))).toBe('Split');
+    expect(categoryText(tx({ categoryId: null, categoryName: null, splits: [{ id: 's', categoryId: 'g', categoryName: 'G', amountCents: -1, memo: '' }] }))).toBe('Split');
     expect(payeeText(tx({ payeeName: null, transferAccountId: 'bills', amountCents: -60000 }), names)).toBe('Transfer to Bills account');
     expect(payeeText(tx({ payeeName: null, transferAccountId: 'bills', amountCents: 60000 }), names)).toBe('Transfer from Bills account');
   });
