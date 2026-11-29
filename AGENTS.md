@@ -8,6 +8,7 @@ Dosh is a self-hosted, envelope-style budgeting app for one household per instan
 - Web: in `src/web`, `npm ci`, then `npm run build`, `npm run lint`, `npm test`
 - Lint / type-check: the .NET build is the type-check. For the web client, `npm run lint` and `npm run build` (runs `tsc`).
 - Shared build outputs: Yes. All four .NET projects share one solution: build once, then run selectors with `--no-build`. Never run two `dotnet build` or `dotnet test` commands at the same time in one working tree; they fight over `obj/` and `bin/`.
+- Migrations: after changing any entity, run `dotnet tool restore` then `dotnet ef migrations add NameOfChange --project src/Api --output-dir Data/Migrations`. `MigrationTests` fails if you forget. Postgres applies migrations at start-up; sqlite (tests) builds the schema from the model.
 - Mock-ups: static HTML in `mockups/`, no build step. Serve with `python -m http.server 5173 --bind 127.0.0.1 --directory mockups`.
 - Known blockers: No Docker and no Postgres on the owner's Windows machine. API tests run on sqlite locally (see `tests/Api.Tests/TestHost.cs`); the Postgres run and the image build happen only in GitHub Actions.
 - Required services / env: None for tests.
