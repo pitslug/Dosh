@@ -35,6 +35,7 @@ public static class ScheduleMapping
         var pattern = dto.Pattern ?? throw ApiProblem.BadInput(
             "schedule.pattern is required: everyNWeeks, monthlyOnDay, monthlyLastDay, monthlyNthWeekday or twiceMonthly.");
 
+        if (dto.Anchor is { } anchor) DateBounds.Check(anchor, "schedule.anchor");
         var usesAnchor = pattern != SchedulePatternKind.TwiceMonthly;
         var usesEveryN = pattern != SchedulePatternKind.TwiceMonthly;
         item.Pattern = pattern;

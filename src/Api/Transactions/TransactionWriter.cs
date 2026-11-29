@@ -120,8 +120,9 @@ public sealed class TransactionWriter(AppDbContext db, PayeeDirectory payees, Oc
         var rememberCategory = draft.CategoryId != originalCategoryId
             || Payee.Normalise(draft.PayeeName ?? "") != Payee.Normalise(originalPayeeName ?? "");
         var checkedDraft = await CheckAsync(draft, row);
+        var dateChanged = draft.Date != row.Date;
         await ApplyAsync(row, pair, children, draft, checkedDraft, replaceSplits: patch.Has("splits"), rememberCategory);
-        await LinkScheduledAsync(row, patch, isSplit: draft.Splits is not null);
+        await LinkScheduledAsync(row, patch, isSplit: draft.Splits is not null, dateChanged);
         await db.SaveChangesAsync();
     }
 
@@ -133,7 +134,7 @@ public sealed class TransactionWriter(AppDbContext db, PayeeDirectory payees, Oc
     /// An explicit <c>scheduledItemId</c> / <c>scheduledDate</c> sets or (with a null item) clears the link;
     /// otherwise a change to a matching field keeps a link that still fits or matches again.
     /// </summary>
-    private async Task LinkScheduledAsync(Transaction row, PatchBody<PatchTransactionInput> patch, bool isSplit)
+    private async Task LinkScheduledAsync(Transaction row, PatchBody<PatchTransactionInput> patch, bool isSplit, bool dateChanged)
     {
         var input = patch.Value;
         if (patch.Has("scheduledItemId") || patch.Has("scheduledDate"))
@@ -150,7 +151,7 @@ public sealed class TransactionWriter(AppDbContext db, PayeeDirectory payees, Oc
         }
         else if (MatchingFields.Any(patch.Has))
         {
-            await matcher.MatchAsync(row, isSplit);
+            await matcher.MatchAsync(row, isSplit, dateChanged);
         }
     }
 
@@ -219,7 +220,7 @@ public sealed class TransactionWriter(AppDbContext db, PayeeDirectory payees, Oc
                     row.CategoryId = category.Id;
                     row.IsIncome = false;
                     await RememberCategoryAsync(row.PayeeId, category.Id);
-                    await matcher.MatchAsync(row);
+                    await matcher.MatchAsync(row, dateChanged: false);
                     changed++;
                     break;
 
@@ -249,6 +250,7 @@ public sealed class TransactionWriter(AppDbContext db, PayeeDirectory payees, Oc
     /// <summary>Checks the draft against every rule and loads the accounts it needs.</summary>
     private async Task<CheckedDraft> CheckAsync(Draft draft, Transaction? existing)
     {
+        DateBounds.Check(draft.Date, "date");
         var account = await db.Set<Account>().FindAsync(draft.AccountId)
             ?? throw ApiProblem.BadInput($"There is no account with id {draft.AccountId}.");
         if (account.IsClosed && existing?.AccountId != account.Id)

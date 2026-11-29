@@ -112,7 +112,7 @@ public static class BudgetMonthShaper
         if (!s.BillByCategory.TryGetValue(categoryId, out var item)) return (null, null, null);
 
         var dueDate = c.Needs.GetValueOrDefault(categoryId) is BillNeed bill ? bill.NextUnpaid(c.Month) : null;
-        var billView = new BillView(item.Id, item.AmountCents, ScheduledRules.NextDue(item, s.Settlements, s.Today), s.Settlements.LatestSettled(item.Id));
+        var billView = new BillView(item.Id, item.AmountCents, ScheduledRules.NextDue(item, s.Settlements, s.Today), s.Settlements.LatestSettled(item.Id, c.Month.Last));
         return (new NeedView(NeedKind.Bill, item.AmountCents, item.Id), dueDate, billView);
     }
 

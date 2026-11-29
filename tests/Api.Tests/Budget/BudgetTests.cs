@@ -242,6 +242,43 @@ public class BudgetTests
     }
 
     [Fact]
+    public async Task Budget_months_outside_1900_to_2999_are_refused_before_anything_is_saved()
+    {
+        using var app = new FixedDateApp("2026-11-30");
+        var groceries = await app.Category("Groceries");
+
+        foreach (var month in new[] { "9999-12", "3000-01", "1899-12", "0001-01" })
+        {
+            await TestApi.Problem(await app.Api.Client.GetAsync($"/api/budget/{month}"), HttpStatusCode.BadRequest);
+            await TestApi.Problem(await app.Api.Client.GetAsync($"/api/budget/{month}/runway"), HttpStatusCode.BadRequest);
+            await TestApi.Problem(await app.Api.Put($"/api/budget/{month}/categories/{groceries}", new { allocatedCents = 100 }), HttpStatusCode.BadRequest);
+            await TestApi.Problem(await app.Api.Post($"/api/budget/{month}/fund-underfunded", new { }), HttpStatusCode.BadRequest);
+        }
+
+        await app.WithDbAsync(async db => Assert.Empty(await Microsoft.EntityFrameworkCore.EntityFrameworkQueryableExtensions.ToListAsync(db.Set<Budgeting.Api.Categories.Allocation>())));
+        Assert.Equal("2999-12", (await app.Month("2999-12")).Str("month"));
+        Assert.Equal("1900-01", (await app.Month("1900-01")).Str("month"));
+    }
+
+    [Fact]
+    public async Task Bill_paid_through_is_as_it_stood_at_the_end_of_the_month_viewed()
+    {
+        using var app = new FixedDateApp("2026-11-20");
+        var cash = await app.Api.CreateAccount("Everyday", openingCents: 100000, asAt: "2026-10-01");
+        var phone = await app.Category("Phone");
+        await app.MonthlyBill("Phone plan", phone, 8000, 14, "2026-10-14", cash);
+        await app.Api.CreateTransaction(new { accountId = cash, date = "2026-11-05", amountCents = -8000, categoryId = phone });
+
+        var october = (await app.Month("2026-10")).CategoryIn(phone);
+        var november = (await app.Month("2026-11")).CategoryIn(phone);
+
+        Assert.Equal(JsonValueKind.Null, october.GetProperty("bill").GetProperty("paidThrough").ValueKind);
+        Assert.Equal("2026-10-14", october.Str("dueDate"));
+        Assert.Equal("2026-10-14", november.GetProperty("bill").Str("paidThrough"));
+        Assert.Equal("2026-11-14", november.Str("dueDate"));
+    }
+
+    [Fact]
     public async Task Funded_ahead_and_funded_weeks_count_whole_weeks_from_this_Monday()
     {
         // Monday 30 November 2026. 250.00 set aside for a 100.00 weekly need covers two whole weeks.

@@ -27,6 +27,27 @@ public sealed record ScheduledItemView(
     bool IsActive,
     DateOnly? NextDue);
 
+public sealed record SchedulePreviewInput(DateOnly? StartDate, ScheduleDto? Schedule, int? Count);
+
+public sealed record SchedulePreview(IReadOnlyList<DateOnly> Dates);
+
+/// <summary>The next dates of a schedule being set up, from the engine, so the client never re-implements recurrence.</summary>
+public static class SchedulePreviewer
+{
+    public const int DefaultCount = 6;
+    public const int MaxCount = 24;
+
+    /// <summary>The first <c>count</c> occurrences on or after the start date (default 6, clamped to 1 to 24). Reads no data.</summary>
+    public static SchedulePreview Preview(SchedulePreviewInput input)
+    {
+        var start = DateBounds.Check(input.StartDate ?? throw ApiProblem.BadInput("startDate is required."), "startDate");
+        var item = new ScheduledItem { Name = "preview", StartDate = start };
+        ScheduleMapping.Apply(item, input.Schedule);
+        var count = Math.Clamp(input.Count ?? DefaultCount, 1, MaxCount);
+        return new SchedulePreview(ScheduleMapping.ToEngine(item).Occurrences(start, DateOnly.MaxValue).Take(count).ToList());
+    }
+}
+
 /// <summary>Adds, edits, lists and deletes bills and pays (SPEC 4.3).</summary>
 public sealed class ScheduledItemService(AppDbContext db, TimeProvider clock)
 {
@@ -73,6 +94,7 @@ public sealed class ScheduledItemService(AppDbContext db, TimeProvider clock)
         if (patch.Has("isActive")) item.IsActive = input.IsActive ?? throw ApiProblem.BadInput("isActive cannot be empty.");
         if (patch.Has("schedule")) ScheduleMapping.Apply(item, input.Schedule);
         await CheckAsync(item);
+        await KeepOnlyFittingLinksAsync(item);
         await db.SaveChangesAsync();
         return await GetAsync(item.Id);
     }
@@ -103,8 +125,27 @@ public sealed class ScheduledItemService(AppDbContext db, TimeProvider clock)
         return View(item, settlements, clock.Today());
     }
 
+    /// <summary>
+    /// After an edit, a linked transaction keeps its link only if its date is still an occurrence of the item and
+    /// the row still fits it (as for an explicit link); the rest are unlinked in the same save. Refused if a link
+    /// that must go is on a reconciled row, since reconciled rows do not change.
+    /// </summary>
+    private async Task KeepOnlyFittingLinksAsync(ScheduledItem item)
+    {
+        var linked = await db.Set<Transaction>().Where(t => t.ScheduledItemId == item.Id).ToListAsync();
+        foreach (var row in linked)
+        {
+            if (row.ScheduledDate is { } date && ScheduledRules.IsOccurrence(item, date) && OccurrenceMatcher.Fits(row, item)) continue;
+            if (row.State == TransactionState.Reconciled)
+                throw ApiProblem.Conflict($"This change would unlink a reconciled transaction dated {row.Date:yyyy-MM-dd} from {item.Name}. Unlock it first.");
+            row.ScheduledItemId = null;
+            row.ScheduledDate = null;
+        }
+    }
+
     private async Task CheckAsync(ScheduledItem item)
     {
+        DateBounds.Check(item.StartDate, "startDate");
         if (item.AmountCents < 0)
             throw ApiProblem.BadInput("amountCents cannot be negative. A bill is money out and a pay money in by its kind.");
         if (item.Kind == ScheduledKind.Bill)

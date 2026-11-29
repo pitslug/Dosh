@@ -31,15 +31,21 @@ public sealed class OccurrenceMatcher(AppDbContext db)
     private List<ScheduledItem>? _items;
 
     /// <summary>
-    /// Keeps the row's link if it still fits its item; otherwise links it to the earliest unsettled occurrence in
-    /// the window of any active item it fits, or clears the link.
+    /// Keeps the row's link while the row still fits its item and, if the row's date changed, the linked
+    /// occurrence is still inside the window for the new date. Otherwise links it to the earliest unsettled
+    /// occurrence in the window of any active item it fits, or clears the link.
     /// </summary>
-    public async Task MatchAsync(Transaction row, bool isSplit = false)
+    /// <param name="row">The row, as it now stands in the unit of work.</param>
+    /// <param name="isSplit">True when the row is split into lines; splits never settle anything.</param>
+    /// <param name="dateChanged">False when the edit kept the row's date, so a link the user chose outside the window survives.</param>
+    public async Task MatchAsync(Transaction row, bool isSplit = false, bool dateChanged = true)
     {
         var items = await ItemsAsync();
         if (row.ScheduledItemId is Guid currentId
+            && row.ScheduledDate is { } currentDate
             && items.FirstOrDefault(i => i.Id == currentId) is { } current
-            && await FitsAsync(row, current, isSplit))
+            && Fits(row, current, isSplit)
+            && (!dateChanged || InWindow(row.Date, currentDate)))
             return;
 
         row.ScheduledItemId = null;
@@ -48,7 +54,7 @@ public sealed class OccurrenceMatcher(AppDbContext db)
         (ScheduledItem Item, DateOnly Date)? best = null;
         foreach (var item in items.Where(i => i.IsActive))
         {
-            if (!await FitsAsync(row, item, isSplit)) continue;
+            if (!Fits(row, item, isSplit) || !await NameMatchesAsync(row, item)) continue;
             if (await EarliestUnsettledAsync(row, item) is not { } date) continue;
             if (best is null || date < best.Value.Date) best = (item, date);
         }
@@ -59,26 +65,50 @@ public sealed class OccurrenceMatcher(AppDbContext db)
         }
     }
 
-    /// <summary>Links the row to an occurrence the user chose. The date must be an occurrence on or after the item's start.</summary>
+    /// <summary>
+    /// Links the row to an occurrence the user chose. The row must fit the item as an automatic match would (the
+    /// pay-name test aside), the date must be an occurrence on or after the item's start, and no other
+    /// transaction may already settle that occurrence.
+    /// </summary>
     public async Task LinkAsync(Transaction row, Guid itemId, DateOnly date, bool isSplit)
     {
         var item = (await ItemsAsync()).FirstOrDefault(i => i.Id == itemId)
             ?? throw ApiProblem.BadInput($"There is no scheduled item with id {itemId}.");
         if (row.IsTransfer || isSplit || row.IsStartingBalance)
             throw ApiProblem.BadInput("A transfer, a split or a starting balance cannot settle a bill or pay.");
-        if (date < item.StartDate || !ScheduleMapping.ToEngine(item).Occurrences(date, date).Any())
+        if (!Fits(row, item, isSplit))
+            throw ApiProblem.BadInput(item.Kind == ScheduledKind.Bill
+                ? $"Only money out of {item.Name}'s category can settle it."
+                : $"Only income or uncategorised money in{(item.AccountId is null ? "" : " on its account")} can settle {item.Name}.");
+        if (!ScheduledRules.IsOccurrence(item, date))
             throw ApiProblem.BadInput($"{item.Name} is not due on {date:yyyy-MM-dd}. Choose one of its occurrences on or after {item.StartDate:yyyy-MM-dd}.");
+        if ((await LinkedDatesAsync(itemId, row)).Contains(date))
+            throw ApiProblem.Conflict($"Another transaction already settles {item.Name} due {date:yyyy-MM-dd}. Unlink it first.");
         row.ScheduledItemId = itemId;
         row.ScheduledDate = date;
     }
 
-    private async Task<bool> FitsAsync(Transaction row, ScheduledItem item, bool isSplit)
+    /// <summary>
+    /// Whether the row has the shape that can settle the item: a bill takes money out of its category; a pay takes
+    /// money in that is income or uncategorised, on the pay's account if it has one. Transfers, splits, split lines
+    /// and starting balances never settle anything.
+    /// </summary>
+    public static bool Fits(Transaction row, ScheduledItem item, bool isSplit = false)
     {
         if (row.IsTransfer || isSplit || row.IsStartingBalance || row.SplitParentId is not null) return false;
         if (item.Kind == ScheduledKind.Bill) return row.AmountCents < 0 && row.CategoryId is not null && row.CategoryId == item.CategoryId;
-
         if (row.AmountCents <= 0 || !(row.IsIncome || row.CategoryId is null)) return false;
-        if (item.AccountId is Guid accountId && accountId != row.AccountId) return false;
+        return item.AccountId is not Guid accountId || accountId == row.AccountId;
+    }
+
+    /// <summary>True if the transaction date is in the due date's window: <see cref="DaysBeforeDue"/> days before to <see cref="DaysAfterDue"/> days after.</summary>
+    public static bool InWindow(DateOnly transactionDate, DateOnly dueDate) =>
+        transactionDate >= dueDate.AddDays(-DaysBeforeDue) && transactionDate <= dueDate.AddDays(DaysAfterDue);
+
+    /// <summary>Automatic matching of a pay also needs the pay's name in the payee or memo; a bill needs nothing more.</summary>
+    private async Task<bool> NameMatchesAsync(Transaction row, ScheduledItem item)
+    {
+        if (item.Kind == ScheduledKind.Bill) return true;
         var name = Payee.Normalise(item.Name);
         if (name.Length == 0) return false;
         var payee = row.PayeeId is Guid payeeId ? (await db.Set<Payee>().FindAsync(payeeId))?.Name : null;

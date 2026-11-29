@@ -25,7 +25,10 @@ public sealed record FiguresView(
     int? FundedWeeks,
     BudgetStatus Status);
 
-/// <summary>A category's bill: its next due occurrence today and the latest occurrence paid (null if never paid).</summary>
+/// <summary>
+/// A category's bill: its next due occurrence as of today, and the latest occurrence paid as it stood at the end of
+/// the month viewed (null if nothing was paid by then), matching the paid-through date behind the month's need.
+/// </summary>
 public sealed record BillView(Guid ScheduledItemId, long AmountCents, DateOnly? NextDue, DateOnly? PaidThrough);
 
 public sealed record BudgetCategoryView(

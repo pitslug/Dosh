@@ -72,7 +72,7 @@ public sealed class BudgetFeature : IFeature
 public static class BudgetQuery
 {
     public static YearMonth Month(string text) =>
-        YearMonth.TryParse(text, out var month) ? month : throw ApiProblem.BadInput($"'{text}' is not a month written yyyy-MM.");
+        YearMonth.TryParse(text, out var month) ? DateBounds.CheckMonth(month) : throw ApiProblem.BadInput($"'{text}' is not a month written yyyy-MM.");
 
     public static Scale Scale(string? text) => text?.ToLowerInvariant() switch
     {

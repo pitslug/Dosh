@@ -50,7 +50,11 @@ public sealed class Settlements
             .Sum(l => l.AmountCents)).ClampToZero();
 
     /// <summary>The latest occurrence any transaction settles, or null if none has (a bill never paid).</summary>
-    public DateOnly? LatestSettled(Guid itemId) => _byItem[itemId].Select(l => (DateOnly?)l.ScheduledDate).Max();
+    public DateOnly? LatestSettled(Guid itemId) => LatestSettled(itemId, DateOnly.MaxValue);
+
+    /// <summary>The latest occurrence settled by a transaction dated on or before <paramref name="asAt"/>, or null.</summary>
+    public DateOnly? LatestSettled(Guid itemId, DateOnly asAt) =>
+        _byItem[itemId].Where(l => l.Date <= asAt).Select(l => (DateOnly?)l.ScheduledDate).Max();
 
     /// <summary>True if some transaction is linked to this occurrence.</summary>
     public bool IsLinked(Guid itemId, DateOnly occurrence) => _byItem[itemId].Any(l => l.ScheduledDate == occurrence);

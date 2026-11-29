@@ -19,6 +19,7 @@ public sealed class ScheduledFeature : IFeature
 
         group.MapGet("", (ScheduledItemService items) => items.ListAsync());
         group.MapPost("", (ScheduledItemInput input, ScheduledItemService items) => items.CreateAsync(input));
+        group.MapPost("/preview", (SchedulePreviewInput input) => SchedulePreviewer.Preview(input));
         group.MapPatch("/{id:guid}", async (Guid id, HttpRequest request, ScheduledItemService items) =>
             await items.UpdateAsync(id, await PatchBody.ReadAsync<ScheduledItemInput>(request)));
         group.MapDelete("/{id:guid}", async (Guid id, ScheduledItemService items) =>

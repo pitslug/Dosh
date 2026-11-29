@@ -61,6 +61,10 @@ public static class ScheduledRules
         return schedule.NextAfter(paidThrough > yesterday ? paidThrough : yesterday);
     }
 
+    /// <summary>True if the date is one of the item's occurrences on or after its start date.</summary>
+    public static bool IsOccurrence(ScheduledItem item, DateOnly date) =>
+        date >= item.StartDate && ScheduleMapping.ToEngine(item).Occurrences(date, date).Any();
+
     /// <summary>The first day an occurrence counts from in a period: the period start, or the item's start if later.</summary>
     public static DateOnly ClipToStart(ScheduledItem item, DateOnly periodStart) =>
         item.StartDate > periodStart ? item.StartDate : periodStart;

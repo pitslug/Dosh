@@ -43,6 +43,45 @@ public class ScheduledItemsTests
     }
 
     [Fact]
+    public async Task Preview_lists_the_owners_pay_dates_from_the_engine()
+    {
+        using var app = new FixedDateApp("2026-11-30");
+        var schedule = new { pattern = "monthlyNthWeekday", nth = "last", weekday = "friday", offsetDays = 5 };
+
+        var preview = await app.Api.Ok(app.Api.Post("/api/scheduled-items/preview", new { startDate = "2026-11-05", schedule, count = 4 }));
+        Assert.Equal(["2026-12-02", "2026-12-30", "2027-02-03", "2027-03-03"], preview.GetProperty("dates").EnumerateArray().Select(d => d.GetString()));
+
+        // Counting from 1 November also catches 4 November (last Friday of October, 30 October, plus 5 days).
+        var fromFirst = await app.Api.Ok(app.Api.Post("/api/scheduled-items/preview", new { startDate = "2026-11-01", schedule }));
+        Assert.Equal(6, fromFirst.GetProperty("dates").GetArrayLength());
+        Assert.Equal("2026-11-04", fromFirst.GetProperty("dates")[0].GetString());
+
+        var clamped = await app.Api.Ok(app.Api.Post("/api/scheduled-items/preview", new { startDate = "2026-11-01", schedule, count = 500 }));
+        Assert.Equal(24, clamped.GetProperty("dates").GetArrayLength());
+        Assert.Empty((await app.Api.Get("/api/scheduled-items")).EnumerateArray());
+    }
+
+    [Fact]
+    public async Task Preview_refuses_an_invalid_schedule_or_start_like_a_save()
+    {
+        using var app = new FixedDateApp("2026-11-30");
+        var bad = await app.Api.Post("/api/scheduled-items/preview", new { startDate = "2026-11-01", schedule = new { pattern = "monthlyOnDay", dayOfMonth = 32 } });
+        Assert.Contains("schedule is not valid", await TestApi.Problem(bad, HttpStatusCode.BadRequest));
+        var noStart = await app.Api.Post("/api/scheduled-items/preview", new { schedule = new { pattern = "monthlyOnDay", dayOfMonth = 3 } });
+        await TestApi.Problem(noStart, HttpStatusCode.BadRequest);
+    }
+
+    [Fact]
+    public async Task Start_date_and_anchor_outside_1900_to_2999_are_refused()
+    {
+        using var app = new FixedDateApp("2026-11-30");
+        var early = new { kind = "pay", name = "Pay", amountCents = 100, startDate = "0001-01-01", schedule = Monthly(1) };
+        Assert.Contains("startDate", await TestApi.Problem(await app.Api.Post("/api/scheduled-items", early), HttpStatusCode.BadRequest));
+        var anchor = new { kind = "pay", name = "Pay", amountCents = 100, startDate = "2026-12-01", schedule = new { pattern = "everyNWeeks", anchor = "3000-01-02", everyN = 2 } };
+        Assert.Contains("anchor", await TestApi.Problem(await app.Api.Post("/api/scheduled-items", anchor), HttpStatusCode.BadRequest));
+    }
+
+    [Fact]
     public async Task Monthly_anchor_is_stored_as_the_first_of_its_month()
     {
         using var app = new FixedDateApp("2026-11-30");

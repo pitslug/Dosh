@@ -47,7 +47,7 @@ public sealed class ValuationService(AppDbContext db)
         var valuation = new Valuation
         {
             AccountId = accountId,
-            Date = input.Date ?? throw ApiProblem.BadInput("date is required."),
+            Date = DateBounds.Check(input.Date ?? throw ApiProblem.BadInput("date is required."), "date"),
             AmountCents = input.AmountCents ?? throw ApiProblem.BadInput("amountCents is required."),
         };
         db.Add(valuation);

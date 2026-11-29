@@ -38,7 +38,7 @@ public sealed class BudgetComputation
     {
         var current = snapshot.CurrentMonth;
         var from = month < current ? month : current;
-        var to = (month > current ? month : current).Next;
+        var to = month > current ? month : current;
         E.BudgetResult result;
         try
         {

@@ -90,6 +90,7 @@ public sealed class Ingester(AppDbContext db, PayeeDirectory payees, OccurrenceM
             if (string.IsNullOrWhiteSpace(row.ImportId)) throw ApiProblem.BadInput($"Transaction {i + 1} has no importId. Nothing was imported.");
             if (row.Date is null) throw ApiProblem.BadInput($"Transaction {i + 1} ({row.ImportId}) has no date. Nothing was imported.");
             if (row.AmountCents is null) throw ApiProblem.BadInput($"Transaction {i + 1} ({row.ImportId}) has no amountCents. Nothing was imported.");
+            DateBounds.Check(row.Date.Value, $"Transaction {i + 1}'s date");
             FieldLimits.Check(row.ImportId, FieldLimits.ImportId, $"Transaction {i + 1}'s importId");
             FieldLimits.Check(row.PayeeName?.Trim(), FieldLimits.Name, $"Transaction {i + 1}'s payeeName");
             FieldLimits.Check(row.Memo?.Trim(), FieldLimits.Memo, $"Transaction {i + 1}'s memo");
