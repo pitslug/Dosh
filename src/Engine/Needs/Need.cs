@@ -35,20 +35,40 @@ public abstract record Need
     public abstract Money PlanFigure(Scale scale);
 
     /// <summary>
-    /// The Now (actual) amount due in an arbitrary period: weekly needs count the nominated weekday in it,
-    /// monthly needs count first-of-month dates in it, and bills count their unpaid occurrences in it.
+    /// <b>What falls due</b> in a period (SPEC 2.3): weekly needs, the amount for each nominated weekday in it;
+    /// monthly needs, their weekly shares (<see cref="ScaleMaths.MonthShareInPeriod"/>) from each month it touches;
+    /// bills, the amount for each occurrence in it not yet paid. Funded ahead and the runway use this, because
+    /// for a bill they need the real amount in the real week.
     /// </summary>
-    public abstract Money NowForPeriod(DatePeriod period, DayOfWeek nominatedWeekday);
+    public abstract Money DueInPeriod(DatePeriod period, DayOfWeek nominatedWeekday);
 
     /// <summary>
-    /// The Now (actual) figure for the scale's period containing the reference date. At the Month scale
-    /// this is <see cref="NeededForMonth"/>; at the other scales it is <see cref="NowForPeriod"/>.
+    /// <b>What to set aside</b> in a week or fortnight of the viewed month, as shown at those scales (SPEC 2.3).
+    /// Weekly and monthly needs show what falls due. A bill shows weekly shares of the viewed month's
+    /// <see cref="NeededForMonth"/> figure, for the nominated weekdays in the period that fall in that month.
     /// </summary>
-    /// <remarks><paramref name="carryIn"/> is used only at the Month scale; see <see cref="NeededForMonth"/>.</remarks>
-    public Money NowFigure(Scale scale, DateOnly reference, DayOfWeek nominatedWeekday, Money carryIn) =>
-        scale == Scale.Month
-            ? NeededForMonth(YearMonth.From(reference), nominatedWeekday, carryIn)
-            : NowForPeriod(ScaleMaths.PeriodFor(scale, reference), nominatedWeekday);
+    /// <param name="period">The week or fortnight.</param>
+    /// <param name="nominatedWeekday">The budget-wide weekday that counts weeks.</param>
+    /// <param name="viewedMonth">The month being viewed.</param>
+    /// <param name="carryIn">The carry into the viewed month; for a bill, with its paid-through as at the month's start.</param>
+    public virtual Money SetAsideInPeriod(DatePeriod period, DayOfWeek nominatedWeekday, YearMonth viewedMonth, Money carryIn) =>
+        DueInPeriod(period, nominatedWeekday);
+
+    /// <summary>
+    /// The Now (actual) figure for the scale's period containing the reference date: at the Month scale
+    /// <see cref="NeededForMonth"/>, at the Week and Fortnight scales <see cref="SetAsideInPeriod"/> for the
+    /// reference date's month, and at the Year scale <see cref="DueInPeriod"/> over the year.
+    /// </summary>
+    /// <remarks>
+    /// A bill uses its own paid-through date at every scale. Callers that keep two paid-through dates (the
+    /// month's start for the month's own figure, today for what is to come) call the three methods directly.
+    /// </remarks>
+    public Money NowFigure(Scale scale, DateOnly reference, DayOfWeek nominatedWeekday, Money carryIn) => scale switch
+    {
+        Scale.Month => NeededForMonth(YearMonth.From(reference), nominatedWeekday, carryIn),
+        Scale.Year => DueInPeriod(ScaleMaths.PeriodFor(scale, reference), nominatedWeekday),
+        _ => SetAsideInPeriod(ScaleMaths.PeriodFor(scale, reference), nominatedWeekday, YearMonth.From(reference), carryIn),
+    };
 
     /// <summary>How much more the month needs allocated: needed less allocated, never below zero.</summary>
     /// <remarks>The month's inputs are as for <see cref="NeededForMonth"/>.</remarks>
@@ -109,8 +129,8 @@ public sealed record WeeklyNeed : Need
     /// <inheritdoc />
     public override Money PlanFigure(Scale scale) => ScaleMaths.PlanFigure(PerWeek, new Fraction(52, 1), scale);
 
-    /// <inheritdoc />
-    public override Money NowForPeriod(DatePeriod period, DayOfWeek nominatedWeekday) =>
+    /// <summary>The amount for each nominated weekday in the period.</summary>
+    public override Money DueInPeriod(DatePeriod period, DayOfWeek nominatedWeekday) =>
         PerWeek * Weekdays.CountInRange(period.Start, period.End, nominatedWeekday);
 }
 
@@ -138,12 +158,13 @@ public sealed record MonthlyNeed : Need
     /// <inheritdoc />
     public override Money PlanFigure(Scale scale) => ScaleMaths.PlanFigure(Amount, new Fraction(12, 1), scale);
 
-    /// <inheritdoc />
-    public override Money NowForPeriod(DatePeriod period, DayOfWeek nominatedWeekday)
+    /// <summary>The amount's weekly shares for the nominated weekdays in the period, from each month it touches.</summary>
+    public override Money DueInPeriod(DatePeriod period, DayOfWeek nominatedWeekday)
     {
-        // Count the first-of-month dates in the period.
-        int count = YearMonth.From(period.End) - YearMonth.From(period.Start) + (period.Start.Day == 1 ? 1 : 0);
-        return Amount * count;
+        var total = Money.Zero;
+        for (var month = YearMonth.From(period.Start); month <= YearMonth.From(period.End); month = month.Next)
+            total += ScaleMaths.MonthShareInPeriod(Amount, month, period, nominatedWeekday);
+        return total;
     }
 }
 
@@ -223,8 +244,15 @@ public sealed record BillNeed : Need
         return Amount * Schedule.Occurrences(paid.AddDays(1), end).Count();
     }
 
+    /// <summary>
+    /// Weekly shares of the viewed month's <see cref="NeededForMonth"/> figure, for the nominated weekdays in the
+    /// period that fall in that month. So 400.00 fully due this month shows 100.00 a week in a four-week month.
+    /// </summary>
+    public override Money SetAsideInPeriod(DatePeriod period, DayOfWeek nominatedWeekday, YearMonth viewedMonth, Money carryIn) =>
+        ScaleMaths.MonthShareInPeriod(NeededForMonth(viewedMonth, nominatedWeekday, carryIn), viewedMonth, period, nominatedWeekday);
+
     /// <summary>The amount times the occurrences in the period, not counting any on or before <see cref="PaidThrough"/>.</summary>
-    public override Money NowForPeriod(DatePeriod period, DayOfWeek nominatedWeekday)
+    public override Money DueInPeriod(DatePeriod period, DayOfWeek nominatedWeekday)
     {
         var start = period.Start;
         if (PaidThrough is { } paid && paid >= start)

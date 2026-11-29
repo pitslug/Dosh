@@ -4,9 +4,7 @@ Open items found during the build that were not fixed in the slice that found th
 
 - An admin resetting a user's password does not end that user's existing sessions. `src/Api/Auth`.
 - The last-enabled-admin rule is not race-proof: two admins demoting each other at the same instant could both succeed. `src/Api/Auth`.
-- A past month's Needed is recomputed with today's paid-through date; the API should pass it as it stood at that month's end. `src/Engine/Needs/Need.cs:132`.
 - Funded ahead, week 0 starts on Monday and includes days already gone, so it understates slightly (the safe direction). `src/Engine/Needs/FundedAhead.cs:50`.
-- Funded ahead treats mid-month leftover of a monthly need as free for the rest of the month, which can overstate. `src/Engine/Needs/Need.cs:92`.
 - A ledger entry with a default date (0001-01-01) is accepted and stretches the month range to tens of thousands of months; reject it. `src/Engine/BudgetMaths/BudgetModel.cs:96`.
 - The engine trusts that transfer legs arrive in equal and opposite pairs; a single leg silently removes cash from the budget. Check the pairing in the engine or guarantee it in the API with a test. `src/Engine/BudgetMaths/EntryEffects.cs:72`.
 - **owner** A later month "has data" even if its only entries have no budget effect (loan interest), which can change an earlier month's Unallocated after the fact. Follows the spec wording. `src/Engine/BudgetMaths/BudgetCalculator.cs:59`.

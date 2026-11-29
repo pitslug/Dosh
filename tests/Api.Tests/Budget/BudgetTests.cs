@@ -172,6 +172,29 @@ public class BudgetTests
     }
 
     [Fact]
+    public async Task Week_and_fortnight_scales_spread_a_monthly_need_and_a_bill_across_the_months_weeks()
+    {
+        // December 2026 has four Fridays. 400.00 a month and a 400.00 bill fully due on 14 December.
+        using var app = new FixedDateApp("2026-12-02");
+        var cash = await app.Api.CreateAccount("Everyday", openingCents: 100000, asAt: "2026-11-01");
+        var phone = await app.Category("Phone");
+        var power = await app.Category("Power");
+        await app.SetNeed(phone, "monthly", 40000);
+        await app.MonthlyBill("Power", power, 40000, 14, "2026-12-14", cash);
+
+        var week = await app.Month("2026-12", "?scale=week");
+        var fortnight = await app.Month("2026-12", "?scale=fortnight");
+
+        Assert.Equal(10000, week.Figures(phone).Cents("neededCents"));
+        Assert.Equal(10000, week.Figures(power).Cents("neededCents"));
+        Assert.Equal(40000, week.Figures(power).Cents("monthNeededCents"));
+        Assert.Equal(20000, fortnight.Figures(phone).Cents("neededCents"));
+        Assert.Equal(20000, fortnight.Figures(power).Cents("neededCents"));
+        // January 2027 has five Fridays: 80.00 a week.
+        Assert.Equal(8000, (await app.Month("2027-01", "?scale=week")).Figures(phone).Cents("neededCents"));
+    }
+
+    [Fact]
     public async Task Budget_with_no_needs_has_no_funded_ahead_figure()
     {
         using var app = new FixedDateApp("2026-11-30");

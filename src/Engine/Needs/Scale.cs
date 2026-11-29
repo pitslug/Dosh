@@ -75,4 +75,24 @@ public static class ScaleMaths
     /// <param name="scale">The scale to show.</param>
     public static Money PlanFigure(Money amount, Fraction perYear, Scale scale) =>
         amount.MultiplyRatio(perYear.Numerator, checked(perYear.Denominator * PeriodsPerYear(scale)));
+
+    /// <summary>
+    /// The part of a month's figure that falls in a period (SPEC 2.3). The month is split into one equal share per
+    /// time the nominated weekday falls in it (4 or 5), odd cents going to the earliest shares so they add up
+    /// exactly; the answer is the sum of the shares whose weekday is in the period. Weekdays outside the month
+    /// take nothing from it.
+    /// </summary>
+    /// <param name="monthFigure">The month's figure to spread, zero or more.</param>
+    /// <param name="month">The month it belongs to.</param>
+    /// <param name="period">The period asked about; it may run outside the month.</param>
+    /// <param name="nominatedWeekday">The budget-wide weekday that counts weeks.</param>
+    public static Money MonthShareInPeriod(Money monthFigure, YearMonth month, DatePeriod period, DayOfWeek nominatedWeekday)
+    {
+        var shares = monthFigure.Split(Weekdays.CountInMonth(month, nominatedWeekday));
+        var firstWeekday = month.First.AddDays(((int)nominatedWeekday - (int)month.First.DayOfWeek + 7) % 7);
+        var total = Money.Zero;
+        for (var k = 0; k < shares.Length; k++)
+            if (period.Contains(firstWeekday.AddDays(7 * k))) total += shares[k];
+        return total;
+    }
 }

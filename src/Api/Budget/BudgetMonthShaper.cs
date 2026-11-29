@@ -92,8 +92,16 @@ public static class BudgetMonthShaper
             // The month's own figure: carry and paid-through as they stood when the month began.
             var month = monthNeed.NeededForMonth(c.Month, c.Weekday, row.Carry);
             monthNeeded = month.Cents;
-            // Shorter and longer periods describe what is still to come, so they use the current paid-through.
-            needed = scale == Scale.Month ? month.Cents : need.NowForPeriod(ScaleMaths.PeriodFor(scale, reference), c.Weekday).Cents;
+            var period = ScaleMaths.PeriodFor(scale, reference);
+            needed = (scale switch
+            {
+                Scale.Month => month,
+                // Week and fortnight spread the viewed month's own figure across its weeks (SPEC 2.3), so a bill
+                // uses the start-of-month inputs.
+                Scale.Week or Scale.Fortnight => monthNeed.SetAsideInPeriod(period, c.Weekday, c.Month, row.Carry),
+                // The year is what still falls due, so a bill uses the current paid-through.
+                _ => need.DueInPeriod(period, c.Weekday),
+            }).Cents;
             plan = need.PlanFigure(scale).Cents;
             underfunded = EngineNeed.Underfunded(month, row.Allocated).Cents;
         }
