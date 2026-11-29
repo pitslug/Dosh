@@ -34,3 +34,9 @@ Open items found during the build that were not fixed in the slice that found th
 - Funded ahead uses paid-through as at the end of the current month, not today, so payments dated later this month count as made. `src/Api/Budget/BudgetComputation.cs:57`.
 - A loan's next repayment date is not range-checked. `src/Api/Accounts/AccountService.cs:155`.
 - No database unique index on (scheduled item, occurrence date), so two concurrent requests could both settle one occurrence. `src/Api/Scheduled`.
+- An empty budget reports "Funded ahead 104 weeks" (the cap); show a dash when no category has a need. `src/web`, `src/Engine/Needs/FundedAhead.cs`.
+- The Fund underfunded button's accessible name is its tooltip text, not its label. `src/web/src/pages/budget`.
+- Splits can be displayed but not created in the web client. `src/web/src/pages/account`.
+- No endpoint deletes a category group, and none lists transactions needing a category across accounts (the client reads every register). `src/Api/Categories`, `src/Api/Transactions`.
+- A transaction typed by hand can be cleared without a category; only imported rows are held back. Brief 5.2 reads as if it applied to all. **owner**
+- `docs/SPEC.md` 4.3 table predates the built shapes for settings, groups, categories and `need`; 4.8 and 4.9 are correct. Tidy the table.
