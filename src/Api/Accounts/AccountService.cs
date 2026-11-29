@@ -29,7 +29,7 @@ public sealed class AccountService(AppDbContext db, TimeProvider time)
     {
         var name = RequireName(input.Name);
         var group = input.Group ?? throw ApiProblem.BadInput("group is required: cash, credit, loan or tracking.");
-        var asAt = input.AsAt ?? throw ApiProblem.BadInput("asAt is required: the date of the opening figure.");
+        var asAt = DateBounds.Check(input.AsAt ?? throw ApiProblem.BadInput("asAt is required: the date of the opening figure."), "asAt");
         var opening = input.OpeningCents ?? 0;
         var trackingKind = RequireTrackingKind(group, input.TrackingKind);
         if (group == AccountGroup.Loan && input.Loan is null)
@@ -99,7 +99,7 @@ public sealed class AccountService(AppDbContext db, TimeProvider time)
                 db.Add(terms);
             }
             await ApplyLoanTermsAsync(account, terms, loan);
-            if (loan.RateBasisPoints is int rate) await ChangeRateAsync(id, rate, input.RateFrom ?? Today());
+            if (loan.RateBasisPoints is int rate) await ChangeRateAsync(id, rate, DateBounds.Check(input.RateFrom ?? Today(), "rateFrom"));
         }
 
         await db.SaveChangesAsync();

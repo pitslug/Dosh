@@ -68,4 +68,6 @@ Copied from `docs/BRIEF.md` section 12. If the two differ, the brief wins and th
 - "Today" in API code comes from the injected `TimeProvider`, never `DateTime.Now`.
 - Paid-through and `settledEarlier` come only from `Settlements`, which reads transaction links. A bill's paid-through is never earlier than the day before its `StartDate`.
 - Code that changes a transaction's category, date, amount or payee calls `OccurrenceMatcher.MatchAsync` before the single `SaveChanges`.
+- Dates and months that reach the engine are checked with `DateBounds` (1900-01-01 to 2999-12-31) before anything is saved.
+- A transaction settles a bill or pay only if `OccurrenceMatcher.Fits` passes, and each occurrence is settled by at most one transaction.
 - Follow-ups file: `TODO.md`; closed items file: None; history file: None
