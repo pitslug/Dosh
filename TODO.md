@@ -45,5 +45,4 @@ Open items found during the build that were not fixed in the slice that found th
 - The issuer test call tells an admin whether a private host and port answer, so it can be used to scan the internal network. Rate limit it. `src/Api/Auth/SignInSettingsEndpoints.cs`.
 - A callback arriving in the moment after a settings save commits and before the new settings are swapped in still passes under the old ones. `src/Api/Auth/SignInSettingsService.cs`.
 - Single sign-on over plain HTTP fails silently because the browser drops the Secure correlation cookie; show a clear message. `src/Api/Auth`.
-- Document in `docs/DEPLOY.md`: the recovery file (`AUTH_RESET_ADMIN_PASSWORD_FILE`) and that anyone who can write to its path can become admin.
 - A sign-in settings form left open while another admin saves will overwrite their change; only two saves at the same instant are refused. Return a version from `GET /auth/settings` and require it on save. `src/Api/Auth/SignInSettingsEndpoints.cs`, `src/web`.
