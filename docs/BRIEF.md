@@ -1,12 +1,12 @@
 # Dosh: project brief
 
-Status: planning complete, no code written. This brief hands the project from a planning conversation to Claude Code. It records what was decided, what was only recommended, and what is still open. Where those differ it says so.
+Status: planning complete, no code written. This brief hands the project from a planning conversation to Claude Code. It records what was decided and what is still open. Everything in section 3 has been confirmed by the owner.
 
 Date: 29 November 2026
 
 ## 1. What Dosh is
 
-A self-hosted, envelope-style budgeting app for one household (two users), running in Docker on a home server. It follows the YNAB method (every dollar gets a job, credit card payment categories, reconciliation) and adds things YNAB and Actual Budget do not do well:
+A self-hosted, envelope-style budgeting app for one household per instance, running in Docker on a home server. Built first for the owner and his wife, but written so anyone can self-host it. It follows the YNAB method (every dollar gets a job, credit card payment categories, reconciliation) and adds things YNAB and Actual Budget do not do well:
 
 - Bills and pay as first-class scheduled items, each at its own cadence
 - A budget you can view at any time scale (week, fortnight, month, year)
@@ -36,16 +36,22 @@ Confirmed by the owner:
 | A4 | Money is stored as integer cents. Transactions are the source of truth. Category balances and account balances are calculated, never stored as editable numbers. |
 | A5 | v1 is web only. Native apps come later, Android first, then iPhone. |
 | A6 | No live bank sync in v1. |
+| A7 | Backend: ASP.NET Core API, Postgres, Docker Compose, deployable behind a reverse proxy (the owner uses Traefik). The owner has a C# background and will review the code. |
+| A8 | Web client: React with TypeScript. Headless UI primitives plus Dosh's own design tokens, not a stock component library. |
+| A9 | Sign-in: two options, both in v1. Built-in username and password, and generic OIDC. See 3.1. |
+| A10 | The budget period is the calendar month. Pay-cycle awareness comes from the pay and scale features (sections 6 and 7), not from changing the period. Reason: two incomes on different cycles, so no single pay period fits, and calendar months keep the YNAB import clean. |
+| A11 | Later mobile client in React Native (Expo), sharing types and API client with the web app. |
+| A12 | YNAB import goes through the YNAB API first, with the export file as fallback. See 8.2. |
 
-Recommended in planning and not objected to. Treat as the default, confirm with the owner before building on them:
+### 3.1 Sign-in
 
-| # | Recommendation |
-|---|---|
-| R1 | Backend: ASP.NET Core API, Postgres, Docker Compose, behind Traefik. The owner has a C# background and will review the code. |
-| R2 | Web client: React with TypeScript. Headless UI primitives plus Dosh's own design tokens, not a stock component library. |
-| R3 | Sign-in through the existing Pocket-ID instance (OIDC). Two users, one shared budget. |
-| R4 | The budget period is the calendar month. Pay-cycle awareness comes from the pay and scale features (sections 6 and 7), not from changing the period. Reason: two incomes on different cycles, so no single pay period fits, and calendar months keep the YNAB import clean. |
-| R5 | Later mobile client in React Native (Expo), sharing types and API client with the web app. |
+Dosh may be used by other people, so sign-in is not tied to one identity provider.
+
+- **Username and password** works out of the box with no external dependency. Hash with a current password-hashing algorithm (Argon2id or equivalent). Never log or return credentials.
+- **Generic OIDC** is configured through settings (issuer URL, client ID, client secret, scopes). Any standards-compliant provider must work. Nothing in the code may name or special-case a provider.
+- The owner will sign in through OIDC using his own Pocket-ID instance. That is his deployment choice, not a product dependency.
+- An instance can enable either method or both. An admin can disable password sign-in once OIDC is working.
+- One instance serves one household: a small number of users sharing one budget.
 
 ## 4. v1 scope
 
@@ -189,10 +195,10 @@ One endpoint accepts batches of transactions for an account. It is idempotent: e
 
 The owner currently uses YNAB and wants to bring the budget across.
 
-- Recommended primary route: YNAB's API with a personal access token. It should return accounts, category groups, targets, payees, splits and transfers as structured data with stable IDs, and can be re-run during a parallel-run month.
+- Primary route (confirmed): YNAB's API with a personal access token. It should return accounts, category groups, targets, payees, splits and transfers as structured data with stable IDs, and can be re-run during a parallel-run month.
 - Fallback: YNAB's export file. Expect it to lose targets and flatten splits and transfers.
 
-The owner asked for "YNAB export" support; the API-first route was the planning recommendation. Confirm which he wants first. **Unverified:** the current YNAB API fields for targets were not checked. Read the API documentation before relying on them.
+**Unverified:** the current YNAB API fields for targets were not checked. Read the API documentation before relying on them.
 
 ### 8.3 Bank file import
 
@@ -252,6 +258,8 @@ Things that must never be broken. Carry these into AGENTS.md.
 - Credit card and loan payment categories are system-owned and cannot be deleted while the account exists.
 - The budget engine is a pure, separately testable library with no database or HTTP dependencies.
 - No code copied from Actual Budget. No YNAB terminology in the UI.
+- No identity provider is named or special-cased in code. OIDC is configuration only.
+- No real financial data, bank exports, tokens or credentials in the repo. Test fixtures are synthetic.
 
 ## 13. Suggested build order
 
@@ -266,10 +274,9 @@ Things that must never be broken. Carry these into AGENTS.md.
 
 ## 14. Open questions for the owner
 
-1. Confirm the stack (R1, R2) and Pocket-ID sign-in (R3)
-2. Confirm calendar-month budget periods (R4)
-3. YNAB import: API first, export file first, or both?
-4. How to count weeks in a month for weekly targets (6.4)
-5. Three likes and two annoyances about the current budget page (section 9)
-6. Sample export files from both banks (8.3)
-7. Dosh's own names for its core concepts (the unassigned-money figure, categories, targets)
+1. How to count weeks in a month for weekly targets (6.4)
+2. Three likes and two annoyances about the current budget page (section 9)
+3. Sample export files from both banks (8.3)
+4. Dosh's own names for its core concepts (the unassigned-money figure, categories, targets)
+
+Settled: the repo is private. The owner does not want any financial data reaching a public repo. The no-real-data invariant in section 12 applies anyway, because making the repo public later would publish its entire history.
