@@ -66,12 +66,15 @@ A leaf category has at most one need. The UI word is "Needed".
   - `TopUp` (the default): needed = max(0, the month's figure - carry), with carry floored at zero. Money left over from last month counts, so 400.00 a week in a four-week month with 100.00 left over needs 1,500.00.
   - `SetAside`: needed = the month's figure, whatever the carry. This builds a balance over time.
   - Plan figures and the Week, Fortnight and Year Now figures do not depend on the mode.
-- `BillNeed(amount, schedule, paidThrough)`: `paidThrough` is the date of the latest occurrence that a real transaction has settled, or none. A bill is rarely debited on its exact due date, so the engine never infers "paid" from dates or balances; the API tells it (section 3, `Transaction.ScheduledDate`). Let `next` be the first occurrence after `paidThrough`, or with no `paidThrough` the first occurrence on or after the first of the month. Let `carry` be the category's carry-over into the month, floored at zero, less `settledEarlier`: the total of payments made in this month that settle occurrences dated before the month's first day (again floored at zero). A carry-over that has just been spent on a late bill is not available for this month's one, and without this the figure would depend on whether the user paid or allocated first.
+- `BillNeed(amount, schedule, paidThrough)`: a bill is rarely debited on its exact due date, so the engine never infers "paid" from dates or balances; the API tells it which occurrences real transactions have settled (section 3, `Transaction.ScheduledDate`).
+  - **The month's figure is worked out from where things stood when the month began** (owner, 30 November 2026): `carry` is the category's carry-over into the month, floored at zero, and `paidThrough` is the latest occurrence settled by a transaction dated before the month's first day (or, for a bill never paid, the day before its `StartDate`). Nothing that happens during the month changes that month's figure, so paying a bill, early, late or on the day, never moves it, and it cannot depend on whether the user paid or allocated first.
+  - Let `next` be the first occurrence after `paidThrough`.
   - If `next` is in this month or earlier (due now or overdue): needed = max(0, amount x number of occurrences from `next` to the end of this month - carry).
   - Otherwise: n = number of months from this month to `next`'s month inclusive; needed = ceiling((amount - carry) / n), floored at zero.
   - No occurrence ever: needed = 0.
-  - The API always supplies `paidThrough`: the latest settled occurrence as it stood at the end of the month being calculated, or for a bill never paid, the day before its `StartDate`. `paidThrough` may be any date, not only an occurrence date.
-  - Required tests: paid on time, paid a month early, paid a month late (with the realistic carry: 80.00 monthly on the 14th, October funded but unpaid, paid 5 November, needs 80.00 for November), never paid and overdue from an earlier month, and a fortnightly bill in a three-occurrence month. In none of them may a paid occurrence be asked for again.
+  - There is no `settledEarlier` input any more; the start-of-month rule replaces it.
+  - Required tests, each asserting the same figure before and after the payment is recorded: 1,140.00 six-monthly with 950.00 carried in, paid on the 15th of its due month, needs 190.00 that month and 190.00 the month after; 80.00 monthly on the 14th, October funded but unpaid, paid 5 November, needs 80.00 for November; paid a month early (due 20 June, paid 28 May) leaves May's figure unchanged; never paid and overdue from an earlier month; a fortnightly bill in a three-occurrence month.
+  - The Week, Fortnight and Year Now figures, `nextDue`, expected rows and funded ahead use the paid-through date as it stands today, since they describe what is still to come.
 
 Check: 1,140.00 every six months, funded from empty, needs 190.00 a month and in the due month needs 1,140.00 - 950.00 = 190.00.
 
@@ -163,7 +166,7 @@ EF Core entities, one folder per feature under `src/Api`. Ids are `Guid`. Money 
 | `User` | Username (unique, case-insensitive), DisplayName, PasswordHash?, OidcIssuer?, OidcSubject? (unique together), IsAdmin, IsDisabled, CreatedAt |
 | `Account` | Name, Group (`Cash, Credit, Loan, Tracking`), TrackingKind? (`Property, Super, Investment`), PaymentCategoryId?, IsClosed, SortOrder |
 | `CategoryGroup` | Name, SortOrder |
-| `Category` | GroupId, ParentId? (a line item under a category; one level only), Name, Kind (`Normal, CardPayment, LoanPayment`), SortOrder, IsHidden |
+| `Category` | GroupId, ParentId? (a line item under a category; one level only), Name, Kind (`Normal, CardPayment, LoanPayment`), Priority (`Critical, Important, Flexible`), SortOrder, IsHidden |
 | `Payee` | Name (unique, case-insensitive), LastCategoryId? |
 | `Transaction` | AccountId, Date, AmountCents, PayeeId?, CategoryId?, Memo, State (`Uncleared, Cleared, Reconciled`), NeedsApproval, IsIncome, IsStartingBalance, ImportId?, TransferAccountId?, TransferPairId?, SplitParentId?, ScheduledItemId?, ScheduledDate? (the bill or pay occurrence this row settles), CreatedAt |
 | `ImportTombstone` | AccountId, ImportId; unique together. Written when an imported transaction is deleted |
@@ -289,7 +292,11 @@ F is `{ neededCents, planCents, allocatedCents, activityCents, availableCents, u
 | POST `/budget/{month}/fund-underfunded` | `{ categoryIds? }` | `{ allocatedCents, funded: [{ categoryId, amountCents }], month }` |
 | GET `/budget/{month}/runway?scale=` | | `{ periods: [{ start, end, label, payCents }], rows: [{ categoryId, cells: [{ neededCents, funded, hasBill }] }], fundedUntil }` |
 
-Fund underfunded walks leaf categories in display order, allocating each one's `underfundedCents` until Unallocated reaches zero; the last one funded may be partial. It never takes Unallocated below zero.
+Each category has a **priority**: `critical`, `important` (the default) or `flexible` (owner, 30 November 2026: "if you run out, I want it to be Netflix, not the mortgage"). It applies whatever kind of need the category has, is returned on every category in the tree and the budget, and is set with `PATCH /categories/{id}`. A weekly or monthly need may be set on a loan's payment category, so a mortgage repayment can carry a need and a priority.
+
+Fund underfunded takes leaf categories by priority, critical first, and within a priority in display order, allocating each one's `underfundedCents` until Unallocated reaches zero; the last one funded may be partial. It never takes Unallocated below zero. The response adds `leftShort: [{ categoryId, amountCents }]` for anything it could not fund in full.
+
+**You can only allocate money you have** (owner, 30 November 2026). `PUT /budget/{month}/categories/{id}` refuses an increase (409, saying how much is unallocated) if afterwards Unallocated would be below zero in the month being allocated or in today's month. Money allocated to a later month comes off the earlier month's Unallocated until that later month has income of its own. A decrease is always allowed, even when Unallocated is already negative.
 
 ### 4.7 Settings
 
@@ -376,7 +383,7 @@ Wave 2, after wave 1 merges: scheduled items and the budget endpoints (4.3, 4.6)
 1. ~~Weekly and monthly needs ignore carry-over~~ Decided 30 November 2026: each weekly or monthly need has a mode, top up (default) or set aside; bills are unchanged (2.2).
 2. How monthly needs appear at the Week and Fortnight scales in Now mode (2.3).
 3. ~~The definition of funded ahead~~ Confirmed 30 November 2026: "if I had no more pays, how many weeks could I cover" (2.6). An empty budget shows no figure, not the cap.
-4. `FutureDraw`: allocating ahead reduces today's Unallocated only by what future income does not cover (2.4).
-5. Fund underfunded goes in display order and stops when Unallocated hits zero (4.6).
+4. ~~`FutureDraw`~~ Confirmed 30 November 2026, with a hard stop: an allocation that would take Unallocated below zero is refused (4.6).
+5. ~~Fund underfunded order~~ Decided 30 November 2026: each category has a priority of three levels and the most critical are funded first (4.6).
 6. Sqlite for tests, Postgres in production (section 3).
 7. Categories nest one level under a category, giving group, category, line item (section 3).

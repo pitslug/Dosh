@@ -33,7 +33,8 @@ export interface Columns { outCents: number; inCents: number }
 export const columnsOf = (t: Pick<Transaction, 'amountCents'>): Columns =>
   ({ outCents: t.amountCents < 0 ? -t.amountCents : 0, inCents: t.amountCents > 0 ? t.amountCents : 0 });
 
-const startsWithOperator = (text: string): boolean => /^[+\-*/]/.test(text.replace(/[$\s]/g, ''));
+// parseAmountEntry ignores a leading "=", so this must too: "=*2" is a sum on the existing figure like "*2".
+const startsWithOperator = (text: string): boolean => /^[+\-*/]/.test(text.replace(/[$\s]/g, '').replace(/^=/, ''));
 
 /**
  * One amount column. A leading operator ("+5", "-10", "*2") works on that
@@ -52,14 +53,24 @@ function readColumn(text: string, current: number | null): number | { error: str
   return cents;
 }
 
+/** A refusal, naming the field to mark when it is about one. */
+export interface EntryError { error: string; field?: 'category' }
+
+export const MISSING_CATEGORY = 'Choose a category. Use Unallocated for income, or a transfer.';
+
 /**
  * Reads the typed row. Amounts go through parseAmountEntry, so "12.50+3" works
  * and nothing is floating point. `existing` is the row's figures when editing
  * (a leading operator applies to them) and null for a new row. A new row needs
  * a payee unless it is a transfer; an existing one may have none (a starting
- * or balancing row). Nothing is saved when this returns an error.
+ * or balancing row). Everything needs a category (SPEC 3): Unallocated counts
+ * for income and a transfer counts as one; `requireCategory` is false only for
+ * rows the server lets stand without one (a starting balance, a split's parent).
+ * Nothing is saved when this returns an error.
  */
-export function readEntry(f: EntryForm, options: EntryOption[], requirePayee = true, existing: Columns | null = null): Entry | { error: string } {
+export function readEntry(
+  f: EntryForm, options: EntryOption[], requirePayee = true, existing: Columns | null = null, requireCategory = true,
+): Entry | EntryError {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(f.date)) return { error: 'Enter a date.' };
   const outText = f.out.trim(), inText = f.in.trim();
   if (!outText && !inText) return { error: 'Enter an amount out or in.' };
@@ -76,6 +87,7 @@ export function readEntry(f: EntryForm, options: EntryOption[], requirePayee = t
     if (!found) return { error: 'Choose a category from the list.' };
     choice = found.choice;
   }
+  if (requireCategory && choice.kind === 'none') return { error: MISSING_CATEGORY, field: 'category' };
   const payee = f.payee.trim();
   if (requirePayee && choice.kind !== 'transfer' && !payee) return { error: 'Enter a payee.' };
   return { date: f.date, payeeName: choice.kind === 'transfer' || !payee ? null : payee, choice, memo: f.memo.trim(), amountCents };

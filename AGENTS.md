@@ -26,7 +26,7 @@ Copied from `docs/BRIEF.md` section 12. If the two differ, the brief wins and th
 - Credit card and loan payment categories are system-owned and cannot be deleted while the account exists. (The card and loan model depends on them, brief 5.5 and 5.6.)
 - Every ledger entry has exactly one defined budget effect; no money enters or leaves a cash account with no effect. (Otherwise Unallocated drifts from the bank balance. `docs/SPEC.md` 2.4.)
 - Deleting an imported transaction leaves an import-id tombstone. (Re-running an import must never bring back something the user deleted.)
-- A bill's carry-over is only spendable on occurrences on or after the month's first day. Money spent in the month on an earlier occurrence must not also reduce the month's need. (`docs/SPEC.md` 2.2.)
+- A bill's Needed for a month is worked out from where things stood when the month began: the carry-over and the occurrences settled by transactions dated before the month's first day. Nothing done during the month may change that month's figure. (`docs/SPEC.md` 2.2.)
 - A scheduled bill or pay has a stored start date; nothing before it is expected or owed. (Recurrence patterns run backwards without limit.)
 - Every budget engine scenario test goes through `Scenario.Run`, which checks conservation: positive available + Unallocated + FutureDraw - the month's cash overspending = cash held.
 - Every transaction write path refuses the shapes `docs/SPEC.md` 2.4 calls invalid (income on a card, a card transfer with a loan or tracking account, card spending on a non-Normal category) before saving. (The engine throws on them, so one bad row would break every budget calculation.)
@@ -46,7 +46,6 @@ Copied from `docs/BRIEF.md` section 12. If the two differ, the brief wins and th
 - Tests are written first for engine rules (brief 5.5). Test names say the rule in plain words.
 - `mockups/` is the design reference for the web client. Port it; do not redesign it.
 - Months in engine inputs and outputs are `YearMonth`, never an `int` key. `default(YearMonth)` is invalid input.
-- A bill need always takes `settledEarlier` alongside the carry-over, passed explicitly.
 - A credit card can only transfer to or from a Cash account or another card; the engine throws otherwise.
 - The Uncategorised bucket is `BudgetCalculator.UncategorisedId` (`Guid.Empty`). No real category may use that id.
 - Admin-only endpoints use `RequireAuthorization(AuthNames.AdminPolicy)`, which checks the `admin` role claim and no named scheme, so it works under the test host.
@@ -67,7 +66,7 @@ Copied from `docs/BRIEF.md` section 12. If the two differ, the brief wins and th
 - Web toolchain: TypeScript 5 (typescript-eslint 8 does not support 7) and Vitest 5, which needs Node 22.12 or later.
 - Budget tests use `FixedDateApp` (`tests/Api.Tests/Budget`): a fresh database and a fixed `TimeProvider` per test. Never put budget totals in a shared class fixture.
 - "Today" in API code comes from the injected `TimeProvider`, never `DateTime.Now`.
-- Paid-through and `settledEarlier` come only from `Settlements`, which reads transaction links. A bill's paid-through is never earlier than the day before its `StartDate`.
+- Paid-through comes only from `Settlements`, which reads transaction links. A bill's paid-through is never earlier than the day before its `StartDate`.
 - Code that changes a transaction's category, date, amount or payee calls `OccurrenceMatcher.MatchAsync` before the single `SaveChanges`.
 - Dates and months that reach the engine are checked with `DateBounds` (1900-01-01 to 2999-12-31) before anything is saved.
 - A transaction settles a bill or pay only if `OccurrenceMatcher.Fits` passes, and each occurrence is settled by at most one transaction.

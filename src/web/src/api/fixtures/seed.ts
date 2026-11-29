@@ -1,6 +1,6 @@
 // Invented data for developing without the API. Names and figures are the
 // mock-ups' (mockups/assets/common.js and txns.js); none of it is real.
-import type { Account, CategoryKind, Schedule, ScheduledItem, Transaction, TransactionState } from '../types';
+import type { Account, CategoryKind, NeedMode, Schedule, ScheduledItem, Transaction, TransactionState } from '../types';
 
 /** Thursday 10 December 2026, the day the mock-ups show. */
 export const FIXTURE_TODAY = '2026-12-10';
@@ -13,7 +13,7 @@ export interface SeedLeaf {
   id: string;
   name: string;
   kind: CategoryKind;
-  need: { kind: 'weekly'; perWeek: number } | { kind: 'monthly'; perMonth: number } | { kind: 'bill'; amount: number; everyMonths: number; due: string; accountId: string } | null;
+  need: { kind: 'weekly'; perWeek: number; mode?: NeedMode } | { kind: 'monthly'; perMonth: number; mode?: NeedMode } | { kind: 'bill'; amount: number; everyMonths: number; due: string; accountId: string } | null;
   /** December figures, as in the mock-up. */
   monthNeed: number;
   allocated: number;
@@ -60,7 +60,7 @@ export const SEED_GROUPS: SeedGroup[] = [
   ] },
   { id: 'later', name: 'Later', categories: [
     single(monthly('holiday', 'Holiday', 30000, 30000, 0, 184000, 6)),
-    single(monthly('buffer', 'Rainy day', 20000, 20000, 0, 310000, 6)),
+    single({ ...monthly('buffer', 'Rainy day', 20000, 20000, 0, 310000, 6), need: { kind: 'monthly', perMonth: 20000, mode: 'setAside' } }),
     single(monthly('gifts', 'Christmas and gifts', 10000, 10000, 21480, 38520, 6)),
   ] },
 ];

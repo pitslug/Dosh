@@ -1,5 +1,5 @@
 // The words the budget page puts beside the figures.
-import type { Account, BudgetCategory, Cents, IsoMonth, ScheduledItem, Weekday } from '../api/types';
+import type { Account, BudgetCategory, Cents, IsoMonth, NeedMode, ScheduledItem, Weekday } from '../api/types';
 import { countWeekday, dayText, longDate, monthName, parseIso, weekdayPlural } from '../dates';
 import { formatMoney } from '../money';
 import { aboutDollars, scheduleText, splitRepayment } from './logic';
@@ -44,6 +44,19 @@ function rateText(bps: number): string {
 }
 
 /**
+ * What the need's mode does to this month's figure, from server figures only:
+ * the left-over is the month's figure less the server's Needed, shown only when
+ * it is positive and the mode is top up.
+ */
+function modeText(mode: NeedMode | null, figureCents: Cents, monthNeededCents: Cents): string {
+  if (mode === 'setAside') return 'All of it is set aside again, whatever was left over.';
+  const leftOver = figureCents - monthNeededCents;
+  if (leftOver <= 0) return 'Money left over from last month counts towards it.';
+  if (monthNeededCents === 0) return 'Enough was left over from last month, so it needs nothing more.';
+  return `${formatMoney(leftOver)} was left over, so ${formatMoney(monthNeededCents)} tops it up.`;
+}
+
+/**
  * The explain panel's paragraph: why this category needs what it needs.
  * `monthNeededCents` is the category's Needed for the whole month.
  */
@@ -69,10 +82,12 @@ export function whyText(c: BudgetCategory, ctx: TextContext, monthNeededCents: C
     const next = nextMonth(ctx.month);
     const nextWeeks = countWeekday(next.first, next.after, ctx.weekCountWeekday);
     const days = weekdayPlural(ctx.weekCountWeekday);
-    return `${formatMoney(need.amountCents, true)} a week × ${ctx.weeksInMonth} ${days} in ${month} = ${formatMoney(need.amountCents * ctx.weeksInMonth, true)}. ` +
-      `${next.name} has ${nextWeeks} ${days}, so it will need ${formatMoney(need.amountCents * nextWeeks, true)}.`;
+    const figure = need.amountCents * ctx.weeksInMonth;
+    return `${formatMoney(need.amountCents, true)} a week × ${ctx.weeksInMonth} ${days} in ${month} = ${formatMoney(figure, true)}. ` +
+      modeText(need.mode, figure, monthNeededCents) +
+      ` ${next.name} has ${nextWeeks} ${days}, so its weekly figure will be ${formatMoney(need.amountCents * nextWeeks, true)}.`;
   }
-  if (need.kind === 'monthly') return `A flat ${formatMoney(need.amountCents, true)} every month.`;
+  if (need.kind === 'monthly') return `${formatMoney(need.amountCents, true)} every month. ` + modeText(need.mode, need.amountCents, monthNeededCents);
 
   const bill = billOf(c, ctx);
   const amount = need.amountCents;

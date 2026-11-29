@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { createBody, editBody, entryOptions, formFromTransaction, labelFor, readEntry, type Entry, type EntryForm } from './entry';
+import { createBody, editBody, entryOptions, formFromTransaction, labelFor, MISSING_CATEGORY, readEntry, type Entry, type EntryForm } from './entry';
 import type { Account, Transaction } from '../api/types';
 
 const acct = (id: string, name: string, over: Partial<Account> = {}): Account => ({
@@ -46,8 +46,16 @@ describe('readEntry and createBody', () => {
   it('makes a transfer with no payee', () => {
     expect(createBody('e', read(form({ category: 'Transfer: Savings', payee: '' })))).toEqual({ accountId: 'e', date: '2026-12-10', amountCents: -1250, transferAccountId: 's' });
   });
-  it('allows no category, which the register then asks for', () => {
-    expect(createBody('e', read(form({ category: '' })))).toEqual({ accountId: 'e', date: '2026-12-10', amountCents: -1250, payeeName: 'Corner shop' });
+  it('refuses a row with no category before saving, and names the field to mark', () => {
+    expect(readEntry(form({ category: '' }), options)).toEqual({ error: MISSING_CATEGORY, field: 'category' });
+    expect(readEntry(form({ category: '  ' }), options, false, { outCents: 1250, inCents: 0 })).toEqual({ error: MISSING_CATEGORY, field: 'category' });
+  });
+  it('counts Unallocated (income) and a transfer as a category', () => {
+    expect('error' in readEntry(form({ category: 'Unallocated', out: '', in: '5' }), options)).toBe(false);
+    expect('error' in readEntry(form({ category: 'Transfer: Savings', payee: '' }), options)).toBe(false);
+  });
+  it('lets a row the server allows without one, such as a starting balance, keep none', () => {
+    expect(readEntry(form({ category: '' }), options, false, { outCents: 1250, inCents: 0 }, false)).toMatchObject({ choice: { kind: 'none' } });
   });
   it('says what is missing', () => {
     expect(readEntry(form({ out: '' }), options)).toEqual({ error: 'Enter an amount out or in.' });
@@ -68,7 +76,7 @@ describe('amount columns', () => {
     expect(read2(form({ out: '*2' }), editing).amountCents).toBe(-9100);
   });
   it('refuses a leading operator in a new row, so -50 or *2 cannot become money in or a 0.00 row', () => {
-    for (const out of ['-50', '+5', '*2', '/2', ' $-50']) {
+    for (const out of ['-50', '+5', '*2', '/2', ' $-50', '=*2', '= -50']) {
       expect(readEntry(form({ out }), options), out).toMatchObject({ error: expect.stringMatching(/Type the amount itself/) });
     }
   });
@@ -90,7 +98,9 @@ describe('editBody', () => {
     expect(editBody(tx({}), read(form({ category: 'Fuel', out: '20' })))).toEqual({ amountCents: -2000, categoryId: 'f' });
   });
   it('clears a category back to none', () => {
-    expect(editBody(tx({}), read(form({ category: '' })))).toEqual({ categoryId: null });
+    const none = readEntry(form({ category: '' }), options, false, { outCents: 1250, inCents: 0 }, false);
+    if ('error' in none) throw new Error(none.error);
+    expect(editBody(tx({}), none)).toEqual({ categoryId: null });
   });
   it('turns a transfer back into a categorised row', () => {
     expect(editBody(tx({ transferAccountId: 's', categoryId: null, payeeName: null }), read(form({ category: 'Fuel' }))))
@@ -98,7 +108,9 @@ describe('editBody', () => {
   });
   it('leaves the lines of a split alone', () => {
     const split = tx({ categoryId: null, splits: [{ id: 's1', categoryId: 'g', categoryName: 'Groceries', amountCents: -1250, memo: '' }] });
-    expect(editBody(split, read(form({ category: '', memo: 'weekly shop' })))).toEqual({ memo: 'weekly shop' });
+    const e = readEntry(form({ category: '', memo: 'weekly shop' }), options, false, { outCents: 1250, inCents: 0 }, false);
+    if ('error' in e) throw new Error(e.error);
+    expect(editBody(split, e)).toEqual({ memo: 'weekly shop' });
   });
 });
 

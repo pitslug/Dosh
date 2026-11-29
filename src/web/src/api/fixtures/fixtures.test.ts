@@ -112,6 +112,33 @@ describe('fixture api', () => {
     expect(rows.map((r) => r.amountCents)).toEqual([-3460, -21840, -18420]);
   });
 
+  it('keeps a need mode, top up by default, and none on a bill', async () => {
+    const api = signedIn();
+    const leaves = (await api.listCategories()).flatMap((g) => g.categories.flatMap((c) => (c.items.length ? c.items : [c])));
+    expect(leaves.find((c) => c.id === 'groceries')?.need?.mode).toBe('topUp');
+    expect(leaves.find((c) => c.id === 'buffer')?.need?.mode).toBe('setAside');
+    expect(leaves.find((c) => c.id === 'rates')?.need?.mode).toBeNull();
+    await api.setNeed('fuel', { kind: 'weekly', amountCents: 7000, mode: 'setAside' });
+    const fuel = (await api.listCategories()).flatMap((g) => g.categories).find((c) => c.id === 'fuel');
+    expect(fuel?.need).toEqual({ kind: 'weekly', amountCents: 7000, mode: 'setAside', scheduledItemId: null });
+  });
+
+  it('refuses a hand-entered transaction with no category', async () => {
+    await expect(signedIn().createTransaction({ accountId: 'everyday', date: '2026-12-10', amountCents: -500, payeeName: 'Corner Fruit Shop' }))
+      .rejects.toMatchObject({ status: 400, message: 'Choose a category for this transaction.' });
+  });
+
+  it('gives no funded-ahead figure when no category has a need', async () => {
+    const api = signedIn();
+    expect((await api.getBudget('2026-12', 'month', 'now')).fundedAhead).not.toBeNull();
+    const all = (await api.listCategories()).flatMap((g) => g.categories.flatMap((c) => (c.items.length ? c.items : [c])));
+    for (const c of all) {
+      if (c.need?.kind === 'bill' && c.need.scheduledItemId) await api.deleteScheduledItem(c.need.scheduledItemId);
+      else if (c.need) await api.setNeed(c.id, null);
+    }
+    expect((await api.getBudget('2026-12', 'month', 'now')).fundedAhead).toBeNull();
+  });
+
   it('refuses to delete a category that holds money', async () => {
     await expect(signedIn().deleteCategory('groceries')).rejects.toMatchObject({ status: 409 });
   });

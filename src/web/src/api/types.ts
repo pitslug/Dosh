@@ -112,8 +112,18 @@ export interface ValuationRequest { date: IsoDate; amountCents: Cents }
 export type CategoryKind = 'normal' | 'cardPayment' | 'loanPayment';
 export type NeedKind = 'weekly' | 'monthly' | 'bill';
 
-/** SPEC 4.9: `scheduledItemId` is set for a bill and null otherwise; a bill's amount is each occurrence's. */
-export interface NeedValue { kind: NeedKind; amountCents: Cents; scheduledItemId: Id | null }
+/**
+ * How a weekly or monthly need treats money left over from last month (SPEC 2.2):
+ * `topUp` (the default) counts it towards the amount; `setAside` adds the full
+ * amount whatever is left over, building a balance.
+ */
+export type NeedMode = 'topUp' | 'setAside';
+
+/**
+ * SPEC 4.9: `scheduledItemId` is set for a bill and null otherwise; a bill's
+ * amount is each occurrence's. `mode` is null for a bill.
+ */
+export interface NeedValue { kind: NeedKind; amountCents: Cents; mode: NeedMode | null; scheduledItemId: Id | null }
 export type Need = NeedValue | null;
 
 export interface CategoryItem {
@@ -136,7 +146,7 @@ export interface CategoryGroupRequest { name?: string; sortOrder?: number }
 export interface CreateCategoryRequest { groupId: Id; parentId?: Id; name: string; sortOrder?: number }
 /** PATCH /categories/{id}: any of these; `parentId: null` moves a line item back to the top level. */
 export interface UpdateCategoryRequest { groupId?: Id; parentId?: Id | null; name?: string; sortOrder?: number; isHidden?: boolean }
-export type NeedRequest = { kind: 'weekly' | 'monthly'; amountCents: Cents } | null;
+export type NeedRequest = { kind: 'weekly' | 'monthly'; amountCents: Cents; mode: NeedMode } | null;
 
 /** GET /categories/{id}/transactions: recent rows and split lines in a category, newest first. */
 export interface CategoryTransaction { id: Id; date: IsoDate; payeeName: string | null; amountCents: Cents; accountId: Id }
@@ -329,7 +339,8 @@ export interface BudgetMonth {
   /** Pay and costs at the Plan scale. */
   planPayCents: Cents;
   planCostsCents: Cents;
-  fundedAhead: { weeks: number; until: IsoDate };
+  /** Null when no category has a need: there is nothing to be funded ahead for. */
+  fundedAhead: { weeks: number; until: IsoDate } | null;
   weeksInMonth: number;
   weekCountWeekday: Weekday;
   weeksToPay: WeeksToPay | null;

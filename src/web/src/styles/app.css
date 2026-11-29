@@ -35,6 +35,11 @@ tr.row:focus-visible { outline: 3px solid var(--mode); outline-offset: -3px; }
 .dialog h3 { font: 700 16px var(--display); margin: 0; }
 .err { margin: 0; background: var(--over-bg); color: var(--over); padding: 8px 10px; border-radius: 8px; font-size: 14px; }
 .check { display: flex; gap: 8px; align-items: center; font-size: 14px; }
+.modes { border: 1px solid var(--line); border-radius: 8px; padding: 8px 12px 10px; margin: 0; display: grid; gap: 8px; }
+.modes legend { color: var(--muted); font-size: 13px; padding: 0 4px; }
+.modes .check { align-items: flex-start; }
+.modes small { display: block; }
+.reg input[aria-invalid="true"] { border-color: var(--over); box-shadow: 0 0 0 1px var(--over); }
 .preview { display: grid; gap: 2px; padding: 8px 10px; border: 1px dashed var(--line); border-radius: 8px; font-size: 14px; }
 .subform { display: grid; gap: 12px; padding-top: 12px; border-top: 1px solid var(--line); }
 .btn.sm { padding: 3px 9px; font-size: 13px; font-weight: 500; }
