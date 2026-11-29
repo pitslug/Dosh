@@ -74,4 +74,6 @@ Copied from `docs/BRIEF.md` section 12. If the two differ, the brief wins and th
 - The web client's sign-in route is `/login`, because the server redirects OIDC refusals to `/login?error=<code>`; only known codes get words on the page.
 - Budget figures come only from the server; the client never works out schedule dates (previews come from `POST /scheduled-items/preview`).
 - A refused request shows the server's `detail`; the client does not pre-empt server rules.
+- A money field shown as a positive amount (Out, In, amount owing) refuses a negative result, and a leading operator only applies when editing an existing value.
+- Writes on the budget page take their month, scale and mode from the data on screen, never from the URL.
 - Follow-ups file: `TODO.md`; closed items file: None; history file: None
