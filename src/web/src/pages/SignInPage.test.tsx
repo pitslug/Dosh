@@ -1,0 +1,62 @@
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { cleanup, render, screen } from '@testing-library/react';
+import { MemoryRouter } from 'react-router-dom';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import type { AuthConfig } from '../api/types';
+
+const config = vi.hoisted(() => ({ current: null as AuthConfig | null }));
+vi.mock('../api', async (importOriginal) => {
+  const real = await importOriginal<typeof import('../api')>();
+  return {
+    ...real,
+    useFixtures: false,
+    api: { getAuthConfig: () => Promise.resolve(config.current), oidcStartUrl: () => '/', login: vi.fn(), setup: vi.fn() },
+  };
+});
+
+const { SignInPage } = await import('./SignInPage');
+
+function show(c: Partial<AuthConfig>) {
+  config.current = { appName: 'Household', passwordEnabled: true, oidcEnabled: false, oidcLabel: 'Company sign-in', needsSetup: false, ...c };
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <MemoryRouter><SignInPage /></MemoryRouter>
+    </QueryClientProvider>,
+  );
+}
+
+afterEach(cleanup);
+
+describe('sign-in page', () => {
+  it('shows the app name from the server config', async () => {
+    show({});
+    expect(await screen.findByText('Household')).toBeTruthy();
+  });
+
+  it('password and single sign-on: both, with "or" between', async () => {
+    show({ oidcEnabled: true });
+    expect(await screen.findByLabelText('Username')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Sign in' })).toBeTruthy();
+    expect(screen.getByText('or')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Company sign-in' })).toBeTruthy();
+  });
+
+  it('password only: no single sign-on button', async () => {
+    show({});
+    expect(await screen.findByLabelText('Password')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Company sign-in' })).toBeNull();
+  });
+
+  it('single sign-on only: no password fields', async () => {
+    show({ passwordEnabled: false, oidcEnabled: true });
+    expect(await screen.findByRole('button', { name: 'Company sign-in' })).toBeTruthy();
+    expect(screen.queryByLabelText('Password')).toBeNull();
+  });
+
+  it('first run: the create-account form', async () => {
+    show({ needsSetup: true });
+    expect(await screen.findByLabelText('Your name')).toBeTruthy();
+    expect(screen.getByLabelText('Password again')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Create account and sign in' })).toBeTruthy();
+  });
+});

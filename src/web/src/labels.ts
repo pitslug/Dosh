@@ -1,0 +1,74 @@
+// Every user-facing term the app uses for its own concepts lives here, so a
+// name can change in one place (brief 9.1). The app's display name is not here:
+// it comes from GET /api/auth/config.
+
+export const L = {
+  unallocated: 'Unallocated',
+  needed: 'Needed',
+  allocated: 'Allocated',
+  spent: 'Spent',
+  available: 'Available',
+  underfunded: 'Underfunded',
+  fundedAhead: 'Funded ahead',
+  fundedFor: 'Funded for',
+  nextPay: 'Next pay',
+  categories: 'Categories',
+  category: 'Category',
+
+  budget: 'Budget',
+  accounts: 'Accounts',
+  signOut: 'Sign out',
+
+  now: 'Now',
+  plan: 'Plan',
+  actual: 'actual',
+  averaged: 'averaged',
+
+  cleared: 'Cleared',
+  notCleared: 'Not cleared',
+  balance: 'Balance',
+  runningTotal: 'Running total',
+  reconcile: 'Reconcile',
+  transfer: 'Transfer',
+  split: 'Split',
+  startingBalance: 'Starting balance',
+} as const;
+
+export const SCALE_LABEL = { week: 'Week', fortnight: 'Fortnight', month: 'Month', year: 'Year' } as const;
+
+export const STATUS_TEXT = { covered: 'Covered', short: 'Short this month', overspent: 'Overspent' } as const;
+
+export const STATE_TEXT = {
+  uncleared: 'Entered, not at the bank yet',
+  cleared: 'Cleared by the bank',
+  reconciled: 'Reconciled',
+} as const;
+
+export const ACCOUNT_GROUP_LABEL = {
+  cash: 'Cash',
+  credit: 'Credit cards',
+  loan: 'Loans',
+  tracking: 'Tracking',
+  closed: 'Closed',
+} as const;
+
+export const ACCOUNT_KIND_TEXT = {
+  cash: 'Cash account',
+  credit: 'Credit card',
+  loan: 'Loan',
+  tracking: 'Tracking account',
+} as const;
+
+/** Options in the "Kind of account" list, in the two sections the mock-up shows. */
+export const ACCOUNT_KIND_OPTIONS = [
+  { value: 'cash', label: 'Everyday, savings or offset', section: 'In the budget' },
+  { value: 'credit', label: 'Credit card', section: 'In the budget' },
+  { value: 'loan', label: 'Home loan or personal loan', section: 'In the budget' },
+  { value: 'property', label: 'Property', section: 'Tracking only' },
+  { value: 'super', label: 'Super', section: 'Tracking only' },
+  { value: 'investment', label: 'Shares or investments', section: 'Tracking only' },
+] as const;
+
+export const LOAN_FREQUENCY_LABEL = { weekly: 'Weekly', fortnightly: 'Fortnightly', monthly: 'Monthly' } as const;
+
+export const COMING_LATER = 'Coming in a later version';

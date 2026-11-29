@@ -1,0 +1,60 @@
+import { describe, expect, it } from 'vitest';
+import { cadenceText, dueText, whyText, type TextContext } from './text';
+import type { Account, BudgetCategory, Figures, ScheduledItem } from '../api/types';
+
+const fig = (over: Partial<Figures> = {}): Figures => ({
+  neededCents: 0, planCents: 0, allocatedCents: 0, activityCents: 0, availableCents: 0, underfundedCents: 0, fundedWeeks: null, status: 'covered', ...over,
+});
+const cat = (over: Partial<BudgetCategory>): BudgetCategory => ({ id: 'c', name: 'C', kind: 'normal', need: null, dueDate: null, figures: fig(), items: [], ...over });
+const rates: ScheduledItem = {
+  id: 'si-rates', kind: 'bill', name: 'Council rates', amountCents: 114000, categoryId: 'rates', accountId: null, isActive: true, nextDue: '2027-02-15',
+  schedule: { pattern: 'monthlyOnDay', anchor: '2027-02-15', everyN: 6, dayOfMonth: 15, secondDayOfMonth: null, nth: null, weekday: null, offsetDays: 0, weekendRule: 'none' },
+};
+const acct = (over: Partial<Account>): Account => ({
+  id: 'a', name: 'A', group: 'cash', trackingKind: null, balanceCents: 0, clearedBalanceCents: 0, isClosed: false, hasTransactions: true,
+  paymentCategoryId: null, lastReconciledAt: null, loan: null, ...over,
+});
+const ctx: TextContext = {
+  month: '2026-12', weeksInMonth: 4, weekCountWeekday: 'friday', scheduled: new Map([[rates.id, rates]]),
+  accounts: [
+    acct({ id: 'mortgage', name: 'Home loan', group: 'loan', balanceCents: -41230000, paymentCategoryId: 'homeloan',
+      loan: { rateBasisPoints: 550, repaymentCents: 320000, frequency: 'monthly', nextDue: '2026-12-21', offsetAccountId: null } }),
+    acct({ id: 'card', name: 'Credit card', group: 'credit', paymentCategoryId: 'cardpay' }),
+  ],
+};
+
+describe('cadenceText', () => {
+  it('words each kind of need', () => {
+    expect(cadenceText(cat({ need: { kind: 'weekly', amountCents: 40000 } }), ctx)).toBe('$400 a week');
+    expect(cadenceText(cat({ need: { kind: 'monthly', amountCents: 15000 } }), ctx)).toBe('$150 a month');
+    expect(cadenceText(cat({ need: { kind: 'bill', scheduledItemId: 'si-rates' } }), ctx)).toBe('$1,140.00 every 6 months');
+    expect(cadenceText(cat({ items: [cat({}), cat({}), cat({})] }), ctx)).toBe('3 line items');
+    expect(cadenceText(cat({ kind: 'cardPayment' }), ctx)).toBe('Fills from card spending');
+  });
+  it('gives the due date', () => {
+    expect(dueText(cat({ dueDate: '2026-12-22' }))).toBe('Due Tue, 22 Dec');
+    expect(dueText(cat({}))).toBe('');
+  });
+});
+
+describe('whyText', () => {
+  it('explains a weekly need with this month and next month', () => {
+    expect(whyText(cat({ need: { kind: 'weekly', amountCents: 40000 } }), ctx, 160000))
+      .toBe('$400 a week × 4 Fridays in December = $1,600. January has 5 Fridays, so it will need $2,000.');
+  });
+  it('explains a bill that falls months away', () => {
+    const c = cat({ need: { kind: 'bill', scheduledItemId: 'si-rates' }, dueDate: '2027-02-15', figures: fig({ availableCents: 76000 }) });
+    expect(whyText(c, ctx, 19000)).toBe('$1,140.00 is due 15 February 2027. $760.00 is already set aside, so $190.00 a month gets it there on time.');
+  });
+  it('explains a loan payment category from its account', () => {
+    expect(whyText(cat({ id: 'homeloan', kind: 'loanPayment' }), ctx, 320000))
+      .toBe('Owned by the Home loan account. Splits into about $1,890 interest and $1,310 principal at 5.5%.');
+  });
+  it('explains a card payment category', () => {
+    expect(whyText(cat({ id: 'cardpay', kind: 'cardPayment' }), ctx, 0))
+      .toBe('Owned by the Credit card account. Fills itself when you spend on the card from a funded category.');
+  });
+  it('explains a parent', () => {
+    expect(whyText(cat({ items: [cat({}), cat({})] }), ctx, 0)).toBe('Adds up its 2 line items. Money is allocated to the line items, not here.');
+  });
+});

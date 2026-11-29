@@ -1,0 +1,23 @@
+// Icons from the mock-ups. All decorative: the control beside them carries the name.
+
+const svg = { viewBox: '0 0 16 16', width: 15, height: 15, 'aria-hidden': true } as const;
+const stroke = { fill: 'none', stroke: 'currentColor', strokeWidth: 1.8, strokeLinecap: 'round', strokeLinejoin: 'round' } as const;
+
+export const PencilIcon = () => (
+  <svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true">
+    <path d="M3 13l.6-2.9L11 2.7l2.3 2.3-7.4 7.4L3 13z" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinejoin="round" />
+  </svg>
+);
+
+export const PadlockIcon = () => (
+  <svg viewBox="0 0 12 12" width="11" height="11" aria-hidden="true">
+    <rect x="2.5" y="5.5" width="7" height="5" rx="1" fill="currentColor" />
+    <path d="M4 5.5V4a2 2 0 0 1 4 0v1.5" fill="none" stroke="currentColor" strokeWidth="1.4" />
+  </svg>
+);
+
+export const FilterIcon = () => <svg {...svg}><path d="M2 3.5h12M4.5 8h7M7 12.5h2" {...stroke} /></svg>;
+export const ImportIcon = () => <svg {...svg}><path d="M8 2v8M4.8 7 8 10.2 11.2 7M2.5 13.5h11" {...stroke} /></svg>;
+export const UndoIcon = () => <svg {...svg}><path d="M5.5 3 2.5 6l3 3M2.5 6h6.5a3.5 3.5 0 0 1 0 7H6" {...stroke} /></svg>;
+export const RedoIcon = () => <svg {...svg}><path d="M10.5 3l3 3-3 3M13.5 6H7a3.5 3.5 0 0 0 0 7h3" {...stroke} /></svg>;
+export const AddIcon = () => <svg {...svg}><path d="M8 3v10M3 8h10" {...stroke} strokeWidth={2} /></svg>;
