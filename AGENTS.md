@@ -58,4 +58,9 @@ Copied from `docs/BRIEF.md` section 12. If the two differ, the brief wins and th
 - Every Argon2 hash or verify goes through `PasswordHashingGate.TryRunAsync`; never call `PasswordHasher` directly from an endpoint.
 - A rate-limited attempt is counted by reserving it before the work, not by recording the result afterwards.
 - Anything that changes a user's credentials or disables them calls `User.EndAllSessions()`.
+- Web money input is parsed only with `parseAmountEntry` or `parseRateBasisPoints`, never `parseFloat` or `Number`. Percentages are computed in integers.
+- `src/web/src/styles/tokens-and-layout.css` is a word-for-word copy of `mockups/assets/dosh.css`. Change the mock-up first, then copy it across; React-only additions go in `app.css`.
+- Web fixtures load only through `src/web/src/api/index.ts`, behind `useFixtures`, so they stay out of production builds. `npm run dev:fixtures` runs the client without the API.
+- The web root element id stays `app`; the `body.app`, `body.plan` and `body.signin` classes drive the fixed-frame layout and Plan colours.
+- Web toolchain: TypeScript 5 (typescript-eslint 8 does not support 7) and Vitest 5, which needs Node 22.12 or later.
 - Follow-ups file: `TODO.md`; closed items file: None; history file: None
