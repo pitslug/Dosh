@@ -50,10 +50,10 @@ public sealed record Account(Guid Id, AccountKind Kind, Guid? PaymentCategoryId 
 public sealed record Category(Guid Id, CategoryKind Kind, bool IsLeaf = true);
 
 /// <summary>Money allocated to one leaf category in one month.</summary>
-/// <param name="Month">The month as a yyyymm number, for example 202612 for December 2026.</param>
+/// <param name="Month">The month the money is allocated in.</param>
 /// <param name="CategoryId">The leaf category.</param>
 /// <param name="Amount">The amount allocated in that month (may be negative to take money back).</param>
-public sealed record Allocation(int Month, Guid CategoryId, Money Amount);
+public sealed record Allocation(YearMonth Month, Guid CategoryId, Money Amount);
 
 /// <summary>
 /// One line of money on one account. A split transaction arrives as one entry per split line,

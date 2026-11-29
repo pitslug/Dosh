@@ -24,10 +24,10 @@ internal sealed class Scenario
     public static readonly Guid CardBPayment = Id(0x202);
     public static readonly Guid MortgagePayment = Id(0x203);
 
-    public const int Nov = 202611;
-    public const int Dec = 202612;
-    public const int Jan = 202701;
-    public const int Feb = 202702;
+    public static readonly YearMonth Nov = new(2026, 11);
+    public static readonly YearMonth Dec = new(2026, 12);
+    public static readonly YearMonth Jan = new(2027, 1);
+    public static readonly YearMonth Feb = new(2027, 2);
 
     public static readonly DateOnly Nov1 = new(2026, 11, 1);
     public static readonly DateOnly Nov15 = new(2026, 11, 15);
@@ -75,7 +75,7 @@ internal sealed class Scenario
         return this;
     }
 
-    public Scenario Allocate(int month, Guid category, long dollars)
+    public Scenario Allocate(YearMonth month, Guid category, long dollars)
     {
         Allocations.Add(new Allocation(month, category, D(dollars)));
         return this;
@@ -106,7 +106,7 @@ internal sealed class Scenario
     public BudgetInputs Inputs() => new(Accounts.ToList(), Categories.ToList(), Allocations.ToList(), Entries.ToList());
 
     /// <summary>Runs the calculation and checks conservation for every month.</summary>
-    public BudgetResult Run(int from, int to)
+    public BudgetResult Run(YearMonth from, YearMonth to)
     {
         var inputs = Inputs();
         var result = BudgetCalculator.Calculate(inputs, from, to);

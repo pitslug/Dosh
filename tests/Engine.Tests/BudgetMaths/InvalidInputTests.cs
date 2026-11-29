@@ -6,8 +6,8 @@ namespace Budgeting.Engine.Tests.BudgetMaths;
 /// <summary>Input the calculation refuses rather than guessing at.</summary>
 public class InvalidInputTests
 {
-    private static void AssertRejected(Scenario s, int from = Nov, int to = Nov) =>
-        Assert.Throws<ArgumentException>(() => BudgetCalculator.Calculate(s.Inputs(), from, to));
+    private static void AssertRejected(Scenario s, YearMonth? from = null, YearMonth? to = null) =>
+        Assert.Throws<ArgumentException>(() => BudgetCalculator.Calculate(s.Inputs(), from ?? Nov, to ?? Nov));
 
     [Fact]
     public void An_allocation_to_a_category_with_line_items_throws() =>
@@ -93,14 +93,42 @@ public class InvalidInputTests
         AssertRejected(s);
     }
 
-    [Theory]
-    [InlineData(202613, 202613)]
-    [InlineData(202600, 202601)]
-    [InlineData(202612, 202611)]
-    public void An_invalid_or_backwards_month_range_throws(int from, int to) =>
-        AssertRejected(new Scenario(), from, to);
+    [Fact]
+    public void A_backwards_month_range_throws() =>
+        AssertRejected(new Scenario(), from: Dec, to: Nov);
 
     [Fact]
-    public void An_allocation_with_an_invalid_month_throws() =>
-        AssertRejected(new Scenario().Allocate(202699, Groceries, 10));
+    public void A_month_range_with_an_unset_month_throws()
+    {
+        AssertRejected(new Scenario(), from: default(YearMonth), to: Nov);
+        AssertRejected(new Scenario(), from: Nov, to: default(YearMonth));
+    }
+
+    [Fact]
+    public void An_allocation_with_an_unset_month_throws() =>
+        AssertRejected(new Scenario().Allocate(default, Groceries, 10));
+
+    [Fact]
+    public void Paying_a_loan_with_a_credit_card_throws() =>
+        AssertRejected(new Scenario().StartingBalance(Cash, Nov1, 1000).Transfer(CardA, Mortgage, Nov15, 200));
+
+    [Fact]
+    public void A_transfer_between_a_tracking_account_and_a_credit_card_throws() =>
+        AssertRejected(new Scenario().Transfer(House, CardB, Nov15, 50));
+
+    [Fact]
+    public void The_card_leg_alone_of_a_card_to_loan_transfer_throws()
+    {
+        var s = new Scenario();
+        s.Entries.Add(new LedgerEntry(Nov15, CardA, D(-200), TransferAccountId: Mortgage));
+        AssertRejected(s);
+    }
+
+    [Fact]
+    public void The_loan_leg_alone_of_a_card_to_loan_transfer_throws()
+    {
+        var s = new Scenario();
+        s.Entries.Add(new LedgerEntry(Nov15, Mortgage, D(200), TransferAccountId: CardA));
+        AssertRejected(s);
+    }
 }

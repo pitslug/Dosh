@@ -47,7 +47,7 @@ public sealed record CategoryMonth(
 }
 
 /// <summary>The whole budget for one month.</summary>
-/// <param name="Month">The month as a yyyymm number.</param>
+/// <param name="Month">The month.</param>
 /// <param name="Income">Income landing in this month.</param>
 /// <param name="Allocated">Total allocated to every category in this month.</param>
 /// <param name="CashOverspent">Total cash overspending in this month; it reduces Unallocated from next month.</param>
@@ -60,7 +60,7 @@ public sealed record CategoryMonth(
 /// Every leaf category, the payment categories and the Uncategorised bucket, in ascending id order.
 /// </param>
 public sealed record BudgetMonth(
-    int Month,
+    YearMonth Month,
     Money Income,
     Money Allocated,
     Money CashOverspent,
@@ -78,9 +78,9 @@ public sealed record BudgetMonth(
 /// <summary>The result of a budget calculation: one entry per requested month, in order.</summary>
 public sealed record BudgetResult(IReadOnlyList<BudgetMonth> Months)
 {
-    /// <summary>The figures for one month (yyyymm).</summary>
+    /// <summary>The figures for one month.</summary>
     /// <exception cref="KeyNotFoundException">The month was not in the requested range.</exception>
-    public BudgetMonth Month(int month) =>
+    public BudgetMonth Month(YearMonth month) =>
         Months.FirstOrDefault(m => m.Month == month)
         ?? throw new KeyNotFoundException($"Month {month} was not calculated.");
 }

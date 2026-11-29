@@ -74,7 +74,8 @@ internal sealed class BudgetModel
     /// <summary>Checks an allocation's month and that it goes to a known leaf category.</summary>
     public void CheckAllocation(Allocation allocation)
     {
-        MonthKey.Validate(allocation.Month, nameof(allocation));
+        if (allocation.Month == default)
+            throw new ArgumentException($"Allocation to category {allocation.CategoryId} has no month.", nameof(allocation));
         if (!Category(allocation.CategoryId).IsLeaf)
             throw new ArgumentException($"Allocation to category {allocation.CategoryId}, which has line items. Allocate to a line item.");
     }

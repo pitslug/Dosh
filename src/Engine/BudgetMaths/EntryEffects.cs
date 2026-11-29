@@ -42,8 +42,20 @@ internal static class EntryEffects
         {
             AccountKind.Cash => ClassifyCash(entry, model),
             AccountKind.CreditCard => ClassifyCard(entry, account, model),
-            _ => EntryEffect.None, // Loan, Tracking: anything has no effect.
+            _ => ClassifyLoanOrTracking(entry, account, model),
         };
+    }
+
+    private static EntryEffect ClassifyLoanOrTracking(LedgerEntry entry, Account account, BudgetModel model)
+    {
+        // The other side of the invalid card-to-loan transfer: refuse it from this leg too, so a transfer
+        // that arrives with only this leg is not silently accepted.
+        if (entry.TransferAccountId is Guid otherId && model.Account(otherId).Kind == AccountKind.CreditCard)
+            throw new ArgumentException(
+                $"{account.Kind} account {account.Id} has a transfer with credit card {otherId}; a card can only transfer to or from a cash account or another card.");
+
+        // Loan, Tracking | anything else | none
+        return EntryEffect.None;
     }
 
     private static EntryEffect ClassifyCash(LedgerEntry entry, BudgetModel model)
@@ -87,8 +99,19 @@ internal static class EntryEffects
         if (entry.IsIncome)
             throw new ArgumentException($"An entry on credit card {card.Id} is marked as income; card entries cannot be income.");
 
-        // CreditCard | transfer leg | payment activity on the card's payment category: minus the amount received
-        if (entry.TransferAccountId is not null) return EntryEffect.Payment(card.PaymentCategoryId!.Value, -entry.Amount);
+        if (entry.TransferAccountId is Guid otherId)
+        {
+            // CreditCard | transfer to or from Loan or Tracking | invalid. The card leg would add payment money
+            // that no cash backs, so the budget would hold more than the accounts do.
+            var other = model.Account(otherId);
+            if (other.Kind is AccountKind.Loan or AccountKind.Tracking)
+                throw new ArgumentException(
+                    $"Credit card {card.Id} has a transfer with {other.Kind} account {other.Id}; a card can only transfer to or from a cash account or another card.");
+
+            // CreditCard | transfer leg (to or from Cash or CreditCard) | payment activity on the card's payment
+            // category: minus the amount received
+            return EntryEffect.Payment(card.PaymentCategoryId!.Value, -entry.Amount);
+        }
 
         // CreditCard | has a category | credit activity on that category, for that card
         if (entry.CategoryId is Guid category)

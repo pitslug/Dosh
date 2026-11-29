@@ -23,8 +23,8 @@ namespace Budgeting.Engine.Tests.BudgetMaths;
 /// card debt", where the uncovered card debt is this month's credit overspending (earlier months' credit
 /// overspending has already been dropped from the budget by the zero-floor on carry).
 ///
-/// It cannot hold when a card's transfer leg goes to a Loan or Tracking account: the card leg adds payment
-/// activity that no cash backs. See the skipped test in <see cref="ConservationGapTests"/>.
+/// It would not hold if a card could transfer to or from a Loan or Tracking account (the card leg would add payment
+/// activity that no cash backs), which is why the engine rejects such a transfer as invalid input.
 /// </summary>
 internal static class Conservation
 {
@@ -35,7 +35,7 @@ internal static class Conservation
         foreach (var month in result.Months)
         {
             var cashHeld = inputs.Entries
-                .Where(e => cashAccounts.Contains(e.AccountId) && e.Date.Year * 100 + e.Date.Month <= month.Month)
+                .Where(e => cashAccounts.Contains(e.AccountId) && YearMonth.From(e.Date) <= month.Month)
                 .Aggregate(Money.Zero, (sum, e) => sum + e.Amount);
 
             var positive = month.Categories.Aggregate(Money.Zero, (s, c) => s + c.Available.ClampToZero());
