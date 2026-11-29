@@ -40,3 +40,9 @@ Open items found during the build that were not fixed in the slice that found th
 - Balancing rows on card and loan accounts created before `IsBalancing` existed are not marked, and uncategorised cleared rows from before the category rule can still be reconciled. Backfill by memo and account kind. `src/Api/Accounts/Reconciler.cs`.
 - Paid-through is the latest settled occurrence, so once a later occurrence is paid an earlier unpaid one is forgotten. Track settled occurrences individually. `src/Api/Scheduled/Settlements.cs`.
 - A line item funds by its own priority; a parent category has none. Decide whether a parent should set a default for its items. **owner**
+- With the provider returning to the app by GET, the one-time code and state appear in reverse-proxy access logs; a code left unredeemed by a failed link stays valid for minutes. Consider form post with a SameSite=None correlation path for link mode. `src/Api/Auth/OidcSetup.cs:56`.
+- Discovery and key-set fetches made by the OIDC handler have only the framework's 10 MB cap, not the 64 KB cap the test call uses. `src/Api/Auth/OutboundHttp.cs`.
+- The issuer test call tells an admin whether a private host and port answer, so it can be used to scan the internal network. Rate limit it. `src/Api/Auth/SignInSettingsEndpoints.cs`.
+- A callback arriving in the moment after a settings save commits and before the new settings are swapped in still passes under the old ones. `src/Api/Auth/SignInSettingsService.cs`.
+- Single sign-on over plain HTTP fails silently because the browser drops the Secure correlation cookie; show a clear message. `src/Api/Auth`.
+- Document in `docs/DEPLOY.md`: the recovery file (`AUTH_RESET_ADMIN_PASSWORD_FILE`) and that anyone who can write to its path can become admin.

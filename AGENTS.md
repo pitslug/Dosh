@@ -35,6 +35,7 @@ Copied from `docs/BRIEF.md` section 12. If the two differ, the brief wins and th
 - No code copied from Actual Budget. No YNAB terminology or visual design in the UI. (Written from scratch, ground rules 1 and 2. Dosh's own names are in brief 9.1.)
 - An OIDC token is accepted only if its `iss` equals the configured issuer, and the discovery document's `issuer` must equal it too. (Otherwise a look-alike provider could sign in as any linked user.)
 - Changing the OIDC issuer clears the stored client secret. (The old secret must never be sent to a new host.)
+- Any endpoint that sets a password, grants admin, re-enables a user, or changes who the app trusts requires `FreshSignIn.RequireAsync`. (A stolen session cookie alone must not be convertible into lasting access.)
 - No identity provider is named or special-cased in code. OIDC is configuration only. (Other people may self-host it.)
 - No real financial data, bank exports, tokens or credentials in the repo. Test fixtures and mock-up data are synthetic. (Making the repo public later would publish its whole history.)
 
