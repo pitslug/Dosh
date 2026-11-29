@@ -2,9 +2,9 @@ import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { api, errorText } from '../../api';
 import type { BudgetMonth, IsoMonth, Mode, Scale } from '../../api/types';
-import { nextPay, uncategorisedSpend, underfundedSummary } from '../../budget/logic';
+import { findCategory, fundMessage, nextPay, uncategorisedSpend, underfundedSummary } from '../../budget/logic';
 import { addMonths, dayText, monthTitle } from '../../dates';
-import { L, SCALE_LABEL } from '../../labels';
+import { FUND_TOOLTIP, L, SCALE_LABEL } from '../../labels';
 import { formatMoney } from '../../money';
 import { useInvalidateMoney } from '../../queries';
 import { Seg } from '../../ui/Seg';
@@ -19,18 +19,23 @@ function Underfunded({ data, target }: { data: BudgetMonth; target: WriteTarget 
   const toast = useToast();
   const invalidate = useInvalidateMoney();
   const [busy, setBusy] = useState(false);
+  // What the last run left short stays on screen, since a toast is gone before a list can be read.
+  const [note, setNote] = useState('');
   const { totalCents, canFundCents } = underfundedSummary(data.groups, data.unallocatedCents);
   if (!totalCents) {
     return <div className="fact"><span>{L.underfunded}</span><b style={{ color: 'var(--ok)' }}>Nothing</b><span>every need is met</span></div>;
   }
+  const label = canFundCents < totalCents ? `Fund ${formatMoney(canFundCents)} of it` : 'Fund it all';
   async function fund() {
     if (!target) return;
     setBusy(true);
+    setNote('');
     try {
       const r = await api.fundUnderfunded(target.month, undefined, target.scale, target.mode);
+      const message = fundMessage(r, (id) => findCategory(r.month.groups, id)?.name ?? 'a category');
       await invalidate();
-      const n = r.funded.length;
-      toast(r.allocatedCents ? `Allocated ${formatMoney(r.allocatedCents)} across ${n} ${n === 1 ? 'category' : 'categories'}` : `Nothing left in ${L.unallocated} to give`);
+      toast(message);
+      if (r.leftShort.length) setNote(message);
     } catch (e) {
       toast(errorText(e));
     } finally {
@@ -40,10 +45,10 @@ function Underfunded({ data, target }: { data: BudgetMonth; target: WriteTarget 
   return (
     <div className="fact">
       <span>{L.underfunded}</span><b>{formatMoney(totalCents)}</b>
+      {/* The accessible name is the visible label; the tooltip is only a description. */}
       <button type="button" className="btn blue fund" disabled={!canFundCents || busy || !target} onClick={() => void fund()}
-        title={`Tops up every underfunded category from ${L.unallocated}, in list order`}>
-        {canFundCents < totalCents ? `Fund ${formatMoney(canFundCents)} of it` : 'Fund it all'}
-      </button>
+        aria-label={label} title={FUND_TOOLTIP}>{label}</button>
+      {note && <small className="fundnote" role="status">{note}</small>}
     </div>
   );
 }

@@ -78,6 +78,16 @@ export const LOAN_FREQUENCY_LABEL = { weekly: 'Weekly', fortnightly: 'Fortnightl
 
 export const COMING_LATER = 'Coming in a later version';
 
+/** "If money is short": the priority choices, the list marker (important shows none) and the explain panel's line. */
+export const PRIORITY_OPTION = { critical: 'Critical: fund this first', important: 'Important', flexible: 'Flexible: fund this last' } as const;
+export const PRIORITY_MARK = { critical: 'critical', important: '', flexible: 'flexible' } as const;
+export const PRIORITY_LINE = {
+  critical: 'Critical: funded first when money is short.',
+  important: 'Important: funded after critical categories.',
+  flexible: 'Flexible: funded last when money is short.',
+} as const;
+export const FUND_TOOLTIP = 'Tops up underfunded categories from Unallocated, most critical first.';
+
 /** Messages for the codes the server puts on /login?error= when single sign-on is refused (SPEC 4.1). */
 export const SIGN_IN_ERROR: Record<string, string> = {
   oidc_no_account: 'Your single sign-on identity has no account here. Ask the administrator to add you.',

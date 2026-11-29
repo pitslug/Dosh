@@ -1,10 +1,10 @@
 import { useState, type FormEvent } from 'react';
 import { api, errorText } from '../../api';
-import type { BudgetCategory, NeedMode, ScheduledItem, ScheduledItemRequest } from '../../api/types';
+import type { BudgetCategory, NeedMode, Priority, ScheduledItem, ScheduledItemRequest } from '../../api/types';
 import { blankScheduleForm, describeSchedule, formFromSchedule, scheduleFromForm, type ScheduleForm } from '../../budget/schedule';
 import { today } from '../../clock';
 import { dayText, toIso } from '../../dates';
-import { L } from '../../labels';
+import { L, PRIORITY_OPTION } from '../../labels';
 import { centsToEntry, parseAmountEntry } from '../../money';
 import { useAccounts, useInvalidatePlan, useScheduledItems } from '../../queries';
 import { Dialog } from '../../ui/Dialog';
@@ -34,6 +34,7 @@ export function NeedDialog({ category: c, onClose }: { category: BudgetCategory;
   const [kind, setKind] = useState<Kind>(c.need?.kind ?? 'none');
   const [amount, setAmount] = useState(c.need ? centsToEntry(c.need.amountCents) : '');
   const [mode, setMode] = useState<NeedMode>(c.need?.mode ?? 'topUp');
+  const [priority, setPriority] = useState<Priority>(c.priority);
   const [name, setName] = useState(bill?.name ?? c.name);
   const [accountId, setAccountId] = useState(bill?.accountId ?? '');
   const [active, setActive] = useState(bill?.isActive ?? true);
@@ -73,6 +74,8 @@ export function NeedDialog({ category: c, onClose }: { category: BudgetCategory;
         if (bill) await api.deleteScheduledItem(bill.id);
         await api.setNeed(c.id, kind === 'weekly' || kind === 'monthly' ? { kind, amountCents: cents ?? 0, mode } : null);
       }
+      // Priority is a separate request. If it fails, the server's message shows and the dialog stays open.
+      if (kind !== 'none' && priority !== c.priority) await api.updateCategory(c.id, { priority });
       await invalidate();
       toast(`${c.name}: ${kind === 'none' ? 'needs nothing now' : 'saved'}`);
       onClose();
@@ -93,6 +96,13 @@ export function NeedDialog({ category: c, onClose }: { category: BudgetCategory;
             {(Object.keys(KIND_TEXT) as Kind[]).filter((k) => k !== 'bill' || billAllowed).map((k) => <option key={k} value={k}>{KIND_TEXT[k]}</option>)}
           </select>
         </Field>
+        {kind !== 'none' && (
+          <Field id="nd-priority" label="If money is short">
+            <select id="nd-priority" value={priority} onChange={(e) => setPriority(e.target.value as Priority)}>
+              {(Object.keys(PRIORITY_OPTION) as Priority[]).map((p) => <option key={p} value={p}>{PRIORITY_OPTION[p]}</option>)}
+            </select>
+          </Field>
+        )}
         {!billAllowed && <p className="note">A payment category cannot have a bill. Give it a monthly amount for a repayment instead.</p>}
         {kind === 'weekly' && <p className="note">Each month needs this amount for every week the month holds, counted by the weekday in Settings.</p>}
         {kind !== 'none' && kind !== 'bill' && (

@@ -7,7 +7,7 @@ const fig = (over: Partial<Figures> = {}): Figures => ({
   cashOverspentCents: 0, creditOverspentCents: 0, fundedWeeks: null, status: 'covered', ...over,
 });
 const cat = (over: Partial<BudgetCategory>): BudgetCategory => ({
-  id: 'c', name: 'C', kind: 'normal', isHidden: false, need: null, dueDate: null, bill: null, figures: fig(), items: [], ...over,
+  id: 'c', name: 'C', kind: 'normal', isHidden: false, priority: 'important', need: null, dueDate: null, bill: null, figures: fig(), items: [], ...over,
 });
 const rates: ScheduledItem = {
   id: 'si-rates', kind: 'bill', name: 'Council rates', amountCents: 114000, categoryId: 'rates', accountId: null, startDate: '2026-08-15', isActive: true, nextDue: '2027-02-15',

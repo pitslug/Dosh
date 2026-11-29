@@ -65,6 +65,28 @@ export function nextPay(pays: BudgetPay[]): (BudgetPay & { nextDate: string }) |
   return pays.filter((p): p is BudgetPay & { nextDate: string } => p.nextDate !== null).sort((a, b) => a.nextDate.localeCompare(b.nextDate))[0];
 }
 
+/**
+ * The confirmation after Fund underfunded: how much went where and, when
+ * Unallocated ran out, which categories are still short and by how much (up to
+ * three named, then "and N more").
+ */
+export function fundMessage(
+  r: { allocatedCents: Cents; funded: { categoryId: string }[]; leftShort: { categoryId: string; amountCents: Cents }[] },
+  nameOf: (id: string) => string,
+): string {
+  const n = r.funded.length;
+  let text = r.allocatedCents
+    ? `Allocated ${formatMoney(r.allocatedCents)} across ${n} ${n === 1 ? 'category' : 'categories'}.`
+    : 'Nothing left in Unallocated to give.';
+  if (r.leftShort.length) {
+    const named = r.leftShort.slice(0, 3).map((s) => `${nameOf(s.categoryId)} by ${formatMoney(s.amountCents)}`);
+    const more = r.leftShort.length - named.length;
+    const list = named.length > 1 ? `${named.slice(0, -1).join(', ')} and ${named[named.length - 1] ?? ''}` : named[0] ?? '';
+    text += ` Still short: ${list}${more ? `, and ${more} more` : ''}.`;
+  }
+  return text;
+}
+
 /** Uncategorised spending as a positive amount waiting for a category. The server reports the bucket's balance, negative when spent. */
 export const uncategorisedSpend = (uncategorisedCents: Cents): Cents => Math.max(0, -uncategorisedCents);
 

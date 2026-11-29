@@ -139,6 +139,29 @@ describe('fixture api', () => {
     expect((await api.getBudget('2026-12', 'month', 'now')).fundedAhead).toBeNull();
   });
 
+  it('funds the most critical first and reports what is left short', async () => {
+    const api = signedIn();
+    await api.setNeed('gifts', { kind: 'monthly', amountCents: 100000, mode: 'topUp' });
+    await api.updateCategory('gifts', { priority: 'critical' });
+    const r = await api.fundUnderfunded('2026-12');
+    // Gifts needs 900.00 more and is critical, so it takes all 342.00 and the rest stay short.
+    expect(r.funded).toEqual([{ categoryId: 'gifts', amountCents: 34200 }]);
+    expect(r.leftShort).toEqual([
+      { categoryId: 'gifts', amountCents: 55800 }, { categoryId: 'water', amountCents: 4334 },
+      { categoryId: 'rego', amountCents: 6500 }, { categoryId: 'household', amountCents: 5000 },
+    ]);
+    expect(r.month.unallocatedCents).toBe(0);
+  });
+
+  it('refuses to allocate more than is unallocated, and changes nothing', async () => {
+    const api = signedIn();
+    const before = await api.getBudget('2026-12', 'month', 'now');
+    await expect(api.setAllocation('2026-12', 'household', 10000 + 34201)).rejects.toMatchObject({ status: 409, message: expect.stringMatching(/Only \$342\.00 is unallocated/) });
+    expect(await api.getBudget('2026-12', 'month', 'now')).toEqual(before);
+    // Taking money back is always allowed.
+    await expect(api.setAllocation('2026-12', 'household', 5000)).resolves.toMatchObject({ unallocatedCents: 39200 });
+  });
+
   it('refuses to delete a category that holds money', async () => {
     await expect(signedIn().deleteCategory('groceries')).rejects.toMatchObject({ status: 409 });
   });
