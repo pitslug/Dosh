@@ -36,7 +36,10 @@ public sealed class PinIssuerPostConfigure : IPostConfigureOptions<OpenIdConnect
 {
     public void PostConfigure(string? name, OpenIdConnectOptions options)
     {
-        if (name != AuthNames.OidcScheme || string.IsNullOrEmpty(options.Authority) || options.ConfigurationManager is null) return;
+        if (name != AuthNames.OidcScheme) return;
+        // Fail closed: without an issuer and a discovery source there is nothing to pin, so the scheme must not run.
+        if (string.IsNullOrEmpty(options.Authority) || options.ConfigurationManager is null)
+            throw new InvalidOperationException("Single sign-on cannot start: the issuer cannot be pinned because no issuer or discovery source is configured.");
         if (options.ConfigurationManager is not PinnedIssuerConfigurationManager)
             options.ConfigurationManager = new PinnedIssuerConfigurationManager(options.ConfigurationManager, options.Authority);
         options.TokenValidationParameters.ValidateIssuer = true;

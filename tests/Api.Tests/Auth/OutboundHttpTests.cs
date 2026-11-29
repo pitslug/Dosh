@@ -24,6 +24,15 @@ public class OutboundHttpTests
     [InlineData("fe80::1", false)]
     [InlineData("fd00:ec2::254", false)]
     [InlineData("::ffff:169.254.169.254", false)]
+    [InlineData("64:ff9b::a9fe:a9fe", false)]   // NAT64 of 169.254.169.254
+    [InlineData("64:ff9b::a00:5", true)]        // NAT64 of 10.0.0.5
+    [InlineData("::a9fe:a9fe", false)]          // IPv4-compatible 169.254.169.254
+    [InlineData("::6464:64c8", false)]          // IPv4-compatible 100.100.100.200
+    [InlineData("::a00:5", true)]               // IPv4-compatible 10.0.0.5
+    [InlineData("2002:a9fe:a9fe::1", false)]    // 6to4 of 169.254.169.254
+    [InlineData("2002:a00:5::1", true)]         // 6to4 of 10.0.0.5
+    [InlineData("::ffff:10.0.0.5", true)]
+    [InlineData("fec0::1", false)]              // site-local
     [InlineData("fd12:3456::1", true)]
     [InlineData("::1", true)]
     public void Private_addresses_are_allowed_and_link_local_metadata_and_unspecified_ones_are_not(string address, bool allowed)
@@ -56,6 +65,15 @@ public class OutboundHttpTests
         using var client = new HttpClient(OutboundHttp.CreateGuardedHandler());
         var ex = await Assert.ThrowsAsync<HttpRequestException>(() => client.GetAsync(url));
         Assert.True(OutboundHttp.IsRefusal(ex));
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("https://id.example.test")]
+    public void Issuer_pinning_fails_closed_when_there_is_no_issuer_or_discovery_source(string? authority)
+    {
+        var options = new Microsoft.AspNetCore.Authentication.OpenIdConnect.OpenIdConnectOptions { Authority = authority };
+        Assert.Throws<InvalidOperationException>(() => new PinIssuerPostConfigure().PostConfigure(AuthNames.OidcScheme, options));
     }
 
     [Fact]

@@ -4,7 +4,10 @@ using System.Text.Json.Nodes;
 using Budgeting.Api.Auth;
 using Budgeting.Api.Data;
 using Microsoft.AspNetCore.DataProtection;
+using Microsoft.AspNetCore.Authentication.OpenIdConnect;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Options;
 using static Budgeting.Api.Tests.Auth.AuthTestKit;
 
 namespace Budgeting.Api.Tests.Auth;
@@ -171,6 +174,57 @@ public class SignInSettingsTests
 
         Assert.Equal(before + 1, app.Service<SignInSettingsService>().Current.Version);
         Assert.Equal("Family sign-in", (await admin.GetFromJsonAsync<AuthEndpoints.ConfigResponse>("/api/auth/config"))!.OidcLabel);
+    }
+
+    [Fact]
+    public async Task A_save_based_on_settings_that_changed_meanwhile_is_refused_and_writes_nothing()
+    {
+        await using var app = AuthApp.Start();
+        var admin = app.Client();
+        await AuthApp.SetUpAdminAsync(admin);
+        await Put(admin, new { oidc = new { label = "First" } });
+        // Another save lands in the database after this request's settings were read.
+        await app.Db(async db =>
+        {
+            var version = await db.Set<Setting>().SingleAsync(s => s.Key == AuthSettingKeys.SettingsVersion);
+            version.Value = "99";
+            await db.SaveChangesAsync();
+        });
+
+        var response = await Put(admin, new { oidc = new { label = "Second" } });
+
+        Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
+        Assert.Contains("Reload and try again", await response.Content.ReadAsStringAsync());
+        await app.Db(async db => Assert.Equal("First", (await db.Set<Setting>().SingleAsync(s => s.Key == AuthSettingKeys.OidcLabel)).Value));
+    }
+
+    [Fact]
+    public async Task A_secret_saved_for_one_issuer_is_not_used_after_the_environment_names_another()
+    {
+        const string secret = "synthetic-secret-for-a";
+        await using var app = AuthApp.Start();
+        var admin = app.Client();
+        await AuthApp.SetUpAdminAsync(admin);
+        Assert.Equal(HttpStatusCode.OK, (await Put(admin, new { currentPassword = AdminPassword, oidc = new { issuer = StubProvider.Issuer, clientId = StubProvider.ClientId, clientSecret = secret } })).StatusCode);
+
+        var restarted = app.Restart(new LogCapture(), ("OIDC_ISSUER", "https://other.example.test"), ("OIDC_CLIENT_ID", StubProvider.ClientId), ("OIDC_AUTO_CREATE", "true"));
+        var client = AuthApp.Client(restarted);
+        await Login(client, AdminUsername, AdminPassword);
+
+        var settings = JsonNode.Parse(await (await client.GetAsync("/api/auth/settings")).Content.ReadAsStringAsync())!;
+        Assert.False((bool)settings["oidc"]!["secretSet"]!);
+        var options = restarted.Services.GetRequiredService<IOptionsMonitor<OpenIdConnectOptions>>().Get(AuthNames.OidcScheme);
+        Assert.Null(options.ClientSecret);
+
+        // Drive a sign-in to the token endpoint and check what was sent.
+        var browser = AuthApp.Client(restarted);
+        var start = await browser.GetAsync("/api/auth/oidc/start");
+        var query = Microsoft.AspNetCore.WebUtilities.QueryHelpers.ParseQuery(start.Headers.Location!.Query);
+        app.Stub.Next = new StubSignIn("someone", query["nonce"]!, DateTimeOffset.UtcNow);
+        await browser.GetAsync($"/signin-oidc?code=test-code&state={Uri.EscapeDataString(query["state"]!)}");
+        var tokenRequest = Assert.Single(app.Stub.TokenRequestBodies);
+        Assert.DoesNotContain(secret, tokenRequest);
+        Assert.DoesNotContain(Uri.EscapeDataString(secret), tokenRequest);
     }
 
     [Fact]

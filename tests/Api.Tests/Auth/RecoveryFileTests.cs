@@ -86,7 +86,7 @@ public sealed class RecoveryFileTests : IDisposable
         var signedIn = Client(first);
         await Login(signedIn, AdminUsername, NewPassword);
         var me = await signedIn.GetFromJsonAsync<AuthEndpoints.MeResponse>("/api/auth/me");
-        await PatchJson(signedIn, $"/api/users/{me!.Id}", new { password = "changed-afterwards-1" });
+        await PatchJson(signedIn, $"/api/users/{me!.Id}", new { password = "changed-afterwards-1", currentPassword = NewPassword });
 
         var second = app.Restart(new LogCapture(), FileSetting);
 

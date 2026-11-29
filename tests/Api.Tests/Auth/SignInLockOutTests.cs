@@ -165,7 +165,7 @@ public class SignInLockOutTests
         await AuthApp.SetUpAdminAsync(first);
         await ConfigureOidcAsync(app);
         // A second admin with no password, who signs in only through single sign-on.
-        var created = await PostJson(first, "/api/users", new { username = "sso.admin", displayName = "SSO Admin", isAdmin = true });
+        var created = await PostJson(first, "/api/users", new { username = "sso.admin", displayName = "SSO Admin", isAdmin = true, currentPassword = AdminPassword });
         var ssoAdminId = (await created.Content.ReadFromJsonAsync<UserEndpoints.UserResponse>())!.Id;
         await LinkDirectlyAsync(app, ssoAdminId, StubProvider.Issuer, "sso-admin-subject");
         var ssoAdmin = app.Client();

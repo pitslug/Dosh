@@ -36,7 +36,7 @@ internal static class AuthTestKit
     /// <summary>Creates a user through the admin endpoint; <paramref name="admin"/> must be signed in as an admin.</summary>
     public static async Task<Guid> CreateUserAsync(HttpClient admin, string username, string password, bool isAdmin = false)
     {
-        var response = await PostJson(admin, "/api/users", new { username, displayName = username, password, isAdmin });
+        var response = await PostJson(admin, "/api/users", new { username, displayName = username, password, isAdmin, currentPassword = AdminPassword });
         Assert.Equal(HttpStatusCode.Created, response.StatusCode);
         var created = await response.Content.ReadFromJsonAsync<UserEndpoints.UserResponse>();
         return created!.Id;

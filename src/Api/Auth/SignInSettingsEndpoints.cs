@@ -144,15 +144,27 @@ public static class SignInSettingsEndpoints
         var sessionsEnded = 0;
         await using (var tx = await db.Database.BeginTransactionAsync(ct))
         {
+            // Claim the next settings version first. If another save got there since this request read the
+            // settings, nothing is written: its view (and any secret meant for its issuer) is out of date.
+            if (!await ClaimNextVersionAsync(db, current.Version, ct))
+            {
+                await tx.RollbackAsync(ct);
+                return SettingsChangedMeanwhile();
+            }
+
             if (change.PasswordEnabled.Present) await SetRowAsync(db, AuthSettingKeys.PasswordEnabled, change.PasswordEnabled.Value is { } p ? Bool(p) : null, ct);
             if (change.Issuer.Present) await SetRowAsync(db, AuthSettingKeys.OidcIssuer, issuer, ct);
             if (change.ClientId.Present) await SetRowAsync(db, AuthSettingKeys.OidcClientId, clientId, ct);
             if (change.ClientSecret.Present || secretClearedByIssuer)
+            {
                 await SetRowAsync(db, AuthSettingKeys.OidcClientSecret, newSecret is null ? null : settings.SecretProtector.Protect(newSecret), ct);
+                // Record which issuer the secret is for; it is never used with any other.
+                await SetRowAsync(db, AuthSettingKeys.OidcClientSecretIssuer, newSecret is null ? null : issuer ?? "", ct);
+            }
             if (change.Scopes.Present) await SetRowAsync(db, AuthSettingKeys.OidcScopes, change.Scopes.Value, ct);
             if (change.Label.Present) await SetRowAsync(db, AuthSettingKeys.OidcLabel, change.Label.Value, ct);
             if (change.AutoCreate.Present) await SetRowAsync(db, AuthSettingKeys.OidcAutoCreate, change.AutoCreate.Value is { } a ? Bool(a) : null, ct);
-            await SetRowAsync(db, AuthSettingKeys.SettingsVersion, (current.Version + 1).ToString(System.Globalization.CultureInfo.InvariantCulture), ct);
+
 
             if (issuerChanged && current.Issuer.Value is { } oldIssuer)
             {
@@ -165,7 +177,15 @@ public static class SignInSettingsEndpoints
                 }
             }
 
-            await db.SaveChangesAsync(ct);
+            try
+            {
+                await db.SaveChangesAsync(ct);
+            }
+            catch (DbUpdateException)
+            {
+                await tx.RollbackAsync(ct);
+                return SettingsChangedMeanwhile(); // a concurrent first save inserted the version row
+            }
             await tx.CommitAsync(ct);
         }
 
@@ -198,6 +218,29 @@ public static class SignInSettingsEndpoints
         else if (row is null) db.Add(new Setting { Key = key, Value = value });
         else row.Value = value;
     }
+
+    /// <summary>
+    /// Moves the stored settings version from <paramref name="expected"/> to the next one, in the caller's
+    /// transaction. A conditional update, so of two concurrent saves that read the same version only one succeeds.
+    /// </summary>
+    private static async Task<bool> ClaimNextVersionAsync(AppDbContext db, int expected, CancellationToken ct)
+    {
+        var inv = System.Globalization.CultureInfo.InvariantCulture;
+        var next = (expected + 1).ToString(inv);
+        if (expected == 0 && !await db.Set<Setting>().AnyAsync(s => s.Key == AuthSettingKeys.SettingsVersion, ct))
+        {
+            db.Add(new Setting { Key = AuthSettingKeys.SettingsVersion, Value = next }); // a concurrent insert fails on the unique key
+            return true;
+        }
+        var old = expected.ToString(inv);
+        var updated = await db.Set<Setting>()
+            .Where(s => s.Key == AuthSettingKeys.SettingsVersion && s.Value == old)
+            .ExecuteUpdateAsync(s => s.SetProperty(r => r.Value, next), ct);
+        return updated == 1;
+    }
+
+    private static IResult SettingsChangedMeanwhile() =>
+        Conflict("The sign-in settings were changed by someone else while you were editing them. Reload and try again.");
 
     private static string Bool(bool value) => value ? "true" : "false";
 

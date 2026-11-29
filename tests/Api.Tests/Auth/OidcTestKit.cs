@@ -47,6 +47,9 @@ internal sealed class StubProvider : HttpMessageHandler
 
     public ConcurrentQueue<string> Requests { get; } = new();
 
+    /// <summary>The form bodies sent to the token endpoint, to check what the server sends the provider.</summary>
+    public ConcurrentQueue<string> TokenRequestBodies { get; } = new();
+
     protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
     {
         var uri = request.RequestUri!;
@@ -71,7 +74,7 @@ internal sealed class StubProvider : HttpMessageHandler
                 var key = _rsa.ExportParameters(false);
                 return Json(new { keys = new[] { new { kty = "RSA", use = "sig", alg = "RS256", kid = "k1", n = Base64UrlEncoder.Encode(key.Modulus), e = Base64UrlEncoder.Encode(key.Exponent) } } });
             case "/token" when request.Method == HttpMethod.Post:
-                _ = await request.Content!.ReadAsStringAsync(cancellationToken);
+                TokenRequestBodies.Enqueue(request.Headers.Authorization + " " + await request.Content!.ReadAsStringAsync(cancellationToken));
                 if (TokenEndpointFails) return Json(new { error = "invalid_grant", error_description = Marker }, HttpStatusCode.BadRequest);
                 var next = Next ?? throw new InvalidOperationException("The test did not say who signs in next.");
                 var accessToken = "access-" + Guid.NewGuid().ToString("N");

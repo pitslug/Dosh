@@ -12,8 +12,11 @@ public static class UserEndpoints
         public static UserResponse From(User u, SignInSnapshot settings) => new(u.Id, u.Username, u.DisplayName, u.IsAdmin, u.IsDisabled, u.PasswordHash is not null, settings.HasCurrentLink(u));
     }
 
-    public sealed record CreateUserRequest(string? Username, string? DisplayName, string? Password, bool IsAdmin);
-    public sealed record UpdateUserRequest(string? DisplayName, bool? IsAdmin, bool? IsDisabled, string? Password);
+    /// <summary><c>currentPassword</c> is the acting admin's own password, the fresh-sign-in proof every create needs.</summary>
+    public sealed record CreateUserRequest(string? Username, string? DisplayName, string? Password, bool IsAdmin, string? CurrentPassword);
+
+    /// <summary><c>currentPassword</c> is the acting admin's own password, needed when setting a password, granting admin or re-enabling.</summary>
+    public sealed record UpdateUserRequest(string? DisplayName, bool? IsAdmin, bool? IsDisabled, string? Password, string? CurrentPassword);
 
     public static void Map(IEndpointRouteBuilder api)
     {
@@ -30,13 +33,16 @@ public static class UserEndpoints
         return users.Select(u => UserResponse.From(u, current)).ToList();
     }
 
-    private static async Task<IResult> CreateAsync(CreateUserRequest body, AppDbContext db, PasswordHasher hasher, PasswordHashingGate gate, SignInSettingsService settings, CancellationToken ct)
+    private static async Task<IResult> CreateAsync(CreateUserRequest body, HttpContext http, AppDbContext db, PasswordHasher hasher, PasswordHashingGate gate,
+        SignInSettingsService settings, FreshSignIn fresh, CancellationToken ct)
     {
         var error = UsernameRules.ValidateUsername(body.Username)
             ?? UsernameRules.ValidateDisplayName(body.DisplayName)
             ?? (body.Password is null ? null : UsernameRules.ValidatePassword(body.Password));
         if (error is not null) return AuthEndpoints.Problem(StatusCodes.Status400BadRequest, "Check the details", error);
 
+        // Every new user is a new way in (a password, or an admin), so creating one needs a fresh sign-in.
+        if (await RequireFreshSignInAsync(http, db, settings, fresh, body.CurrentPassword, ct) is { } refused) return refused;
         string? hash = null;
         if (body.Password is not null)
         {
@@ -66,7 +72,8 @@ public static class UserEndpoints
         return Results.Created($"/api/users/{user.Id}", UserResponse.From(user, settings.Current));
     }
 
-    private static async Task<IResult> UpdateAsync(Guid id, UpdateUserRequest body, AppDbContext db, PasswordHasher hasher, PasswordHashingGate gate, SignInSettingsService settings, CancellationToken ct)
+    private static async Task<IResult> UpdateAsync(Guid id, UpdateUserRequest body, HttpContext http, AppDbContext db, PasswordHasher hasher, PasswordHashingGate gate,
+        SignInSettingsService settings, FreshSignIn fresh, CancellationToken ct)
     {
         var user = await db.Set<User>().SingleOrDefaultAsync(u => u.Id == id, ct);
         if (user is null) return AuthEndpoints.Problem(StatusCodes.Status404NotFound, "Not found", "There is no such user.");
@@ -80,6 +87,11 @@ public static class UserEndpoints
         if (wouldLoseAdmin && !await db.Set<User>().AnyAsync(u => u.Id != id && u.IsAdmin && !u.IsDisabled, ct))
             return AuthEndpoints.Problem(StatusCodes.Status409Conflict, "Last administrator",
                 "There must always be at least one enabled administrator. Make someone else an administrator first.");
+
+        // Setting a password, granting admin and re-enabling all add a way in, so they need a fresh sign-in.
+        // Renaming, demoting and disabling only take away, and do not.
+        var addsAccess = body.Password is not null || body.IsAdmin == true || body.IsDisabled == false;
+        if (addsAccess && await RequireFreshSignInAsync(http, db, settings, fresh, body.CurrentPassword, ct) is { } refused) return refused;
 
         string? newHash = null;
         if (body.Password is not null)
@@ -101,7 +113,18 @@ public static class UserEndpoints
         if (body.IsDisabled == true && !user.IsDisabled) user.EndAllSessions();
         if (body.IsDisabled is not null) user.IsDisabled = body.IsDisabled.Value;
         await db.SaveChangesAsync(ct);
+        // An admin who set their own password stays signed in here; their other sessions have ended.
+        if (newHash is not null && AuthPrincipal.UserId(http.User) == user.Id) await AuthEndpoints.SignInAsync(http, user);
         return Results.Ok(UserResponse.From(user, settings.Current));
+    }
+
+    /// <summary>The acting admin's fresh-sign-in proof, as for a sensitive settings change. Null when it is good.</summary>
+    private static async Task<IResult?> RequireFreshSignInAsync(HttpContext http, AppDbContext db, SignInSettingsService settings, FreshSignIn fresh,
+        string? currentPassword, CancellationToken ct)
+    {
+        var acting = AuthPrincipal.UserId(http.User) is { } actingId ? await db.Set<User>().AsNoTracking().SingleOrDefaultAsync(u => u.Id == actingId, ct) : null;
+        if (acting is null) return Results.Unauthorized();
+        return await fresh.RequireAsync(http, acting, settings.Current, currentPassword, ct);
     }
 
     private static IResult UsernameTaken() =>

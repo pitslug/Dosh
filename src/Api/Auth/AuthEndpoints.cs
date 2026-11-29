@@ -14,7 +14,8 @@ public static class AuthEndpoints
     public sealed record SetupRequest(string? Username, string? DisplayName, string? Password);
     public sealed record LoginRequest(string? Username, string? Password);
     public sealed record ConfigResponse(string AppName, bool PasswordEnabled, bool OidcEnabled, string OidcLabel, bool NeedsSetup);
-    public sealed record MeResponse(Guid Id, string Username, string DisplayName, bool IsAdmin);
+    /// <summary><c>hasOidc</c> is true only for a link under the current issuer, as in <c>GET /users</c>.</summary>
+    public sealed record MeResponse(Guid Id, string Username, string DisplayName, bool IsAdmin, bool HasPassword, bool HasOidc);
 
     public static void Map(IEndpointRouteBuilder api)
     {
@@ -102,11 +103,11 @@ public static class AuthEndpoints
         return Results.NoContent();
     }
 
-    private static async Task<IResult> MeAsync(HttpContext http, AppDbContext db, CancellationToken ct)
+    private static async Task<IResult> MeAsync(HttpContext http, AppDbContext db, SignInSettingsService settings, CancellationToken ct)
     {
         var id = AuthPrincipal.UserId(http.User);
         var user = id is null ? null : await db.Set<User>().AsNoTracking().SingleOrDefaultAsync(u => u.Id == id.Value, ct);
-        return user is null ? Results.Unauthorized() : Results.Ok(new MeResponse(user.Id, user.Username, user.DisplayName, user.IsAdmin));
+        return user is null ? Results.Unauthorized() : Results.Ok(new MeResponse(user.Id, user.Username, user.DisplayName, user.IsAdmin, user.PasswordHash is not null, settings.Current.HasCurrentLink(user)));
     }
 
     private static async Task<IResult> StartOidcAsync(string? returnUrl, HttpContext http, SignInSettingsService settings)

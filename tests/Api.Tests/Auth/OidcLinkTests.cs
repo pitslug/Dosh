@@ -277,7 +277,7 @@ public class OidcLinkTests
         var admin = app.Client();
         await AuthApp.SetUpAdminAsync(admin);
         // A user with no password, signed in with a session issued the way the server issues them (no reauth_at).
-        var id = (await (await PostJson(admin, "/api/users", new { username = "no.password", displayName = "No Password", isAdmin = false }))
+        var id = (await (await PostJson(admin, "/api/users", new { username = "no.password", displayName = "No Password", isAdmin = false, currentPassword = AdminPassword }))
             .Content.ReadFromJsonAsync<UserEndpoints.UserResponse>())!.Id;
         var user = await app.Db(db => db.Set<User>().SingleAsync(u => u.Id == id));
         var ticketFormat = app.Service<IOptionsMonitor<Microsoft.AspNetCore.Authentication.Cookies.CookieAuthenticationOptions>>()
