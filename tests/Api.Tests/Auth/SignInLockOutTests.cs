@@ -158,6 +158,33 @@ public class SignInLockOutTests
     }
 
     [Fact]
+    public async Task An_admin_whose_only_way_in_is_the_current_link_cannot_replace_or_clear_the_issuer_or_clear_the_client_id()
+    {
+        await using var app = AuthApp.Start();
+        var first = app.Client();
+        await AuthApp.SetUpAdminAsync(first);
+        await ConfigureOidcAsync(app);
+        // A second admin with no password, who signs in only through single sign-on.
+        var created = await PostJson(first, "/api/users", new { username = "sso.admin", displayName = "SSO Admin", isAdmin = true });
+        var ssoAdminId = (await created.Content.ReadFromJsonAsync<UserEndpoints.UserResponse>())!.Id;
+        await LinkDirectlyAsync(app, ssoAdminId, StubProvider.Issuer, "sso-admin-subject");
+        var ssoAdmin = app.Client();
+        Assert.Equal(HttpStatusCode.Redirect, (await app.RoundTripAsync(ssoAdmin, "/api/auth/oidc/start", "sso-admin-subject")).StatusCode);
+
+        foreach (var oidc in new object[] { new { issuer = "https://second.example.test" }, new { issuer = (string?)null }, new { clientId = (string?)null } })
+        {
+            var response = await Put(ssoAdmin, new { oidc });
+            Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
+            Assert.Contains("Set a password", await response.Content.ReadAsStringAsync());
+        }
+        Assert.Equal(StubProvider.Issuer, app.Service<SignInSettingsService>().Current.Issuer.Value);
+
+        // An admin who also has a password may make the same change.
+        await LinkDirectlyAsync(app, await AdminIdAsync(first), StubProvider.Issuer, "first-admin-subject");
+        Assert.Equal(HttpStatusCode.OK, (await Put(first, new { currentPassword = AdminPassword, oidc = new { issuer = "https://second.example.test" } })).StatusCode);
+    }
+
+    [Fact]
     public async Task With_the_client_secret_set_by_the_environment_the_issuer_cannot_be_changed_in_the_app()
     {
         await using var app = AuthApp.Start(settings: ("OIDC_CLIENT_SECRET", "environment-secret"));

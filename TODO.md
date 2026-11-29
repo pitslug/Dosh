@@ -15,7 +15,6 @@ Open items found during the build that were not fixed in the slice that found th
 - The cookie's Secure flag depends on proxy trust being right; consider forcing it whenever OIDC is on. `src/Api/Auth/CookieSetup.cs:19`.
 - Sign-in keys are stored unencrypted with default file permissions under the data directory; anyone who can read them can forge a session. `src/Api/Auth/DataProtectionSetup.cs:24`.
 - Start-up does not fail when both sign-in methods are off. `src/Api/Auth`.
-- No test drives the real OIDC callback end to end; needs a stub provider. `tests/Api.Tests/Auth`.
 - Shared API helpers (`ApiProblem`, `ApiErrorFilter`, `PatchBody`, `CentsText`) live in `src/Api/Accounts`; move them to `src/Api/Infrastructure`.
 - Database atomicity of an ingest batch relies on a single `SaveChanges` and has no failure-injection test. `tests/Api.Tests/Ingest`.
 - Deployment note: if the app ever listens on a Unix socket, the forwarded-headers middleware trusts the first hop; only safe behind a proxy that appends the client address. `src/Api/Auth/ForwardedHeadersSetup.cs`.
@@ -41,3 +40,9 @@ Open items found during the build that were not fixed in the slice that found th
 - Balancing rows on card and loan accounts created before `IsBalancing` existed are not marked, and uncategorised cleared rows from before the category rule can still be reconciled. Backfill by memo and account kind. `src/Api/Accounts/Reconciler.cs`.
 - Paid-through is the latest settled occurrence, so once a later occurrence is paid an earlier unpaid one is forgotten. Track settled occurrences individually. `src/Api/Scheduled/Settlements.cs`.
 - A line item funds by its own priority; a parent category has none. Decide whether a parent should set a default for its items. **owner**
+- With the provider returning to the app by GET, the one-time code and state appear in reverse-proxy access logs; a code left unredeemed by a failed link stays valid for minutes. Consider form post with a SameSite=None correlation path for link mode. `src/Api/Auth/OidcSetup.cs:56`.
+- Discovery and key-set fetches made by the OIDC handler have only the framework's 10 MB cap, not the 64 KB cap the test call uses. `src/Api/Auth/OutboundHttp.cs`.
+- The issuer test call tells an admin whether a private host and port answer, so it can be used to scan the internal network. Rate limit it. `src/Api/Auth/SignInSettingsEndpoints.cs`.
+- A callback arriving in the moment after a settings save commits and before the new settings are swapped in still passes under the old ones. `src/Api/Auth/SignInSettingsService.cs`.
+- Single sign-on over plain HTTP fails silently because the browser drops the Secure correlation cookie; show a clear message. `src/Api/Auth`.
+- Document in `docs/DEPLOY.md`: the recovery file (`AUTH_RESET_ADMIN_PASSWORD_FILE`) and that anyone who can write to its path can become admin.
