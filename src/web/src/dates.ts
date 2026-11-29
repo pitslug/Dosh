@@ -46,6 +46,32 @@ export function monthName(month: IsoMonth): string {
 }
 export const weekdayPlural = (w: Weekday): string => WEEKDAY_PLURAL[w];
 
+/** "December 2026" from "2026-12" */
+export const monthTitle = (month: IsoMonth): string => `${monthName(month)} ${month.slice(0, 4)}`;
+
+/** The months the server accepts (SPEC 4.9 follow-up): 1900-01 to 2999-12. */
+export const FIRST_MONTH = '1900-01';
+export const LAST_MONTH = '2999-12';
+
+/** A yyyy-MM month moved by n months, kept within the months the server accepts. */
+export function addMonths(month: IsoMonth, n: number): IsoMonth {
+  const [y = 1970, m = 1] = month.split('-').map(Number);
+  const index = y * 12 + (m - 1) + n;
+  const out = `${String(Math.floor(index / 12)).padStart(4, '0')}-${String((index % 12) + 1).padStart(2, '0')}`;
+  return out < FIRST_MONTH ? FIRST_MONTH : out > LAST_MONTH ? LAST_MONTH : out;
+}
+
+/** A yyyy-MM month from a URL, or null if it is not one the server accepts. */
+export function parseMonthParam(value: string | null): IsoMonth | null {
+  if (!value || !/^\d{4}-(0[1-9]|1[0-2])$/.test(value)) return null;
+  return value >= FIRST_MONTH && value <= LAST_MONTH ? value : null;
+}
+
+export const WEEKDAYS: readonly Weekday[] = ['monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday'];
+export const WEEKDAY_NAME: Record<Weekday, string> = {
+  monday: 'Monday', tuesday: 'Tuesday', wednesday: 'Wednesday', thursday: 'Thursday', friday: 'Friday', saturday: 'Saturday', sunday: 'Sunday',
+};
+
 /** Monday of the week containing d. */
 export function startOfWeek(d: Date): Date {
   return addDays(d, -((d.getDay() + 6) % 7));

@@ -1,6 +1,6 @@
 import { useState } from 'react';
-import { api, ApiError } from '../../api';
-import type { BudgetCategory, IsoMonth } from '../../api/types';
+import { api, errorText } from '../../api';
+import type { BudgetCategory, IsoMonth, Mode, Scale } from '../../api/types';
 import { formatMoney, parseAmountEntry } from '../../money';
 import { useInvalidateMoney } from '../../queries';
 import { useToast } from '../../ui/Toast';
@@ -12,8 +12,8 @@ export interface Allocate {
   commit: (category: BudgetCategory, text: string) => void;
 }
 
-/** Saves a typed allocation ("+23.15", "-10", "450") for the month. */
-export function useAllocate(month: IsoMonth): Allocate {
+/** Saves a typed allocation ("+23.15", "-10", "450") for the month. Allocated is always the month's figure. */
+export function useAllocate(month: IsoMonth, scale: Scale, mode: Mode): Allocate {
   const [editing, setEditing] = useState<string | null>(null);
   const toast = useToast();
   const invalidate = useInvalidateMoney();
@@ -25,10 +25,10 @@ export function useAllocate(month: IsoMonth): Allocate {
     if (next === null) return toast('Could not read that amount');
     const delta = next - current;
     if (!delta) return;
-    api.setAllocation(month, c.id, next)
+    api.setAllocation(month, c.id, next, scale, mode)
       .then(() => invalidate())
       .then(() => toast(`${c.name}: ${delta > 0 ? 'added ' + formatMoney(delta) : 'took back ' + formatMoney(-delta)}, now ${formatMoney(next)}`))
-      .catch((e: unknown) => toast(e instanceof ApiError ? e.message : 'Could not save that. Try again.'));
+      .catch((e: unknown) => toast(errorText(e)));
   }
 
   return { editing, setEditing, commit };

@@ -3,11 +3,14 @@ import { cadenceText, dueText, whyText, type TextContext } from './text';
 import type { Account, BudgetCategory, Figures, ScheduledItem } from '../api/types';
 
 const fig = (over: Partial<Figures> = {}): Figures => ({
-  neededCents: 0, planCents: 0, allocatedCents: 0, activityCents: 0, availableCents: 0, underfundedCents: 0, fundedWeeks: null, status: 'covered', ...over,
+  neededCents: 0, monthNeededCents: 0, planCents: 0, allocatedCents: 0, activityCents: 0, availableCents: 0, underfundedCents: 0,
+  cashOverspentCents: 0, creditOverspentCents: 0, fundedWeeks: null, status: 'covered', ...over,
 });
-const cat = (over: Partial<BudgetCategory>): BudgetCategory => ({ id: 'c', name: 'C', kind: 'normal', need: null, dueDate: null, figures: fig(), items: [], ...over });
+const cat = (over: Partial<BudgetCategory>): BudgetCategory => ({
+  id: 'c', name: 'C', kind: 'normal', isHidden: false, need: null, dueDate: null, bill: null, figures: fig(), items: [], ...over,
+});
 const rates: ScheduledItem = {
-  id: 'si-rates', kind: 'bill', name: 'Council rates', amountCents: 114000, categoryId: 'rates', accountId: null, isActive: true, nextDue: '2027-02-15',
+  id: 'si-rates', kind: 'bill', name: 'Council rates', amountCents: 114000, categoryId: 'rates', accountId: null, startDate: '2026-08-15', isActive: true, nextDue: '2027-02-15',
   schedule: { pattern: 'monthlyOnDay', anchor: '2027-02-15', everyN: 6, dayOfMonth: 15, secondDayOfMonth: null, nth: null, weekday: null, offsetDays: 0, weekendRule: 'none' },
 };
 const acct = (over: Partial<Account>): Account => ({
@@ -25,9 +28,9 @@ const ctx: TextContext = {
 
 describe('cadenceText', () => {
   it('words each kind of need', () => {
-    expect(cadenceText(cat({ need: { kind: 'weekly', amountCents: 40000 } }), ctx)).toBe('$400 a week');
-    expect(cadenceText(cat({ need: { kind: 'monthly', amountCents: 15000 } }), ctx)).toBe('$150 a month');
-    expect(cadenceText(cat({ need: { kind: 'bill', scheduledItemId: 'si-rates' } }), ctx)).toBe('$1,140.00 every 6 months');
+    expect(cadenceText(cat({ need: { kind: 'weekly', amountCents: 40000, scheduledItemId: null } }), ctx)).toBe('$400 a week');
+    expect(cadenceText(cat({ need: { kind: 'monthly', amountCents: 15000, scheduledItemId: null } }), ctx)).toBe('$150 a month');
+    expect(cadenceText(cat({ need: { kind: 'bill', amountCents: 114000, scheduledItemId: 'si-rates' } }), ctx)).toBe('$1,140.00 every 6 months');
     expect(cadenceText(cat({ items: [cat({}), cat({}), cat({})] }), ctx)).toBe('3 line items');
     expect(cadenceText(cat({ kind: 'cardPayment' }), ctx)).toBe('Fills from card spending');
   });
@@ -39,12 +42,16 @@ describe('cadenceText', () => {
 
 describe('whyText', () => {
   it('explains a weekly need with this month and next month', () => {
-    expect(whyText(cat({ need: { kind: 'weekly', amountCents: 40000 } }), ctx, 160000))
+    expect(whyText(cat({ need: { kind: 'weekly', amountCents: 40000, scheduledItemId: null } }), ctx, 160000))
       .toBe('$400 a week × 4 Fridays in December = $1,600. January has 5 Fridays, so it will need $2,000.');
   });
   it('explains a bill that falls months away', () => {
-    const c = cat({ need: { kind: 'bill', scheduledItemId: 'si-rates' }, dueDate: '2027-02-15', figures: fig({ availableCents: 76000 }) });
+    const c = cat({ need: { kind: 'bill', amountCents: 114000, scheduledItemId: 'si-rates' }, dueDate: '2027-02-15', figures: fig({ availableCents: 76000 }) });
     expect(whyText(c, ctx, 19000)).toBe('$1,140.00 is due 15 February 2027. $760.00 is already set aside, so $190.00 a month gets it there on time.');
+  });
+  it('explains an overdue monthly bill from the server figures', () => {
+    const c = cat({ need: { kind: 'bill', amountCents: 6500, scheduledItemId: 'none' }, bill: { scheduledItemId: 'none', amountCents: 6500, nextDue: '2026-11-14', paidThrough: null } });
+    expect(whyText(c, ctx, 13000)).toBe('$65.00 was due 14 November 2026 and has not been paid, so December needs $130.00.');
   });
   it('explains a loan payment category from its account', () => {
     expect(whyText(cat({ id: 'homeloan', kind: 'loanPayment' }), ctx, 320000))

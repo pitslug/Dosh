@@ -14,9 +14,14 @@ export const L = {
   nextPay: 'Next pay',
   categories: 'Categories',
   category: 'Category',
+  uncategorised: 'Uncategorised',
+  pay: 'Pay',
+  lineItem: 'Line item',
+  group: 'Group',
 
   budget: 'Budget',
   accounts: 'Accounts',
+  settings: 'Settings',
   signOut: 'Sign out',
 
   now: 'Now',
@@ -72,3 +77,12 @@ export const ACCOUNT_KIND_OPTIONS = [
 export const LOAN_FREQUENCY_LABEL = { weekly: 'Weekly', fortnightly: 'Fortnightly', monthly: 'Monthly' } as const;
 
 export const COMING_LATER = 'Coming in a later version';
+
+/** Messages for the codes the server puts on /login?error= when single sign-on is refused (SPEC 4.1). */
+export const SIGN_IN_ERROR: Record<string, string> = {
+  oidc_no_account: 'Your single sign-on identity has no account here. Ask the administrator to add you.',
+  oidc_disabled: 'Your account here has been turned off. Ask the administrator.',
+  oidc_failed: 'Single sign-on did not complete. Try again.',
+  oidc_setup_required: 'This server has no account yet. Create the first one with a password before using single sign-on.',
+};
+export const SIGN_IN_ERROR_UNKNOWN = 'Signing in did not complete. Try again.';

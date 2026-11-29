@@ -4,12 +4,12 @@ import { useEffect, useRef, type KeyboardEvent, type ReactNode } from 'react';
  * A modal window over a veil. Escape or a click on the veil closes it, Tab
  * stays inside it, and focus goes back where it came from on close.
  */
-export function Dialog({ label, onClose, children }: { label: string; onClose: () => void; children: ReactNode }) {
+export function Dialog({ label, onClose, children, wide }: { label: string; onClose: () => void; children: ReactNode; wide?: boolean }) {
   const ref = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     const returnTo = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    ref.current?.querySelector<HTMLElement>('input, select, button')?.focus();
+    ref.current?.querySelector<HTMLElement>('input, select, textarea, button:not(:disabled)')?.focus();
     return () => returnTo?.focus();
   }, []);
 
@@ -26,7 +26,7 @@ export function Dialog({ label, onClose, children }: { label: string; onClose: (
 
   return (
     <div className="veil" onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }}>
-      <div className="dialog" role="dialog" aria-modal="true" aria-label={label} ref={ref} onKeyDown={onKeyDown}>
+      <div className={'dialog' + (wide ? ' wide' : '')} role="dialog" aria-modal="true" aria-label={label} ref={ref} onKeyDown={onKeyDown}>
         {children}
       </div>
     </div>

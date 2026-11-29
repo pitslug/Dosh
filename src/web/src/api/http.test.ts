@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { createHttpApi, safeReturnUrl, signInUrl } from './http';
+import { createHttpApi, problemMessage, safeReturnUrl, signInUrl } from './http';
 import { ApiError } from './api';
 
 function fakeFetch(status: number, body?: unknown) {
@@ -63,6 +63,38 @@ describe('http api client', () => {
   it('gives the OIDC start URL with an encoded return path', () => {
     expect(createHttpApi({ fetch: fakeFetch(200) }).oidcStartUrl('/accounts/a?x=1')).toBe('/api/auth/oidc/start?returnUrl=%2Faccounts%2Fa%3Fx%3D1');
   });
+
+  it('does not redirect when the session check on load finds no session', async () => {
+    const onUnauthorised = vi.fn();
+    const api = createHttpApi({ fetch: fakeFetch(401), onUnauthorised });
+    await expect(api.getMe()).rejects.toMatchObject({ status: 401 });
+    expect(onUnauthorised).not.toHaveBeenCalled();
+  });
+
+  it('passes scale and mode when allocating and funding, so the returned month matches the page', async () => {
+    const f = fakeFetch(200, {});
+    const api = createHttpApi({ fetch: f });
+    await api.setAllocation('2026-12', 'c1', 500, 'week', 'plan');
+    await api.fundUnderfunded('2026-12', undefined, 'month', 'now');
+    await api.categoryTransactions('c1', 5);
+    expect(f.mock.calls[0]?.[0]).toBe('/api/budget/2026-12/categories/c1?scale=week&mode=plan');
+    expect(f.mock.calls[0]?.[1]?.body).toBe(JSON.stringify({ allocatedCents: 500 }));
+    expect(f.mock.calls[1]?.[0]).toBe('/api/budget/2026-12/fund-underfunded?scale=month&mode=now');
+    expect(f.mock.calls[2]?.[0]).toBe('/api/categories/c1/transactions?limit=5');
+  });
+
+  it('says try again shortly on a 429 with no detail', async () => {
+    const api = createHttpApi({ fetch: fakeFetch(429) });
+    await expect(api.login({ username: 'a', password: 'b' })).rejects.toMatchObject({ status: 429, message: 'Too many requests. Try again shortly.' });
+  });
+});
+
+describe('problemMessage', () => {
+  it('prefers the detail, then the title', () => {
+    expect(problemMessage(409, { title: 'T', detail: 'D' })).toBe('D');
+    expect(problemMessage(409, { title: 'T' })).toBe('T');
+    expect(problemMessage(500, null)).toBe('The server answered 500.');
+  });
 });
 
 describe('safeReturnUrl', () => {
@@ -76,10 +108,10 @@ describe('safeReturnUrl', () => {
 
 describe('signInUrl', () => {
   it('remembers where the user was', () => {
-    expect(signInUrl({ pathname: '/accounts/everyday', search: '' })).toBe('/sign-in?returnUrl=%2Faccounts%2Feveryday');
+    expect(signInUrl({ pathname: '/accounts/everyday', search: '' })).toBe('/login?returnUrl=%2Faccounts%2Feveryday');
   });
   it('does not add a return path for the home page or the sign-in page itself', () => {
-    expect(signInUrl({ pathname: '/', search: '' })).toBe('/sign-in');
-    expect(signInUrl({ pathname: '/sign-in', search: '?returnUrl=%2Fbudget' })).toBe('/sign-in?returnUrl=%2Fbudget');
+    expect(signInUrl({ pathname: '/', search: '' })).toBe('/login');
+    expect(signInUrl({ pathname: '/login', search: '?error=oidc_failed' })).toBe('/login?error=oidc_failed');
   });
 });

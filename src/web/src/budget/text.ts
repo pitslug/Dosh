@@ -13,19 +13,19 @@ export interface TextContext {
 }
 
 const billOf = (c: BudgetCategory, ctx: TextContext): ScheduledItem | undefined =>
-  c.need?.kind === 'bill' ? ctx.scheduled.get(c.need.scheduledItemId) : undefined;
+  c.need?.kind === 'bill' && c.need.scheduledItemId ? ctx.scheduled.get(c.need.scheduledItemId) : undefined;
 
 const PERIODS_A_YEAR = { weekly: 52, fortnightly: 26, monthly: 12 } as const;
 
 /** "$400 a week", "$420.00 every 3 months", "4 line items". */
 export function cadenceText(c: BudgetCategory, ctx: TextContext): string {
-  if (c.items.length) return `${c.items.length} line items`;
+  if (c.items.length) return c.items.length === 1 ? '1 line item' : `${c.items.length} line items`;
   const need = c.need;
   if (!need) return c.kind === 'cardPayment' ? 'Fills from card spending' : 'No need set';
   if (need.kind === 'weekly') return `${formatMoney(need.amountCents, true)} a week`;
   if (need.kind === 'monthly') return `${formatMoney(need.amountCents, true)} a month`;
   const bill = billOf(c, ctx);
-  return bill ? `${formatMoney(bill.amountCents)} ${scheduleText(bill)}` : 'Bill';
+  return bill ? `${formatMoney(need.amountCents)} ${scheduleText(bill)}` : `${formatMoney(need.amountCents)} bill`;
 }
 
 /** "Due Mon 22 Dec", or nothing. */
@@ -56,7 +56,7 @@ export function whyText(c: BudgetCategory, ctx: TextContext, monthNeededCents: C
     const ownerText = owner ? `Owned by the ${owner.name} account.` : 'Owned by its account.';
     if (c.kind === 'cardPayment') return `${ownerText} Fills itself when you spend on the card from a funded category.`;
     const loan = owner?.loan;
-    if (!owner || !loan) return ownerText;
+    if (!owner || !loan || loan.rateBasisPoints === null) return ownerText;
     const offset = loan.offsetAccountId ? ctx.accounts.find((a) => a.id === loan.offsetAccountId) : undefined;
     const owing = -owner.balanceCents - Math.max(0, offset?.balanceCents ?? 0);
     const split = splitRepayment(owing, loan.rateBasisPoints, PERIODS_A_YEAR[loan.frequency], loan.repaymentCents);
@@ -75,10 +75,12 @@ export function whyText(c: BudgetCategory, ctx: TextContext, monthNeededCents: C
   if (need.kind === 'monthly') return `A flat ${formatMoney(need.amountCents, true)} every month.`;
 
   const bill = billOf(c, ctx);
-  if (!bill) return 'A bill.';
-  const everyN = bill.schedule.pattern === 'everyNWeeks' ? 0 : bill.schedule.everyN ?? 1;
-  if (everyN > 1 && c.dueDate) {
-    return `${formatMoney(bill.amountCents)} is due ${longDate(c.dueDate)}. ${formatMoney(Math.max(0, c.figures.availableCents))} is already set aside, so ${formatMoney(monthNeededCents)} a month gets it there on time.`;
+  const amount = need.amountCents;
+  const due = c.bill?.nextDue ?? c.dueDate;
+  const everyN = !bill || bill.schedule.pattern === 'everyNWeeks' || bill.schedule.pattern === 'twiceMonthly' ? 0 : bill.schedule.everyN ?? 1;
+  if (everyN > 1 && due) {
+    return `${formatMoney(amount)} is due ${longDate(due)}. ${formatMoney(Math.max(0, c.figures.availableCents))} is already set aside, so ${formatMoney(monthNeededCents)} a month gets it there on time.`;
   }
-  return `One payment of ${formatMoney(bill.amountCents)} falls in ${month}.`;
+  if (due && due.slice(0, 7) < ctx.month) return `${formatMoney(amount)} was due ${longDate(due)} and has not been paid, so ${month} needs ${formatMoney(monthNeededCents)}.`;
+  return `${formatMoney(monthNeededCents)} of ${formatMoney(amount)} payments ${monthNeededCents === amount ? 'falls' : 'is still needed'} in ${month}.`;
 }

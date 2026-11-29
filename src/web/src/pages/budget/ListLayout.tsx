@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react';
-import type { BudgetCategory, BudgetMonth, Figures, ScheduledItem } from '../../api/types';
-import { planPayCents, shareOfPay } from '../../budget/logic';
+import type { BudgetCategory, BudgetMonth, Figures } from '../../api/types';
+import { shareOfPay } from '../../budget/logic';
 import { cadenceText, dueText, type TextContext } from '../../budget/text';
 import { L } from '../../labels';
 import { formatMoney } from '../../money';
@@ -55,7 +55,7 @@ function Row({ c, child, view, ctx, payCents, selectedId, onSelect, collapsed, o
           <small>{cadenceText(c, ctx)}{due ? ', ' + due.charAt(0).toLowerCase() + due.slice(1) : ''}</small>
         </td>
         <FigureCells f={f} view={view} payCents={payCents}
-          allocCell={<AllocCell category={c} where="row" allocate={allocate} editable={view.scale === 'month'} />} />
+          allocCell={<AllocCell category={c} where="row" allocate={allocate} />} />
         <td className="num"><span className={'pill ' + PILL[f.status]}>{formatMoney(f.availableCents)}</span></td>
       </tr>
       {open && c.items.map((item) => (
@@ -66,10 +66,12 @@ function Row({ c, child, view, ctx, payCents, selectedId, onSelect, collapsed, o
   );
 }
 
-export function ListLayout(props: Omit<RowProps, 'c' | 'child' | 'payCents'> & { data: BudgetMonth; scheduledItems: ScheduledItem[] }) {
-  const { data, view, scheduledItems } = props;
-  const payCents = planPayCents(scheduledItems, view.scale);
+/** The List layout. `data.groups` should already have hidden categories taken out. */
+export function ListLayout(props: Omit<RowProps, 'c' | 'child' | 'payCents'> & { data: BudgetMonth; onManage: () => void }) {
+  const { data, view, onManage } = props;
+  const payCents = data.planPayCents;
   const per = view.scale;
+  const empty = data.groups.every((g) => g.categories.length === 0);
   return (
     <section className="pane" style={{ overflow: 'auto' }} aria-label={L.categories}>
       <table>
@@ -84,11 +86,19 @@ export function ListLayout(props: Omit<RowProps, 'c' | 'child' | 'payCents'> & {
           </tr>
         </thead>
         <tbody>
-          {data.groups.map((g) => (
+          {data.groups.filter((g) => g.categories.length > 0).map((g) => (
             <GroupRows key={g.id} {...props} payCents={payCents} name={g.name} totals={g.totals} categories={g.categories} />
           ))}
         </tbody>
       </table>
+      {empty && (
+        <div className="pad">
+          <p>Nothing to budget yet. Add a group, such as Bills or Living, then the categories money goes to.</p>
+        </div>
+      )}
+      <div className="listfoot">
+        <button type="button" className="btn ghost" onClick={onManage}>{empty ? 'Add groups and categories' : 'Edit categories'}</button>
+      </div>
     </section>
   );
 }

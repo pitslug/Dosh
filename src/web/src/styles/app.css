@@ -17,3 +17,50 @@
 /* Table rows are focusable for the keyboard. */
 tr.row:focus-visible td { background: var(--mode-bg); }
 tr.row:focus-visible { outline: 3px solid var(--mode); outline-offset: -3px; }
+
+/* Month navigation sits beside the scale toggle, in the same segmented style. */
+.seg.monthnav { align-items: center; }
+.seg.monthnav .m { padding: 6px 10px; font-weight: 600; min-width: 9.5em; text-align: center; }
+.seg.monthnav button[aria-label] { font-size: 17px; line-height: 1; padding: 5px 10px; }
+
+/* Budget list: a footer under the table, empty state, explain panel extras. */
+.listfoot { padding: 10px 12px; border-top: 1px solid var(--line); }
+.minihead { font-size: 14px; margin-top: 14px; }
+.mini a { text-decoration: none; } .mini a:hover { text-decoration: underline; }
+.pos { color: var(--ok); }
+.fact a { display: block; font-size: 13px; color: var(--muted); }
+
+/* Plain dialogs for categories, needs, pay and settings, built on the add-account dialog. */
+.dialog.wide { width: min(760px, 100%); }
+.dialog h3 { font: 700 16px var(--display); margin: 0; }
+.err { margin: 0; background: var(--over-bg); color: var(--over); padding: 8px 10px; border-radius: 8px; font-size: 14px; }
+.check { display: flex; gap: 8px; align-items: center; font-size: 14px; }
+.preview { display: grid; gap: 2px; padding: 8px 10px; border: 1px dashed var(--line); border-radius: 8px; font-size: 14px; }
+.subform { display: grid; gap: 12px; padding-top: 12px; border-top: 1px solid var(--line); }
+.btn.sm { padding: 3px 9px; font-size: 13px; font-weight: 500; }
+.acts { display: inline-flex; flex-wrap: wrap; gap: 4px; align-items: center; margin-left: auto; }
+.acts [role="alert"] { font-size: 13.5px; margin-right: 4px; }
+.mgroup { border: 1px solid var(--line); border-radius: 10px; padding: 6px 10px 10px; }
+.mgroup ul { list-style: none; margin: 0; padding: 0; }
+.mrow { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; padding: 6px 0; border-bottom: 1px solid var(--line); }
+.mrow.head { font: 700 15px var(--display); }
+.mrow.child { padding-left: 24px; }
+.mrow.hidden .mname { color: var(--muted); text-decoration: line-through; }
+.mname { display: inline-flex; gap: 6px; align-items: center; }
+.mname input, .addline input, .valform input { font: 500 15px var(--body); padding: 5px 8px; border: 1px solid var(--line); border-radius: 8px; background: #fff; }
+.addline { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 8px; }
+.addline input { flex: 1; min-width: 180px; }
+.mlist { list-style: none; margin: 0; padding: 0; }
+.mlist li { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; padding: 8px 0; border-bottom: 1px solid var(--line); }
+.mlist li small { display: block; }
+@media (max-width: 760px) { .dialog .two { grid-template-columns: minmax(0, 1fr); } }
+
+/* Register: editing a row in place, and the unlock confirm. */
+.reg tr.editing td { background: var(--now-bg); vertical-align: top; }
+.reg tr.editing input, .reg tr.editing select { width: 100%; padding: 4px 6px; border: 1px solid var(--now); border-radius: 4px; background: #fff; font-size: 13.5px; }
+.reg tr.editing .rowacts { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+.reg tr.editing .btn { padding: 3px 10px; font-size: 13px; }
+.reg tr.unlock td { background: var(--short-bg); color: #6b4406; }
+.reg .rowedit { border: 0; background: none; color: var(--muted); padding: 0 4px; font-size: 12.5px; text-decoration: underline; }
+.valform { display: flex; flex-wrap: wrap; gap: 8px; align-items: flex-end; margin-top: 12px; }
+.valform label { display: grid; gap: 4px; font-size: 13px; color: var(--muted); }

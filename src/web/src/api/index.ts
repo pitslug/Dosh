@@ -9,5 +9,5 @@ const toSignIn = () => window.location.assign(signInUrl(window.location));
 
 export const api: Api = useFixtures ? createFixtureApi({ onUnauthorised: toSignIn }) : createHttpApi({ onUnauthorised: toSignIn });
 
-export { ApiError } from './api';
+export { ApiError, errorText } from './api';
 export type { Api } from './api';

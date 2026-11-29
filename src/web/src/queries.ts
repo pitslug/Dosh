@@ -9,10 +9,15 @@ export const keys = {
   accounts: ['accounts'] as const,
   categories: ['categories'] as const,
   scheduled: ['scheduled-items'] as const,
+  settings: ['settings'] as const,
+  users: ['users'] as const,
   budget: (month: IsoMonth, scale: Scale, mode: Mode) => ['budget', month, scale, mode] as const,
   budgetAll: ['budget'] as const,
   register: (accountId: string, q: RegisterQuery) => ['register', accountId, q] as const,
   registerAll: ['register'] as const,
+  categoryTransactions: (id: string) => ['category-transactions', id] as const,
+  categoryTransactionsAll: ['category-transactions'] as const,
+  valuations: (accountId: string) => ['valuations', accountId] as const,
 };
 
 export const useAuthConfig = () => useQuery({ queryKey: keys.authConfig, queryFn: () => api.getAuthConfig(), staleTime: Infinity });
@@ -20,18 +25,35 @@ export const useMe = () => useQuery({ queryKey: keys.me, queryFn: () => api.getM
 export const useAccounts = () => useQuery({ queryKey: keys.accounts, queryFn: () => api.listAccounts() });
 export const useCategories = () => useQuery({ queryKey: keys.categories, queryFn: () => api.listCategories() });
 export const useScheduledItems = () => useQuery({ queryKey: keys.scheduled, queryFn: () => api.listScheduledItems() });
+export const useSettings = () => useQuery({ queryKey: keys.settings, queryFn: () => api.getSettings() });
 export const useBudget = (month: IsoMonth, scale: Scale, mode: Mode) =>
   useQuery({ queryKey: keys.budget(month, scale, mode), queryFn: () => api.getBudget(month, scale, mode), placeholderData: (prev) => prev });
 export const useRegister = (accountId: string, q: RegisterQuery) =>
   useQuery({ queryKey: keys.register(accountId, q), queryFn: () => api.getRegister(accountId, q), placeholderData: (prev) => prev });
+export const useCategoryTransactions = (id: string) =>
+  useQuery({ queryKey: keys.categoryTransactions(id), queryFn: () => api.categoryTransactions(id, 5) });
+export const useValuations = (accountId: string) =>
+  useQuery({ queryKey: keys.valuations(accountId), queryFn: () => api.listValuations(accountId) });
 
-/** After a change to money: balances, the register and the budget may all move. */
+/** After a change to money: balances, the register, the budget and category spending may all move. */
 export function useInvalidateMoney() {
   const qc = useQueryClient();
   return () => Promise.all([
     qc.invalidateQueries({ queryKey: keys.accounts }),
     qc.invalidateQueries({ queryKey: keys.registerAll }),
     qc.invalidateQueries({ queryKey: keys.budgetAll }),
+    qc.invalidateQueries({ queryKey: keys.categoryTransactionsAll }),
+  ]);
+}
+
+/** After a change to categories, needs, bills or pay: the tree, the items and every budget figure. */
+export function useInvalidatePlan() {
+  const qc = useQueryClient();
+  return () => Promise.all([
+    qc.invalidateQueries({ queryKey: keys.categories }),
+    qc.invalidateQueries({ queryKey: keys.scheduled }),
+    qc.invalidateQueries({ queryKey: keys.budgetAll }),
+    qc.invalidateQueries({ queryKey: keys.registerAll }),
   ]);
 }
 

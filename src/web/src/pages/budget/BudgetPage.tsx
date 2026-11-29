@@ -1,7 +1,9 @@
 import { useMemo, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
+import type { IsoMonth } from '../../api/types';
 import { today } from '../../clock';
-import { toIsoMonth } from '../../dates';
-import { findCategory, leaves } from '../../budget/logic';
+import { parseMonthParam, toIsoMonth } from '../../dates';
+import { findCategory, leaves, visibleGroups } from '../../budget/logic';
 import type { TextContext } from '../../budget/text';
 import { useAccounts, useBudget, useScheduledItems } from '../../queries';
 import { useBodyClass } from '../../ui/useBodyClass';
@@ -9,49 +11,62 @@ import { Headline } from './Headline';
 import { ModeBar } from './ModeBar';
 import { ListLayout } from './ListLayout';
 import { ExplainPanel } from './ExplainPanel';
+import { CategoryManager } from './CategoryManager';
+import { NeedDialog } from './NeedDialog';
+import { PayDialog } from './PayDialog';
 import { useAllocate } from './useAllocate';
 import { useBudgetView } from './useBudgetView';
+
+type Open = { kind: 'categories' } | { kind: 'need'; categoryId: string } | { kind: 'pay' } | null;
 
 export function BudgetPage() {
   const [view, setView] = useBudgetView();
   useBodyClass('plan', view.mode === 'plan');
-  const month = toIsoMonth(today());
+  const [params, setParams] = useSearchParams();
+  const currentMonth = toIsoMonth(today());
+  const month = parseMonthParam(params.get('month')) ?? currentMonth;
+  const setMonth = (m: IsoMonth) => setParams(m === currentMonth ? {} : { month: m }, { replace: true });
   const budget = useBudget(month, view.scale, view.mode);
-  // Month-scale Now figures: the explain panel's "in December" lines and the
-  // Underfunded total are month figures whatever scale is showing.
-  const monthBudget = useBudget(month, 'month', 'now');
   const { data: scheduledItems = [] } = useScheduledItems();
   const { data: accounts = [] } = useAccounts();
   const [selected, setSelected] = useState<string | null>(null);
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
-  const allocate = useAllocate(month);
+  const [open, setOpen] = useState<Open>(null);
+  const allocate = useAllocate(month, view.scale, view.mode);
 
   const data = budget.data;
+  const shown = useMemo(() => (data ? { ...data, groups: visibleGroups(data.groups) } : undefined), [data]);
   const ctx: TextContext | null = useMemo(() => data ? {
-    month, weeksInMonth: data.weeksInMonth, weekCountWeekday: data.weekCountWeekday,
+    month: data.month, weeksInMonth: data.weeksInMonth, weekCountWeekday: data.weekCountWeekday,
     scheduled: new Map(scheduledItems.map((s) => [s.id, s])), accounts,
-  } : null, [data, month, scheduledItems, accounts]);
+  } : null, [data, scheduledItems, accounts]);
 
   if (budget.error) return <div className="col"><p className="pane pad" role="alert">{budget.error.message}</p></div>;
-  if (!data || !ctx) return <div className="col" aria-busy="true" />;
+  if (!shown || !ctx) return <div className="col" aria-busy="true" />;
 
-  const all = leaves(data.groups);
-  const selectedId = selected ?? (all.find((c) => c.need?.kind === 'weekly') ?? all[0])?.id ?? null;
-  const selectedCat = selectedId ? findCategory(data.groups, selectedId) : undefined;
-  const monthCat = selectedId && monthBudget.data ? findCategory(monthBudget.data.groups, selectedId) : undefined;
+  const all = leaves(shown.groups);
+  const selectedId = (selected && findCategory(shown.groups, selected) ? selected : null) ?? (all.find((c) => c.need?.kind === 'weekly') ?? all[0])?.id ?? null;
+  const selectedCat = selectedId ? findCategory(shown.groups, selectedId) : undefined;
   const toggle = (id: string) => setCollapsed((s) => { const n = new Set(s); if (n.has(id)) n.delete(id); else n.add(id); return n; });
+  const needCategory = open?.kind === 'need' && data ? findCategory(data.groups, open.categoryId) : undefined;
 
   return (
     <div className="col">
-      <Headline data={data} monthData={monthBudget.data} view={view} onView={setView} />
-      <ModeBar data={data} view={view} scheduledItems={scheduledItems} />
+      <Headline data={shown} view={view} onView={setView} currentMonth={currentMonth} onMonth={setMonth} onPay={() => setOpen({ kind: 'pay' })} />
+      <ModeBar data={shown} view={view} />
       <div className="inner">
         {view.layout === 'list' && (
-          <ListLayout data={data} view={view} ctx={ctx} selectedId={selectedId} onSelect={setSelected}
-            collapsed={collapsed} onToggle={toggle} allocate={allocate} scheduledItems={scheduledItems} />
+          <ListLayout data={shown} view={view} ctx={ctx} selectedId={selectedId} onSelect={setSelected}
+            collapsed={collapsed} onToggle={toggle} allocate={allocate} onManage={() => setOpen({ kind: 'categories' })} />
         )}
-        {selectedCat && <ExplainPanel category={selectedCat} monthCategory={monthCat} data={data} view={view} ctx={ctx} allocate={allocate} />}
+        {selectedCat && (
+          <ExplainPanel category={selectedCat} data={shown} view={view} ctx={ctx} allocate={allocate}
+            onEditNeed={() => setOpen({ kind: 'need', categoryId: selectedCat.id })} />
+        )}
       </div>
+      {open?.kind === 'categories' && <CategoryManager onClose={() => setOpen(null)} />}
+      {needCategory && <NeedDialog category={needCategory} onClose={() => setOpen(null)} />}
+      {open?.kind === 'pay' && <PayDialog onClose={() => setOpen(null)} />}
     </div>
   );
 }

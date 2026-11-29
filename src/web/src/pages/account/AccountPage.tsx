@@ -1,28 +1,50 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
-import { Navigate, useParams } from 'react-router-dom';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { Navigate, useParams, useSearchParams } from 'react-router-dom';
+import { useQueries } from '@tanstack/react-query';
+import { api } from '../../api';
 import type { Account, Transaction } from '../../api/types';
 import { today } from '../../clock';
 import { rangeDates } from '../../dates';
 import { COMING_LATER, L } from '../../labels';
-import { formatMoney } from '../../money';
+import { entryOptions } from '../../register/entry';
 import { expectedId, isTodo, matchesSearch, needsCategory, projectExpected, rangeBetween } from '../../register/logic';
-import { useAccounts, useCategories, useRegister, useScheduledItems } from '../../queries';
+import { keys, useAccounts, useCategories, useRegister, useScheduledItems } from '../../queries';
 import { useToast } from '../../ui/Toast';
 import { AccountHeader } from './AccountHeader';
-import { AddRow } from './AddRow';
+import { EntryRow } from './EntryRow';
 import { categoryOptions } from './categoryOptions';
 import { ReconcilePanel, type ReconcileStep } from './ReconcilePanel';
-import { ExpectedRowView, KeysLegend, TransactionRow } from './RegisterRows';
+import { ExpectedRowView, KeysLegend, TransactionRow, UnlockRow } from './RegisterRows';
 import { SelectionBar } from './SelectionBar';
+import { TrackingAccount } from './TrackingAccount';
 import { useRegisterActions } from './useRegisterActions';
 import { useRegisterView } from './useRegisterView';
 
-/** /accounts goes to the first open account in the budget. */
+const inBudget = (a: Account) => !a.isClosed && (a.group === 'cash' || a.group === 'credit');
+
+/**
+ * /accounts goes to the first open account in the budget. With ?todo=1 (the
+ * budget's Uncategorised link) it goes to the first account holding a
+ * transaction that needs a category, showing only those. The API has no
+ * cross-account query for that, so each budget account's register is read.
+ */
 export function FirstAccountRedirect() {
   const { data: accounts } = useAccounts();
+  const [params] = useSearchParams();
+  const todo = params.get('todo') === '1';
+  const candidates = todo ? (accounts ?? []).filter(inBudget) : [];
+  const registers = useQueries({
+    queries: candidates.map((a) => ({ queryKey: keys.register(a.id, { includeReconciled: false }), queryFn: () => api.getRegister(a.id, { includeReconciled: false }) })),
+  });
   if (!accounts) return <div className="col" aria-busy="true" />;
   const first = accounts.find((a) => !a.isClosed && a.group !== 'tracking') ?? accounts[0];
   if (!first) return <div className="col"><p className="pane pad">No accounts yet. Add one from the side panel.</p></div>;
+  if (todo) {
+    if (registers.some((r) => r.isPending)) return <div className="col" aria-busy="true" />;
+    const at = registers.findIndex((r) => r.data?.transactions.some(needsCategory));
+    const target = candidates[at] ?? first;
+    return <Navigate to={`/accounts/${encodeURIComponent(target.id)}${at >= 0 ? '?todo=1' : ''}`} replace />;
+  }
   return <Navigate to={`/accounts/${encodeURIComponent(first.id)}`} replace />;
 }
 
@@ -32,27 +54,16 @@ export function AccountPage() {
   const account = accounts?.find((a) => a.id === accountId);
   if (!accounts) return <div className="col" aria-busy="true" />;
   if (!account) return <div className="col"><p className="pane pad" role="alert">There is no such account.</p></div>;
-  if (account.group === 'tracking') return <TrackingAccount account={account} />;
+  if (account.group === 'tracking') return <TrackingAccount key={account.id} account={account} />;
   // Keyed by account so selection, search and reconcile start fresh on each account.
   return <Register key={account.id} account={account} accounts={accounts} />;
-}
-
-function TrackingAccount({ account }: { account: Account }) {
-  return (
-    <div className="col">
-      <header className="acct-head">
-        <div className="titlerow"><div><h1>{account.name}</h1><small>Tracking account. It is never part of the budget.</small></div></div>
-        <div className="sum"><div className="fact"><span>Value</span><b>{formatMoney(account.balanceCents)}</b></div></div>
-      </header>
-      <section className="pane pad"><p>Valuations are kept here. Adding a new valuation is {COMING_LATER.toLowerCase()}.</p></section>
-    </div>
-  );
 }
 
 const isTyping = (el: EventTarget | null) => el instanceof HTMLElement && (el.matches('input, select, textarea') || el.isContentEditable);
 
 function Register({ account, accounts }: { account: Account; accounts: Account[] }) {
   const [view, setView] = useRegisterView(account.id);
+  const [params] = useSearchParams();
   const query = useMemo(() => ({ ...rangeDates(view.range, today(), { from: view.from, to: view.to }), includeReconciled: view.showRec }),
     [view.range, view.from, view.to, view.showRec]);
   const register = useRegister(account.id, query);
@@ -62,8 +73,10 @@ function Register({ account, accounts }: { account: Account; accounts: Account[]
   const toast = useToast();
 
   const [search, setSearch] = useState('');
-  const [onlyTodo, setOnlyTodo] = useState(false);
+  const [onlyTodo, setOnlyTodo] = useState(params.get('todo') === '1');
   const [adding, setAdding] = useState(false);
+  const [editing, setEditing] = useState<string | null>(null);
+  const [unlocking, setUnlocking] = useState<string | null>(null);
   const [filterOpen, setFilterOpen] = useState(false);
   const [rec, setRec] = useState<ReconcileStep | null>(null);
   const [cur, setCur] = useState<string | null>(null);
@@ -73,8 +86,9 @@ function Register({ account, accounts }: { account: Account; accounts: Account[]
   const scrollRef = useRef<HTMLDivElement>(null);
 
   const categories = useMemo(() => categoryOptions(categoryGroups), [categoryGroups]);
+  const options = useMemo(() => entryOptions(categories, accounts, account.id), [categories, accounts, account.id]);
   const categoryName = (id: string | null) => (id ? categories.find((c) => c.value === id)?.label ?? '' : '');
-  const scheduled = useMemo(() => new Map(scheduledItems.map((s) => [s.id, s])), [scheduledItems]);
+  const itemName = (id: string) => scheduledItems.find((s) => s.id === id)?.name;
   const accountName = (id: string) => accounts.find((a) => a.id === id)?.name;
 
   const all = register.data?.transactions ?? [];
@@ -101,18 +115,31 @@ function Register({ account, accounts }: { account: Account; accounts: Account[]
     setLastPick(id);
   }
 
+  /** Editing a reconciled row asks first; anything else opens straight away. */
+  function edit(t: Transaction) {
+    setAdding(false);
+    if (t.state === 'reconciled') { setEditing(null); setUnlocking(t.id); }
+    else { setUnlocking(null); setEditing(t.id); }
+  }
+  async function unlockAndEdit(t: Transaction) {
+    const r = await actions.run(() => api.updateTransaction(t.id, { unlock: true }), () => 'Unlocked. It is cleared again.');
+    setUnlocking(null);
+    if (r) setEditing(t.id);
+  }
+
   // Keyboard shortcuts from the mock-up. Keys typed into a box are left alone.
-  const latest = useRef({ order, cur, picked, pickedRows, byId, pick, rec });
-  latest.current = { order, cur, picked, pickedRows, byId, pick, rec };
+  const latest = useRef({ order, cur, picked, pickedRows, byId, pick, rec, edit });
+  latest.current = { order, cur, picked, pickedRows, byId, pick, rec, edit };
   useEffect(() => {
     function onKey(e: KeyboardEvent) {
       const s = latest.current;
       if (e.key === 'Escape') {
         if (isTyping(e.target) && e.target !== searchRef.current) return;
-        setAdding(false); setSearch(''); setPicked(new Set());
+        setAdding(false); setEditing(null); setUnlocking(null); setSearch(''); setPicked(new Set());
         return;
       }
       if (isTyping(e.target) || document.querySelector('.veil')) return;
+      if (e.target instanceof HTMLButtonElement && (e.key === 'Enter' || e.key === ' ')) return;
       if (e.ctrlKey || e.metaKey || e.altKey) {
         const k = e.key.toLowerCase();
         if (k === 'z' || k === 'y') { e.preventDefault(); toast(`Undo and redo are ${COMING_LATER.toLowerCase()}`); }
@@ -125,7 +152,8 @@ function Register({ account, accounts }: { account: Account; accounts: Account[]
       else if (e.key === ' ') { const t = s.byId(s.cur); if (t) s.pick(t.id, e.shiftKey); }
       else if (k === 'a') { const list = s.pickedRows.length ? s.pickedRows : [s.byId(s.cur)].filter((t): t is Transaction => !!t); actions.approve(list); }
       else if (k === 'c') { const t = s.byId(s.cur); if (t) actions.toggle(t); }
-      else if (k === 'n') setAdding(true);
+      else if (k === 'e' || e.key === 'Enter') { const t = s.byId(s.cur); if (t) s.edit(t); else return; }
+      else if (k === 'n') { setEditing(null); setAdding(true); }
       else if (k === 'r') setRec((r) => r ?? 'ask');
       else if (e.key === '/') searchRef.current?.focus();
       else return;
@@ -144,7 +172,7 @@ function Register({ account, accounts }: { account: Account; accounts: Account[]
   return (
     <div className="col">
       <AccountHeader account={account} view={view} onView={setView} query={search} onQuery={setSearch} searchRef={searchRef}
-        onAdd={() => setAdding(true)} onReconcile={() => setRec('ask')} filterOpen={filterOpen} setFilterOpen={setFilterOpen} />
+        onAdd={() => { setEditing(null); setAdding(true); }} onReconcile={() => setRec('ask')} filterOpen={filterOpen} setFilterOpen={setFilterOpen} />
       <ReconcilePanel account={account} step={rec} setStep={setRec} unclearedCount={all.filter((t) => t.state === 'uncleared').length} />
       <section className="pane reg" aria-label="Transactions">
         <TodoBanner toApprove={toApprove} toCategorise={toCategorise} onlyTodo={onlyTodo} onToggle={() => setOnlyTodo(!onlyTodo)} />
@@ -162,17 +190,22 @@ function Register({ account, accounts }: { account: Account; accounts: Account[]
             </thead>
             <tbody>
               {adding && (
-                <AddRow accountId={account.id} categories={categories} actions={actions}
+                <EntryRow accountId={account.id} options={options} actions={actions}
                   onDone={(created) => { setAdding(false); if (created) setCur(created.id); }} />
               )}
               {expected.map((e) => (
                 <ExpectedRowView key={expectedId(e)} e={e} current={cur === expectedId(e)} categoryName={categoryName(e.categoryId)}
-                  item={scheduled.get(e.scheduledItemId)} onFocusRow={() => setCur(expectedId(e))} />
+                  onFocusRow={() => setCur(expectedId(e))} />
               ))}
-              {rows.map((t) => (
-                <TransactionRow key={t.id} t={t} current={cur === t.id} picked={picked.has(t.id)} accountName={accountName} categories={categories}
-                  onRow={() => setCur(t.id)} onPick={(shift) => pick(t.id, shift)} onTick={() => actions.toggle(t)}
-                  onCategory={(value, label) => actions.setCategory(t, value, label)} />
+              {rows.map((t) => editing === t.id ? (
+                <EntryRow key={t.id} accountId={account.id} options={options} actions={actions} transaction={t}
+                  onDone={() => { setEditing(null); setCur(t.id); }} />
+              ) : (
+                <RowWithUnlock key={t.id} unlocking={unlocking === t.id} onUnlock={() => void unlockAndEdit(t)} onKeep={() => setUnlocking(null)}>
+                  <TransactionRow t={t} current={cur === t.id} picked={picked.has(t.id)} accountName={accountName} itemName={itemName} categories={categories}
+                    onRow={() => setCur(t.id)} onPick={(shift) => pick(t.id, shift)} onTick={() => actions.toggle(t)}
+                    onCategory={(value, label) => actions.setCategory(t, value, label)} onEdit={() => edit(t)} />
+                </RowWithUnlock>
               ))}
             </tbody>
           </table>
@@ -183,6 +216,10 @@ function Register({ account, accounts }: { account: Account; accounts: Account[]
       </section>
     </div>
   );
+}
+
+function RowWithUnlock({ unlocking, onUnlock, onKeep, children }: { unlocking: boolean; onUnlock: () => void; onKeep: () => void; children: ReactNode }) {
+  return <>{children}{unlocking && <UnlockRow onUnlock={onUnlock} onKeep={onKeep} />}</>;
 }
 
 function TodoBanner({ toApprove, toCategorise, onlyTodo, onToggle }: { toApprove: number; toCategorise: number; onlyTodo: boolean; onToggle: () => void }) {

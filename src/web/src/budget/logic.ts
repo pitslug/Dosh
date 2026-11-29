@@ -1,12 +1,19 @@
 // Pure budget-page logic. Engine figures come from the API; this only adds up
 // and words what the page shows.
-import { countWeekday, parseIso } from '../dates';
 import { formatMoney } from '../money';
-import type { BudgetCategory, BudgetGroup, BudgetPay, Cents, Scale, ScheduledItem, Weekday } from '../api/types';
+import type { BudgetCategory, BudgetGroup, BudgetPay, Cents, ScheduledItem } from '../api/types';
 
 /** Leaf categories (the ones money is allocated to) in display order. */
 export function leaves(groups: BudgetGroup[]): BudgetCategory[] {
   return groups.flatMap((g) => g.categories.flatMap((c) => (c.items.length ? c.items : [c])));
+}
+
+/** The budget without hidden categories and line items (a hidden category hides its line items too). */
+export function visibleGroups(groups: BudgetGroup[]): BudgetGroup[] {
+  return groups.map((g) => ({
+    ...g,
+    categories: g.categories.filter((c) => !c.isHidden).map((c) => (c.items.length ? { ...c, items: c.items.filter((i) => !i.isHidden) } : c)),
+  }));
 }
 
 export function findCategory(groups: BudgetGroup[], id: string): BudgetCategory | undefined {
@@ -19,30 +26,21 @@ export function findCategory(groups: BudgetGroup[], id: string): BudgetCategory 
 }
 
 /**
- * The Underfunded headline: total still needed this month, and how much of it
- * Unallocated can cover. `groups` must be month-scale figures.
+ * The Underfunded headline: total still needed this month by the visible leaves
+ * (Fund underfunded skips hidden ones), and how much of it Unallocated can cover.
+ * `underfundedCents` is a month figure at every scale (SPEC 4.9).
  */
 export function underfundedSummary(groups: BudgetGroup[], unallocatedCents: Cents): { totalCents: Cents; canFundCents: Cents } {
-  const totalCents = leaves(groups).reduce((t, c) => t + Math.max(0, c.figures.underfundedCents), 0);
+  const totalCents = leaves(visibleGroups(groups)).reduce((t, c) => t + Math.max(0, c.figures.underfundedCents), 0);
   return { totalCents, canFundCents: Math.min(totalCents, Math.max(0, unallocatedCents)) };
 }
 
-/** Money can be allocated to a leaf. A payment category with no need fills itself and is not typed into. */
+/**
+ * Money can be allocated to any leaf, payment categories included: allocating to
+ * a card's payment category is how card debt from before the budget is paid down.
+ */
 export function canAllocate(c: BudgetCategory): boolean {
-  if (c.items.length) return false;
-  return !(c.kind !== 'normal' && c.need === null);
-}
-
-const DIVISOR: Record<Scale, bigint> = { week: 52n, fortnight: 26n, month: 12n, year: 1n };
-
-/** Occurrences a year of a schedule, as an exact fraction (SPEC 2.1). */
-export function occurrencesPerYear(item: ScheduledItem): { n: bigint; d: bigint } {
-  const every = BigInt(Math.max(1, item.schedule.everyN ?? 1));
-  switch (item.schedule.pattern) {
-    case 'everyNWeeks': return { n: 52n, d: every };
-    case 'twiceMonthly': return { n: 24n, d: 1n };
-    default: return { n: 12n, d: every };
-  }
+  return c.items.length === 0;
 }
 
 function divRound(num: bigint, den: bigint): bigint {
@@ -51,19 +49,6 @@ function divRound(num: bigint, den: bigint): bigint {
   let q = a / den;
   if ((a % den) * 2n >= den) q += 1n;
   return neg ? -q : q;
-}
-
-/**
- * Pay at the Plan scale: each active pay annualised then divided by 52, 26, 12
- * or 1, rounded half away from zero (SPEC 2.3, "Pay uses the same sum").
- */
-export function planPayCents(items: ScheduledItem[], scale: Scale): Cents {
-  return items
-    .filter((i) => i.kind === 'pay' && i.isActive)
-    .reduce((t, i) => {
-      const per = occurrencesPerYear(i);
-      return t + Number(divRound(BigInt(i.amountCents) * per.n, per.d * DIVISOR[scale]));
-    }, 0);
 }
 
 /** "12.3%", worked in integers. Empty when there is no pay to compare with. */
@@ -75,20 +60,13 @@ export function shareOfPay(planCents: Cents, payCents: Cents): string {
   return `${sign}${Math.floor(a / 10)}.${a % 10}%`;
 }
 
-/**
- * The pay the Now figures count weeks towards: the largest pay, the earliest if
- * two are equal. Weeks are counted as the budget's week-count weekday falling
- * from today up to (not including) the pay date.
- */
-export function weeksToMainPay(pays: BudgetPay[], today: Date, weekday: Weekday): { name: string; weeks: number } | null {
-  const main = [...pays].sort((a, b) => b.amountCents - a.amountCents || a.nextDate.localeCompare(b.nextDate))[0];
-  if (!main) return null;
-  return { name: main.name, weeks: countWeekday(today, parseIso(main.nextDate), weekday) };
+/** The soonest pay with a next date. */
+export function nextPay(pays: BudgetPay[]): (BudgetPay & { nextDate: string }) | undefined {
+  return pays.filter((p): p is BudgetPay & { nextDate: string } => p.nextDate !== null).sort((a, b) => a.nextDate.localeCompare(b.nextDate))[0];
 }
 
-export function nextPay(pays: BudgetPay[]): BudgetPay | undefined {
-  return [...pays].sort((a, b) => a.nextDate.localeCompare(b.nextDate))[0];
-}
+/** Uncategorised spending as a positive amount waiting for a category. The server reports the bucket's balance, negative when spent. */
+export const uncategorisedSpend = (uncategorisedCents: Cents): Cents => Math.max(0, -uncategorisedCents);
 
 /**
  * Interest and principal of one repayment (SPEC 2.5):
