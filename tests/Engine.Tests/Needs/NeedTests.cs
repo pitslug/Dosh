@@ -44,15 +44,15 @@ public class NeedTests
     public void Weekly_need_of_400_needs_1600_in_December_2026_and_2000_in_January_2027()
     {
         var need = new WeeklyNeed(Dollars(400));
-        Assert.Equal(Dollars(1600), need.NeededForMonth(Dec2026, Friday, Money.Zero));
-        Assert.Equal(Dollars(2000), need.NeededForMonth(Jan2027, Friday, Money.Zero));
+        Assert.Equal(Dollars(1600), need.NeededForMonth(Dec2026, Friday, Money.Zero, Money.Zero));
+        Assert.Equal(Dollars(2000), need.NeededForMonth(Jan2027, Friday, Money.Zero, Money.Zero));
     }
 
     [Fact]
     public void Weekly_and_monthly_needs_ignore_carry_over()
     {
-        Assert.Equal(Dollars(1600), new WeeklyNeed(Dollars(400)).NeededForMonth(Dec2026, Friday, Dollars(900)));
-        Assert.Equal(Dollars(250), new MonthlyNeed(Dollars(250)).NeededForMonth(Dec2026, Friday, Dollars(900)));
+        Assert.Equal(Dollars(1600), new WeeklyNeed(Dollars(400)).NeededForMonth(Dec2026, Friday, Dollars(900), Money.Zero));
+        Assert.Equal(Dollars(250), new MonthlyNeed(Dollars(250)).NeededForMonth(Dec2026, Friday, Dollars(900), Money.Zero));
     }
 
     [Fact]
@@ -78,7 +78,7 @@ public class NeedTests
         var carry = Money.Zero;
         for (int i = 0; i < 6; i++)
         {
-            var needed = bill.NeededForMonth(month, Friday, carry);
+            var needed = bill.NeededForMonth(month, Friday, carry, Money.Zero);
             Assert.Equal(Dollars(190), needed);
             carry += needed;
             month = month.Next;
@@ -91,15 +91,16 @@ public class NeedTests
     {
         var monthly = new Schedule(new MonthlyOnDay(14));
         // December's bill is not yet paid: the whole amount is needed.
-        Assert.Equal(Dollars(80), new BillNeed(Dollars(80), monthly, D(2026, 11, 14)).NeededForMonth(Dec2026, Friday, Money.Zero));
+        Assert.Equal(Dollars(80), new BillNeed(Dollars(80), monthly, D(2026, 11, 14)).NeededForMonth(Dec2026, Friday, Money.Zero, Money.Zero));
         // Paid on 14 December: December is done, January's bill spreads over December and January.
         var paid = new BillNeed(Dollars(80), monthly, D(2026, 12, 14));
-        Assert.Equal(Dollars(40), paid.NeededForMonth(Dec2026, Friday, Money.Zero));
-        Assert.Equal(Dollars(80), paid.NeededForMonth(Jan2027, Friday, Money.Zero));
+        Assert.Equal(Dollars(40), paid.NeededForMonth(Dec2026, Friday, Money.Zero, Money.Zero));
+        Assert.Equal(Dollars(80), paid.NeededForMonth(Jan2027, Friday, Money.Zero, Money.Zero));
 
-        // The six-monthly rates paid on the due date: the next due is August, seven months away inclusive.
+        // The six-monthly rates: 950.00 carried into February plus February's 190.00 paid the 1,140.00 on the
+        // 15th, so March starts with nothing carried. The next due is August, six months inclusive.
         var rates = new BillNeed(Dollars(1140), Rates(), D(2027, 2, 15));
-        Assert.Equal(Money.FromCents(2715), rates.NeededForMonth(new YearMonth(2027, 2), Friday, Dollars(950)));
+        Assert.Equal(Dollars(190), rates.NeededForMonth(new YearMonth(2027, 3), Friday, Money.Zero, Money.Zero));
     }
 
     [Fact]
@@ -108,9 +109,9 @@ public class NeedTests
         var monthly = new Schedule(new MonthlyOnDay(14));
         // January's 80.00 was paid in December, so paid-through is 14 January.
         var bill = new BillNeed(Dollars(80), monthly, D(2027, 1, 14));
-        Assert.Equal(Dollars(40), bill.NeededForMonth(Jan2027, Friday, Money.Zero));
+        Assert.Equal(Dollars(40), bill.NeededForMonth(Jan2027, Friday, Money.Zero, Money.Zero));
         // Seen from December, the next unpaid is February: three months inclusive, rounded up.
-        Assert.Equal(Money.FromCents(2667), bill.NeededForMonth(Dec2026, Friday, Money.Zero));
+        Assert.Equal(Money.FromCents(2667), bill.NeededForMonth(Dec2026, Friday, Money.Zero, Money.Zero));
     }
 
     [Fact]
@@ -118,13 +119,38 @@ public class NeedTests
     {
         var monthly = new Schedule(new MonthlyOnDay(14));
         var month = new YearMonth(2026, 11);
-        // October's bill not yet paid in November: both October and November are needed.
+        // October was allocated 80.00 but not paid, so 80.00 carries into November.
+        var carry = Dollars(80);
+        // Before October's bill is paid: October and November are both due, and the carry covers October.
         var before = new BillNeed(Dollars(80), monthly, D(2026, 9, 14));
-        Assert.Equal(Dollars(160), before.NeededForMonth(month, Friday, Money.Zero));
-        Assert.Equal(Dollars(100), before.NeededForMonth(month, Friday, Dollars(60)));
-        // October paid late in November: only November remains.
+        Assert.Equal(Dollars(80), before.NeededForMonth(month, Friday, carry, Money.Zero));
+        // October's bill paid on 5 November: the carry was spent on it, so November still needs 80.00.
         var after = new BillNeed(Dollars(80), monthly, D(2026, 10, 14));
-        Assert.Equal(Dollars(80), after.NeededForMonth(month, Friday, Money.Zero));
+        Assert.Equal(Dollars(80), after.NeededForMonth(month, Friday, carry, settledEarlier: Dollars(80)));
+        Assert.Equal(Dollars(80), after.Underfunded(month, Friday, carry, Dollars(80), allocatedInMonth: Money.Zero));
+    }
+
+    [Fact]
+    public void Settled_earlier_only_removes_carry_and_never_adds_to_the_need()
+    {
+        var after = new BillNeed(Dollars(80), new Schedule(new MonthlyOnDay(14)), D(2026, 10, 14));
+        var november = new YearMonth(2026, 11);
+        // 100.00 carried and 80.00 of it spent on October's bill: 20.00 is left towards November.
+        Assert.Equal(Dollars(60), after.NeededForMonth(november, Friday, Dollars(100), Dollars(80)));
+        // More settled than was carried (the rest came from November's allocation): carry is zero, not negative.
+        Assert.Equal(Dollars(80), after.NeededForMonth(november, Friday, Dollars(30), Dollars(80)));
+        Assert.Equal(Dollars(80), after.NeededForMonth(november, Friday, Money.Zero, Dollars(-50)));
+    }
+
+    [Fact]
+    public void Paid_through_may_be_any_date_such_as_the_day_before_a_never_paid_bill_starts()
+    {
+        // First due 14 September 2026 and never paid; the API passes the day before as paid-through.
+        var bill = new BillNeed(Dollars(80), new Schedule(new MonthlyOnDay(14)), D(2026, 9, 13));
+        // September, October, November and December are all owed.
+        Assert.Equal(Dollars(320), bill.NeededForMonth(Dec2026, Friday, Money.Zero, Money.Zero));
+        // Seen from August, before it starts, the first due is September: two months inclusive.
+        Assert.Equal(Dollars(40), bill.NeededForMonth(new YearMonth(2026, 8), Friday, Money.Zero, Money.Zero));
     }
 
     [Fact]
@@ -132,9 +158,9 @@ public class NeedTests
     {
         // Due on the 2nd; nothing has ever been paid and the month is under way.
         var bill = new BillNeed(Dollars(80), new Schedule(new MonthlyOnDay(2)), null);
-        Assert.Equal(Dollars(80), bill.NeededForMonth(Dec2026, Friday, Money.Zero));
-        Assert.Equal(Dollars(30), bill.NeededForMonth(Dec2026, Friday, Dollars(50)));
-        Assert.Equal(Money.Zero, bill.NeededForMonth(Dec2026, Friday, Dollars(500)));
+        Assert.Equal(Dollars(80), bill.NeededForMonth(Dec2026, Friday, Money.Zero, Money.Zero));
+        Assert.Equal(Dollars(30), bill.NeededForMonth(Dec2026, Friday, Dollars(50), Money.Zero));
+        Assert.Equal(Money.Zero, bill.NeededForMonth(Dec2026, Friday, Dollars(500), Money.Zero));
     }
 
     [Fact]
@@ -142,7 +168,7 @@ public class NeedTests
     {
         var bill = new BillNeed(Dollars(80), new Schedule(new MonthlyOnDay(14)), D(2026, 8, 14));
         // September, October, November and December are all unpaid.
-        Assert.Equal(Dollars(320), bill.NeededForMonth(Dec2026, Friday, Money.Zero));
+        Assert.Equal(Dollars(320), bill.NeededForMonth(Dec2026, Friday, Money.Zero, Money.Zero));
     }
 
     [Fact]
@@ -150,25 +176,25 @@ public class NeedTests
     {
         var fortnightly = new Schedule(new EveryNWeeks(D(2026, 10, 1), 2));
         var bill = new BillNeed(Dollars(100), fortnightly, D(2026, 9, 17));
-        Assert.Equal(Dollars(300), bill.NeededForMonth(new YearMonth(2026, 10), Friday, Money.Zero));
+        Assert.Equal(Dollars(300), bill.NeededForMonth(new YearMonth(2026, 10), Friday, Money.Zero, Money.Zero));
         // After paying 1 and 15 October, only the 29th remains.
         var partPaid = new BillNeed(Dollars(100), fortnightly, D(2026, 10, 15));
-        Assert.Equal(Dollars(100), partPaid.NeededForMonth(new YearMonth(2026, 10), Friday, Money.Zero));
+        Assert.Equal(Dollars(100), partPaid.NeededForMonth(new YearMonth(2026, 10), Friday, Money.Zero, Money.Zero));
     }
 
     [Fact]
     public void Bill_carry_over_never_reduces_the_need_below_zero_and_negative_carry_counts_as_zero()
     {
         var bill = new BillNeed(Dollars(1140), Rates(), D(2026, 8, 15));
-        Assert.Equal(Money.Zero, bill.NeededForMonth(new YearMonth(2026, 9), Friday, Dollars(2000)));
-        Assert.Equal(Dollars(190), bill.NeededForMonth(new YearMonth(2026, 9), Friday, Dollars(-300)));
+        Assert.Equal(Money.Zero, bill.NeededForMonth(new YearMonth(2026, 9), Friday, Dollars(2000), Money.Zero));
+        Assert.Equal(Dollars(190), bill.NeededForMonth(new YearMonth(2026, 9), Friday, Dollars(-300), Money.Zero));
     }
 
     [Fact]
     public void Bill_with_no_occurrence_left_needs_nothing()
     {
         var bill = new BillNeed(Dollars(80), new Schedule(new MonthlyOnDay(14)), D(9999, 12, 14));
-        Assert.Equal(Money.Zero, bill.NeededForMonth(new YearMonth(9999, 12), Friday, Money.Zero));
+        Assert.Equal(Money.Zero, bill.NeededForMonth(new YearMonth(9999, 12), Friday, Money.Zero, Money.Zero));
     }
 
     // ---- Underfunded ----
@@ -179,6 +205,6 @@ public class NeedTests
         Assert.Equal(Dollars(600), Need.Underfunded(Dollars(1600), Dollars(1000)));
         Assert.Equal(Money.Zero, Need.Underfunded(Dollars(1600), Dollars(2000)));
         var weekly = new WeeklyNeed(Dollars(400));
-        Assert.Equal(Dollars(1500), weekly.Underfunded(Jan2027, Friday, Money.Zero, Dollars(500)));
+        Assert.Equal(Dollars(1500), weekly.Underfunded(Jan2027, Friday, Money.Zero, Money.Zero, Dollars(500)));
     }
 }
