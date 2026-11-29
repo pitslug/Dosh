@@ -1,0 +1,34 @@
+import { useEffect, useRef, type KeyboardEvent, type ReactNode } from 'react';
+
+/**
+ * A modal window over a veil. Escape or a click on the veil closes it, Tab
+ * stays inside it, and focus goes back where it came from on close.
+ */
+export function Dialog({ label, onClose, children }: { label: string; onClose: () => void; children: ReactNode }) {
+  const ref = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const returnTo = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    ref.current?.querySelector<HTMLElement>('input, select, button')?.focus();
+    return () => returnTo?.focus();
+  }, []);
+
+  function onKeyDown(e: KeyboardEvent<HTMLDivElement>) {
+    // Keys inside the window never reach the page's own shortcuts.
+    e.stopPropagation();
+    if (e.key === 'Escape') { e.preventDefault(); onClose(); return; }
+    if (e.key !== 'Tab' || !ref.current) return;
+    const focusable = [...ref.current.querySelectorAll<HTMLElement>('input, select, button, [tabindex="0"]')].filter((el) => !el.hasAttribute('disabled'));
+    const first = focusable[0], last = focusable[focusable.length - 1];
+    if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last?.focus(); }
+    else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first?.focus(); }
+  }
+
+  return (
+    <div className="veil" onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }}>
+      <div className="dialog" role="dialog" aria-modal="true" aria-label={label} ref={ref} onKeyDown={onKeyDown}>
+        {children}
+      </div>
+    </div>
+  );
+}

@@ -1,0 +1,19 @@
+/* Small additions the React port needs on top of the mock-up's stylesheet. */
+
+.sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
+
+/* Sign out is a button that looks like the nav links. */
+.nav nav .navlink { border: 0; background: none; padding: 6px 12px; border-radius: 6px; color: #c9d6d4; font: inherit; }
+.nav nav .navlink:hover, .nav nav a:hover { color: #fff; }
+.nav .brand { color: #fff; }
+
+/* The sign-in card is a form. */
+.signin form.card { margin: 0; }
+
+/* The selection bar's category picker and confirm text sit on the dark bar. */
+.selbar .catpick { border-color: #fff; }
+.selbar [role="alert"] { color: #fff; }
+
+/* Table rows are focusable for the keyboard. */
+tr.row:focus-visible td { background: var(--mode-bg); }
+tr.row:focus-visible { outline: 3px solid var(--mode); outline-offset: -3px; }
