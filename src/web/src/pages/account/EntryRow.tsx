@@ -5,7 +5,6 @@ import type { Transaction } from '../../api/types';
 import { today } from '../../clock';
 import { toIso } from '../../dates';
 import { columnsOf, createBody, editBody, formFromTransaction, labelFor, readEntry, type EntryForm, type EntryOption } from '../../register/entry';
-import { useToast } from '../../ui/Toast';
 import type { useRegisterActions } from './useRegisterActions';
 
 /**
@@ -21,10 +20,11 @@ export function EntryRow({ accountId, options, transaction, actions, onDone }: {
     ? formFromTransaction(transaction, (c) => labelFor(options, c))
     : { date: toIso(today()), payee: '', category: '', memo: '', out: '', in: '' });
   const [confirmDelete, setConfirmDelete] = useState(false);
+  // A refusal found before the round trip, shown in the row (and the field it is about marked) until the next save.
+  const [problem, setProblem] = useState<{ text: string; field?: 'category' } | null>(null);
   const payeeRef = useRef<HTMLInputElement>(null);
   const amountRef = useRef<HTMLInputElement>(null);
   const saving = useRef(false);
-  const toast = useToast();
   const id = useId();
   const isSplit = !!transaction?.splits.length;
   const isTransfer = f.category.startsWith('Transfer: ');
@@ -45,8 +45,11 @@ export function EntryRow({ accountId, options, transaction, actions, onDone }: {
 
   async function save() {
     if (saving.current) return;
-    const entry = readEntry(isSplit ? { ...f, category: '' } : f, options, !transaction, transaction ? columnsOf(transaction) : null);
-    if ('error' in entry) return toast(entry.error);
+    // Everything needs a category, except the rows the server lets stand without one: a starting balance, and a split (its lines carry them).
+    const requireCategory = !isSplit && !transaction?.isStartingBalance;
+    const entry = readEntry(isSplit ? { ...f, category: '' } : f, options, !transaction, transaction ? columnsOf(transaction) : null, requireCategory);
+    if ('error' in entry) return setProblem({ text: entry.error, field: entry.field });
+    setProblem(null);
     saving.current = true;
     const saved = transaction
       ? await actions.run(() => api.updateTransaction(transaction.id, editBody(transaction, entry)), () => 'Saved')
@@ -85,7 +88,8 @@ export function EntryRow({ accountId, options, transaction, actions, onDone }: {
         {isSplit ? <small>Split: lines unchanged</small> : (
           <>
             <input type="text" list={`${id}-cats`} autoComplete="off" placeholder="Category or transfer" aria-label={`Category, ${label}`}
-              value={f.category} onChange={(e) => set('category')(e.target.value)} />
+              value={f.category} onChange={(e) => set('category')(e.target.value)}
+              aria-invalid={problem?.field === 'category' ? true : undefined} aria-describedby={problem ? `${id}-problem` : undefined} />
             <datalist id={`${id}-cats`}>{options.map((o) => <option key={o.label} value={o.label} />)}</datalist>
           </>
         )}
@@ -95,6 +99,7 @@ export function EntryRow({ accountId, options, transaction, actions, onDone }: {
       <td><input type="text" placeholder="0.00" aria-label={`Amount in, ${label}`} inputMode="decimal" value={f.in} onChange={(e) => set('in')(e.target.value)} /></td>
       <td colSpan={2}>
         <div className="rowacts">
+          {problem && <span id={`${id}-problem`} className="neg" role="alert">{problem.text}</span>}
           <button type="button" className="btn" onClick={() => void save()}>Save</button>
           <button type="button" className="btn ghost" onClick={() => onDone()}>Cancel</button>
           {transaction && !confirmDelete && <button type="button" className="btn ghost" onClick={() => setConfirmDelete(true)}>Delete</button>}

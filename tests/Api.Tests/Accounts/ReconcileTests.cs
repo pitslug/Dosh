@@ -15,8 +15,8 @@ public class ReconcileTests(TestHost host) : IClassFixture<TestHost>
     private async Task<Guid> AccountWithClearedAndUnclearedRows(string name)
     {
         var id = await _api.CreateAccount(name, openingCents: 100000);
-        await _api.CreateTransaction(new { accountId = id, date = "2026-11-05", amountCents = -10000, cleared = true });
-        await _api.CreateTransaction(new { accountId = id, date = "2026-11-06", amountCents = -5000 });
+        await _api.CreateTransaction(new { accountId = id, date = "2026-11-05", amountCents = -10000, cleared = true, categoryId = await _api.Spending() });
+        await _api.CreateTransaction(new { accountId = id, date = "2026-11-06", amountCents = -5000, categoryId = await _api.Spending() });
         return id;
     }
 
@@ -71,7 +71,7 @@ public class ReconcileTests(TestHost host) : IClassFixture<TestHost>
     public async Task Reconciled_transaction_rejects_changes_until_unlocked()
     {
         var id = await _api.CreateAccount("Acacia Locked", openingCents: 5000);
-        var row = await _api.CreateTransaction(new { accountId = id, date = "2026-11-05", amountCents = -1000, cleared = true });
+        var row = await _api.CreateTransaction(new { accountId = id, date = "2026-11-05", amountCents = -1000, cleared = true, categoryId = await _api.Spending() });
         await _api.Ok(_api.Post($"/api/accounts/{id}/reconcile", new { bankBalanceCents = 4000, addBalancingTransaction = false }));
 
         foreach (var change in new object[] { new { amountCents = -2000 }, new { memo = "edited" }, new { state = "uncleared" }, new { cleared = false } })
@@ -91,7 +91,7 @@ public class ReconcileTests(TestHost host) : IClassFixture<TestHost>
     public async Task State_cannot_be_set_to_reconciled_directly()
     {
         var id = await _api.CreateAccount("Acacia Direct");
-        var row = await _api.CreateTransaction(new { accountId = id, date = "2026-11-05", amountCents = -1000, cleared = true });
+        var row = await _api.CreateTransaction(new { accountId = id, date = "2026-11-05", amountCents = -1000, cleared = true, categoryId = await _api.Spending() });
         await TestApi.Problem(await _api.Patch($"/api/transactions/{row.Id()}", new { state = "reconciled" }), HttpStatusCode.BadRequest);
     }
 

@@ -60,14 +60,21 @@ Because the offset can move an occurrence into the next month, `Occurrences` mus
 
 A leaf category has at most one need. The UI word is "Needed".
 
-- `WeeklyNeed(perWeek)`: needed for month = perWeek x number of times the budget's nominated weekday falls in that month (4 or 5). Carry-over is ignored.
-- `MonthlyNeed(amount)`: needed = amount. Carry-over is ignored.
-- `BillNeed(amount, schedule, paidThrough)`: `paidThrough` is the date of the latest occurrence that a real transaction has settled, or none. A bill is rarely debited on its exact due date, so the engine never infers "paid" from dates or balances; the API tells it (section 3, `Transaction.ScheduledDate`). Let `next` be the first occurrence after `paidThrough`, or with no `paidThrough` the first occurrence on or after the first of the month. Let `carry` be the category's carry-over into the month, floored at zero, less `settledEarlier`: the total of payments made in this month that settle occurrences dated before the month's first day (again floored at zero). A carry-over that has just been spent on a late bill is not available for this month's one, and without this the figure would depend on whether the user paid or allocated first.
+- `WeeklyNeed(perWeek, mode)`: the month's figure is perWeek x number of times the budget's nominated weekday falls in that month (4 or 5).
+- `MonthlyNeed(amount, mode)`: the month's figure is the amount.
+- Both take a **mode**, chosen by the owner per category (decided 30 November 2026):
+  - `TopUp` (the default): needed = max(0, the month's figure - carry), with carry floored at zero. Money left over from last month counts, so 400.00 a week in a four-week month with 100.00 left over needs 1,500.00.
+  - `SetAside`: needed = the month's figure, whatever the carry. This builds a balance over time.
+  - Plan figures and the Week, Fortnight and Year Now figures do not depend on the mode.
+- `BillNeed(amount, schedule, paidThrough)`: a bill is rarely debited on its exact due date, so the engine never infers "paid" from dates or balances; the API tells it which occurrences real transactions have settled (section 3, `Transaction.ScheduledDate`).
+  - **The month's figure is worked out from where things stood when the month began** (owner, 30 November 2026): `carry` is the category's carry-over into the month, floored at zero, and `paidThrough` is the latest occurrence settled by a transaction dated before the month's first day (or, for a bill never paid, the day before its `StartDate`). Nothing that happens during the month changes that month's figure, so paying a bill, early, late or on the day, never moves it, and it cannot depend on whether the user paid or allocated first.
+  - Let `next` be the first occurrence after `paidThrough`.
   - If `next` is in this month or earlier (due now or overdue): needed = max(0, amount x number of occurrences from `next` to the end of this month - carry).
   - Otherwise: n = number of months from this month to `next`'s month inclusive; needed = ceiling((amount - carry) / n), floored at zero.
   - No occurrence ever: needed = 0.
-  - The API always supplies `paidThrough`: the latest settled occurrence as it stood at the end of the month being calculated, or for a bill never paid, the day before its `StartDate`. `paidThrough` may be any date, not only an occurrence date.
-  - Required tests: paid on time, paid a month early, paid a month late (with the realistic carry: 80.00 monthly on the 14th, October funded but unpaid, paid 5 November, needs 80.00 for November), never paid and overdue from an earlier month, and a fortnightly bill in a three-occurrence month. In none of them may a paid occurrence be asked for again.
+  - There is no `settledEarlier` input any more; the start-of-month rule replaces it.
+  - Required tests, each asserting the same figure before and after the payment is recorded: 1,140.00 six-monthly with 950.00 carried in, paid on the 15th of its due month, needs 190.00 that month and 190.00 the month after; 80.00 monthly on the 14th, October funded but unpaid, paid 5 November, needs 80.00 for November; paid a month early (due 20 June, paid 28 May) leaves May's figure unchanged; never paid and overdue from an earlier month; a fortnightly bill in a three-occurrence month.
+  - The Week and Fortnight Now figures are shares of this month figure (2.3), so they are fixed at the start of the month too. The Year figure, `nextDue`, expected rows, the Runway and funded ahead use the paid-through date as it stands now, since they describe what is still to come.
 
 Check: 1,140.00 every six months, funded from empty, needs 190.00 a month and in the due month needs 1,140.00 - 950.00 = 190.00.
 
@@ -78,7 +85,12 @@ Check: 1,140.00 every six months, funded from empty, needs 190.00 a month and in
 Scale is `Week`, `Fortnight`, `Month` or `Year`.
 
 - **Plan (averaged):** annual = perWeek x 52, amount x 12, or bill amount x `OccurrencesPerYear`. Plan figure = annual / 52, 26, 12 or 1, rounded half away from zero. Pay uses the same sum.
-- **Now (actual)** for a period [start, end]: weekly = perWeek x count of the nominated weekday in the period; bill = amount x occurrences in the period; monthly = amount x number of first-of-month dates in the period. For the Month scale the Now figure is the section 2.2 figure, not this one. **(coordinator)** The week and fortnight treatment of monthly needs is a first definition.
+- **Now (actual)** at the Week and Fortnight scales spreads a month's money across its weeks (owner, 30 November 2026: "someone paid weekly would want to put $100 a week to a $400 monthly bill"). A month is split into as many equal **shares** as the nominated weekday falls in it (4 or 5), any odd cents going to the earliest shares so they add up exactly. A period's figure is the sum of the shares whose weekday falls in the period.
+  - Weekly need: perWeek for each nominated weekday in the period (unchanged).
+  - Monthly need: shares of the amount, taken from each month the period touches.
+  - Bill: shares of the viewed month's Needed figure (2.2), for the nominated weekdays in the period that fall in the viewed month. So a 400.00 monthly bill shows 100.00 a week in a four-week month.
+  - Month scale: the section 2.2 figure. Year scale: weekly = perWeek x nominated weekdays in the year; monthly = amount x 12; bill = amount x occurrences in the year.
+- **What falls due** is a different question from what to set aside, and funded ahead (2.6) and the Runway need it: for a period, weekly = perWeek per nominated weekday, monthly = its shares as above, bill = amount x occurrences that are due in the period and not yet paid. The engine exposes this separately from the displayed Now figure and the two must not be confused.
 
 Periods: Week is Monday to Sunday containing the reference date; Fortnight is that week plus the next; Month and Year are calendar.
 
@@ -159,12 +171,12 @@ EF Core entities, one folder per feature under `src/Api`. Ids are `Guid`. Money 
 | `User` | Username (unique, case-insensitive), DisplayName, PasswordHash?, OidcIssuer?, OidcSubject? (unique together), IsAdmin, IsDisabled, CreatedAt |
 | `Account` | Name, Group (`Cash, Credit, Loan, Tracking`), TrackingKind? (`Property, Super, Investment`), PaymentCategoryId?, IsClosed, SortOrder |
 | `CategoryGroup` | Name, SortOrder |
-| `Category` | GroupId, ParentId? (a line item under a category; one level only), Name, Kind (`Normal, CardPayment, LoanPayment`), SortOrder, IsHidden |
+| `Category` | GroupId, ParentId? (a line item under a category; one level only), Name, Kind (`Normal, CardPayment, LoanPayment`), Priority (`Critical, Important, Flexible`), SortOrder, IsHidden |
 | `Payee` | Name (unique, case-insensitive), LastCategoryId? |
 | `Transaction` | AccountId, Date, AmountCents, PayeeId?, CategoryId?, Memo, State (`Uncleared, Cleared, Reconciled`), NeedsApproval, IsIncome, IsStartingBalance, ImportId?, TransferAccountId?, TransferPairId?, SplitParentId?, ScheduledItemId?, ScheduledDate? (the bill or pay occurrence this row settles), CreatedAt |
 | `ImportTombstone` | AccountId, ImportId; unique together. Written when an imported transaction is deleted |
 | `Allocation` | Month, CategoryId, AmountCents; unique on (Month, CategoryId) |
-| `Need` | CategoryId (unique), Kind (`Weekly, Monthly`), AmountCents |
+| `Need` | CategoryId (unique), Kind (`Weekly, Monthly`), AmountCents, Mode (`TopUp, SetAside`) |
 | `ScheduledItem` | Kind (`Bill, Pay`), Name, AmountCents, CategoryId? (bills), AccountId?, StartDate (the first occurrence that counts; nothing before it is ever expected or owed), the schedule fields of 2.1, IsActive |
 | `LoanTerms` | AccountId (unique), RepaymentCents, Frequency (`Weekly, Fortnightly, Monthly`), NextDue, OffsetAccountId? |
 | `LoanRate` | AccountId, FromDate, RateBasisPoints |
@@ -184,7 +196,7 @@ Rules enforced in the API, each with a test:
 - A CardPayment or LoanPayment category cannot be deleted or hidden while its account exists. It is created with the account.
 - An account's group cannot change once it has transactions. It can close only at a zero balance. Nothing deletes an account with history.
 - A balance is always the sum of `AmountCents` over the account's rows with no `SplitParentId`. No column stores one. Tracking accounts report their latest `Valuation`.
-- A transaction with `NeedsApproval` cannot become Cleared without a category (or being a transfer or a split).
+- **Everything needs a category** (owner, 30 November 2026). A transaction cannot be saved by hand, or become Cleared however it arrived, without one. "Has a category" means: a category, or flagged income, or a split whose lines each have one, or a transfer (a transfer between cash and a loan or tracking account needs a category or the income flag like anything else). The only rows that may exist without one are imported rows still waiting to be categorised (always Uncleared), starting balances, and the balancing row reconcile adds on a card or loan.
 
 Migrations are created once for Postgres after the wave 1 work merges (section 9). Tests build the schema from the model on sqlite, so avoid provider-specific SQL; where a case-insensitive unique index is needed, store a normalised column.
 
@@ -220,6 +232,58 @@ Rules:
 - `returnUrl` is honoured only if it starts with a single `/` and its second character is neither `/` nor `\`; anything else becomes `/`.
 - Forwarded headers are honoured only from the proxies in `TRUSTED_PROXIES` (comma-separated addresses or CIDR ranges; default: loopback and the private IPv4 ranges).
 - Settings are read through options when a request needs them, not captured while services are being registered, so the test host can supply them.
+
+### 4.1a Sign-in settings in the app
+
+Owner, 30 November 2026: users and single sign-on are set up in the app's admin settings, not only in the container's environment.
+
+**Where settings live.** `AUTH_PASSWORD_ENABLED` and the `OIDC_*` values can each come from the environment or from the database. The environment wins: a value set there is shown in the app as "set by the server" and cannot be changed in the app. Anything not set in the environment is editable by an admin and stored in `Setting` rows. This keeps a container-only deployment working exactly as before and gives a way back in if the app's own settings are wrong (set `AUTH_PASSWORD_ENABLED=true` in the environment and restart).
+
+**The client secret** is stored encrypted with the data-protection keys under `DATA_DIR` and is write-only: no endpoint ever returns it, only whether one is set. If the keys are lost the secret must be entered again.
+
+**Endpoints, admin only.**
+
+| Method and path | Body | Returns |
+|---|---|---|
+| GET `/auth/settings` | | `{ passwordEnabled: V<bool>, oidc: { issuer: V<string>, clientId: V<string>, scopes: V<string>, label: V<string>, autoCreate: V<bool>, secretSet: bool, secretFromEnvironment: bool, callbackUrl } }` where `V<T>` is `{ value, fromEnvironment }` |
+| PUT `/auth/settings` | any of `passwordEnabled`, `oidc.issuer`, `oidc.clientId`, `oidc.clientSecret`, `oidc.scopes`, `oidc.label`, `oidc.autoCreate` | as GET; 409 for a field set by the environment |
+| POST `/auth/settings/test` | `{ issuer }` | `{ ok, detail }`: fetches the issuer's discovery document |
+
+Rules:
+
+- **The issuer is pinned.** The discovery document's `issuer` must equal the configured issuer exactly; this is checked when settings are saved, by the test call, and at every discovery refresh. A token is accepted only if its `iss` equals the configured issuer. (Otherwise a provider someone controls could publish the real provider's issuer string and sign tokens for any linked user.) This applies however the issuer was configured, environment included.
+- **Changing the issuer clears the stored client secret** unless the same request supplies a new one, so the old secret is never sent to a new host.
+- **Sensitive changes need a fresh sign-in.** Changing the issuer, client id, secret, `passwordEnabled` or `autoCreate`; connecting or disconnecting single sign-on; and in user management creating a user, setting anyone's password, granting admin or re-enabling a user (`POST /users` and `PATCH /users/{id}` take `currentPassword` for this) require the password to be re-entered in the same request (`currentPassword`), or for an account with no password a single-sign-on round trip that asks the provider to re-authenticate (`max_age=0`). That round trip re-issues the session with a server-set `reauth_at` claim taken from the validated ID token's `auth_time`; the settings request checks that claim is no more than five minutes old and trusts nothing the client sends about it. `GET /auth/oidc/reauth/start?returnUrl=` begins it. Connecting single sign-on needs the same proof before it starts (see below); the link round trip is also made with `max_age=0`, and no password is ever sent on a GET. A stolen session cookie alone cannot change who the app trusts.
+- **Changes take effect without a restart.** The OIDC scheme is added, reconfigured or removed at run time and its cached options and discovery document are dropped. Each saved change bumps a settings version; the version is carried in the protected sign-in state and a callback started under an older version is refused.
+- **Outbound requests.** The issuer must be an absolute `https` URL (plain `http` only for a loopback host). Private network addresses are allowed, since a self-hosted provider usually lives on the same network. Link-local, cloud metadata and unspecified addresses are refused, and the rule is checked against the address actually connected to, not just the name, for the test call, the discovery fetch, the key set and the token endpoint. The test call fetches only `<issuer>/.well-known/openid-configuration`, with a short timeout and a size limit, follows no redirect to another host, and returns a fixed summary, never the response body or an exception message.
+- **No lock-out.** All of these read the effective value, environment first.
+  - Password sign-in cannot be turned off unless single sign-on is configured, the signing keys are being kept in `DATA_DIR` (not the temporary fallback), and the admin making the change has a link under the current issuer.
+  - While password sign-in is off, the issuer, client id and secret cannot be changed or cleared. Turn password sign-in on first.
+  - A client secret cannot be stored unless the signing keys are being kept in `DATA_DIR`, because it could not be read back after a restart.
+  - "Can still sign in" counts a password only when password sign-in is on, and a single-sign-on link only when it is under the current issuer.
+  - An admin cannot change or clear the issuer or client id if that would leave the admin making the change with no way to sign in (no usable password, and their only link under the issuer being replaced). Set a password first.
+  - An issuer change is refused while the client secret comes from the environment, since that secret cannot be cleared and would be sent to the new host.
+  - Turning `autoCreate` on shows a warning that anyone the provider lets use this client will get an account.
+- **Recovery.** A one-shot start-up setting, `AUTH_RESET_ADMIN_PASSWORD_FILE`, names a file holding `username` and a new password on two lines. At start-up, if the file exists and names an existing user, that user is given the password, made an enabled admin and has their sessions ended, and password sign-in is turned on in the app's own settings and forced on for that run even if the environment says otherwise. An unknown username is refused and logged; no user is created. A hash of the file's contents is kept in a `Setting` row so the same file is applied only once; while the variable is still set, every start logs a warning to remove it (never the password). Keep the file off any volume other containers can write to. This is the way back in for an instance whose only admin signed in through a provider that is gone.
+- **Saves do not overwrite each other.** A save is refused with 409 if the settings version moved since it was read. A secret is remembered together with the issuer it was saved for and is treated as not set under any other issuer, including one later supplied by the environment.
+- **Logging.** Every change to these settings is logged with who made it. The secret, the merged settings object, and a provider's responses or exceptions are never written to the log. The secret has its own data-protection purpose.
+
+**Linking a person to single sign-on.** A user is still identified by (issuer, `sub`) only. Two ways to get a link, neither of which matches on username or email:
+
+- **Connect my account.** A signed-in user chooses "Connect single sign-on" in Settings. `POST /auth/oidc/link/start` with `{ currentPassword?, returnUrl? }` returns `{ url }` for the browser to go to, and requires the fresh-sign-in proof above, because otherwise someone holding a stolen session cookie who also has any account at the provider could attach their own identity to the victim. It begins the flow in **link mode**: the protected state carries the starting user's id and session stamp. In link mode the callback never looks up or creates a user from the identity, never creates the first admin and never changes who is signed in. It refuses unless the browser's current session belongs to the same user with the same stamp, and refuses if that identity is already attached to someone else. On success it attaches (issuer, `sub`) to that user and bumps their session stamp, re-issuing the current session. `POST /auth/oidc/unlink` removes the link, refused if it would leave the user unable to sign in.
+- **Invite.** An admin creates the user (`POST /users`) with a temporary password; the person signs in with it and connects their account. `GET /users` shows who has a link under the current issuer.
+
+**Shapes as built.** `V<T>` is `{ value, fromEnvironment }`.
+
+- `GET /auth/settings` returns `{ passwordEnabled: V<bool>, oidc: { issuer: V<string|null>, clientId: V<string|null>, scopes: V<string>, label: V<string>, autoCreate: V<bool>, secretSet, secretFromEnvironment, callbackUrl, linkedUsers }, keysInDataDir, warnings: [string] }`.
+- `PUT /auth/settings` takes `{ currentPassword?, passwordEnabled?, oidc?: { issuer?, clientId?, clientSecret?, scopes?, label?, autoCreate? } }`. A missing field is left alone; `null` or an empty string clears the app's value so the default applies. 200 returns the GET shape; 400 a bad value or a failed discovery check; 403 a fresh sign-in is needed, with `freshSignIn: "password" | "oidc"` in the problem body; 409 the field is set by the environment or a no-lock-out rule refused it; 429 throttled or busy.
+- `POST /auth/settings/test` with `{ issuer }` always returns 200 `{ ok, detail }` with a fixed `detail`.
+- `GET /auth/oidc/reauth/start?returnUrl=` redirects to the provider with `max_age=0`; 404 if single sign-on is not set up, 409 if the user has no link under the current issuer.
+- `POST /auth/oidc/unlink` with `{ currentPassword? }` returns 204 and ends the user's other sessions.
+- The provider returns the browser to `/signin-oidc` with a GET (`response_mode=query`), so the session cookie is present for link mode.
+- A refused sign-in goes to `/login?error=<code>`; a refused link or re-authentication goes back to `returnUrl` with `error=<code>`. Codes: `oidc_no_account`, `oidc_disabled`, `oidc_failed`, `oidc_setup_required`, `oidc_settings_changed`, `oidc_link_in_use`, `oidc_session_mismatch`, `oidc_reauth_mismatch`, `oidc_reauth_not_fresh`.
+
+**Changing the issuer** does not delete existing links, but they stop matching. Before saving, the page says how many users are linked. On saving, the sessions of users whose only way in was the old link are ended.
 
 ### 4.2 Accounts
 
@@ -285,7 +349,13 @@ F is `{ neededCents, planCents, allocatedCents, activityCents, availableCents, u
 | POST `/budget/{month}/fund-underfunded` | `{ categoryIds? }` | `{ allocatedCents, funded: [{ categoryId, amountCents }], month }` |
 | GET `/budget/{month}/runway?scale=` | | `{ periods: [{ start, end, label, payCents }], rows: [{ categoryId, cells: [{ neededCents, funded, hasBill }] }], fundedUntil }` |
 
-Fund underfunded walks leaf categories in display order, allocating each one's `underfundedCents` until Unallocated reaches zero; the last one funded may be partial. It never takes Unallocated below zero.
+Each category has a **priority**: `critical`, `important` (the default) or `flexible` (owner, 30 November 2026: "if you run out, I want it to be Netflix, not the mortgage"). It applies whatever kind of need the category has, is returned on every category in the tree and the budget, and is set with `PATCH /categories/{id}`. A weekly or monthly need may be set on a loan's payment category, so a mortgage repayment can carry a need and a priority.
+
+Any endpoint that allocates money checks Unallocated after the change in both the allocated month and today's month; fund underfunded has at most the smaller of the two to give.
+
+Fund underfunded takes leaf categories by priority, critical first, and within a priority in display order, allocating each one's `underfundedCents` until Unallocated reaches zero; the last one funded may be partial. It never takes Unallocated below zero. The response adds `leftShort: [{ categoryId, amountCents }]` for anything it could not fund in full.
+
+**You can only allocate money you have** (owner, 30 November 2026). `PUT /budget/{month}/categories/{id}` refuses an increase (409, saying how much is unallocated) if afterwards Unallocated would be below zero in the month being allocated or in today's month. Money allocated to a later month comes off the earlier month's Unallocated until that later month has income of its own. A decrease is always allowed, even when Unallocated is already negative.
 
 ### 4.7 Settings
 
@@ -312,7 +382,7 @@ These came out of implementing wave 1 and are part of the contract.
 
 - **Schedule JSON.** `pattern` is `everyNWeeks`, `monthlyOnDay`, `monthlyLastDay`, `monthlyNthWeekday` or `twiceMonthly`. `nth` is `first`, `second`, `third`, `fourth` or `last`. `weekendRule` is `none`, `previousWeekday` or `nextWeekday`. `anchor` is a date; for monthly patterns it is stored as the first day of its month. `everyN` defaults to 1, `offsetDays` to 0. Unused fields are null. Anything the engine rejects is a 400 beginning "The schedule is not valid:".
 - **Scheduled items.** `amountCents` is zero or more; the sign comes from the kind. A bill needs a Normal leaf category with no other need (409 if it has one); a pay takes no category. A pay's account must be cash; a bill's cash or a card. `nextDue` for a bill is its first unpaid occurrence (which may be overdue), for a pay the next occurrence from today, and null when inactive. Deleting an item unlinks the transactions that settled it, and is 409 if any is reconciled.
-- **Category tree.** `need` is `{ kind: weekly | monthly | bill, amountCents, scheduledItemId }`. `PUT /categories/{id}/need` cannot set a bill. `GET /categories/{id}/transactions?limit=` returns `[{ id, date, payeeName, amountCents, accountId }]`, newest first, including split lines; default 5, clamped to 1 to 50.
+- **Category tree.** `need` is `{ kind: weekly | monthly | bill, amountCents, mode: topUp | setAside | null, scheduledItemId }`; `mode` is null for a bill. `PUT /categories/{id}/need` takes `{ kind, amountCents, mode? }` with `mode` defaulting to `topUp`. `PUT /categories/{id}/need` cannot set a bill. `GET /categories/{id}/transactions?limit=` returns `[{ id, date, payeeName, amountCents, accountId }]`, newest first, including split lines; default 5, clamped to 1 to 50.
 - **Transactions.** T gains `scheduledItemId`, `scheduledDate` and `expectedAmountCents` (the item's amount with the row's sign). PATCH takes `scheduledItemId` with `scheduledDate` to link, `scheduledItemId: null` to unlink, or `scheduledDate` alone to move the link. E gains `kind` (`bill` or `pay`). `from` and `to` are inclusive.
 - **Matching.** A new, edited, bulk-recategorised or imported transaction is linked to the earliest unsettled occurrence whose due date is between 10 days after and 25 days before the transaction date (that is, paid up to 10 days early or 25 days late). A bill matches money out of its category. A pay matches money in that is income or uncategorised, on the pay's account, whose payee or memo contains the pay's name. Transfers, split lines and starting balances are never matched. Amounts are not compared. Creating a bill does not link transactions that already exist.
 - **Paid-through** for a bill is the latest linked `scheduledDate` among transactions dated on or before the date in question, never earlier than the day before `startDate`.
@@ -369,10 +439,10 @@ Wave 2, after wave 1 merges: scheduled items and the budget endpoints (4.3, 4.6)
 ## 10. Decisions for the owner to confirm
 
 0. Everything tagged **(coordinator)** above, and the spec review changes of 30 November 2026: bills track a paid-through date, `OIDC_AUTO_CREATE` defaults to false, deleted imports leave a tombstone, uncategorised cash spending counts as overspending until categorised.
-1. Weekly and monthly needs ignore carry-over ("set aside another"); bills subtract it (2.2).
-2. How monthly needs appear at the Week and Fortnight scales in Now mode (2.3).
-3. The definition of funded ahead (2.6).
-4. `FutureDraw`: allocating ahead reduces today's Unallocated only by what future income does not cover (2.4).
-5. Fund underfunded goes in display order and stops when Unallocated hits zero (4.6).
+1. ~~Weekly and monthly needs ignore carry-over~~ Decided 30 November 2026: each weekly or monthly need has a mode, top up (default) or set aside; bills are unchanged (2.2).
+2. ~~Monthly needs at the Week and Fortnight scales~~ Decided 30 November 2026: spread evenly across the month's weeks, bills included (2.3).
+3. ~~The definition of funded ahead~~ Confirmed 30 November 2026: "if I had no more pays, how many weeks could I cover" (2.6). An empty budget shows no figure, not the cap.
+4. ~~`FutureDraw`~~ Confirmed 30 November 2026, with a hard stop: an allocation that would take Unallocated below zero is refused (4.6).
+5. ~~Fund underfunded order~~ Decided 30 November 2026: each category has a priority of three levels and the most critical are funded first (4.6).
 6. Sqlite for tests, Postgres in production (section 3).
-7. Categories nest one level under a category, giving group, category, line item (section 3).
+7. ~~Nesting depth~~ Confirmed 30 November 2026: group, category, line item is deep enough.

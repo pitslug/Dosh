@@ -1,3 +1,4 @@
+using Budgeting.Engine.Needs;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Metadata.Builders;
 
@@ -25,6 +26,9 @@ public sealed class Need
     public Guid CategoryId { get; set; }
     public NeedKind Kind { get; set; }
     public long AmountCents { get; set; }
+
+    /// <summary>Top up (money carried in counts towards the month) or set aside (it does not). SPEC 2.2.</summary>
+    public NeedMode Mode { get; set; } = NeedMode.TopUp;
 }
 
 public sealed class AllocationConfiguration : IEntityTypeConfiguration<Allocation>
@@ -46,6 +50,7 @@ public sealed class NeedConfiguration : IEntityTypeConfiguration<Need>
         builder.HasKey(n => n.Id);
         builder.HasIndex(n => n.CategoryId).IsUnique();
         builder.Property(n => n.Kind).HasConversion<string>().HasMaxLength(20);
+        builder.Property(n => n.Mode).HasConversion<string>().HasMaxLength(20);
         builder.HasOne<Category>().WithMany().HasForeignKey(n => n.CategoryId).OnDelete(DeleteBehavior.Cascade);
     }
 }

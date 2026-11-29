@@ -52,9 +52,21 @@ The container listens on 8080, runs as a non-root user, and answers `GET /api/he
 
 8. **First user.** Open the site. With password sign-in enabled it shows a one-time set-up screen: create your user there. Single sign-on is refused until that is done, so nobody at the identity provider can claim the instance first. Once single sign-on works you can set `AUTH_PASSWORD_ENABLED` to `"false"`.
 
+## Setting up sign-in in the app
+
+Password sign-in and single sign-on can be set up under Settings, "Signing in", by an administrator. Anything set in the container's environment wins and shows there as "Set by the server's configuration"; leave the `OIDC_*` variables and `AUTH_PASSWORD_ENABLED` out of the compose file if you would rather manage them in the app.
+
+- The client secret is stored encrypted, using keys kept in `$DATADIR/dosh/config`. If that folder is lost, enter the secret again.
+- Changes that affect who can get in (the provider, the secret, turning password sign-in off, adding people, setting passwords) ask for your password again.
+- Password sign-in cannot be turned off until single sign-on works and your own account is connected to it.
+- **Adding another person:** add them under "People" with a temporary password. They sign in with it, open Settings, "My sign-in", and choose "Connect single sign-on". With that, automatic account creation can stay off.
+
+## If you are locked out
+
+Create a file containing two lines, a username and a new password, somewhere only the server's owner can write. Point `AUTH_RESET_ADMIN_PASSWORD_FILE` at it and restart. That existing user is given the password, made an administrator, and password sign-in is turned on. Then remove the variable and the file. Anyone who can write to that path can become an administrator, so do not put it on a shared volume.
+
 ## Things to know
 
-- **A second single-sign-on user.** There is no invitation flow yet. Either keep `OIDC_AUTO_CREATE: "true"` with the client restricted at the provider, or add the person under Settings with a password.
 - **Backups.** Everything is in the Postgres volume (`$DATADIR/dosh/db`). `$DATADIR/dosh/config` holds only the keys that sign session cookies; losing it signs everyone out and nothing more. A file-level copy of a running Postgres data directory is not a reliable backup: use `pg_dump` (`docker exec dosh-db pg_dump -U dosh dosh > dosh.sql`) or stop the container first.
 - **Updating.** `docker compose pull dosh && docker compose up -d dosh`. Migrations apply on start. Take a `pg_dump` first.
 - **Before exposing it to the internet,** read the sign-in items in `TODO.md`.

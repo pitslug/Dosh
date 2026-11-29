@@ -43,10 +43,10 @@ public static class BudgetMonthShaper
             if (items.Count > 0)
             {
                 var leafIds = BudgetOrder.Items(s, cat.Id).Select(i => i.Id).ToList();
-                return new BudgetCategoryView(cat.Id, cat.Name, cat.Kind, cat.IsHidden, null, null, null, Combined(cat.Id, leafIds), items);
+                return new BudgetCategoryView(cat.Id, cat.Name, cat.Kind, cat.IsHidden, cat.Priority, null, null, null, Combined(cat.Id, leafIds), items);
             }
             var (need, dueDate, bill) = NeedDetails(c, cat.Id);
-            return new BudgetCategoryView(cat.Id, cat.Name, cat.Kind, cat.IsHidden, need, dueDate, bill, leafFigures[cat.Id], []);
+            return new BudgetCategoryView(cat.Id, cat.Name, cat.Kind, cat.IsHidden, cat.Priority, need, dueDate, bill, leafFigures[cat.Id], []);
         }
 
         var groups = BudgetOrder.Groups(s).Select(g =>
@@ -74,7 +74,8 @@ public static class BudgetMonthShaper
             c.Row(BudgetCalculator.UncategorisedId).Available.Cents,
             planPay.Cents,
             leafFigures.Values.Sum(f => f.PlanCents),
-            new FundedAheadView(c.OverallFundedAhead.Weeks, c.OverallFundedAhead.CoveredThrough),
+            // With no needs there is nothing to cover, so no figure rather than the engine's 104-week cap.
+            c.FundedWeeks.Count == 0 ? null : new FundedAheadView(c.OverallFundedAhead.Weeks, c.OverallFundedAhead.CoveredThrough),
             Weekdays.CountInMonth(month, s.Weekday),
             s.Weekday,
             WeeksToPay(pays, s.Today, s.Weekday),
@@ -86,12 +87,21 @@ public static class BudgetMonthShaper
     {
         var row = c.Row(id);
         long needed = 0, monthNeeded = 0, plan = 0, underfunded = 0;
-        if (c.Needs.GetValueOrDefault(id) is { } need)
+        if (c.Needs.GetValueOrDefault(id) is { } need && c.MonthFigureNeeds.GetValueOrDefault(id) is { } monthNeed)
         {
-            var settledEarlier = c.Snapshot.SettledEarlier(id, c.Month);
-            var month = need.NeededForMonth(c.Month, c.Weekday, row.Carry, settledEarlier);
+            // The month's own figure: carry and paid-through as they stood when the month began.
+            var month = monthNeed.NeededForMonth(c.Month, c.Weekday, row.Carry);
             monthNeeded = month.Cents;
-            needed = need.NowFigure(scale, reference, c.Weekday, row.Carry, settledEarlier).Cents;
+            var period = ScaleMaths.PeriodFor(scale, reference);
+            needed = (scale switch
+            {
+                Scale.Month => month,
+                // Week and fortnight spread the viewed month's own figure across its weeks (SPEC 2.3), so a bill
+                // uses the start-of-month inputs.
+                Scale.Week or Scale.Fortnight => monthNeed.SetAsideInPeriod(period, c.Weekday, c.Month, row.Carry),
+                // The year is what still falls due, so a bill uses the current paid-through.
+                _ => need.DueInPeriod(period, c.Weekday),
+            }).Cents;
             plan = need.PlanFigure(scale).Cents;
             underfunded = EngineNeed.Underfunded(month, row.Allocated).Cents;
         }
@@ -108,12 +118,12 @@ public static class BudgetMonthShaper
     {
         var s = c.Snapshot;
         var row = s.NeedRows.FirstOrDefault(n => n.CategoryId == categoryId);
-        if (row is not null) return (new NeedView(row.Kind, row.AmountCents), null, null);
+        if (row is not null) return (NeedView.From(row), null, null);
         if (!s.BillByCategory.TryGetValue(categoryId, out var item)) return (null, null, null);
 
         var dueDate = c.Needs.GetValueOrDefault(categoryId) is BillNeed bill ? bill.NextUnpaid(c.Month) : null;
         var billView = new BillView(item.Id, item.AmountCents, ScheduledRules.NextDue(item, s.Settlements, s.Today), s.Settlements.LatestSettled(item.Id, c.Month.Last));
-        return (new NeedView(NeedKind.Bill, item.AmountCents, item.Id), dueDate, billView);
+        return (NeedView.ForBill(item.AmountCents, item.Id), dueDate, billView);
     }
 
     /// <summary>The next pay on or after today among the largest pays (ties: earliest), and the nominated weekdays until the day before it.</summary>

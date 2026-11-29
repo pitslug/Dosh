@@ -199,7 +199,7 @@ public sealed class TransactionWriter(AppDbContext db, PayeeDirectory payees, Oc
             switch (action)
             {
                 case BulkAction.Clear:
-                    if (!TransactionRules.CanClear(row.NeedsApproval, row.CategoryId, row.IsIncome, row.IsTransfer, children.Count > 0))
+                    if (!await CanClearAsync(row, children.Count > 0))
                     {
                         skippedNoCategory++;
                         continue;
@@ -291,11 +291,12 @@ public sealed class TransactionWriter(AppDbContext db, PayeeDirectory payees, Oc
         }
 
         var mainLegCarries = true;
+        var transferWithoutEffect = false;
         if (other is not null)
         {
             mainLegCarries = TransactionRules.LegCarriesBudgetEffect(account.Group, other.Group);
-            var otherLegCarries = TransactionRules.LegCarriesBudgetEffect(other.Group, account.Group);
-            if ((draft.CategoryId is not null || draft.IsIncome) && !mainLegCarries && !otherLegCarries)
+            transferWithoutEffect = TransactionRules.IsTransferWithoutBudgetEffect(account.Group, other.Group);
+            if ((draft.CategoryId is not null || draft.IsIncome) && transferWithoutEffect)
                 throw ApiProblem.BadInput(
                     "This transfer takes no category or income. Only the cash side of a transfer with a loan or tracking account does.");
         }
@@ -304,12 +305,40 @@ public sealed class TransactionWriter(AppDbContext db, PayeeDirectory payees, Oc
             throw ApiProblem.BadInput("Only a cash account receives income.");
         }
 
-        var needsApproval = existing?.NeedsApproval ?? false;
-        if (draft.State == TransactionState.Cleared
-            && !TransactionRules.CanClear(needsApproval, draft.CategoryId, draft.IsIncome, other is not null, draft.Splits is not null))
-            throw ApiProblem.Conflict("Choose a category before approving this transaction.");
-
+        RequireCategory(draft, existing, transferWithoutEffect);
         return new CheckedDraft(account, other, mainLegCarries);
+    }
+
+    /// <summary>
+    /// Whether a stored row may be cleared: it has a category (for a transfer leg, counting the category or income
+    /// its other leg carries), or it is a system row that may be uncategorised.
+    /// </summary>
+    private async Task<bool> CanClearAsync(Transaction row, bool isSplit)
+    {
+        if (TransactionRules.MayBeUncategorised(row)) return true;
+        if (row.TransferAccountId is not Guid otherId)
+            return TransactionRules.HasCategory(row.CategoryId, row.IsIncome, isSplit, isTransferWithoutBudgetEffect: false);
+
+        var groups = await db.Set<Account>().Where(a => a.Id == row.AccountId || a.Id == otherId).ToDictionaryAsync(a => a.Id, a => a.Group);
+        if (TransactionRules.IsTransferWithoutBudgetEffect(groups[row.AccountId], groups[otherId])) return true;
+        var pair = await OtherLegAsync(row);
+        return TransactionRules.HasCategory(row.CategoryId ?? pair?.CategoryId, row.IsIncome || (pair?.IsIncome ?? false), isSplit, false);
+    }
+
+    /// <summary>
+    /// Everything needs a category (SPEC 3). A row typed in by hand needs one to be saved at all. No row becomes or
+    /// stays cleared without one, except the system rows that may be uncategorised; so a cleared row must be
+    /// un-cleared before its category can be removed.
+    /// </summary>
+    private static void RequireCategory(Draft draft, Transaction? existing, bool transferWithoutEffect)
+    {
+        var hasCategory = TransactionRules.HasCategory(draft.CategoryId, draft.IsIncome, draft.Splits is not null, transferWithoutEffect);
+        if (hasCategory) return;
+        if (existing is null) throw ApiProblem.BadInput(TransactionRules.ChooseCategory);
+        if (draft.State != TransactionState.Cleared || TransactionRules.MayBeUncategorised(existing)) return;
+        throw ApiProblem.Conflict(existing.State == TransactionState.Cleared
+            ? "This transaction is cleared, so it needs a category. Un-clear it before removing its category."
+            : "Choose a category before clearing this transaction.");
     }
 
     private async Task ApplyAsync(

@@ -63,6 +63,8 @@ describe('sign-in page', () => {
   it('says why single sign-on was refused, for each code the server sends', async () => {
     const codes: [string, RegExp][] = [
       ['oidc_no_account', /has no account here/], ['oidc_disabled', /turned off/], ['oidc_failed', /did not complete/], ['oidc_setup_required', /no account yet/],
+      ['oidc_settings_changed', /settings changed/], ['oidc_link_in_use', /already connected to another account/],
+      ['oidc_session_mismatch', /signed in as someone else/], ['oidc_reauth_mismatch', /different identity/], ['oidc_reauth_not_fresh', /did not ask you to sign in again/],
     ];
     for (const [code, text] of codes) {
       show({ oidcEnabled: true }, `/login?error=${code}`);
@@ -71,9 +73,12 @@ describe('sign-in page', () => {
     }
   });
 
-  it('never puts an unknown code on the page', async () => {
-    show({ oidcEnabled: true }, '/login?error=<b>free text</b>');
-    const alert = await screen.findByRole('alert');
-    expect(alert.textContent).toBe('Signing in did not complete. Try again.');
+  it('shows nothing for an unknown code, so a crafted link cannot put words on the page', async () => {
+    for (const code of ['<b>free text</b>', 'constructor', 'toString']) {
+      show({ oidcEnabled: true }, `/login?error=${encodeURIComponent(code)}`);
+      expect(await screen.findByLabelText('Username')).toBeTruthy();
+      expect(screen.queryByRole('alert')).toBeNull();
+      cleanup();
+    }
   });
 });

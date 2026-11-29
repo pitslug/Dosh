@@ -5,6 +5,12 @@ namespace Budgeting.Api.Categories;
 
 public enum CategoryKind { Normal, CardPayment, LoanPayment }
 
+/// <summary>
+/// How much a category matters when money is short (SPEC 4.6). Fund underfunded tops up critical categories first,
+/// then important, then flexible. The order of the values is that funding order.
+/// </summary>
+public enum CategoryPriority { Critical, Important, Flexible }
+
 /// <summary>A heading in the budget that holds categories.</summary>
 public sealed class CategoryGroup
 {
@@ -24,6 +30,9 @@ public sealed class Category
     public Guid? ParentId { get; set; }
     public required string Name { get; set; }
     public CategoryKind Kind { get; set; }
+
+    /// <summary>Critical, important (the default) or flexible; decides who is funded first when money is short.</summary>
+    public CategoryPriority Priority { get; set; } = CategoryPriority.Important;
     public int SortOrder { get; set; }
     public bool IsHidden { get; set; }
 }
@@ -46,6 +55,7 @@ public sealed class CategoryConfiguration : IEntityTypeConfiguration<Category>
         builder.HasKey(c => c.Id);
         builder.Property(c => c.Name).HasMaxLength(200);
         builder.Property(c => c.Kind).HasConversion<string>().HasMaxLength(20);
+        builder.Property(c => c.Priority).HasConversion<string>().HasMaxLength(20);
         builder.HasOne<CategoryGroup>().WithMany().HasForeignKey(c => c.GroupId).OnDelete(DeleteBehavior.Restrict);
         builder.HasOne<Category>().WithMany().HasForeignKey(c => c.ParentId).OnDelete(DeleteBehavior.Restrict);
     }

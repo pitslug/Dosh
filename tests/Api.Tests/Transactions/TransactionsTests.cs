@@ -39,9 +39,9 @@ public class TransactionsTests(TestHost host) : IClassFixture<TestHost>
     public async Task List_is_uncleared_first_then_newest_first_with_running_balance_from_the_bottom()
     {
         var account = await _api.CreateAccount("Order Cash", openingCents: 100000, asAt: "2026-11-01");
-        var settled = await _api.CreateTransaction(new { accountId = account, date = "2026-11-02", amountCents = -10000, cleared = true });
-        var newest = await _api.CreateTransaction(new { accountId = account, date = "2026-11-03", amountCents = -5000 });
-        var older = await _api.CreateTransaction(new { accountId = account, date = "2026-11-01", amountCents = -2000 });
+        var settled = await _api.CreateTransaction(new { accountId = account, date = "2026-11-02", amountCents = -10000, cleared = true, categoryId = await _api.Spending() });
+        var newest = await _api.CreateTransaction(new { accountId = account, date = "2026-11-03", amountCents = -5000, categoryId = await _api.Spending() });
+        var older = await _api.CreateTransaction(new { accountId = account, date = "2026-11-01", amountCents = -2000, categoryId = await _api.Spending() });
 
         var rows = (await _api.Transactions(account)).EnumerateArray().ToList();
 
@@ -60,8 +60,8 @@ public class TransactionsTests(TestHost host) : IClassFixture<TestHost>
     public async Task Filters_hide_rows_but_running_balance_stays_the_true_balance()
     {
         var account = await _api.CreateAccount("Filter Cash", openingCents: 50000, asAt: "2026-09-01");
-        await _api.CreateTransaction(new { accountId = account, date = "2026-10-15", amountCents = -1000, cleared = true });
-        var november = await _api.CreateTransaction(new { accountId = account, date = "2026-11-15", amountCents = -2000, cleared = true });
+        await _api.CreateTransaction(new { accountId = account, date = "2026-10-15", amountCents = -1000, cleared = true, categoryId = await _api.Spending() });
+        var november = await _api.CreateTransaction(new { accountId = account, date = "2026-11-15", amountCents = -2000, cleared = true, categoryId = await _api.Spending() });
 
         var rows = (await _api.Transactions(account, "?from=2026-11-01&to=2026-11-30")).EnumerateArray().ToList();
 
@@ -75,7 +75,7 @@ public class TransactionsTests(TestHost host) : IClassFixture<TestHost>
     {
         var account = await _api.CreateAccount("Hide Reconciled Cash", openingCents: 1000);
         await _api.Ok(_api.Post($"/api/accounts/{account}/reconcile", new { bankBalanceCents = 1000, addBalancingTransaction = false }));
-        await _api.CreateTransaction(new { accountId = account, date = "2026-11-20", amountCents = -300 });
+        await _api.CreateTransaction(new { accountId = account, date = "2026-11-20", amountCents = -300, categoryId = await _api.Spending() });
 
         Assert.Equal(2, (await _api.Transactions(account)).GetArrayLength());
         Assert.Equal(1, (await _api.Transactions(account, "?includeReconciled=false")).GetArrayLength());
@@ -192,7 +192,7 @@ public class TransactionsTests(TestHost host) : IClassFixture<TestHost>
     public async Task Deleting_a_typed_in_transaction_removes_it()
     {
         var account = await _api.CreateAccount("Delete Cash");
-        var row = await _api.CreateTransaction(new { accountId = account, date = "2026-11-05", amountCents = -100 });
+        var row = await _api.CreateTransaction(new { accountId = account, date = "2026-11-05", amountCents = -100, categoryId = await _api.Spending() });
 
         Assert.Equal(HttpStatusCode.NoContent, (await _api.Client.DeleteAsync($"/api/transactions/{row.Id()}")).StatusCode);
         Assert.Equal(0, (await _api.Transactions(account)).GetArrayLength());
@@ -246,7 +246,7 @@ public class TransactionsTests(TestHost host) : IClassFixture<TestHost>
         var account = await _api.CreateAccount("Reconciled Shape Cash");
         var other = await _api.CreateAccount("Reconciled Shape Other");
         var category = await _api.NewCategory("Reconciled shape category");
-        var row = await _api.CreateTransaction(new { accountId = account, date = "2026-11-05", amountCents = -500, cleared = true });
+        var row = await _api.CreateTransaction(new { accountId = account, date = "2026-11-05", amountCents = -500, cleared = true, categoryId = await _api.Spending() });
         await _api.Ok(_api.Post($"/api/accounts/{account}/reconcile", new { bankBalanceCents = -500, addBalancingTransaction = false }));
 
         await TestApi.Problem(

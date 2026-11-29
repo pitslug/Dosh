@@ -1,3 +1,5 @@
+using System.Data;
+using System.Data.Common;
 using Budgeting.Api.Accounts;
 using Budgeting.Api.Categories;
 using Budgeting.Api.Data;
@@ -20,7 +22,38 @@ public sealed class BudgetService(AppDbContext db, BudgetSnapshotLoader loader)
     /// Sets what is allocated to a leaf category in the month (replacing, not adding). Payment categories may be
     /// allocated to. A zero allocation removes the row, so an empty month never counts as a month with data.
     /// </summary>
-    public async Task SetAllocationAsync(YearMonth month, Guid categoryId, AllocationInput input)
+    public Task SetAllocationAsync(YearMonth month, Guid categoryId, AllocationInput input) =>
+        SerialisableAsync(async () =>
+        {
+            await SetAllocationInTransactionAsync(month, categoryId, input);
+            return true;
+        });
+
+    /// <summary>Fund underfunded, read and saved in one serialisable database transaction.</summary>
+    public Task<(long Total, List<FundedCategory> Funded, List<FundedCategory> LeftShort)> FundUnderfundedAsync(YearMonth month, FundUnderfundedInput? input) =>
+        SerialisableAsync(() => FundUnderfundedInTransactionAsync(month, input));
+
+    /// <summary>
+    /// Runs a check-then-save in one serialisable database transaction, so two requests at once cannot both pass a
+    /// check that only one of them should (two allocations that each fit alone but not together). A clash the
+    /// database detects is a 409 asking to try again; nothing was saved.
+    /// </summary>
+    private async Task<T> SerialisableAsync<T>(Func<Task<T>> work)
+    {
+        await using var transaction = await db.Database.BeginTransactionAsync(IsolationLevel.Serializable);
+        try
+        {
+            var result = await work();
+            await transaction.CommitAsync();
+            return result;
+        }
+        catch (DbException e) when (e.SqlState == "40001")
+        {
+            throw ApiProblem.Conflict("This change clashed with another change made at the same time. Nothing was saved; try again.");
+        }
+    }
+
+    private async Task SetAllocationInTransactionAsync(YearMonth month, Guid categoryId, AllocationInput input)
     {
         var amount = input.AllocatedCents ?? throw ApiProblem.BadInput("allocatedCents is required.");
         var category = await db.Set<Category>().FindAsync(categoryId) ?? throw ApiProblem.NotFound($"There is no category with id {categoryId}.");
@@ -28,16 +61,34 @@ public sealed class BudgetService(AppDbContext db, BudgetSnapshotLoader loader)
             throw ApiProblem.Conflict($"{category.Name} holds line items. Allocate to its line items instead.");
 
         var row = await db.Set<Allocation>().FirstOrDefaultAsync(a => a.Month == month.Key && a.CategoryId == categoryId);
+        if (amount > (row?.AmountCents ?? 0)) await RequireMoneyInHandAsync(month, categoryId, amount);
         Put(row, month, categoryId, amount);
         await db.SaveChangesAsync();
     }
 
     /// <summary>
-    /// Tops up each underfunded leaf category in display order until Unallocated reaches zero; the last one may be
-    /// partly funded and Unallocated never goes below zero. Hidden categories are skipped. With
-    /// <c>categoryIds</c>, only those leaves (or the line items of those categories) are funded.
+    /// SPEC 4.6, only allocate money you have: an increase is refused if afterwards Unallocated would be below zero
+    /// in the month being allocated or in today's month. A decrease never comes here, so it is always allowed.
     /// </summary>
-    public async Task<(long Total, List<FundedCategory> Funded)> FundUnderfundedAsync(YearMonth month, FundUnderfundedInput? input)
+    private async Task RequireMoneyInHandAsync(YearMonth month, Guid categoryId, long amount)
+    {
+        var snapshot = await loader.LoadAsync();
+        var after = BudgetComputation.Unallocated(snapshot.WithAllocation(month, categoryId, amount), month);
+        if (!after.InMonth.IsNegative && !after.InCurrentMonth.IsNegative) return;
+
+        var before = BudgetComputation.Unallocated(snapshot, month);
+        var (binding, held) = after.InMonth.IsNegative ? (month, before.InMonth) : (snapshot.CurrentMonth, before.InCurrentMonth);
+        var inHand = held.IsPositive ? $"Only {CentsText.Format(held.Cents)} is unallocated in {binding}" : $"Nothing is unallocated in {binding}";
+        throw ApiProblem.Conflict($"{inHand}, so this allocation would spend money you do not have. Allocate less, or add income first.");
+    }
+
+    /// <summary>
+    /// Tops up each underfunded leaf category, critical first, then important, then flexible, and within a priority
+    /// in display order, until Unallocated reaches zero; the last one may be partly funded and Unallocated never goes
+    /// below zero. Hidden categories are skipped. With <c>categoryIds</c>, only those leaves (or the line items of
+    /// those categories) are funded. Every candidate not funded in full is reported as left short.
+    /// </summary>
+    private async Task<(long Total, List<FundedCategory> Funded, List<FundedCategory> LeftShort)> FundUnderfundedInTransactionAsync(YearMonth month, FundUnderfundedInput? input)
     {
         var snapshot = await loader.LoadAsync();
         var computation = BudgetComputation.Run(snapshot, month);
@@ -46,18 +97,23 @@ public sealed class BudgetService(AppDbContext db, BudgetSnapshotLoader loader)
             .ToDictionary(c => c.Id, c => c.Figures.UnderfundedCents);
 
         var filter = input?.CategoryIds?.ToHashSet();
-        var remaining = view.UnallocatedCents;
+        // Allocating in the month also comes off today's Unallocated, which already counts the viewed month's own
+        // cash overspending (a month's overspending reduces Unallocated from the next month). So the money in hand
+        // is the smaller of the two, never below zero, as for a single allocation.
+        var remaining = Math.Max(0, Math.Min(computation.MonthResult.Unallocated.Cents, computation.CurrentResult.Unallocated.Cents));
         var funded = new List<FundedCategory>();
-        foreach (var (leaf, hidden) in BudgetOrder.Leaves(snapshot))
+        var leftShort = new List<FundedCategory>();
+        // OrderBy is stable, so display order holds within each priority.
+        foreach (var (leaf, hidden) in BudgetOrder.Leaves(snapshot).OrderBy(l => l.Leaf.Priority))
         {
-            if (remaining <= 0) break;
             if (hidden) continue;
             if (filter is not null && !filter.Contains(leaf.Id) && !(leaf.ParentId is Guid p && filter.Contains(p))) continue;
             var need = underfunded.GetValueOrDefault(leaf.Id);
             if (need <= 0) continue;
-            var amount = Math.Min(need, remaining);
+            var amount = Math.Max(0, Math.Min(need, remaining));
             remaining -= amount;
-            funded.Add(new FundedCategory(leaf.Id, amount));
+            if (amount > 0) funded.Add(new FundedCategory(leaf.Id, amount));
+            if (amount < need) leftShort.Add(new FundedCategory(leaf.Id, need - amount));
         }
 
         if (funded.Count > 0)
@@ -71,7 +127,7 @@ public sealed class BudgetService(AppDbContext db, BudgetSnapshotLoader loader)
             }
             await db.SaveChangesAsync();
         }
-        return (funded.Sum(f => f.AmountCents), funded);
+        return (funded.Sum(f => f.AmountCents), funded, leftShort);
     }
 
     private void Put(Allocation? row, YearMonth month, Guid categoryId, long amount)

@@ -266,6 +266,11 @@ namespace Budgeting.Api.Data.Migrations
                     b.Property<Guid?>("ParentId")
                         .HasColumnType("uuid");
 
+                    b.Property<string>("Priority")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)");
+
                     b.Property<int>("SortOrder")
                         .HasColumnType("integer");
 
@@ -310,6 +315,11 @@ namespace Budgeting.Api.Data.Migrations
                         .HasColumnType("uuid");
 
                     b.Property<string>("Kind")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)");
+
+                    b.Property<string>("Mode")
                         .IsRequired()
                         .HasMaxLength(20)
                         .HasColumnType("character varying(20)");
@@ -494,6 +504,9 @@ namespace Budgeting.Api.Data.Migrations
                     b.Property<string>("ImportId")
                         .HasMaxLength(300)
                         .HasColumnType("character varying(300)");
+
+                    b.Property<bool>("IsBalancing")
+                        .HasColumnType("boolean");
 
                     b.Property<bool>("IsIncome")
                         .HasColumnType("boolean");

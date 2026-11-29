@@ -1,0 +1,29 @@
+// Run after `vite build` (part of `npm run build`): fails if anything from the
+// invented fixtures reached the production bundle. Fixtures are development data
+// with no real sign-in, so they must never ship.
+import { readdirSync, readFileSync, statSync } from 'node:fs';
+import { join } from 'node:path';
+
+// Text that exists only in src/api/fixtures: an invented payee, the fixture storage keys and a preview label.
+const MARKERS = ['Harvest Lane Grocer', 'fixtures-sign-in-case', 'fixtures-sign-in-setup', 'Fixed by the server'];
+const dist = new URL('../dist/', import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1');
+
+function files(dir) {
+  return readdirSync(dir).flatMap((name) => {
+    const path = join(dir, name);
+    return statSync(path).isDirectory() ? files(path) : [path];
+  });
+}
+
+const found = [];
+for (const file of files(dist)) {
+  if (!/\.(js|css|html|map|json|txt)$/.test(file)) continue;
+  const text = readFileSync(file, 'utf8');
+  for (const marker of MARKERS) if (text.includes(marker)) found.push(`${file}: "${marker}"`);
+}
+
+if (found.length) {
+  console.error('Fixture data found in the production build:\n' + found.join('\n'));
+  process.exit(1);
+}
+console.log(`No fixture data in ${dist}.`);

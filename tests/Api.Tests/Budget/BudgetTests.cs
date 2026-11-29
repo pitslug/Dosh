@@ -23,6 +23,11 @@ public class BudgetTests
         Assert.Equal("friday", december.Str("weekCountWeekday"));
         Assert.Equal(200000, january.Figures(groceries).Cents("neededCents"));
         Assert.Equal(5, january.GetProperty("weeksInMonth").GetInt32());
+        // Top up is the default mode, and the category tree reports it.
+        var tree = await app.Api.Get("/api/categories");
+        var need = tree.EnumerateArray().SelectMany(g => g.GetProperty("categories").EnumerateArray()).Single(c => c.Id() == groceries).GetProperty("need");
+        Assert.Equal("topUp", need.Str("mode"));
+        Assert.Equal(JsonValueKind.Null, need.GetProperty("scheduledItemId").ValueKind);
     }
 
     [Fact]
@@ -44,10 +49,166 @@ public class BudgetTests
         Assert.Equal(160000, week.Figures(groceries).Cents("monthNeededCents"));
     }
 
+    [Theory]
+    [InlineData("topUp", 150000)]
+    [InlineData("setAside", 160000)]
+    public async Task Weekly_need_tops_up_or_sets_aside_depending_on_its_mode(string mode, long expected)
+    {
+        // 400.00 a week, December 2026 has four Fridays, 100.00 carried in from November.
+        using var app = new FixedDateApp("2026-12-02");
+        await app.Api.CreateAccount("Everyday", openingCents: 500000, asAt: "2026-11-01");
+        var groceries = await app.Category("Groceries");
+        await app.Api.Ok(app.Api.Put($"/api/categories/{groceries}/need", new { kind = "weekly", amountCents = 40000, mode }));
+        await app.Allocate("2026-11", groceries, 10000);
+
+        var december = await app.Month("2026-12");
+        var figures = december.Figures(groceries);
+        Assert.Equal(expected, figures.Cents("neededCents"));
+        Assert.Equal(expected, figures.Cents("monthNeededCents"));
+        Assert.Equal(expected, figures.Cents("underfundedCents"));
+        Assert.Equal(mode, december.CategoryIn(groceries).GetProperty("need").Str("mode"));
+
+        var funded = await app.Api.Ok(app.Api.Post("/api/budget/2026-12/fund-underfunded", new { }));
+        Assert.Equal(expected, funded.Cents("allocatedCents"));
+        Assert.Equal(0, funded.GetProperty("month").Figures(groceries).Cents("underfundedCents"));
+    }
+
+    [Fact]
+    public async Task Top_up_need_with_more_carried_in_than_the_month_needs_nothing()
+    {
+        using var app = new FixedDateApp("2026-12-02");
+        await app.Api.CreateAccount("Everyday", openingCents: 500000, asAt: "2026-11-01");
+        var groceries = await app.Category("Groceries");
+        await app.SetNeed(groceries, "weekly", 40000);
+        await app.Allocate("2026-11", groceries, 200000);
+
+        var figures = (await app.Month("2026-12")).Figures(groceries);
+        Assert.Equal(0, figures.Cents("neededCents"));
+        Assert.Equal(0, figures.Cents("underfundedCents"));
+        Assert.Equal("covered", figures.Str("status"));
+    }
+
+    // ---- A bill's month figure is fixed when the month begins (SPEC 2.2) ----
+
+    private static async Task<long> MonthNeed(FixedDateApp app, string month, Guid category) =>
+        (await app.Month(month)).Figures(category).Cents("monthNeededCents");
+
+    [Fact]
+    public async Task Six_monthly_bill_paid_on_its_due_day_needs_190_that_month_before_and_after_and_190_the_next()
+    {
+        using var app = new FixedDateApp("2027-02-10");
+        var cash = await app.Api.CreateAccount("Everyday", openingCents: 500000, asAt: "2026-09-01");
+        var rates = await app.Category("Council rates");
+        await app.CreateScheduled(new
+        {
+            kind = "bill", name = "Council rates", amountCents = 114000, categoryId = rates, accountId = cash, startDate = "2026-09-01",
+            schedule = new { pattern = "monthlyOnDay", dayOfMonth = 15, everyN = 6, anchor = "2027-02-01" },
+        });
+        foreach (var month in new[] { "2026-09", "2026-10", "2026-11", "2026-12", "2027-01" }) await app.Allocate(month, rates, 19000);
+
+        Assert.Equal(19000, await MonthNeed(app, "2027-02", rates));
+        await app.Allocate("2027-02", rates, 19000);
+        var paid = await app.Api.CreateTransaction(new { accountId = cash, date = "2027-02-15", amountCents = -114000, categoryId = rates });
+
+        Assert.Equal("2027-02-15", paid.Str("scheduledDate"));
+        Assert.Equal(19000, await MonthNeed(app, "2027-02", rates));
+        Assert.Equal(19000, await MonthNeed(app, "2027-03", rates));
+    }
+
+    [Fact]
+    public async Task Bill_paid_a_month_early_leaves_that_months_figure_alone_and_the_next_spreads_to_december()
+    {
+        using var app = new FixedDateApp("2027-05-10");
+        var cash = await app.Api.CreateAccount("Everyday", openingCents: 500000, asAt: "2027-04-01");
+        var insurance = await app.Category("Insurance");
+        var bill = (await app.CreateScheduled(new
+        {
+            kind = "bill", name = "Insurance", amountCents = 60000, categoryId = insurance, accountId = cash, startDate = "2027-06-01",
+            schedule = new { pattern = "monthlyOnDay", dayOfMonth = 20, everyN = 6, anchor = "2027-06-01" },
+        })).Id();
+        await app.Allocate("2027-04", insurance, 40000);
+
+        Assert.Equal(10000, await MonthNeed(app, "2027-05", insurance));
+        await app.Allocate("2027-05", insurance, 10000);
+        var paid = await app.Api.CreateTransaction(new { accountId = cash, date = "2027-05-28", amountCents = -60000, categoryId = insurance });
+        await app.Api.Ok(app.Api.Patch($"/api/transactions/{paid.Id()}", new { scheduledItemId = bill, scheduledDate = "2027-06-20" }));
+
+        Assert.Equal(10000, await MonthNeed(app, "2027-05", insurance));
+        // June begins with June settled and nothing carried: 600.00 over June to December, rounded up.
+        Assert.Equal(8572, await MonthNeed(app, "2027-06", insurance));
+    }
+
+    [Fact]
+    public async Task Bill_never_paid_and_overdue_still_counts_every_overdue_occurrence_after_a_payment_this_month()
+    {
+        using var app = new FixedDateApp("2026-11-20");
+        var cash = await app.Api.CreateAccount("Everyday", openingCents: 100000, asAt: "2026-09-01");
+        var phone = await app.Category("Phone");
+        await app.MonthlyBill("Phone plan", phone, 8000, 14, "2026-09-14", cash);
+
+        Assert.Equal(24000, await MonthNeed(app, "2026-11", phone));
+        var paid = await app.Api.CreateTransaction(new { accountId = cash, date = "2026-11-18", amountCents = -8000, categoryId = phone });
+
+        Assert.Equal("2026-11-14", paid.Str("scheduledDate"));
+        Assert.Equal(24000, await MonthNeed(app, "2026-11", phone));
+    }
+
+    [Fact]
+    public async Task Fortnightly_bill_in_a_three_occurrence_month_needs_three_payments_before_and_after_one_is_paid()
+    {
+        using var app = new FixedDateApp("2026-10-20");
+        var cash = await app.Api.CreateAccount("Everyday", openingCents: 100000, asAt: "2026-10-01");
+        var cleaner = await app.Category("Cleaner");
+        await app.CreateScheduled(new
+        {
+            kind = "bill", name = "Cleaner", amountCents = 10000, categoryId = cleaner, accountId = cash, startDate = "2026-10-01",
+            schedule = new { pattern = "everyNWeeks", anchor = "2026-10-01", everyN = 2 },
+        });
+
+        Assert.Equal(30000, await MonthNeed(app, "2026-10", cleaner));
+        await app.Api.CreateTransaction(new { accountId = cash, date = "2026-10-02", amountCents = -10000, categoryId = cleaner });
+
+        Assert.Equal(30000, await MonthNeed(app, "2026-10", cleaner));
+    }
+
+    [Fact]
+    public async Task Week_and_fortnight_scales_spread_a_monthly_need_and_a_bill_across_the_months_weeks()
+    {
+        // December 2026 has four Fridays. 400.00 a month and a 400.00 bill fully due on 14 December.
+        using var app = new FixedDateApp("2026-12-02");
+        var cash = await app.Api.CreateAccount("Everyday", openingCents: 100000, asAt: "2026-11-01");
+        var phone = await app.Category("Phone");
+        var power = await app.Category("Power");
+        await app.SetNeed(phone, "monthly", 40000);
+        await app.MonthlyBill("Power", power, 40000, 14, "2026-12-14", cash);
+
+        var week = await app.Month("2026-12", "?scale=week");
+        var fortnight = await app.Month("2026-12", "?scale=fortnight");
+
+        Assert.Equal(10000, week.Figures(phone).Cents("neededCents"));
+        Assert.Equal(10000, week.Figures(power).Cents("neededCents"));
+        Assert.Equal(40000, week.Figures(power).Cents("monthNeededCents"));
+        Assert.Equal(20000, fortnight.Figures(phone).Cents("neededCents"));
+        Assert.Equal(20000, fortnight.Figures(power).Cents("neededCents"));
+        // January 2027 has five Fridays: 80.00 a week.
+        Assert.Equal(8000, (await app.Month("2027-01", "?scale=week")).Figures(phone).Cents("neededCents"));
+    }
+
+    [Fact]
+    public async Task Budget_with_no_needs_has_no_funded_ahead_figure()
+    {
+        using var app = new FixedDateApp("2026-11-30");
+        await app.Api.CreateAccount("Everyday", openingCents: 500000, asAt: "2026-11-01");
+        await app.Category("Groceries");
+
+        Assert.Equal(JsonValueKind.Null, (await app.Month("2026-11")).GetProperty("fundedAhead").ValueKind);
+    }
+
     [Fact]
     public async Task Six_monthly_bill_of_1140_from_empty_needs_190_a_month_and_190_in_the_due_month()
     {
         using var app = new FixedDateApp("2026-11-30");
+        await app.Api.CreateAccount("Everyday", openingCents: 200000, asAt: "2026-11-01");
         var rates = await app.Category("Council rates");
         await app.CreateScheduled(new
         {
@@ -160,6 +321,7 @@ public class BudgetTests
         var phone = await app.Category("Phone");
         await app.MonthlyBill("Phone plan", phone, 8000, 14, "2026-10-14", cash);
         await app.Allocate("2026-10", phone, 8000);
+        Assert.Equal(8000, await MonthNeed(app, "2026-11", phone));
 
         var paid = await app.Api.CreateTransaction(new { accountId = cash, date = "2026-11-05", amountCents = -8000, payeeName = "Phone Co", categoryId = phone });
 
@@ -209,6 +371,7 @@ public class BudgetTests
     public async Task Allocation_goes_to_leaves_and_payment_categories_but_not_a_category_with_line_items()
     {
         using var app = new FixedDateApp("2026-11-30");
+        await app.Api.CreateAccount("Everyday", openingCents: 100000, asAt: "2026-11-01");
         var card = await app.Api.CreateAccount("Rewards card", group: "credit", asAt: "2026-11-01");
         var paymentCategory = (await app.Api.Account(card)).GetProperty("paymentCategoryId").GetGuid();
         var group = await app.Api.CreateGroup("Bills");

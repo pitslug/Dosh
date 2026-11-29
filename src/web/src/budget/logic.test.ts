@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  aboutDollars, canAllocate, leaves, nextPay, scheduleText, shareOfPay, splitRepayment, uncategorisedSpend, underfundedSummary, visibleGroups,
+  aboutDollars, canAllocate, fundMessage, leaves, nextPay, scheduleText, shareOfPay, splitRepayment, uncategorisedSpend, underfundedSummary, visibleGroups,
 } from './logic';
 import type { BudgetCategory, BudgetGroup, Figures, ScheduledItem } from '../api/types';
 
@@ -9,7 +9,7 @@ const fig = (over: Partial<Figures> = {}): Figures => ({
   cashOverspentCents: 0, creditOverspentCents: 0, fundedWeeks: null, status: 'covered', ...over,
 });
 const cat = (id: string, over: Partial<BudgetCategory> = {}): BudgetCategory => ({
-  id, name: id, kind: 'normal', isHidden: false, need: null, dueDate: null, bill: null, figures: fig(), items: [], ...over,
+  id, name: id, kind: 'normal', isHidden: false, priority: 'important', need: null, dueDate: null, bill: null, figures: fig(), items: [], ...over,
 });
 const group = (id: string, categories: BudgetCategory[]): BudgetGroup => ({ id, name: id, totals: fig(), categories });
 
@@ -52,7 +52,7 @@ describe('canAllocate', () => {
   it('refuses a parent with line items', () => expect(canAllocate(cat('a', { items: [cat('b')] }))).toBe(false));
   it('allows a card payment category, to pay down earlier card debt', () => expect(canAllocate(cat('a', { kind: 'cardPayment' }))).toBe(true));
   it('allows a loan payment category with a need', () =>
-    expect(canAllocate(cat('a', { kind: 'loanPayment', need: { kind: 'monthly', amountCents: 320000, scheduledItemId: null } }))).toBe(true));
+    expect(canAllocate(cat('a', { kind: 'loanPayment', need: { kind: 'monthly', amountCents: 320000, mode: 'topUp', scheduledItemId: null } }))).toBe(true));
 });
 
 describe('shareOfPay', () => {
@@ -85,6 +85,23 @@ describe('nextPay', () => {
       { scheduledItemId: 'b', name: 'B', amountCents: 1, nextDate: null },
       { scheduledItemId: 'c', name: 'C', amountCents: 1, nextDate: '2026-12-17' },
     ])?.name).toBe('C');
+  });
+});
+
+describe('fundMessage', () => {
+  const name = (id: string) => ({ g: 'Gifts', w: 'Water', r: 'Car registration', h: 'Household', s: 'Streaming' }[id] ?? id);
+  const short = (...ids: string[]) => ids.map((categoryId, i) => ({ categoryId, amountCents: (i + 1) * 1000 }));
+  it('says how much was allocated when everything was funded', () => {
+    expect(fundMessage({ allocatedCents: 15834, funded: [{ categoryId: 'w' }, { categoryId: 'r' }], leftShort: [] }, name))
+      .toBe('Allocated $158.34 across 2 categories.');
+  });
+  it('names what is still short, up to three, then how many more', () => {
+    expect(fundMessage({ allocatedCents: 34200, funded: [{ categoryId: 'g' }], leftShort: short('g') }, name))
+      .toBe('Allocated $342.00 across 1 category. Still short: Gifts by $10.00.');
+    expect(fundMessage({ allocatedCents: 34200, funded: [{ categoryId: 'g' }], leftShort: short('g', 'w', 'r') }, name))
+      .toBe('Allocated $342.00 across 1 category. Still short: Gifts by $10.00, Water by $20.00 and Car registration by $30.00.');
+    expect(fundMessage({ allocatedCents: 0, funded: [], leftShort: short('g', 'w', 'r', 'h', 's') }, name))
+      .toBe('Nothing left in Unallocated to give. Still short: Gifts by $10.00, Water by $20.00 and Car registration by $30.00, and 2 more.');
   });
 });
 

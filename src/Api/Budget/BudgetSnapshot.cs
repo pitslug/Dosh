@@ -34,6 +34,24 @@ public sealed class BudgetSnapshot
 
     public YearMonth CurrentMonth => YearMonth.From(Today);
 
+    /// <summary>The same data with one allocation set to a new amount, to see what the change would do before saving it.</summary>
+    public BudgetSnapshot WithAllocation(YearMonth month, Guid categoryId, long amountCents) => new()
+    {
+        Today = Today,
+        Weekday = Weekday,
+        Accounts = Accounts,
+        Groups = Groups,
+        Categories = Categories,
+        Allocations = Allocations
+            .Where(a => !(a.Month == month.Key && a.CategoryId == categoryId))
+            .Append(new Allocation { Month = month.Key, CategoryId = categoryId, AmountCents = amountCents })
+            .ToList(),
+        Transactions = Transactions,
+        NeedRows = NeedRows,
+        ScheduledItems = ScheduledItems,
+        Settlements = Settlements,
+    };
+
     /// <summary>Line items under each category.</summary>
     public ILookup<Guid, Category> Children =>
         _children ??= Categories.Where(c => c.ParentId is not null).ToLookup(c => c.ParentId!.Value);
@@ -50,25 +68,31 @@ public sealed class BudgetSnapshot
     public IEnumerable<ScheduledItem> ActivePays => ScheduledItems.Where(i => i.IsActive && i.Kind == ScheduledKind.Pay);
 
     /// <summary>
-    /// Each category's engine need with bills paid through as they stood at the end of <paramref name="asAt"/>
-    /// (SPEC 2.2: the API always supplies <c>paidThrough</c>).
+    /// Each category's engine need for working out <paramref name="month"/>'s own figure (Needed for the month,
+    /// Underfunded): bills are paid through as they stood when the month began (SPEC 2.2).
     /// </summary>
-    public Dictionary<Guid, Engine.Needs.Need> NeedsAsAt(DateOnly asAt)
+    public Dictionary<Guid, Engine.Needs.Need> NeedsForMonthFigure(YearMonth month) =>
+        Needs(bill => Settlements.PaidThroughAtStartOf(bill, month));
+
+    /// <summary>
+    /// Each category's engine need for what is still to come (Week, Fortnight and Year Now figures, due dates,
+    /// runway, funded ahead): bills are paid through as they stood at the end of <paramref name="asAt"/>.
+    /// </summary>
+    public Dictionary<Guid, Engine.Needs.Need> NeedsAsAt(DateOnly asAt) =>
+        Needs(bill => Settlements.PaidThroughAsAt(bill, asAt));
+
+    private Dictionary<Guid, Engine.Needs.Need> Needs(Func<ScheduledItem, DateOnly> paidThrough)
     {
         var needs = new Dictionary<Guid, Engine.Needs.Need>();
         foreach (var row in NeedRows)
         {
             var amount = Money.FromCents(row.AmountCents);
-            needs[row.CategoryId] = row.Kind == NeedKind.Weekly ? new WeeklyNeed(amount) : new MonthlyNeed(amount);
+            needs[row.CategoryId] = row.Kind == NeedKind.Weekly ? new WeeklyNeed(amount, row.Mode) : new MonthlyNeed(amount, row.Mode);
         }
         foreach (var (categoryId, bill) in BillByCategory)
-            needs.TryAdd(categoryId, new BillNeed(Money.FromCents(bill.AmountCents), ScheduleMapping.ToEngine(bill), Settlements.PaidThrough(bill, asAt)));
+            needs.TryAdd(categoryId, new BillNeed(Money.FromCents(bill.AmountCents), ScheduleMapping.ToEngine(bill), paidThrough(bill)));
         return needs;
     }
-
-    /// <summary>SPEC 2.2 <c>settledEarlier</c> for the category in the month; zero unless it has a bill.</summary>
-    public Money SettledEarlier(Guid categoryId, YearMonth month) =>
-        BillByCategory.TryGetValue(categoryId, out var bill) ? Settlements.SettledEarlier(bill.Id, month) : Money.Zero;
 
     /// <summary>
     /// The engine's inputs. Ledger entries are every row that is not a split parent (split lines and unsplit rows,

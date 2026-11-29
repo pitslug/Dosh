@@ -18,7 +18,11 @@ export interface ProblemDetails {
   title?: string;
   status?: number;
   detail?: string;
+  /** On a 403 for a change that needs a fresh sign-in: what the server will accept as proof (SPEC 4.1a). */
+  freshSignIn?: FreshSignIn;
 }
+
+export type FreshSignIn = 'password' | 'oidc';
 
 // ---------- 4.1 Sign-in ----------
 
@@ -32,7 +36,8 @@ export interface AuthConfig {
 
 export interface SetupRequest { username: string; displayName: string; password: string }
 export interface LoginRequest { username: string; password: string }
-export interface Me { id: Id; username: string; displayName: string; isAdmin: boolean }
+/** The signed-in user. `hasOidc` is a link under the current issuer. */
+export interface Me { id: Id; username: string; displayName: string; isAdmin: boolean; hasPassword: boolean; hasOidc: boolean }
 
 export interface UserSummary {
   id: Id;
@@ -43,8 +48,52 @@ export interface UserSummary {
   hasPassword: boolean;
   hasOidc: boolean;
 }
-export interface CreateUserRequest { username: string; displayName: string; password?: string; isAdmin: boolean }
-export interface UpdateUserRequest { displayName?: string; isAdmin?: boolean; isDisabled?: boolean; password?: string }
+// ---------- 4.1a Sign-in settings ----------
+
+/** A setting's effective value and whether the server's environment fixed it (then it cannot be changed here). */
+export interface SettingValue<T> { value: T; fromEnvironment: boolean }
+
+export interface SignInSettings {
+  passwordEnabled: SettingValue<boolean>;
+  oidc: {
+    issuer: SettingValue<string | null>;
+    clientId: SettingValue<string | null>;
+    scopes: SettingValue<string>;
+    label: SettingValue<string>;
+    autoCreate: SettingValue<boolean>;
+    /** Whether a client secret is stored. The secret itself is never returned. */
+    secretSet: boolean;
+    secretFromEnvironment: boolean;
+    /** The address to give the provider as the redirect or callback. */
+    callbackUrl: string;
+    /** People connected under the current issuer. */
+    linkedUsers: number;
+  };
+  /** False when the signing keys are not kept in the data folder: no secret can be stored and password sign-in cannot be turned off. */
+  keysInDataDir: boolean;
+  warnings: string[];
+}
+
+/** PUT /auth/settings: only the fields being changed. Null clears a field back to its default. */
+export interface SignInSettingsUpdate {
+  currentPassword?: string;
+  passwordEnabled?: boolean;
+  oidc?: {
+    issuer?: string | null;
+    clientId?: string | null;
+    clientSecret?: string | null;
+    scopes?: string | null;
+    label?: string | null;
+    autoCreate?: boolean;
+  };
+}
+
+export interface ProviderTest { ok: boolean; detail: string }
+
+/** Creating a person needs the acting administrator's fresh sign-in (`currentPassword`, or a recent single-sign-on confirmation). */
+export interface CreateUserRequest { username: string; displayName: string; password?: string; isAdmin: boolean; currentPassword?: string }
+/** Setting a password, making an administrator or turning someone back on needs the same proof; renaming, demoting and turning off do not. */
+export interface UpdateUserRequest { displayName?: string; isAdmin?: boolean; isDisabled?: boolean; password?: string; currentPassword?: string }
 
 // ---------- 4.2 Accounts ----------
 
@@ -110,10 +159,23 @@ export interface ValuationRequest { date: IsoDate; amountCents: Cents }
 // ---------- 4.3 Categories, needs and scheduled items ----------
 
 export type CategoryKind = 'normal' | 'cardPayment' | 'loanPayment';
+
+/** What is funded first when money is short (SPEC 4.6). `important` is the default. */
+export type Priority = 'critical' | 'important' | 'flexible';
 export type NeedKind = 'weekly' | 'monthly' | 'bill';
 
-/** SPEC 4.9: `scheduledItemId` is set for a bill and null otherwise; a bill's amount is each occurrence's. */
-export interface NeedValue { kind: NeedKind; amountCents: Cents; scheduledItemId: Id | null }
+/**
+ * How a weekly or monthly need treats money left over from last month (SPEC 2.2):
+ * `topUp` (the default) counts it towards the amount; `setAside` adds the full
+ * amount whatever is left over, building a balance.
+ */
+export type NeedMode = 'topUp' | 'setAside';
+
+/**
+ * SPEC 4.9: `scheduledItemId` is set for a bill and null otherwise; a bill's
+ * amount is each occurrence's. `mode` is null for a bill.
+ */
+export interface NeedValue { kind: NeedKind; amountCents: Cents; mode: NeedMode | null; scheduledItemId: Id | null }
 export type Need = NeedValue | null;
 
 export interface CategoryItem {
@@ -122,6 +184,7 @@ export interface CategoryItem {
   kind: CategoryKind;
   sortOrder: number;
   isHidden: boolean;
+  priority: Priority;
   need: Need;
 }
 export interface Category extends CategoryItem { items: CategoryItem[] }
@@ -135,8 +198,8 @@ export interface CategorySummary extends CategoryItem { groupId: Id; parentId: I
 export interface CategoryGroupRequest { name?: string; sortOrder?: number }
 export interface CreateCategoryRequest { groupId: Id; parentId?: Id; name: string; sortOrder?: number }
 /** PATCH /categories/{id}: any of these; `parentId: null` moves a line item back to the top level. */
-export interface UpdateCategoryRequest { groupId?: Id; parentId?: Id | null; name?: string; sortOrder?: number; isHidden?: boolean }
-export type NeedRequest = { kind: 'weekly' | 'monthly'; amountCents: Cents } | null;
+export interface UpdateCategoryRequest { groupId?: Id; parentId?: Id | null; name?: string; sortOrder?: number; isHidden?: boolean; priority?: Priority }
+export type NeedRequest = { kind: 'weekly' | 'monthly'; amountCents: Cents; mode: NeedMode } | null;
 
 /** GET /categories/{id}/transactions: recent rows and split lines in a category, newest first. */
 export interface CategoryTransaction { id: Id; date: IsoDate; payeeName: string | null; amountCents: Cents; accountId: Id }
@@ -302,6 +365,7 @@ export interface BudgetCategory {
   name: string;
   kind: CategoryKind;
   isHidden: boolean;
+  priority: Priority;
   need: Need;
   dueDate: IsoDate | null;
   bill: BudgetBill | null;
@@ -329,7 +393,8 @@ export interface BudgetMonth {
   /** Pay and costs at the Plan scale. */
   planPayCents: Cents;
   planCostsCents: Cents;
-  fundedAhead: { weeks: number; until: IsoDate };
+  /** Null when no category has a need: there is nothing to be funded ahead for. */
+  fundedAhead: { weeks: number; until: IsoDate } | null;
   weeksInMonth: number;
   weekCountWeekday: Weekday;
   weeksToPay: WeeksToPay | null;
@@ -340,6 +405,8 @@ export interface BudgetMonth {
 export interface FundUnderfundedResult {
   allocatedCents: Cents;
   funded: { categoryId: Id; amountCents: Cents }[];
+  /** Categories it could not fund in full, and by how much they are still short. */
+  leftShort: { categoryId: Id; amountCents: Cents }[];
   month: BudgetMonth;
 }
 

@@ -3,7 +3,7 @@ import type { BudgetCategory, BudgetMonth } from '../../api/types';
 import { canAllocate } from '../../budget/logic';
 import { cadenceText, dueText, whyText, type TextContext } from '../../budget/text';
 import { dayText, monthName, shortDate } from '../../dates';
-import { COMING_LATER, L, STATUS_TEXT } from '../../labels';
+import { COMING_LATER, L, PRIORITY_LINE, STATUS_TEXT } from '../../labels';
 import { formatMoney } from '../../money';
 import { useCategoryTransactions } from '../../queries';
 import { AllocCell } from './AllocCell';
@@ -50,6 +50,7 @@ export function ExplainPanel({ category: c, data, view, ctx, allocate, onEditNee
         <div className="p"><small>{L.plan}, a {view.scale}</small><b>{formatMoney(f.planCents, true)}</b><small>{L.averaged}</small></div>
       </div>
       <p className="why">{whyText(c, ctx, f.monthNeededCents)}</p>
+      {leaf && <p className="sub prioline">{PRIORITY_LINE[c.priority]}</p>}
       <dl>
         <dt>{L.allocated} in {month}{canAllocate(c) && <small className="hint" style={{ marginTop: 0 }}>Click it and type +23.15 to add</small>}</dt>
         <dd><AllocCell category={c} where="detail" allocate={allocate} /></dd>
@@ -77,7 +78,8 @@ export function ExplainPanel({ category: c, data, view, ctx, allocate, onEditNee
       )}
       <div className="btnrow">
         <button type="button" className="btn ghost" disabled title={COMING_LATER}>Move money</button>
-        {leaf && <button type="button" className="btn ghost" onClick={onEditNeed}>Set what this needs</button>}
+        {/* A card's payment category fills itself from card spending, so it has no need to set. */}
+        {leaf && c.kind !== 'cardPayment' && <button type="button" className="btn ghost" onClick={onEditNeed}>Set what this needs</button>}
       </div>
     </aside>
   );

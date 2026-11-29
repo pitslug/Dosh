@@ -1,6 +1,5 @@
 using Budgeting.Api.Data;
 using Microsoft.EntityFrameworkCore;
-using Microsoft.Extensions.Options;
 
 namespace Budgeting.Api.Auth;
 
@@ -20,6 +19,24 @@ public enum OidcRefusal
 
     /// <summary>Nobody has an account yet and password sign-in is on, so the first account must come from <c>/auth/setup</c>.</summary>
     SetupRequired,
+
+    /// <summary>The round trip was started under settings that have since changed.</summary>
+    SettingsChanged,
+
+    /// <summary>Linking: the identity is already attached to another user.</summary>
+    LinkInUse,
+
+    /// <summary>Linking or re-authentication: the browser's current session is not the one that started the round trip.</summary>
+    SessionMismatch,
+
+    /// <summary>Re-authentication: the identity is not the one linked to the signed-in user.</summary>
+    ReauthMismatch,
+
+    /// <summary>Re-authentication: the provider did not report a recent sign-in time.</summary>
+    ReauthNotFresh,
+
+    /// <summary>Anything else, including a token whose issuer is not the configured one.</summary>
+    Failed,
 }
 
 public sealed record OidcSignInResult(User? User, OidcRefusal? Refusal)
@@ -32,6 +49,7 @@ public sealed record OidcSignInResult(User? User, OidcRefusal? Refusal)
 /// Turns a validated OIDC identity into a user, or refuses it. Kept apart from the OIDC handler so the
 /// account rules can be tested without an identity provider. The rules, in order:
 /// <list type="number">
+/// <item>Refuse an identity whose issuer is not exactly the configured issuer.</item>
 /// <item>Look the user up by (issuer, subject) and by nothing else. Never by username or email.</item>
 /// <item>If setup is not complete: with password sign-in on, refuse (the owner creates the first account through
 /// <c>/auth/setup</c>, so a stranger at the provider cannot claim the instance first); with it off, this identity
@@ -39,16 +57,19 @@ public sealed record OidcSignInResult(User? User, OidcRefusal? Refusal)
 /// <item>Otherwise create a non-admin account only if <c>OIDC_AUTO_CREATE</c> is true; if not, refuse.</item>
 /// </list>
 /// </summary>
-public sealed class OidcAccountService(AppDbContext db, FirstUserSetup firstUser, IOptions<AuthSettings> settings, ILogger<OidcAccountService> logger)
+public sealed class OidcAccountService(AppDbContext db, FirstUserSetup firstUser, SignInSettingsService settings, ILogger<OidcAccountService> logger)
 {
     public async Task<OidcSignInResult> ResolveAsync(OidcIdentity identity, CancellationToken ct = default)
     {
+        var current = settings.Current;
+        if (!string.Equals(identity.Issuer, current.Issuer.Value, StringComparison.Ordinal)) return OidcSignInResult.Refuse(OidcRefusal.Failed);
+
         var existing = await FindAsync(identity, ct);
         if (existing is not null) return existing.IsDisabled ? OidcSignInResult.Refuse(OidcRefusal.Disabled) : OidcSignInResult.SignIn(existing);
 
         if (!await firstUser.IsCompleteAsync(ct))
         {
-            if (settings.Value.PasswordEnabled)
+            if (current.PasswordEnabled.Value)
             {
                 logger.LogWarning("A single sign-on attempt was refused because the first account has not been created through set-up yet.");
                 return OidcSignInResult.Refuse(OidcRefusal.SetupRequired);
@@ -62,7 +83,7 @@ public sealed class OidcAccountService(AppDbContext db, FirstUserSetup firstUser
             // Another attempt completed setup first. Fall through to the normal rules.
         }
 
-        if (!settings.Value.OidcAutoCreate)
+        if (!current.AutoCreate.Value)
         {
             logger.LogWarning("A single sign-on identity with no account here was refused because automatic account creation is off.");
             return OidcSignInResult.Refuse(OidcRefusal.NoAccount);

@@ -1,0 +1,112 @@
+using System.Security.Cryptography;
+using System.Text;
+using Budgeting.Api.Data;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Options;
+
+namespace Budgeting.Api.Auth;
+
+/// <summary>
+/// The way back in for an instance whose only admin signed in through a provider that is gone
+/// (docs/SPEC.md 4.1a, Recovery). <c>AUTH_RESET_ADMIN_PASSWORD_FILE</c> names a file holding a username and a new
+/// password on two lines. At start-up an existing user named there gets the password, is made an enabled admin
+/// and is signed out everywhere, and password sign-in is on for that run. No user is ever created. A hash of the
+/// file is stored so the same file is applied only once. The password is never logged.
+/// </summary>
+public sealed class RecoveryFile(IOptions<AuthSettings> environment, AppDbContext db, PasswordHasher hasher, PasswordHashingGate gate, ILogger<RecoveryFile> logger)
+{
+    public enum Outcome { NotSet, Missing, AlreadyApplied, Invalid, UnknownUser, Applied }
+
+    private const int MaxBytes = 4096;
+
+    public async Task<Outcome> ApplyAsync(CancellationToken ct = default)
+    {
+        var path = environment.Value.RecoveryFile;
+        if (path is null) return Outcome.NotSet;
+
+        logger.LogWarning("{Setting} is set. Remove it once you can sign in again: the file is applied only once, and it holds a password.", AuthSettings.RecoveryFileKey);
+
+        var file = new FileInfo(path);
+        if (!file.Exists)
+        {
+            logger.LogWarning("The recovery file does not exist, so nothing was changed.");
+            return Outcome.Missing;
+        }
+        if (file.Length > MaxBytes)
+        {
+            logger.LogError("The recovery file is too large to be a username and a password, so nothing was changed.");
+            return Outcome.Invalid;
+        }
+
+        var bytes = await File.ReadAllBytesAsync(path, ct);
+        var hash = Convert.ToHexString(SHA256.HashData(bytes));
+        if (await db.Set<Setting>().AnyAsync(s => s.Key == AuthSettingKeys.RecoveryFileHash && s.Value == hash, ct))
+        {
+            logger.LogInformation("The recovery file has already been applied, so nothing was changed.");
+            return Outcome.AlreadyApplied;
+        }
+
+        var lines = Encoding.UTF8.GetString(bytes).Split('\n').Select(l => l.TrimEnd('\r')).ToArray();
+        var username = lines.Length > 0 ? lines[0].Trim() : "";
+        var password = lines.Length > 1 ? lines[1] : "";
+        if (username.Length == 0 || UsernameRules.ValidatePassword(password) is not null)
+        {
+            logger.LogError("The recovery file must hold a username on the first line and a new password of at least {Min} characters on the second, so nothing was changed.", UsernameRules.MinPasswordLength);
+            return Outcome.Invalid;
+        }
+
+        var normalised = UsernameRules.Normalise(username);
+        var user = await db.Set<User>().SingleOrDefaultAsync(u => u.NormalisedUsername == normalised, ct);
+        if (user is null)
+        {
+            // The username is not logged: if the lines were swapped it would be the password.
+            logger.LogError("The recovery file names no existing user. Nothing was changed and no user was created.");
+            return Outcome.UnknownUser;
+        }
+
+        var (ran, newHash) = await gate.TryRunAsync(() => hasher.Hash(password), ct);
+        if (!ran)
+        {
+            logger.LogError("The recovery file could not be applied because the server was busy. Restart to try again.");
+            return Outcome.Invalid;
+        }
+
+        user.PasswordHash = newHash;
+        user.IsAdmin = true;
+        user.IsDisabled = false;
+        user.EndAllSessions();
+        await UpsertAsync(AuthSettingKeys.RecoveryFileHash, hash, ct);
+        // Also turn password sign-in on in the app's own settings, so the next start does not lock the admin out again.
+        await UpsertAsync(AuthSettingKeys.PasswordEnabled, "true", ct);
+        await db.SaveChangesAsync(ct);
+
+        logger.LogWarning("The recovery file was applied: user {UserId} has a new password, is an enabled administrator and was signed out everywhere. Password sign-in is on for this run.", user.Id);
+        return Outcome.Applied;
+    }
+
+    private async Task UpsertAsync(string key, string value, CancellationToken ct)
+    {
+        var row = await db.Set<Setting>().SingleOrDefaultAsync(s => s.Key == key, ct);
+        if (row is null) db.Add(new Setting { Key = key, Value = value });
+        else row.Value = value;
+    }
+}
+
+/// <summary>
+/// At start-up, after the database is ready and before requests are served: applies the recovery file, loads
+/// the effective sign-in settings and registers the OIDC scheme if it is configured.
+/// </summary>
+public sealed class SignInStartup(IServiceScopeFactory scopes, SignInSettingsService settings, OidcSchemeManager schemes) : IHostedService
+{
+    public async Task StartAsync(CancellationToken cancellationToken)
+    {
+        await using (var scope = scopes.CreateAsyncScope())
+        {
+            var outcome = await scope.ServiceProvider.GetRequiredService<RecoveryFile>().ApplyAsync(cancellationToken);
+            if (outcome == RecoveryFile.Outcome.Applied) settings.ForcePasswordSignInForThisRun();
+        }
+        schemes.Apply(settings.Reload());
+    }
+
+    public Task StopAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+}

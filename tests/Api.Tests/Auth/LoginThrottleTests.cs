@@ -46,7 +46,7 @@ public class LoginThrottleTests
     }
 
     [Fact]
-    public void A_success_hands_back_its_reservation_and_clears_the_pairs_failures()
+    public void A_success_clears_the_pairs_failures()
     {
         var throttle = new LoginThrottle(new ManualClock());
         for (var i = 0; i < LoginThrottle.MaxFailuresPerUsernameAndAddress - 1; i++) throttle.TryBeginAttempt("SOMEONE", Owner);
@@ -54,6 +54,17 @@ public class LoginThrottleTests
         throttle.RecordSuccess("SOMEONE", Owner);
 
         for (var i = 0; i < LoginThrottle.MaxFailuresPerUsernameAndAddress; i++) Assert.True(throttle.TryBeginAttempt("SOMEONE", Owner));
+    }
+
+    [Fact]
+    public void A_success_still_counts_against_the_address_limit()
+    {
+        var throttle = new LoginThrottle(new ManualClock());
+        for (var i = 0; i < LoginThrottle.MaxFailuresPerAddress - 1; i++) Assert.True(throttle.TryBeginAttempt($"GUESS{i}", Attacker));
+        Assert.True(throttle.TryBeginAttempt("OWN.ACCOUNT", Attacker));
+        throttle.RecordSuccess("OWN.ACCOUNT", Attacker);
+
+        Assert.False(throttle.TryBeginAttempt("ANOTHER.GUESS", Attacker));
     }
 
     [Fact]

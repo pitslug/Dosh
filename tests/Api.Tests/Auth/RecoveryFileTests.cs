@@ -1,0 +1,142 @@
+using System.Net;
+using System.Net.Http.Json;
+using Budgeting.Api.Auth;
+using Budgeting.Api.Data;
+using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+using static Budgeting.Api.Tests.Auth.AuthTestKit;
+
+namespace Budgeting.Api.Tests.Auth;
+
+/// <summary><c>AUTH_RESET_ADMIN_PASSWORD_FILE</c>: the way back in, applied once at start-up.</summary>
+public sealed class RecoveryFileTests : IDisposable
+{
+    private const string NewPassword = "recovered-password-1";
+    private readonly string _file = Path.Combine(Path.GetTempPath(), "auth-recovery-" + Guid.NewGuid().ToString("N") + ".txt");
+
+    public void Dispose()
+    {
+        if (File.Exists(_file)) File.Delete(_file);
+    }
+
+    private (string, string) FileSetting => (AuthSettings.RecoveryFileKey, _file);
+
+    private static HttpClient Client(WebApplicationFactory<Program> app) => AuthApp.Client(app);
+
+    /// <summary>An OIDC-only instance whose admin is "member.one", demoted and disabled, with password sign-in off.</summary>
+    private static async Task<AuthApp> LockedOutInstanceAsync()
+    {
+        var app = AuthApp.Start(settings: AuthApp.EnvOidc());
+        var admin = app.Client();
+        await AuthApp.SetUpAdminAsync(admin);
+        var id = await CreateUserAsync(admin, "member.one", "member-password-1");
+        await PatchJson(admin, $"/api/users/{id}", new { isDisabled = true });
+        await app.SetRowsAsync((AuthSettingKeys.PasswordEnabled, "false"));
+        return app;
+    }
+
+    [Fact]
+    public async Task At_start_up_the_named_user_gets_the_password_is_made_an_enabled_admin_and_is_signed_out_everywhere()
+    {
+        await using var app = AuthApp.Start(settings: [.. AuthApp.EnvOidc(), ("AUTH_PASSWORD_ENABLED", "true")]);
+        var admin = app.Client();
+        await AuthApp.SetUpAdminAsync(admin);
+        var memberId = await CreateUserAsync(admin, "member.one", "member-password-1");
+        var member = app.Client();
+        await Login(member, "member.one", "member-password-1");
+        await PatchJson(admin, $"/api/users/{memberId}", new { isDisabled = true });
+        await File.WriteAllTextAsync(_file, $"member.one\n{NewPassword}\n");
+
+        var logs = new LogCapture();
+        var restarted = app.Restart(logs, FileSetting);
+        var client = Client(restarted);
+
+        Assert.Equal(HttpStatusCode.NoContent, (await Login(client, "member.one", NewPassword)).StatusCode);
+        Assert.True((await client.GetFromJsonAsync<AuthEndpoints.MeResponse>("/api/auth/me"))!.IsAdmin);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await Login(Client(restarted), "member.one", "member-password-1")).StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await member.GetAsync("/api/auth/me")).StatusCode); // signed out everywhere
+        Assert.DoesNotContain(NewPassword, logs.All);
+    }
+
+    [Fact]
+    public async Task Password_sign_in_is_forced_on_for_that_run_even_when_the_environment_turns_it_off()
+    {
+        await using var app = AuthApp.Start(settings: [.. AuthApp.EnvOidc(), ("AUTH_PASSWORD_ENABLED", "true")]);
+        var admin = app.Client();
+        await AuthApp.SetUpAdminAsync(admin);
+        await File.WriteAllTextAsync(_file, $"{AdminUsername}\n{NewPassword}");
+
+        var restarted = app.Restart(new LogCapture(), FileSetting, ("AUTH_PASSWORD_ENABLED", "false"));
+
+        Assert.Equal(HttpStatusCode.NoContent, (await Login(Client(restarted), AdminUsername, NewPassword)).StatusCode);
+        var settings = restarted.Services.GetRequiredService<SignInSettingsService>().Current;
+        Assert.True(settings.PasswordEnabled.Value);
+        Assert.True(settings.PasswordEnabled.FromEnvironment);
+    }
+
+    [Fact]
+    public async Task The_same_file_is_applied_only_once()
+    {
+        await using var app = AuthApp.Start();
+        var admin = app.Client();
+        await AuthApp.SetUpAdminAsync(admin);
+        await File.WriteAllTextAsync(_file, $"{AdminUsername}\n{NewPassword}");
+        var first = app.Restart(new LogCapture(), FileSetting);
+        var signedIn = Client(first);
+        await Login(signedIn, AdminUsername, NewPassword);
+        var me = await signedIn.GetFromJsonAsync<AuthEndpoints.MeResponse>("/api/auth/me");
+        await PatchJson(signedIn, $"/api/users/{me!.Id}", new { password = "changed-afterwards-1", currentPassword = NewPassword });
+
+        var second = app.Restart(new LogCapture(), FileSetting);
+
+        Assert.Equal(HttpStatusCode.NoContent, (await Login(Client(second), AdminUsername, "changed-afterwards-1")).StatusCode);
+        await app.Db(async db => Assert.True(await db.Set<Setting>().AnyAsync(s => s.Key == AuthSettingKeys.RecoveryFileHash)));
+    }
+
+    [Fact]
+    public async Task An_unknown_username_is_refused_and_logged_and_no_user_is_created()
+    {
+        await using var app = AuthApp.Start();
+        await AuthApp.SetUpAdminAsync(app.Client());
+        await File.WriteAllTextAsync(_file, $"nobody.here\n{NewPassword}");
+        var logs = new LogCapture();
+
+        var restarted = app.Restart(logs, FileSetting);
+        _ = restarted.Services; // start it
+
+        Assert.Contains(logs.Lines, l => l.Contains("names no existing user"));
+        await app.Db(async db => Assert.Equal(1, await db.Set<User>().CountAsync()));
+        Assert.DoesNotContain(NewPassword, logs.All);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await Login(Client(restarted), "nobody.here", NewPassword)).StatusCode);
+    }
+
+    [Fact]
+    public async Task Every_start_warns_while_the_setting_is_still_set_and_never_logs_the_password()
+    {
+        await using var app = AuthApp.Start();
+        await AuthApp.SetUpAdminAsync(app.Client());
+        await File.WriteAllTextAsync(_file, $"{AdminUsername}\n{NewPassword}");
+
+        for (var start = 0; start < 2; start++)
+        {
+            var logs = new LogCapture();
+            _ = app.Restart(logs, FileSetting).Services;
+            Assert.Contains(logs.Lines, l => l.StartsWith("Warning") && l.Contains(AuthSettings.RecoveryFileKey));
+            Assert.DoesNotContain(NewPassword, logs.All);
+        }
+    }
+
+    [Fact]
+    public async Task A_recovered_instance_with_password_sign_in_off_in_the_app_gets_it_back_on_for_later_starts()
+    {
+        await using var app = await LockedOutInstanceAsync();
+        await File.WriteAllTextAsync(_file, $"member.one\n{NewPassword}");
+        _ = app.Restart(new LogCapture(), FileSetting).Services;
+
+        var later = app.Restart(new LogCapture());
+
+        Assert.True(later.Services.GetRequiredService<SignInSettingsService>().Current.PasswordEnabled.Value);
+        Assert.Equal(HttpStatusCode.NoContent, (await Login(Client(later), "member.one", NewPassword)).StatusCode);
+    }
+}

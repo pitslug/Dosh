@@ -51,6 +51,7 @@ Dosh may be used by other people, so sign-in is not tied to one identity provide
 - **Generic OIDC** is configured through settings (issuer URL, client ID, client secret, scopes). Any standards-compliant provider must work. Nothing in the code may name or special-case a provider.
 - The owner will sign in through OIDC using his own Pocket-ID instance. That is his deployment choice, not a product dependency.
 - An instance can enable either method or both. An admin can disable password sign-in once OIDC is working.
+- Users and OIDC are set up in the app's admin settings, not only in the container's environment (owner, 30 November 2026). A person is linked to single sign-on by signing in and connecting their own account; nothing matches on username or email.
 - One instance serves one household: a small number of users sharing one budget.
 
 ## 4. v1 scope
@@ -104,7 +105,7 @@ Decided with the owner, 30 November 2026, from the mock-up:
 - **Undo and redo** (owner, 30 November 2026) on the account page, by button and Ctrl+Z / Ctrl+Y, covering every change to transactions including a reconcile. Because the server is authoritative (A1), each change the API accepts must be reversible by a compensating change the client can send; undo history lasts for the session.
 - **Remembered payees** (owner, 30 November 2026): every payee used before is offered as the user types (typing "Woo" offers Woolworths), and choosing one fills in the category it last had. Payees are their own table, not free text on the transaction.
 - **Default order** (owner, 29 November 2026): newest at the top. Uncleared transactions always sit above cleared and reconciled ones, whatever their date. Expected rows from bills and pay sit above those. The running total follows the displayed order from the bottom up, so the top settled row shows the cleared balance and the top uncleared row shows the account balance.
-- **Approving.** A transaction that arrives from the bank (import, and later the feeder) waits for approval. Approving it marks it cleared. There is no separate approve button: clicking the row's tick approves and clears in one action. **A transaction cannot be approved without a category** (owner, 30 November 2026); the same holds for bulk actions, which skip uncategorised rows and say so. The account page shows a banner counting transactions to approve and to categorise, with a filter to show only those. A transaction typed in by hand has nothing to approve and is cleared by hand or by matching an import. Confirmed by the owner.
+- **Approving.** A transaction that arrives from the bank (import, and later the feeder) waits for approval. Approving it marks it cleared. There is no separate approve button: clicking the row's tick approves and clears in one action. **Everything needs a category, whichever way it arrived** (owner, 30 November 2026): a transaction cannot be entered by hand or ticked without one; the same holds for bulk actions, which skip uncategorised rows and say so. The account page shows a banner counting transactions to approve and to categorise, with a filter to show only those. A transaction typed in by hand has nothing to approve and is cleared by hand or by matching an import. Confirmed by the owner.
 - The account register shows a **running total** column (owner, 29 November 2026): the account balance after each transaction, derived, never stored. On expected rows from bills and pay it continues as a projection.
 
 ### 5.3 Reconciliation
@@ -127,6 +128,8 @@ Reconciled transactions need a deliberate action to edit.
 - Assign money per category per month
 - Available = carried over + assigned + activity; rolls into the next month
 - One prominent figure for money not yet assigned
+- **Priority** (owner, 30 November 2026): every category with a need has one of three priorities. When money is short, the most critical are funded first: "if you run out, I want it to be Netflix, not the mortgage."
+- **Only allocate money you have** (owner, 30 November 2026): an allocation that would take Unallocated below zero is refused. Allocating to a later month before that month's pay arrives comes off the current month.
 - **Fund underfunded** (owner, 30 November 2026): a button beside Unallocated shows the total still needed this month and tops up every underfunded category in one click, in list order, stopping when Unallocated reaches zero.
 - **Type a sum into the allocated amount** (owner, 29 November 2026, "crucial"): click the allocated figure and type `+23.15` to add to what is there, `-10` to take away, or a plain amount to replace it. Parsed to integer cents, no floating point.
 - Overspending behaviour must be defined and tested explicitly (cash overspending versus credit overspending)
@@ -216,6 +219,7 @@ Pay setup (owner, 29 November 2026): a household has any number of income stream
 
 - Bills are the main target mechanism
 - A simple monthly target remains for categories that are not bills
+- A weekly or monthly need is either **top up** (the default: money left over from last month counts towards it) or **set aside** (the full amount every time, building a balance). Owner, 30 November 2026. Bills work out their own set-aside and have no such choice.
 - **Weekly targets:** a category can be set per week, and the app works out how many weeks the current period holds, so a five-week stretch needs more than a four-week one
 
 **Decided (owner, 29 November 2026): how to count weeks in a calendar month.**

@@ -83,6 +83,22 @@ describe('http api client', () => {
     expect(f.mock.calls[2]?.[0]).toBe('/api/categories/c1/transactions?limit=5');
   });
 
+  it('reads what proof a 403 asks for, and nothing else', async () => {
+    const asked = createHttpApi({ fetch: fakeFetch(403, { detail: 'Enter your current password to make this change.', freshSignIn: 'password' }) });
+    await expect(asked.updateSignInSettings({ passwordEnabled: false })).rejects.toMatchObject({ status: 403, freshSignIn: 'password' });
+    const odd = createHttpApi({ fetch: fakeFetch(403, { detail: 'No.', freshSignIn: 'something-else' }) });
+    await expect(odd.unlinkOidc({})).rejects.toMatchObject({ status: 403, freshSignIn: null });
+  });
+
+  it('starts connecting single sign-on with a POST, never putting a password in the address', async () => {
+    const f = fakeFetch(200, { url: 'https://id.example.test/authorize' });
+    const api = createHttpApi({ fetch: f });
+    await api.startOidcLink({ currentPassword: 'p', returnUrl: '/budget?settings=me' });
+    expect(f.mock.calls[0]?.[0]).toBe('/api/auth/oidc/link/start');
+    expect(f.mock.calls[0]?.[1]?.method).toBe('POST');
+    expect(api.oidcReauthUrl('/budget?settings=signin')).toBe('/api/auth/oidc/reauth/start?returnUrl=%2Fbudget%3Fsettings%3Dsignin');
+  });
+
   it('says try again shortly on a 429 with no detail', async () => {
     const api = createHttpApi({ fetch: fakeFetch(429) });
     await expect(api.login({ username: 'a', password: 'b' })).rejects.toMatchObject({ status: 429, message: 'Too many requests. Try again shortly.' });

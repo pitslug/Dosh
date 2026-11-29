@@ -33,7 +33,7 @@ public static class RunwayShaper
             {
                 var p = periods[i];
                 // Overdue bills come first: anything unpaid from before the runway starts is owed in its first period.
-                var needed = need.NowForPeriod(p, c.Weekday) + (i == 0 ? need.OverdueBefore(p.Start) : Money.Zero);
+                var needed = need.DueInPeriod(p, c.Weekday) + (i == 0 ? need.OverdueBefore(p.Start) : Money.Zero);
                 cumulative += needed;
                 cells.Add(new RunwayCell(needed.Cents, cumulative <= available.ClampToZero(), bill is not null && FallsIn(bill, p)));
             }

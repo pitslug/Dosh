@@ -9,7 +9,7 @@ public class PayeesTests(TestHost host) : IClassFixture<TestHost>
     {
         var account = await _api.CreateAccount("Payee Search Cash");
         foreach (var name in new[] { "Big Wombat Hardware", "Wombat Bakery", "Wombat Arcade" })
-            await _api.CreateTransaction(new { accountId = account, date = "2026-11-01", amountCents = -100, payeeName = name });
+            await _api.CreateTransaction(new { accountId = account, date = "2026-11-01", amountCents = -100, payeeName = name, categoryId = await _api.Spending() });
 
         var names = (await _api.Get("/api/payees?query=wom")).EnumerateArray().Select(p => p.Str("name")).ToList();
 
@@ -20,8 +20,8 @@ public class PayeesTests(TestHost host) : IClassFixture<TestHost>
     public async Task Payee_names_are_unique_ignoring_case_and_spacing()
     {
         var account = await _api.CreateAccount("Payee Unique Cash");
-        await _api.CreateTransaction(new { accountId = account, date = "2026-11-01", amountCents = -100, payeeName = "Platypus Pantry" });
-        await _api.CreateTransaction(new { accountId = account, date = "2026-11-02", amountCents = -100, payeeName = "PLATYPUS  pantry" });
+        await _api.CreateTransaction(new { accountId = account, date = "2026-11-01", amountCents = -100, payeeName = "Platypus Pantry", categoryId = await _api.Spending() });
+        await _api.CreateTransaction(new { accountId = account, date = "2026-11-02", amountCents = -100, payeeName = "PLATYPUS  pantry", categoryId = await _api.Spending() });
 
         Assert.Single((await _api.Get("/api/payees?query=platypus")).EnumerateArray());
     }

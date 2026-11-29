@@ -2,13 +2,9 @@
 
 Open items found during the build that were not fixed in the slice that found them. One line each. Decisions that need the owner are marked **owner**.
 
-- **owner** Bill paid on time inside its month: Needed for the rest of that month still subtracts the carry the payment just spent (rates paid 15 Feb with 950.00 carried in shows 27.15). Nobody ends up underfunded, but the figure depends on whether you paid or allocated first. `src/Engine/Needs/Need.cs`, `docs/SPEC.md` 2.2.
-- **owner** With `OIDC_AUTO_CREATE=false` there is no way to add a second single-sign-on user: an admin cannot know someone's subject id in advance. Needs a "link on next sign-in" invitation. Until then, turn auto-create on and restrict the client at the provider. `src/Api/Auth`.
 - An admin resetting a user's password does not end that user's existing sessions. `src/Api/Auth`.
 - The last-enabled-admin rule is not race-proof: two admins demoting each other at the same instant could both succeed. `src/Api/Auth`.
-- A past month's Needed is recomputed with today's paid-through date; the API should pass it as it stood at that month's end. `src/Engine/Needs/Need.cs:132`.
 - Funded ahead, week 0 starts on Monday and includes days already gone, so it understates slightly (the safe direction). `src/Engine/Needs/FundedAhead.cs:50`.
-- Funded ahead treats mid-month leftover of a monthly need as free for the rest of the month, which can overstate. `src/Engine/Needs/Need.cs:92`.
 - A ledger entry with a default date (0001-01-01) is accepted and stretches the month range to tens of thousands of months; reject it. `src/Engine/BudgetMaths/BudgetModel.cs:96`.
 - The engine trusts that transfer legs arrive in equal and opposite pairs; a single leg silently removes cash from the budget. Check the pairing in the engine or guarantee it in the API with a test. `src/Engine/BudgetMaths/EntryEffects.cs:72`.
 - **owner** A later month "has data" even if its only entries have no budget effect (loan interest), which can change an earlier month's Unallocated after the fact. Follows the spec wording. `src/Engine/BudgetMaths/BudgetCalculator.cs:59`.
@@ -19,10 +15,8 @@ Open items found during the build that were not fixed in the slice that found th
 - The cookie's Secure flag depends on proxy trust being right; consider forcing it whenever OIDC is on. `src/Api/Auth/CookieSetup.cs:19`.
 - Sign-in keys are stored unencrypted with default file permissions under the data directory; anyone who can read them can forge a session. `src/Api/Auth/DataProtectionSetup.cs:24`.
 - Start-up does not fail when both sign-in methods are off. `src/Api/Auth`.
-- No test drives the real OIDC callback end to end; needs a stub provider. `tests/Api.Tests/Auth`.
 - Shared API helpers (`ApiProblem`, `ApiErrorFilter`, `PatchBody`, `CentsText`) live in `src/Api/Accounts`; move them to `src/Api/Infrastructure`.
 - Database atomicity of an ingest batch relies on a single `SaveChanges` and has no failure-injection test. `tests/Api.Tests/Ingest`.
-- A successful sign-in gives back a place in the per-address attempt count, so an account holder can alternate their own sign-in with guesses at other usernames (still capped at 5 per username per address per 15 minutes). Drop the address decrement from `RecordSuccess`. `src/Api/Auth/LoginThrottle.cs:51`.
 - Deployment note: if the app ever listens on a Unix socket, the forwarded-headers middleware trusts the first hop; only safe behind a proxy that appends the client address. `src/Api/Auth/ForwardedHeadersSetup.cs`.
 - Two reconciles submitted at once both add a balancing transaction. Add a concurrency token on the account or re-check in a serialisable transaction. `src/Api/Accounts/Reconciler.cs:16`.
 - Payment category groups are found by name; renaming "Credit card payments" makes the next card create a duplicate group. Mark them with a system kind. `src/Api/Categories/CategoryRules.cs:72`.
@@ -38,9 +32,17 @@ Open items found during the build that were not fixed in the slice that found th
 - The Fund underfunded button's accessible name is its tooltip text, not its label. `src/web/src/pages/budget`.
 - Splits can be displayed but not created in the web client. `src/web/src/pages/account`.
 - No endpoint deletes a category group, and none lists transactions needing a category across accounts (the client reads every register). `src/Api/Categories`, `src/Api/Transactions`.
-- A transaction typed by hand can be cleared without a category; only imported rows are held back. Brief 5.2 reads as if it applied to all. **owner**
 - `docs/SPEC.md` 4.3 table predates the built shapes for settings, groups, categories and `need`; 4.8 and 4.9 are correct. Tidy the table.
 - Switching a category between a plain need and a bill is two calls from the client; if the second fails the first has already removed the old one. Add one server call that replaces a category's need atomically. `src/web/src/pages/budget/NeedDialog.tsx:58`, `src/Api/Categories`.
 - In a new register row "=*2" or "=/2" saves a $0.00 row: the leading-operator check does not strip a leading "=". `src/web/src/register/entry.ts:37`.
 - GitHub Actions warns that the actions used target Node 20; move to their newer major versions. `.github/workflows/ci.yml`.
 - `vite build` refuses to bundle fixtures; say so in `docs/DEPLOY.md` or a web README.
+- Balancing rows on card and loan accounts created before `IsBalancing` existed are not marked, and uncategorised cleared rows from before the category rule can still be reconciled. Backfill by memo and account kind. `src/Api/Accounts/Reconciler.cs`.
+- Paid-through is the latest settled occurrence, so once a later occurrence is paid an earlier unpaid one is forgotten. Track settled occurrences individually. `src/Api/Scheduled/Settlements.cs`.
+- A line item funds by its own priority; a parent category has none. Decide whether a parent should set a default for its items. **owner**
+- With the provider returning to the app by GET, the one-time code and state appear in reverse-proxy access logs; a code left unredeemed by a failed link stays valid for minutes. Consider form post with a SameSite=None correlation path for link mode. `src/Api/Auth/OidcSetup.cs:56`.
+- Discovery and key-set fetches made by the OIDC handler have only the framework's 10 MB cap, not the 64 KB cap the test call uses. `src/Api/Auth/OutboundHttp.cs`.
+- The issuer test call tells an admin whether a private host and port answer, so it can be used to scan the internal network. Rate limit it. `src/Api/Auth/SignInSettingsEndpoints.cs`.
+- A callback arriving in the moment after a settings save commits and before the new settings are swapped in still passes under the old ones. `src/Api/Auth/SignInSettingsService.cs`.
+- Single sign-on over plain HTTP fails silently because the browser drops the Secure correlation cookie; show a clear message. `src/Api/Auth`.
+- A sign-in settings form left open while another admin saves will overwrite their change; only two saves at the same instant are refused. Return a version from `GET /auth/settings` and require it on save. `src/Api/Auth/SignInSettingsEndpoints.cs`, `src/web`.

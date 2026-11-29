@@ -15,12 +15,19 @@ public static class AuthNames
     public const string AdminRole = "admin";
 }
 
-/// <summary>Builds the signed-in principal from a user row. The session carries the user id, username, session stamp and role only.</summary>
+/// <summary>
+/// Builds the signed-in principal from a user row. The session carries the user id, username, session stamp,
+/// role and, after a single-sign-on re-authentication, when that happened. The session cookie is encrypted and
+/// signed, so none of these can be set by the browser.
+/// </summary>
 public static class AuthPrincipal
 {
     public const string SessionStampClaim = "session_stamp";
 
-    public static ClaimsPrincipal Create(User user)
+    /// <summary>Unix seconds of the last fresh single-sign-on sign-in, from the validated ID token's <c>auth_time</c>. Set only by the server.</summary>
+    public const string ReauthAtClaim = "reauth_at";
+
+    public static ClaimsPrincipal Create(User user, DateTimeOffset? reauthAt = null)
     {
         var claims = new List<Claim>
         {
@@ -29,9 +36,15 @@ public static class AuthPrincipal
             new(SessionStampClaim, user.SessionStamp),
         };
         if (user.IsAdmin) claims.Add(new Claim(ClaimTypes.Role, AuthNames.AdminRole));
+        if (reauthAt is { } at) claims.Add(new Claim(ReauthAtClaim, at.ToUnixTimeSeconds().ToString(System.Globalization.CultureInfo.InvariantCulture)));
         return new ClaimsPrincipal(new ClaimsIdentity(claims, AuthNames.CookieScheme));
     }
 
     public static Guid? UserId(ClaimsPrincipal principal) =>
         Guid.TryParse(principal.FindFirstValue(ClaimTypes.NameIdentifier), out var id) ? id : null;
+
+    public static DateTimeOffset? ReauthAt(ClaimsPrincipal principal) =>
+        long.TryParse(principal.FindFirstValue(ReauthAtClaim), System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var seconds)
+            ? DateTimeOffset.FromUnixTimeSeconds(seconds)
+            : null;
 }

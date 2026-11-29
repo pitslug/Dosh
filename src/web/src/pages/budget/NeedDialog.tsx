@@ -1,10 +1,10 @@
 import { useState, type FormEvent } from 'react';
 import { api, errorText } from '../../api';
-import type { BudgetCategory, ScheduledItem, ScheduledItemRequest } from '../../api/types';
+import type { BudgetCategory, NeedMode, Priority, ScheduledItem, ScheduledItemRequest } from '../../api/types';
 import { blankScheduleForm, describeSchedule, formFromSchedule, scheduleFromForm, type ScheduleForm } from '../../budget/schedule';
 import { today } from '../../clock';
 import { dayText, toIso } from '../../dates';
-import { L } from '../../labels';
+import { L, PRIORITY_OPTION } from '../../labels';
 import { centsToEntry, parseAmountEntry } from '../../money';
 import { useAccounts, useInvalidatePlan, useScheduledItems } from '../../queries';
 import { Dialog } from '../../ui/Dialog';
@@ -14,6 +14,12 @@ import { Field, ScheduleFields } from './ScheduleFields';
 type Kind = 'none' | 'weekly' | 'monthly' | 'bill';
 
 const KIND_TEXT: Record<Kind, string> = { none: 'Nothing', weekly: 'An amount each week', monthly: 'An amount each month', bill: 'A bill' };
+
+/** The two ways a weekly or monthly amount treats last month's left-over, in the owner's words. */
+const MODES: readonly { value: NeedMode; label: string; hint: string }[] = [
+  { value: 'topUp', label: 'Top up to this amount', hint: 'Money left over from last month counts towards it.' },
+  { value: 'setAside', label: 'Set aside this much every time', hint: 'Adds the full amount whatever is left over. Builds a balance.' },
+];
 
 /**
  * "Set what this needs" for a leaf category: nothing, a weekly or monthly
@@ -27,6 +33,8 @@ export function NeedDialog({ category: c, onClose }: { category: BudgetCategory;
   const start = toIso(today());
   const [kind, setKind] = useState<Kind>(c.need?.kind ?? 'none');
   const [amount, setAmount] = useState(c.need ? centsToEntry(c.need.amountCents) : '');
+  const [mode, setMode] = useState<NeedMode>(c.need?.mode ?? 'topUp');
+  const [priority, setPriority] = useState<Priority>(c.priority);
   const [name, setName] = useState(bill?.name ?? c.name);
   const [accountId, setAccountId] = useState(bill?.accountId ?? '');
   const [active, setActive] = useState(bill?.isActive ?? true);
@@ -64,8 +72,10 @@ export function NeedDialog({ category: c, onClose }: { category: BudgetCategory;
         }
       } else {
         if (bill) await api.deleteScheduledItem(bill.id);
-        await api.setNeed(c.id, kind === 'weekly' || kind === 'monthly' ? { kind, amountCents: cents ?? 0 } : null);
+        await api.setNeed(c.id, kind === 'weekly' || kind === 'monthly' ? { kind, amountCents: cents ?? 0, mode } : null);
       }
+      // Priority is a separate request. If it fails, the server's message shows and the dialog stays open.
+      if (kind !== 'none' && priority !== c.priority) await api.updateCategory(c.id, { priority });
       await invalidate();
       toast(`${c.name}: ${kind === 'none' ? 'needs nothing now' : 'saved'}`);
       onClose();
@@ -86,12 +96,30 @@ export function NeedDialog({ category: c, onClose }: { category: BudgetCategory;
             {(Object.keys(KIND_TEXT) as Kind[]).filter((k) => k !== 'bill' || billAllowed).map((k) => <option key={k} value={k}>{KIND_TEXT[k]}</option>)}
           </select>
         </Field>
+        {kind !== 'none' && (
+          <Field id="nd-priority" label="If money is short">
+            <select id="nd-priority" value={priority} onChange={(e) => setPriority(e.target.value as Priority)}>
+              {(Object.keys(PRIORITY_OPTION) as Priority[]).map((p) => <option key={p} value={p}>{PRIORITY_OPTION[p]}</option>)}
+            </select>
+          </Field>
+        )}
         {!billAllowed && <p className="note">A payment category cannot have a bill. Give it a monthly amount for a repayment instead.</p>}
         {kind === 'weekly' && <p className="note">Each month needs this amount for every week the month holds, counted by the weekday in Settings.</p>}
         {kind !== 'none' && kind !== 'bill' && (
           <Field id="nd-amount" label={kind === 'weekly' ? 'Amount a week' : 'Amount a month'}>
             <input id="nd-amount" inputMode="decimal" placeholder="0.00" value={amount} onChange={(e) => setAmount(e.target.value)} />
           </Field>
+        )}
+        {(kind === 'weekly' || kind === 'monthly') && (
+          <fieldset className="modes">
+            <legend>Money left over from last month</legend>
+            {MODES.map((m) => (
+              <label key={m.value} className="check">
+                <input type="radio" name="nd-mode" value={m.value} checked={mode === m.value} onChange={() => setMode(m.value)} aria-describedby={`nd-mode-${m.value}`} />
+                <span><b>{m.label}</b><small id={`nd-mode-${m.value}`}>{m.hint}</small></span>
+              </label>
+            ))}
+          </fieldset>
         )}
         {kind === 'bill' && (
           <>

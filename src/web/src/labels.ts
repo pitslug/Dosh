@@ -78,11 +78,29 @@ export const LOAN_FREQUENCY_LABEL = { weekly: 'Weekly', fortnightly: 'Fortnightl
 
 export const COMING_LATER = 'Coming in a later version';
 
+/** "If money is short": the priority choices, the list marker (important shows none) and the explain panel's line. */
+export const PRIORITY_OPTION = { critical: 'Critical: fund this first', important: 'Important', flexible: 'Flexible: fund this last' } as const;
+export const PRIORITY_MARK = { critical: 'critical', important: '', flexible: 'flexible' } as const;
+export const PRIORITY_LINE = {
+  critical: 'Critical: funded first when money is short.',
+  important: 'Important: funded after critical categories.',
+  flexible: 'Flexible: funded last when money is short.',
+} as const;
+export const FUND_TOOLTIP = 'Tops up underfunded categories from Unallocated, most critical first.';
+
 /** Messages for the codes the server puts on /login?error= when single sign-on is refused (SPEC 4.1). */
 export const SIGN_IN_ERROR: Record<string, string> = {
   oidc_no_account: 'Your single sign-on identity has no account here. Ask the administrator to add you.',
   oidc_disabled: 'Your account here has been turned off. Ask the administrator.',
   oidc_failed: 'Single sign-on did not complete. Try again.',
   oidc_setup_required: 'This server has no account yet. Create the first one with a password before using single sign-on.',
+  oidc_settings_changed: 'The single sign-on settings changed while you were away. Start again.',
+  oidc_link_in_use: 'That single sign-on identity is already connected to another account here.',
+  oidc_session_mismatch: 'You were signed in as someone else when single sign-on finished, so nothing was connected. Sign in again and try once more.',
+  oidc_reauth_mismatch: 'Single sign-on confirmed a different identity from the one connected to your account. Nothing was changed.',
+  oidc_reauth_not_fresh: 'The provider did not ask you to sign in again, so it could not confirm it was you. Try again.',
 };
-export const SIGN_IN_ERROR_UNKNOWN = 'Signing in did not complete. Try again.';
+/** The words for a code the server put on ?error=, or '' for anything else (a crafted link puts nothing on the page). */
+export function signInErrorText(code: string | null): string {
+  return code && Object.prototype.hasOwnProperty.call(SIGN_IN_ERROR, code) ? SIGN_IN_ERROR[code] ?? '' : '';
+}

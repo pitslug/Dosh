@@ -1,24 +1,29 @@
 using Microsoft.AspNetCore.DataProtection.KeyManagement;
 using Microsoft.AspNetCore.DataProtection.Repositories;
+using Microsoft.Extensions.Options;
 
 namespace Budgeting.Api.Auth;
 
 /// <summary>
-/// Keeps the data-protection keys (which sign session cookies) in <c>{DATA_DIR}/keys</c>, so sessions survive a
-/// restart of the container. If <c>DATA_DIR</c> does not exist or cannot be written, as in tests or development,
-/// start-up carries on with the default key ring and logs a warning.
+/// Keeps the data-protection keys (which sign session cookies and encrypt the stored client secret) in
+/// <c>{DATA_DIR}/keys</c>, so sessions and the secret survive a restart of the container. If <c>DATA_DIR</c> does
+/// not exist or cannot be written, as in tests or development, start-up carries on with the default key ring and
+/// logs a warning; <see cref="KeyStorageStatus.KeysInDataDir"/> then reports false, which the no-lock-out rules check.
 /// </summary>
-public static class DataProtectionSetup
+public sealed class DataProtectionSetup(IOptions<AuthSettings> settings, ILoggerFactory loggerFactory, KeyStorageState state)
+    : IConfigureOptions<KeyManagementOptions>
 {
     public const string ApplicationName = "budgeting";
 
-    public static void Configure(KeyManagementOptions options, AuthSettings settings, ILoggerFactory loggerFactory)
+    public void Configure(KeyManagementOptions options)
     {
-        var logger = loggerFactory.CreateLogger(typeof(DataProtectionSetup));
-        var keysDirectory = TryPrepareKeysDirectory(settings.DataDir, out var reason);
+        var dataDir = settings.Value.DataDir;
+        var keysDirectory = TryPrepareKeysDirectory(dataDir, out var reason);
+        state.KeysInDataDir = keysDirectory is not null;
         if (keysDirectory is null)
         {
-            logger.LogWarning("Sign-in keys are not being kept in DATA_DIR ({DataDir}): {Reason}. Sessions will not survive a restart.", settings.DataDir, reason);
+            loggerFactory.CreateLogger<DataProtectionSetup>()
+                .LogWarning("Sign-in keys are not being kept in DATA_DIR ({DataDir}): {Reason}. Sessions will not survive a restart.", dataDir, reason);
             return;
         }
         options.XmlRepository = new FileSystemXmlRepository(keysDirectory, loggerFactory);
@@ -47,6 +52,31 @@ public static class DataProtectionSetup
         {
             reason = "the directory cannot be written";
             return null;
+        }
+    }
+}
+
+/// <summary>Where the key storage decision is recorded. Written once, when the key options are first built.</summary>
+public sealed class KeyStorageState
+{
+    private volatile bool _keysInDataDir;
+
+    public bool KeysInDataDir
+    {
+        get => _keysInDataDir;
+        set => _keysInDataDir = value;
+    }
+}
+
+/// <summary>Answers whether the signing keys are really being kept in DATA_DIR (not the temporary fallback).</summary>
+public sealed class KeyStorageStatus(IOptions<KeyManagementOptions> keyOptions, KeyStorageState state)
+{
+    public bool KeysInDataDir
+    {
+        get
+        {
+            _ = keyOptions.Value; // make sure the storage decision has been taken
+            return state.KeysInDataDir;
         }
     }
 }

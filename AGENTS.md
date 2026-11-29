@@ -11,6 +11,7 @@ Dosh is a self-hosted, envelope-style budgeting app for one household per instan
 - Migrations: after changing any entity, run `dotnet tool restore` then `dotnet ef migrations add NameOfChange --project src/Api --output-dir Data/Migrations`. `MigrationTests` fails if you forget. Postgres applies migrations at start-up; sqlite (tests) builds the schema from the model.
 - Run the whole app locally (sqlite, no Docker): in `src/web` run `npm ci` and `npm run build`, copy `src/web/dist/*` into `src/Api/wwwroot/`, then `dotnet run --no-launch-profile --project src/Api -- --urls http://localhost:5080 --DB_PROVIDER sqlite --DB_SQLITE "Data Source=../../.devdata/dev.db" --DATA_DIR ../../.devdata`. Without `--no-launch-profile` the launch settings take over the port. For client work, run the API the same way and `npm run dev` in `src/web`.
 - Mock-ups: static HTML in `mockups/`, no build step. Serve with `python -m http.server 5173 --bind 127.0.0.1 --directory mockups`.
+- Toolchain is pinned: `global.json` fixes the .NET 8 SDK and `Directory.Build.props` fixes C# 12. Do not set `LangVersion` to `latest`: a newer compiler binds `array.Contains(x)` inside a database query to a span overload that EF Core 8 cannot translate, which broke every query of that shape on CI while passing locally.
 - Known blockers: No Docker and no Postgres on the owner's Windows machine. API tests run on sqlite locally (see `tests/Api.Tests/TestHost.cs`); the Postgres run and the image build happen only in GitHub Actions.
 - Required services / env: None for tests.
 - Never run here: Anything that reads, fetches or writes real financial data. Do not call the YNAB API or import a real bank file from inside this repo's working tree. Do not run `dotnet ef database update` against anything but a throwaway database.
@@ -26,13 +27,16 @@ Copied from `docs/BRIEF.md` section 12. If the two differ, the brief wins and th
 - Credit card and loan payment categories are system-owned and cannot be deleted while the account exists. (The card and loan model depends on them, brief 5.5 and 5.6.)
 - Every ledger entry has exactly one defined budget effect; no money enters or leaves a cash account with no effect. (Otherwise Unallocated drifts from the bank balance. `docs/SPEC.md` 2.4.)
 - Deleting an imported transaction leaves an import-id tombstone. (Re-running an import must never bring back something the user deleted.)
-- A bill's carry-over is only spendable on occurrences on or after the month's first day. Money spent in the month on an earlier occurrence must not also reduce the month's need. (`docs/SPEC.md` 2.2.)
+- A bill's Needed for a month is worked out from where things stood when the month began: the carry-over and the occurrences settled by transactions dated before the month's first day. Nothing done during the month may change that month's figure. (`docs/SPEC.md` 2.2.)
 - A scheduled bill or pay has a stored start date; nothing before it is expected or owed. (Recurrence patterns run backwards without limit.)
 - Every budget engine scenario test goes through `Scenario.Run`, which checks conservation: positive available + Unallocated + FutureDraw - the month's cash overspending = cash held.
 - Every transaction write path refuses the shapes `docs/SPEC.md` 2.4 calls invalid (income on a card, a card transfer with a loan or tracking account, card spending on a non-Normal category) before saving. (The engine throws on them, so one bad row would break every budget calculation.)
 - A starting-balance row cannot become a transfer, a split, income or categorised. (The engine always treats it as a starting balance, so the API would show something the budget ignores.)
 - The budget engine is a pure, separately testable library with no database or HTTP dependencies.
 - No code copied from Actual Budget. No YNAB terminology or visual design in the UI. (Written from scratch, ground rules 1 and 2. Dosh's own names are in brief 9.1.)
+- An OIDC token is accepted only if its `iss` equals the configured issuer, and the discovery document's `issuer` must equal it too. (Otherwise a look-alike provider could sign in as any linked user.)
+- Changing the OIDC issuer clears the stored client secret. (The old secret must never be sent to a new host.)
+- Any endpoint that sets a password, grants admin, re-enables a user, or changes who the app trusts requires `FreshSignIn.RequireAsync`. (A stolen session cookie alone must not be convertible into lasting access.)
 - No identity provider is named or special-cased in code. OIDC is configuration only. (Other people may self-host it.)
 - No real financial data, bank exports, tokens or credentials in the repo. Test fixtures and mock-up data are synthetic. (Making the repo public later would publish its whole history.)
 
@@ -46,7 +50,6 @@ Copied from `docs/BRIEF.md` section 12. If the two differ, the brief wins and th
 - Tests are written first for engine rules (brief 5.5). Test names say the rule in plain words.
 - `mockups/` is the design reference for the web client. Port it; do not redesign it.
 - Months in engine inputs and outputs are `YearMonth`, never an `int` key. `default(YearMonth)` is invalid input.
-- A bill need always takes `settledEarlier` alongside the carry-over, passed explicitly.
 - A credit card can only transfer to or from a Cash account or another card; the engine throws otherwise.
 - The Uncategorised bucket is `BudgetCalculator.UncategorisedId` (`Guid.Empty`). No real category may use that id.
 - Admin-only endpoints use `RequireAuthorization(AuthNames.AdminPolicy)`, which checks the `admin` role claim and no named scheme, so it works under the test host.
@@ -67,7 +70,7 @@ Copied from `docs/BRIEF.md` section 12. If the two differ, the brief wins and th
 - Web toolchain: TypeScript 5 (typescript-eslint 8 does not support 7) and Vitest 5, which needs Node 22.12 or later.
 - Budget tests use `FixedDateApp` (`tests/Api.Tests/Budget`): a fresh database and a fixed `TimeProvider` per test. Never put budget totals in a shared class fixture.
 - "Today" in API code comes from the injected `TimeProvider`, never `DateTime.Now`.
-- Paid-through and `settledEarlier` come only from `Settlements`, which reads transaction links. A bill's paid-through is never earlier than the day before its `StartDate`.
+- Paid-through comes only from `Settlements`, which reads transaction links. A bill's paid-through is never earlier than the day before its `StartDate`.
 - Code that changes a transaction's category, date, amount or payee calls `OccurrenceMatcher.MatchAsync` before the single `SaveChanges`.
 - Dates and months that reach the engine are checked with `DateBounds` (1900-01-01 to 2999-12-31) before anything is saved.
 - A transaction settles a bill or pay only if `OccurrenceMatcher.Fits` passes, and each occurrence is settled by at most one transaction.
@@ -76,4 +79,16 @@ Copied from `docs/BRIEF.md` section 12. If the two differ, the brief wins and th
 - A refused request shows the server's `detail`; the client does not pre-empt server rules.
 - A money field shown as a positive amount (Out, In, amount owing) refuses a negative result, and a leading operator only applies when editing an existing value.
 - Writes on the budget page take their month, scale and mode from the data on screen, never from the URL.
+- A bill's month figure uses `Settlements.PaidThroughAtStartOf`; what is still to come uses `PaidThroughAsAt` or `PaidThroughNow`. Every call site names which one.
+- Funded ahead and the runway use `Need.DueInPeriod` (what falls due). The displayed Week and Fortnight figure uses `SetAsideInPeriod` (what to set aside). They are never swapped.
+- A hand-entered transaction always has a category, income, a split or a no-effect transfer. Only starting balances, `IsBalancing` rows and uncleared imports may lack one.
+- Tests that only need some category use `TestApi.Spending()`. Budget tests give income before allocating, since an allocation beyond Unallocated is refused.
+- Sign-in settings the app can change are read only through `SignInSettingsService.Current`. After writing their rows, call `Reload()` then `OidcSchemeManager.Apply(...)`.
+- The OIDC client secret is stored only through `SignInSettingsService.SecretProtector` and is never returned.
+- Every outbound request to an identity provider uses `OidcHttpHandlerFactory`; tests swap in `StubProvider` through it.
+- A single-sign-on round trip carries its mode, the settings version and the starting user in the protected state (`OidcFlow`). Refusals redirect with a fixed code, never by throwing.
+- Never log provider responses or exception messages; log only the exception type name.
+- Sign-in tests needing provider round trips use `AuthApp` (`tests/Api.Tests/Auth/OidcTestKit.cs`).
+- `npm run build` fails if fixture data reaches `dist`. Fixture-only screens are reached through the dynamic import in `src/web/src/dev/preview.tsx`, never a static import of `src/api/fixtures`.
+- The web client never keeps a password or the client secret anywhere but the form and empties the field after every request. A request refused for want of a fresh sign-in is held in memory only and resent through `useFreshSignIn` and `FreshProof`.
 - Follow-ups file: `TODO.md`; closed items file: None; history file: None

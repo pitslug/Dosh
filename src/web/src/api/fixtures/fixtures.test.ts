@@ -112,6 +112,99 @@ describe('fixture api', () => {
     expect(rows.map((r) => r.amountCents)).toEqual([-3460, -21840, -18420]);
   });
 
+  it('keeps a need mode, top up by default, and none on a bill', async () => {
+    const api = signedIn();
+    const leaves = (await api.listCategories()).flatMap((g) => g.categories.flatMap((c) => (c.items.length ? c.items : [c])));
+    expect(leaves.find((c) => c.id === 'groceries')?.need?.mode).toBe('topUp');
+    expect(leaves.find((c) => c.id === 'buffer')?.need?.mode).toBe('setAside');
+    expect(leaves.find((c) => c.id === 'rates')?.need?.mode).toBeNull();
+    await api.setNeed('fuel', { kind: 'weekly', amountCents: 7000, mode: 'setAside' });
+    const fuel = (await api.listCategories()).flatMap((g) => g.categories).find((c) => c.id === 'fuel');
+    expect(fuel?.need).toEqual({ kind: 'weekly', amountCents: 7000, mode: 'setAside', scheduledItemId: null });
+  });
+
+  it('refuses a hand-entered transaction with no category', async () => {
+    await expect(signedIn().createTransaction({ accountId: 'everyday', date: '2026-12-10', amountCents: -500, payeeName: 'Corner Fruit Shop' }))
+      .rejects.toMatchObject({ status: 400, message: 'Choose a category for this transaction.' });
+  });
+
+  it('gives no funded-ahead figure when no category has a need', async () => {
+    const api = signedIn();
+    expect((await api.getBudget('2026-12', 'month', 'now')).fundedAhead).not.toBeNull();
+    const all = (await api.listCategories()).flatMap((g) => g.categories.flatMap((c) => (c.items.length ? c.items : [c])));
+    for (const c of all) {
+      if (c.need?.kind === 'bill' && c.need.scheduledItemId) await api.deleteScheduledItem(c.need.scheduledItemId);
+      else if (c.need) await api.setNeed(c.id, null);
+    }
+    expect((await api.getBudget('2026-12', 'month', 'now')).fundedAhead).toBeNull();
+  });
+
+  it('funds the most critical first and reports what is left short', async () => {
+    const api = signedIn();
+    await api.setNeed('gifts', { kind: 'monthly', amountCents: 100000, mode: 'topUp' });
+    await api.updateCategory('gifts', { priority: 'critical' });
+    const r = await api.fundUnderfunded('2026-12');
+    // Gifts needs 900.00 more and is critical, so it takes all 342.00 and the rest stay short.
+    expect(r.funded).toEqual([{ categoryId: 'gifts', amountCents: 34200 }]);
+    expect(r.leftShort).toEqual([
+      { categoryId: 'gifts', amountCents: 55800 }, { categoryId: 'water', amountCents: 4334 },
+      { categoryId: 'rego', amountCents: 6500 }, { categoryId: 'household', amountCents: 5000 },
+    ]);
+    expect(r.month.unallocatedCents).toBe(0);
+  });
+
+  it('refuses to allocate more than is unallocated, and changes nothing', async () => {
+    const api = signedIn();
+    const before = await api.getBudget('2026-12', 'month', 'now');
+    await expect(api.setAllocation('2026-12', 'household', 10000 + 34201)).rejects.toMatchObject({ status: 409, message: expect.stringMatching(/Only \$342\.00 is unallocated/) });
+    expect(await api.getBudget('2026-12', 'month', 'now')).toEqual(before);
+    // Taking money back is always allowed.
+    await expect(api.setAllocation('2026-12', 'household', 5000)).resolves.toMatchObject({ unallocatedCents: 39200 });
+  });
+
+  it('asks for the current password before a sign-in change, and keeps the secret write-only', async () => {
+    const api = signedIn();
+    await expect(api.updateSignInSettings({ oidc: { issuer: 'https://id.example.test', clientId: 'budget', clientSecret: 's3cret' } }))
+      .rejects.toMatchObject({ status: 403, freshSignIn: 'password' });
+    const saved = await api.updateSignInSettings({ currentPassword: 'right', oidc: { issuer: 'https://id.example.test', clientId: 'budget', clientSecret: 's3cret' } });
+    expect(saved.oidc.secretSet).toBe(true);
+    expect(JSON.stringify(saved)).not.toContain('s3cret');
+    // A label is not sensitive: no password needed.
+    await expect(api.updateSignInSettings({ oidc: { label: 'Household sign-in' } })).resolves.toMatchObject({ oidc: { label: { value: 'Household sign-in' } } });
+  });
+
+  it('refuses to turn password sign-in off before your own account is connected', async () => {
+    const api = signedIn();
+    await api.updateSignInSettings({ currentPassword: 'right', oidc: { issuer: 'https://id.example.test', clientId: 'budget' } });
+    await expect(api.updateSignInSettings({ currentPassword: 'right', passwordEnabled: false })).rejects.toMatchObject({ status: 409 });
+    await api.startOidcLink({ currentPassword: 'right', returnUrl: '/budget?settings=me' });
+    await expect(api.updateSignInSettings({ currentPassword: 'right', passwordEnabled: false })).resolves.toMatchObject({ passwordEnabled: { value: false } });
+    // Now single sign-on is the way in: a change needs the provider round trip instead of a password.
+    await expect(api.updateSignInSettings({ oidc: { autoCreate: true } })).rejects.toMatchObject({ status: 403, freshSignIn: 'oidc' });
+  });
+
+  it('refuses to disconnect when it would leave no way in', async () => {
+    const api = signedIn();
+    await api.updateSignInSettings({ currentPassword: 'right', oidc: { issuer: 'https://id.example.test', clientId: 'budget' } });
+    await api.startOidcLink({ currentPassword: 'right', returnUrl: '/' });
+    await expect(api.unlinkOidc({})).rejects.toMatchObject({ status: 403, freshSignIn: 'password' });
+    await expect(api.unlinkOidc({ currentPassword: 'right' })).resolves.toBeUndefined();
+    expect((await api.getMe()).hasOidc).toBe(false);
+  });
+
+  it('asks the administrator to confirm it is them before adding a person or giving more access, not for renaming or turning off', async () => {
+    const api = signedIn();
+    const newcomer = { username: 'sam', displayName: 'Sam', password: 'temporary-pass-1', isAdmin: false };
+    await expect(api.createUser(newcomer)).rejects.toMatchObject({ status: 403, freshSignIn: 'password' });
+    const sam = await api.createUser({ ...newcomer, currentPassword: 'right' });
+    await expect(api.updateUser(sam.id, { isAdmin: true })).rejects.toMatchObject({ status: 403, freshSignIn: 'password' });
+    await expect(api.updateUser(sam.id, { password: 'another-pass-1' })).rejects.toMatchObject({ status: 403 });
+    await expect(api.updateUser(sam.id, { displayName: 'Samantha' })).resolves.toMatchObject({ displayName: 'Samantha' });
+    await expect(api.updateUser(sam.id, { isDisabled: true })).resolves.toMatchObject({ isDisabled: true });
+    await expect(api.updateUser(sam.id, { isDisabled: false })).rejects.toMatchObject({ status: 403 });
+    await expect(api.updateUser(sam.id, { isDisabled: false, currentPassword: 'right' })).resolves.toMatchObject({ isDisabled: false });
+  });
+
   it('refuses to delete a category that holds money', async () => {
     await expect(signedIn().deleteCategory('groceries')).rejects.toMatchObject({ status: 409 });
   });

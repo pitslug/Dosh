@@ -54,7 +54,7 @@ public static class ScheduledRules
     {
         if (!item.IsActive) return null;
         var schedule = ScheduleMapping.ToEngine(item);
-        var paidThrough = settlements.PaidThrough(item);
+        var paidThrough = settlements.PaidThroughNow(item);
         if (item.Kind == ScheduledKind.Bill)
             return new BillNeed(Money.FromCents(item.AmountCents), schedule, paidThrough).NextUnpaid(YearMonth.From(today));
         var yesterday = today.AddDays(-1);

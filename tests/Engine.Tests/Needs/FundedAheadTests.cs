@@ -36,11 +36,26 @@ public class FundedAheadTests
     }
 
     [Fact]
-    public void Monthly_need_is_due_in_the_week_holding_the_first_of_the_month()
+    public void Monthly_need_falls_due_in_weekly_shares_so_mid_month_leftover_is_not_free()
     {
-        // 500 covers the week holding 1 December and four empty weeks, but not the week holding 1 January.
-        var result = Run(Money.Zero, new FundedAheadCategory(Dollars(500), new MonthlyNeed(Dollars(500))));
-        Assert.Equal(new FundedAheadRun(4, D(2026, 12, 27)), result.PerCategory[0]);
+        // 500.00 a month: December has four Fridays (125.00 each), January five (100.00 each).
+        // 300.00 covers the weeks of 4 and 11 December, not the week of 18 December.
+        var partial = Run(Money.Zero, new FundedAheadCategory(Dollars(300), new MonthlyNeed(Dollars(500))));
+        Assert.Equal(new FundedAheadRun(2, D(2026, 12, 13)), partial.PerCategory[0]);
+        // 500.00 covers all of December's four weeks but not the week of Friday 1 January.
+        var full = Run(Money.Zero, new FundedAheadCategory(Dollars(500), new MonthlyNeed(Dollars(500))));
+        Assert.Equal(new FundedAheadRun(4, D(2026, 12, 27)), full.PerCategory[0]);
+    }
+
+    [Fact]
+    public void A_bill_is_charged_its_full_amount_in_the_week_it_falls_due()
+    {
+        // 400.00 due 14 December, paid through 14 November: weeks 0 and 1 owe nothing, week 2 owes 400.00.
+        var bill = new BillNeed(Dollars(400), new Schedule(new MonthlyOnDay(14)), D(2026, 11, 14));
+        var short1 = Run(Money.Zero, new FundedAheadCategory(Dollars(399), bill));
+        Assert.Equal(new FundedAheadRun(2, D(2026, 12, 13)), short1.PerCategory[0]);
+        var enough = Run(Money.Zero, new FundedAheadCategory(Dollars(400), bill));
+        Assert.Equal(new FundedAheadRun(6, D(2027, 1, 10)), enough.PerCategory[0]);
     }
 
     [Fact]

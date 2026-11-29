@@ -72,6 +72,14 @@ public sealed class TestApi(HttpClient client)
 
     public async Task<JsonElement> CreateTransaction(object body) => await Ok(Post("/api/transactions", body));
 
+    private Guid? _spending;
+
+    /// <summary>
+    /// A plain spending category for tests whose rows only need some category (everything needs one, SPEC 3).
+    /// Created once per client.
+    /// </summary>
+    public async Task<Guid> Spending() => _spending ??= await NewCategory("General spending");
+
     public async Task<JsonElement> Transactions(Guid accountId, string query = "") =>
         (await Get($"/api/accounts/{accountId}/transactions{query}")).GetProperty("transactions");
 

@@ -42,8 +42,8 @@ public sealed class BudgetFeature : IFeature
         {
             var m = BudgetQuery.Month(month);
             var (s, md) = (BudgetQuery.Scale(scale), BudgetQuery.Mode(mode));
-            var (total, funded) = await budget.FundUnderfundedAsync(m, input);
-            return new FundUnderfundedResult(total, funded, await budget.MonthAsync(m, s, md));
+            var (total, funded, leftShort) = await budget.FundUnderfundedAsync(m, input);
+            return new FundUnderfundedResult(total, funded, leftShort, await budget.MonthAsync(m, s, md));
         });
 
         group.MapGet("/budget/{month}/runway", (string month, string? scale, BudgetService budget) =>

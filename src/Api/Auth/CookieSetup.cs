@@ -54,6 +54,7 @@ public static class CookieSetup
             return;
         }
 
-        context.ReplacePrincipal(AuthPrincipal.Create(user));
+        // Keep the server-set re-authentication time: it lives only in this encrypted session.
+        context.ReplacePrincipal(AuthPrincipal.Create(user, AuthPrincipal.ReauthAt(context.Principal!)));
     }
 }

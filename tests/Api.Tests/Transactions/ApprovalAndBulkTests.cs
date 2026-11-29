@@ -51,10 +51,10 @@ public class ApprovalAndBulkTests(TestHost host) : IClassFixture<TestHost>
     }
 
     [Fact]
-    public async Task Hand_entered_row_without_a_category_can_be_cleared()
+    public async Task Hand_entered_row_with_a_category_can_be_cleared()
     {
         var account = await _api.CreateAccount("Hand Cash");
-        var row = await _api.CreateTransaction(new { accountId = account, date = "2026-11-05", amountCents = -100 });
+        var row = await _api.CreateTransaction(new { accountId = account, date = "2026-11-05", amountCents = -100, categoryId = await _api.Spending() });
         var cleared = await _api.Ok(_api.Patch($"/api/transactions/{row.Id()}", new { cleared = true }));
         Assert.Equal("cleared", cleared.Str("state"));
     }
@@ -69,7 +69,7 @@ public class ApprovalAndBulkTests(TestHost host) : IClassFixture<TestHost>
         var uncategorised = await Imported(account, "bulk-1");
         var categorised = await Imported(account, "bulk-2");
         await _api.Ok(_api.Patch($"/api/transactions/{categorised}", new { categoryId = category }));
-        var typed = (await _api.CreateTransaction(new { accountId = account, date = "2026-11-05", amountCents = -100 })).Id();
+        var typed = (await _api.CreateTransaction(new { accountId = account, date = "2026-11-05", amountCents = -100, categoryId = await _api.Spending() })).Id();
 
         var result = await _api.Ok(_api.Post("/api/transactions/bulk", new { ids = new[] { reconciled, uncategorised, categorised, typed }, action = "clear" }));
 
@@ -85,8 +85,8 @@ public class ApprovalAndBulkTests(TestHost host) : IClassFixture<TestHost>
     {
         var account = await _api.CreateAccount("Bulk Category Cash");
         var category = await _api.NewCategory("Bulk set category");
-        var a = (await _api.CreateTransaction(new { accountId = account, date = "2026-11-05", amountCents = -100, cleared = true })).Id();
-        var b = (await _api.CreateTransaction(new { accountId = account, date = "2026-11-06", amountCents = -200 })).Id();
+        var a = (await _api.CreateTransaction(new { accountId = account, date = "2026-11-05", amountCents = -100, cleared = true, categoryId = await _api.Spending() })).Id();
+        var b = (await _api.CreateTransaction(new { accountId = account, date = "2026-11-06", amountCents = -200, categoryId = await _api.Spending() })).Id();
 
         var set = await _api.Ok(_api.Post("/api/transactions/bulk", new { ids = new[] { a, b }, action = "setCategory", categoryId = category }));
         Assert.Equal(2, set.GetProperty("changed").GetInt32());

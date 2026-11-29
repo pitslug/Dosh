@@ -2,7 +2,7 @@ import type { ReactNode } from 'react';
 import type { BudgetCategory, BudgetMonth, Figures } from '../../api/types';
 import { shareOfPay } from '../../budget/logic';
 import { cadenceText, dueText, type TextContext } from '../../budget/text';
-import { L } from '../../labels';
+import { L, PRIORITY_MARK } from '../../labels';
 import { formatMoney } from '../../money';
 import { AllocCell } from './AllocCell';
 import type { Allocate } from './useAllocate';
@@ -52,6 +52,7 @@ function Row({ c, child, view, ctx, payCents, selectedId, onSelect, collapsed, o
               onClick={(e) => { e.stopPropagation(); onToggle(c.id); }}>{open ? '▾' : '▸'}</button>
           )}
           {c.name}
+          {PRIORITY_MARK[c.priority] && <span className="prio">{PRIORITY_MARK[c.priority]}</span>}
           <small>{cadenceText(c, ctx)}{due ? ', ' + due.charAt(0).toLowerCase() + due.slice(1) : ''}</small>
         </td>
         <FigureCells f={f} view={view} payCents={payCents}

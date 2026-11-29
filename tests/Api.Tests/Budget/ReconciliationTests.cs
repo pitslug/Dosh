@@ -35,7 +35,7 @@ public class ReconciliationTests
     {
         using var app = new FixedDateApp("2026-11-30");
         var api = app.Api;
-        var everyday = await api.CreateAccount("Everyday", openingCents: 300000, asAt: "2026-10-01");
+        var everyday = await api.CreateAccount("Everyday", openingCents: 600000, asAt: "2026-10-01");
         var savings = await api.CreateAccount("Savings", openingCents: 50000, asAt: "2026-10-01");
         var card = await api.CreateAccount("Rewards card", group: "credit", openingCents: -12000, asAt: "2026-10-01");
         var groceries = await app.Category("Groceries");
