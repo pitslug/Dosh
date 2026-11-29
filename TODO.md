@@ -39,3 +39,6 @@ Open items found during the build that were not fixed in the slice that found th
 - In a new register row "=*2" or "=/2" saves a $0.00 row: the leading-operator check does not strip a leading "=". `src/web/src/register/entry.ts:37`.
 - GitHub Actions warns that the actions used target Node 20; move to their newer major versions. `.github/workflows/ci.yml`.
 - `vite build` refuses to bundle fixtures; say so in `docs/DEPLOY.md` or a web README.
+- Balancing rows on card and loan accounts created before `IsBalancing` existed are not marked, and uncategorised cleared rows from before the category rule can still be reconciled. Backfill by memo and account kind. `src/Api/Accounts/Reconciler.cs`.
+- Paid-through is the latest settled occurrence, so once a later occurrence is paid an earlier unpaid one is forgotten. Track settled occurrences individually. `src/Api/Scheduled/Settlements.cs`.
+- A line item funds by its own priority; a parent category has none. Decide whether a parent should set a default for its items. **owner**

@@ -74,7 +74,7 @@ A leaf category has at most one need. The UI word is "Needed".
   - No occurrence ever: needed = 0.
   - There is no `settledEarlier` input any more; the start-of-month rule replaces it.
   - Required tests, each asserting the same figure before and after the payment is recorded: 1,140.00 six-monthly with 950.00 carried in, paid on the 15th of its due month, needs 190.00 that month and 190.00 the month after; 80.00 monthly on the 14th, October funded but unpaid, paid 5 November, needs 80.00 for November; paid a month early (due 20 June, paid 28 May) leaves May's figure unchanged; never paid and overdue from an earlier month; a fortnightly bill in a three-occurrence month.
-  - The Week, Fortnight and Year Now figures, `nextDue`, expected rows and funded ahead use the paid-through date as it stands today, since they describe what is still to come.
+  - The Week and Fortnight Now figures are shares of this month figure (2.3), so they are fixed at the start of the month too. The Year figure, `nextDue`, expected rows, the Runway and funded ahead use the paid-through date as it stands now, since they describe what is still to come.
 
 Check: 1,140.00 every six months, funded from empty, needs 190.00 a month and in the due month needs 1,140.00 - 950.00 = 190.00.
 
@@ -337,6 +337,8 @@ F is `{ neededCents, planCents, allocatedCents, activityCents, availableCents, u
 | GET `/budget/{month}/runway?scale=` | | `{ periods: [{ start, end, label, payCents }], rows: [{ categoryId, cells: [{ neededCents, funded, hasBill }] }], fundedUntil }` |
 
 Each category has a **priority**: `critical`, `important` (the default) or `flexible` (owner, 30 November 2026: "if you run out, I want it to be Netflix, not the mortgage"). It applies whatever kind of need the category has, is returned on every category in the tree and the budget, and is set with `PATCH /categories/{id}`. A weekly or monthly need may be set on a loan's payment category, so a mortgage repayment can carry a need and a priority.
+
+Any endpoint that allocates money checks Unallocated after the change in both the allocated month and today's month; fund underfunded has at most the smaller of the two to give.
 
 Fund underfunded takes leaf categories by priority, critical first, and within a priority in display order, allocating each one's `underfundedCents` until Unallocated reaches zero; the last one funded may be partial. It never takes Unallocated below zero. The response adds `leftShort: [{ categoryId, amountCents }]` for anything it could not fund in full.
 
