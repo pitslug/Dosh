@@ -15,7 +15,7 @@ tests/Api.Tests/              xUnit, runs the real API in memory on sqlite (Test
 mockups/                      static design reference, the source of truth for look and behaviour
 ```
 
-Already in place and not to be restructured: `Money` (src/Engine/Money.cs), `IFeature` and discovery, `SecretFiles`, `AppDbContext`, `Program.cs`, `TestHost`.
+Already in place and not to be restructured: `Money` (src/Engine/Money.cs), `IFeature` and discovery, `SecretFiles`, `AppDbContext`, the shared `Setting` entity and `SettingKeys` (src/Api/Data/Setting.cs), `Program.cs` including the cross-site request guard, `TestHost`.
 
 Rules that keep parallel work from colliding:
 
@@ -319,7 +319,7 @@ Wave 1, in parallel, each in its own git worktree, each touching only its own pa
 | E1 | `src/Engine/Scheduling`, `src/Engine/Needs`, `src/Engine/YearMonth.cs`, matching test folders | 2.1, 2.2, 2.3, 2.6 |
 | E2 | `src/Engine/BudgetMaths`, `src/Engine/Loans`, matching test folders | 2.4, 2.5 |
 | A1 | `src/Api/Accounts`, `Categories`, `Transactions`, `Ingest`, `Payees`, `Settings`, matching test folders | section 3 entities for those (including `ImportTombstone`, and the `ScheduledItemId` and `ScheduledDate` columns, unused until wave 2), 4.2, 4.3 (not scheduled items; `need` is only ever weekly, monthly or null in wave 1), 4.4 (`expected` is an empty list in wave 1), 4.5, 4.7 |
-| A2 | `src/Api/Auth`, `tests/Api.Tests/Auth` | `User`, 4.1 including the user endpoints, section 6 sign-in settings. A2 creates the `setup_complete` row through a small `Setting` access of its own if A1's `Setting` entity is not there yet: both packages must use the entity name `Setting` with fields `Key` and `Value`, table `Settings`, and A2 defines it only inside `src/Api/Auth` as a fallback that the coordinator removes at merge |
+| A2 | `src/Api/Auth`, `tests/Api.Tests/Auth` | `User`, 4.1 including the user endpoints, section 6 sign-in settings |
 | W1 | `src/web` | section 5: scaffold, tokens, sign-in and first-run pages, app shell with the accounts panel, Budget (List) and Accounts pages against fixtures |
 
 E2 needs `YearMonth`, which E1 owns: E2 defines its inputs with an `int` yyyymm month key and the coordinator joins them after the merge.
