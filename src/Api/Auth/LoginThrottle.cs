@@ -8,8 +8,8 @@ namespace Budgeting.Api.Auth;
 /// <item>client address: one place guessing across many usernames.</item>
 /// </list>
 /// An attempt is reserved against both limits <em>before</em> any database or hashing work, so parallel requests
-/// cannot all slip past a check and only count afterwards. A successful sign-in hands its reservation back, so
-/// only failures use up the limits. Unknown usernames count exactly like known ones.
+/// cannot all slip past a check and only count afterwards. A successful sign-in clears the (username, address)
+/// count but still counts against the address. Unknown usernames count exactly like known ones.
 /// State is in memory: a restart clears it, which is acceptable for a single-instance app.
 /// </summary>
 public sealed class LoginThrottle(TimeProvider time)
@@ -43,14 +43,13 @@ public sealed class LoginThrottle(TimeProvider time)
         }
     }
 
-    /// <summary>The attempt succeeded: clear the pair's count and give back this attempt's place in the address count.</summary>
+    /// <summary>
+    /// The attempt succeeded: clear the pair's count. The address count keeps this attempt, so an account holder
+    /// cannot alternate their own sign-ins with guesses at other usernames to stay under the address limit.
+    /// </summary>
     public void RecordSuccess(string normalisedUsername, string address)
     {
-        lock (_lock)
-        {
-            _counters.Remove(PairKey(normalisedUsername, address));
-            Decrement(AddressKey(address));
-        }
+        lock (_lock) _counters.Remove(PairKey(normalisedUsername, address));
     }
 
     /// <summary>The attempt was never judged (for example the server was too busy to check it): give back both places.</summary>

@@ -8,7 +8,8 @@ public static class UserEndpoints
 {
     public sealed record UserResponse(Guid Id, string Username, string DisplayName, bool IsAdmin, bool IsDisabled, bool HasPassword, bool HasOidc)
     {
-        public static UserResponse From(User u) => new(u.Id, u.Username, u.DisplayName, u.IsAdmin, u.IsDisabled, u.PasswordHash is not null, u.OidcSubject is not null);
+        /// <summary><c>hasOidc</c> is true only for a link under the current issuer: a link under an old issuer no longer lets anyone in.</summary>
+        public static UserResponse From(User u, SignInSnapshot settings) => new(u.Id, u.Username, u.DisplayName, u.IsAdmin, u.IsDisabled, u.PasswordHash is not null, settings.HasCurrentLink(u));
     }
 
     public sealed record CreateUserRequest(string? Username, string? DisplayName, string? Password, bool IsAdmin);
@@ -22,13 +23,14 @@ public static class UserEndpoints
         users.MapPatch("/{id:guid}", UpdateAsync);
     }
 
-    private static async Task<List<UserResponse>> ListAsync(AppDbContext db, CancellationToken ct)
+    private static async Task<List<UserResponse>> ListAsync(AppDbContext db, SignInSettingsService settings, CancellationToken ct)
     {
         var users = await db.Set<User>().AsNoTracking().OrderBy(u => u.NormalisedUsername).ToListAsync(ct);
-        return users.Select(UserResponse.From).ToList();
+        var current = settings.Current;
+        return users.Select(u => UserResponse.From(u, current)).ToList();
     }
 
-    private static async Task<IResult> CreateAsync(CreateUserRequest body, AppDbContext db, PasswordHasher hasher, PasswordHashingGate gate, CancellationToken ct)
+    private static async Task<IResult> CreateAsync(CreateUserRequest body, AppDbContext db, PasswordHasher hasher, PasswordHashingGate gate, SignInSettingsService settings, CancellationToken ct)
     {
         var error = UsernameRules.ValidateUsername(body.Username)
             ?? UsernameRules.ValidateDisplayName(body.DisplayName)
@@ -61,10 +63,10 @@ public static class UserEndpoints
         {
             return UsernameTaken(); // created by a concurrent request between the check and the insert
         }
-        return Results.Created($"/api/users/{user.Id}", UserResponse.From(user));
+        return Results.Created($"/api/users/{user.Id}", UserResponse.From(user, settings.Current));
     }
 
-    private static async Task<IResult> UpdateAsync(Guid id, UpdateUserRequest body, AppDbContext db, PasswordHasher hasher, PasswordHashingGate gate, CancellationToken ct)
+    private static async Task<IResult> UpdateAsync(Guid id, UpdateUserRequest body, AppDbContext db, PasswordHasher hasher, PasswordHashingGate gate, SignInSettingsService settings, CancellationToken ct)
     {
         var user = await db.Set<User>().SingleOrDefaultAsync(u => u.Id == id, ct);
         if (user is null) return AuthEndpoints.Problem(StatusCodes.Status404NotFound, "Not found", "There is no such user.");
@@ -99,7 +101,7 @@ public static class UserEndpoints
         if (body.IsDisabled == true && !user.IsDisabled) user.EndAllSessions();
         if (body.IsDisabled is not null) user.IsDisabled = body.IsDisabled.Value;
         await db.SaveChangesAsync(ct);
-        return Results.Ok(UserResponse.From(user));
+        return Results.Ok(UserResponse.From(user, settings.Current));
     }
 
     private static IResult UsernameTaken() =>

@@ -1,0 +1,280 @@
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using Budgeting.Api.Data;
+using Microsoft.AspNetCore.DataProtection;
+using Microsoft.EntityFrameworkCore;
+
+namespace Budgeting.Api.Auth;
+
+/// <summary>
+/// The admin-only sign-in settings endpoints (docs/SPEC.md 4.1a): <c>GET</c> and <c>PUT /auth/settings</c>, and
+/// <c>POST /auth/settings/test</c>. The environment wins over the database, the client secret is write-only,
+/// sensitive changes need a fresh sign-in, and the no-lock-out rules are checked against effective values.
+/// </summary>
+public static class SignInSettingsEndpoints
+{
+    public const string AutoCreateWarning =
+        "Automatic account creation is on: anyone the provider lets use this client will get an account here.";
+
+    public sealed record OidcSettingsResponse(
+        SettingValue<string?> Issuer, SettingValue<string?> ClientId, SettingValue<string> Scopes, SettingValue<string> Label,
+        SettingValue<bool> AutoCreate, bool SecretSet, bool SecretFromEnvironment, string CallbackUrl, int LinkedUsers);
+
+    public sealed record SettingsResponse(SettingValue<bool> PasswordEnabled, OidcSettingsResponse Oidc, bool KeysInDataDir, IReadOnlyList<string> Warnings);
+
+    public sealed record TestRequest(string? Issuer);
+
+    public static void Map(IEndpointRouteBuilder api)
+    {
+        var settings = api.MapGroup("/auth/settings").RequireAuthorization(AuthNames.AdminPolicy);
+        settings.MapGet("", GetAsync);
+        settings.MapPut("", PutAsync);
+        settings.MapPost("/test", TestAsync);
+    }
+
+    private static async Task<SettingsResponse> GetAsync(HttpContext http, SignInSettingsService settings, KeyStorageStatus keys, AppDbContext db, CancellationToken ct) =>
+        await BuildResponseAsync(http, settings.Current, keys, db, ct);
+
+    private static async Task<IResult> TestAsync(TestRequest body, HttpContext http, OidcDiscoveryProbe probe, ILogger<SignInSettingsService> logger, CancellationToken ct)
+    {
+        var result = await probe.CheckAsync(body.Issuer?.Trim(), ct);
+        logger.LogInformation("User {UserId} tested a sign-in provider address (ok: {Ok}).", AuthPrincipal.UserId(http.User), result.Ok);
+        return Results.Ok(new { ok = result.Ok, detail = result.Detail });
+    }
+
+    private static async Task<IResult> PutAsync(HttpContext http, AppDbContext db, SignInSettingsService settings, OidcSchemeManager schemes,
+        KeyStorageStatus keys, FreshSignIn fresh, OidcDiscoveryProbe probe, ILogger<SignInSettingsService> logger, CancellationToken ct)
+    {
+        var (change, parseError) = await SettingsChange.ReadAsync(http.Request, ct);
+        if (change is null) return Bad(parseError!);
+
+        var acting = AuthPrincipal.UserId(http.User) is { } actingId ? await db.Set<User>().SingleOrDefaultAsync(u => u.Id == actingId, ct) : null;
+        if (acting is null) return Results.Unauthorized();
+
+        var current = settings.Current;
+
+        // 1. A field fixed by the environment cannot be changed here.
+        foreach (var (name, present, fromEnvironment) in new[]
+        {
+            ("Password sign-in", change.PasswordEnabled.Present, current.PasswordEnabled.FromEnvironment),
+            ("The issuer", change.Issuer.Present, current.Issuer.FromEnvironment),
+            ("The client id", change.ClientId.Present, current.ClientId.FromEnvironment),
+            ("The client secret", change.ClientSecret.Present, current.SecretFromEnvironment),
+            ("The scopes", change.Scopes.Present, current.Scopes.FromEnvironment),
+            ("The button label", change.Label.Present, current.Label.FromEnvironment),
+            ("Automatic account creation", change.AutoCreate.Present, current.AutoCreate.FromEnvironment),
+        })
+        {
+            if (present && fromEnvironment)
+                return Conflict($"{name} is set by the server's environment and cannot be changed here.");
+        }
+
+        // 2. Check each value sent.
+        if (change.Issuer is { Present: true, Value: { } issuerValue } && OutboundHttp.ValidateIssuer(issuerValue) is { } issuerError) return Bad(issuerError);
+        if (change.ClientId.Value is { } id && (id.Length > 200 || id.Any(char.IsControl))) return Bad("Use a client id of at most 200 characters.");
+        if (change.ClientSecret.Value is { } s && (s.Length > 1000 || s.Any(char.IsControl))) return Bad("Use a client secret of at most 1,000 characters.");
+        if (change.Scopes.Value is { } sc && (sc.Length > 500 || sc.Any(c => c < '!' && c != ' ' || c > '~' || c is '"' or '\\')))
+            return Bad("Scopes are words separated by spaces, using plain letters, digits and punctuation.");
+        if (change.Label.Value is { } l && (l.Length > 60 || l.Any(char.IsControl))) return Bad("Use a button label of at most 60 characters.");
+
+        // 3. Work out what actually changes. Values are what the database will hold; null removes the row.
+        var issuer = change.Issuer.Present ? change.Issuer.Value : current.Issuer.Value;
+        var clientId = change.ClientId.Present ? change.ClientId.Value : current.ClientId.Value;
+        var passwordOn = change.PasswordEnabled.Present ? change.PasswordEnabled.Value ?? true : current.PasswordEnabled.Value;
+        var autoCreate = change.AutoCreate.Present ? change.AutoCreate.Value ?? false : current.AutoCreate.Value;
+
+        var issuerChanged = change.Issuer.Present && !string.Equals(issuer, current.Issuer.Value, StringComparison.Ordinal);
+        var clientIdChanged = change.ClientId.Present && !string.Equals(clientId, current.ClientId.Value, StringComparison.Ordinal);
+        var newSecret = change.ClientSecret.Value;
+        var secretChanged = change.ClientSecret.Present && (newSecret is not null || current.SecretSet || current.SecretUnreadable);
+        var storedSecretExists = !current.SecretFromEnvironment && (current.SecretSet || current.SecretUnreadable);
+        var secretClearedByIssuer = issuerChanged && !change.ClientSecret.Present && storedSecretExists;
+        var passwordChanged = passwordOn != current.PasswordEnabled.Value;
+        var autoCreateChanged = autoCreate != current.AutoCreate.Value;
+        var scopesChanged = change.Scopes.Present && (change.Scopes.Value ?? SignInSnapshot.DefaultScopes) != current.Scopes.Value;
+        var labelChanged = change.Label.Present && (change.Label.Value ?? SignInSnapshot.DefaultLabel) != current.Label.Value;
+
+        var changed = new List<string>();
+        if (passwordChanged) changed.Add("passwordEnabled");
+        if (issuerChanged) changed.Add("issuer");
+        if (clientIdChanged) changed.Add("clientId");
+        if (secretChanged) changed.Add("clientSecret");
+        else if (secretClearedByIssuer) changed.Add("clientSecret (cleared because the issuer changed)");
+        if (scopesChanged) changed.Add("scopes");
+        if (labelChanged) changed.Add("label");
+        if (autoCreateChanged) changed.Add("autoCreate");
+        if (changed.Count == 0) return Results.Ok(await BuildResponseAsync(http, current, keys, db, ct));
+
+        // 4. No lock-out. Every rule reads effective values, environment first. Checked before the fresh sign-in,
+        // so a change that could never be made does not cost a password attempt.
+        var oidcOn = !string.IsNullOrWhiteSpace(issuer) && !string.IsNullOrWhiteSpace(clientId);
+        if (issuerChanged && current.SecretFromEnvironment)
+            return Conflict("The client secret is set by the server's environment, so the issuer must be changed there too.");
+        if (!current.PasswordEnabled.Value && (issuerChanged || clientIdChanged || secretChanged))
+            return Conflict("While password sign-in is off, the issuer, client id and secret cannot be changed. Turn password sign-in on first.");
+        if (passwordChanged && !passwordOn)
+        {
+            if (!oidcOn) return Conflict("Password sign-in cannot be turned off until single sign-on is set up.");
+            if (!keys.KeysInDataDir) return Conflict("Password sign-in cannot be turned off while the signing keys are not being kept in the data directory.");
+            if (acting.OidcSubject is null || !string.Equals(acting.OidcIssuer, issuer, StringComparison.Ordinal))
+                return Conflict("Connect your own account to single sign-on before turning password sign-in off.");
+        }
+        if (newSecret is not null && !keys.KeysInDataDir)
+            return Conflict("A client secret cannot be stored while the signing keys are not being kept in the data directory: it could not be read back after a restart.");
+
+        // 5. Changes to who the app trusts need a fresh sign-in in this request.
+        if (passwordChanged || issuerChanged || clientIdChanged || secretChanged || autoCreateChanged)
+        {
+            if (await fresh.RequireAsync(http, acting, current, change.CurrentPassword, ct) is { } refused) return refused;
+        }
+
+        // 6. The issuer is pinned: its discovery document must name exactly this issuer.
+        if (oidcOn && (issuerChanged || clientIdChanged || !current.OidcEnabled))
+        {
+            var check = await probe.CheckAsync(issuer, ct);
+            if (!check.Ok) return Bad(check.Detail);
+        }
+
+        // 7. Save everything, and end the sessions this change takes away, in one transaction.
+        var sessionsEnded = 0;
+        await using (var tx = await db.Database.BeginTransactionAsync(ct))
+        {
+            if (change.PasswordEnabled.Present) await SetRowAsync(db, AuthSettingKeys.PasswordEnabled, change.PasswordEnabled.Value is { } p ? Bool(p) : null, ct);
+            if (change.Issuer.Present) await SetRowAsync(db, AuthSettingKeys.OidcIssuer, issuer, ct);
+            if (change.ClientId.Present) await SetRowAsync(db, AuthSettingKeys.OidcClientId, clientId, ct);
+            if (change.ClientSecret.Present || secretClearedByIssuer)
+                await SetRowAsync(db, AuthSettingKeys.OidcClientSecret, newSecret is null ? null : settings.SecretProtector.Protect(newSecret), ct);
+            if (change.Scopes.Present) await SetRowAsync(db, AuthSettingKeys.OidcScopes, change.Scopes.Value, ct);
+            if (change.Label.Present) await SetRowAsync(db, AuthSettingKeys.OidcLabel, change.Label.Value, ct);
+            if (change.AutoCreate.Present) await SetRowAsync(db, AuthSettingKeys.OidcAutoCreate, change.AutoCreate.Value is { } a ? Bool(a) : null, ct);
+            await SetRowAsync(db, AuthSettingKeys.SettingsVersion, (current.Version + 1).ToString(System.Globalization.CultureInfo.InvariantCulture), ct);
+
+            if (issuerChanged && current.Issuer.Value is { } oldIssuer)
+            {
+                // Links under the old issuer stay but stop matching. Whoever could only get in that way is signed out.
+                var linked = await db.Set<User>().Where(u => u.OidcIssuer == oldIssuer && u.OidcSubject != null).ToListAsync(ct);
+                foreach (var user in linked.Where(u => !(passwordOn && u.PasswordHash is not null)))
+                {
+                    user.EndAllSessions();
+                    sessionsEnded++;
+                }
+            }
+
+            await db.SaveChangesAsync(ct);
+            await tx.CommitAsync(ct);
+        }
+
+        var updated = settings.Reload();
+        schemes.Apply(updated);
+        logger.LogInformation("Sign-in settings changed by {Username} ({UserId}): {Fields}. Sessions ended: {SessionsEnded}.",
+            acting.Username, acting.Id, string.Join(", ", changed), sessionsEnded);
+
+        return Results.Ok(await BuildResponseAsync(http, updated, keys, db, ct));
+    }
+
+    private static async Task<SettingsResponse> BuildResponseAsync(HttpContext http, SignInSnapshot s, KeyStorageStatus keys, AppDbContext db, CancellationToken ct)
+    {
+        var issuer = s.Issuer.Value;
+        var linked = issuer is null ? 0 : await db.Set<User>().CountAsync(u => u.OidcIssuer == issuer && u.OidcSubject != null, ct);
+        var callback = $"{http.Request.Scheme}://{http.Request.Host}{http.Request.PathBase}{AuthNames.OidcCallbackPath}";
+        var warnings = s.AutoCreate.Value ? new[] { AutoCreateWarning } : [];
+        return new SettingsResponse(s.PasswordEnabled,
+            new OidcSettingsResponse(s.Issuer, s.ClientId, s.Scopes, s.Label, s.AutoCreate, s.SecretSet, s.SecretFromEnvironment, callback, linked),
+            keys.KeysInDataDir, warnings);
+    }
+
+    private static async Task SetRowAsync(AppDbContext db, string key, string? value, CancellationToken ct)
+    {
+        var row = await db.Set<Setting>().SingleOrDefaultAsync(r => r.Key == key, ct);
+        if (value is null)
+        {
+            if (row is not null) db.Remove(row);
+        }
+        else if (row is null) db.Add(new Setting { Key = key, Value = value });
+        else row.Value = value;
+    }
+
+    private static string Bool(bool value) => value ? "true" : "false";
+
+    private static IResult Bad(string detail) => AuthEndpoints.Problem(StatusCodes.Status400BadRequest, "Check the settings", detail);
+
+    private static IResult Conflict(string detail) => AuthEndpoints.Problem(StatusCodes.Status409Conflict, "Cannot change that", detail);
+}
+
+/// <summary>One field of a PUT body: whether it was sent, and its value (null means "clear it").</summary>
+public readonly record struct Sent<T>(bool Present, T? Value);
+
+/// <summary>
+/// A <c>PUT /auth/settings</c> body. Remembers which fields were sent, because a missing field means "leave it"
+/// and <c>null</c> (or an empty string) means "clear it here", which falls back to the default.
+/// </summary>
+public sealed class SettingsChange
+{
+    public string? CurrentPassword { get; private init; }
+    public Sent<bool?> PasswordEnabled { get; private init; }
+    public Sent<string?> Issuer { get; private init; }
+    public Sent<string?> ClientId { get; private init; }
+    public Sent<string?> ClientSecret { get; private init; }
+    public Sent<string?> Scopes { get; private init; }
+    public Sent<string?> Label { get; private init; }
+    public Sent<bool?> AutoCreate { get; private init; }
+
+    public static async Task<(SettingsChange? Change, string? Error)> ReadAsync(HttpRequest request, CancellationToken ct)
+    {
+        JsonObject? body;
+        try
+        {
+            body = await JsonNode.ParseAsync(request.Body, cancellationToken: ct) as JsonObject;
+        }
+        catch (JsonException)
+        {
+            body = null;
+        }
+        if (body is null) return (null, "The request body must be a JSON object.");
+
+        var oidc = body["oidc"];
+        if (oidc is not null and not JsonObject) return (null, "The field oidc must be an object.");
+        var o = oidc as JsonObject;
+
+        try
+        {
+            return (new SettingsChange
+            {
+                CurrentPassword = body.TryGetPropertyValue("currentPassword", out var pw) ? AsString(pw, "currentPassword", trim: false) : null,
+                PasswordEnabled = Bool(body, "passwordEnabled"),
+                Issuer = Text(o, "issuer"),
+                ClientId = Text(o, "clientId"),
+                ClientSecret = Text(o, "clientSecret", trim: false),
+                Scopes = Text(o, "scopes"),
+                Label = Text(o, "label"),
+                AutoCreate = Bool(o, "autoCreate"),
+            }, null);
+        }
+        catch (FormatException ex)
+        {
+            return (null, ex.Message);
+        }
+    }
+
+    private static Sent<string?> Text(JsonObject? obj, string name, bool trim = true)
+    {
+        if (obj is null || !obj.TryGetPropertyValue(name, out var node)) return new(false, null);
+        var value = AsString(node, name, trim);
+        return new(true, string.IsNullOrWhiteSpace(value) ? null : value);
+    }
+
+    private static Sent<bool?> Bool(JsonObject? obj, string name)
+    {
+        if (obj is null || !obj.TryGetPropertyValue(name, out var node)) return new(false, null);
+        if (node is null) return new(true, null);
+        if (node is JsonValue v && v.TryGetValue<bool>(out var b)) return new(true, b);
+        throw new FormatException($"The field {name} must be true, false or null.");
+    }
+
+    private static string? AsString(JsonNode? node, string name, bool trim)
+    {
+        if (node is null) return null;
+        if (node is JsonValue v && v.TryGetValue<string>(out var s)) return trim ? s.Trim() : s;
+        throw new FormatException($"The field {name} must be text or null.");
+    }
+}

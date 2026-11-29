@@ -1,120 +1,196 @@
+using System.Globalization;
 using System.Security.Claims;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.OpenIdConnect;
-using Microsoft.Extensions.Options;
 using Microsoft.IdentityModel.Protocols.OpenIdConnect;
 
 namespace Budgeting.Api.Auth;
 
 /// <summary>
-/// Generic OpenID Connect: authorisation code flow with PKCE against <c>OIDC_ISSUER</c>, using only standard
+/// Generic OpenID Connect: authorisation code flow with PKCE against the configured issuer, using only standard
 /// protocol behaviour and standard claims. No identity provider is named or special-cased here.
+/// The options are built from the current <see cref="SignInSnapshot"/> each time <see cref="OidcSchemeManager"/>
+/// drops the cached copy, so a change saved in the app applies without a restart.
 /// </summary>
 public static class OidcSetup
 {
-    /// <summary>Codes passed to the web client's sign-in page as <c>/login?error=...</c>. Never free text, so a crafted link cannot put words on the page.</summary>
+    /// <summary>
+    /// Codes passed back to the web client as <c>?error=...</c>: to <c>/login</c> after a sign-in, or to the page
+    /// that started a link or re-authentication. Never free text, so a crafted link cannot put words on the page.
+    /// </summary>
     public const string ErrorNoAccount = "oidc_no_account";
     public const string ErrorDisabled = "oidc_disabled";
     public const string ErrorFailed = "oidc_failed";
     public const string ErrorSetupRequired = "oidc_setup_required";
+    public const string ErrorSettingsChanged = "oidc_settings_changed";
+    public const string ErrorLinkInUse = "oidc_link_in_use";
+    public const string ErrorSessionMismatch = "oidc_session_mismatch";
+    public const string ErrorReauthMismatch = "oidc_reauth_mismatch";
+    public const string ErrorReauthNotFresh = "oidc_reauth_not_fresh";
 
     public static string ErrorCodeFor(OidcRefusal refusal) => refusal switch
     {
+        OidcRefusal.NoAccount => ErrorNoAccount,
         OidcRefusal.Disabled => ErrorDisabled,
         OidcRefusal.SetupRequired => ErrorSetupRequired,
-        _ => ErrorNoAccount,
+        OidcRefusal.SettingsChanged => ErrorSettingsChanged,
+        OidcRefusal.LinkInUse => ErrorLinkInUse,
+        OidcRefusal.SessionMismatch => ErrorSessionMismatch,
+        OidcRefusal.ReauthMismatch => ErrorReauthMismatch,
+        OidcRefusal.ReauthNotFresh => ErrorReauthNotFresh,
+        _ => ErrorFailed,
     };
 
-    public static void Configure(OpenIdConnectOptions options, AuthSettings settings)
+    /// <summary>Where a refused or failed round trip sends the browser.</summary>
+    public static string FailureTarget(OidcFlowMode mode, string? returnUrl, string code) =>
+        mode == OidcFlowMode.SignIn ? "/login?error=" + code : OidcFlow.ReturnWithError(returnUrl, code);
+
+    public static void Configure(OpenIdConnectOptions options, SignInSnapshot settings, OidcHttpHandlerFactory handlers)
     {
-        options.Authority = settings.OidcIssuer;
-        options.ClientId = settings.OidcClientId;
-        options.ClientSecret = settings.OidcClientSecret;
+        options.Authority = settings.Issuer.Value;
+        options.ClientId = settings.ClientId.Value;
+        options.ClientSecret = settings.ClientSecret;
         options.ResponseType = OpenIdConnectResponseType.Code;
+        // The provider sends the browser back with a GET. A form post from the provider's site would not carry
+        // the SameSite=Lax session cookie, which linking and re-authentication need to see.
+        options.ResponseMode = OpenIdConnectResponseMode.Query;
         options.UsePkce = true;
         options.CallbackPath = AuthNames.OidcCallbackPath;
         options.SignInScheme = AuthNames.CookieScheme;
         options.SaveTokens = false;                       // tokens are not kept in the session
         options.MapInboundClaims = false;                 // keep the standard claim names ("sub", "name", ...)
         options.GetClaimsFromUserInfoEndpoint = false;
+        options.RequireHttpsMetadata = !OutboundHttp.IsLoopbackHttp(settings.Issuer.Value);
+        options.BackchannelHttpHandler = handlers.Create();
+        options.BackchannelTimeout = TimeSpan.FromSeconds(10);
 
         options.Scope.Clear();
-        foreach (var scope in settings.OidcScopes.Split([' ', ','], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        foreach (var scope in settings.Scopes.Value.Split([' ', ','], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
             options.Scope.Add(scope);
         if (!options.Scope.Contains(OpenIdConnectScope.OpenId)) options.Scope.Add(OpenIdConnectScope.OpenId);
 
+        options.Events.OnMessageReceived = OnMessageReceived;
         options.Events.OnTokenValidated = OnTokenValidatedAsync;
         options.Events.OnRemoteFailure = OnRemoteFailure;
     }
 
+    private const string FlowItem = "auth.oidc.flow";
+
+    private sealed record FlowInfo(OidcFlowMode Mode, string? ReturnUrl);
+
     /// <summary>
-    /// The ID token has been validated (signature, issuer, audience, nonce). Map its (issuer, sub) to a user,
-    /// and replace the provider's claims with this app's own session principal.
+    /// The provider has sent the browser back and the state has been decrypted. Remember the flow for the failure
+    /// page, and refuse a round trip that began under settings which have changed since.
+    /// </summary>
+    private static Task OnMessageReceived(MessageReceivedContext context)
+    {
+        if (context.Properties is null) return Task.CompletedTask; // no readable state: the handler refuses it itself
+        var mode = OidcFlow.ModeOf(context.Properties);
+        context.HttpContext.Items[FlowItem] = new FlowInfo(mode, context.Properties.RedirectUri);
+
+        var settings = context.HttpContext.RequestServices.GetRequiredService<SignInSettingsService>().Current;
+        if (!OidcFlow.IsCurrentVersion(context.Properties, settings.Version))
+            Refuse(context, mode, context.Properties.RedirectUri, OidcRefusal.SettingsChanged);
+        return Task.CompletedTask;
+    }
+
+    /// <summary>
+    /// The ID token has been validated (signature, issuer, audience, nonce). Hand it to the service for this kind
+    /// of round trip, and replace the provider's claims with this app's own session principal.
     /// </summary>
     private static async Task OnTokenValidatedAsync(TokenValidatedContext context)
     {
+        var services = context.HttpContext.RequestServices;
+        var settings = services.GetRequiredService<SignInSettingsService>().Current;
+        var mode = OidcFlow.ModeOf(context.Properties);
+        var returnUrl = context.Properties?.RedirectUri;
+        var ct = context.HttpContext.RequestAborted;
+
         var token = context.SecurityToken;
-        var subject = token?.Subject;
-        var issuer = token?.Issuer;
-        if (string.IsNullOrEmpty(subject) || string.IsNullOrEmpty(issuer))
+        if (string.IsNullOrEmpty(token?.Subject) || !string.Equals(token.Issuer, settings.Issuer.Value, StringComparison.Ordinal)
+            || !OidcFlow.IsCurrentVersion(context.Properties, settings.Version))
         {
-            context.Fail("The identity token had no issuer or subject.");
+            Refuse(context, mode, returnUrl, OidcRefusal.Failed);
             return;
         }
 
-        var identity = new OidcIdentity(issuer, subject,
+        var identity = new OidcIdentity(token.Issuer, token.Subject,
             PreferredUsername: context.Principal?.FindFirstValue("preferred_username"),
             Name: context.Principal?.FindFirstValue("name"));
 
-        var accounts = context.HttpContext.RequestServices.GetRequiredService<OidcAccountService>();
-        var result = await accounts.ResolveAsync(identity, context.HttpContext.RequestAborted);
-        if (result.User is null)
+        ClaimsPrincipal principal;
+        switch (mode)
         {
-            context.Fail(new OidcRefusedException(result.Refusal ?? OidcRefusal.NoAccount));
-            return;
+            case OidcFlowMode.Link:
+            {
+                var current = OidcFlow.FromPrincipal((await context.HttpContext.AuthenticateAsync(AuthNames.CookieScheme)).Principal);
+                var result = await services.GetRequiredService<OidcLinkService>()
+                    .LinkAsync(new OidcLinkAttempt(OidcFlow.StartedBy(context.Properties), current, identity), ct);
+                if (result.User is null) { Refuse(context, mode, returnUrl, result.Refusal!.Value); return; }
+                principal = AuthPrincipal.Create(result.User);
+                break;
+            }
+            case OidcFlowMode.Reauth:
+            {
+                var current = OidcFlow.FromPrincipal((await context.HttpContext.AuthenticateAsync(AuthNames.CookieScheme)).Principal);
+                var result = await services.GetRequiredService<OidcReauthService>()
+                    .ConfirmAsync(new OidcReauthAttempt(OidcFlow.StartedBy(context.Properties), current, identity, AuthTime(token)), ct);
+                if (result.User is null) { Refuse(context, mode, returnUrl, result.Refusal!.Value); return; }
+                principal = AuthPrincipal.Create(result.User, result.ReauthAt);
+                break;
+            }
+            default:
+            {
+                var result = await services.GetRequiredService<OidcAccountService>().ResolveAsync(identity, ct);
+                if (result.User is null) { Refuse(context, mode, returnUrl, result.Refusal ?? OidcRefusal.NoAccount); return; }
+                principal = AuthPrincipal.Create(result.User);
+                break;
+            }
         }
 
-        context.Principal = AuthPrincipal.Create(result.User);
+        context.Principal = principal;
         context.Properties ??= new AuthenticationProperties();
         context.Properties.IsPersistent = true;
     }
 
-    /// <summary>Any failure at the callback sends the browser back to the sign-in page with a short error code.</summary>
+    /// <summary>The validated token's <c>auth_time</c> (when the person last actually signed in at the provider), if it has one.</summary>
+    private static DateTimeOffset? AuthTime(System.IdentityModel.Tokens.Jwt.JwtSecurityToken token) =>
+        token.Payload.TryGetValue("auth_time", out var value)
+        && long.TryParse(Convert.ToString(value, CultureInfo.InvariantCulture), NumberStyles.None, CultureInfo.InvariantCulture, out var seconds)
+            ? DateTimeOffset.FromUnixTimeSeconds(seconds)
+            : null;
+
+    /// <summary>Ends the round trip with a redirect carrying a fixed code. Nothing about the identity is logged.</summary>
+    private static void Refuse(RemoteAuthenticationContext<OpenIdConnectOptions> context, OidcFlowMode mode, string? returnUrl, OidcRefusal refusal)
+    {
+        var code = ErrorCodeFor(refusal);
+        context.HttpContext.RequestServices.GetRequiredService<ILoggerFactory>().CreateLogger(typeof(OidcSetup))
+            .LogWarning("A single sign-on round trip ({Mode}) was refused: {Code}.", mode, code);
+        context.Response.Redirect(FailureTarget(mode, returnUrl, code));
+        context.HandleResponse();
+    }
+
+    /// <summary>Any other failure at the callback (a provider error, a token that fails validation) gets the generic code.</summary>
     private static Task OnRemoteFailure(RemoteFailureContext context)
     {
-        var refused = context.Failure as OidcRefusedException ?? context.Failure?.InnerException as OidcRefusedException;
-        var code = refused is null ? ErrorFailed : ErrorCodeFor(refused.Refusal);
-        if (code == ErrorFailed)
-        {
-            var logger = context.HttpContext.RequestServices.GetRequiredService<ILoggerFactory>().CreateLogger(typeof(OidcSetup));
-            // The exception type only: provider error messages can echo request values.
-            logger.LogWarning("Single sign-on failed at the callback ({FailureType}).", context.Failure?.GetType().Name);
-        }
-        context.Response.Redirect("/login?error=" + code);
+        var (mode, returnUrl) = context.HttpContext.Items[FlowItem] as FlowInfo ?? new FlowInfo(OidcFlowMode.SignIn, null);
+        // The exception type only: provider error messages can echo request values.
+        context.HttpContext.RequestServices.GetRequiredService<ILoggerFactory>().CreateLogger(typeof(OidcSetup))
+            .LogWarning("Single sign-on failed at the callback ({FailureType}).", context.Failure?.GetType().Name);
+        context.Response.Redirect(FailureTarget(mode, returnUrl, ErrorFailed));
         context.HandleResponse();
         return Task.CompletedTask;
     }
 
-    /// <summary>Registers the OIDC scheme only when OIDC is configured. Runs when the scheme list is first needed, after configuration is final.</summary>
-    public static void AddSchemeWhenEnabled(AuthenticationOptions options, IOptions<AuthSettings> settings)
+    /// <summary>Registers the OIDC scheme at start-up when it is configured. Later changes go through <see cref="OidcSchemeManager"/>.</summary>
+    public static void AddSchemeWhenEnabled(AuthenticationOptions options, SignInSettingsService settings)
     {
-        if (!settings.Value.OidcEnabled) return;
+        var current = settings.Current;
+        if (!current.OidcEnabled) return;
         options.AddScheme(AuthNames.OidcScheme, scheme =>
         {
             scheme.HandlerType = typeof(OpenIdConnectHandler);
-            scheme.DisplayName = settings.Value.OidcLabel;
+            scheme.DisplayName = current.Label.Value;
         });
     }
-}
-
-/// <summary>Raised inside the OIDC handler when a validated identity may not sign in. Carries no identity data.</summary>
-public sealed class OidcRefusedException(OidcRefusal refusal)
-    : Exception(refusal switch
-    {
-        OidcRefusal.Disabled => "This account has been disabled.",
-        OidcRefusal.SetupRequired => "The first account must be created through set-up before single sign-on can be used.",
-        _ => "There is no account here for this sign-in, and new accounts are not created automatically.",
-    })
-{
-    public OidcRefusal Refusal { get; } = refusal;
 }
