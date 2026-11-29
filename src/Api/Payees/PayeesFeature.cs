@@ -28,6 +28,7 @@ public sealed class PayeeDirectory(AppDbContext db)
     /// </summary>
     public async Task<Payee> FindOrCreateAsync(string name)
     {
+        FieldLimits.Check(name.Trim(), FieldLimits.Name, "payeeName");
         var key = Payee.Normalise(name);
         var payee = db.Set<Payee>().Local.FirstOrDefault(p => p.NormalisedName == key)
             ?? await db.Set<Payee>().FirstOrDefaultAsync(p => p.NormalisedName == key);

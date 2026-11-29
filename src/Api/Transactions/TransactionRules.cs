@@ -19,6 +19,14 @@ public static class TransactionRules
     public static bool LegCarriesBudgetEffect(AccountGroup leg, AccountGroup otherLeg) =>
         leg == AccountGroup.Cash && otherLeg is AccountGroup.Loan or AccountGroup.Tracking;
 
+    /// <summary>
+    /// A card may transfer only to or from a cash account or another card. A card-to-loan or card-to-tracking
+    /// transfer would add payment money no cash backs, so the budget engine refuses it (SPEC 2.4).
+    /// </summary>
+    public static bool IsAllowedTransfer(AccountGroup a, AccountGroup b) =>
+        !(a == AccountGroup.Credit && b is AccountGroup.Loan or AccountGroup.Tracking)
+        && !(b == AccountGroup.Credit && a is AccountGroup.Loan or AccountGroup.Tracking);
+
     public static void RequireNotReconciled(Transaction row, string? because = null)
     {
         if (row.State == TransactionState.Reconciled)

@@ -153,4 +153,22 @@ public class TransferTests(TestHost host) : IClassFixture<TestHost>
         var response = await _api.Post("/api/transactions", new { accountId = account, date = "2026-11-08", amountCents = -500, transferAccountId = account });
         await TestApi.Problem(response, HttpStatusCode.BadRequest);
     }
+
+    [Fact]
+    public async Task Deleting_a_transfer_whose_other_leg_was_imported_writes_a_tombstone_for_that_leg()
+    {
+        var imported = await _api.CreateAccount("Imported Leg Account");
+        var typed = await _api.CreateAccount("Typed Leg Account");
+        var result = await _api.Ingest(imported, new { importId = "leg:1", date = "2026-11-08", amountCents = -700, payeeName = "Own transfer" });
+        var importedRow = result.GetProperty("results")[0].GetProperty("transactionId").GetGuid();
+        await _api.Ok(_api.Patch($"/api/transactions/{importedRow}", new { transferAccountId = typed }));
+        var typedLeg = (await Legs(importedRow)).Single(l => l.AccountId == typed).Id;
+
+        Assert.Equal(HttpStatusCode.NoContent, (await _api.Client.DeleteAsync($"/api/transactions/{typedLeg}")).StatusCode);
+
+        await host.WithDbAsync(async db =>
+            Assert.True(await db.Set<ImportTombstone>().AnyAsync(t => t.AccountId == imported && t.ImportId == "leg:1")));
+        var again = await _api.Ingest(imported, new { importId = "leg:1", date = "2026-11-08", amountCents = -700, payeeName = "Own transfer" });
+        Assert.Equal("previouslyDeleted", again.GetProperty("results")[0].Str("status"));
+    }
 }
