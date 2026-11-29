@@ -298,3 +298,19 @@ th { z-index: 3; }
 .dialog .two { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
 .dialog .note { margin: 0; font-size: 13.5px; color: var(--muted); }
 .dialog .btnrow { margin-top: 4px; align-items: center; }
+
+/* Fund underfunded */
+.btn.fund { display: block; margin-top: 4px; padding: 4px 12px; font-size: 13.5px; }
+
+/* Sign-in page */
+body.signin { min-height: 100vh; display: grid; place-items: center; padding: 20px; background: var(--ink); }
+.signin .card { background: var(--surface); border-radius: 16px; padding: 28px; width: min(400px, 100%); display: grid; gap: 14px; }
+.signin .wordmark { font: 700 34px var(--display); letter-spacing: -0.03em; }
+.signin p { margin: 0; color: var(--muted); }
+.signin .btn { width: 100%; padding: 10px 14px; text-align: center; }
+.signin .or { display: flex; align-items: center; gap: 10px; color: var(--muted); font-size: 13px; }
+.signin .or::before, .signin .or::after { content: ''; flex: 1; height: 1px; background: var(--line); }
+.signin .error { background: var(--over-bg); color: var(--over); padding: 8px 10px; border-radius: 8px; font-size: 14px; }
+.signin .switch { display: flex; gap: 6px; flex-wrap: wrap; justify-content: center; margin-top: 14px; }
+.signin .switch button { border: 1px solid #3b5058; background: none; color: #c9d6d4; border-radius: 999px; padding: 4px 12px; font-size: 13px; }
+.signin .switch button[aria-pressed=true] { background: #fff; color: var(--ink); }

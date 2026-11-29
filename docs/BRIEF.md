@@ -127,6 +127,7 @@ Reconciled transactions need a deliberate action to edit.
 - Assign money per category per month
 - Available = carried over + assigned + activity; rolls into the next month
 - One prominent figure for money not yet assigned
+- **Fund underfunded** (owner, 30 November 2026): a button beside Unallocated shows the total still needed this month and tops up every underfunded category in one click, in list order, stopping when Unallocated reaches zero.
 - **Type a sum into the allocated amount** (owner, 29 November 2026, "crucial"): click the allocated figure and type `+23.15` to add to what is there, `-10` to take away, or a plain amount to replace it. Parsed to integer cents, no floating point.
 - Overspending behaviour must be defined and tested explicitly (cash overspending versus credit overspending)
 
@@ -177,7 +178,7 @@ The offset is a hard requirement. Standard calendar recurrence rules cannot expr
 
 The engine should cover every common pay and bill pattern, not just the owner's (owner, 29 November 2026): weekly, fortnightly, every four weeks, same day every month, last day of the month, twice a month, and offset rules like the owner's.
 
-Proposed additions, not yet confirmed by the owner:
+Additions accepted by the owner, 30 November 2026:
 
 - **Last day of the month** as its own pattern, and "monthly on day N" clamps to the last day in shorter months (the 31st becomes the 30th or 28th).
 - **Weekend adjustment:** an optional rule per schedule to move a date that lands on a weekend to the previous or next weekday. Common for Australian salaries and direct debits. Public holidays are out of scope for v1.
@@ -365,6 +366,10 @@ Things that must never be broken. Carry these into AGENTS.md.
 7. Bank file import
 8. Deploy to the home server and run in parallel with YNAB for a full month before adding anything from section 11
 
+### 13.1 Progress
+
+Build order steps 1 and 2 are done. `docs/SPEC.md` is the build specification for steps 3 to 5 and lists, in its section 10, the technical decisions made without the owner that he should confirm.
+
 ## 14. Open questions for the owner
 
 1. ~~How to count weeks in a month for weekly targets (6.4)~~ Answered 29 November 2026, recorded in 6.4
@@ -372,7 +377,7 @@ Things that must never be broken. Carry these into AGENTS.md.
 3. Sample export files from both banks (8.3). Deferred to the bank import step (build order step 7); files stay outside the repo.
 4. ~~Dosh's own names for its core concepts~~ Answered, recorded in 9.1
 5. ~~Nested categories~~ Confirmed, three levels (5.4)
-6. Weekend adjustment and last-day-of-month recurrence patterns (6.1). Proposed, awaiting the owner.
+6. ~~Weekend adjustment and last-day-of-month recurrence patterns~~ Accepted 30 November 2026 (6.1)
 7. ~~The refined set-aside rule for bills~~ Accepted (6.2)
 8. ~~Budget layout direction~~ All three ship (9.2)
 9. ~~The reconcile screen~~ Answered: ask-first flow, recorded in 5.3

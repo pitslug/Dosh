@@ -140,7 +140,7 @@ function toast(msg) {
 
 /* ---------- shared chrome ---------- */
 function navHtml(active) {
-  const links = [['budget.html', 'Budget'], ['register.html', 'Accounts'], ['index.html', 'All mock-ups']];
+  const links = [['budget.html', 'Budget'], ['register.html', 'Accounts'], ['index.html', 'All mock-ups'], ['login.html', 'Sign out']];
   return `<header class="nav"><a class="brand" href="index.html">${APP_NAME}</a><nav>${links.map(([h, t]) =>
     `<a href="${h}"${t === active ? ' aria-current="page"' : ''}>${t}</a>`).join('')}</nav><span class="fake">Mock-up, invented figures</span></header>`;
 }
