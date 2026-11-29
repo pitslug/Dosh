@@ -5,10 +5,11 @@
 import { ApiError, type Api } from '../api';
 import type {
   Account, AuthConfig, BudgetCategory, BudgetGroup, BudgetMonth, CategoryGroup, CategoryItem, CategorySummary, Figures, Mode,
-  Need, Payee, Scale, ScheduledItem, Transaction, UserSummary, Valuation,
+  Need, Payee, Priority, Scale, ScheduledItem, Transaction, UserSummary, Valuation,
 } from '../types';
 import { orderRegister } from '../../register/logic';
 import { addDays, countWeekday, parseIso, toIso } from '../../dates';
+import { formatMoney } from '../../money';
 import {
   FIXTURE_FUNDED_WEEKS, FIXTURE_MONTH, FIXTURE_TODAY, FIXTURE_UNALLOCATED, FIXTURE_WEEKS_IN_MONTH, SEED_ACCOUNTS, SEED_GROUPS,
   seedScheduledItems, seedTransactions, type SeedCategory, type SeedGroup, type SeedLeaf, type SeedTransaction,
@@ -54,6 +55,10 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
   let txns: SeedTransaction[] = seedTransactions();
   const accounts = clone(SEED_ACCOUNTS);
   const hidden = new Set<string>();
+  // Priority of each category; anything not listed is important (the default).
+  const priorities = new Map<string, Priority>([['homeloan', 'critical'], ['insurance', 'critical'], ['streaming', 'flexible'], ['holiday', 'flexible']]);
+  const priorityOf = (id: string): Priority => priorities.get(id) ?? 'important';
+  const RANK: Record<Priority, number> = { critical: 0, important: 1, flexible: 2 };
   const valuations: (Valuation & { accountId: string })[] = accounts
     .filter((a) => a.group === 'tracking')
     .map((a) => ({ id: `v-${a.id}`, accountId: a.id, date: '2026-11-01', amountCents: a.valuation ?? 0 }));
@@ -190,7 +195,7 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
   const budgetLeaf = (l: SeedLeaf, scale: Scale): BudgetCategory => {
     const bill = billOf(l);
     return {
-      id: l.id, name: l.name, kind: l.kind, isHidden: hidden.has(l.id), need: needOf(l), dueDate: bill?.nextDue ?? l.dueDate ?? null,
+      id: l.id, name: l.name, kind: l.kind, isHidden: hidden.has(l.id), priority: priorityOf(l.id), need: needOf(l), dueDate: bill?.nextDue ?? l.dueDate ?? null,
       bill: bill ? { scheduledItemId: bill.id, amountCents: bill.amountCents, nextDue: bill.nextDue, paidThrough: l.id === 'phones' ? '2026-12-09' : null } : null,
       figures: leafFigures(l, scale), items: [],
     };
@@ -198,7 +203,7 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
   const budgetCategory = (c: SeedCategory, scale: Scale): BudgetCategory => {
     if (c.leaf) return budgetLeaf(c.leaf, scale);
     const items = (c.items ?? []).map((l) => budgetLeaf(l, scale));
-    return { id: c.id, name: c.name, kind: 'normal', isHidden: hidden.has(c.id), need: null, dueDate: null, bill: null, figures: sumFigures(items.map((i) => i.figures)), items };
+    return { id: c.id, name: c.name, kind: 'normal', isHidden: hidden.has(c.id), priority: priorityOf(c.id), need: null, dueDate: null, bill: null, figures: sumFigures(items.map((i) => i.figures)), items };
   };
   const planPay = (scale: Scale) => scheduled.filter((s) => s.kind === 'pay' && s.isActive)
     .reduce((t, s) => { const [n, d] = occurrencesPerYear(s); return t + roundDiv(s.amountCents * n, d * DIVISOR[scale]); }, 0);
@@ -228,11 +233,11 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
     };
   };
 
-  const item = (l: SeedLeaf, i: number): CategoryItem => ({ id: l.id, name: l.name, kind: l.kind, sortOrder: i, isHidden: hidden.has(l.id), need: needOf(l) });
+  const item = (l: SeedLeaf, i: number): CategoryItem => ({ id: l.id, name: l.name, kind: l.kind, sortOrder: i, isHidden: hidden.has(l.id), priority: priorityOf(l.id), need: needOf(l) });
   const categoriesView = (): CategoryGroup[] => groups.map((g, gi) => ({
     id: g.id, name: g.name, sortOrder: gi,
     categories: g.categories.map((c, ci) => c.leaf ? { ...item(c.leaf, ci), items: [] }
-      : { id: c.id, name: c.name, kind: 'normal' as const, sortOrder: ci, isHidden: hidden.has(c.id), need: null, items: (c.items ?? []).map(item) }),
+      : { id: c.id, name: c.name, kind: 'normal' as const, sortOrder: ci, isHidden: hidden.has(c.id), priority: priorityOf(c.id), need: null, items: (c.items ?? []).map(item) }),
   }));
   const summary = (id: string): CategorySummary => {
     const f = findCat(id);
@@ -242,7 +247,7 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
     const leaf = f.c.leaf;
     return {
       id, groupId: f.g.id, parentId: f.parent?.id ?? null, name: f.c.name, kind: leaf?.kind ?? 'normal', sortOrder,
-      isHidden: hidden.has(id), need: leaf ? needOf(leaf) : null,
+      isHidden: hidden.has(id), priority: priorityOf(id), need: leaf ? needOf(leaf) : null,
     };
   };
   const move = <T>(list: T[], from: number, to: number) => { const [x] = list.splice(from, 1); if (x !== undefined) list.splice(Math.max(0, Math.min(list.length, to)), 0, x); };
@@ -443,6 +448,7 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
         if (f.parent) { const it = f.parent.items?.find((x) => x.id === id); if (it) it.name = f.c.name; }
         else { const top = f.g.categories.find((x) => x.id === id); if (top) top.name = f.c.name; }
       }
+      if (body.priority !== undefined) priorities.set(id, body.priority);
       if (body.isHidden !== undefined) {
         if (body.isHidden && f.c.leaf && f.c.leaf.kind !== 'normal') throw new ApiError(409, `${f.c.name} is the payment category of an account, so it cannot be hidden while the account exists.`);
         if (body.isHidden) hidden.add(id); else hidden.delete(id);
@@ -638,6 +644,10 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
       if (!leaf) throw new ApiError(404, 'There is no such category.');
       if (month === FIXTURE_MONTH) {
         const delta = allocatedCents - leaf.allocated;
+        // Like the server: an increase that would take Unallocated below zero is refused; a decrease always goes through.
+        if (delta > 0 && unallocated - delta < 0) {
+          throw new ApiError(409, `Only ${formatMoney(Math.max(0, unallocated))} is unallocated, so ${formatMoney(delta)} more cannot be allocated.`);
+        }
         leaf.allocated = allocatedCents; leaf.available += delta; unallocated -= delta;
       }
       return budget(month, scale, mode);
@@ -645,17 +655,22 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
     fundUnderfunded: (month, categoryIds, scale = 'month', mode = 'now') => requireSignIn(() => {
       let left = Math.max(0, unallocated), moved = 0;
       const funded: { categoryId: string; amountCents: number }[] = [];
-      for (const l of allLeaves()) {
-        if (!left) break;
+      const leftShort: { categoryId: string; amountCents: number }[] = [];
+      // Most critical first, then display order within a priority.
+      const order = allLeaves().map((l, i) => ({ l, i })).sort((a, b) => RANK[priorityOf(a.l.id)] - RANK[priorityOf(b.l.id)] || a.i - b.i).map((x) => x.l);
+      for (const l of order) {
         if ((categoryIds && !categoryIds.includes(l.id)) || hidden.has(l.id)) continue;
         const short = Math.max(0, l.monthNeed - l.allocated);
         if (!short) continue;
         const give = Math.min(short, left);
-        l.allocated += give; l.available += give; left -= give; moved += give;
-        funded.push({ categoryId: l.id, amountCents: give });
+        if (give) {
+          l.allocated += give; l.available += give; left -= give; moved += give;
+          funded.push({ categoryId: l.id, amountCents: give });
+        }
+        if (give < short) leftShort.push({ categoryId: l.id, amountCents: short - give });
       }
       unallocated -= moved;
-      return { allocatedCents: moved, funded, month: budget(month, scale, mode) };
+      return { allocatedCents: moved, funded, leftShort, month: budget(month, scale, mode) };
     }),
     getRunway: () => requireSignIn(() => ({ periods: [], rows: [], fundedUntil: toIso(addDays(parseIso(FIXTURE_TODAY), FIXTURE_FUNDED_WEEKS * 7)) })),
 

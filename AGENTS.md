@@ -33,6 +33,8 @@ Copied from `docs/BRIEF.md` section 12. If the two differ, the brief wins and th
 - A starting-balance row cannot become a transfer, a split, income or categorised. (The engine always treats it as a starting balance, so the API would show something the budget ignores.)
 - The budget engine is a pure, separately testable library with no database or HTTP dependencies.
 - No code copied from Actual Budget. No YNAB terminology or visual design in the UI. (Written from scratch, ground rules 1 and 2. Dosh's own names are in brief 9.1.)
+- An OIDC token is accepted only if its `iss` equals the configured issuer, and the discovery document's `issuer` must equal it too. (Otherwise a look-alike provider could sign in as any linked user.)
+- Changing the OIDC issuer clears the stored client secret. (The old secret must never be sent to a new host.)
 - No identity provider is named or special-cased in code. OIDC is configuration only. (Other people may self-host it.)
 - No real financial data, bank exports, tokens or credentials in the repo. Test fixtures and mock-up data are synthetic. (Making the repo public later would publish its whole history.)
 

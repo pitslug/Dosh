@@ -51,6 +51,7 @@ Dosh may be used by other people, so sign-in is not tied to one identity provide
 - **Generic OIDC** is configured through settings (issuer URL, client ID, client secret, scopes). Any standards-compliant provider must work. Nothing in the code may name or special-case a provider.
 - The owner will sign in through OIDC using his own Pocket-ID instance. That is his deployment choice, not a product dependency.
 - An instance can enable either method or both. An admin can disable password sign-in once OIDC is working.
+- Users and OIDC are set up in the app's admin settings, not only in the container's environment (owner, 30 November 2026). A person is linked to single sign-on by signing in and connecting their own account; nothing matches on username or email.
 - One instance serves one household: a small number of users sharing one budget.
 
 ## 4. v1 scope

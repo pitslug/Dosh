@@ -110,6 +110,9 @@ export interface ValuationRequest { date: IsoDate; amountCents: Cents }
 // ---------- 4.3 Categories, needs and scheduled items ----------
 
 export type CategoryKind = 'normal' | 'cardPayment' | 'loanPayment';
+
+/** What is funded first when money is short (SPEC 4.6). `important` is the default. */
+export type Priority = 'critical' | 'important' | 'flexible';
 export type NeedKind = 'weekly' | 'monthly' | 'bill';
 
 /**
@@ -132,6 +135,7 @@ export interface CategoryItem {
   kind: CategoryKind;
   sortOrder: number;
   isHidden: boolean;
+  priority: Priority;
   need: Need;
 }
 export interface Category extends CategoryItem { items: CategoryItem[] }
@@ -145,7 +149,7 @@ export interface CategorySummary extends CategoryItem { groupId: Id; parentId: I
 export interface CategoryGroupRequest { name?: string; sortOrder?: number }
 export interface CreateCategoryRequest { groupId: Id; parentId?: Id; name: string; sortOrder?: number }
 /** PATCH /categories/{id}: any of these; `parentId: null` moves a line item back to the top level. */
-export interface UpdateCategoryRequest { groupId?: Id; parentId?: Id | null; name?: string; sortOrder?: number; isHidden?: boolean }
+export interface UpdateCategoryRequest { groupId?: Id; parentId?: Id | null; name?: string; sortOrder?: number; isHidden?: boolean; priority?: Priority }
 export type NeedRequest = { kind: 'weekly' | 'monthly'; amountCents: Cents; mode: NeedMode } | null;
 
 /** GET /categories/{id}/transactions: recent rows and split lines in a category, newest first. */
@@ -312,6 +316,7 @@ export interface BudgetCategory {
   name: string;
   kind: CategoryKind;
   isHidden: boolean;
+  priority: Priority;
   need: Need;
   dueDate: IsoDate | null;
   bill: BudgetBill | null;
@@ -351,6 +356,8 @@ export interface BudgetMonth {
 export interface FundUnderfundedResult {
   allocatedCents: Cents;
   funded: { categoryId: Id; amountCents: Cents }[];
+  /** Categories it could not fund in full, and by how much they are still short. */
+  leftShort: { categoryId: Id; amountCents: Cents }[];
   month: BudgetMonth;
 }
 
