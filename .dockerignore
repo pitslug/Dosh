@@ -1,0 +1,12 @@
+**/bin
+**/obj
+**/node_modules
+**/dist
+.git
+.github
+.claude
+docs
+mockups
+tests
+deploy
+*.md

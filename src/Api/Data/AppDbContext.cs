@@ -40,12 +40,15 @@ public static class DatabaseSetup
         options.UseNpgsql(cs.ConnectionString);
     }
 
-    /// <summary>Applies migrations on Postgres. On sqlite, creates the schema from the model.</summary>
+    /// <summary>
+    /// Applies migrations on Postgres. On sqlite, or before the first migration exists, creates the schema
+    /// from the model.
+    /// </summary>
     public static async Task InitialiseAsync(IServiceProvider services)
     {
         await using var scope = services.CreateAsyncScope();
         var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
-        if (db.Database.IsSqlite()) await db.Database.EnsureCreatedAsync();
+        if (db.Database.IsSqlite() || !db.Database.GetMigrations().Any()) await db.Database.EnsureCreatedAsync();
         else await db.Database.MigrateAsync();
     }
 }
