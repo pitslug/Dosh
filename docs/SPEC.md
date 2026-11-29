@@ -291,6 +291,23 @@ Fund underfunded walks leaf categories in display order, allocating each one's `
 
 `GET /settings` and `PUT /settings` with `{ weekCountWeekday }` (default `friday`).
 
+### 4.8 Contract details settled during the build
+
+These came out of implementing wave 1 and are part of the contract.
+
+- Create endpoints return 200 with the created object, except `POST /users` which returns 201. `DELETE /categories/{id}` returns 204. `PUT /settings` returns `{ weekCountWeekday }`.
+- `POST /accounts`: `openingCents` defaults to 0 and then no starting transaction is created; `asAt` is required. `loan` is required for a loan and rejected otherwise. A tracking account always gets a first valuation.
+- `PATCH /accounts/{id}`: `loan` replaces all the terms; `offsetAccountId: null` removes the offset; a changed `rateBasisPoints` adds a rate from `rateFrom` (default today). The reported `loan.rateBasisPoints` is today's rate.
+- Payment categories live in groups named "Credit card payments" and "Loan repayments", created on first use, and take the account's name.
+- Reconcile: with a balancing transaction, `differenceCents` is the difference that was balanced. The balancing row is dated today, memo "Balancing transaction", income on a cash account, uncategorised on a card or loan. Tracking accounts return 409.
+- `PATCH /categories/{id}` also takes `isHidden`; `parentId: null` moves a line item back to the top level. A category cannot take line items if it has transactions, allocations or a need (409).
+- Transactions: the other leg of a new transfer starts uncleared; a transfer may carry a category or `isIncome` only between cash and a loan or tracking account; transfers have no payee; `unlock: true` is sent on its own; setting `state: reconciled` directly is 400; an edit that would change a reconciled other leg is 409; imported rows cannot move account; choosing a category clears `isIncome` and the reverse; `isIncome` satisfies the approve rule.
+- Transaction list: `includeReconciled` defaults to true; the running balance is worked out before filtering.
+- Bulk: `changed` counts rows that actually changed; unknown ids are ignored; `setCategory` skips transfers and split parents; deleting a transfer whose other leg is reconciled counts under `skippedReconciled`.
+- Ingest: a blank `payeeName` is allowed; a repeated `importId` inside one batch is a `duplicate`; closed and tracking accounts return 409.
+- Sign-in: `/auth/setup` is 409 once set up; `/auth/login` is 429 when throttled; `/auth/oidc/start` is 404 when OIDC is not configured.
+- Valuations (wave 2): `GET /accounts/{id}/valuations` returns `[{ id, date, amountCents }]` newest first; `POST /accounts/{id}/valuations` with `{ date, amountCents }` adds one; `DELETE /valuations/{id}` removes one but never the last. Tracking accounts only. A tracking account may close at any value.
+
 ## 5. Web client
 
 `src/web`: React 18, TypeScript strict, Vite, React Router, TanStack Query. No component library. Headless primitives are allowed for accessibility (dialog, popover, combobox). Styling is plain CSS with custom properties.

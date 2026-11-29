@@ -49,4 +49,8 @@ Copied from `docs/BRIEF.md` section 12. If the two differ, the brief wins and th
 - A sign-in scheme that depends on configuration is registered inside `Configure<AuthenticationOptions>`, not at registration time; an unconfigured OIDC handler breaks every request.
 - A minimal-API handler taking only `HttpContext` and returning `Task<IResult>` must be cast to `Delegate` in `Map*`, or its result is dropped.
 - Problem-details bodies carry a per-request `traceId`; tests comparing two error bodies remove it first.
+- Every write operation in the API ends in exactly one `SaveChanges`, so related rows (transfer legs, split lines, tombstones, a whole ingest batch) land together. Rules throw `ApiProblem` before anything is saved.
+- Test classes share one `TestHost` through `IClassFixture`, so the database is shared within a class: give each test its own accounts and names, and never assert global counts.
+- On sqlite, sort `DateTimeOffset` in memory, never in SQL.
+- Request bodies where a field may be cleared to null use `PatchBody<T>` and check `Has("field")`.
 - Follow-ups file: `TODO.md`; closed items file: None; history file: None

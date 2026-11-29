@@ -6,6 +6,7 @@ builder.Configuration.AddSecretFiles();
 
 builder.Services.AddDbContext<AppDbContext>((sp, options) =>
     DatabaseSetup.Configure(options, sp.GetRequiredService<IConfiguration>()));
+builder.Services.AddProblemDetails();
 builder.Services.AddAuthentication();
 builder.Services.AddAuthorization();
 builder.Services.ConfigureHttpJsonOptions(o =>
@@ -17,6 +18,9 @@ foreach (var feature in features) feature.AddServices(builder.Services, builder.
 var app = builder.Build();
 
 await DatabaseSetup.InitialiseAsync(app.Services);
+
+// Bare error statuses (a body that will not bind, an unknown route) still get a problem-details body.
+app.UseStatusCodePages();
 
 app.UseDefaultFiles();
 app.UseStaticFiles();

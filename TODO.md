@@ -20,3 +20,5 @@ Open items found during the build that were not fixed in the slice that found th
 - Sign-in keys are stored unencrypted with default file permissions under the data directory; anyone who can read them can forge a session. `src/Api/Auth/DataProtectionSetup.cs:24`.
 - Start-up does not fail when both sign-in methods are off. `src/Api/Auth`.
 - No test drives the real OIDC callback end to end; needs a stub provider. `tests/Api.Tests/Auth`.
+- Shared API helpers (`ApiProblem`, `ApiErrorFilter`, `PatchBody`, `CentsText`) live in `src/Api/Accounts`; move them to `src/Api/Infrastructure`.
+- Database atomicity of an ingest batch relies on a single `SaveChanges` and has no failure-injection test. `tests/Api.Tests/Ingest`.
