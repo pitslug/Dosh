@@ -2,6 +2,7 @@ using Budgeting.Api.Accounts;
 using Budgeting.Api.Categories;
 using Budgeting.Api.Data;
 using Budgeting.Api.Payees;
+using Budgeting.Api.Scheduled;
 using Microsoft.EntityFrameworkCore;
 
 namespace Budgeting.Api.Transactions;
@@ -12,7 +13,7 @@ namespace Budgeting.Api.Transactions;
 /// split and any import tombstone are saved together or not at all. A rule broken part-way throws before
 /// anything is saved.
 /// </summary>
-public sealed class TransactionWriter(AppDbContext db, PayeeDirectory payees)
+public sealed class TransactionWriter(AppDbContext db, PayeeDirectory payees, OccurrenceMatcher matcher)
 {
     /// <summary>What a transaction should look like once the request is applied, before it is checked.</summary>
     private sealed class Draft
@@ -57,6 +58,7 @@ public sealed class TransactionWriter(AppDbContext db, PayeeDirectory payees)
         var row = new Transaction { CreatedAt = DateTimeOffset.UtcNow };
         db.Add(row);
         await ApplyAsync(row, pair: null, children: [], draft, checkedDraft, replaceSplits: true);
+        await matcher.MatchAsync(row, isSplit: draft.Splits is not null);
         await db.SaveChangesAsync();
         return row.Id;
     }
@@ -113,7 +115,37 @@ public sealed class TransactionWriter(AppDbContext db, PayeeDirectory payees)
 
         var checkedDraft = await CheckAsync(draft, row);
         await ApplyAsync(row, pair, children, draft, checkedDraft, replaceSplits: patch.Has("splits"));
+        await LinkScheduledAsync(row, patch, isSplit: draft.Splits is not null);
         await db.SaveChangesAsync();
+    }
+
+    /// <summary>Fields whose change can change which bill or pay occurrence the row settles.</summary>
+    private static readonly string[] MatchingFields =
+        ["accountId", "date", "amountCents", "payeeName", "categoryId", "isIncome", "transferAccountId", "splits"];
+
+    /// <summary>
+    /// An explicit <c>scheduledItemId</c> / <c>scheduledDate</c> sets or (with a null item) clears the link;
+    /// otherwise a change to a matching field keeps a link that still fits or matches again.
+    /// </summary>
+    private async Task LinkScheduledAsync(Transaction row, PatchBody<PatchTransactionInput> patch, bool isSplit)
+    {
+        var input = patch.Value;
+        if (patch.Has("scheduledItemId") || patch.Has("scheduledDate"))
+        {
+            var itemId = patch.Has("scheduledItemId") ? input.ScheduledItemId : row.ScheduledItemId;
+            if (itemId is not Guid id)
+            {
+                row.ScheduledItemId = null;
+                row.ScheduledDate = null;
+                return;
+            }
+            var date = patch.Has("scheduledDate") ? input.ScheduledDate : patch.Has("scheduledItemId") ? null : row.ScheduledDate;
+            await matcher.LinkAsync(row, id, date ?? throw ApiProblem.BadInput("scheduledDate is required with scheduledItemId: the occurrence this settles."), isSplit);
+        }
+        else if (MatchingFields.Any(patch.Has))
+        {
+            await matcher.MatchAsync(row, isSplit);
+        }
     }
 
     public async Task DeleteAsync(Guid id)
@@ -180,6 +212,7 @@ public sealed class TransactionWriter(AppDbContext db, PayeeDirectory payees)
                     row.CategoryId = category.Id;
                     row.IsIncome = false;
                     await RememberCategoryAsync(row.PayeeId, category.Id);
+                    await matcher.MatchAsync(row);
                     changed++;
                     break;
 

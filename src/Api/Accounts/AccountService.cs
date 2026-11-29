@@ -109,7 +109,8 @@ public sealed class AccountService(AppDbContext db)
     {
         var account = await FindAsync(id);
         var totals = await AccountBalances.ForAccountAsync(db, account);
-        if (totals.BalanceCents != 0)
+        // A tracking account's balance is a valuation, not money held, so it may close at any value (SPEC 4.8).
+        if (account.Group != AccountGroup.Tracking && totals.BalanceCents != 0)
             throw ApiProblem.Conflict($"{account.Name} has a balance of {CentsText.Format(totals.BalanceCents)}. An account can only be closed at zero.");
         account.IsClosed = true;
         await db.SaveChangesAsync();

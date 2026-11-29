@@ -1,0 +1,85 @@
+using System.Text.Json;
+using Budgeting.Api.Data;
+using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.Extensions.DependencyInjection;
+
+namespace Budgeting.Api.Tests.Budget;
+
+/// <summary>A clock stuck at midday UTC on one date, so "today" is fixed.</summary>
+public sealed class FixedClock(DateOnly today) : TimeProvider
+{
+    public override DateTimeOffset GetUtcNow() => new(today.ToDateTime(new TimeOnly(12, 0)), TimeSpan.Zero);
+    public override TimeZoneInfo LocalTimeZone => TimeZoneInfo.Utc;
+}
+
+/// <summary>
+/// A fresh API with its own empty database and a fixed today. Budget figures are global (Unallocated, funded
+/// ahead), so each budget test gets a whole database to itself instead of sharing a class fixture.
+/// </summary>
+public sealed class FixedDateApp : IDisposable
+{
+    private readonly TestHost _host = new();
+    private readonly WebApplicationFactory<Program> _factory;
+
+    public FixedDateApp(string today)
+    {
+        var clock = new FixedClock(DateOnly.Parse(today, System.Globalization.CultureInfo.InvariantCulture));
+        _factory = _host.WithWebHostBuilder(b => b.ConfigureServices(s => s.AddSingleton<TimeProvider>(clock)));
+        Api = new TestApi(_factory.CreateClient());
+    }
+
+    public TestApi Api { get; }
+
+    public async Task WithDbAsync(Func<AppDbContext, Task> action)
+    {
+        await using var scope = _factory.Services.CreateAsyncScope();
+        await action(scope.ServiceProvider.GetRequiredService<AppDbContext>());
+    }
+
+    // ---- Small helpers shared by the budget and scheduled-item tests ----
+
+    public async Task<Guid> Category(string name, string? group = null) => await Api.NewCategory(name);
+
+    public async Task SetNeed(Guid categoryId, string kind, long amountCents) =>
+        await Api.Ok(Api.Put($"/api/categories/{categoryId}/need", new { kind, amountCents }));
+
+    public async Task<JsonElement> CreateScheduled(object body) => await Api.Ok(Api.Post("/api/scheduled-items", body));
+
+    public async Task<Guid> MonthlyBill(string name, Guid categoryId, long amountCents, int day, string startDate, Guid? accountId = null) =>
+        (await CreateScheduled(new
+        {
+            kind = "bill", name, amountCents, categoryId, accountId, startDate,
+            schedule = new { pattern = "monthlyOnDay", dayOfMonth = day },
+        })).Id();
+
+    public async Task Allocate(string month, Guid categoryId, long cents) =>
+        await Api.Ok(Api.Put($"/api/budget/{month}/categories/{categoryId}", new { allocatedCents = cents }));
+
+    public async Task<JsonElement> Month(string month, string query = "") => await Api.Get($"/api/budget/{month}{query}");
+
+    public async Task<JsonElement> Expected(Guid accountId) =>
+        (await Api.Get($"/api/accounts/{accountId}/transactions")).GetProperty("expected");
+
+    public void Dispose()
+    {
+        _factory.Dispose();
+        _host.Dispose();
+    }
+}
+
+public static class BudgetJson
+{
+    /// <summary>Every category and line item in the month, at any depth.</summary>
+    public static IEnumerable<JsonElement> AllCategories(this JsonElement month) =>
+        month.GetProperty("groups").EnumerateArray()
+            .SelectMany(g => g.GetProperty("categories").EnumerateArray())
+            .SelectMany(c => c.GetProperty("items").EnumerateArray().Prepend(c));
+
+    /// <summary>Only the leaves: categories with no line items, and line items.</summary>
+    public static IEnumerable<JsonElement> Leaves(this JsonElement month) =>
+        month.AllCategories().Where(c => c.GetProperty("items").GetArrayLength() == 0);
+
+    public static JsonElement CategoryIn(this JsonElement month, Guid id) => month.AllCategories().Single(c => c.Id() == id);
+
+    public static JsonElement Figures(this JsonElement month, Guid id) => month.CategoryIn(id).GetProperty("figures");
+}

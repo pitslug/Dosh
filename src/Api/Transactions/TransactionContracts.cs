@@ -27,7 +27,9 @@ public sealed record PatchTransactionInput(
     Guid? TransferAccountId,
     List<SplitInput>? Splits,
     TransactionState? State,
-    bool? Unlock);
+    bool? Unlock,
+    Guid? ScheduledItemId,
+    DateOnly? ScheduledDate);
 
 public enum BulkAction { Clear, Unclear, SetCategory, Delete }
 
@@ -53,9 +55,12 @@ public sealed record TransactionView(
     bool IsStartingBalance,
     Guid? TransferAccountId,
     IReadOnlyList<SplitView> Splits,
-    long RunningBalanceCents);
+    long RunningBalanceCents,
+    Guid? ScheduledItemId,
+    DateOnly? ScheduledDate,
+    long? ExpectedAmountCents);
 
-/// <summary>An expected row from a bill or pay. Always empty until scheduled items exist.</summary>
-public sealed record ExpectedView(Guid ScheduledItemId, DateOnly Date, string Name, long AmountCents, Guid? CategoryId);
+/// <summary>An expected row from a bill or pay; <see cref="Kind"/> is <c>bill</c> or <c>pay</c>.</summary>
+public sealed record ExpectedView(Guid ScheduledItemId, DateOnly Date, string Name, long AmountCents, Guid? CategoryId, string Kind);
 
 public sealed record TransactionList(IReadOnlyList<TransactionView> Transactions, IReadOnlyList<ExpectedView> Expected);

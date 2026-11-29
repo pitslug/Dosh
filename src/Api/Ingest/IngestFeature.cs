@@ -3,6 +3,7 @@ using Budgeting.Api.Categories;
 using Budgeting.Api.Data;
 using Budgeting.Api.Infrastructure;
 using Budgeting.Api.Payees;
+using Budgeting.Api.Scheduled;
 using Budgeting.Api.Transactions;
 using Microsoft.EntityFrameworkCore;
 
@@ -34,7 +35,7 @@ public sealed class IngestFeature : IFeature
 /// The one way transactions arrive from outside the UI. Idempotent on (account, importId); an import id the
 /// user deleted is never created again; a batch is saved with one SaveChanges, so all of it lands or none.
 /// </summary>
-public sealed class Ingester(AppDbContext db, PayeeDirectory payees)
+public sealed class Ingester(AppDbContext db, PayeeDirectory payees, OccurrenceMatcher matcher)
 {
     public async Task<IngestResult> IngestAsync(Guid accountId, IngestBatch batch)
     {
@@ -116,6 +117,7 @@ public sealed class Ingester(AppDbContext db, PayeeDirectory payees)
             CreatedAt = createdAt,
         };
         db.Add(transaction);
+        await matcher.MatchAsync(transaction);
         return transaction;
     }
 }
