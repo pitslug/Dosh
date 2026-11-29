@@ -63,4 +63,8 @@ Copied from `docs/BRIEF.md` section 12. If the two differ, the brief wins and th
 - Web fixtures load only through `src/web/src/api/index.ts`, behind `useFixtures`, so they stay out of production builds. `npm run dev:fixtures` runs the client without the API.
 - The web root element id stays `app`; the `body.app`, `body.plan` and `body.signin` classes drive the fixed-frame layout and Plan colours.
 - Web toolchain: TypeScript 5 (typescript-eslint 8 does not support 7) and Vitest 5, which needs Node 22.12 or later.
+- Budget tests use `FixedDateApp` (`tests/Api.Tests/Budget`): a fresh database and a fixed `TimeProvider` per test. Never put budget totals in a shared class fixture.
+- "Today" in API code comes from the injected `TimeProvider`, never `DateTime.Now`.
+- Paid-through and `settledEarlier` come only from `Settlements`, which reads transaction links. A bill's paid-through is never earlier than the day before its `StartDate`.
+- Code that changes a transaction's category, date, amount or payee calls `OccurrenceMatcher.MatchAsync` before the single `SaveChanges`.
 - Follow-ups file: `TODO.md`; closed items file: None; history file: None

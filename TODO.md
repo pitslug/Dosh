@@ -26,3 +26,5 @@ Open items found during the build that were not fixed in the slice that found th
 - Deployment note: if the app ever listens on a Unix socket, the forwarded-headers middleware trusts the first hop; only safe behind a proxy that appends the client address. `src/Api/Auth/ForwardedHeadersSetup.cs`.
 - Two reconciles submitted at once both add a balancing transaction. Add a concurrency token on the account or re-check in a serialisable transaction. `src/Api/Accounts/Reconciler.cs:16`.
 - Payment category groups are found by name; renaming "Credit card payments" makes the next card create a duplicate group. Mark them with a system kind. `src/Api/Categories/CategoryRules.cs:72`.
+- Creating a bill does not link transactions that already exist; offer to link recent matching ones. `src/Api/Scheduled`.
+- Occurrence matching ignores amounts, so two bills in one category can be linked the wrong way round. `src/Api/Scheduled/OccurrenceMatcher.cs`.
