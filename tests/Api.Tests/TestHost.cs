@@ -58,6 +58,13 @@ public sealed class TestHost : WebApplicationFactory<Program>
         });
     }
 
+    /// <summary>Every client sends the header the cross-site request guard requires.</summary>
+    protected override void ConfigureClient(HttpClient client)
+    {
+        base.ConfigureClient(client);
+        client.DefaultRequestHeaders.Add("X-Requested-With", "fetch");
+    }
+
     /// <summary>Run code against the database directly, for arranging or asserting.</summary>
     public async Task WithDbAsync(Func<AppDbContext, Task> action)
     {

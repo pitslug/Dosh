@@ -33,6 +33,7 @@ services:
       OIDC_CLIENT_ID: $DOSH_OIDC_CLIENT_ID
       OIDC_CLIENT_SECRET_FILE: /run/secrets/dosh_oidc_client_secret
       OIDC_LABEL: Single sign-on
+      OIDC_AUTO_CREATE: "true"                  # anyone the provider lets use this client gets an account: restrict the client to a group at the provider
     healthcheck:
       test: ["CMD", "curl", "-fsS", "http://localhost:8080/api/health"]
       interval: 1m

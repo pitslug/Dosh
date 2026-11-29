@@ -19,4 +19,14 @@ public class HealthTests
         var response = await host.CreateClient().GetAsync("/api/nope");
         Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
     }
+
+    [Fact]
+    public async Task State_changing_call_without_the_guard_header_is_rejected()
+    {
+        await using var host = new TestHost();
+        var client = host.CreateClient();
+        client.DefaultRequestHeaders.Remove("X-Requested-With");
+        var response = await client.PostAsync("/api/anything", null);
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+    }
 }

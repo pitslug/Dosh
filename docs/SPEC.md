@@ -62,10 +62,11 @@ A leaf category has at most one need. The UI word is "Needed".
 
 - `WeeklyNeed(perWeek)`: needed for month = perWeek x number of times the budget's nominated weekday falls in that month (4 or 5). Carry-over is ignored.
 - `MonthlyNeed(amount)`: needed = amount. Carry-over is ignored.
-- `BillNeed(amount, schedule)`: let `next` be the first occurrence on or after the first of the month, and `carry` the category's carry-over into the month, floored at zero.
-  - If `next` is in this month: needed = max(0, amount x occurrences in this month - carry).
+- `BillNeed(amount, schedule, paidThrough)`: `paidThrough` is the date of the latest occurrence that a real transaction has settled, or none. A bill is rarely debited on its exact due date, so the engine never infers "paid" from dates or balances; the API tells it (section 3, `Transaction.ScheduledDate`). Let `next` be the first occurrence after `paidThrough`, or with no `paidThrough` the first occurrence on or after the first of the month. Let `carry` be the category's carry-over into the month, floored at zero.
+  - If `next` is in this month or earlier (due now or overdue): needed = max(0, amount x number of occurrences from `next` to the end of this month - carry).
   - Otherwise: n = number of months from this month to `next`'s month inclusive; needed = ceiling((amount - carry) / n), floored at zero.
   - No occurrence ever: needed = 0.
+  - Required tests: paid on time, paid a month early, paid a month late, never paid and overdue, and a fortnightly bill in a three-occurrence month. In none of them may a paid occurrence be asked for again.
 
 Check: 1,140.00 every six months, funded from empty, needs 190.00 a month and in the due month needs 1,140.00 - 950.00 = 190.00.
 
@@ -80,30 +81,39 @@ Scale is `Week`, `Fortnight`, `Month` or `Year`.
 
 Periods: Week is Monday to Sunday containing the reference date; Fortnight is that week plus the next; Month and Year are calendar.
 
-### 2.4 Budget calculation (`Budgeting.Engine.Budgeting`)
+### 2.4 Budget calculation (`Budgeting.Engine.BudgetMaths`)
 
 Inputs: accounts (id, kind `Cash | CreditCard | Loan | Tracking`, payment category id for cards and loans), categories (id, kind `Normal | CardPayment | LoanPayment`), allocations (month, category, amount), and ledger entries. A ledger entry is one line of money on one account: date, account, signed amount (positive is into the account), category or none, transfer counterparty account or none, and flags `IsIncome` and `IsStartingBalance`. A split transaction arrives as one entry per split line.
 
 How each entry affects the budget:
 
+Every entry has exactly one effect. The engine applies the first row that matches, top to bottom, and throws on input the table calls invalid, so no money can enter or leave a cash account without the budget noticing.
+
 | Account | Entry | Effect |
 |---|---|---|
-| Cash | `IsIncome` (includes a cash starting balance) | income in its month |
-| Cash | has a category | cash activity on that category |
+| Cash | `IsStartingBalance` | income in its month, whatever `IsIncome` says |
 | Cash | transfer to or from Cash | none |
-| Cash | transfer to or from CreditCard | none on this leg |
-| Cash | transfer to Loan or Tracking | must have a category; cash activity on it |
-| CreditCard | has a category | credit activity on that category, for that card |
+| Cash | transfer to or from CreditCard | none on this leg (the card leg carries it) |
+| Cash | transfer to or from Loan or Tracking, with a category | cash activity on that category |
+| Cash | transfer to or from Loan or Tracking, `IsIncome` (a redraw, a sale) | income in its month |
+| Cash | transfer to or from Loan or Tracking, neither | cash activity on the Uncategorised bucket |
+| Cash | `IsIncome`, not a transfer | income in its month |
+| Cash | has a category | cash activity on that category |
+| Cash | none of the above (for example an imported row not yet approved) | cash activity on the Uncategorised bucket |
+| CreditCard | `IsIncome` | invalid |
 | CreditCard | transfer leg | payment activity on the card's payment category: minus the amount received by the card |
-| CreditCard | starting balance or uncategorised | none (it is debt the budget has not covered) |
+| CreditCard | has a category | credit activity on that category, for that card |
+| CreditCard | starting balance, or no category | none (it is debt the budget has not covered) |
 | Loan, Tracking | anything | none |
+
+The **Uncategorised bucket** is a reserved category key in the engine, not a row in the database. It follows the normal category steps below with no allocation, so uncategorised spending shows up as cash overspending until someone categorises it, and the output reports the bucket so the UI can say how much is waiting.
 
 Months are calculated in order from the first month with any data. For a category c in month m, with spending as negative activity:
 
 1. `carry = max(0, available(m-1))`. A negative balance never carries.
 2. `available = carry + allocated + cashActivity + creditActivity`.
 3. `overspent = max(0, -available)`. `creditSpend = max(0, -(sum of creditActivity over cards))`. `creditOverspent = min(overspent, creditSpend)`. `cashOverspent = overspent - creditOverspent`.
-4. Money moved to each card's payment category: that card's spend in c, less its share of `creditOverspent`. The unfunded part is taken from cards in ascending account-id order. A card with net refunds in c has negative spend and takes that amount back out of its payment category.
+4. Money moved to each card's payment category: that card's spend in c, less its share of `creditOverspent`. The unfunded part is taken only from cards with positive spend in c, in ascending account-id order, and never more than that card's spend. A card with net refunds in c (negative spend) is never given a share; it takes its refund back out of its payment category, but no more than that payment category's positive balance at that point (categories are processed in ascending id order). Any remainder of the refund simply reduces the card's debt. This cap stops a refund on a purchase that was never funded from pulling money out of the budget.
 
 A payment category follows the same steps, with `available = carry + allocated + moved in from categories + payment activity`. If it goes negative (the card was paid more than was set aside) the shortfall is cash overspending.
 
@@ -111,14 +121,16 @@ Unallocated, with I = income, A = allocations across all categories, O = cash ov
 
 ```
 Unallocated(m) = I(<=m) - A(<=m) - O(<m) - FutureDraw(m)
-FutureDraw(m)  = max(0, max over n > m of [ A(m+1..n) + O(m..n-1) - I(m+1..n) ])
+FutureDraw(m)  = max(0, max over n > m of [ A(m+1..n) + O(m+1..n-1) - I(m+1..n) ])
 ```
 
-`FutureDraw` is what later months have already taken from money held today: allocating to January in December reduces December's Unallocated, unless January's own income covers it. Months after the last month with data are not considered.
+`FutureDraw` is what later months have already taken from money held today: allocating to January in December reduces December's Unallocated, unless January's own income covers it. n ranges over the months after m that have any data. Overspending in month m itself is deliberately not in `FutureDraw(m)`; it lands in `O(<m+1)` and so reduces Unallocated from the next month, not the current one. O includes the Uncategorised bucket and payment categories.
+
+Allocations are only ever made to leaf categories. An allocation to a category that has line items is invalid input.
 
 Outputs per month and category: carry, allocated, activity, available, cashOverspent, creditOverspent. Per month: income, unallocated. Parents in the category tree are sums of their leaves and are computed by a separate rollup helper, not stored.
 
-Required tests (write them before the code, brief 5.5): funded card spending moves money to the payment category; unfunded card spending moves nothing and becomes credit overspending; a mix of the two; a refund reverses the move; paying the card reduces the payment category and nothing else; cash overspending reduces next month's Unallocated and the category restarts at zero; credit overspending does not reduce Unallocated; allocating to a future month; rollover of a positive balance; two cards spending from one category with partial funding.
+Required tests (write them before the code, brief 5.5): funded card spending moves money to the payment category; unfunded card spending moves nothing and becomes credit overspending; a mix of the two; a refund reverses the move; paying the card reduces the payment category and nothing else; cash overspending reduces next month's Unallocated and the category restarts at zero; credit overspending does not reduce Unallocated; allocating to a future month; rollover of a positive balance; two cards spending from one category with partial funding; one card spending and another refunding in the same category; a refund in a later month for a purchase that was funded, and for one that was not; an uncategorised cash outflow reduces next month's Unallocated and stops doing so once categorised; a cash starting balance is income; a redraw from a loan flagged as income; `IsIncome` on a card throws.
 
 ### 2.5 Loans (`Budgeting.Engine.Loans`)
 
@@ -128,8 +140,10 @@ Required tests (write them before the code, brief 5.5): funded card spending mov
 
 Given today, each leaf category's available balance and need, and Unallocated:
 
-- **Per category:** the number of whole weeks from the Monday of today's week for which cumulative Now need (2.3, Week scale) is covered by the category's available balance. A category with no need reports none.
-- **Overall:** pool = sum of positive available balances of categories that have a need, plus positive Unallocated. Walk forward week by week adding every category's weekly Now need; the answer is the number of whole weeks fully covered, and the date that run ends. Cap the walk at 104 weeks.
+A category's **funds** = its positive available balance in the current month plus everything allocated to it in later months. Money allocated ahead is still money in hand; leaving it out would hide exactly the pay that lands at the end of one month to fund the next.
+
+- **Per category:** the number of whole weeks from the Monday of today's week for which cumulative Now need (2.3, Week scale) is covered by the category's funds. A category with no need reports none.
+- **Overall:** pool = sum of funds of categories that have a need, plus positive Unallocated. Walk forward week by week adding every category's weekly Now need; the answer is the number of whole weeks fully covered, and the date that run ends. Cap the walk at 104 weeks.
 
 **(coordinator)** This is the first concrete definition of the owner's "how many weeks can I budget forward".
 
@@ -139,12 +153,13 @@ EF Core entities, one folder per feature under `src/Api`. Ids are `Guid`. Money 
 
 | Entity | Fields beyond Id |
 |---|---|
-| `User` | Username (unique, case-insensitive), DisplayName, PasswordHash?, OidcSubject? (unique), IsAdmin, CreatedAt |
+| `User` | Username (unique, case-insensitive), DisplayName, PasswordHash?, OidcIssuer?, OidcSubject? (unique together), IsAdmin, IsDisabled, CreatedAt |
 | `Account` | Name, Group (`Cash, Credit, Loan, Tracking`), TrackingKind? (`Property, Super, Investment`), PaymentCategoryId?, IsClosed, SortOrder |
 | `CategoryGroup` | Name, SortOrder |
 | `Category` | GroupId, ParentId? (a line item under a category; one level only), Name, Kind (`Normal, CardPayment, LoanPayment`), SortOrder, IsHidden |
 | `Payee` | Name (unique, case-insensitive), LastCategoryId? |
-| `Transaction` | AccountId, Date, AmountCents, PayeeId?, CategoryId?, Memo, State (`Uncleared, Cleared, Reconciled`), NeedsApproval, IsIncome, IsStartingBalance, ImportId?, TransferAccountId?, TransferPairId?, SplitParentId?, CreatedAt |
+| `Transaction` | AccountId, Date, AmountCents, PayeeId?, CategoryId?, Memo, State (`Uncleared, Cleared, Reconciled`), NeedsApproval, IsIncome, IsStartingBalance, ImportId?, TransferAccountId?, TransferPairId?, SplitParentId?, ScheduledItemId?, ScheduledDate? (the bill or pay occurrence this row settles), CreatedAt |
+| `ImportTombstone` | AccountId, ImportId; unique together. Written when an imported transaction is deleted |
 | `Allocation` | Month, CategoryId, AmountCents; unique on (Month, CategoryId) |
 | `Need` | CategoryId (unique), Kind (`Weekly, Monthly`), AmountCents |
 | `ScheduledItem` | Kind (`Bill, Pay`), Name, AmountCents, CategoryId? (bills), AccountId?, the schedule fields of 2.1, IsActive |
@@ -157,32 +172,47 @@ EF Core entities, one folder per feature under `src/Api`. Ids are `Guid`. Money 
 Rules enforced in the API, each with a test:
 
 - Unique index on (AccountId, ImportId) where ImportId is not null.
-- A split parent has no category; its children carry the categories and their amounts add up to the parent. Only non-parent rows become engine ledger entries.
-- A transfer is two rows sharing a TransferPairId, created, edited and deleted together.
+- A split parent has no category; its children (`SplitParentId` set) carry the categories and their amounts add up to the parent. Balances and running balances sum only rows whose `SplitParentId` is null, so a split is counted once. Engine ledger entries are the rows that are not split parents, so each split line is counted once there too.
+- A transfer is two rows sharing a TransferPairId, created, edited and deleted together, in one database transaction.
+- Deleting a transaction that has an `ImportId` writes an `ImportTombstone` in the same database transaction, so the importer never brings it back.
+- Allocations go to leaf categories only. A payment category has no parent and no line items.
+- A category has at most one need, counting both `Need` rows and bills (`ScheduledItem` with a category).
 - A Reconciled transaction rejects every change except an explicit unlock.
 - A CardPayment or LoanPayment category cannot be deleted or hidden while its account exists. It is created with the account.
 - An account's group cannot change once it has transactions. It can close only at a zero balance. Nothing deletes an account with history.
-- A balance is always `sum(AmountCents)` for the account. No column stores one. Tracking accounts report their latest `Valuation`.
+- A balance is always the sum of `AmountCents` over the account's rows with no `SplitParentId`. No column stores one. Tracking accounts report their latest `Valuation`.
 - A transaction with `NeedsApproval` cannot become Cleared without a category (or being a transfer or a split).
 
 Migrations are created once for Postgres after the wave 1 work merges (section 9). Tests build the schema from the model on sqlite, so avoid provider-specific SQL; where a case-insensitive unique index is needed, store a normalised column.
 
 ## 4. API contract
 
-JSON, camelCase, enums as camelCase strings. Money is integer cents in fields ending `Cents`. Dates are `yyyy-MM-dd`, months `yyyy-MM`. Errors are RFC 7807 problem details with a human `detail`. Everything except `/api/health` and `/api/auth/*` needs a signed-in user and otherwise returns 401.
+JSON, camelCase, enums as camelCase strings. Money is integer cents in fields ending `Cents`. Dates are `yyyy-MM-dd`, months `yyyy-MM`. Errors are RFC 7807 problem details with a human `detail`. Everything except `/api/health` and `/api/auth/*` needs a signed-in user and otherwise returns 401, never a redirect to a sign-in page. Every request to `/api` that is not GET, HEAD or OPTIONS must carry the header `X-Requested-With: fetch` or it is rejected with 400; this cross-site request guard already lives in `Program.cs` and the test host's client sends the header. **(coordinator)**
 
 ### 4.1 Sign-in (`/api/auth`)
 
 | Method and path | Body | Returns |
 |---|---|---|
 | GET `/auth/config` | | `{ appName, passwordEnabled, oidcEnabled, oidcLabel, needsSetup }` |
-| POST `/auth/setup` | `{ username, displayName, password }` | 204; only while no user exists; creates the first admin and signs in |
+| POST `/auth/setup` | `{ username, displayName, password }` | 204; only while no user exists and password sign-in is enabled; creates the first admin and signs in |
 | POST `/auth/login` | `{ username, password }` | 204 and a cookie; 401 on failure with the same message whatever the cause |
 | POST `/auth/logout` | | 204 |
 | GET `/auth/me` | | `{ id, username, displayName, isAdmin }` or 401 |
 | GET `/auth/oidc/start?returnUrl=` | | redirect to the provider |
+| GET `/users` (admin) | | `[{ id, username, displayName, isAdmin, isDisabled, hasPassword, hasOidc }]` |
+| POST `/users` (admin) | `{ username, displayName, password?, isAdmin }` | the user |
+| PATCH `/users/{id}` (admin) | `{ displayName?, isAdmin?, isDisabled?, password? }` | the user; the last enabled admin cannot be demoted or disabled |
 
-Cookie session: HttpOnly, SameSite=Lax, Secure when the request is HTTPS, 30 days sliding. Passwords are hashed with Argon2id with a per-user salt, parameters stored with the hash. Password sign-in is rate limited per username and per address. OIDC is the standard code flow with PKCE against `OIDC_ISSUER`; the user is matched on the `sub` claim and created on first sign-in if `OIDC_AUTO_CREATE` is true (default true). No provider is named or special-cased. State-changing requests require the header `X-Requested-With: fetch` as the cross-site request guard **(coordinator)**. The app runs behind a reverse proxy, so forwarded headers are honoured.
+Rules:
+
+- Cookie session: HttpOnly, SameSite=Lax, Secure when the request is HTTPS, 30 days sliding. The default authorisation policy is "an authenticated user", not tied to a named scheme. An unauthenticated `/api` call gets 401 and an authenticated but forbidden one 403; neither redirects.
+- Passwords: Argon2id, per-user salt, parameters stored with the hash, minimum 10 characters. Password sign-in is rate limited per username and per client address. Failure responses and timing do not reveal whether the username exists.
+- OIDC: standard code flow with PKCE against `OIDC_ISSUER`. A user is identified by the pair (issuer, `sub`) and by nothing else: never link or match on username or email. No provider is named or special-cased.
+- Who gets an account. `OIDC_AUTO_CREATE` defaults to **false**: an unknown OIDC identity is refused with a clear message. When true, any identity the issuer accepts gets a non-admin account, so it is only safe when the provider itself limits who can use this client.
+- First user. Whichever way it happens, creating the first user is one database transaction that also inserts the unique `Setting` key `setup_complete`; a second concurrent attempt fails on that key. With password sign-in enabled the first user comes from `/auth/setup`. With no users at all, the first successful OIDC sign-in becomes the admin under the same guard, whatever `OIDC_AUTO_CREATE` says.
+- `returnUrl` is honoured only if it starts with a single `/` and its second character is neither `/` nor `\`; anything else becomes `/`.
+- Forwarded headers are honoured only from the proxies in `TRUSTED_PROXIES` (comma-separated addresses or CIDR ranges; default: loopback and the private IPv4 ranges).
+- Settings are read through options when a request needs them, not captured while services are being registered, so the test host can supply them.
 
 ### 4.2 Accounts
 
@@ -214,7 +244,7 @@ Cookie session: HttpOnly, SameSite=Lax, Secure when the request is HTTPS, 30 day
 | GET `/accounts/{id}/transactions?from=&to=&includeReconciled=` | | `{ transactions: [T], expected: [E] }` |
 | POST `/transactions` | `{ accountId, date, amountCents, payeeName?, categoryId?, memo?, cleared?, isIncome?, transferAccountId?, splits?: [{ categoryId, amountCents, memo? }] }` | T |
 | PATCH `/transactions/{id}` | any of the same fields, or `{ state }`, or `{ unlock: true }` | T |
-| DELETE `/transactions/{id}` | | 204 |
+| DELETE `/transactions/{id}` | | 204; writes an import tombstone if the row was imported |
 | POST `/transactions/bulk` | `{ ids, action: clear \| unclear \| setCategory \| delete, categoryId? }` | `{ changed, skippedReconciled, skippedNoCategory }` |
 | GET `/payees?query=` | | `[{ id, name, lastCategoryId }]`, prefix match first |
 
@@ -224,9 +254,9 @@ Posting a transaction with a `payeeName` finds or creates the payee and updates 
 
 ### 4.5 Ingest
 
-`POST /ingest/accounts/{id}/transactions` with `{ source, transactions: [{ importId, date, amountCents, payeeName, memo? }] }` returns `{ created, duplicates, results: [{ importId, status: created | duplicate, transactionId }] }`.
+`POST /ingest/accounts/{id}/transactions` with `{ source, transactions: [{ importId, date, amountCents, payeeName, memo? }] }` returns `{ created, duplicates, results: [{ importId, status: created | duplicate | previouslyDeleted, transactionId }] }`.
 
-Idempotent on (account, importId): posting the same batch twice creates nothing the second time. Created rows are Uncleared with `NeedsApproval` true, and take the payee's last category if it has one. The caller builds `importId`; the documented form is `{source}:{date}:{amountCents}:{payeeHash}:{occurrenceIndex}` so two identical transactions on one day stay distinct. Every importer and feeder uses this endpoint and nothing else creates transactions from outside the UI.
+Idempotent on (account, importId): posting the same batch twice creates nothing the second time, and an import id that the user has deleted is never created again (`previouslyDeleted`, counted in `duplicates`). A batch is one database transaction: all of it lands or none of it does. Created rows are Uncleared with `NeedsApproval` true, and take the payee's last category if it has one. The caller builds `importId`; the documented form is `{source}:{date}:{amountCents}:{payeeHash}:{occurrenceIndex}` so two identical transactions on one day stay distinct. Every importer and feeder uses this endpoint and nothing else creates transactions from outside the UI.
 
 ### 4.6 Budget
 
@@ -268,7 +298,7 @@ Fund underfunded walks leaf categories in display order, allocating each one's `
 
 Every setting can also be given as `NAME_FILE` pointing at a file.
 
-`APP_NAME`, `DB_HOST`, `DB_PORT`, `DB_NAME`, `DB_USER`, `DB_PASSWORD`, `AUTH_PASSWORD_ENABLED` (default true), `OIDC_ISSUER`, `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET`, `OIDC_SCOPES` (default `openid profile email`), `OIDC_LABEL` (button text, default "Single sign-on"), `OIDC_AUTO_CREATE`, `DATA_DIR` (default `/config`, holds the data-protection keys), `TZ`.
+`APP_NAME`, `DB_HOST`, `DB_PORT`, `DB_NAME`, `DB_USER`, `DB_PASSWORD`, `AUTH_PASSWORD_ENABLED` (default true), `OIDC_ISSUER`, `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET`, `OIDC_SCOPES` (default `openid profile email`), `OIDC_LABEL` (button text, default "Single sign-on"), `OIDC_AUTO_CREATE` (default false), `TRUSTED_PROXIES`, `DATA_DIR` (default `/config`, holds the data-protection keys), `TZ`.
 
 OIDC is on when `OIDC_ISSUER` and `OIDC_CLIENT_ID` are both set.
 
@@ -287,9 +317,9 @@ Wave 1, in parallel, each in its own git worktree, each touching only its own pa
 | Package | Owns | Delivers |
 |---|---|---|
 | E1 | `src/Engine/Scheduling`, `src/Engine/Needs`, `src/Engine/YearMonth.cs`, matching test folders | 2.1, 2.2, 2.3, 2.6 |
-| E2 | `src/Engine/Budgeting`, `src/Engine/Loans`, matching test folders | 2.4, 2.5 |
-| A1 | `src/Api/Accounts`, `Categories`, `Transactions`, `Ingest`, `Payees`, `Settings`, matching test folders | section 3 entities for those, 4.2, 4.3 (not scheduled items), 4.4 (not `expected`), 4.5, 4.7 |
-| A2 | `src/Api/Auth`, `tests/Api.Tests/Auth` | `User`, 4.1, section 6 sign-in settings |
+| E2 | `src/Engine/BudgetMaths`, `src/Engine/Loans`, matching test folders | 2.4, 2.5 |
+| A1 | `src/Api/Accounts`, `Categories`, `Transactions`, `Ingest`, `Payees`, `Settings`, matching test folders | section 3 entities for those (including `ImportTombstone`, and the `ScheduledItemId` and `ScheduledDate` columns, unused until wave 2), 4.2, 4.3 (not scheduled items; `need` is only ever weekly, monthly or null in wave 1), 4.4 (`expected` is an empty list in wave 1), 4.5, 4.7 |
+| A2 | `src/Api/Auth`, `tests/Api.Tests/Auth` | `User`, 4.1 including the user endpoints, section 6 sign-in settings. A2 creates the `setup_complete` row through a small `Setting` access of its own if A1's `Setting` entity is not there yet: both packages must use the entity name `Setting` with fields `Key` and `Value`, table `Settings`, and A2 defines it only inside `src/Api/Auth` as a fallback that the coordinator removes at merge |
 | W1 | `src/web` | section 5: scaffold, tokens, sign-in and first-run pages, app shell with the accounts panel, Budget (List) and Accounts pages against fixtures |
 
 E2 needs `YearMonth`, which E1 owns: E2 defines its inputs with an `int` yyyymm month key and the coordinator joins them after the merge.
@@ -298,6 +328,7 @@ Wave 2, after wave 1 merges: scheduled items and the budget endpoints (4.3, 4.6)
 
 ## 10. Decisions for the owner to confirm
 
+0. Everything tagged **(coordinator)** above, and the spec review changes of 30 November 2026: bills track a paid-through date, `OIDC_AUTO_CREATE` defaults to false, deleted imports leave a tombstone, uncategorised cash spending counts as overspending until categorised.
 1. Weekly and monthly needs ignore carry-over ("set aside another"); bills subtract it (2.2).
 2. How monthly needs appear at the Week and Fortnight scales in Now mode (2.3).
 3. The definition of funded ahead (2.6).
