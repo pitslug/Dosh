@@ -101,6 +101,7 @@ Every entry has exactly one effect. The engine applies the first row that matche
 | Cash | has a category | cash activity on that category |
 | Cash | none of the above (for example an imported row not yet approved) | cash activity on the Uncategorised bucket |
 | CreditCard | `IsIncome` | invalid |
+| CreditCard | transfer to or from Loan or Tracking | invalid (paying a loan with a card would add money to the budget that no account holds; the API refuses it in v1) |
 | CreditCard | transfer leg | payment activity on the card's payment category: minus the amount received by the card |
 | CreditCard | has a category | credit activity on that category, for that card |
 | CreditCard | starting balance, or no category | none (it is debt the budget has not covered) |
@@ -115,7 +116,7 @@ Months are calculated in order from the first month with any data. For a categor
 3. `overspent = max(0, -available)`. `creditSpend = max(0, -(sum of creditActivity over cards))`. `creditOverspent = min(overspent, creditSpend)`. `cashOverspent = overspent - creditOverspent`.
 4. Money moved to each card's payment category: that card's spend in c, less its share of `creditOverspent`. The unfunded part is taken only from cards with positive spend in c, in ascending account-id order, and never more than that card's spend. A card with net refunds in c (negative spend) is never given a share; it takes the whole refund back out of its payment category. If that leaves the payment category negative, the shortfall is cash overspending like any other. The take-back is deliberately not capped: the refund always adds to the category, so the payment category must give up the same amount or the budget would hold more money than the accounts do.
 
-A payment category follows the same steps, with `available = carry + allocated + moved in from categories + payment activity`. If it goes negative (the card was paid more than was set aside) the shortfall is cash overspending.
+A payment category follows the same steps, with `available = carry + allocated + moved in from categories + payment activity + cash activity` (a loan repayment is cash activity on the loan's payment category). Card spending may only be categorised to a Normal leaf category; anything else is invalid. If it goes negative (the card was paid more than was set aside) the shortfall is cash overspending.
 
 Unallocated, with I = income, A = allocations across all categories, O = cash overspending:
 
@@ -129,6 +130,8 @@ FutureDraw(m)  = max(0, max over n > m of [ A(m+1..n) + O(m+1..n-1) - I(m+1..n) 
 Allocations are only ever made to leaf categories. An allocation to a category that has line items is invalid input.
 
 Outputs per month and category: carry, allocated, activity, available, cashOverspent, creditOverspent. Per month: income, unallocated. Parents in the category tree are sums of their leaves and are computed by a separate rollup helper, not stored.
+
+Conservation, checked by every engine scenario test: for each month, the sum of positive available balances (every category, payment categories and the Uncategorised bucket) + Unallocated + FutureDraw - that month's cash overspending = cash held at month end.
 
 Required tests (write them before the code, brief 5.5): funded card spending moves money to the payment category; unfunded card spending moves nothing and becomes credit overspending; a mix of the two; a refund reverses the move; paying the card reduces the payment category and nothing else; cash overspending reduces next month's Unallocated and the category restarts at zero; credit overspending does not reduce Unallocated; allocating to a future month; rollover of a positive balance; two cards spending from one category with partial funding; one card spending and another refunding in the same category; a refund in a later month for a purchase that was funded, for one that was funded and already paid off, and for one that was never funded (in every case total category balances plus Unallocated must still equal total cash less uncovered card debt); an uncategorised cash outflow reduces next month's Unallocated and stops doing so once categorised; a cash starting balance is income; a redraw from a loan flagged as income; `IsIncome` on a card throws.
 
