@@ -1,11 +1,13 @@
 using Budgeting.Api.Accounts;
 using Budgeting.Api.Data;
 using Budgeting.Api.Payees;
+using Budgeting.Api.Scheduled;
 using Microsoft.EntityFrameworkCore;
 
 namespace Budgeting.Api.Categories;
 
-public sealed record NeedView(NeedKind Kind, long AmountCents);
+/// <summary>A category's need. For a bill, <see cref="ScheduledItemId"/> is the bill and the amount is each occurrence's.</summary>
+public sealed record NeedView(NeedKind Kind, long AmountCents, Guid? ScheduledItemId = null);
 
 public sealed record CategoryNode(
     Guid Id, string Name, CategoryKind Kind, int SortOrder, bool IsHidden, NeedView? Need, IReadOnlyList<CategoryNode> Items);
@@ -31,7 +33,7 @@ public sealed class CategoryService(AppDbContext db)
     {
         var groups = await db.Set<CategoryGroup>().ToListAsync();
         var categories = await db.Set<Category>().ToListAsync();
-        var needs = await db.Set<Need>().ToDictionaryAsync(n => n.CategoryId, n => new NeedView(n.Kind, n.AmountCents));
+        var needs = await NeedsAsync(null);
         var itemsByParent = categories.Where(c => c.ParentId is not null).ToLookup(c => c.ParentId!.Value);
 
         CategoryNode Node(Category c, bool withItems) => new(
@@ -115,6 +117,8 @@ public sealed class CategoryService(AppDbContext db)
             throw ApiProblem.Conflict($"{category.Name} has transactions. Move them to another category first.");
         if (await CategoryRules.HasAllocationsAsync(db, id))
             throw ApiProblem.Conflict($"{category.Name} has money allocated in the budget, so it cannot be deleted.");
+        if (await ScheduledRules.HasBillAsync(db, id))
+            throw ApiProblem.Conflict($"{category.Name} has a bill. Delete the bill or move it to another category first.");
 
         foreach (var payee in await db.Set<Payee>().Where(p => p.LastCategoryId == id).ToListAsync()) payee.LastCategoryId = null;
         var need = await db.Set<Need>().FirstOrDefaultAsync(n => n.CategoryId == id);
@@ -136,6 +140,9 @@ public sealed class CategoryService(AppDbContext db)
         }
 
         var kind = input.Kind ?? throw ApiProblem.BadInput("kind is required: weekly or monthly.");
+        if (kind == NeedKind.Bill) throw ApiProblem.BadInput("A bill need comes from a scheduled bill. Add one under scheduled items.");
+        if (await ScheduledRules.HasBillAsync(db, id))
+            throw ApiProblem.Conflict($"{category.Name} has a bill, which is its need. A category has one need.");
         var amount = input.AmountCents ?? throw ApiProblem.BadInput("amountCents is required.");
         if (amount < 0) throw ApiProblem.BadInput("A Needed amount cannot be negative.");
         if (await CategoryRules.HasItemsAsync(db, id))
@@ -187,8 +194,20 @@ public sealed class CategoryService(AppDbContext db)
 
     private async Task<CategoryView> ViewAsync(Category c)
     {
-        var need = await db.Set<Need>().Where(n => n.CategoryId == c.Id).Select(n => new NeedView(n.Kind, n.AmountCents)).FirstOrDefaultAsync();
+        var need = (await NeedsAsync(c.Id)).GetValueOrDefault(c.Id);
         return new CategoryView(c.Id, c.GroupId, c.ParentId, c.Name, c.Kind, c.SortOrder, c.IsHidden, need);
+    }
+
+    /// <summary>Each category's need: its Need row or its bill (at most one of the two). All categories when the id is null.</summary>
+    private async Task<Dictionary<Guid, NeedView>> NeedsAsync(Guid? categoryId)
+    {
+        var needs = await db.Set<Need>().Where(n => categoryId == null || n.CategoryId == categoryId)
+            .ToDictionaryAsync(n => n.CategoryId, n => new NeedView(n.Kind, n.AmountCents));
+        var bills = await db.Set<ScheduledItem>()
+            .Where(s => s.Kind == ScheduledKind.Bill && s.CategoryId != null && (categoryId == null || s.CategoryId == categoryId))
+            .ToListAsync();
+        foreach (var bill in bills) needs.TryAdd(bill.CategoryId!.Value, new NeedView(NeedKind.Bill, bill.AmountCents, bill.Id));
+        return needs;
     }
 
     private static IEnumerable<Category> Ordered(IEnumerable<Category> categories) =>

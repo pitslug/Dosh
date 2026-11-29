@@ -109,7 +109,8 @@ public sealed class AccountService(AppDbContext db, TimeProvider time)
     {
         var account = await FindAsync(id);
         var totals = await AccountBalances.ForAccountAsync(db, account);
-        if (totals.BalanceCents != 0)
+        // A tracking account's balance is a valuation, not money held, so it may close at any value (SPEC 4.8).
+        if (account.Group != AccountGroup.Tracking && totals.BalanceCents != 0)
             throw ApiProblem.Conflict($"{account.Name} has a balance of {CentsText.Format(totals.BalanceCents)}. An account can only be closed at zero.");
         account.IsClosed = true;
         await db.SaveChangesAsync();
@@ -214,5 +215,5 @@ public sealed class AccountService(AppDbContext db, TimeProvider time)
     private DateOnly Today() => Today(time);
 
     /// <summary>Today's date in the server's time zone, from the clock in DI so tests can fix it.</summary>
-    internal static DateOnly Today(TimeProvider time) => DateOnly.FromDateTime(time.GetLocalNow().DateTime);
+    internal static DateOnly Today(TimeProvider time) => Scheduled.Clock.Today(time);
 }

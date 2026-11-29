@@ -3,12 +3,13 @@ using Budgeting.Api.Accounts;
 using Budgeting.Api.Categories;
 using Budgeting.Api.Data;
 using Budgeting.Api.Payees;
+using Budgeting.Api.Scheduled;
 using Microsoft.EntityFrameworkCore;
 
 namespace Budgeting.Api.Transactions;
 
 /// <summary>Reads an account's register.</summary>
-public sealed class TransactionQueries(AppDbContext db)
+public sealed class TransactionQueries(AppDbContext db, ExpectedOccurrences expected)
 {
     public async Task<TransactionList> ListAsync(Guid accountId, string? from, string? to, bool? includeReconciled)
     {
@@ -22,7 +23,7 @@ public sealed class TransactionQueries(AppDbContext db)
             .Where(v => toDate is null || v.Date <= toDate)
             .Where(v => includeReconciled != false || v.State != TransactionState.Reconciled)
             .ToList();
-        return new TransactionList(shown, []);
+        return new TransactionList(shown, await expected.ForAccountAsync(accountId));
     }
 
     public async Task<TransactionView> GetAsync(Guid id)
@@ -48,12 +49,16 @@ public sealed class TransactionQueries(AppDbContext db)
         var categoryNames = await db.Set<Category>().ToDictionaryAsync(c => c.Id, c => c.Name);
         string? PayeeName(Guid? id) => id is Guid key ? payeeNames.GetValueOrDefault(key) : null;
         string? CategoryName(Guid? id) => id is Guid key ? categoryNames.GetValueOrDefault(key) : null;
+        var scheduledAmounts = await db.Set<ScheduledItem>().ToDictionaryAsync(s => s.Id, s => s.AmountCents);
+        long? ExpectedAmount(Transaction t) => t.ScheduledItemId is Guid key && scheduledAmounts.TryGetValue(key, out var amount)
+            ? (t.AmountCents < 0 ? -amount : amount)
+            : null;
 
         return ordered.Select((t, i) => new TransactionView(
             t.Id, t.AccountId, t.Date, t.AmountCents, t.PayeeId, PayeeName(t.PayeeId), t.CategoryId, CategoryName(t.CategoryId),
             t.Memo, t.State, t.NeedsApproval, t.IsIncome, t.IsStartingBalance, t.TransferAccountId,
             linesByParent[t.Id].OrderBy(l => l.CreatedAt).ThenBy(l => l.Id).Select(l => new SplitView(l.Id, l.CategoryId, CategoryName(l.CategoryId), l.AmountCents, l.Memo)).ToList(),
-            running[i])).ToList();
+            running[i], t.ScheduledItemId, t.ScheduledDate, ExpectedAmount(t))).ToList();
     }
 
     private static DateOnly? ParseDate(string? text, string name)

@@ -15,7 +15,8 @@ public sealed class Allocation
     public long AmountCents { get; set; }
 }
 
-public enum NeedKind { Weekly, Monthly }
+/// <summary>Weekly and Monthly are <see cref="Need"/> rows; Bill is reported for a category paid by a scheduled bill and is never stored here.</summary>
+public enum NeedKind { Weekly, Monthly, Bill }
 
 /// <summary>A weekly or monthly "Needed" amount on a leaf category. At most one per category.</summary>
 public sealed class Need

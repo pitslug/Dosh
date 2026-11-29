@@ -1,5 +1,6 @@
 using Budgeting.Api.Accounts;
 using Budgeting.Api.Data;
+using Budgeting.Api.Scheduled;
 using Budgeting.Api.Transactions;
 using Microsoft.EntityFrameworkCore;
 
@@ -58,6 +59,8 @@ public static class CategoryRules
             throw ApiProblem.Conflict($"{parent.Name} already has transactions or allocations, so it cannot hold line items.");
         if (await db.Set<Need>().AnyAsync(n => n.CategoryId == parent.Id))
             throw ApiProblem.Conflict($"{parent.Name} has a Needed amount. Remove it before adding line items.");
+        if (await ScheduledRules.HasBillAsync(db, parent.Id))
+            throw ApiProblem.Conflict($"{parent.Name} has a bill. Move the bill to another category before adding line items.");
     }
 }
 
