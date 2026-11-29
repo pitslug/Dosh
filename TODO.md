@@ -32,3 +32,5 @@ Open items found during the build that were not fixed in the slice that found th
 - Fund underfunded on a past month uses that month's Unallocated, which can push later months negative; two requests at once can both spend the same Unallocated. `src/Api/Budget/BudgetService.cs:49`.
 - Matching issues queries per row, so a large import is slow. Batch them. `src/Api/Scheduled/OccurrenceMatcher.cs`, `src/Api/Ingest/IngestFeature.cs`.
 - Funded ahead uses paid-through as at the end of the current month, not today, so payments dated later this month count as made. `src/Api/Budget/BudgetComputation.cs:57`.
+- A loan's next repayment date is not range-checked. `src/Api/Accounts/AccountService.cs:155`.
+- No database unique index on (scheduled item, occurrence date), so two concurrent requests could both settle one occurrence. `src/Api/Scheduled`.
