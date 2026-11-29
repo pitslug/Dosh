@@ -1,0 +1,86 @@
+# Example deployment behind Traefik, with secrets as files.
+# Variables come from the stack's .env: DATADIR, SECRETSDIR, DOMAINNAME, TZ, PUID, PGID, DOSH_PORT.
+# The app has its own sign-in (password and OIDC), so it does not need a forward-auth middleware in front.
+
+services:
+
+# Dosh - household budgeting
+  dosh:
+    container_name: dosh
+    image: ghcr.io/pitslug/dosh
+    restart: always
+    security_opt:
+      - no-new-privileges:true
+    user: "$PUID:$PGID"                         # the image has no PUID/PGID handling; run it as this user directly
+    networks:
+      - docker_net
+    ports:
+      - "$DOSH_PORT:8080"
+    volumes:
+      - $DATADIR/dosh/config:/config            # sign-in keys; must be writable by PUID
+    secrets:
+      - dosh_db_password
+      - dosh_oidc_client_secret
+    environment:
+      TZ: $TZ
+      APP_NAME: Dosh
+      DB_HOST: dosh-db
+      DB_NAME: dosh
+      DB_USER: dosh
+      DB_PASSWORD_FILE: /run/secrets/dosh_db_password
+      AUTH_PASSWORD_ENABLED: "true"             # set to "false" once single sign-on works
+      OIDC_ISSUER: https://auth.$DOMAINNAME
+      OIDC_CLIENT_ID: $DOSH_OIDC_CLIENT_ID
+      OIDC_CLIENT_SECRET_FILE: /run/secrets/dosh_oidc_client_secret
+      OIDC_LABEL: Single sign-on
+      OIDC_AUTO_CREATE: "true"                  # anyone the provider lets use this client gets an account: restrict the client to a group at the provider
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:8080/api/health"]
+      interval: 1m
+      timeout: 10s
+      retries: 2
+      start_period: 30s
+    depends_on:
+      dosh-db:
+        condition: service_healthy
+    labels:
+      - "traefik.enable=true"
+      ## HTTP Routers
+      - "traefik.http.routers.dosh-rtr.entrypoints=websecure"
+      - "traefik.http.routers.dosh-rtr.rule=Host(`dosh.$DOMAINNAME`)"
+      ## Middlewares
+      - "traefik.http.routers.dosh-rtr.middlewares=chain-no-auth@file"
+      ## HTTP Services
+      - "traefik.http.routers.dosh-rtr.service=dosh-svc"
+      - "traefik.http.services.dosh-svc.loadbalancer.server.port=8080"
+
+# Dosh DB - Postgres for Dosh
+  dosh-db:
+    container_name: dosh-db
+    image: postgres:17                          # pinned: database
+    restart: always
+    security_opt:
+      - no-new-privileges:true
+    networks:
+      - docker_net
+    volumes:
+      - $DATADIR/dosh/db:/var/lib/postgresql/data
+    secrets:
+      - dosh_db_password
+    environment:
+      TZ: $TZ
+      POSTGRES_DB: dosh
+      POSTGRES_USER: dosh
+      POSTGRES_PASSWORD_FILE: /run/secrets/dosh_db_password
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U dosh -d dosh"]
+      interval: 1m
+      timeout: 10s
+      retries: 2
+      start_period: 30s
+
+secrets:
+  dosh_db_password:
+    file: $SECRETSDIR/dosh_db_password
+  dosh_oidc_client_secret:
+    file: $SECRETSDIR/dosh_oidc_client_secret

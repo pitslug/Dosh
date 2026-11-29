@@ -1,0 +1,150 @@
+using Budgeting.Api.Categories;
+using Budgeting.Api.Scheduled;
+using Budgeting.Engine;
+using Budgeting.Engine.BudgetMaths;
+using Budgeting.Engine.Needs;
+using Budgeting.Engine.Scheduling;
+using EngineNeed = Budgeting.Engine.Needs.Need;
+using Category = Budgeting.Api.Categories.Category;
+using CategoryKind = Budgeting.Api.Categories.CategoryKind;
+
+namespace Budgeting.Api.Budget;
+
+/// <summary>Shapes one engine run into the budget month response of SPEC 4.6.</summary>
+public static class BudgetMonthShaper
+{
+    public static BudgetMonthView Shape(BudgetComputation c, Scale scale, BudgetMode mode)
+    {
+        var s = c.Snapshot;
+        var month = c.Month;
+        // The Now figure at the week, fortnight or year scale is for the period holding today when today is in the
+        // month being viewed, otherwise the period holding the month's first day.
+        var reference = month.Contains(s.Today) ? s.Today : month.First;
+
+        var leafFigures = c.Leaves.ToDictionary(id => id, id => LeafFigures(c, id, scale, reference));
+        var parentOf = s.Categories.ToDictionary(cat => cat.Id, cat => cat.ParentId ?? cat.GroupId);
+        var rolled = CategoryRollup.Rollup(c.Leaves.Select(c.Row), parentOf);
+
+        FiguresView Combined(Guid id, IReadOnlyList<Guid> leafIds)
+        {
+            var money = rolled.GetValueOrDefault(id) ?? CategoryMonth.Empty(id);
+            var parts = leafIds.Select(l => leafFigures[l]).ToList();
+            var weeks = parts.Where(p => p.FundedWeeks is not null).Select(p => p.FundedWeeks).Min();
+            return new FiguresView(
+                parts.Sum(p => p.NeededCents), parts.Sum(p => p.MonthNeededCents), parts.Sum(p => p.PlanCents),
+                money.Allocated.Cents, money.Activity.Cents, money.Available.Cents, parts.Sum(p => p.UnderfundedCents),
+                money.CashOverspent.Cents, money.CreditOverspent.Cents, weeks,
+                parts.Count == 0 ? BudgetStatus.Covered : parts.Max(p => p.Status));
+        }
+
+        BudgetCategoryView Node(Category cat)
+        {
+            var items = BudgetOrder.Items(s, cat.Id).Select(Node).ToList();
+            if (items.Count > 0)
+            {
+                var leafIds = BudgetOrder.Items(s, cat.Id).Select(i => i.Id).ToList();
+                return new BudgetCategoryView(cat.Id, cat.Name, cat.Kind, cat.IsHidden, null, null, null, Combined(cat.Id, leafIds), items);
+            }
+            var (need, dueDate, bill) = NeedDetails(c, cat.Id);
+            return new BudgetCategoryView(cat.Id, cat.Name, cat.Kind, cat.IsHidden, need, dueDate, bill, leafFigures[cat.Id], []);
+        }
+
+        var groups = BudgetOrder.Groups(s).Select(g =>
+        {
+            var top = BudgetOrder.TopLevel(s, g.Id).ToList();
+            var leafIds = top.SelectMany(t => s.IsLeaf(t.Id) ? [t.Id] : BudgetOrder.Items(s, t.Id).Select(i => i.Id)).ToList();
+            return new BudgetGroupView(g.Id, g.Name, Combined(g.Id, leafIds), top.Select(Node).ToList());
+        }).ToList();
+
+        var pays = s.ActivePays
+            .Select(p => new PayView(p.Id, p.Name, p.AmountCents, ScheduledRules.NextDue(p, s.Settlements, s.Today)))
+            .OrderBy(p => p.NextDate ?? DateOnly.MaxValue).ThenBy(p => p.Name, StringComparer.OrdinalIgnoreCase)
+            .ToList();
+        var planPay = s.ActivePays.Aggregate(Money.Zero, (sum, p) => sum + new Pay(Money.FromCents(p.AmountCents), ScheduleMapping.ToEngine(p)).PlanFigure(scale));
+
+        var r = c.MonthResult;
+        return new BudgetMonthView(
+            month.ToString(),
+            scale,
+            mode,
+            r.Unallocated.Cents,
+            r.Income.Cents,
+            r.FutureDraw.Cents,
+            r.CashOverspent.Cents,
+            c.Row(BudgetCalculator.UncategorisedId).Available.Cents,
+            planPay.Cents,
+            leafFigures.Values.Sum(f => f.PlanCents),
+            new FundedAheadView(c.OverallFundedAhead.Weeks, c.OverallFundedAhead.CoveredThrough),
+            Weekdays.CountInMonth(month, s.Weekday),
+            s.Weekday,
+            WeeksToPay(pays, s.Today, s.Weekday),
+            pays,
+            groups);
+    }
+
+    private static FiguresView LeafFigures(BudgetComputation c, Guid id, Scale scale, DateOnly reference)
+    {
+        var row = c.Row(id);
+        long needed = 0, monthNeeded = 0, plan = 0, underfunded = 0;
+        if (c.Needs.GetValueOrDefault(id) is { } need)
+        {
+            var settledEarlier = c.Snapshot.SettledEarlier(id, c.Month);
+            var month = need.NeededForMonth(c.Month, c.Weekday, row.Carry, settledEarlier);
+            monthNeeded = month.Cents;
+            needed = need.NowFigure(scale, reference, c.Weekday, row.Carry, settledEarlier).Cents;
+            plan = need.PlanFigure(scale).Cents;
+            underfunded = EngineNeed.Underfunded(month, row.Allocated).Cents;
+        }
+        var status = row.Available.IsNegative ? BudgetStatus.Overspent
+            : underfunded > 0 ? BudgetStatus.Short
+            : BudgetStatus.Covered;
+        return new FiguresView(
+            needed, monthNeeded, plan, row.Allocated.Cents, row.Activity.Cents, row.Available.Cents, underfunded,
+            row.CashOverspent.Cents, row.CreditOverspent.Cents,
+            c.FundedWeeks.TryGetValue(id, out var weeks) ? weeks : null, status);
+    }
+
+    private static (NeedView? Need, DateOnly? DueDate, BillView? Bill) NeedDetails(BudgetComputation c, Guid categoryId)
+    {
+        var s = c.Snapshot;
+        var row = s.NeedRows.FirstOrDefault(n => n.CategoryId == categoryId);
+        if (row is not null) return (new NeedView(row.Kind, row.AmountCents), null, null);
+        if (!s.BillByCategory.TryGetValue(categoryId, out var item)) return (null, null, null);
+
+        var dueDate = c.Needs.GetValueOrDefault(categoryId) is BillNeed bill ? bill.NextUnpaid(c.Month) : null;
+        var billView = new BillView(item.Id, item.AmountCents, ScheduledRules.NextDue(item, s.Settlements, s.Today), s.Settlements.LatestSettled(item.Id, c.Month.Last));
+        return (new NeedView(NeedKind.Bill, item.AmountCents, item.Id), dueDate, billView);
+    }
+
+    /// <summary>The next pay on or after today among the largest pays (ties: earliest), and the nominated weekdays until the day before it.</summary>
+    private static WeeksToPayView? WeeksToPay(IReadOnlyList<PayView> pays, DateOnly today, DayOfWeek weekday)
+    {
+        var next = pays.Where(p => p.NextDate is not null)
+            .OrderByDescending(p => p.AmountCents).ThenBy(p => p.NextDate)
+            .FirstOrDefault();
+        if (next?.NextDate is not { } date) return null;
+        var weeks = date > today ? Weekdays.CountInRange(today, date.AddDays(-1), weekday) : 0;
+        return new WeeksToPayView(next.Name, date, weeks);
+    }
+}
+
+/// <summary>The budget's display order: groups, then their categories, then line items, each by sort order then name.</summary>
+public static class BudgetOrder
+{
+    public static IEnumerable<CategoryGroup> Groups(BudgetSnapshot s) =>
+        s.Groups.OrderBy(g => g.SortOrder).ThenBy(g => g.Name, StringComparer.OrdinalIgnoreCase);
+
+    public static IEnumerable<Category> TopLevel(BudgetSnapshot s, Guid groupId) =>
+        Ordered(s.Categories.Where(c => c.GroupId == groupId && c.ParentId is null));
+
+    public static IEnumerable<Category> Items(BudgetSnapshot s, Guid parentId) => Ordered(s.Children[parentId]);
+
+    /// <summary>Leaf categories in display order, each with whether it is hidden itself or under a hidden category.</summary>
+    public static IEnumerable<(Category Leaf, bool Hidden)> Leaves(BudgetSnapshot s) =>
+        Groups(s).SelectMany(g => TopLevel(s, g.Id)).SelectMany(top => s.IsLeaf(top.Id)
+            ? [(top, top.IsHidden)]
+            : Items(s, top.Id).Select(i => (i, top.IsHidden || i.IsHidden)));
+
+    private static IEnumerable<Category> Ordered(IEnumerable<Category> categories) =>
+        categories.OrderBy(c => c.SortOrder).ThenBy(c => c.Name, StringComparer.OrdinalIgnoreCase);
+}

@@ -1,0 +1,116 @@
+using Budgeting.Api.Accounts;
+using Budgeting.Api.Data;
+using Budgeting.Api.Scheduled;
+using Budgeting.Api.Transactions;
+using Microsoft.EntityFrameworkCore;
+
+namespace Budgeting.Api.Categories;
+
+/// <summary>The rules about where money and line items may go in the category tree.</summary>
+public static class CategoryRules
+{
+    /// <summary>
+    /// Money is allocated and spent only on leaves. Returns the category, or refuses one that is missing or
+    /// that holds line items.
+    /// </summary>
+    public static async Task<Category> RequireLeafAsync(AppDbContext db, Guid categoryId)
+    {
+        var category = await db.Set<Category>().FindAsync(categoryId)
+            ?? throw ApiProblem.BadInput($"There is no category with id {categoryId}.");
+        if (await HasItemsAsync(db, categoryId))
+            throw ApiProblem.BadInput($"{category.Name} holds line items. Choose one of its line items instead.");
+        return category;
+    }
+
+    /// <summary>
+    /// Card spending is credit activity on a normal category. A payment category on a card row is input the
+    /// budget engine refuses (SPEC 2.4), so it is never saved.
+    /// </summary>
+    public static bool CanBeUsedOn(Category category, AccountGroup accountGroup) =>
+        accountGroup != AccountGroup.Credit || category.Kind == CategoryKind.Normal;
+
+    public static void RequireUsableOn(Category category, AccountGroup accountGroup)
+    {
+        if (!CanBeUsedOn(category, accountGroup))
+            throw ApiProblem.BadInput($"{category.Name} is a payment category. Spending on a card must use a normal category.");
+    }
+
+    public static Task<bool> HasItemsAsync(AppDbContext db, Guid categoryId) =>
+        db.Set<Category>().AnyAsync(c => c.ParentId == categoryId);
+
+    /// <summary>Counts split lines too, since they carry categories.</summary>
+    public static Task<bool> HasTransactionsAsync(AppDbContext db, Guid categoryId) =>
+        db.Set<Transaction>().AnyAsync(t => t.CategoryId == categoryId);
+
+    public static Task<bool> HasAllocationsAsync(AppDbContext db, Guid categoryId) =>
+        db.Set<Allocation>().AnyAsync(a => a.CategoryId == categoryId);
+
+    /// <summary>
+    /// A category can take line items only if it is a normal, top-level category with no money and no need
+    /// of its own; otherwise the money would be stranded on a category that is no longer a leaf.
+    /// </summary>
+    public static async Task RequireCanHoldItemsAsync(AppDbContext db, Category parent)
+    {
+        if (parent.ParentId is not null)
+            throw ApiProblem.BadInput($"{parent.Name} is already a line item. Categories nest one level only.");
+        if (parent.Kind != CategoryKind.Normal)
+            throw ApiProblem.Conflict($"{parent.Name} is a payment category, so it cannot hold line items.");
+        if (await HasTransactionsAsync(db, parent.Id) || await HasAllocationsAsync(db, parent.Id))
+            throw ApiProblem.Conflict($"{parent.Name} already has transactions or allocations, so it cannot hold line items.");
+        if (await db.Set<Need>().AnyAsync(n => n.CategoryId == parent.Id))
+            throw ApiProblem.Conflict($"{parent.Name} has a Needed amount. Remove it before adding line items.");
+        if (await ScheduledRules.HasBillAsync(db, parent.Id))
+            throw ApiProblem.Conflict($"{parent.Name} has a bill. Move the bill to another category before adding line items.");
+    }
+}
+
+/// <summary>
+/// The system-owned category every card and loan pays from. It is created with the account and cannot be
+/// deleted or hidden while the account exists (and accounts with history are never deleted).
+/// </summary>
+public static class PaymentCategories
+{
+    public const string CardGroupName = "Credit card payments";
+    public const string LoanGroupName = "Loan repayments";
+
+    public static CategoryKind? KindFor(AccountGroup group) => group switch
+    {
+        AccountGroup.Credit => CategoryKind.CardPayment,
+        AccountGroup.Loan => CategoryKind.LoanPayment,
+        _ => null,
+    };
+
+    /// <summary>Adds the payment category for a card or loan to the unit of work and links the account to it.</summary>
+    public static async Task CreateForAsync(AppDbContext db, Account account)
+    {
+        var kind = KindFor(account.Group) ?? throw new InvalidOperationException($"{account.Group} accounts have no payment category.");
+        var groupName = kind == CategoryKind.CardPayment ? CardGroupName : LoanGroupName;
+        var group = db.Set<CategoryGroup>().Local.FirstOrDefault(g => g.Name == groupName)
+            ?? await db.Set<CategoryGroup>().FirstOrDefaultAsync(g => g.Name == groupName);
+        if (group is null)
+        {
+            var nextGroupOrder = await db.Set<CategoryGroup>().MaxAsync(g => (int?)g.SortOrder) ?? -1;
+            group = new CategoryGroup { Name = groupName, SortOrder = nextGroupOrder + 1 };
+            db.Add(group);
+        }
+
+        var nextOrder = await db.Set<Category>().Where(c => c.GroupId == group.Id).MaxAsync(c => (int?)c.SortOrder) ?? -1;
+        var category = new Category { GroupId = group.Id, Name = account.Name, Kind = kind, SortOrder = nextOrder + 1 };
+        db.Add(category);
+        account.PaymentCategoryId = category.Id;
+    }
+
+    /// <summary>Removes a payment category when its account changes to a group that has none.</summary>
+    public static async Task RemoveForAsync(AppDbContext db, Account account)
+    {
+        if (account.PaymentCategoryId is not Guid id) return;
+        if (await CategoryRules.HasTransactionsAsync(db, id) || await CategoryRules.HasAllocationsAsync(db, id))
+            throw ApiProblem.Conflict($"The payment category for {account.Name} has money in the budget, so the account's kind cannot change.");
+        var category = await db.Set<Category>().FindAsync(id);
+        account.PaymentCategoryId = null;
+        if (category is not null) db.Remove(category);
+    }
+
+    public static Task<bool> HasAccountAsync(AppDbContext db, Guid categoryId) =>
+        db.Set<Account>().AnyAsync(a => a.PaymentCategoryId == categoryId);
+}

@@ -1,0 +1,218 @@
+using Budgeting.Api.Accounts;
+using Budgeting.Api.Data;
+using Budgeting.Api.Payees;
+using Budgeting.Api.Scheduled;
+using Microsoft.EntityFrameworkCore;
+
+namespace Budgeting.Api.Categories;
+
+/// <summary>A category's need. For a bill, <see cref="ScheduledItemId"/> is the bill and the amount is each occurrence's.</summary>
+public sealed record NeedView(NeedKind Kind, long AmountCents, Guid? ScheduledItemId = null);
+
+public sealed record CategoryNode(
+    Guid Id, string Name, CategoryKind Kind, int SortOrder, bool IsHidden, NeedView? Need, IReadOnlyList<CategoryNode> Items);
+
+public sealed record CategoryGroupTree(Guid Id, string Name, int SortOrder, IReadOnlyList<CategoryNode> Categories);
+
+public sealed record CategoryGroupView(Guid Id, string Name, int SortOrder);
+
+public sealed record CategoryView(
+    Guid Id, Guid GroupId, Guid? ParentId, string Name, CategoryKind Kind, int SortOrder, bool IsHidden, NeedView? Need);
+
+public sealed record CategoryGroupInput(string? Name, int? SortOrder);
+
+public sealed record CreateCategoryInput(Guid? GroupId, Guid? ParentId, string? Name, int? SortOrder);
+
+public sealed record PatchCategoryInput(Guid? GroupId, Guid? ParentId, string? Name, int? SortOrder, bool? IsHidden);
+
+public sealed record NeedInput(NeedKind? Kind, long? AmountCents);
+
+public sealed class CategoryService(AppDbContext db)
+{
+    public async Task<List<CategoryGroupTree>> TreeAsync()
+    {
+        var groups = await db.Set<CategoryGroup>().ToListAsync();
+        var categories = await db.Set<Category>().ToListAsync();
+        var needs = await NeedsAsync(null);
+        var itemsByParent = categories.Where(c => c.ParentId is not null).ToLookup(c => c.ParentId!.Value);
+
+        CategoryNode Node(Category c, bool withItems) => new(
+            c.Id, c.Name, c.Kind, c.SortOrder, c.IsHidden, needs.GetValueOrDefault(c.Id),
+            withItems ? Ordered(itemsByParent[c.Id]).Select(i => Node(i, false)).ToList() : []);
+
+        return groups
+            .OrderBy(g => g.SortOrder).ThenBy(g => g.Name, StringComparer.OrdinalIgnoreCase)
+            .Select(g => new CategoryGroupTree(g.Id, g.Name, g.SortOrder,
+                Ordered(categories.Where(c => c.GroupId == g.Id && c.ParentId is null)).Select(c => Node(c, true)).ToList()))
+            .ToList();
+    }
+
+    public async Task<CategoryGroupView> CreateGroupAsync(CategoryGroupInput input)
+    {
+        var name = RequireName(input.Name);
+        var sortOrder = input.SortOrder ?? (await db.Set<CategoryGroup>().MaxAsync(g => (int?)g.SortOrder) ?? -1) + 1;
+        var group = new CategoryGroup { Name = name, SortOrder = sortOrder };
+        db.Add(group);
+        await db.SaveChangesAsync();
+        return new CategoryGroupView(group.Id, group.Name, group.SortOrder);
+    }
+
+    public async Task<CategoryGroupView> UpdateGroupAsync(Guid id, CategoryGroupInput input)
+    {
+        var group = await db.Set<CategoryGroup>().FindAsync(id) ?? throw ApiProblem.NotFound($"There is no category group with id {id}.");
+        if (input.Name is not null) group.Name = RequireName(input.Name);
+        if (input.SortOrder is int sortOrder) group.SortOrder = sortOrder;
+        await db.SaveChangesAsync();
+        return new CategoryGroupView(group.Id, group.Name, group.SortOrder);
+    }
+
+    public async Task<CategoryView> CreateAsync(CreateCategoryInput input)
+    {
+        var groupId = input.GroupId ?? throw ApiProblem.BadInput("groupId is required.");
+        await RequireGroupAsync(groupId);
+        var name = RequireName(input.Name);
+        if (input.ParentId is Guid parentId)
+        {
+            var parent = await db.Set<Category>().FindAsync(parentId) ?? throw ApiProblem.BadInput($"There is no category with id {parentId}.");
+            await CategoryRules.RequireCanHoldItemsAsync(db, parent);
+            if (parent.GroupId != groupId) throw ApiProblem.BadInput("A line item must be in the same group as the category that holds it.");
+        }
+
+        var sortOrder = input.SortOrder
+            ?? (await db.Set<Category>().Where(c => c.GroupId == groupId && c.ParentId == input.ParentId).MaxAsync(c => (int?)c.SortOrder) ?? -1) + 1;
+        var category = new Category { GroupId = groupId, ParentId = input.ParentId, Name = name, Kind = CategoryKind.Normal, SortOrder = sortOrder };
+        db.Add(category);
+        await db.SaveChangesAsync();
+        return await ViewAsync(category);
+    }
+
+    public async Task<CategoryView> UpdateAsync(Guid id, PatchBody<PatchCategoryInput> patch)
+    {
+        var category = await FindAsync(id);
+        var input = patch.Value;
+
+        if (patch.Has("name")) category.Name = RequireName(input.Name);
+        if (patch.Has("sortOrder")) category.SortOrder = input.SortOrder ?? throw ApiProblem.BadInput("sortOrder cannot be empty.");
+        if (patch.Has("isHidden"))
+        {
+            var hide = input.IsHidden ?? throw ApiProblem.BadInput("isHidden cannot be empty.");
+            if (hide && category.Kind != CategoryKind.Normal && await PaymentCategories.HasAccountAsync(db, id))
+                throw ApiProblem.Conflict($"{category.Name} is the payment category of an account, so it cannot be hidden while the account exists.");
+            category.IsHidden = hide;
+        }
+        if (patch.Has("parentId") || patch.Has("groupId")) await MoveAsync(category, patch);
+
+        await db.SaveChangesAsync();
+        return await ViewAsync(category);
+    }
+
+    public async Task DeleteAsync(Guid id)
+    {
+        var category = await FindAsync(id);
+        if (category.Kind != CategoryKind.Normal && await PaymentCategories.HasAccountAsync(db, id))
+            throw ApiProblem.Conflict($"{category.Name} is the payment category of an account, so it cannot be deleted while the account exists.");
+        if (await CategoryRules.HasItemsAsync(db, id))
+            throw ApiProblem.Conflict($"{category.Name} holds line items. Delete or move them first.");
+        if (await CategoryRules.HasTransactionsAsync(db, id))
+            throw ApiProblem.Conflict($"{category.Name} has transactions. Move them to another category first.");
+        if (await CategoryRules.HasAllocationsAsync(db, id))
+            throw ApiProblem.Conflict($"{category.Name} has money allocated in the budget, so it cannot be deleted.");
+        if (await ScheduledRules.HasBillAsync(db, id))
+            throw ApiProblem.Conflict($"{category.Name} has a bill. Delete the bill or move it to another category first.");
+
+        foreach (var payee in await db.Set<Payee>().Where(p => p.LastCategoryId == id).ToListAsync()) payee.LastCategoryId = null;
+        var need = await db.Set<Need>().FirstOrDefaultAsync(n => n.CategoryId == id);
+        if (need is not null) db.Remove(need);
+        db.Remove(category);
+        await db.SaveChangesAsync();
+    }
+
+    /// <summary>Sets or (with a null body) removes the category's Needed amount. A category has at most one.</summary>
+    public async Task SetNeedAsync(Guid id, NeedInput? input)
+    {
+        var category = await FindAsync(id);
+        var need = await db.Set<Need>().FirstOrDefaultAsync(n => n.CategoryId == id);
+        if (input is null)
+        {
+            if (need is not null) db.Remove(need);
+            await db.SaveChangesAsync();
+            return;
+        }
+
+        var kind = input.Kind ?? throw ApiProblem.BadInput("kind is required: weekly or monthly.");
+        if (kind == NeedKind.Bill) throw ApiProblem.BadInput("A bill need comes from a scheduled bill. Add one under scheduled items.");
+        if (await ScheduledRules.HasBillAsync(db, id))
+            throw ApiProblem.Conflict($"{category.Name} has a bill, which is its need. A category has one need.");
+        var amount = input.AmountCents ?? throw ApiProblem.BadInput("amountCents is required.");
+        if (amount < 0) throw ApiProblem.BadInput("A Needed amount cannot be negative.");
+        if (await CategoryRules.HasItemsAsync(db, id))
+            throw ApiProblem.Conflict($"{category.Name} holds line items. Set Needed amounts on its line items instead.");
+
+        if (need is null)
+        {
+            need = new Need { CategoryId = id };
+            db.Add(need);
+        }
+        need.Kind = kind;
+        need.AmountCents = amount;
+        await db.SaveChangesAsync();
+    }
+
+    /// <summary>Moves a category to another group, under a category, or back to the top level.</summary>
+    private async Task MoveAsync(Category category, PatchBody<PatchCategoryInput> patch)
+    {
+        var parentId = patch.Has("parentId") ? patch.Value.ParentId : category.ParentId;
+        var groupId = patch.Has("groupId") ? patch.Value.GroupId ?? throw ApiProblem.BadInput("groupId cannot be empty.") : category.GroupId;
+
+        if (parentId is Guid newParentId)
+        {
+            if (newParentId == category.Id) throw ApiProblem.BadInput("A category cannot hold itself.");
+            if (category.Kind != CategoryKind.Normal) throw ApiProblem.Conflict($"{category.Name} is a payment category, so it cannot be a line item.");
+            if (await CategoryRules.HasItemsAsync(db, category.Id))
+                throw ApiProblem.Conflict($"{category.Name} holds line items of its own, so it cannot become a line item.");
+            var parent = await db.Set<Category>().FindAsync(newParentId) ?? throw ApiProblem.BadInput($"There is no category with id {newParentId}.");
+            if (parent.Id != category.ParentId) await CategoryRules.RequireCanHoldItemsAsync(db, parent);
+            if (patch.Has("groupId") && groupId != parent.GroupId)
+                throw ApiProblem.BadInput("A line item must be in the same group as the category that holds it.");
+            groupId = parent.GroupId;
+        }
+
+        await RequireGroupAsync(groupId);
+        category.ParentId = parentId;
+        category.GroupId = groupId;
+        foreach (var item in await db.Set<Category>().Where(c => c.ParentId == category.Id).ToListAsync()) item.GroupId = groupId;
+    }
+
+    private async Task<Category> FindAsync(Guid id) =>
+        await db.Set<Category>().FindAsync(id) ?? throw ApiProblem.NotFound($"There is no category with id {id}.");
+
+    private async Task RequireGroupAsync(Guid groupId)
+    {
+        if (!await db.Set<CategoryGroup>().AnyAsync(g => g.Id == groupId))
+            throw ApiProblem.BadInput($"There is no category group with id {groupId}.");
+    }
+
+    private async Task<CategoryView> ViewAsync(Category c)
+    {
+        var need = (await NeedsAsync(c.Id)).GetValueOrDefault(c.Id);
+        return new CategoryView(c.Id, c.GroupId, c.ParentId, c.Name, c.Kind, c.SortOrder, c.IsHidden, need);
+    }
+
+    /// <summary>Each category's need: its Need row or its bill (at most one of the two). All categories when the id is null.</summary>
+    private async Task<Dictionary<Guid, NeedView>> NeedsAsync(Guid? categoryId)
+    {
+        var needs = await db.Set<Need>().Where(n => categoryId == null || n.CategoryId == categoryId)
+            .ToDictionaryAsync(n => n.CategoryId, n => new NeedView(n.Kind, n.AmountCents));
+        var bills = await db.Set<ScheduledItem>()
+            .Where(s => s.Kind == ScheduledKind.Bill && s.CategoryId != null && (categoryId == null || s.CategoryId == categoryId))
+            .ToListAsync();
+        foreach (var bill in bills) needs.TryAdd(bill.CategoryId!.Value, new NeedView(NeedKind.Bill, bill.AmountCents, bill.Id));
+        return needs;
+    }
+
+    private static IEnumerable<Category> Ordered(IEnumerable<Category> categories) =>
+        categories.OrderBy(c => c.SortOrder).ThenBy(c => c.Name, StringComparer.OrdinalIgnoreCase);
+
+    private static string RequireName(string? name) =>
+        string.IsNullOrWhiteSpace(name) ? throw ApiProblem.BadInput("A name is required.") : FieldLimits.Check(name.Trim(), FieldLimits.Name, "name")!;
+}

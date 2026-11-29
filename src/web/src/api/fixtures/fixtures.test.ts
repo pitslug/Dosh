@@ -1,0 +1,118 @@
+import { describe, expect, it, vi } from 'vitest';
+import { createFixtureApi } from '.';
+
+function must<T>(v: T | undefined): T {
+  if (v === undefined) throw new Error('missing fixture row');
+  return v;
+}
+const signedIn = () => createFixtureApi({ signedIn: true });
+
+describe('fixture api', () => {
+  it('refuses data calls before sign-in and asks the app to redirect', async () => {
+    const onUnauthorised = vi.fn();
+    const api = createFixtureApi({ signedIn: false, onUnauthorised });
+    await expect(api.listAccounts()).rejects.toMatchObject({ status: 401 });
+    expect(onUnauthorised).toHaveBeenCalled();
+  });
+
+  it('derives the Everyday balance from its transactions, matching the mock-up', async () => {
+    const accounts = await signedIn().listAccounts();
+    const everyday = accounts.find((a) => a.id === 'everyday');
+    expect(everyday?.balanceCents).toBe(481240);
+    expect(everyday?.clearedBalanceCents).toBe(481240 - (-3460 - 6500 - 16730 - 1250 - 17130));
+  });
+
+  it('returns the register in the default order with the top row showing the balance', async () => {
+    const { transactions, expected } = await signedIn().getRegister('everyday', {});
+    expect(transactions[0]?.state).toBe('uncleared');
+    expect(transactions[0]?.runningBalanceCents).toBe(481240);
+    expect(transactions.at(-1)?.isStartingBalance).toBe(true);
+    // Bills and pay on Everyday that fall due in the next 31 days.
+    expect(expected.map((e) => `${e.kind}:${e.name}`).sort()).toEqual(['bill:Reelhouse', 'bill:Southern Mobile', 'bill:Wattle Broadband', 'pay:Alex', 'pay:Jordan']);
+  });
+
+  it('keeps the true running total when reconciled rows are filtered out', async () => {
+    const { transactions } = await signedIn().getRegister('everyday', { includeReconciled: false });
+    expect(transactions.some((t) => t.state === 'reconciled')).toBe(false);
+    expect(transactions[0]?.runningBalanceCents).toBe(481240);
+  });
+
+  it('will not clear a transaction that has no category, alone or in bulk', async () => {
+    const api = signedIn();
+    const { transactions } = await api.getRegister('everyday', {});
+    const nocat = must(transactions.find((t) => t.payeeName === 'EFTPOS 4471 Bayside News'));
+    await expect(api.updateTransaction(nocat.id, { state: 'cleared' })).rejects.toMatchObject({ status: 400 });
+    const reconciled = must(transactions.find((t) => t.state === 'reconciled'));
+    const evergas = must(transactions.find((t) => t.payeeName === 'Evergas'));
+    const result = await api.bulkTransactions({ ids: [nocat.id, reconciled.id, evergas.id], action: 'clear' });
+    expect(result).toEqual({ changed: 1, skippedReconciled: 1, skippedNoCategory: 1 });
+  });
+
+  it('reconciles when the bank agrees, locking every cleared row', async () => {
+    const api = signedIn();
+    const before = must((await api.listAccounts()).find((a) => a.id === 'everyday'));
+    const result = await api.reconcileAccount('everyday', { bankBalanceCents: before.clearedBalanceCents, addBalancingTransaction: false });
+    expect(result).toEqual({ reconciled: true, differenceCents: 0, lockedCount: 7 });
+  });
+
+  it('reports the difference and changes nothing when the bank disagrees', async () => {
+    const api = signedIn();
+    const before = must((await api.listAccounts()).find((a) => a.id === 'everyday'));
+    const result = await api.reconcileAccount('everyday', { bankBalanceCents: before.clearedBalanceCents + 500, addBalancingTransaction: false });
+    expect(result).toEqual({ reconciled: false, differenceCents: 500, lockedCount: 0 });
+  });
+
+  it('funds underfunded categories in list order until Unallocated runs out', async () => {
+    const api = signedIn();
+    const result = await api.fundUnderfunded('2026-12');
+    // Water needs 43.34 more, car registration 65.00, household 50.00: 158.34 against 342.00 unallocated.
+    expect(result.funded).toEqual([
+      { categoryId: 'water', amountCents: 4334 }, { categoryId: 'rego', amountCents: 6500 }, { categoryId: 'household', amountCents: 5000 },
+    ]);
+    expect(result.month.unallocatedCents).toBe(34200 - 15834);
+  });
+
+  it('offers remembered payees, prefix matches first', async () => {
+    const payees = await signedIn().searchPayees('har');
+    expect(payees[0]?.name).toBe('Harvest Lane Grocer');
+    expect(payees[0]?.lastCategoryId).toBe('groceries');
+  });
+
+  it('ingests idempotently and never brings back a deleted import', async () => {
+    const api = signedIn();
+    const batch = { source: 'test', transactions: [{ importId: 'test:1', date: '2026-12-10', amountCents: -500, payeeName: 'Corner Fruit Shop' }] };
+    const first = await api.ingest('everyday', batch);
+    expect(first.created).toBe(1);
+    expect((await api.ingest('everyday', batch)).results[0]?.status).toBe('duplicate');
+    await api.deleteTransaction(must(first.results[0]?.transactionId ?? undefined));
+    expect((await api.ingest('everyday', batch)).results[0]?.status).toBe('previouslyDeleted');
+  });
+
+  it('returns the server figures the budget page shows, with no second fetch needed', async () => {
+    const month = await signedIn().getBudget('2026-12', 'week', 'now');
+    const groceries = month.groups.flatMap((g) => g.categories).find((c) => c.id === 'groceries');
+    expect(groceries?.figures.neededCents).toBe(40000);
+    expect(groceries?.figures.monthNeededCents).toBe(160000);
+    expect(month.planPayCents).toBeGreaterThan(0);
+    expect(month.weeksToPay?.name).toBe('Alex');
+    expect(month.uncategorisedCents).toBe(-(16730 + 1250));
+  });
+
+  it('keeps valuations for tracking accounts only, and never deletes the last', async () => {
+    const api = signedIn();
+    const [only] = await api.listValuations('home');
+    await expect(api.deleteValuation(must(only).id)).rejects.toMatchObject({ status: 409 });
+    await api.addValuation('home', { date: '2026-12-01', amountCents: 79000000 });
+    expect(must((await api.listAccounts()).find((a) => a.id === 'home')).balanceCents).toBe(79000000);
+    await expect(api.listValuations('everyday')).rejects.toMatchObject({ status: 409 });
+  });
+
+  it('lists the latest spending, split lines included, newest first', async () => {
+    const rows = await signedIn().categoryTransactions('groceries', 5);
+    expect(rows.map((r) => r.amountCents)).toEqual([-3460, -21840, -18420]);
+  });
+
+  it('refuses to delete a category that holds money', async () => {
+    await expect(signedIn().deleteCategory('groceries')).rejects.toMatchObject({ status: 409 });
+  });
+});

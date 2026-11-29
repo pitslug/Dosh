@@ -1,0 +1,47 @@
+import { useRef } from 'react';
+import type { BudgetCategory } from '../../api/types';
+import { canAllocate } from '../../budget/logic';
+import { L } from '../../labels';
+import { centsToEntry, formatMoney } from '../../money';
+import type { Allocate } from './useAllocate';
+
+/**
+ * Click the allocated figure and type a sum: "+23.15" adds to it, "-10" takes
+ * away, a plain amount replaces it (brief 5.4). Enter or leaving the box saves;
+ * Escape cancels.
+ */
+export function AllocCell({ category, where, allocate }: { category: BudgetCategory; where: string; allocate: Allocate }) {
+  const key = `${where}:${category.id}`;
+  const done = useRef(false);
+  const amount = category.figures.allocatedCents;
+  // No write target means another month is loading: the figure is shown but cannot be changed.
+  if (!canAllocate(category) || !allocate.target) return <>{formatMoney(amount)}</>;
+
+  if (allocate.editing !== key) {
+    return (
+      <button type="button" className="edit" title="Click, then type +23.15 to add to it"
+        aria-label={`${L.allocated} for ${category.name}, ${formatMoney(amount)}. Click to change.`}
+        onClick={(e) => { e.stopPropagation(); done.current = false; allocate.setEditing(key); }}>
+        {formatMoney(amount)}
+      </button>
+    );
+  }
+  const finish = (value: string | null) => {
+    if (done.current) return;
+    done.current = true;
+    if (value === null) allocate.setEditing(null);
+    else allocate.commit(category, value);
+  };
+  return (
+    <input className="alloc" defaultValue={centsToEntry(amount)} inputMode="decimal" autoFocus
+      aria-label={`${L.allocated} for ${category.name}. Type +23.15 to add to it.`}
+      onFocus={(e) => e.currentTarget.select()}
+      onClick={(e) => e.stopPropagation()}
+      onKeyDown={(e) => {
+        e.stopPropagation();
+        if (e.key === 'Enter') finish(e.currentTarget.value);
+        else if (e.key === 'Escape') finish(null);
+      }}
+      onBlur={(e) => finish(e.currentTarget.value)} />
+  );
+}

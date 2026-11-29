@@ -1,0 +1,39 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "mockups",
+      "runtimeExecutable": "python",
+      "runtimeArgs": [
+        "-m",
+        "http.server",
+        "5173",
+        "--bind",
+        "127.0.0.1",
+        "--directory",
+        "mockups"
+      ],
+      "port": 5173
+    },
+    {
+      "name": "app",
+      "runtimeExecutable": "dotnet",
+      "runtimeArgs": [
+        "run",
+        "--no-launch-profile",
+        "--project",
+        "src/Api",
+        "--",
+        "--urls",
+        "http://localhost:5080",
+        "--DB_PROVIDER",
+        "sqlite",
+        "--DB_SQLITE",
+        "Data Source=../../.devdata/dev.db",
+        "--DATA_DIR",
+        "../../.devdata"
+      ],
+      "port": 5080
+    }
+  ]
+}

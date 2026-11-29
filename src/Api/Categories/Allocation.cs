@@ -1,0 +1,51 @@
+using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Metadata.Builders;
+
+namespace Budgeting.Api.Categories;
+
+/// <summary>Money allocated to a leaf category in a month. No endpoint yet; the budget package adds it.</summary>
+public sealed class Allocation
+{
+    public Guid Id { get; set; } = Guid.NewGuid();
+
+    /// <summary>The month as yyyymm, for example 202612.</summary>
+    public int Month { get; set; }
+
+    public Guid CategoryId { get; set; }
+    public long AmountCents { get; set; }
+}
+
+/// <summary>Weekly and Monthly are <see cref="Need"/> rows; Bill is reported for a category paid by a scheduled bill and is never stored here.</summary>
+public enum NeedKind { Weekly, Monthly, Bill }
+
+/// <summary>A weekly or monthly "Needed" amount on a leaf category. At most one per category.</summary>
+public sealed class Need
+{
+    public Guid Id { get; set; } = Guid.NewGuid();
+    public Guid CategoryId { get; set; }
+    public NeedKind Kind { get; set; }
+    public long AmountCents { get; set; }
+}
+
+public sealed class AllocationConfiguration : IEntityTypeConfiguration<Allocation>
+{
+    public void Configure(EntityTypeBuilder<Allocation> builder)
+    {
+        builder.ToTable("Allocations");
+        builder.HasKey(a => a.Id);
+        builder.HasIndex(a => new { a.Month, a.CategoryId }).IsUnique();
+        builder.HasOne<Category>().WithMany().HasForeignKey(a => a.CategoryId).OnDelete(DeleteBehavior.Restrict);
+    }
+}
+
+public sealed class NeedConfiguration : IEntityTypeConfiguration<Need>
+{
+    public void Configure(EntityTypeBuilder<Need> builder)
+    {
+        builder.ToTable("Needs");
+        builder.HasKey(n => n.Id);
+        builder.HasIndex(n => n.CategoryId).IsUnique();
+        builder.Property(n => n.Kind).HasConversion<string>().HasMaxLength(20);
+        builder.HasOne<Category>().WithMany().HasForeignKey(n => n.CategoryId).OnDelete(DeleteBehavior.Cascade);
+    }
+}

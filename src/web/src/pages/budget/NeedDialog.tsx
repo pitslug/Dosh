@@ -1,0 +1,130 @@
+import { useState, type FormEvent } from 'react';
+import { api, errorText } from '../../api';
+import type { BudgetCategory, ScheduledItem, ScheduledItemRequest } from '../../api/types';
+import { blankScheduleForm, describeSchedule, formFromSchedule, scheduleFromForm, type ScheduleForm } from '../../budget/schedule';
+import { today } from '../../clock';
+import { dayText, toIso } from '../../dates';
+import { L } from '../../labels';
+import { centsToEntry, parseAmountEntry } from '../../money';
+import { useAccounts, useInvalidatePlan, useScheduledItems } from '../../queries';
+import { Dialog } from '../../ui/Dialog';
+import { useToast } from '../../ui/Toast';
+import { Field, ScheduleFields } from './ScheduleFields';
+
+type Kind = 'none' | 'weekly' | 'monthly' | 'bill';
+
+const KIND_TEXT: Record<Kind, string> = { none: 'Nothing', weekly: 'An amount each week', monthly: 'An amount each month', bill: 'A bill' };
+
+/**
+ * "Set what this needs" for a leaf category: nothing, a weekly or monthly
+ * amount, or a bill with its schedule. A category has one need, so switching
+ * kinds removes the old one first (the server refuses a second).
+ */
+export function NeedDialog({ category: c, onClose }: { category: BudgetCategory; onClose: () => void }) {
+  const { data: items = [] } = useScheduledItems();
+  const { data: accounts = [] } = useAccounts();
+  const bill: ScheduledItem | undefined = c.need?.kind === 'bill' ? items.find((i) => i.id === c.need?.scheduledItemId) : undefined;
+  const start = toIso(today());
+  const [kind, setKind] = useState<Kind>(c.need?.kind ?? 'none');
+  const [amount, setAmount] = useState(c.need ? centsToEntry(c.need.amountCents) : '');
+  const [name, setName] = useState(bill?.name ?? c.name);
+  const [accountId, setAccountId] = useState(bill?.accountId ?? '');
+  const [active, setActive] = useState(bill?.isActive ?? true);
+  const [form, setForm] = useState<ScheduleForm>(() => (bill ? formFromSchedule(bill.schedule, bill.startDate) : blankScheduleForm(start)));
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const toast = useToast();
+  const invalidate = useInvalidatePlan();
+  const billAllowed = c.kind === 'normal';
+  const payFrom = accounts.filter((a) => (a.group === 'cash' || a.group === 'credit') && (!a.isClosed || a.id === accountId));
+
+  async function save(e: FormEvent) {
+    e.preventDefault();
+    if (busy) return;
+    setError('');
+    const cents = kind === 'none' ? 0 : parseAmountEntry(amount || '', 0);
+    if (kind !== 'none' && (cents === null || cents < 0)) return setError('Enter the amount, such as 80 or 400.00.');
+    let request: ScheduledItemRequest | null = null;
+    if (kind === 'bill') {
+      const built = scheduleFromForm(form);
+      if ('error' in built) return setError(built.error);
+      if (!name.trim()) return setError('Give the bill a name, such as who it is paid to.');
+      request = {
+        kind: 'bill', name: name.trim(), amountCents: cents ?? 0, categoryId: c.id, accountId: accountId || null,
+        startDate: form.startDate, schedule: built.schedule, isActive: active,
+      };
+    }
+    setBusy(true);
+    try {
+      if (request) {
+        if (bill) await api.updateScheduledItem(bill.id, request);
+        else {
+          if (c.need) await api.setNeed(c.id, null);
+          await api.createScheduledItem(request);
+        }
+      } else {
+        if (bill) await api.deleteScheduledItem(bill.id);
+        await api.setNeed(c.id, kind === 'weekly' || kind === 'monthly' ? { kind, amountCents: cents ?? 0 } : null);
+      }
+      await invalidate();
+      toast(`${c.name}: ${kind === 'none' ? 'needs nothing now' : 'saved'}`);
+      onClose();
+    } catch (err) {
+      setError(errorText(err));
+      await invalidate();
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <Dialog label={`What ${c.name} needs`} onClose={onClose}>
+      <form onSubmit={(e) => void save(e)} style={{ display: 'contents' }}>
+        <h2>What {c.name} needs</h2>
+        <Field id="nd-kind" label={L.needed}>
+          <select id="nd-kind" value={kind} onChange={(e) => setKind(e.target.value as Kind)}>
+            {(Object.keys(KIND_TEXT) as Kind[]).filter((k) => k !== 'bill' || billAllowed).map((k) => <option key={k} value={k}>{KIND_TEXT[k]}</option>)}
+          </select>
+        </Field>
+        {!billAllowed && <p className="note">A payment category cannot have a bill. Give it a monthly amount for a repayment instead.</p>}
+        {kind === 'weekly' && <p className="note">Each month needs this amount for every week the month holds, counted by the weekday in Settings.</p>}
+        {kind !== 'none' && kind !== 'bill' && (
+          <Field id="nd-amount" label={kind === 'weekly' ? 'Amount a week' : 'Amount a month'}>
+            <input id="nd-amount" inputMode="decimal" placeholder="0.00" value={amount} onChange={(e) => setAmount(e.target.value)} />
+          </Field>
+        )}
+        {kind === 'bill' && (
+          <>
+            <div className="two">
+              <Field id="nd-name" label="Paid to">
+                <input id="nd-name" value={name} onChange={(e) => setName(e.target.value)} />
+              </Field>
+              <Field id="nd-amount" label="Amount each time">
+                <input id="nd-amount" inputMode="decimal" placeholder="0.00" value={amount} onChange={(e) => setAmount(e.target.value)} />
+              </Field>
+            </div>
+            <Field id="nd-account" label="Usually paid from (optional)">
+              <select id="nd-account" value={accountId} onChange={(e) => setAccountId(e.target.value)}>
+                <option value="">Any account</option>
+                {payFrom.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
+              </select>
+            </Field>
+            <ScheduleFields idPrefix="nd" form={form} onChange={setForm} nextDue={bill?.nextDue} />
+            {bill && (
+              <p className="note">
+                Saved: {describeSchedule(bill.schedule)}.{bill.nextDue ? ` Next due ${dayText(bill.nextDue)}.` : ''}
+                {c.bill?.paidThrough ? ` Paid up to ${dayText(c.bill.paidThrough)}.` : ''}
+              </p>
+            )}
+            <label className="check"><input type="checkbox" checked={active} onChange={(e) => setActive(e.target.checked)} /> Active (an inactive bill asks for nothing)</label>
+          </>
+        )}
+        {error && <p className="err" role="alert">{error}</p>}
+        <div className="btnrow">
+          <button className="btn blue" type="submit" disabled={busy}>Save</button>
+          <button className="btn ghost" type="button" onClick={onClose}>Cancel</button>
+        </div>
+      </form>
+    </Dialog>
+  );
+}

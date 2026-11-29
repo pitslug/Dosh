@@ -1,0 +1,354 @@
+// Types for the API contract in docs/SPEC.md section 4 (with 4.8 and 4.9). JSON
+// is camelCase, enums are camelCase strings, money is integer cents in fields
+// ending Cents, dates are yyyy-MM-dd and months yyyy-MM. Where the spec and the
+// server differ, these follow the server (src/Api).
+
+export type Cents = number;
+/** yyyy-MM-dd */
+export type IsoDate = string;
+/** yyyy-MM */
+export type IsoMonth = string;
+export type Id = string;
+
+export type Weekday = 'monday' | 'tuesday' | 'wednesday' | 'thursday' | 'friday' | 'saturday' | 'sunday';
+
+/** RFC 7807 problem details. */
+export interface ProblemDetails {
+  type?: string;
+  title?: string;
+  status?: number;
+  detail?: string;
+}
+
+// ---------- 4.1 Sign-in ----------
+
+export interface AuthConfig {
+  appName: string;
+  passwordEnabled: boolean;
+  oidcEnabled: boolean;
+  oidcLabel: string;
+  needsSetup: boolean;
+}
+
+export interface SetupRequest { username: string; displayName: string; password: string }
+export interface LoginRequest { username: string; password: string }
+export interface Me { id: Id; username: string; displayName: string; isAdmin: boolean }
+
+export interface UserSummary {
+  id: Id;
+  username: string;
+  displayName: string;
+  isAdmin: boolean;
+  isDisabled: boolean;
+  hasPassword: boolean;
+  hasOidc: boolean;
+}
+export interface CreateUserRequest { username: string; displayName: string; password?: string; isAdmin: boolean }
+export interface UpdateUserRequest { displayName?: string; isAdmin?: boolean; isDisabled?: boolean; password?: string }
+
+// ---------- 4.2 Accounts ----------
+
+export type AccountGroup = 'cash' | 'credit' | 'loan' | 'tracking';
+export type TrackingKind = 'property' | 'super' | 'investment';
+export type LoanFrequency = 'weekly' | 'fortnightly' | 'monthly';
+
+export interface LoanTerms {
+  /** Today's rate. Null only if the loan has no rate on or before today. */
+  rateBasisPoints: number | null;
+  repaymentCents: Cents;
+  frequency: LoanFrequency;
+  nextDue: IsoDate;
+  offsetAccountId: Id | null;
+}
+export interface LoanTermsRequest {
+  rateBasisPoints: number;
+  repaymentCents: Cents;
+  frequency: LoanFrequency;
+  nextDue: IsoDate;
+  offsetAccountId: Id | null;
+}
+
+export interface Account {
+  id: Id;
+  name: string;
+  group: AccountGroup;
+  trackingKind: TrackingKind | null;
+  balanceCents: Cents;
+  clearedBalanceCents: Cents;
+  isClosed: boolean;
+  hasTransactions: boolean;
+  paymentCategoryId: Id | null;
+  /** Timestamp of the last reconciliation, or null. */
+  lastReconciledAt: string | null;
+  loan: LoanTerms | null;
+}
+
+export interface CreateAccountRequest {
+  name: string;
+  group: AccountGroup;
+  trackingKind?: TrackingKind;
+  openingCents: Cents;
+  asAt: IsoDate;
+  loan?: LoanTermsRequest;
+}
+
+export interface UpdateAccountRequest {
+  name?: string;
+  group?: AccountGroup;
+  trackingKind?: TrackingKind;
+  loan?: LoanTermsRequest;
+  rateFrom?: IsoDate;
+}
+
+export interface ReconcileRequest { bankBalanceCents: Cents; addBalancingTransaction: boolean }
+export interface ReconcileResult { reconciled: boolean; differenceCents: Cents; lockedCount: number }
+
+/** A tracking account's value on a date (SPEC 4.8, valuations). */
+export interface Valuation { id: Id; date: IsoDate; amountCents: Cents }
+export interface ValuationRequest { date: IsoDate; amountCents: Cents }
+
+// ---------- 4.3 Categories, needs and scheduled items ----------
+
+export type CategoryKind = 'normal' | 'cardPayment' | 'loanPayment';
+export type NeedKind = 'weekly' | 'monthly' | 'bill';
+
+/** SPEC 4.9: `scheduledItemId` is set for a bill and null otherwise; a bill's amount is each occurrence's. */
+export interface NeedValue { kind: NeedKind; amountCents: Cents; scheduledItemId: Id | null }
+export type Need = NeedValue | null;
+
+export interface CategoryItem {
+  id: Id;
+  name: string;
+  kind: CategoryKind;
+  sortOrder: number;
+  isHidden: boolean;
+  need: Need;
+}
+export interface Category extends CategoryItem { items: CategoryItem[] }
+export interface CategoryGroup { id: Id; name: string; sortOrder: number; categories: Category[] }
+
+/** What POST and PATCH /category-groups return. */
+export interface CategoryGroupSummary { id: Id; name: string; sortOrder: number }
+/** What POST and PATCH /categories return. */
+export interface CategorySummary extends CategoryItem { groupId: Id; parentId: Id | null }
+
+export interface CategoryGroupRequest { name?: string; sortOrder?: number }
+export interface CreateCategoryRequest { groupId: Id; parentId?: Id; name: string; sortOrder?: number }
+/** PATCH /categories/{id}: any of these; `parentId: null` moves a line item back to the top level. */
+export interface UpdateCategoryRequest { groupId?: Id; parentId?: Id | null; name?: string; sortOrder?: number; isHidden?: boolean }
+export type NeedRequest = { kind: 'weekly' | 'monthly'; amountCents: Cents } | null;
+
+/** GET /categories/{id}/transactions: recent rows and split lines in a category, newest first. */
+export interface CategoryTransaction { id: Id; date: IsoDate; payeeName: string | null; amountCents: Cents; accountId: Id }
+
+export type ScheduledItemKind = 'bill' | 'pay';
+export type SchedulePattern = 'everyNWeeks' | 'monthlyOnDay' | 'monthlyLastDay' | 'monthlyNthWeekday' | 'twiceMonthly';
+export type WeekendRule = 'none' | 'previousWeekday' | 'nextWeekday';
+export type WeekOfMonth = 'first' | 'second' | 'third' | 'fourth' | 'last';
+
+/** SPEC 4.9 schedule JSON. Fields the pattern does not use are null. */
+export interface Schedule {
+  pattern: SchedulePattern;
+  /** A date; for monthly patterns the server stores the first day of its month. */
+  anchor: IsoDate | null;
+  everyN: number | null;
+  dayOfMonth: number | null;
+  secondDayOfMonth: number | null;
+  nth: WeekOfMonth | null;
+  weekday: Weekday | null;
+  offsetDays: number | null;
+  weekendRule: WeekendRule | null;
+}
+
+export interface ScheduledItem {
+  id: Id;
+  kind: ScheduledItemKind;
+  name: string;
+  /** Zero or more; the sign comes from the kind. */
+  amountCents: Cents;
+  categoryId: Id | null;
+  accountId: Id | null;
+  /** The first occurrence that counts. */
+  startDate: IsoDate;
+  schedule: Schedule;
+  isActive: boolean;
+  /** Bill: first unpaid occurrence (may be overdue). Pay: next from today. Null when inactive. */
+  nextDue: IsoDate | null;
+}
+export type ScheduledItemRequest = Omit<ScheduledItem, 'id' | 'nextDue'>;
+
+/** POST /scheduled-items/preview (coming to the server; not in SPEC yet). */
+export interface SchedulePreviewRequest { startDate: IsoDate; schedule: Schedule; count?: number }
+export interface SchedulePreview { dates: IsoDate[] }
+
+// ---------- 4.4 Transactions ----------
+
+export type TransactionState = 'uncleared' | 'cleared' | 'reconciled';
+
+export interface SplitLine { id: Id; categoryId: Id | null; categoryName: string | null; amountCents: Cents; memo: string }
+
+export interface Transaction {
+  id: Id;
+  accountId: Id;
+  date: IsoDate;
+  amountCents: Cents;
+  payeeId: Id | null;
+  payeeName: string | null;
+  categoryId: Id | null;
+  categoryName: string | null;
+  /** Empty when there is none. */
+  memo: string;
+  state: TransactionState;
+  needsApproval: boolean;
+  isIncome: boolean;
+  isStartingBalance: boolean;
+  transferAccountId: Id | null;
+  splits: SplitLine[];
+  runningBalanceCents: Cents;
+  /** The bill or pay occurrence this row settles (SPEC 4.9). */
+  scheduledItemId: Id | null;
+  scheduledDate: IsoDate | null;
+  /** The linked item's amount with this row's sign. */
+  expectedAmountCents: Cents | null;
+}
+
+/** An expected row from a bill or pay that no real transaction has matched yet. */
+export interface ExpectedRow { scheduledItemId: Id; date: IsoDate; name: string; amountCents: Cents; categoryId: Id | null; kind: ScheduledItemKind }
+
+export interface Register { transactions: Transaction[]; expected: ExpectedRow[] }
+export interface RegisterQuery { from?: IsoDate; to?: IsoDate; includeReconciled?: boolean }
+
+export interface SplitRequest { categoryId: Id; amountCents: Cents; memo?: string }
+
+export interface CreateTransactionRequest {
+  accountId: Id;
+  date: IsoDate;
+  amountCents: Cents;
+  payeeName?: string;
+  categoryId?: Id;
+  memo?: string;
+  cleared?: boolean;
+  isIncome?: boolean;
+  transferAccountId?: Id;
+  splits?: SplitRequest[];
+}
+
+/** The field edits PATCH /transactions/{id} takes. Null clears a field. */
+export interface EditTransactionRequest {
+  accountId?: Id;
+  date?: IsoDate;
+  amountCents?: Cents;
+  payeeName?: string | null;
+  categoryId?: Id | null;
+  memo?: string;
+  isIncome?: boolean;
+  transferAccountId?: Id | null;
+  splits?: SplitRequest[];
+  scheduledItemId?: Id | null;
+  scheduledDate?: IsoDate;
+}
+
+/** PATCH takes field edits, or { state }, or { unlock: true } on its own. */
+export type UpdateTransactionRequest = EditTransactionRequest | { state: 'uncleared' | 'cleared' } | { unlock: true };
+
+export type BulkAction = 'clear' | 'unclear' | 'setCategory' | 'delete';
+export interface BulkRequest { ids: Id[]; action: BulkAction; categoryId?: Id }
+export interface BulkResult { changed: number; skippedReconciled: number; skippedNoCategory: number }
+
+export interface Payee { id: Id; name: string; lastCategoryId: Id | null }
+
+// ---------- 4.5 Ingest ----------
+
+export interface IngestRequest {
+  source: string;
+  transactions: { importId: string; date: IsoDate; amountCents: Cents; payeeName: string; memo?: string }[];
+}
+export interface IngestResult {
+  created: number;
+  duplicates: number;
+  results: { importId: string; status: 'created' | 'duplicate' | 'previouslyDeleted'; transactionId: Id | null }[];
+}
+
+// ---------- 4.6 Budget ----------
+
+export type Scale = 'week' | 'fortnight' | 'month' | 'year';
+export type Mode = 'now' | 'plan';
+export type FigureStatus = 'covered' | 'short' | 'overspent';
+
+/**
+ * F of SPEC 4.6 and 4.9. `neededCents` (Now) and `planCents` (Plan) are at the
+ * requested scale; every other figure is the real month's.
+ */
+export interface Figures {
+  neededCents: Cents;
+  monthNeededCents: Cents;
+  planCents: Cents;
+  allocatedCents: Cents;
+  activityCents: Cents;
+  availableCents: Cents;
+  underfundedCents: Cents;
+  cashOverspentCents: Cents;
+  creditOverspentCents: Cents;
+  /** Whole weeks funded from today; null when there is no need. */
+  fundedWeeks: number | null;
+  status: FigureStatus;
+}
+
+/** A category's bill: the next due occurrence and the latest one paid (null if never paid). */
+export interface BudgetBill { scheduledItemId: Id; amountCents: Cents; nextDue: IsoDate | null; paidThrough: IsoDate | null }
+
+export interface BudgetCategory {
+  id: Id;
+  name: string;
+  kind: CategoryKind;
+  isHidden: boolean;
+  need: Need;
+  dueDate: IsoDate | null;
+  bill: BudgetBill | null;
+  figures: Figures;
+  /** Line items. They never have items of their own. */
+  items: BudgetCategory[];
+}
+
+export interface BudgetGroup { id: Id; name: string; totals: Figures; categories: BudgetCategory[] }
+
+export interface BudgetPay { scheduledItemId: Id; name: string; amountCents: Cents; nextDate: IsoDate | null }
+
+export interface WeeksToPay { name: string; date: IsoDate; weeks: number }
+
+export interface BudgetMonth {
+  month: IsoMonth;
+  scale: Scale;
+  mode: Mode;
+  unallocatedCents: Cents;
+  incomeCents: Cents;
+  futureDrawCents: Cents;
+  cashOverspentCents: Cents;
+  /** Spending waiting for a category. Shown when not zero. */
+  uncategorisedCents: Cents;
+  /** Pay and costs at the Plan scale. */
+  planPayCents: Cents;
+  planCostsCents: Cents;
+  fundedAhead: { weeks: number; until: IsoDate };
+  weeksInMonth: number;
+  weekCountWeekday: Weekday;
+  weeksToPay: WeeksToPay | null;
+  pays: BudgetPay[];
+  groups: BudgetGroup[];
+}
+
+export interface FundUnderfundedResult {
+  allocatedCents: Cents;
+  funded: { categoryId: Id; amountCents: Cents }[];
+  month: BudgetMonth;
+}
+
+export interface Runway {
+  periods: { start: IsoDate; end: IsoDate; label: string; payCents: Cents }[];
+  rows: { categoryId: Id; name: string; availableCents: Cents; cells: { neededCents: Cents; funded: boolean; hasBill: boolean }[] }[];
+  fundedUntil: IsoDate;
+}
+
+// ---------- 4.7 Settings ----------
+
+export interface Settings { weekCountWeekday: Weekday }

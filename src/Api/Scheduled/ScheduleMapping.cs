@@ -1,0 +1,98 @@
+using Budgeting.Api.Accounts;
+using Budgeting.Engine;
+using Budgeting.Engine.Scheduling;
+
+namespace Budgeting.Api.Scheduled;
+
+/// <summary>The <c>schedule</c> object of the API (SPEC 4.3). Fields the pattern does not use are null.</summary>
+public sealed record ScheduleDto(
+    SchedulePatternKind? Pattern,
+    DateOnly? Anchor,
+    int? EveryN,
+    int? DayOfMonth,
+    int? SecondDayOfMonth,
+    WeekOfMonth? Nth,
+    DayOfWeek? Weekday,
+    int? OffsetDays,
+    WeekendRule? WeekendRule);
+
+/// <summary>
+/// Turns stored schedule fields into the engine's <see cref="Schedule"/>. The engine is the only judge of what
+/// a valid schedule is: whatever it refuses is refused here as a 400 carrying its reason.
+/// </summary>
+public static class ScheduleMapping
+{
+    /// <summary>The engine schedule for a stored item. Stored items were checked when saved, so this does not throw.</summary>
+    public static Schedule ToEngine(ScheduledItem item) => Build(item);
+
+    /// <summary>
+    /// Copies the request's schedule onto the item, keeping only the fields its pattern uses, then builds the
+    /// engine schedule to check it.
+    /// </summary>
+    public static void Apply(ScheduledItem item, ScheduleDto? dto)
+    {
+        if (dto is null) throw ApiProblem.BadInput("schedule is required.");
+        var pattern = dto.Pattern ?? throw ApiProblem.BadInput(
+            "schedule.pattern is required: everyNWeeks, monthlyOnDay, monthlyLastDay, monthlyNthWeekday or twiceMonthly.");
+
+        if (dto.Anchor is { } anchor) DateBounds.Check(anchor, "schedule.anchor");
+        var usesAnchor = pattern != SchedulePatternKind.TwiceMonthly;
+        var usesEveryN = pattern != SchedulePatternKind.TwiceMonthly;
+        item.Pattern = pattern;
+        // For the monthly patterns only the anchor's month counts, so it is stored as that month's first day.
+        item.Anchor = !usesAnchor ? null
+            : pattern == SchedulePatternKind.EveryNWeeks || dto.Anchor is null ? dto.Anchor
+            : YearMonth.From(dto.Anchor.Value).First;
+        item.EveryN = usesEveryN ? dto.EveryN ?? 1 : null;
+        item.DayOfMonth = pattern is SchedulePatternKind.MonthlyOnDay or SchedulePatternKind.TwiceMonthly ? dto.DayOfMonth : null;
+        item.SecondDayOfMonth = pattern == SchedulePatternKind.TwiceMonthly ? dto.SecondDayOfMonth : null;
+        item.Nth = pattern == SchedulePatternKind.MonthlyNthWeekday ? dto.Nth : null;
+        item.Weekday = pattern == SchedulePatternKind.MonthlyNthWeekday ? dto.Weekday : null;
+        item.OffsetDays = dto.OffsetDays ?? 0;
+        item.WeekendRule = dto.WeekendRule ?? WeekendRule.None;
+
+        try
+        {
+            Build(item);
+        }
+        catch (ArgumentException e)
+        {
+            throw ApiProblem.BadInput($"The schedule is not valid: {Reason(e)}");
+        }
+    }
+
+    public static ScheduleDto ToDto(ScheduledItem item) => new(
+        item.Pattern, item.Anchor, item.EveryN, item.DayOfMonth, item.SecondDayOfMonth, item.Nth, item.Weekday, item.OffsetDays, item.WeekendRule);
+
+    private static Schedule Build(ScheduledItem item)
+    {
+        SchedulePattern pattern = item.Pattern switch
+        {
+            SchedulePatternKind.EveryNWeeks => new EveryNWeeks(
+                item.Anchor ?? throw new ArgumentException("Every n weeks needs an anchor date it falls on."), item.EveryN ?? 1),
+            SchedulePatternKind.MonthlyOnDay => new MonthlyOnDay(
+                item.DayOfMonth ?? throw new ArgumentException("Monthly on a day needs dayOfMonth."), item.EveryN ?? 1, AnchorMonth(item)),
+            SchedulePatternKind.MonthlyLastDay => new MonthlyLastDay(item.EveryN ?? 1, AnchorMonth(item)),
+            SchedulePatternKind.MonthlyNthWeekday => new MonthlyNthWeekday(
+                item.Nth ?? throw new ArgumentException("Monthly on a weekday needs nth: first, second, third, fourth or last."),
+                item.Weekday ?? throw new ArgumentException("Monthly on a weekday needs weekday."),
+                item.EveryN ?? 1,
+                AnchorMonth(item)),
+            SchedulePatternKind.TwiceMonthly => new TwiceMonthly(
+                item.DayOfMonth ?? throw new ArgumentException("Twice monthly needs dayOfMonth."),
+                item.SecondDayOfMonth ?? throw new ArgumentException("Twice monthly needs secondDayOfMonth.")),
+            _ => throw new ArgumentException("Unknown schedule pattern."),
+        };
+        return new Schedule(pattern, item.OffsetDays, item.WeekendRule);
+    }
+
+    private static YearMonth? AnchorMonth(ScheduledItem item) => item.Anchor is { } anchor ? YearMonth.From(anchor) : null;
+
+    /// <summary>The engine's message without the parameter name and value it appends.</summary>
+    private static string Reason(ArgumentException e)
+    {
+        var text = e.Message.Split('\n')[0].TrimEnd('\r');
+        var cut = text.IndexOf(" (Parameter", StringComparison.Ordinal);
+        return cut >= 0 ? text[..cut] : text;
+    }
+}

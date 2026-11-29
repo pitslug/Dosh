@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="en-AU">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sign in mock-up</title>
+<link rel="stylesheet" href="assets/dosh.css">
+</head>
+<body class="signin">
+<div>
+  <div id="card"></div>
+  <div class="switch" role="group" aria-label="Which set-up to preview" id="switch"></div>
+</div>
+<script src="assets/common.js"></script>
+<script>
+/* What an instance offers depends on its settings. The switch under the card previews each case. */
+const MODES = [['both', 'Password and single sign-on'], ['password', 'Password only'], ['sso', 'Single sign-on only'], ['setup', 'First run']];
+let mode = 'both', error = '';
+
+function card() {
+  const field = (id, label, type, auto) => `<div class="field sm"><label for="${id}">${label}</label><input id="${id}" type="${type}" autocomplete="${auto}"></div>`;
+  const err = error ? `<div class="error" role="alert">${esc(error)}</div>` : '';
+  if (mode === 'setup') return `<div class="card"><div class="wordmark">${APP_NAME}</div>
+    <p>Welcome. Nobody has an account here yet, so create the first one. It will be the administrator.</p>${err}
+    ${field('dn', 'Your name', 'text', 'name')}${field('un', 'Username', 'text', 'username')}${field('pw', 'Password', 'password', 'new-password')}${field('pw2', 'Password again', 'password', 'new-password')}
+    <button class="btn blue" data-go="setup">Create account and sign in</button></div>`;
+  const password = mode !== 'sso' ? `${field('un', 'Username', 'text', 'username')}${field('pw', 'Password', 'password', 'current-password')}
+    <button class="btn blue" data-go="login">Sign in</button>` : '';
+  const sso = mode !== 'password' ? `<button class="btn ${mode === 'sso' ? 'blue' : 'ghost'}" data-go="sso">Single sign-on</button>` : '';
+  return `<div class="card"><div class="wordmark">${APP_NAME}</div><p>Sign in to your household budget.</p>${err}
+    ${password}${password && sso ? '<div class="or">or</div>' : ''}${sso}</div>`;
+}
+function render() {
+  $('#card').innerHTML = card();
+  $('#switch').innerHTML = MODES.map(([m, t]) => `<button data-mode="${m}" aria-pressed="${m === mode}">${t}</button>`).join('');
+  const first = $('#card input'); if (first) first.focus();
+}
+function go(what) {
+  const v = id => ($('#' + id) ? $('#' + id).value.trim() : '');
+  if (what === 'login' && (!v('un') || !v('pw'))) { error = 'Enter your username and password.'; return render(); }
+  if (what === 'setup') {
+    if (!v('dn') || !v('un') || !v('pw')) { error = 'Fill in every field.'; return render(); }
+    if (v('pw').length < 10) { error = 'Use a password of at least 10 characters.'; return render(); }
+    if (v('pw') !== v('pw2')) { error = 'The two passwords do not match.'; return render(); }
+  }
+  location.href = 'budget.html';
+}
+document.addEventListener('click', e => {
+  const m = e.target.closest('[data-mode]'), g = e.target.closest('[data-go]');
+  if (m) { mode = m.dataset.mode; error = ''; render(); } else if (g) go(g.dataset.go);
+});
+document.addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.matches('input')) go(mode === 'setup' ? 'setup' : 'login'); });
+render();
+</script>
+</body>
+</html>
