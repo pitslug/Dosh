@@ -36,6 +36,7 @@ public sealed record BudgetCategoryView(
     string Name,
     CategoryKind Kind,
     bool IsHidden,
+    CategoryPriority Priority,
     NeedView? Need,
     DateOnly? DueDate,
     BillView? Bill,
@@ -74,7 +75,8 @@ public sealed record FundUnderfundedInput(List<Guid>? CategoryIds);
 
 public sealed record FundedCategory(Guid CategoryId, long AmountCents);
 
-public sealed record FundUnderfundedResult(long AllocatedCents, IReadOnlyList<FundedCategory> Funded, BudgetMonthView Month);
+/// <summary>What fund underfunded did. <c>LeftShort</c> lists every category it could not fund in full, with the amount still missing.</summary>
+public sealed record FundUnderfundedResult(long AllocatedCents, IReadOnlyList<FundedCategory> Funded, IReadOnlyList<FundedCategory> LeftShort, BudgetMonthView Month);
 
 public sealed record RunwayPeriod(DateOnly Start, DateOnly End, string Label, long PayCents);
 

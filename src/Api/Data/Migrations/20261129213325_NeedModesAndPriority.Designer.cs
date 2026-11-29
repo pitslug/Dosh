@@ -12,8 +12,8 @@ using Npgsql.EntityFrameworkCore.PostgreSQL.Metadata;
 namespace Budgeting.Api.Data.Migrations
 {
     [DbContext(typeof(AppDbContext))]
-    [Migration("20261129212103_NeedMode")]
-    partial class NeedMode
+    [Migration("20261129213325_NeedModesAndPriority")]
+    partial class NeedModesAndPriority
     {
         /// <inheritdoc />
         protected override void BuildTargetModel(ModelBuilder modelBuilder)
@@ -268,6 +268,11 @@ namespace Budgeting.Api.Data.Migrations
 
                     b.Property<Guid?>("ParentId")
                         .HasColumnType("uuid");
+
+                    b.Property<string>("Priority")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)");
 
                     b.Property<int>("SortOrder")
                         .HasColumnType("integer");

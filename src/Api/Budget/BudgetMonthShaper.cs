@@ -43,10 +43,10 @@ public static class BudgetMonthShaper
             if (items.Count > 0)
             {
                 var leafIds = BudgetOrder.Items(s, cat.Id).Select(i => i.Id).ToList();
-                return new BudgetCategoryView(cat.Id, cat.Name, cat.Kind, cat.IsHidden, null, null, null, Combined(cat.Id, leafIds), items);
+                return new BudgetCategoryView(cat.Id, cat.Name, cat.Kind, cat.IsHidden, cat.Priority, null, null, null, Combined(cat.Id, leafIds), items);
             }
             var (need, dueDate, bill) = NeedDetails(c, cat.Id);
-            return new BudgetCategoryView(cat.Id, cat.Name, cat.Kind, cat.IsHidden, need, dueDate, bill, leafFigures[cat.Id], []);
+            return new BudgetCategoryView(cat.Id, cat.Name, cat.Kind, cat.IsHidden, cat.Priority, need, dueDate, bill, leafFigures[cat.Id], []);
         }
 
         var groups = BudgetOrder.Groups(s).Select(g =>

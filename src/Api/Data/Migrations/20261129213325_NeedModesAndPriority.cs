@@ -5,7 +5,7 @@
 namespace Budgeting.Api.Data.Migrations
 {
     /// <inheritdoc />
-    public partial class NeedMode : Migration
+    public partial class NeedModesAndPriority : Migration
     {
         /// <inheritdoc />
         protected override void Up(MigrationBuilder migrationBuilder)
@@ -25,6 +25,15 @@ namespace Budgeting.Api.Data.Migrations
                 nullable: false,
                 // Needs that existed before modes keep the default, top up (SPEC 2.2).
                 defaultValue: "TopUp");
+
+            migrationBuilder.AddColumn<string>(
+                name: "Priority",
+                table: "Categories",
+                type: "character varying(20)",
+                maxLength: 20,
+                nullable: false,
+                // Categories that existed before priorities are important, the default (SPEC 4.6).
+                defaultValue: "Important");
         }
 
         /// <inheritdoc />
@@ -37,6 +46,10 @@ namespace Budgeting.Api.Data.Migrations
             migrationBuilder.DropColumn(
                 name: "Mode",
                 table: "Needs");
+
+            migrationBuilder.DropColumn(
+                name: "Priority",
+                table: "Categories");
         }
     }
 }

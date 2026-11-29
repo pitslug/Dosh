@@ -19,20 +19,20 @@ public sealed record NeedView(NeedKind Kind, long AmountCents, NeedMode? Mode, G
 }
 
 public sealed record CategoryNode(
-    Guid Id, string Name, CategoryKind Kind, int SortOrder, bool IsHidden, NeedView? Need, IReadOnlyList<CategoryNode> Items);
+    Guid Id, string Name, CategoryKind Kind, int SortOrder, bool IsHidden, CategoryPriority Priority, NeedView? Need, IReadOnlyList<CategoryNode> Items);
 
 public sealed record CategoryGroupTree(Guid Id, string Name, int SortOrder, IReadOnlyList<CategoryNode> Categories);
 
 public sealed record CategoryGroupView(Guid Id, string Name, int SortOrder);
 
 public sealed record CategoryView(
-    Guid Id, Guid GroupId, Guid? ParentId, string Name, CategoryKind Kind, int SortOrder, bool IsHidden, NeedView? Need);
+    Guid Id, Guid GroupId, Guid? ParentId, string Name, CategoryKind Kind, int SortOrder, bool IsHidden, CategoryPriority Priority, NeedView? Need);
 
 public sealed record CategoryGroupInput(string? Name, int? SortOrder);
 
 public sealed record CreateCategoryInput(Guid? GroupId, Guid? ParentId, string? Name, int? SortOrder);
 
-public sealed record PatchCategoryInput(Guid? GroupId, Guid? ParentId, string? Name, int? SortOrder, bool? IsHidden);
+public sealed record PatchCategoryInput(Guid? GroupId, Guid? ParentId, string? Name, int? SortOrder, bool? IsHidden, CategoryPriority? Priority);
 
 public sealed record NeedInput(NeedKind? Kind, long? AmountCents, NeedMode? Mode);
 
@@ -46,7 +46,7 @@ public sealed class CategoryService(AppDbContext db)
         var itemsByParent = categories.Where(c => c.ParentId is not null).ToLookup(c => c.ParentId!.Value);
 
         CategoryNode Node(Category c, bool withItems) => new(
-            c.Id, c.Name, c.Kind, c.SortOrder, c.IsHidden, needs.GetValueOrDefault(c.Id),
+            c.Id, c.Name, c.Kind, c.SortOrder, c.IsHidden, c.Priority, needs.GetValueOrDefault(c.Id),
             withItems ? Ordered(itemsByParent[c.Id]).Select(i => Node(i, false)).ToList() : []);
 
         return groups
@@ -109,6 +109,7 @@ public sealed class CategoryService(AppDbContext db)
                 throw ApiProblem.Conflict($"{category.Name} is the payment category of an account, so it cannot be hidden while the account exists.");
             category.IsHidden = hide;
         }
+        if (patch.Has("priority")) category.Priority = input.Priority ?? throw ApiProblem.BadInput("priority cannot be empty: critical, important or flexible.");
         if (patch.Has("parentId") || patch.Has("groupId")) await MoveAsync(category, patch);
 
         await db.SaveChangesAsync();
@@ -154,6 +155,9 @@ public sealed class CategoryService(AppDbContext db)
             throw ApiProblem.Conflict($"{category.Name} has a bill, which is its need. A category has one need.");
         var amount = input.AmountCents ?? throw ApiProblem.BadInput("amountCents is required.");
         if (amount < 0) throw ApiProblem.BadInput("A Needed amount cannot be negative.");
+        // A loan's repayment can carry a need (and so a priority); a card's payment category fills itself from spending.
+        if (category.Kind == CategoryKind.CardPayment)
+            throw ApiProblem.Conflict($"{category.Name} is a card's payment category; it fills itself as you spend on the card, so it takes no Needed amount.");
         if (await CategoryRules.HasItemsAsync(db, id))
             throw ApiProblem.Conflict($"{category.Name} holds line items. Set Needed amounts on its line items instead.");
 
@@ -205,7 +209,7 @@ public sealed class CategoryService(AppDbContext db)
     private async Task<CategoryView> ViewAsync(Category c)
     {
         var need = (await NeedsAsync(c.Id)).GetValueOrDefault(c.Id);
-        return new CategoryView(c.Id, c.GroupId, c.ParentId, c.Name, c.Kind, c.SortOrder, c.IsHidden, need);
+        return new CategoryView(c.Id, c.GroupId, c.ParentId, c.Name, c.Kind, c.SortOrder, c.IsHidden, c.Priority, need);
     }
 
     /// <summary>Each category's need: its Need row or its bill (at most one of the two). All categories when the id is null.</summary>

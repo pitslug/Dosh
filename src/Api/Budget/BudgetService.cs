@@ -50,11 +50,12 @@ public sealed class BudgetService(AppDbContext db, BudgetSnapshotLoader loader)
     }
 
     /// <summary>
-    /// Tops up each underfunded leaf category in display order until Unallocated reaches zero; the last one may be
-    /// partly funded and Unallocated never goes below zero. Hidden categories are skipped. With
-    /// <c>categoryIds</c>, only those leaves (or the line items of those categories) are funded.
+    /// Tops up each underfunded leaf category, critical first, then important, then flexible, and within a priority
+    /// in display order, until Unallocated reaches zero; the last one may be partly funded and Unallocated never goes
+    /// below zero. Hidden categories are skipped. With <c>categoryIds</c>, only those leaves (or the line items of
+    /// those categories) are funded. Every candidate not funded in full is reported as left short.
     /// </summary>
-    public async Task<(long Total, List<FundedCategory> Funded)> FundUnderfundedAsync(YearMonth month, FundUnderfundedInput? input)
+    public async Task<(long Total, List<FundedCategory> Funded, List<FundedCategory> LeftShort)> FundUnderfundedAsync(YearMonth month, FundUnderfundedInput? input)
     {
         var snapshot = await loader.LoadAsync();
         var computation = BudgetComputation.Run(snapshot, month);
@@ -65,16 +66,18 @@ public sealed class BudgetService(AppDbContext db, BudgetSnapshotLoader loader)
         var filter = input?.CategoryIds?.ToHashSet();
         var remaining = view.UnallocatedCents;
         var funded = new List<FundedCategory>();
-        foreach (var (leaf, hidden) in BudgetOrder.Leaves(snapshot))
+        var leftShort = new List<FundedCategory>();
+        // OrderBy is stable, so display order holds within each priority.
+        foreach (var (leaf, hidden) in BudgetOrder.Leaves(snapshot).OrderBy(l => l.Leaf.Priority))
         {
-            if (remaining <= 0) break;
             if (hidden) continue;
             if (filter is not null && !filter.Contains(leaf.Id) && !(leaf.ParentId is Guid p && filter.Contains(p))) continue;
             var need = underfunded.GetValueOrDefault(leaf.Id);
             if (need <= 0) continue;
-            var amount = Math.Min(need, remaining);
+            var amount = Math.Max(0, Math.Min(need, remaining));
             remaining -= amount;
-            funded.Add(new FundedCategory(leaf.Id, amount));
+            if (amount > 0) funded.Add(new FundedCategory(leaf.Id, amount));
+            if (amount < need) leftShort.Add(new FundedCategory(leaf.Id, need - amount));
         }
 
         if (funded.Count > 0)
@@ -88,7 +91,7 @@ public sealed class BudgetService(AppDbContext db, BudgetSnapshotLoader loader)
             }
             await db.SaveChangesAsync();
         }
-        return (funded.Sum(f => f.AmountCents), funded);
+        return (funded.Sum(f => f.AmountCents), funded, leftShort);
     }
 
     private void Put(Allocation? row, YearMonth month, Guid categoryId, long amount)
