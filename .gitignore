@@ -14,3 +14,4 @@ coverage/
 *.qif
 samples/
 secrets/
+.claude/worktrees/
