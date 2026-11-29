@@ -14,3 +14,9 @@ Open items found during the build that were not fixed in the slice that found th
 - **owner** A later month "has data" even if its only entries have no budget effect (loan interest), which can change an earlier month's Unallocated after the fact. Follows the spec wording. `src/Engine/BudgetMaths/BudgetCalculator.cs:59`.
 - **owner** One card spending while another refunds in the same category can show the first card's payment category higher than the cash set aside for it; totals still conserve. `docs/SPEC.md` 2.4 step 4.
 - Missing engine tests: cash-to-Tracking transfer with a category, Tracking sale flagged income, categorised card starting balance, single-leg cash-to-card transfer. `tests/Engine.Tests/BudgetMaths`.
+- Signing out clears the browser's cookie but a captured copy still works until it expires; add server-side session invalidation. `src/Api/Auth/AuthEndpoints.cs:93`.
+- With the default trusted-proxy ranges, a LAN client talking to the app directly can spoof forwarded headers; the IPv6 ULA range is also missing from the defaults. Tighten before internet exposure. `src/Api/Auth/ForwardedHeadersSetup.cs:16`.
+- The cookie's Secure flag depends on proxy trust being right; consider forcing it whenever OIDC is on. `src/Api/Auth/CookieSetup.cs:19`.
+- Sign-in keys are stored unencrypted with default file permissions under the data directory; anyone who can read them can forge a session. `src/Api/Auth/DataProtectionSetup.cs:24`.
+- Start-up does not fail when both sign-in methods are off. `src/Api/Auth`.
+- No test drives the real OIDC callback end to end; needs a stub provider. `tests/Api.Tests/Auth`.
