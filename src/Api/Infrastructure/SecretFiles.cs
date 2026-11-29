@@ -9,6 +9,12 @@ public static class SecretFiles
 {
     private const string Suffix = "_FILE";
 
+    /// <summary>
+    /// Settings that end in _FILE but are not "read this file as the value". The recovery file is read by
+    /// sign-in itself, may legitimately be absent, and holds a password that must not be copied into configuration.
+    /// </summary>
+    private static readonly HashSet<string> NotSecretFiles = new(StringComparer.OrdinalIgnoreCase) { "AUTH_RESET_ADMIN_PASSWORD_FILE" };
+
     public static IConfigurationBuilder AddSecretFiles(this IConfigurationBuilder builder)
     {
         var values = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase);
@@ -16,7 +22,7 @@ public static class SecretFiles
         {
             var key = (string)entry.Key;
             var path = entry.Value as string;
-            if (!key.EndsWith(Suffix, StringComparison.OrdinalIgnoreCase) || string.IsNullOrWhiteSpace(path)) continue;
+            if (!key.EndsWith(Suffix, StringComparison.OrdinalIgnoreCase) || string.IsNullOrWhiteSpace(path) || NotSecretFiles.Contains(key)) continue;
             if (!File.Exists(path)) throw new InvalidOperationException($"{key} points to a file that does not exist.");
             values[key[..^Suffix.Length]] = File.ReadAllText(path).Trim();
         }
