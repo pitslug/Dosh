@@ -28,3 +28,7 @@ Open items found during the build that were not fixed in the slice that found th
 - Payment category groups are found by name; renaming "Credit card payments" makes the next card create a duplicate group. Mark them with a system kind. `src/Api/Categories/CategoryRules.cs:72`.
 - Creating a bill does not link transactions that already exist; offer to link recent matching ones. `src/Api/Scheduled`.
 - Occurrence matching ignores amounts, so two bills in one category can be linked the wrong way round. `src/Api/Scheduled/OccurrenceMatcher.cs`.
+- A pay is matched to income by a plain substring of its name, so a pay called "Pay" also matches a "PayPal" refund; a pay with no account matches income on any account. `src/Api/Scheduled/OccurrenceMatcher.cs:85`.
+- Fund underfunded on a past month uses that month's Unallocated, which can push later months negative; two requests at once can both spend the same Unallocated. `src/Api/Budget/BudgetService.cs:49`.
+- Matching issues queries per row, so a large import is slow. Batch them. `src/Api/Scheduled/OccurrenceMatcher.cs`, `src/Api/Ingest/IngestFeature.cs`.
+- Funded ahead uses paid-through as at the end of the current month, not today, so payments dated later this month count as made. `src/Api/Budget/BudgetComputation.cs:57`.
