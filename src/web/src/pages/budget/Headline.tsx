@@ -88,8 +88,13 @@ export function Headline({ data, target, month, view, onView, currentMonth, onMo
       <Underfunded data={data} target={target} />
       <Uncategorised cents={data.uncategorisedCents} />
       <div className="fact">
-        <span>{L.fundedAhead}</span><b>{data.fundedAhead.weeks} {data.fundedAhead.weeks === 1 ? 'week' : 'weeks'}</b>
-        <span>to {dayText(data.fundedAhead.until)}</span>
+        <span>{L.fundedAhead}</span>
+        {data.fundedAhead ? (
+          <><b>{data.fundedAhead.weeks} {data.fundedAhead.weeks === 1 ? 'week' : 'weeks'}</b><span>to {dayText(data.fundedAhead.until)}</span></>
+        ) : (
+          // No category has a need yet, so there is nothing to count weeks against.
+          <><b aria-label="No figure">–</b><span>set what your categories need</span></>
+        )}
       </div>
       <div className="fact">
         <span>{L.nextPay}</span>

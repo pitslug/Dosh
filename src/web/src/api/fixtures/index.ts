@@ -143,9 +143,9 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
   const billOf = (l: SeedLeaf) => scheduled.find((s) => s.kind === 'bill' && s.categoryId === l.id);
   const needOf = (l: SeedLeaf): Need => {
     const bill = billOf(l);
-    if (bill) return { kind: 'bill', amountCents: bill.amountCents, scheduledItemId: bill.id };
+    if (bill) return { kind: 'bill', amountCents: bill.amountCents, mode: null, scheduledItemId: bill.id };
     if (!l.need || l.need.kind === 'bill') return null;
-    return { kind: l.need.kind, amountCents: l.need.kind === 'weekly' ? l.need.perWeek : l.need.perMonth, scheduledItemId: null };
+    return { kind: l.need.kind, amountCents: l.need.kind === 'weekly' ? l.need.perWeek : l.need.perMonth, mode: l.need.mode ?? 'topUp', scheduledItemId: null };
   };
   const annual = (l: SeedLeaf): number => {
     const bill = billOf(l);
@@ -219,7 +219,8 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
       incomeCents: txns.filter((t) => t.isIncome && t.date.startsWith(month)).reduce((s, t) => s + t.amountCents, 0),
       futureDrawCents: 0, cashOverspentCents: bgroups.reduce((t, g) => t + g.totals.cashOverspentCents, 0), uncategorisedCents: uncategorised,
       planPayCents: planPay(scale), planCostsCents: bgroups.reduce((t, g) => t + g.totals.planCents, 0),
-      fundedAhead: { weeks: FIXTURE_FUNDED_WEEKS, until: toIso(addDays(parseIso(FIXTURE_TODAY), FIXTURE_FUNDED_WEEKS * 7)) },
+      // Like the server: no figure at all when no category has a need.
+      fundedAhead: allLeaves().some((l) => needOf(l)) ? { weeks: FIXTURE_FUNDED_WEEKS, until: toIso(addDays(parseIso(FIXTURE_TODAY), FIXTURE_FUNDED_WEEKS * 7)) } : null,
       weeksInMonth: FIXTURE_WEEKS_IN_MONTH, weekCountWeekday,
       weeksToPay: main?.nextDate ? { name: main.name, date: main.nextDate, weeks: countWeekday(parseIso(FIXTURE_TODAY), parseIso(main.nextDate), weekCountWeekday) } : null,
       pays,
@@ -467,7 +468,7 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
       const leaf = leafById(id);
       if (!leaf) throw new ApiError(404, 'There is no such category.');
       if (body && scheduled.some((s) => s.categoryId === id)) throw new ApiError(409, `${leaf.name} has a bill, which is its need. A category has one need.`);
-      leaf.need = body === null ? null : body.kind === 'weekly' ? { kind: 'weekly', perWeek: body.amountCents } : { kind: 'monthly', perMonth: body.amountCents };
+      leaf.need = body === null ? null : body.kind === 'weekly' ? { kind: 'weekly', perWeek: body.amountCents, mode: body.mode } : { kind: 'monthly', perMonth: body.amountCents, mode: body.mode };
       leaf.monthNeed = body === null ? 0 : body.kind === 'weekly' ? body.amountCents * FIXTURE_WEEKS_IN_MONTH : body.amountCents;
     }),
     categoryTransactions: (id, limit = 5) => requireSignIn(() => {
@@ -527,6 +528,10 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
         const leg = { ...blankTx(body.accountId, body.date, body.amountCents), transferAccountId: to.id, memo: body.memo ?? '', state: body.cleared ? 'cleared' as const : 'uncleared' as const };
         txns.push(leg, { ...blankTx(to.id, body.date, -body.amountCents), transferAccountId: from.id, memo: body.memo ?? '', id: pair });
         return withRunning(leg);
+      }
+      // Everything needs a category (SPEC 3): income, a category, or a split whose lines each have one.
+      if (!body.categoryId && !body.isIncome && !(body.splits?.length && body.splits.every((x) => x.categoryId))) {
+        throw new ApiError(400, 'Choose a category for this transaction.');
       }
       if (body.splits?.length && body.splits.reduce((s, x) => s + x.amountCents, 0) !== body.amountCents) {
         throw new ApiError(400, 'The split lines must add up to the amount.');

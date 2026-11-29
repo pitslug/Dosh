@@ -238,7 +238,7 @@ function TodoBanner({ toApprove, toCategorise, onlyTodo, onToggle }: { toApprove
         {toApprove > 0 && <><b>{toApprove}</b> to approve</>}
         {toApprove > 0 && toCategorise > 0 && ' and '}
         {toCategorise > 0 && <><b>{toCategorise}</b> to categorise</>}
-        .{toCategorise > 0 && ' A transaction needs a category before it can be approved.'}
+        .{toCategorise > 0 && ' Every transaction needs a category before it can be ticked.'}
       </span>
       <button type="button" className="btn ghost" onClick={onToggle}>{onlyTodo ? 'Show all transactions' : 'Show only these'}</button>
     </div>
