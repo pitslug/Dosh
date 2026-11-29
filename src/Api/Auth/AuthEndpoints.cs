@@ -36,7 +36,7 @@ public static class AuthEndpoints
     }
 
     private static async Task<IResult> SetupAsync(SetupRequest body, HttpContext http, IOptions<AuthSettings> options,
-        FirstUserSetup firstUser, PasswordHasher hasher, CancellationToken ct)
+        FirstUserSetup firstUser, PasswordHasher hasher, PasswordHashingGate gate, CancellationToken ct)
     {
         if (!options.Value.PasswordEnabled)
             return Problem(StatusCodes.Status400BadRequest, "Password sign-in is turned off",
@@ -47,7 +47,10 @@ public static class AuthEndpoints
 
         if (await firstUser.IsCompleteAsync(ct)) return SetupAlreadyDone();
 
-        var user = new User { DisplayName = body.DisplayName!.Trim(), PasswordHash = hasher.Hash(body.Password!) };
+        var (ran, hash) = await gate.TryRunAsync(() => hasher.Hash(body.Password!), ct);
+        if (!ran) return Busy();
+
+        var user = new User { DisplayName = body.DisplayName!.Trim(), PasswordHash = hash };
         user.SetUsername(body.Username!);
         if (!await firstUser.TryCreateFirstAdminAsync(user, ct)) return SetupAlreadyDone();
 
@@ -56,36 +59,40 @@ public static class AuthEndpoints
     }
 
     private static async Task<IResult> LoginAsync(LoginRequest body, HttpContext http, IOptions<AuthSettings> options,
-        AppDbContext db, PasswordHasher hasher, LoginThrottle throttle, CancellationToken ct)
+        AppDbContext db, PasswordHasher hasher, PasswordHashingGate gate, LoginThrottle throttle, CancellationToken ct)
     {
         if (!options.Value.PasswordEnabled)
             return Problem(StatusCodes.Status400BadRequest, "Password sign-in is turned off", "Password sign-in is turned off. Use single sign-on.");
 
+        // Reserve the attempt before touching the database or the hasher, so parallel requests cannot outrun the limit.
         var normalised = UsernameRules.Normalise(body.Username ?? "");
         var address = ClientAddress(http);
-        if (throttle.IsBlocked(normalised, address))
+        if (!throttle.TryBeginAttempt(normalised, address))
             return Problem(StatusCodes.Status429TooManyRequests, "Too many attempts", "Too many sign-in attempts. Wait a few minutes and try again.");
 
         var password = body.Password ?? "";
-        var user = await db.Set<User>().SingleOrDefaultAsync(u => u.NormalisedUsername == normalised, ct);
-
-        // Exactly one hash runs whether or not the user exists or has a password, so timing gives nothing away.
-        var storedHash = user?.PasswordHash ?? hasher.DummyHash;
-        var passwordMatches = password.Length <= UsernameRules.MaxPasswordLength && hasher.Verify(password, storedHash);
-
-        if (user?.PasswordHash is null || user.IsDisabled || !passwordMatches)
+        var (ran, user) = await gate.TryRunAsync(async () =>
         {
-            throttle.RecordFailure(normalised, address);
-            return Problem(StatusCodes.Status401Unauthorized, "Sign-in failed", LoginFailedDetail);
-        }
+            var found = await db.Set<User>().SingleOrDefaultAsync(u => u.NormalisedUsername == normalised, ct);
 
-        throttle.RecordSuccess(normalised);
-        if (hasher.NeedsRehash(user.PasswordHash))
+            // Exactly one hash runs whether or not the user exists or has a password, so timing gives nothing away.
+            var storedHash = found?.PasswordHash ?? hasher.DummyHash;
+            var passwordMatches = password.Length <= UsernameRules.MaxPasswordLength && hasher.Verify(password, storedHash);
+            if (found?.PasswordHash is null || found.IsDisabled || !passwordMatches) return null;
+
+            if (hasher.NeedsRehash(found.PasswordHash)) found.PasswordHash = hasher.Hash(password);
+            return found;
+        }, ct);
+
+        if (!ran)
         {
-            user.PasswordHash = hasher.Hash(password);
-            await db.SaveChangesAsync(ct);
+            throttle.CancelAttempt(normalised, address);
+            return Busy();
         }
+        if (user is null) return Problem(StatusCodes.Status401Unauthorized, "Sign-in failed", LoginFailedDetail); // the reservation stands as the failure
 
+        throttle.RecordSuccess(normalised, address);
+        await db.SaveChangesAsync(ct); // stores a re-hash, if one was made
         await SignInAsync(http, user);
         return Results.NoContent();
     }
@@ -125,6 +132,10 @@ public static class AuthEndpoints
 
     private static IResult SetupAlreadyDone() =>
         Problem(StatusCodes.Status409Conflict, "Already set up", "This server already has its first account. Sign in instead.");
+
+    /// <summary>Every password-hashing slot stayed busy for the whole wait.</summary>
+    internal static IResult Busy() =>
+        Problem(StatusCodes.Status429TooManyRequests, "Server busy", "The server is busy. Try again in a moment.");
 
     internal static IResult Problem(int status, string title, string detail) =>
         Results.Problem(detail: detail, statusCode: status, title: title);

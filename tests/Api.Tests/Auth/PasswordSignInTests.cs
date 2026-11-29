@@ -1,6 +1,7 @@
 using System.Net;
 using System.Net.Http.Json;
 using Budgeting.Api.Auth;
+using Microsoft.Extensions.DependencyInjection;
 using static Budgeting.Api.Tests.Auth.AuthTestKit;
 
 namespace Budgeting.Api.Tests.Auth;
@@ -84,17 +85,95 @@ public class PasswordSignInTests
     }
 
     [Fact]
-    public async Task Repeated_failures_for_one_username_are_rate_limited_even_for_the_right_password()
+    public async Task Repeated_failures_for_one_username_from_one_address_are_rate_limited_even_for_the_right_password()
     {
         await using var host = NewHost();
         await SetUpAdminAsync(NewClient(host));
         var client = NewClient(host);
 
-        for (var i = 0; i < LoginThrottle.MaxFailuresPerUsername; i++)
+        for (var i = 0; i < LoginThrottle.MaxFailuresPerUsernameAndAddress; i++)
             Assert.Equal(HttpStatusCode.Unauthorized, (await Login(client, AdminUsername, "wrong-password-" + i)).StatusCode);
 
         var blocked = await Login(client, AdminUsername, AdminPassword);
         Assert.Equal(HttpStatusCode.TooManyRequests, blocked.StatusCode);
+    }
+
+    [Fact]
+    public async Task Case_and_surrounding_whitespace_variants_of_a_username_share_one_limit()
+    {
+        await using var host = NewHost();
+        await SetUpAdminAsync(NewClient(host));
+        var client = NewClient(host);
+        string[] variants = ["ADMIN.ONE", " admin.one", "Admin.One  ", "\tadmin.ONE", "admin.one"];
+        Assert.Equal(LoginThrottle.MaxFailuresPerUsernameAndAddress, variants.Length);
+
+        foreach (var variant in variants)
+            Assert.Equal(HttpStatusCode.Unauthorized, (await Login(client, variant, "wrong-password")).StatusCode);
+
+        Assert.Equal(HttpStatusCode.TooManyRequests, (await Login(client, AdminUsername, AdminPassword)).StatusCode);
+    }
+
+    [Fact]
+    public async Task A_stranger_using_up_the_limit_does_not_lock_the_user_out_from_their_own_address()
+    {
+        await using var host = NewHost();
+        await SetUpAdminAsync(NewClient(host));
+        // The test server reports no connection address, so the forwarded-headers middleware accepts these.
+        var stranger = NewClient(host);
+        stranger.DefaultRequestHeaders.Add("X-Forwarded-For", "198.51.100.1");
+        var owner = NewClient(host);
+        owner.DefaultRequestHeaders.Add("X-Forwarded-For", "198.51.100.2");
+
+        for (var i = 0; i < LoginThrottle.MaxFailuresPerUsernameAndAddress; i++) await Login(stranger, AdminUsername, "wrong-password");
+        Assert.Equal(HttpStatusCode.TooManyRequests, (await Login(stranger, AdminUsername, AdminPassword)).StatusCode);
+
+        Assert.Equal(HttpStatusCode.NoContent, (await Login(owner, AdminUsername, AdminPassword)).StatusCode);
+    }
+
+    [Fact]
+    public async Task Parallel_wrong_passwords_for_one_username_cannot_reach_verification_more_often_than_the_limit()
+    {
+        await using var host = NewHost();
+        // One slot and a long wait, so every request that gets past the throttle is verified rather than turned away as busy.
+        var app = host.WithWebHostBuilder(b => b.ConfigureServices(s => s.AddSingleton(new PasswordHashingGate(1, TimeSpan.FromSeconds(60)))));
+        await SetUpAdminAsync(app.CreateClient());
+        var gate = app.Services.GetRequiredService<PasswordHashingGate>();
+        var before = gate.Admitted;
+
+        var client = app.CreateClient();
+        var responses = await Task.WhenAll(Enumerable.Range(0, 50).Select(i => Login(client, AdminUsername, "wrong-password-" + i)));
+
+        Assert.Equal(LoginThrottle.MaxFailuresPerUsernameAndAddress, gate.Admitted - before);
+        Assert.Equal(LoginThrottle.MaxFailuresPerUsernameAndAddress, responses.Count(r => r.StatusCode == HttpStatusCode.Unauthorized));
+        Assert.All(responses.Where(r => r.StatusCode != HttpStatusCode.Unauthorized), r => Assert.Equal(HttpStatusCode.TooManyRequests, r.StatusCode));
+    }
+
+    [Fact]
+    public async Task Sign_in_answers_429_when_every_hashing_slot_is_busy()
+    {
+        await using var host = NewHost();
+        await SetUpAdminAsync(NewClient(host));
+        // No free slots: stands in for a gate saturated by other requests.
+        var app = host.WithWebHostBuilder(b => b.ConfigureServices(s => s.AddSingleton(new PasswordHashingGate(0, TimeSpan.FromMilliseconds(50)))));
+
+        var response = await Login(app.CreateClient(), AdminUsername, AdminPassword);
+
+        Assert.Equal(HttpStatusCode.TooManyRequests, response.StatusCode);
+        Assert.Equal(0, app.Services.GetRequiredService<PasswordHashingGate>().Admitted);
+    }
+
+    [Fact]
+    public async Task A_saturated_gate_holds_the_slot_count_it_was_given()
+    {
+        var gate = new PasswordHashingGate(2, TimeSpan.FromMilliseconds(50));
+        var release = new TaskCompletionSource();
+        var holders = Enumerable.Range(0, 2).Select(_ => gate.TryRunAsync(async () => { await release.Task; return 0; })).ToList();
+
+        var (ran, _) = await gate.TryRunAsync(() => 1);
+
+        Assert.False(ran);
+        release.SetResult();
+        Assert.All(await Task.WhenAll(holders), h => Assert.True(h.Ran));
     }
 
     [Fact]
