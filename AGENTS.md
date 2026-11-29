@@ -27,6 +27,8 @@ Copied from `docs/BRIEF.md` section 12. If the two differ, the brief wins and th
 - A bill's carry-over is only spendable on occurrences on or after the month's first day. Money spent in the month on an earlier occurrence must not also reduce the month's need. (`docs/SPEC.md` 2.2.)
 - A scheduled bill or pay has a stored start date; nothing before it is expected or owed. (Recurrence patterns run backwards without limit.)
 - Every budget engine scenario test goes through `Scenario.Run`, which checks conservation: positive available + Unallocated + FutureDraw - the month's cash overspending = cash held.
+- Every transaction write path refuses the shapes `docs/SPEC.md` 2.4 calls invalid (income on a card, a card transfer with a loan or tracking account, card spending on a non-Normal category) before saving. (The engine throws on them, so one bad row would break every budget calculation.)
+- A starting-balance row cannot become a transfer, a split, income or categorised. (The engine always treats it as a starting balance, so the API would show something the budget ignores.)
 - The budget engine is a pure, separately testable library with no database or HTTP dependencies.
 - No code copied from Actual Budget. No YNAB terminology or visual design in the UI. (Written from scratch, ground rules 1 and 2. Dosh's own names are in brief 9.1.)
 - No identity provider is named or special-cased in code. OIDC is configuration only. (Other people may self-host it.)

@@ -24,3 +24,5 @@ Open items found during the build that were not fixed in the slice that found th
 - Database atomicity of an ingest batch relies on a single `SaveChanges` and has no failure-injection test. `tests/Api.Tests/Ingest`.
 - A successful sign-in gives back a place in the per-address attempt count, so an account holder can alternate their own sign-in with guesses at other usernames (still capped at 5 per username per address per 15 minutes). Drop the address decrement from `RecordSuccess`. `src/Api/Auth/LoginThrottle.cs:51`.
 - Deployment note: if the app ever listens on a Unix socket, the forwarded-headers middleware trusts the first hop; only safe behind a proxy that appends the client address. `src/Api/Auth/ForwardedHeadersSetup.cs`.
+- Two reconciles submitted at once both add a balancing transaction. Add a concurrency token on the account or re-check in a serialisable transaction. `src/Api/Accounts/Reconciler.cs:16`.
+- Payment category groups are found by name; renaming "Credit card payments" makes the next card create a duplicate group. Mark them with a system kind. `src/Api/Categories/CategoryRules.cs:72`.
