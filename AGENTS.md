@@ -88,4 +88,6 @@ Copied from `docs/BRIEF.md` section 12. If the two differ, the brief wins and th
 - A single-sign-on round trip carries its mode, the settings version and the starting user in the protected state (`OidcFlow`). Refusals redirect with a fixed code, never by throwing.
 - Never log provider responses or exception messages; log only the exception type name.
 - Sign-in tests needing provider round trips use `AuthApp` (`tests/Api.Tests/Auth/OidcTestKit.cs`).
+- `npm run build` fails if fixture data reaches `dist`. Fixture-only screens are reached through the dynamic import in `src/web/src/dev/preview.tsx`, never a static import of `src/api/fixtures`.
+- The web client never keeps a password or the client secret anywhere but the form and empties the field after every request. A request refused for want of a fresh sign-in is held in memory only and resent through `useFreshSignIn` and `FreshProof`.
 - Follow-ups file: `TODO.md`; closed items file: None; history file: None
