@@ -9,6 +9,7 @@ import { keys, useAccounts } from '../queries';
 import { today } from '../clock';
 import { toIso } from '../dates';
 import { Dialog } from '../ui/Dialog';
+import { loanChanged, openingCents } from './accountForm';
 import { useToast } from '../ui/Toast';
 
 export type DialogTarget = { mode: 'add' } | { mode: 'edit'; id: string };
@@ -21,6 +22,7 @@ const kindOf = (a: Account): Kind => (a.group === 'tracking' ? a.trackingKind ??
 interface Form {
   name: string; kind: Kind; amount: string; asAt: string;
   rate: string; rateFrom: string; repay: string; every: LoanFrequency; nextDue: string; offset: string;
+  inCredit: boolean;
 }
 
 function initialForm(account: Account | undefined): Form {
@@ -30,7 +32,7 @@ function initialForm(account: Account | undefined): Form {
   return {
     name: account?.name ?? '', kind: account ? kindOf(account) : 'cash', amount: '', asAt: toIso(today()),
     rate, rateFrom: '', repay: loan ? centsToEntry(loan.repaymentCents) : '', every: loan?.frequency ?? 'monthly',
-    nextDue: loan?.nextDue ?? '', offset: loan?.offsetAccountId ?? '',
+    nextDue: loan?.nextDue ?? '', offset: loan?.offsetAccountId ?? '', inCredit: false,
   };
 }
 
@@ -50,6 +52,7 @@ export function AccountDialog({ target, onClose }: { target: DialogTarget; onClo
   const { data: accounts = [] } = useAccounts();
   const account = target.mode === 'edit' ? accounts.find((a) => a.id === target.id) : undefined;
   const [f, setF] = useState<Form>(() => initialForm(account));
+  const [initial] = useState<Form>(() => initialForm(account));
   const [busy, setBusy] = useState(false);
   const qc = useQueryClient();
   const toast = useToast();
@@ -61,8 +64,10 @@ export function AccountDialog({ target, onClose }: { target: DialogTarget; onClo
   const group = groupOf(f.kind);
   const locked = !!account?.hasTransactions;
 
+  /** The loan terms to send: none for another kind, and none when editing a loan whose terms were not touched. */
   function loanTerms(): LoanTermsRequest | null | 'invalid' {
     if (group !== 'loan') return null;
+    if (account?.loan && !loanChanged(initial, f)) return null;
     const rate = parseRateBasisPoints(f.rate);
     const repay = parseAmountEntry(f.repay, 0);
     if (rate === null || repay === null || repay <= 0 || !f.nextDue) return 'invalid';
@@ -96,9 +101,7 @@ export function AccountDialog({ target, onClose }: { target: DialogTarget; onClo
       const cents = parseAmountEntry(f.amount || '0', 0);
       if (cents === null) return toast('Could not read that amount');
       if (!f.asAt) return toast('Enter the date the figure is as at');
-      // Money owed is a negative balance: positive is money into the account (SPEC 2.4).
-      const openingCents = group === 'credit' || group === 'loan' ? -Math.abs(cents) : cents;
-      const body: CreateAccountRequest = { name, group, openingCents, asAt: f.asAt, ...(trackingKind ? { trackingKind } : {}), ...(loan ? { loan } : {}) };
+      const body: CreateAccountRequest = { name, group, openingCents: openingCents(group, cents, f.inCredit), asAt: f.asAt, ...(trackingKind ? { trackingKind } : {}), ...(loan ? { loan } : {}) };
       void run(() => api.createAccount(body), (a) => `${a.name} added`);
     } else {
       const body: UpdateAccountRequest = { name };
@@ -118,7 +121,7 @@ export function AccountDialog({ target, onClose }: { target: DialogTarget; onClo
     void run(() => (account.isClosed ? api.reopenAccount(account.id) : api.closeAccount(account.id)), (a) => `${a.name} ${a.isClosed ? 'closed' : 'reopened'}`);
   }
 
-  const amountLabel = group === 'cash' ? 'Balance today' : group === 'credit' || group === 'loan' ? 'Amount owing today' : 'Value today';
+  const amountLabel = group === 'cash' ? 'Balance today' : group === 'credit' ? (f.inCredit ? 'Amount in credit' : 'Amount owing') : group === 'loan' ? 'Amount owing today' : 'Value today';
   const offsets = accounts.filter((a) => a.group === 'cash' && !a.isClosed);
 
   return (
@@ -144,6 +147,9 @@ export function AccountDialog({ target, onClose }: { target: DialogTarget; onClo
               <Input id="af-amount" label={amountLabel} value={f.amount} onChange={set('amount')} placeholder="0.00" inputMode="decimal" />
               <Input id="af-asAt" label="As at" type="date" value={f.asAt} onChange={set('asAt')} />
             </Two>
+            {group === 'credit' && (
+              <label className="check"><input type="checkbox" checked={f.inCredit} onChange={(e) => set('inCredit')(e.target.checked)} /> The card is in credit (the bank owes you)</label>
+            )}
             <p className="note">{group === 'tracking'
               ? 'Saved as the first valuation. You update the value from time to time; it is never part of the budget.'
               : 'Saved as a starting transaction on that date, so the balance always comes from transactions.'}</p>

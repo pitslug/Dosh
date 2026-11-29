@@ -128,6 +128,19 @@ function toCents(value: Fraction): number | null {
   return Number(cents);
 }
 
+/** Longest text read as an amount. Longer input is refused, so deep nesting cannot exhaust the parser. */
+export const MAX_ENTRY_LENGTH = 64;
+
+/**
+ * Commas are allowed only as thousands separators: one to three digits, then
+ * groups of exactly three, before any decimal point. "1,250.50" is fine;
+ * "1,5" or "12,34" is refused rather than read as 15 or 1234.
+ */
+function commasAreThousands(text: string): boolean {
+  const numbers = text.match(/[\d,]*\.?\d*/g) ?? [];
+  return numbers.every((n) => !n.includes(',') || /^\d{1,3}(,\d{3})+(\.\d*)?$/.test(n));
+}
+
 /**
  * "Type a sum" into an amount. A leading operator applies to the current
  * amount ("+23.15" adds, "-10" takes away, "*2" doubles, "/2" halves); anything
@@ -135,7 +148,10 @@ function toCents(value: Fraction): number | null {
  * text cannot be read.
  */
 export function parseAmountEntry(text: string, currentCents: number): number | null {
-  const cleaned = text.replace(/[$,\s]/g, '').replace(/^=/, '');
+  if (text.length > MAX_ENTRY_LENGTH) return null;
+  const spaced = text.replace(/[$\s]/g, '').replace(/^=/, '');
+  if (!commasAreThousands(spaced)) return null;
+  const cleaned = spaced.replace(/,/g, '');
   if (!cleaned || !ALLOWED.test(cleaned)) return null;
   const tokens = tokenise(cleaned);
   if (!tokens) return null;
@@ -149,6 +165,7 @@ export function parseAmountEntry(text: string, currentCents: number): number | n
 
 /** Reads a yearly interest rate such as "5.50" or "5.5%" into basis points (550). */
 export function parseRateBasisPoints(text: string): number | null {
+  if (text.length > MAX_ENTRY_LENGTH) return null;
   const cleaned = text.replace(/[\s%]/g, '');
   if (!/^(\d+(\.\d{0,2})?|\.\d{1,2})$/.test(cleaned)) return null;
   const value = fractionFromDecimal(cleaned);

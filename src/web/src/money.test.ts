@@ -118,6 +118,23 @@ describe('parseRateBasisPoints', () => {
   });
 });
 
+describe('parseAmountEntry limits', () => {
+  it('reads commas only as thousands separators', () => {
+    expect(parseAmountEntry('1,250.50', 0)).toBe(125050);
+    expect(parseAmountEntry('12,345,678', 0)).toBe(1234567800);
+    expect(parseAmountEntry('1,000+2,500', 0)).toBe(350000);
+    for (const bad of ['1,5', '12,34', '1,2345', ',500', '1,000,00', '1.000,50']) expect(parseAmountEntry(bad, 0), bad).toBeNull();
+  });
+  it('refuses input longer than 64 characters, so deep nesting cannot throw', () => {
+    const deep = '('.repeat(5000) + '1' + ')'.repeat(5000);
+    expect(() => parseAmountEntry(deep, 0)).not.toThrow();
+    expect(parseAmountEntry(deep, 0)).toBeNull();
+    expect(parseAmountEntry('1+'.repeat(40) + '1', 0)).toBeNull();
+    expect(parseAmountEntry('('.repeat(20) + '1' + ')'.repeat(20), 0)).toBe(100);
+    expect(parseRateBasisPoints('5'.repeat(65))).toBeNull();
+  });
+});
+
 describe('centsToEntry', () => {
   it('shows cents as a plain editable amount', () => {
     expect(centsToEntry(160000)).toBe('1600.00');

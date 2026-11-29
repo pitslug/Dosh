@@ -9,12 +9,13 @@ import { formatMoney } from '../../money';
 import { useInvalidateMoney } from '../../queries';
 import { Seg } from '../../ui/Seg';
 import { useToast } from '../../ui/Toast';
+import type { WriteTarget } from '../../budget/target';
 import { LAYOUTS, type BudgetView } from './useBudgetView';
 
 const SCALES = (Object.keys(SCALE_LABEL) as Scale[]).map((s) => [s, SCALE_LABEL[s]] as const);
 const MODES = [['now', L.now], ['plan', L.plan]] as const satisfies readonly (readonly [Mode, string])[];
 
-function Underfunded({ data }: { data: BudgetMonth }) {
+function Underfunded({ data, target }: { data: BudgetMonth; target: WriteTarget | null }) {
   const toast = useToast();
   const invalidate = useInvalidateMoney();
   const [busy, setBusy] = useState(false);
@@ -23,9 +24,10 @@ function Underfunded({ data }: { data: BudgetMonth }) {
     return <div className="fact"><span>{L.underfunded}</span><b style={{ color: 'var(--ok)' }}>Nothing</b><span>every need is met</span></div>;
   }
   async function fund() {
+    if (!target) return;
     setBusy(true);
     try {
-      const r = await api.fundUnderfunded(data.month, undefined, data.scale, data.mode);
+      const r = await api.fundUnderfunded(target.month, undefined, target.scale, target.mode);
       await invalidate();
       const n = r.funded.length;
       toast(r.allocatedCents ? `Allocated ${formatMoney(r.allocatedCents)} across ${n} ${n === 1 ? 'category' : 'categories'}` : `Nothing left in ${L.unallocated} to give`);
@@ -38,7 +40,7 @@ function Underfunded({ data }: { data: BudgetMonth }) {
   return (
     <div className="fact">
       <span>{L.underfunded}</span><b>{formatMoney(totalCents)}</b>
-      <button type="button" className="btn blue fund" disabled={!canFundCents || busy} onClick={() => void fund()}
+      <button type="button" className="btn blue fund" disabled={!canFundCents || busy || !target} onClick={() => void fund()}
         title={`Tops up every underfunded category from ${L.unallocated}, in list order`}>
         {canFundCents < totalCents ? `Fund ${formatMoney(canFundCents)} of it` : 'Fund it all'}
       </button>
@@ -58,7 +60,11 @@ function Uncategorised({ cents }: { cents: number }) {
   );
 }
 
-/** Previous and next month, and back to this month: beside the scale toggle, in the same style. */
+/**
+ * Previous and next month, and back to this month: beside the scale toggle, in
+ * the same style. It steps from the month asked for (the URL), not the month
+ * still on screen while the next loads, so two quick clicks move two months.
+ */
 function MonthNav({ month, current, onMonth }: { month: IsoMonth; current: IsoMonth; onMonth: (m: IsoMonth) => void }) {
   return (
     <div className="seg monthnav" role="group" aria-label="Month">
@@ -70,8 +76,8 @@ function MonthNav({ month, current, onMonth }: { month: IsoMonth; current: IsoMo
   );
 }
 
-export function Headline({ data, view, onView, currentMonth, onMonth, onPay }: {
-  data: BudgetMonth; view: BudgetView; onView: (patch: Partial<BudgetView>) => void;
+export function Headline({ data, target, month, view, onView, currentMonth, onMonth, onPay }: {
+  data: BudgetMonth; target: WriteTarget | null; month: IsoMonth; view: BudgetView; onView: (patch: Partial<BudgetView>) => void;
   currentMonth: IsoMonth; onMonth: (m: IsoMonth) => void; onPay: () => void;
 }) {
   const u = data.unallocatedCents;
@@ -79,7 +85,7 @@ export function Headline({ data, view, onView, currentMonth, onMonth, onPay }: {
   return (
     <section className="headline" aria-label="Headline figures">
       <div className={'unalloc ' + (u === 0 ? 'zero' : u < 0 ? 'negv' : 'pos')}><span>{L.unallocated}</span><b>{formatMoney(u)}</b></div>
-      <Underfunded data={data} />
+      <Underfunded data={data} target={target} />
       <Uncategorised cents={data.uncategorisedCents} />
       <div className="fact">
         <span>{L.fundedAhead}</span><b>{data.fundedAhead.weeks} {data.fundedAhead.weeks === 1 ? 'week' : 'weeks'}</b>
@@ -91,7 +97,7 @@ export function Headline({ data, view, onView, currentMonth, onMonth, onPay }: {
         <button type="button" className="btn ghost fund" onClick={onPay}>{pay ? 'Pay' : 'Set up pay'}</button>
       </div>
       <div className="controls">
-        <MonthNav month={data.month} current={currentMonth} onMonth={onMonth} />
+        <MonthNav month={month} current={currentMonth} onMonth={onMonth} />
         <Seg label="Layout" options={LAYOUTS} value={view.layout} onChange={(layout) => onView({ layout })} />
         <Seg label="Scale" options={SCALES} value={view.scale} onChange={(scale) => onView({ scale })} />
         <Seg label="Mode" className="mode" options={MODES} value={view.mode} onChange={(mode) => onView({ mode })} />

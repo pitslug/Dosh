@@ -97,12 +97,13 @@ function Register({ account, accounts }: { account: Account; accounts: Account[]
     .filter((e) => inRange(e.date) && (!search || `${e.name} ${categoryName(e.categoryId)}`.toLowerCase().includes(search.toLowerCase())));
   const rows = all.filter((t) => (!onlyTodo || isTodo(t)) && matchesSearch(t, search, accountName));
   const order = [...expected.map(expectedId), ...rows.map((t) => t.id)];
-  const pickedRows = all.filter((t) => picked.has(t.id));
+  // Only rows the user can see are acted on: a selection never reaches rows hidden by the search or filter.
+  const pickedRows = rows.filter((t) => picked.has(t.id));
   const allPicked = rows.length > 0 && rows.every((t) => picked.has(t.id));
   const toApprove = all.filter((t) => t.needsApproval).length;
   const toCategorise = all.filter(needsCategory).length;
 
-  const byId = (id: string | null): Transaction | undefined => (id ? all.find((t) => t.id === id) : undefined);
+  const byId = (id: string | null): Transaction | undefined => (id ? rows.find((t) => t.id === id) : undefined);
 
   function pick(id: string, shift: boolean) {
     setPicked((prev) => {
@@ -162,6 +163,9 @@ function Register({ account, accounts }: { account: Account; accounts: Account[]
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [actions, toast]);
+
+  // A new search or filter starts a new selection.
+  useEffect(() => { setPicked(new Set()); setLastPick(null); }, [search, onlyTodo, query]);
 
   // Keep the current row in view as the arrows move it.
   useEffect(() => {

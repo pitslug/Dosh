@@ -14,7 +14,8 @@ export function AllocCell({ category, where, allocate }: { category: BudgetCateg
   const key = `${where}:${category.id}`;
   const done = useRef(false);
   const amount = category.figures.allocatedCents;
-  if (!canAllocate(category)) return <>{formatMoney(amount)}</>;
+  // No write target means another month is loading: the figure is shown but cannot be changed.
+  if (!canAllocate(category) || !allocate.target) return <>{formatMoney(amount)}</>;
 
   if (allocate.editing !== key) {
     return (

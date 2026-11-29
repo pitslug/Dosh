@@ -27,18 +27,47 @@ export interface EntryForm { date: IsoDate; payee: string; category: string; mem
 
 export interface Entry { date: IsoDate; payeeName: string | null; choice: Choice; memo: string; amountCents: number }
 
+/** The Out and In figures an existing row had, as positive cents (one of them is 0). */
+export interface Columns { outCents: number; inCents: number }
+
+export const columnsOf = (t: Pick<Transaction, 'amountCents'>): Columns =>
+  ({ outCents: t.amountCents < 0 ? -t.amountCents : 0, inCents: t.amountCents > 0 ? t.amountCents : 0 });
+
+const startsWithOperator = (text: string): boolean => /^[+\-*/]/.test(text.replace(/[$\s]/g, ''));
+
+/**
+ * One amount column. A leading operator ("+5", "-10", "*2") works on that
+ * column's current figure, so it is only allowed when editing a row; in a new
+ * row it is refused rather than read as a sum from zero. A column is never
+ * negative: money the other way goes in the other column.
+ */
+function readColumn(text: string, current: number | null): number | { error: string } {
+  if (!text) return 0;
+  if (startsWithOperator(text) && current === null) {
+    return { error: 'Type the amount itself in a new row, such as 12.50. A sum starting with +, −, × or ÷ only changes an existing figure.' };
+  }
+  const cents = parseAmountEntry(text, current ?? 0);
+  if (cents === null) return { error: 'Could not read that amount.' };
+  if (cents < 0) return { error: 'An amount cannot be negative. Put money in under In and money out under Out.' };
+  return cents;
+}
+
 /**
  * Reads the typed row. Amounts go through parseAmountEntry, so "12.50+3" works
- * and nothing is floating point. A new row needs a payee unless it is a
- * transfer; an existing one may have none (a starting or balancing row).
+ * and nothing is floating point. `existing` is the row's figures when editing
+ * (a leading operator applies to them) and null for a new row. A new row needs
+ * a payee unless it is a transfer; an existing one may have none (a starting
+ * or balancing row). Nothing is saved when this returns an error.
  */
-export function readEntry(f: EntryForm, options: EntryOption[], requirePayee = true): Entry | { error: string } {
+export function readEntry(f: EntryForm, options: EntryOption[], requirePayee = true, existing: Columns | null = null): Entry | { error: string } {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(f.date)) return { error: 'Enter a date.' };
   const outText = f.out.trim(), inText = f.in.trim();
   if (!outText && !inText) return { error: 'Enter an amount out or in.' };
-  const out = outText ? parseAmountEntry(outText, 0) : 0;
-  const inn = inText ? parseAmountEntry(inText, 0) : 0;
-  if (out === null || inn === null) return { error: 'Could not read that amount.' };
+  if (outText && inText) return { error: 'Fill in Out or In, not both. Clear one of them.' };
+  const out = readColumn(outText, existing ? existing.outCents : null);
+  if (typeof out !== 'number') return out;
+  const inn = readColumn(inText, existing ? existing.inCents : null);
+  if (typeof inn !== 'number') return inn;
   const amountCents = inn - out;
   const label = f.category.trim().toLowerCase();
   let choice: Choice = { kind: 'none' };

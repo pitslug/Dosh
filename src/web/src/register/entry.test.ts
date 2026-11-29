@@ -16,6 +16,11 @@ const read = (f: EntryForm): Entry => {
   if ('error' in r) throw new Error(r.error);
   return r;
 };
+const read2 = (f: EntryForm, existing: { outCents: number; inCents: number }): Entry => {
+  const r = readEntry(f, options, false, existing);
+  if ('error' in r) throw new Error(r.error);
+  return r;
+};
 const tx = (over: Partial<Transaction>): Transaction => ({
   id: 't', accountId: 'e', date: '2026-12-10', amountCents: -1250, payeeId: 'p', payeeName: 'Corner shop', categoryId: 'g', categoryName: 'Groceries',
   memo: '', state: 'uncleared', needsApproval: false, isIncome: false, isStartingBalance: false, transferAccountId: null, splits: [], runningBalanceCents: 0,
@@ -52,6 +57,30 @@ describe('readEntry and createBody', () => {
   });
   it('lets an existing row keep no payee, such as a starting balance', () => {
     expect(readEntry(form({ payee: '' }), options, false)).toMatchObject({ payeeName: null });
+  });
+});
+
+describe('amount columns', () => {
+  const editing = { outCents: 4550, inCents: 0 };
+  it('applies a leading operator to the existing figure when editing: +5 on 45.50 is 50.50 out', () => {
+    expect(read2(form({ out: '+5' }), editing).amountCents).toBe(-5050);
+    expect(read2(form({ out: '-0.50' }), editing).amountCents).toBe(-4500);
+    expect(read2(form({ out: '*2' }), editing).amountCents).toBe(-9100);
+  });
+  it('refuses a leading operator in a new row, so -50 or *2 cannot become money in or a 0.00 row', () => {
+    for (const out of ['-50', '+5', '*2', '/2', ' $-50']) {
+      expect(readEntry(form({ out }), options), out).toMatchObject({ error: expect.stringMatching(/Type the amount itself/) });
+    }
+  });
+  it('refuses a column that works out negative', () => {
+    expect(readEntry(form({ out: '5-10' }), options)).toMatchObject({ error: expect.stringMatching(/cannot be negative/) });
+    expect(readEntry(form({ out: '-50' }), options, true, editing)).toMatchObject({ error: expect.stringMatching(/cannot be negative/) });
+  });
+  it('refuses both Out and In', () => {
+    expect(readEntry(form({ out: '10', in: '5' }), options)).toEqual({ error: 'Fill in Out or In, not both. Clear one of them.' });
+  });
+  it('lets an edit move money to the other column when the first is cleared', () => {
+    expect(read2(form({ out: '', in: '20' }), editing).amountCents).toBe(2000);
   });
 });
 

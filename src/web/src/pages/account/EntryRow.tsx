@@ -4,7 +4,7 @@ import { api } from '../../api';
 import type { Transaction } from '../../api/types';
 import { today } from '../../clock';
 import { toIso } from '../../dates';
-import { createBody, editBody, formFromTransaction, labelFor, readEntry, type EntryForm, type EntryOption } from '../../register/entry';
+import { columnsOf, createBody, editBody, formFromTransaction, labelFor, readEntry, type EntryForm, type EntryOption } from '../../register/entry';
 import { useToast } from '../../ui/Toast';
 import type { useRegisterActions } from './useRegisterActions';
 
@@ -45,7 +45,7 @@ export function EntryRow({ accountId, options, transaction, actions, onDone }: {
 
   async function save() {
     if (saving.current) return;
-    const entry = readEntry(isSplit ? { ...f, category: '' } : f, options, !transaction);
+    const entry = readEntry(isSplit ? { ...f, category: '' } : f, options, !transaction, transaction ? columnsOf(transaction) : null);
     if ('error' in entry) return toast(entry.error);
     saving.current = true;
     const saved = transaction

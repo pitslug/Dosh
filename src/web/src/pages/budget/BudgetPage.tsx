@@ -4,6 +4,7 @@ import type { IsoMonth } from '../../api/types';
 import { today } from '../../clock';
 import { parseMonthParam, toIsoMonth } from '../../dates';
 import { findCategory, leaves, visibleGroups } from '../../budget/logic';
+import { writeTarget } from '../../budget/target';
 import type { TextContext } from '../../budget/text';
 import { useAccounts, useBudget, useScheduledItems } from '../../queries';
 import { useBodyClass } from '../../ui/useBodyClass';
@@ -32,9 +33,11 @@ export function BudgetPage() {
   const [selected, setSelected] = useState<string | null>(null);
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
   const [open, setOpen] = useState<Open>(null);
-  const allocate = useAllocate(month, view.scale, view.mode);
 
   const data = budget.data;
+  // Every write goes to the month on screen, and none while another month is loading behind it.
+  const target = writeTarget(data, budget.isPlaceholderData);
+  const allocate = useAllocate(target);
   const shown = useMemo(() => (data ? { ...data, groups: visibleGroups(data.groups) } : undefined), [data]);
   const ctx: TextContext | null = useMemo(() => data ? {
     month: data.month, weeksInMonth: data.weeksInMonth, weekCountWeekday: data.weekCountWeekday,
@@ -52,7 +55,7 @@ export function BudgetPage() {
 
   return (
     <div className="col">
-      <Headline data={shown} view={view} onView={setView} currentMonth={currentMonth} onMonth={setMonth} onPay={() => setOpen({ kind: 'pay' })} />
+      <Headline data={shown} target={target} month={month} view={view} onView={setView} currentMonth={currentMonth} onMonth={setMonth} onPay={() => setOpen({ kind: 'pay' })} />
       <ModeBar data={shown} view={view} />
       <div className="inner">
         {view.layout === 'list' && (
