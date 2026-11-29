@@ -207,4 +207,52 @@ public class TransactionsTests(TestHost host) : IClassFixture<TestHost>
         var response = await _api.Post("/api/transactions", new { accountId = account, date = "2026-11-05", amountCents = -100 });
         await TestApi.Problem(response, HttpStatusCode.Conflict);
     }
+
+    [Fact]
+    public async Task Editing_an_older_rows_memo_does_not_rewrite_the_payees_last_category()
+    {
+        var account = await _api.CreateAccount("Last Category Edit Cash");
+        var first = await _api.NewCategory("Last edit first");
+        var second = await _api.NewCategory("Last edit second");
+        var older = await _api.CreateTransaction(new { accountId = account, date = "2026-11-01", amountCents = -100, payeeName = "Echidna Electrics", categoryId = first });
+        await _api.CreateTransaction(new { accountId = account, date = "2026-11-02", amountCents = -100, payeeName = "Echidna Electrics", categoryId = second });
+
+        await _api.Ok(_api.Patch($"/api/transactions/{older.Id()}", new { memo = "Light globes" }));
+
+        var payee = (await _api.Get("/api/payees?query=echidna")).EnumerateArray().Single();
+        Assert.Equal(second, payee.GetProperty("lastCategoryId").GetGuid());
+    }
+
+    [Fact]
+    public async Task Split_line_cannot_be_patched_or_deleted_directly()
+    {
+        var account = await _api.CreateAccount("Split Line Cash");
+        var a = await _api.NewCategory("Split line A");
+        var b = await _api.NewCategory("Split line B");
+        var row = await _api.CreateTransaction(new
+        {
+            accountId = account, date = "2026-11-05", amountCents = -300,
+            splits = new[] { new { categoryId = a, amountCents = -100 }, new { categoryId = b, amountCents = -200 } },
+        });
+        var line = row.GetProperty("splits")[0].Id();
+
+        await TestApi.Problem(await _api.Patch($"/api/transactions/{line}", new { memo = "direct" }), HttpStatusCode.Conflict);
+        await TestApi.Problem(await _api.Client.DeleteAsync($"/api/transactions/{line}"), HttpStatusCode.Conflict);
+    }
+
+    [Fact]
+    public async Task Reconciled_row_cannot_be_split_or_turned_into_a_transfer()
+    {
+        var account = await _api.CreateAccount("Reconciled Shape Cash");
+        var other = await _api.CreateAccount("Reconciled Shape Other");
+        var category = await _api.NewCategory("Reconciled shape category");
+        var row = await _api.CreateTransaction(new { accountId = account, date = "2026-11-05", amountCents = -500, cleared = true });
+        await _api.Ok(_api.Post($"/api/accounts/{account}/reconcile", new { bankBalanceCents = -500, addBalancingTransaction = false }));
+
+        await TestApi.Problem(
+            await _api.Patch($"/api/transactions/{row.Id()}", new { splits = new[] { new { categoryId = category, amountCents = -500 } } }),
+            HttpStatusCode.Conflict);
+        await TestApi.Problem(await _api.Patch($"/api/transactions/{row.Id()}", new { transferAccountId = other }), HttpStatusCode.Conflict);
+        Assert.Equal(0, (await _api.Transactions(other)).GetArrayLength());
+    }
 }
