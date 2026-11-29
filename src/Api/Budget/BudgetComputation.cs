@@ -21,8 +21,17 @@ public sealed class BudgetComputation
     /// <summary>The requested month's figures per category (leaves, payment categories, Uncategorised).</summary>
     public IReadOnlyDictionary<Guid, E.CategoryMonth> Rows { get; private init; } = null!;
 
-    /// <summary>Each category's need with bills paid through as at the end of the requested month.</summary>
+    /// <summary>
+    /// Each category's need for what is still to come in the requested month (Week, Fortnight and Year Now figures,
+    /// due dates, runway): bills paid through as at the end of the requested month.
+    /// </summary>
     public IReadOnlyDictionary<Guid, Need> Needs { get; private init; } = null!;
+
+    /// <summary>
+    /// Each category's need for the requested month's own figure (Needed for the month, Underfunded): bills paid
+    /// through as they stood when the month began, so nothing done during the month moves it (SPEC 2.2).
+    /// </summary>
+    public IReadOnlyDictionary<Guid, Need> MonthFigureNeeds { get; private init; } = null!;
 
     public FundedAheadRun OverallFundedAhead { get; private init; }
 
@@ -71,6 +80,7 @@ public sealed class BudgetComputation
             CurrentResult = currentResult,
             Rows = monthResult.Categories.ToDictionary(r => r.CategoryId),
             Needs = month == current ? currentNeeds : snapshot.NeedsAsAt(month.Last),
+            MonthFigureNeeds = snapshot.NeedsForMonthFigure(month),
             OverallFundedAhead = funded.Overall,
             FundedWeeks = fundedWeeks,
             Leaves = leaves,

@@ -91,10 +91,10 @@ public class ScaleTests
     public void Now_figure_for_a_weekly_need_counts_the_nominated_weekday_in_the_period()
     {
         var need = new WeeklyNeed(Dollars(400));
-        Assert.Equal(Dollars(400), need.NowFigure(Scale.Week, D(2026, 12, 2), Friday, Money.Zero, Money.Zero));
-        Assert.Equal(Dollars(800), need.NowFigure(Scale.Fortnight, D(2026, 12, 2), Friday, Money.Zero, Money.Zero));
-        Assert.Equal(Dollars(2000), need.NowFigure(Scale.Month, D(2027, 1, 20), Friday, Money.Zero, Money.Zero));
-        Assert.Equal(Dollars(400 * 52), need.NowFigure(Scale.Year, D(2026, 6, 1), Friday, Money.Zero, Money.Zero));
+        Assert.Equal(Dollars(400), need.NowFigure(Scale.Week, D(2026, 12, 2), Friday, Money.Zero));
+        Assert.Equal(Dollars(800), need.NowFigure(Scale.Fortnight, D(2026, 12, 2), Friday, Money.Zero));
+        Assert.Equal(Dollars(2000), need.NowFigure(Scale.Month, D(2027, 1, 20), Friday, Money.Zero));
+        Assert.Equal(Dollars(400 * 52), need.NowFigure(Scale.Year, D(2026, 6, 1), Friday, Money.Zero));
     }
 
     [Fact]
@@ -102,9 +102,9 @@ public class ScaleTests
     {
         var need = new MonthlyNeed(Dollars(500));
         // Week of 30 November 2026 contains 1 December.
-        Assert.Equal(Dollars(500), need.NowFigure(Scale.Week, D(2026, 12, 2), Friday, Money.Zero, Money.Zero));
-        Assert.Equal(Money.Zero, need.NowFigure(Scale.Week, D(2026, 12, 9), Friday, Money.Zero, Money.Zero));
-        Assert.Equal(Dollars(6000), need.NowFigure(Scale.Year, D(2026, 12, 9), Friday, Money.Zero, Money.Zero));
+        Assert.Equal(Dollars(500), need.NowFigure(Scale.Week, D(2026, 12, 2), Friday, Money.Zero));
+        Assert.Equal(Money.Zero, need.NowFigure(Scale.Week, D(2026, 12, 9), Friday, Money.Zero));
+        Assert.Equal(Dollars(6000), need.NowFigure(Scale.Year, D(2026, 12, 9), Friday, Money.Zero));
     }
 
     [Fact]
@@ -112,16 +112,16 @@ public class ScaleTests
     {
         var fortnightly = new BillNeed(Dollars(100), new Schedule(new EveryNWeeks(D(2026, 10, 1), 2)), null);
         // Week of Monday 28 September to Sunday 4 October holds 1 October.
-        Assert.Equal(Dollars(100), fortnightly.NowFigure(Scale.Week, D(2026, 10, 1), Friday, Money.Zero, Money.Zero));
-        Assert.Equal(Dollars(100), fortnightly.NowFigure(Scale.Fortnight, D(2026, 10, 7), Friday, Money.Zero, Money.Zero));
-        Assert.Equal(Dollars(2600), fortnightly.NowFigure(Scale.Year, D(2027, 3, 1), Friday, Money.Zero, Money.Zero));
+        Assert.Equal(Dollars(100), fortnightly.NowFigure(Scale.Week, D(2026, 10, 1), Friday, Money.Zero));
+        Assert.Equal(Dollars(100), fortnightly.NowFigure(Scale.Fortnight, D(2026, 10, 7), Friday, Money.Zero));
+        Assert.Equal(Dollars(2600), fortnightly.NowFigure(Scale.Year, D(2027, 3, 1), Friday, Money.Zero));
     }
 
     [Fact]
     public void Now_figure_for_a_bill_does_not_count_an_occurrence_already_paid()
     {
         var bill = new BillNeed(Dollars(100), new Schedule(new EveryNWeeks(D(2026, 10, 1), 2)), D(2026, 10, 1));
-        Assert.Equal(Money.Zero, bill.NowFigure(Scale.Week, D(2026, 10, 1), Friday, Money.Zero, Money.Zero));
+        Assert.Equal(Money.Zero, bill.NowFigure(Scale.Week, D(2026, 10, 1), Friday, Money.Zero));
     }
 
     [Fact]
@@ -129,7 +129,7 @@ public class ScaleTests
     {
         var rates = new BillNeed(Dollars(1140),
             new Schedule(new MonthlyOnDay(15, 6, new YearMonth(2027, 2))), D(2026, 8, 15));
-        Assert.Equal(Dollars(190), rates.NowFigure(Scale.Month, D(2026, 12, 10), Friday, Dollars(570), Money.Zero));
+        Assert.Equal(Dollars(190), rates.NowFigure(Scale.Month, D(2026, 12, 10), Friday, Dollars(570)));
     }
 
     [Fact]

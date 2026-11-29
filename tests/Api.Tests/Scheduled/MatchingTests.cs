@@ -21,9 +21,12 @@ public class MatchingTests
         var moved = await app.Api.Ok(app.Api.Patch($"/api/transactions/{paid.Id()}", new { date = "2026-11-14" }));
 
         Assert.Equal("2026-11-14", moved.Str("scheduledDate"));
+        // November's figure is fixed at the start of November (SPEC 2.2): no transaction dated before then settles
+        // anything now, so 14 October and 14 November are both owed, less the 80.00 carried from October.
         var november = (await app.Month("2026-11")).Figures(phone);
-        Assert.Equal(0, november.Cents("neededCents"));
-        Assert.Equal(0, november.Cents("underfundedCents"));
+        Assert.Equal(8000, november.Cents("neededCents"));
+        Assert.Equal(8000, november.Cents("underfundedCents"));
+        Assert.Equal("2026-11-14", (await app.Month("2026-11")).CategoryIn(phone).GetProperty("bill").Str("paidThrough"));
     }
 
     [Fact]

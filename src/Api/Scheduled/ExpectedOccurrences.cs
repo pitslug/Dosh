@@ -27,7 +27,7 @@ public sealed class ExpectedOccurrences(AppDbContext db, TimeProvider clock)
         {
             var from = ScheduledRules.ClipToStart(item, today);
             if (from > end) continue;
-            var paidThrough = settlements.PaidThrough(item);
+            var paidThrough = settlements.PaidThroughNow(item);
             var signed = item.Kind == ScheduledKind.Bill ? -item.AmountCents : item.AmountCents;
             rows.AddRange(ScheduleMapping.ToEngine(item).Occurrences(from, end)
                 .Where(d => d > paidThrough && !settlements.IsLinked(item.Id, d))

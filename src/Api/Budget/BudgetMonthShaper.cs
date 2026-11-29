@@ -87,12 +87,13 @@ public static class BudgetMonthShaper
     {
         var row = c.Row(id);
         long needed = 0, monthNeeded = 0, plan = 0, underfunded = 0;
-        if (c.Needs.GetValueOrDefault(id) is { } need)
+        if (c.Needs.GetValueOrDefault(id) is { } need && c.MonthFigureNeeds.GetValueOrDefault(id) is { } monthNeed)
         {
-            var settledEarlier = c.Snapshot.SettledEarlier(id, c.Month);
-            var month = need.NeededForMonth(c.Month, c.Weekday, row.Carry, settledEarlier);
+            // The month's own figure: carry and paid-through as they stood when the month began.
+            var month = monthNeed.NeededForMonth(c.Month, c.Weekday, row.Carry);
             monthNeeded = month.Cents;
-            needed = need.NowFigure(scale, reference, c.Weekday, row.Carry, settledEarlier).Cents;
+            // Shorter and longer periods describe what is still to come, so they use the current paid-through.
+            needed = scale == Scale.Month ? month.Cents : need.NowForPeriod(ScaleMaths.PeriodFor(scale, reference), c.Weekday).Cents;
             plan = need.PlanFigure(scale).Cents;
             underfunded = EngineNeed.Underfunded(month, row.Allocated).Cents;
         }

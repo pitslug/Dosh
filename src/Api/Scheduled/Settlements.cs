@@ -25,29 +25,33 @@ public sealed class Settlements
     public static async Task<Settlements> LoadAsync(AppDbContext db) => From(
         await db.Set<Transaction>().AsNoTracking().Where(t => t.ScheduledItemId != null && t.ScheduledDate != null).ToListAsync());
 
+    // Two paid-through dates are used, and every caller names which (SPEC 2.2):
+    // - PaidThroughAtStartOf: for a month's own figure (Needed for the month, Underfunded). Only transactions dated
+    //   before the month began count, so nothing done during the month moves that month's figure.
+    // - PaidThroughAsAt / PaidThroughNow: for what is still to come (Week, Fortnight and Year Now figures, next due,
+    //   expected rows, runway, funded ahead).
+
+    /// <summary>
+    /// The paid-through date a month's own bill figure uses: the latest occurrence settled by a transaction dated
+    /// before the month's first day, or the day before the item starts if that is later.
+    /// </summary>
+    public DateOnly PaidThroughAtStartOf(ScheduledItem item, YearMonth month) =>
+        PaidThroughAsAt(item, month.First.AddDays(-1));
+
     /// <summary>
     /// The paid-through date as it stood at the end of <paramref name="asAt"/>: the latest occurrence settled by a
     /// transaction dated on or before it, or the day before the item starts if that is later (nothing before
     /// the start is ever owed).
     /// </summary>
-    public DateOnly PaidThrough(ScheduledItem item, DateOnly asAt)
+    public DateOnly PaidThroughAsAt(ScheduledItem item, DateOnly asAt)
     {
         var beforeStart = item.StartDate == DateOnly.MinValue ? item.StartDate : item.StartDate.AddDays(-1);
         var latest = _byItem[item.Id].Where(l => l.Date <= asAt).Select(l => (DateOnly?)l.ScheduledDate).Max();
         return latest is { } date && date > beforeStart ? date : beforeStart;
     }
 
-    /// <summary>The paid-through date counting every link, whatever its transaction date.</summary>
-    public DateOnly PaidThrough(ScheduledItem item) => PaidThrough(item, DateOnly.MaxValue);
-
-    /// <summary>
-    /// SPEC 2.2 <c>settledEarlier</c>: what transactions dated in the month paid towards occurrences dated before
-    /// the month's first day. Bills are money out, so the outflow is counted as a positive amount.
-    /// </summary>
-    public Money SettledEarlier(Guid itemId, YearMonth month) =>
-        Money.FromCents(-_byItem[itemId]
-            .Where(l => month.Contains(l.Date) && l.ScheduledDate < month.First)
-            .Sum(l => l.AmountCents)).ClampToZero();
+    /// <summary>The paid-through date as it stands now, counting every link whatever its transaction date.</summary>
+    public DateOnly PaidThroughNow(ScheduledItem item) => PaidThroughAsAt(item, DateOnly.MaxValue);
 
     /// <summary>The latest occurrence any transaction settles, or null if none has (a bill never paid).</summary>
     public DateOnly? LatestSettled(Guid itemId) => LatestSettled(itemId, DateOnly.MaxValue);
