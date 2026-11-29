@@ -1,14 +1,20 @@
 namespace Budgeting.Api.Auth;
 
 /// <summary>
-/// Limits failed password sign-ins per username and per client address, in a fixed window.
-/// Unknown usernames are counted exactly like known ones, so the limit reveals nothing about which exist.
-/// Only failures count, so a household behind one address can keep signing in normally.
+/// Limits password sign-in attempts in a fixed window, on two keys:
+/// <list type="bullet">
+/// <item>(username, client address): repeated guesses at one account from one place. Keyed on the pair, so a
+/// stranger elsewhere cannot lock a user out of their own account.</item>
+/// <item>client address: one place guessing across many usernames.</item>
+/// </list>
+/// An attempt is reserved against both limits <em>before</em> any database or hashing work, so parallel requests
+/// cannot all slip past a check and only count afterwards. A successful sign-in hands its reservation back, so
+/// only failures use up the limits. Unknown usernames count exactly like known ones.
 /// State is in memory: a restart clears it, which is acceptable for a single-instance app.
 /// </summary>
 public sealed class LoginThrottle(TimeProvider time)
 {
-    public const int MaxFailuresPerUsername = 5;
+    public const int MaxFailuresPerUsernameAndAddress = 5;
     public const int MaxFailuresPerAddress = 20;
     public static readonly TimeSpan Window = TimeSpan.FromMinutes(15);
 
@@ -18,43 +24,62 @@ public sealed class LoginThrottle(TimeProvider time)
     private readonly object _lock = new();
     private readonly Dictionary<string, Counter> _counters = new(StringComparer.Ordinal);
 
-    public bool IsBlocked(string normalisedUsername, string address)
-    {
-        lock (_lock)
-        {
-            var now = time.GetUtcNow();
-            return Count(UserKey(normalisedUsername), now) >= MaxFailuresPerUsername
-                || Count(AddressKey(address), now) >= MaxFailuresPerAddress;
-        }
-    }
-
-    public void RecordFailure(string normalisedUsername, string address)
+    /// <summary>
+    /// Reserves one attempt for this username and address. Returns false, reserving nothing, if either limit
+    /// is already reached. <paramref name="normalisedUsername"/> must come from <see cref="UsernameRules.Normalise"/>.
+    /// </summary>
+    public bool TryBeginAttempt(string normalisedUsername, string address)
     {
         lock (_lock)
         {
             var now = time.GetUtcNow();
             if (_counters.Count > SweepThreshold) Sweep(now);
-            Increment(UserKey(normalisedUsername), now);
-            Increment(AddressKey(address), now);
+            var pairKey = PairKey(normalisedUsername, address);
+            var addressKey = AddressKey(address);
+            if (Count(pairKey, now) >= MaxFailuresPerUsernameAndAddress || Count(addressKey, now) >= MaxFailuresPerAddress) return false;
+            Increment(pairKey, now);
+            Increment(addressKey, now);
+            return true;
         }
     }
 
-    /// <summary>A successful sign-in clears the username's failures. The address count is left to expire.</summary>
-    public void RecordSuccess(string normalisedUsername)
+    /// <summary>The attempt succeeded: clear the pair's count and give back this attempt's place in the address count.</summary>
+    public void RecordSuccess(string normalisedUsername, string address)
     {
-        lock (_lock) _counters.Remove(UserKey(normalisedUsername));
+        lock (_lock)
+        {
+            _counters.Remove(PairKey(normalisedUsername, address));
+            Decrement(AddressKey(address));
+        }
     }
 
-    private static string UserKey(string normalisedUsername) => "u:" + normalisedUsername;
+    /// <summary>The attempt was never judged (for example the server was too busy to check it): give back both places.</summary>
+    public void CancelAttempt(string normalisedUsername, string address)
+    {
+        lock (_lock)
+        {
+            Decrement(PairKey(normalisedUsername, address));
+            Decrement(AddressKey(address));
+        }
+    }
+
+    // The address comes first and can never contain "\n", so the first "\n" always marks where the username starts.
+    private static string PairKey(string normalisedUsername, string address) => "p:" + address + "\n" + normalisedUsername;
     private static string AddressKey(string address) => "a:" + address;
 
     private int Count(string key, DateTimeOffset now) =>
-        _counters.TryGetValue(key, out var c) && now - c.WindowStart < Window ? c.Failures : 0;
+        _counters.TryGetValue(key, out var c) && now - c.WindowStart < Window ? c.Attempts : 0;
 
     private void Increment(string key, DateTimeOffset now)
     {
-        if (_counters.TryGetValue(key, out var c) && now - c.WindowStart < Window) c.Failures++;
-        else _counters[key] = new Counter { WindowStart = now, Failures = 1 };
+        if (_counters.TryGetValue(key, out var c) && now - c.WindowStart < Window) c.Attempts++;
+        else _counters[key] = new Counter { WindowStart = now, Attempts = 1 };
+    }
+
+    private void Decrement(string key)
+    {
+        if (!_counters.TryGetValue(key, out var c)) return;
+        if (--c.Attempts <= 0) _counters.Remove(key);
     }
 
     private void Sweep(DateTimeOffset now)
@@ -66,6 +91,6 @@ public sealed class LoginThrottle(TimeProvider time)
     private sealed class Counter
     {
         public DateTimeOffset WindowStart { get; init; }
-        public int Failures { get; set; }
+        public int Attempts { get; set; }
     }
 }

@@ -36,16 +36,18 @@ public static class CookieSetup
     }
 
     /// <summary>
-    /// Runs on every request that carries a session. The user row is re-read so that disabling a user ends their
-    /// sessions at once and a change of admin rights takes effect on the next request.
+    /// Runs on every request that carries a session. The user row is re-read so that a disabled user, or a session
+    /// issued before the user's session stamp last changed (password set or reset, user disabled), is turned away at
+    /// once, and a change of admin rights takes effect on the next request.
     /// </summary>
     private static async Task ValidateSessionAsync(CookieValidatePrincipalContext context)
     {
         var userId = context.Principal is null ? null : AuthPrincipal.UserId(context.Principal);
+        var stamp = context.Principal?.FindFirst(AuthPrincipal.SessionStampClaim)?.Value;
         var db = context.HttpContext.RequestServices.GetRequiredService<AppDbContext>();
         var user = userId is null ? null : await db.Set<User>().AsNoTracking().SingleOrDefaultAsync(u => u.Id == userId.Value);
 
-        if (user is null || user.IsDisabled)
+        if (user is null || user.IsDisabled || !string.Equals(stamp, user.SessionStamp, StringComparison.Ordinal))
         {
             context.RejectPrincipal();
             await context.HttpContext.SignOutAsync(AuthNames.CookieScheme);

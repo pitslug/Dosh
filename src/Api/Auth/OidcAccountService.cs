@@ -17,6 +17,9 @@ public enum OidcRefusal
 
     /// <summary>The user exists but has been disabled.</summary>
     Disabled,
+
+    /// <summary>Nobody has an account yet and password sign-in is on, so the first account must come from <c>/auth/setup</c>.</summary>
+    SetupRequired,
 }
 
 public sealed record OidcSignInResult(User? User, OidcRefusal? Refusal)
@@ -30,7 +33,9 @@ public sealed record OidcSignInResult(User? User, OidcRefusal? Refusal)
 /// account rules can be tested without an identity provider. The rules, in order:
 /// <list type="number">
 /// <item>Look the user up by (issuer, subject) and by nothing else. Never by username or email.</item>
-/// <item>If setup is not complete, this identity becomes the first admin, whatever <c>OIDC_AUTO_CREATE</c> says.</item>
+/// <item>If setup is not complete: with password sign-in on, refuse (the owner creates the first account through
+/// <c>/auth/setup</c>, so a stranger at the provider cannot claim the instance first); with it off, this identity
+/// becomes the first admin, whatever <c>OIDC_AUTO_CREATE</c> says.</item>
 /// <item>Otherwise create a non-admin account only if <c>OIDC_AUTO_CREATE</c> is true; if not, refuse.</item>
 /// </list>
 /// </summary>
@@ -43,6 +48,11 @@ public sealed class OidcAccountService(AppDbContext db, FirstUserSetup firstUser
 
         if (!await firstUser.IsCompleteAsync(ct))
         {
+            if (settings.Value.PasswordEnabled)
+            {
+                logger.LogWarning("A single sign-on attempt was refused because the first account has not been created through set-up yet.");
+                return OidcSignInResult.Refuse(OidcRefusal.SetupRequired);
+            }
             var admin = await NewUserAsync(identity, ct);
             if (await firstUser.TryCreateFirstAdminAsync(admin, ct))
             {

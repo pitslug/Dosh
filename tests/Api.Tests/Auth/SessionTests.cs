@@ -54,7 +54,7 @@ public class SessionTests
     }
 
     [Fact]
-    public async Task Logging_out_ends_the_session()
+    public async Task Logging_out_clears_the_session_cookie_from_the_browser()
     {
         await using var host = NewHost();
         var client = NewClient(host);
@@ -78,6 +78,66 @@ public class SessionTests
         await PatchJson(admin, $"/api/users/{id}", new { isDisabled = true });
 
         Assert.Equal(HttpStatusCode.Unauthorized, (await member.GetAsync("/api/auth/me")).StatusCode);
+    }
+
+    /// <summary>Signs in on a client that does not keep cookies and returns the raw session cookie, as an attacker who copied it would hold it.</summary>
+    private static async Task<string> CaptureSessionCookieAsync(TestHost host, string username, string password)
+    {
+        var response = await Login(host.CreateClient(new Microsoft.AspNetCore.Mvc.Testing.WebApplicationFactoryClientOptions { HandleCookies = false }), username, password);
+        Assert.Equal(HttpStatusCode.NoContent, response.StatusCode);
+        return response.Headers.GetValues("Set-Cookie").Single(c => c.StartsWith(CookieSetup.CookieName + "=")).Split(';')[0];
+    }
+
+    private static Task<HttpResponseMessage> ReplayAsync(TestHost host, string cookie, string path)
+    {
+        var client = host.CreateClient(new Microsoft.AspNetCore.Mvc.Testing.WebApplicationFactoryClientOptions { HandleCookies = false });
+        var request = new HttpRequestMessage(HttpMethod.Get, path);
+        request.Headers.Add("Cookie", cookie);
+        return client.SendAsync(request);
+    }
+
+    [Fact]
+    public async Task A_session_issued_before_an_admin_password_reset_no_longer_works()
+    {
+        await using var host = NewHost();
+        var admin = NewClient(host);
+        await SetUpAdminAsync(admin);
+        var id = await CreateUserAsync(admin, "member.one", "member-password-1");
+        var cookie = await CaptureSessionCookieAsync(host, "member.one", "member-password-1");
+        Assert.Equal(HttpStatusCode.OK, (await ReplayAsync(host, cookie, "/api/auth/me")).StatusCode);
+
+        await PatchJson(admin, $"/api/users/{id}", new { password = "member-password-2" });
+
+        Assert.Equal(HttpStatusCode.Unauthorized, (await ReplayAsync(host, cookie, "/api/auth/me")).StatusCode);
+    }
+
+    [Fact]
+    public async Task A_session_issued_before_a_user_was_disabled_still_fails_after_they_are_re_enabled()
+    {
+        await using var host = NewHost();
+        var admin = NewClient(host);
+        await SetUpAdminAsync(admin);
+        var id = await CreateUserAsync(admin, "member.one", "member-password-1");
+        var cookie = await CaptureSessionCookieAsync(host, "member.one", "member-password-1");
+
+        await PatchJson(admin, $"/api/users/{id}", new { isDisabled = true });
+        await PatchJson(admin, $"/api/users/{id}", new { isDisabled = false });
+
+        Assert.Equal(HttpStatusCode.Unauthorized, (await ReplayAsync(host, cookie, "/api/auth/me")).StatusCode);
+    }
+
+    [Fact]
+    public async Task Changing_only_a_display_name_keeps_existing_sessions()
+    {
+        await using var host = NewHost();
+        var admin = NewClient(host);
+        await SetUpAdminAsync(admin);
+        var id = await CreateUserAsync(admin, "member.one", "member-password-1");
+        var cookie = await CaptureSessionCookieAsync(host, "member.one", "member-password-1");
+
+        await PatchJson(admin, $"/api/users/{id}", new { displayName = "Member One" });
+
+        Assert.Equal(HttpStatusCode.OK, (await ReplayAsync(host, cookie, "/api/auth/me")).StatusCode);
     }
 
     [Fact]

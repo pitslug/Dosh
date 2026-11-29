@@ -28,6 +28,16 @@ public sealed class User
     public bool IsDisabled { get; set; }
     public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;
 
+    /// <summary>
+    /// Copied into every session when it is issued and compared on each request. Changing it ends all of the
+    /// user's existing sessions; <see cref="EndAllSessions"/> is called when the password changes or the user is disabled.
+    /// </summary>
+    public string SessionStamp { get; private set; } = NewStamp();
+
+    public void EndAllSessions() => SessionStamp = NewStamp();
+
+    private static string NewStamp() => Guid.NewGuid().ToString("N");
+
     public void SetUsername(string username)
     {
         Username = username.Trim();
@@ -47,6 +57,7 @@ public sealed class UserConfiguration : IEntityTypeConfiguration<User>
         builder.Property(u => u.PasswordHash).HasMaxLength(200);
         builder.Property(u => u.OidcIssuer).HasMaxLength(500);
         builder.Property(u => u.OidcSubject).HasMaxLength(255);
+        builder.Property(u => u.SessionStamp).HasMaxLength(64).IsRequired();
         builder.HasIndex(u => u.NormalisedUsername).IsUnique();
         // Both columns are null for password-only users; Postgres and sqlite treat nulls as distinct, so no filter is needed.
         builder.HasIndex(u => new { u.OidcIssuer, u.OidcSubject }).IsUnique();

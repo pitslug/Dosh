@@ -19,9 +19,13 @@ public class OidcTests
     private const string ClientId = "budget-client";
     private const string ClientSecret = "synthetic-client-secret";
 
-    private static TestHost OidcHost(bool autoCreate = false) => NewHost(
+    /// <summary>
+    /// By default password sign-in is off, so the first OIDC identity becomes the admin and later identities
+    /// follow the auto-create rule.
+    /// </summary>
+    private static TestHost OidcHost(bool autoCreate = false, bool passwordEnabled = false) => NewHost(
         ("OIDC_ISSUER", Issuer), ("OIDC_CLIENT_ID", ClientId), ("OIDC_CLIENT_SECRET", ClientSecret),
-        ("OIDC_AUTO_CREATE", autoCreate ? "true" : "false"));
+        ("OIDC_AUTO_CREATE", autoCreate ? "true" : "false"), ("AUTH_PASSWORD_ENABLED", passwordEnabled ? "true" : "false"));
 
     /// <summary>Answers the discovery and key requests the OIDC handler makes, so no real provider is needed.</summary>
     private sealed class StubIssuer : HttpMessageHandler
@@ -106,9 +110,38 @@ public class OidcTests
         new(issuer, subject, preferredUsername, Name: null);
 
     [Fact]
-    public async Task The_first_oidc_sign_in_becomes_the_admin_even_with_auto_create_off()
+    public async Task With_password_sign_in_on_and_no_users_an_oidc_sign_in_is_refused_until_setup_is_done()
     {
-        await using var host = OidcHost(autoCreate: false);
+        await using var host = OidcHost(autoCreate: true, passwordEnabled: true);
+
+        var result = await ResolveAsync(host, Identity("subject-1", "first.person"));
+
+        Assert.Null(result.User);
+        Assert.Equal(OidcRefusal.SetupRequired, result.Refusal);
+        Assert.Equal("oidc_setup_required", OidcSetup.ErrorCodeFor(OidcRefusal.SetupRequired));
+        await host.WithDbAsync(async db =>
+        {
+            Assert.False(await db.Set<User>().AnyAsync());
+            Assert.False(await db.Set<Setting>().AnyAsync(s => s.Key == SettingKeys.SetupComplete));
+        });
+    }
+
+    [Fact]
+    public async Task With_password_sign_in_on_oidc_follows_the_normal_rules_once_setup_is_done()
+    {
+        await using var host = OidcHost(autoCreate: true, passwordEnabled: true);
+        await SetUpAdminAsync(NewClient(host));
+
+        var result = await ResolveAsync(host, Identity("subject-1", "second.person"));
+
+        Assert.NotNull(result.User);
+        Assert.False(result.User.IsAdmin);
+    }
+
+    [Fact]
+    public async Task With_password_sign_in_off_the_first_oidc_sign_in_becomes_the_admin_even_with_auto_create_off()
+    {
+        await using var host = OidcHost(autoCreate: false, passwordEnabled: false);
 
         var result = await ResolveAsync(host, Identity("subject-1", "first.person"));
 
@@ -158,7 +191,7 @@ public class OidcTests
     [InlineData(true)]
     public async Task An_identity_is_never_matched_to_an_existing_user_by_username(bool autoCreate)
     {
-        await using var host = OidcHost(autoCreate);
+        await using var host = OidcHost(autoCreate, passwordEnabled: true);
         await SetUpAdminAsync(NewClient(host)); // a password user called admin.one
 
         var result = await ResolveAsync(host, Identity("subject-9", preferredUsername: AdminUsername));

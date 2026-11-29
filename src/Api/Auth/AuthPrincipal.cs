@@ -15,15 +15,18 @@ public static class AuthNames
     public const string AdminRole = "admin";
 }
 
-/// <summary>Builds the signed-in principal from a user row. The session carries the user id, username and role only.</summary>
+/// <summary>Builds the signed-in principal from a user row. The session carries the user id, username, session stamp and role only.</summary>
 public static class AuthPrincipal
 {
+    public const string SessionStampClaim = "session_stamp";
+
     public static ClaimsPrincipal Create(User user)
     {
         var claims = new List<Claim>
         {
             new(ClaimTypes.NameIdentifier, user.Id.ToString()),
             new(ClaimTypes.Name, user.Username),
+            new(SessionStampClaim, user.SessionStamp),
         };
         if (user.IsAdmin) claims.Add(new Claim(ClaimTypes.Role, AuthNames.AdminRole));
         return new ClaimsPrincipal(new ClaimsIdentity(claims, AuthNames.CookieScheme));

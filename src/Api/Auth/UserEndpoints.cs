@@ -28,17 +28,25 @@ public static class UserEndpoints
         return users.Select(UserResponse.From).ToList();
     }
 
-    private static async Task<IResult> CreateAsync(CreateUserRequest body, AppDbContext db, PasswordHasher hasher, CancellationToken ct)
+    private static async Task<IResult> CreateAsync(CreateUserRequest body, AppDbContext db, PasswordHasher hasher, PasswordHashingGate gate, CancellationToken ct)
     {
         var error = UsernameRules.ValidateUsername(body.Username)
             ?? UsernameRules.ValidateDisplayName(body.DisplayName)
             ?? (body.Password is null ? null : UsernameRules.ValidatePassword(body.Password));
         if (error is not null) return AuthEndpoints.Problem(StatusCodes.Status400BadRequest, "Check the details", error);
 
+        string? hash = null;
+        if (body.Password is not null)
+        {
+            var (ran, result) = await gate.TryRunAsync(() => hasher.Hash(body.Password), ct);
+            if (!ran) return AuthEndpoints.Busy();
+            hash = result;
+        }
+
         var user = new User
         {
             DisplayName = body.DisplayName!.Trim(),
-            PasswordHash = body.Password is null ? null : hasher.Hash(body.Password),
+            PasswordHash = hash,
             IsAdmin = body.IsAdmin,
         };
         user.SetUsername(body.Username!);
@@ -56,7 +64,7 @@ public static class UserEndpoints
         return Results.Created($"/api/users/{user.Id}", UserResponse.From(user));
     }
 
-    private static async Task<IResult> UpdateAsync(Guid id, UpdateUserRequest body, AppDbContext db, PasswordHasher hasher, CancellationToken ct)
+    private static async Task<IResult> UpdateAsync(Guid id, UpdateUserRequest body, AppDbContext db, PasswordHasher hasher, PasswordHashingGate gate, CancellationToken ct)
     {
         var user = await db.Set<User>().SingleOrDefaultAsync(u => u.Id == id, ct);
         if (user is null) return AuthEndpoints.Problem(StatusCodes.Status404NotFound, "Not found", "There is no such user.");
@@ -71,9 +79,24 @@ public static class UserEndpoints
             return AuthEndpoints.Problem(StatusCodes.Status409Conflict, "Last administrator",
                 "There must always be at least one enabled administrator. Make someone else an administrator first.");
 
+        string? newHash = null;
+        if (body.Password is not null)
+        {
+            var (ran, result) = await gate.TryRunAsync(() => hasher.Hash(body.Password), ct);
+            if (!ran) return AuthEndpoints.Busy();
+            newHash = result;
+        }
+
         if (body.DisplayName is not null) user.DisplayName = body.DisplayName.Trim();
-        if (body.Password is not null) user.PasswordHash = hasher.Hash(body.Password);
         if (body.IsAdmin is not null) user.IsAdmin = body.IsAdmin.Value;
+
+        // A new password or disabling the user ends every session the user already has.
+        if (newHash is not null)
+        {
+            user.PasswordHash = newHash;
+            user.EndAllSessions();
+        }
+        if (body.IsDisabled == true && !user.IsDisabled) user.EndAllSessions();
         if (body.IsDisabled is not null) user.IsDisabled = body.IsDisabled.Value;
         await db.SaveChangesAsync(ct);
         return Results.Ok(UserResponse.From(user));
