@@ -1,16 +1,17 @@
 # Agent notes for Dosh
 
-Dosh is a self-hosted, envelope-style budgeting app for one household per instance. The full brief is `docs/BRIEF.md` and is the source of truth: section 3 is decided, section 12 is the invariant list, section 14 is what is still open. Planned stack: ASP.NET Core API, Postgres, Docker Compose, React with TypeScript. As of 29 November 2026 the repo holds the brief and static mock-ups only; there is no application code, no solution file and no package manifest.
+Dosh is a self-hosted, envelope-style budgeting app for one household per instance. The full brief is `docs/BRIEF.md` and is the source of truth: section 3 is decided, section 12 is the invariant list, section 14 is what is still open. Stack: ASP.NET Core 8 API, EF Core, Postgres, React with TypeScript, one Docker image. `docs/SPEC.md` is the build specification: exact engine rules, data model, API contract and which paths each work package owns. Read the section for your package before writing code.
 
 ## Validation notes
-- Build: None yet. No application code exists. Do not invent a command; add it here when the first project file lands.
-- Test: None yet; focused selector form: None yet.
-- Lint / type-check: None yet.
-- Shared build outputs: Not applicable yet. Expected to become "Yes" once several .NET test projects share one solution; confirm when the solution exists.
-- Mock-ups: static HTML in `mockups/`, no build step. Open `mockups/index.html` in a browser.
-- Known blockers: None known
-- Required services / env: None
-- Never run here: Anything that reads, fetches or writes real financial data. Do not call the YNAB API or import a real bank file from inside this repo's working tree.
+- Build: `dotnet build Budgeting.sln` (warnings are errors)
+- Test: `dotnet test Budgeting.sln`; focused selector form: `dotnet test tests/Engine.Tests --filter "FullyQualifiedName~Scheduling"` or `dotnet test tests/Api.Tests --filter "FullyQualifiedName~Accounts"`
+- Web: in `src/web`, `npm ci`, then `npm run build`, `npm run lint`, `npm test`
+- Lint / type-check: the .NET build is the type-check. For the web client, `npm run lint` and `npm run build` (runs `tsc`).
+- Shared build outputs: Yes. All four .NET projects share one solution: build once, then run selectors with `--no-build`. Never run two `dotnet build` or `dotnet test` commands at the same time in one working tree; they fight over `obj/` and `bin/`.
+- Mock-ups: static HTML in `mockups/`, no build step. Serve with `python -m http.server 5173 --bind 127.0.0.1 --directory mockups`.
+- Known blockers: No Docker and no Postgres on the owner's Windows machine. API tests run on sqlite locally (see `tests/Api.Tests/TestHost.cs`); the Postgres run and the image build happen only in GitHub Actions.
+- Required services / env: None for tests.
+- Never run here: Anything that reads, fetches or writes real financial data. Do not call the YNAB API or import a real bank file from inside this repo's working tree. Do not run `dotnet ef database update` against anything but a throwaway database.
 
 ## Invariants
 Copied from `docs/BRIEF.md` section 12. If the two differ, the brief wins and this file is fixed.
@@ -30,5 +31,9 @@ Copied from `docs/BRIEF.md` section 12. If the two differ, the brief wins and th
 - Australian English in UI text and docs. Currency is AUD only in v1.
 - Keep the name "Dosh" out of code identifiers; the display name is one config value. (Ground rule 6: the name may change.)
 - Anything the brief marks as unverified (for example the YNAB API target fields) is checked against current documentation before it is relied on.
-- Build order is in brief section 13. No engine, database or API work until the owner has picked a mock-up direction.
+- Build order is in brief section 13; work packages are in `docs/SPEC.md` section 9.
+- A feature never edits `src/Api/Program.cs` or `AppDbContext`. Add an `IFeature` class and `IEntityTypeConfiguration<T>` classes in the feature's own folder; both are discovered automatically.
+- No `float`, `double` or `decimal` for money or rates. Use `Budgeting.Engine.Money` (integer cents) and integer basis points.
+- Tests are written first for engine rules (brief 5.5). Test names say the rule in plain words.
+- `mockups/` is the design reference for the web client. Port it; do not redesign it.
 - Follow-ups file: None; closed items file: None; history file: None

@@ -1,0 +1,307 @@
+# Build specification, v1 foundation
+
+This turns `docs/BRIEF.md` into buildable rules. The brief says what and why; this says exactly how. Where they disagree, the brief wins and this file is corrected. Written 30 November 2026 by the coordinating agent; decisions marked **(coordinator)** were made without the owner and are listed again in section 10 for his review.
+
+## 1. Layout and ownership
+
+```
+Budgeting.sln
+Directory.Build.props         warnings are errors, nullable on
+src/Engine/                   Budgeting.Engine: pure library, no package references, no I/O
+src/Api/                      Budgeting.Api: ASP.NET Core 8, EF Core 8, Postgres
+src/web/                      React + TypeScript + Vite client
+tests/Engine.Tests/           xUnit
+tests/Api.Tests/              xUnit, runs the real API in memory on sqlite (TestHost.cs)
+mockups/                      static design reference, the source of truth for look and behaviour
+```
+
+Already in place and not to be restructured: `Money` (src/Engine/Money.cs), `IFeature` and discovery, `SecretFiles`, `AppDbContext`, `Program.cs`, `TestHost`.
+
+Rules that keep parallel work from colliding:
+
+- A feature never edits `Program.cs` or `AppDbContext`. It adds an `IFeature` class and `IEntityTypeConfiguration<T>` classes in its own folder.
+- Package references are already in the project files. If one is truly missing, add it and say so in the report.
+- The name "Dosh" appears in no identifier, namespace, file name or database object. The display name comes from the `APP_NAME` setting, default "Dosh".
+- .NET 8 only. No `float`, `double` or `decimal` anywhere money or a rate is calculated. Rates are integer basis points (5.50% is 550).
+
+## 2. Engine
+
+Namespace `Budgeting.Engine`. Everything is deterministic and takes plain data in, plain data out. No clock: "today" is always a parameter. Dates are `DateOnly`. A month is a `YearMonth` value type (year, month) with `First`, `Last`, `Next`, `Previous`, comparison, and `From(DateOnly)`.
+
+### 2.1 Scheduling (`Budgeting.Engine.Scheduling`)
+
+A `Schedule` is a base pattern, then an offset in days, then an optional weekend rule, applied in that order.
+
+Patterns:
+
+| Pattern | Parameters | Meaning |
+|---|---|---|
+| `EveryNWeeks` | anchor date, n >= 1 | anchor, anchor + 7n days, ... (also backwards from the anchor) |
+| `MonthlyOnDay` | day 1..31, every n months >= 1, anchor month | that day each n months; a day past the month's end clamps to the last day |
+| `MonthlyLastDay` | every n months, anchor month | last day of the month |
+| `MonthlyNthWeekday` | nth 1..4 or Last, weekday, every n months, anchor month | for example last Friday |
+| `TwiceMonthly` | day a, day b | both days each month, clamped like `MonthlyOnDay` |
+
+Yearly is `MonthlyOnDay` with n = 12. Six-monthly is n = 6. For n > 1 the anchor month fixes which months count.
+
+`OffsetDays` is any integer, default 0. `WeekendRule` is `None`, `PreviousWeekday` or `NextWeekday`: if the date after the offset is a Saturday or Sunday it moves to the Friday before or the Monday after. Public holidays are out of scope.
+
+API: `IEnumerable<DateOnly> Occurrences(DateOnly fromInclusive, DateOnly toInclusive)` in ascending order, with no duplicates; `DateOnly? NextOnOrAfter(DateOnly date)`; `Fraction OccurrencesPerYear` as an exact rational (EveryNWeeks: 52/n; monthly kinds: 12/n; TwiceMonthly: 24).
+
+Because the offset can move an occurrence into the next month, `Occurrences` must look at base dates outside the requested window. Required tests, all from the brief:
+
+- Last Friday + 5 days: base 27 Nov 2026 gives Wed 2 Dec 2026; then 30 Dec 2026, 3 Feb 2027, 3 Mar 2027. Gaps are 4 or 5 weeks. Asking for December 2026 returns both 2 Dec and 30 Dec.
+- Fortnightly from an anchor: some months hold three occurrences.
+- Monthly on the 14th. Monthly on the 31st clamps to 30 and to 28 or 29.
+- Every 6 months.
+- Weekend rule both ways, including across a month boundary.
+
+### 2.2 Needs (`Budgeting.Engine.Needs`)
+
+A leaf category has at most one need. The UI word is "Needed".
+
+- `WeeklyNeed(perWeek)`: needed for month = perWeek x number of times the budget's nominated weekday falls in that month (4 or 5). Carry-over is ignored.
+- `MonthlyNeed(amount)`: needed = amount. Carry-over is ignored.
+- `BillNeed(amount, schedule)`: let `next` be the first occurrence on or after the first of the month, and `carry` the category's carry-over into the month, floored at zero.
+  - If `next` is in this month: needed = max(0, amount x occurrences in this month - carry).
+  - Otherwise: n = number of months from this month to `next`'s month inclusive; needed = ceiling((amount - carry) / n), floored at zero.
+  - No occurrence ever: needed = 0.
+
+Check: 1,140.00 every six months, funded from empty, needs 190.00 a month and in the due month needs 1,140.00 - 950.00 = 190.00.
+
+`Underfunded(month) = max(0, needed - allocated in that month)`.
+
+### 2.3 Scale (`Budgeting.Engine.Needs`)
+
+Scale is `Week`, `Fortnight`, `Month` or `Year`.
+
+- **Plan (averaged):** annual = perWeek x 52, amount x 12, or bill amount x `OccurrencesPerYear`. Plan figure = annual / 52, 26, 12 or 1, rounded half away from zero. Pay uses the same sum.
+- **Now (actual)** for a period [start, end]: weekly = perWeek x count of the nominated weekday in the period; bill = amount x occurrences in the period; monthly = amount x number of first-of-month dates in the period. For the Month scale the Now figure is the section 2.2 figure, not this one. **(coordinator)** The week and fortnight treatment of monthly needs is a first definition.
+
+Periods: Week is Monday to Sunday containing the reference date; Fortnight is that week plus the next; Month and Year are calendar.
+
+### 2.4 Budget calculation (`Budgeting.Engine.Budgeting`)
+
+Inputs: accounts (id, kind `Cash | CreditCard | Loan | Tracking`, payment category id for cards and loans), categories (id, kind `Normal | CardPayment | LoanPayment`), allocations (month, category, amount), and ledger entries. A ledger entry is one line of money on one account: date, account, signed amount (positive is into the account), category or none, transfer counterparty account or none, and flags `IsIncome` and `IsStartingBalance`. A split transaction arrives as one entry per split line.
+
+How each entry affects the budget:
+
+| Account | Entry | Effect |
+|---|---|---|
+| Cash | `IsIncome` (includes a cash starting balance) | income in its month |
+| Cash | has a category | cash activity on that category |
+| Cash | transfer to or from Cash | none |
+| Cash | transfer to or from CreditCard | none on this leg |
+| Cash | transfer to Loan or Tracking | must have a category; cash activity on it |
+| CreditCard | has a category | credit activity on that category, for that card |
+| CreditCard | transfer leg | payment activity on the card's payment category: minus the amount received by the card |
+| CreditCard | starting balance or uncategorised | none (it is debt the budget has not covered) |
+| Loan, Tracking | anything | none |
+
+Months are calculated in order from the first month with any data. For a category c in month m, with spending as negative activity:
+
+1. `carry = max(0, available(m-1))`. A negative balance never carries.
+2. `available = carry + allocated + cashActivity + creditActivity`.
+3. `overspent = max(0, -available)`. `creditSpend = max(0, -(sum of creditActivity over cards))`. `creditOverspent = min(overspent, creditSpend)`. `cashOverspent = overspent - creditOverspent`.
+4. Money moved to each card's payment category: that card's spend in c, less its share of `creditOverspent`. The unfunded part is taken from cards in ascending account-id order. A card with net refunds in c has negative spend and takes that amount back out of its payment category.
+
+A payment category follows the same steps, with `available = carry + allocated + moved in from categories + payment activity`. If it goes negative (the card was paid more than was set aside) the shortfall is cash overspending.
+
+Unallocated, with I = income, A = allocations across all categories, O = cash overspending:
+
+```
+Unallocated(m) = I(<=m) - A(<=m) - O(<m) - FutureDraw(m)
+FutureDraw(m)  = max(0, max over n > m of [ A(m+1..n) + O(m..n-1) - I(m+1..n) ])
+```
+
+`FutureDraw` is what later months have already taken from money held today: allocating to January in December reduces December's Unallocated, unless January's own income covers it. Months after the last month with data are not considered.
+
+Outputs per month and category: carry, allocated, activity, available, cashOverspent, creditOverspent. Per month: income, unallocated. Parents in the category tree are sums of their leaves and are computed by a separate rollup helper, not stored.
+
+Required tests (write them before the code, brief 5.5): funded card spending moves money to the payment category; unfunded card spending moves nothing and becomes credit overspending; a mix of the two; a refund reverses the move; paying the card reduces the payment category and nothing else; cash overspending reduces next month's Unallocated and the category restarts at zero; credit overspending does not reduce Unallocated; allocating to a future month; rollover of a positive balance; two cards spending from one category with partial funding.
+
+### 2.5 Loans (`Budgeting.Engine.Loans`)
+
+`SplitRepayment(balanceOwing, rateBasisPoints, periodsPerYear, repayment)` returns interest and principal. `interest = balanceOwing x rateBps / (10000 x periodsPerYear)`, rounded half away from zero; `principal = repayment - interest`. With a linked offset, the caller passes `balanceOwing - offsetBalance`, floored at zero. Rate history is a list of (from date, basis points); `RateOn(date)` picks the latest entry on or before the date.
+
+### 2.6 Funded ahead (`Budgeting.Engine.Needs`)
+
+Given today, each leaf category's available balance and need, and Unallocated:
+
+- **Per category:** the number of whole weeks from the Monday of today's week for which cumulative Now need (2.3, Week scale) is covered by the category's available balance. A category with no need reports none.
+- **Overall:** pool = sum of positive available balances of categories that have a need, plus positive Unallocated. Walk forward week by week adding every category's weekly Now need; the answer is the number of whole weeks fully covered, and the date that run ends. Cap the walk at 104 weeks.
+
+**(coordinator)** This is the first concrete definition of the owner's "how many weeks can I budget forward".
+
+## 3. Data model
+
+EF Core entities, one folder per feature under `src/Api`. Ids are `Guid`. Money columns are `long` cents and end in `Cents`. Dates are `DateOnly`; months are stored as an `int` yyyymm.
+
+| Entity | Fields beyond Id |
+|---|---|
+| `User` | Username (unique, case-insensitive), DisplayName, PasswordHash?, OidcSubject? (unique), IsAdmin, CreatedAt |
+| `Account` | Name, Group (`Cash, Credit, Loan, Tracking`), TrackingKind? (`Property, Super, Investment`), PaymentCategoryId?, IsClosed, SortOrder |
+| `CategoryGroup` | Name, SortOrder |
+| `Category` | GroupId, ParentId? (a line item under a category; one level only), Name, Kind (`Normal, CardPayment, LoanPayment`), SortOrder, IsHidden |
+| `Payee` | Name (unique, case-insensitive), LastCategoryId? |
+| `Transaction` | AccountId, Date, AmountCents, PayeeId?, CategoryId?, Memo, State (`Uncleared, Cleared, Reconciled`), NeedsApproval, IsIncome, IsStartingBalance, ImportId?, TransferAccountId?, TransferPairId?, SplitParentId?, CreatedAt |
+| `Allocation` | Month, CategoryId, AmountCents; unique on (Month, CategoryId) |
+| `Need` | CategoryId (unique), Kind (`Weekly, Monthly`), AmountCents |
+| `ScheduledItem` | Kind (`Bill, Pay`), Name, AmountCents, CategoryId? (bills), AccountId?, the schedule fields of 2.1, IsActive |
+| `LoanTerms` | AccountId (unique), RepaymentCents, Frequency (`Weekly, Fortnightly, Monthly`), NextDue, OffsetAccountId? |
+| `LoanRate` | AccountId, FromDate, RateBasisPoints |
+| `Valuation` | AccountId, Date, AmountCents |
+| `Reconciliation` | AccountId, At, BalanceCents |
+| `Setting` | Key (unique), Value |
+
+Rules enforced in the API, each with a test:
+
+- Unique index on (AccountId, ImportId) where ImportId is not null.
+- A split parent has no category; its children carry the categories and their amounts add up to the parent. Only non-parent rows become engine ledger entries.
+- A transfer is two rows sharing a TransferPairId, created, edited and deleted together.
+- A Reconciled transaction rejects every change except an explicit unlock.
+- A CardPayment or LoanPayment category cannot be deleted or hidden while its account exists. It is created with the account.
+- An account's group cannot change once it has transactions. It can close only at a zero balance. Nothing deletes an account with history.
+- A balance is always `sum(AmountCents)` for the account. No column stores one. Tracking accounts report their latest `Valuation`.
+- A transaction with `NeedsApproval` cannot become Cleared without a category (or being a transfer or a split).
+
+Migrations are created once for Postgres after the wave 1 work merges (section 9). Tests build the schema from the model on sqlite, so avoid provider-specific SQL; where a case-insensitive unique index is needed, store a normalised column.
+
+## 4. API contract
+
+JSON, camelCase, enums as camelCase strings. Money is integer cents in fields ending `Cents`. Dates are `yyyy-MM-dd`, months `yyyy-MM`. Errors are RFC 7807 problem details with a human `detail`. Everything except `/api/health` and `/api/auth/*` needs a signed-in user and otherwise returns 401.
+
+### 4.1 Sign-in (`/api/auth`)
+
+| Method and path | Body | Returns |
+|---|---|---|
+| GET `/auth/config` | | `{ appName, passwordEnabled, oidcEnabled, oidcLabel, needsSetup }` |
+| POST `/auth/setup` | `{ username, displayName, password }` | 204; only while no user exists; creates the first admin and signs in |
+| POST `/auth/login` | `{ username, password }` | 204 and a cookie; 401 on failure with the same message whatever the cause |
+| POST `/auth/logout` | | 204 |
+| GET `/auth/me` | | `{ id, username, displayName, isAdmin }` or 401 |
+| GET `/auth/oidc/start?returnUrl=` | | redirect to the provider |
+
+Cookie session: HttpOnly, SameSite=Lax, Secure when the request is HTTPS, 30 days sliding. Passwords are hashed with Argon2id with a per-user salt, parameters stored with the hash. Password sign-in is rate limited per username and per address. OIDC is the standard code flow with PKCE against `OIDC_ISSUER`; the user is matched on the `sub` claim and created on first sign-in if `OIDC_AUTO_CREATE` is true (default true). No provider is named or special-cased. State-changing requests require the header `X-Requested-With: fetch` as the cross-site request guard **(coordinator)**. The app runs behind a reverse proxy, so forwarded headers are honoured.
+
+### 4.2 Accounts
+
+| Method and path | Body | Returns |
+|---|---|---|
+| GET `/accounts` | | `[{ id, name, group, trackingKind, balanceCents, clearedBalanceCents, isClosed, hasTransactions, paymentCategoryId, lastReconciledAt, loan: { rateBasisPoints, repaymentCents, frequency, nextDue, offsetAccountId } \| null }]` |
+| POST `/accounts` | `{ name, group, trackingKind?, openingCents, asAt, loan? }` | the account; creates the starting transaction or first valuation, and the payment category for a card or loan |
+| PATCH `/accounts/{id}` | `{ name?, group?, trackingKind?, loan?, rateFrom? }` | the account |
+| POST `/accounts/{id}/close`, `/reopen` | | the account |
+| POST `/accounts/{id}/reconcile` | `{ bankBalanceCents, addBalancingTransaction }` | `{ reconciled, differenceCents, lockedCount }`. If the cleared balance equals the bank balance, every Cleared transaction becomes Reconciled. If not and `addBalancingTransaction` is true, a cleared balancing transaction for the difference is created first. Otherwise nothing changes and the difference is returned. |
+
+### 4.3 Categories, needs and scheduled items
+
+| Method and path | Body | Returns |
+|---|---|---|
+| GET `/categories` | | `[{ id, name, sortOrder, categories: [{ id, name, kind, sortOrder, isHidden, need, items: [same shape, no further nesting] }] }]` where `need` is `{ kind: weekly \| monthly, amountCents }`, `{ kind: bill, scheduledItemId }` or null |
+| POST `/category-groups`, PATCH `/category-groups/{id}` | `{ name, sortOrder? }` | the group |
+| POST `/categories`, PATCH `/categories/{id}`, DELETE `/categories/{id}` | `{ groupId, parentId?, name, sortOrder? }` | the category; delete only when it has no transactions or allocations |
+| PUT `/categories/{id}/need` | `{ kind, amountCents }` or `null` | 204 |
+| GET `/scheduled-items` | | `[{ id, kind, name, amountCents, categoryId, accountId, schedule, isActive, nextDue }]` |
+| POST `/scheduled-items`, PATCH and DELETE `/scheduled-items/{id}` | the same fields without `nextDue` | the item |
+
+`schedule` is `{ pattern, anchor, everyN, dayOfMonth, secondDayOfMonth, nth, weekday, offsetDays, weekendRule }` with unused fields null.
+
+### 4.4 Transactions
+
+| Method and path | Body | Returns |
+|---|---|---|
+| GET `/accounts/{id}/transactions?from=&to=&includeReconciled=` | | `{ transactions: [T], expected: [E] }` |
+| POST `/transactions` | `{ accountId, date, amountCents, payeeName?, categoryId?, memo?, cleared?, isIncome?, transferAccountId?, splits?: [{ categoryId, amountCents, memo? }] }` | T |
+| PATCH `/transactions/{id}` | any of the same fields, or `{ state }`, or `{ unlock: true }` | T |
+| DELETE `/transactions/{id}` | | 204 |
+| POST `/transactions/bulk` | `{ ids, action: clear \| unclear \| setCategory \| delete, categoryId? }` | `{ changed, skippedReconciled, skippedNoCategory }` |
+| GET `/payees?query=` | | `[{ id, name, lastCategoryId }]`, prefix match first |
+
+T is `{ id, accountId, date, amountCents, payeeId, payeeName, categoryId, categoryName, memo, state, needsApproval, isIncome, isStartingBalance, transferAccountId, splits: [{ id, categoryId, categoryName, amountCents, memo }], runningBalanceCents }`. The list is in the default order (brief 5.2): uncleared first, then the rest, newest first within each; `runningBalanceCents` follows that order from the bottom up. E, an expected row from a bill or pay, is `{ scheduledItemId, date, name, amountCents, categoryId }` for occurrences from today to 31 days ahead that no real transaction has matched.
+
+Posting a transaction with a `payeeName` finds or creates the payee and updates its `lastCategoryId`.
+
+### 4.5 Ingest
+
+`POST /ingest/accounts/{id}/transactions` with `{ source, transactions: [{ importId, date, amountCents, payeeName, memo? }] }` returns `{ created, duplicates, results: [{ importId, status: created | duplicate, transactionId }] }`.
+
+Idempotent on (account, importId): posting the same batch twice creates nothing the second time. Created rows are Uncleared with `NeedsApproval` true, and take the payee's last category if it has one. The caller builds `importId`; the documented form is `{source}:{date}:{amountCents}:{payeeHash}:{occurrenceIndex}` so two identical transactions on one day stay distinct. Every importer and feeder uses this endpoint and nothing else creates transactions from outside the UI.
+
+### 4.6 Budget
+
+`GET /budget/{month}?scale=month&mode=now` returns:
+
+```
+{ month, scale, mode, unallocatedCents, incomeCents,
+  fundedAhead: { weeks, until },
+  weeksInMonth, weekCountWeekday,
+  pays: [{ scheduledItemId, name, amountCents, nextDate }],
+  groups: [{ id, name, totals: F, categories: [{ id, name, kind, need, dueDate, figures: F, items: [same, no nesting] }] }] }
+```
+
+F is `{ neededCents, planCents, allocatedCents, activityCents, availableCents, underfundedCents, fundedWeeks, status: covered | short | overspent }`. `allocatedCents`, `activityCents` and `availableCents` are always the real month figures. `neededCents` is the Now figure and `planCents` the Plan figure, both at the requested scale.
+
+| Method and path | Body | Returns |
+|---|---|---|
+| PUT `/budget/{month}/categories/{id}` | `{ allocatedCents }` | the month, as GET |
+| POST `/budget/{month}/fund-underfunded` | `{ categoryIds? }` | `{ allocatedCents, funded: [{ categoryId, amountCents }], month }` |
+| GET `/budget/{month}/runway?scale=` | | `{ periods: [{ start, end, label, payCents }], rows: [{ categoryId, cells: [{ neededCents, funded, hasBill }] }], fundedUntil }` |
+
+Fund underfunded walks leaf categories in display order, allocating each one's `underfundedCents` until Unallocated reaches zero; the last one funded may be partial. It never takes Unallocated below zero.
+
+### 4.7 Settings
+
+`GET /settings` and `PUT /settings` with `{ weekCountWeekday }` (default `friday`).
+
+## 5. Web client
+
+`src/web`: React 18, TypeScript strict, Vite, React Router, TanStack Query. No component library. Headless primitives are allowed for accessibility (dialog, popover, combobox). Styling is plain CSS with custom properties.
+
+- `mockups/` is the design. Port its tokens (`mockups/assets/dosh.css`), its layouts and its exact behaviours; do not redesign. UI labels come from one module (`src/web/src/labels.ts`); the app name comes from `/auth/config`.
+- Money is integer cents end to end. One `formatMoney(cents)` (en-AU, real minus sign) and one `parseAmountEntry(text, currentCents)` that implements "type a sum" without floating point.
+- One typed API client module mirrors section 4. Until an endpoint exists the client is developed against fixtures behind the same interface.
+- Australian English in every string. No YNAB wording.
+- Tests with Vitest for the money functions and anything else with logic.
+
+## 6. Configuration
+
+Every setting can also be given as `NAME_FILE` pointing at a file.
+
+`APP_NAME`, `DB_HOST`, `DB_PORT`, `DB_NAME`, `DB_USER`, `DB_PASSWORD`, `AUTH_PASSWORD_ENABLED` (default true), `OIDC_ISSUER`, `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET`, `OIDC_SCOPES` (default `openid profile email`), `OIDC_LABEL` (button text, default "Single sign-on"), `OIDC_AUTO_CREATE`, `DATA_DIR` (default `/config`, holds the data-protection keys), `TZ`.
+
+OIDC is on when `OIDC_ISSUER` and `OIDC_CLIENT_ID` are both set.
+
+## 7. Container and CI
+
+One image: the API serving the built web client from `wwwroot`. It listens on 8080 as a non-root user and exposes `/api/health`. GitHub Actions builds and tests on every push and pull request, runs the API tests a second time against a Postgres service, and publishes `ghcr.io/<owner>/<repo>` on pushes to `main`.
+
+## 8. Not in this pass
+
+YNAB import, bank file import, the Runway and Board layouts in the real client, undo and redo, the loan page, bank links, native apps.
+
+## 9. Work packages
+
+Wave 1, in parallel, each in its own git worktree, each touching only its own paths:
+
+| Package | Owns | Delivers |
+|---|---|---|
+| E1 | `src/Engine/Scheduling`, `src/Engine/Needs`, `src/Engine/YearMonth.cs`, matching test folders | 2.1, 2.2, 2.3, 2.6 |
+| E2 | `src/Engine/Budgeting`, `src/Engine/Loans`, matching test folders | 2.4, 2.5 |
+| A1 | `src/Api/Accounts`, `Categories`, `Transactions`, `Ingest`, `Payees`, `Settings`, matching test folders | section 3 entities for those, 4.2, 4.3 (not scheduled items), 4.4 (not `expected`), 4.5, 4.7 |
+| A2 | `src/Api/Auth`, `tests/Api.Tests/Auth` | `User`, 4.1, section 6 sign-in settings |
+| W1 | `src/web` | section 5: scaffold, tokens, sign-in and first-run pages, app shell with the accounts panel, Budget (List) and Accounts pages against fixtures |
+
+E2 needs `YearMonth`, which E1 owns: E2 defines its inputs with an `int` yyyymm month key and the coordinator joins them after the merge.
+
+Wave 2, after wave 1 merges: scheduled items and the budget endpoints (4.3, 4.6) joining the engine to the data; the Postgres migration; wiring the web client to the real API; then review of each package.
+
+## 10. Decisions for the owner to confirm
+
+1. Weekly and monthly needs ignore carry-over ("set aside another"); bills subtract it (2.2).
+2. How monthly needs appear at the Week and Fortnight scales in Now mode (2.3).
+3. The definition of funded ahead (2.6).
+4. `FutureDraw`: allocating ahead reduces today's Unallocated only by what future income does not cover (2.4).
+5. Fund underfunded goes in display order and stops when Unallocated hits zero (4.6).
+6. Sqlite for tests, Postgres in production (section 3).
+7. Categories nest one level under a category, giving group, category, line item (section 3).
