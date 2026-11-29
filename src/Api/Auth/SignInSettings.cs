@@ -75,26 +75,21 @@ public sealed class SignInSettingsService(
         Reload();
     }
 
+    /// <summary>
+    /// Reads the settings rows and swaps in a new snapshot. A failed read throws: answering from the environment
+    /// alone would silently undo what an admin saved (for example turn password sign-in back on), so it must
+    /// never be used as a fallback. The database is ready before anything asks: Program.cs initialises it
+    /// before the app starts, and the first read is made by <see cref="SignInStartup"/>.
+    /// </summary>
     public SignInSnapshot Reload()
     {
         lock (_lock)
         {
-            Dictionary<string, string> rows;
-            try
-            {
-                using var scope = scopes.CreateScope();
-                var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
-                rows = db.Set<Setting>().AsNoTracking()
-                    .Where(s => AuthSettingKeys.All.Contains(s.Key))
-                    .ToDictionary(s => s.Key, s => s.Value);
-            }
-            catch (Exception ex) when (ex is DbUpdateException or InvalidOperationException or System.Data.Common.DbException)
-            {
-                // The database is not ready yet (very early in start-up). Answer from the environment alone and
-                // do not cache, so the next read tries again.
-                logger.LogWarning("Sign-in settings could not be read from the database yet ({FailureType}).", ex.GetType().Name);
-                return Build(new Dictionary<string, string>());
-            }
+            using var scope = scopes.CreateScope();
+            var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+            var rows = db.Set<Setting>().AsNoTracking()
+                .Where(s => AuthSettingKeys.All.Contains(s.Key))
+                .ToDictionary(s => s.Key, s => s.Value);
             var snapshot = Build(rows);
             _current = snapshot;
             return snapshot;
