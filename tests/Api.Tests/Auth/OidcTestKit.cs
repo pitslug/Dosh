@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Net;
+using System.Net.Http.Json;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -243,7 +244,25 @@ internal sealed class AuthApp : IAsyncDisposable
     {
         var start = await client.GetAsync(startPath);
         Assert.Equal(HttpStatusCode.Redirect, start.StatusCode);
-        var authorize = start.Headers.Location!;
+        return await CompleteAsync(client, start.Headers.Location!, subject, authTime, preferredUsername, beforeCallback);
+    }
+
+    /// <summary>
+    /// Connects the signed-in user on <paramref name="client"/>: <c>POST /auth/oidc/link/start</c> with the password
+    /// as fresh-sign-in proof, then the round trip to the address it returns. Returns the callback's response.
+    /// </summary>
+    public async Task<HttpResponseMessage> LinkAsync(HttpClient client, string? currentPassword, string subject,
+        string? returnUrl = null, Func<Task>? beforeCallback = null)
+    {
+        var start = await client.PostAsJsonAsync("/api/auth/oidc/link/start", new { currentPassword, returnUrl });
+        Assert.Equal(HttpStatusCode.OK, start.StatusCode);
+        var url = (await start.Content.ReadFromJsonAsync<OidcLinkEndpoints.LinkStartResponse>())!.Url;
+        return await CompleteAsync(client, new Uri(url), subject, null, null, beforeCallback);
+    }
+
+    private async Task<HttpResponseMessage> CompleteAsync(HttpClient client, Uri authorize, string subject,
+        DateTimeOffset? authTime, string? preferredUsername, Func<Task>? beforeCallback)
+    {
         Assert.EndsWith("/authorize", authorize.GetLeftPart(UriPartial.Path));
         var query = QueryHelpers.ParseQuery(authorize.Query);
         Stub.Next = new StubSignIn(subject, query["nonce"]!, authTime ?? DateTimeOffset.UtcNow, preferredUsername);

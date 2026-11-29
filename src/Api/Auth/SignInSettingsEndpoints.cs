@@ -119,6 +119,11 @@ public static class SignInSettingsEndpoints
             if (acting.OidcSubject is null || !string.Equals(acting.OidcIssuer, issuer, StringComparison.Ordinal))
                 return Conflict("Connect your own account to single sign-on before turning password sign-in off.");
         }
+        // The admin making the change must keep a way in: replacing or clearing the issuer, or clearing the client
+        // id, ends the link they may be relying on.
+        var actingLosesLink = current.OidcEnabled && current.HasCurrentLink(acting) && (issuerChanged || (clientIdChanged && clientId is null));
+        if (actingLosesLink && !(passwordOn && acting.PasswordHash is not null))
+            return Conflict("This change would leave you no way to sign in, because your only way in is your single sign-on link. Set a password for your own account first.");
         if (newSecret is not null && !keys.KeysInDataDir)
             return Conflict("A client secret cannot be stored while the signing keys are not being kept in the data directory: it could not be read back after a restart.");
 

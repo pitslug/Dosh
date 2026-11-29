@@ -10,17 +10,25 @@ namespace Budgeting.Api.Auth;
 public static class OidcLinkEndpoints
 {
     public sealed record UnlinkRequest(string? CurrentPassword);
+    public sealed record LinkStartRequest(string? CurrentPassword, string? ReturnUrl);
+    public sealed record LinkStartResponse(string Url);
 
     public static void Map(IEndpointRouteBuilder api)
     {
         // Not anonymous: these act on the signed-in user, so the /api group's sign-in requirement applies.
-        api.MapGet("/auth/oidc/link/start", LinkStartAsync);
+        api.MapPost("/auth/oidc/link/start", LinkStartAsync);
         api.MapGet("/auth/oidc/reauth/start", ReauthStartAsync);
         api.MapPost("/auth/oidc/unlink", UnlinkAsync);
     }
 
-    /// <summary>Begins "Connect single sign-on" in link mode, asking the provider for a fresh sign-in.</summary>
-    private static async Task<IResult> LinkStartAsync(string? returnUrl, HttpContext http, SignInSettingsService settings, AppDbContext db, CancellationToken ct)
+    /// <summary>
+    /// Begins "Connect single sign-on" in link mode. Connecting changes who can sign in as this user, so it needs
+    /// the same fresh-sign-in proof as a sensitive settings change: a session cookie alone is not enough. A POST,
+    /// so the cross-site request guard covers it and no password travels in a URL. Returns the provider address
+    /// for the browser to go to; the state in it is bound to this session.
+    /// </summary>
+    private static async Task<IResult> LinkStartAsync(LinkStartRequest body, HttpContext http, SignInSettingsService settings, AppDbContext db,
+        FreshSignIn fresh, CancellationToken ct)
     {
         var current = settings.Current;
         if (!current.OidcEnabled) return AuthEndpoints.OidcNotSetUp();
@@ -29,7 +37,13 @@ public static class OidcLinkEndpoints
         if (current.HasCurrentLink(user))
             return AuthEndpoints.Problem(StatusCodes.Status409Conflict, "Already connected", "Your account is already connected to single sign-on.");
 
-        return await AuthEndpoints.ChallengeAsync(http, OidcFlow.ForUser(OidcFlowMode.Link, returnUrl ?? "/", current.Version, session), OidcFlowMode.Link);
+        if (await fresh.RequireAsync(http, user, current, body.CurrentPassword, ct) is { } refused) return refused;
+
+        var properties = OidcFlow.ForUser(OidcFlowMode.Link, body.ReturnUrl ?? "/", current.Version, session);
+        var url = await AuthEndpoints.ChallengeUrlAsync(http, properties);
+        return url is null
+            ? AuthEndpoints.Problem(StatusCodes.Status502BadGateway, "Provider unavailable", "Single sign-on could not be started. Try again later.")
+            : Results.Ok(new LinkStartResponse(url));
     }
 
     /// <summary>Begins a re-authentication round trip (<c>max_age=0</c>) for a user whose way in is single sign-on.</summary>

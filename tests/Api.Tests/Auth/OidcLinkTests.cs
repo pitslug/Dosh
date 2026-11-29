@@ -39,9 +39,12 @@ public class OidcLinkTests
         await AuthApp.SetUpAdminAsync(admin);
         var me = await admin.GetFromJsonAsync<AuthEndpoints.MeResponse>("/api/auth/me");
 
-        var start = await admin.GetAsync("/api/auth/oidc/link/start?returnUrl=/settings");
+        var start = await admin.PostAsJsonAsync("/api/auth/oidc/link/start", new { currentPassword = AdminPassword, returnUrl = "/settings" });
 
-        var query = QueryHelpers.ParseQuery(start.Headers.Location!.Query);
+        Assert.Equal(HttpStatusCode.OK, start.StatusCode);
+        var url = new Uri((await start.Content.ReadFromJsonAsync<OidcLinkEndpoints.LinkStartResponse>())!.Url);
+        Assert.Equal(StubProvider.Issuer + "/authorize", url.GetLeftPart(UriPartial.Path));
+        var query = QueryHelpers.ParseQuery(url.Query);
         Assert.Equal("0", query["max_age"]);
         var options = app.Service<IOptionsMonitor<OpenIdConnectOptions>>().Get(AuthNames.OidcScheme);
         var state = options.StateDataFormat.Unprotect(query["state"])!;
@@ -50,7 +53,7 @@ public class OidcLinkTests
         Assert.Equal(me!.Id, startedBy.UserId);
         var stamp = await app.Db(db => db.Set<User>().Where(u => u.Id == me.Id).Select(u => u.SessionStamp).SingleAsync());
         Assert.Equal(stamp, startedBy.Stamp);
-        Assert.Equal(HttpStatusCode.Unauthorized, (await app.Client().GetAsync("/api/auth/oidc/link/start")).StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await app.Client().PostAsJsonAsync("/api/auth/oidc/link/start", new { currentPassword = AdminPassword })).StatusCode);
     }
 
     [Fact]
@@ -61,7 +64,7 @@ public class OidcLinkTests
         await AuthApp.SetUpAdminAsync(admin);
         var otherSession = await SessionCookieAsync(app, AdminUsername, AdminPassword);
 
-        var callback = await app.RoundTripAsync(admin, "/api/auth/oidc/link/start?returnUrl=/settings", "admin-subject");
+        var callback = await app.LinkAsync(admin, AdminPassword, "admin-subject", "/settings");
 
         Assert.Equal("/settings", callback.Headers.Location!.OriginalString);
         var me = await admin.GetFromJsonAsync<AuthEndpoints.MeResponse>("/api/auth/me");
@@ -80,9 +83,9 @@ public class OidcLinkTests
         var memberId = await CreateUserAsync(admin, "member.one", "member-password-1");
         var member = app.Client();
         await Login(member, "member.one", "member-password-1");
-        Assert.Equal("/", (await app.RoundTripAsync(member, "/api/auth/oidc/link/start", "shared-subject")).Headers.Location!.OriginalString);
+        Assert.Equal("/", (await app.LinkAsync(member, "member-password-1", "shared-subject")).Headers.Location!.OriginalString);
 
-        var callback = await app.RoundTripAsync(admin, "/api/auth/oidc/link/start?returnUrl=/settings", "shared-subject");
+        var callback = await app.LinkAsync(admin, AdminPassword, "shared-subject", "/settings");
 
         Assert.Equal("/settings?error=oidc_link_in_use", callback.Headers.Location!.OriginalString);
         await app.Db(async db => Assert.Equal(memberId, (await db.Set<User>().SingleAsync(u => u.OidcSubject == "shared-subject")).Id));
@@ -99,7 +102,7 @@ public class OidcLinkTests
         await Login(browser, AdminUsername, AdminPassword);
 
         // Started as the admin, but by the time the provider sends the browser back it is signed in as the member.
-        var callback = await app.RoundTripAsync(browser, "/api/auth/oidc/link/start", "some-subject",
+        var callback = await app.LinkAsync(browser, AdminPassword, "some-subject",
             beforeCallback: () => Login(browser, "member.one", "member-password-1"));
 
         Assert.Equal("/?error=oidc_session_mismatch", callback.Headers.Location!.OriginalString);
@@ -152,7 +155,7 @@ public class OidcLinkTests
         await using var app = AuthApp.Start(settings: AuthApp.EnvOidc());
         var admin = app.Client();
         await AuthApp.SetUpAdminAsync(admin);
-        await app.RoundTripAsync(admin, "/api/auth/oidc/link/start", "admin-subject");
+        await app.LinkAsync(admin, AdminPassword, "admin-subject");
 
         Assert.Equal(HttpStatusCode.Forbidden, (await admin.PostAsJsonAsync("/api/auth/oidc/unlink", new { })).StatusCode);
         Assert.Equal(HttpStatusCode.NoContent, (await admin.PostAsJsonAsync("/api/auth/oidc/unlink", new { currentPassword = AdminPassword })).StatusCode);
@@ -207,6 +210,88 @@ public class OidcLinkTests
 
         Assert.Equal("/?error=oidc_reauth_mismatch", reauth.Headers.Location!.OriginalString);
         Assert.Equal(HttpStatusCode.Forbidden, (await Put(admin, new { oidc = new { autoCreate = true } })).StatusCode);
+    }
+
+    private static Task<HttpResponseMessage> StartLink(HttpClient client, object body) => client.PostAsJsonAsync("/api/auth/oidc/link/start", body);
+
+    [Fact]
+    public async Task Starting_a_link_without_proof_of_a_fresh_sign_in_is_refused()
+    {
+        await using var app = AuthApp.Start(settings: AuthApp.EnvOidc());
+        var admin = app.Client();
+        await AuthApp.SetUpAdminAsync(admin);
+
+        var response = await StartLink(admin, new { returnUrl = "/settings" });
+
+        Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
+        Assert.Equal("password", (string?)JsonNode.Parse(await response.Content.ReadAsStringAsync())!["freshSignIn"]);
+        Assert.DoesNotContain(app.Stub.Requests, r => r.Contains("/authorize"));
+    }
+
+    [Fact]
+    public async Task Wrong_passwords_when_starting_a_link_are_refused_and_counted_by_the_throttle()
+    {
+        await using var app = AuthApp.Start(settings: AuthApp.EnvOidc());
+        var admin = app.Client();
+        await AuthApp.SetUpAdminAsync(admin);
+
+        for (var i = 0; i < LoginThrottle.MaxFailuresPerUsernameAndAddress; i++)
+            Assert.Equal(HttpStatusCode.Forbidden, (await StartLink(admin, new { currentPassword = "guess-" + i })).StatusCode);
+
+        Assert.Equal(HttpStatusCode.TooManyRequests, (await StartLink(admin, new { currentPassword = AdminPassword })).StatusCode);
+    }
+
+    [Fact]
+    public async Task A_stolen_session_cookie_alone_cannot_start_a_link()
+    {
+        await using var app = AuthApp.Start(settings: AuthApp.EnvOidc());
+        await AuthApp.SetUpAdminAsync(app.Client());
+        var stolen = await SessionCookieAsync(app, AdminUsername, AdminPassword);
+        var attacker = app.Factory.CreateClient(new WebApplicationFactoryClientOptions { HandleCookies = false, BaseAddress = new Uri("https://localhost") });
+        Assert.Equal(HttpStatusCode.OK, (await WithCookie(app, stolen, "/api/auth/me")).StatusCode); // the session is valid
+
+        var request = new HttpRequestMessage(HttpMethod.Post, "/api/auth/oidc/link/start") { Content = JsonContent.Create(new { returnUrl = "/" }) };
+        request.Headers.Add("Cookie", stolen);
+        var response = await attacker.SendAsync(request);
+
+        Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
+        await app.Db(async db => Assert.False(await db.Set<User>().AnyAsync(u => u.OidcSubject != null)));
+    }
+
+    [Fact]
+    public async Task Link_start_is_a_post_covered_by_the_request_guard_and_the_old_get_is_gone()
+    {
+        await using var app = AuthApp.Start(settings: AuthApp.EnvOidc());
+        var admin = app.Client();
+        await AuthApp.SetUpAdminAsync(admin);
+
+        Assert.NotEqual(HttpStatusCode.Redirect, (await admin.GetAsync("/api/auth/oidc/link/start")).StatusCode);
+        admin.DefaultRequestHeaders.Remove("X-Requested-With");
+        Assert.Equal(HttpStatusCode.BadRequest, (await StartLink(admin, new { currentPassword = AdminPassword })).StatusCode);
+    }
+
+    [Fact]
+    public async Task A_single_sign_on_only_user_needs_a_recent_re_authentication_to_start_a_link()
+    {
+        await using var app = AuthApp.Start(settings: AuthApp.EnvOidc());
+        var admin = app.Client();
+        await AuthApp.SetUpAdminAsync(admin);
+        // A user with no password, signed in with a session issued the way the server issues them (no reauth_at).
+        var id = (await (await PostJson(admin, "/api/users", new { username = "no.password", displayName = "No Password", isAdmin = false }))
+            .Content.ReadFromJsonAsync<UserEndpoints.UserResponse>())!.Id;
+        var user = await app.Db(db => db.Set<User>().SingleAsync(u => u.Id == id));
+        var ticketFormat = app.Service<IOptionsMonitor<Microsoft.AspNetCore.Authentication.Cookies.CookieAuthenticationOptions>>()
+            .Get(AuthNames.CookieScheme).TicketDataFormat;
+        var ticket = new Microsoft.AspNetCore.Authentication.AuthenticationTicket(AuthPrincipal.Create(user), AuthNames.CookieScheme);
+        var session = CookieSetup.CookieName + "=" + ticketFormat.Protect(ticket);
+        var client = app.Factory.CreateClient(new WebApplicationFactoryClientOptions { HandleCookies = false, BaseAddress = new Uri("https://localhost") });
+
+        var request = new HttpRequestMessage(HttpMethod.Post, "/api/auth/oidc/link/start") { Content = JsonContent.Create(new { currentPassword = "anything-at-all" }) };
+        request.Headers.Add("Cookie", session);
+        var response = await client.SendAsync(request);
+
+        Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
+        Assert.Equal("oidc", (string?)JsonNode.Parse(await response.Content.ReadAsStringAsync())!["freshSignIn"]);
     }
 
     private static async Task<T> InScope<T>(AuthApp app, Func<IServiceProvider, Task<T>> action)

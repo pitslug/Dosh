@@ -135,6 +135,29 @@ public static class AuthEndpoints
         }
     }
 
+    /// <summary>
+    /// Prepares a round trip but answers with the provider address instead of redirecting, for a start endpoint
+    /// called by the web client with fetch. The correlation and nonce cookies are still set on this response.
+    /// Returns null if the provider cannot be used.
+    /// </summary>
+    internal static async Task<string?> ChallengeUrlAsync(HttpContext http, AuthenticationProperties properties)
+    {
+        try
+        {
+            await http.ChallengeAsync(AuthNames.OidcScheme, properties);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException && !http.Response.HasStarted)
+        {
+            http.RequestServices.GetRequiredService<ILoggerFactory>().CreateLogger(typeof(AuthEndpoints))
+                .LogWarning("Single sign-on could not start ({FailureType}).", ex.GetType().Name);
+            return null;
+        }
+        var location = http.Response.Headers.Location.ToString();
+        http.Response.Headers.Remove("Location");
+        http.Response.StatusCode = StatusCodes.Status200OK;
+        return string.IsNullOrEmpty(location) ? null : location;
+    }
+
     internal static IResult OidcNotSetUp() =>
         Problem(StatusCodes.Status404NotFound, "Single sign-on is not set up", "Single sign-on is not set up on this server.");
 
