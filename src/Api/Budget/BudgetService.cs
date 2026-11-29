@@ -1,3 +1,5 @@
+using System.Data;
+using System.Data.Common;
 using Budgeting.Api.Accounts;
 using Budgeting.Api.Categories;
 using Budgeting.Api.Data;
@@ -20,7 +22,38 @@ public sealed class BudgetService(AppDbContext db, BudgetSnapshotLoader loader)
     /// Sets what is allocated to a leaf category in the month (replacing, not adding). Payment categories may be
     /// allocated to. A zero allocation removes the row, so an empty month never counts as a month with data.
     /// </summary>
-    public async Task SetAllocationAsync(YearMonth month, Guid categoryId, AllocationInput input)
+    public Task SetAllocationAsync(YearMonth month, Guid categoryId, AllocationInput input) =>
+        SerialisableAsync(async () =>
+        {
+            await SetAllocationInTransactionAsync(month, categoryId, input);
+            return true;
+        });
+
+    /// <summary>Fund underfunded, read and saved in one serialisable database transaction.</summary>
+    public Task<(long Total, List<FundedCategory> Funded, List<FundedCategory> LeftShort)> FundUnderfundedAsync(YearMonth month, FundUnderfundedInput? input) =>
+        SerialisableAsync(() => FundUnderfundedInTransactionAsync(month, input));
+
+    /// <summary>
+    /// Runs a check-then-save in one serialisable database transaction, so two requests at once cannot both pass a
+    /// check that only one of them should (two allocations that each fit alone but not together). A clash the
+    /// database detects is a 409 asking to try again; nothing was saved.
+    /// </summary>
+    private async Task<T> SerialisableAsync<T>(Func<Task<T>> work)
+    {
+        await using var transaction = await db.Database.BeginTransactionAsync(IsolationLevel.Serializable);
+        try
+        {
+            var result = await work();
+            await transaction.CommitAsync();
+            return result;
+        }
+        catch (DbException e) when (e.SqlState == "40001")
+        {
+            throw ApiProblem.Conflict("This change clashed with another change made at the same time. Nothing was saved; try again.");
+        }
+    }
+
+    private async Task SetAllocationInTransactionAsync(YearMonth month, Guid categoryId, AllocationInput input)
     {
         var amount = input.AllocatedCents ?? throw ApiProblem.BadInput("allocatedCents is required.");
         var category = await db.Set<Category>().FindAsync(categoryId) ?? throw ApiProblem.NotFound($"There is no category with id {categoryId}.");
@@ -55,7 +88,7 @@ public sealed class BudgetService(AppDbContext db, BudgetSnapshotLoader loader)
     /// below zero. Hidden categories are skipped. With <c>categoryIds</c>, only those leaves (or the line items of
     /// those categories) are funded. Every candidate not funded in full is reported as left short.
     /// </summary>
-    public async Task<(long Total, List<FundedCategory> Funded, List<FundedCategory> LeftShort)> FundUnderfundedAsync(YearMonth month, FundUnderfundedInput? input)
+    private async Task<(long Total, List<FundedCategory> Funded, List<FundedCategory> LeftShort)> FundUnderfundedInTransactionAsync(YearMonth month, FundUnderfundedInput? input)
     {
         var snapshot = await loader.LoadAsync();
         var computation = BudgetComputation.Run(snapshot, month);
@@ -64,7 +97,10 @@ public sealed class BudgetService(AppDbContext db, BudgetSnapshotLoader loader)
             .ToDictionary(c => c.Id, c => c.Figures.UnderfundedCents);
 
         var filter = input?.CategoryIds?.ToHashSet();
-        var remaining = view.UnallocatedCents;
+        // Allocating in the month also comes off today's Unallocated, which already counts the viewed month's own
+        // cash overspending (a month's overspending reduces Unallocated from the next month). So the money in hand
+        // is the smaller of the two, never below zero, as for a single allocation.
+        var remaining = Math.Max(0, Math.Min(computation.MonthResult.Unallocated.Cents, computation.CurrentResult.Unallocated.Cents));
         var funded = new List<FundedCategory>();
         var leftShort = new List<FundedCategory>();
         // OrderBy is stable, so display order holds within each priority.

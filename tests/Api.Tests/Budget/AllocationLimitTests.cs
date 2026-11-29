@@ -64,6 +64,37 @@ public class AllocationLimitTests
     }
 
     [Fact]
+    public async Task Fund_underfunded_on_a_past_month_never_takes_todays_Unallocated_below_zero()
+    {
+        // Today is in December. November: 1,000.00 income, nothing allocated, 300.00 cash overspent in B.
+        using var app = new FixedDateApp("2026-12-10");
+        var cash = await app.Api.CreateAccount("Everyday", openingCents: 100000, asAt: "2026-11-01");
+        var a = await app.Category("A");
+        var b = await app.Category("B");
+        await app.SetNeed(a, "monthly", 100000);
+        await app.Api.CreateTransaction(new { accountId = cash, date = "2026-11-12", amountCents = -30000, categoryId = b });
+
+        var result = await app.Api.Ok(app.Api.Post("/api/budget/2026-11/fund-underfunded", new { }));
+
+        Assert.Equal(70000, result.Cents("allocatedCents"));
+        Assert.Equal(30000, result.GetProperty("leftShort")[0].Cents("amountCents"));
+        Assert.Equal(0, (await app.Month("2026-12")).Cents("unallocatedCents"));
+    }
+
+    [Fact]
+    public async Task Fund_underfunded_on_the_current_month_funds_up_to_its_Unallocated()
+    {
+        var (app, groceries) = await WithIncome(50000);
+        using var _ = app;
+        await app.SetNeed(groceries, "monthly", 80000);
+
+        var result = await app.Api.Ok(app.Api.Post("/api/budget/2026-12/fund-underfunded", new { }));
+
+        Assert.Equal(50000, result.Cents("allocatedCents"));
+        Assert.Equal(0, result.GetProperty("month").Cents("unallocatedCents"));
+    }
+
+    [Fact]
     public async Task A_decrease_is_allowed_even_while_Unallocated_is_negative()
     {
         var (app, groceries) = await WithIncome(50000);
