@@ -77,4 +77,8 @@ Copied from `docs/BRIEF.md` section 12. If the two differ, the brief wins and th
 - A refused request shows the server's `detail`; the client does not pre-empt server rules.
 - A money field shown as a positive amount (Out, In, amount owing) refuses a negative result, and a leading operator only applies when editing an existing value.
 - Writes on the budget page take their month, scale and mode from the data on screen, never from the URL.
+- A bill's month figure uses `Settlements.PaidThroughAtStartOf`; what is still to come uses `PaidThroughAsAt` or `PaidThroughNow`. Every call site names which one.
+- Funded ahead and the runway use `Need.DueInPeriod` (what falls due). The displayed Week and Fortnight figure uses `SetAsideInPeriod` (what to set aside). They are never swapped.
+- A hand-entered transaction always has a category, income, a split or a no-effect transfer. Only starting balances, `IsBalancing` rows and uncleared imports may lack one.
+- Tests that only need some category use `TestApi.Spending()`. Budget tests give income before allocating, since an allocation beyond Unallocated is refused.
 - Follow-ups file: `TODO.md`; closed items file: None; history file: None
