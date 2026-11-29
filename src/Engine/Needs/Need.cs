@@ -16,7 +16,18 @@ public abstract record Need
     /// <param name="month">The budget month.</param>
     /// <param name="nominatedWeekday">The budget-wide weekday used to count weeks in a month.</param>
     /// <param name="carryIn">The category's carry-over into the month. Negative is treated as zero. Only bills use it.</param>
-    public abstract Money NeededForMonth(YearMonth month, DayOfWeek nominatedWeekday, Money carryIn);
+    /// <param name="settledEarlier">
+    /// The total of payments made in this month that settle occurrences dated before the month's first day
+    /// (a late bill paid this month). It is taken off the carry-over, because that carry-over has been spent.
+    /// Pass zero when there are none. Only bills use it.
+    /// </param>
+    public abstract Money NeededForMonth(YearMonth month, DayOfWeek nominatedWeekday, Money carryIn, Money settledEarlier);
+
+    /// <summary>
+    /// What is owed for occurrences dated before the given date that have not been paid. Zero for every need
+    /// except a bill. Funded ahead charges this in its first week.
+    /// </summary>
+    public virtual Money OverdueBefore(DateOnly date) => Money.Zero;
 
     /// <summary>The Plan (averaged) figure at the scale: the annual amount divided by 52, 26, 12 or 1.</summary>
     public abstract Money PlanFigure(Scale scale);
@@ -31,14 +42,16 @@ public abstract record Need
     /// The Now (actual) figure for the scale's period containing the reference date. At the Month scale
     /// this is <see cref="NeededForMonth"/>; at the other scales it is <see cref="NowForPeriod"/>.
     /// </summary>
-    public Money NowFigure(Scale scale, DateOnly reference, DayOfWeek nominatedWeekday, Money carryIn) =>
+    /// <remarks><paramref name="carryIn"/> and <paramref name="settledEarlier"/> are used only at the Month scale; see <see cref="NeededForMonth"/>.</remarks>
+    public Money NowFigure(Scale scale, DateOnly reference, DayOfWeek nominatedWeekday, Money carryIn, Money settledEarlier) =>
         scale == Scale.Month
-            ? NeededForMonth(YearMonth.From(reference), nominatedWeekday, carryIn)
+            ? NeededForMonth(YearMonth.From(reference), nominatedWeekday, carryIn, settledEarlier)
             : NowForPeriod(ScaleMaths.PeriodFor(scale, reference), nominatedWeekday);
 
     /// <summary>How much more the month needs allocated: needed less allocated, never below zero.</summary>
-    public Money Underfunded(YearMonth month, DayOfWeek nominatedWeekday, Money carryIn, Money allocatedInMonth) =>
-        Underfunded(NeededForMonth(month, nominatedWeekday, carryIn), allocatedInMonth);
+    /// <remarks>The month's inputs are as for <see cref="NeededForMonth"/>.</remarks>
+    public Money Underfunded(YearMonth month, DayOfWeek nominatedWeekday, Money carryIn, Money settledEarlier, Money allocatedInMonth) =>
+        Underfunded(NeededForMonth(month, nominatedWeekday, carryIn, settledEarlier), allocatedInMonth);
 
     /// <summary>Needed less allocated in the month, never below zero.</summary>
     public static Money Underfunded(Money needed, Money allocatedInMonth) => (needed - allocatedInMonth).ClampToZero();
@@ -61,7 +74,7 @@ public sealed record WeeklyNeed : Need
     public Money PerWeek { get; }
 
     /// <inheritdoc />
-    public override Money NeededForMonth(YearMonth month, DayOfWeek nominatedWeekday, Money carryIn) =>
+    public override Money NeededForMonth(YearMonth month, DayOfWeek nominatedWeekday, Money carryIn, Money settledEarlier) =>
         PerWeek * Weekdays.CountInMonth(month, nominatedWeekday);
 
     /// <inheritdoc />
@@ -83,7 +96,7 @@ public sealed record MonthlyNeed : Need
     public Money Amount { get; }
 
     /// <inheritdoc />
-    public override Money NeededForMonth(YearMonth month, DayOfWeek nominatedWeekday, Money carryIn) => Amount;
+    public override Money NeededForMonth(YearMonth month, DayOfWeek nominatedWeekday, Money carryIn, Money settledEarlier) => Amount;
 
     /// <inheritdoc />
     public override Money PlanFigure(Scale scale) => ScaleMaths.PlanFigure(Amount, new Fraction(12, 1), scale);
@@ -106,7 +119,11 @@ public sealed record BillNeed : Need
     /// <summary>Creates the need.</summary>
     /// <param name="amount">The amount due each occurrence.</param>
     /// <param name="schedule">When it is due.</param>
-    /// <param name="paidThrough">The latest occurrence date settled by a real transaction, or null if none has been.</param>
+    /// <param name="paidThrough">
+    /// The latest occurrence date settled by a real transaction. It may be any date, not only an occurrence date:
+    /// for a bill never paid the API passes the day before the bill starts, so earlier unpaid occurrences count as
+    /// overdue. Null means nothing before the month in question is owed.
+    /// </param>
     /// <exception cref="ArgumentException">The amount is negative or the schedule is missing.</exception>
     public BillNeed(Money amount, Schedule schedule, DateOnly? paidThrough)
     {
@@ -122,7 +139,7 @@ public sealed record BillNeed : Need
     /// <summary>When it is due.</summary>
     public Schedule Schedule { get; }
 
-    /// <summary>The latest occurrence date settled by a real transaction, or null.</summary>
+    /// <summary>The date up to which occurrences are settled (any date, not only an occurrence date), or null.</summary>
     public DateOnly? PaidThrough { get; }
 
     /// <summary>
@@ -137,9 +154,13 @@ public sealed record BillNeed : Need
     /// the end of the month, less carry-over. Otherwise the amount less carry-over, spread over the months up to
     /// and including the due month and rounded up to the cent. Never below zero.
     /// </summary>
-    public override Money NeededForMonth(YearMonth month, DayOfWeek nominatedWeekday, Money carryIn)
+    /// <remarks>
+    /// The carry-over used is the carry-over in less <paramref name="settledEarlier"/>, each floored at zero, so money
+    /// already spent on a late bill this month is not counted towards this month's one.
+    /// </remarks>
+    public override Money NeededForMonth(YearMonth month, DayOfWeek nominatedWeekday, Money carryIn, Money settledEarlier)
     {
-        var carry = carryIn.ClampToZero();
+        var carry = (carryIn.ClampToZero() - settledEarlier.ClampToZero()).ClampToZero();
         if (NextUnpaid(month) is not { } next) return Money.Zero;
         if (next <= month.Last)
         {
@@ -152,6 +173,18 @@ public sealed record BillNeed : Need
 
     /// <inheritdoc />
     public override Money PlanFigure(Scale scale) => ScaleMaths.PlanFigure(Amount, Schedule.OccurrencesPerYear, scale);
+
+    /// <summary>
+    /// The amount times the unpaid occurrences dated before the given date, counting from the first occurrence
+    /// after <see cref="PaidThrough"/>. Zero when nothing has been paid through (null).
+    /// </summary>
+    public override Money OverdueBefore(DateOnly date)
+    {
+        if (PaidThrough is not { } paid || date == DateOnly.MinValue) return Money.Zero;
+        var end = date.AddDays(-1);
+        if (paid >= end) return Money.Zero;
+        return Amount * Schedule.Occurrences(paid.AddDays(1), end).Count();
+    }
 
     /// <summary>The amount times the occurrences in the period, not counting any on or before <see cref="PaidThrough"/>.</summary>
     public override Money NowForPeriod(DatePeriod period, DayOfWeek nominatedWeekday)

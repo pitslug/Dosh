@@ -52,6 +52,30 @@ public class FundedAheadTests
     }
 
     [Fact]
+    public void An_overdue_bill_is_charged_in_the_first_week_before_any_future_week()
+    {
+        // 80.00 monthly on the 14th, paid through 14 October, so 14 November is overdue on 2 December.
+        // Week 0 (30 Nov to 6 Dec): overdue 80.00, cumulative 80.00, covered.
+        // Week 1 (7 to 13 Dec): nothing due, cumulative 80.00, covered.
+        // Week 2 (14 to 20 Dec): 14 December due, cumulative 160.00 > 80.00, not covered.
+        var bill = new BillNeed(Dollars(80), new Schedule(new MonthlyOnDay(14)), D(2026, 10, 14));
+        var result = Run(Money.Zero, new FundedAheadCategory(Dollars(80), bill));
+        Assert.Equal(new FundedAheadRun(2, D(2026, 12, 13)), result.PerCategory[0]);
+        Assert.Equal(new FundedAheadRun(2, D(2026, 12, 13)), result.Overall);
+    }
+
+    [Fact]
+    public void An_overdue_bill_the_money_cannot_cover_leaves_no_weeks()
+    {
+        // Paid through 14 September: October and November are both overdue (160.00) against 100.00 held.
+        var bill = new BillNeed(Dollars(80), new Schedule(new MonthlyOnDay(14)), D(2026, 9, 14));
+        var result = Run(Dollars(50), new FundedAheadCategory(Dollars(100), bill));
+        Assert.Equal(new FundedAheadRun(0, D(2026, 11, 29)), result.PerCategory[0]);
+        // Overall adds 50.00 of unallocated cash: 150.00 still does not cover 160.00.
+        Assert.Equal(new FundedAheadRun(0, D(2026, 11, 29)), result.Overall);
+    }
+
+    [Fact]
     public void The_walk_stops_at_104_weeks()
     {
         var result = Run(Dollars(1_000_000), new FundedAheadCategory(Dollars(1_000_000), new WeeklyNeed(Dollars(1))));

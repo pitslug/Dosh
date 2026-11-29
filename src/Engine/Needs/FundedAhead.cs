@@ -22,7 +22,7 @@ public sealed record FundedAheadResult(IReadOnlyList<FundedAheadRun?> PerCategor
 
 /// <summary>
 /// "How many weeks can I budget forward": how many whole weeks, from the Monday of today's week, the money held
-/// covers each week's Now need (Week scale).
+/// covers each week's Now need (Week scale). Unpaid bill occurrences dated before this week are charged in the first week.
 /// </summary>
 public static class FundedAhead
 {
@@ -62,8 +62,10 @@ public static class FundedAhead
             for (int k = 0; k < MaxWeeks; k++)
             {
                 weekly[k] = need.NowForPeriod(weeks[k], nominatedWeekday);
-                overallWeekly[k] += weekly[k];
             }
+            // Overdue bills come first: anything unpaid from before this week is charged in week 0.
+            weekly[0] += need.OverdueBefore(monday);
+            for (int k = 0; k < MaxWeeks; k++) overallWeekly[k] += weekly[k];
             var balance = category.Available.ClampToZero();
             pool += balance;
             perCategory[i] = Walk(monday, weekly, balance);
