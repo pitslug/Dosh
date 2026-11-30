@@ -236,7 +236,8 @@ function tile(it) {
 }
 function viewC() {
   const groups = GROUPS.map(g => { const t = figures({ children: g.items });
-    return `<h2><span class="gname">${groupTwist(g)}${esc(g.name)}</span><span>${fmt(t.available, true)} ${LABELS.available.toLowerCase()}</span></h2>${groupShut(g.id) ? '' : `<div class="tiles">${g.items.map(tile).join('')}</div>`}`; }).join('');
+    /* The heading is named by the group's name and total; the fold button has its own name. */
+    return `<h2 aria-labelledby="bg-${g.id}-name bg-${g.id}-total"><span class="gname">${groupTwist(g)}<span id="bg-${g.id}-name">${esc(g.name)}</span></span><span id="bg-${g.id}-total">${fmt(t.available, true)} ${LABELS.available.toLowerCase()}</span></h2>${groupShut(g.id) ? '' : `<div class="tiles">${g.items.map(tile).join('')}</div>`}`; }).join('');
   return `${coming()}<div class="inner"><section class="board">${groups}</section>${detail()}</div>`;
 }
 
@@ -244,7 +245,7 @@ function viewC() {
 function render() {
   document.body.classList.toggle('plan', state.mode === 'plan');
   const pos = ['.inner > section', '.inner > .detail'].map(q => $(q) ? [$(q).scrollTop, $(q).scrollLeft] : [0, 0]);
-  $('#app').innerHTML = navHtml('Budget') + `<main class="shell side top budget"><aside class="pane accounts">${accountsHtml()}</aside><div class="col">${budgetBarHtml()}${headline()}${modebar()}${{ a: viewA, b: viewB, c: viewC }[dir]()}</div></main>`;
+  $('#app').innerHTML = navHtml('Budget') + `<main class="shell side top budget"><aside class="pane accounts">${accountsHtml()}</aside>${budgetBarHtml()}<div class="col">${headline()}${modebar()}${{ a: viewA, b: viewB, c: viewC }[dir]()}</div></main>`;
   ['.inner > section', '.inner > .detail'].forEach((q, i) => { if ($(q)) { $(q).scrollTop = pos[i][0]; $(q).scrollLeft = pos[i][1]; } });
   const inp = $('input.alloc'); if (inp) { inp.focus(); inp.select(); }
 }

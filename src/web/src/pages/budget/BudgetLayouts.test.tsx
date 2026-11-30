@@ -66,8 +66,8 @@ function turnTo(phoneWidth: boolean) {
   screenWidth.phone = phoneWidth;
   act(() => { for (const fn of screenWidth.listeners) fn(); });
 }
-/** The Board's Living heading: its fold button, then the group's name and total ("▾ Living $1,369 available"). */
-const LIVING_HEADING = / Living \$/;
+/** The Board's Living heading, named by the group's name and total only, not by its fold button. */
+const LIVING_HEADING = /^Living/;
 const tilesOf = (board: HTMLElement) => Array.from(board.querySelectorAll<HTMLButtonElement>('button.tile'));
 
 beforeEach(() => phone(false));
@@ -97,7 +97,6 @@ describe('the Board layout', () => {
     expect(within(must(utilities)).getByText('Electricity')).toBeTruthy();
     // Eating out is overspent: the tile takes the overspent colour.
     expect(tiles.find((t) => t.querySelector('span')?.textContent === 'Eating out')?.className).toContain('over');
-    // The heading holds its fold button, then the group's name and total.
     expect(within(board).getByRole('heading', { name: LIVING_HEADING }).textContent).toContain('available');
   });
 
@@ -306,6 +305,23 @@ describe('collapsing a category group', () => {
     open('list');
     expect(await unfold('Bills')).toBeTruthy();
     expect(within(await screen.findByRole('region', { name: 'Categories' })).queryByText('Council rates')).toBeNull();
+  });
+
+  it('ignores anything in storage that is not a list of group ids, and still folds and remembers', async () => {
+    for (const junk of ['{"x":1}', '[1,"g"]', 'not json at all']) {
+      localStorage.setItem(GROUPS_KEY, junk);
+      open('list');
+      const table = await screen.findByRole('region', { name: 'Categories' });
+      // Nothing folded: every group shows its categories.
+      expect(within(table).getByText('Council rates')).toBeTruthy();
+      expect(within(table).queryAllByRole('button', { name: /^Show categories in / })).toHaveLength(0);
+      fireEvent.click(await fold('Bills'));
+      expect(within(table).queryByText('Council rates')).toBeNull();
+      await waitFor(() => expect(JSON.parse(localStorage.getItem(GROUPS_KEY) ?? 'null')).toEqual(expect.arrayContaining([expect.any(String)])));
+      expect((JSON.parse(localStorage.getItem(GROUPS_KEY) ?? '[]') as unknown[]).every((x) => typeof x === 'string')).toBe(true);
+      cleanup();
+      localStorage.clear();
+    }
   });
 
   it('changes no figure and keeps the selected category’s explain panel, even when the group holding it is folded', async () => {

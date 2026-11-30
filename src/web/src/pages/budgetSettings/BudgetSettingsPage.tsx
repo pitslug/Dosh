@@ -9,7 +9,7 @@ import { today } from '../../clock';
 import { monthTitle, toIsoMonth, WEEKDAY_NAME, WEEKDAYS } from '../../dates';
 import { L } from '../../labels';
 import { keys, useBudget, useBudgets, useMe } from '../../queries';
-import { PageBudgetMenu } from '../../shell/BudgetMenu';
+import { reportBudgetGone } from '../../api/budgetGone';
 import { useToast } from '../../ui/Toast';
 import { PayManager } from './PayManager';
 
@@ -23,22 +23,28 @@ export function BudgetSettingsPage() {
   const { data: budgets, error } = useBudgets();
   const isAdmin = useMe().data?.isAdmin ?? false;
   const budget = budgets?.find((b) => b.id === budgetId);
+  const loaded = budget !== undefined;
+  const gone = budgets !== undefined && !loaded;
   const { hash, key } = useLocation();
   const payTitle = useRef<HTMLHeadingElement>(null);
 
-  // The budget menu's Pay and the budget page's Set up pay come here with #pay: go to that section.
+  // The budget menu's Pay and the budget page's Set up pay come here with #pay: go to that section, once per arrival.
+  // It depends on the page having loaded, not on the budget's data, so a refetch after a change never moves the focus.
   useEffect(() => {
-    if (hash !== `#${PAY_SECTION_ID}` || !budget) return;
+    if (hash !== `#${PAY_SECTION_ID}` || !loaded) return;
     payTitle.current?.scrollIntoView?.({ block: 'start' });
     payTitle.current?.focus();
-  }, [hash, key, budget]);
+  }, [hash, key, loaded]);
+
+  // The list no longer has this budget: it was deleted, or this person lost sight of it. Reported as any other vanished
+  // budget, so the page leaves and the budget is forgotten (useBudgetGone).
+  useEffect(() => { if (gone) reportBudgetGone(budgetId); }, [gone, budgetId]);
 
   if (error) return <div className="pane setpane"><p className="err" role="alert">{error.message}</p></div>;
   if (!budget) return <div className="pane setpane" aria-busy="true" />;
 
   return (
     <div className="pane setpane">
-      <PageBudgetMenu />
       <section aria-labelledby="bs-title">
         <div className="sechead">
           <h1 id="bs-title" tabIndex={-1}>{L.budgetSettings}</h1>

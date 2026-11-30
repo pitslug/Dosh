@@ -174,6 +174,34 @@ describe('the budget menu', () => {
     await waitFor(() => expect(where()).toBe(`/b/${FIXTURE_SECOND_BUDGET_ID}/budget`));
   });
 
+  it('closes when the focus leaves it, and on a click outside it', async () => {
+    open(`/b/${FIXTURE_BUDGET_ID}/budget`);
+    const { menu } = await openMenu('Household');
+    const last = must(within(menu).getAllByRole('link').at(-1));
+    // Tabbing on from the last item takes the focus out of the menu.
+    fireEvent.blur(last, { relatedTarget: screen.getByRole('link', { name: 'Settings' }) });
+    await waitFor(() => expect(screen.queryByRole('link', { name: 'Budget settings' })).toBeNull());
+    await openMenu('Household');
+    fireEvent.mouseDown(screen.getByRole('region', { name: 'Headline figures' }));
+    await waitFor(() => expect(screen.queryByRole('link', { name: 'Budget settings' })).toBeNull());
+  });
+
+  it('stays open while the focus moves between its own items', async () => {
+    open(`/b/${FIXTURE_BUDGET_ID}/budget`);
+    const { menu } = await openMenu('Household');
+    const [first, second] = within(menu).getAllByRole('link');
+    fireEvent.blur(must(first), { relatedTarget: must(second) });
+    expect(screen.getByRole('link', { name: 'Budget settings' })).toBeTruthy();
+  });
+
+  it('on Budget settings, the top bar marks neither Budget nor Accounts as the current page', async () => {
+    open(`/b/${FIXTURE_BUDGET_ID}/settings`);
+    await screen.findByRole('heading', { name: 'Budget settings', level: 1 });
+    const nav = screen.getByRole('navigation', { name: 'Main' });
+    expect(within(nav).getByRole('link', { name: 'Budget' }).getAttribute('aria-current')).toBeNull();
+    expect(within(nav).getByRole('link', { name: 'Accounts' }).getAttribute('aria-current')).toBeNull();
+  });
+
   it('goes to Budget settings, to its Pay section, and for New budget to Settings with the create form open', async () => {
     open(`/b/${FIXTURE_BUDGET_ID}/budget`);
     await openMenu('Household');
@@ -234,6 +262,22 @@ describe('the budget menu where the side panel is not beside the page', () => {
     open(`/b/${FIXTURE_BUDGET_ID}/accounts/everyday`);
     await screen.findByRole('heading', { name: 'Everyday' });
     expect((await screen.findByRole('button', { name: 'Household: budget menu' })).closest('.budgetbar')).toBeNull();
+  });
+});
+
+describe('collapsed category groups across budgets', () => {
+  it('folding a group in one budget leaves every group of the other budget unfolded, and it is still folded on coming back', async () => {
+    open(`/b/${FIXTURE_BUDGET_ID}/budget?month=2026-12`);
+    fireEvent.click(await screen.findByRole('button', { name: 'Hide categories in Bills' }));
+    expect(await screen.findByRole('button', { name: 'Show categories in Bills' })).toBeTruthy();
+    await openMenu('Household');
+    fireEvent.click(screen.getByRole('link', { name: 'Trying things out' }));
+    const other = await screen.findByRole('region', { name: 'Categories' });
+    await waitFor(() => expect(within(other).getAllByRole('button', { name: /^Hide categories in / }).length).toBeGreaterThan(0));
+    expect(within(other).queryAllByRole('button', { name: /^Show categories in / })).toHaveLength(0);
+    await openMenu('Trying things out');
+    fireEvent.click(screen.getByRole('link', { name: 'Household' }));
+    expect(await screen.findByRole('button', { name: 'Show categories in Bills' })).toBeTruthy();
   });
 });
 

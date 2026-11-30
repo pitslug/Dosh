@@ -368,10 +368,6 @@ body.signin { min-height: 100vh; display: grid; place-items: center; padding: 20
 .bcard { border: 1px solid var(--line); border-radius: 10px; background: var(--surface); padding: 2px 16px 10px; display: grid; }
 .bcard > header { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; padding: 10px 0; }
 .bcard > header h2 { font-size: 18px; flex: 1; min-width: 0; overflow-wrap: anywhere; }
-.bcard > header form { flex: 1; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; min-width: 0; }
-.bcard > header form input { flex: 1; min-width: 160px; max-width: 360px; }
-.bcard .setting { padding: 12px 0; }
-.bcard .setting h3 { font-size: 15px; margin-bottom: 4px; }
 .nobudget { color: var(--muted); padding: 4px 0; }
 .bcard .panel { margin-bottom: 6px; }
 .bcard .panel form { display: grid; gap: 10px; max-width: 420px; }
@@ -518,10 +514,14 @@ details.more[open] { display: grid; gap: 10px; }
 .budgetmenu a { display: block; padding: 7px 10px; border-radius: 6px; text-decoration: none; font-size: 14.5px; overflow-wrap: anywhere; }
 .budgetmenu a:hover { background: var(--paper); }
 .budgetmenu [role="group"] + [role="group"], .budgetmenu .bmfoot { border-top: 1px solid var(--line); padding-top: 4px; }
+/* The page-top menu is the frame's own first row, above the page, so every state of every page has it. */
 .budgetbar { display: none; }
 .budgetbar .budgetpick { max-width: 360px; margin: 0; padding: 0; border-bottom: 0; }
-.setpane > .budgetbar { margin-bottom: 16px; }
-@media (max-width: 1100px) { .shell.budget .budgetbar { display: block; } }
+body.app main.shell > .budgetbar { overflow: visible; max-height: none; position: relative; z-index: 5; }
+@media (max-width: 1100px) {
+  .shell.budget > .budgetbar { display: block; }
+  .shell.budget:has(> .budgetbar) { grid-template-rows: auto minmax(0, 1fr); }
+}
 @media (max-width: 760px) {
   .budgetbar { display: block; }
   .shell.side.top > .accounts .budgetpick { display: none; }
@@ -530,6 +530,7 @@ details.more[open] { display: grid; gap: 10px; }
 /* A category group's heading collapses its categories (display only). On the Board the button sits in the heading. */
 tr.group .twist { margin-left: -4px; }
 .board h2 .gname { font: inherit; color: inherit; display: inline-flex; align-items: center; gap: 2px; min-width: 0; }
+.board h2 .gname span { font: inherit; color: inherit; }
 
 /* Budget settings: one budget's own settings, then its pay. */
 .setpane > section + section { margin-top: 28px; }

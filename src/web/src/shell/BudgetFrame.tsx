@@ -7,7 +7,6 @@ import { NARROW_QUERY, PHONE_QUERY, useMediaQuery } from '../ui/useMediaQuery';
 import { AccountDialog, type DialogTarget } from './AccountDialog';
 import { AccountsPanel } from './AccountsPanel';
 import { BudgetMenu } from './BudgetMenu';
-import { BudgetMenuInPage } from './budgetMenuPlacement';
 
 /**
  * The pages of one budget, `/b/{budgetId}/...` (SPEC 4.10): the accounts side panel from the top with the page
@@ -35,16 +34,16 @@ function OneBudget({ budgetId }: { budgetId: string }) {
 
   return (
     <BudgetScope.Provider value={budgetId}>
-      <BudgetMenuInPage.Provider value={menuInPage}>
-        <main className={'shell side top' + (onBudget ? ' budget' : '')}>
-          <aside className="pane accounts" aria-label="Accounts">
-            <AccountsPanel activeId={accountMatch?.params.accountId} top={menuInPage ? null : <BudgetMenu />}
-              onAdd={shown ? () => setDialog({ mode: 'add', budgetId: shown.id }) : null} onEdit={(id) => setDialog({ mode: 'edit', id })} />
-          </aside>
-          <Outlet />
-        </main>
-        {dialog && <AccountDialog target={dialog} onClose={() => setDialog(null)} />}
-      </BudgetMenuInPage.Provider>
+      <main className={'shell side top' + (onBudget ? ' budget' : '')}>
+        <aside className="pane accounts" aria-label="Accounts">
+          <AccountsPanel activeId={accountMatch?.params.accountId} top={menuInPage ? null : <BudgetMenu />}
+            onAdd={shown ? () => setDialog({ mode: 'add', budgetId: shown.id }) : null} onEdit={(id) => setDialog({ mode: 'edit', id })} />
+        </aside>
+        {/* Exactly one budget menu on every page of the budget, whatever state the page is in. */}
+        {menuInPage && <div className="budgetbar"><BudgetMenu /></div>}
+        <Outlet />
+      </main>
+      {dialog && <AccountDialog target={dialog} onClose={() => setDialog(null)} />}
     </BudgetScope.Provider>
   );
 }

@@ -61,9 +61,10 @@ export function BoardLayout({ data, view, ctx, selectedId, onSelect, onManage, s
         // A collapsed group keeps its heading and total; its tiles are hidden.
         return (
           <Fragment key={g.id}>
-            <h2>
-              <span className="gname"><GroupTwist name={g.name} open={open} onToggle={() => onToggleGroup(g.id)} />{g.name}</span>
-              <span>{formatMoney(g.totals.availableCents, true)} {L.available.toLowerCase()}</span>
+            {/* Named by the group's name and total only: the fold button has its own name. */}
+            <h2 aria-labelledby={`bg-${g.id}-name bg-${g.id}-total`}>
+              <span className="gname"><GroupTwist name={g.name} open={open} onToggle={() => onToggleGroup(g.id)} /><span id={`bg-${g.id}-name`}>{g.name}</span></span>
+              <span id={`bg-${g.id}-total`}>{formatMoney(g.totals.availableCents, true)} {L.available.toLowerCase()}</span>
             </h2>
             {open && (
               <div className="tiles" role="group" aria-label={g.name}>

@@ -73,12 +73,12 @@ function mockSwitch() {
 }
 function render() {
   const b = currentBudget();
-  const page = `<div class="pane setpane">${budgetBarHtml()}
+  const page = `<div class="pane setpane">
     <section aria-labelledby="bs-title"><div class="sechead"><h1 id="bs-title" tabindex="-1">Budget settings</h1>
       <p>Settings for ${esc(b.name)}. They apply to everyone who uses it. Who can sign in, and creating or deleting budgets, are in Settings.</p></div>
       ${nameSetting(b)}${weekdaySetting(b)}${mockSwitch()}</section>
     ${paySection()}</div>`;
-  $('#app').innerHTML = navHtml('') + `<main class="shell side top"><aside class="pane accounts">${accountsHtml()}</aside>${page}</main>`;
+  $('#app').innerHTML = navHtml('') + `<main class="shell side top"><aside class="pane accounts">${accountsHtml()}</aside>${budgetBarHtml()}${page}</main>`;
   const el = B.focus && document.getElementById(B.focus); B.focus = null; if (el) el.focus();
 }
 function goToPay() { render(); const h = $('#pay-title'); if (h) { h.scrollIntoView({ block: 'start' }); h.focus(); } }

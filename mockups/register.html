@@ -140,8 +140,8 @@ function render() {
     <td><input type="text" id="nc" list="cats" autocomplete="off" placeholder="Category" aria-label="Category"><datalist id="cats">${CATS.map(c => `<option value="${esc(c)}">`).join('')}</datalist></td><td class="hide-s"></td>
     <td><input type="text" id="na" placeholder="0.00" aria-label="Amount out" inputmode="decimal"></td><td></td><td class="hide-s"><small>Enter saves, Esc cancels</small></td><td></td></tr>` : '';
   $('#app').innerHTML = navHtml('Accounts') + `
-    <main class="shell side top"><aside class="pane accounts">${accountsHtml('everyday')}</aside>
-      <div class="col">${budgetBarHtml()}
+    <main class="shell side top"><aside class="pane accounts">${accountsHtml('everyday')}</aside>${budgetBarHtml()}
+      <div class="col">
       <header class="acct-head">
         <div class="titlerow"><div><h1>Everyday</h1><small>Cash account. Last reconciled ${lastRec}</small></div>
           <button class="btn blue" data-go="ask">Reconcile</button></div>

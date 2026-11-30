@@ -1,11 +1,10 @@
-import { useContext, useEffect, useId, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import { budgetSettingsPath, PAY_SECTION_ID, switchPath } from '../budgets/paths';
 import { useBudgetId } from '../budgets/scope';
 import { L } from '../labels';
 import { useBudgets, useMe } from '../queries';
 import { newBudgetPath } from '../settings/logic';
-import { BudgetMenuInPage } from './budgetMenuPlacement';
 
 /**
  * The budget menu (SPEC 4.10): the open budget's name at the top of the side panel, opening a menu of this budget's
@@ -32,25 +31,29 @@ export function BudgetMenu() {
   // A change of page (a switch, or anything else) closes the menu.
   useEffect(() => { setOpen(false); }, [pathname]);
 
-  const current = budgets?.find((b) => b.id === budgetId);
-  if (!budgets || !current) return null;
-  const others = budgets.filter((b) => b.id !== current.id);
+  // Until the budget list has loaded (or if it cannot be read) the menu is still there, under a plain name: this
+  // budget's own items need only its id from the address. A budget missing from a loaded list is reported gone by the
+  // page that reads it.
+  const name = budgets?.find((b) => b.id === budgetId)?.name ?? L.budget;
+  const others = (budgets ?? []).filter((b) => b.id !== budgetId);
   const menuId = `${id}-menu`;
   const close = () => setOpen(false);
 
   return (
     <div className="budgetpick" ref={box}
-      onKeyDown={(e) => { if (e.key === 'Escape' && open) { e.stopPropagation(); setOpen(false); button.current?.focus(); } }}>
+      onKeyDown={(e) => { if (e.key === 'Escape' && open) { e.stopPropagation(); setOpen(false); button.current?.focus(); } }}
+      // The focus leaving the menu (tabbing on past its last item, say) closes it.
+      onBlur={(e) => { if (open && !box.current?.contains(e.relatedTarget as Node | null)) setOpen(false); }}>
       <button type="button" className="budgetname" ref={button} aria-expanded={open} aria-controls={menuId}
-        aria-label={`${current.name}: budget menu`} onClick={() => setOpen(!open)}>
-        <span>{current.name}</span><span aria-hidden="true">▾</span>
+        aria-label={`${name}: budget menu`} onClick={() => setOpen(!open)}>
+        <span>{name}</span><span aria-hidden="true">▾</span>
       </button>
       {open && (
         <div className="budgetmenu" id={menuId}>
           <div role="group" aria-labelledby={`${id}-this`}>
             <h3 id={`${id}-this`}>This budget</h3>
-            <Link to={budgetSettingsPath(current.id)} onClick={close}>{L.budgetSettings}</Link>
-            <Link to={budgetSettingsPath(current.id, PAY_SECTION_ID)} onClick={close}>{L.pay}</Link>
+            <Link to={budgetSettingsPath(budgetId)} onClick={close}>{L.budgetSettings}</Link>
+            <Link to={budgetSettingsPath(budgetId, PAY_SECTION_ID)} onClick={close}>{L.pay}</Link>
           </div>
           {others.length > 0 && (
             <div role="group" aria-labelledby={`${id}-switch`}>
@@ -63,9 +66,4 @@ export function BudgetMenu() {
       )}
     </div>
   );
-}
-
-/** The budget menu at the top of a budget page's content, where the side panel is not beside the page. */
-export function PageBudgetMenu() {
-  return useContext(BudgetMenuInPage) ? <div className="budgetbar"><BudgetMenu /></div> : null;
 }

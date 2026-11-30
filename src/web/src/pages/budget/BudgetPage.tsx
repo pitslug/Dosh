@@ -19,7 +19,6 @@ import { RunwayLayout } from './RunwayLayout';
 import { ExplainPanel } from './ExplainPanel';
 import { CategoryManager } from './CategoryManager';
 import { NeedDialog } from './NeedDialog';
-import { PageBudgetMenu } from '../../shell/BudgetMenu';
 import { useAllocate } from './useAllocate';
 import { useBudgetView } from './useBudgetView';
 import { useCollapsedGroups } from './useCollapsedGroups';
@@ -57,8 +56,8 @@ export function BudgetPage() {
     scheduled: new Map(scheduledItems.map((s) => [s.id, s])), accounts,
   } : null, [data, scheduledItems, accounts]);
 
-  if (budget.error) return <div className="col"><PageBudgetMenu /><p className="pane pad" role="alert">{budget.error.message}</p></div>;
-  if (!shown || !ctx) return <div className="col" aria-busy="true"><PageBudgetMenu /></div>;
+  if (budget.error) return <div className="col"><p className="pane pad" role="alert">{budget.error.message}</p></div>;
+  if (!shown || !ctx) return <div className="col" aria-busy="true" />;
 
   const all = leaves(shown.groups);
   const selectedId = (selected && findCategory(shown.groups, selected) ? selected : null) ?? (all.find((c) => c.need?.kind === 'weekly') ?? all[0])?.id ?? null;
@@ -69,7 +68,6 @@ export function BudgetPage() {
 
   return (
     <div className="col">
-      <PageBudgetMenu />
       <Headline data={shown} target={target} month={month} view={view} onView={setView} currentMonth={currentMonth} onMonth={setMonth} layoutSwitch={!phone} />
       <ModeBar data={shown} view={view} />
       {layout === 'board' && <ComingUp data={shown} today={today()} />}

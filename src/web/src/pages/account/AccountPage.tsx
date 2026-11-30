@@ -11,7 +11,6 @@ import { expectedId, isTodo, matchesSearch, needsCategory, projectExpected, rang
 import { keys, useAccounts, useCategories, useRegister, useScheduledItems } from '../../queries';
 import { accountPath } from '../../budgets/paths';
 import { useBudgetId } from '../../budgets/scope';
-import { PageBudgetMenu } from '../../shell/BudgetMenu';
 import { useToast } from '../../ui/Toast';
 import { AccountHeader } from './AccountHeader';
 import { EntryRow } from './EntryRow';
@@ -42,7 +41,7 @@ export function FirstAccountRedirect() {
   });
   if (!accounts) return <div className="col" aria-busy="true" />;
   const first = accounts.find((a) => !a.isClosed && a.group !== 'tracking') ?? accounts[0];
-  if (!first) return <div className="col"><PageBudgetMenu /><p className="pane pad">No accounts yet. Add one from the side panel.</p></div>;
+  if (!first) return <div className="col"><p className="pane pad">No accounts yet. Add one from the side panel.</p></div>;
   if (todo) {
     if (registers.some((r) => r.isPending)) return <div className="col" aria-busy="true" />;
     const at = registers.findIndex((r) => r.data?.transactions.some(needsCategory));
@@ -57,7 +56,7 @@ export function AccountPage() {
   const { data: accounts } = useAccounts(useBudgetId());
   const account = accounts?.find((a) => a.id === accountId);
   if (!accounts) return <div className="col" aria-busy="true" />;
-  if (!account) return <div className="col"><PageBudgetMenu /><p className="pane pad" role="alert">There is no such account.</p></div>;
+  if (!account) return <div className="col"><p className="pane pad" role="alert">There is no such account.</p></div>;
   if (account.group === 'tracking') return <TrackingAccount key={account.id} account={account} />;
   // Keyed by account so selection, search and reconcile start fresh on each account.
   return <Register key={account.id} account={account} accounts={accounts} />;
@@ -181,7 +180,6 @@ function Register({ account, accounts }: { account: Account; accounts: Account[]
 
   return (
     <div className="col">
-      <PageBudgetMenu />
       <AccountHeader account={account} view={view} onView={setView} query={search} onQuery={setSearch} searchRef={searchRef}
         onAdd={() => { setEditing(null); setAdding(true); }} onReconcile={() => setRec('ask')} filterOpen={filterOpen} setFilterOpen={setFilterOpen} />
       <ReconcilePanel account={account} step={rec} setStep={setRec} unclearedCount={all.filter((t) => t.state === 'uncleared').length} />
