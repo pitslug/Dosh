@@ -186,6 +186,24 @@ describe('the budget menu', () => {
     await waitFor(() => expect(screen.queryByRole('link', { name: 'Budget settings' })).toBeNull());
   });
 
+  it('stays open when the focus goes nowhere, as it does in Safari when an item or the menu’s heading is pressed', async () => {
+    open(`/b/${FIXTURE_BUDGET_ID}/budget`);
+    const { menu } = await openMenu('Household');
+    fireEvent.blur(must(within(menu).getAllByRole('link')[0]), { relatedTarget: null });
+    expect(screen.getByRole('link', { name: 'Pay' })).toBeTruthy();
+  });
+
+  it('follows an item pressed with the mouse, even when pressing it takes the focus away first', async () => {
+    open(`/b/${FIXTURE_BUDGET_ID}/budget`);
+    const { menu } = await openMenu('Household');
+    const pay = within(menu).getByRole('link', { name: 'Pay' });
+    fireEvent.mouseDown(pay);
+    // Safari moves the focus off the focused first item without giving it to the pressed one.
+    fireEvent.blur(must(within(menu).getAllByRole('link')[0]), { relatedTarget: null });
+    fireEvent.click(pay);
+    await waitFor(() => expect(where()).toBe(`/b/${FIXTURE_BUDGET_ID}/settings`));
+  });
+
   it('stays open while the focus moves between its own items', async () => {
     open(`/b/${FIXTURE_BUDGET_ID}/budget`);
     const { menu } = await openMenu('Household');

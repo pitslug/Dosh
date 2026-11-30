@@ -42,8 +42,10 @@ export function BudgetMenu() {
   return (
     <div className="budgetpick" ref={box}
       onKeyDown={(e) => { if (e.key === 'Escape' && open) { e.stopPropagation(); setOpen(false); button.current?.focus(); } }}
-      // The focus leaving the menu (tabbing on past its last item, say) closes it.
-      onBlur={(e) => { if (open && !box.current?.contains(e.relatedTarget as Node | null)) setOpen(false); }}>
+      // The focus moving to something outside the menu (tabbing on past its last item, say) closes it. A blur to nowhere
+      // does not: Safari blurs that way when an item or the menu's own heading is pressed, and closing then would drop
+      // the click. Clicks outside are closed by the mousedown listener above.
+      onBlur={(e) => { if (open && e.relatedTarget && !box.current?.contains(e.relatedTarget as Node)) setOpen(false); }}>
       <button type="button" className="budgetname" ref={button} aria-expanded={open} aria-controls={menuId}
         aria-label={`${name}: budget menu`} onClick={() => setOpen(!open)}>
         <span>{name}</span><span aria-hidden="true">▾</span>

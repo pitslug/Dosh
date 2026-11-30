@@ -518,10 +518,12 @@ details.more[open] { display: grid; gap: 10px; }
 .budgetbar { display: none; }
 .budgetbar .budgetpick { max-width: 360px; margin: 0; padding: 0; border-bottom: 0; }
 body.app main.shell > .budgetbar { overflow: visible; max-height: none; position: relative; z-index: 5; }
-@media (max-width: 1100px) {
-  .shell.budget > .budgetbar { display: block; }
-  .shell.budget:has(> .budgetbar) { grid-template-rows: auto minmax(0, 1fr); }
-}
+@media (max-width: 1100px) { .shell.budget > .budgetbar { display: block; } }
+/* In the fixed frame the bar is the budget page's first row, so the page keeps the rest of the height and scrolls inside it. */
+@media (min-width: 761px) and (max-width: 1100px) { body.app main.shell.budget { grid-template-rows: auto minmax(0, 1fr); } }
+/* In the side panel the open menu takes its place in the panel, pushing the accounts down, so a short panel (few or no
+   accounts) never clips it. Closed, the panel looks as it did. */
+.accounts .budgetmenu { position: static; margin-top: 6px; box-shadow: none; }
 @media (max-width: 760px) {
   .budgetbar { display: block; }
   .shell.side.top > .accounts .budgetpick { display: none; }
