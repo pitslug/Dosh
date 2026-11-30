@@ -4,6 +4,9 @@ import { IMPORT_ITEM_GROUPS } from './labels';
 // Every reason code the import planner can put on a listed item, copied from src/Api/Import/ImportPlanner.cs (its Item,
 // ReportItem, DegradedFrom and DegradeSide calls, and `ShapeCode`, which makes "rule-" + each ShapeRule from
 // src/Api/Transactions/TransactionShape.cs). When the planner gains a code, add it here with the group it belongs in.
+// The account-payment-category-*, account-kind-unknown and allocation-categories-combined codes were added from the
+// importer's rework; category-marked-by-source and category-group-marked-by-source were withdrawn before release and
+// must not appear.
 const SHAPE_RULES = [
   'AccountNotFound', 'AccountClosed', 'TransferToSameAccount', 'TransferAccountNotFound', 'TransferAccountClosed', 'TransferNotAllowed',
   'SplitTransfer', 'SplitWithCategory', 'SplitIncome', 'SplitLineWithoutCategory', 'CategoryNotFound', 'CategoryHasItems',
@@ -41,6 +44,14 @@ const EXPECTED: Record<string, string> = {
   'row-account-not-in-export': 'Accounts to check',
   'tracking-activity-not-landed': 'Accounts to check',
   'tracking-valuation-differs': 'Accounts to check',
+  // Added from the importer's rework: pairing each card's payment category, and an account kind the importer does not know.
+  'account-payment-category-matched': 'Accounts to check',
+  'account-payment-category-unmatched': 'Accounts to check',
+  'account-payment-category-without-account': 'Accounts to check',
+  'account-payment-category-open-one-taken': 'Accounts to check',
+  'account-kind-unknown': 'Accounts to check',
+  // Added from the importer's rework: several source categories brought into one here, their allocations added together.
+  'allocation-categories-combined': 'Categories and allocations',
   'allocation-on-category-with-items': 'Categories and allocations',
   'category-not-created': 'Categories and allocations',
   'unallocated-below-zero': 'Categories and allocations',
@@ -52,6 +63,10 @@ const groupOf = (code: string) => IMPORT_ITEM_GROUPS.find((g) => g.takes(code))?
 
 describe('the import report’s groups', () => {
   it.each(Object.entries(EXPECTED))('files %s under “%s”', (code, title) => expect(groupOf(code)).toBe(title));
+
+  it('lists no withdrawn code', () => {
+    for (const withdrawn of ['category-marked-by-source', 'category-group-marked-by-source']) expect(Object.keys(EXPECTED)).not.toContain(withdrawn);
+  });
 
   it('files a code it does not know under the last group, so nothing is dropped', () => {
     expect(groupOf('something-new')).toBe('Other things to know');

@@ -104,7 +104,10 @@ export const IMPORT_ITEM_GROUPS: readonly { title: string; takes: (code: string)
   { title: 'Needed to set by hand', takes: (c) => c === 'needed-not-brought' },
   { title: 'Possible bills and pays', takes: (c) => c === 'possible-bill-or-pay' },
   { title: 'Accounts to check', takes: (c) => /^(account|tracking|row-account)-/.test(c) || c === 'loan-without-terms' },
-  { title: 'Categories and allocations', takes: (c) => c === 'category-not-created' || c === 'allocation-on-category-with-items' || c === 'unallocated-below-zero' },
+  {
+    title: 'Categories and allocations',
+    takes: (c) => c === 'category-not-created' || c === 'allocation-on-category-with-items' || c === 'allocation-categories-combined' || c === 'unallocated-below-zero',
+  },
   { title: 'Other things to know', takes: () => true },
 ];
 
