@@ -167,6 +167,23 @@ public class ImportInternalCategoryTests
     }
 
     [Fact]
+    public void A_category_treated_as_uncategorised_says_how_much_of_its_allocations_was_not_brought_across()
+    {
+        var x = RealShape();
+        var extra = x.Category("grp-home", "Mystery Bucket", isInternal: true, id: "cat-mystery");
+        x.Month("2026-12-01", (extra, 500));
+        x.Month("2027-01-01", (extra, 300));
+
+        var plan = Plan(x);
+
+        Assert.DoesNotContain(plan.AllocationSets, a => a.Category.SourceId == extra);
+        Assert.Equal(
+            "YNAB marks Mystery Bucket, in the group Home, as one of its own categories. It was treated as uncategorised: its transactions "
+            + "wait here to be given a category. Its allocations, $8.00 in all, were not brought across.",
+            Assert.Single(plan.Items, i => i.SourceId == extra).Text);
+    }
+
+    [Fact]
     public void A_second_flagged_category_treated_as_uncategorised_is_listed_on_the_first_run_even_when_nothing_uses_it()
     {
         var x = RealShape();

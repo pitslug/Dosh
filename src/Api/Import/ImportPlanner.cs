@@ -1477,7 +1477,9 @@ public static class ImportPlanner
         private void ListTreatedAsUncategorised()
         {
             if (_treatedAsUncategorised.Count == 0) return;
+            // Every planned row's import id carries the prefix today; the filter keeps a row from elsewhere from ever breaking this.
             var written = WrittenRows().SelectMany(r => new[] { r.ImportId, r.Transfer?.ImportId }).OfType<string>()
+                .Where(id => id.StartsWith(ImportIdPrefix, StringComparison.Ordinal))
                 .Select(id => id[ImportIdPrefix.Length..]).ToHashSet(StringComparer.Ordinal);
             foreach (var (c, g) in _treatedAsUncategorised)
             {
@@ -1485,8 +1487,12 @@ public static class ImportPlanner
                     && (t.CategoryId == c.Id || (_subsOf.TryGetValue(t.Id!, out var subs) && subs.Any(sub => sub.CategoryId == c.Id))));
                 if (!_first && !used) continue;
                 var where = g is null ? "" : $", in the group {g.Name},";
+                // Its allocations have nowhere to go, so Unallocated here ends higher than in YNAB by their total: say it.
+                var allocated = Live(x.Months, m => m.Deleted).SelectMany(m => Live(m.Categories, k => k.Deleted))
+                    .Where(k => k.Id == c.Id).Sum(k => (k.Budgeted ?? 0) / 10);
+                var dropped = allocated == 0 ? "" : $" Its allocations, {CentsText.Format(allocated)} in all, were not brought across.";
                 Item("category-treated-as-uncategorised",
-                    $"YNAB marks {c.Name?.Trim()}{where} as one of its own categories. It was treated as uncategorised: its transactions wait here to be given a category.",
+                    $"YNAB marks {c.Name?.Trim()}{where} as one of its own categories. It was treated as uncategorised: its transactions wait here to be given a category.{dropped}",
                     c.Id);
             }
         }

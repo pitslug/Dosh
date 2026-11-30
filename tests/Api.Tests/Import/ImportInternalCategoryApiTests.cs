@@ -116,6 +116,27 @@ public class ImportInternalCategoryApiTests
     }
 
     [Fact]
+    public async Task A_rerun_that_writes_rows_beside_a_row_added_through_ingest_with_a_short_import_id_previews()
+    {
+        using var app = new ImportApp();
+        app.X = ImportInternalCategoryTests.RealShape();
+        var extra = app.X.Category("grp-home", "Mystery Bucket", isInternal: true, id: "cat-mystery");
+        await app.ImportOk();
+        Guid cash = Guid.Empty;
+        await app.WithDbAsync(async db => cash = (await db.Set<Account>().SingleAsync(a => a.ExternalId == "acct-everyday")).Id);
+        await app.Api.Ingest(cash, new { importId = "ab", date = "2026-11-17", amountCents = -900, payeeName = "Kiosk" });
+        await app.WithDbAsync(async db =>
+            Assert.True(await db.Set<Budgeting.Api.Transactions.Transaction>().AnyAsync(t => t.AccountId == cash && t.ImportId == "ab")));
+
+        app.X.Set("tx-rent", nameof(Budgeting.Api.Import.Ynab.YnabTransaction.Memo), "changed in the source");
+        app.X.Tx("acct-everyday", -700, "2026-11-18", payee: "Somewhere", categoryId: extra, id: "tx-mystery");
+
+        var preview = await app.PreviewOk();
+        Assert.Equal(1, preview.Count("transactions", "updated"));
+        Assert.Single(preview.Items("category-treated-as-uncategorised"));
+    }
+
+    [Fact]
     public async Task A_hidden_category_of_the_same_name_applies_hidden_in_its_own_group_and_an_unchanged_rerun_does_nothing()
     {
         using var app = new ImportApp();
