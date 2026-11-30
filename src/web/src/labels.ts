@@ -16,6 +16,9 @@ export const L = {
   category: 'Category',
   uncategorised: 'Uncategorised',
   pay: 'Pay',
+  /** The Budget settings section, and its budget menu item, that holds the pays. One entry is still a pay. */
+  income: 'Income',
+  payees: 'Payees',
   lineItem: 'Line item',
   group: 'Group',
 

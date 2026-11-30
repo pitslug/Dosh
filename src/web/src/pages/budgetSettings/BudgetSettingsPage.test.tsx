@@ -50,7 +50,7 @@ const PHONE = ['(max-width: 760px)', '(max-width: 1100px)'];
 const fixtures = (viewer: 'admin' | 'member' = 'admin') => createFixtureApi({ signedIn: true, viewer, onBudgetNotFound: reportBudgetGone });
 const page = () => screen.findByRole('heading', { name: 'Budget settings', level: 1 });
 const weekday = () => screen.getByLabelText('Weekday used to count weeks') as HTMLSelectElement;
-const paySection = () => within(screen.getByRole('region', { name: 'Pay' }));
+const paySection = () => within(screen.getByRole('region', { name: 'Income' }));
 
 beforeEach(() => { sessionStorage.clear(); server.api = fixtures(); });
 afterEach(() => { cleanup(); localStorage.clear(); });
@@ -128,7 +128,7 @@ describe('Budget settings', () => {
     await waitFor(() => expect(paySection().queryByText('Weekend shifts')).toBeNull());
   });
 
-  it('arriving on #pay, a later weekday change leaves the focus on the weekday, not the Pay heading', async () => {
+  it('arriving on #pay, a later weekday change leaves the focus on the weekday, not the Income heading', async () => {
     open(`/b/${FIXTURE_BUDGET_ID}/settings#pay`);
     await waitFor(() => expect(document.activeElement?.id).toBe('pay-title'));
     const update = vi.spyOn(server.api.forBudget(FIXTURE_BUDGET_ID), 'updateSettings');
@@ -184,11 +184,46 @@ describe('Budget settings', () => {
   });
 });
 
+describe('the order of Budget settings', () => {
+  /** The page's section headings, top to bottom, with the first section's two settings in their place. */
+  const order = () => Array.from(document.querySelectorAll('.setpane h1, .setpane h2')).map((h) => h.textContent?.trim());
+
+  it('is name, weekday, Categories, Income, Payees, then Import from YNAB last for an administrator', async () => {
+    open(`/b/${FIXTURE_BUDGET_ID}/settings`);
+    await page();
+    await waitFor(() => expect(order()).toContain('Payees'));
+    expect(order()).toEqual(['Budget settings', 'Name', 'Weekday used to count weeks', 'Categories', 'Income', 'Payees', 'Import from YNAB']);
+  });
+
+  it('is the same for a member, with no Import from YNAB', async () => {
+    server.api = fixtures('member');
+    open(`/b/${FIXTURE_BUDGET_ID}/settings`);
+    await page();
+    await waitFor(() => expect(order()).toContain('Payees'));
+    expect(order()).toEqual(['Budget settings', 'Name', 'Weekday used to count weeks', 'Categories', 'Income', 'Payees']);
+  });
+
+  it('arriving on #payees scrolls to the Payees heading and gives it the focus', async () => {
+    const scrolled = vi.fn();
+    const original = Element.prototype.scrollIntoView;
+    Element.prototype.scrollIntoView = scrolled;
+    try {
+      open(`/b/${FIXTURE_BUDGET_ID}/settings#payees`);
+      await waitFor(() => expect(document.activeElement?.id).toBe('payees-title'));
+      expect(document.activeElement?.textContent).toBe('Payees');
+      expect(scrolled.mock.contexts).toContain(document.activeElement);
+      expect(document.activeElement?.closest('section')?.id).toBe('payees');
+    } finally {
+      Element.prototype.scrollIntoView = original;
+    }
+  });
+});
+
 describe('the Categories section', () => {
   const categories = () => within(screen.getByRole('region', { name: 'Categories' }));
   const follows = (a: Node, b: Node) => (a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0;
 
-  it('holds the category editor, after the weekday and before Pay', async () => {
+  it('holds the category editor, after the weekday and before Income', async () => {
     open(`/b/${FIXTURE_SECOND_BUDGET_ID}/settings`);
     await page();
     const section = screen.getByRole('region', { name: 'Categories' });
@@ -197,7 +232,7 @@ describe('the Categories section', () => {
     expect(categories().getByText('Food and drink')).toBeTruthy();
     expect(categories().getByLabelText('New group, such as Bills or Living')).toBeTruthy();
     expect(follows(weekday(), section)).toBe(true);
-    expect(follows(section, screen.getByRole('region', { name: 'Pay' }))).toBe(true);
+    expect(follows(section, screen.getByRole('region', { name: 'Income' }))).toBe(true);
     // It is a section of the page, not a window: nothing to close.
     expect(screen.queryByRole('dialog')).toBeNull();
     expect(categories().queryByRole('button', { name: 'Done' })).toBeNull();

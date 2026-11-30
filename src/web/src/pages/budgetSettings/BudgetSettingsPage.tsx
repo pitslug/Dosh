@@ -3,7 +3,7 @@ import { useLocation } from 'react-router-dom';
 import { useQueryClient } from '@tanstack/react-query';
 import { api, errorText } from '../../api';
 import type { Budget, Weekday } from '../../api/types';
-import { CATEGORIES_SECTION_ID, PAY_SECTION_ID } from '../../budgets/paths';
+import { CATEGORIES_SECTION_ID, PAY_SECTION_ID, PAYEES_SECTION_ID } from '../../budgets/paths';
 import { useBudgetId } from '../../budgets/scope';
 import { today } from '../../clock';
 import { monthTitle, toIsoMonth, WEEKDAY_NAME, WEEKDAYS } from '../../dates';
@@ -18,7 +18,7 @@ import { PayeesSection } from './Payees';
 
 /**
  * Budget settings, `/b/{budgetId}/settings` (SPEC 4.10): the settings of the open budget only, reached from the budget
- * menu. Its name (renamed by an administrator), the weekday weeks are counted by, its categories and its pay. The budget in the address
+ * menu. Its name (renamed by an administrator), the weekday weeks are counted by, its categories, its income (its pays), its payees and, for an administrator, import. The budget in the address
  * decides what is read; every write goes to the budget on screen, from the server's list.
  */
 export function BudgetSettingsPage() {
@@ -31,13 +31,17 @@ export function BudgetSettingsPage() {
   const { hash, key } = useLocation();
   const payTitle = useRef<HTMLHeadingElement>(null);
   const categoriesTitle = useRef<HTMLHeadingElement>(null);
+  const payeesTitle = useRef<HTMLHeadingElement>(null);
 
-  // The budget menu's Categories and Pay, the budget page's Add groups and categories and Set up pay, come here with
-  // #categories or #pay: go to that section, once per arrival. It depends on the page having loaded, not on the
-  // budget's data, so a refetch after a change never moves the focus.
+  // The budget menu's Categories, Income and Payees, the budget page's Add groups and categories and Set up pay, come
+  // here with #categories, #pay or #payees: go to that section, once per arrival. It depends on the page having loaded,
+  // not on the budget's data, so a refetch after a change never moves the focus.
   useEffect(() => {
     if (!loaded) return;
-    const title = hash === `#${PAY_SECTION_ID}` ? payTitle.current : hash === `#${CATEGORIES_SECTION_ID}` ? categoriesTitle.current : null;
+    const titles: Record<string, HTMLHeadingElement | null> = {
+      [`#${CATEGORIES_SECTION_ID}`]: categoriesTitle.current, [`#${PAY_SECTION_ID}`]: payTitle.current, [`#${PAYEES_SECTION_ID}`]: payeesTitle.current,
+    };
+    const title = titles[hash] ?? null;
     title?.scrollIntoView?.({ block: 'start' });
     title?.focus();
   }, [hash, key, loaded]);
@@ -70,16 +74,16 @@ export function BudgetSettingsPage() {
       </section>
       <section aria-labelledby="pay-title" id={PAY_SECTION_ID}>
         <div className="sechead">
-          <h2 id="pay-title" tabIndex={-1} ref={payTitle}>{L.pay}</h2>
-          <p>Each income stream with its own schedule. Pay feeds the {L.now} figures, the weeks until pay and the {L.plan} totals.</p>
+          <h2 id="pay-title" tabIndex={-1} ref={payTitle}>{L.income}</h2>
+          <p>Each income stream with its own schedule. Income feeds the {L.now} figures, the weeks until pay and the {L.plan} totals.</p>
         </div>
         {/* Keyed by budget, so a form left open never carries over to another budget. */}
         <PayManager key={budget.id} budgetId={budget.id} />
       </section>
-      {/* Administrators only; the server remains the authority. Each later section is its own <section>. */}
-      {isAdmin && <YnabImportSection key={budget.id} budget={budget} />}
       {/* Anyone who can see the budget. Keyed by budget, so nothing selected or typed carries over to another. */}
-      <PayeesSection key={budget.id} budget={budget} />
+      <PayeesSection key={budget.id} budget={budget} titleRef={payeesTitle} />
+      {/* Administrators only, and last; the server remains the authority. */}
+      {isAdmin && <YnabImportSection key={budget.id} budget={budget} />}
     </div>
   );
 }

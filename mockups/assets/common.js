@@ -169,7 +169,7 @@ function navHtml(active) {
 }
 
 /* The budget menu (SPEC 4.10): the current budget's name at the top of the side panel, on every page that has the
-   panel. It opens a menu: this budget's settings, categories and pay, the other budgets to switch to, and for an administrator
+   panel. It opens a menu: this budget's settings, categories, income and payees, the other budgets to switch to, and for an administrator
    New budget. Where the side panel is not beside the page (a phone, or the budget page on a narrow screen) the same
    menu sits at the top of the page instead: `where` is 'side' or 'page', and the stylesheet shows one of the two. */
 function budgetMenuHtml(where) {
@@ -182,7 +182,7 @@ function budgetMenuHtml(where) {
   const others = BUDGETS.filter(b => b.id !== cur.id);
   const menu = !open ? '' : `<div class="budgetmenu" id="${id}">
       <div role="group" aria-labelledby="${id}-this"><h3 id="${id}-this">This budget</h3>
-        <a href="budget-settings.html">Budget settings</a><a href="budget-settings.html#categories">Categories</a><a href="budget-settings.html#pay">Pay</a></div>
+        <a href="budget-settings.html">Budget settings</a><a href="budget-settings.html#categories">Categories</a><a href="budget-settings.html#pay">Income</a><a href="budget-settings.html#payees">Payees</a></div>
       ${others.length ? `<div role="group" aria-labelledby="${id}-switch"><h3 id="${id}-switch">Switch to</h3>${others.map(b =>
         `<a href="${switchTo}" data-budget-go="${b.id}">${esc(b.name)}</a>`).join('')}</div>` : ''}
       ${mockViewer() === 'admin' ? `<div class="bmfoot"><a href="settings.html#budget-new">New budget</a></div>` : ''}</div>`;

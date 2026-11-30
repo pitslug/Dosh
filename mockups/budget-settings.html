@@ -78,8 +78,8 @@ function paySection() {
       <span class="mamt">${fmt(p.amount)}</span><span class="acts">${B.payConfirm === i
         ? `<span role="alert">Delete ${esc(p.who)}?</span><button type="button" class="btn sm" data-bs="pay-delete" data-i="${i}">Yes, delete</button><button type="button" class="btn ghost sm" data-bs="pay-keep">Keep</button>`
         : `<button type="button" class="btn ghost sm" data-bs="pay-edit" data-i="${i}" aria-label="Edit ${esc(p.who)}">Edit</button><button type="button" class="btn ghost sm" data-bs="pay-ask" data-i="${i}" aria-label="Delete ${esc(p.who)}">Delete</button>`}</span></li>`).join('');
-  return `<section aria-labelledby="pay-title" id="pay"><div class="sechead"><h2 id="pay-title" tabindex="-1">Pay</h2>
-      <p>Each income stream with its own schedule. Pay feeds the Now figures, the weeks until pay and the Plan totals.</p></div>
+  return `<section aria-labelledby="pay-title" id="pay"><div class="sechead"><h2 id="pay-title" tabindex="-1">Income</h2>
+      <p>Each income stream with its own schedule. Income feeds the Now figures, the weeks until pay and the Plan totals.</p></div>
     ${PAYS.length ? `<ul class="mlist">${list}</ul>` : '<p class="note">No pay set up yet.</p>'}
     ${B.payEdit !== null ? payForm() : `<div class="btnrow" style="margin-top:0"><button type="button" class="btn blue" data-bs="pay-new">Add a pay</button></div>`}</section>`;
 }
@@ -411,7 +411,7 @@ function payeePanel() {
     ${problem}${nameRow}${catRow}${mergeRow}${namesRow}${delRow}`;
 }
 function payeesSection() {
-  return `<section aria-labelledby="payees-title" class="payees"><div class="sechead"><h2 id="payees-title">Payees</h2>
+  return `<section aria-labelledby="payees-title" class="payees" id="payees"><div class="sechead"><h2 id="payees-title" tabindex="-1">Payees</h2>
       <p>Who this budget's transactions are with. Select a payee to rename it, merge it into another, change the category it suggests, or remove a name it answers to.</p></div>
     <div class="field sm pyfilter"><label for="py-filter">Filter payees</label><input id="py-filter" type="search" placeholder="Name or other name" value="${esc(PY.filter)}" data-pyfilter="1" autocomplete="off"></div>
     <div class="pinner"><div class="pane plist">${payeeRows()}</div>
@@ -466,17 +466,17 @@ function render() {
     <section aria-labelledby="bs-title"><div class="sechead"><h1 id="bs-title" tabindex="-1">Budget settings</h1>
       <p>Settings for ${esc(b.name)}. They apply to everyone who uses it. Who can sign in, and creating or deleting budgets, are in Settings.</p></div>
       ${nameSetting(b)}${weekdaySetting(b)}${mockSwitch()}</section>
-    ${categoriesSection()}${paySection()}${importSection()}${payeesSection()}</div>`;
+    ${categoriesSection()}${paySection()}${payeesSection()}${importSection()}</div>`;
   /* The token field is redrawn with the dialog, so its value is carried across one redraw here and nowhere else. */
   const token = tokenNow();
   $('#app').innerHTML = navHtml('') + `<main class="shell side top"><aside class="pane accounts">${accountsHtml()}</aside>${budgetBarHtml()}${page}</main>` + importDialog();
   if ($('#imp-token') && token) $('#imp-token').value = token;
   const el = B.focus && document.getElementById(B.focus); B.focus = null; if (el) el.focus();
 }
-/* #categories and #pay go to that section's heading. */
+/* #categories, #pay and #payees go to that section's heading. */
 function goToSection() {
   render();
-  const h = { '#pay': $('#pay-title'), '#categories': $('#categories-title') }[location.hash];
+  const h = { '#pay': $('#pay-title'), '#categories': $('#categories-title'), '#payees': $('#payees-title') }[location.hash];
   if (h) { h.scrollIntoView({ block: 'start' }); h.focus(); }
 }
 
@@ -554,8 +554,8 @@ document.addEventListener('submit', e => {
   }
   render();
 });
-/* The budget menu's Categories and Pay items, and the budget page's Add groups and categories and Set up pay links,
-   come to #categories and #pay. */
+/* The budget menu's Categories, Income and Payees items, and the budget page's Add groups and categories and Set up
+   pay links, come to #categories, #pay and #payees. */
 window.addEventListener('hashchange', goToSection);
 goToSection();
 </script>

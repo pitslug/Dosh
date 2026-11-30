@@ -1,12 +1,14 @@
-import { useEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent, type MouseEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent, type MouseEvent, type Ref } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, errorText } from '../../api';
 import type { Budget, CategoryGroup, PayeeDetail, PayeeOtherName } from '../../api/types';
+import { PAYEES_SECTION_ID } from '../../budgets/paths';
+import { L } from '../../labels';
 import { keys, useCategories, useInvalidatePayees } from '../../queries';
 import { useToast } from '../../ui/Toast';
 import { categoryOptions } from '../account/categoryOptions';
 
-export const PAYEES_TITLE = 'Payees';
+export const PAYEES_TITLE = L.payees;
 
 const byName = (a: { name: string }, b: { name: string }) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' });
 const txWords = (n: number) => (n === 1 ? '1 transaction' : `${n} transactions`);
@@ -28,7 +30,7 @@ function categoryNames(groups: CategoryGroup[]): Map<string, string> {
  * every write goes to `budget.id`, the server's own entry for it; each refusal shows the server's words. Mounted keyed by
  * budget, so nothing selected, typed or confirmed in one budget carries over to another.
  */
-export function PayeesSection({ budget }: { budget: Budget }) {
+export function PayeesSection({ budget, titleRef }: { budget: Budget; titleRef?: Ref<HTMLHeadingElement> }) {
   const budgetId = budget.id;
   const list = useQuery({ queryKey: keys.payeeList(budgetId), queryFn: () => api.forBudget(budgetId).listAllPayees() });
   const groups = useCategories(budgetId).data;
@@ -65,9 +67,9 @@ export function PayeesSection({ budget }: { budget: Budget }) {
   }
 
   return (
-    <section aria-labelledby="payees-title" className="payees">
+    <section aria-labelledby="payees-title" className="payees" id={PAYEES_SECTION_ID}>
       <div className="sechead">
-        <h2 id="payees-title">{PAYEES_TITLE}</h2>
+        <h2 id="payees-title" tabIndex={-1} ref={titleRef}>{PAYEES_TITLE}</h2>
         <p>Who this budget's transactions are with. Select a payee to rename it, merge it into another, change the category it suggests, or remove a name it answers to.</p>
       </div>
       <div className="field sm pyfilter">
