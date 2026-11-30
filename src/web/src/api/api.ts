@@ -9,7 +9,7 @@ import type {
   Payee, ProviderTest, ReconcileRequest, SchedulePreview, SchedulePreviewRequest, SignInSettings, SignInSettingsUpdate, ReconcileResult, Register, RegisterQuery, Runway, Scale, ScheduledItem, ScheduledItemRequest,
   Settings, SetupRequest, Transaction, UpdateAccountRequest, UpdateCategoryRequest, UpdateTransactionRequest,
   UpdateUserRequest, UserSummary, Valuation, ValuationRequest,
-  FreshSignIn, AcceptInviteRequest, CreateInviteRequest, Invite, InviteLookup, InviteOidcStartRequest, InviteWithToken, UpdateMeRequest,
+  FreshSignIn, ImportApplyRequest, ImportPlanChoice, ImportPreviewRequest, ImportReport, ProblemDetails, AcceptInviteRequest, CreateInviteRequest, Invite, InviteLookup, InviteOidcStartRequest, InviteWithToken, UpdateMeRequest,
 } from './types';
 
 export interface Api {
@@ -117,6 +117,13 @@ export interface BudgetApi {
   // 4.7 Settings
   getSettings(): Promise<Settings>;
   updateSettings(body: Settings): Promise<Settings>;
+
+  // 4.11 Import from YNAB (admin only). The token goes straight from its form field into the body and nowhere else.
+  ynabPlans(token: string): Promise<ImportPlanChoice[]>;
+  /** Writes nothing. */
+  ynabPreview(body: ImportPreviewRequest): Promise<ImportReport>;
+  /** A 409 `plan-changed` applied nothing and carries the new report in `ApiError.problem.report`. */
+  ynabApply(body: ImportApplyRequest): Promise<ImportReport>;
 }
 
 /** An error response from the API, carrying the problem details' human `detail`. */
@@ -126,12 +133,15 @@ export class ApiError extends Error {
   readonly freshSignIn: FreshSignIn | null;
   /** The problem's fixed `code`, if it had one (for example `budget_not_found`). */
   readonly code: string | null;
-  constructor(status: number, message: string, freshSignIn: FreshSignIn | null = null, code: string | null = null) {
+  /** The whole problem body, for a refusal that carries more than words (an import's `plan-changed` report). */
+  readonly problem: ProblemDetails | null;
+  constructor(status: number, message: string, freshSignIn: FreshSignIn | null = null, code: string | null = null, problem: ProblemDetails | null = null) {
     super(message);
     this.name = 'ApiError';
     this.status = status;
     this.freshSignIn = freshSignIn;
     this.code = code;
+    this.problem = problem;
   }
 }
 

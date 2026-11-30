@@ -5,8 +5,9 @@
 import { ApiError, BUDGET_NOT_FOUND, type Api, type BudgetApi } from '../api';
 import type {
   Account, AuthConfig, Budget, FreshSignIn, SignInSettings, SignInSettingsUpdate, BudgetCategory, BudgetGroup, BudgetMonth, CategoryGroup, CategoryItem, CategorySummary, Figures, Funding, Mode,
-  Need, Payee, Priority, Runway, Scale, ScheduledItem, Transaction, UserSummary, Valuation, Invite, Me,
+  Need, Payee, Priority, ProblemDetails, Runway, Scale, ScheduledItem, Transaction, UserSummary, Valuation, Invite, Me,
 } from '../types';
+import { fixtureYnabImport } from './ynabImport';
 import { orderRegister } from '../../register/logic';
 import { addDays, countWeekday, parseIso, shortDate, startOfWeek, toIso } from '../../dates';
 import { formatMoney } from '../../money';
@@ -25,8 +26,8 @@ function roundDiv(a: number, b: number): number {
 const DIVISOR: Record<Scale, number> = { week: 52, fortnight: 26, month: 12, year: 1 };
 const clone = <T>(v: T): T => structuredClone(v);
 const wait = <T>(v: T): Promise<T> => new Promise((resolve) => setTimeout(() => resolve(clone(v)), 60));
-const fail = (status: number, detail: string, freshSignIn: FreshSignIn | null = null, code: string | null = null): Promise<never> =>
-  new Promise((_, reject) => setTimeout(() => reject(new ApiError(status, detail, freshSignIn, code)), 60));
+const fail = (status: number, detail: string, freshSignIn: FreshSignIn | null = null, code: string | null = null, problem: ProblemDetails | null = null): Promise<never> =>
+  new Promise((_, reject) => setTimeout(() => reject(new ApiError(status, detail, freshSignIn, code, problem)), 60));
 
 export type SignInCase = 'both' | 'password' | 'sso' | 'setup';
 export const SIGN_IN_CASES: [SignInCase, string][] = [
@@ -123,7 +124,7 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
       const v = fn();
       return v instanceof Promise ? v : wait(v);
     } catch (e) {
-      return e instanceof ApiError ? fail(e.status, e.message, e.freshSignIn, e.code) : Promise.reject(e);
+      return e instanceof ApiError ? fail(e.status, e.message, e.freshSignIn, e.code, e.problem) : Promise.reject(e);
     }
   };
 
@@ -315,6 +316,10 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
     const payees = new Map<string, Payee>();
     const imported = new Map<string, string>();
     const tombstones = new Set<string>();
+    const ynab = fixtureYnabImport(() => me().isAdmin, {
+      get: () => budgets.find((x) => x.id === budgetId)?.importSourceId ?? null,
+      set: (planId) => { const b = budgets.find((x) => x.id === budgetId); if (b) b.importSourceId = planId; },
+    });
     const debtGroup = (): SeedGroup => {
       const found = groups.find((g) => g.id === seed.debtGroupId);
       if (found) return found;
@@ -934,6 +939,11 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
         if (b) b.weekCountWeekday = body.weekCountWeekday;
         return { weekCountWeekday: weekday() };
       }),
+
+      // ---------- 4.11 (answers only; see ynabImport.ts for the fake tokens) ----------
+      ynabPlans: (token) => requireSignIn(() => ynab.plans(token)),
+      ynabPreview: (body) => requireSignIn(() => ynab.preview(body)),
+      ynabApply: (body) => requireSignIn(() => ynab.apply(body)),
     };
   }
 

@@ -22,6 +22,8 @@ export interface ProblemDetails {
   freshSignIn?: FreshSignIn;
   /** A fixed code for a refusal the client acts on, such as `budget_not_found` (SPEC 4.10). */
   code?: string;
+  /** On a 409 `plan-changed` from an import's Apply (SPEC 4.11): the new report, from which nothing was applied. */
+  report?: ImportReport;
 }
 
 export type FreshSignIn = 'password' | 'oidc';
@@ -63,7 +65,11 @@ export interface UserSummary {
 // ---------- 4.10 Budgets ----------
 
 /** One budget in the instance: a complete, separate set of household data. */
-export interface Budget { id: Id; name: string; weekCountWeekday: Weekday; createdAt: string }
+export interface Budget {
+  id: Id; name: string; weekCountWeekday: Weekday; createdAt: string;
+  /** The YNAB plan this budget was imported from (SPEC 4.11), or null. Older servers leave it out: treat that as null. */
+  importSourceId?: string | null;
+}
 
 // ---------- 4.1b People, invites and your own account ----------
 
@@ -474,3 +480,33 @@ export interface Runway {
 // ---------- 4.7 Settings ----------
 
 export interface Settings { weekCountWeekday: Weekday }
+
+// ---------- 4.11 Import from YNAB ----------
+
+/** A budget in YNAB that the pasted token can read (YNAB's API calls it a plan). Months are `yyyy-MM-dd` or null. */
+export interface ImportPlanChoice { id: string; name: string; firstMonth: string | null; lastMonth: string | null }
+
+/** Every import call carries the token in its body, never in a URL. The client never keeps the token (SPEC 4.11). */
+export interface ImportPreviewRequest { token: string; planId: string; replaceAllocations?: boolean }
+export interface ImportApplyRequest extends ImportPreviewRequest { planHash: string }
+
+export interface ImportKindCounts { created: number; updated: number; deleted: number; leftAlone: number }
+export interface ImportReportCounts {
+  accounts: ImportKindCounts; categoryGroups: ImportKindCounts; categories: ImportKindCounts; transactions: ImportKindCounts; allocations: ImportKindCounts;
+}
+/** One listed item: a stable code (grouped on screen) and the server's own words. */
+export interface ImportReportItem { code: string; text: string; sourceId?: string | null }
+/** An account's balance here after the plan against YNAB's, with the causes of any difference in words. */
+export interface ImportBalanceLine { account: string; hereCents: number; sourceCents: number; causes: string[] }
+/** A category whose Available this month differs from YNAB's: for information only. */
+export interface ImportAvailableLine { category: string; hereCents: number; sourceCents: number }
+/** What an import will do (a preview) or did (an apply). Apply sends back `planHash` from the preview on screen. */
+export interface ImportReport {
+  planHash: string;
+  firstImport: boolean;
+  applied: boolean;
+  counts: ImportReportCounts;
+  items: ImportReportItem[];
+  balances: ImportBalanceLine[];
+  available: ImportAvailableLine[];
+}
