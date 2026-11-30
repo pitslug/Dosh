@@ -33,7 +33,7 @@ public static class PlanHashing
         foreach (var create in plan.Creates.OrderBy(x => x.Row.Account.Key, StringComparer.Ordinal).ThenBy(x => x.Row.ImportId, StringComparer.Ordinal))
             c.Add("create", Row(create.Row));
         foreach (var u in plan.Updates.OrderBy(u => u.RowId))
-            c.Add("update", u.RowId.ToString("N"), Row(u.Row), u.FormerOtherSide is { } f ? Row(f) : "", u.ReleasesFormerLeg ? "release" : "",
+            c.Add("update", u.RowId.ToString("N"), Row(u.Row), u.FormerOtherSide is { } f ? Row(f) : "", u.HashedReleaseOfFormerLeg ? "release" : "",
                 Held(u.Held));
         foreach (var d in plan.Deletes.OrderBy(d => d.RowId))
             c.Add("delete", d.RowId.ToString("N"), d.ImportId, Held(d.Held));

@@ -113,7 +113,8 @@ public class ImportApiTests
         foreach (var kind in new[] { "accounts", "categoryGroups", "categories", "transactions", "allocations" })
             foreach (var what in new[] { "created", "updated", "deleted" })
                 Assert.Equal(0, again.Count(kind, what));
-        Assert.DoesNotContain(again.Items(), i => i.Str("code")!.StartsWith("rule-", StringComparison.Ordinal));
+        Assert.Empty(again.Items());
+        Assert.Equal(0, again.Count("transactions", "leftAlone"));
         await app.Api.Ok(app.Apply(again.Str("planHash")!));
         Assert.Equal(after, await app.DumpAsync());
     }
@@ -187,6 +188,26 @@ public class ImportApiTests
         using var app = new ImportApp();
         app.Stub.ServedPlanId = "5d1c2b3a-4e5f-4a6b-8c7d-9e0f1a2b3c4d";
         Assert.Equal(YnabImportService.PlanMismatch, await TestApi.Problem(await app.Preview(), HttpStatusCode.Conflict));
+    }
+
+    [Fact]
+    public async Task The_plan_list_echoes_a_month_only_when_it_is_a_valid_date()
+    {
+        using var app = new ImportApp();
+        app.Stub.ExtraPlans.Add(new YnabPlanSummary { Id = "6e2d3c4b-5a6f-4b7c-8d9e-0f1a2b3c4d5e", Name = "Odd", FirstMonth = "<b>not a date</b>", LastMonth = "2026-11-01\n" });
+        var plans = await app.Api.Ok(app.Post("plans", new { token = StubYnab.Token }));
+        var odd = plans.EnumerateArray().Single(p => p.Str("name") == "Odd");
+        Assert.Equal((JsonValueKind.Null, JsonValueKind.Null), (odd.GetProperty("firstMonth").ValueKind, odd.GetProperty("lastMonth").ValueKind));
+        var own = plans.EnumerateArray().Single(p => p.Str("id") == ExportBuilder.DefaultPlanId);
+        Assert.Equal(("2026-01-01", "2026-11-01"), (own.Str("firstMonth"), own.Str("lastMonth")));
+    }
+
+    [Fact]
+    public void The_request_body_never_prints_its_token()
+    {
+        var request = new ImportRequest(StubYnab.Token, ExportBuilder.DefaultPlanId, "hash", true);
+        Assert.DoesNotContain(StubYnab.Token, request.ToString());
+        Assert.DoesNotContain(StubYnab.Token, $"{request}");
     }
 
     [Fact]

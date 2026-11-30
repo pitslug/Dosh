@@ -77,11 +77,23 @@ public sealed class ExportBuilder
         return id;
     }
 
-    /// <summary>The internal group and its inflow and uncategorised categories, as the source has them.</summary>
+    private (string Inflow, string Uncategorised)? _internals;
+
+    /// <summary>
+    /// The internal group and its inflow and uncategorised categories, as the source has them. Every export has them
+    /// unless built with <c>withInternals: false</c>; asking again returns the same ones.
+    /// </summary>
     public (string Inflow, string Uncategorised) Internals()
     {
+        if (_internals is { } known) return known;
         var group = Group("Internal Master Category", isInternal: true);
-        return (Category(group, "Inflow: Ready to Assign", isInternal: true), Category(group, "Uncategorized", isInternal: true));
+        _internals = (Category(group, "Inflow: Ready to Assign", isInternal: true), Category(group, "Uncategorized", isInternal: true));
+        return _internals.Value;
+    }
+
+    public ExportBuilder(bool withInternals = true)
+    {
+        if (withInternals) Internals();
     }
 
     public string Tx(string accountId, long cents, string date = "2026-11-05", string? payee = null, string? categoryId = null,

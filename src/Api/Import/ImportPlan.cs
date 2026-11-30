@@ -81,8 +81,10 @@ public sealed record RowCreate(PlannedRow Row);
 /// An existing row rewritten as <see cref="Row"/>. <see cref="FormerOtherSide"/>: what becomes of the row's former
 /// other leg when the transfer goes (null: the source no longer has it, so it is removed). <see cref="Held"/> lists the
 /// row, its split lines, its other leg and any row the new transfer takes as its other leg.
+/// <see cref="HashedReleaseOfFormerLeg"/> feeds the plan hash only: the writer needs no flag, because a row written without
+/// its former other leg releases that leg by itself.
 /// </summary>
-public sealed record RowUpdate(Guid RowId, PlannedRow Row, PlannedRow? FormerOtherSide, bool ReleasesFormerLeg, IReadOnlyList<HeldRow> Held);
+public sealed record RowUpdate(Guid RowId, PlannedRow Row, PlannedRow? FormerOtherSide, bool HashedReleaseOfFormerLeg, IReadOnlyList<HeldRow> Held);
 
 /// <summary>An existing row the source no longer has, removed without a tombstone (with its other leg and lines).</summary>
 public sealed record RowDelete(Guid RowId, string ImportId, IReadOnlyList<HeldRow> Held);

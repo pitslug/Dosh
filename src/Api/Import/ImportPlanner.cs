@@ -37,7 +37,7 @@ public static class ImportPlanner
     public static ImportPlan Plan(YnabPlan export, ImportSnapshot snapshot, ImportOptions options) =>
         new Run(export, snapshot, options).Plan();
 
-    private static readonly Regex IdShape = new("^[A-Za-z0-9_-]{1,100}$", RegexOptions.CultureInvariant);
+    private static readonly Regex IdShape = new(@"\A[A-Za-z0-9_-]{1,100}\z", RegexOptions.CultureInvariant);
 
     public static bool IsValidId(string? id) => id is not null && IdShape.IsMatch(id);
 
@@ -145,6 +145,7 @@ public static class ImportPlanner
             IndexTransactions();
             CheckCompleteness();
             BuildWants();
+            NoteMissingPayees();
             CheckHalfTheIds();
             foreach (var want in _wants.Where(w => !w.Done).ToList())
                 if (!want.Done) Land(want);
@@ -311,13 +312,21 @@ public static class ImportPlanner
             }
         }
 
+        /// <summary>
+        /// On a re-run the export must look like the same budget: some imported account here must still be in it, and when
+        /// it has any transaction it must hold at least half of every row imported here (on any account), matched by account
+        /// and import id. Reissued account or transaction ids would otherwise plan the whole ledger again.
+        /// </summary>
         private void CheckHalfTheIds()
         {
-            if (_first || _txs.Count == 0) return;
+            if (_first) return;
+            var importedAccounts = _b.Accounts.Count(a => a.ExternalId is not null);
+            if (importedAccounts > 0 && _accts.Count > 0 && _accts.Values.All(a => a.Here is null))
+                Stop("The import was stopped: none of the accounts imported here is in the export, so it does not look like the same budget.");
+            if (_txs.Count == 0) return;
             var exported = _wants.Select(w => w.Key).ToHashSet(StringComparer.Ordinal);
             foreach (var t in _txs) exported.Add(KeyOf(_accts[t.AccountId!].Ref, ImportIdPrefix + t.Id));
-            var inExport = _accts.Values.Where(a => a.Here is not null).Select(a => a.Here!.Id).ToHashSet();
-            var here = _hereByKey.Values.Where(t => inExport.Contains(t.AccountId) && t.ImportId!.StartsWith(ImportIdPrefix, StringComparison.Ordinal)).ToList();
+            var here = _hereByKey.Values.Where(t => t.ImportId!.StartsWith(ImportIdPrefix, StringComparison.Ordinal)).ToList();
             var found = here.Count(t => exported.Contains(KeyOf(AccountRef.Existing(t.AccountId), t.ImportId!)));
             if (here.Count > 0 && found * 2 < here.Count)
                 Stop($"The import was stopped: the export has only {found} of the {here.Count} transactions already imported here, so it does not look like the same budget.");
@@ -333,7 +342,9 @@ public static class ImportPlanner
             _byPair = _b.Transactions.Where(t => t.SplitParentId is null && t.TransferPairId is not null).ToLookup(t => t.TransferPairId!.Value);
             foreach (var t in s.Tombstones) _tombs.Add(KeyOf(AccountRef.Existing(t.AccountId), t.ImportId));
             _payeeNames = s.Payees.ToDictionary(p => p.Id, p => p.Name);
-            foreach (var a in _b.Accounts) _shapeAccounts[a.Id] = ShapeAccount.From(a);
+            // Shapes are judged as if an account closed here were open: what a closed account may take is decided only when
+            // landing (new and changed rows skipped, unchanged ones left), never by degrading what the source has.
+            foreach (var a in _b.Accounts) _shapeAccounts[a.Id] = ShapeAccount.From(a) with { IsClosed = false };
             foreach (var c in _b.Categories) _shapeCats[c.Id] = ShapeCategory.From(c, !_b.IsLeaf(c.Id));
         }
 
@@ -407,8 +418,6 @@ public static class ImportPlanner
                         Item("account-kind-differs", $"{here.Name} is a different kind of account in YNAB now. It was left as it is here.", y.Id);
                     if (y.Closed == true && !here.IsClosed)
                         Item("account-closed-in-source", $"{here.Name} is closed in YNAB. It was left open here; close it here if you want to.", y.Id);
-                    if (here.IsClosed)
-                        Item("account-closed-here", $"{here.Name} is closed here, so new and changed transactions for it are skipped.", y.Id);
                 }
             }
 
@@ -470,6 +479,10 @@ public static class ImportPlanner
             var groupBase = (_b.Groups.Count == 0 ? -1 : _b.Groups.Max(g => g.SortOrder)) + 1;
             var groupIndex = new Dictionary<string, int>(StringComparer.Ordinal);
             foreach (var g in groups.Values.Where(g => g.Internal != true)) groupIndex[g.Id!] = groupOrder++;
+
+            if (Live(x.Transactions, t => t.Deleted).Any()
+                && !Live(x.Categories, c => c.Deleted).Any(c => c.Internal == true || (c.CategoryGroupId is string gid && groups.GetValueOrDefault(gid)?.Internal == true)))
+                Stop("The import was stopped: the export marks none of its categories as system categories, so income and card payments cannot be told apart.");
 
             var orderInGroup = new Dictionary<string, int>(StringComparer.Ordinal);
             foreach (var c in Live(x.Categories, c => c.Deleted))
@@ -674,8 +687,15 @@ public static class ImportPlanner
         private void IndexTransactions()
         {
             foreach (var p in Live(x.Payees, p => p.Deleted)) _payees[p.Id!] = p;
-            foreach (var t in Live(x.Transactions, t => t.Deleted).Where(t => _accts.ContainsKey(t.AccountId!)))
+            foreach (var t in Live(x.Transactions, t => t.Deleted))
             {
+                if (!_accts.ContainsKey(t.AccountId!))
+                {
+                    // It cannot land anywhere, and no account's completeness counts it: it is listed instead.
+                    Item("row-account-not-in-export",
+                        $"The transaction of {CentsText.Format(t.Amount!.Value / 10)} on {t.Date} cannot be brought across: its account is not in the export.", t.Id);
+                    continue;
+                }
                 _txById[t.Id!] = t;
                 _txs.Add(t);
             }
@@ -689,6 +709,14 @@ public static class ImportPlanner
 
             foreach (var group in _txs.Where(IsStartingBalanceCandidate).GroupBy(t => t.AccountId!))
                 _startingBalances.Add(group.First().Id!);
+        }
+
+        /// <summary>A row whose payee the export does not have lands with no payee; it is listed when the row is written.</summary>
+        private void NoteMissingPayees()
+        {
+            foreach (var want in _wantsByKey.Values.Distinct())
+                if (_txById.TryGetValue(want.SourceId, out var t) && t.PayeeId is string p && !_payees.ContainsKey(p))
+                    want.Notes.Add(new ReportItem("payee-not-in-export", $"{Describe(t)} names a payee that is not in the export, so it has no payee here.", t.Id));
         }
 
         private bool IsStartingBalanceCandidate(YnabTransaction t) =>
@@ -1258,6 +1286,15 @@ public static class ImportPlanner
                 if (pair is not null) _claimed.Add(pair.Id);
 
                 var pairAcct = pair is null ? null : exportAccounts.GetValueOrDefault(pair.AccountId);
+                if (pair is not null && pairAcct is null)
+                {
+                    // Nothing is deleted in an account deleted in or left out of the export, so neither leg goes.
+                    _plan.RowsLeftAlone++;
+                    Item("gone-other-side-not-in-export",
+                        $"The transfer of {CentsText.Format(row.AmountCents)} on {row.Date:yyyy-MM-dd} in {a.Name} is no longer in YNAB. It was kept because its other account is not in the export.",
+                        row.ImportId[ImportIdPrefix.Length..]);
+                    continue;
+                }
                 if (a.ClosedHere || pairAcct?.ClosedHere == true)
                 {
                     _plan.RowsLeftAlone++;
@@ -1336,7 +1373,8 @@ public static class ImportPlanner
 
         private void ListTrackingActivity()
         {
-            foreach (var (src, count) in _trackingNotLanded.OrderBy(p => p.Key, StringComparer.Ordinal))
+            // Listed when the account is created; on a re-run its rows are still not brought across, and nothing new is said.
+            foreach (var (src, count) in _trackingNotLanded.Where(p => _accts[p.Key].Here is null).OrderBy(p => p.Key, StringComparer.Ordinal))
                 Item("tracking-activity-not-landed",
                     $"{count} transaction{(count == 1 ? "" : "s")} in {_accts[src].Name} were not brought across: a tracking account holds valuations, and its balance comes across as one.",
                     src);
@@ -1364,7 +1402,7 @@ public static class ImportPlanner
         {
             foreach (var t in Live(x.ScheduledTransactions, t => t.Deleted).OrderBy(t => t.Id, StringComparer.Ordinal))
             {
-                var payee = PayeeOf(t.PayeeId) ?? (string.IsNullOrWhiteSpace(t.Memo) ? "A repeating transaction" : t.Memo!.Trim());
+                var payee = PayeeOf(t.PayeeId) ?? (string.IsNullOrWhiteSpace(t.Memo) ? "A repeating transaction" : Cut(t.Memo!, FieldLimits.Memo, "memo", t.Id));
                 var amount = t.Amount is long a ? CentsText.Format(a / 10) : "an amount";
                 var next = t.DateNext is string d ? $", next on {d}" : "";
                 Item("possible-bill-or-pay", $"{payee}: {amount} {FrequencyWords(t.Frequency)}{next}. It was not brought across; add it as a bill or pay if you want.", t.Id);
@@ -1449,7 +1487,8 @@ public static class ImportPlanner
                 throw new ImportCannotBePlannedException(ex.GetType().Name);
             }
 
-            foreach (var month in result.Months.Where(m => m.Unallocated.IsNegative))
+            // History: said when allocations are written, not on every re-run.
+            foreach (var month in result.Months.Where(m => m.Unallocated.IsNegative && _plan.AllocationSets.Count + _plan.AllocationRemovals.Count > 0))
                 Item("unallocated-below-zero", $"In {month.Month}, more was allocated than there was money: Unallocated ends at {CentsText.Format(month.Unallocated.Cents)}.", null);
 
             var now = result.Month(current);

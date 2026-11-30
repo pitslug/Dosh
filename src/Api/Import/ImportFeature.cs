@@ -10,7 +10,12 @@ using Microsoft.EntityFrameworkCore;
 namespace Budgeting.Api.Import;
 
 /// <summary>The body of every import request. The token is only ever in a body, never in a URL.</summary>
-public sealed record ImportRequest(string? Token, string? PlanId, string? PlanHash, bool? ReplaceAllocations);
+public sealed record ImportRequest(string? Token, string? PlanId, string? PlanHash, bool? ReplaceAllocations)
+{
+    /// <summary>Never prints the token (a record's generated form would).</summary>
+    public override string ToString() =>
+        $"ImportRequest {{ PlanId = {PlanId}, PlanHash = {PlanHash}, ReplaceAllocations = {ReplaceAllocations} }}";
+}
 
 public sealed record ImportPlanChoice(string Id, string Name, string? FirstMonth, string? LastMonth);
 
@@ -177,7 +182,7 @@ public sealed partial class YnabImportService(YnabClient client, ImportSnapshotL
     public const string HashRequired = "Preview the import first: planHash is required.";
     public const string PlanChanged = "YNAB or this budget changed since the preview. Nothing was imported; read the new preview and apply again.";
 
-    [GeneratedRegex("^[A-Za-z0-9_-]{1,200}$", RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"\A[A-Za-z0-9_-]{1,200}\z", RegexOptions.CultureInvariant)]
     private static partial Regex TokenShape();
 
     public static string CheckToken(string? token)
@@ -194,9 +199,16 @@ public sealed partial class YnabImportService(YnabClient client, ImportSnapshotL
         return plans
             .Where(p => Guid.TryParseExact(p.Id, "D", out _))
             .Select(p => new ImportPlanChoice(p.Id!, (p.Name ?? "").Trim() is { Length: > 0 } name ? name[..Math.Min(name.Length, 200)] : p.Id!,
-                p.FirstMonth, p.LastMonth))
+                Month(p.FirstMonth), Month(p.LastMonth)))
             .ToList();
     }
+
+    /// <summary>A month from the source's list, echoed only when it is a date the app accepts; anything else is null.</summary>
+    private static string? Month(string? text) =>
+        DateOnly.TryParseExact(text, "yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.None, out var date)
+        && date >= DateBounds.Min && date <= DateBounds.Max
+            ? date.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture)
+            : null;
 
     public async Task<ImportReport> PreviewAsync(ImportRequest request, CancellationToken ct) =>
         ImportReport.From(await PlanAsync(request, ct), applied: false);

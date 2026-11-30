@@ -44,6 +44,76 @@ public class ImportRerunTests
     private static string SideId(ExportBuilder x, string account, string otherAccount) =>
         x.Transactions.Single(t => t.AccountId == account && t.TransferAccountId == otherAccount).Id!;
 
+    private static void AssertNothingPlannedOrListed(JsonElement report)
+    {
+        Assert.Empty(report.GetProperty("items").EnumerateArray());
+        foreach (var kind in new[] { "accounts", "categoryGroups", "categories", "transactions", "allocations" })
+            foreach (var what in new[] { "created", "updated", "deleted", "leftAlone" })
+                Assert.True(report.Count(kind, what) == 0, $"{kind} {what}: {report.Count(kind, what)}");
+    }
+
+    [Fact]
+    public async Task An_unchanged_rerun_with_an_account_closed_after_import_lists_nothing_and_plans_nothing()
+    {
+        using var app = await ImportedAsync(x =>
+        {
+            var old = x.Account("Old Closed", closed: true, id: "acct-closed");
+            x.Tx(old, 2_000, "2026-02-01", payee: "Refund Desk", categoryId: "cat-fun", id: "tx-closed-refund");
+            x.Transfer(old, "acct-everyday", -2_000, "2026-03-01", fromCleared: "cleared", toCleared: "cleared");
+        });
+        Assert.True((await app.Api.Account(await AccountAsync(app, "acct-closed"))).GetProperty("isClosed").GetBoolean());
+
+        AssertNothingPlannedOrListed(await app.PreviewOk());
+    }
+
+    [Fact]
+    public async Task A_gone_transfer_whose_other_account_is_left_out_of_the_export_deletes_nothing_in_that_account()
+    {
+        using var app = await ImportedAsync();
+        var savings = await AccountAsync(app, "acct-savings");
+        var cashSide = SideId(app.X, "acct-everyday", "acct-savings");
+        app.X.Accounts.RemoveAll(a => a.Id == "acct-savings");
+        app.X.Transactions.RemoveAll(t => t.AccountId == "acct-savings" || t.Id == cashSide);
+
+        var report = await app.ImportOk();
+
+        Assert.Equal(0, report.Count("transactions", "deleted"));
+        Assert.Contains(report.Items("gone-other-side-not-in-export"), i => i.Str("sourceId") == cashSide);
+        Assert.Equal(50_000, (await app.Api.Account(savings)).Cents("balanceCents"));
+        Assert.NotNull(await RowAsync(app, cashSide));
+    }
+
+    /// <summary>The same budget with every account and transaction id reissued by the source.</summary>
+    private static void ReissueIds(ExportBuilder x)
+    {
+        static string New(string? id) => "re-" + id;
+        var accounts = x.Accounts.Select(a => a.Id!).ToHashSet();
+        void SetAll(object target, params string[] properties)
+        {
+            foreach (var p in properties)
+            {
+                var prop = target.GetType().GetProperty(p)!;
+                if (prop.GetValue(target) is string value && (accounts.Contains(value) || p is "Id" or "TransactionId" or "TransferTransactionId"))
+                    prop.SetValue(target, New(value));
+            }
+        }
+        foreach (var a in x.Accounts) SetAll(a, "Id");
+        foreach (var t in x.Transactions) SetAll(t, "Id", "AccountId", "TransferAccountId", "TransferTransactionId");
+        foreach (var s in x.Subtransactions) SetAll(s, "Id", "TransactionId", "TransferAccountId");
+        foreach (var p in x.Payees.Where(p => p.TransferAccountId is not null)) SetAll(p, "TransferAccountId");
+    }
+
+    [Fact]
+    public async Task An_export_whose_account_and_transaction_ids_were_all_reissued_is_refused()
+    {
+        using var app = await ImportedAsync();
+        var before = await app.DumpAsync();
+        ReissueIds(app.X);
+        var response = await app.Preview();
+        await TestApi.Problem(response, HttpStatusCode.Conflict);
+        Assert.Equal(before, await app.DumpAsync());
+    }
+
     [Fact]
     public async Task A_row_edited_here_is_left_and_listed_with_what_differs_and_the_balance_difference_is_explained()
     {

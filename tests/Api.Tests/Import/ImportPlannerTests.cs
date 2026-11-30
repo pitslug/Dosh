@@ -126,6 +126,59 @@ public class ImportPlannerTests
     }
 
     [Fact]
+    public void An_id_ending_in_a_newline_stops_the_plan()
+    {
+        var x = new ExportBuilder();
+        x.Account("Everyday", id: "acct-everyday\n");
+        Assert.Contains("expected form", Stopped(x));
+        Assert.False(ImportPlanner.IsValidId("acct-everyday\n"));
+    }
+
+    [Fact]
+    public void An_export_with_transactions_and_no_category_marked_internal_stops_the_plan()
+    {
+        var x = new ExportBuilder(withInternals: false);
+        var cash = x.Account("Everyday");
+        var group = x.Group("Internal Master Category");
+        x.Tx(cash, 1000, payee: "Employer", categoryId: x.Category(group, "Inflow: Ready to Assign"));
+        Assert.Contains("system categories", Stopped(x));
+    }
+
+    [Fact]
+    public void A_transaction_whose_account_is_not_in_the_export_is_listed_as_not_brought_across()
+    {
+        var x = new ExportBuilder();
+        x.Account("Everyday");
+        var stray = x.Tx("acct-nowhere", -1000, payee: "Shop");
+        var plan = Plan(x);
+        Assert.False(Lands(plan, stray));
+        Assert.Contains("row-account-not-in-export", Codes(plan, stray));
+    }
+
+    [Fact]
+    public void A_payee_the_export_does_not_have_is_listed_and_the_row_lands_without_one()
+    {
+        var x = new ExportBuilder();
+        var cash = x.Account("Everyday");
+        var id = x.Tx(cash, -1000, categoryId: x.Category(x.Group("Spending"), "Food"));
+        x.Set(id, nameof(Budgeting.Api.Import.Ynab.YnabTransaction.PayeeId), "payee-vanished");
+        var plan = Plan(x);
+        Assert.Null(Created(plan, id).PayeeName);
+        Assert.Contains("payee-not-in-export", Codes(plan, id));
+    }
+
+    [Fact]
+    public void A_scheduled_transactions_memo_is_cut_to_the_memo_limit_in_the_report()
+    {
+        var x = new ExportBuilder();
+        var cash = x.Account("Everyday");
+        var id = x.ScheduledTx(cash, -5000, "monthly", "2026-12-01");
+        typeof(Budgeting.Api.Import.Ynab.YnabScheduledTransaction).GetProperty("Memo")!.SetValue(x.Scheduled.Single(), new string('m', 3000));
+        var item = Plan(x).Items.Single(i => i.Code == "possible-bill-or-pay" && i.SourceId == id);
+        Assert.True(item.Text.Length < FieldLimits.Memo + 200, $"{item.Text.Length}");
+    }
+
+    [Fact]
     public void A_currency_without_two_decimal_places_stops_the_plan()
     {
         var x = new ExportBuilder { DecimalDigits = 3 };

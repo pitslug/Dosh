@@ -14,6 +14,8 @@ public class YnabHttpHandlerFactory
     {
         AllowAutoRedirect = false,
         UseCookies = false,
+        // No proxy from the environment can change where the token goes.
+        UseProxy = false,
         AutomaticDecompression = DecompressionMethods.All,
         ConnectTimeout = TimeSpan.FromSeconds(15),
     };

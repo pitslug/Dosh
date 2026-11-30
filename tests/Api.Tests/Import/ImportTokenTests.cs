@@ -132,6 +132,7 @@ public class ImportTokenTests
         using var handler = Assert.IsType<SocketsHttpHandler>(new YnabHttpHandlerFactory().Create());
         Assert.False(handler.AllowAutoRedirect);
         Assert.False(handler.UseCookies);
+        Assert.False(handler.UseProxy);
         Assert.Equal(TimeSpan.FromSeconds(60), YnabClient.Timeout);
         Assert.Equal("https://api.ynab.com/v1", YnabClient.BaseAddress);
     }
