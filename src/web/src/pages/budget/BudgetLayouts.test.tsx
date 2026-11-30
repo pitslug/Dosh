@@ -124,17 +124,18 @@ describe('the Board layout', () => {
     const getBudget = vi.spyOn(home(), 'getBudget').mockImplementation(async (m, s, mode) => ({
       ...(await original(m, s, mode)),
       comingUp: [
-        { kind: 'bill', scheduledItemId: 'si-x', categoryId: 'phones', name: 'Overdue phone', date: '2026-11-09', amountCents: -6500 },
-        { kind: 'pay', scheduledItemId: 'si-y', categoryId: null, name: 'Sam', date: '2026-12-11', amountCents: 10000 },
-        { kind: 'pay', scheduledItemId: 'si-y', categoryId: null, name: 'Sam', date: '2026-12-25', amountCents: 10000 },
+        { kind: 'bill', scheduledItemId: 'si-x', categoryId: 'phones', name: 'Phones', date: '2026-09-09', amountCents: -19500, overdueCount: 3 },
+        { kind: 'pay', scheduledItemId: 'si-y', categoryId: null, name: 'Sam', date: '2026-12-11', amountCents: 10000, overdueCount: 0 },
+        { kind: 'pay', scheduledItemId: 'si-y', categoryId: null, name: 'Sam', date: '2026-12-25', amountCents: 10000, overdueCount: 0 },
       ],
     }));
     try {
       open('board');
       const strip = await screen.findByRole('group', { name: 'Coming up in the next three weeks' });
       await waitFor(() => expect(Array.from(strip.children).map((e) => e.className)).toEqual(['out', 'in', 'in']));
-      expect(Array.from(strip.querySelectorAll('b')).map((b) => b.textContent)).toEqual(['Overdue phone', 'Pay, Sam', 'Pay, Sam']);
-      expect(Array.from(strip.querySelectorAll('small')).map((b) => b.textContent)).toEqual(['Mon, 9 Nov', 'Fri, 11 Dec', 'Fri, 25 Dec']);
+      expect(Array.from(strip.querySelectorAll('b')).map((b) => b.textContent)).toEqual(['Phones, 3 overdue', 'Pay, Sam', 'Pay, Sam']);
+      expect(Array.from(strip.querySelectorAll('small')).map((b) => b.textContent)).toEqual(['Wed, 9 Sep', 'Fri, 11 Dec', 'Fri, 25 Dec']);
+      expect(strip.children[0]?.textContent).toContain('−$195');
     } finally {
       getBudget.mockRestore();
     }

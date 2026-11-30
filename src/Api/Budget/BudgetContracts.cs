@@ -70,10 +70,12 @@ public sealed record PayView(Guid ScheduledItemId, string Name, long AmountCents
 public sealed record WeeksToPayView(string Name, DateOnly Date, int Weeks);
 
 /// <summary>
-/// One occurrence of a pay or bill in the Board's coming-up strip: money in positive, money out negative.
-/// <c>CategoryId</c> is the bill's category, null for a pay.
+/// An entry in the Board's coming-up strip: money in positive, money out negative. A bill is named after its
+/// category and <c>CategoryId</c> is that category; a pay keeps its own name and has no category. An entry with an
+/// <c>OverdueCount</c> above zero stands for that many unpaid bill occurrences before today: dated at the earliest,
+/// with their total. Every other entry is one occurrence and has <c>OverdueCount</c> 0.
 /// </summary>
-public sealed record ComingUpView(ScheduledKind Kind, Guid ScheduledItemId, Guid? CategoryId, string Name, DateOnly Date, long AmountCents);
+public sealed record ComingUpView(ScheduledKind Kind, Guid ScheduledItemId, Guid? CategoryId, string Name, DateOnly Date, long AmountCents, int OverdueCount);
 
 public sealed record BudgetMonthView(
     string Month,

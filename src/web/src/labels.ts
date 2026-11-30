@@ -50,6 +50,8 @@ export const LAYOUT_LABEL = { list: 'List', runway: 'Runway', board: 'Board' } a
 
 /** The Board's strip of pays and bills coming up (the window is the server's). */
 export const COMING_UP_TITLE = 'Coming up in the next three weeks';
+/** A strip entry the server made from a bill's unpaid occurrences before today: "Gas, 3 overdue". */
+export const overdueText = (name: string, count: number): string => `${name}, ${count} overdue`;
 
 /** The Runway's pay row, its column flag, and its legend. */
 export const RUNWAY_TEXT = {

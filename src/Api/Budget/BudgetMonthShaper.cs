@@ -89,12 +89,14 @@ public static class BudgetMonthShaper
 
     /// <summary>
     /// Every occurrence of an active pay, and every unpaid occurrence of an active bill in a visible category, from today
-    /// to <see cref="ComingUpDays"/> days ahead, by date then name. An overdue bill occurrence is listed on its due date,
-    /// so it comes first. Nothing before an item's start date is listed. About today, whatever month is viewed.
+    /// to <see cref="ComingUpDays"/> days ahead, by date then name. A bill's unpaid occurrences before today are one
+    /// entry dated at the earliest of them, with their total and count, so it comes first. Nothing before an item's
+    /// start date is listed. A bill is named after its category. About today, whatever month is viewed.
     /// </summary>
     private static List<ComingUpView> ComingUp(BudgetSnapshot s)
     {
         var hidden = BudgetOrder.Leaves(s).Where(l => l.Hidden).Select(l => l.Leaf.Id).ToHashSet();
+        var categoryNames = s.Categories.ToDictionary(c => c.Id, c => c.Name);
         var end = s.Today.AddDays(ComingUpDays);
         var list = new List<ComingUpView>();
         foreach (var item in s.ScheduledItems.Where(i => i.IsActive))
@@ -108,9 +110,17 @@ public static class BudgetMonthShaper
             var from = bill ? paidThrough.AddDays(1) : ScheduledRules.ClipToStart(item, s.Today);
             if (from > end) continue;
             var amount = bill ? -item.AmountCents : item.AmountCents;
-            list.AddRange(ScheduleMapping.ToEngine(item).Occurrences(from, end)
+            // A bill is its category's need, so the strip names the category.
+            var name = bill && item.CategoryId is { } cat && categoryNames.TryGetValue(cat, out var categoryName) ? categoryName : item.Name;
+            var categoryOf = bill ? item.CategoryId : null;
+            var dates = ScheduleMapping.ToEngine(item).Occurrences(from, end)
                 .Where(d => d > paidThrough && !s.Settlements.IsLinked(item.Id, d))
-                .Select(d => new ComingUpView(item.Kind, item.Id, bill ? item.CategoryId : null, item.Name, d, amount)));
+                .ToList();
+            // Overdue occurrences (only a bill's can be) are one entry, so a long-unpaid bill cannot flood the strip.
+            var overdue = dates.Where(d => d < s.Today).ToList();
+            if (overdue.Count > 0)
+                list.Add(new ComingUpView(item.Kind, item.Id, categoryOf, name, overdue[0], amount * overdue.Count, overdue.Count));
+            list.AddRange(dates.Where(d => d >= s.Today).Select(d => new ComingUpView(item.Kind, item.Id, categoryOf, name, d, amount, 0)));
         }
         return list.OrderBy(e => e.Date).ThenBy(e => e.Name, StringComparer.OrdinalIgnoreCase).ThenByDescending(e => e.Kind).ToList();
     }

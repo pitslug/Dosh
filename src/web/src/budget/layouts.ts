@@ -1,7 +1,7 @@
 // Pure logic behind the Board and Runway layouts (brief 9.2). Every figure and
 // date is the server's; this only picks, orders and classes what it sent.
 import type { Cents, ComingUpEntry, Figures, IsoDate, Runway } from '../api/types';
-import { L, payFlagText } from '../labels';
+import { L, overdueText, payFlagText } from '../labels';
 
 export type LayoutId = 'list' | 'runway' | 'board';
 export type RunwayPeriod = Runway['periods'][number];
@@ -17,9 +17,9 @@ export interface ComingEvent { key: string; date: IsoDate; title: string; amount
  * window and every occurrence in it; this only words each entry.
  */
 export const comingEvents = (list: ComingUpEntry[]): ComingEvent[] => list.map((e) => ({
-  key: `${e.kind}:${e.scheduledItemId}:${e.date}`,
+  key: `${e.kind}:${e.scheduledItemId}:${e.date}${e.overdueCount ? ':overdue' : ''}`,
   date: e.date,
-  title: e.kind === 'pay' ? `${L.pay}, ${e.name}` : e.name,
+  title: e.kind === 'pay' ? `${L.pay}, ${e.name}` : e.overdueCount ? overdueText(e.name, e.overdueCount) : e.name,
   amountCents: e.amountCents,
   kind: e.kind === 'pay' ? 'in' : 'out',
 }));

@@ -562,17 +562,23 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
     };
     /**
      * Like the server: every active pay from today and every unpaid occurrence of a bill in a visible category (the
-     * seed's next due dates are the first unpaid ones) up to 21 days ahead, by date, then name, then a pay first.
+     * seed's next due dates are the first unpaid ones) up to 21 days ahead, by date, then name, then a pay first. A
+     * bill is named after its category, and its unpaid occurrences before today are one entry with their total.
      */
     const comingUp = (): ComingUpEntry[] => {
       const today = FIXTURE_TODAY, until = toIso(addDays(parseIso(FIXTURE_TODAY), 21));
+      const categoryName = (id: string | null) => groups.flatMap((g) => g.categories.flatMap((c) => [c, ...(c.items ?? [])])).find((c) => c.id === id)?.name;
       return scheduled.filter((s) => s.isActive && !(s.kind === 'bill' && s.categoryId && hidden.has(s.categoryId)))
-        .flatMap((s) => occurrences(s).map(toIso)
-          .filter((d) => (s.kind === 'bill' || d >= today) && d <= until)
-          .map((date): ComingUpEntry => ({
-            kind: s.kind, scheduledItemId: s.id, categoryId: s.kind === 'bill' ? s.categoryId : null, name: s.name, date,
-            amountCents: s.kind === 'bill' ? -s.amountCents : s.amountCents,
-          })))
+        .flatMap((s) => {
+          const bill = s.kind === 'bill';
+          const entry = (date: string, times: number, overdueCount: number): ComingUpEntry => ({
+            kind: s.kind, scheduledItemId: s.id, categoryId: bill ? s.categoryId : null, name: (bill && categoryName(s.categoryId)) || s.name, date,
+            amountCents: (bill ? -s.amountCents : s.amountCents) * times, overdueCount,
+          });
+          const dates = occurrences(s).map(toIso).filter((d) => (bill || d >= today) && d <= until);
+          const overdue = dates.filter((d) => d < today);
+          return [...(overdue[0] ? [entry(overdue[0], overdue.length, overdue.length)] : []), ...dates.filter((d) => d >= today).map((d) => entry(d, 1, 0))];
+        })
         .sort((a, b) => a.date.localeCompare(b.date) || a.name.localeCompare(b.name, undefined, { sensitivity: 'accent' }) || (a.kind === 'pay' ? -1 : b.kind === 'pay' ? 1 : 0));
     };
     const runway = (month: string, scale: Scale): Runway => {

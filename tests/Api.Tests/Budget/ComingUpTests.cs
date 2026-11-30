@@ -44,7 +44,9 @@ public class ComingUpTests
         var billEntry = list.First(e => e.Str("kind") == "bill");
         Assert.Equal(bill, billEntry.GetProperty("scheduledItemId").GetGuid());
         Assert.Equal(bins, billEntry.GetProperty("categoryId").GetGuid());
-        Assert.Equal("Bin hire", billEntry.Str("name"));
+        // A bill is its category's need, so it is named after the category, not the bill.
+        Assert.Equal("Bins", billEntry.Str("name"));
+        Assert.All(list, e => Assert.Equal(0, e.GetProperty("overdueCount").GetInt32()));
     }
 
     [Fact]
@@ -69,6 +71,53 @@ public class ComingUpTests
     }
 
     [Fact]
+    public async Task Unpaid_occurrences_before_today_are_one_entry_dated_at_the_earliest_with_their_total_and_count()
+    {
+        using var app = new FixedDateApp(Today);
+        var cash = await app.Api.CreateAccount("Everyday", openingCents: 500000, asAt: "2026-08-01");
+        var gas = await app.Category("Gas");
+        await app.MonthlyBill("Evergas", gas, 16000, 20, "2026-09-01", cash);
+
+        var list = await ComingUp(app.Api);
+
+        // 20 September, October and November are unpaid and past; 20 December is in the window.
+        Assert.Equal(
+            [("Gas", "2026-09-20", -48000L, 3), ("Gas", "2026-12-20", -16000L, 0)],
+            list.Select(e => (e.Str("name")!, e.Str("date")!, e.Cents("amountCents"), e.GetProperty("overdueCount").GetInt32())));
+    }
+
+    [Fact]
+    public async Task A_bill_never_paid_for_two_years_gives_one_overdue_entry_and_pays_are_never_collapsed()
+    {
+        using var app = new FixedDateApp(Today);
+        var cash = await app.Api.CreateAccount("Everyday", openingCents: 500000, asAt: "2024-11-01");
+        var cleaning = await app.Category("Cleaning");
+        // Weekly on Mondays from 2 December 2024: 104 Mondays before today (30 November 2026, itself a Monday).
+        await app.CreateScheduled(new
+        {
+            kind = "bill", name = "Cleaner", amountCents = 5000, categoryId = cleaning, accountId = cash, startDate = "2024-12-01", schedule = Weekly("2024-12-02"),
+        });
+        await app.CreateScheduled(new
+        {
+            kind = "pay", name = "Jordan", amountCents = 100000, accountId = cash, startDate = "2024-12-01", schedule = Weekly("2024-12-03"),
+        });
+
+        var list = await ComingUp(app.Api);
+
+        var overdue = Assert.Single(list, e => e.GetProperty("overdueCount").GetInt32() > 0);
+        Assert.Equal("bill", overdue.Str("kind"));
+        Assert.Equal("2024-12-02", overdue.Str("date"));
+        Assert.Equal(104, overdue.GetProperty("overdueCount").GetInt32());
+        Assert.Equal(-104 * 5000L, overdue.Cents("amountCents"));
+        Assert.Equal("2024-12-02", list[0].Str("date"));
+        Assert.Equal(["2026-11-30", "2026-12-07", "2026-12-14", "2026-12-21"],
+            list.Where(e => e.Str("kind") == "bill" && e.GetProperty("overdueCount").GetInt32() == 0).Select(e => e.Str("date")));
+        // A pay is listed only from today, one entry each time it lands.
+        Assert.Equal(["2026-12-01", "2026-12-08", "2026-12-15"], list.Where(e => e.Str("kind") == "pay").Select(e => e.Str("date")));
+        Assert.All(list.Where(e => e.Str("kind") == "pay"), e => Assert.Equal(0, e.GetProperty("overdueCount").GetInt32()));
+    }
+
+    [Fact]
     public async Task An_inactive_item_an_occurrence_before_the_start_date_and_a_bill_in_a_hidden_category_are_left_out()
     {
         using var app = new FixedDateApp(Today);
@@ -89,7 +138,7 @@ public class ComingUpTests
 
         var list = await ComingUp(app.Api);
 
-        Assert.Equal([("Cleaner", "2026-12-08"), ("Cleaner", "2026-12-15")], list.Select(e => (e.Str("name")!, e.Str("date")!)));
+        Assert.Equal([("Cleaning", "2026-12-08"), ("Cleaning", "2026-12-15")], list.Select(e => (e.Str("name")!, e.Str("date")!)));
     }
 
     [Fact]
@@ -118,7 +167,7 @@ public class ComingUpTests
         });
         await app.MonthlyBill("Aquarium", await app.Category("Aquarium"), 2000, 10, "2026-12-01", cash);
 
-        var expected = new[] { ("Alex", 790000L), ("Aquarium", -2000L), ("Zoo pass", -3000L) };
+        var expected = new[] { ("Alex", 790000L), ("Aquarium", -2000L), ("Zoo", -3000L) };
         Assert.Equal(expected, (await ComingUp(app.Api)).Select(e => (e.Str("name")!, e.Cents("amountCents"))));
         Assert.Equal(expected, (await ComingUp(app.Api, "2027-03")).Select(e => (e.Str("name")!, e.Cents("amountCents"))));
     }

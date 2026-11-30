@@ -452,10 +452,14 @@ export interface BudgetPay { scheduledItemId: Id; name: string; amountCents: Cen
 export interface WeeksToPay { name: string; date: IsoDate; weeks: number }
 
 /**
- * One occurrence in the Board's coming-up strip, from the server: every pay and unpaid bill from today to 21 days
- * ahead, overdue bills first, by date then name. Money in is positive, money out negative.
+ * An entry in the Board's coming-up strip, from the server: every pay and unpaid bill from today to 21 days ahead,
+ * by date then name. Money in is positive, money out negative. A bill is named after its category. An entry with
+ * `overdueCount` above 0 stands for that many unpaid bill occurrences before today: dated at the earliest, with their
+ * total. Every other entry is one occurrence.
  */
-export interface ComingUpEntry { kind: 'pay' | 'bill'; scheduledItemId: Id; categoryId: Id | null; name: string; date: IsoDate; amountCents: Cents }
+export interface ComingUpEntry {
+  kind: 'pay' | 'bill'; scheduledItemId: Id; categoryId: Id | null; name: string; date: IsoDate; amountCents: Cents; overdueCount: number;
+}
 
 export interface BudgetMonth {
   /** The budget these figures are for (SPEC 4.10): writes from the page go to it, never to the budget in the address. */

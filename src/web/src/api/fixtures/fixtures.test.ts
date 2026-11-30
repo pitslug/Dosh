@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { createFixtureApi, FIXTURE_BUDGET_ID, fixtureImageKind } from '.';
+import type { ScheduledItemRequest } from '../types';
 
 function must<T>(v: T | undefined): T {
   if (v === undefined) throw new Error('missing fixture row');
@@ -325,14 +326,30 @@ describe('fixture runway', () => {
 
   it('lists every pay and unpaid bill occurrence from today to 21 days ahead on the budget month, like the server', async () => {
     const m = await home().getBudget('2026-12', 'month', 'now');
-    expect(m.comingUp.map((e) => [e.date, e.kind, e.name, e.amountCents])).toEqual([
-      ['2026-12-14', 'bill', 'Reelhouse', -2299],
-      ['2026-12-17', 'pay', 'Jordan', 245000],
-      ['2026-12-18', 'bill', 'Wattle Broadband', -8900],
-      ['2026-12-22', 'bill', 'Evergas', -16000],
-      ['2026-12-28', 'bill', 'Home and car insurance', -18600],
-      ['2026-12-30', 'pay', 'Alex', 790000],
-      ['2026-12-31', 'pay', 'Jordan', 245000],
+    // A bill is named after its category, as the server does; nothing in the seed is overdue.
+    expect(m.comingUp.map((e) => [e.date, e.kind, e.name, e.amountCents, e.overdueCount])).toEqual([
+      ['2026-12-14', 'bill', 'Streaming', -2299, 0],
+      ['2026-12-17', 'pay', 'Jordan', 245000, 0],
+      ['2026-12-18', 'bill', 'Internet', -8900, 0],
+      ['2026-12-22', 'bill', 'Gas', -16000, 0],
+      ['2026-12-28', 'bill', 'Home and car insurance', -18600, 0],
+      ['2026-12-30', 'pay', 'Alex', 790000, 0],
+      ['2026-12-31', 'pay', 'Jordan', 245000, 0],
+    ]);
+  });
+
+  it('collapses a bill’s unpaid occurrences before today into one entry with their total and count, like the server', async () => {
+    const api = home();
+    const gas = (await api.listScheduledItems()).find((s) => s.categoryId === 'gas');
+    if (!gas) throw new Error('missing');
+    // The fixtures count a bill from its stored next due date (its first unpaid one), which no real request sets;
+    // the fixture server's update merges whatever it is given, so it is moved back that way. Every second month from
+    // 22 August: 22 August and 22 October are unpaid and past, 22 December is to come.
+    await api.updateScheduledItem(gas.id, { nextDue: '2026-08-22' } as Partial<ScheduledItemRequest>);
+    const m = await api.getBudget('2026-12', 'month', 'now');
+    expect(m.comingUp.filter((e) => e.categoryId === 'gas').map((e) => [e.date, e.amountCents, e.overdueCount])).toEqual([
+      ['2026-08-22', -32000, 2],
+      ['2026-12-22', -16000, 0],
     ]);
   });
 
