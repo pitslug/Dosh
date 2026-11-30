@@ -1,21 +1,24 @@
+using Budgeting.Api.Data;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Metadata.Builders;
 
 namespace Budgeting.Api.Accounts;
 
 /// <summary>A tracking account's value on a date. The latest one is the account's balance.</summary>
-public sealed class Valuation
+public sealed class Valuation : IBudgetOwned
 {
     public Guid Id { get; set; } = Guid.NewGuid();
+    public Guid BudgetId { get; set; }
     public Guid AccountId { get; set; }
     public DateOnly Date { get; set; }
     public long AmountCents { get; set; }
 }
 
 /// <summary>A record that the account's cleared balance was agreed with the bank at a moment.</summary>
-public sealed class Reconciliation
+public sealed class Reconciliation : IBudgetOwned
 {
     public Guid Id { get; set; } = Guid.NewGuid();
+    public Guid BudgetId { get; set; }
     public Guid AccountId { get; set; }
     public DateTimeOffset At { get; set; }
     public long BalanceCents { get; set; }

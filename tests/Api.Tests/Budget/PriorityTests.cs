@@ -57,7 +57,7 @@ public class PriorityTests
         // The loan's repayment bill is its need from the start; the owner may swap it for a monthly amount.
         var bill = (await app.Api.Get("/api/scheduled-items")).EnumerateArray().Single(i => i.GetProperty("categoryId").GetGuid() == repayment);
         await TestApi.Problem(await app.Api.Put($"/api/categories/{repayment}/need", new { kind = "monthly", amountCents = 320000 }), HttpStatusCode.Conflict);
-        await app.Api.Ok(app.Api.Client.DeleteAsync($"/api/scheduled-items/{bill.Id()}"));
+        await app.Api.Ok(app.Api.Delete($"/api/scheduled-items/{bill.Id()}"));
         await app.SetNeed(repayment, "monthly", 320000);
         await TestApi.Problem(await app.Api.Put($"/api/categories/{cardPayment}/need", new { kind = "monthly", amountCents = 100 }), HttpStatusCode.Conflict);
 

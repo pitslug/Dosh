@@ -30,11 +30,14 @@ public sealed class FixedDateApp : IDisposable
 
     public TestApi Api { get; }
 
-    public async Task WithDbAsync(Func<AppDbContext, Task> action)
-    {
-        await using var scope = _factory.Services.CreateAsyncScope();
-        await action(scope.ServiceProvider.GetRequiredService<AppDbContext>());
-    }
+    public IServiceProvider Services => _factory.Services;
+
+    /// <summary>A client signed in as this real user (see <see cref="TestHost.UserHeader"/>).</summary>
+    public HttpClient ClientAs(Guid userId) => TestHost.As(_factory.CreateClient(), userId);
+
+    /// <summary>As <see cref="TestHost.WithDbAsync"/>: works in <paramref name="budgetId"/>, the default budget if omitted.</summary>
+    public Task WithDbAsync(Func<AppDbContext, Task> action, Guid? budgetId = null) =>
+        TestHost.InBudgetAsync(_factory.Services, action, budgetId);
 
     // ---- Small helpers shared by the budget and scheduled-item tests ----
 

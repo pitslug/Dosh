@@ -13,10 +13,19 @@ public interface IFeature
     void AddServices(IServiceCollection services, IConfiguration configuration);
 
     /// <summary>
-    /// Map endpoints onto the <c>/api</c> group. The group requires a signed-in user by default;
+    /// Map instance endpoints onto the <c>/api</c> group. The group requires a signed-in user by default;
     /// call <c>AllowAnonymous()</c> on anything that must be reachable before sign-in.
     /// </summary>
     void MapEndpoints(IEndpointRouteBuilder api);
+
+    /// <summary>
+    /// Map budget-data endpoints onto the <c>/api/budgets/{budgetId}</c> group (docs/SPEC.md 4.10). That group's
+    /// <c>BudgetAccessFilter</c> has already checked the caller may see the budget and set <c>CurrentBudget</c> before
+    /// any handler or feature filter runs. No handler binds <c>budgetId</c>; budget-scoped code reads <c>CurrentBudget</c>.
+    /// </summary>
+    void MapBudgetEndpoints(RouteGroupBuilder budget)
+    {
+    }
 }
 
 public static class FeatureDiscovery

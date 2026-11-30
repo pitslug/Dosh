@@ -1,0 +1,158 @@
+using System.Net;
+using System.Net.Http.Json;
+using Budgeting.Api.Accounts;
+using Budgeting.Api.Auth;
+using Budgeting.Api.Budgets;
+using Budgeting.Api.Categories;
+using Budgeting.Api.Data;
+using Budgeting.Api.Payees;
+using Budgeting.Api.Scheduled;
+using Budgeting.Api.Tests.Budget;
+using Budgeting.Api.Transactions;
+using Microsoft.EntityFrameworkCore;
+
+namespace Budgeting.Api.Tests.Budgets;
+
+/// <summary>Deleting a whole budget (docs/SPEC.md 4.10), with budget figures on a fixed date.</summary>
+public class BudgetDeletionTests
+{
+    private const string Today = "2026-11-15";
+
+    private static Task<HttpResponseMessage> DeleteBudget(HttpClient client, Guid id, string? confirmName, string? currentPassword) =>
+        client.SendAsync(new HttpRequestMessage(HttpMethod.Delete, $"/api/budgets/{id}") { Content = JsonContent.Create(new { confirmName, currentPassword }) });
+
+    /// <summary>
+    /// Every awkward shape: a split, a line item, a transfer, a loan with an offset account and its repayment bill, a
+    /// tombstone, a valuation, a reconciled row, an allocation, a need and a payee. Returns the everyday account.
+    /// </summary>
+    private static async Task<Guid> PopulateAsync(TestApi api)
+    {
+        var everyday = await api.CreateAccount("Everyday", openingCents: 300000);
+        var saver = await api.CreateAccount("Saver", openingCents: 50000);
+        await api.CreateAccount("Mortgage", group: "loan", openingCents: -20000000, loan: new
+        {
+            rateBasisPoints = 550, repaymentCents = 150000, frequency = "monthly", nextDue = "2026-12-01", offsetAccountId = saver,
+        });
+        var house = await api.CreateAccount("House", group: "tracking", openingCents: 60000000, trackingKind: "property");
+        await api.Ok(api.Post($"/api/accounts/{house}/valuations", new { date = "2026-11-10", amountCents = 61000000 }));
+
+        var group = await api.CreateGroup("Living");
+        var food = await api.CreateCategory(group, "Food");
+        var household = await api.CreateCategory(group, "Household");
+        var cleaning = await api.CreateCategory(group, "Cleaning", parentId: household);
+        await api.Ok(api.Put($"/api/categories/{food}/need", new { kind = "monthly", amountCents = 60000 }));
+
+        await api.CreateTransaction(new { accountId = everyday, date = "2026-11-02", amountCents = 400000, isIncome = true, cleared = true });
+        await api.CreateTransaction(new
+        {
+            accountId = everyday, date = "2026-11-03", amountCents = -9000, payeeName = "Corner Shop",
+            splits = new[] { new { categoryId = food, amountCents = -6000 }, new { categoryId = cleaning, amountCents = -3000 } },
+        });
+        await api.CreateTransaction(new { accountId = everyday, date = "2026-11-04", amountCents = -20000, transferAccountId = saver });
+        await api.Ok(api.Put($"/api/budget/2026-11/categories/{food}", new { allocatedCents = 50000 }));
+
+        var imported = (await api.Ingest(everyday, new { importId = "del:1", date = "2026-11-06", amountCents = -1500, payeeName = "Bakery" }))
+            .GetProperty("results")[0].GetProperty("transactionId").GetGuid();
+        Assert.Equal(HttpStatusCode.NoContent, (await api.Delete($"/api/transactions/{imported}")).StatusCode);
+
+        var cleared = (await api.Account(everyday)).Cents("clearedBalanceCents");
+        var reconciled = await api.Ok(api.Post($"/api/accounts/{everyday}/reconcile", new { bankBalanceCents = cleared, addBalancingTransaction = false }));
+        Assert.True(reconciled.GetProperty("reconciled").GetBoolean());
+        return everyday;
+    }
+
+    /// <summary>Budget A's figures, balances, payees and rows as seen through its own routes.</summary>
+    private static async Task<string> FiguresAsync(TestApi api, Guid everyday) => string.Join("\n",
+        (await api.Get("/api/budget/2026-11")).GetRawText(),
+        (await api.Get("/api/budget/2026-12")).GetRawText(),
+        (await api.Get("/api/accounts")).GetRawText(),
+        (await api.Get($"/api/accounts/{everyday}/transactions")).GetRawText(),
+        (await api.Get("/api/payees")).GetRawText(),
+        (await api.Get("/api/scheduled-items")).GetRawText());
+
+    private static async Task<bool> AnyRowOfAsync(FixedDateApp app, Guid budgetId)
+    {
+        var any = false;
+        await app.WithDbAsync(async db =>
+        {
+            async Task Check<T>() where T : class, IBudgetOwned => any |= await db.Set<T>().IgnoreQueryFilters().AnyAsync(e => e.BudgetId == budgetId);
+            await Check<Account>();
+            await Check<LoanTerms>();
+            await Check<LoanRate>();
+            await Check<Valuation>();
+            await Check<Reconciliation>();
+            await Check<CategoryGroup>();
+            await Check<Category>();
+            await Check<Allocation>();
+            await Check<Need>();
+            await Check<Payee>();
+            await Check<ScheduledItem>();
+            await Check<Transaction>();
+            await Check<ImportTombstone>();
+        });
+        return any;
+    }
+
+    [Fact]
+    public async Task Deleting_a_budget_removes_every_row_it_holds_and_leaves_the_other_budget_unchanged()
+    {
+        using var app = new FixedDateApp(Today);
+        var keepEveryday = await PopulateAsync(app.Api);
+        var doomed = await BudgetKit.CreateBudgetAsync(app.Api.Client, "Doomed");
+        await PopulateAsync(app.Api.ForBudget(doomed));
+
+        var adminId = await BudgetKit.AddUserAsync(app.Services, "deleting.admin", isAdmin: true, password: BudgetKit.Password);
+        var memberId = await BudgetKit.AddUserAsync(app.Services, "deleting.member", password: BudgetKit.Password);
+        await BudgetKit.GrantAsync(app.Services, memberId, doomed);
+        await app.WithDbAsync(async db =>
+        {
+            var invite = new Invite { DisplayName = "Pending", TokenHash = new string('A', 64), CreatedAt = DateTimeOffset.UtcNow, ExpiresAt = DateTimeOffset.UtcNow.AddDays(7), CreatedByUserId = adminId };
+            db.Add(invite);
+            db.Add(new InviteBudget { InviteId = invite.Id, BudgetId = doomed });
+            await db.SaveChangesAsync();
+        });
+        var before = await FiguresAsync(app.Api, keepEveryday);
+        Assert.True(await AnyRowOfAsync(app, doomed));
+
+        var admin = app.ClientAs(adminId);
+        await TestApi.Problem(await DeleteBudget(admin, doomed, "doomed", BudgetKit.Password), HttpStatusCode.BadRequest);
+        await TestApi.Problem(await DeleteBudget(admin, doomed, "Doomed", null), HttpStatusCode.Forbidden);
+        Assert.Equal(HttpStatusCode.Forbidden, (await DeleteBudget(app.ClientAs(memberId), doomed, "Doomed", BudgetKit.Password)).StatusCode);
+        Assert.True(await AnyRowOfAsync(app, doomed));
+
+        Assert.Equal(HttpStatusCode.NoContent, (await DeleteBudget(admin, doomed, "Doomed", BudgetKit.Password)).StatusCode);
+
+        Assert.False(await AnyRowOfAsync(app, doomed));
+        await app.WithDbAsync(async db =>
+        {
+            Assert.False(await db.Set<Budgeting.Api.Budgets.Budget>().AnyAsync(b => b.Id == doomed));
+            Assert.False(await db.Set<BudgetAccess>().AnyAsync(a => a.BudgetId == doomed));
+            Assert.False(await db.Set<InviteBudget>().AnyAsync(a => a.BudgetId == doomed));
+            Assert.True(await db.Set<Invite>().AnyAsync(i => i.DisplayName == "Pending")); // the invite itself stays
+        });
+        Assert.Equal(before, await FiguresAsync(app.Api, keepEveryday));
+        Assert.Equal([TestHost.DefaultBudgetId], (await BudgetKit.BudgetsAsync(admin)).Select(b => b.Id));
+    }
+
+    [Fact]
+    public async Task A_deletion_that_fails_part_way_removes_nothing_and_asks_to_try_again()
+    {
+        using var app = new FixedDateApp(Today);
+        var doomed = await BudgetKit.CreateBudgetAsync(app.Api.Client, "Stuck");
+        var doomedApi = app.Api.ForBudget(doomed);
+        var everyday = await PopulateAsync(doomedApi);
+        var before = await FiguresAsync(doomedApi, everyday);
+        // A row in another budget that still points at this budget's account, as a write racing the deletion could leave.
+        await app.WithDbAsync(async db =>
+        {
+            db.Add(new Transaction { AccountId = everyday, Date = new DateOnly(2026, 11, 7), AmountCents = -1, CreatedAt = DateTimeOffset.UtcNow });
+            await db.SaveChangesAsync();
+        });
+        var adminId = await BudgetKit.AddUserAsync(app.Services, "stuck.admin", isAdmin: true, password: BudgetKit.Password);
+
+        await TestApi.Problem(await DeleteBudget(app.ClientAs(adminId), doomed, "Stuck", BudgetKit.Password), HttpStatusCode.Conflict);
+
+        Assert.Equal(before, await FiguresAsync(doomedApi, everyday));
+        Assert.Contains(await BudgetKit.BudgetsAsync(app.Api.Client), b => b.Id == doomed);
+    }
+}

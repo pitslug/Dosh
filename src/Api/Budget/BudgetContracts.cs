@@ -84,7 +84,11 @@ public sealed record BudgetMonthView(
     DayOfWeek WeekCountWeekday,
     WeeksToPayView? WeeksToPay,
     IReadOnlyList<PayView> Pays,
-    IReadOnlyList<BudgetGroupView> Groups);
+    IReadOnlyList<BudgetGroupView> Groups)
+{
+    /// <summary>The budget these figures belong to (docs/SPEC.md 4.10); a write takes its budget from here, never from the URL.</summary>
+    public Guid BudgetId { get; init; }
+}
 
 public sealed record AllocationInput(long? AllocatedCents);
 
@@ -103,4 +107,4 @@ public sealed record RunwayRow(Guid CategoryId, string Name, long AvailableCents
 
 public sealed record RunwayView(IReadOnlyList<RunwayPeriod> Periods, IReadOnlyList<RunwayRow> Rows, DateOnly FundedUntil);
 
-public sealed record CategoryTransactionView(Guid Id, DateOnly Date, string? PayeeName, long AmountCents, Guid AccountId);
+public sealed record CategoryTransactionView(Guid Id, Guid BudgetId, DateOnly Date, string? PayeeName, long AmountCents, Guid AccountId);

@@ -8,8 +8,10 @@ using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
+using BudgetRow = Budgeting.Api.Budgets.Budget;
 
 namespace Budgeting.Api.Tests;
 
@@ -17,12 +19,21 @@ namespace Budgeting.Api.Tests;
 /// Runs the real API in memory against a private database. One instance per test class.
 /// The database is in-memory sqlite, unless the TEST_POSTGRES environment variable holds a Postgres
 /// connection string, in which case each host gets its own throwaway Postgres database (used in CI).
-/// By default every request is signed in as a fixed test user, so feature tests need no sign-in step.
-/// Sign-in tests set <see cref="UseTestAuth"/> to false to exercise the real schemes.
+/// By default every request is signed in as a fixed test admin with no user row, so feature tests need no sign-in
+/// step, and the host has one budget, <see cref="DefaultBudgetId"/>, that <see cref="TestApi"/> works in. A request
+/// carrying <see cref="UserHeader"/> is signed in as that real user instead (an admin only if the row says so).
+/// Sign-in tests set <see cref="UseTestAuth"/> to false to exercise the real schemes; such a host has no budget
+/// until first-run set-up makes one.
 /// </summary>
 public sealed class TestHost : WebApplicationFactory<Program>
 {
     public static readonly Guid TestUserId = Guid.Parse("00000000-0000-0000-0000-0000000000aa");
+
+    /// <summary>The budget every test host with test sign-in starts with.</summary>
+    public static readonly Guid DefaultBudgetId = Guid.Parse("00000000-0000-0000-0000-00000000b0d6");
+
+    /// <summary>Honoured only by this host's test sign-in: sign the request in as the user with this id.</summary>
+    public const string UserHeader = "X-Test-User";
 
     private readonly SqliteConnection _connection = new("DataSource=:memory:");
     private readonly string? _postgres = Environment.GetEnvironmentVariable("TEST_POSTGRES");
@@ -48,6 +59,7 @@ public sealed class TestHost : WebApplicationFactory<Program>
             else services.AddDbContext<AppDbContext>(o => o.UseNpgsql(PostgresConnectionString(_postgresDatabase)));
 
             if (!UseTestAuth) return;
+            services.AddHostedService<DefaultBudgetSeeder>();
             services.AddAuthentication().AddScheme<AuthenticationSchemeOptions, TestAuthHandler>(TestAuthHandler.SchemeName, _ => { });
             services.PostConfigure<AuthenticationOptions>(o =>
             {
@@ -65,11 +77,25 @@ public sealed class TestHost : WebApplicationFactory<Program>
         client.DefaultRequestHeaders.Add("X-Requested-With", "fetch");
     }
 
-    /// <summary>Run code against the database directly, for arranging or asserting.</summary>
-    public async Task WithDbAsync(Func<AppDbContext, Task> action)
+    /// <summary>
+    /// Run code against the database directly, for arranging or asserting, working in <paramref name="budgetId"/>
+    /// (the default budget if omitted). To check rows are gone, read with <c>IgnoreQueryFilters</c>: a missing or
+    /// wrong budget reads as empty, so a filtered check could pass without testing anything.
+    /// </summary>
+    public Task WithDbAsync(Func<AppDbContext, Task> action, Guid? budgetId = null) => InBudgetAsync(Services, action, budgetId);
+
+    internal static async Task InBudgetAsync(IServiceProvider services, Func<AppDbContext, Task> action, Guid? budgetId)
     {
-        await using var scope = Services.CreateAsyncScope();
+        await using var scope = services.CreateAsyncScope();
+        scope.ServiceProvider.GetRequiredService<CurrentBudget>().Set(budgetId ?? DefaultBudgetId);
         await action(scope.ServiceProvider.GetRequiredService<AppDbContext>());
+    }
+
+    /// <summary>A client whose every request is signed in as this real user (test sign-in only).</summary>
+    public static HttpClient As(HttpClient client, Guid userId)
+    {
+        client.DefaultRequestHeaders.Add(UserHeader, userId.ToString());
+        return client;
     }
 
     protected override void Dispose(bool disposing)
@@ -85,20 +111,48 @@ public sealed class TestHost : WebApplicationFactory<Program>
         drop.ExecuteNonQuery();
     }
 
+    /// <summary>Creates the default budget once the schema exists.</summary>
+    private sealed class DefaultBudgetSeeder(IServiceProvider services) : IHostedService
+    {
+        public async Task StartAsync(CancellationToken cancellationToken)
+        {
+            await using var scope = services.CreateAsyncScope();
+            var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+            if (await db.Set<BudgetRow>().AnyAsync(b => b.Id == DefaultBudgetId, cancellationToken)) return;
+            var budget = BudgetRow.Create("Test budget", DateTimeOffset.UtcNow);
+            budget.Id = DefaultBudgetId;
+            db.Add(budget);
+            await db.SaveChangesAsync(cancellationToken);
+        }
+
+        public Task StopAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+    }
+
     private sealed class TestAuthHandler(IOptionsMonitor<AuthenticationSchemeOptions> options, ILoggerFactory logger, UrlEncoder encoder)
         : AuthenticationHandler<AuthenticationSchemeOptions>(options, logger, encoder)
     {
         public const string SchemeName = "Test";
 
-        protected override Task<AuthenticateResult> HandleAuthenticateAsync()
+        protected override async Task<AuthenticateResult> HandleAuthenticateAsync()
         {
+            if (Request.Headers.TryGetValue(UserHeader, out var header))
+            {
+                // As cookie validation does: the user row is read on every request, and a missing or disabled user is refused.
+                if (!Guid.TryParse(header.ToString(), out var userId)) return AuthenticateResult.Fail("Bad test user.");
+                var db = Context.RequestServices.GetRequiredService<AppDbContext>();
+                var user = await db.Set<Budgeting.Api.Auth.User>().AsNoTracking().SingleOrDefaultAsync(u => u.Id == userId);
+                if (user is null || user.IsDisabled) return AuthenticateResult.Fail("No such test user.");
+                var principal = Budgeting.Api.Auth.AuthPrincipal.Create(user);
+                return AuthenticateResult.Success(new AuthenticationTicket(principal, SchemeName));
+            }
+
             var identity = new ClaimsIdentity(
             [
                 new Claim(ClaimTypes.NameIdentifier, TestUserId.ToString()),
                 new Claim(ClaimTypes.Name, "tester"),
                 new Claim(ClaimTypes.Role, "admin"),
             ], SchemeName);
-            return Task.FromResult(AuthenticateResult.Success(new AuthenticationTicket(new ClaimsPrincipal(identity), SchemeName)));
+            return AuthenticateResult.Success(new AuthenticationTicket(new ClaimsPrincipal(identity), SchemeName));
         }
     }
 }

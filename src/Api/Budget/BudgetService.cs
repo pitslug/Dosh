@@ -10,10 +10,10 @@ using Microsoft.EntityFrameworkCore;
 namespace Budgeting.Api.Budget;
 
 /// <summary>The budget endpoints of SPEC 4.6: read a month, allocate, fund underfunded, runway.</summary>
-public sealed class BudgetService(AppDbContext db, BudgetSnapshotLoader loader)
+public sealed class BudgetService(AppDbContext db, BudgetSnapshotLoader loader, CurrentBudget current)
 {
     public async Task<BudgetMonthView> MonthAsync(YearMonth month, Scale scale, BudgetMode mode) =>
-        BudgetMonthShaper.Shape(BudgetComputation.Run(await loader.LoadAsync(), month), scale, mode);
+        BudgetMonthShaper.Shape(BudgetComputation.Run(await loader.LoadAsync(), month), scale, mode) with { BudgetId = current.Required };
 
     public async Task<RunwayView> RunwayAsync(YearMonth month, Scale scale) =>
         RunwayShaper.Shape(BudgetComputation.Run(await loader.LoadAsync(), month), scale);

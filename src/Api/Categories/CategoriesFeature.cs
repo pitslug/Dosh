@@ -11,7 +11,11 @@ public sealed class CategoriesFeature : IFeature
 
     public void MapEndpoints(IEndpointRouteBuilder api)
     {
-        var group = api.MapGroup("").AddEndpointFilter<ApiErrorFilter>();
+    }
+
+    public void MapBudgetEndpoints(RouteGroupBuilder budget)
+    {
+        var group = budget.MapGroup("").AddEndpointFilter<ApiErrorFilter>();
 
         group.MapGet("/categories", (CategoryService categories) => categories.TreeAsync());
 

@@ -134,7 +134,7 @@ public class LoanRepaymentBillTests
         var (loan, repayment) = await NewLoan(app);
         var bill = (await BillOf(app, repayment))!.Value;
 
-        await app.Api.Ok(app.Api.Client.DeleteAsync($"/api/scheduled-items/{bill.Id()}"));
+        await app.Api.Ok(app.Api.Delete($"/api/scheduled-items/{bill.Id()}"));
         await app.SetNeed(repayment, "monthly", 50000);
         await app.Api.Ok(app.Api.Patch($"/api/categories/{repayment}", new { priority = "flexible" }));
         await app.Api.Ok(app.Api.Patch($"/api/accounts/{loan}", new { loan = Terms(330000) }));
@@ -150,7 +150,7 @@ public class LoanRepaymentBillTests
     {
         using var app = new FixedDateApp("2026-11-30");
         var (loan, repayment) = await NewLoan(app);
-        await app.Api.Ok(app.Api.Client.DeleteAsync($"/api/scheduled-items/{(await BillOf(app, repayment))!.Value.Id()}"));
+        await app.Api.Ok(app.Api.Delete($"/api/scheduled-items/{(await BillOf(app, repayment))!.Value.Id()}"));
 
         await app.Api.Ok(app.Api.Patch($"/api/accounts/{loan}", new { loan = Terms() }));
 
@@ -249,7 +249,7 @@ public class LoanRepaymentBillTests
     {
         using var app = new FixedDateApp("2027-06-10");
         var (loan, repayment) = await NewLoan(app);
-        await app.Api.Ok(app.Api.Client.DeleteAsync($"/api/scheduled-items/{(await BillOf(app, repayment))!.Value.Id()}"));
+        await app.Api.Ok(app.Api.Delete($"/api/scheduled-items/{(await BillOf(app, repayment))!.Value.Id()}"));
         // With no bill the account reports the date stored when the loan was added, and the window sends it back.
         Assert.Equal("2026-12-01", (await app.Api.Account(loan)).GetProperty("loan").Str("nextDue"));
 

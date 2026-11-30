@@ -14,7 +14,11 @@ public sealed class PayeesFeature : IFeature
 
     public void MapEndpoints(IEndpointRouteBuilder api)
     {
-        var group = api.MapGroup("/payees").AddEndpointFilter<ApiErrorFilter>();
+    }
+
+    public void MapBudgetEndpoints(RouteGroupBuilder budget)
+    {
+        var group = budget.MapGroup("/payees").AddEndpointFilter<ApiErrorFilter>();
         group.MapGet("", (string? query, PayeeDirectory payees) => payees.SearchAsync(query));
     }
 }

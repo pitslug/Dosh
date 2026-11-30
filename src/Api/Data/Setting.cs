@@ -29,5 +29,4 @@ public sealed class SettingConfiguration : IEntityTypeConfiguration<Setting>
 public static class SettingKeys
 {
     public const string SetupComplete = "setup_complete";
-    public const string WeekCountWeekday = "week_count_weekday";
 }

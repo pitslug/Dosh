@@ -171,7 +171,7 @@ public class AccountsTests(TestHost host) : IClassFixture<TestHost>
     public async Task Nothing_deletes_an_account()
     {
         var id = await _api.CreateAccount("Keep Me", openingCents: 100);
-        var response = await _api.Client.DeleteAsync($"/api/accounts/{id}");
+        var response = await _api.Delete($"/api/accounts/{id}");
         Assert.False(response.IsSuccessStatusCode);
         Assert.Equal("Keep Me", (await _api.Account(id)).Str("name"));
     }

@@ -1,3 +1,4 @@
+using Budgeting.Api.Data;
 using Budgeting.Api.Accounts;
 using Budgeting.Api.Categories;
 using Budgeting.Api.Transactions;
@@ -17,9 +18,10 @@ public enum SchedulePatternKind { EveryNWeeks, MonthlyOnDay, MonthlyLastDay, Mon
 /// for one onto the engine's <see cref="Schedule"/>; fields the pattern does not use are null.
 /// Nothing dated before <see cref="StartDate"/> is ever expected or owed.
 /// </summary>
-public sealed class ScheduledItem
+public sealed class ScheduledItem : IBudgetOwned
 {
     public Guid Id { get; set; } = Guid.NewGuid();
+    public Guid BudgetId { get; set; }
     public ScheduledKind Kind { get; set; }
     public required string Name { get; set; }
 

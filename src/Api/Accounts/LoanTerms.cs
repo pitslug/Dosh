@@ -1,3 +1,4 @@
+using Budgeting.Api.Data;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Metadata.Builders;
 
@@ -6,9 +7,10 @@ namespace Budgeting.Api.Accounts;
 public enum LoanFrequency { Weekly, Fortnightly, Monthly }
 
 /// <summary>The repayment terms of a loan account. One row per loan.</summary>
-public sealed class LoanTerms
+public sealed class LoanTerms : IBudgetOwned
 {
     public Guid Id { get; set; } = Guid.NewGuid();
+    public Guid BudgetId { get; set; }
     public Guid AccountId { get; set; }
     public long RepaymentCents { get; set; }
     public LoanFrequency Frequency { get; set; }
@@ -22,9 +24,10 @@ public sealed class LoanTerms
 /// One entry in a loan's rate history. A rate change adds a row from a date; it never rewrites earlier
 /// rows, so earlier repayments keep the rate they were made at.
 /// </summary>
-public sealed class LoanRate
+public sealed class LoanRate : IBudgetOwned
 {
     public Guid Id { get; set; } = Guid.NewGuid();
+    public Guid BudgetId { get; set; }
     public Guid AccountId { get; set; }
     public DateOnly FromDate { get; set; }
 

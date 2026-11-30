@@ -28,6 +28,9 @@ namespace Budgeting.Api.Data.Migrations
                         .ValueGeneratedOnAdd()
                         .HasColumnType("uuid");
 
+                    b.Property<Guid>("BudgetId")
+                        .HasColumnType("uuid");
+
                     b.Property<string>("Group")
                         .IsRequired()
                         .HasMaxLength(20)
@@ -53,6 +56,8 @@ namespace Budgeting.Api.Data.Migrations
 
                     b.HasKey("Id");
 
+                    b.HasIndex("BudgetId");
+
                     b.HasIndex("PaymentCategoryId");
 
                     b.ToTable("Accounts", (string)null);
@@ -67,6 +72,9 @@ namespace Budgeting.Api.Data.Migrations
                     b.Property<Guid>("AccountId")
                         .HasColumnType("uuid");
 
+                    b.Property<Guid>("BudgetId")
+                        .HasColumnType("uuid");
+
                     b.Property<DateOnly>("FromDate")
                         .HasColumnType("date");
 
@@ -74,6 +82,8 @@ namespace Budgeting.Api.Data.Migrations
                         .HasColumnType("integer");
 
                     b.HasKey("Id");
+
+                    b.HasIndex("BudgetId");
 
                     b.HasIndex("AccountId", "FromDate")
                         .IsUnique();
@@ -88,6 +98,9 @@ namespace Budgeting.Api.Data.Migrations
                         .HasColumnType("uuid");
 
                     b.Property<Guid>("AccountId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("BudgetId")
                         .HasColumnType("uuid");
 
                     b.Property<string>("Frequency")
@@ -109,6 +122,8 @@ namespace Budgeting.Api.Data.Migrations
                     b.HasIndex("AccountId")
                         .IsUnique();
 
+                    b.HasIndex("BudgetId");
+
                     b.HasIndex("OffsetAccountId");
 
                     b.ToTable("LoanTerms", (string)null);
@@ -129,9 +144,14 @@ namespace Budgeting.Api.Data.Migrations
                     b.Property<long>("BalanceCents")
                         .HasColumnType("bigint");
 
+                    b.Property<Guid>("BudgetId")
+                        .HasColumnType("uuid");
+
                     b.HasKey("Id");
 
                     b.HasIndex("AccountId");
+
+                    b.HasIndex("BudgetId");
 
                     b.ToTable("Reconciliations", (string)null);
                 });
@@ -148,10 +168,15 @@ namespace Budgeting.Api.Data.Migrations
                     b.Property<long>("AmountCents")
                         .HasColumnType("bigint");
 
+                    b.Property<Guid>("BudgetId")
+                        .HasColumnType("uuid");
+
                     b.Property<DateOnly>("Date")
                         .HasColumnType("date");
 
                     b.HasKey("Id");
+
+                    b.HasIndex("BudgetId");
 
                     b.HasIndex("AccountId", "Date");
 
@@ -295,6 +320,82 @@ namespace Budgeting.Api.Data.Migrations
                     b.ToTable("Users", (string)null);
                 });
 
+            modelBuilder.Entity("Budgeting.Api.Budgets.Budget", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasMaxLength(60)
+                        .HasColumnType("character varying(60)");
+
+                    b.Property<string>("NormalisedName")
+                        .IsRequired()
+                        .HasMaxLength(60)
+                        .HasColumnType("character varying(60)");
+
+                    b.Property<string>("WeekCountWeekday")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("NormalisedName")
+                        .IsUnique();
+
+                    b.ToTable("Budgets", (string)null);
+                });
+
+            modelBuilder.Entity("Budgeting.Api.Budgets.BudgetAccess", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("BudgetId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("UserId")
+                        .HasColumnType("uuid");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("BudgetId");
+
+                    b.HasIndex("UserId", "BudgetId")
+                        .IsUnique();
+
+                    b.ToTable("BudgetAccess", (string)null);
+                });
+
+            modelBuilder.Entity("Budgeting.Api.Budgets.InviteBudget", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("BudgetId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("InviteId")
+                        .HasColumnType("uuid");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("BudgetId");
+
+                    b.HasIndex("InviteId", "BudgetId")
+                        .IsUnique();
+
+                    b.ToTable("InviteBudgets", (string)null);
+                });
+
             modelBuilder.Entity("Budgeting.Api.Categories.Allocation", b =>
                 {
                     b.Property<Guid>("Id")
@@ -304,6 +405,9 @@ namespace Budgeting.Api.Data.Migrations
                     b.Property<long>("AmountCents")
                         .HasColumnType("bigint");
 
+                    b.Property<Guid>("BudgetId")
+                        .HasColumnType("uuid");
+
                     b.Property<Guid>("CategoryId")
                         .HasColumnType("uuid");
 
@@ -311,6 +415,8 @@ namespace Budgeting.Api.Data.Migrations
                         .HasColumnType("integer");
 
                     b.HasKey("Id");
+
+                    b.HasIndex("BudgetId");
 
                     b.HasIndex("CategoryId");
 
@@ -324,6 +430,9 @@ namespace Budgeting.Api.Data.Migrations
                 {
                     b.Property<Guid>("Id")
                         .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("BudgetId")
                         .HasColumnType("uuid");
 
                     b.Property<Guid>("GroupId")
@@ -355,6 +464,8 @@ namespace Budgeting.Api.Data.Migrations
 
                     b.HasKey("Id");
 
+                    b.HasIndex("BudgetId");
+
                     b.HasIndex("GroupId");
 
                     b.HasIndex("ParentId");
@@ -368,6 +479,9 @@ namespace Budgeting.Api.Data.Migrations
                         .ValueGeneratedOnAdd()
                         .HasColumnType("uuid");
 
+                    b.Property<Guid>("BudgetId")
+                        .HasColumnType("uuid");
+
                     b.Property<string>("Name")
                         .IsRequired()
                         .HasMaxLength(200)
@@ -377,6 +491,8 @@ namespace Budgeting.Api.Data.Migrations
                         .HasColumnType("integer");
 
                     b.HasKey("Id");
+
+                    b.HasIndex("BudgetId");
 
                     b.ToTable("CategoryGroups", (string)null);
                 });
@@ -389,6 +505,9 @@ namespace Budgeting.Api.Data.Migrations
 
                     b.Property<long>("AmountCents")
                         .HasColumnType("bigint");
+
+                    b.Property<Guid>("BudgetId")
+                        .HasColumnType("uuid");
 
                     b.Property<Guid>("CategoryId")
                         .HasColumnType("uuid");
@@ -404,6 +523,8 @@ namespace Budgeting.Api.Data.Migrations
                         .HasColumnType("character varying(20)");
 
                     b.HasKey("Id");
+
+                    b.HasIndex("BudgetId");
 
                     b.HasIndex("CategoryId")
                         .IsUnique();
@@ -441,6 +562,9 @@ namespace Budgeting.Api.Data.Migrations
                         .ValueGeneratedOnAdd()
                         .HasColumnType("uuid");
 
+                    b.Property<Guid>("BudgetId")
+                        .HasColumnType("uuid");
+
                     b.Property<Guid?>("LastCategoryId")
                         .HasColumnType("uuid");
 
@@ -456,9 +580,11 @@ namespace Budgeting.Api.Data.Migrations
 
                     b.HasKey("Id");
 
+                    b.HasIndex("BudgetId");
+
                     b.HasIndex("LastCategoryId");
 
-                    b.HasIndex("NormalisedName")
+                    b.HasIndex("BudgetId", "NormalisedName")
                         .IsUnique();
 
                     b.ToTable("Payees", (string)null);
@@ -478,6 +604,9 @@ namespace Budgeting.Api.Data.Migrations
 
                     b.Property<DateOnly?>("Anchor")
                         .HasColumnType("date");
+
+                    b.Property<Guid>("BudgetId")
+                        .HasColumnType("uuid");
 
                     b.Property<Guid?>("CategoryId")
                         .HasColumnType("uuid");
@@ -532,6 +661,8 @@ namespace Budgeting.Api.Data.Migrations
 
                     b.HasIndex("AccountId");
 
+                    b.HasIndex("BudgetId");
+
                     b.HasIndex("CategoryId");
 
                     b.ToTable("ScheduledItems", (string)null);
@@ -546,12 +677,17 @@ namespace Budgeting.Api.Data.Migrations
                     b.Property<Guid>("AccountId")
                         .HasColumnType("uuid");
 
+                    b.Property<Guid>("BudgetId")
+                        .HasColumnType("uuid");
+
                     b.Property<string>("ImportId")
                         .IsRequired()
                         .HasMaxLength(300)
                         .HasColumnType("character varying(300)");
 
                     b.HasKey("Id");
+
+                    b.HasIndex("BudgetId");
 
                     b.HasIndex("AccountId", "ImportId")
                         .IsUnique();
@@ -570,6 +706,9 @@ namespace Budgeting.Api.Data.Migrations
 
                     b.Property<long>("AmountCents")
                         .HasColumnType("bigint");
+
+                    b.Property<Guid>("BudgetId")
+                        .HasColumnType("uuid");
 
                     b.Property<Guid?>("CategoryId")
                         .HasColumnType("uuid");
@@ -626,6 +765,8 @@ namespace Budgeting.Api.Data.Migrations
 
                     b.HasKey("Id");
 
+                    b.HasIndex("BudgetId");
+
                     b.HasIndex("CategoryId");
 
                     b.HasIndex("PayeeId");
@@ -646,6 +787,12 @@ namespace Budgeting.Api.Data.Migrations
 
             modelBuilder.Entity("Budgeting.Api.Accounts.Account", b =>
                 {
+                    b.HasOne("Budgeting.Api.Budgets.Budget", null)
+                        .WithMany()
+                        .HasForeignKey("BudgetId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
                     b.HasOne("Budgeting.Api.Categories.Category", null)
                         .WithMany()
                         .HasForeignKey("PaymentCategoryId")
@@ -659,6 +806,12 @@ namespace Budgeting.Api.Data.Migrations
                         .HasForeignKey("AccountId")
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
+
+                    b.HasOne("Budgeting.Api.Budgets.Budget", null)
+                        .WithMany()
+                        .HasForeignKey("BudgetId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
                 });
 
             modelBuilder.Entity("Budgeting.Api.Accounts.LoanTerms", b =>
@@ -666,6 +819,12 @@ namespace Budgeting.Api.Data.Migrations
                     b.HasOne("Budgeting.Api.Accounts.Account", null)
                         .WithMany()
                         .HasForeignKey("AccountId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("Budgeting.Api.Budgets.Budget", null)
+                        .WithMany()
+                        .HasForeignKey("BudgetId")
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
 
@@ -682,6 +841,12 @@ namespace Budgeting.Api.Data.Migrations
                         .HasForeignKey("AccountId")
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
+
+                    b.HasOne("Budgeting.Api.Budgets.Budget", null)
+                        .WithMany()
+                        .HasForeignKey("BudgetId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
                 });
 
             modelBuilder.Entity("Budgeting.Api.Accounts.Valuation", b =>
@@ -689,6 +854,12 @@ namespace Budgeting.Api.Data.Migrations
                     b.HasOne("Budgeting.Api.Accounts.Account", null)
                         .WithMany()
                         .HasForeignKey("AccountId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("Budgeting.Api.Budgets.Budget", null)
+                        .WithMany()
+                        .HasForeignKey("BudgetId")
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
                 });
@@ -702,8 +873,44 @@ namespace Budgeting.Api.Data.Migrations
                         .IsRequired();
                 });
 
+            modelBuilder.Entity("Budgeting.Api.Budgets.BudgetAccess", b =>
+                {
+                    b.HasOne("Budgeting.Api.Budgets.Budget", null)
+                        .WithMany()
+                        .HasForeignKey("BudgetId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("Budgeting.Api.Auth.User", null)
+                        .WithMany()
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("Budgeting.Api.Budgets.InviteBudget", b =>
+                {
+                    b.HasOne("Budgeting.Api.Budgets.Budget", null)
+                        .WithMany()
+                        .HasForeignKey("BudgetId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("Budgeting.Api.Auth.Invite", null)
+                        .WithMany()
+                        .HasForeignKey("InviteId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
             modelBuilder.Entity("Budgeting.Api.Categories.Allocation", b =>
                 {
+                    b.HasOne("Budgeting.Api.Budgets.Budget", null)
+                        .WithMany()
+                        .HasForeignKey("BudgetId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
                     b.HasOne("Budgeting.Api.Categories.Category", null)
                         .WithMany()
                         .HasForeignKey("CategoryId")
@@ -713,6 +920,12 @@ namespace Budgeting.Api.Data.Migrations
 
             modelBuilder.Entity("Budgeting.Api.Categories.Category", b =>
                 {
+                    b.HasOne("Budgeting.Api.Budgets.Budget", null)
+                        .WithMany()
+                        .HasForeignKey("BudgetId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
                     b.HasOne("Budgeting.Api.Categories.CategoryGroup", null)
                         .WithMany()
                         .HasForeignKey("GroupId")
@@ -725,8 +938,23 @@ namespace Budgeting.Api.Data.Migrations
                         .OnDelete(DeleteBehavior.Restrict);
                 });
 
+            modelBuilder.Entity("Budgeting.Api.Categories.CategoryGroup", b =>
+                {
+                    b.HasOne("Budgeting.Api.Budgets.Budget", null)
+                        .WithMany()
+                        .HasForeignKey("BudgetId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
             modelBuilder.Entity("Budgeting.Api.Categories.Need", b =>
                 {
+                    b.HasOne("Budgeting.Api.Budgets.Budget", null)
+                        .WithMany()
+                        .HasForeignKey("BudgetId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
                     b.HasOne("Budgeting.Api.Categories.Category", null)
                         .WithMany()
                         .HasForeignKey("CategoryId")
@@ -736,6 +964,12 @@ namespace Budgeting.Api.Data.Migrations
 
             modelBuilder.Entity("Budgeting.Api.Payees.Payee", b =>
                 {
+                    b.HasOne("Budgeting.Api.Budgets.Budget", null)
+                        .WithMany()
+                        .HasForeignKey("BudgetId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
                     b.HasOne("Budgeting.Api.Categories.Category", null)
                         .WithMany()
                         .HasForeignKey("LastCategoryId")
@@ -748,6 +982,12 @@ namespace Budgeting.Api.Data.Migrations
                         .WithMany()
                         .HasForeignKey("AccountId")
                         .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("Budgeting.Api.Budgets.Budget", null)
+                        .WithMany()
+                        .HasForeignKey("BudgetId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
 
                     b.HasOne("Budgeting.Api.Categories.Category", null)
                         .WithMany()
@@ -762,6 +1002,12 @@ namespace Budgeting.Api.Data.Migrations
                         .HasForeignKey("AccountId")
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
+
+                    b.HasOne("Budgeting.Api.Budgets.Budget", null)
+                        .WithMany()
+                        .HasForeignKey("BudgetId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
                 });
 
             modelBuilder.Entity("Budgeting.Api.Transactions.Transaction", b =>
@@ -769,6 +1015,12 @@ namespace Budgeting.Api.Data.Migrations
                     b.HasOne("Budgeting.Api.Accounts.Account", null)
                         .WithMany()
                         .HasForeignKey("AccountId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("Budgeting.Api.Budgets.Budget", null)
+                        .WithMany()
+                        .HasForeignKey("BudgetId")
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
 

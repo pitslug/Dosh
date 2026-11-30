@@ -10,17 +10,47 @@ namespace Budgeting.Api.Tests;
 /// <see cref="JsonElement"/> so tests check the exact field names the web client relies on.
 /// All names and figures in tests are invented.
 /// </summary>
-public sealed class TestApi(HttpClient client)
+/// <remarks>
+/// Budget-data paths are written as they were before several budgets (<c>/api/accounts</c>, <c>/api/budget/2026-11</c>)
+/// and <see cref="Url"/> puts them under <c>/api/budgets/{BudgetId}</c>: the default budget unless
+/// <see cref="ForBudget"/> chose another. Any other path, including an explicit <c>/api/budgets/...</c>, is sent as it is.
+/// </remarks>
+public sealed class TestApi(HttpClient client, Guid? budgetId = null)
 {
+    /// <summary>The first path segments under <c>/api</c> that are budget data (docs/SPEC.md 4.10).</summary>
+    public static readonly string[] BudgetRoots =
+        ["accounts", "transactions", "valuations", "categories", "category-groups", "budget", "payees", "scheduled-items", "ingest", "settings"];
+
     public HttpClient Client { get; } = client;
 
-    public Task<HttpResponseMessage> Post(string url, object? body) => Client.PostAsJsonAsync(url, body);
-    public Task<HttpResponseMessage> Patch(string url, object body) => Client.PatchAsJsonAsync(url, body);
-    public Task<HttpResponseMessage> Put(string url, object? body) => Client.PutAsJsonAsync(url, body);
+    public Guid BudgetId { get; } = budgetId ?? TestHost.DefaultBudgetId;
+
+    /// <summary>The same client working in another budget.</summary>
+    public TestApi ForBudget(Guid id) => new(Client, id);
+
+    /// <summary>A budget-data path under this budget's prefix; anything else unchanged.</summary>
+    public string Url(string url) => ForBudgetPath(url, BudgetId);
+
+    public static string ForBudgetPath(string url, Guid budgetId)
+    {
+        if (!url.StartsWith("/api/", StringComparison.Ordinal)) return url;
+        var rest = url["/api/".Length..];
+        var end = rest.IndexOfAny(['/', '?']);
+        var root = end < 0 ? rest : rest[..end];
+        return BudgetRoots.Contains(root) ? $"/api/budgets/{budgetId}/{rest}" : url;
+    }
+
+    public Task<HttpResponseMessage> Post(string url, object? body) => Client.PostAsJsonAsync(Url(url), body);
+    public Task<HttpResponseMessage> Patch(string url, object body) => Client.PatchAsJsonAsync(Url(url), body);
+    public Task<HttpResponseMessage> Put(string url, object? body) => Client.PutAsJsonAsync(Url(url), body);
+    public Task<HttpResponseMessage> Delete(string url) => Client.DeleteAsync(Url(url));
+
+    /// <summary>A GET whose response the caller checks.</summary>
+    public Task<HttpResponseMessage> GetResponse(string url) => Client.GetAsync(Url(url));
 
     /// <summary>Sends raw JSON, for bodies an anonymous object cannot express (such as a bare null).</summary>
     public Task<HttpResponseMessage> Send(HttpMethod method, string url, string json) =>
-        Client.SendAsync(new HttpRequestMessage(method, url) { Content = new StringContent(json, Encoding.UTF8, "application/json") });
+        Client.SendAsync(new HttpRequestMessage(method, Url(url)) { Content = new StringContent(json, Encoding.UTF8, "application/json") });
 
     public async Task<JsonElement> Ok(Task<HttpResponseMessage> request)
     {
@@ -30,7 +60,7 @@ public sealed class TestApi(HttpClient client)
         return string.IsNullOrEmpty(text) ? default : JsonDocument.Parse(text).RootElement.Clone();
     }
 
-    public async Task<JsonElement> Get(string url) => await Ok(Client.GetAsync(url));
+    public async Task<JsonElement> Get(string url) => await Ok(Client.GetAsync(Url(url)));
 
     /// <summary>Asserts the status and that the body is problem details with a detail message; returns the detail.</summary>
     public static async Task<string> Problem(HttpResponseMessage response, HttpStatusCode expected)

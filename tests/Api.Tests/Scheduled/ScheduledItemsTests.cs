@@ -132,7 +132,7 @@ public class ScheduledItemsTests
         var group = (await app.Api.Get("/api/categories")).EnumerateArray()
             .Single(g => g.GetProperty("categories").EnumerateArray().Any(c => c.Id() == billed)).Id();
         await TestApi.Problem(await app.Api.Post("/api/categories", new { groupId = group, parentId = billed, name = "Peak" }), HttpStatusCode.Conflict);
-        await TestApi.Problem(await app.Api.Client.DeleteAsync($"/api/categories/{billed}"), HttpStatusCode.Conflict);
+        await TestApi.Problem(await app.Api.Delete($"/api/categories/{billed}"), HttpStatusCode.Conflict);
     }
 
     [Fact]
@@ -182,7 +182,7 @@ public class ScheduledItemsTests
         var paid = await app.Api.CreateTransaction(new { accountId = cash, date = "2026-11-20", amountCents = -3000, categoryId = gym });
         Assert.Equal(id, paid.GetProperty("scheduledItemId").GetGuid());
 
-        Assert.Equal(HttpStatusCode.NoContent, (await app.Api.Client.DeleteAsync($"/api/scheduled-items/{id}")).StatusCode);
+        Assert.Equal(HttpStatusCode.NoContent, (await app.Api.Delete($"/api/scheduled-items/{id}")).StatusCode);
 
         var row = await app.Api.Transaction(cash, paid.Id());
         Assert.Equal(JsonValueKind.Null, row.GetProperty("scheduledItemId").ValueKind);

@@ -85,13 +85,13 @@ public class TransactionsTests(TestHost host) : IClassFixture<TestHost>
     public async Task Bad_date_filter_is_a_bad_request()
     {
         var account = await _api.CreateAccount("Bad Filter Cash");
-        await TestApi.Problem(await _api.Client.GetAsync($"/api/accounts/{account}/transactions?from=15/11/2026"), HttpStatusCode.BadRequest);
+        await TestApi.Problem(await _api.GetResponse($"/api/accounts/{account}/transactions?from=15/11/2026"), HttpStatusCode.BadRequest);
     }
 
     [Fact]
     public async Task Listing_a_missing_account_is_not_found()
     {
-        await TestApi.Problem(await _api.Client.GetAsync($"/api/accounts/{Guid.NewGuid()}/transactions"), HttpStatusCode.NotFound);
+        await TestApi.Problem(await _api.GetResponse($"/api/accounts/{Guid.NewGuid()}/transactions"), HttpStatusCode.NotFound);
     }
 
     [Fact]
@@ -194,9 +194,9 @@ public class TransactionsTests(TestHost host) : IClassFixture<TestHost>
         var account = await _api.CreateAccount("Delete Cash");
         var row = await _api.CreateTransaction(new { accountId = account, date = "2026-11-05", amountCents = -100, categoryId = await _api.Spending() });
 
-        Assert.Equal(HttpStatusCode.NoContent, (await _api.Client.DeleteAsync($"/api/transactions/{row.Id()}")).StatusCode);
+        Assert.Equal(HttpStatusCode.NoContent, (await _api.Delete($"/api/transactions/{row.Id()}")).StatusCode);
         Assert.Equal(0, (await _api.Transactions(account)).GetArrayLength());
-        await TestApi.Problem(await _api.Client.DeleteAsync($"/api/transactions/{row.Id()}"), HttpStatusCode.NotFound);
+        await TestApi.Problem(await _api.Delete($"/api/transactions/{row.Id()}"), HttpStatusCode.NotFound);
     }
 
     [Fact]
@@ -237,7 +237,7 @@ public class TransactionsTests(TestHost host) : IClassFixture<TestHost>
         var line = row.GetProperty("splits")[0].Id();
 
         await TestApi.Problem(await _api.Patch($"/api/transactions/{line}", new { memo = "direct" }), HttpStatusCode.Conflict);
-        await TestApi.Problem(await _api.Client.DeleteAsync($"/api/transactions/{line}"), HttpStatusCode.Conflict);
+        await TestApi.Problem(await _api.Delete($"/api/transactions/{line}"), HttpStatusCode.Conflict);
     }
 
     [Fact]

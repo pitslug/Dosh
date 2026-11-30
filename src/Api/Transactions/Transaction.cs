@@ -1,3 +1,4 @@
+using Budgeting.Api.Data;
 using Budgeting.Api.Accounts;
 using Budgeting.Api.Categories;
 using Budgeting.Api.Payees;
@@ -17,9 +18,10 @@ public enum TransactionState { Uncleared, Cleared, Reconciled }
 /// categories and add up to the parent. Balances sum only rows with no <see cref="SplitParentId"/>.</item>
 /// </list>
 /// </summary>
-public sealed class Transaction
+public sealed class Transaction : IBudgetOwned
 {
     public Guid Id { get; set; } = Guid.NewGuid();
+    public Guid BudgetId { get; set; }
     public Guid AccountId { get; set; }
     public DateOnly Date { get; set; }
     public long AmountCents { get; set; }
@@ -58,9 +60,10 @@ public sealed class Transaction
 /// <summary>
 /// Left behind when an imported transaction is deleted, so re-running the import never brings it back.
 /// </summary>
-public sealed class ImportTombstone
+public sealed class ImportTombstone : IBudgetOwned
 {
     public Guid Id { get; set; } = Guid.NewGuid();
+    public Guid BudgetId { get; set; }
     public Guid AccountId { get; set; }
     public required string ImportId { get; set; }
 }

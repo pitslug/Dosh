@@ -41,6 +41,7 @@ public sealed record SplitView(Guid Id, Guid? CategoryId, string? CategoryName, 
 
 public sealed record TransactionView(
     Guid Id,
+    Guid BudgetId,
     Guid AccountId,
     DateOnly Date,
     long AmountCents,

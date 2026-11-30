@@ -30,20 +30,20 @@ public class ValuationsTests(TestHost host) : IClassFixture<TestHost>
         var super = await Tracking("Valued Super");
         var later = await _api.Ok(_api.Post($"/api/accounts/{super}/valuations", new { date = "2026-11-01", amountCents = 61000000 }));
 
-        Assert.Equal(HttpStatusCode.NoContent, (await _api.Client.DeleteAsync($"/api/valuations/{later.Id()}")).StatusCode);
+        Assert.Equal(HttpStatusCode.NoContent, (await _api.Delete($"/api/valuations/{later.Id()}")).StatusCode);
 
         var only = Assert.Single((await _api.Get($"/api/accounts/{super}/valuations")).EnumerateArray());
-        await TestApi.Problem(await _api.Client.DeleteAsync($"/api/valuations/{only.Id()}"), HttpStatusCode.Conflict);
-        await TestApi.Problem(await _api.Client.DeleteAsync($"/api/valuations/{Guid.NewGuid()}"), HttpStatusCode.NotFound);
+        await TestApi.Problem(await _api.Delete($"/api/valuations/{only.Id()}"), HttpStatusCode.Conflict);
+        await TestApi.Problem(await _api.Delete($"/api/valuations/{Guid.NewGuid()}"), HttpStatusCode.NotFound);
     }
 
     [Fact]
     public async Task Only_tracking_accounts_hold_valuations()
     {
         var cash = await _api.CreateAccount("Valuation Cash");
-        await TestApi.Problem(await _api.Client.GetAsync($"/api/accounts/{cash}/valuations"), HttpStatusCode.Conflict);
+        await TestApi.Problem(await _api.GetResponse($"/api/accounts/{cash}/valuations"), HttpStatusCode.Conflict);
         await TestApi.Problem(await _api.Post($"/api/accounts/{cash}/valuations", new { date = "2026-11-01", amountCents = 1 }), HttpStatusCode.Conflict);
-        await TestApi.Problem(await _api.Client.GetAsync($"/api/accounts/{Guid.NewGuid()}/valuations"), HttpStatusCode.NotFound);
+        await TestApi.Problem(await _api.GetResponse($"/api/accounts/{Guid.NewGuid()}/valuations"), HttpStatusCode.NotFound);
     }
 
     [Fact]

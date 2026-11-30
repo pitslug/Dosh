@@ -76,7 +76,7 @@ public class ReconcileTests(TestHost host) : IClassFixture<TestHost>
 
         foreach (var change in new object[] { new { amountCents = -2000 }, new { memo = "edited" }, new { state = "uncleared" }, new { cleared = false } })
             await TestApi.Problem(await _api.Patch($"/api/transactions/{row.Id()}", change), HttpStatusCode.Conflict);
-        await TestApi.Problem(await _api.Client.DeleteAsync($"/api/transactions/{row.Id()}"), HttpStatusCode.Conflict);
+        await TestApi.Problem(await _api.Delete($"/api/transactions/{row.Id()}"), HttpStatusCode.Conflict);
         var bulk = await _api.Ok(_api.Post("/api/transactions/bulk", new { ids = new[] { row.Id() }, action = "unclear" }));
         Assert.Equal(1, bulk.GetProperty("skippedReconciled").GetInt32());
         Assert.Equal("reconciled", (await _api.Transaction(id, row.Id())).Str("state"));

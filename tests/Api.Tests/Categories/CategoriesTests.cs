@@ -68,7 +68,7 @@ public class CategoriesTests(TestHost host) : IClassFixture<TestHost>
         var category = await _api.NewCategory("Hobbies");
         await _api.CreateTransaction(new { accountId = account, date = "2026-11-02", amountCents = -1500, categoryId = category });
 
-        await TestApi.Problem(await _api.Client.DeleteAsync($"/api/categories/{category}"), HttpStatusCode.Conflict);
+        await TestApi.Problem(await _api.Delete($"/api/categories/{category}"), HttpStatusCode.Conflict);
     }
 
     [Fact]
@@ -81,7 +81,7 @@ public class CategoriesTests(TestHost host) : IClassFixture<TestHost>
             await db.SaveChangesAsync();
         });
 
-        await TestApi.Problem(await _api.Client.DeleteAsync($"/api/categories/{category}"), HttpStatusCode.Conflict);
+        await TestApi.Problem(await _api.Delete($"/api/categories/{category}"), HttpStatusCode.Conflict);
     }
 
     [Fact]
@@ -92,7 +92,7 @@ public class CategoriesTests(TestHost host) : IClassFixture<TestHost>
         var row = await _api.CreateTransaction(new { accountId = account, date = "2026-11-02", amountCents = -100, categoryId = spare, payeeName = "Forgetful Fruit" });
         await _api.Ok(_api.Patch($"/api/transactions/{row.Id()}", new { categoryId = (Guid?)null }));
 
-        var response = await _api.Client.DeleteAsync($"/api/categories/{spare}");
+        var response = await _api.Delete($"/api/categories/{spare}");
         Assert.Equal(HttpStatusCode.NoContent, response.StatusCode);
         var payee = (await _api.Get("/api/payees?query=Forgetful")).EnumerateArray().Single();
         Assert.Equal(JsonValueKind.Null, payee.GetProperty("lastCategoryId").ValueKind);
@@ -103,7 +103,7 @@ public class CategoriesTests(TestHost host) : IClassFixture<TestHost>
     {
         var card = await _api.CreateAccount("Shell Card", group: "credit");
         var payment = await PaymentCategoryOf(card);
-        await TestApi.Problem(await _api.Client.DeleteAsync($"/api/categories/{payment}"), HttpStatusCode.Conflict);
+        await TestApi.Problem(await _api.Delete($"/api/categories/{payment}"), HttpStatusCode.Conflict);
     }
 
     [Fact]

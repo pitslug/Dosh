@@ -55,7 +55,7 @@ public sealed class TransactionQueries(AppDbContext db, ExpectedOccurrences expe
             : null;
 
         return ordered.Select((t, i) => new TransactionView(
-            t.Id, t.AccountId, t.Date, t.AmountCents, t.PayeeId, PayeeName(t.PayeeId), t.CategoryId, CategoryName(t.CategoryId),
+            t.Id, t.BudgetId, t.AccountId, t.Date, t.AmountCents, t.PayeeId, PayeeName(t.PayeeId), t.CategoryId, CategoryName(t.CategoryId),
             t.Memo, t.State, t.NeedsApproval, t.IsIncome, t.IsStartingBalance, t.TransferAccountId,
             linesByParent[t.Id].OrderBy(l => l.CreatedAt).ThenBy(l => l.Id).Select(l => new SplitView(l.Id, l.CategoryId, CategoryName(l.CategoryId), l.AmountCents, l.Memo)).ToList(),
             running[i], t.ScheduledItemId, t.ScheduledDate, ExpectedAmount(t))).ToList();

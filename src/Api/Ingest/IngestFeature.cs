@@ -26,7 +26,11 @@ public sealed class IngestFeature : IFeature
 
     public void MapEndpoints(IEndpointRouteBuilder api)
     {
-        var group = api.MapGroup("/ingest").AddEndpointFilter<ApiErrorFilter>();
+    }
+
+    public void MapBudgetEndpoints(RouteGroupBuilder budget)
+    {
+        var group = budget.MapGroup("/ingest").AddEndpointFilter<ApiErrorFilter>();
         group.MapPost("/accounts/{id:guid}/transactions", (Guid id, IngestBatch batch, Ingester ingester) => ingester.IngestAsync(id, batch));
     }
 }
