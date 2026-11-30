@@ -36,11 +36,18 @@ public static class TransactionRules
     }
 
     /// <summary>
-    /// Whether a stored top-level row waits for the person: it needs approval, or it has no category
-    /// (<see cref="StoredRowHasCategory"/>). Nothing on a tracking account does, since a tracking account has no budget.
+    /// Whether a stored top-level row waits for a category (<see cref="StoredRowHasCategory"/>). Nothing on a
+    /// tracking account does, since a tracking account has no budget.
+    /// </summary>
+    public static bool NeedsCategory(StoredCategoryFacts f) => f.Group != AccountGroup.Tracking && !StoredRowHasCategory(f);
+
+    /// <summary>
+    /// Whether a stored top-level row waits for the person: it needs approval, or it needs a category
+    /// (<see cref="NeedsCategory"/>). Nothing on a tracking account does. The register's flags and each account's
+    /// <c>attentionCount</c> both come from here (SPEC 4.2, 4.4).
     /// </summary>
     public static bool NeedsAttention(bool needsApproval, StoredCategoryFacts f) =>
-        f.Group != AccountGroup.Tracking && (needsApproval || !StoredRowHasCategory(f));
+        f.Group != AccountGroup.Tracking && (needsApproval || NeedsCategory(f));
 
     /// <summary>True when neither leg of a transfer between these accounts carries a budget effect.</summary>
     public static bool IsTransferWithoutBudgetEffect(AccountGroup leg, AccountGroup otherLeg) =>
