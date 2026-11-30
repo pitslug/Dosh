@@ -307,6 +307,13 @@ describe('fixture payees (SPEC 4.12)', () => {
     await expect(api.updatePayee(ownId, { lastCategoryId: 'no-such' })).rejects.toMatchObject({ status: 400, message: 'There is no category with id no-such.' });
   });
 
+  it('refuses a name over 200 characters in the server’s words, and takes one of exactly 200', async () => {
+    const api = home();
+    const p = await named(api, 'Evergas');
+    await expect(api.updatePayee(p.id, { name: 'x'.repeat(201) })).rejects.toMatchObject({ status: 400, message: 'name is too long: it can be at most 200 characters.' });
+    expect((await api.updatePayee(p.id, { name: 'y'.repeat(200) })).name).toBe('y'.repeat(200));
+  });
+
   it('deletes a payee nothing uses', async () => {
     const api = home();
     const unused = await named(api, 'Driftwood Picture Framers');

@@ -409,7 +409,7 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
     const showPayeeOnRows = (p: FixturePayee) => { for (const t of txns) if (t.payeeId === p.id) t.payeeName = p.name; };
     const renamePayee = (p: FixturePayee, name: string | undefined) => {
       if (!name || !name.trim()) throw new ApiError(400, 'name cannot be empty.');
-      if (name.trim().length > 100) throw new ApiError(400, 'name can be at most 100 characters.');
+      if (name.trim().length > 200) throw new ApiError(400, 'name is too long: it can be at most 200 characters.');
       const shown = name.split(' ').filter(Boolean).join(' ');
       if (shown === p.name) return;
       const row = p.names.find((n) => normName(n.name) === normName(shown));
