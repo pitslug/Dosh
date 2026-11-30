@@ -549,7 +549,7 @@ Owner, 30 November 2026: an instance can hold several budgets (an imported one, 
 
 | Method and path | Who | Body | Returns |
 |---|---|---|---|
-| GET `/budgets` | anyone signed in | | `[{ id, name, weekCountWeekday, createdAt }]`: the budgets the caller may see, by name |
+| GET `/budgets` | anyone signed in | | `[{ id, name, weekCountWeekday, createdAt, importSourceId }]`: the budgets the caller may see, by name. `importSourceId` is the id of the source budget it was imported from (4.11), or null |
 | POST `/budgets` | admin | `{ name }` | the budget, empty; 409 if the name is taken |
 | PATCH `/budgets/{id}` | admin | `{ name }` | the budget |
 | DELETE `/budgets/{id}` | admin, fresh sign-in | `{ confirmName }` | 204 |
@@ -584,6 +584,7 @@ Owner, 30 November 2026: an instance can hold several budgets (an imported one, 
 - The navigation bar shows the current budget's name; with more than one visible budget it is a menu to switch. Switching goes to the same page of the other budget (the Budget page when the current page is an account). On `/settings` the menu shows the last-opened budget and choosing one goes to its Budget page.
 - Settings, Budget section: the list of budgets the visitor can see, each with its own settings (the week-count weekday) editable in place; for an admin also create, rename, and delete with the name typed to confirm and a fresh sign-in. People: the person's panel gains "Budgets", a tick list an admin can change (adding one asks for a fresh sign-in); an admin's panel says they see every budget. The invite form gains the same tick list.
 - The mock-up (`mockups/`) gets the budget menu, the Budgets list and the tick list first; the client ports it.
+- **Changed 30 November 2026 (brief section 9):** the budget menu sits at the top of the side panel, not in the navigation bar, and opens Budget settings, Pay, the other budgets and (for an admin) New budget. A budget's own settings (name, week-count weekday, Pay, Import, Payees) are on `/b/{budgetId}/settings`; `/settings` holds People, Single sign-on and an admin-only Budgets section for creating and deleting. Category groups collapse in all three layouts, remembered per budget, display only.
 
 **Test harness changes.** `TestHost` makes a default budget and `TestApi` builds every budget-data path through one helper that adds the prefix. `WithDbAsync` takes the budget to work in and sets `CurrentBudget`; a check that rows are gone reads with `IgnoreQueryFilters` (allowed in tests only), because an unset budget reads as empty and such a check would otherwise pass without testing anything. `TestAuthHandler` can sign a request in as a named member with a real user row, chosen per request by a header that only the test host honours.
 
@@ -665,6 +666,7 @@ All under `/api/budgets/{budgetId}/import/ynab`, admin only, all POST so the tok
 - **The plan id** must have the shape of a UUID, must be one of the ids `GET /plans` returns for this token (read on every preview and apply), and the plan that comes back must carry the same id. Aliases such as `last-used` are refused. The stored `ImportSourceId` is always the id from the response.
 - A run reads two things from YNAB: `GET /plans` and `GET /plans/{id}`, the whole plan. Its flat `transactions` and `subtransactions` are joined by `transaction_id`.
 - A 401 from YNAB is "YNAB did not accept that token."; a 429 is "YNAB's hourly limit has been reached. Try again later."; anything else is "YNAB could not be reached." None repeats the provider's body.
+- **Codes the client acts on** are part of the contract, carried as `code` in the problem body: 409 `import-stopped` (the export cannot be imported; nothing to apply), 409 `plan-changed` (with the new `report`), 409 `import-busy` (another import is running) and 409 `try-again` (a database clash), the last two being safe to retry; 502 `source-unreadable` and 502 `source-too-large`, which retrying will not fix. A 502 with no code means YNAB could not be reached.
 - **Target.** The budget must be empty (no accounts, categories or transactions), or have `ImportSource = ynab` and the same `ImportSourceId`. Anything else is a 409. The check is made again inside the apply transaction.
 - **One import at a time in the instance**, held by an in-memory lock that is always released when the request ends, however it ends. A second request meanwhile is a 409. The lock assumes one running container, which is how the app is deployed.
 
@@ -719,7 +721,7 @@ The app's own words throughout: it never shows YNAB's field codes or product ter
 
 #### Web client
 
-Settings, Budget section, admin only, on a budget's row: "Import from YNAB" opens a dialog in three steps: paste the token and choose the plan; read the preview; apply. A re-run starts at the preview with the plan already known. The token field is a password field with `autocomplete="off"` and `spellcheck="false"`. The token lives only in that field: it is passed straight to the request function, never put in a query key, cached mutation state or browser storage, and the field is emptied when the dialog closes, after Apply, and on any error that is not a retry.
+On the budget's own Budget settings page (reached from the budget menu), admin only: "Import from YNAB" opens a dialog in three steps: paste the token and choose the plan; read the preview; apply. A re-run starts at the preview with the plan already known. The token field is a password field with `autocomplete="off"` and `spellcheck="false"`. The token lives only in that field: it is passed straight to the request function, never put in a query key, cached mutation state or browser storage, and the field is emptied when the dialog closes, after Apply, and on any error that is not a retry.
 
 #### To confirm at the first real run
 
@@ -785,7 +787,7 @@ Owner, 30 November 2026: saved payees need managing, from Budget settings. A pay
 | DELETE `/payees/{id}` | | 204 |
 | DELETE `/payees/{id}/names/{nameId}` | | the payee |
 
-- **Rename.** The new name is trimmed, 1 to the payee name limit. If its normalised form is unchanged (a change of case or spacing), only `Payee.Name` and that name row's `Name` change. If this payee already answers to it (renaming back), that row becomes the shown name and nothing is added. If another payee answers to it, it is a 409 whose detail says to merge instead. Otherwise a name row is added. The old name stays as an other name. No transaction row changes: rows point at the payee by id.
+- **Rename.** The new name is cleaned as an entered name is (trimmed, repeated spaces kept to one), 1 to the payee name limit. If its normalised form is unchanged (a change of case or spacing), only `Payee.Name` and that name row's `Name` change. If this payee already answers to it (renaming back), that row becomes the shown name and nothing is added. If another payee answers to it, it is a 409 whose detail says to merge instead. Otherwise a name row is added. The old name stays as an other name. No transaction row changes: rows point at the payee by id.
 - **Merge** moves every transaction and split line of the first payee to the second, moves the first payee's name rows to the second, and deletes the first, in one save. `intoId` must be another payee of the same budget. The second payee keeps its own name; it keeps its suggested category, or takes the first's if it has none. A merge cannot be undone, and the confirmation says so.
 - **Merge changes one field.** On each moved row it sets `PayeeId` and nothing else; `Revision` rises as for any change, and `ImportHash` is handled as below. It does not run bill and pay matching, so every existing link stays exactly as it is, and it is the stated exception to "code that changes a transaction's payee calls `OccurrenceMatcher.MatchAsync`". It is done as tracked updates by one method beside the hash, `TransactionWriter.MovePayeeAsync`, which the payees endpoint calls; it never goes through the draft-and-apply path.
 - **Merge and reconciled rows.** Which saved payee a row points at affects neither any balance nor any budget figure, so merge moves reconciled rows too. This is the one way a reconciled row's payee pointer changes without an unlock. Changing the payee of a reconciled row by hand is still refused; renaming a payee changes what that row shows, as it does for every row.
