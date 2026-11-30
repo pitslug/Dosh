@@ -9,12 +9,13 @@ const FUNDED_WEEKS = 6;                        // funded-ahead measure
 const DIVISOR = { week: 52, fortnight: 26, month: 12, year: 1 };
 const PERIOD_LABEL = { week: 'This week, 7 to 13 Dec', fortnight: 'This fortnight, 7 to 20 Dec', month: 'December 2026', year: '2026' };
 
-/* group: cash | credit | loan | tracking. Tracking accounts are not part of the budget. */
+/* group: cash | credit | loan | tracking. Tracking accounts are not part of the budget.
+   attention: how many transactions wait to be approved or given a category (the server's attentionCount). */
 const ACCOUNTS = [
-  { id: 'everyday', name: 'Everyday', group: 'cash', balance: 481240, hasTxns: true },
+  { id: 'everyday', name: 'Everyday', group: 'cash', balance: 481240, hasTxns: true, attention: 3 },
   { id: 'bills', name: 'Bills account', group: 'cash', balance: 295000, hasTxns: true },
   { id: 'offset', name: 'Offset', group: 'cash', balance: 2150000, hasTxns: true },
-  { id: 'card', name: 'Credit card', group: 'credit', balance: -128455, hasTxns: true },
+  { id: 'card', name: 'Credit card', group: 'credit', balance: -128455, hasTxns: true, attention: 1 },
   { id: 'mortgage', name: 'Home loan', group: 'loan', balance: -41230000, hasTxns: true, rate: '5.50', repay: '3200.00', every: 'Monthly', nextDue: '2026-12-21', offset: 'offset' },
   { id: 'super-a', name: 'Super, Alex', group: 'tracking', sub: 'Super', balance: 8420000 },
   { id: 'super-j', name: 'Super, Jordan', group: 'tracking', sub: 'Super', balance: 6175000 },
@@ -218,13 +219,16 @@ function groupTwist(g) {
 const ACCT_GROUPS = [['cash', 'Cash'], ['credit', 'Credit cards'], ['loan', 'Loans'], ['tracking', 'Tracking'], ['closed', 'Closed']];
 const acctOpen = { cash: true, credit: true, loan: true, tracking: true, closed: false };
 const PENCIL = '<svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true"><path d="M3 13l.6-2.9L11 2.7l2.3 2.3-7.4 7.4L3 13z" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/></svg>';
+/* A small dot beside an account with transactions waiting for the person. A collapsed group shows it on its heading. */
+const attText = n => `${n} transaction${n === 1 ? '' : 's'} to approve or categorise`;
+const attDot = label => `<span class="att" role="img" aria-label="${label}" title="${label}"></span>`;
 function accountsHtml(activeId) {
   const groups = ACCT_GROUPS.map(([g, label]) => {
     const list = ACCOUNTS.filter(a => g === 'closed' ? a.closed : !a.closed && a.group === g);
     if (!list.length) return '';
     const total = list.reduce((t, a) => t + a.balance, 0), open = acctOpen[g];
-    return `<button class="grp" data-grp="${g}" aria-expanded="${open}"><span>${open ? '▾' : '▸'} ${label}</span>${g === 'closed' ? '' : `<b class="${total < 0 ? 'neg' : ''}">${fmt(total)}</b>`}</button>` +
-      (open ? list.map(a => `<div class="acct${a.id === activeId ? ' on' : ''}"><a href="register.html">${esc(a.name)}</a>
+    return `<button class="grp" data-grp="${g}" aria-expanded="${open}"><span>${open ? '▾' : '▸'} ${label}${!open && list.some(a => a.attention) ? attDot('Holds transactions to approve or categorise') : ''}</span>${g === 'closed' ? '' : `<b class="${total < 0 ? 'neg' : ''}">${fmt(total)}</b>`}</button>` +
+      (open ? list.map(a => `<div class="acct${a.id === activeId ? ' on' : ''}"><a href="register.html">${esc(a.name)}</a>${a.attention ? attDot(attText(a.attention)) : ''}
         <button class="pen" data-acct-edit="${a.id}" aria-label="Edit ${esc(a.name)}">${PENCIL}</button><b class="${a.balance < 0 ? 'neg' : ''}">${fmt(a.balance)}</b></div>`).join('') : '');
   }).join('');
   return `<div class="acct-list">${budgetMenuHtml('side')}<h2>Accounts</h2>${groups}<button class="btn ghost addacct" data-acct-add="1">+ Add account</button></div>`;
