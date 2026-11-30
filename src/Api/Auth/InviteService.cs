@@ -24,12 +24,14 @@ public enum InviteOutcome
     TryAgain,
 }
 
-public sealed record InviteAccountResult(User? User, InviteOutcome Outcome);
+/// <summary><c>SessionId</c> is the session <see cref="SessionStore.Start"/> began for a created user, for the ticket.</summary>
+public sealed record InviteAccountResult(User? User, InviteOutcome Outcome, Guid? SessionId = null);
 
 /// <summary>
 /// Invites (docs/SPEC.md 4.1b): tokens, the validity check, and the one place an account is created from an invite,
 /// for both the password path and the single-sign-on <c>Join</c> path, so the two cannot drift apart. It owns the
-/// username check, the creator check, the failure mapping and <see cref="User.LastSignedInAt"/>.
+/// username check, the creator check, the failure mapping and the call to <see cref="SessionStore.Start"/> (which stores the
+/// session and sets <see cref="User.LastSignedInAt"/>) in the same save.
 /// Every date comes from the injected <see cref="TimeProvider"/> and is compared in memory, never in SQL.
 /// Nothing here logs the token, its hash or a chosen username.
 /// </summary>
@@ -128,9 +130,9 @@ public sealed class InviteService(AppDbContext db, TimeProvider time, ILogger<In
             IsAdmin = invite.IsAdmin,
             OidcIssuer = identity?.Issuer,
             OidcSubject = identity?.Subject,
-            LastSignedInAt = now,
         };
         user.SetUsername(username);
+        var sessionId = SessionStore.Start(db, user, now);
         // The invite's budgets that still exist become the new user's (docs/SPEC.md 4.10); a deleted budget took its row with it.
         var budgetIds = await BudgetIdsOfAsync(db, invite.Id, ct);
         db.Remove(invite);
@@ -156,7 +158,7 @@ public sealed class InviteService(AppDbContext db, TimeProvider time, ILogger<In
             throw;
         }
         logger.LogInformation("An invite was accepted; user {UserId} was created.", user.Id);
-        return new(user, InviteOutcome.Created);
+        return new(user, InviteOutcome.Created, sessionId);
     }
 
     /// <summary>The budgets an invite gives, in id order.</summary>

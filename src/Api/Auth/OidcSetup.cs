@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Security.Claims;
+using Budgeting.Api.Data;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.OpenIdConnect;
 using Microsoft.IdentityModel.Protocols.OpenIdConnect;
@@ -139,20 +140,30 @@ public static class OidcSetup
         {
             case OidcFlowMode.Link:
             {
-                var current = OidcFlow.FromPrincipal((await context.HttpContext.AuthenticateAsync(AuthNames.CookieScheme)).Principal);
+                // Linking re-issues the browser's current session: the same session id, no new row. The ids of the
+                // person's other rows are read before the link's stamp save and removed after it.
+                var cookie = (await context.HttpContext.AuthenticateAsync(AuthNames.CookieScheme)).Principal;
+                var current = OidcFlow.FromPrincipal(cookie);
+                var sessionId = AuthPrincipal.SessionId(cookie);
+                if (current is null || sessionId is null) { Refuse(context, mode, returnUrl, OidcRefusal.SessionMismatch); return; }
+                var others = await SessionStore.IdsOfAsync(services.GetRequiredService<AppDbContext>(), current.UserId, sessionId, ct);
                 var result = await services.GetRequiredService<OidcLinkService>()
                     .LinkAsync(new OidcLinkAttempt(OidcFlow.StartedBy(context.Properties), current, identity), ct);
                 if (result.User is null) { Refuse(context, mode, returnUrl, result.Refusal!.Value); return; }
-                principal = AuthPrincipal.Create(result.User);
+                principal = AuthPrincipal.Create(result.User, sessionId);
+                await services.GetRequiredService<SessionStore>().RemoveAsync(others);
                 break;
             }
             case OidcFlowMode.Reauth:
             {
-                var current = OidcFlow.FromPrincipal((await context.HttpContext.AuthenticateAsync(AuthNames.CookieScheme)).Principal);
+                var cookie = (await context.HttpContext.AuthenticateAsync(AuthNames.CookieScheme)).Principal;
+                var current = OidcFlow.FromPrincipal(cookie);
+                var sessionId = AuthPrincipal.SessionId(cookie);
+                if (current is null || sessionId is null) { Refuse(context, mode, returnUrl, OidcRefusal.SessionMismatch); return; }
                 var result = await services.GetRequiredService<OidcReauthService>()
                     .ConfirmAsync(new OidcReauthAttempt(OidcFlow.StartedBy(context.Properties), current, identity, AuthTime(token)), ct);
                 if (result.User is null) { Refuse(context, mode, returnUrl, result.Refusal!.Value); return; }
-                principal = AuthPrincipal.Create(result.User, result.ReauthAt);
+                principal = AuthPrincipal.Create(result.User, sessionId, result.ReauthAt);
                 break;
             }
             case OidcFlowMode.Join:
@@ -172,14 +183,14 @@ public static class OidcSetup
                     Refuse(context, mode, returnUrl, refusal);
                     return;
                 }
-                principal = AuthPrincipal.Create(result.User);
+                principal = AuthPrincipal.Create(result.User, result.SessionId);
                 break;
             }
             default:
             {
                 var result = await services.GetRequiredService<OidcAccountService>().ResolveAsync(identity, ct);
                 if (result.User is null) { Refuse(context, mode, returnUrl, result.Refusal ?? OidcRefusal.NoAccount); return; }
-                principal = AuthPrincipal.Create(result.User);
+                principal = AuthPrincipal.Create(result.User, result.SessionId);
                 break;
             }
         }

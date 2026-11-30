@@ -202,7 +202,7 @@ public static class InviteEndpoints
         {
             case InviteOutcome.Created:
                 throttle.Release(address);
-                await AuthEndpoints.SignInAsync(http, result.User!);
+                await AuthEndpoints.SignInAsync(http, result.User!, result.SessionId!.Value);
                 return Results.NoContent();
             case InviteOutcome.UsernameTaken:
                 return UsernameTaken();

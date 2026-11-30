@@ -56,6 +56,7 @@ public sealed class AuthFeature : IFeature
         services.AddTransient<IStartupFilter, ForwardedHeadersStartupFilter>();
 
         services.TryAddSingleton(TimeProvider.System);
+        services.AddSingleton<SessionStore>();
         services.AddSingleton<PasswordHasher>();
         services.AddSingleton(_ => new PasswordHashingGate());
         services.AddSingleton<LoginThrottle>();
