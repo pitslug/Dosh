@@ -30,7 +30,13 @@ Copied from `docs/BRIEF.md` section 12. If the two differ, the brief wins and th
 - Budget data is read and written only inside one budget: every query is confined by the current-budget filter, which returns nothing when no budget is set, and every id taken from a request is loaded through that filter before it is used or stored. (An instance holds several budgets and people see only the ones an admin gave them, `docs/SPEC.md` 4.10.)
 - No minimal-API handler binds `budgetId`; budget-scoped code reads `CurrentBudget`, because binding runs before `BudgetAccessFilter`.
 - A budget someone may not see answers exactly as one that does not exist. (Otherwise a member could learn which budgets exist.)
-- Deleting a budget needs an admin, a fresh sign-in and the budget's name typed. It is the only operation that removes reconciled rows without an unlock, imported rows without tombstones, and accounts with history.
+- Deleting a budget needs an admin, a fresh sign-in and the budget's name typed. It is the only operation that removes reconciled rows without an unlock or accounts with history.
+- A row waiting for approval is always Uncleared: approving is clearing.
+- Fields only an importer may set (state, approval, a leg on a tracking account) are parameters of an internal method, never part of the ingest HTTP body.
+- An outside id used in a URL path must match a fixed shape and come from the provider's own listing. Amounts from outside are bounded before they are saved, because the engine's arithmetic is checked.
+- A writer that decides on an earlier read writes with the `Revision` it read; it never reloads a row and saves it.
+- The rules for what a transaction may be live in one pure function (`TransactionShape.Check`), used by every write path and by the import planner.
+- Ids the app generates never enter a hash that is compared across requests.
 - A token for another service that is pasted in for one job (the YNAB import) is never stored, logged, returned or put in a URL. (`docs/SPEC.md` 4.11.)
 - A bill's Needed for a month is worked out from where things stood when the month began: the carry-over and the occurrences settled by transactions dated before the month's first day. Nothing done during the month may change that month's figure. (`docs/SPEC.md` 2.2.)
 - A scheduled bill or pay has a stored start date; nothing before it is expected or owed. (Recurrence patterns run backwards without limit.)
@@ -61,7 +67,7 @@ Copied from `docs/BRIEF.md` section 12. If the two differ, the brief wins and th
 - A sign-in scheme that depends on configuration is registered inside `Configure<AuthenticationOptions>`, not at registration time; an unconfigured OIDC handler breaks every request.
 - A minimal-API handler taking only `HttpContext` and returning `Task<IResult>` must be cast to `Delegate` in `Map*`, or its result is dropped.
 - Problem-details bodies carry a per-request `traceId`; tests comparing two error bodies remove it first.
-- Every write operation in the API ends in exactly one `SaveChanges`, so related rows (transfer legs, split lines, tombstones, a whole ingest batch) land together. Rules throw `ApiProblem` before anything is saved.
+- Every write operation in the API ends in exactly one `SaveChanges`, so related rows (transfer legs, split lines, tombstones, a whole ingest batch) land together. Rules throw `ApiProblem` before anything is saved. The one exception is applying an import (`ImportWriter`), which may save more than once inside a single database transaction.
 - Test classes share one `TestHost` through `IClassFixture`, so the database is shared within a class: give each test its own accounts and names, and never assert global counts.
 - On sqlite, sort `DateTimeOffset` in memory, never in SQL.
 - Request bodies where a field may be cleared to null use `PatchBody<T>` and check `Has("field")`.
@@ -115,4 +121,14 @@ Copied from `docs/BRIEF.md` section 12. If the two differ, the brief wins and th
 - A request held for a fresh sign-in (`useGuarded`) is dropped as soon as the form it came from is edited or cancelled, so Confirm only ever resends what the form shows. `FreshProof` is its own form and is never nested in another.
 - In fixtures mode a full page load resets every fixture change (they live in memory). A new fixture-only string or storage key goes into `MARKERS` in `src/web/scripts/check-no-fixtures.mjs`.
 - The web client never keeps a password or the client secret anywhere but the form and empties the field after every request. A request refused for want of a fresh sign-in is held in memory only and resent through `useFreshSignIn` and `FreshProof`.
+- Budget data (the thirteen `IBudgetOwned` entities) is reached only under `/api/budgets/{budgetId}`. Features map it in `MapBudgetEndpoints`, and code never assigns `BudgetId`: the save override stamps it.
+- `IgnoreQueryFilters` and raw SQL never appear in `src/Api` outside `Data/Migrations`. `ExecuteDelete` appears only in `BudgetRemoval`, `ExecuteUpdate` only on sign-in settings. `BudgetFilterSourceTests` enforces this.
+- A new budget-data endpoint needs a case in `IsolationSweepTests.Cases`. A new budget-data entity is added in the same change to `BudgetRemoval` (its `Deletes` list and its statements), the migration's table list, the deletion test and the Postgres migration test.
+- Tests write budget paths as `/api/<root>/...` through `TestApi`, which adds the budget prefix; `ForBudget(id)` reaches another budget. A check that rows are gone reads with `IgnoreQueryFilters`, never a filtered query, which would pass on an unset budget.
+- A test needing a real member, or a fresh sign-in, under the test sign-in adds a user row (`BudgetKit.AddUserAsync`) and sends `TestHost.UserHeader`. The fixed test admin has no user row.
+- A race between two requests that both go through endpoints is interleaved with `TestHost.Interceptors` (a `SaveChangesInterceptor` that runs the other request's effect once).
+- Code below `BudgetAccessFilter` that finds the current budget's row gone throws `ApiProblem.BudgetNotFound()`, so the client gets the same `budget_not_found` 404 as from the filter.
+- Outside `Budgeting.Api.Budgets`, refer to the `Budget` entity through an alias; plain `Budget` resolves to the `Budgeting.Api.Budget` namespace.
+- Every query key the budget page reads starts with `keys.budgetAll`, so one budget refresh refreshes them all. On phone-width screens the budget page shows the Board through `effectiveLayout` without changing the stored choice.
+- To try a worktree's web changes in the browser, run its own dev server from the worktree's `src/web`; the `.claude/launch.json` entries run from the main checkout.
 - Follow-ups file: `TODO.md`; closed items file: None; history file: None
