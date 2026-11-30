@@ -146,6 +146,7 @@ public sealed class AccountService(AppDbContext db, TimeProvider time)
     private async Task<Dictionary<Guid, AccountView>> ViewsAsync(IReadOnlyCollection<Account> accounts)
     {
         var totals = await AccountBalances.ForAccountsAsync(db, accounts);
+        var attention = await AccountAttention.ForAccountsAsync(db);
         var lastReconciled = (await db.Set<Reconciliation>().ToListAsync())
             .GroupBy(r => r.AccountId)
             .ToDictionary(g => g.Key, g => g.Max(r => r.At));
@@ -169,7 +170,7 @@ public sealed class AccountService(AppDbContext db, TimeProvider time)
                 : null;
             return new AccountView(
                 a.Id, a.BudgetId, a.Name, a.Group, a.TrackingKind, total.BalanceCents, total.ClearedBalanceCents, a.IsClosed, total.HasTransactions,
-                a.PaymentCategoryId, lastReconciled.TryGetValue(a.Id, out var at) ? at : null, loan);
+                attention.GetValueOrDefault(a.Id), a.PaymentCategoryId, lastReconciled.TryGetValue(a.Id, out var at) ? at : null, loan);
         });
     }
 

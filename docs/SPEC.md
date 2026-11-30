@@ -391,11 +391,13 @@ Owner, 30 November 2026: "would be cool to be able to add an icon for the SSO to
 
 | Method and path | Body | Returns |
 |---|---|---|
-| GET `/accounts` | | `[{ id, name, group, trackingKind, balanceCents, clearedBalanceCents, isClosed, hasTransactions, paymentCategoryId, lastReconciledAt, loan: { rateBasisPoints, repaymentCents, frequency, nextDue, offsetAccountId } \| null }]` |
+| GET `/accounts` | | `[{ id, name, group, trackingKind, balanceCents, clearedBalanceCents, isClosed, hasTransactions, attentionCount, paymentCategoryId, lastReconciledAt, loan: { rateBasisPoints, repaymentCents, frequency, nextDue, offsetAccountId } \| null }]` |
 | POST `/accounts` | `{ name, group, trackingKind?, openingCents, asAt, loan? }` | the account; creates the starting transaction or first valuation, and the payment category for a card or loan |
 | PATCH `/accounts/{id}` | `{ name?, group?, trackingKind?, loan?, rateFrom? }` | the account |
 | POST `/accounts/{id}/close`, `/reopen` | | the account |
 | POST `/accounts/{id}/reconcile` | `{ bankBalanceCents, addBalancingTransaction }` | `{ reconciled, differenceCents, lockedCount }`. If the cleared balance equals the bank balance, every Cleared transaction becomes Reconciled. If not and `addBalancingTransaction` is true, a cleared balancing transaction for the difference is created first. Otherwise nothing changes and the difference is returned. |
+
+`attentionCount` is the number of the account's transactions waiting for approval or with no category in the sense of section 3 (a split counts once, by its parent; a row with both reasons counts once); it is always 0 on a tracking account.
 
 ### 4.3 Categories, needs and scheduled items
 
