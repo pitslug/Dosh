@@ -183,6 +183,8 @@ EF Core entities, one folder per feature under `src/Api`. Ids are `Guid`. Money 
 | `Valuation` | AccountId, Date, AmountCents |
 | `Reconciliation` | AccountId, At, BalanceCents |
 | `Setting` | Key (unique), Value |
+| `Session` | UserId (cascade, indexed), CreatedAt. One row per signed-in session; not budget data (4.1d) |
+| `AdminRoster` | Id is an `int`, always 1; Revision (concurrency token). One seeded row that serialises changes taking an administrator away; not budget data (4.1d) |
 
 Rules enforced in the API, each with a test:
 
@@ -211,27 +213,30 @@ JSON, camelCase, enums as camelCase strings. Money is integer cents in fields en
 | GET `/auth/config` | | `{ appName, passwordEnabled, oidcEnabled, oidcLabel, needsSetup }` |
 | POST `/auth/setup` | `{ username, displayName, password }` | 204; only while no user exists and password sign-in is enabled; creates the first admin and signs in |
 | POST `/auth/login` | `{ username, password }` | 204 and a cookie; 401 on failure with the same message whatever the cause |
-| POST `/auth/logout` | | 204 |
+| POST `/auth/logout` | | 204; removes this session's row and clears the cookie (4.1d) |
+| POST `/auth/logout/everywhere` | | 204; signed in only; ends every session of the signed-in user, this one included (4.1d) |
 | GET `/auth/me` | | `{ id, username, displayName, isAdmin }` or 401 |
 | GET `/auth/oidc/start?returnUrl=` | | redirect to the provider |
 | GET `/users` (admin) | | `[{ id, username, displayName, isAdmin, isDisabled, hasPassword, hasOidc }]` |
 | POST `/users` (admin) | `{ username, displayName, password?, isAdmin }` | the user |
-| PATCH `/users/{id}` (admin) | `{ displayName?, isAdmin?, isDisabled?, password? }` | the user; the last enabled admin cannot be demoted or disabled |
+| PATCH `/users/{id}` (admin) | `{ displayName?, isAdmin?, isDisabled?, password? }` | the user; the last enabled admin cannot be demoted or disabled, and of two such changes made at once one is refused 409 (4.1d) |
 
 Rules:
 
-- Cookie session: HttpOnly, SameSite=Lax, Secure when the request is HTTPS, 30 days sliding. The default authorisation policy is "an authenticated user", not tied to a named scheme. An unauthenticated `/api` call gets 401 and an authenticated but forbidden one 403; neither redirects.
+- Cookie session: HttpOnly, SameSite=Lax, Secure when the request is HTTPS (not forced: a decision, 4.1d), 30 days sliding and never more than 90 days from sign-in. Each session is also a `Session` row on the server; the cookie works only while that row exists, the user's session stamp matches and the user is enabled (4.1d). The default authorisation policy is "an authenticated user", not tied to a named scheme. An unauthenticated `/api` call gets 401 and an authenticated but forbidden one 403; neither redirects.
 - Passwords: Argon2id, per-user salt, parameters stored with the hash, minimum 10 characters. Failure responses and timing do not reveal whether the username exists.
 - Throttling: an attempt is reserved against its limits before any database or hashing work, so parallel requests cannot outrun the limit. Limits are per (username, client address) and per client address, so a stranger cannot lock a user out from elsewhere. Password hashing runs under a concurrency cap and answers 429 when saturated, since each hash holds about 19 MiB.
-- Changing or resetting a password, or disabling a user, ends that user's existing sessions.
-- A refused OIDC sign-in redirects to `/login?error=<code>` with one of `oidc_no_account`, `oidc_disabled`, `oidc_failed`, `oidc_setup_required`. The sign-in page shows a message for each.
+- Changing or resetting a password, or disabling a user, ends that user's existing sessions. Signing out deletes this session's row, so a copied cookie stops working too; Sign out everywhere ends every session of the person (4.1d).
+- A refused OIDC sign-in redirects to `/login?error=<code>` with one of `oidc_no_account`, `oidc_disabled`, `oidc_failed`, `oidc_setup_required`, `oidc_needs_https` (4.1d). The sign-in page shows a message for each.
 - OIDC: standard code flow with PKCE against `OIDC_ISSUER`. A user is identified by the pair (issuer, `sub`) and by nothing else: never link or match on username or email. No provider is named or special-cased.
 - Who gets an account. `OIDC_AUTO_CREATE` defaults to **false**: an unknown OIDC identity is refused with a clear message. When true, any identity the issuer accepts gets a non-admin account, so it is only safe when the provider itself limits who can use this client.
 - First user. Whichever way it happens, creating the first user is one database transaction that also inserts the unique `Setting` key `setup_complete`; a second concurrent attempt fails on that key. With password sign-in enabled the first user comes from `/auth/setup`. When password sign-in is disabled and there are no users, the first successful OIDC sign-in becomes the admin under the same guard, whatever `OIDC_AUTO_CREATE` says. When password sign-in is enabled and there are no users, OIDC sign-in is refused until `/auth/setup` has created the first user, so a stranger at the provider cannot claim the instance before its owner does.
 - The OIDC callback path is `/signin-oidc`, outside `/api`, because the provider may post to it as a form and the request guard would reject that under `/api`.
 - `returnUrl` is honoured only if it starts with a single `/` and its second character is neither `/` nor `\`; anything else becomes `/`.
-- Forwarded headers are honoured only from the proxies in `TRUSTED_PROXIES` (comma-separated addresses or CIDR ranges; default: loopback and the private IPv4 ranges).
-- Settings are read through options when a request needs them, not captured while services are being registered, so the test host can supply them.
+- Forwarded headers are honoured only from the proxies in `TRUSTED_PROXIES` (comma-separated addresses or CIDR ranges; default: loopback, the private IPv4 ranges and the IPv6 unique local range `fc00::/7`). A malformed value stops start-up; an unset one is a warning at start-up; forwarded headers from an untrusted address are logged (4.1d).
+- A single-sign-on round trip is never started on a request the server sees as plain HTTP, except to a loopback host (4.1d).
+- Settings are read through options when a request needs them, not captured while services are being registered, so the test host can supply them. The forwarded-headers options are the exception: they are built at start-up so a bad `TRUSTED_PROXIES` stops it (4.1d).
+- Start-up fails when the effective settings leave no way to sign in: password sign-in off and single sign-on not set up (4.1d).
 
 ### 4.1a Sign-in settings in the app
 
@@ -247,15 +252,15 @@ Owner, 30 November 2026: users and single sign-on are set up in the app's admin 
 |---|---|---|
 | GET `/auth/settings` | | `{ passwordEnabled: V<bool>, oidc: { issuer: V<string>, clientId: V<string>, scopes: V<string>, label: V<string>, autoCreate: V<bool>, secretSet: bool, secretFromEnvironment: bool, callbackUrl } }` where `V<T>` is `{ value, fromEnvironment }` |
 | PUT `/auth/settings` | any of `passwordEnabled`, `oidc.issuer`, `oidc.clientId`, `oidc.clientSecret`, `oidc.scopes`, `oidc.label`, `oidc.autoCreate` | as GET; 409 for a field set by the environment |
-| POST `/auth/settings/test` | `{ issuer }` | `{ ok, detail }`: fetches the issuer's discovery document |
+| POST `/auth/settings/test` | `{ issuer }` | `{ ok, detail }`: fetches the issuer's discovery document; 429 past its own limit (4.1d) |
 
 Rules:
 
 - **The issuer is pinned.** The discovery document's `issuer` must equal the configured issuer exactly; this is checked when settings are saved, by the test call, and at every discovery refresh. A token is accepted only if its `iss` equals the configured issuer. (Otherwise a provider someone controls could publish the real provider's issuer string and sign tokens for any linked user.) This applies however the issuer was configured, environment included.
 - **Changing the issuer clears the stored client secret** unless the same request supplies a new one, so the old secret is never sent to a new host.
 - **Sensitive changes need a fresh sign-in.** Changing the issuer, client id, secret, `passwordEnabled` or `autoCreate`; connecting or disconnecting single sign-on; and in user management creating a user, setting anyone's password, granting admin or re-enabling a user (`POST /users` and `PATCH /users/{id}` take `currentPassword` for this) require the password to be re-entered in the same request (`currentPassword`), or for an account with no password a single-sign-on round trip that asks the provider to re-authenticate (`max_age=0`). That round trip re-issues the session with a server-set `reauth_at` claim taken from the validated ID token's `auth_time`; the settings request checks that claim is no more than five minutes old and trusts nothing the client sends about it. `GET /auth/oidc/reauth/start?returnUrl=` begins it. Connecting single sign-on needs the same proof before it starts (see below); the link round trip is also made with `max_age=0`, and no password is ever sent on a GET. A stolen session cookie alone cannot change who the app trusts.
-- **Changes take effect without a restart.** The OIDC scheme is added, reconfigured or removed at run time and its cached options and discovery document are dropped. Each saved change bumps a settings version; the version is carried in the protected sign-in state and a callback started under an older version is refused.
-- **Outbound requests.** The issuer must be an absolute `https` URL (plain `http` only for a loopback host). Private network addresses are allowed, since a self-hosted provider usually lives on the same network. Link-local, cloud metadata and unspecified addresses are refused, and the rule is checked against the address actually connected to, not just the name, for the test call, the discovery fetch, the key set and the token endpoint. The test call fetches only `<issuer>/.well-known/openid-configuration`, with a short timeout and a size limit, follows no redirect to another host, and returns a fixed summary, never the response body or an exception message.
+- **Changes take effect without a restart.** The OIDC scheme is added, reconfigured or removed at run time and its cached options and discovery document are dropped. Each saved change bumps a settings version; the version is carried in the protected sign-in state and a callback started under an older version is refused. The callback compares it with the version stored in the database as well as the one in memory, so a callback arriving between a save's commit and the reload is refused too (4.1d).
+- **Outbound requests.** The issuer must be an absolute `https` URL (plain `http` only for a loopback host). Private network addresses are allowed, since a self-hosted provider usually lives on the same network. Link-local, cloud metadata and unspecified addresses are refused, and the rule is checked against the address actually connected to, not just the name, for the test call, the discovery fetch, the key set and the token endpoint. The test call fetches only `<issuer>/.well-known/openid-configuration`, with a short timeout and a size limit, follows no redirect to another host, and returns a fixed summary, never the response body or an exception message. It is limited to 10 calls per 15 minutes for the whole instance, in a throttle of its own, because it can tell whether a private host and port answer. The handler's own fetches (discovery, key set, token) are capped at 256 KB with a 10 second timeout (4.1d).
 - **No lock-out.** All of these read the effective value, environment first.
   - Password sign-in cannot be turned off unless single sign-on is configured, the signing keys are being kept in `DATA_DIR` (not the temporary fallback), and the admin making the change has a link under the current issuer.
   - While password sign-in is off, the issuer, client id and secret cannot be changed or cleared. Turn password sign-in on first.
@@ -277,11 +282,12 @@ Rules:
 
 - `GET /auth/settings` returns `{ passwordEnabled: V<bool>, oidc: { issuer: V<string|null>, clientId: V<string|null>, scopes: V<string>, label: V<string>, autoCreate: V<bool>, secretSet, secretFromEnvironment, callbackUrl, linkedUsers }, keysInDataDir, warnings: [string] }`.
 - `PUT /auth/settings` takes `{ currentPassword?, passwordEnabled?, oidc?: { issuer?, clientId?, clientSecret?, scopes?, label?, autoCreate? } }`. A missing field is left alone; `null` or an empty string clears the app's value so the default applies. 200 returns the GET shape; 400 a bad value or a failed discovery check; 403 a fresh sign-in is needed, with `freshSignIn: "password" | "oidc"` in the problem body; 409 the field is set by the environment or a no-lock-out rule refused it; 429 throttled or busy.
-- `POST /auth/settings/test` with `{ issuer }` always returns 200 `{ ok, detail }` with a fixed `detail`.
+- `POST /auth/settings/test` with `{ issuer }` returns 200 `{ ok, detail }` with a fixed `detail`, or 429 without making any request once the instance has made 10 test calls in 15 minutes (`ProbeThrottle`, 4.1d).
+- `GET /auth/settings` adds the plain-HTTP warning of 4.1d to `warnings` when the request is plain HTTP and not to a loopback host.
 - `GET /auth/oidc/reauth/start?returnUrl=` redirects to the provider with `max_age=0`; 404 if single sign-on is not set up, 409 if the user has no link under the current issuer.
 - `POST /auth/oidc/unlink` with `{ currentPassword? }` returns 204 and ends the user's other sessions.
 - The provider returns the browser to `/signin-oidc` with a GET (`response_mode=query`), so the session cookie is present for link mode.
-- A refused sign-in goes to `/login?error=<code>`; a refused link or re-authentication goes back to `returnUrl` with `error=<code>`. Codes: `oidc_no_account`, `oidc_disabled`, `oidc_failed`, `oidc_setup_required`, `oidc_settings_changed`, `oidc_link_in_use`, `oidc_session_mismatch`, `oidc_reauth_mismatch`, `oidc_reauth_not_fresh`.
+- A refused sign-in goes to `/login?error=<code>`; a refused link or re-authentication goes back to `returnUrl` with `error=<code>`. Codes: `oidc_no_account`, `oidc_disabled`, `oidc_failed`, `oidc_setup_required`, `oidc_settings_changed`, `oidc_link_in_use`, `oidc_session_mismatch`, `oidc_reauth_mismatch`, `oidc_reauth_not_fresh`, `oidc_needs_https` (4.1d; also the `code` of the 409 from the two JSON starts).
 
 **Changing the issuer** does not delete existing links, but they stop matching. Before saving, the page says how many users are linked. On saving, the sessions of users whose only way in was the old link are ended.
 
@@ -300,7 +306,7 @@ Owner, 30 November 2026: Settings becomes a page with three sections (Budget, Pe
 - The token is 32 random bytes from the system's cryptographic generator, given to the admin once as base64url. Only its SHA-256 hash is stored. The token is never logged and is never returned again, so a lost link is replaced, not shown.
 - An invite lasts 7 days from creation or renewal. An expired invite stays listed (so the admin sees it lapsed) until cancelled or renewed; it can never be accepted, but it can be renewed.
 - Every date here comes from the injected `TimeProvider`. Expiry is compared in memory after the row is loaded, the invite list is sorted in memory, and no `DateTimeOffset` is compared or sorted in SQL (sqlite cannot).
-- `LastSignedInAt` is set when a new session is issued by: first-run set-up, a password sign-in, a single-sign-on sign-in, and accepting an invite. It is not changed by a link, a re-authentication, an unlink, or a password change that re-issues the current session, so it is set at those four call sites and not inside the shared `SignInAsync` helper. A refused sign-in (a disabled user) does not set it. For a password sign-in it rides on the save that already stores a re-hash.
+- `LastSignedInAt` is set when a new session is issued by: first-run set-up, a password sign-in, a single-sign-on sign-in, and accepting an invite. It is set only by `SessionStore.Start` (4.1d), which those four call before their one save and which also stores the `Session` row, to the same value as the row's `CreatedAt`. It is not changed by a link, a re-authentication, an unlink, or a password change that re-issues the current session: a re-issue keeps the session and calls nothing that sets it. A refused sign-in (a disabled user) does not set it. For a password sign-in it rides on the save that already stores a re-hash.
 
 **Endpoints.**
 
@@ -324,14 +330,14 @@ Owner, 30 November 2026: Settings becomes a page with three sections (Budget, Pe
 - **The token never travels in a URL the server sees.** The link the admin copies is `<site>/join#<token>`: the part after `#` is not sent to the server or a reverse proxy, so it does not reach access logs. No endpoint takes a token in its path or query string. The three anonymous endpoints are POST so a link-preview robot that fetches the address can neither probe nor consume an invite.
 - **Creating or renewing an invite needs a fresh sign-in** (`FreshSignIn.RequireAsync`, as creating a user does): it is a new way in, and may be a new administrator. Cancelling does not; it only takes away. The existing `POST /users` with a temporary password stays.
 - **Details settled while building.** Renewing an invite makes the admin who renewed it its creator, since they hold the only live link. `PATCH /auth/me` ends other sessions only when the password changed. `oidc/start` checks the invite before it says single sign-on is not set up, so a bad token always gets the one 404, and refuses a username already in use (409) before the round trip as well as after. A token longer than 200 characters is refused unhashed. The invite throttle allows 5 invalid tokens per address in 15 minutes. After a successful `Join` the browser lands on `/join` signed in, and the page sends it on to `/budget`. The new codes `invite_invalid` and `invite_username_taken` join the list in 4.1a.
-- **An invite is only as good as the admin who made it.** Accepting, by password or by `Join`, checks in the same unit of work that the user `CreatedByUserId` still exists, is an administrator and is not disabled; otherwise the invite answers as an invalid one. Demoting or disabling an administrator (`PATCH /users/{id}`) deletes every invite they created in the same `SaveChanges`. So a link kept by someone who has since lost their rights is dead both ways.
+- **An invite is only as good as the admin who made it.** Accepting, by password or by `Join`, checks in the same unit of work that the user `CreatedByUserId` still exists, is an administrator and is not disabled; otherwise the invite answers as an invalid one. Demoting or disabling an administrator (`PATCH /users/{id}`) deletes every invite they created in the same `SaveChanges`, which also raises the administrator roster's revision (`AdminRosterGuard.HoldAsync`, 4.1d). So a link kept by someone who has since lost their rights is dead both ways.
 - **One refusal for every bad token.** Unknown, expired, already used, cancelled, and made by someone no longer an enabled administrator all answer 404 with the same title and detail ("This invite link is not valid. Ask for a new one."), from `lookup`, `accept` and `oidc/start` alike, so nothing tells a guesser which case it was. Tokens are found by hash lookup; no secret is compared in a timing-sensitive way. `lookup` therefore names nobody: the page does not say who sent the invite.
 - **Rate limit, apart from sign-in.** The three anonymous endpoints reserve an attempt before doing any work, in a throttle of their own (a second instance of the `LoginThrottle` logic, registered as its own service) keyed on the client address only (`ClientAddress.Of`). It shares no counter with password sign-in or fresh sign-in, so invite traffic can never lock anyone out of signing in, and its key can never collide with a username. A valid token releases the reservation; an invalid one keeps it. A limited request is 429 with the sign-in wording. A 256-bit token cannot be guessed, so this limit is there to bound load.
 - **A signed-in browser must sign out first.** `accept` and `oidc/start` answer 409 ("Sign out first, then open the invite link again.") when the request carries a valid session, so an invite never quietly replaces a session. `lookup` still answers, so the page can say so. A stale or invalid cookie counts as not signed in.
 - **Username and name.** The invited person chooses a username; `suggestedUsername` is `UsernameRules.Sanitise(displayName)` with `-2`, `-3` appended until free, or `user` if nothing survives. `username` is required on `accept` and `oidc/start` and is checked with `UsernameRules.ValidateUsername`. `displayName`, if sent, replaces the invite's and is checked with `UsernameRules.ValidateDisplayName`. A username already in use is 409 and the invite is not consumed.
 - **Order of work on `accept`:** reserve the attempt; refuse a signed-in browser; find the invite by hash and check it (expiry, creator); validate the username, name and password; refuse if password sign-in is off (400); hash the password through `PasswordHashingGate.TryRunAsync` (a busy gate releases the reservation and answers 429, consuming nothing); then the transaction. An invalid token never costs a hash.
 - **Accepting is one `SaveChanges` that consumes the invite.** The tracked `Invite` is removed and the `User` added in the same `SaveChanges`. `TokenHash` and `ExpiresAt` are concurrency tokens, so the delete is issued with them in its `WHERE` and a row count of zero throws `DbUpdateConcurrencyException`, rolling the insert back: two requests racing on one link, or an accept racing a renew or a cancel, create at most one user and never an account from a dead link. `ExecuteDelete` is not used. Mapping: `DbUpdateConcurrencyException` is the one 404 (or `invite_invalid` on a round trip); any other `DbUpdateException` clears the change tracker and looks again, answering 409 username in use (`invite_username_taken`) if the username is now taken, or `oidc_link_in_use` if the identity is now held, and in both of those the invite is still there to use. Renew and cancel map a concurrency failure to 404, never 500.
-- **The new user** has the chosen username, the name, the invite's `IsAdmin`, `LastSignedInAt` now, and is signed in. One service creates accounts for both invite paths (password and `Join`), owning the username check, the creator check, the failure mapping and `LastSignedInAt`, so the two paths cannot drift apart.
+- **The new user** has the chosen username, the name, the invite's `IsAdmin`, `LastSignedInAt` now, and is signed in. One service creates accounts for both invite paths (password and `Join`), owning the username check, the creator check, the failure mapping and the call to `SessionStore.Start` (which stores the session and sets `LastSignedInAt`, 4.1d) in the same save, so the two paths cannot drift apart.
 - **Accepting with single sign-on** is a fourth round-trip mode, `Join`, beside `SignIn`, `Link` and `Reauth` (4.1a):
   - `oidc/start` is refused 404 (not set up) unless single sign-on is enabled. After the reservation, the signed-in check and the invite check, it validates the username and name, then starts a round trip with `max_age=0` whose protected state carries the mode, the settings version, the invite id, the token hash, the username and the name. It returns the provider address as `{ url }`, with return address `/join`.
   - On return the handler checks, in this order and before creating anything: the state's settings version is current (else `oidc_settings_changed`); the browser carries no valid session (else `oidc_session_mismatch`, and that session is left as it was); the identity's issuer equals the configured issuer and the token passed validation (else `oidc_failed`); no user, enabled or disabled, already has this (issuer, subject) (else `oidc_link_in_use`: someone who already has an account signs in normally and must not consume an invite, and a disabled person cannot come back by invite); the invite with that id and token hash still exists, has not expired and its creator is still an enabled administrator (else `invite_invalid`); the username is still free (else `invite_username_taken`).
@@ -350,7 +356,7 @@ Owner, 30 November 2026: Settings becomes a page with three sections (Budget, Pe
 - `/join` reads the token from the fragment once, then removes it from the address with `history.replaceState` before making any request, so it does not stay in browser history. The token is held in memory only. A signed-in visitor is told to sign out first. After a successful `accept` or a `Join` round trip the page goes on to `/budget`. `/join?error=<code>` shows the words for that code and says to open the invite link again.
 - People is a table (Name with username, Role, Password, Single sign-on, Last signed in, Status) with the selected person in a panel on the right; invited people are rows in the same table. A member sees only their own panel, headed "Your account".
 - Where the mock-up differs and this section wins: the invite link is `/join#<token>`, not a path; the link and its Copy button appear only straight after creating or renewing, and an invited row offers "Make a new link" and "Cancel invite" (no "copy it again later"); the landing page does not name who sent the invite and its dead-link page is generic; the landing page always has a username field, filled with `suggestedUsername`, and a name field filled with the invite's name, whichever way the person signs in.
-- "Last signed in" is the start of the person's latest session, and sessions last up to 30 days, so the column heading has the hint "when they last signed in, not when they last used it".
+- "Last signed in" is the start of the person's latest session, and a session slides over 30 days of use up to 90 days in all (4.1d), so the column heading has the hint "when they last signed in, not when they last used it".
 - Single sign-on is the four guided steps of the mock-up over the existing 4.1a endpoints; no server change.
 - The rules of section 5 hold: a refused request shows the server's `detail`; the client keeps no password or client secret outside the form and empties the field after every request; a request refused for want of a fresh sign-in is held in memory only and resent through `useFreshSignIn`. The invite token is held the same way and is never written to any browser storage.
 - Dates in "Last signed in" are formatted on the client from the server's UTC value; the client works out nothing else.
@@ -386,6 +392,148 @@ Owner, 30 November 2026: "would be cool to be able to add an icon for the SSO to
 **Web client.** The single sign-on button on `/login`, on `/join` and on Connect in Settings shows the icon (20 px, `alt=""`, since the label beside it already names the button) before its label; with no icon the button is as it was. In Settings, step 1 and the summary of Single sign-on have "Button icon": a file picker limited to those kinds, a preview on a button like the real one, and Remove. The client checks nothing beyond offering those kinds; a refused upload shows the server's `detail`.
 
 **Tests required (API).** Each kind is accepted and served back byte for byte with its own content type; a file with a wrong extension or header is typed by its bytes; a text file, an HTML file and an SVG whose root is not `svg` are refused; one byte over the limit is 413; the icon response carries the three headers; a member cannot upload or remove; the anonymous GET needs no session and is 404 with no icon; `oidcIconUrl` changes when the image changes and is null after removal; replacing leaves one row.
+
+### 4.1d Sign-in hardening before internet exposure
+
+Owner, 1 December 2026: the sign-in follow-ups in `TODO.md` are closed before the app is reachable from the internet, with the defaults recorded under "Decisions" below. This section adds to 4.1 to 4.1c; where it changes a rule stated there, that section has been edited to match and points here. No identity provider is named or special-cased anywhere in this work.
+
+**Data.**
+
+| Entity | Fields |
+|---|---|
+| `Session` (table `Sessions`) | Id (Guid), UserId (foreign key to `Users`, cascade delete, indexed), CreatedAt (UTC) |
+| `AdminRoster` (table `AdminRoster`) | Id (int, always 1), Revision (int, concurrency token). Exactly one row, seeded with `Id = 1, Revision = 0` |
+
+- Neither is budget data: no `BudgetId`, no current-budget filter, nothing for `BudgetRemoval`, `IsolationSweepTests` or the budget deletion test. `AdminRoster` is the one entity whose id is not a `Guid`, because there is only ever one row.
+- One migration, `SessionsAndAdminRoster`: the two tables and the seed row. No existing table changes. It is built first and on its own (see "Build order"); `MigrationTests` and the Postgres migration test cover it.
+- `Session.CreatedAt` comes from the injected `TimeProvider`, cut to whole microseconds where it is made (`Timestamps.ToMicroseconds`), and is compared in memory only, never in SQL (sqlite cannot).
+
+#### Server-side sessions
+
+**The exposure.** Today a session is only the encrypted cookie plus the user's session stamp. Signing out clears the browser's copy, but a copied cookie keeps working, and because expiry slides with no absolute limit it works for as long as someone keeps using it.
+
+**The rule.** A session works only while its `Session` row exists, its user's session stamp matches and the user is enabled. Signing out deletes the row. The session stamp stays the "end every session" switch (`User.EndAllSessions()`, unchanged, called in the same save as the credential change it goes with); the row is the "end this one session" switch.
+
+- **The ticket.** `AuthPrincipal.Create` gains the session id: the principal carries one new claim, `session_id` (the `Session.Id`), beside the existing `session_stamp` and, after a re-authentication, `reauth_at`. Nothing else is added to the cookie.
+- **Checking a session.** `CookieSetup.ValidateSessionAsync` reads `session_id`, the user id and the stamp from the principal. A principal with no `session_id` is rejected without a query. Otherwise it makes one query: the `Session` row with that id joined to its `User`, with no tracking. It rejects (and clears the cookie, as today) unless the row exists, belongs to that user, the user is not disabled, the ticket's stamp equals `User.SessionStamp` ordinally, and the time now minus `Session.CreatedAt` is less than `SessionRules.MaxAge` (90 days), compared in memory. The principal it puts back carries `session_id` and `reauth_at` from the old one, so a sliding renewal of the cookie keeps both.
+- **Lifetimes.** The cookie still slides over 30 days (`CookieSetup.Lifetime`); a session also ends 90 days after its `CreatedAt` however much it is used (`SessionRules.MaxAge`). A person signs in again at most once every 90 days.
+- **Starting a session.** Every new session goes through `SessionStore.Start(db, user, now)`, called before the one `SaveChanges` that path already makes. It adds the `Session` row (a new id, `UserId = user.Id`, `CreatedAt = now` cut to microseconds) and sets `User.LastSignedInAt` to the same value, and returns the session id for the ticket. It is the only code that adds a `Session` row and the only code that sets `LastSignedInAt`. The call sites:
+  - first-run set-up (`POST /auth/setup`), before `FirstUserSetup.TryCreateFirstAdminAsync`;
+  - password sign-in (`POST /auth/login`), before the save that already stores the sign-in time and any re-hash;
+  - single-sign-on sign-in (`OidcAccountService.ResolveAsync`) on each path that succeeds: an existing user, the first admin, and an automatically created user;
+  - accepting an invite, by password and by `Join` (`InviteService.CreateAccountAsync`, so both paths share it).
+  Where a path clears the change tracker and tries again with another user object (the first admin losing to another set-up, then falling through to automatic creation; automatic creation losing to the same identity signing in at once), `Start` is called again for the user object that is finally saved; a cleared row is never saved. The results these services return (`OidcSignInResult`, `InviteAccountResult`) carry the session id, and the endpoint or the single-sign-on handler puts it in the ticket. A refused sign-in (a disabled user, a refusal code) calls nothing and stores nothing. A sign-in made in a browser that already holds a session replaces its cookie but does not remove the old row; that session lasts like any other the person has stopped using (its cookie's 30 days, the 90-day cap, pruning beyond the newest 20, or Sign out everywhere).
+- **Re-issuing a session** writes a new ticket for the same session with the user's new stamp: the same `session_id` and no new row. It happens after the browser's own user changed their stamp: their own password change (`PATCH /auth/me`), an admin setting their own password (`PATCH /users/{id}` on themselves), unlinking (`POST /auth/oidc/unlink`), linking and re-authentication. Endpoint code does it through `AuthEndpoints.ReissueAsync(http, user)`, which takes `session_id` from the current principal and does nothing when there is none (the test sign-in scheme). Linking and re-authentication finish inside the single-sign-on callback, where the handler itself writes the cookie from the principal the callback builds; there the callback builds it with the `session_id` of the browser's current cookie session, which it already authenticates to check the round trip belongs to it, and for re-authentication with the new `reauth_at`. A re-issue never adds a row and never moves `LastSignedInAt`. `ReissueAsync` does not carry `reauth_at` over, as today.
+- **Who reads `session_id`.** Only cookie validation, the two sign-out endpoints and re-issuing (including the link and re-authentication callbacks). The test sign-in scheme has no session row and no `session_id`; nothing else depends on one, so tests under that scheme behave as before. Fresh sign-in (`FreshSignIn.RequireAsync`) is unchanged.
+- **A sign-in that overlaps a password reset or a disable does not survive it.** The ticket carries the stamp the sign-in read. `User` has no concurrency token, so the sign-in's save still succeeds (it writes only `LastSignedInAt` and its own row), but the cookie carries the old stamp and is refused on its first use.
+- **Signing out, `POST /auth/logout`.** Stays anonymous and always answers 204. If the request's principal carries a `session_id`, the row with that id and the principal's user id is loaded tracked and removed, in one `SaveChanges`; a `DbUpdateConcurrencyException` means another request removed it first, and is ignored after clearing the change tracker. Then the cookie is cleared. A cookie that failed validation has already been turned away, so there is nothing to remove and only the cookie is cleared.
+- **Signing out everywhere, `POST /auth/logout/everywhere`.** Needs a signed-in user (401 otherwise). It loads the user tracked, calls `EndAllSessions()`, removes this session's row if the principal names one and it is there, saves once, clears the cookie and answers 204. If that save fails on the row with a `DbUpdateConcurrencyException` (another request removed the row first), the change tracker is cleared and the stamp change alone is made again and saved: the stamp is what ends the other sessions, so it must not be lost to a race over a row that is already gone. No fresh sign-in: it only takes away.
+- **Pruning.** `SessionStore.PruneAsync` runs from the cookie scheme's signed-in event (`CookieAuthenticationEvents.OnSignedIn`), so after every new or re-issued session, single sign-on included. It creates its own service scope and its own `AppDbContext` (never the request's), loads every `Session` row of the signed-in user, tracked, sorts them in memory newest first (`CreatedAt` descending, then `Id`), and removes those whose age is `SessionRules.MaxAge` or more and those beyond the newest 20 (`SessionRules.MaxPerUser`), in one `SaveChanges` with no explicit transaction. It never fails the sign-in: any exception except cancellation is caught and logged with its type name only; a `DbUpdateConcurrencyException` (a row removed meanwhile by a sign-out or another prune) is expected and is not retried. Rows of people who never sign in again are left; they can no longer be used. No background job.
+- **On upgrade** every existing cookie lacks `session_id`, so everyone is signed out once. `docs/DEPLOY.md` says so.
+- **Rejected.** Signing out by calling `EndAllSessions()` (it would sign the person out on every device); the framework's server-side ticket store (it writes on every sliding renewal); a last-seen column (a write on the read path of every request).
+
+#### Sign-in keys at rest
+
+The data-protection keys are not encrypted at rest. In one container the key that would decrypt them would sit beside them, and with server-side sessions the keys alone no longer forge a working session: a forged ticket also needs a live `Session` row id and the user's current stamp. Instead the files are made readable by the app's own user only.
+
+- On a system that is not Windows, `DataProtectionSetup` sets the keys directory (`{DATA_DIR}/keys`) to mode 0700 and every file in it to 0600 at start-up, after the existing write check.
+- Key storage goes through a thin `IXmlRepository` wrapper around `FileSystemXmlRepository` that, after each stored key, sets every file in the keys directory to 0600 again. The directory mode is what keeps others out in the moment before that; the file modes are a second fence.
+- If a mode cannot be set, or a group or other bit is still set afterwards, a warning names the path and says the sign-in keys can be read by other users of the system. It never stops start-up.
+- `KeyStorageState` records the result (owner-only, not owner-only, or not checked on Windows), and the start-up summary (below) says which.
+- The `Dockerfile` adds `chmod 700 /config` where it creates the folder. (A mounted volume brings its own mode, so `docs/DEPLOY.md` tells the owner to set the host folder to 0700 as well.)
+- `docs/DEPLOY.md` says the config folder is a secret, and that a copy of it together with a database dump gives full access to the instance.
+
+#### Trusting a proxy (`TRUSTED_PROXIES`)
+
+- **The default is not narrowed.** Unset, `TRUSTED_PROXIES` believes loopback and the private ranges as today (`127.0.0.0/8`, `::1/128`, `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`) and adds the IPv6 unique local range `fc00::/7`. Narrowing it to loopback would break single sign-on (the app would see plain HTTP) and collapse every throttle onto the proxy's one address for anyone behind the owner's proxy.
+- **Resolved at start-up.** The forwarded-headers options are built while the app starts (in `SignInStartup`), so a malformed value stops start-up with the existing message naming the bad entry. (Today the options are built on the first request, and a bad value throws on every request.)
+- **Said at start-up.** The start-up summary lists the believed networks. When `TRUSTED_PROXIES` is unset it is a warning: "TRUSTED_PROXIES is not set, so any private address is believed; set TRUSTED_PROXIES to your proxy's address or network."
+- **Untrusted forwarding is logged.** A small middleware runs immediately before the forwarded-headers middleware (both added by `ForwardedHeadersStartupFilter`, not in `Program.cs`). When a request carries `X-Forwarded-For`, `X-Forwarded-Proto` or `X-Forwarded-Host` from a remote address the resolved options do not trust, it logs a warning naming that address and saying its forwarded headers were ignored because it is not in `TRUSTED_PROXIES`, once per distinct address, for at most 20 distinct addresses per run; after that it logs nothing more. It changes nothing about the request: the forwarded-headers middleware already ignores those headers.
+- **The compose example** (`deploy/compose.traefik.yml`) sets `TRUSTED_PROXIES` explicitly from a stack variable (`DOSH_TRUSTED_PROXIES`). This is an implementer task in the same change.
+- **Behind a content delivery network**, unless both the proxy and `TRUSTED_PROXIES` trust the network's published ranges, every limit sees the network's addresses rather than the visitors'. `docs/DEPLOY.md` says so.
+
+#### The Secure flag (decision)
+
+The cookie stays Secure when the request is HTTPS (`CookieSecurePolicy.SameAsRequest`), not always. Forcing it would break password sign-in on the plain-HTTP LAN port, which is the way in when the proxy is down. The danger, a proxy that is not trusted so the app thinks every request is plain HTTP, is made loud instead: the untrusted-forwarding log above, and the HTTPS check on single sign-on below.
+
+#### The issuer test call
+
+`POST /auth/settings/test` gets its own limit, `ProbeThrottle`: its own singleton with its own counter (never `LoginThrottle` or `InviteThrottle`), one instance-wide key, 10 calls per 15 minutes in a fixed window. The call is reserved before any outbound request and never given back, whatever the result; past the limit it answers 429 "Too many provider tests. Wait a few minutes and try again." and makes no request. Exhausting it limits nothing else. The discovery check inside `PUT /auth/settings` is not counted: every save that runs it already needs a fresh sign-in.
+
+#### Start-up with no way to sign in
+
+Start-up fails when the effective settings have password sign-in off and single sign-on not enabled. `SignInStartup` checks it after applying the recovery file and reloading the settings, and throws with a message naming `AUTH_PASSWORD_ENABLED`: "No way to sign in: password sign-in is off and single sign-on is not set up. Set AUTH_PASSWORD_ENABLED=true, or finish setting up single sign-on, and restart." An applied recovery file turns password sign-in on before the check, so it still starts.
+
+#### The last administrator
+
+Two administrators demoting or disabling each other at the same instant can both pass the "another enabled administrator exists" check, leaving none. The `AdminRoster` row serialises those changes.
+
+- Any change that takes an enabled administrator away (today only `PATCH /users/{id}` demoting or disabling an enabled administrator) calls `AdminRosterGuard.HoldAsync(db)` after the existing last-administrator check. `HoldAsync` loads the row, tracked, and raises `Revision` by one; the change's one existing save (with the invite clean-up, `InviteService.SaveRemovingInvitesOfAsync`) writes it. `Revision` is a concurrency token, so of two such changes that loaded the same revision, the second to save fails.
+- The loser gets 409, title "Administrators changed", detail "The administrators changed while you were doing that. Nothing was saved; try again." Nothing of its change is saved. `SaveRemovingInvitesAsync` already retries only conflicts on invites, so a conflict that includes the roster reaches the endpoint, which clears the change tracker and answers the 409.
+- Nothing else raises `Revision`: not the save override, not granting admin, not re-enabling, not any other change. It is not `IRevisioned`.
+
+#### The one-time code in proxy access logs (decision)
+
+With the provider returning by GET, the one-time code and state reach the proxy's access log. Left as it is: redeeming the code needs the PKCE verifier and the client secret, and replaying the callback needs the victim's correlation cookies. Form-post callbacks are not adopted. `docs/DEPLOY.md` says to treat the proxy's access logs as sensitive.
+
+#### Fetches from the provider
+
+The single-sign-on handler's back channel (discovery, key set, token endpoint) is an `HttpClient` the app builds itself in `OidcSetup.Configure`, setting `OpenIdConnectOptions.Backchannel` (so the framework does not build its own): on the handler from `OidcHttpHandlerFactory.Create()`, with a 10 second timeout and `MaxResponseContentBufferSize` of 256 KB. A larger response fails the fetch, which fails the round trip with `oidc_failed`. The test call keeps its own 64 KB cap (`OidcDiscoveryProbe.MaxBytes`).
+
+#### A callback during a settings save
+
+A callback that arrives after a settings save has committed but before the new settings are swapped in still passes the in-memory version check. So the callback also reads the settings version from the database: in `OnTokenValidated`, before handing the identity to the service for its mode, it reads the `AuthSettingKeys.SettingsVersion` setting row with no tracking (a missing row is version 0), once per round trip, and refuses with `oidc_settings_changed` unless that number equals both the version in the protected state and the version of the snapshot in use. This replaces the in-memory version check there (which today answers `oidc_failed`); the early check in `OnMessageReceived` stays.
+
+#### Single sign-on over plain HTTP
+
+Over plain HTTP the browser drops the Secure correlation cookie and the round trip fails with no useful message. So a round trip is never started on a request the server sees as plain HTTP (`Request.IsHttps` false after forwarded headers), unless the request's host is `localhost` or a loopback address literal.
+
+- The words, everywhere: "Single sign-on needs HTTPS. Open this site at its https address; if it is behind a reverse proxy, add the proxy to TRUSTED_PROXIES." The code is `oidc_needs_https`.
+- The check sits immediately after each start's existing "single sign-on is not set up" check, so it never costs a password attempt or reveals anything about an invite token.
+- GET starts (`/auth/oidc/start`, `/auth/oidc/reauth/start`) redirect to the failure target for their mode with that code: `/login?error=oidc_needs_https` for a sign-in, and back to `returnUrl` with `error=oidc_needs_https` for a re-authentication, as other refusals of that mode do.
+- JSON starts (`POST /auth/oidc/link/start`, `POST /auth/invites/oidc/start`) answer 409 with `code: "oidc_needs_https"` and the words as `detail`. The web client does not branch on it; it shows the detail.
+- `GET /auth/settings` adds the same words to `warnings` when the request is plain HTTP and not to a loopback host.
+- The code joins the list in 4.1a.
+
+#### Start-up summary
+
+`SignInStartup` logs one information line once the settings are loaded: whether password sign-in and single sign-on are on, where the sign-in keys are kept and whether they are owner-only (or not checked, on Windows), and the networks `TRUSTED_PROXIES` believes. The unset-proxies warning and any key-mode warning are logged beside it. Nothing secret is in it.
+
+#### Web client
+
+- `SIGN_IN_ERROR` in `labels.ts` gains `oidc_needs_https` with the words above; the sign-in, join and settings pages already show known codes.
+- The person's own account panel in People ("Your account") gets a "Sign out everywhere" control, with the hint "Signs you out on every device, this one included." It posts `/auth/logout/everywhere` and on success does what Sign out does after its request. It is added to `mockups/settings.html` first, then ported. The fixtures answer it with 204 and sign the fixture session out.
+- "Last signed in" (4.1b) now notes that a session lasts at most 90 days.
+
+#### Decisions and what is left out
+
+Owner, 1 December 2026, defaults taken: an absolute session lifetime of 90 days; Sign out everywhere is included; the Secure flag is not forced; the published LAN port stays as a fallback, with `TRUSTED_PROXIES` pinned in the compose file; the unset default is not narrowed to loopback now.
+
+Left out on purpose: encrypting the keys at rest; form-post callbacks; a list of a person's devices or sessions; last-seen writes; a global per-username throttle; working out the proxy's subnet automatically; an admin "sign this person out" button (disabling them, or setting their password, already ends every session).
+
+#### Tests required
+
+Written first and watched failing. Races are interleaved by hand, through `TestHost.Interceptors` or a before-callback hook added to `StubProvider` (run when the token endpoint is called, so during the callback), never by timing. Each named for its rule:
+
+- Sessions: a copied cookie stops working once its session signs out, for a password sign-in and a single-sign-on sign-in; signing out one session leaves the person's other sessions signed in; a cookie naming no stored session, or carrying no session id, is refused; a session older than the absolute lifetime is refused (with a fixed `TimeProvider`); each kind of sign-in (set-up, password, single sign-on as an existing user, as the first admin and by automatic creation, invite by password and by `Join`) stores exactly one session and sets `lastSignedInAt`; a link, a re-authentication, a password change and an unlink store none and keep the same session id; a renewed sliding cookie still works and still dies on sign-out; Sign out everywhere ends every session of that person, this one included; a sign-in overlapping a password reset does not survive it; pruning removes expired rows and rows beyond the newest 20; a prune that loses a race to a sign-out does not fail the sign-in.
+- Administrators: two administrators demoting each other at once leave one administrator and one 409; the same for disable and disable, and for demote and disable. Proven by removing the guard once.
+- Settings version: a callback after the version row moved but before the settings were reloaded is refused with `oidc_settings_changed`.
+- Test call: the test call is limited in its own throttle, and exhausting it does not limit password sign-in.
+- Provider fetches: an oversized discovery document fails the round trip.
+- Start-up: start-up fails with password sign-in off and single sign-on not set up, and succeeds when the recovery file is applied; a malformed `TRUSTED_PROXIES` fails start-up; the default trusts `fd00::1`; forwarded headers from an untrusted address are ignored and logged once.
+- Plain HTTP: a single-sign-on start over plain HTTP on a host that is not loopback is refused with `oidc_needs_https`, for each of the four starts, and a loopback host is exempt; `GET /auth/settings` carries the warning only then.
+- Keys: on a system that is not Windows, the keys directory and its files are owner-only after start-up, and after a new key is stored (skipped on Windows).
+- `MigrationTests` and the Postgres migration test pass with `SessionsAndAdminRoster`.
+- Web: there are words for `oidc_needs_https`; Sign out everywhere posts once and leaves the page signed out.
+
+#### Build order
+
+1. The migration with both entities, first and alone.
+2. Server-side sessions: `Session`, `SessionStore`, `SessionRules`, the ticket claim, validation, the call sites, re-issue, both sign-outs and pruning.
+3. The administrator roster.
+4. The callback's settings check, the test-call throttle and the back channel.
+5. Start-up with no way to sign in, the proxy settings and log, the plain-HTTP check, the key modes and the start-up summary.
+6. The web words and the Sign out everywhere control, then the deployment notes, the `Dockerfile` and the compose file.
 
 ### 4.2 Accounts
 
@@ -1012,6 +1160,10 @@ Every setting can also be given as `NAME_FILE` pointing at a file.
 `APP_NAME`, `DB_HOST`, `DB_PORT`, `DB_NAME`, `DB_USER`, `DB_PASSWORD`, `AUTH_PASSWORD_ENABLED` (default true), `OIDC_ISSUER`, `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET`, `OIDC_SCOPES` (default `openid profile email`), `OIDC_LABEL` (button text, default "Single sign-on"), `OIDC_AUTO_CREATE` (default false), `TRUSTED_PROXIES`, `DATA_DIR` (default `/config`, holds the data-protection keys), `TZ`.
 
 OIDC is on when `OIDC_ISSUER` and `OIDC_CLIENT_ID` are both set.
+
+`TRUSTED_PROXIES` is a comma-separated list of addresses and CIDR ranges whose forwarded headers are believed. Unset, it is loopback (`127.0.0.0/8`, `::1/128`), the private IPv4 ranges (`10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`) and the IPv6 unique local range (`fc00::/7`), and start-up logs a warning saying any private address is believed. A malformed entry stops start-up. Set it to the reverse proxy's own address or network (4.1d).
+
+Start-up also stops when `AUTH_PASSWORD_ENABLED` (or the app's own setting) has password sign-in off and single sign-on is not set up (4.1d).
 
 ## 7. Container and CI
 

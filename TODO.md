@@ -2,19 +2,12 @@
 
 Open items found during the build that were not fixed in the slice that found them. One line each. Decisions that need the owner are marked **owner**.
 
-- An admin resetting a user's password does not end that user's existing sessions. `src/Api/Auth`.
-- The last-enabled-admin rule is not race-proof: two admins demoting each other at the same instant could both succeed. `src/Api/Auth`.
 - Funded ahead, week 0 starts on Monday and includes days already gone, so it understates slightly (the safe direction). `src/Engine/Needs/FundedAhead.cs:50`.
 - A ledger entry with a default date (0001-01-01) is accepted and stretches the month range to tens of thousands of months; reject it. `src/Engine/BudgetMaths/BudgetModel.cs:96`.
 - The engine trusts that transfer legs arrive in equal and opposite pairs; a single leg silently removes cash from the budget. Check the pairing in the engine or guarantee it in the API with a test. `src/Engine/BudgetMaths/EntryEffects.cs:72`.
 - **owner** A later month "has data" even if its only entries have no budget effect (loan interest), which can change an earlier month's Unallocated after the fact. Follows the spec wording. `src/Engine/BudgetMaths/BudgetCalculator.cs:59`.
 - **owner** One card spending while another refunds in the same category can show the first card's payment category higher than the cash set aside for it; totals still conserve. `docs/SPEC.md` 2.4 step 4.
 - Missing engine tests: cash-to-Tracking transfer with a category, Tracking sale flagged income, categorised card starting balance, single-leg cash-to-card transfer. `tests/Engine.Tests/BudgetMaths`.
-- Signing out clears the browser's cookie but a captured copy still works until it expires; add server-side session invalidation. `src/Api/Auth/AuthEndpoints.cs:93`.
-- With the default trusted-proxy ranges, a LAN client talking to the app directly can spoof forwarded headers; the IPv6 ULA range is also missing from the defaults. Tighten before internet exposure. `src/Api/Auth/ForwardedHeadersSetup.cs:16`.
-- The cookie's Secure flag depends on proxy trust being right; consider forcing it whenever OIDC is on. `src/Api/Auth/CookieSetup.cs:19`.
-- Sign-in keys are stored unencrypted with default file permissions under the data directory; anyone who can read them can forge a session. `src/Api/Auth/DataProtectionSetup.cs:24`.
-- Start-up does not fail when both sign-in methods are off. `src/Api/Auth`.
 - Shared API helpers (`ApiProblem`, `ApiErrorFilter`, `PatchBody`, `CentsText`) live in `src/Api/Accounts`; move them to `src/Api/Infrastructure`.
 - Database atomicity of an ingest batch relies on a single `SaveChanges` and has no failure-injection test. `tests/Api.Tests/Ingest`.
 - Deployment note: if the app ever listens on a Unix socket, the forwarded-headers middleware trusts the first hop; only safe behind a proxy that appends the client address. `src/Api/Auth/ForwardedHeadersSetup.cs`.
@@ -37,11 +30,6 @@ Open items found during the build that were not fixed in the slice that found th
 - Balancing rows on card and loan accounts created before `IsBalancing` existed are not marked, and uncategorised cleared rows from before the category rule can still be reconciled. Backfill by memo and account kind. `src/Api/Accounts/Reconciler.cs`.
 - Paid-through is the latest settled occurrence, so once a later occurrence is paid an earlier unpaid one is forgotten. Track settled occurrences individually. `src/Api/Scheduled/Settlements.cs`.
 - A line item funds by its own priority; a parent category has none. Decide whether a parent should set a default for its items. **owner**
-- With the provider returning to the app by GET, the one-time code and state appear in reverse-proxy access logs; a code left unredeemed by a failed link stays valid for minutes. Consider form post with a SameSite=None correlation path for link mode. `src/Api/Auth/OidcSetup.cs:56`.
-- Discovery and key-set fetches made by the OIDC handler have only the framework's 10 MB cap, not the 64 KB cap the test call uses. `src/Api/Auth/OutboundHttp.cs`.
-- The issuer test call tells an admin whether a private host and port answer, so it can be used to scan the internal network. Rate limit it. `src/Api/Auth/SignInSettingsEndpoints.cs`.
-- A callback arriving in the moment after a settings save commits and before the new settings are swapped in still passes under the old ones. `src/Api/Auth/SignInSettingsService.cs`.
-- Single sign-on over plain HTTP fails silently because the browser drops the Secure correlation cookie; show a clear message. `src/Api/Auth`.
 - A sign-in settings form left open while another admin saves will overwrite their change; only two saves at the same instant are refused. Return a version from `GET /auth/settings` and require it on save. `src/Api/Auth/SignInSettingsEndpoints.cs`, `src/web`.
 - Existing loans get their repayment bill only when the loan is next saved (open the account, Save). Add a one-off backfill at start-up if anyone else has loans from before this change. `src/Api/Scheduled/LoanRepaymentBill.cs`.
 - An explicit link (`scheduledItemId`) sent for a transfer entered from the loan's side is refused, because the category is on the cash leg. Apply it to the carrying leg. `src/Api/Transactions/TransactionWriter.cs`.
@@ -58,7 +46,7 @@ Open items found during the build that were not fixed in the slice that found th
 - Fund to Needed and Trim back to Needed act on the month's Needed even when the panel shows a Week, Fortnight or Plan figure. Word them for the month in those views. `src/web/src/pages/budget/FundingOptions.tsx`.
 - A card's payment category shows "Spent last month" for what was paid to the card. Leave it out or reword it there. `src/Api/Budget/BudgetMonthShaper.cs`.
 - The funding averages count months from the earliest transaction of any kind, so a tracking-account row older than the budget's own data adds empty months and lowers them. `src/Api/Budget/BudgetComputation.cs`.
-- "Last signed in" is the start of a session that can last 30 days, so an active person can look long gone. Consider a "last seen" written at most once an hour. `src/Api/Auth`.
+- "Last signed in" is the start of a session that can last up to 90 days, so an active person can look long gone. A "last seen" was left out of the sign-in hardening (`docs/SPEC.md` 4.1d) because it writes on the read path; if wanted, write it at most once an hour. `src/Api/Auth`.
 - `mockups/settings.html` still shows an invite link as a path, a copy-again note and the inviter's name; `docs/SPEC.md` 4.1b wins. Bring the mock-up into line.
 - An invite inserted in the instant its creator is being demoted is missed by the demotion's clean-up. Accepting refuses it while the creator is not an admin, but it works again if they are re-promoted within its 7 days. Record an invite epoch on `User` that a demotion bumps and the invite must match. `src/Api/Auth/InviteService.cs`, `src/Api/Auth/UserEndpoints.cs`.
 - The button icon check refuses SVGs saved as UTF-16, with an `xml-stylesheet` instruction or a namespaced root (`svg:svg`), and accepts entity declarations inside a doctype (browsers cap their expansion; only an admin can upload). Widen or tighten if a real file trips it. `src/Api/Auth/ImageKinds.cs`.

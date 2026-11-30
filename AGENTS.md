@@ -48,6 +48,7 @@ Copied from `docs/BRIEF.md` section 12. If the two differ, the brief wins and th
 - An OIDC token is accepted only if its `iss` equals the configured issuer, and the discovery document's `issuer` must equal it too. (Otherwise a look-alike provider could sign in as any linked user.)
 - Changing the OIDC issuer clears the stored client secret. (The old secret must never be sent to a new host.)
 - Any endpoint that sets a password, grants admin, re-enables a user, or changes who the app trusts requires `FreshSignIn.RequireAsync`. (A stolen session cookie alone must not be convertible into lasting access.)
+- A session works only while its `Session` row exists, its user's session stamp matches and the user is enabled; signing out deletes the row. (A copied cookie must die with the session it was copied from. `docs/SPEC.md` 4.1d.)
 - No identity provider is named or special-cased in code. OIDC is configuration only. (Other people may self-host it.)
 - No real financial data, bank exports, tokens or credentials in the repo. Test fixtures and mock-up data are synthetic. (Making the repo public later would publish its whole history.)
 
@@ -74,6 +75,13 @@ Copied from `docs/BRIEF.md` section 12. If the two differ, the brief wins and th
 - Every Argon2 hash or verify goes through `PasswordHashingGate.TryRunAsync`; never call `PasswordHasher` directly from an endpoint.
 - A rate-limited attempt is counted by reserving it before the work, not by recording the result afterwards.
 - Anything that changes a user's credentials or disables them calls `User.EndAllSessions()`.
+- Only `SessionStore.Start` adds a `Session` row, in the same `SaveChanges` as the sign-in it belongs to, and only it sets `User.LastSignedInAt`. Re-issuing a session (`AuthEndpoints.ReissueAsync`, and the link and re-authentication callbacks) keeps the same row and `session_id` and adds none. Only cookie validation, the two sign-out endpoints and re-issuing read `session_id`; the test sign-in scheme has none.
+- `SessionStore.PruneAsync` runs from the cookie's signed-in event on its own scope and `AppDbContext`, after the sign-in, with tracked deletes and no transaction, and never fails the sign-in. Session ages are compared in memory against `SessionRules.MaxAge`.
+- Code that takes away an enabled administrator (demoting or disabling one) calls `AdminRosterGuard.HoldAsync` so the roster's `Revision` rises in the same save; a concurrency failure on it answers 409. Nothing else raises that `Revision`.
+- The issuer test call (`POST /auth/settings/test`) reserves in `ProbeThrottle` before any request and never gives it back; it shares no counter with any other throttle.
+- A single-sign-on round trip is never started on a request the server sees as plain HTTP, unless the host is loopback; the refusal code is `oidc_needs_https`.
+- The single-sign-on callback checks the settings version against the database row as well as the snapshot and the state, and refuses with `oidc_settings_changed` on any mismatch.
+- The forwarded-headers options are resolved at start-up, so a bad `TRUSTED_PROXIES` stops it. Start-up also stops when the effective settings leave no way to sign in.
 - Web money input is parsed only with `parseAmountEntry` or `parseRateBasisPoints`, never `parseFloat` or `Number`. Percentages are computed in integers.
 - `src/web/src/styles/tokens-and-layout.css` matches `mockups/assets/dosh.css` rule for rule; only its header comment and font loading differ. Change the mock-up first, then port the same changed lines; never copy the whole file. React-only additions go in `app.css`.
 - Web fixtures load only through `src/web/src/api/index.ts`, behind `useFixtures`, so they stay out of production builds. `npm run dev:fixtures` runs the client without the API.
