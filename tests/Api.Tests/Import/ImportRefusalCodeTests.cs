@@ -24,16 +24,16 @@ public class ImportRefusalCodeTests
     {
         using var app = new ImportApp();
         app.X = ExportBuilder.Household();
-        app.Stub.Gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        using var abort = new CancellationTokenSource();
-        var running = app.Post("preview", new { token = StubYnab.Token, planId = app.X.PlanId }, ct: abort.Token);
-        await app.Stub.Entered.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        app.Hold.ArmAfterFetch(app.Stub);
+        var running = app.Preview();
+        await app.Hold.Held.Task.WaitAsync(TimeSpan.FromSeconds(60));
 
         Assert.Equal((HttpStatusCode.Conflict, "import-busy", ImportFeature.Busy), await RefusalAsync(await app.Preview()));
         Assert.Equal((HttpStatusCode.Conflict, "import-busy", ImportFeature.Busy), await RefusalAsync(await app.Apply("whatever")));
+        Assert.False(running.IsCompleted);
 
-        abort.Cancel();
-        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => running);
+        app.Hold.Release.TrySetResult();
+        Assert.Equal(HttpStatusCode.OK, (await running).StatusCode);
     }
 
     [Fact]

@@ -107,6 +107,35 @@ internal sealed class StubYnabFactory(StubYnab stub) : YnabHttpHandlerFactory
     public override HttpMessageHandler Create() => stub;
 }
 
+/// <summary>
+/// Once armed with <see cref="ArmAfterFetch"/>, holds the first query after the source's plan was fetched (the start of
+/// the snapshot read, inside the import lock) until <see cref="Release"/> completes or the request is aborted. Unlike a
+/// gate on the stub, nothing times this wait out, so a test that is slow to send its next request still finds the
+/// import running.
+/// </summary>
+internal sealed class HoldAfterFetch : DbCommandInterceptor
+{
+    private Func<bool>? _armed;
+    private int _taken;
+
+    public TaskCompletionSource Held { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    public TaskCompletionSource Release { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+    public void ArmAfterFetch(StubYnab stub) =>
+        _armed = () => stub.Requests.Any(r => r.Uri.AbsolutePath.StartsWith("/v1/plans/", StringComparison.Ordinal));
+
+    public override async ValueTask<InterceptionResult<DbDataReader>> ReaderExecutingAsync(DbCommand command, CommandEventData eventData,
+        InterceptionResult<DbDataReader> result, CancellationToken cancellationToken = default)
+    {
+        if (_armed is { } armed && armed() && Interlocked.Exchange(ref _taken, 1) == 0)
+        {
+            Held.TrySetResult();
+            await Release.Task.WaitAsync(cancellationToken);
+        }
+        return result;
+    }
+}
+
 /// <summary>Runs <see cref="Race"/> once, just before the query tagged <see cref="ImportWriter.LoadTag"/>: after the snapshot, before the writer loads its rows.</summary>
 internal sealed class RaceBeforeLoad : DbCommandInterceptor
 {
@@ -178,6 +207,7 @@ public sealed class ImportApp : IDisposable
         _host.Interceptors.Add(BeforeLoad);
         _host.Interceptors.Add(BeforeTransaction);
         _host.Interceptors.Add(Thrower);
+        _host.Interceptors.Add(Hold);
         clock ??= new FixedClock(DateOnly.Parse(today, System.Globalization.CultureInfo.InvariantCulture));
         _factory = _host.WithWebHostBuilder(b =>
         {
@@ -202,6 +232,7 @@ public sealed class ImportApp : IDisposable
     internal RaceBeforeLoad BeforeLoad { get; } = new();
     internal RaceBeforeTransaction BeforeTransaction { get; } = new();
     internal ThrowAtSave Thrower { get; } = new();
+    internal HoldAfterFetch Hold { get; } = new();
     public ExportBuilder X { get; set; } = new();
     public TestApi Api { get; }
     public IServiceProvider Services => _factory.Services;

@@ -28,28 +28,38 @@ jobs:
   postgres:
     name: API on Postgres
     runs-on: ubuntu-latest
-    services:
-      postgres:
-        image: postgres:17
-        env:
-          POSTGRES_USER: budget
-          POSTGRES_PASSWORD: ci-only-password
-          POSTGRES_DB: budget
-        ports:
-          - 5432:5432
-        options: >-
-          --health-cmd "pg_isready -U budget"
-          --health-interval 5s
-          --health-timeout 5s
-          --health-retries 10
     env:
       TEST_POSTGRES: Host=localhost;Port=5432;Username=budget;Password=ci-only-password;Database=budget
     steps:
       - uses: actions/checkout@v4
+      # Started by hand, not as a service container, because a service cannot pass server settings. The server is
+      # throwaway, so durability is switched off (it changes no query's result, only how often the disk is flushed:
+      # each test host's database is created, written and dropped within seconds). The connection limit leaves room
+      # for every live test host's bounded connection pool.
+      - name: Start Postgres
+        run: >-
+          docker run --detach --name postgres --publish 5432:5432 --shm-size 256m
+          --env POSTGRES_USER=budget --env POSTGRES_PASSWORD=ci-only-password --env POSTGRES_DB=budget
+          postgres:17
+          -c fsync=off -c synchronous_commit=off -c full_page_writes=off -c max_connections=500
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: 8.0.x
-      - run: dotnet test tests/Api.Tests -c Release
+      - run: dotnet build tests/Api.Tests -c Release
+      # Over TCP: the image's first-start set-up runs a temporary server on the Unix socket only, which a plain
+      # pg_isready would report as ready before the real server starts.
+      - name: Wait for Postgres
+        run: |
+          for _ in $(seq 1 60); do
+            if docker exec postgres pg_isready --host 127.0.0.1 --username budget --dbname budget; then exit 0; fi
+            sleep 1
+          done
+          docker logs postgres
+          exit 1
+      - run: dotnet test tests/Api.Tests --no-build -c Release
+      - name: Postgres log
+        if: failure()
+        run: docker logs postgres
 
   web:
     name: Web client
