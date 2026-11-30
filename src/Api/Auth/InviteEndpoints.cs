@@ -235,6 +235,7 @@ public static class InviteEndpoints
 
         var current = settings.Current;
         if (!current.OidcEnabled) return AuthEndpoints.OidcNotSetUp();
+        if (OidcSetup.NeedsHttps(http.Request)) return OidcSetup.NeedsHttpsProblem();
 
         var error = UsernameRules.ValidateUsername(body.Username)
             ?? (body.DisplayName is null ? null : UsernameRules.ValidateDisplayName(body.DisplayName));

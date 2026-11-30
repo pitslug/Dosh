@@ -32,6 +32,7 @@ public static class OidcLinkEndpoints
     {
         var current = settings.Current;
         if (!current.OidcEnabled) return AuthEndpoints.OidcNotSetUp();
+        if (OidcSetup.NeedsHttps(http.Request)) return OidcSetup.NeedsHttpsProblem();
         var (session, user) = await SignedInAsync(http, db, ct);
         if (session is null || user is null) return Results.Unauthorized();
         if (current.HasCurrentLink(user))
@@ -51,6 +52,8 @@ public static class OidcLinkEndpoints
     {
         var current = settings.Current;
         if (!current.OidcEnabled) return AuthEndpoints.OidcNotSetUp();
+        // Back to where it came from, never /login: the person is signed in.
+        if (OidcSetup.NeedsHttps(http.Request)) return Results.Redirect(OidcSetup.FailureTarget(OidcFlowMode.Reauth, returnUrl ?? "/", OidcSetup.ErrorNeedsHttps));
         var (session, user) = await SignedInAsync(http, db, ct);
         if (session is null || user is null) return Results.Unauthorized();
         if (!current.HasCurrentLink(user))

@@ -30,7 +30,30 @@ public static class OidcSetup
     public const string ErrorSessionMismatch = "oidc_session_mismatch";
     public const string ErrorReauthMismatch = "oidc_reauth_mismatch";
     public const string ErrorReauthNotFresh = "oidc_reauth_not_fresh";
+    public const string ErrorNeedsHttps = "oidc_needs_https";
     public const string ErrorInviteInvalid = "invite_invalid";
+
+    /// <summary>The words for <see cref="ErrorNeedsHttps"/>, everywhere they are shown (docs/SPEC.md 4.1d).</summary>
+    public const string NeedsHttpsDetail =
+        "Single sign-on needs HTTPS. Open this site at its https address; if it is behind a reverse proxy, add the proxy to TRUSTED_PROXIES.";
+
+    /// <summary>
+    /// True when a round trip must not start: the request is plain HTTP (after forwarded headers) and its host is neither
+    /// <c>localhost</c> nor a loopback address. The host comes from the client; this is a message, not a guard, since a
+    /// forged host only starts a round trip whose return address the provider refuses.
+    /// </summary>
+    public static bool NeedsHttps(HttpRequest request)
+    {
+        if (request.IsHttps) return false;
+        var host = request.Host.Host.Trim('[', ']');
+        if (string.Equals(host, "localhost", StringComparison.OrdinalIgnoreCase)) return false;
+        return !(System.Net.IPAddress.TryParse(host, out var address) && System.Net.IPAddress.IsLoopback(address));
+    }
+
+    /// <summary>The 409 a JSON start answers over plain HTTP. The web client shows its detail.</summary>
+    public static IResult NeedsHttpsProblem() =>
+        Results.Problem(title: "Single sign-on needs HTTPS", detail: NeedsHttpsDetail, statusCode: StatusCodes.Status409Conflict,
+            extensions: new Dictionary<string, object?> { ["code"] = ErrorNeedsHttps });
     public const string ErrorInviteUsernameTaken = "invite_username_taken";
 
     public static string ErrorCodeFor(OidcRefusal refusal) => refusal switch

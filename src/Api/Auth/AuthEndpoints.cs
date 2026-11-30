@@ -227,6 +227,7 @@ public static class AuthEndpoints
     {
         var current = settings.Current;
         if (!current.OidcEnabled) return OidcNotSetUp();
+        if (OidcSetup.NeedsHttps(http.Request)) return Results.Redirect(OidcSetup.FailureTarget(OidcFlowMode.SignIn, returnUrl, OidcSetup.ErrorNeedsHttps));
         return await ChallengeAsync(http, OidcFlow.SignInProperties(returnUrl ?? "/", current.Version), OidcFlowMode.SignIn);
     }
 

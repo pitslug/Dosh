@@ -15,14 +15,17 @@ public sealed class AuthSettings
     public const string DefaultAppName = "Dosh";
     public const string DefaultDataDir = "/config";
 
-    /// <summary>Loopback and the private IPv4 ranges.</summary>
-    public const string DefaultTrustedProxies = "127.0.0.0/8,::1/128,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16";
+    /// <summary>Loopback, the private IPv4 ranges and the IPv6 unique local range.</summary>
+    public const string DefaultTrustedProxies = "127.0.0.0/8,::1/128,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,fc00::/7";
 
     public const string RecoveryFileKey = "AUTH_RESET_ADMIN_PASSWORD_FILE";
 
     // Settings that only ever come from the environment.
     public string AppName { get; set; } = DefaultAppName;
     public string TrustedProxies { get; set; } = DefaultTrustedProxies;
+
+    /// <summary>True when <c>TRUSTED_PROXIES</c> was set, false when the default is in use (a warning at start-up).</summary>
+    public bool TrustedProxiesFromSetting { get; set; }
     public string DataDir { get; set; } = DefaultDataDir;
     public string? RecoveryFile { get; set; }
 
@@ -38,7 +41,9 @@ public sealed class AuthSettings
     public void Load(IConfiguration config)
     {
         AppName = NonEmpty(config["APP_NAME"]) ?? DefaultAppName;
-        TrustedProxies = NonEmpty(config["TRUSTED_PROXIES"]) ?? DefaultTrustedProxies;
+        var proxies = NonEmpty(config["TRUSTED_PROXIES"]);
+        TrustedProxies = proxies ?? DefaultTrustedProxies;
+        TrustedProxiesFromSetting = proxies is not null;
         DataDir = NonEmpty(config["DATA_DIR"]) ?? DefaultDataDir;
         RecoveryFile = NonEmpty(config[RecoveryFileKey]);
 

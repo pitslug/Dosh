@@ -1,0 +1,211 @@
+using System.Net;
+using Budgeting.Api.Auth;
+using Budgeting.Api.Data;
+using Budgeting.Api.Tests.Logging;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.TestHost;
+using Microsoft.Extensions.Logging;
+
+namespace Budgeting.Api.Tests.Auth;
+
+/// <summary>
+/// Start-up refusals, trusting a proxy and what the start-up summary says (docs/SPEC.md 4.1d). A refusal is a fixed Error
+/// line naming the setting, just above the general start-up failure line, and never the value that was refused.
+/// </summary>
+public sealed class StartupHardeningTests : IDisposable
+{
+    private readonly string _file = Path.Combine(Path.GetTempPath(), "auth-recovery-" + Guid.NewGuid().ToString("N") + ".txt");
+
+    public void Dispose()
+    {
+        if (File.Exists(_file)) File.Delete(_file);
+    }
+
+    private static string Written(RecordingLogs logs) => string.Join("\n", logs.Records.Select(r => r.Formatted + "\n" + r.Json + "\n" + r.Exception));
+
+    private static void AssertRefusedJustAboveTheFinalLine(RecordingLogs logs, string startsWith)
+    {
+        var errors = logs.Records.Where(r => r.Level >= LogLevel.Error && r.Category == "Budgeting.Api.Startup").ToList();
+        Assert.True(errors.Count >= 2, string.Join("\n", errors.Select(e => e.Text)));
+        Assert.StartsWith(startsWith, errors[^2].Text, StringComparison.Ordinal);
+        Assert.StartsWith("The app stopped with an error.", errors[^1].Text, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Start_up_stops_with_password_sign_in_off_and_single_sign_on_not_set_up()
+    {
+        using var app = new LoggedApp(false, ("AUTH_PASSWORD_ENABLED", "false"));
+
+        Assert.ThrowsAny<Exception>(() => app.Client());
+
+        AssertRefusedJustAboveTheFinalLine(app.Logs, "No way to sign in: password sign-in is off and single sign-on is not set up. Set AUTH_PASSWORD_ENABLED=true, or finish setting up single sign-on, and restart.");
+        Assert.DoesNotContain(app.Logs.Records, r => r.Text.StartsWith("Started", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task Start_up_with_password_sign_in_off_succeeds_when_the_recovery_file_is_applied()
+    {
+        await using var app = AuthApp.Start();
+        await AuthApp.SetUpAdminAsync(app.Client());
+        await app.SetRowsAsync((AuthSettingKeys.PasswordEnabled, "false"));
+        await File.WriteAllTextAsync(_file, $"{AuthTestKit.AdminUsername}\nrecovered-password-1\n");
+
+        var restarted = app.Restart(new LogCapture(), (AuthSettings.RecoveryFileKey, _file));
+
+        Assert.Equal(HttpStatusCode.NoContent, (await AuthTestKit.Login(AuthApp.Client(restarted), AuthTestKit.AdminUsername, "recovered-password-1")).StatusCode);
+    }
+
+    [Fact]
+    public async Task Start_up_succeeds_with_an_issuer_and_client_id_whose_stored_secret_cannot_be_read_and_the_summary_warns()
+    {
+        await using var app = AuthApp.Start();
+        await AuthApp.SetUpAdminAsync(app.Client());
+        await app.SetRowsAsync((AuthSettingKeys.OidcIssuer, StubProvider.Issuer), (AuthSettingKeys.OidcClientId, StubProvider.ClientId),
+            (AuthSettingKeys.OidcClientSecret, "not-a-protected-value"), (AuthSettingKeys.OidcClientSecretIssuer, StubProvider.Issuer),
+            (AuthSettingKeys.PasswordEnabled, "false"));
+        var logs = new LogCapture();
+
+        var restarted = app.Restart(logs);
+        var config = await AuthApp.Client(restarted).GetAsync("/api/auth/config");
+
+        Assert.Equal(HttpStatusCode.OK, config.StatusCode);
+        Assert.Contains(logs.Lines, l => l.StartsWith("Warning Budgeting.Api.Startup: The stored single sign-on client secret cannot be read", StringComparison.Ordinal));
+    }
+
+    [Theory]
+    [InlineData("10.0.0.1,not-a-proxy-wombat")]
+    [InlineData(",")]
+    public void A_malformed_or_empty_trusted_proxies_value_stops_start_up_without_logging_the_value(string value)
+    {
+        using var app = new LoggedApp(true, ("TRUSTED_PROXIES", value));
+
+        Assert.ThrowsAny<Exception>(() => app.Client());
+
+        AssertRefusedJustAboveTheFinalLine(app.Logs, "TRUSTED_PROXIES has an entry that is neither an address nor a CIDR range; start-up stopped");
+        Assert.DoesNotContain("wombat", Written(app.Logs), StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public void Start_up_names_the_trusted_proxies_from_the_default_and_warns_that_the_setting_is_unset()
+    {
+        using var app = new LoggedApp(true);
+        _ = app.Client();
+
+        var line = Assert.Single(app.Logs.Where("Trusted proxies"));
+        Assert.Equal("default", line["Source"]);
+        Assert.Equal("127.0.0.0/8,::1/128,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,fc00::/7", line["Networks"]);
+        var warning = Assert.Single(app.Logs.Records, r => r.Level == LogLevel.Warning && r.Text.StartsWith("TRUSTED_PROXIES is not set", StringComparison.Ordinal));
+        Assert.Equal("TRUSTED_PROXIES is not set, so any private address is believed; set TRUSTED_PROXIES to your proxy's fixed address.", warning.Text);
+    }
+
+    [Fact]
+    public void Start_up_names_the_trusted_proxies_from_the_setting_without_a_warning()
+    {
+        using var app = new LoggedApp(true, ("TRUSTED_PROXIES", "172.20.0.5"));
+        _ = app.Client();
+
+        var line = Assert.Single(app.Logs.Where("Trusted proxies"));
+        Assert.Equal(("setting", "172.20.0.5/32"), ((string?)line["Source"], (string?)line["Networks"]));
+        Assert.DoesNotContain(app.Logs.Records, r => r.Text.StartsWith("TRUSTED_PROXIES is not set", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void The_data_directory_line_says_whether_the_key_files_are_owner_only()
+    {
+        using var app = new LoggedApp(true);
+        _ = app.Client();
+
+        var data = Assert.Single(app.Logs.Where("Data directory"));
+        Assert.Equal("not checked", data["KeyFilesOwnerOnly"]);
+    }
+
+    // ---- Forwarded headers from addresses that are not trusted ----
+
+    private static Task<HttpContext> SendAsync(AuthApp app, IPAddress? remote, bool forwarded = true) =>
+        app.Factory.Server.SendAsync(c =>
+        {
+            c.Request.Method = "GET";
+            c.Request.Path = "/api/health";
+            c.Connection.RemoteIpAddress = remote;
+            if (!forwarded) return;
+            c.Request.Headers["X-Forwarded-For"] = "198.51.100.77";
+            c.Request.Headers["X-Forwarded-Proto"] = "https";
+            c.Request.Headers["X-Forwarded-Host"] = "forged-host.example";
+        });
+
+    private static List<string> Ignored(AuthApp app) => app.Logs.Lines.Where(l => l.Contains("Forwarded headers ignored", StringComparison.Ordinal)).ToList();
+
+    [Fact]
+    public async Task The_default_trusts_the_ipv6_unique_local_range()
+    {
+        await using var app = AuthApp.Start();
+
+        var context = await SendAsync(app, IPAddress.Parse("fd00::1"));
+
+        Assert.Equal("https", context.Request.Scheme);
+        Assert.Empty(Ignored(app));
+    }
+
+    [Fact]
+    public async Task Forwarded_headers_from_an_untrusted_address_are_ignored_and_logged_once_without_any_header_value()
+    {
+        await using var app = AuthApp.Start();
+
+        var first = await SendAsync(app, IPAddress.Parse("203.0.113.9"));
+        await SendAsync(app, IPAddress.Parse("203.0.113.9"));
+
+        Assert.Equal("http", first.Request.Scheme);
+        Assert.Equal("203.0.113.9", first.Connection.RemoteIpAddress!.ToString());
+        var line = Assert.Single(Ignored(app));
+        Assert.Contains("203.0.113.9", line, StringComparison.Ordinal);
+        Assert.StartsWith("Warning ", line, StringComparison.Ordinal);
+        Assert.DoesNotContain("198.51.100.77", app.Logs.All, StringComparison.Ordinal);
+        Assert.DoesNotContain("forged-host", app.Logs.All, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task An_ipv4_mapped_trusted_proxy_is_trusted_and_an_ipv4_mapped_untrusted_address_is_logged_in_its_ipv4_form()
+    {
+        await using var app = AuthApp.Start();
+
+        var trusted = await SendAsync(app, IPAddress.Parse("::ffff:10.1.2.3"));
+        await SendAsync(app, IPAddress.Parse("::ffff:203.0.113.10"));
+
+        Assert.Equal("https", trusted.Request.Scheme);
+        var line = Assert.Single(Ignored(app));
+        Assert.Contains(" 203.0.113.10", line, StringComparison.Ordinal);
+        Assert.DoesNotContain("::ffff:", line, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task At_most_20_distinct_untrusted_addresses_are_logged_in_a_run()
+    {
+        await using var app = AuthApp.Start();
+
+        for (var i = 1; i <= 21; i++) await SendAsync(app, IPAddress.Parse($"203.0.113.{i}"));
+
+        var lines = Ignored(app);
+        Assert.Equal(20, lines.Count);
+        Assert.DoesNotContain(lines, l => l.Contains("203.0.113.21 ", StringComparison.Ordinal) || l.EndsWith("203.0.113.21", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task A_request_with_no_remote_address_is_not_logged()
+    {
+        await using var app = AuthApp.Start();
+
+        await SendAsync(app, null);
+
+        Assert.Empty(Ignored(app));
+    }
+
+    [Fact]
+    public async Task A_request_without_forwarded_headers_is_not_logged()
+    {
+        await using var app = AuthApp.Start();
+
+        await SendAsync(app, IPAddress.Parse("203.0.113.9"), forwarded: false);
+
+        Assert.Empty(Ignored(app));
+    }
+}

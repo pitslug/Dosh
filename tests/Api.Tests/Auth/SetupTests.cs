@@ -68,7 +68,8 @@ public class SetupTests
     [Fact]
     public async Task Setup_is_refused_when_password_sign_in_is_turned_off()
     {
-        await using var host = NewHost(("AUTH_PASSWORD_ENABLED", "false"));
+        // Single sign-on is set up, since start-up refuses settings that leave no way to sign in.
+        await using var host = NewHost(("AUTH_PASSWORD_ENABLED", "false"), ("OIDC_ISSUER", "https://id.example.test"), ("OIDC_CLIENT_ID", "budget-client"));
         var response = await PostJson(NewClient(host), "/api/auth/setup", new { username = "first", displayName = "First", password = "a-long-enough-password" });
         Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
         await host.WithDbAsync(async db => Assert.False(await db.Set<User>().AnyAsync()));

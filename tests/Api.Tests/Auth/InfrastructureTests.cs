@@ -67,9 +67,10 @@ public class InfrastructureTests
     }
 
     [Fact]
-    public void A_malformed_TRUSTED_PROXIES_entry_is_rejected()
+    public void A_malformed_TRUSTED_PROXIES_entry_or_a_value_with_no_entries_is_rejected()
     {
-        Assert.Throws<InvalidOperationException>(() => ForwardedHeadersSetup.ParseTrustedProxies("10.0.0.0/8, not-an-address"));
+        Assert.Throws<TrustedProxiesException>(() => ForwardedHeadersSetup.ParseTrustedProxies("10.0.0.0/8, not-an-address"));
+        Assert.Throws<TrustedProxiesException>(() => ForwardedHeadersSetup.ParseTrustedProxies(" , "));
     }
 
     [Fact]

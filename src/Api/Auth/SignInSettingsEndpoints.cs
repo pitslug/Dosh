@@ -214,7 +214,9 @@ public static class SignInSettingsEndpoints
         var issuer = s.Issuer.Value;
         var linked = issuer is null ? 0 : await db.Set<User>().CountAsync(u => u.OidcIssuer == issuer && u.OidcSubject != null, ct);
         var callback = $"{http.Request.Scheme}://{http.Request.Host}{http.Request.PathBase}{AuthNames.OidcCallbackPath}";
-        var warnings = s.AutoCreate.Value ? new[] { AutoCreateWarning } : [];
+        var warnings = new List<string>();
+        if (s.AutoCreate.Value) warnings.Add(AutoCreateWarning);
+        if (OidcSetup.NeedsHttps(http.Request)) warnings.Add(OidcSetup.NeedsHttpsDetail);
         return new SettingsResponse(s.PasswordEnabled,
             new OidcSettingsResponse(s.Issuer, s.ClientId, s.Scopes, s.Label, s.AutoCreate, s.SecretSet, s.SecretFromEnvironment, callback, linked),
             keys.KeysInDataDir, warnings, await SignInIconEndpoints.UrlAsync(db, ct));
