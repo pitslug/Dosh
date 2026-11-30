@@ -6,10 +6,11 @@ namespace Budgeting.Api.Auth;
 /// <summary>The admin-only <c>/api/users</c> endpoints (docs/SPEC.md 4.1).</summary>
 public static class UserEndpoints
 {
-    public sealed record UserResponse(Guid Id, string Username, string DisplayName, bool IsAdmin, bool IsDisabled, bool HasPassword, bool HasOidc)
+    public sealed record UserResponse(Guid Id, string Username, string DisplayName, bool IsAdmin, bool IsDisabled, bool HasPassword, bool HasOidc, DateTimeOffset? LastSignedInAt)
     {
         /// <summary><c>hasOidc</c> is true only for a link under the current issuer: a link under an old issuer no longer lets anyone in.</summary>
-        public static UserResponse From(User u, SignInSnapshot settings) => new(u.Id, u.Username, u.DisplayName, u.IsAdmin, u.IsDisabled, u.PasswordHash is not null, settings.HasCurrentLink(u));
+        public static UserResponse From(User u, SignInSnapshot settings) =>
+            new(u.Id, u.Username, u.DisplayName, u.IsAdmin, u.IsDisabled, u.PasswordHash is not null, settings.HasCurrentLink(u), u.LastSignedInAt);
     }
 
     /// <summary><c>currentPassword</c> is the acting admin's own password, the fresh-sign-in proof every create needs.</summary>
@@ -112,14 +113,18 @@ public static class UserEndpoints
         }
         if (body.IsDisabled == true && !user.IsDisabled) user.EndAllSessions();
         if (body.IsDisabled is not null) user.IsDisabled = body.IsDisabled.Value;
-        await db.SaveChangesAsync(ct);
+
+        // An invite is only as good as the admin who made it: someone who is no longer an enabled admin has every
+        // invite they made deleted in this same save, so a link they kept is dead.
+        if (!user.IsAdmin || user.IsDisabled) await InviteService.SaveRemovingInvitesOfAsync(db, user.Id, ct);
+        else await db.SaveChangesAsync(ct);
         // An admin who set their own password stays signed in here; their other sessions have ended.
         if (newHash is not null && AuthPrincipal.UserId(http.User) == user.Id) await AuthEndpoints.SignInAsync(http, user);
         return Results.Ok(UserResponse.From(user, settings.Current));
     }
 
     /// <summary>The acting admin's fresh-sign-in proof, as for a sensitive settings change. Null when it is good.</summary>
-    private static async Task<IResult?> RequireFreshSignInAsync(HttpContext http, AppDbContext db, SignInSettingsService settings, FreshSignIn fresh,
+    internal static async Task<IResult?> RequireFreshSignInAsync(HttpContext http, AppDbContext db, SignInSettingsService settings, FreshSignIn fresh,
         string? currentPassword, CancellationToken ct)
     {
         var acting = AuthPrincipal.UserId(http.User) is { } actingId ? await db.Set<User>().AsNoTracking().SingleOrDefaultAsync(u => u.Id == actingId, ct) : null;

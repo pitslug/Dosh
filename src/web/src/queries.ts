@@ -11,6 +11,7 @@ export const keys = {
   scheduled: ['scheduled-items'] as const,
   settings: ['settings'] as const,
   users: ['users'] as const,
+  invites: ['invites'] as const,
   signInSettings: ['sign-in-settings'] as const,
   budget: (month: IsoMonth, scale: Scale, mode: Mode) => ['budget', month, scale, mode] as const,
   budgetAll: ['budget'] as const,

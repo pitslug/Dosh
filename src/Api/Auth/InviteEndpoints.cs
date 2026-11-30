@@ -1,0 +1,244 @@
+using Budgeting.Api.Data;
+using Microsoft.EntityFrameworkCore;
+
+namespace Budgeting.Api.Auth;
+
+/// <summary>
+/// Invites (docs/SPEC.md 4.1b): the admin-only <c>/users/invites</c> endpoints and the three anonymous
+/// <c>/auth/invites</c> endpoints the join page uses. No endpoint takes a token in its path or query string, and
+/// every bad token gets the same 404 from every anonymous endpoint.
+/// </summary>
+public static class InviteEndpoints
+{
+    public const string InvalidTitle = "Invite not valid";
+    public const string InvalidDetail = "This invite link is not valid. Ask for a new one.";
+    public const string SignOutFirstDetail = "Sign out first, then open the invite link again.";
+
+    public sealed record InviteResponse(Guid Id, string DisplayName, bool IsAdmin, DateTimeOffset ExpiresAt, DateTimeOffset CreatedAt, bool IsExpired);
+    public sealed record CreatedInviteResponse(InviteResponse Invite, string Token);
+    public sealed record CreateInviteRequest(string? DisplayName, bool IsAdmin, string? CurrentPassword);
+    public sealed record RenewInviteRequest(string? CurrentPassword);
+
+    public sealed record LookupRequest(string? Token);
+    public sealed record LookupResponse(string DisplayName, string SuggestedUsername, bool PasswordEnabled, bool OidcEnabled, string OidcLabel, string? OidcIconUrl);
+    public sealed record AcceptRequest(string? Token, string? Username, string? DisplayName, string? Password);
+    public sealed record JoinStartRequest(string? Token, string? Username, string? DisplayName);
+    public sealed record JoinStartResponse(string Url);
+
+    public static void Map(IEndpointRouteBuilder api)
+    {
+        var admin = api.MapGroup("/users/invites").RequireAuthorization(AuthNames.AdminPolicy);
+        admin.MapGet("", ListAsync);
+        admin.MapPost("", CreateAsync);
+        admin.MapPost("/{id:guid}/renew", RenewAsync);
+        admin.MapDelete("/{id:guid}", CancelAsync);
+
+        // POST, so a link-preview robot fetching an address can neither probe nor consume an invite.
+        var anonymous = api.MapGroup("/auth/invites");
+        anonymous.MapPost("/lookup", LookupAsync).AllowAnonymous();
+        anonymous.MapPost("/accept", AcceptAsync).AllowAnonymous();
+        anonymous.MapPost("/oidc/start", JoinStartAsync).AllowAnonymous();
+    }
+
+    private static InviteResponse ToResponse(Invite i, InviteService invites) =>
+        new(i.Id, i.DisplayName, i.IsAdmin, i.ExpiresAt, i.CreatedAt, invites.IsExpired(i));
+
+    // ---- Admin ----
+
+    /// <summary>Newest first, sorted in memory. Reading writes nothing.</summary>
+    private static async Task<List<InviteResponse>> ListAsync(AppDbContext db, InviteService invites, CancellationToken ct)
+    {
+        var all = await db.Set<Invite>().AsNoTracking().ToListAsync(ct);
+        return all.OrderByDescending(i => i.CreatedAt).ThenBy(i => i.Id).Select(i => ToResponse(i, invites)).ToList();
+    }
+
+    /// <summary>A new way in (and perhaps a new administrator), so it needs a fresh sign-in. The token is returned this once.</summary>
+    private static async Task<IResult> CreateAsync(CreateInviteRequest body, HttpContext http, AppDbContext db, InviteService invites,
+        SignInSettingsService settings, FreshSignIn fresh, ILogger<InviteService> logger, CancellationToken ct)
+    {
+        if (UsernameRules.ValidateDisplayName(body.DisplayName) is { } error)
+            return AuthEndpoints.Problem(StatusCodes.Status400BadRequest, "Check the details", error);
+        if (await UserEndpoints.RequireFreshSignInAsync(http, db, settings, fresh, body.CurrentPassword, ct) is { } refused) return refused;
+        if (AuthPrincipal.UserId(http.User) is not { } actingId) return Results.Unauthorized();
+
+        var token = InviteService.NewToken();
+        var now = invites.Now();
+        var invite = new Invite
+        {
+            DisplayName = body.DisplayName!.Trim(),
+            IsAdmin = body.IsAdmin,
+            TokenHash = InviteService.HashToken(token)!,
+            CreatedAt = now,
+            ExpiresAt = now + InviteService.Lifetime,
+            CreatedByUserId = actingId,
+        };
+        await invites.RemoveLongExpiredAsync(keep: null, ct);
+        db.Add(invite);
+        var cutoff = now - InviteService.KeepAfterExpiry;
+        await InviteService.SaveRemovingInvitesAsync(db, i => i.ExpiresAt < cutoff, ct);
+        logger.LogInformation("Invite {InviteId} was created by user {UserId}.", invite.Id, actingId);
+        return Results.Created($"/api/users/invites/{invite.Id}", new CreatedInviteResponse(ToResponse(invite, invites), token));
+    }
+
+    /// <summary>A new token and a new seven days; the old token stops working. Needs a fresh sign-in, as creating does.</summary>
+    private static async Task<IResult> RenewAsync(Guid id, RenewInviteRequest? body, HttpContext http, AppDbContext db, InviteService invites,
+        SignInSettingsService settings, FreshSignIn fresh, ILogger<InviteService> logger, CancellationToken ct)
+    {
+        var invite = await db.Set<Invite>().SingleOrDefaultAsync(i => i.Id == id, ct);
+        if (invite is null) return NoSuchInvite();
+        if (await UserEndpoints.RequireFreshSignInAsync(http, db, settings, fresh, body?.CurrentPassword, ct) is { } refused) return refused;
+        if (AuthPrincipal.UserId(http.User) is not { } actingId) return Results.Unauthorized();
+
+        var token = InviteService.NewToken();
+        var now = invites.Now();
+        invite.TokenHash = InviteService.HashToken(token)!;
+        invite.ExpiresAt = now + InviteService.Lifetime;
+        // The renewing admin now holds the only live link, so the invite is as good as they are.
+        invite.CreatedByUserId = actingId;
+        await invites.RemoveLongExpiredAsync(keep: invite.Id, ct);
+        var cutoff = now - InviteService.KeepAfterExpiry;
+        try
+        {
+            await InviteService.SaveRemovingInvitesAsync(db, i => i.ExpiresAt < cutoff, ct);
+        }
+        catch (DbUpdateConcurrencyException)
+        {
+            return NoSuchInvite(); // accepted, renewed or cancelled by another request meanwhile
+        }
+        logger.LogInformation("Invite {InviteId} was renewed by user {UserId}.", invite.Id, actingId);
+        return Results.Ok(new CreatedInviteResponse(ToResponse(invite, invites), token));
+    }
+
+    /// <summary>Cancelling only takes away, so needs no fresh sign-in.</summary>
+    private static async Task<IResult> CancelAsync(Guid id, InviteService invites, ILogger<InviteService> logger, CancellationToken ct)
+    {
+        if (!await invites.CancelAsync(id, ct)) return NoSuchInvite();
+        logger.LogInformation("Invite {InviteId} was cancelled.", id);
+        return Results.NoContent();
+    }
+
+    private static IResult NoSuchInvite() =>
+        AuthEndpoints.Problem(StatusCodes.Status404NotFound, "Not found", "There is no such invite.");
+
+    // ---- Anonymous ----
+
+    /// <summary>Says what the join page needs. Names nobody: not who sent the invite. Answers a signed-in browser too.</summary>
+    private static async Task<IResult> LookupAsync(LookupRequest body, HttpContext http, InviteService invites, InviteThrottle throttle,
+        SignInSettingsService settings, AppDbContext db, CancellationToken ct)
+    {
+        var address = ClientAddress.Of(http);
+        if (!throttle.TryBeginAttempt(address)) return Throttled();
+
+        var invite = await invites.FindUsableAsync(body.Token, ct);
+        if (invite is null) return Invalid(); // the reservation stands
+        throttle.Release(address);
+
+        var current = settings.Current;
+        return Results.Ok(new LookupResponse(invite.DisplayName, await invites.SuggestUsernameAsync(invite.DisplayName, ct),
+            current.PasswordEnabled.Value, current.OidcEnabled, current.Label.Value, await SignInIconEndpoints.UrlAsync(db, ct)));
+    }
+
+    /// <summary>
+    /// Accepts with a password. Order: reserve; refuse a signed-in browser; check the invite; validate; refuse if
+    /// password sign-in is off; refuse a username in use; hash (busy gate: 429, nothing consumed); then the one save.
+    /// Neither an invalid token nor a taken username costs a hash. The reservation is given back only when the token
+    /// was never judged (a signed-in browser), no work was done (a busy gate), or the account was created; every other
+    /// answer, including a 400 or 409 after a valid token, counts against the limit, so a valid link cannot be used to
+    /// keep the hasher busy.
+    /// </summary>
+    private static async Task<IResult> AcceptAsync(AcceptRequest body, HttpContext http, InviteService invites, InviteThrottle throttle,
+        SignInSettingsService settings, PasswordHasher hasher, PasswordHashingGate gate, CancellationToken ct)
+    {
+        var address = ClientAddress.Of(http);
+        if (!throttle.TryBeginAttempt(address)) return Throttled();
+        if (IsSignedIn(http))
+        {
+            throttle.Release(address);
+            return SignOutFirst();
+        }
+
+        var invite = await invites.FindUsableAsync(body.Token, ct);
+        if (invite is null) return Invalid();
+
+        var error = UsernameRules.ValidateUsername(body.Username)
+            ?? (body.DisplayName is null ? null : UsernameRules.ValidateDisplayName(body.DisplayName))
+            ?? UsernameRules.ValidatePassword(body.Password);
+        if (error is not null) return AuthEndpoints.Problem(StatusCodes.Status400BadRequest, "Check the details", error);
+
+        if (!settings.Current.PasswordEnabled.Value)
+            return AuthEndpoints.Problem(StatusCodes.Status400BadRequest, "Password sign-in is turned off",
+                "Password sign-in is turned off. Use single sign-on to accept this invite.");
+
+        var username = body.Username!.Trim();
+        if (await invites.UsernameTakenAsync(username, ct)) return UsernameTaken(); // the save checks again, as the race guard
+
+        var (ran, hash) = await gate.TryRunAsync(() => hasher.Hash(body.Password!), ct);
+        if (!ran)
+        {
+            throttle.Release(address);
+            return AuthEndpoints.Busy();
+        }
+
+        var result = await invites.CreateAccountAsync(invite.Id, invite.TokenHash, username, body.DisplayName ?? invite.DisplayName,
+            hash, identity: null, ct);
+        switch (result.Outcome)
+        {
+            case InviteOutcome.Created:
+                throttle.Release(address);
+                await AuthEndpoints.SignInAsync(http, result.User!);
+                return Results.NoContent();
+            case InviteOutcome.UsernameTaken:
+                return UsernameTaken();
+            default:
+                return Invalid();
+        }
+    }
+
+    /// <summary>
+    /// Begins accepting with single sign-on: a <c>Join</c> round trip with <c>max_age=0</c>, whose protected state
+    /// carries the invite and the chosen names. Answers with the provider address for the browser to go to.
+    /// </summary>
+    private static async Task<IResult> JoinStartAsync(JoinStartRequest body, HttpContext http, InviteService invites, InviteThrottle throttle,
+        SignInSettingsService settings, CancellationToken ct)
+    {
+        var address = ClientAddress.Of(http);
+        if (!throttle.TryBeginAttempt(address)) return Throttled();
+        if (IsSignedIn(http))
+        {
+            throttle.Release(address); // the token was never judged
+            return SignOutFirst();
+        }
+
+        var invite = await invites.FindUsableAsync(body.Token, ct);
+        if (invite is null) return Invalid();
+        throttle.Release(address);
+
+        var current = settings.Current;
+        if (!current.OidcEnabled) return AuthEndpoints.OidcNotSetUp();
+
+        var error = UsernameRules.ValidateUsername(body.Username)
+            ?? (body.DisplayName is null ? null : UsernameRules.ValidateDisplayName(body.DisplayName));
+        if (error is not null) return AuthEndpoints.Problem(StatusCodes.Status400BadRequest, "Check the details", error);
+        var username = body.Username!.Trim();
+        if (await invites.UsernameTakenAsync(username, ct)) return UsernameTaken();
+
+        var join = new JoinRequest(invite.Id, invite.TokenHash, username, (body.DisplayName ?? invite.DisplayName).Trim());
+        var url = await AuthEndpoints.ChallengeUrlAsync(http, OidcFlow.JoinProperties(current.Version, join));
+        return url is null
+            ? AuthEndpoints.Problem(StatusCodes.Status502BadGateway, "Provider unavailable", "Single sign-on could not be started. Try again later.")
+            : Results.Ok(new JoinStartResponse(url));
+    }
+
+    /// <summary>The request carries a valid session. A stale or invalid cookie has already been turned away by the cookie handler.</summary>
+    private static bool IsSignedIn(HttpContext http) => http.User.Identity?.IsAuthenticated == true;
+
+    private static IResult Invalid() => AuthEndpoints.Problem(StatusCodes.Status404NotFound, InvalidTitle, InvalidDetail);
+
+    private static IResult SignOutFirst() => AuthEndpoints.Problem(StatusCodes.Status409Conflict, "Signed in", SignOutFirstDetail);
+
+    private static IResult Throttled() =>
+        AuthEndpoints.Problem(StatusCodes.Status429TooManyRequests, "Too many attempts", "Too many sign-in attempts. Wait a few minutes and try again.");
+
+    private static IResult UsernameTaken() =>
+        AuthEndpoints.Problem(StatusCodes.Status409Conflict, "Username in use", "That username is already in use.");
+}

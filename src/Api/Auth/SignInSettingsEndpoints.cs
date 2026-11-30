@@ -20,7 +20,8 @@ public static class SignInSettingsEndpoints
         SettingValue<string?> Issuer, SettingValue<string?> ClientId, SettingValue<string> Scopes, SettingValue<string> Label,
         SettingValue<bool> AutoCreate, bool SecretSet, bool SecretFromEnvironment, string CallbackUrl, int LinkedUsers);
 
-    public sealed record SettingsResponse(SettingValue<bool> PasswordEnabled, OidcSettingsResponse Oidc, bool KeysInDataDir, IReadOnlyList<string> Warnings);
+    /// <summary><c>iconUrl</c> is the single sign-on button's icon address (4.1c), as in <c>GET /auth/config</c>.</summary>
+    public sealed record SettingsResponse(SettingValue<bool> PasswordEnabled, OidcSettingsResponse Oidc, bool KeysInDataDir, IReadOnlyList<string> Warnings, string? IconUrl);
 
     public sealed record TestRequest(string? Issuer);
 
@@ -197,7 +198,7 @@ public static class SignInSettingsEndpoints
         return Results.Ok(await BuildResponseAsync(http, updated, keys, db, ct));
     }
 
-    private static async Task<SettingsResponse> BuildResponseAsync(HttpContext http, SignInSnapshot s, KeyStorageStatus keys, AppDbContext db, CancellationToken ct)
+    internal static async Task<SettingsResponse> BuildResponseAsync(HttpContext http, SignInSnapshot s, KeyStorageStatus keys, AppDbContext db, CancellationToken ct)
     {
         var issuer = s.Issuer.Value;
         var linked = issuer is null ? 0 : await db.Set<User>().CountAsync(u => u.OidcIssuer == issuer && u.OidcSubject != null, ct);
@@ -205,7 +206,7 @@ public static class SignInSettingsEndpoints
         var warnings = s.AutoCreate.Value ? new[] { AutoCreateWarning } : [];
         return new SettingsResponse(s.PasswordEnabled,
             new OidcSettingsResponse(s.Issuer, s.ClientId, s.Scopes, s.Label, s.AutoCreate, s.SecretSet, s.SecretFromEnvironment, callback, linked),
-            keys.KeysInDataDir, warnings);
+            keys.KeysInDataDir, warnings, await SignInIconEndpoints.UrlAsync(db, ct));
     }
 
     private static async Task SetRowAsync(AppDbContext db, string key, string? value, CancellationToken ct)

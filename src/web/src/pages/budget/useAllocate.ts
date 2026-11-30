@@ -14,6 +14,8 @@ export interface Allocate {
   editing: string | null;
   setEditing: (key: string | null) => void;
   commit: (category: BudgetCategory, text: string) => void;
+  /** Sets the allocation to an exact figure (a quick funding choice). */
+  setTo: (category: BudgetCategory, cents: number) => void;
 }
 
 /** Saves a typed allocation ("+23.15", "-10", "450") to the month on screen. */
@@ -26,10 +28,15 @@ export function useAllocate(target: WriteTarget | null): Allocate {
   function commit(c: BudgetCategory, text: string) {
     setEditing(null);
     if (!target) return toast('Wait for the month to load, then try again.');
-    const current = c.figures.allocatedCents;
-    const next = parseAmountEntry(text, current);
+    const next = parseAmountEntry(text, c.figures.allocatedCents);
     if (next === null) return toast('Could not read that amount');
-    const delta = next - current;
+    setTo(c, next);
+  }
+
+  function setTo(c: BudgetCategory, next: number) {
+    setEditing(null);
+    if (!target) return toast('Wait for the month to load, then try again.');
+    const delta = next - c.figures.allocatedCents;
     if (!delta) return;
     const { month, scale, mode } = target;
     api.setAllocation(month, c.id, next, scale, mode)
@@ -42,5 +49,5 @@ export function useAllocate(target: WriteTarget | null): Allocate {
       .catch((e: unknown) => toast(errorText(e)));
   }
 
-  return { target, editing, setEditing, commit };
+  return { target, editing, setEditing, commit, setTo };
 }

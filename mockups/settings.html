@@ -1,0 +1,612 @@
+<!doctype html>
+<html lang="en-AU">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Settings mock-up</title>
+<link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="assets/dosh.css">
+<style>
+/* ---------- Settings page: the mock-up strip only. The page itself is styled in dosh.css. ---------- */
+.mockbar { padding-top: 14px; padding-bottom: 12px; }
+.mockbar .controls { gap: 8px; }
+.mocklabel { font-size: 12px; font-weight: 600; text-transform: uppercase; letter-spacing: .06em; color: var(--short); background: var(--short-bg); padding: 3px 8px; border-radius: 4px; }
+/* ---------- end of mock-up strip styles ---------- */
+</style>
+</head>
+<body class="app">
+<div id="app"></div>
+<script src="assets/common.js"></script>
+<script>
+/* Settings mock-up. Every person, address and secret here is invented. Nothing is saved. */
+const SITE = 'https://budget.example.net';
+const CALLBACK = SITE + '/signin-oidc';
+const WEEKDAYS = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
+const SECTIONS = [['budget', 'Budget', 'Weeks and months'], ['people', 'People', 'Who can sign in'], ['sso', 'Single sign-on', 'Sign in through a provider']];
+const EXAMPLE = { issuer: 'https://id.example.net/application/o/household/', clientId: 'household-budget', secret: 'invented-secret-for-the-mock', label: 'Household sign-in', scopes: 'openid profile email', autoCreate: false };
+const INVITE_DAYS = 7;
+
+const S = { section: 'people', viewer: 'admin', sso: 'set', landing: null, weekday: 'Friday', focus: null };
+let PEOPLE = [];
+
+function token() { const a = new Uint8Array(16); crypto.getRandomValues(a); return Array.from(a, b => 'abcdefghijkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789'[b % 56]).join(''); }
+const meId = () => S.viewer === 'admin' ? 'alex' : 'jordan';
+const me = () => PEOPLE.find(p => p.id === meId());
+const isAdmin = () => me().admin;
+const ssoLive = () => S.sso !== 'none' || S.wiz.saved;
+const passwordsOn = () => S.sso !== 'pwoff';
+const label = () => S.wiz.label || 'Single sign-on';
+const joined = () => PEOPLE.filter(p => !p.invited);
+const linked = () => joined().filter(p => p.hasOidc).length;
+const lastAdmin = p => p.admin && joined().filter(x => x.admin && !x.off).length === 1;
+const longDay = d => day(d, { weekday: 'long', day: 'numeric', month: 'long' });
+
+/* Each mock-strip choice starts from a clean, consistent set of people and settings. */
+function seed() {
+  const on = S.sso !== 'none', off = S.sso === 'pwoff';
+  PEOPLE = [
+    { id: 'alex', name: 'Alex', username: 'alex', admin: true, hasPassword: true, hasOidc: on, last: 'Today, 9:14 am' },
+    { id: 'jordan', name: 'Jordan', username: 'jordan', admin: false, hasPassword: true, hasOidc: off, last: '3 Dec 2026' },
+    { id: 'riley', name: 'Riley', username: 'riley', admin: false, off: true, hasPassword: true, hasOidc: false, last: '14 Sep 2026' },
+    { id: 'inv-sam', name: 'Sam', invited: true, last: 'Never', admin: false, made: addDays(TODAY, -2), expires: addDays(TODAY, INVITE_DAYS - 2), link: SITE + '/join/' + token(), by: 'Alex' },
+  ];
+  S.sel = meId(); S.panelReset = true; S.edit = {}; S.draft = { 'add-mode': 'invite' }; S.pending = null; S.adding = null; S.freshUntil = 0;
+  S.ssoEditing = false; S.offPanel = false; S.retest = null; S.landing = null;
+  S.wiz = on ? { ...EXAMPLE, secret: '', secretSaved: true, step: 5, test: null, saved: true, finished: true, understood: false, fail: false }
+    : { step: 1, issuer: '', clientId: '', secret: '', secretSaved: false, label: 'Single sign-on', scopes: 'openid profile email', autoCreate: false, test: null, saved: false, finished: false, understood: false, fail: false };
+  S.saved = savedOf(S.wiz);
+  /* The button icon is saved the moment it is chosen, apart from the provider details. */
+  S.icon = on ? EXAMPLE_SSO_ICON : null;
+  if (!isAdmin() && S.section === 'sso') S.section = 'people';
+}
+const savedOf = w => ({ issuer: w.issuer.trim(), clientId: w.clientId.trim(), label: w.label, scopes: w.scopes, autoCreate: w.autoCreate });
+
+/* ---------- small builders ---------- */
+function get(path) { const [a, b] = path.split('.'); return S[a] ? S[a][b] : undefined; }
+function set(path, v) { const [a, b] = path.split('.'); S[a][b] = v; }
+function fld(id, text, bind, attrs = '', note = '') {
+  return `<div class="field sm"><label for="${id}">${text}</label><input id="${id}" data-bind="${bind}" value="${esc(get(bind) ?? '')}" ${attrs}>${note}</div>`;
+}
+function chk(id, text, bind, attrs = '') {
+  return `<label class="check" for="${id}"><input type="checkbox" id="${id}" data-bind="${bind}" ${get(bind) ? 'checked' : ''} ${attrs}><span>${text}</span></label>`;
+}
+const btn = (go, text, cls = 'ghost sm', id = '', extra = '') => `<button type="button" class="btn ${cls}" data-go="${go}"${id ? ` data-id="${id}"` : ''} ${extra}>${text}</button>`;
+function copyField(id, value, go, text) {
+  return `<div class="field sm"><label for="${id}">${text}</label><div class="inline"><input id="${id}" value="${esc(value)}" readonly data-select="1">${btn(go, 'Copy', 'ghost sm', '', `aria-label="Copy ${text.toLowerCase()}"`)}</div></div>`;
+}
+
+/* ---------- confirm it is you (the server's fresh sign-in rule) ---------- */
+/* With a usable password: type it, every time. Without one: a round trip to the provider, good for five minutes. */
+function needProof(where, why, run) {
+  const usePw = passwordsOn() && me().hasPassword;
+  if (!usePw && Date.now() < S.freshUntil) return run();
+  S.pending = { where, why, run }; S.focus = usePw ? 'proof-pw' : 'proof-sso';
+}
+function proofHtml(where) {
+  const p = S.pending; if (!p || p.where !== where) return '';
+  const usePw = passwordsOn() && me().hasPassword;
+  return `<div class="proof" role="group" aria-labelledby="proof-msg"><p id="proof-msg"><b>Confirm it is you.</b> ${p.why}</p>` + (usePw
+    ? `<div class="field sm"><label for="proof-pw">Your current password</label><input id="proof-pw" type="password" autocomplete="current-password" data-enter="proof-ok"></div>
+       <div class="btnrow" style="margin-top:0">${btn('proof-ok', 'Confirm', 'blue sm')}${btn('proof-cancel', 'Cancel')}</div>`
+    : `<p class="note">You sign in through ${esc(label())}, so it is asked to confirm it is you. You come straight back here and the change goes through.</p>
+       <div class="btnrow" style="margin-top:0"><button type="button" class="btn blue sm" id="proof-sso" data-go="proof-sso">Confirm with ${esc(label())}</button>${btn('proof-cancel', 'Cancel')}</div>`) + '</div>';
+}
+
+/* ---------- Budget ---------- */
+function budgetSection() {
+  return `<section aria-labelledby="sec-title">
+    <div class="sechead"><h1 id="sec-title" tabindex="-1">Budget</h1><p>How this household's budget works things out. These apply to everyone who uses it.</p></div>
+    <div class="setting">
+      <div><h2><label for="set-weekday">Weekday used to count weeks</label></h2>
+        <p class="note">A weekly amount needs one week of money for each time this weekday falls in the month, so some months need 4 weeks and some 5. Pick the day most of your weekly spending is counted from, usually payday.</p></div>
+      <div class="field sm"><select id="set-weekday" data-bind="S.weekday" data-go-change="weekday">${WEEKDAYS.map(w => `<option ${w === S.weekday ? 'selected' : ''}>${w}</option>`).join('')}</select>
+        <small>December 2026 has ${S.weekday === 'Thursday' || S.weekday === 'Wednesday' || S.weekday === 'Tuesday' ? 5 : 4} of them.</small></div>
+    </div>
+    <div class="setting later">More budget settings will join this list as they are added, each with its explanation on the left and its control on the right.</div>
+  </section>`;
+}
+
+/* ---------- People ---------- */
+function signsInWith(p) {
+  if (p.off) return 'Cannot sign in while turned off';
+  const ways = [p.hasPassword && passwordsOn() && 'a password', p.hasOidc && ssoLive() && esc(label())].filter(Boolean);
+  return ways.length ? 'Signs in with ' + ways.join(' or ') : '<span class="neg">Has no way to sign in at the moment</span>';
+}
+const shortDay = d => day(d, { day: 'numeric', month: 'short' });
+function avatarHtml(p) {
+  const cls = p.id === meId() ? 'self' : p.off ? 'off' : p.invited ? 'invited' : '';
+  return `<span class="avatar ${cls}" aria-hidden="true">${esc(p.name[0])}</span>`;
+}
+function statusHtml(p) {
+  return p.invited ? `<span class="tag wait">Invited, expires ${shortDay(p.expires)}</span>` : p.off ? '<span class="tag off">Turned off</span>' : 'Active';
+}
+function rowHtml(p) {
+  const self = p.id === meId(), sel = S.sel === p.id && !(S.adding && !S.adding.made);
+  const na = '<span aria-label="Not applicable">—</span>';
+  const sso = !ssoLive() || p.invited ? na : p.hasOidc ? 'Connected' : 'Not connected';
+  const pw = p.invited ? na : p.hasPassword ? 'Has one' : 'None';
+  return `<tr class="row${sel ? ' sel' : ''}${p.off ? ' off' : ''}" id="pr-${p.id}" tabindex="0" data-pick="${p.id}" ${sel ? 'aria-current="true"' : ''}>
+    <td class="name"><b>${esc(p.name)}</b> ${self ? '<span class="tag you">You</span>' : ''}<small>${p.invited ? 'No username yet' : esc(p.username)}</small></td>
+    <td>${p.admin ? 'Administrator' : 'Member'}</td><td${p.invited ? ' class="dim"' : ''}>${pw}</td><td${!ssoLive() || p.invited ? ' class="dim"' : ''}>${sso}</td>
+    <td${p.last === 'Never' ? ' class="dim"' : ''}>${esc(p.last)}</td><td>${statusHtml(p)}</td></tr>`;
+}
+function personPanel(p) {
+  const self = p.id === meId();
+  const tags = [self && '<span class="tag you">You</span>', p.admin && '<span class="tag">Administrator</span>', p.off && '<span class="tag off">Turned off</span>',
+    p.invited && '<span class="tag wait">Invited, not yet joined</span>'].filter(Boolean).join('');
+  const sub = p.invited ? `Invite link expires ${day(p.expires)}` : `${esc(p.username)}. ${signsInWith(p)}. Last signed in: ${esc(p.last)}.`;
+  const body = p.invited ? invitedBody(p) : self ? selfBody(p) : otherBody(p);
+  return `<div class="ptitle">${avatarHtml(p)}<div><h2 id="pp-title" tabindex="-1">${esc(p.name)} ${tags}</h2><small>${sub}</small></div></div>${body}`;
+}
+function selfBody(p) {
+  const id = p.id, d = S.draft;
+  if (d['name-' + id] === undefined) d['name-' + id] = p.name;
+  const name = `<div class="prow"><span class="lbl">Display name</span><div>
+      <div class="inline" style="max-width:420px"><input id="name-${id}" aria-label="Display name" data-bind="draft.name-${id}" data-enter="save-name" data-id="${id}" value="${esc(d['name-' + id])}">${btn('save-name', 'Save', 'ghost sm', id)}</div>
+      <small>Your username is <b>${esc(p.username)}</b>. It is what you type with a password, and does not change.</small></div></div>`;
+
+  let pw;
+  if (!passwordsOn()) pw = `<p class="note">Password sign-in is turned off for everyone, so a password cannot be used here.</p>`;
+  else if (S.edit[id] === 'pw') pw = `<form data-form="pw-save" data-id="${id}">
+      ${p.hasPassword ? fld('pw-cur', 'Current password', 'draft.pwcur', 'type="password" autocomplete="current-password"') : ''}
+      ${fld('pw-new', 'New password', 'draft.pwnew', 'type="password" autocomplete="new-password"', '<small>At least 10 characters.</small>')}
+      ${fld('pw-new2', 'New password again', 'draft.pwnew2', 'type="password" autocomplete="new-password"')}
+      <div class="btnrow" style="margin-top:0"><button class="btn blue sm" type="submit">${p.hasPassword ? 'Change password' : 'Set password'}</button>${btn('pw-cancel', 'Cancel', 'ghost sm', id)}</div>
+      ${p.hasPassword ? '' : proofHtml('pw-' + id)}</form>`;
+  else pw = `<p>${p.hasPassword ? 'You have a password.' : 'You have no password here, so you sign in only through ' + esc(label()) + '.'}</p>
+      <div class="btnrow">${btn('pw-open', p.hasPassword ? 'Change password' : 'Set a password', 'ghost sm', id)}</div>
+      <small>Changing it signs you out on your other devices.</small>`;
+  const pwRow = `<div class="prow"><span class="lbl">Password</span><div>${pw}</div></div>`;
+
+  let sso;
+  if (!ssoLive()) sso = isAdmin() ? `<p>Single sign-on is not set up yet.</p><div class="btnrow"><button type="button" class="btn ghost sm" data-sec="sso">Set up single sign-on</button></div>`
+    : `<p class="note">Single sign-on is not set up on this server, so there is nothing to connect.</p>`;
+  else if (p.hasOidc) {
+    const stuck = !p.hasPassword || !passwordsOn();
+    sso = `<p><span class="ok">Connected.</span> You can sign in with the ${esc(label())} button.</p>
+      <div class="btnrow">${btn('sso-disconnect', 'Disconnect', 'ghost sm', id, stuck ? 'disabled aria-describedby="why-' + id + '"' : '')}</div>
+      ${stuck ? `<small id="why-${id}">It is your only way in, so it cannot be disconnected${passwordsOn() ? '. Set a password first.' : ' while password sign-in is off.'}</small>` : ''}`;
+  } else sso = `<p>Not connected. Connect it to sign in with the ${esc(label())} button instead of a password.</p>
+      <div class="btnrow">${btn('sso-connect', ssoIcon(S.icon) + 'Connect ' + esc(label()), 'blue sm' + ssoClass(S.icon), id)}</div>
+      <small>You sign in at the provider once and come straight back here.</small>`;
+  const ssoRow = `<div class="prow"><span class="lbl">Single sign-on</span><div>${sso}${proofHtml('sso-' + id)}</div></div>`;
+
+  const adminRow = !p.admin ? '' : `<div class="prow"><span class="lbl">Administrator</span><div><p>You are an administrator: you look after people and sign-in.</p>
+      <div class="btnrow">${btn('admin-remove', 'Stop being an administrator', 'ghost sm', id, lastAdmin(p) ? 'disabled aria-describedby="la-' + id + '"' : '')}</div>
+      ${lastAdmin(p) ? `<small id="la-${id}">You are the only administrator. Make someone else one first.</small>` : ''}</div></div>`;
+  return name + pwRow + ssoRow + adminRow;
+}
+function otherBody(p) {
+  const id = p.id;
+  const ssoLine = !ssoLive() ? '' : p.hasOidc ? `<p><span class="ok">Has connected ${esc(label())}.</span></p>`
+    : `<p>Has not connected ${esc(label())} yet. They do that themselves, here under People, after they next sign in.</p>`;
+  const signin = `<div class="prow"><span class="lbl">Signing in</span><div><p>${signsInWith(p)}.</p>${ssoLine}</div></div>`;
+  const admin = `<div class="prow"><span class="lbl">Administrator</span><div><p>${p.admin ? 'Is an administrator: looks after people and sign-in.' : 'Uses the budget. Cannot change people or sign-in.'}</p>
+      <div class="btnrow">${p.admin ? btn('admin-remove', 'Remove administrator', 'ghost sm', id, lastAdmin(p) ? 'disabled' : '') : btn('admin-make', 'Make administrator', 'ghost sm', id)}</div></div></div>`;
+  const access = `<div class="prow"><span class="lbl">Access</span><div>${p.off
+      ? `<p>Turned off. They cannot sign in until turned back on.</p><div class="btnrow">${btn('turn-on', 'Turn back on', 'ghost sm', id)}</div>`
+      : `<p>Can sign in.</p><div class="btnrow">${btn('turn-off', 'Turn off', 'ghost sm', id, lastAdmin(p) ? 'disabled' : '')}</div><small>Turning someone off signs them out everywhere straight away. Their history stays.</small>`}</div></div>`;
+  let pw;
+  if (!passwordsOn()) pw = `<p class="note">Password sign-in is turned off, so there is nothing to reset.</p>`;
+  else if (S.edit[id] === 'reset') pw = `<form data-form="reset-save" data-id="${id}">${fld('reset-' + id, `New password for ${esc(p.name)}`, 'draft.reset', 'type="password" autocomplete="new-password"', '<small>At least 10 characters. Tell them in person; they can change it after signing in.</small>')}
+      <div class="btnrow" style="margin-top:0"><button class="btn blue sm" type="submit">Set password</button>${btn('reset-cancel', 'Cancel', 'ghost sm', id)}</div></form>`;
+  else pw = `<p>${p.hasPassword ? 'Has a password.' : 'Has no password.'}</p><div class="btnrow">${btn('reset-open', p.hasPassword ? 'Reset password' : 'Give them a password', 'ghost sm', id)}</div>`;
+  const pwRow = `<div class="prow"><span class="lbl">Password</span><div>${pw}</div></div>`;
+  return signin + admin + access + pwRow + proofHtml('row-' + id);
+}
+function waysIn() {
+  const w = [ssoLive() && esc(label()), passwordsOn() && 'a username and password'].filter(Boolean);
+  return w.join(' or ');
+}
+function invitedBody(p) {
+  const id = p.id;
+  return `<div class="prow"><span class="lbl">Invite link</span><div>
+      <div class="inline"><input id="link-${id}" aria-label="Invite link for ${esc(p.name)}" value="${esc(p.link)}" readonly data-select="1">${btn('inv-copy', 'Copy link', 'blue sm', id)}</div>
+      <small>Works once and expires ${longDay(p.expires)}. Anyone holding it can join as ${esc(p.name)}, so send it only to them.</small></div></div>
+    <div class="prow"><span class="lbl">Joins as</span><div><p>${p.admin ? 'An administrator' : 'Someone who uses the budget (not an administrator)'}. They choose ${waysIn()} when they open the link.</p></div></div>
+    <div class="prow"><span class="lbl">Invite</span><div><div class="btnrow">${btn('inv-renew', 'Make a new link', 'ghost sm', id)}${btn('inv-cancel', 'Cancel invite', 'ghost sm', id)}${btn('inv-preview', 'See what they see (mock only)', 'ghost sm', id)}</div>
+      <small>A new link stops the old one working and starts another ${INVITE_DAYS} days.</small></div></div>${proofHtml('row-' + id)}`;
+}
+function addHtml() {
+  if (!S.adding) return '';
+  const d = S.draft;
+  if (S.adding.made) {
+    const p = PEOPLE.find(x => x.id === S.adding.made);
+    return `<div class="addcard" role="group" aria-labelledby="add-title"><h2 id="add-title">Invite link for ${esc(p.name)}</h2>
+      <div class="linkout">${copyField('add-link', p.link, 'add-copy', 'Invite link')}<small>Send it to ${esc(p.name)} however suits: a message, an email. It works once and expires ${longDay(p.expires)}. You can copy it again by selecting their row.</small></div>
+      <div class="btnrow" style="margin-top:0">${btn('add-done', 'Done', 'blue sm')}</div></div>`;
+  }
+  const pwOnly = d['add-mode'] === 'password';
+  return `<div class="addcard" role="group" aria-labelledby="add-title"><h2 id="add-title">Add a person</h2>
+    ${fld('add-name', 'Their name', 'draft.add-name', 'autocomplete="off"', '<small>How they appear here. They can change it later.</small>')}
+    ${chk('add-admin', 'Make them an administrator (they can add people and change sign-in)', 'draft.add-admin')}
+    <fieldset class="choice"><legend>How they get in</legend>
+      <label><input type="radio" name="add-mode" value="invite" data-bind="draft.add-mode" ${!pwOnly ? 'checked' : ''}><span><b>Send them an invite link</b><small>They open it and choose ${waysIn()}. Nobody else ever knows their password.</small></span></label>
+      <label><input type="radio" name="add-mode" value="password" data-bind="draft.add-mode" ${pwOnly ? 'checked' : ''} ${passwordsOn() ? '' : 'disabled'}><span><b>Give them a username and temporary password</b><small>${passwordsOn() ? 'For someone sitting next to you. Tell them the password; they change it after signing in.' : 'Not available while password sign-in is off.'}</small></span></label>
+    </fieldset>
+    ${pwOnly ? `<div class="two">${fld('add-user', 'Username', 'draft.add-user', 'autocomplete="off"')}${fld('add-temp', 'Temporary password', 'draft.add-temp', 'type="password" autocomplete="new-password"', '<small>At least 10 characters.</small>')}</div>` : ''}
+    <div class="btnrow" style="margin-top:0">${pwOnly ? btn('add-password', 'Add person', 'blue sm') : btn('add-invite', 'Create invite link', 'blue sm')}${btn('add-cancel', 'Cancel')}</div>
+    ${proofHtml('add')}</div>`;
+}
+function peopleSection() {
+  if (!isAdmin()) return `<section aria-labelledby="sec-title"><div class="sechead"><h1 id="sec-title" tabindex="-1">Your account</h1>
+      <p>How you sign in. An administrator looks after everyone else.</p></div>
+    <div class="pane ppanel solo" id="ppanel">${personPanel(me())}</div></section>`;
+  const panel = S.adding ? addHtml() : personPanel(P(S.sel) || me());
+  return `<section aria-labelledby="sec-title"><div class="sechead withbtn"><div><h1 id="sec-title" tabindex="-1">People</h1>
+      <p>Everyone who can sign in to this budget. Select a person, or press Enter on their row, to change how they sign in.</p></div>
+      <button type="button" class="btn ghost" id="add-btn" data-go="add-open">+ Add a person</button></div>
+    <div class="pinner"><div class="pane plist"><table aria-label="People"><thead><tr><th>Name</th><th>Role</th><th>Password</th><th>Single sign-on</th><th>Last signed in</th><th>Status</th></tr></thead>
+      <tbody>${PEOPLE.map(rowHtml).join('')}</tbody></table></div>
+      <aside class="pane ppanel" id="ppanel" aria-label="${S.adding ? 'Add a person' : 'Selected person'}">${panel}</aside></div></section>`;
+}
+
+/* ---------- Single sign-on ---------- */
+function providerFields(prefix, locked) {
+  const lock = locked ? 'readonly aria-describedby="lock-note"' : '';
+  const w = S.wiz;
+  return `${copyField(prefix + '-cb', CALLBACK, 'cb-copy', 'Callback address')}
+    <p class="note" style="margin-top:-6px">Give this to your provider first, when you create the application there. It may call it the redirect URI.</p>
+    ${locked ? '<p class="warnbox" id="lock-note" style="margin:0">The provider address, client ID and secret cannot change while password sign-in is off. Turn password sign-in back on first, so nobody is locked out by a mistake.</p>' : ''}
+    ${fld(prefix + '-issuer', 'Provider address (issuer)', 'wiz.issuer', `type="url" placeholder="https://" ${lock}`, '<small>Your provider shows it as the issuer or OpenID configuration address. Leave off /.well-known/openid-configuration.</small>')}
+    <div class="two">${fld(prefix + '-client', 'Client ID', 'wiz.clientId', `autocomplete="off" ${lock}`)}
+      ${fld(prefix + '-secret', 'Client secret', 'wiz.secret', `type="password" autocomplete="new-password" placeholder="${w.secretSaved ? 'Saved. Type a new one to replace it' : 'Paste it from the provider'}" ${lock}`, `<small>${w.secretSaved ? 'A secret is saved.' : 'Not saved yet.'} It is never shown again.</small>`)}</div>
+    ${fld(prefix + '-label', 'Button label', 'wiz.label', '', '<small>The words on the sign-in button, for example the name your household knows the provider by.</small>')}
+    <details class="more"><summary>More options</summary>
+      ${fld(prefix + '-scopes', 'Scopes', 'wiz.scopes', 'autocomplete="off"', '<small>Leave as it is unless your provider says otherwise.</small>')}
+      ${chk(prefix + '-auto', 'Create an account automatically for anyone the provider lets in', 'wiz.autoCreate')}
+      ${w.autoCreate ? '<p class="warnbox" style="margin:0">Anyone your provider allows to use this application will get an account here without an invite.</p>' : ''}
+    </details>`;
+}
+/* "Button icon": a picker limited to the four kinds the server takes, a preview on a button like the real one, and Remove.
+   The server decides the kind from the bytes and answers with its own words if it refuses the file. */
+function iconField(prefix) {
+  const id = prefix + '-icon';
+  return `<div class="field sm"><span class="lbl" id="${id}-lbl">Button icon</span>
+    <div class="iconpick" role="group" aria-labelledby="${id}-lbl">
+      <span class="btn ghost preview${ssoClass(S.icon)}" aria-hidden="true">${ssoIcon(S.icon)}${esc(label())}</span>
+      <input type="file" id="${id}" data-icon="1" accept="image/png,image/jpeg,image/webp,image/svg+xml,.png,.jpg,.jpeg,.webp,.svg">
+      <label class="btn ghost sm" for="${id}">${S.icon ? 'Choose another image' : 'Choose an image'}</label>
+      ${S.icon ? btn('icon-remove', 'Remove') : btn('icon-example', 'Use an invented icon (mock only)')}
+    </div>
+    <small>Shown before the label on the single sign-on button. PNG, JPEG, WebP or SVG, at most 64 KB. Saved as soon as you choose it.</small></div>`;
+}
+function testResult(t) {
+  if (!t) return '';
+  return t.ok ? `<div class="okbox" role="status"><p><b>Connection works.</b> The provider answered and names itself with exactly this address.</p></div>`
+    : `<div class="failbox" role="status"><p><b>That did not work.</b> ${t.detail}</p></div>`;
+}
+function offChecks() {
+  const keysOk = true;
+  const items = [[ssoLive(), 'Single sign-on is switched on'], [me().hasOidc, 'Your own account is connected'], [keysOk, 'The server keeps its keys in its data folder, so the secret survives a restart']];
+  return `<ul class="checks">${items.map(([ok, t]) => `<li class="${ok ? '' : 'no'}">${t}</li>`).join('')}</ul>`;
+}
+function offPanel(where) {
+  const stranded = joined().filter(p => !p.hasOidc && !p.off);
+  return `<p>Everyone would then sign in only through ${esc(label())}. This step is optional: leaving passwords on as well is fine.</p>
+    ${offChecks()}
+    <div class="warnbox" role="note"><p><b>Before you turn it off</b></p>
+      <ul><li>If the provider goes away or its settings break, nobody can sign in. The way back is a recovery file on the server: whoever runs it names a user and a new password in the file set by <code>AUTH_RESET_ADMIN_PASSWORD_FILE</code> and restarts. That turns password sign-in back on.</li>
+      ${stranded.length ? `<li><b>${stranded.map(p => esc(p.name)).join(', ')} ${stranded.length === 1 ? 'has' : 'have'} not connected single sign-on</b> and will not be able to sign in until ${stranded.length === 1 ? 'they do' : 'they do'}, or until passwords are turned back on.</li>` : ''}</ul></div>
+    ${chk(where + '-understood', 'I know about the recovery file and the people above', 'wiz.understood')}
+    <div class="btnrow" style="margin-top:0">${btn('wiz-off', 'Turn off password sign-in', 'danger sm', '', S.wiz.understood ? '' : 'disabled')}${where === 'step' ? btn('wiz-keep', 'Keep passwords on and finish') : btn('off-cancel', 'Cancel')}</div>
+    ${proofHtml('off')}`;
+}
+function wizard() {
+  const w = S.wiz, cur = w.step;
+  const STEPS = [
+    ['Provider details', 'The application you created at your provider'],
+    ['Test the connection', 'Check this server can reach the provider'],
+    ['Connect your own account', 'Sign in at the provider once, as yourself'],
+    ['Turn off password sign-in', 'Optional, and only after step 3'],
+  ];
+  const doneLine = [
+    () => `${esc(w.issuer)}, client ${esc(w.clientId)}`,
+    () => w.saved ? 'Connection works. Saved and switched on.' : 'Connection works.',
+    () => `Connected as ${esc(me().name)}.`,
+    () => '',
+  ];
+  const body = n => {
+    if (n === 1) return `${providerFields('w', false)}${iconField('w')}
+      <div class="btnrow" style="margin-top:0">${btn('wiz-next', 'Next: test the connection', 'blue sm', '', w.issuer.trim() && w.clientId.trim() ? '' : 'disabled')}${btn('wiz-example', 'Fill with invented values (mock only)')}</div>
+      <p class="note">Nothing is saved until step 2 passes.</p>`;
+    if (n === 2) return `<p>Checks that <b>${esc(w.issuer)}</b> answers as a sign-in provider and names itself with exactly that address. It cannot check the client ID or secret; step 3 does.</p>
+      <div class="btnrow" style="margin-top:0">${btn('wiz-test', w.test ? 'Test again' : 'Test connection', w.test && w.test.ok ? 'ghost sm' : 'blue sm')}</div>
+      ${testResult(w.test)}
+      ${w.test && w.test.ok ? `<div class="btnrow" style="margin-top:0">${btn('wiz-save', 'Save and switch on single sign-on', 'blue sm')}</div><p class="note">The sign-in page then shows the ${esc(label())} button. Passwords keep working.</p>${proofHtml('wiz-save')}` : ''}
+      <p class="note">Tip for the mock: put <b>fail</b> in the address to see a failed test.</p>`;
+    if (n === 3) return `<p>Sign in at the provider as yourself. This connects your account and proves the client ID, secret and callback address all work. You come straight back here.</p>
+      ${w.fail ? `<div class="failbox" role="status"><p><b>The provider refused the sign-in.</b> Check the client ID, the secret and that the provider has the callback address exactly as shown in step 1.</p></div>` : ''}
+      <div class="btnrow" style="margin-top:0">${btn('wiz-connect', 'Connect my account', 'blue sm')}${btn('wiz-connect-fail', 'Try a refused round trip (mock only)')}</div>${proofHtml('sso-' + me().id)}`;
+    return offPanel('step');
+  };
+  return `<ol class="steps">${STEPS.map(([t, s], i) => {
+    const n = i + 1, state = n < cur ? 'done' : n === cur ? 'cur' : 'locked';
+    const sub = state === 'done' ? doneLine[i]() : state === 'locked' ? `Available after step ${n - 1}` : s;
+    const change = state === 'done' && n < 3 && !w.saved ? btn('wiz-back', 'Change', 'ghost sm', String(n), `aria-label="Change ${t.toLowerCase()}"`) : '';
+    return `<li class="step ${state}" ${state === 'cur' ? 'aria-current="step"' : ''}><header><span class="snum" aria-hidden="true">${state === 'done' ? '✓' : n}</span>
+      <h2 id="step-${n}" tabindex="-1">Step ${n}. ${t}<small>${sub}</small></h2>${change}</header>${state === 'cur' ? `<div class="sbody">${body(n)}</div>` : ''}</li>`;
+  }).join('')}</ol>`;
+}
+function summary() {
+  const w = S.wiz, n = linked(), total = joined().length;
+  const pwRow = passwordsOn()
+    ? `<span class="pill on">On</span> Passwords and ${esc(label())} both work.`
+    : `<span class="pill warn">Off</span> Only ${esc(label())} works. If it breaks, use the recovery file on the server.`;
+  let panel = '';
+  if (S.ssoEditing) {
+    const issuerChanged = w.issuer.trim() !== S.saved.issuer;
+    panel = `<div class="panel"><h3>Edit provider details</h3>${providerFields('e', !passwordsOn())}
+      ${issuerChanged && n ? `<div class="warnbox" role="alert"><p><b>${n === 1 ? '1 person' : n + ' people'} will be disconnected.</b> A new provider address is a different provider, so every connection through the current one stops working. The saved secret is removed too.</p>${chk('e-understood', `I understand ${n === 1 ? '1 person' : n + ' people'} will be disconnected`, 'wiz.understood')}</div>` : ''}
+      <div class="btnrow" style="margin-top:0">${btn('sso-edit-save', 'Save changes', 'blue sm', '', issuerChanged && n && !w.understood ? 'disabled' : '')}${btn('sso-edit-cancel', 'Cancel')}</div>${proofHtml('edit')}</div>`;
+  } else if (S.offPanel) panel = `<div class="panel"><h3>Turn off password sign-in</h3>${offPanel('sum')}</div>`;
+  const actions = S.ssoEditing || S.offPanel ? '' : `<div class="btnrow" style="margin-top:0">${btn('sso-edit', 'Edit')}${btn('sso-retest', 'Test connection')}
+      ${passwordsOn() ? btn('off-open', 'Turn off password sign-in…') : btn('pw-back-on', 'Turn password sign-in back on')}</div>${testResult(S.retest)}${proofHtml('pw-back-on')}`;
+  return `<div class="summary"><header><h2 id="sum-title" tabindex="-1">${esc(label())}</h2><span class="pill on">Switched on</span></header>
+    <dl><dt>Provider address</dt><dd>${esc(S.saved.issuer)}</dd>
+      <dt>Client ID</dt><dd>${esc(S.saved.clientId)}</dd>
+      <dt>Client secret</dt><dd>Saved, never shown</dd>
+      <dt>Callback address</dt><dd>${esc(CALLBACK)} <button type="button" class="linkbtn" data-go="cb-copy">Copy</button></dd>
+      <dt>Button icon</dt><dd>${iconField('s')}</dd>
+      <dt>Connected</dt><dd>${n} of ${total} people <button type="button" class="linkbtn" data-sec="people">See People</button></dd>
+      <dt>Password sign-in</dt><dd>${pwRow}</dd>
+      ${w.autoCreate ? '<dt>New people</dt><dd>Anyone the provider lets in gets an account automatically</dd>' : ''}</dl>
+    ${actions}${panel}</div>`;
+}
+function ssoSection() {
+  const intro = S.wiz.finished ? 'People can sign in through your own identity provider instead of, or as well as, a password.'
+    : 'Let people sign in through your own identity provider. Four steps; each one opens when the one before it is done. Nothing changes for anyone until step 2 is saved.';
+  return `<section aria-labelledby="sec-title"><div class="sechead"><h1 id="sec-title" tabindex="-1">Single sign-on</h1><p>${intro}</p></div>
+    ${S.wiz.finished ? summary() : wizard()}</section>`;
+}
+
+/* ---------- the invited person's landing page ---------- */
+function landingHtml() {
+  const L = S.landing, inv = PEOPLE.find(p => p.id === L.id) || { name: 'Sam', admin: false, expires: addDays(TODAY, 5), by: 'Alex' };
+  let body;
+  if (L.state === 'expired') body = `<h1>This invite link no longer works</h1><p>It has expired or has already been used. Ask ${esc(inv.by)} for a new one. Links work once and last ${INVITE_DAYS} days.</p>`;
+  else if (L.state === 'done') body = `<h1>Welcome, ${esc(L.name || inv.name)}</h1><p>${L.how === 'sso'
+      ? `Your ${esc(label())} account is connected. Next time, use the ${esc(label())} button on the sign-in page.`
+      : `Next time, sign in with the username <b>${esc(L.username)}</b> and your password.`}</p><a class="btn blue" href="budget.html">Go to the budget</a>`;
+  else {
+    const sso = ssoLive() ? `<button class="btn ${passwordsOn() ? 'ghost' : 'blue'}${ssoClass(S.icon)}" data-go="landing-sso">${ssoIcon(S.icon)}Continue with ${esc(label())}</button>` : '';
+    if (L.username === undefined) { L.username = inv.name.toLowerCase(); L.name = inv.name; }
+    const pw = passwordsOn() ? `${fld('lj-name', 'Your name', 'landing.name', 'autocomplete="name"')}${fld('lj-user', 'Choose a username', 'landing.username', 'autocomplete="username"')}
+      ${fld('lj-pw', 'Choose a password', 'landing.pw', 'type="password" autocomplete="new-password"', '<small>At least 10 characters.</small>')}${fld('lj-pw2', 'Password again', 'landing.pw2', 'type="password" autocomplete="new-password" data-enter="landing-pw"')}
+      <button class="btn blue" data-go="landing-pw">Create my sign-in</button>` : '';
+    body = `<h1>You are invited</h1><p>${esc(inv.by)} has invited you to the household budget${inv.admin ? ' as an administrator' : ''}. Choose how you will sign in.</p>
+      ${L.error ? `<div class="error" role="alert">${esc(L.error)}</div>` : ''}
+      ${sso}${sso && pw ? '<div class="or">or set a password</div>' : ''}${pw}
+      <p class="note" style="font-size:13px">This link works once and expires ${longDay(inv.expires)}.</p>`;
+  }
+  const states = [['open', 'Link works'], ['expired', 'Link expired or used']];
+  return `<div><div class="card"><div class="wordmark">${APP_NAME}</div>${body}</div>
+    <div class="switch" role="group" aria-label="Which state to preview (mock only)">${states.map(([v, t]) => `<button data-go="landing-state" data-id="${v}" aria-pressed="${L.state === v || (v === 'open' && L.state === 'done')}">${t}</button>`).join('')}
+      <button data-go="landing-back">Back to settings</button></div></div>`;
+}
+
+/* ---------- frame ---------- */
+function mockStrip() {
+  const seg = (name, aria, opts, cur) => `<div class="seg" role="group" aria-label="${aria}">${opts.map(([v, t]) => `<button data-${name}="${v}" aria-pressed="${v === cur}">${t}</button>`).join('')}</div>`;
+  return `<div class="bar mockbar"><h1>Settings</h1><div class="controls"><span class="mocklabel">Mock only</span>
+    ${seg('viewer', 'View as', [['admin', 'Administrator'], ['member', 'Member']], S.viewer)}
+    ${seg('ssostate', 'Single sign-on state', [['none', 'Not set up'], ['set', 'Set up'], ['pwoff', 'Set up, passwords off']], S.sso)}
+    <button type="button" class="btn ghost sm" data-go="landing">Open an invite link</button></div></div>`;
+}
+function sideNav() {
+  const secs = SECTIONS.filter(([s]) => s !== 'sso' || isAdmin());
+  return `<nav class="setnav" aria-label="Settings sections"><h2>Settings</h2>${secs.map(([s, t, sub]) =>
+    `<button type="button" data-sec="${s}" ${s === S.section ? 'aria-current="page"' : ''}><span>${s === 'people' && !isAdmin() ? 'Your account' : t}</span><small>${s === 'people' && !isAdmin() ? 'How you sign in' : sub}</small></button>`).join('')}</nav>`;
+}
+function render() {
+  const active = document.activeElement && document.activeElement.id;
+  const pane = $('.setpane'), top = pane ? pane.scrollTop : 0;
+  const listTop = $('.plist') ? $('.plist').scrollTop : 0, panelTop = $('#ppanel') ? $('#ppanel').scrollTop : 0;
+  document.body.className = S.landing ? 'signin' : 'app';
+  if (S.landing) $('#app').innerHTML = landingHtml();
+  else $('#app').innerHTML = navHtml('Settings') + mockStrip() + `<main class="shell side"><aside class="pane">${sideNav()}</aside>
+    <div class="pane setpane${S.section === 'people' ? ' fill' : ''}">${{ budget: budgetSection, people: peopleSection, sso: ssoSection }[S.section]()}</div></main>`;
+  if ($('.setpane')) $('.setpane').scrollTop = top;
+  if ($('.plist')) $('.plist').scrollTop = listTop;
+  if ($('#ppanel')) $('#ppanel').scrollTop = S.panelReset ? 0 : panelTop;
+  S.panelReset = false;
+  const target = S.focus || active; S.focus = null;
+  const el = target && document.getElementById(target);
+  if (el) el.focus(); else if (S.landing) { const i = $('.card input, .card .btn'); if (i) i.focus(); }
+}
+
+/* ---------- actions ---------- */
+const P = id => PEOPLE.find(p => p.id === id);
+const clearPw = () => { ['pwcur', 'pwnew', 'pwnew2', 'reset', 'add-temp'].forEach(k => delete S.draft[k]); };
+function copyText(text, inputId, what) {
+  const fallback = () => { const i = inputId && document.getElementById(inputId); if (i) { i.focus(); i.select(); } toast('Could not copy here. It is selected: press Ctrl+C.'); };
+  if (!navigator.clipboard) return fallback();
+  navigator.clipboard.writeText(text).then(() => toast(what + ' copied'), fallback);
+}
+function makeInvite(name, admin) {
+  const p = { id: 'inv-' + token().slice(0, 6), name, invited: true, last: 'Never', admin, made: TODAY, expires: addDays(TODAY, INVITE_DAYS), link: SITE + '/join/' + token(), by: me().name };
+  PEOPLE.push(p); return p;
+}
+const GO = {
+  'proof-ok'() { const v = $('#proof-pw') && $('#proof-pw').value; if (!v) { toast('Type your current password'); S.focus = 'proof-pw'; return; } const r = S.pending.run; S.pending = null; r(); },
+  'proof-sso'() { const r = S.pending.run; S.pending = null; S.freshUntil = Date.now() + 5 * 60000; toast('Back from ' + label() + ': confirmed'); r(); },
+  'proof-cancel'() { S.pending = null; clearPw(); },
+  weekday() { toast(`Weeks are now counted by ${S.weekday}s`); },
+
+  'save-name'(id) { const v = (S.draft['name-' + id] || '').trim(); if (!v) return toast('A name cannot be empty'); P(id).name = v; toast('Name saved'); },
+  'pw-open'(id) { S.edit[id] = 'pw'; S.focus = P(id).hasPassword ? 'pw-cur' : 'pw-new'; },
+  'pw-cancel'(id) { S.edit[id] = null; clearPw(); S.pending = null; },
+  'pw-save'(id) {
+    const p = P(id), d = S.draft;
+    if (p.hasPassword && !d.pwcur) return toast('Type your current password');
+    if (!d.pwnew || d.pwnew.length < 10) return toast('Use a password of at least 10 characters');
+    if (d.pwnew !== d.pwnew2) return toast('The two new passwords do not match');
+    const done = () => { p.hasPassword = true; S.edit[id] = null; clearPw(); toast('Password changed. Your other devices have been signed out.'); S.focus = 'ph-' + id; };
+    if (p.hasPassword) return done(); // the current password is the proof
+    needProof('pw-' + id, 'Setting a password changes how you sign in.', done);
+  },
+  'sso-connect'(id) {
+    needProof('sso-' + id, `Connecting ${label()} changes how you sign in.`, () => { P(id).hasOidc = true; toast(`Went to ${label()} and back: your account is connected`); if (!S.wiz.finished) { S.wiz.step = 4; S.wiz.fail = false; S.focus = 'step-4'; } });
+  },
+  'sso-disconnect'(id) { needProof('sso-' + id, `Disconnecting ${label()} changes how you sign in.`, () => { P(id).hasOidc = false; toast('Single sign-on disconnected. Your other devices have been signed out.'); }); },
+  'admin-make'(id) { needProof('row-' + id, `Making ${P(id).name} an administrator lets them change people and sign-in.`, () => { P(id).admin = true; toast(`${P(id).name} is now an administrator`); }); },
+  'admin-remove'(id) { const p = P(id); if (lastAdmin(p)) return; p.admin = false; toast(id === meId() ? 'You are no longer an administrator' : `${p.name} is no longer an administrator`); if (id === meId() && S.section === 'sso') S.section = 'people'; },
+  'turn-off'(id) { const p = P(id); p.off = true; toast(`${p.name} turned off and signed out everywhere`); },
+  'turn-on'(id) { needProof('row-' + id, `Turning ${P(id).name} back on lets them sign in again.`, () => { P(id).off = false; toast(`${P(id).name} turned back on`); }); },
+  'reset-open'(id) { S.edit[id] = 'reset'; S.focus = 'reset-' + id; },
+  'reset-cancel'(id) { S.edit[id] = null; clearPw(); S.pending = null; },
+  'reset-save'(id) {
+    const p = P(id), v = S.draft.reset || '';
+    if (v.length < 10) return toast('Use a password of at least 10 characters');
+    needProof('row-' + id, `Setting ${p.name}'s password lets whoever knows it sign in as them.`, () => { p.hasPassword = true; S.edit[id] = null; clearPw(); toast(`New password set for ${p.name}. They have been signed out everywhere.`); });
+  },
+  'inv-copy'(id) { copyText(P(id).link, 'link-' + id, 'Invite link'); return false; },
+  'inv-cancel'(id) { const p = P(id); PEOPLE = PEOPLE.filter(x => x !== p); toast(`Invite for ${p.name} cancelled. The link no longer works.`); pick(meId()); S.focus = 'pr-' + meId(); },
+  'inv-renew'(id) { needProof('row-' + id, 'A new invite link lets whoever holds it join this budget.', () => { const p = P(id); p.link = SITE + '/join/' + token(); p.made = TODAY; p.expires = addDays(TODAY, INVITE_DAYS); toast('New link made. The old one no longer works.'); }); },
+  'inv-preview'(id) { S.landing = { id, state: 'open' }; },
+
+  'add-open'() { S.adding = {}; S.pending = null; S.edit = {}; S.draft['add-mode'] = 'invite'; S.panelReset = true; S.focus = 'add-name'; },
+  'add-cancel'() { S.adding = null; S.pending = null; clearPw(); ['add-name', 'add-admin', 'add-user'].forEach(k => delete S.draft[k]); S.focus = 'add-btn'; },
+  'add-invite'() {
+    const name = (S.draft['add-name'] || '').trim(); if (!name) { S.focus = 'add-name'; return toast('Give their name'); }
+    needProof('add', `An invite link lets whoever holds it join this budget${S.draft['add-admin'] ? ' as an administrator' : ''}.`, () => {
+      const p = makeInvite(name, !!S.draft['add-admin']); S.adding = { made: p.id }; S.sel = p.id; ['add-name', 'add-admin'].forEach(k => delete S.draft[k]); S.focus = 'add-link'; toast(`Invite link made for ${name}`);
+    });
+  },
+  'add-password'() {
+    const d = S.draft, name = (d['add-name'] || '').trim(), user = (d['add-user'] || '').trim();
+    if (!name || !user) return toast('Give their name and a username');
+    if ((d['add-temp'] || '').length < 10) return toast('Use a password of at least 10 characters');
+    needProof('add', `Adding ${name} lets them sign in to this budget.`, () => {
+      const np = { id: 'p-' + token().slice(0, 6), name, username: user, admin: !!d['add-admin'], hasPassword: true, hasOidc: false, last: 'Never' }; PEOPLE.push(np);
+      ['add-name', 'add-admin', 'add-user'].forEach(k => delete d[k]); pick(np.id); S.focus = 'pr-' + np.id; toast(`${name} added. Tell them the password; they change it after signing in.`);
+    });
+  },
+  'add-copy'() { const p = P(S.adding.made); copyText(p.link, 'add-link', 'Invite link'); return false; },
+  'add-done'() { S.adding = null; S.panelReset = true; S.focus = 'pr-' + S.sel; },
+
+  'cb-copy'() { copyText(CALLBACK, $('#w-cb') ? 'w-cb' : 'e-cb', 'Callback address'); return false; },
+  'wiz-example'() { Object.assign(S.wiz, EXAMPLE); S.focus = 'w-issuer'; },
+  'icon-example'(_, t) { S.icon = EXAMPLE_SSO_ICON; S.focus = t.closest('.iconpick').querySelector('input').id; toast('Button icon saved'); },
+  'icon-remove'(_, t) { S.icon = null; S.focus = t.closest('.iconpick').querySelector('input').id; toast('Button icon removed'); },
+  'wiz-next'() { if (!S.wiz.issuer.trim() || !S.wiz.clientId.trim()) return; S.wiz.step = 2; S.wiz.test = null; S.focus = 'step-2'; },
+  'wiz-back'(n) { S.wiz.step = +n; S.wiz.test = null; S.pending = null; S.focus = 'step-' + n; },
+  'wiz-test'() { S.wiz.test = runTest(S.wiz.issuer); },
+  'wiz-save'() {
+    needProof('wiz-save', 'Switching on single sign-on changes who this budget trusts.', () => {
+      S.wiz.saved = true; S.wiz.secretSaved = !!S.wiz.secret || S.wiz.secretSaved; S.wiz.secret = ''; S.saved = savedOf(S.wiz);
+      S.wiz.step = 3; S.focus = 'step-3'; toast('Single sign-on saved and switched on');
+    });
+  },
+  'wiz-connect'() { S.wiz.fail = false; GO['sso-connect'](me().id); },
+  'wiz-connect-fail'() { S.wiz.fail = true; },
+  'wiz-off'() {
+    if (!S.wiz.understood) return;
+    needProof('off', 'Turning off password sign-in changes how everyone signs in.', () => {
+      S.sso = 'pwoff'; S.wiz.finished = true; S.wiz.understood = false; S.offPanel = false; S.focus = 'sum-title'; toast('Password sign-in is off. Everyone signs in with ' + label() + '.');
+    });
+  },
+  'wiz-keep'() { S.sso = 'set'; S.wiz.finished = true; S.focus = 'sum-title'; toast('Single sign-on is set up. Passwords still work.'); },
+  'sso-edit'() { S.ssoEditing = true; Object.assign(S.wiz, S.saved, { secret: '', understood: false }); S.retest = null; S.focus = passwordsOn() ? 'e-issuer' : 'e-label'; },
+  'sso-edit-cancel'() { S.ssoEditing = false; S.pending = null; Object.assign(S.wiz, S.saved, { secret: '', understood: false }); S.focus = 'sum-title'; },
+  'sso-edit-save'() {
+    const w = S.wiz, changed = w.issuer.trim() !== S.saved.issuer;
+    if (changed) { const t = runTest(w.issuer); if (!t.ok) return toast('Not saved: ' + t.detail); }
+    /* The server asks for proof only for the provider address, client ID, secret and automatic accounts; not for the label or scopes. */
+    const sensitive = changed || w.clientId.trim() !== S.saved.clientId || !!w.secret || w.autoCreate !== S.saved.autoCreate;
+    const done = () => {
+      if (changed) { PEOPLE.forEach(p => { p.hasOidc = false; }); w.secretSaved = !!w.secret; }
+      else if (w.secret) w.secretSaved = true;
+      S.saved = savedOf(w); w.secret = ''; w.understood = false; S.ssoEditing = false; S.focus = 'sum-title';
+      toast(changed ? 'Saved. Everyone connected through the old provider has been disconnected.' : 'Single sign-on settings saved');
+    };
+    if (!sensitive) return done();
+    needProof('edit', 'Changing single sign-on changes who this budget trusts.', done);
+  },
+  'sso-retest'() { S.retest = runTest(S.saved.issuer); },
+  'off-open'() { S.offPanel = true; S.wiz.understood = false; S.focus = 'sum-understood'; },
+  'off-cancel'() { S.offPanel = false; S.pending = null; S.focus = 'sum-title'; },
+  'pw-back-on'() { needProof('pw-back-on', 'Turning password sign-in back on changes how everyone can sign in.', () => { S.sso = 'set'; toast('Password sign-in is back on'); }); },
+
+  landing() { const inv = PEOPLE.find(p => p.invited); S.landing = { id: inv ? inv.id : null, state: 'open' }; },
+  'landing-state'(v) { S.landing = { id: S.landing.id, state: v }; },
+  'landing-back'() { const id = S.landing.id; S.landing = null; S.section = 'people'; if (P(id)) pick(id); },
+  'landing-sso'() { finishJoin('sso'); },
+  'landing-pw'() {
+    const L = S.landing;
+    if (!(L.username || '').trim() || !(L.name || '').trim()) { L.error = 'Fill in your name and a username.'; return; }
+    if ((L.pw || '').length < 10) { L.error = 'Use a password of at least 10 characters.'; return; }
+    if (L.pw !== L.pw2) { L.error = 'The two passwords do not match.'; return; }
+    finishJoin('password');
+  },
+};
+function pick(id) { S.sel = id; S.adding = null; S.pending = null; S.edit = {}; clearPw(); S.panelReset = true; }
+function runTest(issuer) {
+  const v = (issuer || '').trim();
+  if (!/^https:\/\//i.test(v)) return { ok: false, detail: 'The address must start with https://.' };
+  if (/fail/i.test(v)) return { ok: false, detail: 'No sign-in provider answered at that address. Check it against what your provider shows as the issuer.' };
+  return { ok: true };
+}
+function finishJoin(how) {
+  const L = S.landing, p = P(L.id);
+  if (p) { p.invited = false; p.name = (L.name || p.name).trim(); p.username = (L.username || p.name.toLowerCase()).trim(); p.hasPassword = how === 'password'; p.hasOidc = how === 'sso'; p.last = 'Today, just now'; delete p.link; }
+  S.landing = { id: L.id, state: 'done', how, username: p ? p.username : L.username, name: p ? p.name : L.name };
+  toast(how === 'sso' ? 'Went to ' + label() + ' and back: account created and connected' : 'Account created');
+}
+
+/* ---------- wiring ---------- */
+document.addEventListener('click', e => {
+  const t = e.target.closest('[data-go],[data-sec],[data-pick],[data-viewer],[data-ssostate]');
+  if (!t || t.disabled) return;
+  const d = t.dataset;
+  if (d.go) { e.preventDefault(); if (GO[d.go](d.id, t) === false) return; }
+  else if (d.sec) { S.section = d.sec; S.pending = null; S.focus = 'sec-title'; history.replaceState(null, '', '#' + d.sec); }
+  else if (d.pick) { if (d.pick !== S.sel || S.adding) pick(d.pick); S.focus = 'pr-' + d.pick; }
+  else if (d.viewer) { S.viewer = d.viewer; seed(); }
+  else if (d.ssostate) { S.sso = d.ssostate; seed(); }
+  render();
+});
+document.addEventListener('submit', e => { const f = e.target.closest('[data-form]'); if (!f) return; e.preventDefault(); GO[f.dataset.form](f.dataset.id); render(); });
+document.addEventListener('input', e => {
+  const b = e.target.dataset.bind; if (!b || e.target.type === 'checkbox' || e.target.type === 'radio') return;
+  if (b.startsWith('S.')) S[b.slice(2)] = e.target.value; else set(b, e.target.value);
+  /* Buttons whose enabled state depends on typing. */
+  if (b === 'wiz.issuer' || b === 'wiz.clientId') { const n = $('[data-go="wiz-next"]'); if (n) n.disabled = !(S.wiz.issuer.trim() && S.wiz.clientId.trim()); }
+  if (b === 'wiz.issuer' && S.ssoEditing) { const id = e.target.id; render(); const i = document.getElementById(id); if (i) { i.focus(); i.setSelectionRange(i.value.length, i.value.length); } }
+});
+document.addEventListener('change', e => {
+  const el = e.target, b = el.dataset.bind; if (!b) return;
+  const v = el.type === 'checkbox' ? el.checked : el.value;
+  if (el.type !== 'checkbox' && el.type !== 'radio' && el.tagName !== 'SELECT') return;
+  if (b.startsWith('S.')) S[b.slice(2)] = v; else set(b, v);
+  if (el.dataset.goChange) GO[el.dataset.goChange]();
+  S.focus = el.id || null; if (el.type === 'radio') S.focus = null;
+  render();
+  if (el.type === 'radio') { const r = $(`input[name="${el.name}"][value="${el.value}"]`); if (r) r.focus(); }
+});
+document.addEventListener('change', e => {
+  const el = e.target; if (!el.dataset || !el.dataset.icon || !el.files || !el.files[0]) return;
+  const reader = new FileReader(), id = el.id;
+  reader.onload = () => { S.icon = reader.result; toast('Button icon saved'); S.focus = id; render(); };
+  reader.readAsDataURL(el.files[0]);
+});
+document.addEventListener('focusin', e => { if (e.target.dataset && e.target.dataset.select) e.target.select(); });
+document.addEventListener('keydown', e => {
+  const t = e.target;
+  if ((e.key === 'Enter' || e.key === ' ') && t.matches && t.matches('tr[data-pick]')) { e.preventDefault(); if (t.dataset.pick !== S.sel || S.adding) pick(t.dataset.pick); S.focus = 'pp-title'; render(); return; }
+  if ((e.key === 'ArrowDown' || e.key === 'ArrowUp') && t.matches && t.matches('tr[data-pick]')) { e.preventDefault(); const n = e.key === 'ArrowDown' ? t.nextElementSibling : t.previousElementSibling; if (n) n.focus(); return; }
+  if (e.key === 'Enter' && t.matches && t.matches('input[data-enter]')) { e.preventDefault(); GO[t.dataset.enter](t.dataset.id); render(); return; }
+  if (e.key === 'Escape') {
+    if (S.pending) { S.pending = null; clearPw(); render(); }
+    else if (S.adding) { GO['add-cancel'](); render(); }
+    else if (S.ssoEditing) { GO['sso-edit-cancel'](); render(); }
+  }
+});
+
+const hash = location.hash.slice(1);
+if (SECTIONS.some(([s]) => s === hash)) S.section = hash;
+seed();
+render();
+</script>
+</body>
+</html>

@@ -13,9 +13,20 @@ public static class AuthEndpoints
 
     public sealed record SetupRequest(string? Username, string? DisplayName, string? Password);
     public sealed record LoginRequest(string? Username, string? Password);
-    public sealed record ConfigResponse(string AppName, bool PasswordEnabled, bool OidcEnabled, string OidcLabel, bool NeedsSetup);
+    /// <summary><c>oidcIconUrl</c> is the single sign-on button's icon (4.1c), shown whether or not single sign-on is on yet.</summary>
+    public sealed record ConfigResponse(string AppName, bool PasswordEnabled, bool OidcEnabled, string OidcLabel, bool NeedsSetup, string? OidcIconUrl);
     /// <summary><c>hasOidc</c> is true only for a link under the current issuer, as in <c>GET /users</c>.</summary>
-    public sealed record MeResponse(Guid Id, string Username, string DisplayName, bool IsAdmin, bool HasPassword, bool HasOidc);
+    public sealed record MeResponse(Guid Id, string Username, string DisplayName, bool IsAdmin, bool HasPassword, bool HasOidc, DateTimeOffset? LastSignedInAt)
+    {
+        public static MeResponse From(User u, SignInSnapshot settings) =>
+            new(u.Id, u.Username, u.DisplayName, u.IsAdmin, u.PasswordHash is not null, settings.HasCurrentLink(u), u.LastSignedInAt);
+    }
+
+    /// <summary>
+    /// <c>PATCH /auth/me</c>. Only these can change; anything else in the body is ignored. A null or absent
+    /// <c>password</c> means no change, so nothing sent here can clear a password.
+    /// </summary>
+    public sealed record UpdateMeRequest(string? DisplayName, string? Password, string? CurrentPassword);
 
     public static void Map(IEndpointRouteBuilder api)
     {
@@ -26,17 +37,20 @@ public static class AuthEndpoints
         auth.MapPost("/login", LoginAsync).AllowAnonymous();
         auth.MapPost("/logout", (Delegate)LogoutAsync).AllowAnonymous(); // cast: otherwise it binds as a RequestDelegate and the result is dropped
         auth.MapGet("/me", MeAsync);
+        auth.MapPatch("/me", UpdateMeAsync);
         auth.MapGet("/oidc/start", StartOidcAsync).AllowAnonymous();
     }
 
-    private static async Task<ConfigResponse> GetConfigAsync(IOptions<AuthSettings> environment, SignInSettingsService settings, FirstUserSetup firstUser, CancellationToken ct)
+    private static async Task<ConfigResponse> GetConfigAsync(IOptions<AuthSettings> environment, SignInSettingsService settings, FirstUserSetup firstUser,
+        AppDbContext db, CancellationToken ct)
     {
         var s = settings.Current;
-        return new ConfigResponse(environment.Value.AppName, s.PasswordEnabled.Value, s.OidcEnabled, s.Label.Value, NeedsSetup: !await firstUser.IsCompleteAsync(ct));
+        return new ConfigResponse(environment.Value.AppName, s.PasswordEnabled.Value, s.OidcEnabled, s.Label.Value,
+            NeedsSetup: !await firstUser.IsCompleteAsync(ct), OidcIconUrl: await SignInIconEndpoints.UrlAsync(db, ct));
     }
 
     private static async Task<IResult> SetupAsync(SetupRequest body, HttpContext http, SignInSettingsService settings,
-        FirstUserSetup firstUser, PasswordHasher hasher, PasswordHashingGate gate, CancellationToken ct)
+        FirstUserSetup firstUser, PasswordHasher hasher, PasswordHashingGate gate, TimeProvider time, CancellationToken ct)
     {
         if (!settings.Current.PasswordEnabled.Value)
             return Problem(StatusCodes.Status400BadRequest, "Password sign-in is turned off",
@@ -50,7 +64,7 @@ public static class AuthEndpoints
         var (ran, hash) = await gate.TryRunAsync(() => hasher.Hash(body.Password!), ct);
         if (!ran) return Busy();
 
-        var user = new User { DisplayName = body.DisplayName!.Trim(), PasswordHash = hash };
+        var user = new User { DisplayName = body.DisplayName!.Trim(), PasswordHash = hash, LastSignedInAt = time.GetUtcNow() };
         user.SetUsername(body.Username!);
         if (!await firstUser.TryCreateFirstAdminAsync(user, ct)) return SetupAlreadyDone();
 
@@ -59,7 +73,7 @@ public static class AuthEndpoints
     }
 
     private static async Task<IResult> LoginAsync(LoginRequest body, HttpContext http, SignInSettingsService settings,
-        AppDbContext db, PasswordHasher hasher, PasswordHashingGate gate, LoginThrottle throttle, CancellationToken ct)
+        AppDbContext db, PasswordHasher hasher, PasswordHashingGate gate, LoginThrottle throttle, TimeProvider time, CancellationToken ct)
     {
         if (!settings.Current.PasswordEnabled.Value)
             return Problem(StatusCodes.Status400BadRequest, "Password sign-in is turned off", "Password sign-in is turned off. Use single sign-on.");
@@ -81,6 +95,7 @@ public static class AuthEndpoints
             if (found?.PasswordHash is null || found.IsDisabled || !passwordMatches) return null;
 
             if (hasher.NeedsRehash(found.PasswordHash)) found.PasswordHash = hasher.Hash(password);
+            found.LastSignedInAt = time.GetUtcNow();
             return found;
         }, ct);
 
@@ -92,7 +107,7 @@ public static class AuthEndpoints
         if (user is null) return Problem(StatusCodes.Status401Unauthorized, "Sign-in failed", LoginFailedDetail); // the reservation stands as the failure
 
         throttle.RecordSuccess(normalised, address);
-        await db.SaveChangesAsync(ct); // stores a re-hash, if one was made
+        await db.SaveChangesAsync(ct); // stores the sign-in time, and a re-hash if one was made
         await SignInAsync(http, user);
         return Results.NoContent();
     }
@@ -107,7 +122,48 @@ public static class AuthEndpoints
     {
         var id = AuthPrincipal.UserId(http.User);
         var user = id is null ? null : await db.Set<User>().AsNoTracking().SingleOrDefaultAsync(u => u.Id == id.Value, ct);
-        return user is null ? Results.Unauthorized() : Results.Ok(new MeResponse(user.Id, user.Username, user.DisplayName, user.IsAdmin, user.PasswordHash is not null, settings.Current.HasCurrentLink(user)));
+        return user is null ? Results.Unauthorized() : Results.Ok(MeResponse.From(user, settings.Current));
+    }
+
+    /// <summary>
+    /// The signed-in user changes their own name and password (docs/SPEC.md 4.1b). A name grants nothing, so needs no
+    /// proof. A password needs a fresh sign-in, as an admin setting one does, and is refused while password sign-in is
+    /// off. All or nothing: everything is checked before anything is changed. A new password ends the user's other
+    /// sessions and re-issues this one; it does not move <see cref="User.LastSignedInAt"/>.
+    /// </summary>
+    private static async Task<IResult> UpdateMeAsync(UpdateMeRequest body, HttpContext http, AppDbContext db, SignInSettingsService settings,
+        FreshSignIn fresh, PasswordHasher hasher, PasswordHashingGate gate, CancellationToken ct)
+    {
+        var id = AuthPrincipal.UserId(http.User);
+        var user = id is null ? null : await db.Set<User>().SingleOrDefaultAsync(u => u.Id == id.Value, ct);
+        if (user is null) return Results.Unauthorized();
+
+        var error = (body.DisplayName is null ? null : UsernameRules.ValidateDisplayName(body.DisplayName))
+            ?? (body.Password is null ? null : UsernameRules.ValidatePassword(body.Password));
+        if (error is not null) return Problem(StatusCodes.Status400BadRequest, "Check the details", error);
+
+        string? newHash = null;
+        if (body.Password is not null)
+        {
+            var current = settings.Current;
+            if (!current.PasswordEnabled.Value)
+                return Problem(StatusCodes.Status409Conflict, "Password sign-in is turned off", "Password sign-in is turned off, so a password cannot be set.");
+            if (await fresh.RequireAsync(http, user, current, body.CurrentPassword, ct) is { } refused) return refused;
+
+            var (ran, hash) = await gate.TryRunAsync(() => hasher.Hash(body.Password), ct);
+            if (!ran) return Busy();
+            newHash = hash;
+        }
+
+        if (body.DisplayName is not null) user.DisplayName = body.DisplayName.Trim();
+        if (newHash is not null)
+        {
+            user.PasswordHash = newHash;
+            user.EndAllSessions();
+        }
+        await db.SaveChangesAsync(ct);
+        if (newHash is not null) await SignInAsync(http, user); // this browser stays signed in; every other session ends
+        return Results.Ok(MeResponse.From(user, settings.Current));
     }
 
     private static async Task<IResult> StartOidcAsync(string? returnUrl, HttpContext http, SignInSettingsService settings)

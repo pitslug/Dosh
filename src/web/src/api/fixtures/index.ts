@@ -4,8 +4,8 @@
 // figures are canned, and its schedule preview dates are invented.
 import { ApiError, type Api } from '../api';
 import type {
-  Account, AuthConfig, FreshSignIn, SignInSettings, SignInSettingsUpdate, BudgetCategory, BudgetGroup, BudgetMonth, CategoryGroup, CategoryItem, CategorySummary, Figures, Mode,
-  Need, Payee, Priority, Scale, ScheduledItem, Transaction, UserSummary, Valuation,
+  Account, AuthConfig, FreshSignIn, SignInSettings, SignInSettingsUpdate, BudgetCategory, BudgetGroup, BudgetMonth, CategoryGroup, CategoryItem, CategorySummary, Figures, Funding, Mode,
+  Need, Payee, Priority, Scale, ScheduledItem, Transaction, UserSummary, Valuation, Invite, Me,
 } from '../types';
 import { orderRegister } from '../../register/logic';
 import { addDays, countWeekday, parseIso, toIso } from '../../dates';
@@ -51,7 +51,51 @@ const SETUP_KEY = 'fixtures-sign-in-setup';
 export function getSignInSetup(): SignInSetup { return store()?.getItem(SETUP_KEY) === 'environment' ? 'environment' : 'database'; }
 export function setSignInSetup(v: SignInSetup): void { store()?.setItem(SETUP_KEY, v); }
 
-export interface FixtureOptions { onUnauthorised?: () => void; signedIn?: boolean }
+/** Who the invented server signs you in as: Alex, an administrator, or Jordan, a member with no password. */
+export type FixtureViewer = 'admin' | 'member';
+export const FIXTURE_VIEWERS: [FixtureViewer, string][] = [['admin', 'View as an administrator'], ['member', 'View as a member']];
+const VIEWER_KEY = 'fixtures-viewer';
+export function getViewer(): FixtureViewer { return store()?.getItem(VIEWER_KEY) === 'member' ? 'member' : 'admin'; }
+export function setViewer(v: FixtureViewer): void { store()?.setItem(VIEWER_KEY, v); }
+
+/**
+ * Invite links that work in fixtures mode, for trying the landing page: open `/join#<token>` while signed out.
+ * A link made in Settings works only until the page reloads, because the invented server lives in memory.
+ */
+export const FIXTURE_INVITE_TOKEN = 'fixture-invite-for-sam';
+export const FIXTURE_EXPIRED_INVITE_TOKEN = 'fixture-invite-expired';
+
+/**
+ * The single sign-on button's icon (SPEC 4.1c) in fixtures mode, kept as a data address in session storage so it
+ * survives signing out and reloading. The real server serves it from /api/auth/oidc/icon instead.
+ */
+const ICON_KEY = 'fixtures-sign-in-icon';
+const ICON_MAX_BYTES = 64 * 1024;
+const storedIcon = (): string | null => store()?.getItem(ICON_KEY) ?? null;
+
+/** A rough copy of the server's rule: the kind comes from the bytes, never the file's name or type. */
+export function fixtureImageKind(bytes: Uint8Array): string | null {
+  const starts = (sig: number[], at = 0) => sig.every((b, i) => bytes[at + i] === b);
+  if (starts([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])) return 'image/png';
+  if (starts([0xff, 0xd8, 0xff])) return 'image/jpeg';
+  if (starts([0x52, 0x49, 0x46, 0x46]) && starts([0x57, 0x45, 0x42, 0x50], 8)) return 'image/webp';
+  // TextDecoder drops a leading byte-order mark.
+  const text = new TextDecoder().decode(bytes)
+    .replace(/^<\?xml\s[\s\S]*?\?>/, '')
+    .replace(/^(\s|<!--[\s\S]*?-->|<!DOCTYPE[^>]*>)*/, '');
+  return /^<svg[\s/>]/.test(text) ? 'image/svg+xml' : null;
+}
+
+function readBytes(file: Blob): Promise<Uint8Array> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(new Uint8Array(reader.result as ArrayBuffer));
+    reader.onerror = () => reject(new ApiError(400, 'The file could not be read.'));
+    reader.readAsArrayBuffer(file);
+  });
+}
+
+export interface FixtureOptions { onUnauthorised?: () => void; signedIn?: boolean; viewer?: FixtureViewer }
 
 const occurrencesPerYear = (s: ScheduledItem): [number, number] =>
   s.schedule.pattern === 'everyNWeeks' ? [52, s.schedule.everyN ?? 1] : s.schedule.pattern === 'twiceMonthly' ? [24, 1] : [12, s.schedule.everyN ?? 1];
@@ -199,18 +243,26 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
       status: list.some((x) => x.status === 'overspent') ? 'overspent' : list.some((x) => x.status === 'short') ? 'short' : 'covered',
     };
   };
+  // Invented history: last month a little under this month's need, averages either side of it.
+  const fundingOf = (m: Figures): Funding => ({
+    toNeededCents: m.allocatedCents + m.underfundedCents,
+    overfundedCents: m.monthNeededCents > 0 ? Math.max(0, m.allocatedCents - m.monthNeededCents) : 0,
+    lastMonthAllocatedCents: m.monthNeededCents, lastMonthSpentCents: Math.max(0, -m.activityCents),
+    averageAllocatedCents: roundDiv(m.monthNeededCents * 97, 100), averageSpentCents: roundDiv(Math.max(0, -m.activityCents) * 104, 100),
+    averageMonths: 3,
+  });
   const budgetLeaf = (l: SeedLeaf, scale: Scale): BudgetCategory => {
     const bill = billOf(l);
     return {
       id: l.id, name: l.name, kind: l.kind, isHidden: hidden.has(l.id), priority: priorityOf(l.id), need: needOf(l), dueDate: bill?.nextDue ?? l.dueDate ?? null,
       bill: bill ? { scheduledItemId: bill.id, amountCents: bill.amountCents, nextDue: bill.nextDue, paidThrough: l.id === 'phones' ? '2026-12-09' : null } : null,
-      figures: leafFigures(l, scale), items: [],
+      figures: leafFigures(l, scale), funding: fundingOf(leafFigures(l, 'month')), items: [],
     };
   };
   const budgetCategory = (c: SeedCategory, scale: Scale): BudgetCategory => {
     if (c.leaf) return budgetLeaf(c.leaf, scale);
     const items = (c.items ?? []).map((l) => budgetLeaf(l, scale));
-    return { id: c.id, name: c.name, kind: 'normal', isHidden: hidden.has(c.id), priority: priorityOf(c.id), need: null, dueDate: null, bill: null, figures: sumFigures(items.map((i) => i.figures)), items };
+    return { id: c.id, name: c.name, kind: 'normal', isHidden: hidden.has(c.id), priority: priorityOf(c.id), need: null, dueDate: null, bill: null, figures: sumFigures(items.map((i) => i.figures)), funding: null, items };
   };
   const planPay = (scale: Scale) => scheduled.filter((s) => s.kind === 'pay' && s.isActive)
     .reduce((t, s) => { const [n, d] = occurrencesPerYear(s); return t + roundDiv(s.amountCents * n, d * DIVISOR[scale]); }, 0);
@@ -259,10 +311,69 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
   };
   const move = <T>(list: T[], from: number, to: number) => { const [x] = list.splice(from, 1); if (x !== undefined) list.splice(Math.max(0, Math.min(list.length, to)), 0, x); };
 
+  // "Now" for the invented server: mid-morning on the fixtures' day, local time.
+  const fixtureNow = (): Date => { const d = parseIso(FIXTURE_TODAY); d.setHours(10, 30); return d; };
+  const daysFromNow = (n: number, h = 10, m = 30): string => { const d = addDays(parseIso(FIXTURE_TODAY), n); d.setHours(h, m); return d.toISOString(); };
   const users: UserSummary[] = [
-    { id: 'u1', username: 'alex', displayName: 'Alex', isAdmin: true, isDisabled: false, hasPassword: true, hasOidc: false },
-    { id: 'u2', username: 'jordan', displayName: 'Jordan', isAdmin: false, isDisabled: false, hasPassword: false, hasOidc: true },
+    { id: 'u1', username: 'alex', displayName: 'Alex', isAdmin: true, isDisabled: false, hasPassword: true, hasOidc: false, lastSignedInAt: daysFromNow(0, 9, 14) },
+    { id: 'u2', username: 'jordan', displayName: 'Jordan', isAdmin: false, isDisabled: false, hasPassword: false, hasOidc: true, lastSignedInAt: daysFromNow(-7, 19, 2) },
+    { id: 'u3', username: 'riley', displayName: 'Riley', isAdmin: false, isDisabled: true, hasPassword: true, hasOidc: false, lastSignedInAt: daysFromNow(-87, 8, 40) },
   ];
+  let currentUserId = (options.viewer ?? getViewer()) === 'member' ? 'u2' : 'u1';
+
+  // ---------- invites (SPEC 4.1b) ----------
+  // Only a token's owner ever sees it; the invented server keeps token -> invite id, standing in for the stored hash.
+  type FixtureInvite = Omit<Invite, 'isExpired'> & { createdBy: string };
+  const INVITE_DAYS = 7;
+  let invites: FixtureInvite[] = [
+    { id: 'inv1', displayName: 'Sam', isAdmin: false, createdAt: daysFromNow(-2), expiresAt: daysFromNow(INVITE_DAYS - 2), createdBy: 'u1' },
+    { id: 'inv2', displayName: 'Casey', isAdmin: false, createdAt: daysFromNow(-20), expiresAt: daysFromNow(INVITE_DAYS - 20), createdBy: 'u1' },
+  ];
+  const tokens = new Map<string, string>([[FIXTURE_INVITE_TOKEN, 'inv1'], [FIXTURE_EXPIRED_INVITE_TOKEN, 'inv2']]);
+  const DEAD_INVITE = 'This invite link is not valid. Ask for a new one.';
+  const inviteView = ({ createdBy: _by, ...i }: FixtureInvite): Invite => { void _by; return { ...i, isExpired: new Date(i.expiresAt) <= fixtureNow() }; };
+  const newToken = (): string => {
+    const bytes = new Uint8Array(32);
+    crypto.getRandomValues(bytes);
+    return btoa(String.fromCharCode(...bytes)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+  };
+  const issueToken = (inviteId: string): string => {
+    for (const [t, id] of tokens) if (id === inviteId) tokens.delete(t);
+    const t = newToken();
+    tokens.set(t, inviteId);
+    return t;
+  };
+  /** The one refusal for every bad token: unknown, expired, used or cancelled. */
+  const liveInvite = (token: string): FixtureInvite => {
+    const inv = invites.find((i) => i.id === tokens.get(token));
+    if (!inv || inviteView(inv).isExpired) throw new ApiError(404, DEAD_INVITE);
+    return inv;
+  };
+  const suggestUsername = (displayName: string): string => {
+    const base = displayName.toLowerCase().replace(/[^a-z0-9._-]+/g, '') || 'user';
+    let name = base;
+    for (let n = 2; users.some((u) => u.username === name); n++) name = `${base}-${n}`;
+    return name;
+  };
+  const checkJoin = (body: { token: string; username: string; displayName?: string }) => {
+    if (signedIn) throw new ApiError(409, 'Sign out first, then open the invite link again.');
+    const inv = liveInvite(body.token);
+    const username = body.username.trim();
+    if (!username) throw new ApiError(400, 'Choose a username.');
+    if (body.displayName !== undefined && !body.displayName.trim()) throw new ApiError(400, 'Give your name.');
+    if (users.some((u) => u.username.toLowerCase() === username.toLowerCase())) throw new ApiError(409, 'That username is already in use. Choose another.');
+    return { inv, username, displayName: body.displayName?.trim() || inv.displayName };
+  };
+  const join = (inv: FixtureInvite, username: string, displayName: string, how: 'password' | 'oidc') => {
+    const u: UserSummary = { id: newId('u'), username, displayName, isAdmin: inv.isAdmin, isDisabled: false, hasPassword: how === 'password', hasOidc: how === 'oidc', lastSignedInAt: fixtureNow().toISOString() };
+    users.push(u);
+    invites = invites.filter((i) => i !== inv);
+    for (const [t, id] of tokens) if (id === inv.id) tokens.delete(t);
+    currentUserId = u.id;
+    setSignedIn(true);
+  };
+  const meView = (u: UserSummary): Me =>
+    ({ id: u.id, username: u.username, displayName: u.displayName, isAdmin: u.isAdmin, hasPassword: u.hasPassword, hasOidc: u.hasOidc, lastSignedInAt: u.lastSignedInAt });
 
   // ---------- sign-in settings (SPEC 4.1a) ----------
   // What the app's own settings hold; in the "environment" set-up the server's values win and are fixed.
@@ -271,10 +382,11 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
   const ENV = { passwordEnabled: true, issuer: 'https://id.example.test', clientId: 'household-budget', secretSet: true };
   let reauthed = false;
   const me = (): UserSummary => {
-    const u = users[0];
+    const u = users.find((x) => x.id === currentUserId);
     if (!u) throw new ApiError(401, 'Sign in first.');
     return u;
   };
+  const requireAdmin = () => { if (!me().isAdmin) throw new ApiError(403, 'Only an administrator can do that.'); };
   const signInView = (): SignInSettings => {
     const env = getSignInSetup() === 'environment';
     const issuer = env ? ENV.issuer : signIn.issuer;
@@ -290,6 +402,7 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
       // The environment set-up also shows the notice for keys kept outside the data folder.
       keysInDataDir: !env,
       warnings: signIn.autoCreate ? ['Automatic account creation is on: anyone the provider lets use this client will get an account here.'] : [],
+      iconUrl: storedIcon(),
     };
   };
   /** The fresh sign-in rule: the current password while it is usable, otherwise a recent single-sign-on round trip. */
@@ -360,6 +473,7 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
       const c = getSignInCase();
       const config: AuthConfig = {
         appName: 'Dosh', passwordEnabled: c !== 'sso', oidcEnabled: c === 'both' || c === 'sso', oidcLabel: 'Single sign-on', needsSetup: c === 'setup',
+        oidcIconUrl: storedIcon(),
       };
       return wait(config);
     },
@@ -381,18 +495,34 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
     },
     logout: () => { setSignedIn(false); return wait(undefined); },
     getMe: () => {
-      const u = users[0];
+      const u = users.find((x) => x.id === currentUserId);
       if (!signedIn || !u) return fail(401, 'Sign in first.');
-      return wait({ id: u.id, username: u.username, displayName: u.displayName, isAdmin: u.isAdmin, hasPassword: u.hasPassword, hasOidc: u.hasOidc });
+      return wait(meView(u));
     },
     oidcStartUrl: (returnUrl) => {
       // No provider in fixtures: signing in by SSO lands straight back in the app.
       setSignedIn(true);
       return returnUrl.startsWith('/') && !returnUrl.startsWith('//') ? returnUrl : '/';
     },
-    listUsers: () => requireSignIn(() => users),
-    getSignInSettings: () => requireSignIn(signInView),
-    updateSignInSettings: (body) => requireSignIn(() => updateSignIn(body)),
+    listUsers: () => requireSignIn(() => { requireAdmin(); return users; }),
+    getSignInSettings: () => requireSignIn(() => { requireAdmin(); return signInView(); }),
+    updateSignInSettings: (body) => requireSignIn(() => { requireAdmin(); return updateSignIn(body); }),
+    uploadSignInIcon: (file) => requireSignIn(async () => {
+      requireAdmin();
+      if (file.size > ICON_MAX_BYTES) throw new ApiError(413, 'Use an image of at most 64 KB.');
+      const bytes = await readBytes(file);
+      const kind = fixtureImageKind(bytes);
+      if (!kind) throw new ApiError(400, 'Use a PNG, JPEG, WebP or SVG image.');
+      let binary = '';
+      for (const b of bytes) binary += String.fromCharCode(b);
+      store()?.setItem(ICON_KEY, `data:${kind};base64,${btoa(binary)}`);
+      return wait(signInView());
+    }),
+    removeSignInIcon: () => requireSignIn(() => {
+      requireAdmin();
+      store()?.removeItem(ICON_KEY);
+      return signInView();
+    }),
     testSignInProvider: (issuer) => requireSignIn(() => {
       if (!issuer.startsWith('https://')) return { ok: false, detail: 'The issuer must be an https address.' };
       if (issuer.includes('fail')) return { ok: false, detail: 'The provider could not be reached.' };
@@ -420,13 +550,18 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
       u.hasOidc = false;
     }),
     createUser: (body) => requireSignIn(() => {
+      requireAdmin();
       requireFresh(body.currentPassword);
       if (users.some((u) => u.username.toLowerCase() === body.username.toLowerCase())) throw new ApiError(409, 'That username is already in use.');
-      const u: UserSummary = { id: newId('u'), username: body.username, displayName: body.displayName, isAdmin: body.isAdmin, isDisabled: false, hasPassword: !!body.password, hasOidc: false };
+      if (body.password !== undefined && body.password.length < 10) throw new ApiError(400, 'Use a password of at least 10 characters.');
+      const u: UserSummary = {
+        id: newId('u'), username: body.username, displayName: body.displayName, isAdmin: body.isAdmin, isDisabled: false, hasPassword: !!body.password, hasOidc: false, lastSignedInAt: null,
+      };
       users.push(u);
       return u;
     }),
     updateUser: (id, body) => requireSignIn(() => {
+      requireAdmin();
       const u = users.find((x) => x.id === id);
       if (!u) throw new ApiError(404, 'There is no such user.');
       if (body.password || body.isAdmin === true || body.isDisabled === false) requireFresh(body.currentPassword);
@@ -438,8 +573,85 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
       if (body.isAdmin !== undefined) u.isAdmin = body.isAdmin;
       if (body.isDisabled !== undefined) u.isDisabled = body.isDisabled;
       if (body.password) u.hasPassword = true;
+      // Like the server: an administrator who loses their rights takes their invites with them.
+      if (losing) invites = invites.filter((i) => i.createdBy !== u.id);
       return u;
     }),
+
+    // ---------- 4.1b ----------
+    updateMe: (body) => requireSignIn(() => {
+      const u = me();
+      // All or nothing: the proof is checked before anything changes.
+      if (body.password !== undefined) {
+        if (!signInView().passwordEnabled.value) throw new ApiError(409, 'Password sign-in is turned off, so a password cannot be set.');
+        if (!body.password) throw new ApiError(400, 'Use a password of at least 10 characters.');
+        requireFresh(body.currentPassword);
+        if (body.password.length < 10) throw new ApiError(400, 'Use a password of at least 10 characters.');
+      }
+      if (body.displayName !== undefined) {
+        if (!body.displayName.trim()) throw new ApiError(400, 'A name cannot be empty.');
+        u.displayName = body.displayName.trim();
+      }
+      if (body.password) { u.hasPassword = true; reauthed = false; }
+      return meView(u);
+    }),
+    listInvites: () => requireSignIn(() => {
+      requireAdmin();
+      return [...invites].sort((a, b) => b.createdAt.localeCompare(a.createdAt)).map(inviteView);
+    }),
+    createInvite: (body) => requireSignIn(() => {
+      requireAdmin();
+      requireFresh(body.currentPassword);
+      if (!body.displayName.trim()) throw new ApiError(400, 'Give their name.');
+      const inv: FixtureInvite = { id: newId('inv'), displayName: body.displayName.trim(), isAdmin: body.isAdmin, createdAt: fixtureNow().toISOString(), expiresAt: daysFromNow(INVITE_DAYS), createdBy: me().id };
+      invites.push(inv);
+      return { invite: inviteView(inv), token: issueToken(inv.id) };
+    }),
+    renewInvite: (id, body) => requireSignIn(() => {
+      requireAdmin();
+      const inv = invites.find((i) => i.id === id);
+      if (!inv) throw new ApiError(404, 'There is no such invite. It may have been accepted or cancelled.');
+      requireFresh(body.currentPassword);
+      inv.expiresAt = daysFromNow(INVITE_DAYS);
+      return { invite: inviteView(inv), token: issueToken(inv.id) };
+    }),
+    cancelInvite: (id) => requireSignIn(() => {
+      requireAdmin();
+      if (!invites.some((i) => i.id === id)) throw new ApiError(404, 'There is no such invite. It may have been accepted or cancelled.');
+      invites = invites.filter((i) => i.id !== id);
+      for (const [t, x] of tokens) if (x === id) tokens.delete(t);
+    }),
+    lookupInvite: (token) => {
+      try {
+        const inv = liveInvite(token);
+        const c = getSignInCase();
+        return wait({ displayName: inv.displayName, suggestedUsername: suggestUsername(inv.displayName), passwordEnabled: c !== 'sso', oidcEnabled: c === 'both' || c === 'sso', oidcLabel: 'Single sign-on', oidcIconUrl: storedIcon() });
+      } catch (e) {
+        return e instanceof ApiError ? fail(e.status, e.message) : Promise.reject(e);
+      }
+    },
+    acceptInvite: (body) => {
+      try {
+        const { inv, username, displayName } = checkJoin(body);
+        if (getSignInCase() === 'sso') throw new ApiError(400, 'Password sign-in is turned off here. Continue with single sign-on instead.');
+        if (body.password.length < 10) throw new ApiError(400, 'Use a password of at least 10 characters.');
+        join(inv, username, displayName, 'password');
+        return wait(undefined);
+      } catch (e) {
+        return e instanceof ApiError ? fail(e.status, e.message) : Promise.reject(e);
+      }
+    },
+    startInviteOidc: (body) => {
+      try {
+        if (getSignInCase() === 'password') throw new ApiError(404, 'Single sign-on is not set up on this server.');
+        const { inv, username, displayName } = checkJoin(body);
+        // No provider in fixtures: the round trip counts as done, and lands in the budget signed in.
+        join(inv, username, displayName, 'oidc');
+        return wait({ url: '/budget' });
+      } catch (e) {
+        return e instanceof ApiError ? fail(e.status, e.message) : Promise.reject(e);
+      }
+    },
 
     // ---------- 4.2 ----------
     listAccounts: () => requireSignIn(() => accounts.map((a) => accountView(a.id))),

@@ -60,6 +60,8 @@ public sealed class AuthFeature : IFeature
         services.AddSingleton(_ => new PasswordHashingGate());
         services.AddSingleton<LoginThrottle>();
         services.AddSingleton<FreshSignIn>();
+        services.AddSingleton<InviteThrottle>(); // its own counters: invite traffic never limits signing in
+        services.AddScoped<InviteService>();
         services.AddScoped<FirstUserSetup>();
         services.AddScoped<OidcAccountService>();
         services.AddScoped<OidcLinkService>();
@@ -73,6 +75,8 @@ public sealed class AuthFeature : IFeature
         AuthEndpoints.Map(api);
         UserEndpoints.Map(api);
         SignInSettingsEndpoints.Map(api);
+        SignInIconEndpoints.Map(api);
         OidcLinkEndpoints.Map(api);
+        InviteEndpoints.Map(api);
     }
 }

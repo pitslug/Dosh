@@ -1,5 +1,5 @@
-import { describe, expect, it, vi } from 'vitest';
-import { createFixtureApi } from '.';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { createFixtureApi, fixtureImageKind } from '.';
 
 function must<T>(v: T | undefined): T {
   if (v === undefined) throw new Error('missing fixture row');
@@ -207,5 +207,33 @@ describe('fixture api', () => {
 
   it('refuses to delete a category that holds money', async () => {
     await expect(signedIn().deleteCategory('groceries')).rejects.toMatchObject({ status: 409 });
+  });
+});
+
+describe('fixture sign-in button icon', () => {
+  const bytes = (...b: number[]) => new Uint8Array(b);
+  const text = (s: string) => new TextEncoder().encode(s);
+
+  it('decides the kind from the bytes, like the server', () => {
+    expect(fixtureImageKind(bytes(0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a))).toBe('image/png');
+    expect(fixtureImageKind(bytes(0xff, 0xd8, 0xff, 0xe0))).toBe('image/jpeg');
+    expect(fixtureImageKind(bytes(0x52, 0x49, 0x46, 0x46, 0, 0, 0, 0, 0x57, 0x45, 0x42, 0x50))).toBe('image/webp');
+    expect(fixtureImageKind(text('<?xml version="1.0"?>\n<!-- hand made -->\n<svg viewBox="0 0 20 20"/>'))).toBe('image/svg+xml');
+    expect(fixtureImageKind(text('<html><svg/></html>'))).toBeNull();
+    expect(fixtureImageKind(text('just text'))).toBeNull();
+  });
+
+  beforeEach(() => sessionStorage.clear());
+
+  it('refuses a file over 64 KB with 413 and keeps the icon for the sign-in page until it is removed', async () => {
+    const api = signedIn();
+    const big = new Uint8Array(64 * 1024 + 1);
+    big.set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+    await expect(api.uploadSignInIcon(new Blob([big]))).rejects.toMatchObject({ status: 413 });
+    const saved = await api.uploadSignInIcon(new Blob([big.subarray(0, 64 * 1024)]));
+    expect(saved.iconUrl).toMatch(/^data:image\/png;base64,/);
+    expect((await createFixtureApi().getAuthConfig()).oidcIconUrl).toBe(saved.iconUrl);
+    expect((await api.removeSignInIcon()).iconUrl).toBeNull();
+    expect((await api.getAuthConfig()).oidcIconUrl).toBeNull();
   });
 });

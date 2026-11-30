@@ -15,7 +15,7 @@ public class SetupTests
     {
         await using var host = NewHost();
         var config = await NewClient(host).GetFromJsonAsync<AuthEndpoints.ConfigResponse>("/api/auth/config");
-        Assert.Equal(new AuthEndpoints.ConfigResponse("Dosh", PasswordEnabled: true, OidcEnabled: false, "Single sign-on", NeedsSetup: true), config);
+        Assert.Equal(new AuthEndpoints.ConfigResponse("Dosh", PasswordEnabled: true, OidcEnabled: false, "Single sign-on", NeedsSetup: true, OidcIconUrl: null), config);
     }
 
     [Fact]
@@ -24,7 +24,7 @@ public class SetupTests
         await using var host = NewHost(("APP_NAME", "Household"), ("AUTH_PASSWORD_ENABLED", "false"),
             ("OIDC_ISSUER", "https://id.example.test"), ("OIDC_CLIENT_ID", "budget-client"), ("OIDC_LABEL", "Family sign-in"));
         var config = await NewClient(host).GetFromJsonAsync<AuthEndpoints.ConfigResponse>("/api/auth/config");
-        Assert.Equal(new AuthEndpoints.ConfigResponse("Household", PasswordEnabled: false, OidcEnabled: true, "Family sign-in", NeedsSetup: true), config);
+        Assert.Equal(new AuthEndpoints.ConfigResponse("Household", PasswordEnabled: false, OidcEnabled: true, "Family sign-in", NeedsSetup: true, OidcIconUrl: null), config);
     }
 
     [Theory]

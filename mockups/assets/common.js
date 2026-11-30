@@ -140,9 +140,9 @@ function toast(msg) {
 
 /* ---------- shared chrome ---------- */
 function navHtml(active) {
-  const links = [['budget.html', 'Budget'], ['register.html', 'Accounts'], ['index.html', 'All mock-ups'], ['login.html', 'Sign out']];
+  const links = [['budget.html', 'Budget'], ['register.html', 'Accounts'], ['index.html', 'All mock-ups'], ['settings.html', 'Settings'], ['login.html', 'Sign out']];
   return `<header class="nav"><a class="brand" href="index.html">${APP_NAME}</a><nav>${links.map(([h, t]) =>
-    `<a href="${h}"${t === active ? ' aria-current="page"' : ''}>${t}</a>`).join('')}</nav><span class="fake">Mock-up, invented figures</span></header>`;
+    `<a href="${h}"${t === 'Settings' ? ' class="right"' : ''}${t === active ? ' aria-current="page"' : ''}>${t}</a>`).join('')}</nav><span class="fake">Mock-up, invented figures</span></header>`;
 }
 /* ---------- accounts side panel: grouped, collapsible, with add and edit ---------- */
 const ACCT_GROUPS = [['cash', 'Cash'], ['credit', 'Credit cards'], ['loan', 'Loans'], ['tracking', 'Tracking'], ['closed', 'Closed']];
@@ -231,3 +231,13 @@ function segHtml(name, opts, cur) {
   return `<div class="seg" role="group" aria-label="${name}">${opts.map(([v, t]) =>
     `<button data-${name}="${v}" aria-pressed="${v === cur}">${t}</button>`).join('')}</div>`;
 }
+
+/* An invented, generic glyph standing in for an icon an administrator uploaded for the single sign-on button
+   (SPEC 4.1c). It is no real provider's logo. */
+const EXAMPLE_SSO_ICON = 'data:image/svg+xml,' + encodeURIComponent(
+  '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20"><rect width="20" height="20" rx="5" fill="#2f6f62"/>' +
+  '<circle cx="10" cy="7.6" r="3.1" fill="#fff"/><path d="M4.4 16.2c.9-3 3-4.5 5.6-4.5s4.7 1.5 5.6 4.5z" fill="#fff"/></svg>');
+/* The icon sits before the label on every single sign-on button (20 px, empty alt: the label already names the
+   button). With no icon the button is as it was. */
+const ssoIcon = url => url ? `<img class="ssoicon" src="${url}" alt="" width="20" height="20">` : '';
+const ssoClass = url => url ? ' sso' : '';

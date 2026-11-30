@@ -43,10 +43,10 @@ public static class BudgetMonthShaper
             if (items.Count > 0)
             {
                 var leafIds = BudgetOrder.Items(s, cat.Id).Select(i => i.Id).ToList();
-                return new BudgetCategoryView(cat.Id, cat.Name, cat.Kind, cat.IsHidden, cat.Priority, null, null, null, Combined(cat.Id, leafIds), items);
+                return new BudgetCategoryView(cat.Id, cat.Name, cat.Kind, cat.IsHidden, cat.Priority, null, null, null, Combined(cat.Id, leafIds), null, items);
             }
             var (need, dueDate, bill) = NeedDetails(c, cat.Id);
-            return new BudgetCategoryView(cat.Id, cat.Name, cat.Kind, cat.IsHidden, cat.Priority, need, dueDate, bill, leafFigures[cat.Id], []);
+            return new BudgetCategoryView(cat.Id, cat.Name, cat.Kind, cat.IsHidden, cat.Priority, need, dueDate, bill, leafFigures[cat.Id], Funding(c, cat.Id, leafFigures[cat.Id]), []);
         }
 
         var groups = BudgetOrder.Groups(s).Select(g =>
@@ -114,6 +114,24 @@ public static class BudgetMonthShaper
             c.FundedWeeks.TryGetValue(id, out var weeks) ? weeks : null, status);
     }
 
+    /// <summary>The allocation each quick funding option would set, from this month's figures and the months before it.</summary>
+    private static FundingView Funding(BudgetComputation c, Guid id, FiguresView f)
+    {
+        var earlier = c.EarlierMonths.Select(rows => rows.GetValueOrDefault(id) ?? CategoryMonth.Empty(id)).ToList();
+        static Money Spent(CategoryMonth row) => (-row.Activity).ClampToZero();
+        long? Average(Func<CategoryMonth, Money> figure) => earlier.Count == 0
+            ? null
+            : earlier.Aggregate(Money.Zero, (sum, row) => sum + figure(row)).DivideRounded(earlier.Count).Cents;
+        return new FundingView(
+            f.AllocatedCents + f.UnderfundedCents,
+            c.MonthFigureNeeds.ContainsKey(id) ? Math.Max(0, f.AllocatedCents - f.MonthNeededCents) : 0,
+            earlier.Count == 0 ? null : earlier[0].Allocated.Cents,
+            earlier.Count == 0 ? null : Spent(earlier[0]).Cents,
+            Average(row => row.Allocated),
+            Average(Spent),
+            earlier.Count);
+    }
+
     private static (NeedView? Need, DateOnly? DueDate, BillView? Bill) NeedDetails(BudgetComputation c, Guid categoryId)
     {
         var s = c.Snapshot;
@@ -122,7 +140,9 @@ public static class BudgetMonthShaper
         if (!s.BillByCategory.TryGetValue(categoryId, out var item)) return (null, null, null);
 
         var dueDate = c.Needs.GetValueOrDefault(categoryId) is BillNeed bill ? bill.NextUnpaid(c.Month) : null;
-        var billView = new BillView(item.Id, item.AmountCents, ScheduledRules.NextDue(item, s.Settlements, s.Today), s.Settlements.LatestSettled(item.Id, c.Month.Last));
+        // A link to an occurrence before the start is history (it no longer counts), so it is not shown as paid up to.
+        var paidUpTo = s.Settlements.LatestSettled(item.Id, c.Month.Last) is { } latest && latest >= item.StartDate ? latest : (DateOnly?)null;
+        var billView = new BillView(item.Id, item.AmountCents, ScheduledRules.NextDue(item, s.Settlements, s.Today), paidUpTo);
         return (NeedView.ForBill(item.AmountCents, item.Id), dueDate, billView);
     }
 

@@ -10,7 +10,7 @@ const settings = (over: Partial<SignInSettings['oidc']> = {}, passwordFromEnv = 
     issuer: v<string | null>('https://id.example.test'), clientId: v<string | null>('budget'), scopes: v('openid profile email'), label: v('Single sign-on'),
     autoCreate: v(false), secretSet: true, secretFromEnvironment: false, callbackUrl: 'https://budget.example.test/signin-oidc', linkedUsers: 2, ...over,
   },
-  keysInDataDir: true, warnings: [],
+  keysInDataDir: true, warnings: [], iconUrl: null,
 });
 const form = (s: SignInSettings, over: Partial<SignInForm>): SignInForm => ({ ...formFromSettings(s), ...over });
 

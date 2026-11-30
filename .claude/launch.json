@@ -16,6 +16,19 @@
       "port": 5173
     },
     {
+      "name": "web-fixtures",
+      "runtimeExecutable": "npm",
+      "runtimeArgs": ["--prefix", "src/web", "run", "dev:fixtures", "--", "--port", "5174", "--strictPort"],
+      "port": 5174
+    },
+    {
+      "name": "app-fresh",
+      "runtimeExecutable": "dotnet",
+      "runtimeArgs": ["run", "--no-build", "--no-launch-profile", "--project", "src/Api", "--", "--urls", "http://localhost:5081",
+        "--DB_PROVIDER", "sqlite", "--DB_SQLITE", "Data Source=../../.devdata/e2e-icon.db", "--DATA_DIR", "../../.devdata/e2e-settings"],
+      "port": 5081
+    },
+    {
       "name": "app",
       "runtimeExecutable": "dotnet",
       "runtimeArgs": [

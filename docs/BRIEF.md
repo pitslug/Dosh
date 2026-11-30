@@ -54,6 +54,8 @@ Dosh may be used by other people, so sign-in is not tied to one identity provide
 - Users and OIDC are set up in the app's admin settings, not only in the container's environment (owner, 30 November 2026). A person is linked to single sign-on by signing in and connecting their own account; nothing matches on username or email.
 - One instance serves one household: a small number of users sharing one budget.
 
+**Settings page and invites (owner, 30 November 2026).** Settings is a page with three sections: Budget, People and Single sign-on. People is a table (name, role, password, single sign-on, last signed in, status); selecting a row opens that person in a side panel, and a member sees only their own account. A person is added by a one-time invite link that lasts seven days; they choose a username and sign in with single sign-on or set a password. Anyone can change their own display name, and their own password with their current one. Single sign-on is set up in four guided steps. The rules are in `docs/SPEC.md` 4.1b.
+
 ## 4. v1 scope
 
 In:
@@ -131,6 +133,7 @@ Reconciled transactions need a deliberate action to edit.
 - **Priority** (owner, 30 November 2026): every category with a need has one of three priorities. When money is short, the most critical are funded first: "if you run out, I want it to be Netflix, not the mortgage."
 - **Only allocate money you have** (owner, 30 November 2026): an allocation that would take Unallocated below zero is refused. Allocating to a later month before that month's pay arrives comes off the current month.
 - **Fund underfunded** (owner, 30 November 2026): a button beside Unallocated shows the total still needed this month and tops up every underfunded category in one click, in list order, stopping when Unallocated reaches zero.
+- **Funding options on each category** (owner, 30 November 2026). The category panel has **Fund to Needed** always in view, and a collapsed **More funding options** menu with: Allocated last month, Spent last month, Average allocated, Average spent (averages over the three months before the one viewed, fewer if the budget is younger), then Trim back to Needed, Take back what is left, and Clear this month's allocation. Each shows its figure and sets the month's allocation in one click. They are ordinary allocations, so only money you have can be allocated.
 - **Type a sum into the allocated amount** (owner, 29 November 2026, "crucial"): click the allocated figure and type `+23.15` to add to what is there, `-10` to take away, or a plain amount to replace it. Parsed to integer cents, no floating point.
 - Overspending behaviour must be defined and tested explicitly (cash overspending versus credit overspending)
 
@@ -158,6 +161,8 @@ Same shape as credit cards:
 
 - Each loan is a debt account with its own payment category in the budget
 - The repayment is budgeted cash; the loan balance is not budget money
+- The repayment shows as Needed without anything being set up (owner, 30 November 2026). Adding a loan creates its repayment as a bill on the loan's payment category, from the amount, how often and the next date, at Critical priority. Recording a repayment (a transfer from a cash account to the loan, with the loan's category) settles the bill.
+- The owner can override both, after a warning: a lower amount, a different schedule, a plain weekly or monthly amount, nothing at all, or a lower priority ("it could be a loan to a parent or friend that's a bit more flexible"). Whatever the owner changed is left alone when the loan's terms are edited later; what they did not change follows the terms.
 - Each payment splits into interest and principal using the loan's rate
 - Loan terms are stored as data: rate history, repayment schedule, and (for a mortgage) a linked offset account
 

@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Sign in mock-up</title>
+<link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="assets/dosh.css">
 </head>
 <body class="signin">
@@ -26,7 +27,8 @@ function card() {
     <button class="btn blue" data-go="setup">Create account and sign in</button></div>`;
   const password = mode !== 'sso' ? `${field('un', 'Username', 'text', 'username')}${field('pw', 'Password', 'password', 'current-password')}
     <button class="btn blue" data-go="login">Sign in</button>` : '';
-  const sso = mode !== 'password' ? `<button class="btn ${mode === 'sso' ? 'blue' : 'ghost'}" data-go="sso">Single sign-on</button>` : '';
+  /* The single sign-on button shows the icon an administrator uploaded, here an invented example. */
+  const sso = mode !== 'password' ? `<button class="btn ${mode === 'sso' ? 'blue' : 'ghost'}${ssoClass(EXAMPLE_SSO_ICON)}" data-go="sso">${ssoIcon(EXAMPLE_SSO_ICON)}Single sign-on</button>` : '';
   return `<div class="card"><div class="wordmark">${APP_NAME}</div><p>Sign in to your household budget.</p>${err}
     ${password}${password && sso ? '<div class="or">or</div>' : ''}${sso}</div>`;
 }

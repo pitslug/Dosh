@@ -7,6 +7,7 @@ import { COMING_LATER, L, PRIORITY_LINE, STATUS_TEXT } from '../../labels';
 import { formatMoney } from '../../money';
 import { useCategoryTransactions } from '../../queries';
 import { AllocCell } from './AllocCell';
+import { FundingOptions } from './FundingOptions';
 import type { Allocate } from './useAllocate';
 import { PILL } from './ListLayout';
 import type { BudgetView } from './useBudgetView';
@@ -49,6 +50,7 @@ export function ExplainPanel({ category: c, data, view, ctx, allocate, onEditNee
         <div className="n"><small>{L.now}, this {view.scale}</small><b>{formatMoney(f.neededCents, true)}</b><small>{L.actual}</small></div>
         <div className="p"><small>{L.plan}, a {view.scale}</small><b>{formatMoney(f.planCents, true)}</b><small>{L.averaged}</small></div>
       </div>
+      {leaf && <FundingOptions category={c} allocate={allocate} />}
       <p className="why">{whyText(c, ctx, f.monthNeededCents)}</p>
       {leaf && <p className="sub prioline">{PRIORITY_LINE[c.priority]}</p>}
       <dl>

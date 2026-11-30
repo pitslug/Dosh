@@ -77,10 +77,16 @@ public class MatchingTests
         var november = await app.Api.CreateTransaction(new { accountId = cash, date = "2026-11-20", amountCents = -3000, categoryId = gym });
         Assert.Equal("2026-11-20", november.Str("scheduledDate"));
 
-        // Moving the start past October leaves the October link on no occurrence; November still fits.
+        // Moving the start past October keeps the October link as history: nothing before the start is owed, so it
+        // counts for nothing, and a reconciled payment never blocks the change. November still fits.
         await app.Api.Ok(app.Api.Patch($"/api/scheduled-items/{bill}", new { startDate = "2026-11-01" }));
-        Assert.Equal(JsonValueKind.Null, (await app.Api.Transaction(cash, october.Id())).GetProperty("scheduledDate").ValueKind);
+        Assert.Equal("2026-10-20", (await app.Api.Transaction(cash, october.Id())).Str("scheduledDate"));
         Assert.Equal("2026-11-20", (await app.Api.Transaction(cash, november.Id())).Str("scheduledDate"));
+
+        // Moving the day leaves the November link on no occurrence, so it goes.
+        await app.Api.Ok(app.Api.Patch($"/api/scheduled-items/{bill}", new { schedule = new { pattern = "monthlyOnDay", dayOfMonth = 25 } }));
+        Assert.Equal(JsonValueKind.Null, (await app.Api.Transaction(cash, november.Id())).GetProperty("scheduledDate").ValueKind);
+        await app.Api.Ok(app.Api.Patch($"/api/transactions/{november.Id()}", new { scheduledItemId = bill, scheduledDate = "2026-11-25" }));
 
         // Moving the bill to another category leaves the November payment in the wrong category.
         await app.Api.Ok(app.Api.Patch($"/api/scheduled-items/{bill}", new { categoryId = fitness }));

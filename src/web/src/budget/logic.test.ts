@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  aboutDollars, canAllocate, fundMessage, leaves, nextPay, scheduleText, shareOfPay, splitRepayment, uncategorisedSpend, underfundedSummary, visibleGroups,
+  aboutDollars, canAllocate, fundingChoices, fundMessage, isLoansOwnSchedule, leaves, loanNeedWarnings, nextPay, scheduleText, shareOfPay, splitRepayment, uncategorisedSpend, underfundedSummary, visibleGroups,
 } from './logic';
 import type { BudgetCategory, BudgetGroup, Figures, ScheduledItem } from '../api/types';
 
@@ -9,7 +9,7 @@ const fig = (over: Partial<Figures> = {}): Figures => ({
   cashOverspentCents: 0, creditOverspentCents: 0, fundedWeeks: null, status: 'covered', ...over,
 });
 const cat = (id: string, over: Partial<BudgetCategory> = {}): BudgetCategory => ({
-  id, name: id, kind: 'normal', isHidden: false, priority: 'important', need: null, dueDate: null, bill: null, figures: fig(), items: [], ...over,
+  id, name: id, kind: 'normal', isHidden: false, priority: 'important', need: null, dueDate: null, bill: null, figures: fig(), funding: null, items: [], ...over,
 });
 const group = (id: string, categories: BudgetCategory[]): BudgetGroup => ({ id, name: id, totals: fig(), categories });
 
@@ -131,5 +131,77 @@ describe('text helpers', () => {
     expect(scheduleText(pay({ schedule: { ...pay({}).schedule, everyN: 3 } }))).toBe('every 3 months');
     expect(scheduleText(pay({ schedule: { ...pay({}).schedule, everyN: 12 } }))).toBe('every year');
     expect(scheduleText(pay({ schedule: { ...pay({}).schedule, pattern: 'everyNWeeks', everyN: 2 } }))).toBe('every fortnight');
+  });
+});
+
+describe('loanNeedWarnings', () => {
+  const bill = { kind: 'bill' as const, amountCents: 320000, active: true, priority: 'critical' as const };
+  it('says nothing when the bill covers the repayment at Critical', () => {
+    expect(loanNeedWarnings(bill, 320000)).toEqual([]);
+    expect(loanNeedWarnings({ ...bill, amountCents: 400000 }, 320000)).toEqual([]);
+  });
+  it('warns when the bill is less than the repayment', () =>
+    expect(loanNeedWarnings({ ...bill, amountCents: 300000 }, 320000)).toEqual(["$3,000.00 is less than the loan's repayment of $3,200.00."]));
+  it('asks for a check instead of comparing amounts when the schedule was changed', () =>
+    expect(loanNeedWarnings({ ...bill, amountCents: 80000, scheduleChanged: true }, 320000)).toEqual(["This schedule is not the loan's own. Check it still covers the repayment of $3,200.00."]));
+  it('warns when the priority is lowered', () =>
+    expect(loanNeedWarnings({ ...bill, priority: 'flexible' }, 320000)).toHaveLength(1));
+  it('warns once when the need is removed, whatever the priority', () =>
+    expect(loanNeedWarnings({ ...bill, kind: 'none', priority: 'flexible' }, 320000)).toEqual(['Nothing will be set aside for this loan. Its repayment is $3,200.00.']));
+  it('warns when the bill is inactive or swapped for a plain amount', () => {
+    expect(loanNeedWarnings({ ...bill, active: false }, 320000)).toHaveLength(1);
+    expect(loanNeedWarnings({ ...bill, kind: 'monthly' }, 320000)).toHaveLength(1);
+  });
+});
+
+describe('isLoansOwnSchedule', () => {
+  const blank = { anchor: null, everyN: null, dayOfMonth: null, secondDayOfMonth: null, nth: null, weekday: null, offsetDays: null, weekendRule: null };
+  it('matches the plain schedule of each frequency', () => {
+    expect(isLoansOwnSchedule({ ...blank, pattern: 'monthlyOnDay', everyN: 1, dayOfMonth: 20 }, 'monthly')).toBe(true);
+    expect(isLoansOwnSchedule({ ...blank, pattern: 'everyNWeeks', everyN: 2 }, 'fortnightly')).toBe(true);
+    expect(isLoansOwnSchedule({ ...blank, pattern: 'everyNWeeks', everyN: 1 }, 'weekly')).toBe(true);
+  });
+  it('does not match another rhythm', () => {
+    expect(isLoansOwnSchedule({ ...blank, pattern: 'everyNWeeks', everyN: 1 }, 'monthly')).toBe(false);
+    expect(isLoansOwnSchedule({ ...blank, pattern: 'monthlyOnDay', everyN: 3, dayOfMonth: 1 }, 'monthly')).toBe(false);
+    expect(isLoansOwnSchedule({ ...blank, pattern: 'everyNWeeks', everyN: 2 }, 'weekly')).toBe(false);
+  });
+});
+
+describe('fundingChoices', () => {
+  const need = { kind: 'monthly' as const, amountCents: 40000, mode: 'topUp' as const, scheduledItemId: null };
+  const funding = { toNeededCents: 40000, overfundedCents: 0, lastMonthAllocatedCents: 50000, lastMonthSpentCents: 60000, averageAllocatedCents: 40000, averageSpentCents: 30000, averageMonths: 3 };
+  it('funds to Needed by the amount still short', () => {
+    const { toNeeded } = fundingChoices(cat('g', { need, funding, figures: fig({ allocatedCents: 10000, availableCents: 10000 }) }));
+    expect(toNeeded).toMatchObject({ showCents: 30000, setTo: 40000, enabled: true });
+  });
+  it('has nothing to fund once Needed is covered', () =>
+    expect(fundingChoices(cat('g', { need, funding, figures: fig({ allocatedCents: 40000 }) })).toNeeded?.enabled).toBe(false));
+  it('copies earlier months as the new allocation', () => {
+    const { earlier } = fundingChoices(cat('g', { need, funding, figures: fig({ allocatedCents: 10000 }) }));
+    expect(earlier.map((o) => [o.key, o.setTo])).toEqual([['lastAllocated', 50000], ['lastSpent', 60000], ['averageAllocated', 40000], ['averageSpent', 30000]]);
+  });
+  it('leaves out earlier-month choices when there is no earlier month', () =>
+    expect(fundingChoices(cat('g', { need, funding: { ...funding, lastMonthAllocatedCents: null, lastMonthSpentCents: null, averageAllocatedCents: null, averageSpentCents: null, averageMonths: 0 } })).earlier).toEqual([]));
+  it('takes money back: the part over Needed, what is left, or all of it', () => {
+    const { takeBack } = fundingChoices(cat('g', { need, funding: { ...funding, overfundedCents: 15000 }, figures: fig({ allocatedCents: 55000, availableCents: 20000 }) }));
+    expect(takeBack.map((o) => [o.key, o.showCents, o.setTo, o.enabled])).toEqual([['trim', 15000, 40000, true], ['left', 20000, 35000, true], ['clear', 55000, 0, true]]);
+  });
+  it('does not offer to take back from an overspent or empty category', () => {
+    const { takeBack } = fundingChoices(cat('g', { need, funding, figures: fig({ allocatedCents: 0, availableCents: -500 }) }));
+    expect(takeBack.every((o) => !o.enabled)).toBe(true);
+  });
+});
+
+describe('fundingChoices without a need or with money carried in', () => {
+  const funding = { toNeededCents: 4000, overfundedCents: 0, lastMonthAllocatedCents: null, lastMonthSpentCents: null, averageAllocatedCents: null, averageSpentCents: null, averageMonths: 0 };
+  it('offers no Needed choices for a category with no need', () => {
+    const { toNeeded, takeBack } = fundingChoices(cat('g', { funding, figures: fig({ allocatedCents: 4000, availableCents: 4000 }) }));
+    expect(toNeeded).toBeNull();
+    expect(takeBack.map((o) => o.key)).toEqual(['left', 'clear']);
+  });
+  it('never takes an allocation below zero when money was carried in', () => {
+    const { takeBack } = fundingChoices(cat('g', { funding, figures: fig({ allocatedCents: 4000, availableCents: 30000 }) }));
+    expect(takeBack.find((o) => o.key === 'left')).toMatchObject({ showCents: 4000, setTo: 0 });
   });
 });

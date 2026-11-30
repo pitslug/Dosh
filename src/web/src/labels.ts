@@ -99,6 +99,9 @@ export const SIGN_IN_ERROR: Record<string, string> = {
   oidc_session_mismatch: 'You were signed in as someone else when single sign-on finished, so nothing was connected. Sign in again and try once more.',
   oidc_reauth_mismatch: 'Single sign-on confirmed a different identity from the one connected to your account. Nothing was changed.',
   oidc_reauth_not_fresh: 'The provider did not ask you to sign in again, so it could not confirm it was you. Try again.',
+  // An invite accepted through single sign-on (SPEC 4.1b) comes back to /join?error=<code>.
+  invite_invalid: 'This invite link is not valid. Ask for a new one.',
+  invite_username_taken: 'Someone took that username while you were signing in. Your invite still works: choose another username.',
 };
 /** The words for a code the server put on ?error=, or '' for anything else (a crafted link puts nothing on the page). */
 export function signInErrorText(code: string | null): string {

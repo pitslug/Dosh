@@ -7,6 +7,7 @@ import { signInErrorText } from '../labels';
 import { safeReturnUrl } from '../api/http';
 import { keys, useAuthConfig } from '../queries';
 import { useBodyClass } from '../ui/useBodyClass';
+import { SsoButton } from '../ui/SsoButton';
 
 function Field({ id, label, type, auto }: { id: string; label: string; type: string; auto: string }) {
   return (
@@ -111,7 +112,7 @@ export function SignInPage() {
             )}
             {showPassword && showSso && <div className="or">or</div>}
             {showSso && (
-              <button className={'btn ' + (showPassword ? 'ghost' : 'blue')} type="button" onClick={sso}>{config.oidcLabel}</button>
+              <SsoButton variant={showPassword ? 'ghost' : 'blue'} iconUrl={config.oidcIconUrl} onClick={sso}>{config.oidcLabel}</SsoButton>
             )}
             {!showPassword && !showSso && <p role="alert">Sign-in is not set up on this server. Ask whoever runs it to turn on password or single sign-on.</p>}
           </>

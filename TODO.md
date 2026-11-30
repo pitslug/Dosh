@@ -26,7 +26,6 @@ Open items found during the build that were not fixed in the slice that found th
 - Fund underfunded on a past month uses that month's Unallocated, which can push later months negative; two requests at once can both spend the same Unallocated. `src/Api/Budget/BudgetService.cs:49`.
 - Matching issues queries per row, so a large import is slow. Batch them. `src/Api/Scheduled/OccurrenceMatcher.cs`, `src/Api/Ingest/IngestFeature.cs`.
 - Funded ahead uses paid-through as at the end of the current month, not today, so payments dated later this month count as made. `src/Api/Budget/BudgetComputation.cs:57`.
-- A loan's next repayment date is not range-checked. `src/Api/Accounts/AccountService.cs:155`.
 - No database unique index on (scheduled item, occurrence date), so two concurrent requests could both settle one occurrence. `src/Api/Scheduled`.
 - An empty budget reports "Funded ahead 104 weeks" (the cap); show a dash when no category has a need. `src/web`, `src/Engine/Needs/FundedAhead.cs`.
 - The Fund underfunded button's accessible name is its tooltip text, not its label. `src/web/src/pages/budget`.
@@ -46,3 +45,23 @@ Open items found during the build that were not fixed in the slice that found th
 - A callback arriving in the moment after a settings save commits and before the new settings are swapped in still passes under the old ones. `src/Api/Auth/SignInSettingsService.cs`.
 - Single sign-on over plain HTTP fails silently because the browser drops the Secure correlation cookie; show a clear message. `src/Api/Auth`.
 - A sign-in settings form left open while another admin saves will overwrite their change; only two saves at the same instant are refused. Return a version from `GET /auth/settings` and require it on save. `src/Api/Auth/SignInSettingsEndpoints.cs`, `src/web`.
+- Existing loans get their repayment bill only when the loan is next saved (open the account, Save). Add a one-off backfill at start-up if anyone else has loans from before this change. `src/Api/Scheduled/LoanRepaymentBill.cs`.
+- An explicit link (`scheduledItemId`) sent for a transfer entered from the loan's side is refused, because the category is on the cash leg. Apply it to the carrying leg. `src/Api/Transactions/TransactionWriter.cs`.
+- A loan deleted of its bill on purpose, with no other need, gets the bill back the next time the loan is saved. Decide whether "no need at all" should stick. **owner**
+- Reopening a closed loan switches its repayment bill on even if the owner had switched it off before closing. `src/Api/Accounts/AccountService.cs`.
+- Loan payment categories created before 30 November 2026 stay Important; only new ones start Critical.
+- The web fixtures do not create a loan's repayment bill, so `npm run dev:fixtures` differs from the server there. `src/web/src/api/fixtures/index.ts`.
+- When a bill's schedule or start date moves, payments are not matched again to the new occurrences: one that was unlinked, or one whose link is now before the start date and so counts for nothing, leaves the moved occurrence showing unpaid, and editing the payment keeps the old link. Re-run the matcher over both kinds. `src/Api/Scheduled/ScheduledRules.cs`, `src/Api/Scheduled/OccurrenceMatcher.cs`.
+- Switching any bill back on (need window, Active) counts every occurrence since it was last paid as owed. A loan reopened does not, since its start moves to today; give a bill switched back on by hand the same choice. `src/Api/Scheduled/ScheduledItemService.cs`.
+- A loan's `nextDue` is stored once and also sent back by the account window on every save, so the server has to work out whether it was really changed. Send it only when the owner edits it, or keep it only on the bill. `src/Api/Accounts/AccountService.cs`, `src/web/src/shell/AccountDialog.tsx`.
+- The need window's loan warning does not work out whether a different schedule's yearly total still covers the repayments; it asks for a check. `src/web/src/budget/logic.ts`.
+- `ScheduledItem.StartDate` means both where the schedule begins and the date nothing is owed before, and a loan's schedule is held twice (`LoanTerms.NextDue` and its bill). Three reviews each found a path where that bit. Keep an owed-from date apart from the schedule start, and let the bill be the only holder of a loan's schedule. `src/Api/Scheduled`, `src/Api/Accounts/LoanTerms.cs`.
+- The funding options' Trim and Take back targets are worked out on the client by subtraction from figures on screen. Send each option's target allocation from the server. `src/web/src/budget/logic.ts`, `src/Api/Budget/BudgetMonthShaper.cs`.
+- Fund to Needed and Trim back to Needed act on the month's Needed even when the panel shows a Week, Fortnight or Plan figure. Word them for the month in those views. `src/web/src/pages/budget/FundingOptions.tsx`.
+- A card's payment category shows "Spent last month" for what was paid to the card. Leave it out or reword it there. `src/Api/Budget/BudgetMonthShaper.cs`.
+- The funding averages count months from the earliest transaction of any kind, so a tracking-account row older than the budget's own data adds empty months and lowers them. `src/Api/Budget/BudgetComputation.cs`.
+- "Last signed in" is the start of a session that can last 30 days, so an active person can look long gone. Consider a "last seen" written at most once an hour. `src/Api/Auth`.
+- `mockups/settings.html` still shows an invite link as a path, a copy-again note and the inviter's name; `docs/SPEC.md` 4.1b wins. Bring the mock-up into line.
+- An invite inserted in the instant its creator is being demoted is missed by the demotion's clean-up. Accepting refuses it while the creator is not an admin, but it works again if they are re-promoted within its 7 days. Record an invite epoch on `User` that a demotion bumps and the invite must match. `src/Api/Auth/InviteService.cs`, `src/Api/Auth/UserEndpoints.cs`.
+- The button icon check refuses SVGs saved as UTF-16, with an `xml-stylesheet` instruction or a namespaced root (`svg:svg`), and accepts entity declarations inside a doctype (browsers cap their expansion; only an admin can upload). Widen or tighten if a real file trips it. `src/Api/Auth/ImageKinds.cs`.
+- No test proves the icon upload's memory bound when the body has no length; the read loop does bound it. `tests/Api.Tests/Auth/SignInIconTests.cs`.

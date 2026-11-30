@@ -32,12 +32,17 @@ export interface AuthConfig {
   oidcEnabled: boolean;
   oidcLabel: string;
   needsSetup: boolean;
+  /** The single sign-on button's icon (SPEC 4.1c), or null. Shown only on that button. */
+  oidcIconUrl: string | null;
 }
 
 export interface SetupRequest { username: string; displayName: string; password: string }
 export interface LoginRequest { username: string; password: string }
-/** The signed-in user. `hasOidc` is a link under the current issuer. */
-export interface Me { id: Id; username: string; displayName: string; isAdmin: boolean; hasPassword: boolean; hasOidc: boolean }
+/**
+ * The signed-in user. `hasOidc` is a link under the current issuer. `lastSignedInAt` is the start of their
+ * latest session (UTC), not when they last used the app; null if never.
+ */
+export interface Me { id: Id; username: string; displayName: string; isAdmin: boolean; hasPassword: boolean; hasOidc: boolean; lastSignedInAt: string | null }
 
 export interface UserSummary {
   id: Id;
@@ -47,7 +52,23 @@ export interface UserSummary {
   isDisabled: boolean;
   hasPassword: boolean;
   hasOidc: boolean;
+  /** UTC; null if they have never signed in. */
+  lastSignedInAt: string | null;
 }
+
+// ---------- 4.1b People, invites and your own account ----------
+
+/** PATCH /auth/me. A password needs a fresh sign-in; nothing sent here can clear one. */
+export interface UpdateMeRequest { displayName?: string; password?: string; currentPassword?: string }
+
+/** An invite is not a user: it has no username until it is accepted. Dates are UTC. */
+export interface Invite { id: Id; displayName: string; isAdmin: boolean; expiresAt: string; createdAt: string; isExpired: boolean }
+export interface CreateInviteRequest { displayName: string; isAdmin: boolean; currentPassword?: string }
+/** The token is given once, straight after creating or renewing, and never again. */
+export interface InviteWithToken { invite: Invite; token: string }
+export interface InviteLookup { displayName: string; suggestedUsername: string; passwordEnabled: boolean; oidcEnabled: boolean; oidcLabel: string; oidcIconUrl: string | null }
+export interface AcceptInviteRequest { token: string; username: string; displayName?: string; password: string }
+export interface InviteOidcStartRequest { token: string; username: string; displayName?: string }
 // ---------- 4.1a Sign-in settings ----------
 
 /** A setting's effective value and whether the server's environment fixed it (then it cannot be changed here). */
@@ -72,6 +93,8 @@ export interface SignInSettings {
   /** False when the signing keys are not kept in the data folder: no secret can be stored and password sign-in cannot be turned off. */
   keysInDataDir: boolean;
   warnings: string[];
+  /** The single sign-on button's icon, the same address as `oidcIconUrl` in the sign-in config; null when there is none. */
+  iconUrl: string | null;
 }
 
 /** PUT /auth/settings: only the fields being changed. Null clears a field back to its default. */
@@ -360,6 +383,20 @@ export interface Figures {
 /** A category's bill: the next due occurrence and the latest one paid (null if never paid). */
 export interface BudgetBill { scheduledItemId: Id; amountCents: Cents; nextDue: IsoDate | null; paidThrough: IsoDate | null }
 
+/**
+ * What each quick funding option would set a leaf category's allocation to in the month viewed. The last-month and
+ * average figures are null when there is no earlier month; averages cover `averageMonths` months.
+ */
+export interface Funding {
+  toNeededCents: Cents;
+  overfundedCents: Cents;
+  lastMonthAllocatedCents: Cents | null;
+  lastMonthSpentCents: Cents | null;
+  averageAllocatedCents: Cents | null;
+  averageSpentCents: Cents | null;
+  averageMonths: number;
+}
+
 export interface BudgetCategory {
   id: Id;
   name: string;
@@ -370,6 +407,8 @@ export interface BudgetCategory {
   dueDate: IsoDate | null;
   bill: BudgetBill | null;
   figures: Figures;
+  /** Quick funding figures; null for a category that holds line items. */
+  funding: Funding | null;
   /** Line items. They never have items of their own. */
   items: BudgetCategory[];
 }

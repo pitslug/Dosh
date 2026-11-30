@@ -8,11 +8,18 @@
 .nav .brand { color: #fff; }
 
 /* The sign-in card is a form. */
-.signin form.card { margin: 0; }
+.signin form.card { margin: 0 auto; }
 
 /* The selection bar's category picker and confirm text sit on the dark bar. */
 .selbar .catpick { border-color: #fff; }
 .selbar [role="alert"] { color: #fff; }
+
+/* People table: the name is a real button (one tab stop per row), drawn as plain text. */
+.plist .rowpick { border: 0; background: none; padding: 0; font: inherit; color: inherit; text-align: left; cursor: pointer; border-radius: 3px; }
+.plist .rowpick:focus-visible { outline: 3px solid var(--mode); outline-offset: 2px; }
+.plist tr.row:has(.rowpick:focus-visible) td { background: var(--mode-bg); }
+/* A one-line form in a person's panel (display name and Save): field and button side by side, as in the mock-up. */
+.prow form.inline { display: flex; gap: 8px; align-items: center; }
 
 /* Table rows are focusable for the keyboard. */
 tr.row:focus-visible td { background: var(--mode-bg); }
@@ -25,6 +32,8 @@ tr.row:focus-visible { outline: 3px solid var(--mode); outline-offset: -3px; }
 
 /* Budget list: a footer under the table, empty state, explain panel extras. */
 .listfoot { padding: 10px 12px; border-top: 1px solid var(--line); }
+.emptynote { padding: 20px 16px; color: var(--muted); }
+.emptynote p { margin: 0; }
 .minihead { font-size: 14px; margin-top: 14px; }
 .mini a { text-decoration: none; } .mini a:hover { text-decoration: underline; }
 .pos { color: var(--ok); }
@@ -34,11 +43,10 @@ tr.row:focus-visible { outline: 3px solid var(--mode); outline-offset: -3px; }
 .detail .prioline { margin: -4px 0 8px; font-size: 13.5px; }
 .fundnote { display: block; max-width: 34ch; margin-top: 4px; }
 
-/* Plain dialogs for categories, needs, pay and settings, built on the add-account dialog. */
+/* Plain dialogs for categories, needs and pay, built on the add-account dialog. Settings rules that the dialogs share (.check, .inline, .warnbox, .btn.sm) come from the mock-up stylesheet. */
 .dialog.wide { width: min(760px, 100%); }
 .dialog h3 { font: 700 16px var(--display); margin: 0; }
 .err { margin: 0; background: var(--over-bg); color: var(--over); padding: 8px 10px; border-radius: 8px; font-size: 14px; }
-.check { display: flex; gap: 8px; align-items: center; font-size: 14px; }
 .modes { border: 1px solid var(--line); border-radius: 8px; padding: 8px 12px 10px; margin: 0; display: grid; gap: 8px; }
 .modes legend { color: var(--muted); font-size: 13px; padding: 0 4px; }
 .modes .check { align-items: flex-start; }
@@ -46,20 +54,7 @@ tr.row:focus-visible { outline: 3px solid var(--mode); outline-offset: -3px; }
 .reg input[aria-invalid="true"] { border-color: var(--over); box-shadow: 0 0 0 1px var(--over); }
 .preview { display: grid; gap: 2px; padding: 8px 10px; border: 1px dashed var(--line); border-radius: 8px; font-size: 14px; }
 .subform { display: grid; gap: 12px; padding-top: 12px; border-top: 1px solid var(--line); }
-/* Settings sections, as a row of tabs in the segmented style. */
-.tabs { display: flex; flex-wrap: wrap; gap: 4px; border-bottom: 1px solid var(--line); }
-.tabs button { border: 0; background: none; padding: 8px 12px; border-radius: 6px 6px 0 0; color: var(--muted); font-weight: 500; margin-bottom: -1px; border-bottom: 2px solid transparent; }
-.tabs button[aria-selected="true"] { color: var(--ink); border-bottom-color: var(--ink); font-weight: 600; }
-.tabpanel { display: grid; gap: 12px; }
-.tabpanel p { margin: 0; }
-.inline { display: flex; gap: 6px; align-items: center; }
-.inline input { flex: 1; min-width: 0; }
-.warnbox { display: grid; gap: 8px; padding: 12px 14px; border: 2px solid var(--over); border-radius: 10px; background: var(--over-bg); color: var(--over); }
-.warnbox p { color: var(--ink); }
-.warnbox .check { color: var(--ink); font-weight: 600; }
 .fixed { display: block; color: var(--muted); font-style: italic; }
-.field.sm input[readonly] { background: var(--paper); color: var(--muted); }
-.btn.sm { padding: 3px 9px; font-size: 13px; font-weight: 500; }
 .acts { display: inline-flex; flex-wrap: wrap; gap: 4px; align-items: center; margin-left: auto; }
 .acts [role="alert"] { font-size: 13.5px; margin-right: 4px; }
 .mgroup { border: 1px solid var(--line); border-radius: 10px; padding: 6px 10px 10px; }
@@ -75,6 +70,10 @@ tr.row:focus-visible { outline: 3px solid var(--mode); outline-offset: -3px; }
 .mlist { list-style: none; margin: 0; padding: 0; }
 .mlist li { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; padding: 8px 0; border-bottom: 1px solid var(--line); }
 .mlist li small { display: block; }
+/* A row with a name and detail on the left, an amount, then small actions on the right. */
+.mlist .mmain { flex: 1 1 240px; min-width: 0; }
+.mlist .mamt { font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.mlist li:last-child { border-bottom: 0; }
 @media (max-width: 760px) { .dialog .two { grid-template-columns: minmax(0, 1fr); } }
 
 /* Register: editing a row in place, and the unlock confirm. */
