@@ -1188,12 +1188,19 @@ public static class ImportPlanner
             if (ex.CategoryId != CatId(w.Cat)) diff.Add("category");
             if (ex.IsIncome != w.Income) diff.Add("income");
             if (ex.Memo != w.Memo) diff.Add("memo");
-            if (ex.State != w.State) diff.Add("state");
+            if (!SameState(ex, w)) diff.Add("state");
             if (ex.NeedsApproval != w.NeedsApproval) diff.Add("approval");
             if (ex.TransferAccountId is not null) diff.Add("transfer");
             if (!SameLines(LinesOf(ex), w.Lines)) diff.Add("split lines");
             return diff;
         }
+
+        /// <summary>
+        /// A row reconciled here that the source has as cleared (or reconciled) agrees with it: reconciling here is not a
+        /// difference in the source, so it is neither written nor listed for that alone.
+        /// </summary>
+        private static bool SameState(Transaction ex, Want w) =>
+            ex.State == w.State || (ex.State == TransactionState.Reconciled && w.State == TransactionState.Cleared);
 
         private bool SameLines(List<Transaction> here, List<PlannedLine>? wanted)
         {
@@ -1219,7 +1226,7 @@ public static class ImportPlanner
                 if (ex.CategoryId != (carries ? CatId(w.Cat) : null)) Add("category");
                 if (ex.IsIncome != (carries && w.Income)) Add("income");
                 if (ex.Memo != w.Memo) Add("memo");
-                if (ex.State != w.State) Add("state");
+                if (!SameState(ex, w)) Add("state");
                 if (ex.NeedsApproval != w.NeedsApproval) Add("approval");
                 if (ex.TransferAccountId != w.Other.A.Mem || ex.PayeeId is not null) Add("transfer");
                 if (_linesOf[ex.Id].Any()) Add("split lines");
