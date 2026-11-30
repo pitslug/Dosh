@@ -138,12 +138,52 @@ function toast(msg) {
   t.textContent = msg; t.classList.add('show'); clearTimeout(toast.h); toast.h = setTimeout(() => t.classList.remove('show'), 2200);
 }
 
+/* ---------- budgets: an instance can hold several (SPEC 4.10) ---------- */
+/* The mock-up has one set of invented figures, so every budget shows the same numbers; only the name changes. */
+let BUDGETS = [
+  { id: 'home', name: 'Household', weekday: 'Friday' },
+  { id: 'test', name: 'Trying things out', weekday: 'Thursday' },
+];
+const budgetMenu = { open: false };
+function currentBudget() {
+  let id = null; try { id = localStorage.getItem('mock-budget'); } catch (e) {}
+  return BUDGETS.find(b => b.id === id) || BUDGETS[0] || null;
+}
+function chooseBudget(id) { try { localStorage.setItem('mock-budget', id); } catch (e) {} }
+
 /* ---------- shared chrome ---------- */
+/* The budget's name sits beside the app name. With more than one budget it opens a menu to switch: the same page of the
+   other budget (its Budget page from an account), or from Settings its Budget page. */
+function budgetPickHtml(active) {
+  const cur = currentBudget();
+  if (!cur) return '';
+  if (BUDGETS.length < 2) return `<span class="budgetpick"><span class="budgetname">${esc(cur.name)}</span></span>`;
+  /* The mock-up has one Budget page; the app goes to the same page of the other budget where it can. */
+  return `<div class="budgetpick"><button type="button" class="budgetname" id="budget-menu-btn" aria-expanded="${budgetMenu.open}" aria-controls="budget-menu" data-budget-menu="1"
+      aria-label="Budget: ${esc(cur.name)}. Switch budget">${esc(cur.name)} <span aria-hidden="true">▾</span></button>
+    ${budgetMenu.open ? `<div class="budgetmenu" id="budget-menu" role="group" aria-label="Switch budget">${BUDGETS.map(b =>
+      `<a href="budget.html" data-budget-go="${b.id}"${b.id === cur.id ? ' aria-current="true"' : ''}>${esc(b.name)}</a>`).join('')}</div>` : ''}</div>`;
+}
 function navHtml(active) {
   const links = [['budget.html', 'Budget'], ['register.html', 'Accounts'], ['index.html', 'All mock-ups'], ['settings.html', 'Settings'], ['login.html', 'Sign out']];
-  return `<header class="nav"><a class="brand" href="index.html">${APP_NAME}</a><nav>${links.map(([h, t]) =>
+  return `<header class="nav"><a class="brand" href="index.html">${APP_NAME}</a>${budgetPickHtml(active)}<nav>${links.map(([h, t]) =>
     `<a href="${h}"${t === 'Settings' ? ' class="right"' : ''}${t === active ? ' aria-current="page"' : ''}>${t}</a>`).join('')}</nav><span class="fake">Mock-up, invented figures</span></header>`;
 }
+document.addEventListener('click', e => {
+  const btn = e.target.closest('[data-budget-menu]'), go = e.target.closest('[data-budget-go]');
+  if (go) { chooseBudget(go.dataset.budgetGo); budgetMenu.open = false; return; /* the link goes on to the page */ }
+  if (btn) { budgetMenu.open = !budgetMenu.open; }
+  else if (budgetMenu.open && !e.target.closest('.budgetmenu')) budgetMenu.open = false;
+  else return;
+  if (typeof render === 'function') render();
+  if (budgetMenu.open) { const first = $('#budget-menu a[aria-current]') || $('#budget-menu a'); if (first) first.focus(); }
+}, true);
+document.addEventListener('keydown', e => {
+  if (e.key !== 'Escape' || !budgetMenu.open) return;
+  budgetMenu.open = false; e.stopPropagation();
+  if (typeof render === 'function') render();
+  const b = $('#budget-menu-btn'); if (b) b.focus();
+}, true);
 /* ---------- accounts side panel: grouped, collapsible, with add and edit ---------- */
 const ACCT_GROUPS = [['cash', 'Cash'], ['credit', 'Credit cards'], ['loan', 'Loans'], ['tracking', 'Tracking'], ['closed', 'Closed']];
 const acctOpen = { cash: true, credit: true, loan: true, tracking: true, closed: false };
