@@ -67,6 +67,31 @@ describe('fixture api', () => {
     expect(await count('everyday')).toBe(1);
   });
 
+  it('flags a transfer with a loan that has no category on both legs, as the server does, and not a transfer between cash accounts', async () => {
+    const api = home();
+    const leg = await api.createTransaction({ accountId: 'bills', date: '2026-12-10', amountCents: -40000, transferAccountId: 'mortgage' });
+    expect([leg.needsCategory, leg.needsAttention]).toEqual([true, true]);
+    const loanLeg = must((await api.getRegister('mortgage', {})).transactions.find((t) => t.transferAccountId === 'bills'));
+    expect([loanLeg.needsCategory, loanLeg.needsAttention]).toEqual([true, true]);
+    const cashOnly = await api.createTransaction({ accountId: 'bills', date: '2026-12-10', amountCents: -1000, transferAccountId: 'offset' });
+    expect([cashOnly.needsCategory, cashOnly.needsAttention]).toEqual([false, false]);
+  });
+
+  it('gives each account an attentionCount equal to the rows its register flags, with every kind of row', async () => {
+    const api = home();
+    await api.createTransaction({ accountId: 'bills', date: '2026-12-10', amountCents: -40000, transferAccountId: 'mortgage' });
+    await api.createTransaction({ accountId: 'bills', date: '2026-12-10', amountCents: -1000, transferAccountId: 'offset' });
+    await api.reconcileAccount('card', { bankBalanceCents: -100000, addBalancingTransaction: true });
+    const accounts = await api.listAccounts();
+    for (const a of accounts.filter((x) => x.group !== 'tracking')) {
+      const flagged = (await api.getRegister(a.id, {})).transactions.filter((t) => t.needsAttention).length;
+      expect(a.attentionCount, a.name).toBe(flagged);
+    }
+    expect(must(accounts.find((a) => a.id === 'bills')).attentionCount).toBe(1);
+    expect(must(accounts.find((a) => a.id === 'mortgage')).attentionCount).toBe(1);
+    expect(must(accounts.find((a) => a.id === 'card')).attentionCount).toBe(0);
+  });
+
   it('reconciles when the bank agrees, locking every cleared row', async () => {
     const api = home();
     const before = must((await api.listAccounts()).find((a) => a.id === 'everyday'));
