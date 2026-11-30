@@ -279,6 +279,49 @@ describe('Payees', () => {
     ]));
   });
 
+  it('reads the list again after a refused request, still showing the server’s words', async () => {
+    vi.spyOn(home(), 'updatePayee').mockRejectedValue(new ApiError(409, 'This change clashed with another change saved at the same time. Nothing was saved; try again.', null, 'try-again'));
+    const qc = open();
+    await loaded();
+    await pick('Evergas');
+    const refresh = vi.spyOn(qc, 'invalidateQueries');
+    rename('Evergas Bottled Gas');
+    expect(await problem()).toBe('This change clashed with another change saved at the same time. Nothing was saved; try again.');
+    expect(refresh).toHaveBeenCalledWith({ queryKey: ['b', FIXTURE_BUDGET_ID, 'payee-list'] });
+  });
+
+  it('closes the panel when a refused request shows the payee is gone, and keeps the refusal on screen', async () => {
+    const p = await payee('Driftwood Picture Framers');
+    open();
+    await loaded();
+    await pick('Driftwood Picture Framers');
+    // Someone else deletes it meanwhile.
+    await home().deletePayee(p.id);
+    rename('Driftwood Framing');
+    await waitFor(() => expect(panel().queryByRole('heading', { name: 'Driftwood Picture Framers' })).toBeNull());
+    expect(table().queryByRole('button', { name: 'Driftwood Picture Framers' })).toBeNull();
+    expect((await panel().findByRole('alert')).textContent).toBe(`There is no payee with id ${p.id}.`);
+  });
+
+  it('keeps what is being typed in the name when a refetch brings a new name, and follows the new name when nothing was typed', async () => {
+    const p = await payee('Evergas');
+    const qc = open();
+    await loaded();
+    await pick('Evergas');
+    const field = () => panel().getByLabelText('Name') as HTMLInputElement;
+    // Untouched: the field follows a rename made elsewhere.
+    await home().updatePayee(p.id, { name: 'Evergas Bottled' });
+    await act(async () => { await qc.invalidateQueries({ queryKey: ['b', FIXTURE_BUDGET_ID, 'payee-list'] }); });
+    await panel().findByRole('heading', { name: 'Evergas Bottled' });
+    expect(field().value).toBe('Evergas Bottled');
+    // Being typed in: the field keeps what is typed.
+    fireEvent.change(field(), { target: { value: 'Evergas Gas Co' } });
+    await home().updatePayee(p.id, { name: 'Evergas Again' });
+    await act(async () => { await qc.invalidateQueries({ queryKey: ['b', FIXTURE_BUDGET_ID, 'payee-list'] }); });
+    await panel().findByRole('heading', { name: 'Evergas Again' });
+    expect(field().value).toBe('Evergas Gas Co');
+  });
+
   it('can be used by a member', async () => {
     server.api = fixtures('member');
     const update = vi.spyOn(home(), 'updatePayee');

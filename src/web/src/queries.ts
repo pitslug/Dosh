@@ -74,6 +74,9 @@ export function useInvalidateMoney() {
     qc.invalidateQueries({ queryKey: keys.registerAll(budgetId) }),
     qc.invalidateQueries({ queryKey: keys.budgetAll(budgetId) }),
     qc.invalidateQueries({ queryKey: keys.categoryTransactionsAll(budgetId) }),
+    // A transaction may have used, made or stopped using a payee: its count and suggestion change.
+    qc.invalidateQueries({ queryKey: keys.payeeList(budgetId) }),
+    qc.invalidateQueries({ queryKey: keys.payeesAll(budgetId) }),
   ]);
 }
 

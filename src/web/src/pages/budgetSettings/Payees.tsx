@@ -34,6 +34,8 @@ export function PayeesSection({ budget }: { budget: Budget }) {
   const groups = useCategories(budgetId).data;
   const [text, setText] = useState('');
   const [sel, setSel] = useState<string | null>(null);
+  // The last refusal for the selected payee, kept here so it stays on screen if the refreshed list shows the payee gone.
+  const [refused, setRefused] = useState<{ payeeId: string; text: string } | null>(null);
   const panelRef = useRef<HTMLElement>(null);
   const focusTitle = useRef(false);
 
@@ -44,6 +46,7 @@ export function PayeesSection({ budget }: { budget: Budget }) {
 
   function pick(id: string, byKeyboard: boolean) {
     setSel(id);
+    setRefused(null);
     focusTitle.current = byKeyboard;
     panelRef.current?.scrollIntoView?.({ block: 'nearest' });
   }
@@ -106,8 +109,12 @@ export function PayeesSection({ budget }: { budget: Budget }) {
         </div>
         <aside className="pane ppanel" id="py-panel" ref={panelRef} aria-label="Selected payee">
           {selected
-            ? <PayeePanel key={selected.id} budget={budget} p={selected} payees={payees} groups={groups} names={names} onGone={(next) => setSel(next)} />
-            : <p className="note">Select a payee to rename it, merge it, change its suggested category or remove a name it answers to.</p>}
+            ? <PayeePanel key={selected.id} budget={budget} p={selected} payees={payees} groups={groups} names={names} onGone={(next) => setSel(next)}
+                onRefused={(text) => setRefused(text ? { payeeId: selected.id, text } : null)} />
+            : <>
+              {refused && refused.payeeId === sel && <p className="err" role="alert">{refused.text}</p>}
+              <p className="note">Select a payee to rename it, merge it, change its suggested category or remove a name it answers to.</p>
+            </>}
         </aside>
       </div>
     </section>
@@ -120,10 +127,12 @@ type Confirm =
   | { kind: 'delete'; payee: PayeeDetail }
   | null;
 
-function PayeePanel({ budget, p, payees, groups, names, onGone }: {
+function PayeePanel({ budget, p, payees, groups, names, onGone, onRefused }: {
   budget: Budget; p: PayeeDetail; payees: PayeeDetail[]; groups: CategoryGroup[] | undefined; names: Map<string, string>;
   /** The payee shown is gone: show `next` (the payee merged into), or nothing. */
   onGone: (next: string | null) => void;
+  /** A request was refused with these words ('' when the next one starts), so the section can keep them if the payee is gone. */
+  onRefused: (text: string) => void;
 }) {
   const qc = useQueryClient();
   const toast = useToast();
@@ -135,8 +144,13 @@ function PayeePanel({ budget, p, payees, groups, names, onGone }: {
   const [busy, setBusy] = useState(false);
   // Set as a request starts and cleared when it ends, so a second click before React re-renders sends nothing.
   const inFlight = useRef(false);
-  // A rename made here (or elsewhere, once fetched) shows in the field.
-  useEffect(() => { setDraft(p.name); }, [p.name]);
+  // A rename made here (or elsewhere, once fetched) shows in the field, unless the field holds something being typed.
+  const lastName = useRef(p.name);
+  useEffect(() => {
+    const was = lastName.current;
+    lastName.current = p.name;
+    setDraft((d) => (d === was ? p.name : d));
+  }, [p.name]);
 
   const others = payees.filter((x) => x.id !== p.id).sort(byName);
   const options = useMemo(() => categoryOptions(groups ?? []).filter((o) => !o.unallocated), [groups]);
@@ -150,13 +164,18 @@ function PayeePanel({ budget, p, payees, groups, names, onGone }: {
     inFlight.current = true;
     setBusy(true);
     setProblem('');
+    onRefused('');
     try {
       const r = await work();
       const message = after(r);
       void refresh(budget.id);
       toast(message);
     } catch (e) {
-      setProblem(errorText(e));
+      const text = errorText(e);
+      setProblem(text);
+      onRefused(text);
+      // The refusal may come from a change made elsewhere (a clash, a payee gone): read the list again.
+      void refresh(budget.id);
     } finally {
       inFlight.current = false;
       setBusy(false);

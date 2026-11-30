@@ -62,6 +62,22 @@ describe('query keys', () => {
     expect(stale(keys.budget('b2', '2026-12', 'month', 'now'))).toBe(false);
     expect(stale(keys.categories('b2'))).toBe(false);
   });
+
+  it('refresh the payee list and payee suggestions after a change to money, since a transaction may have used or made a payee', async () => {
+    const qc = new QueryClient();
+    for (const b of ['b1', 'b2']) {
+      qc.setQueryData(keys.payeeList(b), []);
+      qc.setQueryData(keys.payees(b, 'har'), []);
+    }
+    const wrapper = ({ children }: { children: ReactNode }) => <QueryClientProvider client={qc}>{children}</QueryClientProvider>;
+    const { result } = renderHook(() => useInvalidateMoney(), { wrapper });
+    await result.current('b1');
+    const stale = (key: readonly unknown[]) => qc.getQueryState(key)?.isInvalidated;
+    expect(stale(keys.payeeList('b1'))).toBe(true);
+    expect(stale(keys.payees('b1', 'har'))).toBe(true);
+    expect(stale(keys.payeeList('b2'))).toBe(false);
+    expect(stale(keys.payees('b2', 'har'))).toBe(false);
+  });
 });
 
 describe('placeholder data', () => {
