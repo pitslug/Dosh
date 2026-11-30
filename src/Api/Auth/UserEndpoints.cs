@@ -82,6 +82,11 @@ public static class UserEndpoints
     private static async Task<IResult> UpdateAsync(Guid id, UpdateUserRequest body, HttpContext http, AppDbContext db, PasswordHasher hasher, PasswordHashingGate gate,
         SignInSettingsService settings, FreshSignIn fresh, SessionStore sessions, CancellationToken ct)
     {
+        // A change that could take an administrator away (judged from the body alone) holds the roster before any user
+        // row its decision rests on is read, and its save then writes the roster revision it held (docs/SPEC.md 4.1d).
+        var holds = AdminRosterGuard.Holds(body.IsAdmin, body.IsDisabled);
+        if (holds) await AdminRosterGuard.HoldAsync(db, ct);
+
         var user = await db.Set<User>().SingleOrDefaultAsync(u => u.Id == id, ct);
         if (user is null) return AuthEndpoints.Problem(StatusCodes.Status404NotFound, "Not found", "There is no such user.");
 
@@ -126,8 +131,16 @@ public static class UserEndpoints
 
         // An invite is only as good as the admin who made it: someone who is no longer an enabled admin has every
         // invite they made deleted in this same save, so a link they kept is dead.
-        if (!user.IsAdmin || user.IsDisabled) await InviteService.SaveRemovingInvitesOfAsync(db, user.Id, ct);
-        else await db.SaveChangesAsync(ct);
+        try
+        {
+            if (!user.IsAdmin || user.IsDisabled) await InviteService.SaveRemovingInvitesOfAsync(db, user.Id, ct);
+            else await db.SaveChangesAsync(ct);
+        }
+        catch (DbUpdateConcurrencyException) when (holds)
+        {
+            db.ChangeTracker.Clear(); // another change that could take an administrator away saved first
+            return AdminRosterGuard.Conflict();
+        }
         LogChanges(http, user, wasAdmin, wasDisabled);
         // An admin who set their own password stays signed in here; their other sessions have ended.
         if (others is not null) await AuthEndpoints.ReissueAsync(http, user, sessions, others);
