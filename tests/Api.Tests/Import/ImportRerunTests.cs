@@ -84,10 +84,10 @@ public class ImportRerunTests
     }
 
     /// <summary>The same budget with every account and transaction id reissued by the source.</summary>
-    private static void ReissueIds(ExportBuilder x)
+    private static void ReissueIds(ExportBuilder x, bool accountsToo = true)
     {
         static string New(string? id) => "re-" + id;
-        var accounts = x.Accounts.Select(a => a.Id!).ToHashSet();
+        var accounts = accountsToo ? x.Accounts.Select(a => a.Id!).ToHashSet() : [];
         void SetAll(object target, params string[] properties)
         {
             foreach (var p in properties)
@@ -97,7 +97,7 @@ public class ImportRerunTests
                     prop.SetValue(target, New(value));
             }
         }
-        foreach (var a in x.Accounts) SetAll(a, "Id");
+        if (accountsToo) foreach (var a in x.Accounts) SetAll(a, "Id");
         foreach (var t in x.Transactions) SetAll(t, "Id", "AccountId", "TransferAccountId", "TransferTransactionId");
         foreach (var s in x.Subtransactions) SetAll(s, "Id", "TransactionId", "TransferAccountId");
         foreach (var p in x.Payees.Where(p => p.TransferAccountId is not null)) SetAll(p, "TransferAccountId");
@@ -110,8 +110,41 @@ public class ImportRerunTests
         var before = await app.DumpAsync();
         ReissueIds(app.X);
         var response = await app.Preview();
-        await TestApi.Problem(response, HttpStatusCode.Conflict);
+        Assert.Contains("none of the accounts imported here is in the export", await TestApi.Problem(response, HttpStatusCode.Conflict));
         Assert.Equal(before, await app.DumpAsync());
+    }
+
+    [Fact]
+    public async Task An_export_whose_transaction_ids_were_reissued_on_accounts_still_there_is_refused()
+    {
+        using var app = await ImportedAsync();
+        var before = await app.DumpAsync();
+        ReissueIds(app.X, accountsToo: false);
+        var detail = await TestApi.Problem(await app.Preview(), HttpStatusCode.Conflict);
+        Assert.Contains("transactions already imported here", detail);
+        Assert.Equal(before, await app.DumpAsync());
+    }
+
+    [Fact]
+    public async Task An_account_holding_most_of_the_history_left_out_of_the_export_does_not_stop_the_rerun_and_loses_nothing()
+    {
+        using var app = await ImportedAsync(x =>
+        {
+            var old = x.Account("Old History", id: "acct-old-history");
+            for (var i = 1; i <= 25; i++) x.Tx(old, -100 * i, $"2025-{(i % 12) + 1:D2}-10", payee: "Old Shop", categoryId: "cat-fun", id: $"tx-old-{i}");
+        });
+        var old = await AccountAsync(app, "acct-old-history");
+        var oldRows = (await app.Api.Transactions(old)).GetArrayLength();
+        var oldBalance = (await app.Api.Account(old)).Cents("balanceCents");
+        Assert.Equal(25, oldRows);
+        app.X.Accounts.RemoveAll(a => a.Id == "acct-old-history");
+        app.X.Transactions.RemoveAll(t => t.AccountId == "acct-old-history");
+
+        var report = await app.ImportOk();
+
+        Assert.Equal(0, report.Count("transactions", "deleted"));
+        Assert.Equal(oldRows, (await app.Api.Transactions(old)).GetArrayLength());
+        Assert.Equal(oldBalance, (await app.Api.Account(old)).Cents("balanceCents"));
     }
 
     [Fact]

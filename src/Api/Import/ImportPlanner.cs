@@ -313,22 +313,28 @@ public static class ImportPlanner
         }
 
         /// <summary>
-        /// On a re-run the export must look like the same budget: some imported account here must still be in it, and when
-        /// it has any transaction it must hold at least half of every row imported here (on any account), matched by account
-        /// and import id. Reissued account or transaction ids would otherwise plan the whole ledger again.
+        /// On a re-run with at least one transaction in the export, the export must look like the same budget:
+        /// (a) when imported accounts here still hold imported rows, at least one of them must be in the export (reissued
+        /// account ids, or a different budget); (b) at least half of the imported rows on the accounts that are in the export
+        /// must be in it, matched by account and import id (reissued transaction ids). Rows on accounts left out of the
+        /// export do not count: nothing in such an account is ever deleted, and an old account deleted at the source may
+        /// hold most of the history.
         /// </summary>
         private void CheckHalfTheIds()
         {
-            if (_first) return;
+            if (_first || _txs.Count == 0) return;
+            var imported = _hereByKey.Values.Where(t => t.ImportId!.StartsWith(ImportIdPrefix, StringComparison.Ordinal)).ToList();
+
             // Only an imported account still holding imported rows is evidence: one emptied and deleted at the source is not.
-            var holding = _hereByKey.Values.Where(t => t.ImportId!.StartsWith(ImportIdPrefix, StringComparison.Ordinal)).Select(t => t.AccountId).ToHashSet();
+            var holding = imported.Select(t => t.AccountId).ToHashSet();
             holding.IntersectWith(_b.Accounts.Where(a => a.ExternalId is not null).Select(a => a.Id));
             if (holding.Count > 0 && !_accts.Values.Any(a => a.Here is not null && holding.Contains(a.Here.Id)))
                 Stop("The import was stopped: none of the accounts imported here is in the export, so it does not look like the same budget.");
-            if (_txs.Count == 0) return;
+
             var exported = _wants.Select(w => w.Key).ToHashSet(StringComparer.Ordinal);
             foreach (var t in _txs) exported.Add(KeyOf(_accts[t.AccountId!].Ref, ImportIdPrefix + t.Id));
-            var here = _hereByKey.Values.Where(t => t.ImportId!.StartsWith(ImportIdPrefix, StringComparison.Ordinal)).ToList();
+            var inExport = _accts.Values.Where(a => a.Here is not null).Select(a => a.Here!.Id).ToHashSet();
+            var here = imported.Where(t => inExport.Contains(t.AccountId)).ToList();
             var found = here.Count(t => exported.Contains(KeyOf(AccountRef.Existing(t.AccountId), t.ImportId!)));
             if (here.Count > 0 && found * 2 < here.Count)
                 Stop($"The import was stopped: the export has only {found} of the {here.Count} transactions already imported here, so it does not look like the same budget.");
