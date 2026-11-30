@@ -21,9 +21,10 @@ public class IsolationSweepTests
     /// </summary>
     private sealed record Case(Shape Shape, string? Path = null, Func<World, Guid>? Target = null, object? Body = null, string? Why = null);
 
-    private sealed record World(Guid Cash, Guid Tracking, Guid Valuation, Guid Group, Guid Category, Guid BillCategory, Guid Transaction, Guid Bill)
+    private sealed record World(Guid Cash, Guid Tracking, Guid Valuation, Guid Group, Guid Category, Guid BillCategory, Guid Transaction, Guid Bill,
+        Guid Payee, Guid OtherName)
     {
-        public IEnumerable<Guid> All => [Cash, Tracking, Valuation, Group, Category, BillCategory, Transaction, Bill];
+        public IEnumerable<Guid> All => [Cash, Tracking, Valuation, Group, Category, BillCategory, Transaction, Bill, Payee, OtherName];
     }
 
     private const string Month = "2026-11";
@@ -60,6 +61,12 @@ public class IsolationSweepTests
         ["POST /import/ynab/apply"] = new(Shape.Neither, Why: "Writes only to the current budget; the body carries no ids of budget data. Another budget untouched: ImportApiTests."),
         ["POST /ingest/accounts/{id:guid}/transactions"] =new(Shape.IdInPath, "/ingest/accounts/{id}/transactions", w => w.Cash, Batch),
         ["GET /payees"] = new(Shape.List, "/payees"),
+        ["GET /payees/all"] = new(Shape.List, "/payees/all"),
+        ["PATCH /payees/{id:guid}"] = new(Shape.IdInPath, "/payees/{id}", w => w.Payee, new { name = "Renamed" }),
+        ["POST /payees/{id:guid}/merge"] = new(Shape.IdInPath, "/payees/{id}/merge", w => w.Payee, new { intoId = Guid.Parse("00000000-0000-0000-0000-00000000abcd") }),
+        ["DELETE /payees/{id:guid}"] = new(Shape.IdInPath, "/payees/{id}", w => w.Payee),
+        // The payee in the path is budget B's own, so the answer is about the name id alone.
+        ["DELETE /payees/{id:guid}/names/{nameId:guid}"] = new(Shape.IdInPath, "/payees/{bPayee}/names/{id}", w => w.OtherName),
         ["GET /scheduled-items"] = new(Shape.List, "/scheduled-items"),
         ["POST /scheduled-items"] = new(Shape.Neither, Why: "Creates in the current budget; categoryId and accountId are checked in CrossBudgetBodyTests."),
         ["POST /scheduled-items/preview"] = new(Shape.Neither, Why: "Works out dates from the body and reads no data."),
@@ -81,6 +88,8 @@ public class IsolationSweepTests
         var bId = await BudgetKit.CreateBudgetAsync(a.Client, "Sweep B");
         var b = a.ForBudget(bId);
         var world = await ArrangeAsync(a);
+        await b.CreateTransaction(new { accountId = await b.CreateAccount("Beta Cash"), date = "2026-11-05", amountCents = -100, payeeName = "Beta Shop", categoryId = await b.Spending() });
+        var bPayee = (await b.Get("/api/payees?query=beta")).EnumerateArray().Single().Id();
 
         // Every endpoint under the budget prefix has a case.
         var endpoints = host.Services.GetRequiredService<EndpointDataSource>().Endpoints.OfType<RouteEndpoint>()
@@ -99,8 +108,9 @@ public class IsolationSweepTests
             {
                 case Shape.IdInPath:
                 {
-                    var foreign = await SendAsync(b, method, Fill(c.Path!, c.Target!(world)), c.Body);
-                    var unknown = await SendAsync(b, method, Fill(c.Path!, Guid.NewGuid()), c.Body);
+                    var path = c.Path!.Replace("{bPayee}", bPayee.ToString());
+                    var foreign = await SendAsync(b, method, Fill(path, c.Target!(world)), c.Body);
+                    var unknown = await SendAsync(b, method, Fill(path, Guid.NewGuid()), c.Body);
                     var foreignText = await BudgetKit.RefusalAsync(foreign);
                     Assert.True(foreign.StatusCode == HttpStatusCode.NotFound, $"{key}: {foreignText}");
                     Assert.True(foreignText == await BudgetKit.RefusalAsync(unknown), $"{key}: another budget's id and an unknown id answered differently.");
@@ -135,6 +145,8 @@ public class IsolationSweepTests
         var tree = (await a.Get("/api/categories")).EnumerateArray().Single(g => g.Id() == world.Group);
         Assert.Equal("Alpha Group", tree.Str("name"));
         Assert.Contains(tree.GetProperty("categories").EnumerateArray(), x => x.Id() == world.Category && x.Str("name") == "Alpha Food");
+        var payee = Assert.Single((await a.Get("/api/payees/all")).EnumerateArray(), p => p.Id() == world.Payee);
+        Assert.Equal(("Alpha Store", world.OtherName), (payee.Str("name"), payee.GetProperty("otherNames")[0].Id()));
     }
 
     private static string Key(string rawText)
@@ -169,6 +181,8 @@ public class IsolationSweepTests
             kind = "bill", name = "Alpha Rent", amountCents = 40000, categoryId = billCategory, accountId = cash, startDate = "2026-11-01",
             schedule = new { pattern = "monthlyOnDay", dayOfMonth = 20 },
         }))).Id();
-        return new World(cash, tracking, valuation, group, category, billCategory, transaction, bill);
+        var payee = (await a.Get("/api/payees?query=alpha")).EnumerateArray().Single().Id();
+        var otherName = (await a.Ok(a.Patch($"/api/payees/{payee}", new { name = "Alpha Store" }))).GetProperty("otherNames")[0].Id();
+        return new World(cash, tracking, valuation, group, category, billCategory, transaction, bill, payee, otherName);
     }
 }

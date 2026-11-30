@@ -146,7 +146,7 @@ public sealed class IngestService(AppDbContext db, PayeeDirectory payees, Occurr
             return new ImportedIngestResult(IngestStatus.Duplicate, here?.Id, there?.Id);
 
         if (!skipPayeeLastCategory && row is { CategoryId: null, IsIncome: false, Splits: null, Transfer: null, IsStartingBalance: false })
-            row = row with { CategoryId = await LastCategoryAsync(row.PayeeName, account) };
+            row = row with { CategoryId = await LastCategoryAsync(row, account) };
 
         var created = await writer.ApplyImportedAsync(null, row, createdAt: createdAt);
         var otherLeg = created.TransferPairId is Guid pairId
@@ -181,14 +181,14 @@ public sealed class IngestService(AppDbContext db, PayeeDirectory payees, Occurr
 
     /// <summary>
     /// The payee's last category, offered only if it is still a leaf and suits the account: a payment category never
-    /// lands on card spending. Finds the payee without creating it.
+    /// lands on card spending. Finds the payee (by the id given, or by name through <see cref="PayeeDirectory"/>)
+    /// without creating it; a payee the row creates has none.
     /// </summary>
-    private async Task<Guid?> LastCategoryAsync(string? payeeName, Account account)
+    private async Task<Guid?> LastCategoryAsync(ImportedRow row, Account account)
     {
-        if (string.IsNullOrWhiteSpace(payeeName)) return null;
-        var key = Payee.Normalise(payeeName);
-        var payee = db.Set<Payee>().Local.FirstOrDefault(p => p.NormalisedName == key)
-            ?? await db.Set<Payee>().FirstOrDefaultAsync(p => p.NormalisedName == key);
+        var payee = row.PayeeId is Guid id ? await db.Set<Payee>().FindAsync(id)
+            : row.CreatesPayee || string.IsNullOrWhiteSpace(row.PayeeName) ? null
+            : await payees.FindAsync(row.PayeeName);
         return payee?.LastCategoryId is Guid last && await LastCategoryFitsAsync(last, account) ? last : null;
     }
 

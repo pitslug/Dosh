@@ -243,7 +243,7 @@ public static class PlannerKit
             ScheduledItems = [],
             Settlements = Settlements.From([]),
         },
-        Payees = [],
+        PayeeNames = [],
         Tombstones = [],
     };
 

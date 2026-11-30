@@ -4,15 +4,15 @@ namespace Budgeting.Api.Tests.Budgets;
 
 /// <summary>
 /// A request body naming another budget's row is refused exactly as an unknown id is, on create and on edit, for
-/// every id field a body takes (docs/SPEC.md 4.10). No request body takes a <c>payeeId</c>: payees are named, and a
-/// name finds or creates the payee in the current budget.
+/// every id field a body takes (docs/SPEC.md 4.10 and 4.12). No transaction body takes a <c>payeeId</c>: payees are named,
+/// and a name finds or creates the payee in the current budget. A payee id in a body is the merge's <c>intoId</c>.
 /// </summary>
 public class CrossBudgetBodyTests(TestHost host) : IClassFixture<TestHost>
 {
     /// <summary>Budget A's rows (the ids aimed at) and budget B's (the rows the requests act on).</summary>
     private sealed record World(TestApi B,
-        Guid ACash, Guid AGroup, Guid ACategory, Guid ABill, Guid ATransaction,
-        Guid BCash, Guid BLoan, Guid BGroup, Guid BCategory, Guid BSpare, Guid BTransaction, Guid BBill);
+        Guid ACash, Guid AGroup, Guid ACategory, Guid ABill, Guid ATransaction, Guid APayee,
+        Guid BCash, Guid BLoan, Guid BGroup, Guid BCategory, Guid BSpare, Guid BTransaction, Guid BBill, Guid BPayee);
 
     private static object Loan(Guid? offset) =>
         new { rateBasisPoints = 500, repaymentCents = 1000, frequency = "monthly", nextDue = "2026-12-01", offsetAccountId = offset };
@@ -50,6 +50,8 @@ public class CrossBudgetBodyTests(TestHost host) : IClassFixture<TestHost>
             (w, x) => new { ids = new[] { w.BTransaction }, action = "setCategory", categoryId = x }, w => w.ACategory),
         ["bulk ids"] = ("POST", _ => "/api/transactions/bulk", (_, x) => new { ids = new[] { x }, action = "clear" }, w => w.ATransaction),
         ["fund-underfunded categoryIds"] = ("POST", _ => "/api/budget/2026-11/fund-underfunded", (_, x) => new { categoryIds = new[] { x } }, w => w.ACategory),
+        ["intoId on a payee merge"] = ("POST", w => $"/api/payees/{w.BPayee}/merge", (_, x) => new { intoId = x }, w => w.APayee),
+        ["lastCategoryId on an edited payee"] = ("PATCH", w => $"/api/payees/{w.BPayee}", (_, x) => new { lastCategoryId = x }, w => w.ACategory),
     };
 
     private static object Bill(Guid categoryId, Guid? accountId) => new
@@ -118,6 +120,9 @@ public class CrossBudgetBodyTests(TestHost host) : IClassFixture<TestHost>
             schedule = new { pattern = "monthlyOnDay", dayOfMonth = 20 },
         }))).Id();
         var aTransaction = (await a.CreateTransaction(new { accountId = aCash, date = "2026-11-05", amountCents = -700, categoryId = aCategory })).Id();
+        var aPayeeName = BudgetKit.Name("Alpha Payee");
+        await a.CreateTransaction(new { accountId = aCash, date = "2026-11-06", amountCents = -100, categoryId = aCategory, payeeName = aPayeeName });
+        var aPayee = (await a.Get("/api/payees?query=" + Uri.EscapeDataString(aPayeeName))).EnumerateArray().Single().Id();
 
         var b = a.ForBudget(await BudgetKit.CreateBudgetAsync(a.Client, BudgetKit.Name("Beta")));
         var bCash = await b.CreateAccount("Beta Cash", openingCents: 50000);
@@ -132,6 +137,8 @@ public class CrossBudgetBodyTests(TestHost host) : IClassFixture<TestHost>
             kind = "bill", name = "Beta Rent", amountCents = 700, categoryId = bHousing, accountId = bCash, startDate = "2026-11-01",
             schedule = new { pattern = "monthlyOnDay", dayOfMonth = 20 },
         }))).Id();
-        return new World(b, aCash, aGroup, aCategory, aBill, aTransaction, bCash, bLoan, bGroup, bCategory, bSpare, bTransaction, bBill);
+        await b.CreateTransaction(new { accountId = bCash, date = "2026-11-21", amountCents = -100, categoryId = bCategory, payeeName = "Beta Payee" });
+        var bPayee = (await b.Get("/api/payees?query=beta payee")).EnumerateArray().Single().Id();
+        return new World(b, aCash, aGroup, aCategory, aBill, aTransaction, aPayee, bCash, bLoan, bGroup, bCategory, bSpare, bTransaction, bBill, bPayee);
     }
 }

@@ -1,0 +1,99 @@
+using System.Net;
+using System.Text.Json;
+using Budgeting.Api.Import;
+using Budgeting.Api.Import.Ynab;
+using Microsoft.EntityFrameworkCore;
+
+namespace Budgeting.Api.Tests.Import;
+
+/// <summary>
+/// What the web client needs to tell the import's answers apart: a <c>code</c> on each refusal it handles differently, and
+/// the plan id a budget was imported from on <c>GET /budgets</c>. Every request lands on the stub; all data is invented.
+/// </summary>
+public class ImportRefusalCodeTests
+{
+    private static async Task<(HttpStatusCode Status, string? Code, string Detail)> RefusalAsync(HttpResponseMessage response)
+    {
+        var body = JsonDocument.Parse(await response.Content.ReadAsStringAsync()).RootElement;
+        var code = body.TryGetProperty("code", out var c) ? c.GetString() : null;
+        return (response.StatusCode, code, body.GetProperty("detail").GetString()!);
+    }
+
+    [Fact]
+    public async Task Another_import_running_is_refused_with_the_code_import_busy()
+    {
+        using var app = new ImportApp();
+        app.X = ExportBuilder.Household();
+        app.Stub.Gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var abort = new CancellationTokenSource();
+        var running = app.Post("preview", new { token = StubYnab.Token, planId = app.X.PlanId }, ct: abort.Token);
+        await app.Stub.Entered.Task.WaitAsync(TimeSpan.FromSeconds(10));
+
+        Assert.Equal((HttpStatusCode.Conflict, "import-busy", ImportFeature.Busy), await RefusalAsync(await app.Preview()));
+        Assert.Equal((HttpStatusCode.Conflict, "import-busy", ImportFeature.Busy), await RefusalAsync(await app.Apply("whatever")));
+
+        abort.Cancel();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => running);
+    }
+
+    [Fact]
+    public async Task A_database_clash_during_apply_is_refused_with_the_code_try_again()
+    {
+        using var app = new ImportApp();
+        app.X = ExportBuilder.Household();
+        var preview = await app.PreviewOk();
+        app.Thrower.Exception = new DbUpdateException("invented clash");
+        app.Thrower.Armed = true;
+
+        Assert.Equal((HttpStatusCode.Conflict, "try-again", ImportFeature.TryAgain), await RefusalAsync(await app.Apply(preview.Str("planHash")!)));
+    }
+
+    [Fact]
+    public async Task An_answer_that_cannot_be_read_is_502_with_the_code_source_unreadable()
+    {
+        using var app = new ImportApp();
+        app.X = ExportBuilder.Household();
+        app.Stub.RawBody = "{\"data\": {\"plans\": [ not json";
+
+        Assert.Equal((HttpStatusCode.BadGateway, "source-unreadable", YnabClient.Unreadable), await RefusalAsync(await app.Preview()));
+        app.Stub.RawBody = "{}";
+        Assert.Equal((HttpStatusCode.BadGateway, "source-unreadable", YnabClient.Unreadable), await RefusalAsync(await app.Post("plans", new { token = StubYnab.Token })));
+    }
+
+    [Fact]
+    public async Task An_answer_over_the_size_limit_is_502_with_the_code_source_too_large()
+    {
+        using var app = new ImportApp();
+        app.X = ExportBuilder.Household();
+        app.Stub.RawBody = "{}";
+        app.Stub.ClaimedLength = YnabJson.MaxBytes + 1;
+
+        Assert.Equal((HttpStatusCode.BadGateway, "source-too-large", YnabClient.TooLarge), await RefusalAsync(await app.Preview()));
+    }
+
+    [Fact]
+    public async Task A_source_that_cannot_be_reached_is_502_with_no_code()
+    {
+        using var app = new ImportApp();
+        app.X = ExportBuilder.Household();
+        app.Stub.Throw = new TaskCanceledException("invented timeout", new TimeoutException());
+
+        Assert.Equal((HttpStatusCode.BadGateway, (string?)null, YnabClient.Unreachable), await RefusalAsync(await app.Preview()));
+    }
+
+    [Fact]
+    public async Task Get_budgets_carries_the_plan_id_a_budget_was_imported_from_or_null()
+    {
+        using var app = new ImportApp();
+        app.X = ExportBuilder.Household();
+        JsonElement Item(JsonElement list) => list.EnumerateArray().Single(b => b.Id() == app.Budget);
+
+        var before = Item(await app.Api.Ok(app.Api.Client.GetAsync("/api/budgets")));
+        Assert.Equal(JsonValueKind.Null, before.GetProperty("importSourceId").ValueKind);
+
+        await app.ImportOk();
+
+        var after = Item(await app.Api.Ok(app.Api.Client.GetAsync("/api/budgets")));
+        Assert.Equal(app.X.PlanId, after.Str("importSourceId"));
+    }
+}

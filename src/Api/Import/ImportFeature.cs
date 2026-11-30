@@ -39,6 +39,10 @@ public sealed class ImportFeature : IFeature
     public const string CannotBePlanned = "The import cannot be planned. Nothing was imported.";
     public const string TryAgain = "This change clashed with another change saved at the same time. Nothing was saved; try again.";
 
+    /// <summary>Problem codes the web client tells apart (with <c>import-stopped</c>, <c>plan-changed</c> and <c>budget_not_found</c>).</summary>
+    public const string BusyCode = "import-busy";
+    public const string TryAgainCode = "try-again";
+
     public void AddServices(IServiceCollection services, IConfiguration configuration)
     {
         services.AddSingleton<YnabHttpHandlerFactory>();
@@ -101,7 +105,7 @@ public sealed class ImportFeature : IFeature
             var request = await ReadBodyAsync(http);
             if (locked)
             {
-                if (!gate.TryEnter()) return Problem(StatusCodes.Status409Conflict, "Not allowed", Busy);
+                if (!gate.TryEnter()) return Problem(StatusCodes.Status409Conflict, "Not allowed", Busy, BusyCode);
                 entered = true;
             }
             return await work(services.GetRequiredService<YnabImportService>(), request, http.RequestAborted);
@@ -126,7 +130,7 @@ public sealed class ImportFeature : IFeature
         catch (DbUpdateException clash)
         {
             logger.LogWarning("An import clashed with another change ({FailureType}).", clash.GetType().Name);
-            return Problem(StatusCodes.Status409Conflict, "Not allowed", TryAgain);
+            return Problem(StatusCodes.Status409Conflict, "Not allowed", TryAgain, TryAgainCode);
         }
         catch (Exception ex)
         {
@@ -140,6 +144,9 @@ public sealed class ImportFeature : IFeature
     }
 
     private static IResult Problem(int status, string title, string detail) => Results.Problem(title: title, detail: detail, statusCode: status);
+
+    private static IResult Problem(int status, string title, string detail, string code) =>
+        Results.Problem(title: title, detail: detail, statusCode: status, extensions: new Dictionary<string, object?> { ["code"] = code });
 
     private const int MaxBodyBytes = 16 * 1024;
 

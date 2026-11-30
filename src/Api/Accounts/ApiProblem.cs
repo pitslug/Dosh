@@ -44,6 +44,9 @@ public sealed class ApiProblem : Exception
     /// <summary>502: a service this request depends on could not be reached or gave an answer that cannot be used.</summary>
     public static ApiProblem BadGateway(string detail) => new(StatusCodes.Status502BadGateway, "Not available", detail);
 
+    /// <summary>502 with a fixed code, for a failure the client tells apart from others.</summary>
+    public static ApiProblem BadGateway(string detail, string code) => new(StatusCodes.Status502BadGateway, "Not available", detail, code);
+
     /// <summary>503: a service this request depends on asks to be tried later.</summary>
     public static ApiProblem Unavailable(string detail) => new(StatusCodes.Status503ServiceUnavailable, "Not available", detail);
 }

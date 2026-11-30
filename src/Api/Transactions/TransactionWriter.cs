@@ -12,7 +12,8 @@ namespace Budgeting.Api.Transactions;
 /// SaveChanges, which EF Core runs as one database transaction: both legs of a transfer, the lines of a
 /// split and any import tombstone are saved together or not at all. A rule broken part-way throws before
 /// anything is saved. The internal methods for imports (<see cref="ApplyImportedAsync"/>,
-/// <see cref="RemoveImportedAsync"/>) do not save: the importer composes them into its own transaction.
+/// <see cref="RemoveImportedAsync"/>) do not save: the importer composes them into its own transaction. Nor does
+/// <see cref="MovePayeeAsync"/>, which a payee merge saves with the rest of the merge.
 /// </summary>
 public sealed class TransactionWriter(AppDbContext db, PayeeDirectory payees, OccurrenceMatcher matcher)
 {
@@ -23,6 +24,12 @@ public sealed class TransactionWriter(AppDbContext db, PayeeDirectory payees, Oc
         public DateOnly Date { get; set; }
         public long AmountCents { get; set; }
         public string? PayeeName { get; set; }
+
+        /// <summary>An existing payee by id (an import's plan); <see cref="PayeeName"/> is then null.</summary>
+        public Guid? PayeeId { get; set; }
+
+        /// <summary><see cref="PayeeName"/> names a new payee, created without looking the name up (an import's plan).</summary>
+        public bool CreatesPayee { get; set; }
 
         /// <summary>The budget effect of the whole transaction; for a transfer it lands on whichever leg carries it.</summary>
         public Guid? CategoryId { get; set; }
@@ -86,7 +93,7 @@ public sealed class TransactionWriter(AppDbContext db, PayeeDirectory payees, Oc
             throw ApiProblem.Conflict($"A starting balance has only a date, an amount and a memo, so its {field} cannot be set.");
         var pair = await OtherLegAsync(row);
         var draft = await DraftFromRowAsync(row, pair, children);
-        var (originalCategoryId, originalPayeeName) = (draft.CategoryId, draft.PayeeName);
+        var originalCategoryId = draft.CategoryId;
 
         if (patch.Has("accountId")) draft.AccountId = input.AccountId ?? throw ApiProblem.BadInput("accountId cannot be empty.");
         if (patch.Has("date")) draft.Date = input.Date ?? throw ApiProblem.BadInput("date cannot be empty.");
@@ -119,12 +126,13 @@ public sealed class TransactionWriter(AppDbContext db, PayeeDirectory payees, Oc
         if (row.ImportId is not null && draft.AccountId != row.AccountId)
             throw ApiProblem.Conflict("An imported transaction stays on the account it was imported into.");
 
-        // Only an edit that changes the category or the payee says anything new about the payee's category.
-        var rememberCategory = draft.CategoryId != originalCategoryId
-            || Payee.Normalise(draft.PayeeName ?? "") != Payee.Normalise(originalPayeeName ?? "");
+        // Only an edit that changes the category or the payee says anything new about the payee's category. Whether the
+        // payee changed is judged on the payee the name resolves to, so typing another name of the same payee is no change.
+        var rememberCategory = draft.CategoryId != originalCategoryId;
         var checkedDraft = await CheckAsync(draft, row, ShapeMode.HandEdit);
         var dateChanged = draft.Date != row.Date;
-        await ApplyAsync(row, pair, children, draft, checkedDraft, replaceSplits: patch.Has("splits"), rememberCategory);
+        await ApplyAsync(row, pair, children, draft, checkedDraft, replaceSplits: patch.Has("splits"), rememberCategory,
+            rememberOnPayeeChange: true);
         await LinkScheduledAsync(row, patch, isSplit: draft.Splits is not null, dateChanged);
         await db.SaveChangesAsync();
     }
@@ -310,6 +318,8 @@ public sealed class TransactionWriter(AppDbContext db, PayeeDirectory payees, Oc
 
         var checkedDraft = await CheckAsync(draft, row, ShapeMode.Import);
         var foundLeg = await CheckImportedLegsAsync(row, draft, checkedDraft, fields, pair, formerOtherSide);
+        if (checkedDraft.TransferAccount is null && draft.PayeeId is Guid payeeId && await db.Set<Payee>().FindAsync(payeeId) is null)
+            throw ApiProblem.Conflict("Its payee was merged or deleted here after the import was worked out. Try again.");
 
         // Nothing above changes the unit of work; everything below does, and nothing below refuses.
         var dateChanged = row is null || row.Date != draft.Date;
@@ -330,6 +340,8 @@ public sealed class TransactionWriter(AppDbContext db, PayeeDirectory payees, Oc
     {
         if (string.IsNullOrWhiteSpace(fields.ImportId)) throw ApiProblem.BadInput("An imported transaction needs an importId.");
         FieldLimits.Check(fields.ImportId, FieldLimits.ImportId, "importId");
+        if (fields.PayeeId is not null && fields.PayeeName is not null || fields.CreatesPayee && string.IsNullOrWhiteSpace(fields.PayeeName))
+            throw new InvalidOperationException("An imported row names its payee by id, or by a name, not both.");
         if (fields.Transfer is { } side)
         {
             if (string.IsNullOrWhiteSpace(side.ImportId)) throw ApiProblem.BadInput("Each side of an imported transfer needs an importId.");
@@ -342,6 +354,8 @@ public sealed class TransactionWriter(AppDbContext db, PayeeDirectory payees, Oc
             Date = fields.Date,
             AmountCents = fields.AmountCents,
             PayeeName = CleanName(fields.PayeeName),
+            PayeeId = fields.PayeeId,
+            CreatesPayee = fields.CreatesPayee,
             CategoryId = fields.CategoryId,
             IsIncome = fields.IsIncome,
             Memo = CleanMemo(fields.Memo),
@@ -510,13 +524,15 @@ public sealed class TransactionWriter(AppDbContext db, PayeeDirectory payees, Oc
 
     private async Task ApplyAsync(
         Transaction row, Transaction? pair, List<Transaction> children, Draft draft, CheckedDraft checkedDraft, bool replaceSplits, bool rememberCategory,
-        ImportApply? import = null)
+        ImportApply? import = null, bool rememberOnPayeeChange = false)
     {
         var isTransfer = checkedDraft.TransferAccount is not null;
         var mainLegCarries = !isTransfer || checkedDraft.MainLegCarriesEffect;
 
-        Payee? payee = isTransfer || draft.PayeeName is null ? null : await payees.FindOrCreateAsync(draft.PayeeName);
-        if (rememberCategory && payee is not null && draft.CategoryId is not null) payee.LastCategoryId = draft.CategoryId;
+        Payee? payee = isTransfer ? null : await PayeeOfAsync(draft);
+        var payeeChanged = payee?.Id != row.PayeeId;
+        if ((rememberCategory || (rememberOnPayeeChange && payeeChanged)) && payee is not null && draft.CategoryId is not null)
+            payee.LastCategoryId = draft.CategoryId;
 
         row.AccountId = draft.AccountId;
         row.Date = draft.Date;
@@ -696,6 +712,37 @@ public sealed class TransactionWriter(AppDbContext db, PayeeDirectory payees, Oc
         : patch.Has("categoryId") && input.CategoryId is not null ? "category"
         : patch.Has("isIncome") && input.IsIncome == true ? "income flag"
         : null;
+
+    /// <summary>The draft's payee: by id as given, new by name without a lookup, or found or created by name (SPEC 4.12).</summary>
+    private async Task<Payee?> PayeeOfAsync(Draft draft)
+    {
+        if (draft.PayeeId is Guid id)
+            return await db.Set<Payee>().FindAsync(id) ?? throw ApiProblem.Conflict("This transaction's payee was merged or deleted meanwhile. Try again.");
+        if (draft.PayeeName is null) return null;
+        return draft.CreatesPayee ? payees.CreateNew(draft.PayeeName) : await payees.FindOrCreateAsync(draft.PayeeName);
+    }
+
+    /// <summary>
+    /// Points every transaction and split line of one payee at another (a merge, SPEC 4.12). Sets <c>PayeeId</c> and nothing
+    /// else, as tracked updates, so each moved row's revision rises as for any change; reconciled rows move too, since which
+    /// payee a row points at affects no balance or budget figure. Bill and pay links stay exactly as they are: this is the
+    /// stated exception to calling <see cref="OccurrenceMatcher.MatchAsync"/> when a payee changes. A row that was untouched
+    /// by the import's measure before the move has its <see cref="Transaction.ImportHash"/> written again after it, so a merge
+    /// is not an edit. Changes the unit of work only; the caller saves once.
+    /// </summary>
+    internal async Task MovePayeeAsync(Guid fromPayeeId, Guid toPayeeId)
+    {
+        var rows = await db.Set<Transaction>().Where(t => t.PayeeId == fromPayeeId).ToListAsync();
+        var parentIds = rows.Where(r => r.SplitParentId is null).Select(r => r.Id).ToList();
+        var lines = (await db.Set<Transaction>().Where(t => t.SplitParentId != null && parentIds.Contains(t.SplitParentId.Value)).ToListAsync())
+            .ToLookup(t => t.SplitParentId!.Value);
+        var untouched = rows
+            .Where(r => r.SplitParentId is null && r.ImportHash is not null && ImportHashing.Compute(r, lines[r.Id]) == r.ImportHash)
+            .ToList();
+
+        foreach (var row in rows) row.PayeeId = toPayeeId;
+        foreach (var row in untouched) row.ImportHash = ImportHashing.Compute(row, lines[row.Id]);
+    }
 
     private async Task RememberCategoryAsync(Guid? payeeId, Guid categoryId)
     {

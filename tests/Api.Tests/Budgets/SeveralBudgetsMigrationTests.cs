@@ -25,7 +25,7 @@ public class SeveralBudgetsMigrationTests
     private static readonly string[] BudgetDataTables =
     [
         "Accounts", "LoanTerms", "LoanRates", "Valuations", "Reconciliations", "CategoryGroups", "Categories",
-        "Allocations", "Needs", "Payees", "ScheduledItems", "Transactions", "ImportTombstones",
+        "Allocations", "Needs", "Payees", "PayeeNames", "ScheduledItems", "Transactions", "ImportTombstones",
     ];
 
     private sealed class ThrowawayDatabase : IAsyncDisposable
@@ -149,7 +149,50 @@ public class SeveralBudgetsMigrationTests
         var access = (await db.QueryAsync($"""SELECT "UserId" FROM "BudgetAccess" WHERE "BudgetId" = '{budgetId}' """)).Select(r => (Guid)r[0]!).ToHashSet();
         Assert.Equal(new HashSet<Guid> { member, disabled }, access);
         Assert.Empty(await db.QueryAsync("""SELECT 1 FROM "Settings" WHERE "Key" = 'week_count_weekday' """));
+
+        // ManagingPayees (docs/SPEC.md 4.12): the payee has exactly one name row, its own, and is found by it.
+        var names = await db.QueryAsync($"""SELECT "PayeeId", "Name", "NormalisedName", "BudgetId" FROM "PayeeNames" WHERE "PayeeId" = '{payee}' """);
+        var name = Assert.Single(names);
+        Assert.Equal((payee, "Corner Shop", "CORNER SHOP", budgetId), ((Guid)name[0]!, (string)name[1]!, (string)name[2]!, (Guid)name[3]!));
+        var found = await db.QueryAsync("""
+            SELECT p."Id" FROM "Payees" p JOIN "PayeeNames" n ON n."PayeeId" = p."Id" WHERE n."NormalisedName" = 'CORNER SHOP'
+            """);
+        Assert.Equal(payee, (Guid)Assert.Single(found)[0]!);
+        Assert.Empty(await db.QueryAsync("""
+            SELECT 1 FROM information_schema.columns WHERE table_name = 'Payees' AND column_name = 'NormalisedName'
+            """));
         await AssertBudgetIdRequiredWithForeignKeyAndIndexAsync(db);
+    }
+
+    /// <summary>
+    /// ManagingPayees' Down fills each payee's normalised name from its own name row, and refuses loudly, changing nothing,
+    /// when a payee has none rather than write a guess.
+    /// </summary>
+    [PostgresFact]
+    public async Task Undoing_managing_payees_restores_each_payees_normalised_name_and_refuses_when_one_has_no_own_name_row()
+    {
+        await using var db = new ThrowawayDatabase();
+        await db.CreateAsync();
+        await db.MigrateAsync();
+        Guid budget = Guid.NewGuid(), kept = Guid.NewGuid(), orphan = Guid.NewGuid();
+        await db.ExecuteAsync($"""
+            INSERT INTO "Budgets" ("Id", "Name", "NormalisedName", "WeekCountWeekday", "CreatedAt") VALUES ('{budget}', 'Budget', 'BUDGET', 'Friday', now());
+            INSERT INTO "Payees" ("Id", "BudgetId", "Name", "Revision") VALUES ('{kept}', '{budget}', 'Corner  Shop', 0), ('{orphan}', '{budget}', 'Lost Name', 0);
+            INSERT INTO "PayeeNames" ("Id", "BudgetId", "PayeeId", "Name", "NormalisedName") VALUES
+                ('{Guid.NewGuid()}', '{budget}', '{kept}', 'Corner  Shop', 'CORNER SHOP'),
+                ('{Guid.NewGuid()}', '{budget}', '{kept}', 'Old Corner', 'OLD CORNER'),
+                ('{Guid.NewGuid()}', '{budget}', '{orphan}', 'Something Else', 'SOMETHING ELSE');
+            """);
+
+        var refused = await Assert.ThrowsAnyAsync<Exception>(() => db.MigrateAsync("ImportFoundations"));
+        Assert.Contains("own name", refused.Message);
+        Assert.Single(await db.QueryAsync("""SELECT 1 FROM information_schema.tables WHERE table_name = 'PayeeNames'"""));
+
+        await db.ExecuteAsync($"""INSERT INTO "PayeeNames" ("Id", "BudgetId", "PayeeId", "Name", "NormalisedName") VALUES ('{Guid.NewGuid()}', '{budget}', '{orphan}', 'Lost Name', 'LOST NAME');""");
+        await db.MigrateAsync("ImportFoundations");
+
+        var restored = (await db.QueryAsync("""SELECT "Id", "NormalisedName" FROM "Payees" """)).ToDictionary(r => (Guid)r[0]!, r => (string)r[1]!);
+        Assert.Equal(new Dictionary<Guid, string> { [kept] = "CORNER SHOP", [orphan] = "LOST NAME" }, restored);
     }
 
     [PostgresFact]

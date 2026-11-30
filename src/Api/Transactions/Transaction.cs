@@ -61,7 +61,7 @@ public sealed class Transaction : IBudgetOwned, IRevisioned
     public int Revision { get; set; }
 
     /// <summary>
-    /// <see cref="ImportHashing.Compute(Transaction, string?, IEnumerable{Transaction})"/> of the row's own fields as an import last wrote them, or null. The row is
+    /// <see cref="ImportHashing.Compute(Transaction, IEnumerable{Transaction})"/> of the row's own fields as an import last wrote them, or null. The row is
     /// "untouched here" while its fields still hash to this value.
     /// </summary>
     public string? ImportHash { get; set; }

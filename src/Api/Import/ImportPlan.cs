@@ -35,6 +35,20 @@ public sealed record CategoryRef(Guid? Id, string? SourceId, string? PaymentOfAc
     public string Key => Id is Guid id ? "id:" + id.ToString("N") : SourceId is not null ? "src:" + SourceId : "pay:" + PaymentOfAccount;
 }
 
+/// <summary>
+/// A row's payee (SPEC 4.12): one already here (<see cref="Id"/>, found through any of its names in the snapshot) or a new
+/// one with <see cref="NewName"/>. The writer uses the id it is given without looking the name up again and creates a payee
+/// only for a new one, so a name removed or a payee merged after the snapshot changes the plan hash or refuses the write.
+/// </summary>
+public sealed record PayeeRef(Guid? Id, string? NewName)
+{
+    public static PayeeRef Existing(Guid id) => new(id, null);
+    public static PayeeRef New(string name) => new(null, name);
+
+    /// <summary>What the plan hash sees: the app id of an existing payee, or the normalised name of a new one.</summary>
+    public string Key => Id is Guid id ? "id:" + id.ToString("N") : "new:" + Budgeting.Api.Payees.Payee.Normalise(NewName ?? "");
+}
+
 public sealed record PlannedReconciliation(DateTimeOffset At, long BalanceCents);
 
 /// <summary>
@@ -62,7 +76,7 @@ public sealed record PlannedRow(
     string ImportId,
     DateOnly Date,
     long AmountCents,
-    string? PayeeName,
+    PayeeRef? Payee,
     CategoryRef? Category,
     bool IsIncome,
     string Memo,
