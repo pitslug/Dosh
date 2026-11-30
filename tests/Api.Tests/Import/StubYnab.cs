@@ -21,7 +21,7 @@ namespace Budgeting.Api.Tests.Import;
 /// <summary>
 /// Stands in for the source's API. Every request the importer makes lands here, so no test ever reaches the network.
 /// Serves <c>/v1/plans</c> and <c>/v1/plans/{id}</c> from an invented export, and can answer with a status, a broken or
-/// oversized body, a redirect, a throw, or wait on a gate.
+/// oversized body, a redirect or a throw, or hold one request until the test releases it.
 /// </summary>
 public sealed class StubYnab : HttpMessageHandler
 {
@@ -48,16 +48,29 @@ public sealed class StubYnab : HttpMessageHandler
     public long? ClaimedLength { get; set; }
     public string? RedirectTo { get; set; }
     public Exception? Throw { get; set; }
-    public TaskCompletionSource? Gate { get; set; }
-    public TaskCompletionSource Entered { get; private set; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
-    public void ResetEntered() => Entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+    /// <summary>
+    /// Holds the next request inside the source fetch until <see cref="FetchHold.Release"/> completes. Release it in a
+    /// <c>finally</c>: the importer's own client timeout is the only other thing that ends the wait.
+    /// </summary>
+    public FetchHold HoldNextRequest() => _hold = new FetchHold();
+
+    private FetchHold? _hold;
+
+    public sealed class FetchHold
+    {
+        public TaskCompletionSource Held { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public TaskCompletionSource Release { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    }
 
     protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
     {
         Requests.Enqueue(new Seen(request.Method, request.RequestUri!, request.Headers.Authorization?.ToString()));
-        Entered.TrySetResult();
-        if (Gate is { } gate) await gate.Task.WaitAsync(cancellationToken);
+        if (Interlocked.Exchange(ref _hold, null) is { } hold)
+        {
+            hold.Held.TrySetResult();
+            await hold.Release.Task.WaitAsync(cancellationToken);
+        }
         if (Throw is { } ex) throw ex;
         if (RedirectTo is { } location)
             return new HttpResponseMessage(HttpStatusCode.Found) { Headers = { Location = new Uri(location) } };

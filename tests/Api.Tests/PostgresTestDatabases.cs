@@ -72,20 +72,29 @@ internal static class PostgresTestDatabases
 
     private static string BuildTemplate()
     {
+        // Registered first, so a build that fails part-way still leaves nothing behind.
+        AppDomain.CurrentDomain.ProcessExit += (_, _) => DropTemplate();
+
         // The same start-up step the app runs, against a context set up as the app sets it up. Unpooled, so no
         // connection to the template outlives the migration. Run off the caller's synchronisation context.
+        var connection = new NpgsqlConnectionStringBuilder(Server) { Database = TemplateName, Pooling = false }.ConnectionString;
         var services = new ServiceCollection();
         services.AddScoped<CurrentBudget>();
-        services.AddDbContext<AppDbContext>(o => o.UseNpgsql(
-            new NpgsqlConnectionStringBuilder(Server) { Database = TemplateName, Pooling = false }.ConnectionString));
-        Task.Run(async () =>
+        services.AddDbContext<AppDbContext>(o => o.UseNpgsql(connection));
+        var (applied, known) = Task.Run(async () =>
         {
-            await using var provider = services.BuildServiceProvider();
-            await DatabaseSetup.InitialiseAsync(provider);
+            await using (var provider = services.BuildServiceProvider())
+                await DatabaseSetup.InitialiseAsync(provider);
+            await using var db = new AppDbContext(new DbContextOptionsBuilder<AppDbContext>().UseNpgsql(connection).Options);
+            return ((await db.Database.GetAppliedMigrationsAsync()).ToList(), db.Database.GetMigrations().ToList());
         }).GetAwaiter().GetResult();
 
+        // An empty or short chain would make every host's database wrong while start-up quietly tops it up.
+        if (applied.Count == 0 || !applied.SequenceEqual(known))
+            throw new InvalidOperationException(
+                $"The test template has {applied.Count} of {known.Count} migrations applied; every host database would be wrong.");
+
         Admin($"ALTER DATABASE \"{TemplateName}\" WITH ALLOW_CONNECTIONS false");
-        AppDomain.CurrentDomain.ProcessExit += (_, _) => DropTemplate();
         return TemplateName;
     }
 

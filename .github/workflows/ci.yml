@@ -28,6 +28,7 @@ jobs:
   postgres:
     name: API on Postgres
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     env:
       TEST_POSTGRES: Host=localhost;Port=5432;Username=budget;Password=ci-only-password;Database=budget
     steps:
