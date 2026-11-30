@@ -51,9 +51,11 @@ function underfundedButton() {
 }
 function fundUnderfunded() {
   let left = Math.max(0, state.unallocated), n = 0, moved = 0;
-  if (left && shortfalls().length) remember('funding the underfunded categories');
+  const before = snapAlloc();
   for (const { l, short } of shortfalls()) { if (!left) break; const give = Math.min(short, left); l.allocated += give; l.available += give; left -= give; moved += give; n++; }
   state.unallocated -= moved;
+  /* The words use the count of categories funded, as the server gives it. */
+  if (n) rememberFrom(before, `funded ${n} ${n === 1 ? 'category' : 'categories'} in ${MONTH_NAME}`);
   toast(moved ? `Allocated ${fmt(moved)} across ${n} ${n === 1 ? 'category' : 'categories'}` : 'Nothing left in Unallocated to give');
 }
 /* Undo and redo for allocations: the last 5 changes, each with the words for what it did. */
@@ -63,7 +65,11 @@ const UICON = {
   redo: '<svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true"><path d="M10.5 3l3 3-3 3M13.5 6H7a3.5 3.5 0 0 0 0 7h3" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>',
 };
 const snapAlloc = () => ({ u: state.unallocated, a: allItems().flatMap(leaves).map(l => [l.id, l.allocated, l.available]) });
-function remember(label) { undoStack.push({ label, st: snapAlloc() }); if (undoStack.length > KEEP) undoStack.shift(); redoStack.length = 0; }
+const MONTH_NAME = 'December';
+function rememberFrom(st, label) { undoStack.push({ label, st }); if (undoStack.length > KEEP) undoStack.shift(); redoStack.length = 0; }
+function remember(label) { rememberFrom(snapAlloc(), label); }
+/* An allocation's words: the figure it was set to, never a difference worked out on screen. */
+const setToLabel = (it, cents) => `${it.name} set to ${fmt(cents)} in ${MONTH_NAME}`;
 function restore(from, to, word) {
   if (!from.length || state.editing) return;
   const step = from.pop(); to.push({ label: step.label, st: snapAlloc() });
@@ -123,7 +129,7 @@ function commit(input) {
   state.editing = null;
   if (v === null) return toast('Could not read that amount');
   const delta = v - it.allocated; if (!delta) return;
-  remember(`${it.name} ${delta > 0 ? 'given ' + fmt(delta) : 'reduced by ' + fmt(-delta)}`);
+  remember(setToLabel(it, v));
   it.allocated = v; it.available += delta; state.unallocated -= delta;
   toast(`${it.name}: ${delta > 0 ? 'added ' + fmt(delta) : 'took back ' + fmt(-delta)}, now ${fmt(v)}`);
 }
@@ -149,7 +155,7 @@ function fundBox(it) {
 function fundSet(id, to) {
   const it = find(id), delta = to - it.allocated; if (!delta) return;
   if (delta > state.unallocated) return toast(`Only ${fmt(Math.max(0, state.unallocated))} is unallocated`);
-  remember(`${it.name} ${delta > 0 ? 'given ' + fmt(delta) : 'reduced by ' + fmt(-delta)}`);
+  remember(setToLabel(it, to));
   it.allocated = to; it.available += delta; state.unallocated -= delta;
   toast(`${it.name}: ${delta > 0 ? 'added ' + fmt(delta) : 'took back ' + fmt(-delta)}, now ${fmt(to)}`);
 }

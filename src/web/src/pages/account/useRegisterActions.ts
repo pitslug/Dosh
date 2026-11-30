@@ -1,8 +1,11 @@
 import { api, errorText } from '../../api';
 import type { Id } from '../../api/types';
 import type { BulkAction, BulkResult, Transaction } from '../../api/types';
+import { UNDO_TEXT } from '../../labels';
 import { tickCheck } from '../../register/logic';
+import { aboutTransaction, registerUndoPage } from '../../register/undo';
 import { useInvalidateMoney } from '../../queries';
+import { useUndoHistory, type StepOf } from '../../shell/UndoProvider';
 import { useToast } from '../../ui/Toast';
 
 export const UNALLOCATED_OPTION = '__unallocated__';
@@ -14,19 +17,33 @@ function bulkMessage(action: BulkAction, r: BulkResult): string {
     (r.skippedNoCategory ? `, ${r.skippedNoCategory} still need a category` : '');
 }
 
+const BULK_STEP: Record<BulkAction, (n: number) => string> = {
+  clear: UNDO_TEXT.bulkCleared, unclear: UNDO_TEXT.bulkNotCleared, setCategory: UNDO_TEXT.bulkCategory, delete: UNDO_TEXT.bulkDeleted,
+};
+
+/** The step a write's answer names (SPEC 4.14), with words made from what was on screen. */
+const stepNamed = <T extends { undoStepId: Id | null }>(label: (r: T) => string): StepOf<T> => (r) => ({ id: r.undoStepId, label: label(r) });
+
 /**
  * Changes to transactions, each followed by a refresh of balances, register and budget. `budgetId` is the budget of
- * the account on screen (its `budgetId`, from the server): every write and refresh goes there (SPEC 4.10).
+ * the account on screen (its `budgetId`, from the server): every write and refresh goes there (SPEC 4.10). Every write
+ * goes through the account page's undo history, which disables Undo while it waits and keeps the step its answer names.
  */
-export function useRegisterActions(budgetId: Id) {
+export function useRegisterActions(budgetId: Id, accountId: Id, accountName: (id: Id) => string | undefined = () => undefined) {
   const toast = useToast();
   const invalidate = useInvalidateMoney();
+  const history = useUndoHistory();
   const b = api.forBudget(budgetId);
+  const page = registerUndoPage(budgetId, accountId);
+  const about = (t: Pick<Transaction, 'payeeName' | 'amountCents' | 'transferAccountId'>) => aboutTransaction(t, accountName);
 
-  /** Runs a write. A refusal is shown in its own words: in the toast, or through `onRefused` where the form shows it. */
-  const run = async <T>(work: () => Promise<T>, message: (r: T) => string, onRefused?: (text: string) => void) => {
+  /**
+   * Runs a write. A refusal is shown in its own words: in the toast, or through `onRefused` where the form shows it.
+   * `stepOf` names the undo step its answer carries.
+   */
+  const run = async <T>(work: () => Promise<T>, message: (r: T) => string, onRefused?: (text: string) => void, stepOf: StepOf<T> = () => null) => {
     try {
-      const r = await work();
+      const r = await history.track(page, work, stepOf);
       await invalidate(budgetId);
       toast(message(r));
       return r;
@@ -45,24 +62,32 @@ export function useRegisterActions(budgetId: Id) {
     toggle(t: Transaction) {
       if (tickCheck(t) === 'reconciled') return toast('Reconciled. Edit it to unlock it first.');
       const state = t.state === 'uncleared' ? 'cleared' : 'uncleared';
+      const step = state === 'uncleared' ? UNDO_TEXT.markedNotCleared : t.needsApproval ? UNDO_TEXT.approved : UNDO_TEXT.markedCleared;
       void run(() => b.updateTransaction(t.id, { state }), () =>
-        state === 'cleared' ? (t.needsApproval ? 'Approved and cleared' : 'Marked cleared') : 'Marked not cleared');
+        state === 'cleared' ? (t.needsApproval ? 'Approved and cleared' : 'Marked cleared') : 'Marked not cleared', undefined, stepNamed(() => step(about(t))));
     },
     approve(list: Transaction[]) {
-      const ids = list.filter((t) => t.needsApproval).map((t) => t.id);
+      const waiting = list.filter((t) => t.needsApproval);
+      const ids = waiting.map((t) => t.id);
       if (!ids.length) return toast('Nothing here needs approving');
+      const one = waiting.length === 1 ? waiting[0] : undefined;
       void run(() => b.bulkTransactions({ ids, action: 'clear' }), (r) =>
         (r.changed === 1 ? 'Approved and cleared' : `Approved and cleared ${r.changed}`) +
-        (r.skippedNoCategory ? `, ${r.skippedNoCategory} still need a category` : ''));
+        (r.skippedNoCategory ? `, ${r.skippedNoCategory} still need a category` : ''), undefined,
+      stepNamed((r) => (one ? UNDO_TEXT.approved(about(one)) : UNDO_TEXT.bulkApproved(r.changed))));
     },
     bulk(ids: string[], action: BulkAction, categoryId?: string) {
-      return run(() => b.bulkTransactions({ ids, action, ...(categoryId ? { categoryId } : {}) }), (r) => bulkMessage(action, r));
+      return run(() => b.bulkTransactions({ ids, action, ...(categoryId ? { categoryId } : {}) }), (r) => bulkMessage(action, r), undefined,
+        stepNamed((r) => BULK_STEP[action](r.changed)));
     },
     setCategory(t: Transaction, value: string, label: string) {
       const body = value === UNALLOCATED_OPTION ? { isIncome: true, categoryId: null } : { categoryId: value };
-      void run(() => b.updateTransaction(t.id, body), () => `${t.payeeName ?? 'It'} is now ${label}`);
+      void run(() => b.updateTransaction(t.id, body), () => `${t.payeeName ?? 'It'} is now ${label}`, undefined, stepNamed(() => UNDO_TEXT.gaveCategory(about(t))));
     },
     run,
+    /** Names a transaction for an undo step, as the page shows it. */
+    about,
+    stepNamed,
     /** The account's budget's endpoints, for writes made from the register. */
     api: b,
   };

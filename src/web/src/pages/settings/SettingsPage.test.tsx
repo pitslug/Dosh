@@ -14,20 +14,21 @@ vi.mock('../../api', async (importOriginal) => {
 
 const { createFixtureApi } = await import('../../api/fixtures');
 const { ToastProvider } = await import('../../ui/Toast');
+const { UndoProvider } = await import('../../shell/UndoProvider');
 const { SettingsPage } = await import('./SettingsPage');
 
 function open(url: string) {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(
     <QueryClientProvider client={qc}>
-      <ToastProvider>
+      <ToastProvider><UndoProvider>
         <MemoryRouter initialEntries={[url]}>
           <Routes>
             <Route path="/settings" element={<SettingsPage />} />
             <Route path="/login" element={<p>Sign-in page</p>} />
           </Routes>
         </MemoryRouter>
-      </ToastProvider>
+      </UndoProvider></ToastProvider>
     </QueryClientProvider>,
   );
   return qc;
@@ -228,9 +229,9 @@ describe('budgets in Settings (SPEC 4.10)', () => {
     function Where() { search = useLocation().search; return null; }
     const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     render(
-      <QueryClientProvider client={qc}><ToastProvider><MemoryRouter initialEntries={['/settings?section=budget&new=1']}>
+      <QueryClientProvider client={qc}><ToastProvider><UndoProvider><MemoryRouter initialEntries={['/settings?section=budget&new=1']}>
         <Routes><Route path="/settings" element={<><SettingsPage /><Where /></>} /></Routes>
-      </MemoryRouter></ToastProvider></QueryClientProvider>,
+      </MemoryRouter></UndoProvider></ToastProvider></QueryClientProvider>,
     );
     expect(await screen.findByRole('heading', { name: 'New budget' })).toBeTruthy();
     await waitFor(() => expect(search).toBe('?section=budget'));

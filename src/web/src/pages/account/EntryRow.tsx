@@ -8,6 +8,7 @@ import {
   type EntryForm, type EntryOption,
 } from '../../register/entry';
 import { keys as queryKeys } from '../../queries';
+import { UNDO_TEXT } from '../../labels';
 import { SplitLines, type LineField } from './SplitLines';
 import type { useRegisterActions } from './useRegisterActions';
 
@@ -102,15 +103,18 @@ export function EntryRow({ accountId, options: allOptions, transaction, actions,
     saving.current = true;
     const refused = (text: string) => setProblem({ text });
     const saved = transaction
-      ? await actions.run(() => actions.api.updateTransaction(transaction.id, editBody(transaction, entry)), () => 'Saved', refused)
-      : await actions.run(() => actions.api.createTransaction(createBody(accountId, entry)), () => 'Saved', refused);
+      ? await actions.run(() => actions.api.updateTransaction(transaction.id, editBody(transaction, entry)), () => 'Saved', refused,
+        actions.stepNamed((t) => UNDO_TEXT.changed(actions.about(t))))
+      : await actions.run(() => actions.api.createTransaction(createBody(accountId, entry)), () => 'Saved', refused,
+        actions.stepNamed((t) => UNDO_TEXT.added(actions.about(t))));
     saving.current = false;
     if (saved) onDone(saved);
   }
 
   async function remove() {
     if (!transaction) return;
-    const done = await actions.run(() => actions.api.deleteTransaction(transaction.id).then(() => true), () => 'Deleted');
+    const done = await actions.run(() => actions.api.deleteTransaction(transaction.id), () => 'Deleted', undefined,
+      actions.stepNamed(() => UNDO_TEXT.deleted(actions.about(transaction))));
     if (done) onDone();
   }
 

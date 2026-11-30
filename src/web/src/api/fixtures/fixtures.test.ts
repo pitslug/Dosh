@@ -48,7 +48,7 @@ describe('fixture api', () => {
     const reconciled = must(transactions.find((t) => t.state === 'reconciled'));
     const evergas = must(transactions.find((t) => t.payeeName === 'Evergas'));
     const result = await api.bulkTransactions({ ids: [nocat.id, reconciled.id, evergas.id], action: 'clear' });
-    expect(result).toEqual({ changed: 1, skippedReconciled: 1, skippedNoCategory: 1 });
+    expect(result).toEqual({ changed: 1, skippedReconciled: 1, skippedNoCategory: 1, undoStepId: expect.any(String) });
   });
 
   it('counts each account\'s rows to approve or categorise, and the count falls as they are categorised and approved', async () => {
@@ -97,14 +97,14 @@ describe('fixture api', () => {
     const api = home();
     const before = must((await api.listAccounts()).find((a) => a.id === 'everyday'));
     const result = await api.reconcileAccount('everyday', { bankBalanceCents: before.clearedBalanceCents, addBalancingTransaction: false });
-    expect(result).toEqual({ reconciled: true, differenceCents: 0, lockedCount: 7 });
+    expect(result).toEqual({ reconciled: true, differenceCents: 0, lockedCount: 7, undoStepId: expect.any(String) });
   });
 
   it('reports the difference and changes nothing when the bank disagrees', async () => {
     const api = home();
     const before = must((await api.listAccounts()).find((a) => a.id === 'everyday'));
     const result = await api.reconcileAccount('everyday', { bankBalanceCents: before.clearedBalanceCents + 500, addBalancingTransaction: false });
-    expect(result).toEqual({ reconciled: false, differenceCents: 500, lockedCount: 0 });
+    expect(result).toEqual({ reconciled: false, differenceCents: 500, lockedCount: 0, undoStepId: null });
   });
 
   it('funds underfunded categories in list order until Unallocated runs out', async () => {

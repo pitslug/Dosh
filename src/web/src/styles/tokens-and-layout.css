@@ -608,3 +608,5 @@ details.igroup ul { margin: 0; padding: 8px 12px 10px 30px; display: grid; gap: 
 @media (min-width: 1001px) {
   .payees .ppanel { position: sticky; top: 0; max-height: calc(100vh - 40px); overflow: auto; }
 }
+/* Undo and redo on the budget page: a pair that stays together when the controls wrap. */
+.undo-pair { display: inline-flex; gap: 6px; }

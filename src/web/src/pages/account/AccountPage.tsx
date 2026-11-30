@@ -5,13 +5,14 @@ import { api } from '../../api';
 import type { Account, Transaction } from '../../api/types';
 import { today } from '../../clock';
 import { rangeDates } from '../../dates';
-import { COMING_LATER, L } from '../../labels';
+import { L, UNDO_TEXT } from '../../labels';
+import { registerUndoPage } from '../../register/undo';
+import { useUndoControls } from '../../shell/useUndoControls';
 import { entryOptions } from '../../register/entry';
 import { expectedId, isTodo, matchesSearch, projectExpected, rangeBetween } from '../../register/logic';
 import { keys, useAccounts, useCategories, useRegister, useScheduledItems } from '../../queries';
 import { accountPath } from '../../budgets/paths';
 import { useBudgetId } from '../../budgets/scope';
-import { useToast } from '../../ui/Toast';
 import { AccountHeader } from './AccountHeader';
 import { EntryRow } from './EntryRow';
 import { categoryOptions } from './categoryOptions';
@@ -74,8 +75,8 @@ function Register({ account, accounts }: { account: Account; accounts: Account[]
   const register = useRegister(budgetId, account.id, query);
   const { data: categoryGroups = [] } = useCategories(budgetId);
   const { data: scheduledItems = [] } = useScheduledItems(budgetId);
-  const actions = useRegisterActions(budgetId);
-  const toast = useToast();
+  const accountName = (id: string) => accounts.find((a) => a.id === id)?.name;
+  const actions = useRegisterActions(budgetId, account.id, accountName);
 
   const [search, setSearch] = useState('');
   const [onlyTodo, setOnlyTodo] = useState(params.get('todo') === '1');
@@ -94,7 +95,6 @@ function Register({ account, accounts }: { account: Account; accounts: Account[]
   const options = useMemo(() => entryOptions(categories, accounts, account.id), [categories, accounts, account.id]);
   const categoryName = (id: string | null) => (id ? categories.find((c) => c.value === id)?.label ?? '' : '');
   const itemName = (id: string) => scheduledItems.find((s) => s.id === id)?.name;
-  const accountName = (id: string) => accounts.find((a) => a.id === id)?.name;
 
   const all = register.data?.transactions ?? [];
   const inRange = (date: string) => (!query.from || date >= query.from) && (!query.to || date <= query.to);
@@ -128,10 +128,28 @@ function Register({ account, accounts }: { account: Account; accounts: Account[]
     else { setUnlocking(null); setEditing(t.id); }
   }
   async function unlockAndEdit(t: Transaction) {
-    const r = await actions.run(() => actions.api.updateTransaction(t.id, { unlock: true }), () => 'Unlocked. It is cleared again.');
+    const r = await actions.run(() => actions.api.updateTransaction(t.id, { unlock: true }), () => 'Unlocked. It is cleared again.', undefined,
+      actions.stepNamed(() => UNDO_TEXT.unlocked(actions.about(t))));
     setUnlocking(null);
     if (r) setEditing(t.id);
   }
+
+  // Undo and redo (SPEC 4.14). After one, the first of its rows on screen becomes the current row once the register
+  // has been read again; the selection clears and the reconcile panel closes. Focus is left where it was.
+  const [currentAfterUndo, setCurrentAfterUndo] = useState<string[] | null>(null);
+  const undo = useUndoControls(registerUndoPage(budgetId, account.id), adding || editing !== null ? UNDO_TEXT.rowOpen : null, (r) => {
+    setPicked(new Set());
+    setRec(null);
+    setCurrentAfterUndo(r.transactionIds);
+  });
+  const rowIds = rows.map((t) => t.id).join(' ');
+  useEffect(() => {
+    if (!currentAfterUndo) return;
+    const shown = new Set(rowIds.split(' '));
+    const first = currentAfterUndo.find((id) => shown.has(id));
+    if (first) setCur(first);
+    setCurrentAfterUndo(null);
+  }, [currentAfterUndo, rowIds]);
 
   // Keyboard shortcuts from the mock-up. Keys typed into a box are left alone.
   const latest = useRef({ order, cur, picked, pickedRows, byId, pick, rec, edit });
@@ -146,11 +164,8 @@ function Register({ account, accounts }: { account: Account; accounts: Account[]
       }
       if (isTyping(e.target) || document.querySelector('.veil')) return;
       if (e.target instanceof HTMLButtonElement && (e.key === 'Enter' || e.key === ' ')) return;
-      if (e.ctrlKey || e.metaKey || e.altKey) {
-        const k = e.key.toLowerCase();
-        if (k === 'z' || k === 'y') { e.preventDefault(); toast(`Undo and redo are ${COMING_LATER.toLowerCase()}`); }
-        return;
-      }
+      // Ctrl+Z and Ctrl+Y belong to useUndoControls, which has its own rule for where focus may be.
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
       const at = s.cur ? s.order.indexOf(s.cur) : -1;
       const k = e.key.toLowerCase();
       if (e.key === 'ArrowDown') setCur(s.order[Math.min(s.order.length - 1, at + 1)] ?? null);
@@ -167,7 +182,7 @@ function Register({ account, accounts }: { account: Account; accounts: Account[]
     }
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [actions, toast]);
+  }, [actions]);
 
   // A new search or filter starts a new selection.
   useEffect(() => { setPicked(new Set()); setLastPick(null); }, [search, onlyTodo, query]);
@@ -181,7 +196,7 @@ function Register({ account, accounts }: { account: Account; accounts: Account[]
   return (
     <div className="col">
       <AccountHeader account={account} view={view} onView={setView} query={search} onQuery={setSearch} searchRef={searchRef}
-        onAdd={() => { setEditing(null); setAdding(true); }} onReconcile={() => setRec('ask')} filterOpen={filterOpen} setFilterOpen={setFilterOpen} />
+        onAdd={() => { setEditing(null); setAdding(true); }} onReconcile={() => setRec('ask')} filterOpen={filterOpen} setFilterOpen={setFilterOpen} undo={undo} />
       <ReconcilePanel account={account} step={rec} setStep={setRec} unclearedCount={all.filter((t) => t.state === 'uncleared').length} />
       <section className="pane reg" aria-label="Transactions">
         <TodoBanner toApprove={toApprove} toCategorise={toCategorise} onlyTodo={onlyTodo} onToggle={() => setOnlyTodo(!onlyTodo)} />

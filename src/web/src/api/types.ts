@@ -192,7 +192,8 @@ export interface UpdateAccountRequest {
 }
 
 export interface ReconcileRequest { bankBalanceCents: Cents; addBalancingTransaction: boolean }
-export interface ReconcileResult { reconciled: boolean; differenceCents: Cents; lockedCount: number }
+/** `undoStepId` is null when nothing was reconciled (SPEC 4.14). */
+export interface ReconcileResult { reconciled: boolean; differenceCents: Cents; lockedCount: number; undoStepId: Id | null }
 
 /** A tracking account's value on a date (SPEC 4.8, valuations). */
 export interface Valuation { id: Id; date: IsoDate; amountCents: Cents }
@@ -322,6 +323,8 @@ export interface Transaction {
   scheduledDate: IsoDate | null;
   /** The linked item's amount with this row's sign. */
   expectedAmountCents: Cents | null;
+  /** On the answer to POST and PATCH: the undo step that write recorded, or null (SPEC 4.14). Always null in lists. */
+  undoStepId: Id | null;
 }
 
 /** An expected row from a bill or pay that no real transaction has matched yet. */
@@ -365,7 +368,19 @@ export type UpdateTransactionRequest = EditTransactionRequest | { state: 'unclea
 
 export type BulkAction = 'clear' | 'unclear' | 'setCategory' | 'delete';
 export interface BulkRequest { ids: Id[]; action: BulkAction; categoryId?: Id }
-export interface BulkResult { changed: number; skippedReconciled: number; skippedNoCategory: number }
+/** `undoStepId` is null when `changed` is 0. */
+export interface BulkResult { changed: number; skippedReconciled: number; skippedNoCategory: number; undoStepId: Id | null }
+/** DELETE /transactions/{id} (SPEC 4.14). */
+export interface DeleteResult { undoStepId: Id | null }
+
+// ---------- 4.14 Undo and redo ----------
+
+export type UndoStepKind = 'register' | 'allocation';
+/**
+ * The answer to POST /undo-steps/{id}/undo and /redo. `transactionIds` are the top-level rows of the step that exist
+ * afterwards (empty for an allocation step); `months` the months of its allocations (empty for a register step).
+ */
+export interface UndoResult { id: Id; kind: UndoStepKind; isUndone: boolean; transactionIds: Id[]; months: IsoMonth[] }
 
 export interface Payee { id: Id; name: string; lastCategoryId: Id | null }
 /** One of a payee's other names: a name it also answers to, besides the one shown (SPEC 4.12). */
@@ -484,9 +499,13 @@ export interface BudgetMonth {
   pays: BudgetPay[];
   comingUp: ComingUpEntry[];
   groups: BudgetGroup[];
+  /** On the answer to PUT /budget/{month}/categories/{id}: the undo step it recorded, null when the amount did not change. Always null on GET. */
+  undoStepId: Id | null;
 }
 
 export interface FundUnderfundedResult {
+  /** Null when nothing was allocated (SPEC 4.14). */
+  undoStepId: Id | null;
   allocatedCents: Cents;
   funded: { categoryId: Id; amountCents: Cents }[];
   /** Categories it could not fund in full, and by how much they are still short. */

@@ -43,7 +43,7 @@ export function SelectionBar({ picked, onClear, actions, categories }: {
       )}
       {mode === 'delete' && (
         <>
-          <span role="alert">Delete {picked.length === 1 ? 'this transaction' : `these ${picked.length} transactions`}? It cannot be undone yet.</span>
+          <span role="alert">Delete {picked.length === 1 ? 'this transaction' : `these ${picked.length} transactions`}?</span>
           <button type="button" className="btn" autoFocus onClick={() => void actions.bulk(ids, 'delete').then(done)}>Yes, delete</button>
           <button type="button" className="btn ghost" onClick={() => setMode('idle')}>Cancel</button>
         </>

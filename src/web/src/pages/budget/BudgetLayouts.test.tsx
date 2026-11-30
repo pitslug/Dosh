@@ -7,6 +7,7 @@ import { FIXTURE_BUDGET_ID } from '../../api/fixtures';
 import { budgetGroupsKey, budgetViewKey } from '../../budgets/paths';
 import { BudgetScope } from '../../budgets/scope';
 import { ToastProvider } from '../../ui/Toast';
+import { UndoProvider } from '../../shell/UndoProvider';
 import { formatMoney } from '../../money';
 
 // The page runs against the invented fixtures (December 2026), as `npm run dev:fixtures` does.
@@ -35,11 +36,11 @@ function open(layout: 'list' | 'runway' | 'board', extra: Record<string, string>
   localStorage.setItem(VIEW_KEY, JSON.stringify({ scale: 'month', mode: 'now', layout, ...extra }));
   render(
     <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
-      <ToastProvider>
+      <ToastProvider><UndoProvider>
         <MemoryRouter initialEntries={[`/b/${FIXTURE_BUDGET_ID}/budget?month=2026-12`]}>
           <Routes><Route path="/b/:budgetId/budget" element={<InBudget />} /></Routes>
         </MemoryRouter>
-      </ToastProvider>
+      </UndoProvider></ToastProvider>
     </QueryClientProvider>,
   );
 }
@@ -465,11 +466,11 @@ describe('editing categories', () => {
     localStorage.setItem(budgetViewKey(budgetId), JSON.stringify({ scale: 'month', mode: 'now', layout }));
     render(
       <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
-        <ToastProvider>
+        <ToastProvider><UndoProvider>
           <MemoryRouter initialEntries={[`/b/${budgetId}/budget`]}>
             <Routes><Route path="/b/:budgetId/budget" element={<InBudget />} /></Routes>
           </MemoryRouter>
-        </ToastProvider>
+        </UndoProvider></ToastProvider>
       </QueryClientProvider>,
     );
   };

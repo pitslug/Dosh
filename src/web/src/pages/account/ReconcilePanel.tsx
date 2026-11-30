@@ -4,6 +4,9 @@ import type { Account } from '../../api/types';
 import { centsToEntry, formatMoney, parseAmountEntry } from '../../money';
 import { useInvalidateMoney } from '../../queries';
 import { useToast } from '../../ui/Toast';
+import { UNDO_TEXT } from '../../labels';
+import { registerUndoPage } from '../../register/undo';
+import { useUndoHistory } from '../../shell/UndoProvider';
 
 export type ReconcileStep = 'ask' | 'enter' | 'dig' | 'done';
 
@@ -21,6 +24,7 @@ export function ReconcilePanel({ account, step, setStep, unclearedCount }: {
   const busy = useRef(false);
   const toast = useToast();
   const invalidate = useInvalidateMoney();
+  const history = useUndoHistory();
   const inputRef = useRef<HTMLInputElement>(null);
   const cleared = account.clearedBalanceCents;
   const name = account.name;
@@ -29,7 +33,9 @@ export function ReconcilePanel({ account, step, setStep, unclearedCount }: {
     if (busy.current) return;
     busy.current = true;
     try {
-      const r = await api.forBudget(account.budgetId).reconcileAccount(account.id, { bankBalanceCents: bankCents, addBalancingTransaction: addBalancing });
+      const r = await history.track(registerUndoPage(account.budgetId, account.id),
+        () => api.forBudget(account.budgetId).reconcileAccount(account.id, { bankBalanceCents: bankCents, addBalancingTransaction: addBalancing }),
+        (answer) => ({ id: answer.undoStepId, label: addBalancing ? UNDO_TEXT.reconciledBalancing(name) : UNDO_TEXT.reconciled(name) }));
       await invalidate(account.budgetId);
       if (r.reconciled) {
         setStep('done');

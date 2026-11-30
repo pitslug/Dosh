@@ -3,8 +3,12 @@ import { useQueryClient } from '@tanstack/react-query';
 import { api, errorText } from '../../api';
 import type { BudgetCategory } from '../../api/types';
 import type { WriteTarget } from '../../budget/target';
+import { monthName } from '../../dates';
+import { UNDO_TEXT } from '../../labels';
 import { formatMoney, parseAmountEntry } from '../../money';
 import { keys, useInvalidateMoney } from '../../queries';
+import { budgetUndoPage } from '../../register/undo';
+import { useUndoHistory } from '../../shell/UndoProvider';
 import { useToast } from '../../ui/Toast';
 
 export interface Allocate {
@@ -24,6 +28,7 @@ export function useAllocate(target: WriteTarget | null): Allocate {
   const toast = useToast();
   const qc = useQueryClient();
   const invalidate = useInvalidateMoney();
+  const history = useUndoHistory();
 
   function commit(c: BudgetCategory, text: string) {
     setEditing(null);
@@ -40,10 +45,13 @@ export function useAllocate(target: WriteTarget | null): Allocate {
     if (!delta) return;
     // The budget, month, scale and mode all come from the figures on screen, never the address (SPEC 4.10).
     const { budgetId, month, scale, mode } = target;
-    api.forBudget(budgetId).setAllocation(month, c.id, next, scale, mode)
+    // The step's words are the figure it was set to, in the month on screen (SPEC 4.14).
+    history.track(budgetUndoPage(budgetId), () => api.forBudget(budgetId).setAllocation(month, c.id, next, scale, mode),
+      (updated) => ({ id: updated.undoStepId, label: UNDO_TEXT.setTo(c.name, formatMoney(next), monthName(month)) }))
       .then((updated) => {
         // The answer is the month as it now stands: show it at once, so a second quick edit starts from the new figure.
-        qc.setQueryData(keys.budget(updated.budgetId, updated.month, updated.scale, updated.mode), updated);
+        // Its step id stays out of the cache, as a GET's would (undo history lives only in UndoProvider).
+        qc.setQueryData(keys.budget(updated.budgetId, updated.month, updated.scale, updated.mode), { ...updated, undoStepId: null });
         toast(`${c.name}: ${delta > 0 ? 'added ' + formatMoney(delta) : 'took back ' + formatMoney(-delta)}, now ${formatMoney(next)}`);
         return invalidate(updated.budgetId);
       })

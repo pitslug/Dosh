@@ -3,8 +3,12 @@ import { Link } from 'react-router-dom';
 import { api, errorText } from '../../api';
 import type { BudgetMonth, IsoMonth, Mode, Scale } from '../../api/types';
 import { findCategory, fundMessage, nextPay, uncategorisedSpend, underfundedSummary } from '../../budget/logic';
-import { addMonths, dayText, monthTitle } from '../../dates';
-import { FUND_TOOLTIP, L, SCALE_LABEL } from '../../labels';
+import { addMonths, dayText, monthName, monthTitle } from '../../dates';
+import { FUND_TOOLTIP, L, SCALE_LABEL, UNDO_TEXT } from '../../labels';
+import { budgetUndoPage } from '../../register/undo';
+import { useUndoHistory } from '../../shell/UndoProvider';
+import type { UndoControls } from '../../shell/useUndoControls';
+import { UndoButtons } from '../../ui/UndoButtons';
 import { formatMoney } from '../../money';
 import { useInvalidateMoney } from '../../queries';
 import { budgetPath, budgetSettingsPath, PAY_SECTION_ID } from '../../budgets/paths';
@@ -19,6 +23,7 @@ const MODES = [['now', L.now], ['plan', L.plan]] as const satisfies readonly (re
 function Underfunded({ data, target }: { data: BudgetMonth; target: WriteTarget | null }) {
   const toast = useToast();
   const invalidate = useInvalidateMoney();
+  const history = useUndoHistory();
   const [busy, setBusy] = useState(false);
   // What the last run left short stays on screen, since a toast is gone before a list can be read.
   const [note, setNote] = useState('');
@@ -32,7 +37,10 @@ function Underfunded({ data, target }: { data: BudgetMonth; target: WriteTarget 
     setBusy(true);
     setNote('');
     try {
-      const r = await api.forBudget(target.budgetId).fundUnderfunded(target.month, undefined, target.scale, target.mode);
+      const { budgetId, month, scale, mode } = target;
+      // One step for the whole call, named by the server's count of categories it funded (SPEC 4.14).
+      const r = await history.track(budgetUndoPage(budgetId), () => api.forBudget(budgetId).fundUnderfunded(month, undefined, scale, mode),
+        (answer) => ({ id: answer.undoStepId, label: UNDO_TEXT.funded(answer.funded.length, monthName(month)) }));
       const message = fundMessage(r, (id) => findCategory(r.month.groups, id)?.name ?? 'a category');
       await invalidate(target.budgetId);
       toast(message);
@@ -82,9 +90,11 @@ function MonthNav({ month, current, onMonth }: { month: IsoMonth; current: IsoMo
   );
 }
 
-export function Headline({ data, target, month, view, onView, currentMonth, onMonth, layoutSwitch = true }: {
+export function Headline({ data, target, month, view, onView, currentMonth, onMonth, undo, layoutSwitch = true }: {
   data: BudgetMonth; target: WriteTarget | null; month: IsoMonth; view: BudgetView; onView: (patch: Partial<BudgetView>) => void;
   currentMonth: IsoMonth; onMonth: (m: IsoMonth) => void;
+  /** Undo and Redo, in the controls before the layout switch (SPEC 4.14). */
+  undo: UndoControls;
   /** False on a phone, which always shows the Board. */
   layoutSwitch?: boolean;
 }) {
@@ -112,6 +122,7 @@ export function Headline({ data, target, month, view, onView, currentMonth, onMo
       </div>
       <div className="controls">
         <MonthNav month={month} current={currentMonth} onMonth={onMonth} />
+        <span className="undo-pair"><UndoButtons controls={undo} /></span>
         {layoutSwitch && <Seg label="Layout" options={LAYOUTS} value={view.layout} onChange={(layout) => onView({ layout })} />}
         <Seg label="Scale" options={SCALES} value={view.scale} onChange={(scale) => onView({ scale })} />
         <Seg label="Mode" className="mode" options={MODES} value={view.mode} onChange={(mode) => onView({ mode })} />

@@ -15,13 +15,14 @@ vi.mock('../../api', async (importOriginal) => {
 const { createFixtureApi, FIXTURE_BUDGET_ID } = await import('../../api/fixtures');
 const { useAccounts } = await import('../../queries');
 const { useRegisterActions } = await import('./useRegisterActions');
+const { UndoProvider } = await import('../../shell/UndoProvider');
 
 beforeEach(() => { cleanup(); server.api = createFixtureApi({ signedIn: true }); });
 
 function setup() {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  const wrapper = ({ children }: { children: ReactNode }) => <QueryClientProvider client={qc}>{children}</QueryClientProvider>;
-  return renderHook(() => ({ accounts: useAccounts(FIXTURE_BUDGET_ID), actions: useRegisterActions(FIXTURE_BUDGET_ID) }), { wrapper });
+  const wrapper = ({ children }: { children: ReactNode }) => <QueryClientProvider client={qc}><UndoProvider>{children}</UndoProvider></QueryClientProvider>;
+  return renderHook(() => ({ accounts: useAccounts(FIXTURE_BUDGET_ID), actions: useRegisterActions(FIXTURE_BUDGET_ID, 'everyday') }), { wrapper });
 }
 function must<T>(v: T | undefined): T {
   if (v === undefined) throw new Error('missing fixture row');

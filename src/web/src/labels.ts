@@ -111,6 +111,43 @@ export const LOAN_FREQUENCY_LABEL = { weekly: 'Weekly', fortnightly: 'Fortnightl
 export const COMING_LATER = 'Coming in a later version';
 
 /**
+ * Undo and redo (SPEC 4.14): the buttons, their titles, the toast, and the words for each step. A step's words are built
+ * from what was on screen and the server's counts; the client works out no figure for them.
+ */
+export const UNDO_TEXT = {
+  undo: 'Undo',
+  redo: 'Redo',
+  nothingTo: (direction: 'undo' | 'redo') => `Nothing to ${direction}`,
+  rowOpen: 'Save or cancel the row first',
+  amountOpen: 'Finish the amount first',
+  done: (direction: 'undo' | 'redo', label: string) => `${direction === 'undo' ? 'Undone' : 'Redone'}: ${label}`,
+  keyLegend: 'undo',
+
+  /** "Woolworths, $45.20", or "a transfer to Savings, $200.00". */
+  about: (who: string, money: string) => `${who}, ${money}`,
+  aTransaction: 'a transaction',
+  anotherAccount: 'another account',
+  aTransfer: (to: boolean, account: string) => `a transfer ${to ? 'to' : 'from'} ${account}`,
+  added: (about: string) => `added ${about}`,
+  changed: (about: string) => `changed ${about}`,
+  deleted: (about: string) => `deleted ${about}`,
+  approved: (about: string) => `approved ${about}`,
+  markedCleared: (about: string) => `marked ${about} cleared`,
+  markedNotCleared: (about: string) => `marked ${about} not cleared`,
+  unlocked: (about: string) => `unlocked ${about}`,
+  gaveCategory: (about: string) => `gave ${about} a category`,
+  bulkCleared: (n: number) => `marked ${n} cleared`,
+  bulkNotCleared: (n: number) => `marked ${n} not cleared`,
+  bulkApproved: (n: number) => `approved ${n}`,
+  bulkCategory: (n: number) => `gave ${n} a category`,
+  bulkDeleted: (n: number) => `deleted ${n}`,
+  reconciled: (account: string) => `reconciled ${account}`,
+  reconciledBalancing: (account: string) => `reconciled ${account} with a balancing transaction`,
+  setTo: (category: string, money: string, month: string) => `${category} set to ${money} in ${month}`,
+  funded: (n: number, month: string) => `funded ${n} ${n === 1 ? 'category' : 'categories'} in ${month}`,
+} as const;
+
+/**
  * Import from YNAB (SPEC 4.11): the headings the report's listed items are grouped under, in the order shown, and which
  * item codes each takes. The words of each item are the server's. A code no group names goes under the last.
  */
