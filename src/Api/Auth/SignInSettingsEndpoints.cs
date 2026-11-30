@@ -192,8 +192,8 @@ public static class SignInSettingsEndpoints
 
         var updated = settings.Reload();
         schemes.Apply(updated);
-        logger.LogInformation("Sign-in settings changed by {Username} ({UserId}): {Fields}. Sessions ended: {SessionsEnded}.",
-            acting.Username, acting.Id, string.Join(", ", changed), sessionsEnded);
+        logger.LogInformation("Sign-in settings changed by user {UserId}: {Fields}. Sessions ended: {SessionsEnded}.",
+            acting.Id, string.Join(", ", changed), sessionsEnded);
 
         return Results.Ok(await BuildResponseAsync(http, updated, keys, db, ct));
     }

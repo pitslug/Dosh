@@ -15,10 +15,14 @@ public static class SecretFiles
     /// </summary>
     private static readonly HashSet<string> NotSecretFiles = new(StringComparer.OrdinalIgnoreCase) { "AUTH_RESET_ADMIN_PASSWORD_FILE" };
 
-    public static IConfigurationBuilder AddSecretFiles(this IConfigurationBuilder builder)
+    public static IConfigurationBuilder AddSecretFiles(this IConfigurationBuilder builder) =>
+        builder.AddSecretFiles(Environment.GetEnvironmentVariables());
+
+    /// <summary>The same, reading <paramref name="environment"/> instead of the process's environment (for tests).</summary>
+    internal static IConfigurationBuilder AddSecretFiles(this IConfigurationBuilder builder, System.Collections.IDictionary environment)
     {
         var values = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase);
-        foreach (System.Collections.DictionaryEntry entry in Environment.GetEnvironmentVariables())
+        foreach (System.Collections.DictionaryEntry entry in environment)
         {
             var key = (string)entry.Key;
             var path = entry.Value as string;

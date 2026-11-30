@@ -16,7 +16,9 @@ RUN dotnet restore src/Api/Api.csproj
 COPY src/Engine/ src/Engine/
 COPY src/Api/ src/Api/
 COPY --from=web /web/dist/ src/Api/wwwroot/
-RUN dotnet publish src/Api/Api.csproj -c Release -o /app --no-restore
+# The version the start-up log line shows; CI passes the commit.
+ARG APP_VERSION=dev
+RUN dotnet publish src/Api/Api.csproj -c Release -o /app --no-restore -p:InformationalVersion=$APP_VERSION
 
 FROM mcr.microsoft.com/dotnet/aspnet:8.0
 RUN apt-get update \

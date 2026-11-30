@@ -1,4 +1,5 @@
 using Budgeting.Api.Data;
+using Budgeting.Api.Logging;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
@@ -67,6 +68,7 @@ public static class AuthEndpoints
         var user = new User { DisplayName = body.DisplayName!.Trim(), PasswordHash = hash, LastSignedInAt = time.GetUtcNow() };
         user.SetUsername(body.Username!);
         if (!await firstUser.TryCreateFirstAdminAsync(user, ct)) return SetupAlreadyDone();
+        AppEvents.FirstAdminCreated(AppEvents.Logger(http, AppEvents.PeopleCategory), user.Id);
 
         await SignInAsync(http, user);
         return Results.NoContent();
@@ -81,8 +83,12 @@ public static class AuthEndpoints
         // Reserve the attempt before touching the database or the hasher, so parallel requests cannot outrun the limit.
         var normalised = UsernameRules.Normalise(body.Username ?? "");
         var address = ClientAddress.Of(http);
+        var logger = AppEvents.Logger(http, AppEvents.SignInCategory);
         if (!throttle.TryBeginAttempt(normalised, address))
+        {
+            AppEvents.SignInThrottled(logger, address);
             return Problem(StatusCodes.Status429TooManyRequests, "Too many attempts", "Too many sign-in attempts. Wait a few minutes and try again.");
+        }
 
         var password = body.Password ?? "";
         var (ran, user) = await gate.TryRunAsync(async () =>
@@ -104,16 +110,23 @@ public static class AuthEndpoints
             throttle.CancelAttempt(normalised, address);
             return Busy();
         }
-        if (user is null) return Problem(StatusCodes.Status401Unauthorized, "Sign-in failed", LoginFailedDetail); // the reservation stands as the failure
+        if (user is null)
+        {
+            AppEvents.SignInFailed(logger, address);
+            return Problem(StatusCodes.Status401Unauthorized, "Sign-in failed", LoginFailedDetail); // the reservation stands as the failure
+        }
 
         throttle.RecordSuccess(normalised, address);
         await db.SaveChangesAsync(ct); // stores the sign-in time, and a re-hash if one was made
         await SignInAsync(http, user);
+        AppEvents.SignInSucceeded(logger, user.Id);
         return Results.NoContent();
     }
 
     private static async Task<IResult> LogoutAsync(HttpContext http)
     {
+        // Only a session being ended is an event; a sign-out with nothing signed in is not.
+        if (AuthPrincipal.UserId(http.User) is { } userId) AppEvents.SignedOut(AppEvents.Logger(http, AppEvents.SignInCategory), userId);
         await http.SignOutAsync(AuthNames.CookieScheme);
         return Results.NoContent();
     }
