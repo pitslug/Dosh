@@ -62,10 +62,22 @@ public sealed class BudgetService(AppDbContext db, BudgetSnapshotLoader loader, 
             await transaction.CommitAsync();
             return result;
         }
-        catch (DbException e) when (e.SqlState == "40001")
+        catch (Exception e) when (IsSerialisationClash(e))
         {
             throw ApiProblem.Conflict("This change clashed with another change made at the same time. Nothing was saved; try again.");
         }
+    }
+
+    /// <summary>
+    /// True when the database refused the transaction because it could not be serialised (SQLSTATE 40001). The failure
+    /// may come from the commit, bare, or from a save, where it arrives wrapped by EF Core and by the provider (seen on
+    /// Postgres), so the whole chain of inner exceptions is searched.
+    /// </summary>
+    internal static bool IsSerialisationClash(Exception? e)
+    {
+        for (; e is not null; e = e.InnerException)
+            if (e is DbException { SqlState: "40001" }) return true;
+        return false;
     }
 
     private async Task SetAllocationInTransactionAsync(YearMonth month, Guid categoryId, AllocationInput input)
