@@ -27,8 +27,9 @@ public sealed record FiguresView(
     BudgetStatus Status);
 
 /// <summary>
-/// A category's bill: its next due occurrence as of today, and the latest occurrence paid as it stood at the end of
-/// the month viewed (null if nothing was paid by then), matching the paid-through date behind the month's need.
+/// A category's bill: its first unpaid occurrence as things stand now, and, as a display figure only, the occurrence
+/// just before its first unpaid one as at the end of the month viewed (<see cref="Scheduled.Settlements.PaidUpTo"/>;
+/// null when the first occurrence is unpaid). Later occurrences may be paid either way (SPEC 4.15).
 /// </summary>
 public sealed record BillView(Guid ScheduledItemId, long AmountCents, DateOnly? NextDue, DateOnly? PaidThrough);
 

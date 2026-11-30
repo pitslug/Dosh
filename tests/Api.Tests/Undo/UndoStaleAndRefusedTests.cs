@@ -71,15 +71,19 @@ public partial class UndoStaleAndRefusedTests
     }
 
     [Fact]
-    public async Task A_link_pruned_by_a_bill_edit_between_the_step_and_its_undo_makes_it_stale()
+    public async Task A_link_moved_by_a_bill_edit_between_the_step_and_its_undo_makes_it_stale()
     {
         using var app = new UndoApp();
         var (cash, food) = await app.HouseholdAsync();
         var bill = await MonthlyBillAsync(app, food, 12);
         var add = await app.Api.CreateTransaction(Purchase(cash, food));
+        var linkedTo = (await app.RowAsync(add.Id()))!.ScheduledDate;
         Assert.Equal(bill, (await app.RowAsync(add.Id()))!.ScheduledItemId);
+        // The re-fit (SPEC 4.15 R5) moves the link to the nearest occurrence of the new day; it is not recorded.
         await app.Api.Ok(app.Api.Patch($"/api/scheduled-items/{bill}", new { startDate = "2026-10-01", schedule = new { pattern = "monthlyOnDay", dayOfMonth = 15 } }));
-        Assert.Null((await app.RowAsync(add.Id()))!.ScheduledItemId);
+        var moved = (await app.RowAsync(add.Id()))!;
+        Assert.Equal(bill, moved.ScheduledItemId);
+        Assert.NotEqual(linkedTo, moved.ScheduledDate);
         await AssertStaleAsync(app, UndoApp.StepOf(add));
     }
 

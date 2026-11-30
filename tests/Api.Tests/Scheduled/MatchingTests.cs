@@ -26,7 +26,8 @@ public class MatchingTests
         var november = (await app.Month("2026-11")).Figures(phone);
         Assert.Equal(8000, november.Cents("neededCents"));
         Assert.Equal(8000, november.Cents("underfundedCents"));
-        Assert.Equal("2026-11-14", (await app.Month("2026-11")).CategoryIn(phone).GetProperty("bill").Str("paidThrough"));
+        // 14 October, the first occurrence, is unpaid, so nothing is paid up to (SPEC 4.15), though 14 November is paid.
+        Assert.Equal(JsonValueKind.Null, (await app.Month("2026-11")).CategoryIn(phone).GetProperty("bill").GetProperty("paidThrough").ValueKind);
     }
 
     [Fact]
@@ -66,7 +67,7 @@ public class MatchingTests
     }
 
     [Fact]
-    public async Task Changing_a_bill_unlinks_transactions_that_no_longer_fit_it()
+    public async Task Changing_a_bill_moves_or_unlinks_its_payments_by_the_re_fit()
     {
         using var app = new FixedDateApp("2026-11-30");
         var cash = await app.Api.CreateAccount("Everyday", openingCents: 100000, asAt: "2026-10-01");
@@ -83,10 +84,11 @@ public class MatchingTests
         Assert.Equal("2026-10-20", (await app.Api.Transaction(cash, october.Id())).Str("scheduledDate"));
         Assert.Equal("2026-11-20", (await app.Api.Transaction(cash, november.Id())).Str("scheduledDate"));
 
-        // Moving the day leaves the November link on no occurrence, so it goes.
+        // Moving the day leaves the November link on no occurrence, so the re-fit moves it to the nearest one (SPEC
+        // 4.15 R5). The October link is not a pattern date any more, takes nothing, and goes back to history.
         await app.Api.Ok(app.Api.Patch($"/api/scheduled-items/{bill}", new { schedule = new { pattern = "monthlyOnDay", dayOfMonth = 25 } }));
-        Assert.Equal(JsonValueKind.Null, (await app.Api.Transaction(cash, november.Id())).GetProperty("scheduledDate").ValueKind);
-        await app.Api.Ok(app.Api.Patch($"/api/transactions/{november.Id()}", new { scheduledItemId = bill, scheduledDate = "2026-11-25" }));
+        Assert.Equal("2026-11-25", (await app.Api.Transaction(cash, november.Id())).Str("scheduledDate"));
+        Assert.Equal("2026-10-20", (await app.Api.Transaction(cash, october.Id())).Str("scheduledDate"));
 
         // Moving the bill to another category leaves the November payment in the wrong category.
         await app.Api.Ok(app.Api.Patch($"/api/scheduled-items/{bill}", new { categoryId = fitness }));

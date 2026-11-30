@@ -63,13 +63,13 @@ public class ScaleTests
     public void Plan_figure_for_a_bill_uses_its_exact_occurrences_per_year()
     {
         var rates = new BillNeed(Dollars(1140),
-            new Schedule(new MonthlyOnDay(15, 6, new YearMonth(2027, 2))), null);
+            new Schedule(new MonthlyOnDay(15, 6, new YearMonth(2027, 2))), D(2026, 8, 15), []);
         Assert.Equal(Dollars(190), rates.PlanFigure(Scale.Month));
         Assert.Equal(Money.FromCents(4385), rates.PlanFigure(Scale.Week));
         Assert.Equal(Dollars(2280), rates.PlanFigure(Scale.Year));
 
         // Every three weeks: 52/3 a year.
-        var threeWeekly = new BillNeed(Dollars(100), new Schedule(new EveryNWeeks(D(2026, 1, 1), 3)), null);
+        var threeWeekly = new BillNeed(Dollars(100), new Schedule(new EveryNWeeks(D(2026, 1, 1), 3)), D(2026, 1, 1), []);
         Assert.Equal(Money.FromCents(14444), threeWeekly.PlanFigure(Scale.Month));
     }
 
@@ -143,42 +143,48 @@ public class ScaleTests
     [Fact]
     public void A_400_monthly_bill_fully_due_this_month_shows_100_a_week_in_a_four_week_month()
     {
-        var bill = new BillNeed(Dollars(400), new Schedule(new MonthlyOnDay(14)), paidThrough: D(2026, 11, 14));
-        Assert.Equal(Dollars(100), bill.NowFigure(Scale.Week, D(2026, 12, 2), Friday, Money.Zero));
-        Assert.Equal(Dollars(100), bill.NowFigure(Scale.Week, D(2026, 12, 16), Friday, Money.Zero));
-        Assert.Equal(Dollars(200), bill.NowFigure(Scale.Fortnight, D(2026, 12, 2), Friday, Money.Zero));
-        // What falls due is the whole bill in the week of 14 December and nothing in the other weeks.
-        Assert.Equal(Money.Zero, bill.DueInPeriod(new DatePeriod(D(2026, 11, 30), D(2026, 12, 6)), Friday));
-        Assert.Equal(Dollars(400), bill.DueInPeriod(new DatePeriod(D(2026, 12, 14), D(2026, 12, 20)), Friday));
+        foreach (var bill in BillShapes.PaidThrough(Dollars(400), new Schedule(new MonthlyOnDay(14)), D(2026, 11, 14), start: D(2026, 9, 14)))
+        {
+            Assert.Equal(Dollars(100), bill.NowFigure(Scale.Week, D(2026, 12, 2), Friday, Money.Zero));
+            Assert.Equal(Dollars(100), bill.NowFigure(Scale.Week, D(2026, 12, 16), Friday, Money.Zero));
+            Assert.Equal(Dollars(200), bill.NowFigure(Scale.Fortnight, D(2026, 12, 2), Friday, Money.Zero));
+            // What falls due is the whole bill in the week of 14 December and nothing in the other weeks.
+            Assert.Equal(Money.Zero, bill.DueInPeriod(new DatePeriod(D(2026, 11, 30), D(2026, 12, 6)), Friday));
+            Assert.Equal(Dollars(400), bill.DueInPeriod(new DatePeriod(D(2026, 12, 14), D(2026, 12, 20)), Friday));
+        }
     }
 
     [Fact]
     public void A_bills_weekly_share_comes_from_the_viewed_months_needed_figure_and_only_its_own_weekdays()
     {
         // Fortnightly 100.00 from 1 October 2026: three occurrences in October, which has five Fridays.
-        var fortnightly = new BillNeed(Dollars(100), new Schedule(new EveryNWeeks(D(2026, 10, 1), 2)), D(2026, 9, 17));
-        // Week of Monday 28 September holds Friday 2 October: one fifth of October's 300.00.
-        Assert.Equal(Dollars(60), fortnightly.NowFigure(Scale.Week, D(2026, 10, 1), Friday, Money.Zero));
-        // The fortnight from Monday 5 October holds two October Fridays, the 9th and the 16th.
-        Assert.Equal(Dollars(120), fortnightly.NowFigure(Scale.Fortnight, D(2026, 10, 7), Friday, Money.Zero));
-        // The Year figure is what falls due in the year.
-        Assert.Equal(Dollars(2600), fortnightly.NowFigure(Scale.Year, D(2027, 3, 1), Friday, Money.Zero));
+        foreach (var fortnightly in BillShapes.PaidThrough(Dollars(100), new Schedule(new EveryNWeeks(D(2026, 10, 1), 2)), D(2026, 9, 17), start: D(2026, 9, 3)))
+        {
+            // Week of Monday 28 September holds Friday 2 October: one fifth of October's 300.00.
+            Assert.Equal(Dollars(60), fortnightly.NowFigure(Scale.Week, D(2026, 10, 1), Friday, Money.Zero));
+            // The fortnight from Monday 5 October holds two October Fridays, the 9th and the 16th.
+            Assert.Equal(Dollars(120), fortnightly.NowFigure(Scale.Fortnight, D(2026, 10, 7), Friday, Money.Zero));
+            // The Year figure is what falls due in the year.
+            Assert.Equal(Dollars(2600), fortnightly.NowFigure(Scale.Year, D(2027, 3, 1), Friday, Money.Zero));
+        }
     }
 
     [Fact]
     public void What_falls_due_for_a_bill_does_not_count_an_occurrence_already_paid()
     {
-        var bill = new BillNeed(Dollars(100), new Schedule(new EveryNWeeks(D(2026, 10, 1), 2)), D(2026, 10, 1));
-        Assert.Equal(Money.Zero, bill.DueInPeriod(new DatePeriod(D(2026, 9, 28), D(2026, 10, 4)), Friday));
-        Assert.Equal(Dollars(100), bill.DueInPeriod(new DatePeriod(D(2026, 10, 12), D(2026, 10, 18)), Friday));
+        foreach (var bill in BillShapes.PaidThrough(Dollars(100), new Schedule(new EveryNWeeks(D(2026, 10, 1), 2)), D(2026, 10, 1), start: D(2026, 9, 3)))
+        {
+            Assert.Equal(Money.Zero, bill.DueInPeriod(new DatePeriod(D(2026, 9, 28), D(2026, 10, 4)), Friday));
+            Assert.Equal(Dollars(100), bill.DueInPeriod(new DatePeriod(D(2026, 10, 12), D(2026, 10, 18)), Friday));
+        }
     }
 
     [Fact]
     public void Now_figure_at_month_scale_is_the_needed_for_month_figure()
     {
-        var rates = new BillNeed(Dollars(1140),
-            new Schedule(new MonthlyOnDay(15, 6, new YearMonth(2027, 2))), D(2026, 8, 15));
-        Assert.Equal(Dollars(190), rates.NowFigure(Scale.Month, D(2026, 12, 10), Friday, Dollars(570)));
+        foreach (var rates in BillShapes.PaidThrough(Dollars(1140),
+            new Schedule(new MonthlyOnDay(15, 6, new YearMonth(2027, 2))), D(2026, 8, 15), start: D(2026, 2, 15)))
+            Assert.Equal(Dollars(190), rates.NowFigure(Scale.Month, D(2026, 12, 10), Friday, Dollars(570)));
     }
 
     [Fact]

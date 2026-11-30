@@ -293,18 +293,21 @@ public class LoanRepaymentBillTests
     }
 
     [Fact]
-    public async Task An_overdue_repayment_is_not_skipped_when_the_frequency_of_a_live_bill_changes()
+    public async Task An_echoed_overdue_next_due_on_a_live_bill_starts_again_from_today_when_the_frequency_changes()
     {
         using var app = new FixedDateApp("2026-12-05");
         var (loan, repayment) = await NewLoan(app, Terms(nextDue: "2026-12-01"));
-        // The bill is active and 1 December is unpaid, so the date the account reports is real, not stale.
+        // The bill is active and 1 December is unpaid: that is the date the account reports.
         Assert.Equal("2026-12-01", (await app.Api.Account(loan)).GetProperty("loan").Str("nextDue"));
 
+        // Sent back unchanged, it was not typed (SPEC 4.8, the echo rule, owner 1 December 2026): the fortnightly
+        // schedule starts at its first occurrence on or after today and the old gap is dismissed.
         await app.Api.Ok(app.Api.Patch($"/api/accounts/{loan}", new { loan = Terms(160000, "fortnightly", "2026-12-01") }));
 
         var bill = (await BillOf(app, repayment))!.Value;
         Assert.Equal("everyNWeeks", bill.GetProperty("schedule").Str("pattern"));
-        Assert.Equal("2026-12-01", bill.Str("nextDue"));
+        Assert.Equal("2026-12-15", bill.Str("startDate"));
+        Assert.Equal("2026-12-15", bill.Str("nextDue"));
     }
 
     [Fact]
@@ -393,5 +396,104 @@ public class LoanRepaymentBillTests
 
         Assert.Equal("2026-10-01", (await BillOf(app, repayment))!.Value.Str("startDate"));
         Assert.Equal(owed, (await app.Month("2026-12")).Figures(repayment).Cents("neededCents"));
+    }
+
+    // ---- Each occurrence settled on its own, and the loan rules of the re-fit (SPEC 4.8, 4.15) ----
+
+    private static async Task<JsonElement> Repay(FixedDateApp app, Guid cash, Guid loan, Guid repayment, string date, long cents = 320000, bool cleared = false) =>
+        await app.Api.CreateTransaction(new { accountId = cash, date, amountCents = -cents, transferAccountId = loan, categoryId = repayment, cleared });
+
+    [Fact]
+    public async Task A_next_due_date_the_owner_typed_is_not_settled_by_an_earlier_repayment()
+    {
+        using var app = new FixedDateApp("2026-12-05");
+        var cash = await app.Api.CreateAccount("Everyday", openingCents: 1000000, asAt: "2026-11-01");
+        var (loan, repayment) = await NewLoan(app);
+        var paid = await Repay(app, cash, loan, repayment, "2026-12-01");
+        Assert.Equal("2026-12-01", paid.Str("scheduledDate"));
+
+        // Typed: fortnightly from 8 December. The 1 December repayment is a week before it and must not settle it.
+        await app.Api.Ok(app.Api.Patch($"/api/accounts/{loan}", new { loan = Terms(320000, "fortnightly", "2026-12-08") }));
+
+        var bill = (await BillOf(app, repayment))!.Value;
+        Assert.Equal("2026-12-08", bill.Str("startDate"));
+        Assert.Equal("2026-12-08", bill.Str("nextDue"));
+        // It goes back to its old link, as history before the start date: never to 8 December or later.
+        Assert.Equal("2026-12-01", (await app.Api.Transaction(cash, paid.Id())).Str("scheduledDate"));
+    }
+
+    [Fact]
+    public async Task Reopening_a_loan_re_matches_nothing()
+    {
+        using var app = new FixedDateApp("2026-12-05");
+        var cash = await app.Api.CreateAccount("Everyday", openingCents: 1000000, asAt: "2026-11-01");
+        var (loan, repayment) = await NewLoan(app, openingCents: -320000);
+        var paid = await Repay(app, cash, loan, repayment, "2026-12-01");
+        await app.Api.Ok(app.Api.Post($"/api/accounts/{loan}/close", null));
+
+        await app.Api.Ok(app.Api.Post($"/api/accounts/{loan}/reopen", null));
+
+        Assert.Equal("2027-01-01", (await BillOf(app, repayment))!.Value.Str("startDate"));
+        var row = await app.Api.Transaction(cash, paid.Id());
+        Assert.Equal((await BillOf(app, repayment))!.Value.Id(), row.GetProperty("scheduledItemId").GetGuid());
+        Assert.Equal("2026-12-01", row.Str("scheduledDate"));
+    }
+
+    [Fact]
+    public async Task An_echoed_next_due_at_an_old_gap_starts_the_new_frequency_from_today_with_no_arrears_and_no_repayment_unlinked()
+    {
+        using var app = new FixedDateApp("2026-12-01");
+        var cash = await app.Api.CreateAccount("Everyday", openingCents: 100000000, asAt: "2026-01-01");
+        var loan = await app.Api.CreateAccount("Home loan", group: "loan", openingCents: -40000000, asAt: "2026-01-01", loan: Terms(25000, "weekly", "2026-01-05"));
+        var repayment = (await app.Api.Account(loan)).GetProperty("paymentCategoryId").GetGuid();
+        var billId = (await BillOf(app, repayment))!.Value.Id();
+        // Repaid every Monday from 5 January 2026 to 30 November 2026, except 9 March.
+        var mondays = Enumerable.Range(0, 48).Select(k => new DateOnly(2026, 1, 5).AddDays(7 * k)).Where(d => d != new DateOnly(2026, 3, 9)).ToList();
+        await app.WithDbAsync(async db =>
+        {
+            foreach (var monday in mondays)
+                db.Add(new Transaction
+                {
+                    AccountId = cash, Date = monday, AmountCents = -25000, CategoryId = repayment, State = TransactionState.Cleared,
+                    ScheduledItemId = billId, ScheduledDate = monday,
+                });
+            await db.SaveChangesAsync();
+        });
+        var reported = (await app.Api.Account(loan)).GetProperty("loan").Str("nextDue");
+        Assert.Equal("2026-03-09", reported);
+
+        // Monthly 1,000.00, with the reported date sent back unchanged.
+        await app.Api.Ok(app.Api.Patch($"/api/accounts/{loan}", new { loan = Terms(100000, "monthly", reported!) }));
+
+        var bill = (await BillOf(app, repayment))!.Value;
+        Assert.Equal("2026-12-09", bill.Str("startDate"));
+        Assert.Equal("2026-12-09", bill.Str("nextDue"));
+        Assert.Equal(100000, (await app.Month("2026-12")).Figures(repayment).Cents("neededCents"));
+        Assert.Equal(["2026-12-09"], (await app.Month("2026-12")).GetProperty("comingUp").EnumerateArray()
+            .Where(e => e.GetProperty("scheduledItemId").GetGuid() == billId).Select(e => e.Str("date")));
+        // Every repayment stays linked to the bill (as history before the new start), none released to stand unlinked.
+        var linked = 0;
+        await app.WithDbAsync(async db => linked = await db.Set<Transaction>().CountAsync(t => t.ScheduledItemId == billId));
+        Assert.Equal(mondays.Count, linked);
+    }
+
+    [Fact]
+    public async Task A_loan_edit_that_would_release_a_reconciled_repayment_dated_before_the_new_next_due_is_refused_and_changes_nothing()
+    {
+        using var app = new FixedDateApp("2026-12-05");
+        var cash = await app.Api.CreateAccount("Everyday", openingCents: 1000000, asAt: "2026-11-01");
+        var (loan, repayment) = await NewLoan(app, Terms(nextDue: "2026-12-10"));
+        // Paid a week early: settles 10 December.
+        var paid = await Repay(app, cash, loan, repayment, "2026-12-03", cleared: true);
+        Assert.Equal("2026-12-10", paid.Str("scheduledDate"));
+        await app.Api.Ok(app.Api.Post($"/api/accounts/{cash}/reconcile", new { bankBalanceCents = 1000000 - 320000, addBalancingTransaction = false }));
+
+        // Typed: fortnightly from 10 December. The repayment is dated before it and linked to it, and it is reconciled.
+        var response = await app.Api.Patch($"/api/accounts/{loan}", new { loan = Terms(320000, "fortnightly", "2026-12-10") });
+
+        await TestApi.Problem(response, HttpStatusCode.Conflict);
+        Assert.Equal("monthly", (await app.Api.Account(loan)).GetProperty("loan").Str("frequency"));
+        Assert.Equal("monthlyOnDay", (await BillOf(app, repayment))!.Value.GetProperty("schedule").Str("pattern"));
+        Assert.Equal("2026-12-10", (await app.Api.Transaction(cash, paid.Id())).Str("scheduledDate"));
     }
 }

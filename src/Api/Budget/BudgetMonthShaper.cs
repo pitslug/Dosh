@@ -88,10 +88,12 @@ public static class BudgetMonthShaper
     public const int ComingUpDays = 21;
 
     /// <summary>
-    /// Every occurrence of an active pay, and every unpaid occurrence of an active bill in a visible category, from today
-    /// to <see cref="ComingUpDays"/> days ahead, by date then name. A bill's unpaid occurrences before today are one
-    /// entry dated at the earliest of them, with their total and count, so it comes first. Nothing before an item's
-    /// start date is listed. A bill is named after its category. About today, whatever month is viewed.
+    /// Every occurrence of an active pay still to come, and every unpaid occurrence of an active bill in a visible
+    /// category, from today to <see cref="ComingUpDays"/> days ahead, by date then name. A bill's unpaid occurrences
+    /// before today are one entry dated at the earliest of them, with their total and count, so it comes first.
+    /// Unpaid and still to come are <see cref="Settlements.Unsettled"/> as it stands now (SPEC 4.15): a bill counts from
+    /// its start date, so a gap before a paid occurrence is overdue; a pay counts from today (R6). Nothing before an
+    /// item's start date is listed. A bill is named after its category. About today, whatever month is viewed.
     /// </summary>
     private static List<ComingUpView> ComingUp(BudgetSnapshot s)
     {
@@ -103,19 +105,12 @@ public static class BudgetMonthShaper
         {
             var bill = item.Kind == ScheduledKind.Bill;
             if (bill && item.CategoryId is { } categoryId && hidden.Contains(categoryId)) continue;
-            // What is still to come, so the paid-through date as it stands now (SPEC 2.2).
-            var paidThrough = s.Settlements.PaidThroughNow(item);
-            // A bill counts from its first unpaid occurrence (overdue ones included); a pay from today. Paid-through
-            // is never before the day before the start, so neither reaches before the start date.
-            var from = bill ? paidThrough.AddDays(1) : ScheduledRules.ClipToStart(item, s.Today);
-            if (from > end) continue;
             var amount = bill ? -item.AmountCents : item.AmountCents;
             // A bill is its category's need, so the strip names the category.
             var name = bill && item.CategoryId is { } cat && categoryNames.TryGetValue(cat, out var categoryName) ? categoryName : item.Name;
             var categoryOf = bill ? item.CategoryId : null;
-            var dates = ScheduleMapping.ToEngine(item).Occurrences(from, end)
-                .Where(d => d > paidThrough && !s.Settlements.IsLinked(item.Id, d))
-                .ToList();
+            // What is still to be paid, as it stands now: a bill from its start date (overdue gaps included), a pay from today.
+            var dates = s.Settlements.Unsettled(item, bill ? item.StartDate : s.Today, end);
             // Overdue occurrences (only a bill's can be) are one entry, so a long-unpaid bill cannot flood the strip.
             var overdue = dates.Where(d => d < s.Today).ToList();
             if (overdue.Count > 0)
@@ -133,7 +128,7 @@ public static class BudgetMonthShaper
         long needed = 0, monthNeeded = 0, plan = 0, underfunded = 0;
         if (c.Needs.GetValueOrDefault(id) is { } need && c.MonthFigureNeeds.GetValueOrDefault(id) is { } monthNeed)
         {
-            // The month's own figure: carry and paid-through as they stood when the month began.
+            // The month's own figure: carry and settled occurrences as they stood when the month began.
             var month = monthNeed.NeededForMonth(c.Month, c.Weekday, row.Carry);
             monthNeeded = month.Cents;
             var period = ScaleMaths.PeriodFor(scale, reference);
@@ -143,7 +138,7 @@ public static class BudgetMonthShaper
                 // Week and fortnight spread the viewed month's own figure across its weeks (SPEC 2.3), so a bill
                 // uses the start-of-month inputs.
                 Scale.Week or Scale.Fortnight => monthNeed.SetAsideInPeriod(period, c.Weekday, c.Month, row.Carry),
-                // The year is what still falls due, so a bill uses the current paid-through.
+                // The year is compared with the month's balance, so a bill's occurrences are settled as at its end.
                 _ => need.DueInPeriod(period, c.Weekday),
             }).Cents;
             plan = need.PlanFigure(scale).Cents;
@@ -183,9 +178,10 @@ public static class BudgetMonthShaper
         if (row is not null) return (NeedView.From(row), null, null);
         if (!s.BillByCategory.TryGetValue(categoryId, out var item)) return (null, null, null);
 
-        var dueDate = c.Needs.GetValueOrDefault(categoryId) is BillNeed bill ? bill.NextUnpaid(c.Month) : null;
-        // A link to an occurrence before the start is history (it no longer counts), so it is not shown as paid up to.
-        var paidUpTo = s.Settlements.LatestSettled(item.Id, c.Month.Last) is { } latest && latest >= item.StartDate ? latest : (DateOnly?)null;
+        // Due date: settled as at the viewed month's last day (c.Needs). Paid up to: the same set (SPEC 4.15), display
+        // only. Next due: settled now.
+        var dueDate = c.Needs.GetValueOrDefault(categoryId) is BillNeed bill ? bill.NextUnpaid() : null;
+        var paidUpTo = s.Settlements.PaidUpTo(item, c.Month.Last);
         var billView = new BillView(item.Id, item.AmountCents, ScheduledRules.NextDue(item, s.Settlements, s.Today), paidUpTo);
         return (NeedView.ForBill(item.AmountCents, item.Id), dueDate, billView);
     }

@@ -68,7 +68,8 @@ export function ExplainPanel({ category: c, data, view, ctx, allocate, onEditNee
         {f.fundedWeeks !== null && <><dt>{L.fundedFor}</dt><dd>{f.fundedWeeks} {f.fundedWeeks === 1 ? 'week' : 'weeks'}</dd></>}
         {c.bill && (
           <>
-            <dt>Paid up to</dt><dd>{c.bill.paidThrough ? dayText(c.bill.paidThrough) : 'Not paid yet'}</dd>
+            {/* The server's display figure (SPEC 4.9, 4.15): null when the first occurrence is unpaid, though later ones may be paid. */}
+            <dt>Paid up to</dt><dd>{c.bill.paidThrough ? dayText(c.bill.paidThrough) : 'None'}</dd>
             <dt>Next due</dt><dd>{c.bill.nextDue ? dayText(c.bill.nextDue) : 'Not active'}</dd>
           </>
         )}

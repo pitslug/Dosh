@@ -49,38 +49,26 @@ public static class ScheduledRules
     }
 
     /// <summary>
-    /// The next occurrence still to settle. A bill counts from its paid-through date, so an overdue occurrence is
-    /// its next due (the engine's <see cref="BillNeed.NextUnpaid"/>). A pay counts from today.
+    /// The next occurrence still to settle, as things stand now (SPEC 4.15). A bill: its first unpaid occurrence on or
+    /// after its start date, which may be overdue and may be before a paid one (the engine's
+    /// <see cref="BillNeed.NextUnpaid"/>). A pay: its first occurrence on or after today that is still to come (R6).
     /// </summary>
     public static DateOnly? NextDue(ScheduledItem item, Settlements settlements, DateOnly today)
     {
         if (!item.IsActive) return null;
-        var schedule = ScheduleMapping.ToEngine(item);
-        var paidThrough = settlements.PaidThroughNow(item);
         if (item.Kind == ScheduledKind.Bill)
-            return new BillNeed(Money.FromCents(item.AmountCents), schedule, paidThrough).NextUnpaid(YearMonth.From(today));
-        var yesterday = today.AddDays(-1);
-        return schedule.NextAfter(paidThrough > yesterday ? paidThrough : yesterday);
+            return new BillNeed(Money.FromCents(item.AmountCents), ScheduleMapping.ToEngine(item), item.StartDate, settlements.SettledNow(item)).NextUnpaid();
+        return FirstStillToCome(item, settlements, today);
     }
 
-    /// <summary>
-    /// After an item changes, a linked transaction keeps its link only while the row still fits the item (as for
-    /// an explicit link) and its occurrence is still one of the item's. A link to an occurrence before the item's
-    /// start date is kept as history: nothing before a start date is owed, so it no longer counts for anything.
-    /// The rest are unlinked in the unit of work. Refused if a link that must go is on a reconciled row, since
-    /// reconciled rows do not change. This is the one rule for every path that changes an item.
-    /// </summary>
-    public static async Task KeepOnlyFittingLinksAsync(AppDbContext db, ScheduledItem item)
+    /// <summary>A pay's first occurrence on or after today that is still to come: <see cref="Settlements.Unsettled"/> from today.</summary>
+    private static DateOnly? FirstStillToCome(ScheduledItem item, Settlements settlements, DateOnly today)
     {
-        var linked = await db.Set<Transaction>().Where(t => t.ScheduledItemId == item.Id).ToListAsync();
-        foreach (var row in linked)
-        {
-            if (row.ScheduledDate is { } date && OccurrenceMatcher.Fits(row, item) && IsLinkableDate(item, date, keepsEarlier: true)) continue;
-            if (row.State == TransactionState.Reconciled)
-                throw ApiProblem.Conflict($"This change would unlink a reconciled transaction dated {row.Date:yyyy-MM-dd} from {item.Name}. Unlock it first.");
-            row.ScheduledItemId = null;
-            row.ScheduledDate = null;
-        }
+        var schedule = ScheduleMapping.ToEngine(item);
+        var from = ClipToStart(item, today);
+        for (var next = schedule.NextOnOrAfter(from); next is { } d && d <= DateBounds.Max; next = schedule.NextAfter(d))
+            if (!settlements.IsSettled(item.Id, d)) return d;
+        return null;
     }
 
     /// <summary>

@@ -30,7 +30,7 @@ public sealed record NewAccount(string? Name, AccountGroup Group, TrackingKind? 
 /// </summary>
 public static class AccountCreation
 {
-    public static async Task<Account> AddAsync(AppDbContext db, NewAccount spec, DateOnly today)
+    public static async Task<Account> AddAsync(AppDbContext db, OccurrenceMatcher matcher, NewAccount spec, DateOnly today)
     {
         var name = RequireName(spec.Name);
         var trackingKind = RequireTrackingKind(spec.Group, spec.TrackingKind);
@@ -79,7 +79,8 @@ public static class AccountCreation
             await ApplyLoanTermsAsync(db, account, terms, loan);
             db.Add(terms);
             db.Add(new LoanRate { AccountId = account.Id, FromDate = spec.AsAt!.Value, RateBasisPoints = rate });
-            await LoanRepaymentBill.SyncAsync(db, account, before: null, terms, today);
+            // A new bill only: nothing is re-fitted, but the matcher is passed through.
+            await LoanRepaymentBill.SyncAsync(db, matcher, account, before: null, terms, today);
         }
 
         return account;

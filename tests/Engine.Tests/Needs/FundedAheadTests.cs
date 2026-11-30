@@ -51,19 +51,23 @@ public class FundedAheadTests
     public void A_bill_is_charged_its_full_amount_in_the_week_it_falls_due()
     {
         // 400.00 due 14 December, paid through 14 November: weeks 0 and 1 owe nothing, week 2 owes 400.00.
-        var bill = new BillNeed(Dollars(400), new Schedule(new MonthlyOnDay(14)), D(2026, 11, 14));
-        var short1 = Run(Money.Zero, new FundedAheadCategory(Dollars(399), bill));
-        Assert.Equal(new FundedAheadRun(2, D(2026, 12, 13)), short1.PerCategory[0]);
-        var enough = Run(Money.Zero, new FundedAheadCategory(Dollars(400), bill));
-        Assert.Equal(new FundedAheadRun(6, D(2027, 1, 10)), enough.PerCategory[0]);
+        foreach (var bill in BillShapes.PaidThrough(Dollars(400), new Schedule(new MonthlyOnDay(14)), D(2026, 11, 14), start: D(2026, 9, 14)))
+        {
+            var short1 = Run(Money.Zero, new FundedAheadCategory(Dollars(399), bill));
+            Assert.Equal(new FundedAheadRun(2, D(2026, 12, 13)), short1.PerCategory[0]);
+            var enough = Run(Money.Zero, new FundedAheadCategory(Dollars(400), bill));
+            Assert.Equal(new FundedAheadRun(6, D(2027, 1, 10)), enough.PerCategory[0]);
+        }
     }
 
     [Fact]
     public void A_bill_already_paid_this_week_is_not_counted_again()
     {
-        var bill = new BillNeed(Dollars(50), new Schedule(new MonthlyOnDay(2)), D(2026, 12, 2));
-        var result = Run(Money.Zero, new FundedAheadCategory(Money.Zero, bill));
-        Assert.Equal(new FundedAheadRun(4, D(2026, 12, 27)), result.PerCategory[0]);
+        foreach (var bill in BillShapes.PaidThrough(Dollars(50), new Schedule(new MonthlyOnDay(2)), D(2026, 12, 2), start: D(2026, 10, 2)))
+        {
+            var result = Run(Money.Zero, new FundedAheadCategory(Money.Zero, bill));
+            Assert.Equal(new FundedAheadRun(4, D(2026, 12, 27)), result.PerCategory[0]);
+        }
     }
 
     [Fact]
@@ -73,21 +77,42 @@ public class FundedAheadTests
         // Week 0 (30 Nov to 6 Dec): overdue 80.00, cumulative 80.00, covered.
         // Week 1 (7 to 13 Dec): nothing due, cumulative 80.00, covered.
         // Week 2 (14 to 20 Dec): 14 December due, cumulative 160.00 > 80.00, not covered.
-        var bill = new BillNeed(Dollars(80), new Schedule(new MonthlyOnDay(14)), D(2026, 10, 14));
-        var result = Run(Money.Zero, new FundedAheadCategory(Dollars(80), bill));
-        Assert.Equal(new FundedAheadRun(2, D(2026, 12, 13)), result.PerCategory[0]);
-        Assert.Equal(new FundedAheadRun(2, D(2026, 12, 13)), result.Overall);
+        foreach (var bill in BillShapes.PaidThrough(Dollars(80), new Schedule(new MonthlyOnDay(14)), D(2026, 10, 14), start: D(2026, 8, 14)))
+        {
+            var result = Run(Money.Zero, new FundedAheadCategory(Dollars(80), bill));
+            Assert.Equal(new FundedAheadRun(2, D(2026, 12, 13)), result.PerCategory[0]);
+            Assert.Equal(new FundedAheadRun(2, D(2026, 12, 13)), result.Overall);
+        }
     }
 
     [Fact]
     public void An_overdue_bill_the_money_cannot_cover_leaves_no_weeks()
     {
         // Paid through 14 September: October and November are both overdue (160.00) against 100.00 held.
-        var bill = new BillNeed(Dollars(80), new Schedule(new MonthlyOnDay(14)), D(2026, 9, 14));
-        var result = Run(Dollars(50), new FundedAheadCategory(Dollars(100), bill));
-        Assert.Equal(new FundedAheadRun(0, D(2026, 11, 29)), result.PerCategory[0]);
-        // Overall adds 50.00 of unallocated cash: 150.00 still does not cover 160.00.
-        Assert.Equal(new FundedAheadRun(0, D(2026, 11, 29)), result.Overall);
+        foreach (var bill in BillShapes.PaidThrough(Dollars(80), new Schedule(new MonthlyOnDay(14)), D(2026, 9, 14), start: D(2026, 7, 14)))
+        {
+            var result = Run(Dollars(50), new FundedAheadCategory(Dollars(100), bill));
+            Assert.Equal(new FundedAheadRun(0, D(2026, 11, 29)), result.PerCategory[0]);
+            // Overall adds 50.00 of unallocated cash: 150.00 still does not cover 160.00.
+            Assert.Equal(new FundedAheadRun(0, D(2026, 11, 29)), result.Overall);
+        }
+    }
+
+    [Fact]
+    public void A_gap_before_this_week_is_charged_in_week_0_and_a_gap_inside_the_walk_in_its_own_week()
+    {
+        // 10.00 every Wednesday from 4 November 2026. Settled: 4, 11 and 25 November, 2 and 16 December.
+        // 18 November (before this week) and 9 December (inside the walk) are gaps.
+        // Week 0 (30 Nov to 6 Dec): the 18 November gap, 10.00; 2 December is paid. Cumulative 10.00.
+        // Week 1 (7 to 13 Dec): 9 December, 10.00. Cumulative 20.00.
+        // Week 2 (14 to 20 Dec): 16 December is paid. Cumulative 20.00.
+        // Week 3 (21 to 27 Dec): 23 December, 10.00. Cumulative 30.00 > 20.00.
+        var weekly = new Schedule(new EveryNWeeks(D(2026, 11, 4), 1));
+        var bill = new BillNeed(Dollars(10), weekly, D(2026, 11, 4),
+            [D(2026, 11, 4), D(2026, 11, 11), D(2026, 11, 25), D(2026, 12, 2), D(2026, 12, 16)]);
+        var result = Run(Money.Zero, new FundedAheadCategory(Dollars(20), bill));
+        Assert.Equal(new FundedAheadRun(3, D(2026, 12, 20)), result.PerCategory[0]);
+        Assert.Equal(new FundedAheadRun(3, D(2026, 12, 20)), result.Overall);
     }
 
     [Fact]

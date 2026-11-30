@@ -69,19 +69,21 @@ public sealed class BudgetSnapshot
 
     /// <summary>
     /// Each category's engine need for working out <paramref name="month"/>'s own figure (Needed for the month,
-    /// Underfunded): bills are paid through as they stood when the month began (SPEC 2.2).
+    /// Underfunded, status, the funding options, the Week and Fortnight Now figures): a bill's settled occurrences
+    /// are <see cref="Settlements.SettledAtStartOf"/> the month (SPEC 2.2, 4.15).
     /// </summary>
     public Dictionary<Guid, Engine.Needs.Need> NeedsForMonthFigure(YearMonth month) =>
-        Needs(bill => Settlements.PaidThroughAtStartOf(bill, month));
+        Needs(bill => Settlements.SettledAtStartOf(bill, month));
 
     /// <summary>
-    /// Each category's engine need for what is still to come (Week, Fortnight and Year Now figures, due dates,
-    /// runway, funded ahead): bills are paid through as they stood at the end of <paramref name="asAt"/>.
+    /// Each category's engine need for a figure compared with a balance (the Year Now figure, due dates, Runway cells,
+    /// funded ahead): a bill's settled occurrences are <see cref="Settlements.SettledAsAt"/> <paramref name="asAt"/>,
+    /// the last day of the month the balance is for (SPEC 4.15).
     /// </summary>
     public Dictionary<Guid, Engine.Needs.Need> NeedsAsAt(DateOnly asAt) =>
-        Needs(bill => Settlements.PaidThroughAsAt(bill, asAt));
+        Needs(bill => Settlements.SettledAsAt(bill, asAt));
 
-    private Dictionary<Guid, Engine.Needs.Need> Needs(Func<ScheduledItem, DateOnly> paidThrough)
+    private Dictionary<Guid, Engine.Needs.Need> Needs(Func<ScheduledItem, IReadOnlySet<DateOnly>> settled)
     {
         var needs = new Dictionary<Guid, Engine.Needs.Need>();
         foreach (var row in NeedRows)
@@ -90,7 +92,7 @@ public sealed class BudgetSnapshot
             needs[row.CategoryId] = row.Kind == NeedKind.Weekly ? new WeeklyNeed(amount, row.Mode) : new MonthlyNeed(amount, row.Mode);
         }
         foreach (var (categoryId, bill) in BillByCategory)
-            needs.TryAdd(categoryId, new BillNeed(Money.FromCents(bill.AmountCents), ScheduleMapping.ToEngine(bill), paidThrough(bill)));
+            needs.TryAdd(categoryId, new BillNeed(Money.FromCents(bill.AmountCents), ScheduleMapping.ToEngine(bill), bill.StartDate, settled(bill)));
         return needs;
     }
 
