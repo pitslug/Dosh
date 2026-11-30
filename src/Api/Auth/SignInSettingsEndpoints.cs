@@ -1,6 +1,7 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Budgeting.Api.Data;
+using Budgeting.Api.Logging;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.EntityFrameworkCore;
 
@@ -36,8 +37,18 @@ public static class SignInSettingsEndpoints
     private static async Task<SettingsResponse> GetAsync(HttpContext http, SignInSettingsService settings, KeyStorageStatus keys, AppDbContext db, CancellationToken ct) =>
         await BuildResponseAsync(http, settings.Current, keys, db, ct);
 
-    private static async Task<IResult> TestAsync(TestRequest body, HttpContext http, OidcDiscoveryProbe probe, ILogger<SignInSettingsService> logger, CancellationToken ct)
+    /// <summary>
+    /// Fetches the issuer's discovery document. Limited by its own <see cref="ProbeThrottle"/> (docs/SPEC.md 4.1d), reserved
+    /// before any request and never given back: the call can tell whether a private host and port answer.
+    /// </summary>
+    private static async Task<IResult> TestAsync(TestRequest body, HttpContext http, OidcDiscoveryProbe probe, ProbeThrottle throttle,
+        ILogger<SignInSettingsService> logger, CancellationToken ct)
     {
+        if (!throttle.TryReserve())
+        {
+            AppEvents.ProviderTestThrottled(AppEvents.Logger(http, AppEvents.SignInCategory), AuthPrincipal.UserId(http.User));
+            return AuthEndpoints.Problem(StatusCodes.Status429TooManyRequests, "Too many tests", "Too many provider tests. Wait a few minutes and try again.");
+        }
         var result = await probe.CheckAsync(body.Issuer?.Trim(), ct);
         logger.LogInformation("User {UserId} tested a sign-in provider address (ok: {Ok}).", AuthPrincipal.UserId(http.User), result.Ok);
         return Results.Ok(new { ok = result.Ok, detail = result.Detail });
@@ -203,7 +214,9 @@ public static class SignInSettingsEndpoints
         var issuer = s.Issuer.Value;
         var linked = issuer is null ? 0 : await db.Set<User>().CountAsync(u => u.OidcIssuer == issuer && u.OidcSubject != null, ct);
         var callback = $"{http.Request.Scheme}://{http.Request.Host}{http.Request.PathBase}{AuthNames.OidcCallbackPath}";
-        var warnings = s.AutoCreate.Value ? new[] { AutoCreateWarning } : [];
+        var warnings = new List<string>();
+        if (s.AutoCreate.Value) warnings.Add(AutoCreateWarning);
+        if (OidcSetup.NeedsHttps(http.Request)) warnings.Add(OidcSetup.NeedsHttpsDetail);
         return new SettingsResponse(s.PasswordEnabled,
             new OidcSettingsResponse(s.Issuer, s.ClientId, s.Scopes, s.Label, s.AutoCreate, s.SecretSet, s.SecretFromEnvironment, callback, linked),
             keys.KeysInDataDir, warnings, await SignInIconEndpoints.UrlAsync(db, ct));

@@ -56,9 +56,14 @@ public class OidcTests
         }
     }
 
+    private sealed class StubIssuerFactory : OidcHttpHandlerFactory
+    {
+        public override HttpMessageHandler Create() => new StubIssuer();
+    }
+
+    // Through OidcHttpHandlerFactory, as every outbound request to a provider goes: the app builds the back channel itself.
     private static WebApplicationFactory<Program> WithStubIssuer(TestHost host) =>
-        host.WithWebHostBuilder(b => b.ConfigureServices(services =>
-            services.Configure<OpenIdConnectOptions>(AuthNames.OidcScheme, o => o.BackchannelHttpHandler = new StubIssuer())));
+        host.WithWebHostBuilder(b => b.ConfigureServices(services => services.AddSingleton<OidcHttpHandlerFactory>(new StubIssuerFactory())));
 
     [Fact]
     public async Task Start_redirects_to_the_configured_issuers_authorisation_endpoint_using_code_flow_with_pkce()

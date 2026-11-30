@@ -377,6 +377,7 @@ Things that must never be broken. Carry these into AGENTS.md.
 - The budget engine is a pure, separately testable library with no database or HTTP dependencies.
 - No code copied from Actual Budget. No YNAB terminology in the UI.
 - No identity provider is named or special-cased in code. OIDC is configuration only.
+- A session works only while its `Session` row exists, its user's session stamp matches and the user is enabled; signing out deletes the row. (A copied cookie must die with the session it was copied from. `docs/SPEC.md` 4.1d.)
 - No real financial data, bank exports, tokens or credentials in the repo. Test fixtures are synthetic.
 
 ## 13. Suggested build order

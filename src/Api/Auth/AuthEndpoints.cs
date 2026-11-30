@@ -36,7 +36,8 @@ public static class AuthEndpoints
         auth.MapGet("/config", GetConfigAsync).AllowAnonymous();
         auth.MapPost("/setup", SetupAsync).AllowAnonymous();
         auth.MapPost("/login", LoginAsync).AllowAnonymous();
-        auth.MapPost("/logout", (Delegate)LogoutAsync).AllowAnonymous(); // cast: otherwise it binds as a RequestDelegate and the result is dropped
+        auth.MapPost("/logout", LogoutAsync).AllowAnonymous();
+        auth.MapPost("/logout/everywhere", LogoutEverywhereAsync);
         auth.MapGet("/me", MeAsync);
         auth.MapPatch("/me", UpdateMeAsync);
         auth.MapGet("/oidc/start", StartOidcAsync).AllowAnonymous();
@@ -51,7 +52,7 @@ public static class AuthEndpoints
     }
 
     private static async Task<IResult> SetupAsync(SetupRequest body, HttpContext http, SignInSettingsService settings,
-        FirstUserSetup firstUser, PasswordHasher hasher, PasswordHashingGate gate, TimeProvider time, CancellationToken ct)
+        FirstUserSetup firstUser, AppDbContext db, PasswordHasher hasher, PasswordHashingGate gate, TimeProvider time, CancellationToken ct)
     {
         if (!settings.Current.PasswordEnabled.Value)
             return Problem(StatusCodes.Status400BadRequest, "Password sign-in is turned off",
@@ -65,12 +66,13 @@ public static class AuthEndpoints
         var (ran, hash) = await gate.TryRunAsync(() => hasher.Hash(body.Password!), ct);
         if (!ran) return Busy();
 
-        var user = new User { DisplayName = body.DisplayName!.Trim(), PasswordHash = hash, LastSignedInAt = time.GetUtcNow() };
+        var user = new User { DisplayName = body.DisplayName!.Trim(), PasswordHash = hash };
         user.SetUsername(body.Username!);
+        var sessionId = SessionStore.Start(db, user, time.GetUtcNow()); // saved with the user, or cleared with it
         if (!await firstUser.TryCreateFirstAdminAsync(user, ct)) return SetupAlreadyDone();
         AppEvents.FirstAdminCreated(AppEvents.Logger(http, AppEvents.PeopleCategory), user.Id);
 
-        await SignInAsync(http, user);
+        await SignInAsync(http, user, sessionId);
         return Results.NoContent();
     }
 
@@ -101,7 +103,6 @@ public static class AuthEndpoints
             if (found?.PasswordHash is null || found.IsDisabled || !passwordMatches) return null;
 
             if (hasher.NeedsRehash(found.PasswordHash)) found.PasswordHash = hasher.Hash(password);
-            found.LastSignedInAt = time.GetUtcNow();
             return found;
         }, ct);
 
@@ -117,17 +118,58 @@ public static class AuthEndpoints
         }
 
         throttle.RecordSuccess(normalised, address);
-        await db.SaveChangesAsync(ct); // stores the sign-in time, and a re-hash if one was made
-        await SignInAsync(http, user);
+        var sessionId = SessionStore.Start(db, user, time.GetUtcNow());
+        await db.SaveChangesAsync(ct); // stores the session, the sign-in time, and a re-hash if one was made
+        await SignInAsync(http, user, sessionId);
         AppEvents.SignInSucceeded(logger, user.Id);
         return Results.NoContent();
     }
 
-    private static async Task<IResult> LogoutAsync(HttpContext http)
+    /// <summary>
+    /// Ends this session (docs/SPEC.md 4.1d): its row is removed, so a copied cookie stops working too, then the cookie is
+    /// cleared. Anonymous and always 204. A cookie that failed validation has already been turned away: nothing to remove.
+    /// </summary>
+    private static async Task<IResult> LogoutAsync(HttpContext http, AppDbContext db, CancellationToken ct)
     {
         // Only a session being ended is an event; a sign-out with nothing signed in is not.
-        if (AuthPrincipal.UserId(http.User) is { } userId) AppEvents.SignedOut(AppEvents.Logger(http, AppEvents.SignInCategory), userId);
+        if (AuthPrincipal.UserId(http.User) is { } userId)
+        {
+            AppEvents.SignedOut(AppEvents.Logger(http, AppEvents.SignInCategory), userId);
+            if (AuthPrincipal.SessionId(http.User) is { } sessionId
+                && await db.Set<Session>().SingleOrDefaultAsync(s => s.Id == sessionId && s.UserId == userId, ct) is { } row)
+            {
+                db.Remove(row);
+                try
+                {
+                    await db.SaveChangesAsync(ct);
+                }
+                catch (DbUpdateConcurrencyException)
+                {
+                    db.ChangeTracker.Clear(); // another request removed it first
+                }
+            }
+        }
         await http.SignOutAsync(AuthNames.CookieScheme);
+        return Results.NoContent();
+    }
+
+    /// <summary>
+    /// Ends every session of the signed-in person, this one included (docs/SPEC.md 4.1d). The stamp change is saved alone,
+    /// then the rows whose ids were read before it are removed, so a session a sign-in starts after the stamp save is kept.
+    /// Only takes away, so needs no fresh sign-in.
+    /// </summary>
+    private static async Task<IResult> LogoutEverywhereAsync(HttpContext http, AppDbContext db, SessionStore sessions, CancellationToken ct)
+    {
+        var id = AuthPrincipal.UserId(http.User);
+        var user = id is null ? null : await db.Set<User>().SingleOrDefaultAsync(u => u.Id == id.Value, ct);
+        if (user is null) return Results.Unauthorized();
+
+        var ids = await SessionStore.IdsOfAsync(db, user.Id, except: null, ct);
+        user.EndAllSessions();
+        await db.SaveChangesAsync(ct);
+        var removed = await sessions.RemoveAsync(ids);
+        await http.SignOutAsync(AuthNames.CookieScheme);
+        AppEvents.SignedOutEverywhere(AppEvents.Logger(http, AppEvents.SignInCategory), user.Id, removed);
         return Results.NoContent();
     }
 
@@ -145,7 +187,7 @@ public static class AuthEndpoints
     /// sessions and re-issues this one; it does not move <see cref="User.LastSignedInAt"/>.
     /// </summary>
     private static async Task<IResult> UpdateMeAsync(UpdateMeRequest body, HttpContext http, AppDbContext db, SignInSettingsService settings,
-        FreshSignIn fresh, PasswordHasher hasher, PasswordHashingGate gate, CancellationToken ct)
+        FreshSignIn fresh, PasswordHasher hasher, PasswordHashingGate gate, SessionStore sessions, CancellationToken ct)
     {
         var id = AuthPrincipal.UserId(http.User);
         var user = id is null ? null : await db.Set<User>().SingleOrDefaultAsync(u => u.Id == id.Value, ct);
@@ -169,13 +211,15 @@ public static class AuthEndpoints
         }
 
         if (body.DisplayName is not null) user.DisplayName = body.DisplayName.Trim();
+        List<Guid>? others = null;
         if (newHash is not null)
         {
+            others = await OtherSessionIdsAsync(http, db, user.Id, ct); // read before the stamp save
             user.PasswordHash = newHash;
             user.EndAllSessions();
         }
         await db.SaveChangesAsync(ct);
-        if (newHash is not null) await SignInAsync(http, user); // this browser stays signed in; every other session ends
+        if (others is not null) await ReissueAsync(http, user, sessions, others); // this browser stays signed in; every other session ends
         return Results.Ok(MeResponse.From(user, settings.Current));
     }
 
@@ -183,6 +227,7 @@ public static class AuthEndpoints
     {
         var current = settings.Current;
         if (!current.OidcEnabled) return OidcNotSetUp();
+        if (OidcSetup.NeedsHttps(http.Request)) return Results.Redirect(OidcSetup.FailureTarget(OidcFlowMode.SignIn, returnUrl, OidcSetup.ErrorNeedsHttps));
         return await ChallengeAsync(http, OidcFlow.SignInProperties(returnUrl ?? "/", current.Version), OidcFlowMode.SignIn);
     }
 
@@ -231,8 +276,29 @@ public static class AuthEndpoints
     internal static IResult OidcNotSetUp() =>
         Problem(StatusCodes.Status404NotFound, "Single sign-on is not set up", "Single sign-on is not set up on this server.");
 
-    internal static Task SignInAsync(HttpContext http, User user) =>
-        http.SignInAsync(AuthNames.CookieScheme, AuthPrincipal.Create(user), new AuthenticationProperties { IsPersistent = true });
+    /// <summary>Writes the cookie for a session that <see cref="SessionStore.Start"/> began in the save just made.</summary>
+    internal static Task SignInAsync(HttpContext http, User user, Guid sessionId) =>
+        http.SignInAsync(AuthNames.CookieScheme, AuthPrincipal.Create(user, sessionId), new AuthenticationProperties { IsPersistent = true });
+
+    /// <summary>
+    /// The ids of the person's session rows other than this browser's. A path that ends every session and re-issues this
+    /// one reads them before its stamp save, then hands them to <see cref="ReissueAsync"/>.
+    /// </summary>
+    internal static Task<List<Guid>> OtherSessionIdsAsync(HttpContext http, AppDbContext db, Guid userId, CancellationToken ct) =>
+        SessionStore.IdsOfAsync(db, userId, AuthPrincipal.SessionId(http.User), ct);
+
+    /// <summary>
+    /// Re-issues this browser's session with the user's new stamp (docs/SPEC.md 4.1d): the same <c>session_id</c>, no new
+    /// row, <see cref="User.LastSignedInAt"/> untouched, <c>reauth_at</c> not carried over. Does nothing to the cookie when the
+    /// request has no session id (the test sign-in scheme). Then removes <paramref name="otherSessions"/>, read before the
+    /// stamp save; a failure there is logged and never fails the request, since the stamp has already ended them.
+    /// </summary>
+    internal static async Task ReissueAsync(HttpContext http, User user, SessionStore sessions, IReadOnlyCollection<Guid> otherSessions)
+    {
+        if (AuthPrincipal.SessionId(http.User) is { } sessionId)
+            await http.SignInAsync(AuthNames.CookieScheme, AuthPrincipal.Create(user, sessionId), new AuthenticationProperties { IsPersistent = true });
+        await sessions.RemoveAsync(otherSessions);
+    }
 
     private static IResult SetupAlreadyDone() =>
         Problem(StatusCodes.Status409Conflict, "Already set up", "This server already has its first account. Sign in instead.");

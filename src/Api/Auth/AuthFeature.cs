@@ -56,11 +56,13 @@ public sealed class AuthFeature : IFeature
         services.AddTransient<IStartupFilter, ForwardedHeadersStartupFilter>();
 
         services.TryAddSingleton(TimeProvider.System);
+        services.AddSingleton<SessionStore>();
         services.AddSingleton<PasswordHasher>();
         services.AddSingleton(_ => new PasswordHashingGate());
         services.AddSingleton<LoginThrottle>();
         services.AddSingleton<FreshSignIn>();
         services.AddSingleton<InviteThrottle>(); // its own counters: invite traffic never limits signing in
+        services.AddSingleton<ProbeThrottle>(); // its own counter: the issuer test call limits nothing else
         services.AddScoped<InviteService>();
         services.AddScoped<FirstUserSetup>();
         services.AddScoped<OidcAccountService>();

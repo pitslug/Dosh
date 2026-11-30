@@ -89,8 +89,13 @@ public class LogPrivacyTests
         Assert.Equal(HttpStatusCode.Unauthorized, (await AuthTestKit.Login(client, "wrong.quibble", "quibble-password-bad")).StatusCode);
         Assert.Equal(HttpStatusCode.NoContent, (await AuthTestKit.Login(client, "numbat.parlour", "quibble-password-ok")).StatusCode);
         await client.GetAsync("/api/auth/me?x=secret-query-value");
+        // The sign-in hardening events (docs/SPEC.md 4.1d): sign out everywhere, with a forwarded header the app ignores.
+        var everywhere = new HttpRequestMessage(HttpMethod.Post, "/api/auth/logout/everywhere");
+        everywhere.Headers.Add("X-Forwarded-Host", "Numbat Parlour");
+        Assert.Equal(HttpStatusCode.NoContent, (await client.SendAsync(everywhere)).StatusCode);
 
         Assert.Contains(app.Logs.Records, r => r.Text.StartsWith("Password sign-in failed", StringComparison.Ordinal));
+        Assert.Contains(app.Logs.Records, r => r.Text.StartsWith("Signed out everywhere", StringComparison.Ordinal));
         AssertNoneIn(app.Logs.Everything);
         Assert.DoesNotContain(AuthTestKit.AdminPassword, app.Logs.Everything, StringComparison.Ordinal);
         Assert.DoesNotContain(AuthTestKit.AdminUsername, app.Logs.Everything, StringComparison.Ordinal);

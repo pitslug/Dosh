@@ -202,7 +202,7 @@ public static class InviteEndpoints
         {
             case InviteOutcome.Created:
                 throttle.Release(address);
-                await AuthEndpoints.SignInAsync(http, result.User!);
+                await AuthEndpoints.SignInAsync(http, result.User!, result.SessionId!.Value);
                 return Results.NoContent();
             case InviteOutcome.UsernameTaken:
                 return UsernameTaken();
@@ -235,6 +235,7 @@ public static class InviteEndpoints
 
         var current = settings.Current;
         if (!current.OidcEnabled) return AuthEndpoints.OidcNotSetUp();
+        if (OidcSetup.NeedsHttps(http.Request)) return OidcSetup.NeedsHttpsProblem();
 
         var error = UsernameRules.ValidateUsername(body.Username)
             ?? (body.DisplayName is null ? null : UsernameRules.ValidateDisplayName(body.DisplayName));

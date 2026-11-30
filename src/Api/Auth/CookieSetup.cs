@@ -5,7 +5,10 @@ using Microsoft.EntityFrameworkCore;
 
 namespace Budgeting.Api.Auth;
 
-/// <summary>The session cookie (docs/SPEC.md 4.1): HttpOnly, SameSite=Lax, Secure on HTTPS, 30 days sliding.</summary>
+/// <summary>
+/// The session cookie (docs/SPEC.md 4.1, 4.1d): HttpOnly, SameSite=Lax, Secure on HTTPS (not forced, a decision), 30 days
+/// sliding and never more than <see cref="SessionRules.MaxAge"/> from sign-in. Each cookie names a server-side session row.
+/// </summary>
 public static class CookieSetup
 {
     public const string CookieName = "app_session";
@@ -26,6 +29,7 @@ public static class CookieSetup
         options.Events.OnRedirectToLogin = context => StatusOrRedirect(context, StatusCodes.Status401Unauthorized);
         options.Events.OnRedirectToAccessDenied = context => StatusOrRedirect(context, StatusCodes.Status403Forbidden);
         options.Events.OnValidatePrincipal = ValidateSessionAsync;
+        options.Events.OnSignedIn = PruneAfterSignInAsync;
     }
 
     private static Task StatusOrRedirect(RedirectContext<CookieAuthenticationOptions> context, int status)
@@ -36,25 +40,50 @@ public static class CookieSetup
     }
 
     /// <summary>
-    /// Runs on every request that carries a session. The user row is re-read so that a disabled user, or a session
-    /// issued before the user's session stamp last changed (password set or reset, user disabled), is turned away at
-    /// once, and a change of admin rights takes effect on the next request.
+    /// Runs on every request that carries a session (docs/SPEC.md 4.1d). The session works only while its
+    /// <see cref="Session"/> row exists and belongs to the user, the user is enabled, the ticket's stamp is the user's
+    /// current one and the session started less than <see cref="SessionRules.MaxAge"/> ago. A cookie with no session id,
+    /// or one that is not a <see cref="Guid"/>, is refused without a query. A change of admin rights takes effect on the
+    /// next request.
     /// </summary>
     private static async Task ValidateSessionAsync(CookieValidatePrincipalContext context)
     {
-        var userId = context.Principal is null ? null : AuthPrincipal.UserId(context.Principal);
-        var stamp = context.Principal?.FindFirst(AuthPrincipal.SessionStampClaim)?.Value;
-        var db = context.HttpContext.RequestServices.GetRequiredService<AppDbContext>();
-        var user = userId is null ? null : await db.Set<User>().AsNoTracking().SingleOrDefaultAsync(u => u.Id == userId.Value);
+        var principal = context.Principal;
+        var userId = principal is null ? null : AuthPrincipal.UserId(principal);
+        var sessionId = AuthPrincipal.SessionId(principal);
+        var stamp = principal?.FindFirst(AuthPrincipal.SessionStampClaim)?.Value;
 
-        if (user is null || user.IsDisabled || !string.Equals(stamp, user.SessionStamp, StringComparison.Ordinal))
+        User? user = null;
+        if (userId is not null && sessionId is not null)
+        {
+            var services = context.HttpContext.RequestServices;
+            var db = services.GetRequiredService<AppDbContext>();
+            var found = await (from s in db.Set<Session>().AsNoTracking()
+                               join u in db.Set<User>().AsNoTracking() on s.UserId equals u.Id
+                               where s.Id == sessionId.Value
+                               select new { s.UserId, s.CreatedAt, User = u }).SingleOrDefaultAsync();
+            var now = services.GetRequiredService<TimeProvider>().GetUtcNow();
+            if (found is not null && found.UserId == userId.Value && !found.User.IsDisabled
+                && string.Equals(stamp, found.User.SessionStamp, StringComparison.Ordinal)
+                && !SessionRules.IsExpired(found.CreatedAt, now))
+                user = found.User;
+        }
+
+        if (user is null)
         {
             context.RejectPrincipal();
             await context.HttpContext.SignOutAsync(AuthNames.CookieScheme);
             return;
         }
 
-        // Keep the server-set re-authentication time: it lives only in this encrypted session.
-        context.ReplacePrincipal(AuthPrincipal.Create(user, AuthPrincipal.ReauthAt(context.Principal!)));
+        // Keep the session id and the server-set re-authentication time: they live only in this encrypted session.
+        context.ReplacePrincipal(AuthPrincipal.Create(user, sessionId, AuthPrincipal.ReauthAt(principal!)));
+    }
+
+    /// <summary>After every new or re-issued session: prune old and surplus session rows (docs/SPEC.md 4.1d). Never fails the sign-in.</summary>
+    private static async Task PruneAfterSignInAsync(CookieSignedInContext context)
+    {
+        if (AuthPrincipal.UserId(context.Principal!) is not { } userId || AuthPrincipal.SessionId(context.Principal) is not { } sessionId) return;
+        await context.HttpContext.RequestServices.GetRequiredService<SessionStore>().PruneAsync(userId, sessionId);
     }
 }

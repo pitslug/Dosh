@@ -45,6 +45,18 @@ internal sealed class StubProvider : HttpMessageHandler
 
     public StubSignIn? Next { get; set; }
 
+    /// <summary>Run once when the token endpoint is next called, so during the callback: interleaves another change by hand.</summary>
+    public Func<Task>? BeforeToken
+    {
+        get => _beforeToken;
+        set => _beforeToken = value;
+    }
+
+    private Func<Task>? _beforeToken;
+
+    /// <summary>When above zero, the discovery document carries a field of this many characters, to test the size cap.</summary>
+    public int DiscoveryPadding { get; set; }
+
     public ConcurrentQueue<string> Requests { get; } = new();
 
     /// <summary>The form bodies sent to the token endpoint, to check what the server sends the provider.</summary>
@@ -69,12 +81,14 @@ internal sealed class StubProvider : HttpMessageHandler
                     ["id_token_signing_alg_values_supported"] = new[] { "RS256" },
                     ["code_challenge_methods_supported"] = new[] { "S256" },
                     ["service_documentation"] = Marker,
+                    ["x_padding"] = new string('p', DiscoveryPadding),
                 });
             case "/jwks":
                 var key = _rsa.ExportParameters(false);
                 return Json(new { keys = new[] { new { kty = "RSA", use = "sig", alg = "RS256", kid = "k1", n = Base64UrlEncoder.Encode(key.Modulus), e = Base64UrlEncoder.Encode(key.Exponent) } } });
             case "/token" when request.Method == HttpMethod.Post:
                 TokenRequestBodies.Enqueue(request.Headers.Authorization + " " + await request.Content!.ReadAsStringAsync(cancellationToken));
+                if (Interlocked.Exchange(ref _beforeToken, null) is { } hook) await hook();
                 if (TokenEndpointFails) return Json(new { error = "invalid_grant", error_description = Marker }, HttpStatusCode.BadRequest);
                 var next = Next ?? throw new InvalidOperationException("The test did not say who signs in next.");
                 var accessToken = "access-" + Guid.NewGuid().ToString("N");

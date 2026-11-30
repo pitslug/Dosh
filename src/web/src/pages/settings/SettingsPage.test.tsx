@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import type { Api } from '../../api/api';
@@ -43,6 +43,22 @@ beforeEach(() => {
 afterEach(cleanup);
 
 describe('settings page', () => {
+  it('signs out everywhere from your own account: one request, then the sign-in page, and the session is gone (SPEC 4.1d)', async () => {
+    const everywhere = vi.spyOn(server.api, 'logoutEverywhere');
+    open('/settings?section=people');
+    expect(await screen.findByText('Signs you out on every device, this one included.')).toBeTruthy();
+    const button = panel().getByRole('button', { name: 'Sign out everywhere' });
+    act(() => { fireEvent.click(button); fireEvent.click(button); }); // a double click posts once
+    expect(await screen.findByText('Sign-in page')).toBeTruthy();
+    expect(everywhere).toHaveBeenCalledTimes(1);
+    await expect(server.api.getMe()).rejects.toMatchObject({ status: 401 });
+  });
+
+  it('notes beside Last signed in that a session lasts at most 90 days', async () => {
+    open('/settings?section=people');
+    expect(await screen.findByRole('columnheader', { name: /^Last signed in.*a session lasts at most 90 days$/ })).toBeTruthy();
+  });
+
   it('names every control: the section list and each person’s row button, with the selected one marked', async () => {
     open('/settings?section=people');
     expect(await screen.findByRole('button', { name: /^Budget/ })).toBeTruthy();

@@ -165,7 +165,14 @@ describe('http api client', () => {
     const onUnauthorised = vi.fn();
     const api = createHttpApi({ fetch: fakeFetch(401), onUnauthorised });
     await expect(api.logout()).rejects.toMatchObject({ status: 401 });
+    await expect(api.logoutEverywhere()).rejects.toMatchObject({ status: 401 });
     expect(onUnauthorised).not.toHaveBeenCalled();
+  });
+
+  it('signs out everywhere with one POST to /auth/logout/everywhere (SPEC 4.1d)', async () => {
+    const f = fakeFetch(204);
+    await createHttpApi({ fetch: f }).logoutEverywhere();
+    expect(f.mock.calls.map((c) => `${c[1]?.method} ${String(c[0])}`)).toEqual(['POST /api/auth/logout/everywhere']);
   });
 
   it('calls the invite and own-account endpoints the spec names', async () => {
