@@ -1,0 +1,164 @@
+import type { CSSProperties } from 'react';
+import { useQuery } from '@tanstack/react-query';
+import { api } from '../../api';
+import type { BudgetCategory, BudgetMonth, Runway, Scale } from '../../api/types';
+import { periodHolding, runwayCellClass } from '../../budget/layouts';
+import { findCategory } from '../../budget/logic';
+import { dayText, toIso } from '../../dates';
+import { L } from '../../labels';
+import { formatMoney } from '../../money';
+import { keys, useRunway } from '../../queries';
+import { PILL } from './ListLayout';
+import type { BudgetView } from './useBudgetView';
+
+type RunwayRow = Runway['rows'][number];
+
+interface Shared {
+  view: BudgetView;
+  runway: Runway;
+  /** Plan mode only: the month at the column scale, whose `planCents` fill every column. */
+  planMonth: BudgetMonth | undefined;
+  rowsById: Map<string, RunwayRow>;
+  selectedId: string | null;
+  onSelect: (id: string) => void;
+  collapsed: Set<string>;
+  onToggle: (id: string) => void;
+}
+
+const BLANK = ' ';
+
+function Cells({ c, view, runway, planMonth, rowsById }: Pick<Shared, 'view' | 'runway' | 'planMonth' | 'rowsById'> & { c: BudgetCategory }) {
+  const periods = runway.periods;
+  if (view.mode === 'plan') {
+    // The server's averaged figure at the column's scale; a parent's is the sum of its line items.
+    const plan = planMonth ? findCategory(planMonth.groups, c.id)?.figures.planCents : undefined;
+    return <>{periods.map((p) => <td key={p.start} className="cell full"><i>{plan === undefined ? BLANK : formatMoney(plan, true)}</i></td>)}</>;
+  }
+  const row = rowsById.get(c.id);
+  // The runway has cells only for leaves with a need; anything else has nothing to show over time.
+  if (!row) return <>{periods.map((p) => <td key={p.start} />)}</>;
+  return (
+    <>
+      {row.cells.map((cell, i) => {
+        const p = periods[i];
+        if (!p) return null;
+        return <td key={p.start} className={runwayCellClass(cell, p, runway.fundedUntil)}><i>{cell.neededCents ? formatMoney(cell.neededCents, true) : BLANK}</i></td>;
+      })}
+    </>
+  );
+}
+
+function Row({ c, child, ...shared }: Shared & { c: BudgetCategory; child?: boolean }) {
+  const { selectedId, onSelect, collapsed, onToggle } = shared;
+  const open = !collapsed.has(c.id);
+  const f = c.figures;
+  return (
+    <>
+      <tr className={'row' + (child ? ' child' : '') + (selectedId === c.id ? ' sel' : '')} tabIndex={0} aria-selected={selectedId === c.id}
+        onClick={() => onSelect(c.id)}
+        onKeyDown={(e) => { if (e.key === 'Enter' && e.target === e.currentTarget) onSelect(c.id); }}>
+        <td className="name">
+          {c.items.length > 0 && (
+            <button type="button" className="twist" aria-expanded={open} aria-label={open ? `Hide line items of ${c.name}` : `Show line items of ${c.name}`}
+              onClick={(e) => { e.stopPropagation(); onToggle(c.id); }}>{open ? '▾' : '▸'}</button>
+          )}
+          {c.name}
+        </td>
+        <td className="num"><span className={'pill ' + PILL[f.status]}>{formatMoney(f.availableCents, true)}</span></td>
+        <Cells c={c} {...shared} />
+      </tr>
+      {open && c.items.map((item) => <Row key={item.id} c={item} child {...shared} />)}
+    </>
+  );
+}
+
+const swatch = (style: CSSProperties) => <i style={style} />;
+
+/**
+ * The Runway layout: time across the page, a column per period from the server's runway (brief 9.2). In Now each
+ * cell is what falls due then and whether the category's money already covers it; in Plan every column is the
+ * server's averaged figure. Nothing here works out a date or a figure. `data.groups` has hidden categories taken out.
+ */
+export function RunwayLayout({ data, view, today, selectedId, onSelect, collapsed, onToggle }: {
+  data: BudgetMonth; view: BudgetView; today: Date; selectedId: string | null; onSelect: (id: string) => void;
+  collapsed: Set<string>; onToggle: (id: string) => void;
+}) {
+  const runwayQuery = useRunway(data.month, data.scale);
+  // A year's runway has a column a month, so Plan asks for the month figures; other scales match their columns.
+  const colScale: Scale = data.scale === 'year' ? 'month' : data.scale;
+  const plan = useQuery({
+    queryKey: keys.budget(data.month, colScale, 'plan'),
+    queryFn: () => api.getBudget(data.month, colScale, 'plan'),
+    enabled: view.mode === 'plan',
+  });
+  const runway = runwayQuery.data;
+  // A failed Plan request would otherwise leave every column blank with no reason given.
+  const error = runwayQuery.error ?? (view.mode === 'plan' ? plan.error : null);
+  if (error) return <section className="pane runway" aria-label="Runway"><p className="emptynote" role="alert">{error.message}</p></section>;
+  if (!runway) return <section className="pane runway" aria-busy="true" aria-label="Runway" />;
+
+  const now = view.mode === 'now';
+  const periods = runway.periods;
+  const cur = periodHolding(periods, toIso(today));
+  const edge = periodHolding(periods, runway.fundedUntil);
+  const planMonth = now ? undefined : plan.data;
+  const shared: Shared = {
+    view, runway, planMonth, rowsById: new Map(runway.rows.map((r) => [r.categoryId, r])), selectedId, onSelect, collapsed, onToggle,
+  };
+  const groups = data.groups.filter((g) => g.categories.length > 0);
+  // While another month or scale loads, the old columns stay on screen: dim them and say so, so week columns are never read as month columns.
+  const stale = runwayQuery.isPlaceholderData;
+
+  return (
+    <section className={'pane runway' + (stale ? ' stale' : '')} aria-label="Runway" aria-busy={stale || undefined}>
+      <table>
+        <thead>
+          <tr>
+            <th>{L.category}</th>
+            <th className="num">{L.available}</th>
+            {periods.map((p, i) => (
+              <th key={p.start} className={'per' + (i === cur ? ' cur' : '') + (now && i === edge ? ' edge' : '')}>
+                {p.label}{now && p.payCents > 0 && <span className="payflag">{L.pay}</span>}
+              </th>
+            ))}
+          </tr>
+        </thead>
+        <tbody>
+          <tr className="payrow">
+            <td>Pay coming in</td>
+            <td />
+            {periods.map((p) => {
+              const amount = now ? p.payCents : planMonth?.planPayCents ?? 0;
+              return <td key={p.start} className="cell">{amount ? formatMoney(amount, true) : ''}</td>;
+            })}
+          </tr>
+          {groups.map((g) => (
+            <GroupRows key={g.id} name={g.name} span={periods.length + 2} categories={g.categories} shared={shared} />
+          ))}
+        </tbody>
+      </table>
+      <div className="legend">
+        {now ? (
+          <>
+            <span>{swatch({ background: 'var(--now-bg)' })}Money is there</span>
+            <span>{swatch({ background: 'repeating-linear-gradient(135deg,#fff 0 5px,#c9d2d0 5px 6px)' })}Not funded yet</span>
+            <span>{swatch({ outline: '2px solid var(--ink)', outlineOffset: -2 })}Bill falls here</span>
+            <span>{swatch({ outline: '2px solid var(--over)', outlineOffset: -2 })}Bill not covered</span>
+            <span>{swatch({ width: 3, background: 'var(--over)' })}Funded-ahead line, {dayText(runway.fundedUntil)}</span>
+          </>
+        ) : (
+          <span>{swatch({ background: 'var(--plan-bg)' })}Every column is the same averaged amount. Switch to {L.now} to see when money is really needed.</span>
+        )}
+      </div>
+    </section>
+  );
+}
+
+function GroupRows({ name, span, categories, shared }: { name: string; span: number; categories: BudgetCategory[]; shared: Shared }) {
+  return (
+    <>
+      <tr className="group"><td colSpan={span}>{name}</td></tr>
+      {categories.map((c) => <Row key={c.id} c={c} {...shared} />)}
+    </>
+  );
+}
