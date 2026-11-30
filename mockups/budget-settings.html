@@ -79,7 +79,7 @@ function paySection() {
         ? `<span role="alert">Delete ${esc(p.who)}?</span><button type="button" class="btn sm" data-bs="pay-delete" data-i="${i}">Yes, delete</button><button type="button" class="btn ghost sm" data-bs="pay-keep">Keep</button>`
         : `<button type="button" class="btn ghost sm" data-bs="pay-edit" data-i="${i}" aria-label="Edit ${esc(p.who)}">Edit</button><button type="button" class="btn ghost sm" data-bs="pay-ask" data-i="${i}" aria-label="Delete ${esc(p.who)}">Delete</button>`}</span></li>`).join('');
   return `<section aria-labelledby="pay-title" id="pay"><div class="sechead"><h2 id="pay-title" tabindex="-1">Income</h2>
-      <p>Each income stream with its own schedule. Income feeds the Now figures, the weeks until pay and the Plan totals.</p></div>
+      <p>Each pay and when it arrives. Income feeds the Now figures, the weeks until pay and the Plan totals.</p></div>
     ${PAYS.length ? `<ul class="mlist">${list}</ul>` : '<p class="note">No pay set up yet.</p>'}
     ${B.payEdit !== null ? payForm() : `<div class="btnrow" style="margin-top:0"><button type="button" class="btn blue" data-bs="pay-new">Add a pay</button></div>`}</section>`;
 }
@@ -108,7 +108,7 @@ function addLine(label, form, extra = '') {
   return `<form class="addline" data-bsform="${form}" ${extra}><input aria-label="${esc(label)}" placeholder="${esc(label)}"><button type="submit" class="btn ghost">Add</button></form>`;
 }
 function categoriesSection() {
-  const groups = GROUPS.map((g, gi) => `<section class="mgroup" aria-label="Group ${esc(g.name)}">
+  const groups = GROUPS.map((g, gi) => `<div class="mgroup" role="group" aria-label="Group ${esc(g.name)}">
       <div class="mrow head">${C.rename === g.id
         ? `<form class="mname" data-bsform="grp-rename" data-id="${g.id}"><input aria-label="New name for ${esc(g.name)}" value="${esc(g.name)}" id="cat-rename"><button type="submit" class="btn ghost">Save</button></form>`
         : `<span class="mname">${esc(g.name)}</span>`}
@@ -117,7 +117,7 @@ function categoriesSection() {
           <button type="button" class="btn ghost sm" aria-label="Rename group ${esc(g.name)}" data-bs="cat-rename" data-id="${g.id}">Rename</button></span></div>
       <ul>${g.items.map((c, ci) => `<li class="mcat"><ul>${catLine(c, g.items, ci, g.id)}${(c.children || []).map((k, ki) => catLine(k, c.children, ki, g.id, true)).join('')}</ul>
         ${C.addingTo === c.id ? addLine(`New line item in ${c.name}`, 'cat-additem', `data-id="${c.id}"`) : ''}</li>`).join('')}</ul>
-      ${addLine(`New category in ${g.name}`, 'cat-add', `data-id="${g.id}"`)}</section>`).join('');
+      ${addLine(`New category in ${g.name}`, 'cat-add', `data-id="${g.id}"`)}</div>`).join('');
   return `<section aria-labelledby="categories-title" id="categories"><div class="sechead"><h2 id="categories-title" tabindex="-1">Categories</h2>
       <p>The groups and categories money is allocated to. Money goes to a category, or to its line items when it has some. Hidden categories stay in the totals but leave the budget page.</p></div>
     ${C.problem ? `<p class="err" role="alert">${esc(C.problem)}</p>` : ''}
@@ -188,6 +188,7 @@ const FIRST_REPORT = {
     { code: 'possible-bill-or-pay', text: 'Pay: $2,450.00 every 2 weeks, next 2026-12-18. It was not brought across; add it as a bill or pay if you want.' },
     { code: 'loan-without-terms', text: 'Car loan was brought across as a loan with no terms. Enter its rate and repayment.' },
     { code: 'account-left-open', text: 'Old savings is closed in YNAB but its balance is $12.40, so it was left open.' },
+    { code: 'account-payment-category-matched', text: 'Bayside Rewards card payment in YNAB became the payment category of the Bayside Rewards card here.' },
     { code: 'unallocated-below-zero', text: 'In 2025-03, more was allocated than there was money: Unallocated ends at -$85.00.' },
     { code: 'name-cut', text: 'The payee A very long payee name from a card statement that runs… was longer than 100 characters and was cut short.' },
   ],
@@ -211,7 +212,7 @@ const GROUPS_OF_ITEMS = [
   ['Needed to set by hand', c => c === 'needed-not-brought'],
   ['Possible bills and pays', c => c === 'possible-bill-or-pay'],
   ['Accounts to check', c => /^(account|tracking|row-account)-/.test(c) || c === 'loan-without-terms'],
-  ['Categories and allocations', c => c === 'category-not-created' || c === 'allocation-on-category-with-items' || c === 'unallocated-below-zero'],
+  ['Categories and allocations', c => c === 'category-not-created' || c === 'allocation-on-category-with-items' || c === 'allocation-categories-combined' || c === 'unallocated-below-zero'],
   ['Other things to know', () => true],
 ];
 const signed = c => (c < 0 ? '-' : '') + fmt(Math.abs(c));

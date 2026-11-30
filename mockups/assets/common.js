@@ -158,7 +158,8 @@ function setMockViewer(v) { try { localStorage.setItem('mock-viewer', v); } catc
 /* The wordmark. When the name begins with D the mark stands in for that letter; any other name is plain text. */
 function wordmarkHtml(name) {
   if (!/^d/i.test(name)) return esc(name);
-  return `<span class="wm" aria-label="${esc(name)}"><svg class="wm-d" viewBox="12 11 40 42" aria-hidden="true"><rect x="13" y="12" width="9.5" height="40" rx="4.75" fill="currentColor"/><path d="M30 13.5A18.5 18.5 0 0 1 30 50.5" fill="none" stroke="currentColor" stroke-opacity=".6" stroke-width="9.5"/><path d="M30 13.5A18.5 18.5 0 0 1 44.17 43.89" fill="none" stroke="currentColor" stroke-width="9.5"/><circle cx="31" cy="32" r="5" fill="currentColor"/></svg><span aria-hidden="true">${esc(name.slice(1))}</span></span>`;
+  /* As the client draws it: the mark and the rest of the name are hidden from screen readers, which read the whole name. */
+  return `<span class="wm"><svg class="wm-d" viewBox="12 11 40 42" aria-hidden="true"><rect x="13" y="12" width="9.5" height="40" rx="4.75" fill="currentColor"/><path d="M30 13.5A18.5 18.5 0 0 1 30 50.5" fill="none" stroke="currentColor" stroke-opacity=".6" stroke-width="9.5"/><path d="M30 13.5A18.5 18.5 0 0 1 44.17 43.89" fill="none" stroke="currentColor" stroke-width="9.5"/><circle cx="31" cy="32" r="5" fill="currentColor"/></svg><span aria-hidden="true">${esc(name.slice(1))}</span><span class="sr-only">${esc(name)}</span></span>`;
 }
 
 /* ---------- shared chrome ---------- */
@@ -225,16 +226,20 @@ function groupTwist(g) {
 const ACCT_GROUPS = [['cash', 'Cash'], ['credit', 'Credit cards'], ['loan', 'Loans'], ['tracking', 'Tracking'], ['closed', 'Closed']];
 const acctOpen = { cash: true, credit: true, loan: true, tracking: true, closed: false };
 const PENCIL = '<svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true"><path d="M3 13l.6-2.9L11 2.7l2.3 2.3-7.4 7.4L3 13z" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/></svg>';
-/* A small dot beside an account with transactions waiting for the person. A collapsed group shows it on its heading. */
+/* A small dot beside an account with transactions waiting for the person. A collapsed group shows it on its heading.
+   The dot is not read itself: its words are the link's or heading's description, so their names stay just the name. */
 const attText = n => `${n} transaction${n === 1 ? '' : 's'} to approve or categorise`;
-const attDot = label => `<span class="att" role="img" aria-label="${label}" title="${label}"></span>`;
+const GROUP_ATT = 'Holds transactions to approve or categorise';
+const attDot = label => `<span class="att" aria-hidden="true" title="${label}"></span>`;
+const attNote = (id, label) => `<span id="${id}" class="sr-only">${label}</span>`;
 function accountsHtml(activeId) {
   const groups = ACCT_GROUPS.map(([g, label]) => {
     const list = ACCOUNTS.filter(a => g === 'closed' ? a.closed : !a.closed && a.group === g);
     if (!list.length) return '';
     const total = list.reduce((t, a) => t + a.balance, 0), open = acctOpen[g];
-    return `<button class="grp" data-grp="${g}" aria-expanded="${open}"><span>${open ? '▾' : '▸'} ${label}${!open && list.some(a => a.attention) ? attDot('Holds transactions to approve or categorise') : ''}</span>${g === 'closed' ? '' : `<b class="${total < 0 ? 'neg' : ''}">${fmt(total)}</b>`}</button>` +
-      (open ? list.map(a => `<div class="acct${a.id === activeId ? ' on' : ''}"><a href="register.html"><span class="nm">${esc(a.name)}</span>${a.attention ? attDot(attText(a.attention)) : ''}</a>
+    const waits = !open && list.some(a => a.attention);
+    return `<button class="grp" data-grp="${g}" aria-expanded="${open}"${waits ? ` aria-describedby="att-g-${g}"` : ''}><span>${open ? '▾' : '▸'} ${label}${waits ? attDot(GROUP_ATT) : ''}</span>${g === 'closed' ? '' : `<b class="${total < 0 ? 'neg' : ''}">${fmt(total)}</b>`}</button>${waits ? attNote(`att-g-${g}`, GROUP_ATT) : ''}` +
+      (open ? list.map(a => `<div class="acct${a.id === activeId ? ' on' : ''}"><a href="register.html"${a.attention ? ` aria-describedby="att-a-${a.id}"` : ''}><span class="nm">${esc(a.name)}</span>${a.attention ? attDot(attText(a.attention)) : ''}</a>${a.attention ? attNote(`att-a-${a.id}`, attText(a.attention)) : ''}
         <button class="pen" data-acct-edit="${a.id}" aria-label="Edit ${esc(a.name)}">${PENCIL}</button><b class="${a.balance < 0 ? 'neg' : ''}">${fmt(a.balance)}</b></div>`).join('') : '');
   }).join('');
   return `<div class="acct-list">${budgetMenuHtml('side')}<h2>Accounts</h2>${groups}<button class="btn ghost addacct" data-acct-add="1">+ Add account</button></div>`;

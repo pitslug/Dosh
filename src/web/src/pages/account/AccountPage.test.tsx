@@ -36,11 +36,22 @@ const todoBanner = async () => {
 const registerRows = () => [...document.querySelectorAll('table tbody tr')].map((r) => r.textContent ?? '');
 
 beforeEach(() => { sessionStorage.clear(); server.api = createFixtureApi({ signedIn: true }); });
+
+/**
+ * A transfer from a cash account to a loan with no category. The server refuses that shape from hand entry; it arrives
+ * only from an import, as a row brought across with no category, so the invented server is seeded with it that way.
+ */
+const withImportedLoanTransfer = () => {
+  server.api = createFixtureApi({
+    signedIn: true,
+    importedTransfers: [{ budgetId: FIXTURE_BUDGET_ID, accountId: 'bills', transferAccountId: 'mortgage', date: '2026-12-10', amountCents: -40000 }],
+  });
+};
 afterEach(() => { cleanup(); localStorage.clear(); });
 
 describe('the register\'s to-do banner and filter', () => {
   it('count and show a transfer with a loan that the server says needs a category, on the cash side', async () => {
-    await server.api.forBudget(FIXTURE_BUDGET_ID).createTransaction({ accountId: 'bills', date: '2026-12-10', amountCents: -40000, transferAccountId: 'mortgage' });
+    withImportedLoanTransfer();
     open(`/b/${FIXTURE_BUDGET_ID}/accounts/bills`);
 
     const todo = await todoBanner();
@@ -52,11 +63,10 @@ describe('the register\'s to-do banner and filter', () => {
   });
 
   it('count the same transfer on the loan side, matching the side panel dot', async () => {
-    await server.api.forBudget(FIXTURE_BUDGET_ID).createTransaction({ accountId: 'bills', date: '2026-12-10', amountCents: -40000, transferAccountId: 'mortgage' });
+    withImportedLoanTransfer();
     open(`/b/${FIXTURE_BUDGET_ID}/accounts/mortgage`);
 
     expect((await todoBanner()).textContent).toContain('1 to categorise');
-    const loanLink = await screen.findByRole('link', { name: /^Home loan/ });
-    expect(within(loanLink).getByRole('img').getAttribute('title')).toBe('1 transaction to approve or categorise');
+    expect(await screen.findByRole('link', { name: 'Home loan', description: '1 transaction to approve or categorise' })).toBeTruthy();
   });
 });

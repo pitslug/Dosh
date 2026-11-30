@@ -93,7 +93,8 @@ function GroupBlock({ group, groups, index, run, b }: { group: CategoryGroup; gr
     for (const c of reorderChanges(groups, index, dir)) await b.updateCategoryGroup(c.id, { sortOrder: c.sortOrder });
   }, `${group.name} moved`);
   return (
-    <section className="mgroup" aria-label={`${L.group} ${group.name}`}>
+    // A group of controls, not a landmark: the page's landmarks are its own sections.
+    <div className="mgroup" role="group" aria-label={`${L.group} ${group.name}`}>
       <div className="mrow head">
         <NameCell name={group.name} renaming={renaming} onCancel={() => setRenaming(false)}
           onRename={(name) => void run(() => b.updateCategoryGroup(group.id, { name }), `Renamed to ${name}`).then((ok) => ok && setRenaming(false))} />
@@ -118,7 +119,7 @@ function GroupBlock({ group, groups, index, run, b }: { group: CategoryGroup; gr
         ))}
       </ul>
       <AddInline label={`New category in ${group.name}`} onAdd={(name) => run(() => b.createCategory({ groupId: group.id, name }), `${name} added`)} />
-    </section>
+    </div>
   );
 }
 

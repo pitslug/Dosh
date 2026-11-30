@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  aboutDollars, canAllocate, fundingChoices, fundMessage, isLoansOwnSchedule, leaves, loanNeedWarnings, nextPay, scheduleText, shareOfPay, splitRepayment, uncategorisedSpend, underfundedSummary, visibleGroups,
+  aboutDollars, canAllocate, emptyReason, fundingChoices, fundMessage, isLoansOwnSchedule, leaves, loanNeedWarnings, nextPay, scheduleText, shareOfPay, splitRepayment, uncategorisedSpend, underfundedSummary, visibleGroups,
 } from './logic';
 import type { BudgetCategory, BudgetGroup, Figures, ScheduledItem } from '../api/types';
 
@@ -203,5 +203,18 @@ describe('fundingChoices without a need or with money carried in', () => {
   it('never takes an allocation below zero when money was carried in', () => {
     const { takeBack } = fundingChoices(cat('g', { funding, figures: fig({ allocatedCents: 4000, availableCents: 30000 }) }));
     expect(takeBack.find((o) => o.key === 'left')).toMatchObject({ showCents: 4000, setTo: 0 });
+  });
+});
+
+describe('why the budget page has no categories to show', () => {
+  it('is no groups when the budget has none', () => expect(emptyReason([])).toBe('noGroups'));
+  it('is no categories when there are groups but none holds a category', () => {
+    expect(emptyReason([group('a', []), group('b', [])])).toBe('noCategories');
+  });
+  it('is all hidden when categories exist but every one is hidden', () => {
+    expect(emptyReason([group('a', [cat('x', { isHidden: true })]), group('b', [])])).toBe('allHidden');
+  });
+  it('is nothing while any category shows, even beside an empty group', () => {
+    expect(emptyReason([group('a', []), group('b', [cat('x', { isHidden: true }), cat('y')])])).toBeNull();
   });
 });
