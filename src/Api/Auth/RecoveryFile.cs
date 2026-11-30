@@ -93,19 +93,40 @@ public sealed class RecoveryFile(IOptions<AuthSettings> environment, AppDbContex
 }
 
 /// <summary>
-/// At start-up, after the database is ready and before requests are served: applies the recovery file, loads
-/// the effective sign-in settings and registers the OIDC scheme if it is configured.
+/// At start-up, after the database is ready and before requests are served: resolves the forwarded-headers options (so
+/// a malformed <c>TRUSTED_PROXIES</c> stops start-up), applies the recovery file, loads the effective sign-in settings,
+/// stops start-up if they leave no way to sign in, and registers the OIDC scheme if it is configured. Each refusal
+/// writes a fixed Error event naming the setting before it throws, since an exception's message never reaches the log.
 /// </summary>
-public sealed class SignInStartup(IServiceScopeFactory scopes, SignInSettingsService settings, OidcSchemeManager schemes) : IHostedService
+public sealed class SignInStartup(IServiceScopeFactory scopes, SignInSettingsService settings, OidcSchemeManager schemes,
+    IOptions<Microsoft.AspNetCore.Builder.ForwardedHeadersOptions> forwarded, ILoggerFactory loggers) : IHostedService
 {
     public async Task StartAsync(CancellationToken cancellationToken)
     {
+        var logger = loggers.CreateLogger(Logging.StartupSummary.Category);
+        try
+        {
+            _ = forwarded.Value;
+        }
+        catch (TrustedProxiesException)
+        {
+            Logging.AppEvents.TrustedProxiesMalformed(logger);
+            throw;
+        }
+
         await using (var scope = scopes.CreateAsyncScope())
         {
             var outcome = await scope.ServiceProvider.GetRequiredService<RecoveryFile>().ApplyAsync(cancellationToken);
             if (outcome == RecoveryFile.Outcome.Applied) settings.ForcePasswordSignInForThisRun();
         }
-        schemes.Apply(settings.Reload());
+        var current = settings.Reload();
+        // Single sign-on counts when the issuer and client id are set, even if a stored secret cannot be read.
+        if (!current.PasswordEnabled.Value && !current.OidcEnabled)
+        {
+            Logging.AppEvents.NoWayToSignIn(logger);
+            throw new InvalidOperationException("No way to sign in: password sign-in is off and single sign-on is not set up.");
+        }
+        schemes.Apply(current);
     }
 
     public Task StopAsync(CancellationToken cancellationToken) => Task.CompletedTask;

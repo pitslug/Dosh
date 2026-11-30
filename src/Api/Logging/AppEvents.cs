@@ -31,6 +31,32 @@ public static partial class AppEvents
     [LoggerMessage(Level = LogLevel.Information, Message = "First administrator created by set-up {UserId}")]
     public static partial void FirstAdminCreated(ILogger logger, Guid userId);
 
+    // Sign-in hardening (docs/SPEC.md 4.1d): ids, counts, a client address or a type name only.
+
+    [LoggerMessage(Level = LogLevel.Information, Message = "Signed out everywhere {UserId} {RowsRemoved}")]
+    public static partial void SignedOutEverywhere(ILogger logger, Guid userId, int rowsRemoved);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Session rows not removed {FailureType} {Ids}")]
+    public static partial void SessionRemovalFailed(ILogger logger, string failureType, int ids);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Forwarded headers ignored from an address that is not a trusted proxy {Address}")]
+    public static partial void ForwardedHeadersIgnored(ILogger logger, string address);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "The sign-in keys can be read by other users of this system {KeysDirectory}")]
+    public static partial void KeysNotOwnerOnly(ILogger logger, string keysDirectory);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Sign-in settings could not be reloaded {FailureType}")]
+    public static partial void SettingsReloadFailed(ILogger logger, string failureType);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Provider test throttled {By}")]
+    public static partial void ProviderTestThrottled(ILogger logger, Guid? by);
+
+    [LoggerMessage(Level = LogLevel.Error, Message = "No way to sign in: password sign-in is off and single sign-on is not set up. Set AUTH_PASSWORD_ENABLED=true, or finish setting up single sign-on, and restart.")]
+    public static partial void NoWayToSignIn(ILogger logger);
+
+    [LoggerMessage(Level = LogLevel.Error, Message = "TRUSTED_PROXIES has an entry that is neither an address nor a CIDR range; start-up stopped")]
+    public static partial void TrustedProxiesMalformed(ILogger logger);
+
     // People and who may see which budget.
 
     [LoggerMessage(Level = LogLevel.Information, Message = "Person created {UserId} {Admin} {By}")]

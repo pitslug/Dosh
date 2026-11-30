@@ -10,8 +10,10 @@ namespace Budgeting.Api.Logging;
 
 /// <summary>
 /// A few information lines once the app has started (docs/SPEC.md 6.1): name and version, the database (provider, host,
-/// port and name; never a user or password), migrations applied at this start, the data directory and whether the
-/// sign-in keys are kept there, which sign-in methods are on (single sign-on by its issuer's host only), and the port.
+/// port and name; never a user or password), migrations applied at this start, the data directory, whether the sign-in
+/// keys are kept there and whether their files are owner-only, which sign-in methods are on (single sign-on by its
+/// issuer's host only), the trusted proxies and where they came from, and the port. Warnings follow for an unset
+/// <c>TRUSTED_PROXIES</c> and a stored client secret that cannot be read (docs/SPEC.md 4.1d).
 /// Written when the host has started, so the sign-in settings are the ones in force.
 /// </summary>
 public static partial class StartupSummary
@@ -68,8 +70,14 @@ public static partial class StartupSummary
         var signIn = services.GetRequiredService<SignInSettingsService>().Current;
         var issuerHost = signIn.OidcEnabled && Uri.TryCreate(signIn.Issuer.Value, UriKind.Absolute, out var issuer) ? issuer.Host : null;
         SignInMethods(logger, OnOff(signIn.PasswordEnabled.Value), OnOff(signIn.OidcEnabled), issuerHost);
+        if (signIn.SecretUnreadable) SecretUnreadable(logger);
 
-        DataDirectory(logger, environment.DataDir, services.GetRequiredService<KeyStorageStatus>().KeysInDataDir ? "yes" : "no");
+        var keys = services.GetRequiredService<KeyStorageStatus>();
+        DataDirectory(logger, environment.DataDir, keys.KeysInDataDir ? "yes" : "no", services.GetRequiredService<KeyStorageState>().KeyFilesOwnerOnly);
+
+        var forwarded = services.GetRequiredService<IOptions<Microsoft.AspNetCore.Builder.ForwardedHeadersOptions>>().Value;
+        TrustedProxies(logger, ForwardedHeadersSetup.Describe(forwarded), environment.TrustedProxiesFromSetting ? "setting" : "default");
+        if (!environment.TrustedProxiesFromSetting) TrustedProxiesUnset(logger);
 
         var addresses = services.GetService<IServer>()?.Features.Get<IServerAddressesFeature>()?.Addresses;
         var ports = addresses?.Select(a => Uri.TryCreate(a.Replace("*", "host", StringComparison.Ordinal).Replace("+", "host", StringComparison.Ordinal), UriKind.Absolute, out var u) ? u.Port.ToString(System.Globalization.CultureInfo.InvariantCulture) : null)
@@ -91,8 +99,17 @@ public static partial class StartupSummary
     [LoggerMessage(Level = LogLevel.Information, Message = "Sign-in methods {Password} {SingleSignOn} {IssuerHost}")]
     private static partial void SignInMethods(ILogger logger, string password, string singleSignOn, string? issuerHost);
 
-    [LoggerMessage(Level = LogLevel.Information, Message = "Data directory {DataDir} {SignInKeysKept}")]
-    private static partial void DataDirectory(ILogger logger, string dataDir, string signInKeysKept);
+    [LoggerMessage(Level = LogLevel.Information, Message = "Data directory {DataDir} {SignInKeysKept} {KeyFilesOwnerOnly}")]
+    private static partial void DataDirectory(ILogger logger, string dataDir, string signInKeysKept, string keyFilesOwnerOnly);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "The stored single sign-on client secret cannot be read and must be entered again in Settings.")]
+    private static partial void SecretUnreadable(ILogger logger);
+
+    [LoggerMessage(Level = LogLevel.Information, Message = "Trusted proxies {Networks} {Source}")]
+    private static partial void TrustedProxies(ILogger logger, string networks, string source);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "TRUSTED_PROXIES is not set, so any private address is believed; set TRUSTED_PROXIES to your proxy's fixed address.")]
+    private static partial void TrustedProxiesUnset(ILogger logger);
 
     [LoggerMessage(Level = LogLevel.Information, Message = "Listening {Ports}")]
     private static partial void Listening(ILogger logger, string ports);

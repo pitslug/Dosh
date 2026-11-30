@@ -1,5 +1,8 @@
 using System.Globalization;
 using System.Security.Claims;
+using Budgeting.Api.Data;
+using Budgeting.Api.Logging;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.OpenIdConnect;
 using Microsoft.IdentityModel.Protocols.OpenIdConnect;
@@ -27,7 +30,30 @@ public static class OidcSetup
     public const string ErrorSessionMismatch = "oidc_session_mismatch";
     public const string ErrorReauthMismatch = "oidc_reauth_mismatch";
     public const string ErrorReauthNotFresh = "oidc_reauth_not_fresh";
+    public const string ErrorNeedsHttps = "oidc_needs_https";
     public const string ErrorInviteInvalid = "invite_invalid";
+
+    /// <summary>The words for <see cref="ErrorNeedsHttps"/>, everywhere they are shown (docs/SPEC.md 4.1d).</summary>
+    public const string NeedsHttpsDetail =
+        "Single sign-on needs HTTPS. Open this site at its https address; if it is behind a reverse proxy, add the proxy to TRUSTED_PROXIES.";
+
+    /// <summary>
+    /// True when a round trip must not start: the request is plain HTTP (after forwarded headers) and its host is neither
+    /// <c>localhost</c> nor a loopback address. The host comes from the client; this is a message, not a guard, since a
+    /// forged host only starts a round trip whose return address the provider refuses.
+    /// </summary>
+    public static bool NeedsHttps(HttpRequest request)
+    {
+        if (request.IsHttps) return false;
+        var host = request.Host.Host.Trim('[', ']');
+        if (string.Equals(host, "localhost", StringComparison.OrdinalIgnoreCase)) return false;
+        return !(System.Net.IPAddress.TryParse(host, out var address) && System.Net.IPAddress.IsLoopback(address));
+    }
+
+    /// <summary>The 409 a JSON start answers over plain HTTP. The web client shows its detail.</summary>
+    public static IResult NeedsHttpsProblem() =>
+        Results.Problem(title: "Single sign-on needs HTTPS", detail: NeedsHttpsDetail, statusCode: StatusCodes.Status409Conflict,
+            extensions: new Dictionary<string, object?> { ["code"] = ErrorNeedsHttps });
     public const string ErrorInviteUsernameTaken = "invite_username_taken";
 
     public static string ErrorCodeFor(OidcRefusal refusal) => refusal switch
@@ -53,6 +79,11 @@ public static class OidcSetup
         _ => OidcFlow.ReturnWithError(returnUrl, code),
     };
 
+    /// <summary>The most the handler reads from the provider in one response. The issuer test call has its own, smaller cap.</summary>
+    public const int BackchannelMaxBytes = 256 * 1024;
+
+    public static readonly TimeSpan BackchannelTimeout = TimeSpan.FromSeconds(10);
+
     public static void Configure(OpenIdConnectOptions options, SignInSnapshot settings, OidcHttpHandlerFactory handlers)
     {
         options.Authority = settings.Issuer.Value;
@@ -69,8 +100,14 @@ public static class OidcSetup
         options.MapInboundClaims = false;                 // keep the standard claim names ("sub", "name", ...)
         options.GetClaimsFromUserInfoEndpoint = false;
         options.RequireHttpsMetadata = !OutboundHttp.IsLoopbackHttp(settings.Issuer.Value);
-        options.BackchannelHttpHandler = handlers.Create();
-        options.BackchannelTimeout = TimeSpan.FromSeconds(10);
+        // The back channel (discovery, key set, token endpoint) is built here, so the framework does not build its own
+        // with a 10 MB cap: a larger response than BackchannelMaxBytes fails the fetch (docs/SPEC.md 4.1d).
+        options.Backchannel = new HttpClient(handlers.Create(), disposeHandler: false)
+        {
+            Timeout = BackchannelTimeout,
+            MaxResponseContentBufferSize = BackchannelMaxBytes,
+        };
+        options.BackchannelTimeout = BackchannelTimeout;
 
         options.Scope.Clear();
         foreach (var scope in settings.Scopes.Value.Split([' ', ','], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
@@ -122,9 +159,18 @@ public static class OidcSetup
             return;
         }
 
+        // A save may have committed a new version that this snapshot does not have yet (its reload not run, or failed).
+        // The stored version must equal both the round trip's and the snapshot's; a stale snapshot is reloaded.
+        var stored = await StoredSettingsVersionAsync(services.GetRequiredService<AppDbContext>(), ct);
+        if (!OidcFlow.IsCurrentVersion(context.Properties, stored) || stored != settings.Version)
+        {
+            Refuse(context, mode, returnUrl, OidcRefusal.SettingsChanged);
+            if (stored != settings.Version) ReloadSettings(services);
+            return;
+        }
+
         var token = context.SecurityToken;
-        if (string.IsNullOrEmpty(token?.Subject) || !string.Equals(token.Issuer, settings.Issuer.Value, StringComparison.Ordinal)
-            || !OidcFlow.IsCurrentVersion(context.Properties, settings.Version))
+        if (string.IsNullOrEmpty(token?.Subject) || !string.Equals(token.Issuer, settings.Issuer.Value, StringComparison.Ordinal))
         {
             Refuse(context, mode, returnUrl, OidcRefusal.Failed);
             return;
@@ -139,20 +185,30 @@ public static class OidcSetup
         {
             case OidcFlowMode.Link:
             {
-                var current = OidcFlow.FromPrincipal((await context.HttpContext.AuthenticateAsync(AuthNames.CookieScheme)).Principal);
+                // Linking re-issues the browser's current session: the same session id, no new row. The ids of the
+                // person's other rows are read before the link's stamp save and removed after it.
+                var cookie = (await context.HttpContext.AuthenticateAsync(AuthNames.CookieScheme)).Principal;
+                var current = OidcFlow.FromPrincipal(cookie);
+                var sessionId = AuthPrincipal.SessionId(cookie);
+                if (current is null || sessionId is null) { Refuse(context, mode, returnUrl, OidcRefusal.SessionMismatch); return; }
+                var others = await SessionStore.IdsOfAsync(services.GetRequiredService<AppDbContext>(), current.UserId, sessionId, ct);
                 var result = await services.GetRequiredService<OidcLinkService>()
                     .LinkAsync(new OidcLinkAttempt(OidcFlow.StartedBy(context.Properties), current, identity), ct);
                 if (result.User is null) { Refuse(context, mode, returnUrl, result.Refusal!.Value); return; }
-                principal = AuthPrincipal.Create(result.User);
+                principal = AuthPrincipal.Create(result.User, sessionId);
+                await services.GetRequiredService<SessionStore>().RemoveAsync(others);
                 break;
             }
             case OidcFlowMode.Reauth:
             {
-                var current = OidcFlow.FromPrincipal((await context.HttpContext.AuthenticateAsync(AuthNames.CookieScheme)).Principal);
+                var cookie = (await context.HttpContext.AuthenticateAsync(AuthNames.CookieScheme)).Principal;
+                var current = OidcFlow.FromPrincipal(cookie);
+                var sessionId = AuthPrincipal.SessionId(cookie);
+                if (current is null || sessionId is null) { Refuse(context, mode, returnUrl, OidcRefusal.SessionMismatch); return; }
                 var result = await services.GetRequiredService<OidcReauthService>()
                     .ConfirmAsync(new OidcReauthAttempt(OidcFlow.StartedBy(context.Properties), current, identity, AuthTime(token)), ct);
                 if (result.User is null) { Refuse(context, mode, returnUrl, result.Refusal!.Value); return; }
-                principal = AuthPrincipal.Create(result.User, result.ReauthAt);
+                principal = AuthPrincipal.Create(result.User, sessionId, result.ReauthAt);
                 break;
             }
             case OidcFlowMode.Join:
@@ -172,14 +228,14 @@ public static class OidcSetup
                     Refuse(context, mode, returnUrl, refusal);
                     return;
                 }
-                principal = AuthPrincipal.Create(result.User);
+                principal = AuthPrincipal.Create(result.User, result.SessionId);
                 break;
             }
             default:
             {
                 var result = await services.GetRequiredService<OidcAccountService>().ResolveAsync(identity, ct);
                 if (result.User is null) { Refuse(context, mode, returnUrl, result.Refusal ?? OidcRefusal.NoAccount); return; }
-                principal = AuthPrincipal.Create(result.User);
+                principal = AuthPrincipal.Create(result.User, result.SessionId);
                 break;
             }
         }
@@ -187,6 +243,26 @@ public static class OidcSetup
         context.Principal = principal;
         context.Properties ??= new AuthenticationProperties();
         context.Properties.IsPersistent = true;
+    }
+
+    /// <summary>The settings version as stored, read with no tracking. A missing row is version 0.</summary>
+    private static async Task<int> StoredSettingsVersionAsync(AppDbContext db, CancellationToken ct)
+    {
+        var value = await db.Set<Setting>().AsNoTracking().Where(s => s.Key == AuthSettingKeys.SettingsVersion).Select(s => s.Value).SingleOrDefaultAsync(ct);
+        return int.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out var version) ? version : 0;
+    }
+
+    /// <summary>Swaps in the settings in force and re-applies the scheme, as a save does. A failure is logged by type; the refusal stands.</summary>
+    private static void ReloadSettings(IServiceProvider services)
+    {
+        try
+        {
+            services.GetRequiredService<OidcSchemeManager>().Apply(services.GetRequiredService<SignInSettingsService>().Reload());
+        }
+        catch (Exception ex)
+        {
+            AppEvents.SettingsReloadFailed(services.GetRequiredService<ILoggerFactory>().CreateLogger(AppEvents.SignInCategory), ex.GetType().Name);
+        }
     }
 
     /// <summary>The validated token's <c>auth_time</c> (when the person last actually signed in at the provider), if it has one.</summary>

@@ -32,6 +32,7 @@ public static class OidcLinkEndpoints
     {
         var current = settings.Current;
         if (!current.OidcEnabled) return AuthEndpoints.OidcNotSetUp();
+        if (OidcSetup.NeedsHttps(http.Request)) return OidcSetup.NeedsHttpsProblem();
         var (session, user) = await SignedInAsync(http, db, ct);
         if (session is null || user is null) return Results.Unauthorized();
         if (current.HasCurrentLink(user))
@@ -51,6 +52,8 @@ public static class OidcLinkEndpoints
     {
         var current = settings.Current;
         if (!current.OidcEnabled) return AuthEndpoints.OidcNotSetUp();
+        // Back to where it came from, never /login: the person is signed in.
+        if (OidcSetup.NeedsHttps(http.Request)) return Results.Redirect(OidcSetup.FailureTarget(OidcFlowMode.Reauth, returnUrl ?? "/", OidcSetup.ErrorNeedsHttps));
         var (session, user) = await SignedInAsync(http, db, ct);
         if (session is null || user is null) return Results.Unauthorized();
         if (!current.HasCurrentLink(user))
@@ -61,7 +64,7 @@ public static class OidcLinkEndpoints
 
     /// <summary>Removes the signed-in user's link, unless that would leave them unable to sign in.</summary>
     private static async Task<IResult> UnlinkAsync(UnlinkRequest body, HttpContext http, SignInSettingsService settings, AppDbContext db,
-        FreshSignIn fresh, ILogger<OidcLinkService> logger, CancellationToken ct)
+        FreshSignIn fresh, SessionStore sessions, ILogger<OidcLinkService> logger, CancellationToken ct)
     {
         var (session, user) = await SignedInAsync(http, db, ct);
         if (session is null || user is null) return Results.Unauthorized();
@@ -75,11 +78,12 @@ public static class OidcLinkEndpoints
 
         if (await fresh.RequireAsync(http, user, current, body.CurrentPassword, ct) is { } refused) return refused;
 
+        var others = await AuthEndpoints.OtherSessionIdsAsync(http, db, user.Id, ct); // read before the stamp save
         user.OidcIssuer = null;
         user.OidcSubject = null;
         user.EndAllSessions();
         await db.SaveChangesAsync(ct);
-        await AuthEndpoints.SignInAsync(http, user); // this browser stays signed in; every other session ends
+        await AuthEndpoints.ReissueAsync(http, user, sessions, others); // this browser stays signed in; every other session ends
         logger.LogInformation("User {UserId} disconnected their account from single sign-on.", user.Id);
         return Results.NoContent();
     }

@@ -31,6 +31,8 @@ export interface Api {
   setup(body: SetupRequest): Promise<void>;
   login(body: LoginRequest): Promise<void>;
   logout(): Promise<void>;
+  /** POST /auth/logout/everywhere: ends every session of the signed-in person, this one included (SPEC 4.1d). */
+  logoutEverywhere(): Promise<void>;
   /** The session check on load. Rejects with a 401 ApiError when signed out, without redirecting. */
   getMe(): Promise<Me>;
   /** GET /auth/oidc/start is a browser redirect, so this returns its URL rather than fetching it. */

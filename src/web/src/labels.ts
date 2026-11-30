@@ -179,7 +179,7 @@ export const PRIORITY_LINE = {
 } as const;
 export const FUND_TOOLTIP = 'Tops up underfunded categories from Unallocated, most critical first.';
 
-/** Messages for the codes the server puts on /login?error= when single sign-on is refused (SPEC 4.1). */
+/** Messages for the codes the server puts on /login?error= when single sign-on is refused (SPEC 4.1, 4.1d). */
 export const SIGN_IN_ERROR: Record<string, string> = {
   oidc_no_account: 'Your single sign-on identity has no account here. Ask the administrator to add you.',
   oidc_disabled: 'Your account here has been turned off. Ask the administrator.',
@@ -190,6 +190,7 @@ export const SIGN_IN_ERROR: Record<string, string> = {
   oidc_session_mismatch: 'You were signed in as someone else when single sign-on finished, so nothing was connected. Sign in again and try once more.',
   oidc_reauth_mismatch: 'Single sign-on confirmed a different identity from the one connected to your account. Nothing was changed.',
   oidc_reauth_not_fresh: 'The provider did not ask you to sign in again, so it could not confirm it was you. Try again.',
+  oidc_needs_https: 'Single sign-on needs HTTPS. Open this site at its https address; if it is behind a reverse proxy, add the proxy to TRUSTED_PROXIES.',
   // An invite accepted through single sign-on (SPEC 4.1b) comes back to /join?error=<code>.
   invite_invalid: 'This invite link is not valid. Ask for a new one.',
   invite_username_taken: 'Someone took that username while you were signing in. Your invite still works: choose another username.',

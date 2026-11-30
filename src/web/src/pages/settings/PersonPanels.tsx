@@ -1,4 +1,4 @@
-import { useState, type FormEvent, type ReactNode } from 'react';
+import { useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useQueryClient } from '@tanstack/react-query';
 import { api, ApiError } from '../../api';
@@ -166,6 +166,9 @@ export function SelfPanel({ me, users, go }: { me: Me; users: UserSummary[] | un
   const [f, setF] = useState({ current: '', next: '', again: '' });
   const [pwProblem, setPwProblem] = useState('');
   const [ssoAction, setSsoAction] = useState<'connect' | 'disconnect'>('connect');
+  const [leaving, setLeaving] = useState(false);
+  const leavingNow = useRef(false); // a second click before the re-render still sees it
+  const navigate = useNavigate();
   const asUser = users?.find((u) => u.id === me.id);
   // A member's GET /budgets is exactly the budgets they have been given.
   const { data: visible } = useBudgets();
@@ -231,6 +234,28 @@ export function SelfPanel({ me, users, go }: { me: Me; users: UserSummary[] | un
       // A member sees only the budgets given to them: drop what was read as an administrator.
       void ownBudgetsChanged();
     });
+  }
+
+  /**
+   * Ends every session of yours, this one included (SPEC 4.1d). Afterwards it does what Sign out does after its request:
+   * a 401 means this browser was already signed out, so it goes to the sign-in page all the same.
+   */
+  async function signOutEverywhere() {
+    if (leavingNow.current) return;
+    leavingNow.current = true;
+    setLeaving(true);
+    try {
+      await api.logoutEverywhere();
+    } catch (e) {
+      if (!(e instanceof ApiError && e.status === 401)) {
+        leavingNow.current = false;
+        setLeaving(false);
+        toast('Could not reach the server to sign out everywhere. You may still be signed in.');
+        return;
+      }
+    }
+    qc.clear();
+    navigate(SIGN_IN_PATH, { replace: true });
   }
 
   // Explained, not enforced: the server refuses a disconnect that would leave no way in, and its words are shown.
@@ -329,6 +354,10 @@ export function SelfPanel({ me, users, go }: { me: Me; users: UserSummary[] | un
           <FreshProof fresh={role.fresh} idPrefix="self-admin" section="people" onRetry={() => void role.retry()} onCancel={role.drop} />
         </Row>
       )}
+      <Row label="Sessions">
+        <div className="btnrow"><button type="button" className="btn ghost sm" aria-disabled={leaving || undefined} onClick={() => void signOutEverywhere()}>Sign out everywhere</button></div>
+        <small>Signs you out on every device, this one included.</small>
+      </Row>
     </>
   );
 }
