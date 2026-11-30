@@ -52,7 +52,7 @@ Dosh may be used by other people, so sign-in is not tied to one identity provide
 - The owner will sign in through OIDC using his own Pocket-ID instance. That is his deployment choice, not a product dependency.
 - An instance can enable either method or both. An admin can disable password sign-in once OIDC is working.
 - Users and OIDC are set up in the app's admin settings, not only in the container's environment (owner, 30 November 2026). A person is linked to single sign-on by signing in and connecting their own account; nothing matches on username or email.
-- One instance serves one household: a small number of users sharing one budget.
+- One instance serves one household: a small number of users. It can hold several budgets (owner, 30 November 2026): for example one imported from YNAB, one for testing and later a clean start. Each budget is completely separate. An admin sees every budget and chooses, on each person's row in People, which budgets that person can see; a budget someone cannot see behaves as if it did not exist. Only an admin creates, renames or deletes a budget, and deleting one needs its name typed and a fresh sign-in. The rules are in `docs/SPEC.md` 4.10.
 
 **Settings page and invites (owner, 30 November 2026).** Settings is a page with three sections: Budget, People and Single sign-on. People is a table (name, role, password, single sign-on, last signed in, status); selecting a row opens that person in a side panel, and a member sees only their own account. A person is added by a one-time invite link that lasts seven days; they choose a username and sign in with single sign-on or set a password. Anyone can change their own display name, and their own password with their current one. Single sign-on is set up in four guided steps. The rules are in `docs/SPEC.md` 4.1b.
 
@@ -92,7 +92,7 @@ Decided with the owner, 30 November 2026, from the mock-up:
 - **Adding an account** asks for a name, a kind, and an opening figure with an "as at" date. For budget accounts the opening figure is saved as a starting transaction, so the no-stored-balance invariant holds. For tracking accounts it is the first entry in the valuation series (section 10).
 - A credit card or loan creates its system-owned payment category when the account is added. A loan also captures rate, repayment amount, how often, next repayment date and an optional linked offset account. Changing the rate adds to the rate history from a given date; it never rewrites earlier repayments.
 - **Editing.** The name and loan terms can change. The kind cannot change once the account has transactions. The balance is not editable; the fix for a wrong balance is to reconcile.
-- **Closing, not deleting.** An account with history is closed and hidden, never deleted. It can only be closed at a zero balance and can be reopened.
+- **Closing, not deleting.** An account with history is closed and hidden, never deleted (deleting its whole budget is the one exception, `docs/SPEC.md` 4.10). It can only be closed at a zero balance and can be reopened.
 
 ### 5.2 Transactions
 
@@ -357,7 +357,12 @@ Things that must never be broken. Carry these into AGENTS.md.
 - Balances are derived from transactions. Nothing stores an editable balance.
 - All transaction creation from outside the UI goes through the ingest API.
 - Ingest is idempotent on `import_id`.
-- Reconciled transactions are not changed without an explicit unlock.
+- Reconciled transactions are not changed without an explicit unlock. Deleting a whole budget is the one exception (`docs/SPEC.md` 4.10).
+- Budget data is read and written only inside one budget: every query is confined by the current-budget filter, which returns nothing when no budget is set, and every id taken from a request is loaded through that filter before it is used or stored. (An instance holds several budgets and people see only the ones an admin gave them, `docs/SPEC.md` 4.10.)
+- Deleting an imported transaction leaves an import-id tombstone, except when its whole budget is deleted or an import removes its own untouched row because the source no longer has it.
+- A budget someone may not see answers exactly as one that does not exist. (Otherwise a member could learn which budgets exist.)
+- Deleting a budget needs an admin, a fresh sign-in and the budget's name typed. It is the only operation that removes reconciled rows without an unlock, imported rows without tombstones, and accounts with history.
+- A token for another service that is pasted in for one job (the YNAB import) is never stored, logged, returned or put in a URL. (`docs/SPEC.md` 4.11.)
 - Credit card and loan payment categories are system-owned and cannot be deleted while the account exists.
 - The budget engine is a pure, separately testable library with no database or HTTP dependencies.
 - No code copied from Actual Budget. No YNAB terminology in the UI.

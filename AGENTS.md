@@ -23,10 +23,15 @@ Copied from `docs/BRIEF.md` section 12. If the two differ, the brief wins and th
 - Balances are derived from transactions. Nothing stores an editable balance. (Transactions are the source of truth, decision A4.)
 - All transaction creation from outside the UI goes through the ingest API. (One import path, decision A3.)
 - Ingest is idempotent on `import_id`. (Re-running an import must create nothing new.)
-- Reconciled transactions are not changed without an explicit unlock. (Reconciliation is a lock, brief 5.3.)
+- Reconciled transactions are not changed without an explicit unlock. (Reconciliation is a lock, brief 5.3.) Deleting a whole budget is the one exception (`docs/SPEC.md` 4.10).
 - Credit card and loan payment categories are system-owned and cannot be deleted while the account exists. (The card and loan model depends on them, brief 5.5 and 5.6.)
 - Every ledger entry has exactly one defined budget effect; no money enters or leaves a cash account with no effect. (Otherwise Unallocated drifts from the bank balance. `docs/SPEC.md` 2.4.)
-- Deleting an imported transaction leaves an import-id tombstone. (Re-running an import must never bring back something the user deleted.)
+- Deleting an imported transaction leaves an import-id tombstone. (Re-running an import must never bring back something the user deleted.) The exceptions: deleting a whole budget (`docs/SPEC.md` 4.10), and an import removing its own untouched row because the source no longer has it (4.11).
+- Budget data is read and written only inside one budget: every query is confined by the current-budget filter, which returns nothing when no budget is set, and every id taken from a request is loaded through that filter before it is used or stored. (An instance holds several budgets and people see only the ones an admin gave them, `docs/SPEC.md` 4.10.)
+- No minimal-API handler binds `budgetId`; budget-scoped code reads `CurrentBudget`, because binding runs before `BudgetAccessFilter`.
+- A budget someone may not see answers exactly as one that does not exist. (Otherwise a member could learn which budgets exist.)
+- Deleting a budget needs an admin, a fresh sign-in and the budget's name typed. It is the only operation that removes reconciled rows without an unlock, imported rows without tombstones, and accounts with history.
+- A token for another service that is pasted in for one job (the YNAB import) is never stored, logged, returned or put in a URL. (`docs/SPEC.md` 4.11.)
 - A bill's Needed for a month is worked out from where things stood when the month began: the carry-over and the occurrences settled by transactions dated before the month's first day. Nothing done during the month may change that month's figure. (`docs/SPEC.md` 2.2.)
 - A scheduled bill or pay has a stored start date; nothing before it is expected or owed. (Recurrence patterns run backwards without limit.)
 - Every budget engine scenario test goes through `Scenario.Run`, which checks conservation: positive available + Unallocated + FutureDraw - the month's cash overspending = cash held.
