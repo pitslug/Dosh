@@ -2,10 +2,10 @@ import type { CSSProperties } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { api } from '../../api';
 import type { BudgetCategory, BudgetMonth, Runway, Scale } from '../../api/types';
-import { periodHolding, runwayCellClass } from '../../budget/layouts';
+import { payFlag, periodHolding, runwayCellClass } from '../../budget/layouts';
 import { findCategory, type EmptyReason } from '../../budget/logic';
 import { dayText, toIso } from '../../dates';
-import { L } from '../../labels';
+import { L, RUNWAY_TEXT } from '../../labels';
 import { formatMoney } from '../../money';
 import { keys, useRunway } from '../../queries';
 import { EmptyCategories } from './EmptyCategories';
@@ -32,12 +32,13 @@ const BLANK = ' ';
 function Cells({ c, view, runway, planMonth, rowsById }: Pick<Shared, 'view' | 'runway' | 'planMonth' | 'rowsById'> & { c: BudgetCategory }) {
   const periods = runway.periods;
   if (view.mode === 'plan') {
-    // The server's averaged figure at the column's scale; a parent's is the sum of its line items.
+    // The server's averaged figure at the column's scale; a parent's is the server's sum of its line items.
     const plan = planMonth ? findCategory(planMonth.groups, c.id)?.figures.planCents : undefined;
     return <>{periods.map((p) => <td key={p.start} className="cell full"><i>{plan === undefined ? BLANK : formatMoney(plan, true)}</i></td>)}</>;
   }
   const row = rowsById.get(c.id);
-  // The runway has cells only for leaves with a need; anything else has nothing to show over time.
+  // The runway has rows for leaves with a need and for categories whose line items have one (the server's sums);
+  // anything else has nothing to show over time.
   if (!row) return <>{periods.map((p) => <td key={p.start} />)}</>;
   return (
     <>
@@ -120,14 +121,14 @@ export function RunwayLayout({ data, empty, view, today, selectedId, onSelect, c
             <th className="num">{L.available}</th>
             {periods.map((p, i) => (
               <th key={p.start} className={'per' + (i === cur ? ' cur' : '') + (now && i === edge ? ' edge' : '')}>
-                {p.label}{now && p.payCents > 0 && <span className="payflag">{L.pay}</span>}
+                {p.label}{now && p.pays.length > 0 && <span className="payflag">{payFlag(p)}</span>}
               </th>
             ))}
           </tr>
         </thead>
         <tbody>
           <tr className="payrow">
-            <td>Pay coming in</td>
+            <td>{RUNWAY_TEXT.payRow}</td>
             <td />
             {periods.map((p) => {
               const amount = now ? p.payCents : planMonth?.planPayCents ?? 0;
@@ -144,14 +145,14 @@ export function RunwayLayout({ data, empty, view, today, selectedId, onSelect, c
       <div className="legend">
         {now ? (
           <>
-            <span>{swatch({ background: 'var(--now-bg)' })}Money is there</span>
-            <span>{swatch({ background: 'repeating-linear-gradient(135deg,#fff 0 5px,#c9d2d0 5px 6px)' })}Not funded yet</span>
-            <span>{swatch({ outline: '2px solid var(--ink)', outlineOffset: -2 })}Bill falls here</span>
-            <span>{swatch({ outline: '2px solid var(--over)', outlineOffset: -2 })}Bill not covered</span>
-            <span>{swatch({ width: 3, background: 'var(--over)' })}Funded-ahead line, {dayText(runway.fundedUntil)}</span>
+            <span>{swatch({ background: 'var(--now-bg)' })}{RUNWAY_TEXT.moneyThere}</span>
+            <span>{swatch({ background: 'repeating-linear-gradient(135deg,#fff 0 5px,#c9d2d0 5px 6px)' })}{RUNWAY_TEXT.notFunded}</span>
+            <span>{swatch({ outline: '2px solid var(--ink)', outlineOffset: -2 })}{RUNWAY_TEXT.billFalls}</span>
+            <span>{swatch({ outline: '2px solid var(--over)', outlineOffset: -2 })}{RUNWAY_TEXT.billNotCovered}</span>
+            <span>{swatch({ width: 3, background: 'var(--over)' })}{RUNWAY_TEXT.fundedLine}, {dayText(runway.fundedUntil)}</span>
           </>
         ) : (
-          <span>{swatch({ background: 'var(--plan-bg)' })}Every column is the same averaged amount. Switch to {L.now} to see when money is really needed.</span>
+          <span>{swatch({ background: 'var(--plan-bg)' })}{RUNWAY_TEXT.planNote}</span>
         )}
       </div>
     </section>

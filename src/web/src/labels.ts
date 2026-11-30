@@ -48,6 +48,23 @@ export const L = {
 /** The budget page's layouts (brief 9.2), in the order the switch shows them. */
 export const LAYOUT_LABEL = { list: 'List', runway: 'Runway', board: 'Board' } as const;
 
+/** The Board's strip of pays and bills coming up (the window is the server's). */
+export const COMING_UP_TITLE = 'Coming up in the next three weeks';
+/** A strip entry the server made from a bill's unpaid occurrences before today: "Gas, 3 overdue". */
+export const overdueText = (name: string, count: number): string => `${name}, ${count} overdue`;
+
+/** The Runway's pay row, its column flag, and its legend. */
+export const RUNWAY_TEXT = {
+  payRow: 'Pay coming in',
+  moneyThere: 'Money is there',
+  notFunded: 'Not funded yet',
+  billFalls: 'Bill falls here',
+  billNotCovered: 'Bill not covered',
+  fundedLine: 'Funded-ahead line',
+  planNote: `Every column is the same averaged amount. Switch to ${L.now} to see when money is really needed.`,
+} as const;
+export const payFlagText = (names: string[]): string => `${L.pay}: ${names.join(', ')}`;
+
 export const SCALE_LABEL = { week: 'Week', fortnight: 'Fortnight', month: 'Month', year: 'Year' } as const;
 
 export const STATUS_TEXT = { covered: 'Covered', short: 'Short this month', overspent: 'Overspent' } as const;
@@ -103,10 +120,12 @@ export const IMPORT_ITEM_GROUPS: readonly { title: string; takes: (code: string)
   { title: 'Not changed here', takes: (c) => /^(left|gone|skipped)-/.test(c) },
   { title: 'Needed to set by hand', takes: (c) => c === 'needed-not-brought' },
   { title: 'Possible bills and pays', takes: (c) => c === 'possible-bill-or-pay' },
-  { title: 'Accounts to check', takes: (c) => /^(account|tracking|row-account)-/.test(c) || c === 'loan-without-terms' },
+  // A target on a chosen payment category: for a loan, the action is entering its terms.
+  { title: 'Accounts to check', takes: (c) => /^(account|tracking|row-account)-/.test(c) || c === 'loan-without-terms' || c === 'needed-on-payment-category' },
   {
     title: 'Categories and allocations',
-    takes: (c) => c === 'category-not-created' || c === 'allocation-on-category-with-items' || c === 'allocation-categories-combined' || c === 'unallocated-below-zero',
+    takes: (c) => c === 'category-not-created' || c === 'category-treated-as-uncategorised' || c === 'category-group-gone'
+      || c === 'allocation-on-category-with-items' || c === 'allocation-categories-combined' || c === 'unallocated-below-zero',
   },
   { title: 'Other things to know', takes: () => true },
 ];

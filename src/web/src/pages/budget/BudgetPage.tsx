@@ -71,7 +71,7 @@ export function BudgetPage() {
     <div className="col">
       <Headline data={shown} target={target} month={month} view={view} onView={setView} currentMonth={currentMonth} onMonth={setMonth} layoutSwitch={!phone} />
       <ModeBar data={shown} view={view} />
-      {layout === 'board' && <ComingUp data={shown} today={today()} />}
+      {layout === 'board' && <ComingUp data={shown} />}
       <div className="inner">
         {layout === 'list' && (
           <ListLayout data={shown} empty={empty} view={view} ctx={ctx} selectedId={selectedId} onSelect={setSelected}

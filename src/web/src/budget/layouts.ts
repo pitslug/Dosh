@@ -1,9 +1,7 @@
 // Pure logic behind the Board and Runway layouts (brief 9.2). Every figure and
 // date is the server's; this only picks, orders and classes what it sent.
-import type { BudgetGroup, BudgetPay, Cents, Figures, IsoDate, Runway } from '../api/types';
-import { addDays, toIso } from '../dates';
-import { L } from '../labels';
-import { leaves } from './logic';
+import type { Cents, ComingUpEntry, Figures, IsoDate, Runway } from '../api/types';
+import { L, overdueText, payFlagText } from '../labels';
 
 export type LayoutId = 'list' | 'runway' | 'board';
 export type RunwayPeriod = Runway['periods'][number];
@@ -15,19 +13,19 @@ export const effectiveLayout = (chosen: LayoutId, phone: boolean): LayoutId => (
 export interface ComingEvent { key: string; date: IsoDate; title: string; amountCents: Cents; kind: 'in' | 'out' }
 
 /**
- * The Board's strip of pays and bills coming up: each pay's next date and each visible bill's next due date, as
- * the server gave them, from today for `days` days, soonest first (a pay before a bill on the same day). The
- * server sends only the next occurrence of each, so an item that falls twice in the window shows once.
+ * The Board's strip of pays and bills coming up: exactly the server's list, in its order. The server picks the
+ * window and every occurrence in it; this only words each entry.
  */
-export function comingUp(groups: BudgetGroup[], pays: BudgetPay[], today: Date, days = 21): ComingEvent[] {
-  const from = toIso(today), until = toIso(addDays(today, days));
-  const events: ComingEvent[] = [
-    ...pays.flatMap((p) => (p.nextDate ? [{ key: 'pay:' + p.scheduledItemId, date: p.nextDate, title: `${L.pay}, ${p.name}`, amountCents: p.amountCents, kind: 'in' as const }] : [])),
-    ...leaves(groups).flatMap((c) => (c.bill?.nextDue ? [{ key: 'bill:' + c.id, date: c.bill.nextDue, title: c.name, amountCents: -c.bill.amountCents, kind: 'out' as const }] : [])),
-  ];
-  // Array.prototype.sort is stable, so pays stay ahead of bills on the same day.
-  return events.filter((e) => e.date >= from && e.date < until).sort((a, b) => a.date.localeCompare(b.date));
-}
+export const comingEvents = (list: ComingUpEntry[]): ComingEvent[] => list.map((e) => ({
+  key: `${e.kind}:${e.scheduledItemId}:${e.date}${e.overdueCount ? ':overdue' : ''}`,
+  date: e.date,
+  title: e.kind === 'pay' ? `${L.pay}, ${e.name}` : e.overdueCount ? overdueText(e.name, e.overdueCount) : e.name,
+  amountCents: e.amountCents,
+  kind: e.kind === 'pay' ? 'in' : 'out',
+}));
+
+/** A runway column's pay flag, naming the pays the server says land in it; empty when none do. */
+export const payFlag = (period: RunwayPeriod): string => (period.pays.length ? payFlagText(period.pays.map((p) => p.name)) : '');
 
 /** How full a tile's meter is: the month's allocation against the month's Needed, in whole percent from 0 to 100. */
 export function meterPercent(f: Figures): number {

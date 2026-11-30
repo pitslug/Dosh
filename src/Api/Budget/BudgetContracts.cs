@@ -1,4 +1,5 @@
 using Budgeting.Api.Categories;
+using Budgeting.Api.Scheduled;
 using Budgeting.Engine.Needs;
 
 namespace Budgeting.Api.Budget;
@@ -68,6 +69,14 @@ public sealed record PayView(Guid ScheduledItemId, string Name, long AmountCents
 
 public sealed record WeeksToPayView(string Name, DateOnly Date, int Weeks);
 
+/// <summary>
+/// An entry in the Board's coming-up strip: money in positive, money out negative. A bill is named after its
+/// category and <c>CategoryId</c> is that category; a pay keeps its own name and has no category. An entry with an
+/// <c>OverdueCount</c> above zero stands for that many unpaid bill occurrences before today: dated at the earliest,
+/// with their total. Every other entry is one occurrence and has <c>OverdueCount</c> 0.
+/// </summary>
+public sealed record ComingUpView(ScheduledKind Kind, Guid ScheduledItemId, Guid? CategoryId, string Name, DateOnly Date, long AmountCents, int OverdueCount);
+
 public sealed record BudgetMonthView(
     string Month,
     Scale Scale,
@@ -84,6 +93,7 @@ public sealed record BudgetMonthView(
     DayOfWeek WeekCountWeekday,
     WeeksToPayView? WeeksToPay,
     IReadOnlyList<PayView> Pays,
+    IReadOnlyList<ComingUpView> ComingUp,
     IReadOnlyList<BudgetGroupView> Groups)
 {
     /// <summary>The budget these figures belong to (docs/SPEC.md 4.10); a write takes its budget from here, never from the URL.</summary>
@@ -99,11 +109,19 @@ public sealed record FundedCategory(Guid CategoryId, long AmountCents);
 /// <summary>What fund underfunded did. <c>LeftShort</c> lists every category it could not fund in full, with the amount still missing.</summary>
 public sealed record FundUnderfundedResult(long AllocatedCents, IReadOnlyList<FundedCategory> Funded, IReadOnlyList<FundedCategory> LeftShort, BudgetMonthView Month);
 
-public sealed record RunwayPeriod(DateOnly Start, DateOnly End, string Label, long PayCents);
+/// <summary>A pay landing in a runway period: its amount times its occurrences in the period.</summary>
+public sealed record RunwayPay(Guid ScheduledItemId, string Name, long AmountCents);
+
+/// <summary>A runway column. <c>PayCents</c> is the total of <c>Pays</c>, which are ordered by first date in the period, then name.</summary>
+public sealed record RunwayPeriod(DateOnly Start, DateOnly End, string Label, long PayCents, IReadOnlyList<RunwayPay> Pays);
 
 public sealed record RunwayCell(long NeededCents, bool Funded, bool HasBill);
 
-public sealed record RunwayRow(Guid CategoryId, string Name, long AvailableCents, IReadOnlyList<RunwayCell> Cells);
+/// <summary>
+/// A runway row. A row with <c>IsParent</c> is a category with line items; its cells are the sums of its line items'
+/// rows, which follow it.
+/// </summary>
+public sealed record RunwayRow(Guid CategoryId, string Name, long AvailableCents, IReadOnlyList<RunwayCell> Cells, bool IsParent);
 
 public sealed record RunwayView(IReadOnlyList<RunwayPeriod> Periods, IReadOnlyList<RunwayRow> Rows, DateOnly FundedUntil);
 

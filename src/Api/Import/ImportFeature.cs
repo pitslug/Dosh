@@ -10,11 +10,12 @@ using Microsoft.EntityFrameworkCore;
 namespace Budgeting.Api.Import;
 
 /// <summary>The body of every import request. The token is only ever in a body, never in a URL.</summary>
-public sealed record ImportRequest(string? Token, string? PlanId, string? PlanHash, bool? ReplaceAllocations)
+public sealed record ImportRequest(string? Token, string? PlanId, string? PlanHash, bool? ReplaceAllocations,
+    IReadOnlyList<PaymentCategoryChoice?>? PaymentCategories = null)
 {
     /// <summary>Never prints the token (a record's generated form would).</summary>
     public override string ToString() =>
-        $"ImportRequest {{ PlanId = {PlanId}, PlanHash = {PlanHash}, ReplaceAllocations = {ReplaceAllocations} }}";
+        $"ImportRequest {{ PlanId = {PlanId}, PlanHash = {PlanHash}, ReplaceAllocations = {ReplaceAllocations}, PaymentCategories = {PaymentCategories?.Count ?? 0} }}";
 }
 
 public sealed record ImportPlanChoice(string Id, string Name, string? FirstMonth, string? LastMonth);
@@ -236,6 +237,9 @@ public sealed partial class YnabImportService(YnabClient client, ImportSnapshotL
         var token = CheckToken(request.Token);
         var planId = request.PlanId?.Trim();
         if (!Guid.TryParseExact(planId, "D", out var planGuid)) throw ApiProblem.BadInput(BadPlanId);
+        // Choices are checked for shape before any request; whether the report offers them is judged once the plan is made.
+        var choices = (request.PaymentCategories ?? []).Select(c =>
+            c is { } ok && ImportPlanner.IsValidId(ok.AccountId) && ImportPlanner.IsValidId(ok.CategoryId) ? ok : throw ApiProblem.BadInput(ImportPlanner.ChoiceRefused, ImportPlanner.ChoiceRefusedCode)).ToList();
 
         var listed = await client.PlansAsync(token, ct);
         var match = listed.FirstOrDefault(p => string.Equals(p.Id, planId, StringComparison.Ordinal)) ?? throw ApiProblem.BadInput(PlanNotListed);
@@ -243,6 +247,6 @@ public sealed partial class YnabImportService(YnabClient client, ImportSnapshotL
         if (!string.Equals(export.Id, match.Id, StringComparison.Ordinal)) throw ApiProblem.Conflict(PlanMismatch);
 
         var snapshot = await snapshots.LoadAsync(ct);
-        return ImportPlanner.Plan(export, snapshot, new ImportOptions(request.ReplaceAllocations == true));
+        return ImportPlanner.Plan(export, snapshot, new ImportOptions(request.ReplaceAllocations == true, choices));
     }
 }

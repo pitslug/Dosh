@@ -116,7 +116,7 @@ public class ImportInternalCategoryApiTests
     }
 
     [Fact]
-    public async Task A_rerun_that_writes_rows_beside_a_row_added_through_ingest_with_a_short_import_id_previews()
+    public async Task A_rerun_that_writes_rows_lists_the_treated_as_uncategorised_item_once_and_previews_beside_a_row_that_arrived_through_ingest()
     {
         using var app = new ImportApp();
         app.X = ImportInternalCategoryTests.RealShape();
