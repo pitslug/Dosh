@@ -22,6 +22,7 @@ public readonly record struct SettlementLink(Guid ItemId, DateOnly Date, DateOnl
 public sealed class Settlements
 {
     private readonly ILookup<Guid, SettlementLink> _byItem;
+    private readonly Dictionary<Guid, HashSet<DateOnly>> _linkedDates = [];
 
     private Settlements(IEnumerable<SettlementLink> links) => _byItem = links.ToLookup(l => l.ItemId);
 
@@ -47,7 +48,12 @@ public sealed class Settlements
     public IReadOnlySet<DateOnly> SettledNow(ScheduledItem item) => SettledAsAt(item, DateOnly.MaxValue);
 
     /// <summary>True if some transaction, whatever its date, is linked to the occurrence.</summary>
-    public bool IsSettled(Guid itemId, DateOnly occurrence) => _byItem[itemId].Any(l => l.ScheduledDate == occurrence);
+    public bool IsSettled(Guid itemId, DateOnly occurrence)
+    {
+        if (!_linkedDates.TryGetValue(itemId, out var dates))
+            _linkedDates[itemId] = dates = _byItem[itemId].Select(l => l.ScheduledDate).ToHashSet();
+        return dates.Contains(occurrence);
+    }
 
     /// <summary>
     /// The item's occurrences from the later of <paramref name="from"/> and its start date to <paramref name="to"/>

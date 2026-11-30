@@ -240,6 +240,62 @@ public class RefitTests
     }
 
     [Fact]
+    public async Task A_change_to_six_monthly_never_lets_an_old_payment_settle_a_future_occurrence()
+    {
+        var (app, cash, phone, bill) = await MonthlyAsync("2026-06-20", "2026-01-14");
+        using var _ = app;
+        var rows = new List<Guid>();
+        for (var month = 1; month <= 6; month++) rows.Add(await app.Payment(cash, phone, $"2026-{month:00}-14", 8000));
+
+        // 480.00 every six months, January and July.
+        await app.Api.Ok(app.Api.Patch($"/api/scheduled-items/{bill}", new
+        {
+            amountCents = 48000, schedule = new { pattern = "monthlyOnDay", dayOfMonth = 14, everyN = 6, anchor = "2026-01-01" },
+        }));
+
+        // January stays; no other payment is near a six-monthly date, so none settles 14 July (the 14 May one used to).
+        Assert.Equal("2026-01-14", await app.LinkOf(cash, rows[0]));
+        for (var i = 1; i < 6; i++) Assert.Null(await app.LinkOf(cash, rows[i]));
+        Assert.Equal("2026-07-14", (await app.Item(bill)).Str("nextDue"));
+        Assert.Equal(48000, (await app.Month("2026-07")).Figures(phone).Cents("neededCents"));
+    }
+
+    [Fact]
+    public async Task A_change_to_quarterly_does_not_let_the_march_payment_settle_april()
+    {
+        var (app, cash, phone, bill) = await MonthlyAsync("2026-03-20", "2026-01-14");
+        using var _ = app;
+        var rows = new List<Guid>();
+        for (var month = 1; month <= 3; month++) rows.Add(await app.Payment(cash, phone, $"2026-{month:00}-14", 8000));
+
+        await app.Api.Ok(app.Api.Patch($"/api/scheduled-items/{bill}", new
+        {
+            amountCents = 24000, schedule = new { pattern = "monthlyOnDay", dayOfMonth = 14, everyN = 3, anchor = "2026-01-01" },
+        }));
+
+        Assert.Equal("2026-01-14", await app.LinkOf(cash, rows[0]));
+        Assert.Null(await app.LinkOf(cash, rows[1]));
+        Assert.Null(await app.LinkOf(cash, rows[2]));
+        Assert.Equal("2026-04-14", (await app.Item(bill)).Str("nextDue"));
+        Assert.Equal(24000, (await app.Month("2026-04")).Figures(phone).Cents("neededCents"));
+    }
+
+    [Fact]
+    public async Task Moving_the_day_from_the_14th_to_the_28th_with_a_later_start_does_not_let_a_14_november_payment_settle_28_november()
+    {
+        var (app, cash, phone, bill) = await MonthlyAsync("2026-12-01", "2026-10-14");
+        using var _ = app;
+        var november = await app.Payment(cash, phone, "2026-11-14", 8000);
+
+        await app.Api.Ok(app.Api.Patch($"/api/scheduled-items/{bill}", new { startDate = "2026-11-20", schedule = OccurrenceKit.MonthlyOn(28) }));
+
+        // 28 November is 14 days after the payment: too far ahead. It goes back to its old link as history.
+        Assert.Equal("2026-11-14", await app.LinkOf(cash, november));
+        Assert.Equal("2026-11-28", (await app.Item(bill)).Str("nextDue"));
+        Assert.Equal(16000, (await app.Month("2026-12")).Figures(phone).Cents("neededCents"));
+    }
+
+    [Fact]
     public async Task A_name_only_or_amount_only_edit_moves_no_link()
     {
         var (app, cash, phone, bill) = await MonthlyAsync("2026-12-01", "2026-09-14");
