@@ -195,7 +195,7 @@ body.plan .runway tr.payrow td { background: var(--plan-bg); color: var(--plan);
 .vrow { display: flex; flex-wrap: wrap; gap: 8px 20px; align-items: center; font-size: 14px; }
 .vrow input[type=month] { padding: 4px 6px; border: 1px solid var(--line); border-radius: 6px; margin-left: 4px; }
 .vrow .btn { padding: 4px 12px; }
-.reg table.no-note td:nth-child(5), .reg table.no-note th:nth-child(5), .reg table.no-run td:nth-child(8), .reg table.no-run th:nth-child(8) { display: none; }
+.reg table.no-note td:nth-child(5), .reg table.no-note th:nth-child(5), .reg table.no-run tr:not(.editing) td:nth-child(8), .reg table.no-run th:nth-child(8) { display: none; }
 .todo { display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center; justify-content: space-between; padding: 10px 14px; background: var(--short-bg); color: #6b4406; border-bottom: 1px solid #ecd9a6; border-radius: 9px 9px 0 0; }
 .todo.done { background: var(--now-bg); color: var(--ok); border-bottom-color: var(--line); }
 .todo .btn { padding: 4px 11px; background: #fff; }

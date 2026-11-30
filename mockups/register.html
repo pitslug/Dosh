@@ -55,7 +55,9 @@ const picked = new Set();   /* multi-select holds transaction objects, any state
 let lastPick = null, onlyTodo = false;
 const CATS = ['Unallocated'].concat(allItems().flatMap(leaves).map(l => l.name));
 /* The add and edit row. Its Category box offers the categories, then Split, then a transfer to each other account
-   (a starting balance is not offered Split). A split's lines offer leaf categories only: no Unallocated, no transfers. */
+   (a starting balance is not offered Split). A split's lines offer leaf categories only: no Unallocated, no transfers.
+   Every answer in the box has its own words: a category named like Unallocated, Split, a transfer or another category
+   shows its group too, as "Split (Bills)". A line on a hidden category shows it as "Name (hidden)". */
 const LEAF_CATS = CATS.slice(1);
 const TRANSFERS = ['Bills account', 'Offset'].map(a => 'Transfer: ' + a);
 const isSplitText = s => s.trim().toLowerCase() === 'split';
@@ -87,15 +89,15 @@ function stillText(e) {
   if (total === null || used.includes(null)) return 'Check the amounts';
   const assigned = used.reduce((s, c) => s + c, 0);
   const left = total === 0 ? -Math.abs(assigned) : total < 0 ? assigned - total : total - assigned;
-  return left > 0 ? 'Still to assign ' + fmt(left) : left === 0 ? 'All assigned' : fmt(-left) + ' more than the total';
+  return left > 0 ? 'Left to split ' + fmt(left) : left === 0 ? 'All split' : fmt(-left) + ' over the total';
 }
 function entryHtml(e) {
   const split = isSplitText(e.cat), editing = e.at >= 0, t = editing ? TXNS[e.at] : null;
   const list = (id, items) => `<datalist id="${id}">${items.map(c => `<option value="${esc(c)}">`).join('')}</datalist>`;
   const inp = (attrs, v, ph, label) => `<input type="text" ${attrs} value="${esc(v)}" placeholder="${ph}" aria-label="${label}" autocomplete="off">`;
-  const acts = `${e.problem ? `<span class="neg" role="alert">${esc(e.problem)}</span> ` : ''}<button class="btn" data-go="save">Save</button>
+  const acts = `${e.problem ? `<span class="neg" role="alert" id="entry-problem">${esc(e.problem)}</span> ` : ''}<button class="btn" data-go="save">Save</button>
     <button class="btn ghost" data-go="cancel">Cancel</button>${editing ? ' <button class="btn ghost" data-go="delete">Delete</button>' : ''}`;
-  let h = `<tr class="cur"><td></td><td>${day(iso(editing ? t.d : '2026-12-10'), { day: 'numeric', month: 'short' })}</td>
+  let h = `<tr class="editing cur"><td></td><td>${day(iso(editing ? t.d : '2026-12-10'), { day: 'numeric', month: 'short' })}</td>
     <td>${isTransferText(e.cat) ? '<small>No payee on a transfer</small>' : inp('id="np" data-e="payee" list="payees"', e.payee, 'Payee, start typing', 'Payee') + list('payees', [...payees().keys()])}</td>
     <td>${inp('id="nc" data-e="cat" list="cats"', e.cat, 'Category or transfer', 'Category')}${list('cats', CATS.concat(['Split'], TRANSFERS))}</td>
     <td class="hide-s">${inp('data-e="memo"', e.memo, 'Note', 'Note')}</td>
@@ -103,20 +105,21 @@ function entryHtml(e) {
     <td>${inp('data-e="inn" inputmode="decimal"', e.inn, '0.00', 'Amount in')}</td>
     <td colspan="2">${split ? '' : acts}</td></tr>`;
   if (!split) return h;
-  /* A split: its lines beneath it, each with Remove, then a closing row with Add line, what is still to assign, and the row's buttons. */
-  h += e.lines.map((l, k) => `<tr class="split cur"><td></td><td></td>
-    <td>${inp(`data-l="${k}" data-f="cat" list="leafcats"`, l.cat, 'Category', `Category, line ${k + 1}`)}</td><td></td>
+  /* A split: its lines beneath it, each with Remove, then a closing row with Add line, what is left to split, and the row's buttons.
+     Every row of the add or edit row is tr.editing, so hiding the running total never hides its buttons or its alert. */
+  h += e.lines.map((l, k) => `<tr class="editing split cur"><td></td><td></td>
+    <td>${inp(`data-l="${k}" data-f="cat" list="leafcats"${e.problemLine === k ? ' aria-invalid="true" aria-describedby="entry-problem"' : ''}`, l.cat, 'Category', `Category, line ${k + 1}`)}</td><td></td>
     <td class="hide-s">${inp(`data-l="${k}" data-f="memo"`, l.memo, 'Note', `Note, line ${k + 1}`)}</td>
     <td>${inp(`data-l="${k}" data-f="out" inputmode="decimal"`, l.out, '0.00', `Amount out, line ${k + 1}`)}</td>
     <td>${inp(`data-l="${k}" data-f="inn" inputmode="decimal"`, l.inn, '0.00', `Amount in, line ${k + 1}`)}</td>
     <td colspan="2"><button class="btn ghost" data-remove="${k}" aria-label="Remove line ${k + 1}">Remove</button></td></tr>`).join('');
-  return h + `<tr class="split cur"><td></td><td></td><td><button class="btn ghost" data-go="addline">Add line</button>${list('leafcats', LEAF_CATS)}</td>
+  return h + `<tr class="editing split cur"><td></td><td></td><td><button class="btn ghost" data-go="addline">Add line</button>${list('leafcats', LEAF_CATS)}</td>
     <td><small id="still">${stillText(e)}</small></td><td class="hide-s"></td><td></td><td></td><td colspan="2">${acts}</td></tr>`;
 }
 /* Saving: what the client refuses before the round trip, then what the server would say. */
 function saveEntry() {
   const e = entry, split = isSplitText(e.cat), transfer = isTransferText(e.cat);
-  e.problem = '';
+  e.problem = ''; e.problemLine = null;
   if (!e.out.trim() && !e.inn.trim()) return (e.problem = 'Enter an amount out or in.');
   const total = amt(e.out, e.inn);
   if (total === null) return (e.problem = 'Could not read that amount.');
@@ -129,8 +132,8 @@ function saveEntry() {
       if (lineBlank(l)) continue;
       const a = amt(l.out, l.inn);
       if (a === null) return (e.problem = `Line ${k + 1}: Could not read that amount.`);
-      if (!l.cat.trim()) return (e.problem = `Choose a category for line ${k + 1}.`);
-      if (!LEAF_CATS.includes(l.cat)) return (e.problem = `Line ${k + 1}: Choose a category from the list.`);
+      if (!l.cat.trim()) { e.problemLine = k; return (e.problem = `Choose a category for line ${k + 1}.`); }
+      if (!LEAF_CATS.includes(l.cat)) { e.problemLine = k; return (e.problem = `Line ${k + 1}: Choose a category from the list.`); }
       lines.push([l.cat, a, l.memo.trim()]);
     }
     if (!lines.length) return (e.problem = 'A split needs at least one line.');
