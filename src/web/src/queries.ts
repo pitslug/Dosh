@@ -31,6 +31,10 @@ export const keys = {
   categoryTransactionsAll: (budgetId: string) => ['b', budgetId, 'category-transactions'] as const,
   valuations: (budgetId: string, accountId: string) => ['b', budgetId, 'valuations', accountId] as const,
   payees: (budgetId: string, query: string) => ['b', budgetId, 'payees', query] as const,
+  /** Every payee suggestion lookup of one budget (the register's), whatever its query. */
+  payeesAll: (budgetId: string) => ['b', budgetId, 'payees'] as const,
+  /** Budget settings' payee table (GET /payees/all). Not under 'payees', where a lookup for "all" would share its key. */
+  payeeList: (budgetId: string) => ['b', budgetId, 'payee-list'] as const,
 };
 
 /**
@@ -70,6 +74,9 @@ export function useInvalidateMoney() {
     qc.invalidateQueries({ queryKey: keys.registerAll(budgetId) }),
     qc.invalidateQueries({ queryKey: keys.budgetAll(budgetId) }),
     qc.invalidateQueries({ queryKey: keys.categoryTransactionsAll(budgetId) }),
+    // A transaction may have used, made or stopped using a payee: its count and suggestion change.
+    qc.invalidateQueries({ queryKey: keys.payeeList(budgetId) }),
+    qc.invalidateQueries({ queryKey: keys.payeesAll(budgetId) }),
   ]);
 }
 
@@ -81,6 +88,21 @@ export function useInvalidatePlan() {
     qc.invalidateQueries({ queryKey: keys.scheduled(budgetId) }),
     qc.invalidateQueries({ queryKey: keys.budgetAll(budgetId) }),
     qc.invalidateQueries({ queryKey: keys.registerAll(budgetId) }),
+  ]);
+}
+
+/**
+ * After a payee is renamed, merged, deleted, loses a name or changes its suggestion (SPEC 4.12): the payee table, the
+ * register's suggestions, and every row that shows a payee's name, in that budget only.
+ */
+export function useInvalidatePayees() {
+  const qc = useQueryClient();
+  return (budgetId: string) => Promise.all([
+    qc.invalidateQueries({ queryKey: keys.payeeList(budgetId) }),
+    qc.invalidateQueries({ queryKey: keys.payeesAll(budgetId) }),
+    qc.invalidateQueries({ queryKey: keys.registerAll(budgetId) }),
+    qc.invalidateQueries({ queryKey: keys.categoryTransactionsAll(budgetId) }),
+    qc.invalidateQueries({ queryKey: keys.budgetAll(budgetId) }),
   ]);
 }
 

@@ -8,6 +8,7 @@ import { dayText, toIso } from '../../dates';
 import { L } from '../../labels';
 import { formatMoney } from '../../money';
 import { keys, useRunway } from '../../queries';
+import { GroupTwist, type GroupFolding } from './GroupTwist';
 import { PILL } from './ListLayout';
 import type { BudgetView } from './useBudgetView';
 
@@ -79,7 +80,7 @@ const swatch = (style: CSSProperties) => <i style={style} />;
  * cell is what falls due then and whether the category's money already covers it; in Plan every column is the
  * server's averaged figure. Nothing here works out a date or a figure. `data.groups` has hidden categories taken out.
  */
-export function RunwayLayout({ data, view, today, selectedId, onSelect, collapsed, onToggle }: {
+export function RunwayLayout({ data, view, today, selectedId, onSelect, collapsed, onToggle, shutGroups, onToggleGroup }: GroupFolding & {
   data: BudgetMonth; view: BudgetView; today: Date; selectedId: string | null; onSelect: (id: string) => void;
   collapsed: Set<string>; onToggle: (id: string) => void;
 }) {
@@ -133,7 +134,8 @@ export function RunwayLayout({ data, view, today, selectedId, onSelect, collapse
             })}
           </tr>
           {groups.map((g) => (
-            <GroupRows key={g.id} name={g.name} span={periods.length + 2} categories={g.categories} shared={shared} />
+            <GroupRows key={g.id} name={g.name} span={periods.length + 2} categories={g.categories} shared={shared}
+              open={!shutGroups.has(g.id)} onFold={() => onToggleGroup(g.id)} />
           ))}
         </tbody>
       </table>
@@ -154,11 +156,13 @@ export function RunwayLayout({ data, view, today, selectedId, onSelect, collapse
   );
 }
 
-function GroupRows({ name, span, categories, shared }: { name: string; span: number; categories: BudgetCategory[]; shared: Shared }) {
+function GroupRows({ name, span, categories, shared, open, onFold }: {
+  name: string; span: number; categories: BudgetCategory[]; shared: Shared; open: boolean; onFold: () => void;
+}) {
   return (
     <>
-      <tr className="group"><td colSpan={span}>{name}</td></tr>
-      {categories.map((c) => <Row key={c.id} c={c} {...shared} />)}
+      <tr className="group"><td colSpan={span}><GroupTwist name={name} open={open} onToggle={onFold} />{name}</td></tr>
+      {open && categories.map((c) => <Row key={c.id} c={c} {...shared} />)}
     </>
   );
 }

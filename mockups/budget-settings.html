@@ -1,0 +1,465 @@
+<!doctype html>
+<html lang="en-AU">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Budget settings mock-up</title>
+<link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="assets/dosh.css">
+<style>
+/* The pay list and form are the app's existing pay management, moved here from its Pay window. These are its rules from
+   src/web/src/styles/app.css, repeated so the mock-up shows them as the app does. */
+.mlist { list-style: none; margin: 0; padding: 0; }
+.mlist li { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; padding: 8px 0; border-bottom: 1px solid var(--line); }
+.mlist li small { display: block; }
+.mlist .mmain { flex: 1 1 240px; min-width: 0; }
+.mlist .mamt { font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.mlist li:last-child { border-bottom: 0; }
+.acts { display: inline-flex; flex-wrap: wrap; gap: 4px; align-items: center; margin-left: auto; }
+.acts [role="alert"] { font-size: 13.5px; margin-right: 4px; }
+.subform { display: grid; gap: 12px; padding-top: 12px; border-top: 1px solid var(--line); }
+.subform h3 { font: 700 16px var(--display); margin: 0; }
+/* The payee table's row button, the empty note and a refusal, also from app.css. */
+.plist .rowpick { border: 0; background: none; padding: 0; font: inherit; color: inherit; text-align: left; cursor: pointer; border-radius: 3px; }
+.plist .rowpick:focus-visible { outline: 3px solid var(--mode); outline-offset: 2px; }
+.emptynote { padding: 20px 16px; color: var(--muted); }
+.err { margin: 0; background: var(--over-bg); color: var(--over); padding: 8px 10px; border-radius: 8px; font-size: 14px; }
+</style>
+</head>
+<body class="app">
+<div id="app"></div>
+<script src="assets/common.js"></script>
+<script>
+/* Budget settings: the settings of the budget that is open, inside its frame (the side panel and its budget menu).
+   Reached from the budget menu. Everything here belongs to this budget only; app settings stay in Settings. */
+const WEEKDAYS = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
+const HOW_OFTEN = [['Every week on Friday', 52], ['Every fortnight on Thursday', 26], ['Monthly on the 15th', 12]];
+const B = { renaming: null, payEdit: null, payConfirm: null, focus: null };
+const isAdmin = () => mockViewer() === 'admin';
+/* December 2026: Tuesdays, Wednesdays and Thursdays fall 5 times, the rest 4. The real figure comes from the server. */
+const timesInDecember = w => (['Tuesday', 'Wednesday', 'Thursday'].includes(w) ? 5 : 4);
+
+function nameSetting(b) {
+  const control = !isAdmin() ? `<p class="shown" id="bs-name">${esc(b.name)}</p>`
+    : `<form class="namerow" data-bsform="rename"><input id="bs-name" aria-label="Name of this budget" value="${esc(B.renaming ?? b.name)}" data-bsname="1" autocomplete="off">
+        <button class="btn blue sm" type="submit">Save name</button></form>`;
+  return `<div class="setting"><div><h2><label for="bs-name">Name</label></h2>
+      <p class="note">${isAdmin() ? 'Shown at the top of the side panel and in the budget menu, for everyone who uses this budget. Up to 60 characters.' : 'Shown at the top of the side panel and in the budget menu. An administrator can rename it.'}</p></div>
+    <div class="field sm">${control}</div></div>`;
+}
+function weekdaySetting(b) {
+  return `<div class="setting"><div><h2><label for="bs-weekday">Weekday used to count weeks</label></h2>
+      <p class="note">A weekly amount needs one week of money for each time this weekday falls in the month, so some months need 4 weeks and some 5. Pick the day most of your weekly spending is counted from, usually payday.</p></div>
+    <div class="field sm"><select id="bs-weekday" data-bswd="1">${WEEKDAYS.map(w => `<option ${w === b.weekday ? 'selected' : ''}>${w}</option>`).join('')}</select>
+      <small>December 2026 has ${timesInDecember(b.weekday)} of them.</small></div></div>`;
+}
+function payForm() {
+  const p = B.payEdit === 'new' ? { who: '', amount: 0, rule: HOW_OFTEN[0][0] } : PAYS[B.payEdit];
+  return `<form class="subform" data-bsform="pay"><h3>${B.payEdit === 'new' ? 'Add a pay' : 'Edit ' + esc(p.who)}</h3>
+    <div class="two"><div class="field sm"><label for="pf-name">Who or what pays it</label><input id="pf-name" value="${esc(p.who)}" placeholder="For example, Alex"></div>
+      <div class="field sm"><label for="pf-amount">Amount each time</label><input id="pf-amount" inputmode="decimal" placeholder="0.00" value="${p.amount ? (p.amount / 100).toFixed(2) : ''}"></div></div>
+    <div class="field sm"><label for="pf-often">How often</label><select id="pf-often">${HOW_OFTEN.map(([r]) => `<option ${r === p.rule ? 'selected' : ''}>${r}</option>`).join('')}</select></div>
+    <p class="note">The app has the full schedule here: start date, pattern and weekend rule, as in the add-a-bill window.</p>
+    <div class="btnrow"><button class="btn blue" type="submit">${B.payEdit === 'new' ? 'Add pay' : 'Save pay'}</button><button class="btn ghost" type="button" data-bs="pay-cancel">Cancel</button></div></form>`;
+}
+function paySection() {
+  const list = PAYS.map((p, i) => `<li><span class="mmain"><b>${esc(p.who)}</b><small>${esc(p.rule)}. Next ${day(iso(p.next))}</small></span>
+      <span class="mamt">${fmt(p.amount)}</span><span class="acts">${B.payConfirm === i
+        ? `<span role="alert">Delete ${esc(p.who)}?</span><button type="button" class="btn sm" data-bs="pay-delete" data-i="${i}">Yes, delete</button><button type="button" class="btn ghost sm" data-bs="pay-keep">Keep</button>`
+        : `<button type="button" class="btn ghost sm" data-bs="pay-edit" data-i="${i}" aria-label="Edit ${esc(p.who)}">Edit</button><button type="button" class="btn ghost sm" data-bs="pay-ask" data-i="${i}" aria-label="Delete ${esc(p.who)}">Delete</button>`}</span></li>`).join('');
+  return `<section aria-labelledby="pay-title" id="pay"><div class="sechead"><h2 id="pay-title" tabindex="-1">Pay</h2>
+      <p>Each income stream with its own schedule. Pay feeds the Now figures, the weeks until pay and the Plan totals.</p></div>
+    ${PAYS.length ? `<ul class="mlist">${list}</ul>` : '<p class="note">No pay set up yet.</p>'}
+    ${B.payEdit !== null ? payForm() : `<div class="btnrow" style="margin-top:0"><button type="button" class="btn blue" data-bs="pay-new">Add a pay</button></div>`}</section>`;
+}
+/* ---------- Import from YNAB (SPEC 4.11), administrators only ----------
+   Mock only: the token picks what the invented server answers. fake-token-first (or any other token) is a first import,
+   fake-token-rerun a run on a budget brought in before, fake-token-stop an export that cannot be imported,
+   fake-token-changed a preview that goes stale before Apply, fake-token-refused a token the source does not accept,
+   fake-token-no-answer an Apply that gets no answer, fake-token-other-account a token that cannot read the budget this
+   one came from. The mock-only switch "Imported from YNAB before" stands for the server saying which YNAB budget this
+   budget came from: the dialog then goes straight from the token to the preview of that budget.
+   The token is read from its field when a button is pressed and is kept nowhere else. */
+const I = { open: false, step: 1, plans: null, planId: null, report: null, replace: false, stop: null, problem: '', notice: '', busy: false, staleOnce: false, lost: false };
+let MOCK_SOURCE = null;   /* the YNAB budget id this budget was imported from, or null */
+const PLANS = [
+  { id: 'p-ours', name: 'Our money', firstMonth: '2024-07-01', lastMonth: '2026-12-01' },
+  { id: 'p-flat', name: 'Old flat', firstMonth: '2021-02-01', lastMonth: '2023-11-01' },
+];
+const kinds = (a, g, c, t, al) => ({ accounts: a, categoryGroups: g, categories: c, transactions: t, allocations: al });
+const k = (created, updated = 0, deleted = 0, leftAlone = 0) => ({ created, updated, deleted, leftAlone });
+const FIRST_REPORT = {
+  planHash: 'h-first', firstImport: true, applied: false,
+  counts: kinds(k(6), k(5), k(31), k(1284), k(612)),
+  balances: [], available: [{ category: 'Card payment: Everyday Visa', hereCents: 41250, sourceCents: 39800 }, { category: 'Car rego', hereCents: -2000, sourceCents: 0 }],
+  items: [
+    { code: 'approved-without-category', text: 'The transaction of -$42.00 on 2026-11-03 at Corner Bakery has no category, so it waits for one here, uncleared.' },
+    { code: 'rule-IncomeNotOnCash', text: 'The transaction of $15.00 on 2026-10-21 in Everyday Visa was brought across as a plain row with no category, waiting for approval: income cannot be recorded on a credit card.' },
+    { code: 'split-income-line', text: 'The split of -$120.00 on 2026-09-12 at Market Hall was brought across as a plain row with no category, waiting for approval: one of its lines is income.' },
+    { code: 'needed-not-brought', text: 'Holiday had a balance to reach by a date ($3,000.00 by 2027-06-01) in YNAB. Nothing here matches it, so it has no Needed; set one by hand.' },
+    { code: 'needed-not-brought', text: 'Gifts had a monthly amount that only counts what is left over ($50.00) in YNAB. Nothing here matches it, so it has no Needed; set one by hand.' },
+    { code: 'possible-bill-or-pay', text: 'Harbour Energy: -$310.00 every 3 months, next 2027-01-14. It was not brought across; add it as a bill or pay if you want.' },
+    { code: 'possible-bill-or-pay', text: 'Pay: $2,450.00 every 2 weeks, next 2026-12-18. It was not brought across; add it as a bill or pay if you want.' },
+    { code: 'loan-without-terms', text: 'Car loan was brought across as a loan with no terms. Enter its rate and repayment.' },
+    { code: 'account-left-open', text: 'Old savings is closed in YNAB but its balance is $12.40, so it was left open.' },
+    { code: 'unallocated-below-zero', text: 'In 2025-03, more was allocated than there was money: Unallocated ends at -$85.00.' },
+    { code: 'name-cut', text: 'The payee A very long payee name from a card statement that runs… was longer than 100 characters and was cut short.' },
+  ],
+};
+for (let n = 1; n <= 9; n++) FIRST_REPORT.items.push({ code: 'rule-SplitLinesDoNotAddUp', text: `The split of -$${20 + n}.00 on 2026-0${n}-15 at Variety Store was brought across as a plain row with no category, waiting for approval: the split lines must add up to the amount.` });
+const RERUN_REPORT = {
+  planHash: 'h-rerun', firstImport: false, applied: false,
+  counts: kinds(k(0, 0, 0, 1), k(0), k(1), k(14, 3, 2, 2), k(0)),
+  balances: [{ account: 'Everyday', hereCents: 184520, sourceCents: 190520, causes: ['1 transaction changed here', '1 transaction reconciled here'] }],
+  available: [{ category: 'Groceries', hereCents: 18400, sourceCents: 24400 }],
+  items: [
+    { code: 'left-edited-here', text: 'The transaction of -$60.00 on 2026-11-28 in Everyday was left as it is: it was changed here. YNAB differs in: memo, category.' },
+    { code: 'left-reconciled-here', text: 'The transaction of -$12.50 on 2026-11-02 in Everyday was left as it is: it is reconciled here. YNAB differs in: amount.' },
+    { code: 'account-not-in-export', text: 'Old savings is not in the export (deleted or left out in YNAB). Nothing in it was changed.' },
+    { code: 'category-not-created', text: 'Pet insurance is not here. Nothing brought across uses it, so it was not created.' },
+  ],
+};
+const GROUPS_OF_ITEMS = [
+  ['Brought across without a category', c => c === 'approved-without-category' || /^(rule|split|transfer|other-side)-/.test(c)],
+  ['Not changed here', c => /^(left|gone|skipped)-/.test(c)],
+  ['Needed to set by hand', c => c === 'needed-not-brought'],
+  ['Possible bills and pays', c => c === 'possible-bill-or-pay'],
+  ['Accounts to check', c => /^(account|tracking|row-account)-/.test(c) || c === 'loan-without-terms'],
+  ['Categories and allocations', c => c === 'category-not-created' || c === 'allocation-on-category-with-items' || c === 'unallocated-below-zero'],
+  ['Other things to know', () => true],
+];
+const signed = c => (c < 0 ? '-' : '') + fmt(Math.abs(c));
+const monthWords = m => m ? new Date(m + 'T00:00').toLocaleDateString('en-AU', { month: 'short', year: 'numeric' }) : '';
+const tokenNow = () => ($('#imp-token') || {}).value?.trim() ?? '';
+const clearToken = () => { const t = $('#imp-token'); if (t) t.value = ''; };
+
+function importSection() {
+  if (!isAdmin()) return '';
+  return `<section aria-labelledby="import-title"><div class="sechead"><h2 id="import-title">Import from YNAB</h2>
+      <p>Bring this budget's accounts, categories, transactions and allocations across from a budget in YNAB. Nothing is changed in YNAB.
+      Run it again during the changeover month to bring across what changed there since.</p></div>
+    <div class="btnrow" style="margin-top:0"><button type="button" class="btn blue" data-bs="imp-open">Import from YNAB</button></div></section>`;
+}
+function stepsHtml() {
+  const names = ['Token and budget', 'Preview', 'Done'];
+  return `<ol class="isteps">${names.map((n, i) => `<li class="${i + 1 < I.step ? 'done' : ''}" ${i + 1 === I.step ? 'aria-current="step"' : ''}><span class="snum">${i + 1}</span>${n}</li>`).join('')}</ol>`;
+}
+function countsHtml(c) {
+  const rows = [['Accounts', c.accounts], ['Category groups', c.categoryGroups], ['Categories', c.categories], ['Transactions', c.transactions], ['Allocations', c.allocations]];
+  const cell = n => `<td class="${n ? '' : 'zero'}">${n}</td>`;
+  return `<table class="icounts" aria-label="Counts by kind"><thead><tr><th scope="col">Kind</th><th scope="col">New</th><th scope="col">Changed</th><th scope="col">Removed</th><th scope="col">Left alone</th></tr></thead>
+    <tbody>${rows.map(([n, x]) => `<tr><th scope="row">${n}</th>${cell(x.created)}${cell(x.updated)}${cell(x.deleted)}${cell(x.leftAlone)}</tr>`).join('')}</tbody></table>`;
+}
+function reportHtml(r) {
+  const groups = GROUPS_OF_ITEMS.map(([title]) => ({ title, items: [] }));
+  for (const it of r.items) groups[GROUPS_OF_ITEMS.findIndex(([, test]) => test(it.code))].items.push(it);
+  const balances = r.balances.filter(b => b.hereCents !== b.sourceCents);
+  return `<div class="ipart"><h3>${r.applied ? 'What was done' : 'What the import will do'}</h3>${countsHtml(r.counts)}</div>
+    <div class="ipart"><h3>Balances</h3>${balances.length === 0
+      ? `<p class="okbox">Every account's balance here ${r.applied ? 'matches' : 'will match'} YNAB.</p>`
+      : `<p class="note">These accounts will differ from YNAB, because of what was done here.</p><ul class="ilines">${balances.map(b =>
+          `<li><span>${esc(b.account)}</span><span>${signed(b.hereCents)} here, ${signed(b.sourceCents)} in YNAB</span><small>${b.causes.map(esc).join('; ')}</small></li>`).join('')}</ul>`}</div>
+    <div class="ipart"><h3>Available this month</h3><p class="note">For information only: the two apps treat cards and overspending differently, so some categories differ.</p>
+      ${r.available.length === 0 ? `<p class="note">Every category's Available matches YNAB.</p>`
+        : `<ul class="ilines">${r.available.map(a => `<li><span>${esc(a.category)}</span><span>${signed(a.hereCents)} here, ${signed(a.sourceCents)} in YNAB</span></li>`).join('')}</ul>`}</div>
+    ${r.items.length ? `<div class="ipart"><h3>Things to know</h3>${groups.filter(g => g.items.length).map(g =>
+      `<details class="igroup" ${g.items.length <= 5 ? 'open' : ''}><summary>${g.title}<span class="count">${g.items.length}</span></summary>
+        <ul>${g.items.map(it => `<li>${esc(it.text)}</li>`).join('')}</ul></details>`).join('')}</div>` : ''}`;
+}
+function tokenField() {
+  return `<div class="field sm"><label for="imp-token">YNAB personal access token</label>
+    <input id="imp-token" type="password" autocomplete="off" spellcheck="false">
+    <small>Make one in YNAB's settings and paste it here. It is used for this import only and is never kept.</small></div>`;
+}
+function importDialog() {
+  if (!I.open) return '';
+  const plan = PLANS.find(p => p.id === I.planId);
+  let body = '';
+  if (I.step === 1 && MOCK_SOURCE) {
+    body = `<p class="note">${esc(currentBudget().name)} was brought in from a budget in YNAB before. Paste a token for that YNAB account to see what changed there since.</p>${tokenField()}
+      ${I.problem ? `<p class="err" role="alert">${esc(I.problem)}</p>` : ''}
+      <div class="btnrow"><button type="button" class="btn blue" data-bs="imp-source">Preview</button><button type="button" class="btn ghost" data-bs="imp-close">Cancel</button></div>`;
+  } else if (I.step === 1) {
+    body = `<p class="note">Bring ${esc(currentBudget().name)} across from a budget in YNAB. This reads from YNAB and changes nothing there.</p>${tokenField()}
+      ${I.plans ? `<fieldset class="plans"><legend>Which budget in YNAB to bring in</legend>${I.plans.map(p => `<label><input type="radio" name="imp-plan" value="${p.id}" ${p.id === I.planId ? 'checked' : ''} data-impplan="1">
+          <span><b>${esc(p.name)}</b><small>${monthWords(p.firstMonth)} to ${monthWords(p.lastMonth)}</small></span></label>`).join('')}</fieldset>` : ''}
+      ${I.problem ? `<p class="err" role="alert">${esc(I.problem)}</p>` : ''}
+      <div class="btnrow">${I.plans
+        ? `<button type="button" class="btn blue" data-bs="imp-preview" ${I.planId ? '' : 'disabled'}>Preview</button><button type="button" class="btn ghost" data-bs="imp-plans">Look again</button>`
+        : `<button type="button" class="btn blue" data-bs="imp-plans">Find my budgets</button>`}<button type="button" class="btn ghost" data-bs="imp-close">Cancel</button></div>`;
+  } else if (I.step === 2 && I.stop) {
+    body = `<div class="failbox" role="alert"><p><b>This budget in YNAB cannot be imported.</b></p><p>${esc(I.stop)}</p><p>Nothing was imported.</p></div>
+      <div class="btnrow"><button type="button" class="btn ghost" data-bs="imp-back">Back</button><button type="button" class="btn ghost" data-bs="imp-close">Close</button></div>`;
+  } else if (I.step === 2) {
+    const r = I.report;
+    body = `<p class="note">From <b>${esc(plan.name)}</b> in YNAB. Nothing has been imported yet.</p>
+      ${r.firstImport ? '' : `<p class="warnbox">This budget was brought in from ${esc(plan.name)} before. This run brings across what changed in YNAB since, and leaves alone anything changed or reconciled here.</p>
+        <label class="check"><input type="checkbox" data-impreplace="1" ${I.replace ? 'checked' : ''}><span>Also replace allocations with YNAB's<small class="note" style="display:block">Every month's allocations are replaced with YNAB's. Leave it off to keep the allocations made here.</small></span></label>`}
+      ${I.notice ? `<p class="failbox" role="alert">${esc(I.notice)}</p>` : ''}
+      ${I.lost ? `<p class="warnbox" role="alert">No answer came back, so the import may or may not have been applied. Preview again to see where things stand.</p>` : ''}
+      ${reportHtml(r)}${tokenField()}
+      ${I.problem ? `<p class="err" role="alert">${esc(I.problem)}</p>` : ''}
+      <div class="btnrow">${I.lost
+        ? `<button type="button" class="btn blue" data-bs="imp-preview">Preview again</button>`
+        : `<button type="button" class="btn blue" data-bs="imp-apply" ${I.busy ? 'disabled' : ''}>Apply import</button>`}${MOCK_SOURCE ? '' : `<button type="button" class="btn ghost" data-bs="imp-back">Back</button>`}<button type="button" class="btn ghost" data-bs="imp-close">Cancel</button></div>`;
+  } else {
+    body = `<p class="okbox" role="status">Imported from ${esc(plan.name)} in YNAB.</p>${reportHtml(I.report)}
+      <div class="btnrow"><button type="button" class="btn blue" data-bs="imp-close">Close</button></div>`;
+  }
+  return `<div class="veil"><div class="dialog wide" role="dialog" aria-modal="true" aria-label="Import from YNAB"><h2>Import from YNAB</h2>${stepsHtml()}${body}</div></div>`;
+}
+/* The invented server. */
+function impAnswer(kind, token) {
+  if (!/^[A-Za-z0-9_-]{1,200}$/.test(token)) return { error: 'That is not a YNAB personal access token. Paste the token exactly as YNAB shows it.' };
+  if (token === 'fake-token-refused') return { error: 'YNAB did not accept that token.' };
+  if (kind === 'plans') return { plans: token === 'fake-token-other-account' ? PLANS.slice(1) : PLANS };
+  if (kind === 'apply' && token === 'fake-token-no-answer') return { lost: true };
+  if (token === 'fake-token-stop') return { stop: 'Everyday: its transactions add up to $1,204.50 but YNAB gives its balance as $1,254.50. The export looks incomplete.' };
+  const base = token === 'fake-token-rerun' ? RERUN_REPORT : FIRST_REPORT;
+  const r = structuredClone(base);
+  if (I.replace) { r.counts.allocations = k(612, 0, 4); r.planHash += '-r'; }
+  if (kind === 'apply' && token === 'fake-token-changed' && !I.staleOnce) {
+    I.staleOnce = true; r.planHash += '-new'; r.counts.transactions.created += 2;
+    return { changed: 'YNAB or this budget changed since the preview. Nothing was imported; read the new preview and apply again.', report: r };
+  }
+  if (kind === 'apply') r.applied = true;
+  return { report: r };
+}
+function impAct(what) {
+  const token = tokenNow();
+  I.problem = ''; I.notice = ''; I.lost = false;
+  if (what === 'source') {
+    const a = impAnswer('plans', token);
+    if (a.error) { clearToken(); I.problem = a.error; return; }
+    if (!a.plans.some(p => p.id === MOCK_SOURCE)) {
+      clearToken(); I.problem = `This token cannot read the budget in YNAB that ${currentBudget().name} was brought in from. Use a token from the YNAB account it came from.`; return;
+    }
+    I.plans = a.plans; I.planId = MOCK_SOURCE; return impAct('preview');
+  } else if (what === 'plans') {
+    const a = impAnswer('plans', token);
+    if (a.error) { clearToken(); I.problem = a.error; return; }
+    I.plans = a.plans; I.planId = a.plans.length === 1 ? a.plans[0].id : I.planId;
+  } else if (what === 'preview') {
+    const a = impAnswer('preview', token);
+    if (a.error) { clearToken(); I.problem = a.error; return; }
+    I.step = 2; I.stop = a.stop ?? null; I.report = a.report ?? null;
+    if (a.stop) clearToken();
+  } else if (what === 'apply') {
+    if (I.busy) return;
+    const a = impAnswer('apply', token);
+    if (a.lost) { I.lost = true; return; }
+    if (a.changed) { I.notice = a.changed; I.report = a.report; return; }
+    if (a.error) { clearToken(); I.problem = a.error; return; }
+    clearToken(); I.step = 3; I.report = a.report;
+  }
+}
+
+/* ---------- Payees (SPEC 4.12), for anyone who can see the budget ----------
+   A table of this budget's payees with a filter, and the selected payee in a panel beside it (People's pattern in
+   Settings). Every change is the server's to allow: the words of each refusal are the server's. Invented payees. */
+const PAYEES = [
+  { id: 'p1', name: 'Harvest Lane Grocer', cat: 'groceries', count: 14, other: [{ id: 'n1', name: 'HARVEST LANE GROCER 0417' }, { id: 'n2', name: 'Harvest Lane Gr Bayside' }] },
+  { id: 'p2', name: 'Saltbush Kitchen', cat: 'eating', count: 3, other: [] },
+  { id: 'p3', name: 'Coastline Fuel', cat: 'fuel', count: 9, other: [{ id: 'n3', name: 'COASTLINE FUEL 22' }] },
+  { id: 'p4', name: 'Corner Fruit Shop', cat: 'groceries', count: 4, other: [] },
+  { id: 'p5', name: 'EFTPOS 4471 Bayside News', cat: null, count: 1, other: [] },
+  { id: 'p6', name: 'Evergas', cat: 'gas', count: 6, other: [] },
+  { id: 'p7', name: 'Southern Mobile', cat: 'phones', count: 12, other: [{ id: 'n4', name: 'STHN MOBILE PTY' }] },
+  { id: 'p8', name: 'Driftwood Picture Framers', cat: 'household', count: 0, other: [] },
+];
+const PY = { sel: null, filter: '', draft: null, into: '', confirm: null, problem: '', busy: false };
+const norm = s => s.trim().replace(/\s+/g, ' ').toUpperCase();
+const txWords = n => n === 1 ? '1 transaction' : `${n} transactions`;
+const leafCats = () => allItems().flatMap(leaves).filter(l => l.kind !== 'system');
+const catName = id => (id && find(id)?.name) || '';
+const payeeById = id => PAYEES.find(p => p.id === id);
+function payeeMatches(p, f) {
+  const q = f.trim().toLowerCase();
+  return !q || p.name.toLowerCase().includes(q) || p.other.some(n => n.name.toLowerCase().includes(q));
+}
+function payeeRows() {
+  const shown = [...PAYEES].sort((a, b) => a.name.localeCompare(b.name, 'en-AU', { sensitivity: 'base' })).filter(p => payeeMatches(p, PY.filter));
+  if (!PAYEES.length) return '<p class="emptynote">No payees yet. They are added as transactions are entered or imported.</p>';
+  return `<table aria-label="Payees"><thead><tr><th scope="col">Name</th><th scope="col" class="num">Transactions</th><th scope="col">Suggested category</th><th scope="col">Other names</th></tr></thead>
+    <tbody>${shown.map(p => `<tr class="row${PY.sel === p.id ? ' sel' : ''}" data-pypick="${p.id}">
+      <td class="name"><button type="button" class="rowpick" id="py-${p.id}" ${PY.sel === p.id ? 'aria-current="true"' : ''}><b>${esc(p.name)}</b></button></td>
+      <td class="num">${p.count}</td><td${p.cat ? '' : ' class="dim"'}>${p.cat ? esc(catName(p.cat)) : 'None'}</td>
+      <td class="others${p.other.length ? '' : ' dim'}">${p.other.length ? p.other.map(n => esc(n.name)).join(', ') : 'None'}</td></tr>`).join('')}</tbody></table>
+    ${shown.length ? '' : '<p class="emptynote">No payee matches that filter.</p>'}`;
+}
+function payeePanel() {
+  const p = payeeById(PY.sel);
+  if (!p) return '<p class="note">Select a payee to rename it, merge it, change its suggested category or remove a name it answers to.</p>';
+  const into = payeeById(PY.into);
+  const others = PAYEES.filter(x => x.id !== p.id).sort((a, b) => a.name.localeCompare(b.name, 'en-AU', { sensitivity: 'base' }));
+  const c = PY.confirm;
+  const problem = PY.problem ? `<p class="err" role="alert">${esc(PY.problem)}</p>` : '';
+  const nameRow = `<div class="prow"><span class="lbl"><label for="py-name">Name</label></span><div>
+      <form class="inline" data-bsform="py-rename"><input id="py-name" value="${esc(PY.draft ?? p.name)}" data-pyname="1" autocomplete="off"><button class="btn ghost sm" type="submit">Save name</button></form>
+      <small>The old name stays as an other name, so rows that arrive with it still come to this payee.</small></div></div>`;
+  const catRow = `<div class="prow"><span class="lbl"><label for="py-cat">Suggested category</label></span><div>
+      <select id="py-cat" data-pycat="1"><option value="">No suggestion</option>${leafCats().map(l => `<option value="${l.id}" ${l.id === p.cat ? 'selected' : ''}>${esc(l.name)}</option>`).join('')}</select>
+      <small>Filled in when a new transaction is entered for this payee.</small></div></div>`;
+  const mergeBody = c === 'merge' && into
+    ? `<div class="warnbox" role="group" aria-label="Confirm merge"><p><b>Merge ${esc(p.name)} into ${esc(into.name)}?</b></p>
+        <p>${txWords(p.count)} will move from ${esc(p.name)} to ${esc(into.name)}, and every name ${esc(p.name)} answers to will then mean ${esc(into.name)}. ${esc(p.name)} is then gone. This cannot be undone.</p>
+        <div class="btnrow"><button type="button" class="btn blue sm" data-bs="py-merge-yes" ${PY.busy ? 'disabled' : ''}>Yes, merge</button><button type="button" class="btn ghost sm" data-bs="py-cancel">Cancel</button></div></div>`
+    : `<div class="inline"><select id="py-into" aria-label="Payee to merge into" data-pyinto="1"><option value="">Choose a payee</option>${others.map(x => `<option value="${x.id}" ${x.id === PY.into ? 'selected' : ''}>${esc(x.name)}</option>`).join('')}</select>
+        <button type="button" class="btn ghost sm" data-bs="py-merge" ${PY.into ? '' : 'disabled'}>Merge</button></div>
+      <small>Moves its transactions and names to the payee you choose. Use it when one shop has come in under two names.</small>`;
+  const mergeRow = `<div class="prow"><span class="lbl"><label for="py-into">Merge into</label></span><div>${mergeBody}</div></div>`;
+  const nameList = !p.other.length ? '<p class="note">No other names.</p>'
+    : `<ul class="mlist">${p.other.map(n => `<li><span class="mmain">${esc(n.name)}</span><span class="acts"><button type="button" class="btn ghost sm" data-bs="py-name-ask" data-n="${n.id}" aria-label="Remove ${esc(n.name)}">Remove</button></span></li>`).join('')}</ul>`;
+  const ask = c && c.name ? p.other.find(n => n.id === c.name) : null;
+  const removeBox = !ask ? '' : `<div class="warnbox" role="group" aria-label="Confirm removing a name"><p><b>Remove ${esc(ask.name)}?</b></p>
+      <p>A transaction that arrives with this name will make a new payee again. The next time an import is run again, imported rows that came in under ${esc(ask.name)} and have not been changed here will move to whatever ${esc(ask.name)} means then.</p>
+      <div class="btnrow"><button type="button" class="btn blue sm" data-bs="py-name-yes" data-n="${ask.id}">Yes, remove</button><button type="button" class="btn ghost sm" data-bs="py-cancel">Keep it</button></div></div>`;
+  const namesRow = `<div class="prow"><span class="lbl">Other names</span><div>${nameList}${removeBox}<small>Other names are names this payee also answers to, such as the one on a bank statement.</small></div></div>`;
+  const delRow = `<div class="prow"><span class="lbl">Delete</span><div>${p.count
+      ? `<p class="note">Used by ${txWords(p.count)}, so it cannot be deleted. Merge it into another payee instead.</p>`
+      : c === 'delete'
+        ? `<div class="warnbox" role="group" aria-label="Confirm delete"><p><b>Delete ${esc(p.name)}?</b> It and its names are removed. This cannot be undone.</p>
+            <div class="btnrow"><button type="button" class="btn blue sm" data-bs="py-delete-yes">Yes, delete</button><button type="button" class="btn ghost sm" data-bs="py-cancel">Keep</button></div></div>`
+        : `<p>Not used by any transaction.</p><div class="btnrow"><button type="button" class="btn ghost sm" data-bs="py-delete">Delete payee</button></div>`}</div></div>`;
+  return `<div class="ptitle"><div><h3 id="py-title" tabindex="-1">${esc(p.name)}</h3><small>${p.count ? `Used by ${txWords(p.count)}` : 'Not used by any transaction'}</small></div></div>
+    ${problem}${nameRow}${catRow}${mergeRow}${namesRow}${delRow}`;
+}
+function payeesSection() {
+  return `<section aria-labelledby="payees-title" class="payees"><div class="sechead"><h2 id="payees-title">Payees</h2>
+      <p>Who this budget's transactions are with. Select a payee to rename it, merge it into another, change the category it suggests, or remove a name it answers to.</p></div>
+    <div class="field sm pyfilter"><label for="py-filter">Filter payees</label><input id="py-filter" type="search" placeholder="Name or other name" value="${esc(PY.filter)}" data-pyfilter="1" autocomplete="off"></div>
+    <div class="pinner"><div class="pane plist">${payeeRows()}</div>
+      <aside class="pane ppanel" id="py-panel" aria-label="Selected payee">${payeePanel()}</aside></div></section>`;
+}
+/* The invented server's answers. */
+function pyAct(what, arg) {
+  const p = payeeById(PY.sel); if (!p) return;
+  PY.problem = '';
+  if (what === 'rename') {
+    const shown = (PY.draft ?? p.name).trim().replace(/\s+/g, ' ');
+    if (!shown) { PY.problem = 'name cannot be empty.'; return; }
+    if (shown === p.name) return;
+    const key = norm(shown);
+    const mine = norm(p.name) === key || p.other.some(n => norm(n.name) === key);
+    if (!mine && PAYEES.some(x => x.id !== p.id && (norm(x.name) === key || x.other.some(n => norm(n.name) === key)))) {
+      PY.problem = `Another payee already answers to ${shown}. Merge this payee into it instead.`; return;
+    }
+    const old = p.name;
+    p.other = p.other.filter(n => norm(n.name) !== key);
+    if (norm(old) !== key) p.other.push({ id: 'n' + Date.now(), name: old });
+    p.other.sort((a, b) => a.name.localeCompare(b.name));
+    p.name = shown; PY.draft = null; toast(`Renamed to ${shown}`);
+  } else if (what === 'merge') {
+    if (PY.busy) return;
+    const into = payeeById(PY.into); if (!into) return;
+    into.count += p.count; into.other.push({ id: 'n' + Date.now(), name: p.name }, ...p.other); into.cat = into.cat ?? p.cat;
+    into.other.sort((a, b) => a.name.localeCompare(b.name));
+    PAYEES.splice(PAYEES.indexOf(p), 1);
+    PY.sel = into.id; PY.into = ''; PY.confirm = null; PY.draft = null; toast(`${p.name} merged into ${into.name}`);
+  } else if (what === 'name') {
+    p.other = p.other.filter(n => n.id !== arg); PY.confirm = null; toast('Name removed');
+  } else if (what === 'delete') {
+    PAYEES.splice(PAYEES.indexOf(p), 1); PY.sel = null; PY.confirm = null; toast(`${p.name} deleted`);
+  }
+}
+function pickPayee(id) {
+  Object.assign(PY, { sel: id, draft: null, into: '', confirm: null, problem: '' });
+  render();
+  const t = $('#py-title'); if (t) { t.scrollIntoView({ block: 'nearest' }); t.focus(); }
+}
+
+function mockSwitch() {
+  return `<div class="setting later">Mock only, view as: <span class="seg" role="group" aria-label="View as">${[['admin', 'Administrator'], ['member', 'Member']].map(([v, t]) =>
+    `<button type="button" data-bsviewer="${v}" aria-pressed="${mockViewer() === v}">${t}</button>`).join('')}</span>
+    Imported from YNAB before: <span class="seg" role="group" aria-label="Imported from YNAB before">${[['', 'No'], ['p-ours', 'Yes']].map(([v, t]) =>
+    `<button type="button" data-bssource="${v}" aria-pressed="${(MOCK_SOURCE ?? '') === v}">${t}</button>`).join('')}</span></div>`;
+}
+function render() {
+  const b = currentBudget();
+  const page = `<div class="pane setpane">
+    <section aria-labelledby="bs-title"><div class="sechead"><h1 id="bs-title" tabindex="-1">Budget settings</h1>
+      <p>Settings for ${esc(b.name)}. They apply to everyone who uses it. Who can sign in, and creating or deleting budgets, are in Settings.</p></div>
+      ${nameSetting(b)}${weekdaySetting(b)}${mockSwitch()}</section>
+    ${paySection()}${importSection()}${payeesSection()}</div>`;
+  /* The token field is redrawn with the dialog, so its value is carried across one redraw here and nowhere else. */
+  const token = tokenNow();
+  $('#app').innerHTML = navHtml('') + `<main class="shell side top"><aside class="pane accounts">${accountsHtml()}</aside>${budgetBarHtml()}${page}</main>` + importDialog();
+  if ($('#imp-token') && token) $('#imp-token').value = token;
+  const el = B.focus && document.getElementById(B.focus); B.focus = null; if (el) el.focus();
+}
+function goToPay() { render(); const h = $('#pay-title'); if (h) { h.scrollIntoView({ block: 'start' }); h.focus(); } }
+
+document.addEventListener('click', e => {
+  const row = e.target.closest('[data-pypick]'); if (row) return pickPayee(row.dataset.pypick);
+  const t = e.target.closest('[data-bs],[data-bsviewer],[data-bssource]'); if (!t) return;
+  if (t.dataset.bssource !== undefined) { MOCK_SOURCE = t.dataset.bssource || null; return render(); }
+  if (t.dataset.bsviewer) { setMockViewer(t.dataset.bsviewer); B.renaming = null; return render(); }
+  const i = Number(t.dataset.i);
+  switch (t.dataset.bs) {
+    case 'pay-new': B.payEdit = 'new'; B.payConfirm = null; B.focus = 'pf-name'; break;
+    case 'pay-edit': B.payEdit = i; B.payConfirm = null; B.focus = 'pf-name'; break;
+    case 'pay-cancel': B.payEdit = null; break;
+    case 'pay-ask': B.payConfirm = i; break;
+    case 'pay-keep': B.payConfirm = null; break;
+    case 'pay-delete': { const who = PAYS[i].who; PAYS.splice(i, 1); B.payConfirm = null; toast(who + ' deleted'); break; }
+    case 'imp-open': Object.assign(I, { open: true, step: 1, plans: null, planId: null, report: null, replace: false, stop: null, problem: '', notice: '', staleOnce: false }); render(); $('#imp-token').focus(); return;
+    case 'imp-close': clearToken(); I.open = false; break;
+    case 'imp-back': I.step = 1; I.stop = null; I.report = null; I.problem = ''; I.notice = ''; break;
+    case 'imp-plans': impAct('plans'); break;
+    case 'imp-source': impAct('source'); break;
+    case 'imp-preview': impAct('preview'); break;
+    case 'imp-apply': impAct('apply'); break;
+    case 'py-merge': PY.confirm = 'merge'; PY.problem = ''; break;
+    case 'py-merge-yes': pyAct('merge'); break;
+    case 'py-delete': PY.confirm = 'delete'; PY.problem = ''; break;
+    case 'py-delete-yes': pyAct('delete'); break;
+    case 'py-name-ask': PY.confirm = { name: t.dataset.n }; PY.problem = ''; break;
+    case 'py-name-yes': pyAct('name', t.dataset.n); break;
+    case 'py-cancel': PY.confirm = null; break;
+  }
+  render();
+});
+document.addEventListener('change', e => {
+  if (e.target.dataset.impplan) { I.planId = e.target.value; render(); }
+  else if (e.target.dataset.impreplace) { I.replace = e.target.checked; impAct('preview'); render(); }
+});
+document.addEventListener('keydown', e => { if (e.key === 'Escape' && I.open) { clearToken(); I.open = false; render(); } });
+document.addEventListener('input', e => {
+  if (e.target.dataset.bsname) B.renaming = e.target.value;
+  else if (e.target.dataset.pyname) PY.draft = e.target.value;
+  else if (e.target.dataset.pyfilter) { PY.filter = e.target.value; $('.payees .plist').innerHTML = payeeRows(); }
+});
+document.addEventListener('change', e => {
+  const p = payeeById(PY.sel);
+  if (e.target.dataset.pyinto) { PY.into = e.target.value; PY.confirm = null; render(); $('#py-into')?.focus(); }
+  else if (e.target.dataset.pycat && p) { p.cat = e.target.value || null; PY.problem = ''; toast(p.cat ? `${p.name} now suggests ${catName(p.cat)}` : `${p.name} suggests no category`); render(); $('#py-cat')?.focus(); }
+});
+document.addEventListener('change', e => {
+  if (!e.target.dataset.bswd) return;
+  const b = currentBudget(); b.weekday = e.target.value; toast(`${b.name}: weeks are now counted by ${b.weekday}s`); B.focus = 'bs-weekday'; render();
+});
+document.addEventListener('submit', e => {
+  const f = e.target.closest('[data-bsform]'); if (!f) return; e.preventDefault();
+  if (f.dataset.bsform === 'py-rename') { pyAct('rename'); render(); return $('#py-name')?.focus(); }
+  if (f.dataset.bsform === 'rename') {
+    const name = (B.renaming ?? '').trim(), b = currentBudget();
+    if (!name) return toast('Give the budget a name');
+    if (BUDGETS.some(x => x.id !== b.id && x.name.toLowerCase() === name.toLowerCase())) return toast('Another budget already has that name.');
+    b.name = name; B.renaming = null; B.focus = 'bs-name'; toast('Budget renamed');
+  } else {
+    const who = $('#pf-name').value.trim(), cents = applyEntry($('#pf-amount').value, 0), rule = $('#pf-often').value;
+    if (!who) return toast('Say who or what pays it, such as a name or an employer.');
+    if (cents === null || cents < 0) return toast('Enter the amount of each pay.');
+    const perYear = HOW_OFTEN.find(([r]) => r === rule)[1];
+    if (B.payEdit === 'new') PAYS.push({ who, amount: cents, rule, perYear, next: '2026-12-18', dates: ['2026-12-18'] });
+    else Object.assign(PAYS[B.payEdit], { who, amount: cents, rule, perYear });
+    B.payEdit = null; toast(who + ' saved');
+  }
+  render();
+});
+/* The budget menu's Pay item, and the budget page's Set up pay link, come to #pay. */
+window.addEventListener('hashchange', () => { if (location.hash === '#pay') goToPay(); });
+if (location.hash === '#pay') goToPay(); else render();
+</script>
+</body>
+</html>

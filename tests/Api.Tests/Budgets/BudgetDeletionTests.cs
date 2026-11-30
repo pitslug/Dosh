@@ -23,7 +23,7 @@ public class BudgetDeletionTests
 
     /// <summary>
     /// Every awkward shape: a split, a line item, a transfer, a loan with an offset account and its repayment bill, a
-    /// tombstone, a valuation, a reconciled row, an allocation, a need and a payee. Returns the everyday account.
+    /// tombstone, a valuation, a reconciled row, an allocation, a need and a payee with an other name. Returns the everyday account.
     /// </summary>
     private static async Task<Guid> PopulateAsync(TestApi api)
     {
@@ -48,6 +48,9 @@ public class BudgetDeletionTests
             accountId = everyday, date = "2026-11-03", amountCents = -9000, payeeName = "Corner Shop",
             splits = new[] { new { categoryId = food, amountCents = -6000 }, new { categoryId = cleaning, amountCents = -3000 } },
         });
+        // A payee with an other name, so the budget holds more than one name row per payee.
+        var corner = (await api.Get("/api/payees?query=corner")).EnumerateArray().Single().Id();
+        await api.Ok(api.Patch($"/api/payees/{corner}", new { name = "Corner Store" }));
         await api.CreateTransaction(new { accountId = everyday, date = "2026-11-04", amountCents = -20000, transferAccountId = saver });
         await api.Ok(api.Put($"/api/budget/2026-11/categories/{food}", new { allocatedCents = 50000 }));
 
@@ -86,6 +89,7 @@ public class BudgetDeletionTests
             await Check<Allocation>();
             await Check<Need>();
             await Check<Payee>();
+            await Check<PayeeName>();
             await Check<ScheduledItem>();
             await Check<Transaction>();
             await Check<ImportTombstone>();

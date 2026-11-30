@@ -1,0 +1,249 @@
+using Budgeting.Api.Accounts;
+using Budgeting.Api.Categories;
+using Budgeting.Api.Data;
+using Budgeting.Api.Ingest;
+using Budgeting.Api.Scheduled;
+using Budgeting.Api.Transactions;
+using Microsoft.EntityFrameworkCore;
+using BudgetRow = Budgeting.Api.Budgets.Budget;
+
+namespace Budgeting.Api.Import;
+
+/// <summary>
+/// The only code that writes an import (SPEC 4.11). Applies a plan as it is, in one database transaction: groups,
+/// categories and accounts, then every row through <see cref="TransactionWriter"/> and <see cref="IngestService"/> (so every
+/// write-path rule holds), then closes, reconciliations and allocations. It saves more than once inside the transaction,
+/// which is this operation's stated exception to one SaveChanges; any refusal or clash rolls all of it back.
+/// <para>
+/// The plan's reads are held to: every row the plan changes or deletes (both legs, every split line) is loaded once, before
+/// the transaction, and written with the revision the plan saw as its original value, so an edit or reconcile committed at
+/// any moment after the snapshot makes the save fail. Held rows are marked changed so even a row the writes leave as it is
+/// is checked.
+/// </para>
+/// </summary>
+public sealed class ImportWriter(AppDbContext db, IngestService ingest, TransactionWriter writer, TimeProvider clock)
+{
+    /// <summary>Tags the query that loads the rows a plan changes, so a test can interleave another writer just before it.</summary>
+    public const string LoadTag = "import: load the rows the plan changes";
+
+    public const string Changed = "Something in this budget changed while the import was being worked out. Nothing was imported; try again.";
+
+    private readonly Dictionary<string, Account> _accounts = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, Category> _categories = new(StringComparer.Ordinal);
+    private readonly HashSet<Transaction> _written = [];
+
+    public async Task ApplyAsync(ImportPlan plan, CancellationToken ct)
+    {
+        var loaded = await LoadAndHoldAsync(plan, ct);
+
+        await using var transaction = await db.Database.BeginTransactionAsync(ct);
+        await CheckTargetAsync(plan, ct);
+        var today = clock.Today();
+
+        // Groups, categories (with their Needed) and accounts first: rows can only use categories that are saved.
+        var groups = new Dictionary<string, CategoryGroup>(StringComparer.Ordinal);
+        foreach (var g in plan.Groups)
+        {
+            var group = new CategoryGroup { Name = g.Name, SortOrder = g.SortOrder, ExternalId = g.SourceId };
+            db.Add(group);
+            groups[g.SourceId] = group;
+        }
+        foreach (var c in plan.Categories)
+        {
+            var category = new Category
+            {
+                GroupId = c.Group.Id ?? groups[c.Group.SourceId!].Id,
+                Name = c.Name,
+                Kind = CategoryKind.Normal,
+                Priority = CategoryPriority.Important,
+                SortOrder = c.SortOrder,
+                IsHidden = c.Hidden,
+                ExternalId = c.SourceId,
+            };
+            db.Add(category);
+            _categories[c.SourceId] = category;
+            if (c.Need is { } need) db.Add(new Need { CategoryId = category.Id, Kind = need.Kind, AmountCents = need.AmountCents, Mode = need.Mode });
+        }
+        foreach (var a in plan.Accounts)
+        {
+            _accounts[a.SourceId] = await AccountCreation.AddAsync(db, new NewAccount(a.Name, a.Group, a.TrackingKind)
+            {
+                ExternalId = a.SourceId,
+                AsAt = a.Group == AccountGroup.Tracking ? today : null,
+                OpeningCents = a.ValuationCents ?? 0,
+            }, today);
+        }
+        await db.SaveChangesAsync(ct);
+
+        // Rows: changes, then removals, then new rows. Any refusal is fatal for the whole import.
+        foreach (var u in plan.Updates)
+        {
+            var row = loaded[u.RowId];
+            Transaction result;
+            try
+            {
+                result = await writer.ApplyImportedAsync(row, Resolve(u.Row), u.FormerOtherSide is { } former ? Resolve(former) : null);
+            }
+            catch (ApiProblem problem)
+            {
+                throw Refused(u.Row.SourceId, problem);
+            }
+            await CollectAsync(result);
+            if (u.FormerOtherSide is { } f && await writer.FindImportedAsync(AccountId(f.Account), f.ImportId) is { } formerLeg) _written.Add(formerLeg);
+        }
+        foreach (var d in plan.Deletes)
+        {
+            try
+            {
+                await writer.RemoveImportedAsync(loaded[d.RowId]);
+            }
+            catch (ApiProblem problem)
+            {
+                throw Refused(d.ImportId[ImportPlanner.ImportIdPrefix.Length..], problem);
+            }
+        }
+        var now = clock.GetUtcNow();
+        var order = 0;
+        foreach (var c in plan.Creates)
+        {
+            ImportedIngestResult result;
+            try
+            {
+                result = await ingest.AddImportedAsync(Resolve(c.Row), now.AddMicroseconds(order++), skipPayeeLastCategory: true);
+            }
+            catch (ApiProblem problem)
+            {
+                throw Refused(c.Row.SourceId, problem);
+            }
+            if (result.Status != IngestStatus.Created || result.TransactionId is not Guid id)
+                throw ApiProblem.Conflict($"The import stopped at {c.Row.SourceId} from YNAB: it was added or deleted here while the import ran. Nothing was imported; try again.");
+            await CollectAsync(db.Set<Transaction>().Local.Single(t => t.Id == id));
+        }
+
+        foreach (var row in _written.Where(r => db.Entry(r).State != EntityState.Deleted && r.SplitParentId is null))
+            row.ImportHash = Hash(row);
+        await db.SaveChangesAsync(ct);
+
+        // Closing reads balances from the database, so it comes after the rows are saved.
+        foreach (var a in plan.Accounts)
+        {
+            var account = _accounts[a.SourceId];
+            if (a.CloseAfter)
+            {
+                try
+                {
+                    await AccountCreation.CloseAsync(db, account, today);
+                }
+                catch (ApiProblem problem)
+                {
+                    throw Refused(a.SourceId, problem);
+                }
+            }
+            if (a.Reconciliation is { } r) db.Add(new Reconciliation { AccountId = account.Id, At = r.At, BalanceCents = r.BalanceCents });
+        }
+
+        // Allocations are history: written as the source has them, without the "only money you have" check.
+        foreach (var r in plan.AllocationRemovals)
+        {
+            var allocation = await db.Set<Allocation>().FirstOrDefaultAsync(a => a.Id == r.AllocationId, ct);
+            if (allocation is null || allocation.Month != r.Month || allocation.CategoryId != r.CategoryId) throw ApiProblem.Conflict(Changed);
+            db.Remove(allocation);
+        }
+        foreach (var s in plan.AllocationSets)
+        {
+            var categoryId = CategoryId(s.Category) ?? throw ApiProblem.Conflict(Changed);
+            var allocation = db.Set<Allocation>().Local.FirstOrDefault(a => a.Month == s.Month && a.CategoryId == categoryId && db.Entry(a).State != EntityState.Deleted)
+                ?? await db.Set<Allocation>().FirstOrDefaultAsync(a => a.Month == s.Month && a.CategoryId == categoryId, ct);
+            if (allocation is null) db.Add(new Allocation { Month = s.Month, CategoryId = categoryId, AmountCents = s.AmountCents });
+            else allocation.AmountCents = s.AmountCents;
+        }
+
+        await db.SaveChangesAsync(ct);
+        await transaction.CommitAsync(ct);
+    }
+
+    /// <summary>Loads every held row once and holds it at the plan's revision. A row the plan saw that is gone is a clash.</summary>
+    private async Task<Dictionary<Guid, Transaction>> LoadAndHoldAsync(ImportPlan plan, CancellationToken ct)
+    {
+        var held = plan.Updates.SelectMany(u => u.Held).Concat(plan.Deletes.SelectMany(d => d.Held))
+            .GroupBy(h => h.Id).Select(g => g.First()).ToList();
+        if (held.Count == 0) return [];
+        var ids = held.Select(h => h.Id).ToList();
+        var rows = await db.Set<Transaction>().TagWith(LoadTag).Where(t => ids.Contains(t.Id)).ToListAsync(ct);
+        if (rows.Count != ids.Count) throw ApiProblem.Conflict(Changed);
+        var byId = rows.ToDictionary(r => r.Id);
+        foreach (var h in held)
+        {
+            var row = byId[h.Id];
+            Revisions.Hold(db, row, h.Revision);
+            db.Entry(row).Property(r => r.Revision).IsModified = true;
+        }
+        return byId;
+    }
+
+    /// <summary>The target rule again, inside the transaction; a first import also records where the budget came from.</summary>
+    private async Task CheckTargetAsync(ImportPlan plan, CancellationToken ct)
+    {
+        var budget = await db.Set<BudgetRow>().SingleOrDefaultAsync(b => b.Id == plan.BudgetId, ct) ?? throw ApiProblem.BudgetNotFound();
+        var empty = !await db.Set<Account>().AnyAsync(ct) && !await db.Set<Category>().AnyAsync(ct) && !await db.Set<Transaction>().AnyAsync(ct);
+        var first = ImportTarget.Check(budget.ImportSource, budget.ImportSourceId, empty, plan.SourcePlanId);
+        if (first != plan.FirstImport) throw ApiProblem.Conflict(Changed);
+        if (!first) return;
+        budget.ImportSource = ImportTarget.Source;
+        budget.ImportSourceId = plan.SourcePlanId;
+    }
+
+    private static ApiProblem Refused(string sourceId, ApiProblem problem) =>
+        ApiProblem.Conflict($"The import stopped at {sourceId} from YNAB: {problem.Message} Nothing was imported.");
+
+    /// <summary>A written row and the other leg of its transfer, as the unit of work now stands.</summary>
+    private Task CollectAsync(Transaction row)
+    {
+        _written.Add(row);
+        if (row.TransferPairId is Guid pair)
+            foreach (var leg in db.Set<Transaction>().Local.Where(t => t.TransferPairId == pair && db.Entry(t).State != EntityState.Deleted))
+                _written.Add(leg);
+        return Task.CompletedTask;
+    }
+
+    /// <summary>The import hash of a row as it is about to be stored: memo trimmed, payee by id, its split lines as they now stand.</summary>
+    private string Hash(Transaction row)
+    {
+        var lines = db.Set<Transaction>().Local.Where(t => t.SplitParentId == row.Id && db.Entry(t).State != EntityState.Deleted).ToList();
+        return ImportHashing.Compute(row, lines);
+    }
+
+    /// <summary>
+    /// The row as the write path takes it. An existing payee goes by the id the plan was given and a new one is created by
+    /// name only (<see cref="ImportedRow.CreatesPayee"/>): the name is never looked up again (SPEC 4.12).
+    /// </summary>
+    private ImportedRow Resolve(PlannedRow r) => new(
+        AccountId(r.Account),
+        r.ImportId,
+        r.Date,
+        r.AmountCents,
+        r.Payee?.NewName,
+        CategoryId(r.Category),
+        r.IsIncome,
+        r.Memo,
+        r.State,
+        r.NeedsApproval,
+        r.Splits?.Select(l => new SplitInput(CategoryId(l.Category), l.AmountCents, l.Memo)).ToList(),
+        r.Transfer is { } s ? new ImportedTransferSide(AccountId(s.Account), s.ImportId, s.State, s.NeedsApproval, s.Memo) : null,
+        r.IsStartingBalance)
+    {
+        PayeeId = r.Payee?.Id,
+        CreatesPayee = r.Payee is { Id: null },
+    };
+
+    private Guid AccountId(AccountRef r) => r.Id ?? _accounts[r.SourceId!].Id;
+
+    private Guid? CategoryId(CategoryRef? r) => r switch
+    {
+        null => null,
+        { Id: Guid id } => id,
+        { SourceId: string src } => _categories[src].Id,
+        { PaymentOfAccount: string acct } => _accounts[acct].PaymentCategoryId,
+        _ => null,
+    };
+}

@@ -22,6 +22,9 @@ export const L = {
   budget: 'Budget',
   accounts: 'Accounts',
   settings: 'Settings',
+  budgetSettings: 'Budget settings',
+  newBudget: 'New budget',
+  setUpPay: 'Set up pay',
   signOut: 'Sign out',
 
   now: 'Now',
@@ -81,6 +84,21 @@ export const ACCOUNT_KIND_OPTIONS = [
 export const LOAN_FREQUENCY_LABEL = { weekly: 'Weekly', fortnightly: 'Fortnightly', monthly: 'Monthly' } as const;
 
 export const COMING_LATER = 'Coming in a later version';
+
+/**
+ * Import from YNAB (SPEC 4.11): the headings the report's listed items are grouped under, in the order shown, and which
+ * item codes each takes. The words of each item are the server's. A code no group names goes under the last.
+ */
+export const IMPORT_ITEM_GROUPS: readonly { title: string; takes: (code: string) => boolean }[] = [
+  // Written, as plain rows with no category: including rows landed that way because of the other side of a transfer.
+  { title: 'Brought across without a category', takes: (c) => c === 'approved-without-category' || /^(rule|split|transfer|other-side)-/.test(c) },
+  { title: 'Not changed here', takes: (c) => /^(left|gone|skipped)-/.test(c) },
+  { title: 'Needed to set by hand', takes: (c) => c === 'needed-not-brought' },
+  { title: 'Possible bills and pays', takes: (c) => c === 'possible-bill-or-pay' },
+  { title: 'Accounts to check', takes: (c) => /^(account|tracking|row-account)-/.test(c) || c === 'loan-without-terms' },
+  { title: 'Categories and allocations', takes: (c) => c === 'category-not-created' || c === 'allocation-on-category-with-items' || c === 'unallocated-below-zero' },
+  { title: 'Other things to know', takes: () => true },
+];
 
 /** "If money is short": the priority choices, the list marker (important shows none) and the explain panel's line. */
 export const PRIORITY_OPTION = { critical: 'Critical: fund this first', important: 'Important', flexible: 'Flexible: fund this last' } as const;

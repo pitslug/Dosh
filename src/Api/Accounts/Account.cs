@@ -7,7 +7,7 @@ namespace Budgeting.Api.Accounts;
 
 public enum AccountGroup { Cash, Credit, Loan, Tracking }
 
-public enum TrackingKind { Property, Super, Investment }
+public enum TrackingKind { Property, Super, Investment, Other }
 
 /// <summary>
 /// A bank account, card, loan or tracked asset. There is deliberately no balance column: a balance is
@@ -26,6 +26,9 @@ public sealed class Account : IBudgetOwned
 
     public bool IsClosed { get; set; }
     public int SortOrder { get; set; }
+
+    /// <summary>The id the account has in the source it was imported from, or null. Unique within a budget when set.</summary>
+    public string? ExternalId { get; set; }
 }
 
 public sealed class AccountConfiguration : IEntityTypeConfiguration<Account>
@@ -37,6 +40,9 @@ public sealed class AccountConfiguration : IEntityTypeConfiguration<Account>
         builder.Property(a => a.Name).HasMaxLength(200);
         builder.Property(a => a.Group).HasConversion<string>().HasMaxLength(20);
         builder.Property(a => a.TrackingKind).HasConversion<string>().HasMaxLength(20);
+        builder.Property(a => a.ExternalId).HasMaxLength(FieldLimits.ExternalId);
+        // Nulls are distinct in a unique index on sqlite and Postgres, so only ids that are set must differ.
+        builder.HasIndex(a => new { a.BudgetId, a.ExternalId }).IsUnique();
         builder.HasOne<Category>().WithMany().HasForeignKey(a => a.PaymentCategoryId).OnDelete(DeleteBehavior.Restrict);
     }
 }

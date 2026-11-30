@@ -11,7 +11,9 @@ namespace Budgeting.Api.Transactions;
 /// Creates, edits and deletes transactions typed in through the UI. Every public method ends in exactly one
 /// SaveChanges, which EF Core runs as one database transaction: both legs of a transfer, the lines of a
 /// split and any import tombstone are saved together or not at all. A rule broken part-way throws before
-/// anything is saved.
+/// anything is saved. The internal methods for imports (<see cref="ApplyImportedAsync"/>,
+/// <see cref="RemoveImportedAsync"/>) do not save: the importer composes them into its own transaction. Nor does
+/// <see cref="MovePayeeAsync"/>, which a payee merge saves with the rest of the merge.
 /// </summary>
 public sealed class TransactionWriter(AppDbContext db, PayeeDirectory payees, OccurrenceMatcher matcher)
 {
@@ -23,6 +25,12 @@ public sealed class TransactionWriter(AppDbContext db, PayeeDirectory payees, Oc
         public long AmountCents { get; set; }
         public string? PayeeName { get; set; }
 
+        /// <summary>An existing payee by id (an import's plan); <see cref="PayeeName"/> is then null.</summary>
+        public Guid? PayeeId { get; set; }
+
+        /// <summary><see cref="PayeeName"/> names a new payee, created without looking the name up (an import's plan).</summary>
+        public bool CreatesPayee { get; set; }
+
         /// <summary>The budget effect of the whole transaction; for a transfer it lands on whichever leg carries it.</summary>
         public Guid? CategoryId { get; set; }
 
@@ -31,6 +39,7 @@ public sealed class TransactionWriter(AppDbContext db, PayeeDirectory payees, Oc
         public TransactionState State { get; set; }
         public Guid? TransferAccountId { get; set; }
         public List<SplitInput>? Splits { get; set; }
+        public bool IsStartingBalance { get; set; }
     }
 
     private sealed record CheckedDraft(Account Account, Account? TransferAccount, bool MainLegCarriesEffect);
@@ -53,7 +62,7 @@ public sealed class TransactionWriter(AppDbContext db, PayeeDirectory payees, Oc
             TransferAccountId = input.TransferAccountId,
             Splits = NormaliseSplits(input.Splits),
         };
-        var checkedDraft = await CheckAsync(draft, existing: null);
+        var checkedDraft = await CheckAsync(draft, existing: null, ShapeMode.HandNew);
 
         var row = new Transaction { CreatedAt = DateTimeOffset.UtcNow };
         db.Add(row);
@@ -84,7 +93,7 @@ public sealed class TransactionWriter(AppDbContext db, PayeeDirectory payees, Oc
             throw ApiProblem.Conflict($"A starting balance has only a date, an amount and a memo, so its {field} cannot be set.");
         var pair = await OtherLegAsync(row);
         var draft = await DraftFromRowAsync(row, pair, children);
-        var (originalCategoryId, originalPayeeName) = (draft.CategoryId, draft.PayeeName);
+        var originalCategoryId = draft.CategoryId;
 
         if (patch.Has("accountId")) draft.AccountId = input.AccountId ?? throw ApiProblem.BadInput("accountId cannot be empty.");
         if (patch.Has("date")) draft.Date = input.Date ?? throw ApiProblem.BadInput("date cannot be empty.");
@@ -117,12 +126,13 @@ public sealed class TransactionWriter(AppDbContext db, PayeeDirectory payees, Oc
         if (row.ImportId is not null && draft.AccountId != row.AccountId)
             throw ApiProblem.Conflict("An imported transaction stays on the account it was imported into.");
 
-        // Only an edit that changes the category or the payee says anything new about the payee's category.
-        var rememberCategory = draft.CategoryId != originalCategoryId
-            || Payee.Normalise(draft.PayeeName ?? "") != Payee.Normalise(originalPayeeName ?? "");
-        var checkedDraft = await CheckAsync(draft, row);
+        // Only an edit that changes the category or the payee says anything new about the payee's category. Whether the
+        // payee changed is judged on the payee the name resolves to, so typing another name of the same payee is no change.
+        var rememberCategory = draft.CategoryId != originalCategoryId;
+        var checkedDraft = await CheckAsync(draft, row, ShapeMode.HandEdit);
         var dateChanged = draft.Date != row.Date;
-        await ApplyAsync(row, pair, children, draft, checkedDraft, replaceSplits: patch.Has("splits"), rememberCategory);
+        await ApplyAsync(row, pair, children, draft, checkedDraft, replaceSplits: patch.Has("splits"), rememberCategory,
+            rememberOnPayeeChange: true);
         await LinkScheduledAsync(row, patch, isSplit: draft.Splits is not null, dateChanged);
         await db.SaveChangesAsync();
     }
@@ -263,67 +273,234 @@ public sealed class TransactionWriter(AppDbContext db, PayeeDirectory payees, Oc
         return new BulkResult(changed, skippedReconciled, skippedNoCategory);
     }
 
-    /// <summary>Checks the draft against every rule and loads the accounts it needs.</summary>
-    private async Task<CheckedDraft> CheckAsync(Draft draft, Transaction? existing)
+    /// <summary>
+    /// Writes a row as an import has it (SPEC 4.11, "Imported transfers"); used only by the importer, through
+    /// <c>IngestService</c> for new rows. Changes the unit of work only: the caller saves, so an import can compose
+    /// many of these into its one database transaction.
+    /// <list type="bullet">
+    /// <item><paramref name="row"/> null creates the row with <see cref="ImportedRow.ImportId"/>. Otherwise the row is
+    /// changed in place: it keeps its id, account and import id, and must not be reconciled.</item>
+    /// <item>A transfer's other leg is the row on the other account with the other side's own import id: the current
+    /// leg, a row already here (a plain row becoming a transfer), or a new row created with that import id. Each leg
+    /// takes its own side's state, approval and memo; the category or income sits on the leg that carries an effect.
+    /// A side tombstoned here is refused, never brought back.</item>
+    /// <item>A transfer becoming a plain row (or moving to another account) releases its former leg:
+    /// <paramref name="formerOtherSide"/> null means the source no longer has it, so it is removed without a tombstone;
+    /// otherwise it is unlinked and written as that plain row.</item>
+    /// </list>
+    /// Both legs pass <see cref="TransactionShape.Check"/> in <see cref="ShapeMode.Import"/>, a reconciled other leg is
+    /// never changed, the payee's last category is neither applied nor changed, and both legs are matched to bills and
+    /// pays before the caller's save.
+    /// <para>
+    /// Refusals: every rule (both legs' shapes, the starting-balance and balancing-row limits, a reconciled row or leg,
+    /// a side deleted here or already in another transfer, a former leg's new shape, field lengths) is checked before
+    /// anything is changed, so a thrown <see cref="ApiProblem"/> leaves the unit of work as this call found it. Even so,
+    /// a throw means the caller must abandon the whole unit of work: an import is all or nothing.
+    /// </para>
+    /// <para>
+    /// A row may be touched more than once in one unit of work: rows added, changed or removed by earlier calls are seen
+    /// as they now stand (a transfer's legs, a split's lines, a row found by import id). Revision holds
+    /// (<see cref="Revisions.Hold"/>) are set once, when the row is first loaded.
+    /// </para>
+    /// </summary>
+    internal async Task<Transaction> ApplyImportedAsync(Transaction? row, ImportedRow fields, ImportedRow? formerOtherSide = null, DateTimeOffset? createdAt = null)
+    {
+        var draft = ImportedDraft(fields);
+
+        Transaction? pair = null;
+        List<Transaction> children = [];
+        if (row is not null)
+        {
+            RequireImportedRowKeeps(row, fields);
+            pair = await OtherLegAsync(row);
+            children = await SplitLinesOfAsync(row.Id);
+        }
+
+        var checkedDraft = await CheckAsync(draft, row, ShapeMode.Import);
+        var foundLeg = await CheckImportedLegsAsync(row, draft, checkedDraft, fields, pair, formerOtherSide);
+        if (checkedDraft.TransferAccount is null && draft.PayeeId is Guid payeeId && await db.Set<Payee>().FindAsync(payeeId) is null)
+            throw ApiProblem.Conflict("Its payee was merged or deleted here after the import was worked out. Try again.");
+
+        // Nothing above changes the unit of work; everything below does, and nothing below refuses.
+        var dateChanged = row is null || row.Date != draft.Date;
+        if (row is null)
+        {
+            row = new Transaction { ImportId = fields.ImportId, IsStartingBalance = fields.IsStartingBalance, CreatedAt = createdAt ?? DateTimeOffset.UtcNow };
+            db.Add(row);
+        }
+        await ApplyAsync(row, pair, children, draft, checkedDraft, replaceSplits: !SameLines(children, draft.Splits), rememberCategory: false,
+            new ImportApply(fields, formerOtherSide, foundLeg));
+        await matcher.MatchAsync(row, isSplit: draft.Splits is not null, dateChanged);
+        await MatchOtherLegAsync(row, dateChanged);
+        return row;
+    }
+
+    /// <summary>The draft an imported row describes; refuses a blank or over-long import id, payee or memo.</summary>
+    private static Draft ImportedDraft(ImportedRow fields)
+    {
+        if (string.IsNullOrWhiteSpace(fields.ImportId)) throw ApiProblem.BadInput("An imported transaction needs an importId.");
+        FieldLimits.Check(fields.ImportId, FieldLimits.ImportId, "importId");
+        if (fields.PayeeId is not null && fields.PayeeName is not null || fields.CreatesPayee && string.IsNullOrWhiteSpace(fields.PayeeName))
+            throw new InvalidOperationException("An imported row names its payee by id, or by a name, not both.");
+        if (fields.Transfer is { } side)
+        {
+            if (string.IsNullOrWhiteSpace(side.ImportId)) throw ApiProblem.BadInput("Each side of an imported transfer needs an importId.");
+            FieldLimits.Check(side.ImportId, FieldLimits.ImportId, "importId");
+            CleanMemo(side.Memo);
+        }
+        return new Draft
+        {
+            AccountId = fields.AccountId,
+            Date = fields.Date,
+            AmountCents = fields.AmountCents,
+            PayeeName = CleanName(fields.PayeeName),
+            PayeeId = fields.PayeeId,
+            CreatesPayee = fields.CreatesPayee,
+            CategoryId = fields.CategoryId,
+            IsIncome = fields.IsIncome,
+            Memo = CleanMemo(fields.Memo),
+            State = fields.State,
+            TransferAccountId = fields.Transfer?.AccountId,
+            Splits = NormaliseSplits(fields.Splits?.ToList()),
+            IsStartingBalance = fields.IsStartingBalance,
+        };
+    }
+
+    /// <summary>A stored row an import changes keeps its import id, account and starting-balance flag, and is not reconciled or a split line.</summary>
+    private static void RequireImportedRowKeeps(Transaction row, ImportedRow fields)
+    {
+        if (row.SplitParentId is not null)
+            throw ApiProblem.Conflict("This is one line of a split. Change the split through its parent transaction.");
+        if (row.ImportId != fields.ImportId || row.IsStartingBalance != fields.IsStartingBalance)
+            throw new InvalidOperationException("An imported row keeps its import id and whether it is a starting balance.");
+        if (row.AccountId != fields.AccountId)
+            throw ApiProblem.Conflict("An imported transaction stays on the account it was imported into.");
+        TransactionRules.RequireNotReconciled(row);
+    }
+
+    /// <summary>
+    /// Every refusal about the other leg, made before anything changes: a former leg that is reconciled, or whose new
+    /// plain shape is refused; a kept reconciled leg that would change; a row found by the other side's import id that
+    /// is the row itself, a split line, a starting balance, a balancing row, reconciled, or already in another transfer;
+    /// a side deleted here; and the other leg's own shape. Returns the row found by import id to reuse as the leg, or
+    /// null when the leg is kept or is to be created.
+    /// </summary>
+    private async Task<Transaction?> CheckImportedLegsAsync(
+        Transaction? row, Draft draft, CheckedDraft checkedDraft, ImportedRow fields, Transaction? pair, ImportedRow? formerOtherSide)
+    {
+        var side = fields.Transfer;
+        var keep = side is not null && pair is not null && pair.AccountId == side.AccountId && pair.ImportId == side.ImportId;
+        if (pair is not null && !keep)
+        {
+            TransactionRules.RequireNotReconciled(pair, TransactionRules.OtherLegReconciled);
+            if (formerOtherSide is not null)
+            {
+                if (formerOtherSide.Transfer is not null || formerOtherSide.ImportId != pair.ImportId || formerOtherSide.AccountId != pair.AccountId)
+                    throw new InvalidOperationException("A former leg of a transfer is written as a plain row with its own import id and account.");
+                RequireImportedRowKeeps(pair, formerOtherSide);
+                await CheckAsync(ImportedDraft(formerOtherSide), pair, ShapeMode.Import);
+            }
+        }
+        if (side is null) return null;
+
+        Transaction? found = null;
+        if (keep)
+        {
+            var mainLegCarries = checkedDraft.MainLegCarriesEffect;
+            var wanted = (new LegShape(side.AccountId, draft.AccountId, draft.Date, -draft.AmountCents,
+                mainLegCarries ? null : draft.CategoryId, !mainLegCarries && draft.IsIncome), side.State, side.NeedsApproval, CleanMemo(side.Memo), (Guid?)null);
+            if (pair!.State == TransactionState.Reconciled && (Shape(pair), pair.State, pair.NeedsApproval, pair.Memo, pair.PayeeId) != wanted)
+                throw ApiProblem.Conflict(TransactionRules.OtherLegReconciled);
+        }
+        else if ((found = await FindImportedAsync(side.AccountId, side.ImportId)) is not null)
+        {
+            if (ReferenceEquals(found, row) || found.SplitParentId is not null)
+                throw ApiProblem.Conflict("A transfer's two sides must be two different transactions.");
+            if (found.IsStartingBalance || found.IsBalancing)
+                throw ApiProblem.Conflict("The other side of this transfer is a starting balance or a balancing transaction, so it cannot be part of a transfer.");
+            if (found.TransferPairId is not null)
+                throw ApiProblem.Conflict("The other side of this transfer is already part of another transfer.");
+            TransactionRules.RequireNotReconciled(found, TransactionRules.OtherLegReconciled);
+        }
+        else if (await IsTombstonedAsync(side.AccountId, side.ImportId))
+        {
+            throw ApiProblem.Conflict("The other side of this transfer was deleted here, so it is not brought back.");
+        }
+
+        await CheckOtherSideAsync(draft, side, keep ? pair : found);
+        return found;
+    }
+
+    /// <summary>
+    /// Removes an imported row the source no longer has, with its split lines and, for a transfer, its other leg,
+    /// without writing a tombstone: a tombstone records a person's delete (SPEC 4.11, "Gone from YNAB"). A reconciled
+    /// row or leg is refused. Changes the unit of work only; the caller saves.
+    /// <para>
+    /// Refusals are checked before anything is removed, so a thrown <see cref="ApiProblem"/> leaves the unit of work as
+    /// this call found it; even so, a throw means the caller must abandon the whole unit of work. A row added or changed
+    /// earlier in the unit of work may be removed: its other leg and split lines are found as they now stand.
+    /// </para>
+    /// </summary>
+    internal async Task RemoveImportedAsync(Transaction row)
+    {
+        if (row.SplitParentId is not null)
+            throw ApiProblem.Conflict("This is one line of a split. Change the split through its parent transaction.");
+        TransactionRules.RequireNotReconciled(row);
+        var pair = await OtherLegAsync(row);
+        if (pair is not null) TransactionRules.RequireNotReconciled(pair, TransactionRules.OtherLegReconciled);
+        await RemoveWithoutTombstoneAsync(row);
+        if (pair is not null) await RemoveWithoutTombstoneAsync(pair);
+    }
+
+    /// <summary>The row on this account with this import id, counting rows added and leaving out rows removed in this unit of work.</summary>
+    internal async Task<Transaction?> FindImportedAsync(Guid accountId, string importId)
+    {
+        var local = db.Set<Transaction>().Local.FirstOrDefault(t =>
+            t.AccountId == accountId && t.ImportId == importId && db.Entry(t).State != EntityState.Deleted);
+        if (local is not null) return local;
+        var stored = await db.Set<Transaction>().FirstOrDefaultAsync(t => t.AccountId == accountId && t.ImportId == importId);
+        return stored is null || db.Entry(stored).State == EntityState.Deleted ? null : stored;
+    }
+
+    /// <summary>Whether a person deleted the row with this import id on this account (a tombstone stored or added in this unit of work).</summary>
+    internal async Task<bool> IsTombstonedAsync(Guid accountId, string importId) =>
+        db.Set<ImportTombstone>().Local.Any(t => t.AccountId == accountId && t.ImportId == importId && db.Entry(t).State == EntityState.Added)
+        || await db.Set<ImportTombstone>().AnyAsync(t => t.AccountId == accountId && t.ImportId == importId);
+
+    /// <summary>The other leg of an imported transfer must be valid from its own side too: its own state decides whether it may be uncategorised.</summary>
+    private async Task CheckOtherSideAsync(Draft draft, ImportedTransferSide side, Transaction? existing)
+    {
+        var shape = new ShapeDraft(side.AccountId, draft.AccountId, -draft.AmountCents, draft.CategoryId, draft.IsIncome, side.State, null,
+            existing?.IsStartingBalance ?? false);
+        (await ShapeFacts.LoadAsync(db, shape)).Require(shape, ShapeMode.Import, existing is null ? null : ShapeExisting.From(existing));
+    }
+
+    /// <summary>Whether the stored split lines already are the lines asked for, so an unchanged split keeps its rows.</summary>
+    private static bool SameLines(List<Transaction> children, List<SplitInput>? splits)
+    {
+        static string Key(Guid? categoryId, long amount, string memo) => $"{categoryId}|{amount}|{memo}";
+        var stored = children.Select(c => Key(c.CategoryId, c.AmountCents, c.Memo)).Order(StringComparer.Ordinal);
+        var wanted = (splits ?? []).Select(s => Key(s.CategoryId, s.AmountCents ?? 0, CleanMemo(s.Memo))).Order(StringComparer.Ordinal);
+        return stored.SequenceEqual(wanted);
+    }
+
+    /// <summary>
+    /// Checks the draft against every rule (<see cref="TransactionShape.Check"/>, after the date bounds) and returns the
+    /// accounts it names. A refusal is thrown as the problem the write paths have always answered with.
+    /// </summary>
+    private async Task<CheckedDraft> CheckAsync(Draft draft, Transaction? existing, ShapeMode mode)
     {
         DateBounds.Check(draft.Date, "date");
-        var account = await db.Set<Account>().FindAsync(draft.AccountId)
-            ?? throw ApiProblem.BadInput($"There is no account with id {draft.AccountId}.");
-        if (account.IsClosed && existing?.AccountId != account.Id)
-            throw ApiProblem.Conflict($"{account.Name} is closed. Reopen it to add transactions.");
-
-        Account? other = null;
-        if (draft.TransferAccountId is Guid otherId)
-        {
-            if (otherId == draft.AccountId) throw ApiProblem.BadInput("A transfer needs two different accounts.");
-            other = await db.Set<Account>().FindAsync(otherId) ?? throw ApiProblem.BadInput($"There is no account with id {otherId}.");
-            if (other.IsClosed && existing?.TransferAccountId != other.Id)
-                throw ApiProblem.Conflict($"{other.Name} is closed. Reopen it to transfer to it.");
-            if (!TransactionRules.IsAllowedTransfer(account.Group, other.Group))
-                throw ApiProblem.BadInput("A card can only transfer to or from a cash account or another card, not a loan or tracking account.");
-        }
-
-        if (draft.Splits is not null)
-        {
-            if (other is not null) throw ApiProblem.BadInput("A transfer cannot be split.");
-            if (draft.CategoryId is not null) throw ApiProblem.BadInput("A split takes its categories from its lines, so leave categoryId empty.");
-            if (draft.IsIncome) throw ApiProblem.BadInput("Income cannot be split.");
-            long total = 0;
-            foreach (var line in draft.Splits)
-            {
-                var lineCategory = await CategoryRules.RequireLeafAsync(db, line.CategoryId ?? throw ApiProblem.BadInput("Every split line needs a categoryId."));
-                CategoryRules.RequireUsableOn(lineCategory, account.Group);
-                FieldLimits.Check(line.Memo?.Trim(), FieldLimits.Memo, "A split line's memo");
-                total += line.AmountCents ?? throw ApiProblem.BadInput("Every split line needs an amountCents.");
-            }
-            if (total != draft.AmountCents)
-                throw ApiProblem.BadInput($"The split lines add up to {CentsText.Format(total)} but the transaction is {CentsText.Format(draft.AmountCents)}.");
-        }
-
-        if (draft.CategoryId is Guid categoryId)
-        {
-            if (draft.IsIncome) throw ApiProblem.BadInput("Income goes to Unallocated, so it takes no category.");
-            CategoryRules.RequireUsableOn(await CategoryRules.RequireLeafAsync(db, categoryId), account.Group);
-        }
-
-        var mainLegCarries = true;
-        var transferWithoutEffect = false;
-        if (other is not null)
-        {
-            mainLegCarries = TransactionRules.LegCarriesBudgetEffect(account.Group, other.Group);
-            transferWithoutEffect = TransactionRules.IsTransferWithoutBudgetEffect(account.Group, other.Group);
-            if ((draft.CategoryId is not null || draft.IsIncome) && transferWithoutEffect)
-                throw ApiProblem.BadInput(
-                    "This transfer takes no category or income. Only the cash side of a transfer with a loan or tracking account does.");
-        }
-        else if (draft.IsIncome && account.Group != AccountGroup.Cash)
-        {
-            throw ApiProblem.BadInput("Only a cash account receives income.");
-        }
-
-        RequireCategory(draft, existing, transferWithoutEffect);
-        return new CheckedDraft(account, other, mainLegCarries);
+        var shape = ToShape(draft);
+        var facts = await ShapeFacts.LoadAsync(db, shape);
+        facts.Require(shape, mode, existing is null ? null : ShapeExisting.From(existing));
+        var account = facts.AccountRows[draft.AccountId];
+        var other = draft.TransferAccountId is Guid otherId ? facts.AccountRows[otherId] : null;
+        return new CheckedDraft(account, other, other is null || TransactionRules.LegCarriesBudgetEffect(account.Group, other.Group));
     }
+
+    private static ShapeDraft ToShape(Draft draft) =>
+        new(draft.AccountId, draft.TransferAccountId, draft.AmountCents, draft.CategoryId, draft.IsIncome, draft.State, draft.Splits, draft.IsStartingBalance);
 
     /// <summary>
     /// Whether a stored row may be cleared: it has a category (for a transfer leg, counting the category or income
@@ -341,30 +518,21 @@ public sealed class TransactionWriter(AppDbContext db, PayeeDirectory payees, Oc
         return TransactionRules.HasCategory(row.CategoryId ?? pair?.CategoryId, row.IsIncome || (pair?.IsIncome ?? false), isSplit, false);
     }
 
-    /// <summary>
-    /// Everything needs a category (SPEC 3). A row typed in by hand needs one to be saved at all. No row becomes or
-    /// stays cleared without one, except the system rows that may be uncategorised; so a cleared row must be
-    /// un-cleared before its category can be removed.
-    /// </summary>
-    private static void RequireCategory(Draft draft, Transaction? existing, bool transferWithoutEffect)
-    {
-        var hasCategory = TransactionRules.HasCategory(draft.CategoryId, draft.IsIncome, draft.Splits is not null, transferWithoutEffect);
-        if (hasCategory) return;
-        if (existing is null) throw ApiProblem.BadInput(TransactionRules.ChooseCategory);
-        if (draft.State != TransactionState.Cleared || TransactionRules.MayBeUncategorised(existing)) return;
-        throw ApiProblem.Conflict(existing.State == TransactionState.Cleared
-            ? "This transaction is cleared, so it needs a category. Un-clear it before removing its category."
-            : "Choose a category before clearing this transaction.");
-    }
+    /// <summary>What an imported write adds to <see cref="ApplyAsync"/>: the source's own fields for both legs, and what
+    /// becomes of a former other leg (null: the source no longer has it, so it is removed without a tombstone).</summary>
+    private sealed record ImportApply(ImportedRow Fields, ImportedRow? FormerOtherSide, Transaction? FoundLeg);
 
     private async Task ApplyAsync(
-        Transaction row, Transaction? pair, List<Transaction> children, Draft draft, CheckedDraft checkedDraft, bool replaceSplits, bool rememberCategory)
+        Transaction row, Transaction? pair, List<Transaction> children, Draft draft, CheckedDraft checkedDraft, bool replaceSplits, bool rememberCategory,
+        ImportApply? import = null, bool rememberOnPayeeChange = false)
     {
         var isTransfer = checkedDraft.TransferAccount is not null;
         var mainLegCarries = !isTransfer || checkedDraft.MainLegCarriesEffect;
 
-        Payee? payee = isTransfer || draft.PayeeName is null ? null : await payees.FindOrCreateAsync(draft.PayeeName);
-        if (rememberCategory && payee is not null && draft.CategoryId is not null) payee.LastCategoryId = draft.CategoryId;
+        Payee? payee = isTransfer ? null : await PayeeOfAsync(draft);
+        var payeeChanged = payee?.Id != row.PayeeId;
+        if ((rememberCategory || (rememberOnPayeeChange && payeeChanged)) && payee is not null && draft.CategoryId is not null)
+            payee.LastCategoryId = draft.CategoryId;
 
         row.AccountId = draft.AccountId;
         row.Date = draft.Date;
@@ -396,19 +564,36 @@ public sealed class TransactionWriter(AppDbContext db, PayeeDirectory payees, Oc
             line.Date = row.Date;
             line.PayeeId = row.PayeeId;
         }
-        SetState(row, lines, draft.State);
+        if (import is null) SetState(row, lines, draft.State);
+        else
+        {
+            // An import sets approval as the source has it: there a row can be approved and still uncleared.
+            foreach (var t in lines.Prepend(row))
+            {
+                t.State = draft.State;
+                t.NeedsApproval = import.Fields.NeedsApproval;
+            }
+        }
 
-        await ApplyOtherLegAsync(row, pair, draft, mainLegCarries, isTransfer);
+        await ApplyOtherLegAsync(row, pair, draft, mainLegCarries, isTransfer, import);
     }
 
-    /// <summary>Keeps, moves, creates or removes the other leg so the pair always mirrors this row.</summary>
-    private async Task ApplyOtherLegAsync(Transaction row, Transaction? pair, Draft draft, bool mainLegCarries, bool isTransfer)
+    /// <summary>
+    /// Keeps, moves, creates or removes the other leg so the pair always mirrors this row. By hand, a leg that goes is
+    /// deleted as a person's delete (with its tombstone) and a new leg starts uncleared. For an import the leg is the
+    /// row with the other side's own import id (kept, found here, or created with it) and takes that side's own state,
+    /// approval and memo; a former leg the source no longer has is removed without a tombstone, and one it still has
+    /// becomes the plain row the caller describes.
+    /// </summary>
+    private async Task ApplyOtherLegAsync(Transaction row, Transaction? pair, Draft draft, bool mainLegCarries, bool isTransfer, ImportApply? import)
     {
-        var keep = isTransfer && pair is not null && pair.AccountId == draft.TransferAccountId;
+        var side = import?.Fields.Transfer;
+        var keep = isTransfer && pair is not null && pair.AccountId == draft.TransferAccountId && (side is null || pair.ImportId == side.ImportId);
         if (pair is not null && !keep)
         {
             TransactionRules.RequireNotReconciled(pair, TransactionRules.OtherLegReconciled);
-            await RemoveAsync(pair);
+            if (import is null) await RemoveAsync(pair);
+            else await ReleaseFormerLegAsync(pair, import.FormerOtherSide);
         }
         if (!isTransfer)
         {
@@ -416,8 +601,9 @@ public sealed class TransactionWriter(AppDbContext db, PayeeDirectory payees, Oc
             return;
         }
 
-        var leg = keep ? pair! : NewLeg(row);
-        var before = Shape(leg);
+        var leg = keep ? pair! : side is null ? NewLeg(row) : await ImportedLegAsync(row, side, import!.FoundLeg);
+        var before = (Shape(leg), leg.State, leg.NeedsApproval, leg.Memo);
+        var wasReconciled = leg.State == TransactionState.Reconciled;
         leg.AccountId = draft.TransferAccountId!.Value;
         leg.TransferAccountId = row.AccountId;
         leg.Date = row.Date;
@@ -425,11 +611,52 @@ public sealed class TransactionWriter(AppDbContext db, PayeeDirectory payees, Oc
         leg.CategoryId = mainLegCarries ? null : draft.CategoryId;
         leg.IsIncome = !mainLegCarries && draft.IsIncome;
         leg.PayeeId = null;
-        if (keep && leg.State == TransactionState.Reconciled && Shape(leg) != before)
+        if (side is not null)
+        {
+            leg.State = side.State;
+            leg.NeedsApproval = side.NeedsApproval;
+            leg.Memo = CleanMemo(side.Memo);
+        }
+        if (keep && wasReconciled && (Shape(leg), leg.State, leg.NeedsApproval, leg.Memo) != before)
             throw ApiProblem.Conflict(TransactionRules.OtherLegReconciled);
 
         row.TransferPairId ??= Guid.NewGuid();
         leg.TransferPairId = row.TransferPairId;
+    }
+
+    /// <summary>
+    /// The other side of an imported transfer, by its own import id: the row already here (<paramref name="found"/>,
+    /// checked by <see cref="CheckImportedLegsAsync"/>; a plain row becoming a leg loses its split lines), or a new row
+    /// carrying that import id. Nothing is created without its import id, so no side is counted twice.
+    /// </summary>
+    private async Task<Transaction> ImportedLegAsync(Transaction row, ImportedTransferSide side, Transaction? found)
+    {
+        if (found is not null)
+        {
+            foreach (var line in await SplitLinesOfAsync(found.Id)) db.Remove(line);
+            return found;
+        }
+        var leg = new Transaction { ImportId = side.ImportId, CreatedAt = row.CreatedAt };
+        db.Add(leg);
+        return leg;
+    }
+
+    /// <summary>
+    /// A former leg of an imported transfer: removed without a tombstone when the source no longer has it, otherwise
+    /// unlinked and written as the plain row the source has.
+    /// </summary>
+    private async Task ReleaseFormerLegAsync(Transaction leg, ImportedRow? asPlain)
+    {
+        if (asPlain is null)
+        {
+            await RemoveWithoutTombstoneAsync(leg);
+            return;
+        }
+        if (asPlain.Transfer is not null || asPlain.ImportId != leg.ImportId || asPlain.AccountId != leg.AccountId)
+            throw new InvalidOperationException("A former leg of a transfer is written as a plain row with its own import id and account.");
+        leg.TransferPairId = null;
+        leg.TransferAccountId = null;
+        await ApplyImportedAsync(leg, asPlain);
     }
 
     private Transaction NewLeg(Transaction row)
@@ -462,6 +689,13 @@ public sealed class TransactionWriter(AppDbContext db, PayeeDirectory payees, Oc
         db.Remove(row);
     }
 
+    /// <summary>Removes a row and its split lines (stored, or added in this unit of work) and writes no tombstone. Only for imports.</summary>
+    private async Task RemoveWithoutTombstoneAsync(Transaction row)
+    {
+        foreach (var line in await SplitLinesOfAsync(row.Id)) db.Remove(line);
+        db.Remove(row);
+    }
+
     /// <summary>Bulk setCategory refuses the whole request if a payment category would land on card spending.</summary>
     private async Task RequireUsableOnEveryRowAsync(Category category, List<Transaction> rows)
     {
@@ -478,6 +712,37 @@ public sealed class TransactionWriter(AppDbContext db, PayeeDirectory payees, Oc
         : patch.Has("categoryId") && input.CategoryId is not null ? "category"
         : patch.Has("isIncome") && input.IsIncome == true ? "income flag"
         : null;
+
+    /// <summary>The draft's payee: by id as given, new by name without a lookup, or found or created by name (SPEC 4.12).</summary>
+    private async Task<Payee?> PayeeOfAsync(Draft draft)
+    {
+        if (draft.PayeeId is Guid id)
+            return await db.Set<Payee>().FindAsync(id) ?? throw ApiProblem.Conflict("This transaction's payee was merged or deleted meanwhile. Try again.");
+        if (draft.PayeeName is null) return null;
+        return draft.CreatesPayee ? payees.CreateNew(draft.PayeeName) : await payees.FindOrCreateAsync(draft.PayeeName);
+    }
+
+    /// <summary>
+    /// Points every transaction and split line of one payee at another (a merge, SPEC 4.12). Sets <c>PayeeId</c> and nothing
+    /// else, as tracked updates, so each moved row's revision rises as for any change; reconciled rows move too, since which
+    /// payee a row points at affects no balance or budget figure. Bill and pay links stay exactly as they are: this is the
+    /// stated exception to calling <see cref="OccurrenceMatcher.MatchAsync"/> when a payee changes. A row that was untouched
+    /// by the import's measure before the move has its <see cref="Transaction.ImportHash"/> written again after it, so a merge
+    /// is not an edit. Changes the unit of work only; the caller saves once.
+    /// </summary>
+    internal async Task MovePayeeAsync(Guid fromPayeeId, Guid toPayeeId)
+    {
+        var rows = await db.Set<Transaction>().Where(t => t.PayeeId == fromPayeeId).ToListAsync();
+        var parentIds = rows.Where(r => r.SplitParentId is null).Select(r => r.Id).ToList();
+        var lines = (await db.Set<Transaction>().Where(t => t.SplitParentId != null && parentIds.Contains(t.SplitParentId.Value)).ToListAsync())
+            .ToLookup(t => t.SplitParentId!.Value);
+        var untouched = rows
+            .Where(r => r.SplitParentId is null && r.ImportHash is not null && ImportHashing.Compute(r, lines[r.Id]) == r.ImportHash)
+            .ToList();
+
+        foreach (var row in rows) row.PayeeId = toPayeeId;
+        foreach (var row in untouched) row.ImportHash = ImportHashing.Compute(row, lines[row.Id]);
+    }
 
     private async Task RememberCategoryAsync(Guid? payeeId, Guid categoryId)
     {
@@ -501,6 +766,7 @@ public sealed class TransactionWriter(AppDbContext db, PayeeDirectory payees, Oc
             State = row.State,
             TransferAccountId = row.TransferAccountId,
             Splits = children.Count == 0 ? null : children.Select(c => new SplitInput(c.CategoryId, c.AmountCents, c.Memo)).ToList(),
+            IsStartingBalance = row.IsStartingBalance,
         };
     }
 
@@ -512,13 +778,27 @@ public sealed class TransactionWriter(AppDbContext db, PayeeDirectory payees, Oc
         return row;
     }
 
-    private async Task<Transaction?> OtherLegAsync(Transaction row) =>
-        row.TransferPairId is Guid pairId
-            ? await db.Set<Transaction>().FirstOrDefaultAsync(t => t.TransferPairId == pairId && t.Id != row.Id)
-            : null;
+    /// <summary>
+    /// The other leg of a transfer as the unit of work now stands: stored rows are loaded into it, then rows are
+    /// matched on their current values, so a leg added earlier in the unit of work counts and a removed one does not.
+    /// </summary>
+    private async Task<Transaction?> OtherLegAsync(Transaction row)
+    {
+        if (row.TransferPairId is not Guid pairId) return null;
+        await db.Set<Transaction>().Where(t => t.TransferPairId == pairId && t.Id != row.Id).LoadAsync();
+        return Current().FirstOrDefault(t => t.TransferPairId == pairId && !ReferenceEquals(t, row));
+    }
 
-    private Task<List<Transaction>> SplitLinesOfAsync(Guid parentId) =>
-        db.Set<Transaction>().Where(t => t.SplitParentId == parentId).ToListAsync();
+    /// <summary>A split's lines as the unit of work now stands (see <see cref="OtherLegAsync"/>), in the order they were entered.</summary>
+    private async Task<List<Transaction>> SplitLinesOfAsync(Guid parentId)
+    {
+        await db.Set<Transaction>().Where(t => t.SplitParentId == parentId).LoadAsync();
+        return Current().Where(t => t.SplitParentId == parentId).OrderBy(t => t.CreatedAt).ToList();
+    }
+
+    /// <summary>Every transaction tracked by this unit of work that is not being removed.</summary>
+    private IEnumerable<Transaction> Current() =>
+        db.Set<Transaction>().Local.Where(t => db.Entry(t).State != EntityState.Deleted);
 
     private static List<SplitInput>? NormaliseSplits(List<SplitInput>? splits) => splits is { Count: > 0 } ? splits : null;
 

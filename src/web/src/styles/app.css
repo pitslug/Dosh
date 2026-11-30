@@ -44,7 +44,6 @@ tr.row:focus-visible { outline: 3px solid var(--mode); outline-offset: -3px; }
 .fundnote { display: block; max-width: 34ch; margin-top: 4px; }
 
 /* Plain dialogs for categories, needs and pay, built on the add-account dialog. Settings rules that the dialogs share (.check, .inline, .warnbox, .btn.sm) come from the mock-up stylesheet. */
-.dialog.wide { width: min(760px, 100%); }
 .dialog h3 { font: 700 16px var(--display); margin: 0; }
 .err { margin: 0; background: var(--over-bg); color: var(--over); padding: 8px 10px; border-radius: 8px; font-size: 14px; }
 .modes { border: 1px solid var(--line); border-radius: 8px; padding: 8px 12px 10px; margin: 0; display: grid; gap: 8px; }
@@ -54,6 +53,8 @@ tr.row:focus-visible { outline: 3px solid var(--mode); outline-offset: -3px; }
 .reg input[aria-invalid="true"] { border-color: var(--over); box-shadow: 0 0 0 1px var(--over); }
 .preview { display: grid; gap: 2px; padding: 8px 10px; border: 1px dashed var(--line); border-radius: 8px; font-size: 14px; }
 .subform { display: grid; gap: 12px; padding-top: 12px; border-top: 1px solid var(--line); }
+/* The pay form on Budget settings, outside a dialog: its heading as the dialogs have it. */
+.subform h3 { font: 700 16px var(--display); margin: 0; }
 .fixed { display: block; color: var(--muted); font-style: italic; }
 .acts { display: inline-flex; flex-wrap: wrap; gap: 4px; align-items: center; margin-left: auto; }
 .acts [role="alert"] { font-size: 13.5px; margin-right: 4px; }

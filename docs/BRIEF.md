@@ -284,6 +284,8 @@ The owner currently uses a paid feeder service to push Australian bank transacti
 
 **Side panel from the top** (owner, 30 November 2026): on both the budget and account pages the accounts side panel starts directly under the navigation bar, and the page's headline figures and controls sit beside it, not above it. The accounts panel shows on all three budget layouts.
 
+**Budget menu and two kinds of settings** (owner, 30 November 2026, after using several budgets): the budget's name sits at the top of the side panel, above Accounts, and opens a menu for that budget: Budget settings, Pay, the other budgets to switch to, and for an admin New budget. Budget settings is a page for the current budget (its name, the week-count weekday, Pay, and later managing payees and the display settings in section 11). Settings in the navigation bar is for the whole app: People, Single sign-on, and the list of budgets an admin creates and deletes. The Pay button leaves the budget headline; the Next pay figure stays. Category groups collapse in all three layouts.
+
 **Fixed frame** (owner, 30 November 2026): the page itself never scrolls on a desktop-width screen. On the account page only the transaction list scrolls; the header, figures, toolbar and banner stay put. On the budget page only the budget frame scrolls; the headline figures and controls stay put. The side panels scroll on their own if they are too tall. Scroll position is kept when a row is changed. Phone-width screens scroll normally.
 
 Qualities worth having (ideas, not designs to copy):
@@ -344,6 +346,7 @@ In rough priority order:
 
 Flagged by the owner on 30 November 2026 as needing design later, not in the v1 mock-ups:
 
+- **Per-budget display settings** (owner, 30 November 2026: not now, but they will be added). Date format, number format and currency, set in Budget settings. Date and number format are display only. Currency is the larger change: v1 assumes AUD and two decimal places everywhere money is formatted or typed, and the YNAB import refuses anything else (`docs/SPEC.md` 4.11). Until then, write nothing new that would make these harder: format money and dates only through the one formatting module, and keep amounts as integer cents with no currency assumption beyond two decimals.
 - **A different account page for loans.** The transaction register suits cash and card accounts. A mortgage needs its own treatment: balance over time, interest versus principal per repayment, rate history, the linked offset and its effect, and later the projections in item 5. In v1 a loan uses the standard register; the schema already stores the loan terms this page will need (5.6).
 - **A bank link method.** How an account gets connected to a source of bank transactions: which feeder or aggregator, how an account is matched to it, where its credentials live (never in the repo, never returned by the API), how often it pulls, and what the user sees when a link breaks. Everything it brings in goes through the ingest API (A3) and waits for approval (5.2). Constrained by 8.4: no home-built bank feed.
 
@@ -357,7 +360,7 @@ Things that must never be broken. Carry these into AGENTS.md.
 - Balances are derived from transactions. Nothing stores an editable balance.
 - All transaction creation from outside the UI goes through the ingest API.
 - Ingest is idempotent on `import_id`.
-- Reconciled transactions are not changed without an explicit unlock. Deleting a whole budget is the one exception (`docs/SPEC.md` 4.10).
+- Reconciled transactions are not changed without an explicit unlock. The exceptions: deleting a whole budget (`docs/SPEC.md` 4.10), and merging one saved payee into another, which re-points reconciled rows to the other payee and changes nothing else on them: no balance or budget figure depends on it (4.12).
 - Budget data is read and written only inside one budget: every query is confined by the current-budget filter, which returns nothing when no budget is set, and every id taken from a request is loaded through that filter before it is used or stored. (An instance holds several budgets and people see only the ones an admin gave them, `docs/SPEC.md` 4.10.)
 - Deleting an imported transaction leaves an import-id tombstone, except when its whole budget is deleted or an import removes its own untouched row because the source no longer has it.
 - A budget someone may not see answers exactly as one that does not exist. (Otherwise a member could learn which budgets exist.)

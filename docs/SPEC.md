@@ -172,7 +172,7 @@ EF Core entities, one folder per feature under `src/Api`. Ids are `Guid`. Money 
 | `Account` | Name, Group (`Cash, Credit, Loan, Tracking`), TrackingKind? (`Property, Super, Investment, Other`), PaymentCategoryId?, IsClosed, SortOrder |
 | `CategoryGroup` | Name, SortOrder |
 | `Category` | GroupId, ParentId? (a line item under a category; one level only), Name, Kind (`Normal, CardPayment, LoanPayment`), Priority (`Critical, Important, Flexible`), SortOrder, IsHidden |
-| `Payee` | Name (unique, case-insensitive), LastCategoryId? |
+| `Payee` | Name, LastCategoryId?, Revision. Every name it answers to is a `PayeeName` row, unique within a budget (4.12) |
 | `Transaction` | AccountId, Date, AmountCents, PayeeId?, CategoryId?, Memo, State (`Uncleared, Cleared, Reconciled`), NeedsApproval, IsIncome, IsStartingBalance, ImportId?, TransferAccountId?, TransferPairId?, SplitParentId?, ScheduledItemId?, ScheduledDate? (the bill or pay occurrence this row settles), CreatedAt |
 | `ImportTombstone` | AccountId, ImportId; unique together. Written when an imported transaction is deleted |
 | `Allocation` | Month, CategoryId, AmountCents; unique on (Month, CategoryId) |
@@ -509,7 +509,7 @@ These came out of implementing wave 1 and are part of the contract.
 
 Owner, 30 November 2026: an instance can hold several budgets (an imported one, a test one, later a clean start), and an admin chooses which budgets each person can see. This section replaces "one budget per instance" everywhere it is assumed. The engine does not change: it is given one budget's rows and nothing else.
 
-**Words.** A *budget* is a complete, separate set of household data. *Budget data* means the rows of these entities: `Account`, `LoanTerms`, `LoanRate`, `Valuation`, `Reconciliation`, `CategoryGroup`, `Category`, `Allocation`, `Need`, `Payee`, `ScheduledItem`, `Transaction`, `ImportTombstone`. Everything else (`User`, `Invite`, `StoredImage`, `Setting`, sign-in settings) belongs to the instance.
+**Words.** A *budget* is a complete, separate set of household data. *Budget data* means the rows of these entities: `Account`, `LoanTerms`, `LoanRate`, `Valuation`, `Reconciliation`, `CategoryGroup`, `Category`, `Allocation`, `Need`, `Payee`, `ScheduledItem`, `Transaction`, `ImportTombstone`, and from 4.12 `PayeeName`. Everything else (`User`, `Invite`, `StoredImage`, `Setting`, sign-in settings) belongs to the instance.
 
 **Data model.**
 
@@ -519,8 +519,8 @@ Owner, 30 November 2026: an instance can hold several budgets (an imported one, 
 | `BudgetAccess` | UserId, BudgetId; unique together; both foreign keys cascade |
 | `InviteBudget` | InviteId, BudgetId; unique together; both foreign keys cascade |
 
-- Every budget-data entity implements `IBudgetOwned { Guid BudgetId }`, a required column with a foreign key to `Budget` (restrict) and an index. The column is on every one of the thirteen, including those that also reach a budget through a parent, so one rule covers them all.
-- `Payee`'s unique index becomes (BudgetId, NormalisedName). No other existing unique index changes: each is already keyed by a parent that belongs to one budget. (4.11 adds `ExternalId` columns, unique together with `BudgetId`.)
+- Every budget-data entity implements `IBudgetOwned { Guid BudgetId }`, a required column with a foreign key to `Budget` (restrict) and an index. The column is on every one of them, including those that also reach a budget through a parent, so one rule covers them all.
+- `Payee`'s unique index becomes (BudgetId, NormalisedName) (later replaced by the `PayeeName` table, 4.12). No other existing unique index changes: each is already keyed by a parent that belongs to one budget. (4.11 adds `ExternalId` columns, unique together with `BudgetId`.)
 - `week_count_weekday` leaves the `Setting` table and becomes `Budget.WeekCountWeekday`. `Setting` keeps only instance keys.
 - A name is 1 to 60 characters after trimming and unique without regard to case.
 
@@ -549,7 +549,7 @@ Owner, 30 November 2026: an instance can hold several budgets (an imported one, 
 
 | Method and path | Who | Body | Returns |
 |---|---|---|---|
-| GET `/budgets` | anyone signed in | | `[{ id, name, weekCountWeekday, createdAt }]`: the budgets the caller may see, by name |
+| GET `/budgets` | anyone signed in | | `[{ id, name, weekCountWeekday, createdAt, importSourceId }]`: the budgets the caller may see, by name. `importSourceId` is the id of the source budget it was imported from (4.11), or null |
 | POST `/budgets` | admin | `{ name }` | the budget, empty; 409 if the name is taken |
 | PATCH `/budgets/{id}` | admin | `{ name }` | the budget |
 | DELETE `/budgets/{id}` | admin, fresh sign-in | `{ confirmName }` | 204 |
@@ -584,6 +584,7 @@ Owner, 30 November 2026: an instance can hold several budgets (an imported one, 
 - The navigation bar shows the current budget's name; with more than one visible budget it is a menu to switch. Switching goes to the same page of the other budget (the Budget page when the current page is an account). On `/settings` the menu shows the last-opened budget and choosing one goes to its Budget page.
 - Settings, Budget section: the list of budgets the visitor can see, each with its own settings (the week-count weekday) editable in place; for an admin also create, rename, and delete with the name typed to confirm and a fresh sign-in. People: the person's panel gains "Budgets", a tick list an admin can change (adding one asks for a fresh sign-in); an admin's panel says they see every budget. The invite form gains the same tick list.
 - The mock-up (`mockups/`) gets the budget menu, the Budgets list and the tick list first; the client ports it.
+- **Changed 30 November 2026 (brief section 9):** the budget menu sits at the top of the side panel, not in the navigation bar, and opens Budget settings, Pay, the other budgets and (for an admin) New budget. A budget's own settings (name, week-count weekday, Pay, Import, Payees) are on `/b/{budgetId}/settings`; `/settings` holds People, Single sign-on and an admin-only Budgets section for creating and deleting. Category groups collapse in all three layouts, remembered per budget, display only.
 
 **Test harness changes.** `TestHost` makes a default budget and `TestApi` builds every budget-data path through one helper that adds the prefix. `WithDbAsync` takes the budget to work in and sets `CurrentBudget`; a check that rows are gone reads with `IgnoreQueryFilters` (allowed in tests only), because an unset budget reads as empty and such a check would otherwise pass without testing anything. `TestAuthHandler` can sign a request in as a named member with a real user row, chosen per request by a header that only the test host honours.
 
@@ -665,6 +666,7 @@ All under `/api/budgets/{budgetId}/import/ynab`, admin only, all POST so the tok
 - **The plan id** must have the shape of a UUID, must be one of the ids `GET /plans` returns for this token (read on every preview and apply), and the plan that comes back must carry the same id. Aliases such as `last-used` are refused. The stored `ImportSourceId` is always the id from the response.
 - A run reads two things from YNAB: `GET /plans` and `GET /plans/{id}`, the whole plan. Its flat `transactions` and `subtransactions` are joined by `transaction_id`.
 - A 401 from YNAB is "YNAB did not accept that token."; a 429 is "YNAB's hourly limit has been reached. Try again later."; anything else is "YNAB could not be reached." None repeats the provider's body.
+- **Codes the client acts on** are part of the contract, carried as `code` in the problem body: 409 `import-stopped` (the export cannot be imported; nothing to apply), 409 `plan-changed` (with the new `report`), 409 `import-busy` (another import is running) and 409 `try-again` (a database clash), the last two being safe to retry; 502 `source-unreadable` and 502 `source-too-large`, which retrying will not fix. A 502 with no code means YNAB could not be reached.
 - **Target.** The budget must be empty (no accounts, categories or transactions), or have `ImportSource = ynab` and the same `ImportSourceId`. Anything else is a 409. The check is made again inside the apply transaction.
 - **One import at a time in the instance**, held by an in-memory lock that is always released when the request ends, however it ends. A second request meanwhile is a 409. The lock assumes one running container, which is how the app is deployed.
 
@@ -675,9 +677,11 @@ Everything from YNAB is untrusted. Any of these stops the import with a plain me
 - A plan whose `currency_format.decimal_digits` is not 2, or any amount not divisible by 10 milliunits. Cents = milliunits / 10.
 - Any amount, allocation, target amount or balance beyond 1,000,000,000,000 cents either way (the engine's arithmetic is checked, so one extreme value would break every calculation).
 - A date outside the bounds of 4.9.
+- Transactions but no category flagged `internal`: the inflow and card payment categories could not be told from ordinary ones.
+- A transaction on an account the export does not list, or naming a payee it does not list, is not a stop: the first is listed as not landed, the second lands with no payee and is listed.
 - An id that does not match `[A-Za-z0-9_-]{1,100}`, or the same id twice within a kind.
 - **Completeness:** for every account in the export, the sum of its transactions (the parent rows only, never subtransactions) must equal the account's `balance`. A difference means the export is incomplete, and it is judged on the export alone, so nothing done in this app can cause it.
-- On a re-run, an export containing fewer than half of the import ids already in the budget: it is not the same plan.
+- On a re-run, when the export has at least one transaction: an export in which none of the budget's imported accounts that still hold imported rows appears; or one containing fewer than half of the import ids already on the accounts it does name. It is not the same plan, or its ids have changed. Rows on an account the export leaves out are not counted, since nothing in such an account is ever deleted.
 
 Names and memos longer than the app's field limits are cut and listed. Deleted entities are ignored.
 
@@ -700,10 +704,10 @@ Names and memos longer than the app's field limits are cut and listed. Deleted e
 Matching is by `ExternalId` for accounts, groups and categories, and by import id for transactions. A re-run that follows a successful one with nothing changed plans no writes at all.
 
 - **Accounts.** A new one is created. One that YNAB has closed, changed in kind, deleted or left out of the export is not changed here and is listed; no row in it is deleted. One that is closed here: its new and changed rows are skipped and listed, and the other side of a transfer with it lands as a plain row.
-- **Groups and categories.** A new one is created. A rename, move, hide or delete in YNAB changes nothing here. One the owner deleted here is created again only if a new or changed row or allocation needs it. Needed is never changed.
+- **Groups and categories.** One that is in YNAB and not here, whether it is new there or was deleted here (the two cannot be told apart), is created only when a row or allocation the plan writes needs it; otherwise it is listed. A rename, move, hide or delete in YNAB changes nothing here. Needed is never changed.
 - **Valuations and reconciliation rows** are made only when an account is created, never on a re-run.
 - **Transactions.** A new one is created. One that changed in YNAB is updated to match if it is untouched here (`ImportHash`) and not Reconciled here; for a transfer, only if that is true of both legs. A row or pair edited here or Reconciled here is left alone and listed with what differs. A row moving to reconciled in YNAB is an ordinary update.
-- **Gone from YNAB.** A row is deleted here only if it is untouched and not Reconciled, its account is in the export, and the export has at least one transaction. No tombstone is written for it (a tombstone records a person's delete; AGENTS.md). The report counts these before anything is applied.
+- **Gone from YNAB.** A row is deleted here only if it is untouched and not Reconciled (for a transfer, both legs), its account is in the export, the account of its other leg (if it is a transfer) is in the export too, and the export has at least one transaction. No tombstone is written for it (a tombstone records a person's delete; AGENTS.md). The report counts these before anything is applied.
 - A row the owner deleted here has a tombstone and never returns.
 - **Allocations** are not touched unless `replaceAllocations` is true, which replaces every month's allocations for mapped categories with YNAB's. Allocations carry no concurrency token: an allocation typed in at the same instant as such a run may be overwritten, which is accepted because the owner has just asked for exactly that replacement.
 
@@ -717,7 +721,7 @@ The app's own words throughout: it never shows YNAB's field codes or product ter
 
 #### Web client
 
-Settings, Budget section, admin only, on a budget's row: "Import from YNAB" opens a dialog in three steps: paste the token and choose the plan; read the preview; apply. A re-run starts at the preview with the plan already known. The token field is a password field with `autocomplete="off"` and `spellcheck="false"`. The token lives only in that field: it is passed straight to the request function, never put in a query key, cached mutation state or browser storage, and the field is emptied when the dialog closes, after Apply, and on any error that is not a retry.
+On the budget's own Budget settings page (reached from the budget menu), admin only: "Import from YNAB" opens a dialog in three steps: paste the token and choose the plan; read the preview; apply. A re-run starts at the preview with the plan already known. The token field is a password field with `autocomplete="off"` and `spellcheck="false"`. The token lives only in that field: it is passed straight to the request function, never put in a query key, cached mutation state or browser storage, and the field is emptied when the dialog closes, after Apply, and on any error that is not a retry.
 
 #### To confirm at the first real run
 
@@ -751,6 +755,71 @@ Through the API with `StubYnab`:
 - The request goes to the fixed address whatever `planId` is sent; a redirect is not followed and the token is not sent on.
 - Ingest: the HTTP contract is unchanged; a transfer whose other side already exists or was deleted here creates neither leg.
 - Concurrency in general: two edits of one transaction interleaved by hand, the second is 409.
+
+### 4.12 Managing payees
+
+Owner, 30 November 2026: saved payees need managing, from Budget settings. A payee belongs to one budget (4.10). Today payees are only ever created, by name, as transactions are entered or imported.
+
+**What a person can do.** See every payee with how many transactions use it and the category it last used; rename one; merge one into another; delete one that nothing uses; set or clear the category it suggests; remove one of its other names.
+
+**Build order.** This is built after the importer (4.11) is merged, because it relies on `Transaction.Revision` and `ImportHash`, and before the importer's first real run, because it changes what `ImportHash` covers. Nothing has been imported for real, so no stored hash needs rewriting.
+
+**Data model: one table of names.**
+
+| Entity | Fields beyond Id |
+|---|---|
+| `PayeeName` | BudgetId, PayeeId (cascade), Name, NormalisedName; unique on (BudgetId, NormalisedName) |
+
+- `PayeeName` holds every name a payee answers to, its own included. `Payee.Name` stays as the name shown. The `Payee.NormalisedName` column and its unique index are dropped (its length test moves to `PayeeName.NormalisedName`): the one index on `PayeeName` is the only rule that a name means one payee within a budget, so no check order or second rule is involved and a race is settled by the index.
+- `PayeeName` is budget data: a fourteenth `IBudgetOwned` entity, with everything 4.10 requires of one (the filter; `BudgetRemoval`, names before payees; the model-against-list test; the deletion test; the isolation sweep; the Postgres migration test's table list). The migration is scaffolded with the tool and its `Up` then edited by hand, in this order: create `PayeeNames`; insert one row per existing payee from its name and normalised name; then drop the old index and column. `Down` fills the column again from each payee's own name before re-creating the index. The Postgres migration test's with-data case checks its payee has exactly one name row and is found by name.
+- `Payee` gains `Revision`, a concurrency token that only rename, merge and delete increase (a merge increases it on both payees). The save override does not touch it. Routine writes to a payee, such as the suggested category that every transaction entry updates, carry the token but never change it, so two people entering transactions for the same payee never clash with each other; they clash only with a rename, merge or delete of that payee, which is the clash wanted.
+- **Finding a payee by name** (`PayeeDirectory`, the one place that does it) is one lookup in `PayeeName`, checking rows added earlier in the same unit of work before the database, so one batch carrying the same new name twice makes one payee; if nothing is found it adds a payee and its name row together. Every path that turns a name into a payee goes through it: hand entry, HTTP ingest, the importer, and reading a payee's suggested category by name. `GET /payees?query=` matches other names too and returns the payee they belong to.
+- A name row other than the payee's own is an *other name*.
+
+**Endpoints**, all under `/api/budgets/{budgetId}`. Anyone who can see the budget may use them (4.10: access is all or nothing).
+
+| Method and path | Body | Returns |
+|---|---|---|
+| GET `/payees?query=` | | as 4.4, now also matching other names |
+| GET `/payees/all` | | `[{ id, name, lastCategoryId, transactionCount, otherNames: [{ id, name }] }]`, by name |
+| PATCH `/payees/{id}` | `{ name?, lastCategoryId? }` (`PatchBody`: `lastCategoryId` may be cleared) | the payee |
+| POST `/payees/{id}/merge` | `{ intoId }` | the payee merged into |
+| DELETE `/payees/{id}` | | 204 |
+| DELETE `/payees/{id}/names/{nameId}` | | the payee |
+
+- **Rename.** The new name is cleaned as an entered name is (trimmed, repeated spaces kept to one), 1 to the payee name limit. If its normalised form is unchanged (a change of case or spacing), only `Payee.Name` and that name row's `Name` change. If this payee already answers to it (renaming back), that row becomes the shown name and nothing is added. If another payee answers to it, it is a 409 whose detail says to merge instead. Otherwise a name row is added. The old name stays as an other name. No transaction row changes: rows point at the payee by id.
+- **Merge** moves every transaction and split line of the first payee to the second, moves the first payee's name rows to the second, and deletes the first, in one save. `intoId` must be another payee of the same budget. The second payee keeps its own name; it keeps its suggested category, or takes the first's if it has none. A merge cannot be undone, and the confirmation says so.
+- **Merge changes one field.** On each moved row it sets `PayeeId` and nothing else; `Revision` rises as for any change, and `ImportHash` is handled as below. It does not run bill and pay matching, so every existing link stays exactly as it is, and it is the stated exception to "code that changes a transaction's payee calls `OccurrenceMatcher.MatchAsync`". It is done as tracked updates by one method beside the hash, `TransactionWriter.MovePayeeAsync`, which the payees endpoint calls; it never goes through the draft-and-apply path.
+- **Merge and reconciled rows.** Which saved payee a row points at affects neither any balance nor any budget figure, so merge moves reconciled rows too. This is the one way a reconciled row's payee pointer changes without an unlock. Changing the payee of a reconciled row by hand is still refused; renaming a payee changes what that row shows, as it does for every row.
+- **Delete** is refused with 409 while any transaction or split line uses the payee; its detail says to merge it into another. Deleting removes its name rows.
+- **Removing an other name** makes that name free again, so a later row arriving with it creates a new payee. The payee's own name cannot be removed (409). On the next import re-run, untouched imported rows whose source name was that one move to whatever the name then resolves to; the panel always says so before a name is removed (which rows arrived under which name is not recorded).
+- `lastCategoryId`, when set, must be a leaf category of this budget, loaded through the filter like every id from a request.
+- **Pay matching** by name (4.9) looks at the payee's shown name and its other names, so merging "ACME PAYROLL 123" into "Acme" does not stop the pay "Acme Payroll" matching rows that keep arriving under the long name.
+
+**The importer (changes 4.11).**
+
+- `ImportHash` covers the row's payee by its id, not its name. A rename then changes no hash. `MovePayeeAsync` works out, before it moves a row, whether the row was untouched, and if it was, writes the hash again afterwards, so a merge is not an edit either. Every place that computes or compares the hash moves to the id.
+- A planned row names its payee as either an existing payee's id, found by the name lookup in the snapshot, or "new, with this normalised name". `planHash` covers that, and the writer uses the id it was given without looking the name up again. So if a name is removed or a payee merged between preview and apply, the hash differs or the write is refused, and nothing lands on a payee the owner did not see.
+- Changing a row's payee by hand is still an edit: the row points at a different payee, so its hash no longer matches.
+
+**Web client.** Budget settings gains "Payees": a table (name, transactions, suggested category, other names), a filter box, and a panel for the selected payee with rename, merge into (a payee picker), suggested category, its other names each with Remove, and Delete when nothing uses it. A merge names both payees and the number of transactions that will move, says it cannot be undone, and asks for confirmation. Refusals show the server's detail.
+
+**Tests required.**
+
+- Names: the same name cannot belong to two payees in a budget and can in two budgets; two requests creating the same new name at once, interleaved by hand, give one payee, and the one that loses is answered 409 saying to try again.
+- Two entries for one payee with different categories, interleaved by hand, both succeed; a rename that commits first, then an entry that changes that payee's suggested category, is 409; in the other order both succeed.
+- One ingest batch carrying the same new payee name twice creates one payee.
+- Rename: the old name still finds the payee; a row entered or ingested with the old name lands on it; renaming onto another payee's name or other name is 409; a change of case only adds no name row; rename A to B, back to A, then to C all succeed; no transaction's `Revision` changes.
+- Merge: rows and split lines move, including a reconciled row and a split parent; the first payee is gone; all its names find the second; the suggested category rule; merging into itself or into another budget's payee is refused; only moved rows have a new `Revision`.
+- Merge and matching, with a pay whose name the target payee's name contains and moved rows that would fit it: `ScheduledItemId` and `ScheduledDate` are unchanged on every moved row, and balances and the budget month are unchanged.
+- After a merge, a newly ingested row under the merged name still settles the pay.
+- A reconciled row's payee still cannot be changed by hand.
+- Delete: refused while used, allowed when not, names removed.
+- Removing an other name: the name then creates a new payee; the payee's own name cannot be removed.
+- `GET /payees/all` counts a split parent once and its lines not at all.
+- Importer: after a rename and after a merge, an unchanged re-run plans no writes and lists nothing; a merged split row and its lines stay untouched; a row edited here before a merge stays edited after it; a hand change of a row's payee is listed as edited here; a new source row whose name is an other name lands on that payee; a re-run after removing an other name moves the untouched rows; removing a name between preview and apply gives 409 and applies nothing.
+- Races, interleaved by hand, each answered 409 and never 500: a merge and an edit of one of its rows; a merge and an import apply; a merge and a reconcile; a merge of A into B and of B into C; a rename and a merge of the same payee.
+- Isolation: another budget's payee, name row or category (`intoId`, `nameId`, `lastCategoryId`) answers as an unknown id; the 4.10 sweep and body-id tests gain the new routes and fields; deleting a budget removes its name rows.
 
 ## 5. Web client
 

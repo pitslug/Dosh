@@ -6,21 +6,42 @@ using Microsoft.EntityFrameworkCore.Metadata.Builders;
 namespace Budgeting.Api.Payees;
 
 /// <summary>
-/// A remembered payee. Names are unique ignoring case and surrounding or repeated spaces; the rule is held by
-/// a unique index on <see cref="NormalisedName"/> so it works the same on every database.
+/// A remembered payee (docs/SPEC.md 4.12). <see cref="Name"/> is the name shown. Every name it answers to, that one
+/// included, is a <see cref="PayeeName"/> row; the unique index on those rows is the one rule that a name means one payee
+/// within a budget. Only <see cref="PayeeDirectory"/> turns a name into a payee.
 /// </summary>
 public sealed class Payee : IBudgetOwned
 {
     public Guid Id { get; set; } = Guid.NewGuid();
     public Guid BudgetId { get; set; }
     public required string Name { get; set; }
-    public required string NormalisedName { get; set; }
 
     /// <summary>The category this payee was last given, offered when the payee is chosen again.</summary>
     public Guid? LastCategoryId { get; set; }
 
+    /// <summary>
+    /// A concurrency token that only a rename, a merge (both payees) and a delete increase, in <c>PayeeService</c>.
+    /// It is not <see cref="IRevisioned"/>: the save override never moves it. Every other write to a payee (the suggested
+    /// category every entry updates) carries it unchanged, so such writes never clash with each other, only with a
+    /// rename, merge or delete of the payee.
+    /// </summary>
+    public int Revision { get; set; }
+
     public static string Normalise(string name) =>
         string.Join(' ', name.Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)).ToUpperInvariant();
+}
+
+/// <summary>
+/// One name a payee answers to: its own (the one whose <see cref="NormalisedName"/> is that of <see cref="Payee.Name"/>)
+/// or an other name. Unique within a budget, ignoring case and surrounding or repeated spaces.
+/// </summary>
+public sealed class PayeeName : IBudgetOwned
+{
+    public Guid Id { get; set; } = Guid.NewGuid();
+    public Guid BudgetId { get; set; }
+    public Guid PayeeId { get; set; }
+    public required string Name { get; set; }
+    public required string NormalisedName { get; set; }
 }
 
 public sealed class PayeeConfiguration : IEntityTypeConfiguration<Payee>
@@ -30,9 +51,22 @@ public sealed class PayeeConfiguration : IEntityTypeConfiguration<Payee>
         builder.ToTable("Payees");
         builder.HasKey(p => p.Id);
         builder.Property(p => p.Name).HasMaxLength(200);
-        builder.Property(p => p.NormalisedName).HasMaxLength(200);
-        // Unique within a budget: two budgets can each have a payee of the same name (docs/SPEC.md 4.10).
-        builder.HasIndex(p => new { p.BudgetId, p.NormalisedName }).IsUnique();
+        builder.Property(p => p.Revision).IsConcurrencyToken();
         builder.HasOne<Category>().WithMany().HasForeignKey(p => p.LastCategoryId).OnDelete(DeleteBehavior.SetNull);
+    }
+}
+
+public sealed class PayeeNameConfiguration : IEntityTypeConfiguration<PayeeName>
+{
+    public void Configure(EntityTypeBuilder<PayeeName> builder)
+    {
+        builder.ToTable("PayeeNames");
+        builder.HasKey(n => n.Id);
+        builder.Property(n => n.Name).HasMaxLength(200);
+        builder.Property(n => n.NormalisedName).HasMaxLength(200);
+        // The one rule that a name means one payee: unique within a budget, so two budgets can each have it (4.10).
+        builder.HasIndex(n => new { n.BudgetId, n.NormalisedName }).IsUnique();
+        builder.HasIndex(n => n.PayeeId);
+        builder.HasOne<Payee>().WithMany().HasForeignKey(n => n.PayeeId).OnDelete(DeleteBehavior.Cascade);
     }
 }

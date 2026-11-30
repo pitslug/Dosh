@@ -23,7 +23,7 @@ Copied from `docs/BRIEF.md` section 12. If the two differ, the brief wins and th
 - Balances are derived from transactions. Nothing stores an editable balance. (Transactions are the source of truth, decision A4.)
 - All transaction creation from outside the UI goes through the ingest API. (One import path, decision A3.)
 - Ingest is idempotent on `import_id`. (Re-running an import must create nothing new.)
-- Reconciled transactions are not changed without an explicit unlock. (Reconciliation is a lock, brief 5.3.) Deleting a whole budget is the one exception (`docs/SPEC.md` 4.10).
+- Reconciled transactions are not changed without an explicit unlock. (Reconciliation is a lock, brief 5.3.) The exceptions: deleting a whole budget (`docs/SPEC.md` 4.10), and merging one saved payee into another, which re-points reconciled rows to the other payee and changes nothing else on them: no balance or budget figure depends on it (4.12).
 - Credit card and loan payment categories are system-owned and cannot be deleted while the account exists. (The card and loan model depends on them, brief 5.5 and 5.6.)
 - Every ledger entry has exactly one defined budget effect; no money enters or leaves a cash account with no effect. (Otherwise Unallocated drifts from the bank balance. `docs/SPEC.md` 2.4.)
 - Deleting an imported transaction leaves an import-id tombstone. (Re-running an import must never bring back something the user deleted.) The exceptions: deleting a whole budget (`docs/SPEC.md` 4.10), and an import removing its own untouched row because the source no longer has it (4.11).
@@ -82,7 +82,7 @@ Copied from `docs/BRIEF.md` section 12. If the two differ, the brief wins and th
 - Budget tests use `FixedDateApp` (`tests/Api.Tests/Budget`): a fresh database and a fixed `TimeProvider` per test. Never put budget totals in a shared class fixture.
 - "Today" in API code comes from the injected `TimeProvider`, never `DateTime.Now`.
 - Paid-through comes only from `Settlements`, which reads transaction links. A bill's paid-through is never earlier than the day before its `StartDate`.
-- Code that changes a transaction's category, date, amount or payee calls `OccurrenceMatcher.MatchAsync` before the single `SaveChanges`.
+- Code that changes a transaction's category, date, amount or payee calls `OccurrenceMatcher.MatchAsync` before the single `SaveChanges`. The exception is a payee merge (`TransactionWriter.MovePayeeAsync`), which sets only `PayeeId` and never re-runs matching.
 - Dates and months that reach the engine are checked with `DateBounds` (1900-01-01 to 2999-12-31) before anything is saved.
 - A transaction settles a bill or pay only if `OccurrenceMatcher.Fits` passes, and each occurrence is settled by at most one transaction.
 - A transfer's category sits on its cash leg only. Code that matches a written transfer matches both legs (`TransactionWriter.MatchOtherLegAsync`), so a loan repayment settles the loan's bill from either side.
@@ -136,4 +136,18 @@ Copied from `docs/BRIEF.md` section 12. If the two differ, the brief wins and th
 - Web: a `budget_not_found` 404 is reported only by the API client and handled only by `useBudgetGone`, once per budget per page address; a page never handles it itself.
 - Web: when the signed-in person's own admin rights or own budgets change, call `useOwnBudgetsChanged()`, so nothing they can no longer see stays cached or listed.
 - Web: a test that something was forgotten as `last-budget` must end where nothing opens a budget afterwards, because opening any budget writes the key again.
+- A concurrency token on a shared parent row (such as `Payee.Revision`) is bumped only by the operations it exists to serialise, never by the save override, so routine writes to that row never clash with each other.
+- Every name that finds a payee, its own or another, is one `PayeeName` row, unique within a budget by one index, and only `PayeeDirectory` turns a name into a payee.
+- Every request to YNAB goes through `YnabHttpHandlerFactory`; tests swap in `StubYnab` through it, and nothing in the repo ever calls the real API. Import planner behaviour is tested at `ImportPlanner.Plan` with `ExportBuilder`; API-level import tests use `ImportApp`.
+- The import planner is pure and judges transaction shapes with every account treated as open; an account closed here only changes what is landed. `ImportWriter` is the only code that writes an import: it loads and holds every row it changes (`Revisions.Hold`) before its transaction, and any throw abandons the whole apply.
+- An import re-run lists only what differs or what the run writes: an unchanged re-run lists nothing and plans no writes. Rows on accounts left out of the export never count against it and are never deleted.
+- Only `AppDbContext`'s save override changes `Transaction.Revision`; never use `ExecuteUpdate` on transactions. The rules for what a transaction may be live only in `TransactionShape.Check`. Accounts are created only through `AccountCreation.AddAsync`.
+- A budget-scoped admin-only endpoint checks `AuthNames.AdminPolicy` in an endpoint filter after `BudgetAccessFilter` (as `ImportFeature` does), not with `RequireAuthorization`, so a non-member still gets the same 404.
+- A problem `code` the web client branches on is part of the API contract: list it in `docs/SPEC.md` beside its endpoint, and have the fixture answer with the same status, code and words.
+- `Payee.Revision` is raised only by `PayeeService` (rename, merge on both payees, delete); it is not `IRevisioned`. Payee names are stored only through `PayeeDirectory.Clean`. The foreign key from `Transaction.PayeeId` stays Restrict: that is what turns a merge or delete racing an entry into a 409.
+- `ImportHash` covers the payee by id; a planned row names its payee as an existing id or a new name, and `ImportWriter` never looks a planned payee's name up again.
+- Web: the budget menu is rendered once by `BudgetFrame` (in the side panel, or as the first row above the page where the panel is not beside it); pages never render their own. A budget's own settings are only on `/b/{id}/settings`; `/settings` is app settings. Collapsed groups are display only, stored under `budgetGroupsKey(budgetId)`.
+- Web: the import token lives only in its uncontrolled password field and is read when a button is pressed; never state, a query or mutation, context, storage or a URL. The Apply body is built only by `applyRequest(shown, token)` from what was previewed; an Apply with no answer, or one that times out, is "outcome unknown": refresh and offer only a fresh preview.
+- Web: any write that can create a payee or change which payee rows use invalidates `keys.payeeList` and `keys.payeesAll` for that budget. An effect that moves focus or scroll depends on a boolean or id, never a query's data object. A double-click test clicks twice inside one `act`. Avoid `:has()` for layout.
+- Tests are written first and watched failing; a report says which were. A guard that passes on first run is proven by removing the guard once.
 - Follow-ups file: `TODO.md`; closed items file: None; history file: None

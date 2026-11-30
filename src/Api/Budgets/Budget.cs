@@ -25,6 +25,14 @@ public sealed class Budget
 
     public DateTimeOffset CreatedAt { get; set; }
 
+    /// <summary>Where the budget was imported from (SPEC 4.11), for example <c>ynab</c>; null for a budget never imported into.</summary>
+    public string? ImportSource { get; set; }
+
+    /// <summary>The source's id for what was imported (the plan id), set by the first import; null until then.</summary>
+    public string? ImportSourceId { get; set; }
+
+    public const int ImportSourceLength = 20;
+
     public static string Normalise(string name) => name.Trim().ToUpperInvariant();
 
     /// <summary>The problem with a proposed name, or null: 1 to 60 characters after trimming.</summary>
@@ -66,6 +74,8 @@ public sealed class BudgetConfiguration : IEntityTypeConfiguration<Budget>
         builder.Property(b => b.NormalisedName).HasMaxLength(Budget.MaxNameLength).IsRequired();
         builder.Property(b => b.WeekCountWeekday).HasConversion<string>().HasMaxLength(20);
         builder.HasIndex(b => b.NormalisedName).IsUnique();
+        builder.Property(b => b.ImportSource).HasMaxLength(Budget.ImportSourceLength);
+        builder.Property(b => b.ImportSourceId).HasMaxLength(Accounts.FieldLimits.ExternalId);
     }
 }
 

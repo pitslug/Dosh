@@ -5,8 +5,9 @@
 import { ApiError, BUDGET_NOT_FOUND, type Api, type BudgetApi } from '../api';
 import type {
   Account, AuthConfig, Budget, FreshSignIn, SignInSettings, SignInSettingsUpdate, BudgetCategory, BudgetGroup, BudgetMonth, CategoryGroup, CategoryItem, CategorySummary, Figures, Funding, Mode,
-  Need, Payee, Priority, Runway, Scale, ScheduledItem, Transaction, UserSummary, Valuation, Invite, Me,
+  Need, Payee, PayeeDetail, PayeeOtherName, Priority, ProblemDetails, Runway, Scale, ScheduledItem, Transaction, UserSummary, Valuation, Invite, Me,
 } from '../types';
+import { fixtureYnabImport } from './ynabImport';
 import { orderRegister } from '../../register/logic';
 import { addDays, countWeekday, parseIso, shortDate, startOfWeek, toIso } from '../../dates';
 import { formatMoney } from '../../money';
@@ -25,8 +26,8 @@ function roundDiv(a: number, b: number): number {
 const DIVISOR: Record<Scale, number> = { week: 52, fortnight: 26, month: 12, year: 1 };
 const clone = <T>(v: T): T => structuredClone(v);
 const wait = <T>(v: T): Promise<T> => new Promise((resolve) => setTimeout(() => resolve(clone(v)), 60));
-const fail = (status: number, detail: string, freshSignIn: FreshSignIn | null = null, code: string | null = null): Promise<never> =>
-  new Promise((_, reject) => setTimeout(() => reject(new ApiError(status, detail, freshSignIn, code)), 60));
+const fail = (status: number, detail: string, freshSignIn: FreshSignIn | null = null, code: string | null = null, problem: ProblemDetails | null = null): Promise<never> =>
+  new Promise((_, reject) => setTimeout(() => reject(new ApiError(status, detail, freshSignIn, code, problem)), 60));
 
 export type SignInCase = 'both' | 'password' | 'sso' | 'setup';
 export const SIGN_IN_CASES: [SignInCase, string][] = [
@@ -123,7 +124,7 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
       const v = fn();
       return v instanceof Promise ? v : wait(v);
     } catch (e) {
-      return e instanceof ApiError ? fail(e.status, e.message, e.freshSignIn, e.code) : Promise.reject(e);
+      return e instanceof ApiError ? fail(e.status, e.message, e.freshSignIn, e.code, e.problem) : Promise.reject(e);
     }
   };
 
@@ -312,9 +313,27 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
       .filter((a) => a.group === 'tracking')
       .map((a) => ({ id: `v-${a.id}`, accountId: a.id, date: '2026-11-01', amountCents: a.valuation ?? 0 }));
     let unallocated = seed.unallocated;
-    const payees = new Map<string, Payee>();
+    // Payees (SPEC 4.12): each answers to every name in `names`, its own included; a name means one payee in a budget.
+    type FixturePayee = { id: string; name: string; lastCategoryId: string | null; names: PayeeOtherName[] };
+    let payees: FixturePayee[] = [];
+    const normName = (s: string) => s.split(' ').filter(Boolean).join(' ').toUpperCase();
+    const payeeFor = (name: string) => payees.find((p) => p.names.some((n) => normName(n.name) === normName(name)));
+    const rememberPayee = (name: string, categoryId: string | null) => {
+      let p = payeeFor(name);
+      if (!p) {
+        const shown = name.split(' ').filter(Boolean).join(' ');
+        p = { id: newId('p'), name: shown, lastCategoryId: null, names: [{ id: newId('pn'), name: shown }] };
+        payees.push(p);
+      }
+      if (categoryId) p.lastCategoryId = categoryId;
+      return p;
+    };
     const imported = new Map<string, string>();
     const tombstones = new Set<string>();
+    const ynab = fixtureYnabImport(() => me().isAdmin, {
+      get: () => budgets.find((x) => x.id === budgetId)?.importSourceId ?? null,
+      set: (planId) => { const b = budgets.find((x) => x.id === budgetId); if (b) b.importSourceId = planId; },
+    });
     const debtGroup = (): SeedGroup => {
       const found = groups.find((g) => g.id === seed.debtGroupId);
       if (found) return found;
@@ -326,13 +345,11 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
 
     for (const tx of txns) {
       if (tx.payeeName && !tx.isStartingBalance && !tx.transferAccountId && !tx.isIncome) {
-        const key = tx.payeeName.toLowerCase();
-        const p = payees.get(key) ?? { id: newId('p'), name: tx.payeeName, lastCategoryId: null };
-        if (tx.categoryId) p.lastCategoryId = tx.categoryId;
-        payees.set(key, p);
-        tx.payeeId = p.id;
+        tx.payeeId = rememberPayee(tx.payeeName, tx.categoryId).id;
       }
     }
+    for (const [payeeName, otherName] of seed.otherPayeeNames ?? []) rememberPayee(payeeName, null).names.push({ id: newId('pn'), name: otherName });
+    for (const [payeeName, categoryId] of seed.unusedPayees ?? []) rememberPayee(payeeName, categoryId);
 
     // ---------- helpers ----------
     const allLeaves = (): SeedLeaf[] => groups.flatMap((g) => g.categories.flatMap((c) => c.items ?? (c.leaf ? [c.leaf] : [])));
@@ -377,12 +394,30 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
       return a;
     };
     const needsCategory = (t: SeedTransaction) => !t.categoryId && !t.transferAccountId && !t.splits.length && !t.isIncome && !t.isStartingBalance;
-    const rememberPayee = (name: string, categoryId: string | null) => {
-      const key = name.toLowerCase();
-      const p = payees.get(key) ?? { id: newId('p'), name, lastCategoryId: null };
-      if (categoryId) p.lastCategoryId = categoryId;
-      payees.set(key, p);
+    const payeeView = (p: FixturePayee): Payee => ({ id: p.id, name: p.name, lastCategoryId: p.lastCategoryId });
+    const payeeDetail = (p: FixturePayee): PayeeDetail => ({
+      ...payeeView(p),
+      transactionCount: txns.filter((t) => t.payeeId === p.id).length,
+      otherNames: p.names.filter((n) => normName(n.name) !== normName(p.name)).sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' })).map((n) => ({ ...n })),
+    });
+    const findPayee = (id: string) => {
+      const p = payees.find((x) => x.id === id);
+      if (!p) throw new ApiError(404, `There is no payee with id ${id}.`);
       return p;
+    };
+    /** Rows point at a payee by id; the fixtures also keep its name on each row, so they are kept in step here. */
+    const showPayeeOnRows = (p: FixturePayee) => { for (const t of txns) if (t.payeeId === p.id) t.payeeName = p.name; };
+    const renamePayee = (p: FixturePayee, name: string | undefined) => {
+      if (!name || !name.trim()) throw new ApiError(400, 'name cannot be empty.');
+      if (name.trim().length > 200) throw new ApiError(400, 'name is too long: it can be at most 200 characters.');
+      const shown = name.split(' ').filter(Boolean).join(' ');
+      if (shown === p.name) return;
+      const row = p.names.find((n) => normName(n.name) === normName(shown));
+      if (row) row.name = shown;
+      else if (payeeFor(shown)) throw new ApiError(409, `Another payee already answers to ${shown}. Merge this payee into it instead.`);
+      else p.names.push({ id: newId('pn'), name: shown });
+      p.name = shown;
+      showPayeeOnRows(p);
     };
 
     // ---------- budget figures (canned, scaled the way the mock-up scales them) ----------
@@ -865,10 +900,55 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
         return { changed, skippedReconciled, skippedNoCategory };
       }),
       searchPayees: (query) => requireSignIn(() => {
-        const q = query.trim().toLowerCase();
-        const list = [...payees.values()].filter((p) => p.name.toLowerCase().includes(q));
-        const starts = (p: Payee) => (p.name.toLowerCase().startsWith(q) ? 0 : 1);
-        return list.sort((a, b) => starts(a) - starts(b) || a.name.localeCompare(b.name));
+        // Like the server: any name a payee answers to matches, and the payee it belongs to is returned.
+        const q = normName(query);
+        const list = payees.filter((p) => p.names.some((n) => normName(n.name).includes(q)));
+        const starts = (p: FixturePayee) => (p.names.some((n) => normName(n.name).startsWith(q)) ? 0 : 1);
+        return list.sort((a, b) => starts(a) - starts(b) || a.name.localeCompare(b.name)).map(payeeView);
+      }),
+
+      // ---------- 4.12 ----------
+      listAllPayees: () => requireSignIn(() =>
+        [...payees].sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }) || a.id.localeCompare(b.id)).map(payeeDetail)),
+      updatePayee: (id, body) => requireSignIn(() => {
+        const p = findPayee(id);
+        let categoryId = p.lastCategoryId;
+        if ('lastCategoryId' in body) {
+          const wanted = body.lastCategoryId ?? null;
+          if (wanted !== null && !leafById(wanted)) {
+            const found = findCat(wanted);
+            throw new ApiError(400, found ? `${found.c.name} holds line items. Choose one of its line items instead.` : `There is no category with id ${wanted}.`);
+          }
+          categoryId = wanted;
+        }
+        if ('name' in body) renamePayee(p, body.name);
+        p.lastCategoryId = categoryId;
+        return payeeDetail(p);
+      }),
+      mergePayee: (id, intoId) => requireSignIn(() => {
+        const first = findPayee(id);
+        if (!intoId) throw new ApiError(400, 'intoId is required: the payee to merge this one into.');
+        if (intoId === id) throw new ApiError(400, 'A payee cannot be merged into itself. Choose another payee.');
+        const into = findPayee(intoId);
+        for (const t of txns) if (t.payeeId === first.id) t.payeeId = into.id;
+        into.names.push(...first.names);
+        into.lastCategoryId ??= first.lastCategoryId;
+        payees = payees.filter((p) => p !== first);
+        showPayeeOnRows(into);
+        return payeeDetail(into);
+      }),
+      deletePayee: (id) => requireSignIn(() => {
+        const p = findPayee(id);
+        if (txns.some((t) => t.payeeId === id)) throw new ApiError(409, `${p.name} is used by transactions, so it cannot be deleted. Merge it into another payee instead.`);
+        payees = payees.filter((x) => x !== p);
+      }),
+      removePayeeName: (id, nameId) => requireSignIn(() => {
+        const p = findPayee(id);
+        const name = p.names.find((n) => n.id === nameId);
+        if (!name) throw new ApiError(404, `There is no name with id ${nameId} on this payee.`);
+        if (normName(name.name) === normName(p.name)) throw new ApiError(409, `${name.name} is the payee's own name, so it cannot be removed. Rename the payee first.`);
+        p.names = p.names.filter((n) => n !== name);
+        return payeeDetail(p);
       }),
 
       // ---------- 4.5 ----------
@@ -934,6 +1014,11 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
         if (b) b.weekCountWeekday = body.weekCountWeekday;
         return { weekCountWeekday: weekday() };
       }),
+
+      // ---------- 4.11 (answers only; see ynabImport.ts for the fake tokens) ----------
+      ynabPlans: (token) => requireSignIn(() => ynab.plans(token)),
+      ynabPreview: (body) => requireSignIn(() => ynab.preview(body)),
+      ynabApply: (body) => requireSignIn(() => ynab.apply(body)),
     };
   }
 

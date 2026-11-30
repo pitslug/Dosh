@@ -19,6 +19,9 @@ public sealed class CategoryGroup : IBudgetOwned
     public Guid BudgetId { get; set; }
     public required string Name { get; set; }
     public int SortOrder { get; set; }
+
+    /// <summary>The id the group has in the source it was imported from, or null. Unique within a budget when set.</summary>
+    public string? ExternalId { get; set; }
 }
 
 /// <summary>
@@ -38,6 +41,9 @@ public sealed class Category : IBudgetOwned
     public CategoryPriority Priority { get; set; } = CategoryPriority.Important;
     public int SortOrder { get; set; }
     public bool IsHidden { get; set; }
+
+    /// <summary>The id the category has in the source it was imported from, or null. Unique within a budget when set.</summary>
+    public string? ExternalId { get; set; }
 }
 
 public sealed class CategoryGroupConfiguration : IEntityTypeConfiguration<CategoryGroup>
@@ -47,6 +53,8 @@ public sealed class CategoryGroupConfiguration : IEntityTypeConfiguration<Catego
         builder.ToTable("CategoryGroups");
         builder.HasKey(g => g.Id);
         builder.Property(g => g.Name).HasMaxLength(200);
+        builder.Property(g => g.ExternalId).HasMaxLength(Accounts.FieldLimits.ExternalId);
+        builder.HasIndex(g => new { g.BudgetId, g.ExternalId }).IsUnique();
     }
 }
 
@@ -59,6 +67,8 @@ public sealed class CategoryConfiguration : IEntityTypeConfiguration<Category>
         builder.Property(c => c.Name).HasMaxLength(200);
         builder.Property(c => c.Kind).HasConversion<string>().HasMaxLength(20);
         builder.Property(c => c.Priority).HasConversion<string>().HasMaxLength(20);
+        builder.Property(c => c.ExternalId).HasMaxLength(Accounts.FieldLimits.ExternalId);
+        builder.HasIndex(c => new { c.BudgetId, c.ExternalId }).IsUnique();
         builder.HasOne<CategoryGroup>().WithMany().HasForeignKey(c => c.GroupId).OnDelete(DeleteBehavior.Restrict);
         builder.HasOne<Category>().WithMany().HasForeignKey(c => c.ParentId).OnDelete(DeleteBehavior.Restrict);
     }

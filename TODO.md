@@ -72,3 +72,6 @@ Open items found during the build that were not fixed in the slice that found th
 - "Pay coming in" and the Runway legend's strings are written in the component, not in `labels.ts`. `src/web/src/pages/budget/RunwayLayout.tsx`, `src/web/src/labels.ts`.
 - `useBudgetGone` handles a budget once per page address, so a budget removed, given back and removed again while the person stays on one page is not picked up the second time until they change page. Clear the handled id when `GET /budgets` lists it again. `src/web/src/shell/useBudgetGone.ts`.
 - `POST /users` (temporary password) takes no `budgetIds`, and an invite's budgets cannot be changed after it is made; the client says so on both forms. `src/Api/Auth/UserEndpoints.cs`, `InviteEndpoints.cs`.
+- The import answers any database failure during apply as 409 `try-again`, including ones a retry cannot fix (a value too long, say). Narrow it to clashes. `src/Api/Import/ImportFeature.cs`.
+- No supported Postgres version is written down; the migrations use `gen_random_uuid()`, which needs 13 or later (CI runs 17). Say so in the deployment notes.
+- Payees: no test covers keyboard row navigation in the table, and Delete is hidden from the cached transaction count rather than left to the server. `src/web/src/pages/budgetSettings/Payees.tsx`.

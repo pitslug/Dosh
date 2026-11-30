@@ -1,0 +1,347 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { MemoryRouter, useNavigate } from 'react-router-dom';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import type { Api } from '../../api/api';
+
+// Payees on Budget settings (SPEC 4.12, "Web client"). The whole app runs against the invented server, fresh for each
+// test, whose payees are invented.
+const server = vi.hoisted(() => ({ api: null as unknown as Api }));
+vi.mock('../../api', async (importOriginal) => {
+  const real = await importOriginal<typeof import('../../api')>();
+  const api = new Proxy({}, { get: (_t, key: string) => (server.api as unknown as Record<string, unknown>)[key] }) as Api;
+  return { ...real, useFixtures: false, api };
+});
+
+const { createFixtureApi, FIXTURE_BUDGET_ID, FIXTURE_SECOND_BUDGET_ID } = await import('../../api/fixtures');
+const { reportBudgetGone } = await import('../../api/budgetGone');
+const { App } = await import('../../App');
+const { ApiError } = await import('../../api/api');
+
+function Elsewhere() {
+  const go = useNavigate();
+  return <button type="button" onClick={() => go(`/b/${FIXTURE_SECOND_BUDGET_ID}/settings`)}>go to the other budget</button>;
+}
+function open() {
+  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(
+    <QueryClientProvider client={qc}>
+      <MemoryRouter initialEntries={[`/b/${FIXTURE_BUDGET_ID}/settings`]}><App /><Elsewhere /></MemoryRouter>
+    </QueryClientProvider>,
+  );
+  return qc;
+}
+const fixtures = (viewer: 'admin' | 'member' = 'admin') => createFixtureApi({ signedIn: true, viewer, onBudgetNotFound: reportBudgetGone });
+const home = () => server.api.forBudget(FIXTURE_BUDGET_ID);
+const other = () => server.api.forBudget(FIXTURE_SECOND_BUDGET_ID);
+const section = () => within(screen.getByRole('region', { name: 'Payees' }));
+const table = () => within(screen.getByRole('table', { name: 'Payees' }));
+const panel = () => within(screen.getByRole('complementary', { name: 'Selected payee' }));
+const rowNames = () => table().getAllByRole('row').slice(1).map((r) => within(r).getByRole('button').textContent);
+const filter = (v: string) => fireEvent.change(section().getByLabelText('Filter payees'), { target: { value: v } });
+const problem = async () => (await panel().findByRole('alert')).textContent;
+
+async function payee(name: string) {
+  const all = await home().listAllPayees();
+  const p = all.find((x) => x.name === name);
+  if (!p) throw new Error(`no fixture payee ${name}`);
+  return p;
+}
+async function loaded() {
+  await screen.findByRole('heading', { name: 'Budget settings', level: 1 });
+  await screen.findByRole('button', { name: 'Harvest Lane Grocer' });
+}
+async function pick(name: string) {
+  fireEvent.click(table().getByRole('button', { name }));
+  await panel().findByRole('heading', { name });
+}
+function rename(to: string) {
+  fireEvent.change(panel().getByLabelText('Name'), { target: { value: to } });
+  fireEvent.click(panel().getByRole('button', { name: 'Save name' }));
+}
+
+beforeEach(() => { sessionStorage.clear(); server.api = fixtures(); });
+afterEach(() => { cleanup(); localStorage.clear(); });
+
+describe('Payees', () => {
+  it('lists this budget’s payees by name with their transactions, suggested category and other names', async () => {
+    open();
+    await loaded();
+    const names = rowNames();
+    expect(names).toEqual([...names].sort((a, b) => (a ?? '').localeCompare(b ?? '', undefined, { sensitivity: 'base' })));
+    const harvest = await payee('Harvest Lane Grocer');
+    const row = within(table().getByRole('button', { name: 'Harvest Lane Grocer' }).closest('tr') as HTMLElement);
+    expect(row.getByText(String(harvest.transactionCount))).toBeTruthy();
+    expect(row.getByText('Groceries')).toBeTruthy();
+    expect(row.getByText(/HARVEST LANE GROCER 0417/)).toBeTruthy();
+    expect(names).not.toContain('Kingfisher Craft Supplies');
+  });
+
+  it('filters by the shown name and by other names, ignoring case', async () => {
+    open();
+    await loaded();
+    filter('fruit');
+    expect(rowNames()).toEqual(['Corner Fruit Shop']);
+    filter('harvest lane grocer 04');
+    expect(rowNames()).toEqual(['Harvest Lane Grocer']);
+    filter('nothing like this');
+    expect(table().queryAllByRole('row')).toHaveLength(1);
+    expect(section().getByText('No payee matches that filter.')).toBeTruthy();
+  });
+
+  it('renames through the budget on screen, and the panel shows the new name', async () => {
+    const update = vi.spyOn(home(), 'updatePayee');
+    const elsewhere = vi.spyOn(other(), 'updatePayee');
+    const p = await payee('Evergas');
+    open();
+    await loaded();
+    await pick('Evergas');
+    rename('Evergas Bottled Gas');
+    await panel().findByRole('heading', { name: 'Evergas Bottled Gas' });
+    expect(update).toHaveBeenCalledWith(p.id, { name: 'Evergas Bottled Gas' });
+    expect(elsewhere).not.toHaveBeenCalled();
+    // The old name stays as an other name.
+    expect(await panel().findByText('Evergas')).toBeTruthy();
+  });
+
+  it('shows a rename to another payee’s name refused in the server’s words, with its hint to merge instead', async () => {
+    open();
+    await loaded();
+    await pick('Evergas');
+    rename('HARVEST LANE GROCER 0417');
+    expect(await problem()).toBe('Another payee already answers to HARVEST LANE GROCER 0417. Merge this payee into it instead.');
+  });
+
+  it('sends a blank name to the server and shows its refusal, rather than judging it here', async () => {
+    const update = vi.spyOn(home(), 'updatePayee');
+    open();
+    await loaded();
+    await pick('Evergas');
+    rename('   ');
+    expect(await problem()).toBe('name cannot be empty.');
+    expect(update).toHaveBeenCalledTimes(1);
+  });
+
+  it('sets the suggested category and clears it, sending null to clear', async () => {
+    const update = vi.spyOn(home(), 'updatePayee');
+    const p = await payee('Evergas');
+    const groups = await home().listCategories();
+    const fuel = groups.flatMap((g) => g.categories.flatMap((c) => (c.items.length ? c.items : [c]))).find((c) => c.name === 'Fuel');
+    open();
+    await loaded();
+    await pick('Evergas');
+    const select = panel().getByLabelText('Suggested category') as HTMLSelectElement;
+    fireEvent.change(select, { target: { value: fuel?.id } });
+    await waitFor(() => expect(update).toHaveBeenCalledWith(p.id, { lastCategoryId: fuel?.id }));
+    await waitFor(() => expect((panel().getByLabelText('Suggested category') as HTMLSelectElement).value).toBe(fuel?.id));
+    fireEvent.change(panel().getByLabelText('Suggested category'), { target: { value: '' } });
+    await waitFor(() => expect(update).toHaveBeenCalledWith(p.id, { lastCategoryId: null }));
+    const categoryCell = () => (table().getByRole('button', { name: 'Evergas' }).closest('tr') as HTMLTableRowElement).cells[2]?.textContent;
+    await waitFor(() => expect(categoryCell()).toBe('None'));
+  });
+
+  it('shows an unknown category refused in the server’s words', async () => {
+    vi.spyOn(home(), 'updatePayee').mockRejectedValue(new ApiError(400, 'There is no category with id c-gone.'));
+    open();
+    await loaded();
+    await pick('Evergas');
+    fireEvent.change(panel().getByLabelText('Suggested category'), { target: { value: '' } });
+    expect(await problem()).toBe('There is no category with id c-gone.');
+  });
+
+  it('merges only after a confirmation naming both payees and the transactions that move, and says it cannot be undone', async () => {
+    const merge = vi.spyOn(home(), 'mergePayee');
+    const from = await payee('Corner Fruit Shop');
+    const into = await payee('Harvest Lane Grocer');
+    open();
+    await loaded();
+    await pick('Corner Fruit Shop');
+    const picker = panel().getByLabelText('Merge into') as HTMLSelectElement;
+    expect([...picker.options].map((o) => o.textContent)).not.toContain('Corner Fruit Shop');
+    fireEvent.change(picker, { target: { value: into.id } });
+    fireEvent.click(panel().getByRole('button', { name: 'Merge' }));
+    const confirm = within(panel().getByRole('group', { name: 'Confirm merge' }));
+    expect(confirm.getByText('Merge Corner Fruit Shop into Harvest Lane Grocer?')).toBeTruthy();
+    expect(confirm.getByText(new RegExp(`^${from.transactionCount} transactions? will move from Corner Fruit Shop to Harvest Lane Grocer`))).toBeTruthy();
+    expect(confirm.getByText(/This cannot be undone\./)).toBeTruthy();
+    expect(merge).not.toHaveBeenCalled();
+
+    // Both clicks land before React re-renders: only the guard stops the second.
+    const yes = confirm.getByRole('button', { name: 'Yes, merge' }) as HTMLButtonElement;
+    act(() => { yes.click(); yes.click(); });
+    await panel().findByRole('heading', { name: 'Harvest Lane Grocer' });
+    expect(merge).toHaveBeenCalledTimes(1);
+    expect(merge).toHaveBeenCalledWith(from.id, into.id);
+    await waitFor(() => expect(table().queryByRole('button', { name: 'Corner Fruit Shop' })).toBeNull());
+    expect(panel().getByText(`Used by ${from.transactionCount + into.transactionCount} transactions`)).toBeTruthy();
+    expect(panel().getByText('Corner Fruit Shop')).toBeTruthy();
+  });
+
+  it('after Cancel, a new choice gets its own confirmation and Confirm sends the payee that one names', async () => {
+    const merge = vi.spyOn(home(), 'mergePayee');
+    const into = await payee('Harvest Lane Grocer');
+    const evergas = await payee('Evergas');
+    open();
+    await loaded();
+    await pick('Corner Fruit Shop');
+    fireEvent.change(panel().getByLabelText('Merge into'), { target: { value: into.id } });
+    fireEvent.click(panel().getByRole('button', { name: 'Merge' }));
+    expect(panel().getByRole('group', { name: 'Confirm merge' })).toBeTruthy();
+    fireEvent.click(panel().getByRole('button', { name: 'Cancel' }));
+    fireEvent.change(panel().getByLabelText('Merge into'), { target: { value: evergas.id } });
+    fireEvent.click(panel().getByRole('button', { name: 'Merge' }));
+    expect(panel().getByText('Merge Corner Fruit Shop into Evergas?')).toBeTruthy();
+    fireEvent.click(panel().getByRole('button', { name: 'Yes, merge' }));
+    await panel().findByRole('heading', { name: 'Evergas' });
+    expect(merge).toHaveBeenCalledWith(expect.any(String), evergas.id);
+  });
+
+  it('shows a clash in the server’s words and keeps the payee shown', async () => {
+    vi.spyOn(home(), 'mergePayee').mockRejectedValue(new ApiError(409, 'This change clashed with another change saved at the same time. Nothing was saved; try again.', null, 'try-again'));
+    const into = await payee('Harvest Lane Grocer');
+    open();
+    await loaded();
+    await pick('Corner Fruit Shop');
+    fireEvent.change(panel().getByLabelText('Merge into'), { target: { value: into.id } });
+    fireEvent.click(panel().getByRole('button', { name: 'Merge' }));
+    fireEvent.click(panel().getByRole('button', { name: 'Yes, merge' }));
+    expect(await problem()).toBe('This change clashed with another change saved at the same time. Nothing was saved; try again.');
+    expect(panel().getByRole('heading', { name: 'Corner Fruit Shop' })).toBeTruthy();
+  });
+
+  it('warns before removing an other name, and sends nothing until confirmed', async () => {
+    const remove = vi.spyOn(home(), 'removePayeeName');
+    const p = await payee('Harvest Lane Grocer');
+    const name = p.otherNames.find((n) => n.name === 'HARVEST LANE GROCER 0417');
+    open();
+    await loaded();
+    await pick('Harvest Lane Grocer');
+    fireEvent.click(panel().getByRole('button', { name: 'Remove HARVEST LANE GROCER 0417' }));
+    const warning = within(panel().getByRole('group', { name: 'Confirm removing a name' }));
+    expect(warning.getByText(/A transaction that arrives with this name will make a new payee again\./)).toBeTruthy();
+    expect(warning.getByText(/imported rows that came in under HARVEST LANE GROCER 0417 and have not been changed here will move to whatever HARVEST LANE GROCER 0417 means then/)).toBeTruthy();
+    expect(remove).not.toHaveBeenCalled();
+    fireEvent.click(warning.getByRole('button', { name: 'Yes, remove' }));
+    await waitFor(() => expect(panel().queryByRole('button', { name: 'Remove HARVEST LANE GROCER 0417' })).toBeNull());
+    expect(remove).toHaveBeenCalledWith(p.id, name?.id);
+  });
+
+  it('shows removing the payee’s own name refused in the server’s words', async () => {
+    vi.spyOn(home(), 'removePayeeName').mockRejectedValue(new ApiError(409, "Harvest Lane Grocer is the payee's own name, so it cannot be removed. Rename the payee first."));
+    open();
+    await loaded();
+    await pick('Harvest Lane Grocer');
+    fireEvent.click(panel().getByRole('button', { name: 'Remove HARVEST LANE GROCER 0417' }));
+    fireEvent.click(panel().getByRole('button', { name: 'Yes, remove' }));
+    expect(await problem()).toBe("Harvest Lane Grocer is the payee's own name, so it cannot be removed. Rename the payee first.");
+  });
+
+  it('offers Delete only for a payee no transaction uses, and deletes it after a confirmation', async () => {
+    const del = vi.spyOn(home(), 'deletePayee');
+    const unused = await payee('Driftwood Picture Framers');
+    expect(unused.transactionCount).toBe(0);
+    open();
+    await loaded();
+    await pick('Harvest Lane Grocer');
+    expect(panel().queryByRole('button', { name: 'Delete payee' })).toBeNull();
+    await pick('Driftwood Picture Framers');
+    fireEvent.click(panel().getByRole('button', { name: 'Delete payee' }));
+    expect(del).not.toHaveBeenCalled();
+    fireEvent.click(within(panel().getByRole('group', { name: 'Confirm delete' })).getByRole('button', { name: 'Yes, delete' }));
+    await waitFor(() => expect(table().queryByRole('button', { name: 'Driftwood Picture Framers' })).toBeNull());
+    expect(del).toHaveBeenCalledWith(unused.id);
+    expect(panel().getByText(/^Select a payee/)).toBeTruthy();
+  });
+
+  it('shows a delete refused because the payee is in use in the server’s words', async () => {
+    vi.spyOn(home(), 'deletePayee').mockRejectedValue(new ApiError(409, 'Driftwood Picture Framers is used by transactions, so it cannot be deleted. Merge it into another payee instead.'));
+    open();
+    await loaded();
+    await pick('Driftwood Picture Framers');
+    fireEvent.click(panel().getByRole('button', { name: 'Delete payee' }));
+    fireEvent.click(panel().getByRole('button', { name: 'Yes, delete' }));
+    expect(await problem()).toBe('Driftwood Picture Framers is used by transactions, so it cannot be deleted. Merge it into another payee instead.');
+  });
+
+  it('refreshes the payee list, the register’s payee suggestions and every row showing payee names, inside this budget only', async () => {
+    const qc = open();
+    await loaded();
+    await pick('Evergas');
+    const refresh = vi.spyOn(qc, 'invalidateQueries');
+    rename('Evergas Bottled Gas');
+    await panel().findByRole('heading', { name: 'Evergas Bottled Gas' });
+    await waitFor(() => expect(refresh).toHaveBeenCalled());
+    const refreshed = refresh.mock.calls.map((c) => c[0]?.queryKey);
+    for (const key of refreshed) expect(key?.slice(0, 2)).toEqual(['b', FIXTURE_BUDGET_ID]);
+    expect(refreshed).toEqual(expect.arrayContaining([
+      ['b', FIXTURE_BUDGET_ID, 'payee-list'], ['b', FIXTURE_BUDGET_ID, 'payees'], ['b', FIXTURE_BUDGET_ID, 'register'],
+      ['b', FIXTURE_BUDGET_ID, 'category-transactions'], ['b', FIXTURE_BUDGET_ID, 'budget'],
+    ]));
+  });
+
+  it('reads the list again after a refused request, still showing the server’s words', async () => {
+    vi.spyOn(home(), 'updatePayee').mockRejectedValue(new ApiError(409, 'This change clashed with another change saved at the same time. Nothing was saved; try again.', null, 'try-again'));
+    const qc = open();
+    await loaded();
+    await pick('Evergas');
+    const refresh = vi.spyOn(qc, 'invalidateQueries');
+    rename('Evergas Bottled Gas');
+    expect(await problem()).toBe('This change clashed with another change saved at the same time. Nothing was saved; try again.');
+    expect(refresh).toHaveBeenCalledWith({ queryKey: ['b', FIXTURE_BUDGET_ID, 'payee-list'] });
+  });
+
+  it('closes the panel when a refused request shows the payee is gone, and keeps the refusal on screen', async () => {
+    const p = await payee('Driftwood Picture Framers');
+    open();
+    await loaded();
+    await pick('Driftwood Picture Framers');
+    // Someone else deletes it meanwhile.
+    await home().deletePayee(p.id);
+    rename('Driftwood Framing');
+    await waitFor(() => expect(panel().queryByRole('heading', { name: 'Driftwood Picture Framers' })).toBeNull());
+    expect(table().queryByRole('button', { name: 'Driftwood Picture Framers' })).toBeNull();
+    expect((await panel().findByRole('alert')).textContent).toBe(`There is no payee with id ${p.id}.`);
+  });
+
+  it('keeps what is being typed in the name when a refetch brings a new name, and follows the new name when nothing was typed', async () => {
+    const p = await payee('Evergas');
+    const qc = open();
+    await loaded();
+    await pick('Evergas');
+    const field = () => panel().getByLabelText('Name') as HTMLInputElement;
+    // Untouched: the field follows a rename made elsewhere.
+    await home().updatePayee(p.id, { name: 'Evergas Bottled' });
+    await act(async () => { await qc.invalidateQueries({ queryKey: ['b', FIXTURE_BUDGET_ID, 'payee-list'] }); });
+    await panel().findByRole('heading', { name: 'Evergas Bottled' });
+    expect(field().value).toBe('Evergas Bottled');
+    // Being typed in: the field keeps what is typed.
+    fireEvent.change(field(), { target: { value: 'Evergas Gas Co' } });
+    await home().updatePayee(p.id, { name: 'Evergas Again' });
+    await act(async () => { await qc.invalidateQueries({ queryKey: ['b', FIXTURE_BUDGET_ID, 'payee-list'] }); });
+    await panel().findByRole('heading', { name: 'Evergas Again' });
+    expect(field().value).toBe('Evergas Gas Co');
+  });
+
+  it('can be used by a member', async () => {
+    server.api = fixtures('member');
+    const update = vi.spyOn(home(), 'updatePayee');
+    open();
+    await loaded();
+    await pick('Evergas');
+    rename('Evergas Bottled Gas');
+    await panel().findByRole('heading', { name: 'Evergas Bottled Gas' });
+    expect(update).toHaveBeenCalledTimes(1);
+  });
+
+  it('shows nothing of one budget’s payees after switching to another', async () => {
+    open();
+    await loaded();
+    await pick('Harvest Lane Grocer');
+    filter('harvest');
+    fireEvent.click(screen.getByRole('button', { name: 'go to the other budget' }));
+    await screen.findByRole('button', { name: 'Kingfisher Craft Supplies' });
+    expect(screen.queryByText(/Harvest Lane Grocer/)).toBeNull();
+    expect((section().getByLabelText('Filter payees') as HTMLInputElement).value).toBe('');
+    expect(panel().getByText(/^Select a payee/)).toBeTruthy();
+  });
+});

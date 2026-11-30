@@ -1,36 +1,43 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { Link, useSearchParams } from 'react-router-dom';
 import { useQueryClient } from '@tanstack/react-query';
 import { api, errorText } from '../../api';
-import type { Budget, Weekday } from '../../api/types';
-import { forgetBudget } from '../../budgets/paths';
-import { today } from '../../clock';
-import { monthTitle, toIsoMonth, WEEKDAY_NAME, WEEKDAYS } from '../../dates';
-import { keys, useBudget, useBudgets } from '../../queries';
+import type { Budget } from '../../api/types';
+import { budgetSettingsPath, forgetBudget } from '../../budgets/paths';
+import { L } from '../../labels';
+import { keys, useBudgets } from '../../queries';
+import { NEW_BUDGET_PARAM } from '../../settings/logic';
 import { FreshProof } from '../../shell/FreshSignIn';
-import { NO_BUDGET_TEXT } from '../../shell/OpenBudget';
 import { useToast } from '../../ui/Toast';
 import { SectionHead, type SectionProps } from './SectionHead';
 import { useGuarded } from './useGuarded';
 
 /**
- * Budgets (SPEC 4.10): every budget the visitor can see, each with its own settings (for now the weekday weeks are
- * counted by), changed in place. An administrator can also create, rename and delete; deleting asks for the name
- * typed exactly and a fresh sign-in.
+ * Budgets (SPEC 4.10), for an administrator: what only an administrator does across budgets. Every budget, with a link
+ * to its own Budget settings (its name, weekday and pay are changed there, not here), creating one, and deleting one,
+ * which asks for the name typed exactly and a fresh sign-in. `?new=1` (the budget menu's New budget) opens the create
+ * form; it is read once and taken out of the address.
  */
-export function BudgetSection({ me, titleRef, notice }: SectionProps) {
+export function BudgetSection({ titleRef, notice }: SectionProps) {
   const { data: budgets, error } = useBudgets();
-  const [adding, setAdding] = useState(false);
+  const [params, setParams] = useSearchParams();
+  const [adding, setAdding] = useState(() => params.get(NEW_BUDGET_PARAM) === '1');
   const focusId = useRef<string | null>(null);
   useEffect(() => {
     const el = focusId.current ? document.getElementById(focusId.current) : null;
     if (el) { focusId.current = null; el.focus(); }
   });
+  useEffect(() => {
+    if (!params.has(NEW_BUDGET_PARAM)) return;
+    // Opened again from the menu while already here: open the form.
+    if (params.get(NEW_BUDGET_PARAM) === '1') setAdding(true);
+    const rest = new URLSearchParams(params);
+    rest.delete(NEW_BUDGET_PARAM);
+    setParams(rest, { replace: true });
+  }, [params, setParams]);
 
-  const intro = me.isAdmin
-    ? 'Each budget is a separate set of accounts, categories and transactions. Its settings apply to everyone who uses it.'
-    : 'The budgets you can use. Their settings apply to everyone who uses them.';
-  const add = me.isAdmin && !adding
-    ? <button type="button" className="btn ghost" id="badd-btn" onClick={() => setAdding(true)}>+ New budget</button> : undefined;
+  const intro = 'Each budget is a separate set of accounts, categories and transactions. Its own settings, such as its name and pay, are on its Budget settings page.';
+  const add = !adding ? <button type="button" className="btn ghost" id="badd-btn" onClick={() => setAdding(true)}>+ New budget</button> : undefined;
 
   return (
     <section aria-labelledby="sec-title">
@@ -38,11 +45,10 @@ export function BudgetSection({ me, titleRef, notice }: SectionProps) {
       {adding && <NewBudget onDone={(b) => { setAdding(false); focusId.current = b ? `bt-${b.id}` : 'badd-btn'; }} />}
       {error && <p className="err" role="alert">{error.message}</p>}
       {!budgets && !error && <p aria-busy="true">Loading</p>}
-      {budgets?.length === 0 && <p className="nobudget">{me.isAdmin ? 'There are no budgets yet. Create one to start.' : NO_BUDGET_TEXT}</p>}
+      {budgets?.length === 0 && <p className="nobudget">There are no budgets yet. Create one to start.</p>}
       <div className="blist">
-        {budgets?.map((b) => <BudgetCard key={b.id} budget={b} isAdmin={me.isAdmin} onGone={() => { focusId.current = 'sec-title'; }} />)}
+        {budgets?.map((b) => <BudgetCard key={b.id} budget={b} onGone={() => { focusId.current = 'sec-title'; }} />)}
       </div>
-      <div className="setting later">More budget settings will join each budget as they are added, each with its explanation on the left and its control on the right.</div>
     </section>
   );
 }
@@ -88,98 +94,17 @@ function NewBudget({ onDone }: { onDone: (b: Budget | null) => void }) {
   );
 }
 
-function BudgetCard({ budget: b, isAdmin, onGone }: { budget: Budget; isAdmin: boolean; onGone: () => void }) {
-  const qc = useQueryClient();
-  const toast = useToast();
-  const [mode, setMode] = useState<'view' | 'rename' | 'delete'>('view');
-  const [problem, setProblem] = useState('');
-  // How many weeks this month has under the setting is the server's figure, not worked out here.
-  const month = toIsoMonth(today());
-  const { data: figures } = useBudget(b.id, month, 'month', 'now');
-
-  async function weekday(w: Weekday) {
-    setProblem('');
-    try {
-      // The budget comes from the list on screen, so the change goes to the card it was made in.
-      await api.forBudget(b.id).updateSettings({ weekCountWeekday: w });
-      await Promise.all([
-        qc.invalidateQueries({ queryKey: keys.budgets }), qc.invalidateQueries({ queryKey: keys.settings(b.id) }), qc.invalidateQueries({ queryKey: keys.budgetAll(b.id) }),
-      ]);
-      toast(`${b.name}: weeks are now counted by ${WEEKDAY_NAME[w]}s`);
-    } catch (e) {
-      setProblem(errorText(e));
-    }
-  }
-
+function BudgetCard({ budget: b, onGone }: { budget: Budget; onGone: () => void }) {
+  const [deleting, setDeleting] = useState(false);
   return (
     <article className="bcard" aria-labelledby={`bt-${b.id}`}>
       <header>
-        {mode === 'rename'
-          ? <Rename budget={b} onDone={() => setMode('view')} />
-          : (
-            <>
-              <h2 id={`bt-${b.id}`} tabIndex={-1}>{b.name}</h2>
-              {isAdmin && (
-                <>
-                  <button type="button" className="btn ghost sm" aria-label={`Rename ${b.name}`} onClick={() => setMode('rename')}>Rename</button>
-                  <button type="button" className="btn ghost sm" aria-label={`Delete ${b.name}`} aria-expanded={mode === 'delete'} onClick={() => setMode('delete')}>Delete…</button>
-                </>
-              )}
-            </>
-          )}
+        <h2 id={`bt-${b.id}`} tabIndex={-1}>{b.name}</h2>
+        <Link className="btn ghost sm" to={budgetSettingsPath(b.id)} aria-label={`Budget settings for ${b.name}`}>{L.budgetSettings}</Link>
+        <button type="button" className="btn ghost sm" aria-label={`Delete ${b.name}`} aria-expanded={deleting} onClick={() => setDeleting(true)}>Delete…</button>
       </header>
-      {mode === 'delete' && <DeleteBudget budget={b} onCancel={() => setMode('view')} onDeleted={onGone} />}
-      <div className="setting">
-        <div>
-          <h3><label htmlFor={`wd-${b.id}`}>Weekday used to count weeks</label></h3>
-          <p className="note">
-            A weekly amount needs one week of money for each time this weekday falls in the month, so some months need 4 weeks and some 5.
-            Pick the day most of your weekly spending is counted from, usually payday.
-          </p>
-        </div>
-        <div className="field sm">
-          <select id={`wd-${b.id}`} value={b.weekCountWeekday} onChange={(e) => void weekday(e.target.value as Weekday)}>
-            {WEEKDAYS.map((w) => <option key={w} value={w}>{WEEKDAY_NAME[w]}</option>)}
-          </select>
-          {figures && figures.budgetId === b.id && figures.weekCountWeekday === b.weekCountWeekday && <small>{monthTitle(month)} has {figures.weeksInMonth} of them.</small>}
-        </div>
-      </div>
-      {problem && <p className="err" role="alert">{problem}</p>}
+      {deleting && <DeleteBudget budget={b} onCancel={() => setDeleting(false)} onDeleted={onGone} />}
     </article>
-  );
-}
-
-function Rename({ budget: b, onDone }: { budget: Budget; onDone: () => void }) {
-  const qc = useQueryClient();
-  const toast = useToast();
-  const [name, setName] = useState(b.name);
-  const [busy, setBusy] = useState(false);
-  const [problem, setProblem] = useState('');
-
-  async function save(e: FormEvent) {
-    e.preventDefault();
-    setBusy(true);
-    setProblem('');
-    try {
-      const renamed = await api.renameBudget(b.id, name.trim());
-      qc.setQueryData<Budget[]>(keys.budgets, (old) => old?.map((x) => (x.id === renamed.id ? renamed : x)));
-      void qc.invalidateQueries({ queryKey: keys.budgets });
-      toast('Budget renamed');
-      onDone();
-    } catch (err) {
-      setProblem(errorText(err));
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  return (
-    <form onSubmit={(e) => void save(e)} onKeyDown={(e) => { if (e.key === 'Escape') onDone(); }}>
-      <input id={`bname-${b.id}`} aria-label={`New name for ${b.name}`} value={name} autoFocus autoComplete="off" onChange={(e) => setName(e.target.value)} />
-      <button type="submit" className="btn blue sm" disabled={busy || !name.trim() || name.trim() === b.name}>Save name</button>
-      <button type="button" className="btn ghost sm" onClick={onDone}>Cancel</button>
-      {problem && <p className="err" role="alert" style={{ flexBasis: '100%' }}>{problem}</p>}
-    </form>
   );
 }
 

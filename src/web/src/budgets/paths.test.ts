@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import type { Budget } from '../api/types';
 import {
-  accountPath, budgetIdOf, budgetPath, budgetToOpen, budgetViewKey, forgetBudget, LAST_BUDGET_KEY, lastBudget, registerViewKey, rememberBudget, switchPath,
+  accountPath, budgetGroupsKey, budgetIdOf, budgetPath, budgetSettingsPath, budgetToOpen, budgetViewKey, forgetBudget, LAST_BUDGET_KEY, lastBudget, registerViewKey, rememberBudget, switchPath,
 } from './paths';
 
 const budget = (id: string, name: string): Budget => ({ id, name, weekCountWeekday: 'friday', createdAt: '2026-01-01T00:00:00Z' });
@@ -25,6 +25,12 @@ describe('budget addresses', () => {
     // An account belongs to the old budget, so the other budget's Budget page, not an account id from elsewhere.
     expect(switchPath('/b/a/accounts/acc1', '?todo=1', 'b')).toBe('/b/b/budget');
     expect(switchPath('/settings', '?section=people', 'b')).toBe('/b/b/budget');
+  });
+
+  it('puts a budget’s own settings at /b/{budgetId}/settings, its pay at #pay, and switches between budgets’ settings', () => {
+    expect(budgetSettingsPath('b 1')).toBe('/b/b%201/settings');
+    expect(budgetSettingsPath('b1', 'pay')).toBe('/b/b1/settings#pay');
+    expect(switchPath('/b/a/settings', '', 'b')).toBe('/b/b/settings');
   });
 });
 
@@ -53,5 +59,10 @@ describe('storage keys', () => {
     expect(budgetViewKey('b1')).not.toBe(budgetViewKey('b2'));
     expect(registerViewKey('b1', 'acc')).toBe('register-view:b1:acc');
     expect(registerViewKey('b1', 'acc')).not.toBe(registerViewKey('b2', 'acc'));
+  });
+
+  it('give each budget its own collapsed groups', () => {
+    expect(budgetGroupsKey('b1')).toBe('budget-groups:b1');
+    expect(budgetGroupsKey('b1')).not.toBe(budgetGroupsKey('b2'));
   });
 });

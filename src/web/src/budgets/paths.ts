@@ -2,12 +2,20 @@
 // browser storage keys that belong to one budget.
 import type { Budget } from '../api/types';
 
-/** The budget pages of one budget: `/b/{id}/budget`, `/b/{id}/accounts`, `/b/{id}/accounts/{accountId}`. */
-export type BudgetPage = 'budget' | 'accounts';
+/**
+ * The pages of one budget: `/b/{id}/budget`, `/b/{id}/accounts`, `/b/{id}/accounts/{accountId}` and the budget's own
+ * settings, `/b/{id}/settings`.
+ */
+export type BudgetPage = 'budget' | 'accounts' | 'settings';
 
 export const budgetPath = (budgetId: string, page: BudgetPage = 'budget'): string => `/b/${encodeURIComponent(budgetId)}/${page}`;
 export const accountPath = (budgetId: string, accountId: string): string =>
   `${budgetPath(budgetId, 'accounts')}/${encodeURIComponent(accountId)}`;
+/** The id of the Pay section on a budget's settings page. */
+export const PAY_SECTION_ID = 'pay';
+/** A budget's own settings page; `'pay'` goes straight to its Pay section. */
+export const budgetSettingsPath = (budgetId: string, section?: typeof PAY_SECTION_ID): string =>
+  budgetPath(budgetId, 'settings') + (section ? `#${section}` : '');
 
 /** Where the last-opened budget's id is kept in this browser. */
 export const LAST_BUDGET_KEY = 'last-budget';
@@ -36,13 +44,14 @@ export function budgetToOpen(visible: readonly Budget[], last: string | null): B
 
 /**
  * Switching budgets goes to the same page of the other budget: its Budget page from the Budget page (keeping the
- * month and any other query), its first account from the accounts list, and its Budget page from an account (the
- * account belongs to the old budget) or from anywhere else.
+ * month and any other query), its first account from the accounts list, its Budget settings from Budget settings, and
+ * its Budget page from an account (the account belongs to the old budget) or from anywhere else.
  */
 export function switchPath(pathname: string, search: string, toBudgetId: string): string {
-  const m = /^\/b\/[^/]+\/(budget|accounts)(\/[^/]+)?\/?$/.exec(pathname);
+  const m = /^\/b\/[^/]+\/(budget|accounts|settings)(\/[^/]+)?\/?$/.exec(pathname);
   if (m?.[1] === 'budget') return budgetPath(toBudgetId) + search;
   if (m?.[1] === 'accounts' && !m[2]) return budgetPath(toBudgetId, 'accounts');
+  if (m?.[1] === 'settings' && !m[2]) return budgetSettingsPath(toBudgetId);
   return budgetPath(toBudgetId);
 }
 
@@ -73,3 +82,5 @@ export function dropUnscopedViewKeys(): void {
 /** Browser storage keys that hold one budget's view carry its id, so two budgets never share a view. */
 export const budgetViewKey = (budgetId: string): string => `budget-view:${budgetId}`;
 export const registerViewKey = (budgetId: string, accountId: string): string => `register-view:${budgetId}:${accountId}`;
+/** Which category groups are collapsed on the budget page, in every layout. */
+export const budgetGroupsKey = (budgetId: string): string => `budget-groups:${budgetId}`;

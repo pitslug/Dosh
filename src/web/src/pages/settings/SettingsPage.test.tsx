@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { MemoryRouter, Route, Routes } from 'react-router-dom';
+import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import type { Api } from '../../api/api';
 
@@ -199,34 +199,42 @@ describe('settings page', () => {
 
 describe('budgets in Settings (SPEC 4.10)', () => {
   const card = (name: string) => screen.findByRole('article', { name });
-  const weekday = (el: HTMLElement) => within(el).getByLabelText('Weekday used to count weeks') as HTMLSelectElement;
 
-  it('lists every budget with its own weekday, changed in place through that budget', async () => {
+  it('lists every budget with a link to its own Budget settings, and edits neither its weekday nor its name', async () => {
     const update = vi.spyOn(server.api.forBudget('b-trial'), 'updateSettings');
     open('/settings?section=budget');
     const household = await card('Household');
-    expect(weekday(household).value).toBe('friday');
     const second = await card('Trying things out');
-    fireEvent.change(weekday(second), { target: { value: 'monday' } });
-    await waitFor(() => expect(update).toHaveBeenCalledWith({ weekCountWeekday: 'monday' }));
-    await waitFor(() => expect(weekday(second).value).toBe('monday'));
-    expect(weekday(household).value).toBe('friday');
+    expect(within(household).getByRole('link', { name: 'Budget settings for Household' }).getAttribute('href')).toBe('/b/b-home/settings');
+    expect(within(second).getByRole('link', { name: 'Budget settings for Trying things out' }).getAttribute('href')).toBe('/b/b-trial/settings');
+    expect(screen.queryByLabelText('Weekday used to count weeks')).toBeNull();
+    expect(screen.queryByRole('combobox')).toBeNull();
+    expect(screen.queryByRole('button', { name: /^Rename/ })).toBeNull();
+    expect(update).not.toHaveBeenCalled();
   });
 
-  it('lets an administrator create and rename a budget', async () => {
+  it('lets an administrator create a budget', async () => {
     const create = vi.spyOn(server.api, 'createBudget');
-    const rename = vi.spyOn(server.api, 'renameBudget');
     open('/settings?section=budget');
     fireEvent.click(await screen.findByRole('button', { name: '+ New budget' }));
     type(screen.getByLabelText('Name'), 'Holiday house');
     fireEvent.click(screen.getByRole('button', { name: 'Create budget' }));
     expect(await card('Holiday house')).toBeTruthy();
     expect(create).toHaveBeenCalledWith('Holiday house');
-    fireEvent.click(screen.getByRole('button', { name: 'Rename Holiday house' }));
-    type(screen.getByLabelText('New name for Holiday house'), 'Beach house');
-    fireEvent.click(screen.getByRole('button', { name: 'Save name' }));
-    expect(await card('Beach house')).toBeTruthy();
-    expect(rename).toHaveBeenCalledWith(expect.any(String), 'Beach house');
+  });
+
+  it('opens the create form for the budget menu’s New budget, and takes ?new=1 out of the address', async () => {
+    let search = '';
+    function Where() { search = useLocation().search; return null; }
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={qc}><ToastProvider><MemoryRouter initialEntries={['/settings?section=budget&new=1']}>
+        <Routes><Route path="/settings" element={<><SettingsPage /><Where /></>} /></Routes>
+      </MemoryRouter></ToastProvider></QueryClientProvider>,
+    );
+    expect(await screen.findByRole('heading', { name: 'New budget' })).toBeTruthy();
+    await waitFor(() => expect(search).toBe('?section=budget'));
+    expect(screen.queryByRole('button', { name: '+ New budget' })).toBeNull();
   });
 
   it('deletes a budget only with its name typed exactly and a fresh sign-in, and shows the server’s refusal otherwise', async () => {
@@ -263,13 +271,15 @@ describe('budgets in Settings (SPEC 4.10)', () => {
     expect(remove).toHaveBeenCalledTimes(1);
   });
 
-  it('shows a member only their own budgets, with nothing to create, rename or delete', async () => {
+  it('has no Budgets section for a member, who has nothing to do there: Your account opens instead', async () => {
     server.api = createFixtureApi({ signedIn: true, viewer: 'member' });
     open('/settings?section=budget');
-    expect(await card('Household')).toBeTruthy();
-    expect(screen.queryByRole('article', { name: 'Trying things out' })).toBeNull();
+    expect(await screen.findByRole('heading', { name: 'Your account', level: 1 })).toBeTruthy();
+    const sections = screen.getByRole('navigation', { name: 'Settings sections' });
+    expect(within(sections).getAllByRole('button').map((b) => b.querySelector('span')?.textContent)).toEqual(['Your account']);
+    expect(screen.queryByRole('article', { name: 'Household' })).toBeNull();
     expect(screen.queryByRole('button', { name: '+ New budget' })).toBeNull();
-    expect(screen.queryByRole('button', { name: /^Rename|^Delete/ })).toBeNull();
+    expect(screen.queryByLabelText('Weekday used to count weeks')).toBeNull();
   });
 });
 

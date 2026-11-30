@@ -42,6 +42,32 @@ describe('http api client', () => {
     expect(remove?.[1]?.body).toBeUndefined();
   });
 
+  it('sends the payee management requests under the budget’s own prefix, clearing a suggested category with null', async () => {
+    const f = fakeFetch(200, {});
+    const api = createHttpApi({ fetch: f }).forBudget('b1');
+    await api.listAllPayees();
+    await api.updatePayee('p 1', { lastCategoryId: null });
+    await api.mergePayee('p1', 'p2');
+    f.mockResolvedValueOnce(new Response(null, { status: 204 }));
+    await api.deletePayee('p1');
+    await api.removePayeeName('p1', 'n1');
+    const sent = f.mock.calls.map(([url, init]) => [url, init?.method ?? 'GET', init?.body]);
+    expect(sent).toEqual([
+      ['/api/budgets/b1/payees/all', 'GET', undefined],
+      ['/api/budgets/b1/payees/p%201', 'PATCH', '{"lastCategoryId":null}'],
+      ['/api/budgets/b1/payees/p1/merge', 'POST', '{"intoId":"p2"}'],
+      ['/api/budgets/b1/payees/p1', 'DELETE', undefined],
+      ['/api/budgets/b1/payees/p1/names/n1', 'DELETE', undefined],
+    ]);
+  });
+
+  it('passes an import Apply’s abort signal to the request', async () => {
+    const f = fakeFetch(200, {});
+    const stop = new AbortController();
+    await createHttpApi({ fetch: f }).forBudget('b1').ynabApply({ token: 't', planId: 'p', planHash: 'h' }, stop.signal);
+    expect(f.mock.calls[0]?.[1]?.signal).toBe(stop.signal);
+  });
+
   it('uses same-origin credentials and the /api prefix', async () => {
     const f = fakeFetch(200, { appName: 'X' });
     await createHttpApi({ fetch: f }).getAuthConfig();
@@ -228,5 +254,29 @@ describe('signInUrl', () => {
     const instance = createHttpApi({ fetch: fakeFetch(404, { code: 'budget_not_found' }), onBudgetNotFound });
     await expect(instance.renameBudget('b1', 'x')).rejects.toMatchObject({ status: 404 });
     expect(onBudgetNotFound).not.toHaveBeenCalled();
+  });
+
+  it('sends the import token only in a POST body to the three import routes of the budget, never in the address', async () => {
+    const f = fakeFetch(200, []);
+    const api = createHttpApi({ fetch: f }).forBudget('b1');
+    const token = 'fake-token-in-a-body';
+    await api.ynabPlans(token);
+    await api.ynabPreview({ token, planId: 'p1' });
+    await api.ynabApply({ token, planId: 'p1', planHash: 'h1', replaceAllocations: true });
+    expect(f.mock.calls.map((c) => [c[0], c[1]?.method])).toEqual([
+      ['/api/budgets/b1/import/ynab/plans', 'POST'], ['/api/budgets/b1/import/ynab/preview', 'POST'], ['/api/budgets/b1/import/ynab/apply', 'POST'],
+    ]);
+    for (const call of f.mock.calls) expect(String(call[0])).not.toContain(token);
+    expect(JSON.parse(String(f.mock.calls[0]?.[1]?.body))).toEqual({ token });
+    expect(JSON.parse(String(f.mock.calls[2]?.[1]?.body))).toEqual({ token, planId: 'p1', planHash: 'h1', replaceAllocations: true });
+  });
+
+  it('keeps the problem body on a refusal, so a plan-changed answer carries its new report to the screen', async () => {
+    const report = { planHash: 'h2' };
+    const api = createHttpApi({ fetch: fakeFetch(409, { title: 'Not allowed', detail: 'It changed.', code: 'plan-changed', report }) }).forBudget('b1');
+    const refused = await api.ynabApply({ token: 'fake-token', planId: 'p1', planHash: 'h1' }).catch((e: unknown) => e);
+    expect(refused).toBeInstanceOf(ApiError);
+    expect(refused).toMatchObject({ status: 409, code: 'plan-changed', message: 'It changed.' });
+    expect((refused as ApiError).problem?.report).toEqual(report);
   });
 });

@@ -51,7 +51,7 @@ export function createHttpApi(options: HttpOptions = {}): Api {
   const onUnauthorised = options.onUnauthorised ?? (() => window.location.assign(signInUrl(window.location)));
 
   /** A body that is a Blob is sent as it is (an uploaded file); anything else as JSON. */
-  async function request<T>(method: Method, path: string, body?: unknown, redirectOn401 = true, budgetId?: string): Promise<T> {
+  async function request<T>(method: Method, path: string, body?: unknown, redirectOn401 = true, budgetId?: string, signal?: AbortSignal): Promise<T> {
     const headers: Record<string, string> = { Accept: 'application/json' };
     // Cross-site request guard: every non-GET request carries this header (SPEC 4).
     if (method !== 'GET') headers['X-Requested-With'] = 'fetch';
@@ -62,6 +62,7 @@ export function createHttpApi(options: HttpOptions = {}): Api {
       headers,
       credentials: 'same-origin',
       body: body === undefined ? undefined : raw ? body : JSON.stringify(body),
+      ...(signal ? { signal } : {}),
     });
     if (res.status === 401 && redirectOn401) {
       onUnauthorised();
@@ -76,7 +77,7 @@ export function createHttpApi(options: HttpOptions = {}): Api {
       }
       const fresh = res.status === 403 && (problem?.freshSignIn === 'password' || problem?.freshSignIn === 'oidc') ? problem.freshSignIn : null;
       const code = typeof problem?.code === 'string' ? problem.code : null;
-      const error = new ApiError(res.status, problemMessage(res.status, problem), fresh, code);
+      const error = new ApiError(res.status, problemMessage(res.status, problem), fresh, code, problem);
       if (budgetId !== undefined && res.status === 404 && code === BUDGET_NOT_FOUND) options.onBudgetNotFound?.(budgetId);
       throw error;
     }
@@ -136,6 +137,11 @@ export function createHttpApi(options: HttpOptions = {}): Api {
       deleteTransaction: (id) => del(`/transactions/${enc(id)}`),
       bulkTransactions: (body) => post('/transactions/bulk', body),
       searchPayees: (query) => get('/payees' + qs({ query })),
+      listAllPayees: () => get('/payees/all'),
+      updatePayee: (id, body) => patch(`/payees/${enc(id)}`, body),
+      mergePayee: (id, intoId) => post(`/payees/${enc(id)}/merge`, { intoId }),
+      deletePayee: (id) => del(`/payees/${enc(id)}`),
+      removePayeeName: (id, nameId) => r('DELETE', `/payees/${enc(id)}/names/${enc(nameId)}`),
 
       ingest: (accountId, body) => post(`/ingest/accounts/${enc(accountId)}/transactions`, body),
 
@@ -148,6 +154,10 @@ export function createHttpApi(options: HttpOptions = {}): Api {
 
       getSettings: () => get('/settings'),
       updateSettings: (body) => put('/settings', body),
+
+      ynabPlans: (token) => post('/import/ynab/plans', { token }),
+      ynabPreview: (body) => post('/import/ynab/preview', body),
+      ynabApply: (body, signal) => request('POST', prefix + '/import/ynab/apply', body, true, budgetId, signal),
     };
     bound.set(budgetId, made);
     return made;

@@ -34,15 +34,6 @@ small { color: var(--muted); font-size: 12.5px; }
 .nav nav a { text-decoration: none; padding: 6px 12px; border-radius: 6px; color: #c9d6d4; }
 .nav nav a[aria-current] { background: #fff; color: var(--ink); font-weight: 600; }
 .fake { margin-left: auto; font-size: 12.5px; color: #9fb3b0; }
-/* The current budget's name beside the app name; with more than one budget, a menu to switch (SPEC 4.10). */
-.budgetpick { position: relative; margin-left: -12px; }
-.budgetname { display: inline-flex; gap: 6px; align-items: center; max-width: 240px; padding: 5px 10px; border: 1px solid #3d5754; border-radius: 6px; background: none; color: #e4ecea; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-span.budgetname { border-color: transparent; }
-button.budgetname:hover, button.budgetname[aria-expanded="true"] { background: #213a37; }
-.budgetmenu { position: absolute; top: calc(100% + 6px); left: 0; z-index: 30; min-width: 220px; max-width: 320px; display: grid; gap: 2px; padding: 6px; background: var(--surface); color: var(--ink); border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 8px 24px rgba(16, 37, 34, .18); }
-.budgetmenu a { display: block; padding: 8px 10px; border-radius: 6px; text-decoration: none; overflow-wrap: anywhere; }
-.budgetmenu a:hover { background: var(--paper); }
-.budgetmenu a[aria-current] { background: var(--now-bg); box-shadow: inset 4px 0 0 var(--now); font-weight: 600; }
 
 /* headline strip */
 .headline { display: flex; flex-wrap: wrap; gap: 14px 36px; align-items: flex-end; padding: 18px 20px 14px; }
@@ -377,10 +368,6 @@ body.signin { min-height: 100vh; display: grid; place-items: center; padding: 20
 .bcard { border: 1px solid var(--line); border-radius: 10px; background: var(--surface); padding: 2px 16px 10px; display: grid; }
 .bcard > header { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; padding: 10px 0; }
 .bcard > header h2 { font-size: 18px; flex: 1; min-width: 0; overflow-wrap: anywhere; }
-.bcard > header form { flex: 1; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; min-width: 0; }
-.bcard > header form input { flex: 1; min-width: 160px; max-width: 360px; }
-.bcard .setting { padding: 12px 0; }
-.bcard .setting h3 { font-size: 15px; margin-bottom: 4px; }
 .nobudget { color: var(--muted); padding: 4px 0; }
 .bcard .panel { margin-bottom: 6px; }
 .bcard .panel form { display: grid; gap: 10px; max-width: 420px; }
@@ -513,3 +500,96 @@ details.more[open] { display: grid; gap: 10px; }
 .summary dd .field.sm { margin: 0; }
 /* In the summary the row heading already says "Button icon"; the hidden label still names the group. */
 .summary dd .field.sm > .lbl { display: none; }
+
+/* The budget menu (SPEC 4.10): the current budget's name at the top of the side panel, opening a menu of this budget's
+   settings and pay, the other budgets, and New budget. Where the side panel is not beside the page, the same menu sits
+   at the top of the page content (.budgetbar): on a phone, and on the budget page whenever its side panel is hidden. */
+.budgetpick { position: relative; margin: 0 0 8px; padding: 0 0 10px; border-bottom: 1px solid var(--line); }
+.budgetname { display: flex; width: 100%; justify-content: space-between; align-items: center; gap: 8px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--paper); color: var(--ink); font: 700 16px var(--display); text-align: left; }
+.budgetname span:first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.budgetname span[aria-hidden] { color: var(--muted); font-size: 13px; }
+.budgetname:hover, .budgetname[aria-expanded="true"] { border-color: var(--ink); }
+.budgetmenu { position: absolute; top: calc(100% - 6px); left: 0; right: 0; z-index: 30; display: grid; gap: 4px; padding: 6px; background: var(--surface); color: var(--ink); border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 8px 24px rgba(16, 37, 34, .18); }
+.budgetmenu h3 { font: 600 12px var(--body); color: var(--muted); text-transform: uppercase; letter-spacing: .05em; padding: 6px 10px 2px; }
+.budgetmenu a { display: block; padding: 7px 10px; border-radius: 6px; text-decoration: none; font-size: 14.5px; overflow-wrap: anywhere; }
+.budgetmenu a:hover { background: var(--paper); }
+.budgetmenu [role="group"] + [role="group"], .budgetmenu .bmfoot { border-top: 1px solid var(--line); padding-top: 4px; }
+/* The page-top menu is the frame's own first row, above the page, so every state of every page has it. */
+.budgetbar { display: none; }
+.budgetbar .budgetpick { max-width: 360px; margin: 0; padding: 0; border-bottom: 0; }
+body.app main.shell > .budgetbar { overflow: visible; max-height: none; position: relative; z-index: 5; }
+@media (max-width: 1100px) { .shell.budget > .budgetbar { display: block; } }
+/* In the fixed frame the bar is the budget page's first row, so the page keeps the rest of the height and scrolls inside it. */
+@media (min-width: 761px) and (max-width: 1100px) { body.app main.shell.budget { grid-template-rows: auto minmax(0, 1fr); } }
+/* In the side panel the open menu takes its place in the panel, pushing the accounts down, so a short panel (few or no
+   accounts) never clips it. Closed, the panel looks as it did. */
+.accounts .budgetmenu { position: static; margin-top: 6px; box-shadow: none; }
+@media (max-width: 760px) {
+  .budgetbar { display: block; }
+  .shell.side.top > .accounts .budgetpick { display: none; }
+}
+
+/* A category group's heading collapses its categories (display only). On the Board the button sits in the heading. */
+tr.group .twist { margin-left: -4px; }
+.board h2 .gname { font: inherit; color: inherit; display: inline-flex; align-items: center; gap: 2px; min-width: 0; }
+.board h2 .gname span { font: inherit; color: inherit; }
+
+/* Budget settings: one budget's own settings, then its pay. */
+.setpane > section + section { margin-top: 28px; }
+.sechead h2 { font-size: 22px; letter-spacing: -0.02em; }
+.sechead h2:focus { outline: none; }
+.setting .namerow { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.setting .namerow input { flex: 1; min-width: 140px; }
+.setting .shown { font: 700 18px var(--display); overflow-wrap: anywhere; }
+.bcard > header .btn { text-decoration: none; }
+
+/* Import from YNAB (SPEC 4.11), on Budget settings: a wide dialog in three steps. The token, the budget to bring in,
+   the preview (counts, the two checks, the listed items in groups), then the result. */
+.dialog.wide { width: min(760px, 100%); }
+.isteps { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 6px 18px; font-size: 13.5px; color: var(--muted); }
+.isteps li { display: flex; align-items: center; gap: 6px; }
+.isteps .snum { width: 22px; height: 22px; font-size: 12px; }
+.isteps li[aria-current="step"] { color: var(--ink); font-weight: 600; }
+.isteps li[aria-current="step"] .snum { border-color: var(--now); color: var(--now); }
+.isteps li.done .snum { background: var(--ok); border-color: var(--ok); color: #fff; }
+.plans { border: 0; margin: 0; padding: 0; display: grid; gap: 6px; min-width: 0; }
+.plans legend { color: var(--muted); font-size: 13px; padding: 0; margin-bottom: 4px; }
+.plans label { display: flex; gap: 10px; align-items: flex-start; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; cursor: pointer; overflow-wrap: anywhere; }
+.plans label:has(input:checked) { border-color: var(--now); box-shadow: 0 0 0 1px var(--now); }
+.plans input { margin-top: 3px; accent-color: var(--ink); flex: none; }
+.plans small { display: block; color: var(--muted); }
+.ipart { display: grid; gap: 8px; }
+.ipart h3 { font: 700 16px var(--display); margin: 0; }
+.icounts { width: 100%; border-collapse: collapse; font-size: 14px; font-variant-numeric: tabular-nums; }
+.icounts th, .icounts td { padding: 5px 8px; border-bottom: 1px solid var(--line); text-align: right; }
+.icounts th:first-child, .icounts td:first-child { text-align: left; }
+.icounts thead th { color: var(--muted); font-weight: 500; font-size: 13px; }
+.icounts td.zero { color: var(--muted); }
+.icounts tbody tr:last-child > * { border-bottom: 0; }
+.ilines { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; font-size: 14px; }
+.ilines li { display: flex; flex-wrap: wrap; gap: 2px 12px; justify-content: space-between; }
+.ilines li > span:last-child { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.ilines small { flex-basis: 100%; color: var(--muted); font-size: 13px; }
+details.igroup { border: 1px solid var(--line); border-radius: 8px; }
+details.igroup summary { padding: 8px 12px; cursor: pointer; font-weight: 600; font-size: 14px; }
+details.igroup summary .count { color: var(--muted); font-weight: 500; margin-left: 6px; }
+details.igroup[open] summary { border-bottom: 1px solid var(--line); }
+details.igroup ul { margin: 0; padding: 8px 12px 10px 30px; display: grid; gap: 6px; font-size: 14px; overflow-wrap: anywhere; }
+@media (max-width: 760px) {
+  .icounts th, .icounts td { padding: 5px 3px; font-size: 13px; }
+}
+
+/* Payees (SPEC 4.12), on Budget settings: a filter, the table, and the selected payee in a panel beside it (People's
+   pattern in Settings). The section is wider than the others. The page scrolls as a whole; on a wide screen the panel
+   stays in view beside the table. Narrower, the panel drops below the table (.pinner). */
+.setpane > section.payees { max-width: 1180px; }
+.pyfilter { max-width: 320px; }
+.payees .plist td:first-child { white-space: normal; }
+.payees .plist td.name { overflow-wrap: anywhere; min-width: 140px; }
+.payees .plist td.others { font-size: 13.5px; overflow-wrap: anywhere; min-width: 140px; }
+.payees .ptitle h3 { font-size: 20px; overflow-wrap: anywhere; }
+.payees .ptitle h3:focus { outline: none; }
+.payees .warnbox .btnrow { margin-top: 2px; }
+@media (min-width: 1001px) {
+  .payees .ppanel { position: sticky; top: 0; max-height: calc(100vh - 40px); overflow: auto; }
+}

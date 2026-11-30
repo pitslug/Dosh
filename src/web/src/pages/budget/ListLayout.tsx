@@ -5,6 +5,7 @@ import { cadenceText, dueText, type TextContext } from '../../budget/text';
 import { L, PRIORITY_MARK } from '../../labels';
 import { formatMoney } from '../../money';
 import { AllocCell } from './AllocCell';
+import { GroupTwist, type GroupFolding } from './GroupTwist';
 import type { Allocate } from './useAllocate';
 import type { BudgetView } from './useBudgetView';
 
@@ -67,8 +68,8 @@ function Row({ c, child, view, ctx, payCents, selectedId, onSelect, collapsed, o
   );
 }
 
-/** The List layout. `data.groups` should already have hidden categories taken out. */
-export function ListLayout(props: Omit<RowProps, 'c' | 'child' | 'payCents'> & { data: BudgetMonth; onManage: () => void }) {
+/** The List layout. `data.groups` should already have hidden categories taken out. A collapsed group keeps its totals row. */
+export function ListLayout({ shutGroups, onToggleGroup, ...props }: Omit<RowProps, 'c' | 'child' | 'payCents'> & GroupFolding & { data: BudgetMonth; onManage: () => void }) {
   const { data, view, onManage } = props;
   const payCents = data.planPayCents;
   const per = view.scale;
@@ -88,7 +89,8 @@ export function ListLayout(props: Omit<RowProps, 'c' | 'child' | 'payCents'> & {
         </thead>
         <tbody>
           {data.groups.filter((g) => g.categories.length > 0).map((g) => (
-            <GroupRows key={g.id} {...props} payCents={payCents} name={g.name} totals={g.totals} categories={g.categories} />
+            <GroupRows key={g.id} {...props} payCents={payCents} name={g.name} totals={g.totals} categories={g.categories}
+              open={!shutGroups.has(g.id)} onFold={() => onToggleGroup(g.id)} />
           ))}
         </tbody>
       </table>
@@ -104,15 +106,17 @@ export function ListLayout(props: Omit<RowProps, 'c' | 'child' | 'payCents'> & {
   );
 }
 
-function GroupRows({ name, totals, categories, ...rest }: Omit<RowProps, 'c' | 'child'> & { name: string; totals: Figures; categories: BudgetCategory[] }) {
+function GroupRows({ name, totals, categories, open, onFold, ...rest }: Omit<RowProps, 'c' | 'child'> & {
+  name: string; totals: Figures; categories: BudgetCategory[]; open: boolean; onFold: () => void;
+}) {
   return (
     <>
       <tr className="group">
-        <td>{name}</td>
+        <td><GroupTwist name={name} open={open} onToggle={onFold} />{name}</td>
         <FigureCells f={totals} view={rest.view} payCents={rest.payCents} />
         <td className="num">{formatMoney(totals.availableCents)}</td>
       </tr>
-      {categories.map((c) => <Row key={c.id} c={c} {...rest} />)}
+      {open && categories.map((c) => <Row key={c.id} c={c} {...rest} />)}
     </>
   );
 }
