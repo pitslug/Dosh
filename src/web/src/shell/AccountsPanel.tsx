@@ -3,13 +3,15 @@ import { Link } from 'react-router-dom';
 import { ACCOUNT_GROUP_LABEL, L } from '../labels';
 import { formatMoney } from '../money';
 import { useAccounts } from '../queries';
+import { accountPath } from '../budgets/paths';
+import { useBudgetId } from '../budgets/scope';
 import { PencilIcon } from '../ui/icons';
 import { groupAccounts, type PanelGroup } from './accountGroups';
 
 const neg = (c: number) => (c < 0 ? 'neg' : undefined);
 
-export function AccountsPanel({ activeId, onAdd, onEdit }: { activeId: string | undefined; onAdd: () => void; onEdit: (id: string) => void }) {
-  const { data: accounts } = useAccounts();
+export function AccountsPanel({ activeId, onAdd, onEdit }: { activeId: string | undefined; onAdd: (() => void) | null; onEdit: (id: string) => void }) {
+  const { data: accounts } = useAccounts(useBudgetId());
   const [open, setOpen] = useState<Record<PanelGroup, boolean>>({ cash: true, credit: true, loan: true, tracking: true, closed: false });
 
   return (
@@ -23,14 +25,14 @@ export function AccountsPanel({ activeId, onAdd, onEdit }: { activeId: string | 
           </button>
           {open[group] && list.map((a) => (
             <div key={a.id} className={'acct' + (a.id === activeId ? ' on' : '')}>
-              <Link to={`/accounts/${encodeURIComponent(a.id)}`} aria-current={a.id === activeId ? 'page' : undefined}>{a.name}</Link>
+              <Link to={accountPath(a.budgetId, a.id)} aria-current={a.id === activeId ? 'page' : undefined}>{a.name}</Link>
               <button type="button" className="pen" aria-label={`Edit ${a.name}`} onClick={() => onEdit(a.id)}><PencilIcon /></button>
               <b className={neg(a.balanceCents)}>{formatMoney(a.balanceCents)}</b>
             </div>
           ))}
         </div>
       ))}
-      <button type="button" className="btn ghost addacct" onClick={onAdd}>+ Add account</button>
+      <button type="button" className="btn ghost addacct" disabled={!onAdd} onClick={() => onAdd?.()}>+ Add account</button>
     </div>
   );
 }

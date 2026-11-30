@@ -3,14 +3,19 @@ import { useSearchParams } from 'react-router-dom';
 import type { IsoMonth } from '../../api/types';
 import { today } from '../../clock';
 import { parseMonthParam, toIsoMonth } from '../../dates';
+import { effectiveLayout } from '../../budget/layouts';
 import { findCategory, leaves, visibleGroups } from '../../budget/logic';
 import { writeTarget } from '../../budget/target';
 import type { TextContext } from '../../budget/text';
 import { useAccounts, useBudget, useScheduledItems } from '../../queries';
+import { useBudgetId } from '../../budgets/scope';
 import { useBodyClass } from '../../ui/useBodyClass';
+import { PHONE_QUERY, useMediaQuery } from '../../ui/useMediaQuery';
 import { Headline } from './Headline';
 import { ModeBar } from './ModeBar';
 import { ListLayout } from './ListLayout';
+import { BoardLayout, ComingUp } from './BoardLayout';
+import { RunwayLayout } from './RunwayLayout';
 import { ExplainPanel } from './ExplainPanel';
 import { CategoryManager } from './CategoryManager';
 import { NeedDialog } from './NeedDialog';
@@ -21,15 +26,20 @@ import { useBudgetView } from './useBudgetView';
 type Open = { kind: 'categories' } | { kind: 'need'; categoryId: string } | { kind: 'pay' } | null;
 
 export function BudgetPage() {
-  const [view, setView] = useBudgetView();
+  // The budget in the address decides what is read; writes go to `data.budgetId`, the budget whose figures are shown.
+  const budgetId = useBudgetId();
+  const [view, setView] = useBudgetView(budgetId);
   useBodyClass('plan', view.mode === 'plan');
+  // A phone shows the Board whatever was chosen, and the choice is kept for a wider screen (brief 9.2).
+  const phone = useMediaQuery(PHONE_QUERY);
+  const layout = effectiveLayout(view.layout, phone);
   const [params, setParams] = useSearchParams();
   const currentMonth = toIsoMonth(today());
   const month = parseMonthParam(params.get('month')) ?? currentMonth;
   const setMonth = (m: IsoMonth) => setParams(m === currentMonth ? {} : { month: m }, { replace: true });
-  const budget = useBudget(month, view.scale, view.mode);
-  const { data: scheduledItems = [] } = useScheduledItems();
-  const { data: accounts = [] } = useAccounts();
+  const budget = useBudget(budgetId, month, view.scale, view.mode);
+  const { data: scheduledItems = [] } = useScheduledItems(budgetId);
+  const { data: accounts = [] } = useAccounts(budgetId);
   const [selected, setSelected] = useState<string | null>(null);
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
   const [open, setOpen] = useState<Open>(null);
@@ -52,24 +62,30 @@ export function BudgetPage() {
   const selectedCat = selectedId ? findCategory(shown.groups, selectedId) : undefined;
   const toggle = (id: string) => setCollapsed((s) => { const n = new Set(s); if (n.has(id)) n.delete(id); else n.add(id); return n; });
   const needCategory = open?.kind === 'need' && data ? findCategory(data.groups, open.categoryId) : undefined;
+  const manage = () => setOpen({ kind: 'categories' });
 
   return (
     <div className="col">
-      <Headline data={shown} target={target} month={month} view={view} onView={setView} currentMonth={currentMonth} onMonth={setMonth} onPay={() => setOpen({ kind: 'pay' })} />
+      <Headline data={shown} target={target} month={month} view={view} onView={setView} currentMonth={currentMonth} onMonth={setMonth} onPay={() => setOpen({ kind: 'pay' })} layoutSwitch={!phone} />
       <ModeBar data={shown} view={view} />
+      {layout === 'board' && <ComingUp data={shown} today={today()} />}
       <div className="inner">
-        {view.layout === 'list' && (
+        {layout === 'list' && (
           <ListLayout data={shown} view={view} ctx={ctx} selectedId={selectedId} onSelect={setSelected}
-            collapsed={collapsed} onToggle={toggle} allocate={allocate} onManage={() => setOpen({ kind: 'categories' })} />
+            collapsed={collapsed} onToggle={toggle} allocate={allocate} onManage={manage} />
         )}
+        {layout === 'runway' && (
+          <RunwayLayout data={shown} view={view} today={today()} selectedId={selectedId} onSelect={setSelected} collapsed={collapsed} onToggle={toggle} />
+        )}
+        {layout === 'board' && <BoardLayout data={shown} view={view} ctx={ctx} selectedId={selectedId} onSelect={setSelected} onManage={manage} />}
         {selectedCat && (
           <ExplainPanel category={selectedCat} data={shown} view={view} ctx={ctx} allocate={allocate}
             onEditNeed={() => setOpen({ kind: 'need', categoryId: selectedCat.id })} />
         )}
       </div>
-      {open?.kind === 'categories' && <CategoryManager onClose={() => setOpen(null)} />}
-      {needCategory && <NeedDialog category={needCategory} onClose={() => setOpen(null)} />}
-      {open?.kind === 'pay' && <PayDialog onClose={() => setOpen(null)} />}
+      {open?.kind === 'categories' && <CategoryManager budgetId={shown.budgetId} onClose={() => setOpen(null)} />}
+      {needCategory && <NeedDialog budgetId={shown.budgetId} category={needCategory} onClose={() => setOpen(null)} />}
+      {open?.kind === 'pay' && <PayDialog budgetId={shown.budgetId} onClose={() => setOpen(null)} />}
     </div>
   );
 }

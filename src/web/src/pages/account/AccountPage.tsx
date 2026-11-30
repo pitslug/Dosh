@@ -9,6 +9,8 @@ import { COMING_LATER, L } from '../../labels';
 import { entryOptions } from '../../register/entry';
 import { expectedId, isTodo, matchesSearch, needsCategory, projectExpected, rangeBetween } from '../../register/logic';
 import { keys, useAccounts, useCategories, useRegister, useScheduledItems } from '../../queries';
+import { accountPath } from '../../budgets/paths';
+import { useBudgetId } from '../../budgets/scope';
 import { useToast } from '../../ui/Toast';
 import { AccountHeader } from './AccountHeader';
 import { EntryRow } from './EntryRow';
@@ -29,12 +31,13 @@ const inBudget = (a: Account) => !a.isClosed && (a.group === 'cash' || a.group =
  * cross-account query for that, so each budget account's register is read.
  */
 export function FirstAccountRedirect() {
-  const { data: accounts } = useAccounts();
+  const budgetId = useBudgetId();
+  const { data: accounts } = useAccounts(budgetId);
   const [params] = useSearchParams();
   const todo = params.get('todo') === '1';
   const candidates = todo ? (accounts ?? []).filter(inBudget) : [];
   const registers = useQueries({
-    queries: candidates.map((a) => ({ queryKey: keys.register(a.id, { includeReconciled: false }), queryFn: () => api.getRegister(a.id, { includeReconciled: false }) })),
+    queries: candidates.map((a) => ({ queryKey: keys.register(budgetId, a.id, { includeReconciled: false }), queryFn: () => api.forBudget(budgetId).getRegister(a.id, { includeReconciled: false }) })),
   });
   if (!accounts) return <div className="col" aria-busy="true" />;
   const first = accounts.find((a) => !a.isClosed && a.group !== 'tracking') ?? accounts[0];
@@ -43,14 +46,14 @@ export function FirstAccountRedirect() {
     if (registers.some((r) => r.isPending)) return <div className="col" aria-busy="true" />;
     const at = registers.findIndex((r) => r.data?.transactions.some(needsCategory));
     const target = candidates[at] ?? first;
-    return <Navigate to={`/accounts/${encodeURIComponent(target.id)}${at >= 0 ? '?todo=1' : ''}`} replace />;
+    return <Navigate to={accountPath(target.budgetId, target.id) + (at >= 0 ? '?todo=1' : '')} replace />;
   }
-  return <Navigate to={`/accounts/${encodeURIComponent(first.id)}`} replace />;
+  return <Navigate to={accountPath(first.budgetId, first.id)} replace />;
 }
 
 export function AccountPage() {
   const { accountId = '' } = useParams();
-  const { data: accounts } = useAccounts();
+  const { data: accounts } = useAccounts(useBudgetId());
   const account = accounts?.find((a) => a.id === accountId);
   if (!accounts) return <div className="col" aria-busy="true" />;
   if (!account) return <div className="col"><p className="pane pad" role="alert">There is no such account.</p></div>;
@@ -62,14 +65,16 @@ export function AccountPage() {
 const isTyping = (el: EventTarget | null) => el instanceof HTMLElement && (el.matches('input, select, textarea') || el.isContentEditable);
 
 function Register({ account, accounts }: { account: Account; accounts: Account[] }) {
-  const [view, setView] = useRegisterView(account.id);
+  // The account's own budget (from the server's answer), for its stored view, its reads and every write from here.
+  const budgetId = account.budgetId;
+  const [view, setView] = useRegisterView(budgetId, account.id);
   const [params] = useSearchParams();
   const query = useMemo(() => ({ ...rangeDates(view.range, today(), { from: view.from, to: view.to }), includeReconciled: view.showRec }),
     [view.range, view.from, view.to, view.showRec]);
-  const register = useRegister(account.id, query);
-  const { data: categoryGroups = [] } = useCategories();
-  const { data: scheduledItems = [] } = useScheduledItems();
-  const actions = useRegisterActions();
+  const register = useRegister(budgetId, account.id, query);
+  const { data: categoryGroups = [] } = useCategories(budgetId);
+  const { data: scheduledItems = [] } = useScheduledItems(budgetId);
+  const actions = useRegisterActions(budgetId);
   const toast = useToast();
 
   const [search, setSearch] = useState('');
@@ -123,7 +128,7 @@ function Register({ account, accounts }: { account: Account; accounts: Account[]
     else { setUnlocking(null); setEditing(t.id); }
   }
   async function unlockAndEdit(t: Transaction) {
-    const r = await actions.run(() => api.updateTransaction(t.id, { unlock: true }), () => 'Unlocked. It is cleared again.');
+    const r = await actions.run(() => actions.api.updateTransaction(t.id, { unlock: true }), () => 'Unlocked. It is cleared again.');
     setUnlocking(null);
     if (r) setEditing(t.id);
   }

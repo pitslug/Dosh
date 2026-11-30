@@ -10,7 +10,7 @@ import type { SectionProps } from './SectionHead';
 import { SsoSection } from './SsoSection';
 
 const SECTIONS: readonly (readonly [SettingsSection, string, string])[] = [
-  ['budget', 'Budget', 'Weeks and months'], ['people', 'People', 'Who can sign in'], ['sso', 'Single sign-on', 'Sign in through a provider'],
+  ['budget', 'Budgets', 'Each budget and its settings'], ['people', 'People', 'Who can sign in'], ['sso', 'Single sign-on', 'Sign in through a provider'],
 ];
 
 /**

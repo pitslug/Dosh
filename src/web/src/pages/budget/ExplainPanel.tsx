@@ -6,14 +6,15 @@ import { dayText, monthName, shortDate } from '../../dates';
 import { COMING_LATER, L, PRIORITY_LINE, STATUS_TEXT } from '../../labels';
 import { formatMoney } from '../../money';
 import { useCategoryTransactions } from '../../queries';
+import { accountPath } from '../../budgets/paths';
 import { AllocCell } from './AllocCell';
 import { FundingOptions } from './FundingOptions';
 import type { Allocate } from './useAllocate';
 import { PILL } from './ListLayout';
 import type { BudgetView } from './useBudgetView';
 
-function LatestSpending({ categoryId, ctx }: { categoryId: string; ctx: TextContext }) {
-  const { data, error } = useCategoryTransactions(categoryId);
+function LatestSpending({ budgetId, categoryId, ctx }: { budgetId: string; categoryId: string; ctx: TextContext }) {
+  const { data, error } = useCategoryTransactions(budgetId, categoryId);
   if (error) return <p role="alert">{error.message}</p>;
   if (!data) return null;
   if (!data.length) return <p className="sub">Nothing spent from it yet.</p>;
@@ -22,7 +23,7 @@ function LatestSpending({ categoryId, ctx }: { categoryId: string; ctx: TextCont
     <ul className="mini">
       {data.map((t) => (
         <li key={t.id}>
-          <Link to={`/accounts/${encodeURIComponent(t.accountId)}`} title={accountName(t.accountId)}>{shortDate(t.date)}, {t.payeeName ?? accountName(t.accountId)}</Link>
+          <Link to={accountPath(t.budgetId, t.accountId)} title={accountName(t.accountId)}>{shortDate(t.date)}, {t.payeeName ?? accountName(t.accountId)}</Link>
           <span className={t.amountCents < 0 ? undefined : 'pos'}>{formatMoney(t.amountCents)}</span>
         </li>
       ))}
@@ -75,7 +76,7 @@ export function ExplainPanel({ category: c, data, view, ctx, allocate, onEditNee
       {leaf && (
         <>
           <h3 className="minihead">Latest spending</h3>
-          <LatestSpending categoryId={c.id} ctx={ctx} />
+          <LatestSpending budgetId={data.budgetId} categoryId={c.id} ctx={ctx} />
         </>
       )}
       <div className="btnrow">

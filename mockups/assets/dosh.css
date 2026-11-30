@@ -31,6 +31,15 @@ small { color: var(--muted); font-size: 12.5px; }
 .nav nav a { text-decoration: none; padding: 6px 12px; border-radius: 6px; color: #c9d6d4; }
 .nav nav a[aria-current] { background: #fff; color: var(--ink); font-weight: 600; }
 .fake { margin-left: auto; font-size: 12.5px; color: #9fb3b0; }
+/* The current budget's name beside the app name; with more than one budget, a menu to switch (SPEC 4.10). */
+.budgetpick { position: relative; margin-left: -12px; }
+.budgetname { display: inline-flex; gap: 6px; align-items: center; max-width: 240px; padding: 5px 10px; border: 1px solid #3d5754; border-radius: 6px; background: none; color: #e4ecea; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+span.budgetname { border-color: transparent; }
+button.budgetname:hover, button.budgetname[aria-expanded="true"] { background: #213a37; }
+.budgetmenu { position: absolute; top: calc(100% + 6px); left: 0; z-index: 30; min-width: 220px; max-width: 320px; display: grid; gap: 2px; padding: 6px; background: var(--surface); color: var(--ink); border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 8px 24px rgba(16, 37, 34, .18); }
+.budgetmenu a { display: block; padding: 8px 10px; border-radius: 6px; text-decoration: none; overflow-wrap: anywhere; }
+.budgetmenu a:hover { background: var(--paper); }
+.budgetmenu a[aria-current] { background: var(--now-bg); box-shadow: inset 4px 0 0 var(--now); font-weight: 600; }
 
 /* headline strip */
 .headline { display: flex; flex-wrap: wrap; gap: 14px 36px; align-items: flex-end; padding: 18px 20px 14px; }
@@ -360,6 +369,21 @@ body.signin { min-height: 100vh; display: grid; place-items: center; padding: 20
 .setting { display: grid; grid-template-columns: minmax(0, 1fr) 240px; gap: 8px 28px; padding: 16px 0; border-top: 1px solid var(--line); align-items: start; }
 .setting h2 { font-size: 16px; margin-bottom: 4px; }
 .setting.later { color: var(--muted); border-top-style: dashed; font-size: 13.5px; display: block; }
+/* budgets: one card each, its own settings inside, and rename and delete for an administrator (SPEC 4.10) */
+.blist { display: grid; gap: 12px; }
+.bcard { border: 1px solid var(--line); border-radius: 10px; background: var(--surface); padding: 2px 16px 10px; display: grid; }
+.bcard > header { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; padding: 10px 0; }
+.bcard > header h2 { font-size: 18px; flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.bcard > header form { flex: 1; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; min-width: 0; }
+.bcard > header form input { flex: 1; min-width: 160px; max-width: 360px; }
+.bcard .setting { padding: 12px 0; }
+.bcard .setting h3 { font-size: 15px; margin-bottom: 4px; }
+.nobudget { color: var(--muted); padding: 4px 0; }
+.bcard .panel { margin-bottom: 6px; }
+.bcard .panel form { display: grid; gap: 10px; max-width: 420px; }
+/* a tick list: the budgets someone may use */
+.ticks { border: 0; padding: 0; margin: 0; display: grid; gap: 6px; }
+.ticks legend { color: var(--muted); font-size: 13px; margin-bottom: 4px; padding: 0; }
 
 /* people: a table on the left, the selected person in a panel on the right (the budget list's pattern) */
 .sechead.withbtn { display: flex; gap: 12px 20px; align-items: flex-end; justify-content: space-between; flex-wrap: wrap; }

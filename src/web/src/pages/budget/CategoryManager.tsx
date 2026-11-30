@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from 'react';
-import { api, errorText } from '../../api';
+import { api, errorText, type BudgetApi } from '../../api';
 import type { Category, CategoryGroup, CategoryItem } from '../../api/types';
 import { reorderChanges } from '../../budget/reorder';
 import { L } from '../../labels';
@@ -44,28 +44,29 @@ interface LineProps {
   siblings: readonly (CategoryItem | Category)[];
   index: number;
   run: Run;
+  b: BudgetApi;
   child?: boolean;
   onAddItem?: () => void;
 }
 
-function CategoryLine({ item, siblings, index, run, child, onAddItem }: LineProps) {
+function CategoryLine({ item, siblings, index, run, b, child, onAddItem }: LineProps) {
   const [renaming, setRenaming] = useState(false);
   const [confirming, setConfirming] = useState(false);
   const payment = item.kind !== 'normal';
   const move = (dir: -1 | 1) => run(async () => {
-    for (const c of reorderChanges(siblings, index, dir)) await api.updateCategory(c.id, { sortOrder: c.sortOrder });
+    for (const c of reorderChanges(siblings, index, dir)) await b.updateCategory(c.id, { sortOrder: c.sortOrder });
   }, `${item.name} moved`);
   return (
     <li className={'mrow' + (child ? ' child' : '') + (item.isHidden ? ' hidden' : '')}>
       <NameCell name={item.name} renaming={renaming} onCancel={() => setRenaming(false)}
-        onRename={(name) => void run(() => api.updateCategory(item.id, { name }), `Renamed to ${name}`).then((ok) => ok && setRenaming(false))} />
+        onRename={(name) => void run(() => b.updateCategory(item.id, { name }), `Renamed to ${name}`).then((ok) => ok && setRenaming(false))} />
       {item.isHidden && <small>hidden</small>}
       {payment && <small>payment category</small>}
       <span className="acts">
         {confirming ? (
           <>
             <span role="alert">Delete {item.name}?</span>
-            <button type="button" className="btn" onClick={() => void run(() => api.deleteCategory(item.id), `${item.name} deleted`).then(() => setConfirming(false))}>Yes, delete</button>
+            <button type="button" className="btn" onClick={() => void run(() => b.deleteCategory(item.id), `${item.name} deleted`).then(() => setConfirming(false))}>Yes, delete</button>
             <button type="button" className="btn ghost" onClick={() => setConfirming(false)}>Keep</button>
           </>
         ) : (
@@ -74,7 +75,7 @@ function CategoryLine({ item, siblings, index, run, child, onAddItem }: LineProp
             <button type="button" className="btn ghost sm" aria-label={`Move ${item.name} down`} disabled={index === siblings.length - 1} onClick={() => void move(1)}>↓</button>
             <button type="button" className="btn ghost sm" onClick={() => setRenaming(true)} aria-label={`Rename ${item.name}`}>Rename</button>
             <button type="button" className="btn ghost sm" aria-label={`${item.isHidden ? 'Show' : 'Hide'} ${item.name}`}
-              onClick={() => void run(() => api.updateCategory(item.id, { isHidden: !item.isHidden }), `${item.name} ${item.isHidden ? 'shown' : 'hidden'}`)}>
+              onClick={() => void run(() => b.updateCategory(item.id, { isHidden: !item.isHidden }), `${item.name} ${item.isHidden ? 'shown' : 'hidden'}`)}>
               {item.isHidden ? 'Show' : 'Hide'}
             </button>
             {onAddItem && !payment && <button type="button" className="btn ghost sm" onClick={onAddItem} aria-label={`Add a line item to ${item.name}`}>+ Line item</button>}
@@ -86,17 +87,17 @@ function CategoryLine({ item, siblings, index, run, child, onAddItem }: LineProp
   );
 }
 
-function GroupBlock({ group, groups, index, run }: { group: CategoryGroup; groups: CategoryGroup[]; index: number; run: Run }) {
+function GroupBlock({ group, groups, index, run, b }: { group: CategoryGroup; groups: CategoryGroup[]; index: number; run: Run; b: BudgetApi }) {
   const [renaming, setRenaming] = useState(false);
   const [addingTo, setAddingTo] = useState<string | null>(null);
   const move = (dir: -1 | 1) => run(async () => {
-    for (const c of reorderChanges(groups, index, dir)) await api.updateCategoryGroup(c.id, { sortOrder: c.sortOrder });
+    for (const c of reorderChanges(groups, index, dir)) await b.updateCategoryGroup(c.id, { sortOrder: c.sortOrder });
   }, `${group.name} moved`);
   return (
     <section className="mgroup" aria-label={`${L.group} ${group.name}`}>
       <div className="mrow head">
         <NameCell name={group.name} renaming={renaming} onCancel={() => setRenaming(false)}
-          onRename={(name) => void run(() => api.updateCategoryGroup(group.id, { name }), `Renamed to ${name}`).then((ok) => ok && setRenaming(false))} />
+          onRename={(name) => void run(() => b.updateCategoryGroup(group.id, { name }), `Renamed to ${name}`).then((ok) => ok && setRenaming(false))} />
         <span className="acts">
           <button type="button" className="btn ghost sm" aria-label={`Move group ${group.name} up`} disabled={index === 0} onClick={() => void move(-1)}>↑</button>
           <button type="button" className="btn ghost sm" aria-label={`Move group ${group.name} down`} disabled={index === groups.length - 1} onClick={() => void move(1)}>↓</button>
@@ -107,17 +108,17 @@ function GroupBlock({ group, groups, index, run }: { group: CategoryGroup; group
         {group.categories.map((c, ci) => (
           <li key={c.id} className="mcat">
             <ul>
-              <CategoryLine item={c} siblings={group.categories} index={ci} run={run} onAddItem={() => setAddingTo(c.id)} />
-              {c.items.map((it, ii) => <CategoryLine key={it.id} item={it} siblings={c.items} index={ii} run={run} child />)}
+              <CategoryLine item={c} siblings={group.categories} index={ci} run={run} b={b} onAddItem={() => setAddingTo(c.id)} />
+              {c.items.map((it, ii) => <CategoryLine key={it.id} item={it} siblings={c.items} index={ii} run={run} b={b} child />)}
             </ul>
             {addingTo === c.id && (
               <AddInline label={`New line item in ${c.name}`} autoFocus onCancel={() => setAddingTo(null)}
-                onAdd={(name) => run(() => api.createCategory({ groupId: group.id, parentId: c.id, name }), `${name} added to ${c.name}`)} />
+                onAdd={(name) => run(() => b.createCategory({ groupId: group.id, parentId: c.id, name }), `${name} added to ${c.name}`)} />
             )}
           </li>
         ))}
       </ul>
-      <AddInline label={`New category in ${group.name}`} onAdd={(name) => run(() => api.createCategory({ groupId: group.id, name }), `${name} added`)} />
+      <AddInline label={`New category in ${group.name}`} onAdd={(name) => run(() => b.createCategory({ groupId: group.id, name }), `${name} added`)} />
     </section>
   );
 }
@@ -127,8 +128,10 @@ function GroupBlock({ group, groups, index, run }: { group: CategoryGroup; group
  * server decides what may be deleted or hidden; its reason is shown when it refuses.
  * There is no way to delete a group: the API has no endpoint for it.
  */
-export function CategoryManager({ onClose }: { onClose: () => void }) {
-  const { data: groups, error: loadError } = useCategories();
+/** `budgetId` is the budget whose figures are on screen; every change goes to it. */
+export function CategoryManager({ budgetId, onClose }: { budgetId: string; onClose: () => void }) {
+  const { data: groups, error: loadError } = useCategories(budgetId);
+  const b = api.forBudget(budgetId);
   const [error, setError] = useState('');
   const invalidate = useInvalidatePlan();
   const toast = useToast();
@@ -143,7 +146,7 @@ export function CategoryManager({ onClose }: { onClose: () => void }) {
       setError(errorText(e));
       return false;
     } finally {
-      await invalidate();
+      await invalidate(budgetId);
     }
   };
 
@@ -153,8 +156,8 @@ export function CategoryManager({ onClose }: { onClose: () => void }) {
       <p className="note">Money is allocated to a category, or to its line items when it has some. Hidden categories stay in the totals but leave the list.</p>
       {error && <p className="err" role="alert">{error}</p>}
       {loadError && <p className="err" role="alert">{loadError.message}</p>}
-      {groups?.map((g, gi) => <GroupBlock key={g.id} group={g} groups={groups} index={gi} run={run} />)}
-      <AddInline label="New group, such as Bills or Living" onAdd={(name) => run(() => api.createCategoryGroup({ name }), `${name} added`)} />
+      {groups?.map((g, gi) => <GroupBlock key={g.id} group={g} groups={groups} index={gi} run={run} b={b} />)}
+      <AddInline label="New group, such as Bills or Living" onAdd={(name) => run(() => b.createCategoryGroup({ name }), `${name} added`)} />
       <div className="btnrow"><button type="button" className="btn ghost" onClick={onClose}>Done</button></div>
     </Dialog>
   );

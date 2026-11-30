@@ -1,10 +1,10 @@
 import { useEffect, useId, useRef, useState, type KeyboardEvent } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { api } from '../../api';
 import type { Transaction } from '../../api/types';
 import { today } from '../../clock';
 import { toIso } from '../../dates';
 import { columnsOf, createBody, editBody, formFromTransaction, labelFor, readEntry, type EntryForm, type EntryOption } from '../../register/entry';
+import { keys as queryKeys } from '../../queries';
 import type { useRegisterActions } from './useRegisterActions';
 
 /**
@@ -29,7 +29,7 @@ export function EntryRow({ accountId, options, transaction, actions, onDone }: {
   const isSplit = !!transaction?.splits.length;
   const isTransfer = f.category.startsWith('Transfer: ');
   const { data: payees = [] } = useQuery({
-    queryKey: ['payees', f.payee.trim().toLowerCase()], queryFn: () => api.searchPayees(f.payee.trim()), placeholderData: (p) => p, enabled: !isTransfer,
+    queryKey: queryKeys.payees(actions.api.budgetId, f.payee.trim().toLowerCase()), queryFn: () => actions.api.searchPayees(f.payee.trim()), placeholderData: (p) => p, enabled: !isTransfer,
   });
   const set = (k: keyof EntryForm) => (v: string) => setF((prev) => ({ ...prev, [k]: v }));
 
@@ -52,15 +52,15 @@ export function EntryRow({ accountId, options, transaction, actions, onDone }: {
     setProblem(null);
     saving.current = true;
     const saved = transaction
-      ? await actions.run(() => api.updateTransaction(transaction.id, editBody(transaction, entry)), () => 'Saved')
-      : await actions.run(() => api.createTransaction(createBody(accountId, entry)), () => 'Saved');
+      ? await actions.run(() => actions.api.updateTransaction(transaction.id, editBody(transaction, entry)), () => 'Saved')
+      : await actions.run(() => actions.api.createTransaction(createBody(accountId, entry)), () => 'Saved');
     saving.current = false;
     if (saved) onDone(saved);
   }
 
   async function remove() {
     if (!transaction) return;
-    const done = await actions.run(() => api.deleteTransaction(transaction.id).then(() => true), () => 'Deleted');
+    const done = await actions.run(() => actions.api.deleteTransaction(transaction.id).then(() => true), () => 'Deleted');
     if (done) onDone();
   }
 

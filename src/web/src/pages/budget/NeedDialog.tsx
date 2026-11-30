@@ -27,9 +27,9 @@ const MODES: readonly { value: NeedMode; label: string; hint: string }[] = [
  * amount, or a bill with its schedule. A category has one need, so switching
  * kinds removes the old one first (the server refuses a second).
  */
-export function NeedDialog({ category: c, onClose }: { category: BudgetCategory; onClose: () => void }) {
-  const { data: items = [] } = useScheduledItems();
-  const { data: accounts = [] } = useAccounts();
+export function NeedDialog({ budgetId, category: c, onClose }: { budgetId: string; category: BudgetCategory; onClose: () => void }) {
+  const { data: items = [] } = useScheduledItems(budgetId);
+  const { data: accounts = [] } = useAccounts(budgetId);
   const bill: ScheduledItem | undefined = c.need?.kind === 'bill' ? items.find((i) => i.id === c.need?.scheduledItemId) : undefined;
   const start = toIso(today());
   const [kind, setKind] = useState<Kind>(c.need?.kind ?? 'none');
@@ -73,25 +73,26 @@ export function NeedDialog({ category: c, onClose }: { category: BudgetCategory;
     const shown = found.join(' | ');
     if (found.length && shown !== warned) return setWarned(shown);
     setBusy(true);
+    const b = api.forBudget(budgetId);
     try {
       if (request) {
-        if (bill) await api.updateScheduledItem(bill.id, request);
+        if (bill) await b.updateScheduledItem(bill.id, request);
         else {
-          if (c.need) await api.setNeed(c.id, null);
-          await api.createScheduledItem(request);
+          if (c.need) await b.setNeed(c.id, null);
+          await b.createScheduledItem(request);
         }
       } else {
-        if (bill) await api.deleteScheduledItem(bill.id);
-        await api.setNeed(c.id, kind === 'weekly' || kind === 'monthly' ? { kind, amountCents: cents ?? 0, mode } : null);
+        if (bill) await b.deleteScheduledItem(bill.id);
+        await b.setNeed(c.id, kind === 'weekly' || kind === 'monthly' ? { kind, amountCents: cents ?? 0, mode } : null);
       }
       // Priority is a separate request. If it fails, the server's message shows and the dialog stays open.
-      if (kind !== 'none' && priority !== c.priority) await api.updateCategory(c.id, { priority });
-      await invalidate();
+      if (kind !== 'none' && priority !== c.priority) await b.updateCategory(c.id, { priority });
+      await invalidate(budgetId);
       toast(`${c.name}: ${kind === 'none' ? 'needs nothing now' : 'saved'}`);
       onClose();
     } catch (err) {
       setError(errorText(err));
-      await invalidate();
+      await invalidate(budgetId);
     } finally {
       setBusy(false);
     }
@@ -146,7 +147,7 @@ export function NeedDialog({ category: c, onClose }: { category: BudgetCategory;
                 {payFrom.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
               </select>
             </Field>
-            <ScheduleFields idPrefix="nd" form={form} onChange={setForm} nextDue={bill?.nextDue} />
+            <ScheduleFields budgetId={budgetId} idPrefix="nd" form={form} onChange={setForm} nextDue={bill?.nextDue} />
             {bill && (
               <p className="note">
                 Saved: {describeSchedule(bill.schedule)}.{bill.nextDue ? ` Next due ${dayText(bill.nextDue)}.` : ''}

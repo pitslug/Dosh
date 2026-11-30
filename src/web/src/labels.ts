@@ -39,6 +39,9 @@ export const L = {
   startingBalance: 'Starting balance',
 } as const;
 
+/** The budget page's layouts (brief 9.2), in the order the switch shows them. */
+export const LAYOUT_LABEL = { list: 'List', runway: 'Runway', board: 'Board' } as const;
+
 export const SCALE_LABEL = { week: 'Week', fortnight: 'Fortnight', month: 'Month', year: 'Year' } as const;
 
 export const STATUS_TEXT = { covered: 'Covered', short: 'Short this month', overspent: 'Overspent' } as const;
@@ -72,6 +75,7 @@ export const ACCOUNT_KIND_OPTIONS = [
   { value: 'property', label: 'Property', section: 'Tracking only' },
   { value: 'super', label: 'Super', section: 'Tracking only' },
   { value: 'investment', label: 'Shares or investments', section: 'Tracking only' },
+  { value: 'other', label: 'Other', section: 'Tracking only' },
 ] as const;
 
 export const LOAN_FREQUENCY_LABEL = { weekly: 'Weekly', fortnightly: 'Fortnightly', monthly: 'Monthly' } as const;

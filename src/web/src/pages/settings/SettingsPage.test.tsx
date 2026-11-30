@@ -17,8 +17,9 @@ const { ToastProvider } = await import('../../ui/Toast');
 const { SettingsPage } = await import('./SettingsPage');
 
 function open(url: string) {
+  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(
-    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+    <QueryClientProvider client={qc}>
       <ToastProvider>
         <MemoryRouter initialEntries={[url]}>
           <Routes>
@@ -29,6 +30,7 @@ function open(url: string) {
       </ToastProvider>
     </QueryClientProvider>,
   );
+  return qc;
 }
 const panel = () => within(document.getElementById('ppanel') as HTMLElement);
 const type = (el: HTMLElement, value: string) => fireEvent.change(el, { target: { value } });
@@ -192,5 +194,165 @@ describe('settings page', () => {
     expect(await screen.findByRole('button', { name: 'Test connection' })).toBeTruthy();
     expect(screen.queryByRole('heading', { name: /Step 3/ })).toBeNull();
     expect(screen.queryByText(/Single sign-on did not complete/)).toBeNull();
+  });
+});
+
+describe('budgets in Settings (SPEC 4.10)', () => {
+  const card = (name: string) => screen.findByRole('article', { name });
+  const weekday = (el: HTMLElement) => within(el).getByLabelText('Weekday used to count weeks') as HTMLSelectElement;
+
+  it('lists every budget with its own weekday, changed in place through that budget', async () => {
+    const update = vi.spyOn(server.api.forBudget('b-trial'), 'updateSettings');
+    open('/settings?section=budget');
+    const household = await card('Household');
+    expect(weekday(household).value).toBe('friday');
+    const second = await card('Trying things out');
+    fireEvent.change(weekday(second), { target: { value: 'monday' } });
+    await waitFor(() => expect(update).toHaveBeenCalledWith({ weekCountWeekday: 'monday' }));
+    await waitFor(() => expect(weekday(second).value).toBe('monday'));
+    expect(weekday(household).value).toBe('friday');
+  });
+
+  it('lets an administrator create and rename a budget', async () => {
+    const create = vi.spyOn(server.api, 'createBudget');
+    const rename = vi.spyOn(server.api, 'renameBudget');
+    open('/settings?section=budget');
+    fireEvent.click(await screen.findByRole('button', { name: '+ New budget' }));
+    type(screen.getByLabelText('Name'), 'Holiday house');
+    fireEvent.click(screen.getByRole('button', { name: 'Create budget' }));
+    expect(await card('Holiday house')).toBeTruthy();
+    expect(create).toHaveBeenCalledWith('Holiday house');
+    fireEvent.click(screen.getByRole('button', { name: 'Rename Holiday house' }));
+    type(screen.getByLabelText('New name for Holiday house'), 'Beach house');
+    fireEvent.click(screen.getByRole('button', { name: 'Save name' }));
+    expect(await card('Beach house')).toBeTruthy();
+    expect(rename).toHaveBeenCalledWith(expect.any(String), 'Beach house');
+  });
+
+  it('deletes a budget only with its name typed exactly and a fresh sign-in, and shows the server’s refusal otherwise', async () => {
+    const remove = vi.spyOn(server.api, 'deleteBudget');
+    open('/settings?section=budget');
+    const second = await card('Trying things out');
+    fireEvent.click(within(second).getByRole('button', { name: 'Delete Trying things out' }));
+    const confirm = within(second).getByLabelText(/to confirm/);
+    const go = within(second).getByRole('button', { name: 'Delete budget' });
+    expect(go.hasAttribute('disabled')).toBe(true);
+    type(confirm, 'trying things out');
+    fireEvent.click(go);
+    // The server checks the name, and its words are shown.
+    expect((await within(second).findByRole('alert')).textContent).toContain('exactly as it is shown');
+    type(confirm, 'Trying things out');
+    fireEvent.click(go);
+    type(await within(second).findByLabelText('Your current password'), 'right');
+    fireEvent.click(within(second).getByRole('button', { name: 'Confirm' }));
+    await waitFor(() => expect(screen.queryByRole('article', { name: 'Trying things out' })).toBeNull());
+    expect(remove).toHaveBeenLastCalledWith('b-trial', { confirmName: 'Trying things out', currentPassword: 'right' });
+    expect(await card('Household')).toBeTruthy();
+  });
+
+  it('drops a delete held for a fresh sign-in when the typed name changes', async () => {
+    const remove = vi.spyOn(server.api, 'deleteBudget');
+    open('/settings?section=budget');
+    const second = await card('Trying things out');
+    fireEvent.click(within(second).getByRole('button', { name: 'Delete Trying things out' }));
+    type(within(second).getByLabelText(/to confirm/), 'Trying things out');
+    fireEvent.click(within(second).getByRole('button', { name: 'Delete budget' }));
+    expect(await within(second).findByLabelText('Your current password')).toBeTruthy();
+    type(within(second).getByLabelText(/to confirm/), 'Trying things ou');
+    expect(within(second).queryByLabelText('Your current password')).toBeNull();
+    expect(remove).toHaveBeenCalledTimes(1);
+  });
+
+  it('shows a member only their own budgets, with nothing to create, rename or delete', async () => {
+    server.api = createFixtureApi({ signedIn: true, viewer: 'member' });
+    open('/settings?section=budget');
+    expect(await card('Household')).toBeTruthy();
+    expect(screen.queryByRole('article', { name: 'Trying things out' })).toBeNull();
+    expect(screen.queryByRole('button', { name: '+ New budget' })).toBeNull();
+    expect(screen.queryByRole('button', { name: /^Rename|^Delete/ })).toBeNull();
+  });
+});
+
+describe('the Budgets tick list (SPEC 4.10)', () => {
+  it('asks for a fresh sign-in to give someone a budget, and sends the ticked set', async () => {
+    const set = vi.spyOn(server.api, 'setUserBudgets');
+    open('/settings?section=people');
+    fireEvent.click(await screen.findByRole('button', { name: 'Jordan' }));
+    const ticks = await panel().findByRole('group', { name: 'Budgets Jordan can use' });
+    expect((within(ticks).getByLabelText('Household') as HTMLInputElement).checked).toBe(true);
+    fireEvent.click(within(ticks).getByLabelText('Trying things out'));
+    fireEvent.click(panel().getByRole('button', { name: 'Save budgets' }));
+    type(await panel().findByLabelText('Your current password'), 'right');
+    fireEvent.click(panel().getByRole('button', { name: 'Confirm' }));
+    await waitFor(() => expect(set).toHaveBeenLastCalledWith('u2', { budgetIds: ['b-home', 'b-trial'], currentPassword: 'right' }));
+    await waitFor(() => expect(panel().getByRole('button', { name: 'Save budgets' }).hasAttribute('disabled')).toBe(true));
+  });
+
+  it('takes a budget away with no fresh sign-in', async () => {
+    const set = vi.spyOn(server.api, 'setUserBudgets');
+    open('/settings?section=people');
+    fireEvent.click(await screen.findByRole('button', { name: 'Jordan' }));
+    const ticks = await panel().findByRole('group', { name: 'Budgets Jordan can use' });
+    fireEvent.click(within(ticks).getByLabelText('Household'));
+    fireEvent.click(panel().getByRole('button', { name: 'Save budgets' }));
+    await waitFor(() => expect(set).toHaveBeenCalledWith('u2', { budgetIds: [] }));
+    expect(panel().queryByLabelText('Your current password')).toBeNull();
+    expect(set).toHaveBeenCalledTimes(1);
+  });
+
+  it('drops a held change when a tick changes, so Confirm only sends what is ticked', async () => {
+    const set = vi.spyOn(server.api, 'setUserBudgets');
+    open('/settings?section=people');
+    fireEvent.click(await screen.findByRole('button', { name: 'Jordan' }));
+    const ticks = await panel().findByRole('group', { name: 'Budgets Jordan can use' });
+    fireEvent.click(within(ticks).getByLabelText('Trying things out'));
+    fireEvent.click(panel().getByRole('button', { name: 'Save budgets' }));
+    expect(await panel().findByLabelText('Your current password')).toBeTruthy();
+    fireEvent.click(within(ticks).getByLabelText('Household'));
+    expect(panel().queryByLabelText('Your current password')).toBeNull();
+    expect(set).toHaveBeenCalledTimes(1);
+  });
+
+  it('says your own panel, as an administrator, sees every budget', async () => {
+    open('/settings?section=people');
+    await screen.findByRole('button', { name: 'Jordan' });
+    expect(await panel().findByText('You see every budget, as an administrator.')).toBeTruthy();
+    expect(panel().queryByRole('group', { name: /Budgets .* can use/ })).toBeNull();
+  });
+
+  it('says another administrator sees every budget, with no tick list', async () => {
+    await server.api.updateUser('u2', { isAdmin: true, currentPassword: 'right' });
+    open('/settings?section=people');
+    fireEvent.click(await screen.findByRole('button', { name: 'Jordan' }));
+    expect(await panel().findByText('Sees every budget, as an administrator.')).toBeTruthy();
+    expect(panel().queryByRole('group', { name: 'Budgets Jordan can use' })).toBeNull();
+    expect(panel().queryByRole('button', { name: 'Save budgets' })).toBeNull();
+  });
+
+  it('after you stop being an administrator, reads your budgets again and drops every budget’s cached data', async () => {
+    await server.api.updateUser('u2', { isAdmin: true, currentPassword: 'right' });
+    const qc = open('/settings?section=people');
+    qc.setQueryData(['b', 'b-trial', 'accounts'], []);
+    qc.setQueryData(['b', 'b-home', 'budget', '2026-12', 'month', 'now'], {});
+    await waitFor(() => expect(qc.getQueryData<{ id: string }[]>(['budgets'])?.map((b) => b.id)).toEqual(['b-home', 'b-trial']));
+    fireEvent.click(await panel().findByRole('button', { name: 'Stop being an administrator' }));
+    // Alex, now a member, has been given no budget.
+    await waitFor(() => expect(qc.getQueryData(['budgets'])).toEqual([]));
+    expect(qc.getQueryData(['b', 'b-trial', 'accounts'])).toBeUndefined();
+    expect(qc.getQueryData(['b', 'b-home', 'budget', '2026-12', 'month', 'now'])).toBeUndefined();
+  });
+
+  it('sends the budgets ticked on the invite form with the invite', async () => {
+    const create = vi.spyOn(server.api, 'createInvite');
+    open('/settings?section=people');
+    fireEvent.click(await screen.findByRole('button', { name: '+ Add a person' }));
+    type(screen.getByLabelText('Their name'), 'Robin');
+    const ticks = await screen.findByRole('group', { name: 'Budgets they can use' });
+    fireEvent.click(within(ticks).getByLabelText('Trying things out'));
+    fireEvent.click(screen.getByRole('button', { name: 'Create invite link' }));
+    type(await screen.findByLabelText('Your current password'), 'right');
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm' }));
+    await waitFor(() => expect(create).toHaveBeenLastCalledWith({ displayName: 'Robin', isAdmin: false, budgetIds: ['b-trial'], currentPassword: 'right' }));
+    expect(await panel().findByText('Trying things out.')).toBeTruthy();
   });
 });

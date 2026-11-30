@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import type { DateRange } from '../../dates';
 import { toIsoMonth } from '../../dates';
 import { today } from '../../clock';
+import { registerViewKey } from '../../budgets/paths';
 
 export interface RegisterView {
   range: DateRange;
@@ -22,24 +23,23 @@ function defaults(): RegisterView {
   return { range: 'all', from: toIsoMonth(prev), to: toIsoMonth(now), showRec: true, showRun: true, showNote: true };
 }
 
-const key = (accountId: string) => `register-view:${accountId}`;
-
-function load(accountId: string): RegisterView {
+function load(key: string): RegisterView {
   try {
-    return { ...defaults(), ...(JSON.parse(localStorage.getItem(key(accountId)) ?? '{}') as Partial<RegisterView>) };
+    return { ...defaults(), ...(JSON.parse(localStorage.getItem(key) ?? '{}') as Partial<RegisterView>) };
   } catch {
     return defaults();
   }
 }
 
-/** The register filter, remembered per account (brief 5.2). */
-export function useRegisterView(accountId: string): [RegisterView, (patch: Partial<RegisterView>) => void] {
-  const [state, setState] = useState(() => ({ accountId, view: load(accountId) }));
+/** The register filter, remembered per account of each budget (brief 5.2, SPEC 4.10). */
+export function useRegisterView(budgetId: string, accountId: string): [RegisterView, (patch: Partial<RegisterView>) => void] {
+  const key = registerViewKey(budgetId, accountId);
+  const [state, setState] = useState(() => ({ key, view: load(key) }));
   // Switching account loads that account's filter.
-  const current = state.accountId === accountId ? state.view : load(accountId);
-  if (state.accountId !== accountId) setState({ accountId, view: current });
+  const current = state.key === key ? state.view : load(key);
+  if (state.key !== key) setState({ key, view: current });
   useEffect(() => {
-    try { localStorage.setItem(key(state.accountId), JSON.stringify(state.view)); } catch { /* private mode */ }
+    try { localStorage.setItem(state.key, JSON.stringify(state.view)); } catch { /* private mode */ }
   }, [state]);
   return [current, (patch) => setState((s) => ({ ...s, view: { ...s.view, ...patch } }))];
 }
