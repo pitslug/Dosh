@@ -88,3 +88,10 @@ tr.row:focus-visible { outline: 3px solid var(--mode); outline-offset: -3px; }
 
 /* Runway columns still showing the previous month or scale while the next loads. */
 .runway.stale table { opacity: .5; }
+
+/* Someone with no budget to open (SPEC 4.10): the message, or an administrator's Create a budget. */
+.nobudgetpage { max-width: 600px; display: grid; gap: 12px; margin-top: 20px; }
+.nobudgetpage h1 { font-size: 24px; letter-spacing: -0.02em; }
+.nobudgetpage p { margin: 0; }
+/* Add account waits for the budget list, which names the budget the account goes into. */
+.addacct:disabled { opacity: .6; cursor: default; }

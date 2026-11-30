@@ -3,11 +3,12 @@ import { useNavigate } from 'react-router-dom';
 import { useQueryClient } from '@tanstack/react-query';
 import { api, ApiError } from '../../api';
 import { SIGN_IN_PATH } from '../../api/http';
-import type { AuthConfig, Invite, InviteWithToken, Me, UpdateUserRequest, UserSummary } from '../../api/types';
+import type { AuthConfig, Budget, Id, Invite, InviteWithToken, Me, UpdateUserRequest, UserSummary } from '../../api/types';
 import { now } from '../../clock';
-import { keys, useAuthConfig } from '../../queries';
+import { keys, useAuthConfig, useBudgets } from '../../queries';
 import { inviteExpiryLine, inviteLink, isLastAdmin, lastSignedInText, signsInWith, type SettingsSection } from '../../settings/logic';
 import { FreshProof, settingsReturnUrl } from '../../shell/FreshSignIn';
+import { NO_BUDGET_TEXT } from '../../shell/OpenBudget';
 import { SsoButton } from '../../ui/SsoButton';
 import { useToast } from '../../ui/Toast';
 import { useCopy, useGuarded } from './useGuarded';
@@ -26,6 +27,80 @@ const useWaysLoaded = (): boolean => !!useAuthConfig().data;
 
 function Row({ label, children }: { label: string; children: ReactNode }) {
   return <div className="prow"><span className="lbl">{label}</span><div>{children}</div></div>;
+}
+
+/** The names of the budgets with these ids, in the list's order (by name). */
+function budgetNames(budgets: readonly Budget[] | undefined, ids: readonly Id[]): string {
+  return (budgets ?? []).filter((b) => ids.includes(b.id)).map((b) => b.name).join(', ');
+}
+
+/** A tick list of every budget (SPEC 4.10): which ones a person, or an invite, gives sight of. */
+export function BudgetTicks({ idPrefix, legend, ticked, onChange, disabled }: {
+  idPrefix: string; legend: string; ticked: readonly Id[]; onChange: (ids: Id[]) => void; disabled?: boolean;
+}) {
+  const { data: budgets, error } = useBudgets();
+  if (error) return <p className="err" role="alert">{error.message}</p>;
+  if (!budgets) return <p aria-busy="true">Loading</p>;
+  if (!budgets.length) return <p className="note">There are no budgets yet.</p>;
+  const toggle = (id: Id, on: boolean) => onChange(on ? [...ticked.filter((x) => x !== id), id] : ticked.filter((x) => x !== id));
+  return (
+    <fieldset className="ticks" disabled={disabled}>
+      <legend>{legend}</legend>
+      {budgets.map((b) => (
+        <label key={b.id} className="check" htmlFor={`${idPrefix}-${b.id}`}>
+          <input type="checkbox" id={`${idPrefix}-${b.id}`} checked={ticked.includes(b.id)} onChange={(e) => toggle(b.id, e.target.checked)} />
+          <span>{b.name}</span>
+        </label>
+      ))}
+    </fieldset>
+  );
+}
+
+const sameSet = (a: readonly Id[], b: readonly Id[]) => a.length === b.length && a.every((x) => b.includes(x));
+
+/**
+ * Which budgets someone else may use. An administrator sees every budget, so their panel says so. For a member, a tick
+ * list: saving sends the whole set; adding a budget needs a fresh sign-in, taking one away does not (the server decides).
+ */
+function BudgetsRow({ u }: { u: UserSummary }) {
+  const qc = useQueryClient();
+  const toast = useToast();
+  const g = useGuarded();
+  const [ticked, setTicked] = useState<Id[]>(u.budgetIds);
+  if (u.isAdmin) {
+    return (
+      <Row label="Budgets">
+        <p>Sees every budget, as an administrator.</p>
+        <small>If they stop being one, they keep only the budgets given to them here.</small>
+      </Row>
+    );
+  }
+  const changed = !sameSet(ticked, u.budgetIds);
+  async function save(e: FormEvent) {
+    e.preventDefault();
+    const budgetIds = [...ticked];
+    await g.act((proof) => api.setUserBudgets(u.id, proof ? { budgetIds, currentPassword: proof } : { budgetIds }), (saved) => {
+      qc.setQueryData<UserSummary[]>(keys.users, (old) => old?.map((x) => (x.id === saved.id ? saved : x)));
+      void qc.invalidateQueries({ queryKey: keys.users });
+      setTicked(saved.budgetIds);
+      toast(`${u.displayName}'s budgets saved`);
+    });
+  }
+  /** A change to the ticks drops a request held for proof, so Confirm only ever sends what is ticked. */
+  const edit = (ids: Id[]) => { g.drop(); setTicked(ids); };
+  return (
+    <Row label="Budgets">
+      <form onSubmit={(e) => void save(e)}>
+        <BudgetTicks idPrefix={`bud-${u.id}`} legend={`Budgets ${u.displayName} can use`} ticked={ticked} onChange={edit} />
+        <div className="btnrow" style={{ marginTop: 0 }}>
+          <button type="submit" className="btn blue sm" disabled={!changed || g.fresh.busy}>Save budgets</button>
+          {changed && <button type="button" className="btn ghost sm" onClick={() => edit(u.budgetIds)}>Undo changes</button>}
+        </div>
+      </form>
+      <small>Takes effect on their next page load. Giving someone a budget asks you to confirm it is you.</small>
+      <FreshProof fresh={g.fresh} idPrefix={`bud-${u.id}`} section="people" onRetry={() => void g.retry()} onCancel={g.drop} />
+    </Row>
+  );
 }
 
 export function Avatar({ name, kind }: { name: string; kind: '' | 'self' | 'off' | 'invited' }) {
@@ -87,6 +162,9 @@ export function SelfPanel({ me, users, go }: { me: Me; users: UserSummary[] | un
   const [pwProblem, setPwProblem] = useState('');
   const [ssoAction, setSsoAction] = useState<'connect' | 'disconnect'>('connect');
   const asUser = users?.find((u) => u.id === me.id);
+  // A member's GET /budgets is exactly the budgets they have been given.
+  const { data: visible } = useBudgets();
+  const ownBudgets = (visible ?? []).map((b) => b.name).join(', ');
   const lastAdmin = !!asUser && !!users && isLastAdmin(asUser, users);
   const label = ways.oidcLabel;
 
@@ -229,6 +307,9 @@ export function SelfPanel({ me, users, go }: { me: Me; users: UserSummary[] | un
         {ssoBody}
         <FreshProof fresh={sso.fresh} idPrefix={`self-${ssoAction}`} section="people" onRetry={() => void sso.retry()} onCancel={sso.drop} />
       </Row>
+      <Row label="Budgets">
+        <p>{me.isAdmin ? 'You see every budget, as an administrator.' : ownBudgets ? `You can use ${ownBudgets}.` : NO_BUDGET_TEXT}</p>
+      </Row>
       {me.isAdmin && (
         <Row label="Administrator">
           <p>You are an administrator: you look after people and sign-in.</p>
@@ -293,6 +374,7 @@ export function OtherPanel({ u, users }: { u: UserSummary; users: UserSummary[] 
         {last && <small>They are the only administrator. Make someone else one first.</small>}
         {u.isAdmin && !last && <small>Removing it also cancels any invite links they made.</small>}
       </Row>
+      <BudgetsRow key={u.budgetIds.join() + String(u.isAdmin)} u={u} />
       <Row label="Access">
         {u.isDisabled ? (
           <>
@@ -351,6 +433,8 @@ export function InvitePanel({ inv, token, onRenewed, onCancelled }: {
   const copy = useCopy();
   const g = useGuarded();
   const link = token ? inviteLink(window.location.origin, token) : '';
+  const { data: budgets } = useBudgets();
+  const names = budgetNames(budgets, inv.budgetIds);
   const expiry = inviteExpiryLine(inv);
 
   async function renew() {
@@ -393,6 +477,10 @@ export function InvitePanel({ inv, token, onRenewed, onCancelled }: {
       <Row label="Joins as">
         <p>{inv.isAdmin ? 'An administrator' : 'Someone who uses the budget (not an administrator)'}. They choose {waysIn(ways)} when they open the link.</p>
       </Row>
+      <Row label="Budgets">
+        <p>{inv.isAdmin ? 'Every budget, as an administrator.' : names ? `${names}.` : 'None yet. Give them budgets from their row once they have joined.'}</p>
+        <small>Set when the invite was made. A new link keeps them.</small>
+      </Row>
       <Row label="Invite">
         <div className="btnrow">
           <button type="button" className="btn ghost sm" disabled={g.fresh.busy} onClick={() => void renew()}>Make a new link</button>
@@ -416,7 +504,7 @@ export function AddPanel({ onInvited, onAdded, onCancel }: {
   const qc = useQueryClient();
   const toast = useToast();
   const g = useGuarded();
-  const [f, setF] = useState({ name: '', isAdmin: false, mode: 'invite' as 'invite' | 'password', username: '', password: '' });
+  const [f, setF] = useState({ name: '', isAdmin: false, mode: 'invite' as 'invite' | 'password', username: '', password: '', budgetIds: [] as Id[] });
   const pwMode = f.mode === 'password' && ways.passwordEnabled;
 
   async function submit(e: FormEvent) {
@@ -431,7 +519,8 @@ export function AddPanel({ onInvited, onAdded, onCancel }: {
         onAdded(u);
       });
     } else {
-      const body = { displayName, isAdmin: f.isAdmin };
+      // An administrator sees every budget, so an administrator's invite carries none.
+      const body = { displayName, isAdmin: f.isAdmin, budgetIds: f.isAdmin ? [] : f.budgetIds };
       await g.act((proof) => api.createInvite(proof ? { ...body, currentPassword: proof } : body), (r) => {
         void qc.invalidateQueries({ queryKey: keys.invites });
         toast(`Invite link made for ${r.invite.displayName}`);
@@ -470,6 +559,9 @@ export function AddPanel({ onInvited, onAdded, onCancel }: {
             </span>
           </label>
         </fieldset>
+        {f.isAdmin ? <p className="note">An administrator sees every budget.</p>
+          : pwMode ? <p className="note">Give them budgets from their row once they are added.</p>
+          : <BudgetTicks idPrefix="add-b" legend="Budgets they can use" ticked={f.budgetIds} onChange={(budgetIds) => edit({ budgetIds })} />}
         {pwMode && (
           <div className="two">
             <div className="field sm"><label htmlFor="add-user">Username</label>

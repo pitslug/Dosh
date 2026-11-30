@@ -1,0 +1,58 @@
+// Several budgets in one instance (SPEC 4.10): where each budget's pages live, which budget `/` opens, and the
+// browser storage keys that belong to one budget.
+import type { Budget } from '../api/types';
+
+/** The budget pages of one budget: `/b/{id}/budget`, `/b/{id}/accounts`, `/b/{id}/accounts/{accountId}`. */
+export type BudgetPage = 'budget' | 'accounts';
+
+export const budgetPath = (budgetId: string, page: BudgetPage = 'budget'): string => `/b/${encodeURIComponent(budgetId)}/${page}`;
+export const accountPath = (budgetId: string, accountId: string): string =>
+  `${budgetPath(budgetId, 'accounts')}/${encodeURIComponent(accountId)}`;
+
+/** Where the last-opened budget's id is kept in this browser. */
+export const LAST_BUDGET_KEY = 'last-budget';
+
+function storage(): Storage | null {
+  try { return window.localStorage; } catch { return null; }
+}
+
+export function lastBudget(): string | null {
+  try { return storage()?.getItem(LAST_BUDGET_KEY) ?? null; } catch { return null; }
+}
+
+export function rememberBudget(budgetId: string): void {
+  try { storage()?.setItem(LAST_BUDGET_KEY, budgetId); } catch { /* private mode */ }
+}
+
+/** Forgets `budgetId` as the last-opened budget, leaving any other remembered budget alone. */
+export function forgetBudget(budgetId: string): void {
+  try { if (storage()?.getItem(LAST_BUDGET_KEY) === budgetId) storage()?.removeItem(LAST_BUDGET_KEY); } catch { /* private mode */ }
+}
+
+/** The budget `/`, `/budget` and `/accounts` open: the last-opened one if the list still has it, otherwise the first by name. */
+export function budgetToOpen(visible: readonly Budget[], last: string | null): Budget | null {
+  return visible.find((b) => b.id === last) ?? visible[0] ?? null;
+}
+
+/**
+ * Switching budgets goes to the same page of the other budget: its Budget page from the Budget page (keeping the
+ * month and any other query), its first account from the accounts list, and its Budget page from an account (the
+ * account belongs to the old budget) or from anywhere else.
+ */
+export function switchPath(pathname: string, search: string, toBudgetId: string): string {
+  const m = /^\/b\/[^/]+\/(budget|accounts)(\/[^/]+)?\/?$/.exec(pathname);
+  if (m?.[1] === 'budget') return budgetPath(toBudgetId) + search;
+  if (m?.[1] === 'accounts' && !m[2]) return budgetPath(toBudgetId, 'accounts');
+  return budgetPath(toBudgetId);
+}
+
+/** The budget page a path belongs to, if any. */
+export function budgetIdOf(pathname: string): string | null {
+  const m = /^\/b\/([^/]+)(\/|$)/.exec(pathname);
+  if (!m?.[1]) return null;
+  try { return decodeURIComponent(m[1]); } catch { return null; }
+}
+
+/** Browser storage keys that hold one budget's view carry its id, so two budgets never share a view. */
+export const budgetViewKey = (budgetId: string): string => `budget-view:${budgetId}`;
+export const registerViewKey = (budgetId: string, accountId: string): string => `register-view:${budgetId}:${accountId}`;

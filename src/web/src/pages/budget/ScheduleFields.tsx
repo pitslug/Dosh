@@ -1,6 +1,6 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { api, ApiError } from '../../api';
-import type { IsoDate, Weekday, WeekendRule, WeekOfMonth } from '../../api/types';
+import type { Id, IsoDate, Weekday, WeekendRule, WeekOfMonth } from '../../api/types';
 import { NTH_CHOICES, PATTERN_CHOICES, scheduleFromForm, WEEKEND_CHOICES, type PatternChoice, type ScheduleForm } from '../../budget/schedule';
 import { dayText, WEEKDAY_NAME, WEEKDAYS } from '../../dates';
 
@@ -11,7 +11,7 @@ export function Field({ id, label, children }: { id: string; label: string; chil
 type Preview = { dates: IsoDate[] } | { error: string } | { unavailable: true } | null;
 
 /** The next four dates, from the server. Never worked out in the browser. */
-function useSchedulePreview(form: ScheduleForm): Preview {
+function useSchedulePreview(budgetId: Id, form: ScheduleForm): Preview {
   const [preview, setPreview] = useState<Preview>(null);
   const built = scheduleFromForm(form);
   const key = JSON.stringify(built) + form.startDate;
@@ -19,7 +19,7 @@ function useSchedulePreview(form: ScheduleForm): Preview {
     if ('error' in built) { setPreview({ error: built.error }); return; }
     let live = true;
     const timer = window.setTimeout(() => {
-      api.previewSchedule({ startDate: form.startDate, schedule: built.schedule, count: 4 })
+      api.forBudget(budgetId).previewSchedule({ startDate: form.startDate, schedule: built.schedule, count: 4 })
         .then((r) => { if (live) setPreview({ dates: r.dates }); })
         .catch((e: unknown) => {
           if (!live) return;
@@ -35,12 +35,12 @@ function useSchedulePreview(form: ScheduleForm): Preview {
 }
 
 /** "How often" for a bill or a pay: the patterns of SPEC 2.1 in plain words, with a live preview of the next dates. */
-export function ScheduleFields({ idPrefix, form, onChange, startLabel = 'First date that counts', nextDue }: {
-  idPrefix: string; form: ScheduleForm; onChange: (f: ScheduleForm) => void; startLabel?: string; nextDue?: IsoDate | null;
+export function ScheduleFields({ budgetId, idPrefix, form, onChange, startLabel = 'First date that counts', nextDue }: {
+  budgetId: Id; idPrefix: string; form: ScheduleForm; onChange: (f: ScheduleForm) => void; startLabel?: string; nextDue?: IsoDate | null;
 }) {
   const set = <K extends keyof ScheduleForm>(k: K, v: ScheduleForm[K]) => onChange({ ...form, [k]: v });
   const id = (s: string) => `${idPrefix}-${s}`;
-  const preview = useSchedulePreview(form);
+  const preview = useSchedulePreview(budgetId, form);
   const months = (
     <Field id={id('months')} label="Every how many months">
       <input id={id('months')} inputMode="numeric" value={form.everyMonths} onChange={(e) => set('everyMonths', e.target.value)} />

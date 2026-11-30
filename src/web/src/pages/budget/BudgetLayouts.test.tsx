@@ -1,8 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { MemoryRouter, Route, Routes } from 'react-router-dom';
+import { MemoryRouter, Route, Routes, useParams } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import type { Api } from '../../api/api';
+import { FIXTURE_BUDGET_ID } from '../../api/fixtures';
+import { budgetViewKey } from '../../budgets/paths';
+import { BudgetScope } from '../../budgets/scope';
 import { ToastProvider } from '../../ui/Toast';
 
 // The page runs against the invented fixtures (December 2026), as `npm run dev:fixtures` does.
@@ -17,13 +20,23 @@ vi.mock('../../api', async (importOriginal) => {
 
 const { BudgetPage } = await import('./BudgetPage');
 
+/** The household budget's endpoints on the shared fixture server. */
+const home = () => must(holder.api).forBudget(FIXTURE_BUDGET_ID);
+const VIEW_KEY = budgetViewKey(FIXTURE_BUDGET_ID);
+
+/** The budget page as the app mounts it: inside its budget, read from the address. */
+function InBudget() {
+  const { budgetId = '' } = useParams();
+  return <BudgetScope.Provider value={budgetId}><BudgetPage /></BudgetScope.Provider>;
+}
+
 function open(layout: 'list' | 'runway' | 'board', extra: Record<string, string> = {}) {
-  localStorage.setItem('budget-view', JSON.stringify({ scale: 'month', mode: 'now', layout, ...extra }));
+  localStorage.setItem(VIEW_KEY, JSON.stringify({ scale: 'month', mode: 'now', layout, ...extra }));
   render(
     <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
       <ToastProvider>
-        <MemoryRouter initialEntries={['/budget?month=2026-12']}>
-          <Routes><Route path="/budget" element={<BudgetPage />} /></Routes>
+        <MemoryRouter initialEntries={[`/b/${FIXTURE_BUDGET_ID}/budget?month=2026-12`]}>
+          <Routes><Route path="/b/:budgetId/budget" element={<InBudget />} /></Routes>
         </MemoryRouter>
       </ToastProvider>
     </QueryClientProvider>,
@@ -105,7 +118,7 @@ describe('the Board layout', () => {
 
   it('holds writes while the URL has moved to a month not yet loaded, then saves to the month that arrived', async () => {
     open('board');
-    const spy = vi.spyOn(must(holder.api), 'setAllocation');
+    const spy = vi.spyOn(home(), 'setAllocation');
     const board = await screen.findByRole('region', { name: 'Categories' });
     fireEvent.click(within(board).getByText('Household'));
     await panel('Household');
@@ -134,7 +147,7 @@ describe('the Board layout', () => {
     phone(true);
     open('runway');
     await screen.findByRole('region', { name: 'Categories' });
-    expect(JSON.parse(localStorage.getItem('budget-view') ?? '{}')).toMatchObject({ layout: 'runway' });
+    expect(JSON.parse(localStorage.getItem(VIEW_KEY) ?? '{}')).toMatchObject({ layout: 'runway' });
   });
 
   it('switches layout as the window crosses the phone width, and back', async () => {
@@ -181,7 +194,7 @@ describe('the Runway layout', () => {
   });
 
   it('at Year scale in Plan, asks for the month figures and fills each monthly column with them', async () => {
-    const api = must(holder.api);
+    const api = home();
     const getBudget = vi.spyOn(api, 'getBudget');
     open('runway', { scale: 'year', mode: 'plan' });
     const runway = await screen.findByRole('region', { name: 'Runway' });
@@ -194,7 +207,7 @@ describe('the Runway layout', () => {
   });
 
   it('says why when the Plan figures cannot be loaded, instead of leaving the columns blank', async () => {
-    const api = must(holder.api);
+    const api = home();
     const original = api.getBudget.bind(api);
     vi.spyOn(api, 'getBudget').mockImplementation((month, scale, mode) =>
       scale === 'month' && mode === 'plan' ? Promise.reject(new Error('The averaged figures could not be loaded.')) : original(month, scale, mode));
@@ -203,7 +216,7 @@ describe('the Runway layout', () => {
   });
 
   it('dims the old columns and marks the runway busy while another scale loads', async () => {
-    const api = must(holder.api);
+    const api = home();
     const original = api.getRunway.bind(api);
     vi.spyOn(api, 'getRunway').mockImplementation((month, scale) => (scale === 'week' ? new Promise(() => undefined) : original(month, scale)));
     open('runway');
@@ -238,6 +251,6 @@ describe('the layout switch', () => {
     expect(within(sw).getAllByRole('button').map((b) => b.textContent)).toEqual(['List', 'Runway', 'Board']);
     fireEvent.click(within(sw).getByRole('button', { name: 'Board' }));
     expect((await screen.findByRole('region', { name: 'Categories' })).className).toBe('board');
-    expect(JSON.parse(localStorage.getItem('budget-view') ?? '{}')).toMatchObject({ layout: 'board' });
+    expect(JSON.parse(localStorage.getItem(VIEW_KEY) ?? '{}')).toMatchObject({ layout: 'board' });
   });
 });

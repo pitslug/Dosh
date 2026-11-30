@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { createHttpApi, problemMessage, safeReturnUrl, signInUrl } from './http';
-import { ApiError } from './api';
+import { ApiError, isBudgetNotFound } from './api';
 
 function fakeFetch(status: number, body?: unknown) {
   // The parameters are declared so the mock's calls are typed.
@@ -13,7 +13,7 @@ const headersOf = (init: RequestInit | undefined) => (init?.headers ?? {}) as Re
 describe('http api client', () => {
   it('sends X-Requested-With: fetch on every non-GET request, and not on GET', async () => {
     const f = fakeFetch(200, []);
-    const api = createHttpApi({ fetch: f });
+    const api = createHttpApi({ fetch: f }).forBudget('b1');
     await api.listAccounts();
     await api.bulkTransactions({ ids: ['a'], action: 'clear' });
     await api.setAllocation('2026-12', 'groceries', 100);
@@ -49,19 +49,19 @@ describe('http api client', () => {
     expect(f.mock.calls[0]?.[1]?.credentials).toBe('same-origin');
   });
 
-  it('builds query strings for the budget and register', async () => {
+  it('builds query strings for the budget and register, under the budget’s own prefix', async () => {
     const f = fakeFetch(200, {});
-    const api = createHttpApi({ fetch: f });
+    const api = createHttpApi({ fetch: f }).forBudget('b1');
     await api.getBudget('2026-12', 'week', 'plan');
     await api.getRegister('acc 1', { from: '2026-12-01', includeReconciled: false });
-    expect(f.mock.calls[0]?.[0]).toBe('/api/budget/2026-12?scale=week&mode=plan');
-    expect(f.mock.calls[1]?.[0]).toBe('/api/accounts/acc%201/transactions?from=2026-12-01&includeReconciled=false');
+    expect(f.mock.calls[0]?.[0]).toBe('/api/budgets/b1/budget/2026-12?scale=week&mode=plan');
+    expect(f.mock.calls[1]?.[0]).toBe('/api/budgets/b1/accounts/acc%201/transactions?from=2026-12-01&includeReconciled=false');
   });
 
   it('turns a 401 into a redirect to sign in', async () => {
     const onUnauthorised = vi.fn();
     const api = createHttpApi({ fetch: fakeFetch(401), onUnauthorised });
-    await expect(api.listAccounts()).rejects.toBeInstanceOf(ApiError);
+    await expect(api.forBudget('b1').listAccounts()).rejects.toBeInstanceOf(ApiError);
     expect(onUnauthorised).toHaveBeenCalledOnce();
   });
 
@@ -73,7 +73,7 @@ describe('http api client', () => {
   });
 
   it('reports the problem detail of a failed request', async () => {
-    const api = createHttpApi({ fetch: fakeFetch(400, { title: 'Bad', detail: 'Choose a category first.' }) });
+    const api = createHttpApi({ fetch: fakeFetch(400, { title: 'Bad', detail: 'Choose a category first.' }) }).forBudget('b1');
     await expect(api.updateTransaction('t', { state: 'cleared' })).rejects.toMatchObject({ status: 400, message: 'Choose a category first.' });
   });
 
@@ -90,14 +90,14 @@ describe('http api client', () => {
 
   it('passes scale and mode when allocating and funding, so the returned month matches the page', async () => {
     const f = fakeFetch(200, {});
-    const api = createHttpApi({ fetch: f });
+    const api = createHttpApi({ fetch: f }).forBudget('b1');
     await api.setAllocation('2026-12', 'c1', 500, 'week', 'plan');
     await api.fundUnderfunded('2026-12', undefined, 'month', 'now');
     await api.categoryTransactions('c1', 5);
-    expect(f.mock.calls[0]?.[0]).toBe('/api/budget/2026-12/categories/c1?scale=week&mode=plan');
+    expect(f.mock.calls[0]?.[0]).toBe('/api/budgets/b1/budget/2026-12/categories/c1?scale=week&mode=plan');
     expect(f.mock.calls[0]?.[1]?.body).toBe(JSON.stringify({ allocatedCents: 500 }));
-    expect(f.mock.calls[1]?.[0]).toBe('/api/budget/2026-12/fund-underfunded?scale=month&mode=now');
-    expect(f.mock.calls[2]?.[0]).toBe('/api/categories/c1/transactions?limit=5');
+    expect(f.mock.calls[1]?.[0]).toBe('/api/budgets/b1/budget/2026-12/fund-underfunded?scale=month&mode=now');
+    expect(f.mock.calls[2]?.[0]).toBe('/api/budgets/b1/categories/c1/transactions?limit=5');
   });
 
   it('reads what proof a 403 asks for, and nothing else', async () => {
@@ -186,5 +186,47 @@ describe('signInUrl', () => {
   it('does not add a return path for the home page or the sign-in page itself', () => {
     expect(signInUrl({ pathname: '/', search: '' })).toBe('/login');
     expect(signInUrl({ pathname: '/login', search: '?error=oidc_failed' })).toBe('/login?error=oidc_failed');
+  });
+
+  it('puts every budget-data request under /api/budgets/{id}, and the instance requests at the top level', async () => {
+    const f = fakeFetch(200, []);
+    const api = createHttpApi({ fetch: f });
+    await api.forBudget('b 2').listAccounts();
+    await api.forBudget('b1').getSettings();
+    await api.forBudget('b1').ingest('a1', { source: 'test', transactions: [] });
+    await api.listBudgets();
+    await api.createBudget('Test');
+    await api.renameBudget('b1', 'Renamed');
+    f.mockResolvedValueOnce(new Response(null, { status: 204 }));
+    await api.deleteBudget('b1', { confirmName: 'Renamed', currentPassword: 'pw' });
+    await api.setUserBudgets('u1', { budgetIds: ['b1'] });
+    expect(f.mock.calls.map((c) => [c[0], c[1]?.method])).toEqual([
+      ['/api/budgets/b%202/accounts', 'GET'], ['/api/budgets/b1/settings', 'GET'], ['/api/budgets/b1/ingest/accounts/a1/transactions', 'POST'],
+      ['/api/budgets', 'GET'], ['/api/budgets', 'POST'], ['/api/budgets/b1', 'PATCH'], ['/api/budgets/b1', 'DELETE'], ['/api/users/u1/budgets', 'PUT'],
+    ]);
+    // The confirming name and the password travel in the body, never the address.
+    expect(f.mock.calls[6]?.[1]?.body).toBe(JSON.stringify({ confirmName: 'Renamed', currentPassword: 'pw' }));
+    expect(api.forBudget('b1')).toBe(api.forBudget('b1'));
+  });
+
+  it('reports a budget_not_found 404 as that budget gone, with its code on the error', async () => {
+    const onBudgetNotFound = vi.fn();
+    const body = { title: 'Budget not found', detail: 'There is no such budget, or you do not have access to it.', code: 'budget_not_found' };
+    const api = createHttpApi({ fetch: fakeFetch(404, body), onBudgetNotFound });
+    const refused = api.forBudget('gone').listAccounts();
+    await expect(refused).rejects.toMatchObject({ status: 404, code: 'budget_not_found', message: body.detail });
+    await refused.catch((e: unknown) => expect(isBudgetNotFound(e)).toBe(true));
+    expect(onBudgetNotFound).toHaveBeenCalledExactlyOnceWith('gone');
+  });
+
+  it('treats any other 404 as an ordinary missing row: the budget is not reported gone', async () => {
+    const onBudgetNotFound = vi.fn();
+    const api = createHttpApi({ fetch: fakeFetch(404, { title: 'Not found', detail: 'There is no such account.' }), onBudgetNotFound });
+    await expect(api.forBudget('b1').updateAccount('missing', { name: 'x' })).rejects.toMatchObject({ status: 404, code: null });
+    await expect(api.forBudget('b1').deleteTransaction('missing')).rejects.toMatchObject({ status: 404 });
+    // An instance endpoint carrying the same code is not a budget route either.
+    const instance = createHttpApi({ fetch: fakeFetch(404, { code: 'budget_not_found' }), onBudgetNotFound });
+    await expect(instance.renameBudget('b1', 'x')).rejects.toMatchObject({ status: 404 });
+    expect(onBudgetNotFound).not.toHaveBeenCalled();
   });
 });

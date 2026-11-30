@@ -1,6 +1,8 @@
 import { Navigate, Route, Routes, useLocation } from 'react-router-dom';
 import { ToastProvider } from './ui/Toast';
-import { AppShell } from './shell/AppShell';
+import { AppShell, SettingsFrame } from './shell/AppShell';
+import { BudgetFrame } from './shell/BudgetFrame';
+import { OpenBudget } from './shell/OpenBudget';
 import { SignInPage } from './pages/SignInPage';
 import { BudgetPage } from './pages/budget/BudgetPage';
 import { AccountPage, FirstAccountRedirect } from './pages/account/AccountPage';
@@ -16,6 +18,10 @@ function OldSignInPath() {
   return <Navigate to={SIGN_IN_PATH + search} replace />;
 }
 
+/**
+ * Budget pages live under `/b/{budgetId}` (SPEC 4.10). `/`, `/budget` and `/accounts` (and an old account link)
+ * open the last-opened budget, or the first by name.
+ */
 export function App() {
   useDocumentTitle();
   return (
@@ -25,12 +31,21 @@ export function App() {
         <Route path="/sign-in" element={<OldSignInPath />} />
         <Route path={JOIN_PATH} element={<JoinPage />} />
         <Route element={<AppShell />}>
-          <Route path="/budget" element={<BudgetPage />} />
-          <Route path={SETTINGS_PATH} element={<SettingsPage />} />
-          <Route path="/accounts" element={<FirstAccountRedirect />} />
-          <Route path="/accounts/:accountId" element={<AccountPage />} />
+          <Route path="/" element={<OpenBudget page="budget" />} />
+          <Route path="/budget" element={<OpenBudget page="budget" />} />
+          <Route path="/accounts" element={<OpenBudget page="accounts" />} />
+          <Route path="/accounts/:accountId" element={<OpenBudget page="accounts" />} />
+          <Route path="/b/:budgetId" element={<BudgetFrame />}>
+            <Route index element={<Navigate to="budget" replace />} />
+            <Route path="budget" element={<BudgetPage />} />
+            <Route path="accounts" element={<FirstAccountRedirect />} />
+            <Route path="accounts/:accountId" element={<AccountPage />} />
+          </Route>
+          <Route element={<SettingsFrame />}>
+            <Route path={SETTINGS_PATH} element={<SettingsPage />} />
+          </Route>
         </Route>
-        <Route path="*" element={<Navigate to="/budget" replace />} />
+        <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>
     </ToastProvider>
   );

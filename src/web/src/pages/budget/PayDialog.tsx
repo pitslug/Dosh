@@ -11,8 +11,8 @@ import { Dialog } from '../../ui/Dialog';
 import { useToast } from '../../ui/Toast';
 import { Field, ScheduleFields } from './ScheduleFields';
 
-function PayForm({ item, onDone }: { item: ScheduledItem | null; onDone: () => void }) {
-  const { data: accounts = [] } = useAccounts();
+function PayForm({ budgetId, item, onDone }: { budgetId: string; item: ScheduledItem | null; onDone: () => void }) {
+  const { data: accounts = [] } = useAccounts(budgetId);
   const [name, setName] = useState(item?.name ?? '');
   const [amount, setAmount] = useState(item ? centsToEntry(item.amountCents) : '');
   const [accountId, setAccountId] = useState(item?.accountId ?? '');
@@ -39,8 +39,9 @@ function PayForm({ item, onDone }: { item: ScheduledItem | null; onDone: () => v
     };
     setBusy(true);
     try {
-      if (item) await api.updateScheduledItem(item.id, body); else await api.createScheduledItem(body);
-      await invalidate();
+      const b = api.forBudget(budgetId);
+      if (item) await b.updateScheduledItem(item.id, body); else await b.createScheduledItem(body);
+      await invalidate(budgetId);
       toast(`${body.name} saved`);
       onDone();
     } catch (err) {
@@ -68,7 +69,7 @@ function PayForm({ item, onDone }: { item: ScheduledItem | null; onDone: () => v
         </select>
       </Field>
       <p className="note">A pay is matched to money coming in on that account whose payee or note contains its name.</p>
-      <ScheduleFields idPrefix="pf" form={form} onChange={setForm} nextDue={item?.nextDue} />
+      <ScheduleFields budgetId={budgetId} idPrefix="pf" form={form} onChange={setForm} nextDue={item?.nextDue} />
       <label className="check"><input type="checkbox" checked={active} onChange={(e) => setActive(e.target.checked)} /> Active</label>
       {error && <p className="err" role="alert">{error}</p>}
       <div className="btnrow">
@@ -79,9 +80,9 @@ function PayForm({ item, onDone }: { item: ScheduledItem | null; onDone: () => v
   );
 }
 
-/** Income schedules: list, add, edit, delete (brief 6.3). */
-export function PayDialog({ onClose }: { onClose: () => void }) {
-  const { data: items } = useScheduledItems();
+/** Income schedules: list, add, edit, delete (brief 6.3). `budgetId` is the budget whose figures are on screen. */
+export function PayDialog({ budgetId, onClose }: { budgetId: string; onClose: () => void }) {
+  const { data: items } = useScheduledItems(budgetId);
   const [editing, setEditing] = useState<ScheduledItem | 'new' | null>(null);
   const [confirm, setConfirm] = useState<string | null>(null);
   const [error, setError] = useState('');
@@ -92,8 +93,8 @@ export function PayDialog({ onClose }: { onClose: () => void }) {
   async function remove(p: ScheduledItem) {
     setError('');
     try {
-      await api.deleteScheduledItem(p.id);
-      await invalidate();
+      await api.forBudget(budgetId).deleteScheduledItem(p.id);
+      await invalidate(budgetId);
       toast(`${p.name} deleted`);
       setConfirm(null);
     } catch (e) {
@@ -133,7 +134,7 @@ export function PayDialog({ onClose }: { onClose: () => void }) {
       )}
       {error && <p className="err" role="alert">{error}</p>}
       {editing ? (
-        <PayForm key={editing === 'new' ? 'new' : editing.id} item={editing === 'new' ? null : editing} onDone={() => setEditing(null)} />
+        <PayForm key={editing === 'new' ? 'new' : editing.id} budgetId={budgetId} item={editing === 'new' ? null : editing} onDone={() => setEditing(null)} />
       ) : (
         <div className="btnrow">
           <button type="button" className="btn blue" onClick={() => setEditing('new')}>Add a pay</button>

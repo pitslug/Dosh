@@ -10,11 +10,11 @@ const cat = (over: Partial<BudgetCategory>): BudgetCategory => ({
   id: 'c', name: 'C', kind: 'normal', isHidden: false, priority: 'important', need: null, dueDate: null, bill: null, figures: fig(), funding: null, items: [], ...over,
 });
 const rates: ScheduledItem = {
-  id: 'si-rates', kind: 'bill', name: 'Council rates', amountCents: 114000, categoryId: 'rates', accountId: null, startDate: '2026-08-15', isActive: true, nextDue: '2027-02-15',
+  id: 'si-rates', budgetId: 'b1', kind: 'bill', name: 'Council rates', amountCents: 114000, categoryId: 'rates', accountId: null, startDate: '2026-08-15', isActive: true, nextDue: '2027-02-15',
   schedule: { pattern: 'monthlyOnDay', anchor: '2027-02-15', everyN: 6, dayOfMonth: 15, secondDayOfMonth: null, nth: null, weekday: null, offsetDays: 0, weekendRule: 'none' },
 };
 const acct = (over: Partial<Account>): Account => ({
-  id: 'a', name: 'A', group: 'cash', trackingKind: null, balanceCents: 0, clearedBalanceCents: 0, isClosed: false, hasTransactions: true,
+  id: 'a', budgetId: 'b1', name: 'A', group: 'cash', trackingKind: null, balanceCents: 0, clearedBalanceCents: 0, isClosed: false, hasTransactions: true,
   paymentCategoryId: null, lastReconciledAt: null, loan: null, ...over,
 });
 const ctx: TextContext = {

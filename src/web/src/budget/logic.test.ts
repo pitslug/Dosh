@@ -14,7 +14,7 @@ const cat = (id: string, over: Partial<BudgetCategory> = {}): BudgetCategory => 
 const group = (id: string, categories: BudgetCategory[]): BudgetGroup => ({ id, name: id, totals: fig(), categories });
 
 const pay = (over: Partial<ScheduledItem>): ScheduledItem => ({
-  id: 'p', kind: 'pay', name: 'Pay', amountCents: 0, categoryId: null, accountId: null, startDate: '2026-01-01', isActive: true, nextDue: null,
+  id: 'p', budgetId: 'b1', kind: 'pay', name: 'Pay', amountCents: 0, categoryId: null, accountId: null, startDate: '2026-01-01', isActive: true, nextDue: null,
   schedule: { pattern: 'monthlyOnDay', anchor: null, everyN: 1, dayOfMonth: 1, secondDayOfMonth: null, nth: null, weekday: null, offsetDays: 0, weekendRule: 'none' },
   ...over,
 });

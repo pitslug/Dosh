@@ -7,10 +7,10 @@ import {
 
 const at = (y: number, m: number, d: number, h = 0, min = 0) => new Date(y, m - 1, d, h, min);
 const user = (over: Partial<UserSummary> = {}): UserSummary => ({
-  id: 'u', username: 'u', displayName: 'U', isAdmin: false, isDisabled: false, hasPassword: true, hasOidc: false, lastSignedInAt: null, ...over,
+  id: 'u', username: 'u', displayName: 'U', isAdmin: false, isDisabled: false, hasPassword: true, hasOidc: false, lastSignedInAt: null, budgetIds: [], ...over,
 });
 const invite = (over: Partial<Invite> = {}): Invite => ({
-  id: 'i', displayName: 'Sam', isAdmin: false, createdAt: at(2026, 12, 8).toISOString(), expiresAt: at(2026, 12, 15, 9).toISOString(), isExpired: false, ...over,
+  id: 'i', displayName: 'Sam', isAdmin: false, createdAt: at(2026, 12, 8).toISOString(), expiresAt: at(2026, 12, 15, 9).toISOString(), isExpired: false, budgetIds: [], ...over,
 });
 
 describe('settings sections', () => {

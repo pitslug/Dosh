@@ -6,13 +6,19 @@ import type { Account, AccountGroup, CreateAccountRequest, LoanFrequency, LoanTe
 import { ACCOUNT_KIND_OPTIONS, LOAN_FREQUENCY_LABEL } from '../labels';
 import { centsToEntry, formatMoney, parseAmountEntry, parseRateBasisPoints } from '../money';
 import { keys, useAccounts } from '../queries';
+import { accountPath } from '../budgets/paths';
+import { useBudgetId } from '../budgets/scope';
 import { today } from '../clock';
 import { toIso } from '../dates';
 import { Dialog } from '../ui/Dialog';
 import { loanChanged, openingCents } from './accountForm';
 import { useToast } from '../ui/Toast';
 
-export type DialogTarget = { mode: 'add' } | { mode: 'edit'; id: string };
+/**
+ * Adding goes to the budget named in the navigation bar (from GET /budgets, the data on screen); editing goes to the
+ * account's own budget, from the server's answer (SPEC 4.10).
+ */
+export type DialogTarget = { mode: 'add'; budgetId: string } | { mode: 'edit'; id: string };
 
 type Kind = (typeof ACCOUNT_KIND_OPTIONS)[number]['value'];
 const TRACKING: readonly string[] = ['property', 'super', 'investment'];
@@ -49,8 +55,10 @@ function Input({ id, label, value, onChange, type = 'text', placeholder, inputMo
 const Two = ({ children }: { children: ReactNode }) => <div className="two">{children}</div>;
 
 export function AccountDialog({ target, onClose }: { target: DialogTarget; onClose: () => void }) {
-  const { data: accounts = [] } = useAccounts();
+  const { data: accounts = [] } = useAccounts(useBudgetId());
   const account = target.mode === 'edit' ? accounts.find((a) => a.id === target.id) : undefined;
+  const budgetId = account?.budgetId ?? (target.mode === 'add' ? target.budgetId : '');
+  const b = api.forBudget(budgetId);
   const [f, setF] = useState<Form>(() => initialForm(account));
   const [initial] = useState<Form>(() => initialForm(account));
   const [busy, setBusy] = useState(false);
@@ -78,10 +86,10 @@ export function AccountDialog({ target, onClose }: { target: DialogTarget; onClo
     setBusy(true);
     try {
       const a = await action();
-      await Promise.all([qc.invalidateQueries({ queryKey: keys.accounts }), qc.invalidateQueries({ queryKey: keys.categories }), qc.invalidateQueries({ queryKey: keys.budgetAll })]);
+      await Promise.all([qc.invalidateQueries({ queryKey: keys.accounts(a.budgetId) }), qc.invalidateQueries({ queryKey: keys.categories(a.budgetId) }), qc.invalidateQueries({ queryKey: keys.budgetAll(a.budgetId) })]);
       toast(done(a));
       onClose();
-      if (isNew) navigate(`/accounts/${encodeURIComponent(a.id)}`);
+      if (isNew) navigate(accountPath(a.budgetId, a.id));
     } catch (e) {
       toast(errorText(e));
     } finally {
@@ -102,7 +110,7 @@ export function AccountDialog({ target, onClose }: { target: DialogTarget; onClo
       if (cents === null) return toast('Could not read that amount');
       if (!f.asAt) return toast('Enter the date the figure is as at');
       const body: CreateAccountRequest = { name, group, openingCents: openingCents(group, cents, f.inCredit), asAt: f.asAt, ...(trackingKind ? { trackingKind } : {}), ...(loan ? { loan } : {}) };
-      void run(() => api.createAccount(body), (a) => `${a.name} added`);
+      void run(() => b.createAccount(body), (a) => `${a.name} added`);
     } else {
       const body: UpdateAccountRequest = { name };
       if (!locked && groupOf(kindOf(account)) !== group) body.group = group;
@@ -112,13 +120,13 @@ export function AccountDialog({ target, onClose }: { target: DialogTarget; onClo
         if (account.loan && loan.rateBasisPoints !== account.loan.rateBasisPoints && f.rateFrom) body.rateFrom = f.rateFrom;
       }
       if (loan && account.loan && loan.rateBasisPoints !== account.loan.rateBasisPoints && !f.rateFrom) return toast('Say which date the new rate applies from');
-      void run(() => api.updateAccount(account.id, body), (a) => `${a.name} saved`);
+      void run(() => b.updateAccount(account.id, body), (a) => `${a.name} saved`);
     }
   }
 
   function closeOrReopen() {
     if (!account) return;
-    void run(() => (account.isClosed ? api.reopenAccount(account.id) : api.closeAccount(account.id)), (a) => `${a.name} ${a.isClosed ? 'closed' : 'reopened'}`);
+    void run(() => (account.isClosed ? b.reopenAccount(account.id) : b.closeAccount(account.id)), (a) => `${a.name} ${a.isClosed ? 'closed' : 'reopened'}`);
   }
 
   const amountLabel = group === 'cash' ? 'Balance today' : group === 'credit' ? (f.inCredit ? 'Amount in credit' : 'Amount owing') : group === 'loan' ? 'Amount owing today' : 'Value today';

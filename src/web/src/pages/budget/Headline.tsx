@@ -7,6 +7,7 @@ import { addMonths, dayText, monthTitle } from '../../dates';
 import { FUND_TOOLTIP, L, SCALE_LABEL } from '../../labels';
 import { formatMoney } from '../../money';
 import { useInvalidateMoney } from '../../queries';
+import { budgetPath } from '../../budgets/paths';
 import { Seg } from '../../ui/Seg';
 import { useToast } from '../../ui/Toast';
 import type { WriteTarget } from '../../budget/target';
@@ -31,9 +32,9 @@ function Underfunded({ data, target }: { data: BudgetMonth; target: WriteTarget 
     setBusy(true);
     setNote('');
     try {
-      const r = await api.fundUnderfunded(target.month, undefined, target.scale, target.mode);
+      const r = await api.forBudget(target.budgetId).fundUnderfunded(target.month, undefined, target.scale, target.mode);
       const message = fundMessage(r, (id) => findCategory(r.month.groups, id)?.name ?? 'a category');
-      await invalidate();
+      await invalidate(target.budgetId);
       toast(message);
       if (r.leftShort.length) setNote(message);
     } catch (e) {
@@ -54,13 +55,13 @@ function Underfunded({ data, target }: { data: BudgetMonth; target: WriteTarget 
 }
 
 /** Spending (or money in) that has no category yet. Shown only when it is not zero. */
-function Uncategorised({ cents }: { cents: number }) {
+function Uncategorised({ budgetId, cents }: { budgetId: string; cents: number }) {
   if (!cents) return null;
   const spent = uncategorisedSpend(cents);
   return (
     <div className="fact">
       <span>{L.uncategorised}</span><b className={spent ? 'neg' : undefined}>{formatMoney(spent || cents)}</b>
-      <Link to="/accounts?todo=1">{spent ? 'Spent with no category. Choose them' : 'Money in with no category. Choose them'}</Link>
+      <Link to={budgetPath(budgetId, 'accounts') + '?todo=1'}>{spent ? 'Spent with no category. Choose them' : 'Money in with no category. Choose them'}</Link>
     </div>
   );
 }
@@ -93,7 +94,7 @@ export function Headline({ data, target, month, view, onView, currentMonth, onMo
     <section className="headline" aria-label="Headline figures">
       <div className={'unalloc ' + (u === 0 ? 'zero' : u < 0 ? 'negv' : 'pos')}><span>{L.unallocated}</span><b>{formatMoney(u)}</b></div>
       <Underfunded data={data} target={target} />
-      <Uncategorised cents={data.uncategorisedCents} />
+      <Uncategorised budgetId={data.budgetId} cents={data.uncategorisedCents} />
       <div className="fact">
         <span>{L.fundedAhead}</span>
         {data.fundedAhead ? (

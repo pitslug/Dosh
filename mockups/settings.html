@@ -110,7 +110,7 @@ function budgetCard(b) {
   const del = e.deleting !== id ? '' : `<div class="panel"><h3>Delete ${esc(b.name)}</h3>
       <div class="warnbox" role="note"><p><b>This cannot be undone.</b> Every account, transaction, category, bill and pay in ${esc(b.name)} is removed, reconciled and imported ones included. Nobody can use it afterwards.</p></div>
       <form data-form="b-delete-ok" data-id="${id}">${fld('bdel-' + id, `Type <b>${esc(b.name)}</b> to confirm`, 'draft.bdel-' + id, 'autocomplete="off"')}
-        <div class="btnrow" style="margin-top:0"><button class="btn danger sm" type="submit" ${(d['bdel-' + id] || '') === b.name ? '' : 'disabled'} data-bdel="${id}">Delete budget</button>${btn('b-delete-cancel', 'Cancel', 'ghost sm', id)}</div></form>
+        <div class="btnrow" style="margin-top:0"><button class="btn danger sm" type="submit" ${d['bdel-' + id] ? '' : 'disabled'} data-bdel="${id}">Delete budget</button>${btn('b-delete-cancel', 'Cancel', 'ghost sm', id)}</div></form>
       ${proofHtml('bdel-' + id)}</div>`;
   return `<article class="bcard" aria-labelledby="bt-${id}"><header>${head}</header>${del}
     <div class="setting">
@@ -512,7 +512,8 @@ const GO = {
   'b-delete'(id) { S.bedit = { deleting: id }; S.pending = null; S.draft['bdel-' + id] = ''; S.focus = 'bdel-' + id; },
   'b-delete-cancel'(id) { S.bedit = {}; S.pending = null; S.focus = 'bt-' + id; },
   'b-delete-ok'(id) {
-    const b = B(id); if ((S.draft['bdel-' + id] || '') !== b.name) return;
+    /* The server checks the name: a mismatch is refused in its words. */
+    const b = B(id); if ((S.draft['bdel-' + id] || '') !== b.name) return toast("Type the budget's name exactly as it is shown to confirm deleting it.");
     needProof('bdel-' + id, `Deleting ${b.name} removes everything in it for good.`, () => {
       BUDGETS = BUDGETS.filter(x => x.id !== id); PEOPLE.forEach(p => { p.budgets = (p.budgets || []).filter(x => x !== id); delete S.draft['bud-' + p.id]; });
       S.bedit = {}; S.focus = 'sec-title'; toast(`${b.name} deleted`);
@@ -666,7 +667,7 @@ document.addEventListener('input', e => {
   if (b.startsWith('S.')) S[b.slice(2)] = e.target.value; else set(b, e.target.value);
   /* Buttons whose enabled state depends on typing. */
   if (b === 'wiz.issuer' || b === 'wiz.clientId') { const n = $('[data-go="wiz-next"]'); if (n) n.disabled = !(S.wiz.issuer.trim() && S.wiz.clientId.trim()); }
-  if (b.startsWith('draft.bdel-')) { const id = b.slice('draft.bdel-'.length), ok = $(`[data-bdel="${id}"]`); if (ok) ok.disabled = e.target.value !== (B(id) || {}).name; }
+  if (b.startsWith('draft.bdel-')) { const id = b.slice('draft.bdel-'.length), ok = $(`[data-bdel="${id}"]`); if (ok) ok.disabled = !e.target.value; S.pending = null; }
   if (b === 'wiz.issuer' && S.ssoEditing) { const id = e.target.id; render(); const i = document.getElementById(id); if (i) { i.focus(); i.setSelectionRange(i.value.length, i.value.length); } }
 });
 document.addEventListener('change', e => {

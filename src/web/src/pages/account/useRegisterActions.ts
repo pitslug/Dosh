@@ -1,4 +1,5 @@
 import { api, errorText } from '../../api';
+import type { Id } from '../../api/types';
 import type { BulkAction, BulkResult, Transaction } from '../../api/types';
 import { tickCheck } from '../../register/logic';
 import { useInvalidateMoney } from '../../queries';
@@ -13,15 +14,19 @@ function bulkMessage(action: BulkAction, r: BulkResult): string {
     (r.skippedNoCategory ? `, ${r.skippedNoCategory} still need a category` : '');
 }
 
-/** Changes to transactions, each followed by a refresh of balances, register and budget. */
-export function useRegisterActions() {
+/**
+ * Changes to transactions, each followed by a refresh of balances, register and budget. `budgetId` is the budget of
+ * the account on screen (its `budgetId`, from the server): every write and refresh goes there (SPEC 4.10).
+ */
+export function useRegisterActions(budgetId: Id) {
   const toast = useToast();
   const invalidate = useInvalidateMoney();
+  const b = api.forBudget(budgetId);
 
   const run = async <T>(work: () => Promise<T>, message: (r: T) => string) => {
     try {
       const r = await work();
-      await invalidate();
+      await invalidate(budgetId);
       toast(message(r));
       return r;
     } catch (e) {
@@ -39,23 +44,25 @@ export function useRegisterActions() {
     toggle(t: Transaction) {
       if (tickCheck(t) === 'reconciled') return toast('Reconciled. Edit it to unlock it first.');
       const state = t.state === 'uncleared' ? 'cleared' : 'uncleared';
-      void run(() => api.updateTransaction(t.id, { state }), () =>
+      void run(() => b.updateTransaction(t.id, { state }), () =>
         state === 'cleared' ? (t.needsApproval ? 'Approved and cleared' : 'Marked cleared') : 'Marked not cleared');
     },
     approve(list: Transaction[]) {
       const ids = list.filter((t) => t.needsApproval).map((t) => t.id);
       if (!ids.length) return toast('Nothing here needs approving');
-      void run(() => api.bulkTransactions({ ids, action: 'clear' }), (r) =>
+      void run(() => b.bulkTransactions({ ids, action: 'clear' }), (r) =>
         (r.changed === 1 ? 'Approved and cleared' : `Approved and cleared ${r.changed}`) +
         (r.skippedNoCategory ? `, ${r.skippedNoCategory} still need a category` : ''));
     },
     bulk(ids: string[], action: BulkAction, categoryId?: string) {
-      return run(() => api.bulkTransactions({ ids, action, ...(categoryId ? { categoryId } : {}) }), (r) => bulkMessage(action, r));
+      return run(() => b.bulkTransactions({ ids, action, ...(categoryId ? { categoryId } : {}) }), (r) => bulkMessage(action, r));
     },
     setCategory(t: Transaction, value: string, label: string) {
       const body = value === UNALLOCATED_OPTION ? { isIncome: true, categoryId: null } : { categoryId: value };
-      void run(() => api.updateTransaction(t.id, body), () => `${t.payeeName ?? 'It'} is now ${label}`);
+      void run(() => b.updateTransaction(t.id, body), () => `${t.payeeName ?? 'It'} is now ${label}`);
     },
     run,
+    /** The account's budget's endpoints, for writes made from the register. */
+    api: b,
   };
 }
