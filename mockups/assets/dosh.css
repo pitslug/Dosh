@@ -530,6 +530,8 @@ tr.group .twist { margin-left: -4px; }
 
 /* Budget settings: one budget's own settings, then its pay. */
 .setpane > section + section { margin-top: 28px; }
+.sechead h2 { font-size: 22px; letter-spacing: -0.02em; }
+.sechead h2:focus { outline: none; }
 .setting .namerow { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 .setting .namerow input { flex: 1; min-width: 140px; }
 .setting .shown { font: 700 18px var(--display); overflow-wrap: anywhere; }

@@ -7,7 +7,6 @@ import { L } from '../labels';
 import { useAuthConfig, useBudgets } from '../queries';
 import { SETTINGS_PATH } from '../settings/logic';
 import { useToast } from '../ui/Toast';
-import { BudgetMenu } from './BudgetMenu';
 
 export function Nav() {
   const { data: config } = useAuthConfig();
@@ -17,7 +16,8 @@ export function Nav() {
   const navigate = useNavigate();
   const toast = useToast();
 
-  // The budget whose name is shown: the one in the address, or elsewhere (Settings) the one `/` would open.
+  // The budget Budget and Accounts go to: the one in the address, or elsewhere (Settings) the one `/` would open. The
+  // budget menu itself is in the side panel of a budget's pages, not here.
   const inAddress = budgetIdOf(pathname);
   const current = budgets ? (inAddress !== null ? budgets.find((b) => b.id === inAddress) : budgetToOpen(budgets, lastBudget())) ?? null : null;
   const active = pathname.startsWith(SETTINGS_PATH) ? 'settings'
@@ -40,7 +40,6 @@ export function Nav() {
   return (
     <header className="nav">
       <Link className="brand" to="/">{config?.appName ?? ''}</Link>
-      {current && budgets && <BudgetMenu current={current} budgets={budgets} />}
       <nav aria-label="Main">
         <Link to={current ? budgetPath(current.id) : '/budget'} aria-current={active === 'budget' ? 'page' : undefined}>{L.budget}</Link>
         <Link to={current ? budgetPath(current.id, 'accounts') : '/accounts'} aria-current={active === 'accounts' ? 'page' : undefined}>{L.accounts}</Link>

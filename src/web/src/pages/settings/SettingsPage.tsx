@@ -10,11 +10,12 @@ import type { SectionProps } from './SectionHead';
 import { SsoSection } from './SsoSection';
 
 const SECTIONS: readonly (readonly [SettingsSection, string, string])[] = [
-  ['budget', 'Budgets', 'Each budget and its settings'], ['people', 'People', 'Who can sign in'], ['sso', 'Single sign-on', 'Sign in through a provider'],
+  ['people', 'People', 'Who can sign in'], ['sso', 'Single sign-on', 'Sign in through a provider'], ['budget', 'Budgets', 'Create and delete budgets'],
 ];
 
 /**
- * Settings (SPEC 4.1b): Budget, People and, for an administrator, Single sign-on, chosen by `?section=`.
+ * Settings (SPEC 4.1b): the app's settings. People (a member's "Your account") and, for an administrator, Single sign-on
+ * and Budgets, chosen by `?section=`. A budget's own settings are on its Budget settings page, not here.
  * A single-sign-on round trip comes back to `/settings?section=...` with `error=<code>` if it was refused
  * and `step=` when the single sign-on steps started it; both are read once and taken out of the address.
  */
@@ -51,7 +52,7 @@ export function SettingsPage() {
     setParams({ section: s });
   }
 
-  const list = SECTIONS.filter(([s]) => s !== 'sso' || me.isAdmin);
+  const list = SECTIONS.filter(([s]) => s === 'people' || me.isAdmin);
   const props: SectionProps = { me, titleRef, notice, go };
   return (
     <>
@@ -70,7 +71,7 @@ export function SettingsPage() {
         <SettingsViewerPreview />
       </aside>
       <div className={'pane setpane' + (section === 'people' ? ' fill' : '')}>
-        {section === 'budget' && <BudgetSection {...props} />}
+        {section === 'budget' && me.isAdmin && <BudgetSection {...props} />}
         {section === 'people' && <PeopleSection {...props} />}
         {section === 'sso' && <SsoSection {...props} returned={returned} onSpent={spend} />}
       </div>

@@ -70,7 +70,7 @@ describe('switching budgets', () => {
     open(`/b/${FIXTURE_BUDGET_ID}/budget?month=2026-12`);
     const table = await screen.findByRole('region', { name: 'Categories' });
     expect(within(table).getByText('Council rates')).toBeTruthy();
-    fireEvent.click(await screen.findByRole('button', { name: 'Budget: Household. Switch budget' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Household: budget menu' }));
     fireEvent.click(screen.getByRole('link', { name: 'Trying things out' }));
     expect(where()).toBe(`/b/${FIXTURE_SECOND_BUDGET_ID}/budget?month=2026-12`);
     // The second budget has not answered yet: its page is loading, and no household figure or name is on screen.
@@ -79,7 +79,7 @@ describe('switching budgets', () => {
     const next = await screen.findByRole('region', { name: 'Categories' });
     expect(within(next).getByText('Food and drink')).toBeTruthy();
     expect(within(next).queryByText('Groceries')).toBeNull();
-    expect(screen.getByRole('button', { name: 'Budget: Trying things out. Switch budget' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Trying things out: budget menu' })).toBeTruthy();
     const accounts = screen.getByRole('complementary', { name: 'Accounts' });
     expect(within(accounts).getByText('Spending')).toBeTruthy();
     expect(within(accounts).queryByText('Everyday')).toBeNull();
@@ -87,18 +87,176 @@ describe('switching budgets', () => {
 
   it('goes from an account to the other budget’s Budget page', async () => {
     open(`/b/${FIXTURE_BUDGET_ID}/accounts/everyday`);
-    fireEvent.click(await screen.findByRole('button', { name: 'Budget: Household. Switch budget' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Household: budget menu' }));
     fireEvent.click(screen.getByRole('link', { name: 'Trying things out' }));
     expect(where()).toBe(`/b/${FIXTURE_SECOND_BUDGET_ID}/budget`);
   });
 
-  it('shows the name alone, with no menu, when there is only one budget to see', async () => {
+  it('goes from Budget settings to the other budget’s Budget settings', async () => {
+    open(`/b/${FIXTURE_BUDGET_ID}/settings`);
+    fireEvent.click(await screen.findByRole('button', { name: 'Household: budget menu' }));
+    fireEvent.click(screen.getByRole('link', { name: 'Trying things out' }));
+    expect(where()).toBe(`/b/${FIXTURE_SECOND_BUDGET_ID}/settings`);
+  });
+});
+
+/** The budget menu's items, by group: its group names, then each group's links. */
+async function openMenu(budgetName: string) {
+  fireEvent.click(await screen.findByRole('button', { name: `${budgetName}: budget menu` }));
+  const button = screen.getByRole('button', { name: `${budgetName}: budget menu` });
+  const menu = must(document.getElementById(must(button.getAttribute('aria-controls'))));
+  return {
+    menu,
+    groups: within(menu).queryAllByRole('group').map((g) => g.getAttribute('aria-labelledby') && document.getElementById(g.getAttribute('aria-labelledby') ?? '')?.textContent),
+    links: within(menu).getAllByRole('link').map((a) => a.textContent),
+  };
+}
+function must<T>(v: T | null | undefined): T {
+  if (v === null || v === undefined) throw new Error('missing');
+  return v;
+}
+
+describe('the budget menu', () => {
+  it('sits at the top of the side panel, above Accounts, and opens with this budget, the others, then New budget for an administrator', async () => {
+    open(`/b/${FIXTURE_BUDGET_ID}/budget`);
+    const panel = await screen.findByRole('complementary', { name: 'Accounts' });
+    const button = await within(panel).findByRole('button', { name: 'Household: budget menu' });
+    expect(button.getAttribute('aria-expanded')).toBe('false');
+    // Above the Accounts heading.
+    expect(button.compareDocumentPosition(within(panel).getByRole('heading', { name: 'Accounts' })) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    const { groups, links } = await openMenu('Household');
+    expect(button.getAttribute('aria-expanded')).toBe('true');
+    expect(groups).toEqual(['This budget', 'Switch to']);
+    expect(links).toEqual(['Budget settings', 'Pay', 'Trying things out', 'New budget']);
+    // The first item has the focus; Escape closes the menu and gives it back to the button.
+    expect(document.activeElement?.textContent).toBe('Budget settings');
+    fireEvent.keyDown(document.activeElement as Element, { key: 'Escape' });
+    expect(screen.queryByRole('link', { name: 'Budget settings' })).toBeNull();
+    expect(document.activeElement).toBe(button);
+  });
+
+  it('for a member with one budget, has this budget’s items only: no Switch to and no New budget', async () => {
     server.api = fixtures('member');
     open('/');
     await waitFor(() => expect(where()).toBe(`/b/${FIXTURE_BUDGET_ID}/budget`));
-    const nav = screen.getByRole('banner');
-    expect(await within(nav).findByText('Household')).toBeTruthy();
-    expect(within(nav).queryByRole('button', { name: /Switch budget/ })).toBeNull();
+    const { groups, links } = await openMenu('Household');
+    expect(groups).toEqual(['This budget']);
+    expect(links).toEqual(['Budget settings', 'Pay']);
+  });
+
+  it('for a member who can see several budgets, lists the others to switch to, still with no New budget', async () => {
+    const member = fixtures('member');
+    const all = await fixtures('admin').listBudgets();
+    server.api = new Proxy(member, { get: (t, key: string) => (key === 'listBudgets' ? () => Promise.resolve(all) : (t as unknown as Record<string, unknown>)[key]) });
+    open(`/b/${FIXTURE_BUDGET_ID}/budget`);
+    const { groups, links } = await openMenu('Household');
+    expect(groups).toEqual(['This budget', 'Switch to']);
+    expect(links).toEqual(['Budget settings', 'Pay', 'Trying things out']);
+  });
+
+  it('for an administrator with one budget, has no Switch to but keeps New budget', async () => {
+    await server.api.deleteBudget(FIXTURE_SECOND_BUDGET_ID, { confirmName: 'Trying things out', currentPassword: 'right' });
+    open(`/b/${FIXTURE_BUDGET_ID}/budget`);
+    const { groups, links } = await openMenu('Household');
+    expect(groups).toEqual(['This budget']);
+    expect(links).toEqual(['Budget settings', 'Pay', 'New budget']);
+  });
+
+  it('is on account pages too, and not on Settings, where Budget still goes back to the last-opened budget', async () => {
+    open(`/b/${FIXTURE_SECOND_BUDGET_ID}/accounts`);
+    const panel = await screen.findByRole('complementary', { name: 'Accounts' });
+    expect(await within(panel).findByRole('button', { name: 'Trying things out: budget menu' })).toBeTruthy();
+    fireEvent.click(screen.getByRole('link', { name: 'Settings' }));
+    await screen.findByRole('navigation', { name: 'Settings sections' });
+    expect(screen.queryByRole('button', { name: /budget menu/ })).toBeNull();
+    expect(within(screen.getByRole('banner')).queryByText('Trying things out')).toBeNull();
+    fireEvent.click(screen.getByRole('link', { name: 'Budget' }));
+    await waitFor(() => expect(where()).toBe(`/b/${FIXTURE_SECOND_BUDGET_ID}/budget`));
+  });
+
+  it('goes to Budget settings, to its Pay section, and for New budget to Settings with the create form open', async () => {
+    open(`/b/${FIXTURE_BUDGET_ID}/budget`);
+    await openMenu('Household');
+    fireEvent.click(screen.getByRole('link', { name: 'Budget settings' }));
+    expect(where()).toBe(`/b/${FIXTURE_BUDGET_ID}/settings`);
+    expect(await screen.findByRole('heading', { name: 'Budget settings', level: 1 })).toBeTruthy();
+    await openMenu('Household');
+    fireEvent.click(screen.getByRole('link', { name: 'Pay' }));
+    await waitFor(() => expect(document.activeElement?.textContent).toBe('Pay'));
+    expect(document.activeElement?.id).toBe('pay-title');
+    await openMenu('Household');
+    fireEvent.click(screen.getByRole('link', { name: 'New budget' }));
+    await waitFor(() => expect(where()).toBe('/settings?section=budget'));
+    expect(await screen.findByRole('heading', { name: 'New budget' })).toBeTruthy();
+    expect(screen.getByLabelText('Name')).toBeTruthy();
+  });
+});
+
+/** matchMedia that answers true for the given queries. */
+function widthMatches(...queries: string[]) {
+  window.matchMedia = ((query: string) => ({
+    matches: queries.includes(query), media: query, onchange: null,
+    addEventListener: () => undefined, removeEventListener: () => undefined, addListener: () => undefined, removeListener: () => undefined, dispatchEvent: () => false,
+  })) as unknown as typeof window.matchMedia;
+}
+
+describe('the budget menu where the side panel is not beside the page', () => {
+  const original = window.matchMedia;
+  afterEach(() => { window.matchMedia = original; });
+
+  it('on a phone, sits at the top of the page, above the headline, and not in the side panel', async () => {
+    widthMatches('(max-width: 760px)', '(max-width: 1100px)');
+    open(`/b/${FIXTURE_BUDGET_ID}/budget`);
+    const headline = await screen.findByRole('region', { name: 'Headline figures' });
+    const buttons = await screen.findAllByRole('button', { name: 'Household: budget menu' });
+    expect(buttons).toHaveLength(1);
+    const button = must(buttons[0]);
+    expect(within(screen.getByRole('complementary', { name: 'Accounts' })).queryByRole('button', { name: /budget menu/ })).toBeNull();
+    expect(button.compareDocumentPosition(headline) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    const { links } = await openMenu('Household');
+    expect(links).toContain('Budget settings');
+  });
+
+  it('on an account page at phone width too', async () => {
+    widthMatches('(max-width: 760px)', '(max-width: 1100px)');
+    open(`/b/${FIXTURE_BUDGET_ID}/accounts/everyday`);
+    expect(await screen.findByRole('heading', { name: 'Everyday' })).toBeTruthy();
+    const button = await screen.findByRole('button', { name: 'Household: budget menu' });
+    expect(button.closest('.budgetbar')).not.toBeNull();
+  });
+
+  it('on the budget page where the side panel is hidden but an account page keeps it in the panel', async () => {
+    widthMatches('(max-width: 1100px)');
+    open(`/b/${FIXTURE_BUDGET_ID}/budget`);
+    await screen.findByRole('region', { name: 'Headline figures' });
+    expect((await screen.findByRole('button', { name: 'Household: budget menu' })).closest('.budgetbar')).not.toBeNull();
+    cleanup();
+    open(`/b/${FIXTURE_BUDGET_ID}/accounts/everyday`);
+    await screen.findByRole('heading', { name: 'Everyday' });
+    expect((await screen.findByRole('button', { name: 'Household: budget menu' })).closest('.budgetbar')).toBeNull();
+  });
+});
+
+describe('the headline’s pay', () => {
+  it('has no Pay button; with a pay it shows the next pay and no Set up pay', async () => {
+    open(`/b/${FIXTURE_BUDGET_ID}/budget?month=2026-12`);
+    const headline = await screen.findByRole('region', { name: 'Headline figures' });
+    expect(within(headline).getByText('Next pay')).toBeTruthy();
+    expect(within(headline).queryByRole('button', { name: /^Pay$|Set up pay/ })).toBeNull();
+    expect(within(headline).queryByRole('link', { name: 'Set up pay' })).toBeNull();
+  });
+
+  it('with no pay, shows Set up pay where the figure would be, going to the Pay section of Budget settings', async () => {
+    const trial = server.api.forBudget(FIXTURE_SECOND_BUDGET_ID);
+    for (const p of (await trial.listScheduledItems()).filter((i) => i.kind === 'pay')) await trial.deleteScheduledItem(p.id);
+    open(`/b/${FIXTURE_SECOND_BUDGET_ID}/budget`);
+    const headline = await screen.findByRole('region', { name: 'Headline figures' });
+    const link = await within(headline).findByRole('link', { name: 'Set up pay' });
+    expect(within(headline).getByText('None set')).toBeTruthy();
+    expect(within(headline).queryByRole('button', { name: /Pay/ })).toBeNull();
+    fireEvent.click(link);
+    expect(where()).toBe(`/b/${FIXTURE_SECOND_BUDGET_ID}/settings`);
+    await waitFor(() => expect(document.activeElement?.id).toBe('pay-title'));
   });
 });
 
@@ -158,7 +316,7 @@ describe('someone with no budget', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Create a budget' }));
     await waitFor(() => expect(where()).toMatch(/^\/b\/[^/]+\/budget$/));
     expect(create).toHaveBeenCalledWith('Fresh start');
-    expect(await within(screen.getByRole('banner')).findByText('Fresh start')).toBeTruthy();
+    expect(await screen.findByRole('button', { name: 'Fresh start: budget menu' })).toBeTruthy();
   });
 });
 
@@ -195,14 +353,19 @@ describe('a vanished budget is forgotten', () => {
     expect(localStorage.getItem(LAST_BUDGET_KEY)).toBeNull();
   });
 
-  it('forgets a budget whose card on Settings is refused, and leaves Settings where it was', async () => {
+  // Settings no longer reads any one budget's figures (the weekday moved to Budget settings), so a budget deleted
+  // elsewhere leaves it when the list is read again, and Budget then opens one that is still there.
+  it('drops a budget deleted elsewhere from Settings, leaves Settings where it was, and Budget then opens one that is left', async () => {
     localStorage.setItem(LAST_BUDGET_KEY, FIXTURE_SECOND_BUDGET_ID);
     const qc = open('/settings?section=budget');
     await screen.findByRole('article', { name: 'Trying things out' });
     await server.api.deleteBudget(FIXTURE_SECOND_BUDGET_ID, { confirmName: 'Trying things out', currentPassword: 'right' });
-    void qc.invalidateQueries({ queryKey: keys.b(FIXTURE_SECOND_BUDGET_ID) });
-    await waitFor(() => expect(localStorage.getItem(LAST_BUDGET_KEY)).toBeNull());
+    void qc.invalidateQueries({ queryKey: keys.budgets });
+    await waitFor(() => expect(screen.queryByRole('article', { name: 'Trying things out' })).toBeNull());
     expect(where()).toBe('/settings?section=budget');
+    fireEvent.click(screen.getByRole('link', { name: 'Budget' }));
+    await waitFor(() => expect(where()).toBe(`/b/${FIXTURE_BUDGET_ID}/budget`));
+    expect(localStorage.getItem(LAST_BUDGET_KEY)).toBe(FIXTURE_BUDGET_ID);
   });
 });
 
@@ -236,7 +399,7 @@ describe('the account dialog', () => {
     fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Slow savings' } });
     fireEvent.click(screen.getByRole('button', { name: 'Add account' }));
     // Before the server answers, switch budget.
-    fireEvent.click(screen.getByRole('button', { name: 'Budget: Household. Switch budget' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Household: budget menu' }));
     fireEvent.click(screen.getByRole('link', { name: 'Trying things out' }));
     await waitFor(async () => expect((await server.api.forBudget(FIXTURE_BUDGET_ID).listAccounts()).some((a) => a.name === 'Slow savings')).toBe(true));
     await new Promise((r) => setTimeout(r, 150));

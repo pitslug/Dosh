@@ -4,7 +4,7 @@ import { MemoryRouter, Route, Routes, useParams } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import type { Api } from '../../api/api';
 import { FIXTURE_BUDGET_ID } from '../../api/fixtures';
-import { budgetViewKey } from '../../budgets/paths';
+import { budgetGroupsKey, budgetViewKey } from '../../budgets/paths';
 import { BudgetScope } from '../../budgets/scope';
 import { ToastProvider } from '../../ui/Toast';
 
@@ -66,6 +66,8 @@ function turnTo(phoneWidth: boolean) {
   screenWidth.phone = phoneWidth;
   act(() => { for (const fn of screenWidth.listeners) fn(); });
 }
+/** The Board's Living heading: its fold button, then the group's name and total ("▾ Living $1,369 available"). */
+const LIVING_HEADING = / Living \$/;
 const tilesOf = (board: HTMLElement) => Array.from(board.querySelectorAll<HTMLButtonElement>('button.tile'));
 
 beforeEach(() => phone(false));
@@ -95,7 +97,8 @@ describe('the Board layout', () => {
     expect(within(must(utilities)).getByText('Electricity')).toBeTruthy();
     // Eating out is overspent: the tile takes the overspent colour.
     expect(tiles.find((t) => t.querySelector('span')?.textContent === 'Eating out')?.className).toContain('over');
-    expect(within(board).getByRole('heading', { name: /^Living/ }).textContent).toContain('available');
+    // The heading holds its fold button, then the group's name and total.
+    expect(within(board).getByRole('heading', { name: LIVING_HEADING }).textContent).toContain('available');
   });
 
   it('opens the same explain panel, with funding options, when a tile is selected', async () => {
@@ -262,6 +265,104 @@ describe('the Runway layout', () => {
     // Water's $310 on 8 February is more than its $163, in a month that starts after the line: later.
     const water = must(within(runway).getByText('Water').closest('tr')).querySelectorAll('td.cell');
     expect(water[2]?.className).toBe('cell due later');
+  });
+});
+
+describe('collapsing a category group', () => {
+  const GROUPS_KEY = budgetGroupsKey(FIXTURE_BUDGET_ID);
+  const fold = (name: string) => screen.findByRole('button', { name: `Hide categories in ${name}` });
+  const unfold = (name: string) => screen.findByRole('button', { name: `Show categories in ${name}` });
+  /** Every figure in the headline and the selected category's panel, to compare before and after. */
+  const figuresOnScreen = async (about: string) =>
+    [(await screen.findByRole('region', { name: 'Headline figures' })).textContent, (await panel(about)).textContent];
+
+  it('in the List, hides a group’s categories and their line items but keeps its totals row, and shows them again', async () => {
+    open('list');
+    const table = await screen.findByRole('region', { name: 'Categories' });
+    const bills = await fold('Bills');
+    expect(bills.getAttribute('aria-expanded')).toBe('true');
+    const figureCells = (row: Element) => Array.from(row.querySelectorAll('td')).slice(1).map((td) => td.textContent);
+    const totals = figureCells(must(bills.closest('tr')));
+    expect(totals.join('')).toContain('$');
+    fireEvent.click(bills);
+    expect(within(table).queryByText('Council rates')).toBeNull();
+    expect(within(table).queryByText('Electricity')).toBeNull();
+    // Other groups stay open, and the folded group's totals row is unchanged.
+    expect(within(table).getByText('Groceries')).toBeTruthy();
+    const shut = await unfold('Bills');
+    expect(shut.getAttribute('aria-expanded')).toBe('false');
+    expect(figureCells(must(shut.closest('tr')))).toEqual(totals);
+    fireEvent.click(shut);
+    expect(within(table).getByText('Council rates')).toBeTruthy();
+    expect(within(table).getByText('Electricity')).toBeTruthy();
+  });
+
+  it('is remembered for the budget, and not shared with another budget', async () => {
+    open('list');
+    fireEvent.click(await fold('Bills'));
+    await waitFor(() => expect(JSON.parse(localStorage.getItem(GROUPS_KEY) ?? '[]')).toHaveLength(1));
+    expect(localStorage.getItem(budgetGroupsKey('b-trial'))).toBeNull();
+    cleanup();
+    open('list');
+    expect(await unfold('Bills')).toBeTruthy();
+    expect(within(await screen.findByRole('region', { name: 'Categories' })).queryByText('Council rates')).toBeNull();
+  });
+
+  it('changes no figure and keeps the selected category’s explain panel, even when the group holding it is folded', async () => {
+    open('list');
+    const table = await screen.findByRole('region', { name: 'Categories' });
+    fireEvent.click(within(table).getByText('Council rates'));
+    // Once its latest spending has loaded, so the comparison is of a settled panel.
+    await within(await panel('Council rates')).findByText('Nothing spent from it yet.');
+    const before = await figuresOnScreen('Council rates');
+    fireEvent.click(await fold('Bills'));
+    expect(within(table).queryByText('Council rates')).toBeNull();
+    expect(await figuresOnScreen('Council rates')).toEqual(before);
+    expect(within(await panel('Council rates')).getByRole('heading', { name: 'Council rates' })).toBeTruthy();
+  });
+
+  it('leaves Fund it all funding every underfunded category, folded or not', async () => {
+    // Held unanswered, so the shared fixture server's allocations stay as they are for the other tests.
+    const fundAll = vi.spyOn(home(), 'fundUnderfunded').mockImplementation(() => new Promise(() => undefined));
+    open('list');
+    fireEvent.click(await fold('Living'));
+    fireEvent.click(await screen.findByRole('button', { name: /^Fund / }));
+    await waitFor(() => expect(fundAll).toHaveBeenCalledWith('2026-12', undefined, 'month', 'now'));
+  });
+
+  it('in the Runway, hides the group’s rows and keeps its heading', async () => {
+    open('runway');
+    const runway = await screen.findByRole('region', { name: 'Runway' });
+    await waitFor(() => expect(within(runway).getByText('Groceries')).toBeTruthy());
+    fireEvent.click(await fold('Living'));
+    expect(within(runway).queryByText('Groceries')).toBeNull();
+    expect(within(runway).getByText('Council rates')).toBeTruthy();
+    fireEvent.click(await unfold('Living'));
+    expect(within(runway).getByText('Groceries')).toBeTruthy();
+  });
+
+  it('on the Board, hides the group’s tiles and keeps its heading and total', async () => {
+    open('board');
+    const board = await screen.findByRole('region', { name: 'Categories' });
+    const totalOf = (h: HTMLElement) => h.querySelector('h2 > span:last-child')?.textContent;
+    const total = totalOf(within(board).getByRole('heading', { name: LIVING_HEADING }));
+    expect(total).toContain('available');
+    fireEvent.click(await fold('Living'));
+    expect(within(board).queryByRole('group', { name: 'Living' })).toBeNull();
+    expect(tilesOf(board).map((t) => t.querySelector('span')?.textContent)).not.toContain('Groceries');
+    expect(totalOf(within(board).getByRole('heading', { name: LIVING_HEADING }))).toBe(total);
+    fireEvent.click(await unfold('Living'));
+    expect(within(board).getByRole('group', { name: 'Living' })).toBeTruthy();
+  });
+
+  it('is the same choice in every layout of the budget', async () => {
+    open('list');
+    fireEvent.click(await fold('Bills'));
+    fireEvent.click(within(await screen.findByRole('group', { name: 'Layout' })).getByRole('button', { name: 'Board' }));
+    const board = await screen.findByRole('region', { name: 'Categories' });
+    await waitFor(() => expect(board.className).toBe('board'));
+    expect(await unfold('Bills')).toBeTruthy();
+    expect(tilesOf(board).map((t) => t.querySelector('span')?.textContent)).not.toContain('Council rates');
   });
 });
 

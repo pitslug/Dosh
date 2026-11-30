@@ -19,11 +19,12 @@ import { RunwayLayout } from './RunwayLayout';
 import { ExplainPanel } from './ExplainPanel';
 import { CategoryManager } from './CategoryManager';
 import { NeedDialog } from './NeedDialog';
-import { PayDialog } from './PayDialog';
+import { PageBudgetMenu } from '../../shell/BudgetMenu';
 import { useAllocate } from './useAllocate';
 import { useBudgetView } from './useBudgetView';
+import { useCollapsedGroups } from './useCollapsedGroups';
 
-type Open = { kind: 'categories' } | { kind: 'need'; categoryId: string } | { kind: 'pay' } | null;
+type Open = { kind: 'categories' } | { kind: 'need'; categoryId: string } | null;
 
 export function BudgetPage() {
   // The budget in the address decides what is read; writes go to `data.budgetId`, the budget whose figures are shown.
@@ -42,6 +43,8 @@ export function BudgetPage() {
   const { data: accounts = [] } = useAccounts(budgetId);
   const [selected, setSelected] = useState<string | null>(null);
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
+  // Collapsed groups are display only: the selection, Fund it all and every figure are untouched.
+  const [shutGroups, onToggleGroup] = useCollapsedGroups(budgetId);
   const [open, setOpen] = useState<Open>(null);
 
   const data = budget.data;
@@ -54,8 +57,8 @@ export function BudgetPage() {
     scheduled: new Map(scheduledItems.map((s) => [s.id, s])), accounts,
   } : null, [data, scheduledItems, accounts]);
 
-  if (budget.error) return <div className="col"><p className="pane pad" role="alert">{budget.error.message}</p></div>;
-  if (!shown || !ctx) return <div className="col" aria-busy="true" />;
+  if (budget.error) return <div className="col"><PageBudgetMenu /><p className="pane pad" role="alert">{budget.error.message}</p></div>;
+  if (!shown || !ctx) return <div className="col" aria-busy="true"><PageBudgetMenu /></div>;
 
   const all = leaves(shown.groups);
   const selectedId = (selected && findCategory(shown.groups, selected) ? selected : null) ?? (all.find((c) => c.need?.kind === 'weekly') ?? all[0])?.id ?? null;
@@ -66,18 +69,23 @@ export function BudgetPage() {
 
   return (
     <div className="col">
-      <Headline data={shown} target={target} month={month} view={view} onView={setView} currentMonth={currentMonth} onMonth={setMonth} onPay={() => setOpen({ kind: 'pay' })} layoutSwitch={!phone} />
+      <PageBudgetMenu />
+      <Headline data={shown} target={target} month={month} view={view} onView={setView} currentMonth={currentMonth} onMonth={setMonth} layoutSwitch={!phone} />
       <ModeBar data={shown} view={view} />
       {layout === 'board' && <ComingUp data={shown} today={today()} />}
       <div className="inner">
         {layout === 'list' && (
           <ListLayout data={shown} view={view} ctx={ctx} selectedId={selectedId} onSelect={setSelected}
-            collapsed={collapsed} onToggle={toggle} allocate={allocate} onManage={manage} />
+            collapsed={collapsed} onToggle={toggle} allocate={allocate} onManage={manage} shutGroups={shutGroups} onToggleGroup={onToggleGroup} />
         )}
         {layout === 'runway' && (
-          <RunwayLayout data={shown} view={view} today={today()} selectedId={selectedId} onSelect={setSelected} collapsed={collapsed} onToggle={toggle} />
+          <RunwayLayout data={shown} view={view} today={today()} selectedId={selectedId} onSelect={setSelected} collapsed={collapsed} onToggle={toggle}
+            shutGroups={shutGroups} onToggleGroup={onToggleGroup} />
         )}
-        {layout === 'board' && <BoardLayout data={shown} view={view} ctx={ctx} selectedId={selectedId} onSelect={setSelected} onManage={manage} />}
+        {layout === 'board' && (
+          <BoardLayout data={shown} view={view} ctx={ctx} selectedId={selectedId} onSelect={setSelected} onManage={manage}
+            shutGroups={shutGroups} onToggleGroup={onToggleGroup} />
+        )}
         {selectedCat && (
           <ExplainPanel category={selectedCat} data={shown} view={view} ctx={ctx} allocate={allocate}
             onEditNeed={() => setOpen({ kind: 'need', categoryId: selectedCat.id })} />
@@ -85,7 +93,6 @@ export function BudgetPage() {
       </div>
       {open?.kind === 'categories' && <CategoryManager budgetId={shown.budgetId} onClose={() => setOpen(null)} />}
       {needCategory && <NeedDialog budgetId={shown.budgetId} category={needCategory} onClose={() => setOpen(null)} />}
-      {open?.kind === 'pay' && <PayDialog budgetId={shown.budgetId} onClose={() => setOpen(null)} />}
     </div>
   );
 }

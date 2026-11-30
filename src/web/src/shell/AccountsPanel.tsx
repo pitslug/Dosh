@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 import { ACCOUNT_GROUP_LABEL, L } from '../labels';
 import { formatMoney } from '../money';
@@ -10,12 +10,16 @@ import { groupAccounts, type PanelGroup } from './accountGroups';
 
 const neg = (c: number) => (c < 0 ? 'neg' : undefined);
 
-export function AccountsPanel({ activeId, onAdd, onEdit }: { activeId: string | undefined; onAdd: (() => void) | null; onEdit: (id: string) => void }) {
+/** The accounts side panel. `top` sits above the accounts: the budget menu, where the panel is beside the page. */
+export function AccountsPanel({ activeId, top, onAdd, onEdit }: {
+  activeId: string | undefined; top?: ReactNode; onAdd: (() => void) | null; onEdit: (id: string) => void;
+}) {
   const { data: accounts } = useAccounts(useBudgetId());
   const [open, setOpen] = useState<Record<PanelGroup, boolean>>({ cash: true, credit: true, loan: true, tracking: true, closed: false });
 
   return (
     <div className="acct-list">
+      {top}
       <h2>{L.accounts}</h2>
       {groupAccounts(accounts ?? []).map(({ group, accounts: list, totalCents }) => (
         <div key={group}>

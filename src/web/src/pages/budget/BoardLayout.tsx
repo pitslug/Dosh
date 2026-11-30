@@ -5,6 +5,7 @@ import { cadenceText, dueText, type TextContext } from '../../budget/text';
 import { dayText } from '../../dates';
 import { L } from '../../labels';
 import { formatMoney } from '../../money';
+import { GroupTwist, type GroupFolding } from './GroupTwist';
 import { PILL } from './ListLayout';
 import type { BudgetView } from './useBudgetView';
 
@@ -48,21 +49,30 @@ function Tile({ c, view, ctx, selected, onSelect }: { c: BudgetCategory; view: B
 }
 
 /** The Board layout: each group's categories as tiles (brief 9.2). Also the phone layout. `data.groups` has hidden categories taken out. */
-export function BoardLayout({ data, view, ctx, selectedId, onSelect, onManage }: {
+export function BoardLayout({ data, view, ctx, selectedId, onSelect, onManage, shutGroups, onToggleGroup }: GroupFolding & {
   data: BudgetMonth; view: BudgetView; ctx: TextContext; selectedId: string | null; onSelect: (id: string) => void; onManage: () => void;
 }) {
   const groups = data.groups.filter((g) => g.categories.length > 0);
   return (
     <section className="board" aria-label={L.categories}>
-      {groups.map((g) => (
+      {groups.map((g) => {
+        const open = !shutGroups.has(g.id);
         // Headings and tile grids are direct children of the board, as in the mock-up (its CSS keys off h2:first-child).
-        <Fragment key={g.id}>
-          <h2>{g.name}<span>{formatMoney(g.totals.availableCents, true)} {L.available.toLowerCase()}</span></h2>
-          <div className="tiles" role="group" aria-label={g.name}>
-            {g.categories.map((c) => <Tile key={c.id} c={c} view={view} ctx={ctx} selected={selectedId === c.id} onSelect={onSelect} />)}
-          </div>
-        </Fragment>
-      ))}
+        // A collapsed group keeps its heading and total; its tiles are hidden.
+        return (
+          <Fragment key={g.id}>
+            <h2>
+              <span className="gname"><GroupTwist name={g.name} open={open} onToggle={() => onToggleGroup(g.id)} />{g.name}</span>
+              <span>{formatMoney(g.totals.availableCents, true)} {L.available.toLowerCase()}</span>
+            </h2>
+            {open && (
+              <div className="tiles" role="group" aria-label={g.name}>
+                {g.categories.map((c) => <Tile key={c.id} c={c} view={view} ctx={ctx} selected={selectedId === c.id} onSelect={onSelect} />)}
+              </div>
+            )}
+          </Fragment>
+        );
+      })}
       {!groups.length && <p className="emptynote">Nothing to budget yet. Add a group, such as Bills or Living, then the categories money goes to.</p>}
       <div className="btnrow">
         <button type="button" className="btn ghost" onClick={onManage}>{groups.length ? 'Edit categories' : 'Add groups and categories'}</button>

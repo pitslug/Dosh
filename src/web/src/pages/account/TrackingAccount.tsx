@@ -6,6 +6,7 @@ import { today } from '../../clock';
 import { longDate, toIso } from '../../dates';
 import { formatMoney, parseAmountEntry } from '../../money';
 import { keys, useValuations } from '../../queries';
+import { PageBudgetMenu } from '../../shell/BudgetMenu';
 import { useToast } from '../../ui/Toast';
 
 /** A tracking account: its value over time. It is never part of the budget. */
@@ -52,6 +53,7 @@ export function TrackingAccount({ account }: { account: Account }) {
 
   return (
     <div className="col">
+      <PageBudgetMenu />
       <header className="acct-head">
         <div className="titlerow"><div><h1>{account.name}</h1><small>Tracking account. It is never part of the budget.</small></div></div>
         <div className="sum"><div className="fact"><span>Value</span><b>{formatMoney(account.balanceCents)}</b></div></div>

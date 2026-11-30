@@ -4,12 +4,10 @@ import type { ScheduledItem, ScheduledItemRequest } from '../../api/types';
 import { blankScheduleForm, describeSchedule, formFromSchedule, scheduleFromForm, type ScheduleForm } from '../../budget/schedule';
 import { today } from '../../clock';
 import { dayText, toIso } from '../../dates';
-import { L } from '../../labels';
 import { centsToEntry, formatMoney, parseAmountEntry } from '../../money';
 import { useAccounts, useInvalidatePlan, useScheduledItems } from '../../queries';
-import { Dialog } from '../../ui/Dialog';
 import { useToast } from '../../ui/Toast';
-import { Field, ScheduleFields } from './ScheduleFields';
+import { Field, ScheduleFields } from '../budget/ScheduleFields';
 
 function PayForm({ budgetId, item, onDone }: { budgetId: string; item: ScheduledItem | null; onDone: () => void }) {
   const { data: accounts = [] } = useAccounts(budgetId);
@@ -80,8 +78,11 @@ function PayForm({ budgetId, item, onDone }: { budgetId: string; item: Scheduled
   );
 }
 
-/** Income schedules: list, add, edit, delete (brief 6.3). `budgetId` is the budget whose figures are on screen. */
-export function PayDialog({ budgetId, onClose }: { budgetId: string; onClose: () => void }) {
+/**
+ * Income schedules: list, add, edit, delete (brief 6.3), in the Pay section of Budget settings. `budgetId` is the
+ * budget on screen (from the server's list), which every write goes to.
+ */
+export function PayManager({ budgetId }: { budgetId: string }) {
   const { data: items } = useScheduledItems(budgetId);
   const [editing, setEditing] = useState<ScheduledItem | 'new' | null>(null);
   const [confirm, setConfirm] = useState<string | null>(null);
@@ -103,9 +104,7 @@ export function PayDialog({ budgetId, onClose }: { budgetId: string; onClose: ()
   }
 
   return (
-    <Dialog label={L.pay} onClose={onClose}>
-      <h2>{L.pay}</h2>
-      <p className="note">Each income stream with its own schedule. Pay feeds the Now figures, the weeks until pay and the Plan totals.</p>
+    <>
       {!items && <p aria-busy="true">Loading</p>}
       {items && !pays.length && <p className="note">No pay set up yet.</p>}
       {pays.length > 0 && (
@@ -136,11 +135,10 @@ export function PayDialog({ budgetId, onClose }: { budgetId: string; onClose: ()
       {editing ? (
         <PayForm key={editing === 'new' ? 'new' : editing.id} budgetId={budgetId} item={editing === 'new' ? null : editing} onDone={() => setEditing(null)} />
       ) : (
-        <div className="btnrow">
+        <div className="btnrow" style={{ marginTop: 0 }}>
           <button type="button" className="btn blue" onClick={() => setEditing('new')}>Add a pay</button>
-          <button type="button" className="btn ghost" onClick={onClose}>Close</button>
         </div>
       )}
-    </Dialog>
+    </>
   );
 }
