@@ -1013,6 +1013,19 @@ Every setting can also be given as `NAME_FILE` pointing at a file.
 
 OIDC is on when `OIDC_ISSUER` and `OIDC_CLIENT_ID` are both set.
 
+### 6.1 Logs
+
+The container writes its log to standard output, one line per entry: `Dec 01 07:42:11.305 WRN Request refused method=POST path=/api/... status=409 code=import-stopped ms=842 user=<id> trace=<id> area=Requests`. That is the local time (honouring `TZ`) with milliseconds, a three-letter level (`TRC`, `DBG`, `INF`, `WRN`, `ERR`), the message, then named values as `key=value` (quoted when a value has a space), with `area` (the last part of the logger's category) last. An exception adds its type and stack trace on the following indented lines, and inner exceptions after `--->`.
+
+Two settings, each also accepted as `NAME_FILE`:
+
+- `LOG_LEVEL`: `trace`, `debug`, `information` (default), `warning` or `error`. Any other value stops start-up with a message naming the setting. At `information` and above, every `Microsoft.*` and `System.*` category is held at Warning, Entity Framework at Critical and data protection at Error, so the default output is the app's own lines. At `debug` the framework speaks at Information (SQL text included, never its parameter values); at `trace`, at Debug. The framework's "Request starting" line is never shown, at any level, because it carries the query string.
+- `LOG_FORMAT`: `text` (default) or `json`, one JSON object per line with `time`, `level`, `area`, `message`, each named value as a field, and `exception` as `{ type, stackTrace }`.
+
+What is logged: a start-up summary once the app has started (name and version, the database's provider, host, port and name, how many migrations this start applied and the latest, the data directory and whether sign-in keys are kept there, which sign-in methods are on with the single sign-on issuer's host only, the port); one line for each `/api` request refused or failed (method, path, status, problem `code`, duration, user id, and the `traceId` the problem body carries; 401 and 404 at Information, other 4xx at Warning, 5xx at Error, successes at Debug only, `/api/health` never); an unhandled exception once at Error, with the client still answered with a problem-details 500 carrying the same trace id; and events at Information by id and count only: password sign-in succeeded (user id), failed or throttled (client address), sign-out, a person created, disabled, re-enabled, made or no longer admin, given or removed from a budget, a budget created or deleted, and a YNAB import's plans listed, preview and apply (counts of accounts, categories and transactions to create, update and delete), stop or refusal (status and code).
+
+What is never logged, at any level: an exception's message, amounts, payee names, memos, account, category or budget names, import tokens, passwords, client secrets, invite tokens, cookies, request or response bodies, query strings, a database user or password, or the username of a failed sign-in.
+
 ## 7. Container and CI
 
 One image: the API serving the built web client from `wwwroot`. It listens on 8080 as a non-root user and exposes `/api/health`. GitHub Actions builds and tests on every push and pull request, runs the API tests a second time against a Postgres service, and publishes `ghcr.io/<owner>/<repo>` on pushes to `main`.

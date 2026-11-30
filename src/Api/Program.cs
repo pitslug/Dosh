@@ -1,15 +1,17 @@
 using Budgeting.Api.Budgets;
 using Budgeting.Api.Data;
 using Budgeting.Api.Infrastructure;
+using Budgeting.Api.Logging;
 
 var builder = WebApplication.CreateBuilder(args);
 builder.Configuration.AddSecretFiles();
+builder.Logging.AddAppLogging(); // LOG_LEVEL and LOG_FORMAT, docs/SPEC.md 6.1
 
 // The budget a request works in (docs/SPEC.md 4.10). The context reads it for every query, so it is never pooled.
 builder.Services.AddScoped<CurrentBudget>();
 builder.Services.AddDbContext<AppDbContext>((sp, options) =>
     DatabaseSetup.Configure(options, sp.GetRequiredService<IConfiguration>()));
-builder.Services.AddProblemDetails();
+builder.Services.AddProblemDetails(RequestLog.NoteProblems);
 builder.Services.AddAuthentication();
 builder.Services.AddAuthorization();
 builder.Services.ConfigureHttpJsonOptions(o =>
@@ -19,8 +21,13 @@ var features = FeatureDiscovery.FindAll();
 foreach (var feature in features) feature.AddServices(builder.Services, builder.Configuration);
 
 var app = builder.Build();
+LogSettings.Check(app.Configuration);
 
-await DatabaseSetup.InitialiseAsync(app.Services);
+var database = await DatabaseSetup.InitialiseAsync(app.Services);
+StartupSummary.WriteWhenStarted(app, database);
+
+// Outermost, so it sees every status and any exception nothing else handled.
+app.UseRequestLog();
 
 // Bare error statuses (a body that will not bind, an unknown route) still get a problem-details body.
 app.UseStatusCodePages();
