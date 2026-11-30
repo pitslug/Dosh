@@ -23,14 +23,15 @@ export function useRegisterActions(budgetId: Id) {
   const invalidate = useInvalidateMoney();
   const b = api.forBudget(budgetId);
 
-  const run = async <T>(work: () => Promise<T>, message: (r: T) => string) => {
+  /** Runs a write. A refusal is shown in its own words: in the toast, or through `onRefused` where the form shows it. */
+  const run = async <T>(work: () => Promise<T>, message: (r: T) => string, onRefused?: (text: string) => void) => {
     try {
       const r = await work();
       await invalidate(budgetId);
       toast(message(r));
       return r;
     } catch (e) {
-      toast(errorText(e));
+      (onRefused ?? toast)(errorText(e));
       return undefined;
     }
   };
