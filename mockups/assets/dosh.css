@@ -26,6 +26,9 @@ small { color: var(--muted); font-size: 12.5px; }
 /* nav */
 .nav { display: flex; align-items: center; gap: 24px; padding: 10px 20px; background: var(--ink); color: #fff; }
 .brand { font: 700 22px var(--display); text-decoration: none; letter-spacing: -0.02em; }
+/* The wordmark: when the app's name begins with D, the mark stands in for that letter. */
+.wm { display: inline-flex; align-items: baseline; white-space: nowrap; line-height: 1; }
+.wm-d { height: .72em; width: .686em; flex: none; margin-right: .05em; }
 .nav nav { display: flex; gap: 4px; flex-wrap: wrap; flex: 1; }
 .nav nav .right { margin-left: auto; }
 .nav nav a { text-decoration: none; padding: 6px 12px; border-radius: 6px; color: #c9d6d4; }

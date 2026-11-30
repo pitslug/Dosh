@@ -1,3 +1,4 @@
+import { Wordmark } from '../ui/Wordmark';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { useQueryClient } from '@tanstack/react-query';
 import { api, ApiError } from '../api';
@@ -39,7 +40,7 @@ export function Nav() {
 
   return (
     <header className="nav">
-      <Link className="brand" to="/">{config?.appName ?? ''}</Link>
+      <Link className="brand" to="/"><Wordmark name={config?.appName ?? ''} /></Link>
       <nav aria-label="Main">
         <Link to={current ? budgetPath(current.id) : '/budget'} aria-current={active === 'budget' ? 'page' : undefined}>{L.budget}</Link>
         <Link to={current ? budgetPath(current.id, 'accounts') : '/accounts'} aria-current={active === 'accounts' ? 'page' : undefined}>{L.accounts}</Link>

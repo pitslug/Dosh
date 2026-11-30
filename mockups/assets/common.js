@@ -154,10 +154,16 @@ function chooseBudget(id) { try { localStorage.setItem('mock-budget', id); } cat
 function mockViewer() { try { return localStorage.getItem('mock-viewer') === 'member' ? 'member' : 'admin'; } catch (e) { return 'admin'; } }
 function setMockViewer(v) { try { localStorage.setItem('mock-viewer', v); } catch (e) {} }
 
+/* The wordmark. When the name begins with D the mark stands in for that letter; any other name is plain text. */
+function wordmarkHtml(name) {
+  if (!/^d/i.test(name)) return esc(name);
+  return `<span class="wm" aria-label="${esc(name)}"><svg class="wm-d" viewBox="12 11 40 42" aria-hidden="true"><rect x="13" y="12" width="9.5" height="40" rx="4.75" fill="currentColor"/><path d="M30 13.5A18.5 18.5 0 0 1 30 50.5" fill="none" stroke="currentColor" stroke-opacity=".6" stroke-width="9.5"/><path d="M30 13.5A18.5 18.5 0 0 1 44.17 43.89" fill="none" stroke="currentColor" stroke-width="9.5"/><circle cx="31" cy="32" r="5" fill="currentColor"/></svg><span aria-hidden="true">${esc(name.slice(1))}</span></span>`;
+}
+
 /* ---------- shared chrome ---------- */
 function navHtml(active) {
   const links = [['budget.html', 'Budget'], ['register.html', 'Accounts'], ['index.html', 'All mock-ups'], ['settings.html', 'Settings'], ['login.html', 'Sign out']];
-  return `<header class="nav"><a class="brand" href="index.html">${APP_NAME}</a><nav>${links.map(([h, t]) =>
+  return `<header class="nav"><a class="brand" href="index.html">${wordmarkHtml(APP_NAME)}</a><nav>${links.map(([h, t]) =>
     `<a href="${h}"${t === 'Settings' ? ' class="right"' : ''}${t === active ? ' aria-current="page"' : ''}>${t}</a>`).join('')}</nav><span class="fake">Mock-up, invented figures</span></header>`;
 }
 
