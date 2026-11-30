@@ -19,8 +19,13 @@ export function useBudgetGone() {
   const { pathname } = useLocation();
   const here = useRef(pathname);
   here.current = pathname;
+  // Several requests can be refused at once: each budget is handled once, until the page changes.
+  const handled = useRef(new Set<string>());
+  useEffect(() => { handled.current.clear(); }, [pathname]);
 
   useEffect(() => onBudgetGone((budgetId) => {
+    if (handled.current.has(budgetId)) return;
+    handled.current.add(budgetId);
     forgetBudget(budgetId);
     const leaving = budgetIdOf(here.current) === budgetId;
     if (leaving) {

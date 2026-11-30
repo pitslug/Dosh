@@ -134,6 +134,27 @@ describe('the Board layout', () => {
     expect(spy).toHaveBeenCalledWith('2027-01', 'household', 15000, 'month', 'now');
   });
 
+  it('sends a write to the budget named in the figures on screen, not the one in the address', async () => {
+    const api = must(holder.api);
+    // The address says the household; the month that arrives says it belongs to the second budget.
+    const original = home().getBudget.bind(home());
+    const getBudget = vi.spyOn(home(), 'getBudget').mockImplementation(async (m, s, mode) => ({ ...(await original(m, s, mode)), budgetId: 'b-trial' }));
+    const toTrial = vi.spyOn(api.forBudget('b-trial'), 'setAllocation').mockResolvedValue(await original('2026-12', 'month', 'now'));
+    const toHome = vi.spyOn(home(), 'setAllocation');
+    try {
+      open('board');
+      const board = await screen.findByRole('region', { name: 'Categories' });
+      fireEvent.click(within(board).getByText('Household'));
+      fireEvent.click(within(await panel('Household')).getByRole('button', { name: 'Fund to Needed: $50.00' }));
+      await waitFor(() => expect(toTrial).toHaveBeenCalledWith('2026-12', 'household', 15000, 'month', 'now'));
+      expect(toHome).not.toHaveBeenCalled();
+    } finally {
+      getBudget.mockRestore();
+      toTrial.mockRestore();
+      toHome.mockRestore();
+    }
+  });
+
   it('is what a phone shows, whatever layout was chosen, with no layout switch', async () => {
     phone(true);
     open('runway');

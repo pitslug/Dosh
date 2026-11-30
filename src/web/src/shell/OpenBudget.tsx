@@ -1,9 +1,9 @@
 import { useState, type FormEvent } from 'react';
-import { Navigate, useLocation, useNavigate } from 'react-router-dom';
+import { Navigate, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { useQueryClient } from '@tanstack/react-query';
 import { api, errorText } from '../api';
 import type { Budget } from '../api/types';
-import { budgetPath, budgetToOpen, lastBudget, type BudgetPage } from '../budgets/paths';
+import { accountPath, budgetPath, budgetToOpen, lastBudget, type BudgetPage } from '../budgets/paths';
 import { keys, useBudgets, useMe } from '../queries';
 
 /** What a member with no budget is told (SPEC 4.10). */
@@ -12,18 +12,20 @@ export const NO_BUDGET_TEXT = 'You have not been given a budget yet. Ask an admi
 /**
  * `/`, `/budget` and `/accounts` open a budget (SPEC 4.10): the one last opened in this browser if GET /budgets still
  * lists it, otherwise the first by name, keeping any query (such as `?month=`). With no budget at all, a member is
- * told to ask an administrator and an administrator can create one.
+ * told to ask an administrator and an administrator can create one. An old `/accounts/{accountId}` link opens that
+ * account in the chosen budget (or says there is no such account there).
  */
 export function OpenBudget({ page }: { page: BudgetPage }) {
   const me = useMe().data;
   const budgets = useBudgets();
   const { search } = useLocation();
+  const { accountId } = useParams();
 
   if (budgets.error) return <main className="shell top"><p className="pane pad" role="alert">{budgets.error.message}</p></main>;
   // While the list is being read again (after a budget went away, say), wait for it rather than open a stale choice.
   if (!budgets.data || budgets.isFetching || !me) return <main className="shell top" aria-busy="true" />;
   const target = budgetToOpen(budgets.data, lastBudget());
-  if (target) return <Navigate to={budgetPath(target.id, page) + search} replace />;
+  if (target) return <Navigate to={(accountId ? accountPath(target.id, accountId) : budgetPath(target.id, page)) + search} replace />;
   return <NoBudget isAdmin={me.isAdmin} />;
 }
 

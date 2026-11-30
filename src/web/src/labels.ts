@@ -75,6 +75,7 @@ export const ACCOUNT_KIND_OPTIONS = [
   { value: 'property', label: 'Property', section: 'Tracking only' },
   { value: 'super', label: 'Super', section: 'Tracking only' },
   { value: 'investment', label: 'Shares or investments', section: 'Tracking only' },
+  { value: 'other', label: 'Other', section: 'Tracking only' },
 ] as const;
 
 export const LOAN_FREQUENCY_LABEL = { weekly: 'Weekly', fortnightly: 'Fortnightly', monthly: 'Monthly' } as const;

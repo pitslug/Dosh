@@ -203,7 +203,7 @@ function accountsHtml(activeId) {
 /* The add and edit window. form: null, or the account being added or edited. */
 let acctForm = null;
 const KIND_OPTS = [['cash', 'Everyday, savings or offset', 'In the budget'], ['credit', 'Credit card', 'In the budget'], ['loan', 'Home loan or personal loan', 'In the budget'],
-  ['Property', 'Property', 'Tracking only'], ['Super', 'Super', 'Tracking only'], ['Investment', 'Shares or investments', 'Tracking only']];
+  ['Property', 'Property', 'Tracking only'], ['Super', 'Super', 'Tracking only'], ['Investment', 'Shares or investments', 'Tracking only'], ['Other', 'Other', 'Tracking only']];
 const kindOf = a => a.group === 'tracking' ? a.sub : a.group;
 function acctFormHtml() {
   const f = acctForm; if (!f) return '';

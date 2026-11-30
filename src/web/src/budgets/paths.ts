@@ -53,6 +53,23 @@ export function budgetIdOf(pathname: string): string | null {
   try { return decodeURIComponent(m[1]); } catch { return null; }
 }
 
+/**
+ * Before several budgets, the views were kept under `budget-view` and `register-view:{accountId}`. Those keys belong
+ * to no budget: they are removed, not carried over.
+ */
+export function dropUnscopedViewKeys(): void {
+  try {
+    const s = storage();
+    if (!s) return;
+    const old: string[] = [];
+    for (let i = 0; i < s.length; i++) {
+      const k = s.key(i);
+      if (k === 'budget-view' || (k?.startsWith('register-view:') && k.split(':').length === 2)) old.push(k);
+    }
+    for (const k of old) s.removeItem(k);
+  } catch { /* private mode */ }
+}
+
 /** Browser storage keys that hold one budget's view carry its id, so two budgets never share a view. */
 export const budgetViewKey = (budgetId: string): string => `budget-view:${budgetId}`;
 export const registerViewKey = (budgetId: string, accountId: string): string => `register-view:${budgetId}:${accountId}`;

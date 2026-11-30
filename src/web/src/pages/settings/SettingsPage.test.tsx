@@ -17,8 +17,9 @@ const { ToastProvider } = await import('../../ui/Toast');
 const { SettingsPage } = await import('./SettingsPage');
 
 function open(url: string) {
+  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(
-    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+    <QueryClientProvider client={qc}>
       <ToastProvider>
         <MemoryRouter initialEntries={[url]}>
           <Routes>
@@ -29,6 +30,7 @@ function open(url: string) {
       </ToastProvider>
     </QueryClientProvider>,
   );
+  return qc;
 }
 const panel = () => within(document.getElementById('ppanel') as HTMLElement);
 const type = (el: HTMLElement, value: string) => fireEvent.change(el, { target: { value } });
@@ -311,11 +313,33 @@ describe('the Budgets tick list (SPEC 4.10)', () => {
     expect(set).toHaveBeenCalledTimes(1);
   });
 
-  it('says an administrator sees every budget instead of a tick list', async () => {
+  it('says your own panel, as an administrator, sees every budget', async () => {
     open('/settings?section=people');
     await screen.findByRole('button', { name: 'Jordan' });
     expect(await panel().findByText('You see every budget, as an administrator.')).toBeTruthy();
     expect(panel().queryByRole('group', { name: /Budgets .* can use/ })).toBeNull();
+  });
+
+  it('says another administrator sees every budget, with no tick list', async () => {
+    await server.api.updateUser('u2', { isAdmin: true, currentPassword: 'right' });
+    open('/settings?section=people');
+    fireEvent.click(await screen.findByRole('button', { name: 'Jordan' }));
+    expect(await panel().findByText('Sees every budget, as an administrator.')).toBeTruthy();
+    expect(panel().queryByRole('group', { name: 'Budgets Jordan can use' })).toBeNull();
+    expect(panel().queryByRole('button', { name: 'Save budgets' })).toBeNull();
+  });
+
+  it('after you stop being an administrator, reads your budgets again and drops every budget’s cached data', async () => {
+    await server.api.updateUser('u2', { isAdmin: true, currentPassword: 'right' });
+    const qc = open('/settings?section=people');
+    qc.setQueryData(['b', 'b-trial', 'accounts'], []);
+    qc.setQueryData(['b', 'b-home', 'budget', '2026-12', 'month', 'now'], {});
+    await waitFor(() => expect(qc.getQueryData<{ id: string }[]>(['budgets'])?.map((b) => b.id)).toEqual(['b-home', 'b-trial']));
+    fireEvent.click(await panel().findByRole('button', { name: 'Stop being an administrator' }));
+    // Alex, now a member, has been given no budget.
+    await waitFor(() => expect(qc.getQueryData(['budgets'])).toEqual([]));
+    expect(qc.getQueryData(['b', 'b-trial', 'accounts'])).toBeUndefined();
+    expect(qc.getQueryData(['b', 'b-home', 'budget', '2026-12', 'month', 'now'])).toBeUndefined();
   });
 
   it('sends the budgets ticked on the invite form with the invite', async () => {

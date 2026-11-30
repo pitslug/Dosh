@@ -5,7 +5,7 @@ import { api, ApiError } from '../../api';
 import { SIGN_IN_PATH } from '../../api/http';
 import type { AuthConfig, Budget, Id, Invite, InviteWithToken, Me, UpdateUserRequest, UserSummary } from '../../api/types';
 import { now } from '../../clock';
-import { keys, useAuthConfig, useBudgets } from '../../queries';
+import { keys, useAuthConfig, useBudgets, useMe, useOwnBudgetsChanged } from '../../queries';
 import { inviteExpiryLine, inviteLink, isLastAdmin, lastSignedInText, signsInWith, type SettingsSection } from '../../settings/logic';
 import { FreshProof, settingsReturnUrl } from '../../shell/FreshSignIn';
 import { NO_BUDGET_TEXT } from '../../shell/OpenBudget';
@@ -67,6 +67,8 @@ function BudgetsRow({ u }: { u: UserSummary }) {
   const toast = useToast();
   const g = useGuarded();
   const [ticked, setTicked] = useState<Id[]>(u.budgetIds);
+  const myId = useMe().data?.id;
+  const ownBudgetsChanged = useOwnBudgetsChanged();
   if (u.isAdmin) {
     return (
       <Row label="Budgets">
@@ -83,6 +85,8 @@ function BudgetsRow({ u }: { u: UserSummary }) {
       qc.setQueryData<UserSummary[]>(keys.users, (old) => old?.map((x) => (x.id === saved.id ? saved : x)));
       void qc.invalidateQueries({ queryKey: keys.users });
       setTicked(saved.budgetIds);
+      // Your own budgets changed: what you can see changed with them.
+      if (saved.id === myId) void ownBudgetsChanged();
       toast(`${u.displayName}'s budgets saved`);
     });
   }
@@ -152,6 +156,7 @@ export function SelfPanel({ me, users, go }: { me: Me; users: UserSummary[] | un
   const qc = useQueryClient();
   const toast = useToast();
   const afterOwnPassword = useAfterOwnPassword();
+  const ownBudgetsChanged = useOwnBudgetsChanged();
   const name = useGuarded();
   const pw = useGuarded();
   const sso = useGuarded();
@@ -223,6 +228,8 @@ export function SelfPanel({ me, users, go }: { me: Me; users: UserSummary[] | un
       qc.setQueryData<Me>(keys.me, (old) => (old ? { ...old, isAdmin: false } : old));
       for (const key of [keys.users, keys.invites, keys.signInSettings]) qc.removeQueries({ queryKey: key });
       void qc.invalidateQueries({ queryKey: keys.me });
+      // A member sees only the budgets given to them: drop what was read as an administrator.
+      void ownBudgetsChanged();
     });
   }
 
@@ -365,7 +372,7 @@ export function OtherPanel({ u, users }: { u: UserSummary; users: UserSummary[] 
           : <p>Has not connected {label} yet. They do that themselves, here under People, after they next sign in.</p>)}
       </Row>
       <Row label="Administrator">
-        <p>{u.isAdmin ? 'Is an administrator: looks after people and sign-in.' : 'Uses the budget. Cannot change people or sign-in.'}</p>
+        <p>{u.isAdmin ? 'Is an administrator: looks after people and sign-in.' : 'Uses the budgets they have been given. Cannot change people or sign-in.'}</p>
         <div className="btnrow">
           {u.isAdmin
             ? <button type="button" className="btn ghost sm" disabled={g.fresh.busy} onClick={() => void update({ isAdmin: false }, `${u.displayName} is no longer an administrator`)}>Remove administrator</button>
@@ -475,7 +482,7 @@ export function InvitePanel({ inv, token, onRenewed, onCancelled }: {
         )}
       </Row>
       <Row label="Joins as">
-        <p>{inv.isAdmin ? 'An administrator' : 'Someone who uses the budget (not an administrator)'}. They choose {waysIn(ways)} when they open the link.</p>
+        <p>{inv.isAdmin ? 'An administrator' : 'Someone who uses the budgets they are given (not an administrator)'}. They choose {waysIn(ways)} when they open the link.</p>
       </Row>
       <Row label="Budgets">
         <p>{inv.isAdmin ? 'Every budget, as an administrator.' : names ? `${names}.` : 'None yet. Give them budgets from their row once they have joined.'}</p>

@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Outlet, useMatch, useParams } from 'react-router-dom';
-import { rememberBudget } from '../budgets/paths';
+import { dropUnscopedViewKeys, rememberBudget } from '../budgets/paths';
 import { BudgetScope } from '../budgets/scope';
 import { useBudgets } from '../queries';
 import { AccountDialog, type DialogTarget } from './AccountDialog';
@@ -25,7 +25,7 @@ function OneBudget({ budgetId }: { budgetId: string }) {
   const shown = budgets?.find((b) => b.id === budgetId);
   const [dialog, setDialog] = useState<DialogTarget | null>(null);
 
-  useEffect(() => { rememberBudget(budgetId); }, [budgetId]);
+  useEffect(() => { rememberBudget(budgetId); dropUnscopedViewKeys(); }, [budgetId]);
 
   return (
     <BudgetScope.Provider value={budgetId}>

@@ -15,6 +15,7 @@ vi.mock('../api', async (importOriginal) => {
 
 const { createFixtureApi, FIXTURE_BUDGET_ID, FIXTURE_SECOND_BUDGET_ID } = await import('../api/fixtures');
 const { reportBudgetGone } = await import('../api/budgetGone');
+const { ApiError } = await import('../api/api');
 const { App } = await import('../App');
 const { LAST_BUDGET_KEY } = await import('../budgets/paths');
 const { NO_BUDGET_TEXT } = await import('./OpenBudget');
@@ -158,5 +159,101 @@ describe('someone with no budget', () => {
     await waitFor(() => expect(where()).toMatch(/^\/b\/[^/]+\/budget$/));
     expect(create).toHaveBeenCalledWith('Fresh start');
     expect(await within(screen.getByRole('banner')).findByText('Fresh start')).toBeTruthy();
+  });
+});
+
+/** The fixture server, until `state.gone`: then no budget is listed and every budget route answers budget_not_found. */
+function vanishing(base: Api) {
+  const state = { gone: false };
+  const refuse = (budgetId: string) => new Proxy({}, {
+    get: (_t, k) => (k === 'budgetId' ? budgetId : () => {
+      reportBudgetGone(budgetId);
+      return Promise.reject(new ApiError(404, 'There is no such budget, or you do not have access to it.', null, 'budget_not_found'));
+    }),
+  });
+  const api = new Proxy(base, {
+    get: (t, key: string) => {
+      if (state.gone && key === 'listBudgets') return () => Promise.resolve([]);
+      if (state.gone && key === 'forBudget') return refuse;
+      return (t as unknown as Record<string, unknown>)[key];
+    },
+  });
+  return { api, state };
+}
+
+describe('a vanished budget is forgotten', () => {
+  it('leaves a member whose only budget went on the no-budget page, with no budget remembered', async () => {
+    const { api, state } = vanishing(fixtures('member'));
+    server.api = api;
+    const qc = open(`/b/${FIXTURE_BUDGET_ID}/budget`);
+    await screen.findByRole('region', { name: 'Categories' });
+    expect(localStorage.getItem(LAST_BUDGET_KEY)).toBe(FIXTURE_BUDGET_ID);
+    state.gone = true;
+    void qc.invalidateQueries();
+    expect(await screen.findByText(NO_BUDGET_TEXT)).toBeTruthy();
+    expect(where()).toBe('/');
+    expect(localStorage.getItem(LAST_BUDGET_KEY)).toBeNull();
+  });
+
+  it('forgets a budget whose card on Settings is refused, and leaves Settings where it was', async () => {
+    localStorage.setItem(LAST_BUDGET_KEY, FIXTURE_SECOND_BUDGET_ID);
+    const qc = open('/settings?section=budget');
+    await screen.findByRole('article', { name: 'Trying things out' });
+    await server.api.deleteBudget(FIXTURE_SECOND_BUDGET_ID, { confirmName: 'Trying things out', currentPassword: 'right' });
+    void qc.invalidateQueries({ queryKey: keys.b(FIXTURE_SECOND_BUDGET_ID) });
+    await waitFor(() => expect(localStorage.getItem(LAST_BUDGET_KEY)).toBeNull());
+    expect(where()).toBe('/settings?section=budget');
+  });
+});
+
+describe('old addresses and storage', () => {
+  it('opens an old /accounts/{id} bookmark on that account in the opened budget', async () => {
+    // Not the first account, so landing on the accounts list would show another one.
+    open('/accounts/bills?todo=1');
+    await waitFor(() => expect(where()).toBe(`/b/${FIXTURE_BUDGET_ID}/accounts/bills?todo=1`));
+    expect(await screen.findByRole('heading', { name: 'Bills account' })).toBeTruthy();
+  });
+
+  it('removes the unscoped view keys from before several budgets, without carrying them over', async () => {
+    localStorage.setItem('budget-view', JSON.stringify({ layout: 'board' }));
+    localStorage.setItem('register-view:everyday', JSON.stringify({ range: 'year' }));
+    localStorage.setItem(`register-view:${FIXTURE_BUDGET_ID}:everyday`, JSON.stringify({ range: 'month' }));
+    open(`/b/${FIXTURE_BUDGET_ID}/budget`);
+    await screen.findByRole('region', { name: 'Categories' });
+    expect(localStorage.getItem('budget-view')).toBeNull();
+    expect(localStorage.getItem('register-view:everyday')).toBeNull();
+    expect(localStorage.getItem(`register-view:${FIXTURE_BUDGET_ID}:everyday`)).not.toBeNull();
+    // The list layout, not the old key's board: nothing was carried over.
+    expect((await screen.findByRole('region', { name: 'Categories' })).className).not.toBe('board');
+  });
+});
+
+describe('the account dialog', () => {
+  it('does not follow a slow new account into its budget after the person has switched away', async () => {
+    open(`/b/${FIXTURE_BUDGET_ID}/budget`);
+    await screen.findByRole('region', { name: 'Categories' });
+    fireEvent.click(screen.getByRole('button', { name: '+ Add account' }));
+    fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Slow savings' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Add account' }));
+    // Before the server answers, switch budget.
+    fireEvent.click(screen.getByRole('button', { name: 'Budget: Household. Switch budget' }));
+    fireEvent.click(screen.getByRole('link', { name: 'Trying things out' }));
+    await waitFor(async () => expect((await server.api.forBudget(FIXTURE_BUDGET_ID).listAccounts()).some((a) => a.name === 'Slow savings')).toBe(true));
+    await new Promise((r) => setTimeout(r, 150));
+    expect(where()).toBe(`/b/${FIXTURE_SECOND_BUDGET_ID}/budget`);
+  });
+
+  it('opens and saves a tracking account of kind Other', async () => {
+    const created = await server.api.forBudget(FIXTURE_BUDGET_ID).createAccount({ name: 'Car', group: 'tracking', trackingKind: 'other', openingCents: 900000, asAt: '2026-12-01' });
+    expect(created.trackingKind).toBe('other');
+    const update = vi.spyOn(server.api.forBudget(FIXTURE_BUDGET_ID), 'updateAccount');
+    open(`/b/${FIXTURE_BUDGET_ID}/accounts/${created.id}`);
+    fireEvent.click(await screen.findByRole('button', { name: 'Edit Car' }));
+    const kind = screen.getByLabelText('Kind of account') as HTMLSelectElement;
+    expect(kind.value).toBe('other');
+    expect(kind.selectedOptions[0]?.textContent).toBe('Other');
+    fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Family car' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
+    await waitFor(() => expect(update).toHaveBeenCalledWith(created.id, { name: 'Family car', trackingKind: 'other' }));
   });
 });

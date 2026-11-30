@@ -130,7 +130,7 @@ export interface UpdateUserRequest { displayName?: string; isAdmin?: boolean; is
 // ---------- 4.2 Accounts ----------
 
 export type AccountGroup = 'cash' | 'credit' | 'loan' | 'tracking';
-export type TrackingKind = 'property' | 'super' | 'investment';
+export type TrackingKind = 'property' | 'super' | 'investment' | 'other';
 export type LoanFrequency = 'weekly' | 'fortnightly' | 'monthly';
 
 export interface LoanTerms {

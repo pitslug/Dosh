@@ -235,7 +235,7 @@ function otherBody(p) {
   const ssoLine = !ssoLive() ? '' : p.hasOidc ? `<p><span class="ok">Has connected ${esc(label())}.</span></p>`
     : `<p>Has not connected ${esc(label())} yet. They do that themselves, here under People, after they next sign in.</p>`;
   const signin = `<div class="prow"><span class="lbl">Signing in</span><div><p>${signsInWith(p)}.</p>${ssoLine}</div></div>`;
-  const admin = `<div class="prow"><span class="lbl">Administrator</span><div><p>${p.admin ? 'Is an administrator: looks after people and sign-in.' : 'Uses the budget. Cannot change people or sign-in.'}</p>
+  const admin = `<div class="prow"><span class="lbl">Administrator</span><div><p>${p.admin ? 'Is an administrator: looks after people and sign-in.' : 'Uses the budgets they have been given. Cannot change people or sign-in.'}</p>
       <div class="btnrow">${p.admin ? btn('admin-remove', 'Remove administrator', 'ghost sm', id, lastAdmin(p) ? 'disabled' : '') : btn('admin-make', 'Make administrator', 'ghost sm', id)}</div></div></div>`;
   const access = `<div class="prow"><span class="lbl">Access</span><div>${p.off
       ? `<p>Turned off. They cannot sign in until turned back on.</p><div class="btnrow">${btn('turn-on', 'Turn back on', 'ghost sm', id)}</div>`
@@ -257,7 +257,7 @@ function invitedBody(p) {
   return `<div class="prow"><span class="lbl">Invite link</span><div>
       <div class="inline"><input id="link-${id}" aria-label="Invite link for ${esc(p.name)}" value="${esc(p.link)}" readonly data-select="1">${btn('inv-copy', 'Copy link', 'blue sm', id)}</div>
       <small>Works once and expires ${longDay(p.expires)}. Anyone holding it can join as ${esc(p.name)}, so send it only to them.</small></div></div>
-    <div class="prow"><span class="lbl">Joins as</span><div><p>${p.admin ? 'An administrator' : 'Someone who uses the budget (not an administrator)'}. They choose ${waysIn()} when they open the link.</p></div></div>
+    <div class="prow"><span class="lbl">Joins as</span><div><p>${p.admin ? 'An administrator' : 'Someone who uses the budgets they are given (not an administrator)'}. They choose ${waysIn()} when they open the link.</p></div></div>
     <div class="prow"><span class="lbl">Budgets</span><div><p>${p.admin ? 'Every budget, as an administrator.' : p.budgets.length ? budgetNames(p.budgets) + '.' : 'None yet. Give them budgets from their row once they have joined.'}</p>
       <small>Set when the invite was made. A new link keeps them.</small></div></div>
     <div class="prow"><span class="lbl">Invite</span><div><div class="btnrow">${btn('inv-renew', 'Make a new link', 'ghost sm', id)}${btn('inv-cancel', 'Cancel invite', 'ghost sm', id)}${btn('inv-preview', 'See what they see (mock only)', 'ghost sm', id)}</div>
@@ -293,7 +293,7 @@ function peopleSection() {
     <div class="pane ppanel solo" id="ppanel">${personPanel(me())}</div></section>`;
   const panel = S.adding ? addHtml() : personPanel(P(S.sel) || me());
   return `<section aria-labelledby="sec-title"><div class="sechead withbtn"><div><h1 id="sec-title" tabindex="-1">People</h1>
-      <p>Everyone who can sign in to this budget. Select a person, or press Enter on their row, to change how they sign in.</p></div>
+      <p>Everyone who can sign in. Select a person, or press Enter on their row, to change how they sign in.</p></div>
       <button type="button" class="btn ghost" id="add-btn" data-go="add-open">+ Add a person</button></div>
     <div class="pinner"><div class="pane plist"><table aria-label="People"><thead><tr><th>Name</th><th>Role</th><th>Password</th><th>Single sign-on</th><th>Last signed in</th><th>Status</th></tr></thead>
       <tbody>${PEOPLE.map(rowHtml).join('')}</tbody></table></div>
@@ -433,7 +433,7 @@ function landingHtml() {
     const pw = passwordsOn() ? `${fld('lj-name', 'Your name', 'landing.name', 'autocomplete="name"')}${fld('lj-user', 'Choose a username', 'landing.username', 'autocomplete="username"')}
       ${fld('lj-pw', 'Choose a password', 'landing.pw', 'type="password" autocomplete="new-password"', '<small>At least 10 characters.</small>')}${fld('lj-pw2', 'Password again', 'landing.pw2', 'type="password" autocomplete="new-password" data-enter="landing-pw"')}
       <button class="btn blue" data-go="landing-pw">Create my sign-in</button>` : '';
-    body = `<h1>You are invited</h1><p>${esc(inv.by)} has invited you to the household budget${inv.admin ? ' as an administrator' : ''}. Choose how you will sign in.</p>
+    body = `<h1>You are invited</h1><p>${esc(inv.by)} has invited you to the household’s budgets${inv.admin ? ' as an administrator' : ''}. Choose how you will sign in.</p>
       ${L.error ? `<div class="error" role="alert">${esc(L.error)}</div>` : ''}
       ${sso}${sso && pw ? '<div class="or">or set a password</div>' : ''}${pw}
       <p class="note" style="font-size:13px">This link works once and expires ${longDay(inv.expires)}.</p>`;
@@ -556,14 +556,14 @@ const GO = {
   },
   'inv-copy'(id) { copyText(P(id).link, 'link-' + id, 'Invite link'); return false; },
   'inv-cancel'(id) { const p = P(id); PEOPLE = PEOPLE.filter(x => x !== p); toast(`Invite for ${p.name} cancelled. The link no longer works.`); pick(meId()); S.focus = 'pr-' + meId(); },
-  'inv-renew'(id) { needProof('row-' + id, 'A new invite link lets whoever holds it join this budget.', () => { const p = P(id); p.link = SITE + '/join/' + token(); p.made = TODAY; p.expires = addDays(TODAY, INVITE_DAYS); toast('New link made. The old one no longer works.'); }); },
+  'inv-renew'(id) { needProof('row-' + id, 'A new invite link lets whoever holds it join.', () => { const p = P(id); p.link = SITE + '/join/' + token(); p.made = TODAY; p.expires = addDays(TODAY, INVITE_DAYS); toast('New link made. The old one no longer works.'); }); },
   'inv-preview'(id) { S.landing = { id, state: 'open' }; },
 
   'add-open'() { S.adding = {}; S.pending = null; S.edit = {}; S.draft['add-mode'] = 'invite'; S.panelReset = true; S.focus = 'add-name'; },
   'add-cancel'() { S.adding = null; S.pending = null; clearPw(); ['add-name', 'add-admin', 'add-user'].forEach(k => delete S.draft[k]); S.draft['add-budgets'] = []; S.focus = 'add-btn'; },
   'add-invite'() {
     const name = (S.draft['add-name'] || '').trim(); if (!name) { S.focus = 'add-name'; return toast('Give their name'); }
-    needProof('add', `An invite link lets whoever holds it join this budget${S.draft['add-admin'] ? ' as an administrator' : ''}.`, () => {
+    needProof('add', `An invite link lets whoever holds it join${S.draft['add-admin'] ? ' as an administrator' : ''}.`, () => {
       const p = makeInvite(name, !!S.draft['add-admin'], S.draft['add-admin'] ? [] : [...S.draft['add-budgets']]); S.adding = { made: p.id }; S.sel = p.id; ['add-name', 'add-admin'].forEach(k => delete S.draft[k]); S.draft['add-budgets'] = []; S.focus = 'add-link'; toast(`Invite link made for ${name}`);
     });
   },
@@ -571,7 +571,7 @@ const GO = {
     const d = S.draft, name = (d['add-name'] || '').trim(), user = (d['add-user'] || '').trim();
     if (!name || !user) return toast('Give their name and a username');
     if ((d['add-temp'] || '').length < 10) return toast('Use a password of at least 10 characters');
-    needProof('add', `Adding ${name} lets them sign in to this budget.`, () => {
+    needProof('add', `Adding ${name} lets them sign in.`, () => {
       const np = { id: 'p-' + token().slice(0, 6), name, username: user, admin: !!d['add-admin'], hasPassword: true, hasOidc: false, last: 'Never', budgets: [] }; PEOPLE.push(np);
       ['add-name', 'add-admin', 'add-user'].forEach(k => delete d[k]); pick(np.id); S.focus = 'pr-' + np.id; toast(`${name} added. Tell them the password; they change it after signing in.`);
     });
@@ -587,7 +587,7 @@ const GO = {
   'wiz-back'(n) { S.wiz.step = +n; S.wiz.test = null; S.pending = null; S.focus = 'step-' + n; },
   'wiz-test'() { S.wiz.test = runTest(S.wiz.issuer); },
   'wiz-save'() {
-    needProof('wiz-save', 'Switching on single sign-on changes who this budget trusts.', () => {
+    needProof('wiz-save', 'Switching on single sign-on changes who this app trusts.', () => {
       S.wiz.saved = true; S.wiz.secretSaved = !!S.wiz.secret || S.wiz.secretSaved; S.wiz.secret = ''; S.saved = savedOf(S.wiz);
       S.wiz.step = 3; S.focus = 'step-3'; toast('Single sign-on saved and switched on');
     });
@@ -615,7 +615,7 @@ const GO = {
       toast(changed ? 'Saved. Everyone connected through the old provider has been disconnected.' : 'Single sign-on settings saved');
     };
     if (!sensitive) return done();
-    needProof('edit', 'Changing single sign-on changes who this budget trusts.', done);
+    needProof('edit', 'Changing single sign-on changes who this app trusts.', done);
   },
   'sso-retest'() { S.retest = runTest(S.saved.issuer); },
   'off-open'() { S.offPanel = true; S.wiz.understood = false; S.focus = 'sum-understood'; },

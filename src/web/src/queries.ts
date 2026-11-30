@@ -84,6 +84,18 @@ export function useInvalidatePlan() {
   ]);
 }
 
+/**
+ * After the signed-in person's own rights or own budgets change: the budget list is read again and every budget's cached
+ * data is dropped, so nothing they may no longer see stays on screen or in the menu (SPEC 4.10).
+ */
+export function useOwnBudgetsChanged() {
+  const qc = useQueryClient();
+  return () => {
+    qc.removeQueries({ queryKey: ['b'] });
+    return qc.invalidateQueries({ queryKey: keys.budgets });
+  };
+}
+
 /** The browser tab shows the configured app name. */
 export function useDocumentTitle() {
   const { data } = useAuthConfig();

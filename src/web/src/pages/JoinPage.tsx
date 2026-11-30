@@ -160,7 +160,7 @@ function JoinCard() {
     body = (
       <>
         <h1>You are invited</h1>
-        <p>You have been invited to this household budget. Check your name, choose a username, then choose how you will sign in.</p>
+        <p>You have been invited to this household’s budgets. Check your name, choose a username, then choose how you will sign in.</p>
         {problem && <div className="error" role="alert">{problem}</div>}
         <div className="field sm"><label htmlFor="lj-name">Your name</label>
           <input id="lj-name" autoComplete="name" value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} /></div>

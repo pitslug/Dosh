@@ -1,4 +1,4 @@
-import { useState, type FormEvent, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useQueryClient } from '@tanstack/react-query';
 import { api, errorText } from '../api';
@@ -21,7 +21,7 @@ import { useToast } from '../ui/Toast';
 export type DialogTarget = { mode: 'add'; budgetId: string } | { mode: 'edit'; id: string };
 
 type Kind = (typeof ACCOUNT_KIND_OPTIONS)[number]['value'];
-const TRACKING: readonly string[] = ['property', 'super', 'investment'];
+const TRACKING: readonly string[] = ['property', 'super', 'investment', 'other'];
 const groupOf = (k: Kind): AccountGroup => (TRACKING.includes(k) ? 'tracking' : (k as AccountGroup));
 const kindOf = (a: Account): Kind => (a.group === 'tracking' ? a.trackingKind ?? 'property' : a.group);
 
@@ -65,6 +65,9 @@ export function AccountDialog({ target, onClose }: { target: DialogTarget; onClo
   const qc = useQueryClient();
   const toast = useToast();
   const navigate = useNavigate();
+  // A save that answers after the dialog has gone (the person switched budget meanwhile) must not move the page.
+  const mounted = useRef(true);
+  useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
   const set = <K extends keyof Form>(k: K) => (v: Form[K]) => setF((prev) => ({ ...prev, [k]: v }));
 
   if (target.mode === 'edit' && !account) return null;
@@ -89,7 +92,7 @@ export function AccountDialog({ target, onClose }: { target: DialogTarget; onClo
       await Promise.all([qc.invalidateQueries({ queryKey: keys.accounts(a.budgetId) }), qc.invalidateQueries({ queryKey: keys.categories(a.budgetId) }), qc.invalidateQueries({ queryKey: keys.budgetAll(a.budgetId) })]);
       toast(done(a));
       onClose();
-      if (isNew) navigate(accountPath(a.budgetId, a.id));
+      if (isNew && mounted.current) navigate(accountPath(a.budgetId, a.id));
     } catch (e) {
       toast(errorText(e));
     } finally {
