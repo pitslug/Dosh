@@ -18,7 +18,6 @@ Open items found during the build that were not fixed in the slice that found th
 - Shared API helpers (`ApiProblem`, `ApiErrorFilter`, `PatchBody`, `CentsText`) live in `src/Api/Accounts`; move them to `src/Api/Infrastructure`.
 - Database atomicity of an ingest batch relies on a single `SaveChanges` and has no failure-injection test. `tests/Api.Tests/Ingest`.
 - Deployment note: if the app ever listens on a Unix socket, the forwarded-headers middleware trusts the first hop; only safe behind a proxy that appends the client address. `src/Api/Auth/ForwardedHeadersSetup.cs`.
-- Two reconciles submitted at once both add a balancing transaction. Add a concurrency token on the account or re-check in a serialisable transaction. `src/Api/Accounts/Reconciler.cs:16`.
 - Payment category groups are found by name; renaming "Credit card payments" makes the next card create a duplicate group. Mark them with a system kind. `src/Api/Categories/CategoryRules.cs:72`.
 - Creating a bill does not link transactions that already exist; offer to link recent matching ones. `src/Api/Scheduled`.
 - Occurrence matching ignores amounts, so two bills in one category can be linked the wrong way round. `src/Api/Scheduled/OccurrenceMatcher.cs`.
@@ -29,7 +28,6 @@ Open items found during the build that were not fixed in the slice that found th
 - No database unique index on (scheduled item, occurrence date), so two concurrent requests could both settle one occurrence. `src/Api/Scheduled`.
 - An empty budget reports "Funded ahead 104 weeks" (the cap); show a dash when no category has a need. `src/web`, `src/Engine/Needs/FundedAhead.cs`.
 - The Fund underfunded button's accessible name is its tooltip text, not its label. `src/web/src/pages/budget`.
-- Splits can be displayed but not created in the web client. `src/web/src/pages/account`.
 - No endpoint deletes a category group, and none lists transactions needing a category across accounts (the client reads every register). `src/Api/Categories`, `src/Api/Transactions`.
 - `docs/SPEC.md` 4.3 table predates the built shapes for settings, groups, categories and `need`; 4.8 and 4.9 are correct. Tidy the table.
 - Switching a category between a plain need and a bill is two calls from the client; if the second fails the first has already removed the old one. Add one server call that replaces a category's need atomically. `src/web/src/pages/budget/NeedDialog.tsx:58`, `src/Api/Categories`.
@@ -84,3 +82,9 @@ Open items found during the build that were not fixed in the slice that found th
 - `IsUndone` cannot see an undo and a redo that both finish inside another undo of the same allocation step; Postgres's serialisable transaction catches that, sqlite cannot interleave it.
 - Undo by hand not yet tried for a reconcile, or at phone width against the real server.
 - Step 5 refuses undoing a change on an account closed since; a hand tick on a transfer whose other account closed is allowed, undo of it is too (context rows are exempt), but this pair has no test.
+
+## Updating and versions (owner, 1 December 2026)
+- Take a database snapshot automatically before a new version applies a migration, so a one-click update is safe without a manual backup first.
+- Show the running version at the bottom of the side panel. The build already carries its version for the start-up log line.
+- An in-app "update available" notice for admins. Build just before the image goes public: a private image cannot be checked without a stored token. No update button inside the app: replacing its own container would need Docker access.
+- A bulk action still runs bill matching and payee memory one row at a time; setting a category on thousands of rows is slow. `src/Api/Transactions/TransactionWriter.cs`.

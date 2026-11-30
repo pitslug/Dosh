@@ -224,6 +224,12 @@ public sealed class TransactionWriter(AppDbContext db, PayeeDirectory payees, Oc
         var wanted = ids.Distinct().ToList();
         var rows = await db.Set<Transaction>().Where(t => t.SplitParentId == null && wanted.Contains(t.Id)).ToListAsync();
         if (category is not null) await RequireUsableOnEveryRowAsync(category, rows);
+
+        // Every split line of every wanted row in one query: a query per row made an action on thousands of rows
+        // take minutes. Sorted in memory, since sqlite cannot sort DateTimeOffset in SQL.
+        var linesByParent = (await db.Set<Transaction>()
+                .Where(t => t.SplitParentId != null && wanted.Contains(t.SplitParentId.Value)).ToListAsync())
+            .OrderBy(t => t.CreatedAt).ToLookup(t => t.SplitParentId!.Value);
         int changed = 0, skippedReconciled = 0, skippedNoCategory = 0;
         var removed = new HashSet<Guid>();
 
@@ -236,7 +242,7 @@ public sealed class TransactionWriter(AppDbContext db, PayeeDirectory payees, Oc
                 continue;
             }
 
-            var children = await SplitLinesOfAsync(row.Id);
+            var children = linesByParent[row.Id].ToList();
             switch (action)
             {
                 case BulkAction.Clear:
