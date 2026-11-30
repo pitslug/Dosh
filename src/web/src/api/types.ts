@@ -451,6 +451,12 @@ export interface BudgetPay { scheduledItemId: Id; name: string; amountCents: Cen
 
 export interface WeeksToPay { name: string; date: IsoDate; weeks: number }
 
+/**
+ * One occurrence in the Board's coming-up strip, from the server: every pay and unpaid bill from today to 21 days
+ * ahead, overdue bills first, by date then name. Money in is positive, money out negative.
+ */
+export interface ComingUpEntry { kind: 'pay' | 'bill'; scheduledItemId: Id; categoryId: Id | null; name: string; date: IsoDate; amountCents: Cents }
+
 export interface BudgetMonth {
   /** The budget these figures are for (SPEC 4.10): writes from the page go to it, never to the budget in the address. */
   budgetId: Id;
@@ -472,6 +478,7 @@ export interface BudgetMonth {
   weekCountWeekday: Weekday;
   weeksToPay: WeeksToPay | null;
   pays: BudgetPay[];
+  comingUp: ComingUpEntry[];
   groups: BudgetGroup[];
 }
 
@@ -483,9 +490,13 @@ export interface FundUnderfundedResult {
   month: BudgetMonth;
 }
 
+export interface RunwayPay { scheduledItemId: Id; name: string; amountCents: Cents }
+
 export interface Runway {
-  periods: { start: IsoDate; end: IsoDate; label: string; payCents: Cents }[];
-  rows: { categoryId: Id; name: string; availableCents: Cents; cells: { neededCents: Cents; funded: boolean; hasBill: boolean }[] }[];
+  /** `pays` are the pays landing in the period, by first date then name; `payCents` is their total. */
+  periods: { start: IsoDate; end: IsoDate; label: string; payCents: Cents; pays: RunwayPay[] }[];
+  /** A row with `isParent` is a category with line items: its cells are the server's sums of its line items' rows. */
+  rows: { categoryId: Id; name: string; availableCents: Cents; isParent: boolean; cells: { neededCents: Cents; funded: boolean; hasBill: boolean }[] }[];
   fundedUntil: IsoDate;
 }
 

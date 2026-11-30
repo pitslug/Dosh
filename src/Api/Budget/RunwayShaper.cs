@@ -1,4 +1,5 @@
 using System.Globalization;
+using Budgeting.Api.Categories;
 using Budgeting.Api.Scheduled;
 using Budgeting.Engine;
 using Budgeting.Engine.Needs;
@@ -7,8 +8,9 @@ namespace Budgeting.Api.Budget;
 
 /// <summary>
 /// The runway of SPEC 4.6: periods from the current one forward (8 weeks, 6 fortnights, 6 months, or 12 months
-/// for the year scale), pay per period, and per leaf category with a need the Now need in each period, whether a
-/// bill falls in it, and whether the category's available balance covers its need up to the end of that period.
+/// for the year scale), pay per period (each pay named), and per visible leaf category with a need the Now need in
+/// each period, whether a bill falls in it, and whether the category's available balance covers its need up to the
+/// end of that period. A category with line items that have rows gets a row of their sums just before them.
 /// </summary>
 public static class RunwayShaper
 {
@@ -19,12 +21,15 @@ public static class RunwayShaper
         var reference = c.Month == s.CurrentMonth ? s.Today : c.Month.First;
         var periods = Periods(scale, reference);
 
-        var runwayPeriods = periods.Select(p => new RunwayPeriod(p.Start, p.End, Label(scale, p), PayIn(s, p))).ToList();
-
-        var rows = new List<RunwayRow>();
-        foreach (var (leaf, hidden) in BudgetOrder.Leaves(s))
+        var runwayPeriods = periods.Select(p =>
         {
-            if (hidden || c.Needs.GetValueOrDefault(leaf.Id) is not { } need) continue;
+            var pays = PaysIn(s, p);
+            return new RunwayPeriod(p.Start, p.End, Label(scale, p), pays.Sum(x => x.AmountCents), pays);
+        }).ToList();
+
+        RunwayRow? LeafRow(Category leaf)
+        {
+            if (c.Needs.GetValueOrDefault(leaf.Id) is not { } need) return null;
             var available = c.Row(leaf.Id).Available;
             var bill = s.BillByCategory.GetValueOrDefault(leaf.Id);
             var cumulative = Money.Zero;
@@ -37,10 +42,40 @@ public static class RunwayShaper
                 cumulative += needed;
                 cells.Add(new RunwayCell(needed.Cents, cumulative <= available.ClampToZero(), bill is not null && FallsIn(bill, p)));
             }
-            rows.Add(new RunwayRow(leaf.Id, leaf.Name, available.Cents, cells));
+            return new RunwayRow(leaf.Id, leaf.Name, available.Cents, cells, false);
+        }
+
+        // Display order; hidden categories, and line items under a hidden category, have no row.
+        var rows = new List<RunwayRow>();
+        foreach (var top in BudgetOrder.Groups(s).SelectMany(g => BudgetOrder.TopLevel(s, g.Id)).Where(t => !t.IsHidden))
+        {
+            if (s.IsLeaf(top.Id))
+            {
+                if (LeafRow(top) is { } row) rows.Add(row);
+                continue;
+            }
+            var itemRows = BudgetOrder.Items(s, top.Id).Where(i => !i.IsHidden).Select(LeafRow).OfType<RunwayRow>().ToList();
+            if (itemRows.Count == 0) continue;
+            var parentAvailable = BudgetOrder.Items(s, top.Id).Sum(i => c.Row(i.Id).Available.Cents);
+            rows.Add(new RunwayRow(top.Id, top.Name, parentAvailable, ParentCells(itemRows, periods.Count), true));
+            rows.AddRange(itemRows);
         }
         return new RunwayView(runwayPeriods, rows, c.OverallFundedAhead.CoveredThrough);
     }
+
+    /// <summary>
+    /// A parent's cells from its line items' rows: what is needed added up, funded only when every line item's cell
+    /// that needs money is funded, and a bill if any line item has one.
+    /// </summary>
+    private static List<RunwayCell> ParentCells(IReadOnlyList<RunwayRow> items, int count) =>
+        Enumerable.Range(0, count).Select(i =>
+        {
+            var cells = items.Select(r => r.Cells[i]).ToList();
+            return new RunwayCell(
+                cells.Sum(x => x.NeededCents),
+                cells.Where(x => x.NeededCents > 0).All(x => x.Funded),
+                cells.Any(x => x.HasBill));
+        }).ToList();
 
     private static List<DatePeriod> Periods(Scale scale, DateOnly reference)
     {
@@ -60,13 +95,25 @@ public static class RunwayShaper
         ? p.Start.ToString("MMM yyyy", CultureInfo.InvariantCulture)
         : p.Start.ToString("d MMM", CultureInfo.InvariantCulture);
 
-    /// <summary>Every active pay's amount times its occurrences in the period, counting none before the pay starts.</summary>
-    private static long PayIn(BudgetSnapshot s, DatePeriod period) => s.ActivePays.Sum(pay =>
+    /// <summary>
+    /// Each active pay landing in the period, with its amount times its occurrences there (none counted before the pay
+    /// starts), ordered by its first date in the period, then name.
+    /// </summary>
+    private static List<RunwayPay> PaysIn(BudgetSnapshot s, DatePeriod period)
     {
-        var from = ScheduledRules.ClipToStart(pay, period.Start);
-        if (from > period.End) return 0;
-        return new Pay(Money.FromCents(pay.AmountCents), ScheduleMapping.ToEngine(pay)).NowForPeriod(new DatePeriod(from, period.End)).Cents;
-    });
+        var landing = new List<(DateOnly First, RunwayPay Pay)>();
+        foreach (var pay in s.ActivePays)
+        {
+            var from = ScheduledRules.ClipToStart(pay, period.Start);
+            if (from > period.End) continue;
+            var schedule = ScheduleMapping.ToEngine(pay);
+            var dates = schedule.Occurrences(from, period.End).ToList();
+            if (dates.Count == 0) continue;
+            var amount = new Pay(Money.FromCents(pay.AmountCents), schedule).NowForPeriod(new DatePeriod(from, period.End)).Cents;
+            landing.Add((dates[0], new RunwayPay(pay.Id, pay.Name, amount)));
+        }
+        return landing.OrderBy(x => x.First).ThenBy(x => x.Pay.Name, StringComparer.OrdinalIgnoreCase).Select(x => x.Pay).ToList();
+    }
 
     private static bool FallsIn(ScheduledItem bill, DatePeriod period)
     {

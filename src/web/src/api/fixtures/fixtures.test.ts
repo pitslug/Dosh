@@ -299,6 +299,43 @@ describe('fixture runway', () => {
     expect(r.rows.some((x) => x.categoryId === 'cardpay')).toBe(false);
   });
 
+  it('names the pays in each period, by first date, and totals them in payCents, like the server', async () => {
+    const r = await home().getRunway('2026-12', 'week');
+    expect(r.periods.map((p) => p.pays.map((x) => x.name))).toEqual([[], ['Jordan'], [], ['Alex', 'Jordan'], [], ['Jordan'], [], ['Jordan']]);
+    for (const p of r.periods) expect(p.payCents).toBe(p.pays.reduce((t, x) => t + x.amountCents, 0));
+  });
+
+  it('sends a row for a category with line items, just before them, adding up their cells like the server', async () => {
+    for (const scale of ['week', 'fortnight', 'month', 'year'] as const) {
+      const r = await home().getRunway('2026-12', scale);
+      const at = r.rows.findIndex((x) => x.categoryId === 'utilities');
+      const parent = must(r.rows[at]);
+      expect(parent.isParent).toBe(true);
+      const items = r.rows.slice(at + 1, at + 5);
+      expect(items.map((x) => x.categoryId)).toEqual(['power', 'gas', 'water', 'internet']);
+      expect(items.every((x) => !x.isParent)).toBe(true);
+      parent.cells.forEach((cell, i) => {
+        const these = items.map((x) => must(x.cells[i]));
+        expect(cell.neededCents).toBe(these.reduce((t, c) => t + c.neededCents, 0));
+        expect(cell.hasBill).toBe(these.some((c) => c.hasBill));
+        expect(cell.funded).toBe(these.filter((c) => c.neededCents > 0).every((c) => c.funded));
+      });
+    }
+  });
+
+  it('lists every pay and unpaid bill occurrence from today to 21 days ahead on the budget month, like the server', async () => {
+    const m = await home().getBudget('2026-12', 'month', 'now');
+    expect(m.comingUp.map((e) => [e.date, e.kind, e.name, e.amountCents])).toEqual([
+      ['2026-12-14', 'bill', 'Reelhouse', -2299],
+      ['2026-12-17', 'pay', 'Jordan', 245000],
+      ['2026-12-18', 'bill', 'Wattle Broadband', -8900],
+      ['2026-12-22', 'bill', 'Evergas', -16000],
+      ['2026-12-28', 'bill', 'Home and car insurance', -18600],
+      ['2026-12-30', 'pay', 'Alex', 790000],
+      ['2026-12-31', 'pay', 'Jordan', 245000],
+    ]);
+  });
+
   it('labels month columns like the server', async () => {
     const r = await home().getRunway('2026-12', 'year');
     expect(r.periods).toHaveLength(12);

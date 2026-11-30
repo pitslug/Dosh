@@ -1,3 +1,5 @@
+using System.Text.Json;
+
 namespace Budgeting.Api.Tests.Budget;
 
 public class RunwayTests
@@ -59,5 +61,105 @@ public class RunwayTests
         Assert.False(internetCells[2].GetProperty("funded").GetBoolean());
         // Pool 1,000.00 (250.00 set aside + 750.00 unallocated) covers 8 whole weeks of groceries and two internet bills.
         Assert.Equal("2027-01-24", runway.Str("fundedUntil"));
+    }
+
+    private static List<JsonElement> Cells(JsonElement row) => row.GetProperty("cells").EnumerateArray().ToList();
+
+    private static JsonElement RowOf(JsonElement runway, Guid id) =>
+        runway.GetProperty("rows").EnumerateArray().Single(r => r.GetProperty("categoryId").GetGuid() == id);
+
+    [Fact]
+    public async Task A_category_with_line_items_has_a_row_whose_cells_add_up_its_line_items_at_every_scale()
+    {
+        using var app = new FixedDateApp("2026-11-30");
+        var cash = await app.Api.CreateAccount("Everyday", openingCents: 100000, asAt: "2026-11-01");
+        var group = await app.Api.CreateGroup("Home");
+        var household = await app.Api.CreateCategory(group, "Household");
+        var cleaning = await app.Api.CreateCategory(group, "Cleaning", parentId: household);
+        var internet = await app.Api.CreateCategory(group, "Internet", parentId: household);
+        var spare = await app.Api.CreateCategory(group, "Spare", parentId: household);
+        await app.SetNeed(cleaning, "weekly", 10000);
+        await app.MonthlyBill("Internet", internet, 8900, 18, "2026-12-01", cash);
+        await app.Allocate("2026-11", cleaning, 80000);
+
+        foreach (var scale in new[] { "week", "fortnight", "month", "year" })
+        {
+            var runway = await app.Api.Get($"/api/budget/2026-11/runway?scale={scale}");
+            var parent = RowOf(runway, household);
+            Assert.True(parent.GetProperty("isParent").GetBoolean());
+            Assert.Equal("Household", parent.Str("name"));
+            Assert.Equal(80000, parent.Cents("availableCents"));
+            var items = new[] { Cells(RowOf(runway, cleaning)), Cells(RowOf(runway, internet)) };
+            var cells = Cells(parent);
+            Assert.Equal(runway.GetProperty("periods").GetArrayLength(), cells.Count);
+            for (var i = 0; i < cells.Count; i++)
+            {
+                Assert.Equal(items.Sum(c => c[i].Cents("neededCents")), cells[i].Cents("neededCents"));
+                Assert.Equal(items.Any(c => c[i].GetProperty("hasBill").GetBoolean()), cells[i].GetProperty("hasBill").GetBoolean());
+            }
+            // A line item with no need has no row, and adds nothing.
+            Assert.DoesNotContain(runway.GetProperty("rows").EnumerateArray(), r => r.GetProperty("categoryId").GetGuid() == spare);
+            Assert.False(RowOf(runway, cleaning).GetProperty("isParent").GetBoolean());
+        }
+
+        var weeks = await app.Api.Get("/api/budget/2026-11/runway?scale=week");
+        var ids = weeks.GetProperty("rows").EnumerateArray().Select(r => r.GetProperty("categoryId").GetGuid()).ToList();
+        Assert.Equal([household, cleaning, internet], ids);
+        // Cleaning is covered for all eight weeks. Internet (nothing set aside) is short from its bill in week three,
+        // so its later empty weeks are not funded either; the parent counts only cells that need money.
+        Assert.All(Cells(RowOf(weeks, cleaning)), c => Assert.True(c.GetProperty("funded").GetBoolean()));
+        Assert.Equal([true, true, false, false, false, false, false, false], Cells(RowOf(weeks, internet)).Select(c => c.GetProperty("funded").GetBoolean()));
+        Assert.Equal([true, true, false, true, true, true, true, false], Cells(RowOf(weeks, household)).Select(c => c.GetProperty("funded").GetBoolean()));
+        Assert.Equal([10000L, 10000, 18900, 10000, 10000, 10000, 10000, 18900], Cells(RowOf(weeks, household)).Select(c => c.Cents("neededCents")));
+    }
+
+    [Fact]
+    public async Task A_category_whose_line_items_have_no_need_or_are_hidden_has_no_row()
+    {
+        using var app = new FixedDateApp("2026-11-30");
+        var group = await app.Api.CreateGroup("Fun");
+        var hobbies = await app.Api.CreateCategory(group, "Hobbies");
+        await app.Api.CreateCategory(group, "Paint", parentId: hobbies);
+        var music = await app.Api.CreateCategory(group, "Music", parentId: hobbies);
+        await app.SetNeed(music, "weekly", 2000);
+        await app.Api.Ok(app.Api.Patch($"/api/categories/{music}", new { isHidden = true }));
+
+        var runway = await app.Api.Get("/api/budget/2026-11/runway?scale=week");
+
+        Assert.Empty(runway.GetProperty("rows").EnumerateArray());
+    }
+
+    [Fact]
+    public async Task Each_period_names_the_pays_landing_in_it_with_their_amounts_and_payCents_is_their_total()
+    {
+        using var app = new FixedDateApp("2026-11-30");
+        var cash = await app.Api.CreateAccount("Everyday", asAt: "2026-11-01");
+        var jordan = (await app.CreateScheduled(new
+        {
+            kind = "pay", name = "Jordan", amountCents = 245000, accountId = cash, startDate = "2026-11-01",
+            schedule = new { pattern = "everyNWeeks", anchor = "2026-12-03", everyN = 2 },
+        })).Id();
+        var alex = (await app.CreateScheduled(new
+        {
+            kind = "pay", name = "Alex", amountCents = 790000, accountId = cash, startDate = "2026-11-01",
+            schedule = new { pattern = "monthlyOnDay", dayOfMonth = 18 },
+        })).Id();
+
+        var weeks = (await app.Api.Get("/api/budget/2026-11/runway?scale=week")).GetProperty("periods").EnumerateArray().ToList();
+        static List<(string, long)> Pays(JsonElement p) =>
+            p.GetProperty("pays").EnumerateArray().Select(x => (x.Str("name")!, x.Cents("amountCents"))).ToList();
+
+        Assert.Equal([("Jordan", 245000L)], Pays(weeks[0]));
+        Assert.Empty(Pays(weeks[1]));
+        // 14 to 20 December: Jordan on the 17th, then Alex on the 18th.
+        Assert.Equal([("Jordan", 245000L), ("Alex", 790000L)], Pays(weeks[2]));
+        Assert.Equal(jordan, weeks[2].GetProperty("pays")[0].GetProperty("scheduledItemId").GetGuid());
+        Assert.Equal(alex, weeks[2].GetProperty("pays")[1].GetProperty("scheduledItemId").GetGuid());
+        Assert.All(weeks, p => Assert.Equal(p.GetProperty("pays").EnumerateArray().Sum(x => x.Cents("amountCents")), p.Cents("payCents")));
+
+        var months = (await app.Api.Get("/api/budget/2026-11/runway?scale=month")).GetProperty("periods").EnumerateArray().ToList();
+        // December: Jordan on the 3rd, 17th and 31st, Alex on the 18th.
+        Assert.Equal([("Jordan", 3 * 245000L), ("Alex", 790000L)], Pays(months[1]));
+        Assert.Equal(3 * 245000L + 790000, months[1].Cents("payCents"));
     }
 }

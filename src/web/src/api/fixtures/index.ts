@@ -5,7 +5,7 @@
 import { ApiError, BUDGET_NOT_FOUND, type Api, type BudgetApi } from '../api';
 import type {
   Account, AuthConfig, Budget, FreshSignIn, SignInSettings, SignInSettingsUpdate, BudgetCategory, BudgetGroup, BudgetMonth, CategoryGroup, CategoryItem, CategorySummary, Figures, Funding, Mode,
-  Need, Payee, PayeeDetail, PayeeOtherName, Priority, ProblemDetails, Runway, Scale, ScheduledItem, Transaction, UserSummary, Valuation, Invite, Me,
+  ComingUpEntry, Need, Payee, PayeeDetail, PayeeOtherName, Priority, ProblemDetails, Runway, Scale, ScheduledItem, Transaction, UserSummary, Valuation, Invite, Me,
 } from '../types';
 import { fixtureYnabImport } from './ynabImport';
 import { orderRegister } from '../../register/logic';
@@ -538,6 +538,7 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
         weeksInMonth: FIXTURE_WEEKS_IN_MONTH, weekCountWeekday: weekday(),
         weeksToPay: main?.nextDate ? { name: main.name, date: main.nextDate, weeks: countWeekday(parseIso(FIXTURE_TODAY), parseIso(main.nextDate), weekday()) } : null,
         pays,
+        comingUp: comingUp(),
         groups: bgroups,
       };
     };
@@ -559,6 +560,21 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
       }
       return out;
     };
+    /**
+     * Like the server: every active pay from today and every unpaid occurrence of a bill in a visible category (the
+     * seed's next due dates are the first unpaid ones) up to 21 days ahead, by date, then name, then a pay first.
+     */
+    const comingUp = (): ComingUpEntry[] => {
+      const today = FIXTURE_TODAY, until = toIso(addDays(parseIso(FIXTURE_TODAY), 21));
+      return scheduled.filter((s) => s.isActive && !(s.kind === 'bill' && s.categoryId && hidden.has(s.categoryId)))
+        .flatMap((s) => occurrences(s).map(toIso)
+          .filter((d) => (s.kind === 'bill' || d >= today) && d <= until)
+          .map((date): ComingUpEntry => ({
+            kind: s.kind, scheduledItemId: s.id, categoryId: s.kind === 'bill' ? s.categoryId : null, name: s.name, date,
+            amountCents: s.kind === 'bill' ? -s.amountCents : s.amountCents,
+          })))
+        .sort((a, b) => a.date.localeCompare(b.date) || a.name.localeCompare(b.name, undefined, { sensitivity: 'accent' }) || (a.kind === 'pay' ? -1 : b.kind === 'pay' ? 1 : 0));
+    };
     const runway = (month: string, scale: Scale): Runway => {
       const reference = month === FIXTURE_MONTH ? parseIso(FIXTURE_TODAY) : parseIso(month + '-01');
       const spans: { start: Date; end: Date }[] = [];
@@ -572,14 +588,23 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
       }
       const count = (dates: Date[], p: { start: Date; end: Date }) => dates.filter((d) => d >= p.start && d <= p.end).length;
       const payDates = scheduled.filter((s) => s.kind === 'pay' && s.isActive).map((s) => ({ s, dates: occurrences(s) }));
-      const periods = spans.map((p) => ({
-        start: toIso(p.start), end: toIso(p.end),
-        label: scale === 'month' || scale === 'year' ? `${shortDate(p.start).split(' ')[1] ?? ''} ${p.start.getFullYear()}` : shortDate(p.start),
-        payCents: payDates.reduce((t, { s, dates }) => t + s.amountCents * count(dates, p), 0),
-      }));
+      const periods = spans.map((p) => {
+        // Like the server: each pay landing in the period, by its first date there, then name; payCents is their total.
+        const pays = payDates.flatMap(({ s, dates }) => {
+          const here = dates.filter((d) => d >= p.start && d <= p.end);
+          return here[0] ? [{ first: toIso(here[0]), pay: { scheduledItemId: s.id, name: s.name, amountCents: s.amountCents * here.length } }] : [];
+        }).sort((a, b) => a.first.localeCompare(b.first) || a.pay.name.localeCompare(b.pay.name)).map((x) => x.pay);
+        return {
+          start: toIso(p.start), end: toIso(p.end),
+          label: scale === 'month' || scale === 'year' ? `${shortDate(p.start).split(' ')[1] ?? ''} ${p.start.getFullYear()}` : shortDate(p.start),
+          payCents: pays.reduce((t, x) => t + x.amountCents, 0),
+          pays,
+        };
+      });
       const rows: Runway['rows'] = [];
       for (const g of groups) for (const c of g.categories) {
         if (hidden.has(c.id)) continue;
+        const first = rows.length;
         for (const l of c.items ?? (c.leaf ? [c.leaf] : [])) {
           if (hidden.has(l.id) || !needOf(l)) continue;
           const bill = billOf(l);
@@ -597,7 +622,23 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
             cumulative += needed;
             return { neededCents: needed, funded: cumulative <= Math.max(0, l.available), hasBill: dues.some((d) => d >= p.start && d <= p.end) };
           });
-          rows.push({ categoryId: l.id, name: l.name, availableCents: l.available, cells });
+          rows.push({ categoryId: l.id, name: l.name, availableCents: l.available, isParent: false, cells });
+        }
+        // Like the server: a category with line items that have rows gets a row of their sums, just before them.
+        const items = rows.slice(first);
+        if (c.items && items.length) {
+          rows.splice(first, 0, {
+            categoryId: c.id, name: c.name, isParent: true,
+            availableCents: c.items.reduce((t, l) => t + l.available, 0),
+            cells: spans.map((_, i) => {
+              const these = items.map((r) => r.cells[i] ?? { neededCents: 0, funded: true, hasBill: false });
+              return {
+                neededCents: these.reduce((t, x) => t + x.neededCents, 0),
+                funded: these.filter((x) => x.neededCents > 0).every((x) => x.funded),
+                hasBill: these.some((x) => x.hasBill),
+              };
+            }),
+          });
         }
       }
       return { periods, rows, fundedUntil: toIso(addDays(parseIso(FIXTURE_TODAY), FIXTURE_FUNDED_WEEKS * 7)) };

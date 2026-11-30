@@ -1,21 +1,21 @@
 import { Fragment } from 'react';
 import type { BudgetCategory, BudgetMonth } from '../../api/types';
-import { comingUp, meterPercent } from '../../budget/layouts';
+import { comingEvents, meterPercent } from '../../budget/layouts';
 import { cadenceText, dueText, type TextContext } from '../../budget/text';
 import { dayText } from '../../dates';
-import { L } from '../../labels';
+import { COMING_UP_TITLE, L } from '../../labels';
 import { formatMoney } from '../../money';
 import { EmptyCategories } from './EmptyCategories';
 import { GroupTwist, type GroupFolding } from './GroupTwist';
 import { PILL } from './ListLayout';
 import type { BudgetView } from './useBudgetView';
 
-/** The strip of pays and bills in the next three weeks, above the Board's tiles. Dates are the server's. */
-export function ComingUp({ data, today }: { data: BudgetMonth; today: Date }) {
-  const events = comingUp(data.groups, data.pays, today);
+/** The strip of pays and bills in the next three weeks, above the Board's tiles: the server's list as sent. */
+export function ComingUp({ data }: { data: BudgetMonth }) {
+  const events = comingEvents(data.comingUp);
   if (!events.length) return null;
   return (
-    <div className="coming" role="group" aria-label="Coming up in the next three weeks">
+    <div className="coming" role="group" aria-label={COMING_UP_TITLE}>
       {events.map((e) => (
         <div key={e.key} className={e.kind}>
           <small>{dayText(e.date)}</small><b>{e.title}</b>{e.amountCents > 0 ? '+' : ''}{formatMoney(e.amountCents, true)}

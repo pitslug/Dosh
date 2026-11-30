@@ -80,7 +80,39 @@ public static class BudgetMonthShaper
             s.Weekday,
             WeeksToPay(pays, s.Today, s.Weekday),
             pays,
+            ComingUp(s),
             groups);
+    }
+
+    /// <summary>How many days after today the coming-up list reaches; that last day is included.</summary>
+    public const int ComingUpDays = 21;
+
+    /// <summary>
+    /// Every occurrence of an active pay, and every unpaid occurrence of an active bill in a visible category, from today
+    /// to <see cref="ComingUpDays"/> days ahead, by date then name. An overdue bill occurrence is listed on its due date,
+    /// so it comes first. Nothing before an item's start date is listed. About today, whatever month is viewed.
+    /// </summary>
+    private static List<ComingUpView> ComingUp(BudgetSnapshot s)
+    {
+        var hidden = BudgetOrder.Leaves(s).Where(l => l.Hidden).Select(l => l.Leaf.Id).ToHashSet();
+        var end = s.Today.AddDays(ComingUpDays);
+        var list = new List<ComingUpView>();
+        foreach (var item in s.ScheduledItems.Where(i => i.IsActive))
+        {
+            var bill = item.Kind == ScheduledKind.Bill;
+            if (bill && item.CategoryId is { } categoryId && hidden.Contains(categoryId)) continue;
+            // What is still to come, so the paid-through date as it stands now (SPEC 2.2).
+            var paidThrough = s.Settlements.PaidThroughNow(item);
+            // A bill counts from its first unpaid occurrence (overdue ones included); a pay from today. Paid-through
+            // is never before the day before the start, so neither reaches before the start date.
+            var from = bill ? paidThrough.AddDays(1) : ScheduledRules.ClipToStart(item, s.Today);
+            if (from > end) continue;
+            var amount = bill ? -item.AmountCents : item.AmountCents;
+            list.AddRange(ScheduleMapping.ToEngine(item).Occurrences(from, end)
+                .Where(d => d > paidThrough && !s.Settlements.IsLinked(item.Id, d))
+                .Select(d => new ComingUpView(item.Kind, item.Id, bill ? item.CategoryId : null, item.Name, d, amount)));
+        }
+        return list.OrderBy(e => e.Date).ThenBy(e => e.Name, StringComparer.OrdinalIgnoreCase).ThenByDescending(e => e.Kind).ToList();
     }
 
     private static FiguresView LeafFigures(BudgetComputation c, Guid id, Scale scale, DateOnly reference)
