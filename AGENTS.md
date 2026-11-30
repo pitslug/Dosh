@@ -121,4 +121,14 @@ Copied from `docs/BRIEF.md` section 12. If the two differ, the brief wins and th
 - A request held for a fresh sign-in (`useGuarded`) is dropped as soon as the form it came from is edited or cancelled, so Confirm only ever resends what the form shows. `FreshProof` is its own form and is never nested in another.
 - In fixtures mode a full page load resets every fixture change (they live in memory). A new fixture-only string or storage key goes into `MARKERS` in `src/web/scripts/check-no-fixtures.mjs`.
 - The web client never keeps a password or the client secret anywhere but the form and empties the field after every request. A request refused for want of a fresh sign-in is held in memory only and resent through `useFreshSignIn` and `FreshProof`.
+- Budget data (the thirteen `IBudgetOwned` entities) is reached only under `/api/budgets/{budgetId}`. Features map it in `MapBudgetEndpoints`, and code never assigns `BudgetId`: the save override stamps it.
+- `IgnoreQueryFilters` and raw SQL never appear in `src/Api` outside `Data/Migrations`. `ExecuteDelete` appears only in `BudgetRemoval`, `ExecuteUpdate` only on sign-in settings. `BudgetFilterSourceTests` enforces this.
+- A new budget-data endpoint needs a case in `IsolationSweepTests.Cases`. A new budget-data entity is added in the same change to `BudgetRemoval` (its `Deletes` list and its statements), the migration's table list, the deletion test and the Postgres migration test.
+- Tests write budget paths as `/api/<root>/...` through `TestApi`, which adds the budget prefix; `ForBudget(id)` reaches another budget. A check that rows are gone reads with `IgnoreQueryFilters`, never a filtered query, which would pass on an unset budget.
+- A test needing a real member, or a fresh sign-in, under the test sign-in adds a user row (`BudgetKit.AddUserAsync`) and sends `TestHost.UserHeader`. The fixed test admin has no user row.
+- A race between two requests that both go through endpoints is interleaved with `TestHost.Interceptors` (a `SaveChangesInterceptor` that runs the other request's effect once).
+- Code below `BudgetAccessFilter` that finds the current budget's row gone throws `ApiProblem.BudgetNotFound()`, so the client gets the same `budget_not_found` 404 as from the filter.
+- Outside `Budgeting.Api.Budgets`, refer to the `Budget` entity through an alias; plain `Budget` resolves to the `Budgeting.Api.Budget` namespace.
+- Every query key the budget page reads starts with `keys.budgetAll`, so one budget refresh refreshes them all. On phone-width screens the budget page shows the Board through `effectiveLayout` without changing the stored choice.
+- To try a worktree's web changes in the browser, run its own dev server from the worktree's `src/web`; the `.claude/launch.json` entries run from the main checkout.
 - Follow-ups file: `TODO.md`; closed items file: None; history file: None
