@@ -156,6 +156,10 @@ export interface BudgetSeed {
   weekCountWeekday: Weekday;
   /** The group a new card's or loan's payment category goes into; made when first needed if null. */
   debtGroupId: string | null;
+  /** Other names payees answer to (SPEC 4.12), as [payee's name, other name]. */
+  otherPayeeNames?: [string, string][];
+  /** Payees no transaction uses, with the category each suggests: something Budget settings can delete. */
+  unusedPayees?: [string, string | null][];
 }
 
 /** The household from the mock-ups. */
@@ -163,6 +167,8 @@ export function householdSeed(): BudgetSeed {
   return {
     groups: structuredClone(SEED_GROUPS), scheduled: seedScheduledItems(), txns: seedTransactions(), accounts: structuredClone(SEED_ACCOUNTS),
     unallocated: FIXTURE_UNALLOCATED, weekCountWeekday: 'friday', debtGroupId: 'debt',
+    otherPayeeNames: [['Harvest Lane Grocer', 'HARVEST LANE GROCER 0417'], ['Harvest Lane Grocer', 'Harvest Lane Gr Bayside'], ['Southern Mobile', 'STHN MOBILE PTY']],
+    unusedPayees: [['Driftwood Picture Framers', 'household']],
     priorities: [['homeloan', 'critical'], ['insurance', 'critical'], ['streaming', 'flexible'], ['holiday', 'flexible']],
   };
 }

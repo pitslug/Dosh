@@ -13,6 +13,7 @@ import { reportBudgetGone } from '../../api/budgetGone';
 import { useToast } from '../../ui/Toast';
 import { PayManager } from './PayManager';
 import { YnabImportSection } from './YnabImport';
+import { PayeesSection } from './Payees';
 
 /**
  * Budget settings, `/b/{budgetId}/settings` (SPEC 4.10): the settings of the open budget only, reached from the budget
@@ -62,8 +63,10 @@ export function BudgetSettingsPage() {
         {/* Keyed by budget, so a form left open never carries over to another budget. */}
         <PayManager key={budget.id} budgetId={budget.id} />
       </section>
-      {/* Administrators only; the server remains the authority. Each later section (payees, for one) is its own <section>. */}
+      {/* Administrators only; the server remains the authority. Each later section is its own <section>. */}
       {isAdmin && <YnabImportSection key={budget.id} budget={budget} />}
+      {/* Anyone who can see the budget. Keyed by budget, so nothing selected or typed carries over to another. */}
+      <PayeesSection key={budget.id} budget={budget} />
     </div>
   );
 }

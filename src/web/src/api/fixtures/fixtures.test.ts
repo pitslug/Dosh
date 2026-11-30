@@ -263,3 +263,54 @@ describe('fixture runway', () => {
     expect(r.periods[0]).toMatchObject({ start: '2026-12-01', end: '2026-12-31', label: 'Dec 2026' });
   });
 });
+
+describe('fixture payees (SPEC 4.12)', () => {
+  const named = async (api: ReturnType<typeof home>, name: string) => must((await api.listAllPayees()).find((p) => p.name === name));
+
+  it('shows a rename on every row of that payee and keeps the old name as an other name the lookup still finds', async () => {
+    const api = home();
+    const p = await named(api, 'Evergas');
+    const renamed = await api.updatePayee(p.id, { name: 'Evergas Bottled Gas' });
+    expect(renamed.otherNames.map((n) => n.name)).toEqual(['Evergas']);
+    const { transactions } = await api.getRegister('everyday', {});
+    expect(transactions.filter((t) => t.payeeId === p.id).every((t) => t.payeeName === 'Evergas Bottled Gas')).toBe(true);
+    expect((await api.searchPayees('evergas')).map((x) => x.id)).toContain(p.id);
+  });
+
+  it('merges rows and names into the other payee and removes the first', async () => {
+    const api = home();
+    const from = await named(api, 'Corner Fruit Shop');
+    const into = await named(api, 'Harvest Lane Grocer');
+    const result = await api.mergePayee(from.id, into.id);
+    expect(result).toMatchObject({ id: into.id, name: 'Harvest Lane Grocer', transactionCount: from.transactionCount + into.transactionCount });
+    expect(result.otherNames.map((n) => n.name)).toContain('Corner Fruit Shop');
+    expect((await api.listAllPayees()).some((p) => p.id === from.id)).toBe(false);
+    expect((await api.searchPayees('corner fruit')).map((p) => p.id)).toEqual([into.id]);
+  });
+
+  it('refuses as the server does: a name taken, a merge into itself, a delete in use, removing its own name, a category that is not a leaf', async () => {
+    const api = home();
+    const evergas = await named(api, 'Evergas');
+    const harvest = await named(api, 'Harvest Lane Grocer');
+    await expect(api.updatePayee(evergas.id, { name: 'harvest lane grocer 0417' })).rejects.toMatchObject({ status: 409, message: 'Another payee already answers to harvest lane grocer 0417. Merge this payee into it instead.' });
+    await expect(api.updatePayee(evergas.id, { name: ' ' })).rejects.toMatchObject({ status: 400 });
+    await expect(api.mergePayee(evergas.id, evergas.id)).rejects.toMatchObject({ status: 400 });
+    await expect(api.mergePayee(evergas.id, 'p-gone')).rejects.toMatchObject({ status: 404 });
+    await expect(api.deletePayee(harvest.id)).rejects.toMatchObject({ status: 409, message: 'Harvest Lane Grocer is used by transactions, so it cannot be deleted. Merge it into another payee instead.' });
+    const ownId = (await named(api, 'Harvest Lane Grocer')).id;
+    const renamed = await api.updatePayee(ownId, { name: 'HARVEST LANE GROCER 0417' });
+    const old = must(renamed.otherNames.find((n) => n.name === 'Harvest Lane Grocer'));
+    const back = await api.updatePayee(ownId, { name: 'Harvest Lane Grocer' });
+    expect(back.otherNames.map((n) => n.name)).toContain('HARVEST LANE GROCER 0417');
+    await expect(api.removePayeeName(ownId, old.id)).rejects.toMatchObject({ status: 409, message: "Harvest Lane Grocer is the payee's own name, so it cannot be removed. Rename the payee first." });
+    await expect(api.updatePayee(ownId, { lastCategoryId: 'utilities' })).rejects.toMatchObject({ status: 400 });
+    await expect(api.updatePayee(ownId, { lastCategoryId: 'no-such' })).rejects.toMatchObject({ status: 400, message: 'There is no category with id no-such.' });
+  });
+
+  it('deletes a payee nothing uses', async () => {
+    const api = home();
+    const unused = await named(api, 'Driftwood Picture Framers');
+    await api.deletePayee(unused.id);
+    expect((await api.listAllPayees()).some((p) => p.id === unused.id)).toBe(false);
+  });
+});

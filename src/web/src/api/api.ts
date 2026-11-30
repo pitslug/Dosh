@@ -6,7 +6,7 @@ import type {
   Account, AuthConfig, Budget, BudgetMonth, BulkRequest, BulkResult, CategoryGroup, CategoryGroupRequest, CategoryGroupSummary,
   CategorySummary, CategoryTransaction, CreateAccountRequest, CreateCategoryRequest, CreateTransactionRequest,
   CreateUserRequest, FundUnderfundedResult, Id, IngestRequest, IngestResult, IsoMonth, LoginRequest, Me, Mode, NeedRequest,
-  Payee, ProviderTest, ReconcileRequest, SchedulePreview, SchedulePreviewRequest, SignInSettings, SignInSettingsUpdate, ReconcileResult, Register, RegisterQuery, Runway, Scale, ScheduledItem, ScheduledItemRequest,
+  Payee, PayeeDetail, UpdatePayeeRequest, ProviderTest, ReconcileRequest, SchedulePreview, SchedulePreviewRequest, SignInSettings, SignInSettingsUpdate, ReconcileResult, Register, RegisterQuery, Runway, Scale, ScheduledItem, ScheduledItemRequest,
   Settings, SetupRequest, Transaction, UpdateAccountRequest, UpdateCategoryRequest, UpdateTransactionRequest,
   UpdateUserRequest, UserSummary, Valuation, ValuationRequest,
   FreshSignIn, ImportApplyRequest, ImportPlanChoice, ImportPreviewRequest, ImportReport, ProblemDetails, AcceptInviteRequest, CreateInviteRequest, Invite, InviteLookup, InviteOidcStartRequest, InviteWithToken, UpdateMeRequest,
@@ -104,6 +104,17 @@ export interface BudgetApi {
   deleteTransaction(id: Id): Promise<void>;
   bulkTransactions(body: BulkRequest): Promise<BulkResult>;
   searchPayees(query: string): Promise<Payee[]>;
+
+  // 4.12 Managing payees (anyone who can see the budget)
+  /** Every payee, by name, with its transaction count and other names. */
+  listAllPayees(): Promise<PayeeDetail[]>;
+  updatePayee(id: Id, body: UpdatePayeeRequest): Promise<PayeeDetail>;
+  /** Moves every row and name of `id` to `intoId` and deletes `id`. Returns the payee merged into. */
+  mergePayee(id: Id, intoId: Id): Promise<PayeeDetail>;
+  /** Refused (409) while any transaction uses it. */
+  deletePayee(id: Id): Promise<void>;
+  /** Refused (409) for the payee's own name. */
+  removePayeeName(id: Id, nameId: Id): Promise<PayeeDetail>;
 
   // 4.5 Ingest
   ingest(accountId: Id, body: IngestRequest): Promise<IngestResult>;

@@ -362,6 +362,12 @@ export interface BulkRequest { ids: Id[]; action: BulkAction; categoryId?: Id }
 export interface BulkResult { changed: number; skippedReconciled: number; skippedNoCategory: number }
 
 export interface Payee { id: Id; name: string; lastCategoryId: Id | null }
+/** One of a payee's other names: a name it also answers to, besides the one shown (SPEC 4.12). */
+export interface PayeeOtherName { id: Id; name: string }
+/** GET /payees/all: a payee as Budget settings shows it. A split counts once in `transactionCount`. */
+export interface PayeeDetail { id: Id; name: string; lastCategoryId: Id | null; transactionCount: number; otherNames: PayeeOtherName[] }
+/** PATCH /payees/{id}: an omitted field is left as it is; `lastCategoryId: null` clears the suggestion. */
+export interface UpdatePayeeRequest { name?: string; lastCategoryId?: Id | null }
 
 // ---------- 4.5 Ingest ----------
 
