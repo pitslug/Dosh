@@ -63,10 +63,11 @@ public static class LoanRepaymentBill
         if (bill.AmountCents == old.RepaymentCents && (scheduleFollows || now.Frequency == old.Frequency))
             bill.AmountCents = now.RepaymentCents;
         if (!scheduleFollows) return;
+        var asItWas = ItemBefore.Of(bill);
         ApplySchedule(bill, now, stale, today);
         // A next-due date the owner typed is unpaid by definition, and so is one rolled on from an echo: no
         // repayment dated before it settles it or anything after it.
-        await matcher.RefitAsync(bill, unpaidFrom: bill.StartDate);
+        await matcher.RefitAsync(bill, asItWas, unpaidFrom: bill.StartDate);
     }
 
     /// <summary>

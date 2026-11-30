@@ -31,9 +31,12 @@ public class RefitTests
         using var _ = app;
         var rows = new List<Guid>();
         foreach (var date in new[] { "2026-09-14", "2026-10-14", "2026-11-14" }) rows.Add(await app.Payment(cash, phone, date, 8000));
+        var settledBefore = await app.SettledCount(bill);
 
         await MoveDay(app, bill, 15);
 
+        Assert.Equal(settledBefore, await app.SettledCount(bill));
+        Assert.Equal(8000, (await app.Month("2026-12")).Figures(phone).Cents("neededCents"));
         var links = new List<string?>();
         foreach (var row in rows) links.Add(await app.LinkOf(cash, row));
         Assert.Equal(["2026-09-15", "2026-10-15", "2026-11-15"], links);
@@ -150,10 +153,14 @@ public class RefitTests
         var cure = await app.Payment(cash, phone, "2026-12-01", 8000);
         Assert.Null(await app.LinkOf(cash, cure));
         await app.Api.Ok(app.Api.Patch($"/api/transactions/{cure}", new { scheduledItemId = bill, scheduledDate = "2026-01-14" }));
+        var settledBefore = await app.SettledCount(bill);
 
         await MoveDay(app, bill, 15);
 
         Assert.Equal("2026-01-15", await app.LinkOf(cash, cure));
+        Assert.Equal(settledBefore, await app.SettledCount(bill));
+        // The cure is dated 1 December, so December's own figure, fixed when it began, still counts the January gap.
+        Assert.Equal(16000, (await app.Month("2026-12")).Figures(phone).Cents("neededCents"));
         Assert.Equal("2026-12-15", (await app.Item(bill)).Str("nextDue"));
     }
 
@@ -328,8 +335,9 @@ public class RefitTests
             // Any match loads the matcher's cache of items as they are stored: due on the 14th.
             await matcher.MatchAsync(await db.Set<Transaction>().SingleAsync(t => t.Id == other));
             var item = await db.Set<ScheduledItem>().SingleAsync(i => i.Id == bill);
+            var before = ItemBefore.Of(item);
             item.DayOfMonth = 20;
-            await matcher.RefitAsync(item);
+            await matcher.RefitAsync(item, before);
             var row = new Transaction { AccountId = cash, Date = new DateOnly(2026, 11, 20), AmountCents = -8000, CategoryId = phone };
             db.Add(row);
             await matcher.MatchAsync(row);

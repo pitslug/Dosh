@@ -86,6 +86,7 @@ public sealed class ScheduledItemService(AppDbContext db, TimeProvider clock, Oc
     {
         var item = await FindAsync(id);
         var before = (item.Kind, item.CategoryId, item.AccountId, item.StartDate, ScheduleMapping.ToDto(item));
+        var scheduleBefore = ItemBefore.Of(item);
         var input = patch.Value;
         if (patch.Has("kind")) item.Kind = input.Kind ?? throw ApiProblem.BadInput("kind cannot be empty.");
         if (patch.Has("name")) item.Name = RequireName(input.Name);
@@ -99,7 +100,7 @@ public sealed class ScheduledItemService(AppDbContext db, TimeProvider clock, Oc
         // Links are re-fitted only when something that decides them changed (SPEC 4.15 R5): a name, an amount or
         // isActive moves no link.
         if (before != (item.Kind, item.CategoryId, item.AccountId, item.StartDate, ScheduleMapping.ToDto(item)))
-            await matcher.RefitAsync(item);
+            await matcher.RefitAsync(item, scheduleBefore);
         await db.SaveChangesAsync();
         return await GetAsync(item.Id);
     }

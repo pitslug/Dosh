@@ -7,6 +7,13 @@ using Microsoft.EntityFrameworkCore;
 
 namespace Budgeting.Api.Scheduled;
 
+/// <summary>An item's schedule and start date as they were before an edit, which a re-fit maps old links from.</summary>
+public readonly record struct ItemBefore(Schedule Schedule, DateOnly StartDate)
+{
+    /// <summary>Captures the item as it stands now; call before the edit is applied.</summary>
+    public static ItemBefore Of(ScheduledItem item) => new(ScheduleMapping.ToEngine(item), item.StartDate);
+}
+
 /// <summary>
 /// Links a real transaction to the bill or pay occurrence it settles, by setting <c>ScheduledItemId</c> and
 /// <c>ScheduledDate</c>. Changes the row in the unit of work only; the caller's single SaveChanges stores it.
@@ -127,11 +134,12 @@ public sealed class OccurrenceMatcher(AppDbContext db)
     /// when a released row is reconciled and its link is not before the start date. Changes the unit of work only.
     /// </summary>
     /// <param name="item">The edited, tracked item; every match this runs uses it, not the cached copy.</param>
+    /// <param name="before">The schedule and start date before the edit, from which old links are mapped to new occurrences.</param>
     /// <param name="unpaidFrom">
     /// For a loan's new next-due date (4.8): no row dated before it stays or becomes linked to an occurrence on or
     /// after it, and rows dated before it are not matched again.
     /// </param>
-    public async Task RefitAsync(ScheduledItem item, DateOnly? unpaidFrom = null)
+    public async Task RefitAsync(ScheduledItem item, ItemBefore before, DateOnly? unpaidFrom = null)
     {
         await UseEditedAsync(item);
         var stored = await db.Set<Transaction>().Where(t => t.ScheduledItemId == item.Id).ToListAsync();
@@ -171,7 +179,7 @@ public sealed class OccurrenceMatcher(AppDbContext db)
         foreach (var (row, old, group) in released.OrderBy(r => r.Row.Date).ThenBy(r => r.Row.Id))
         {
             if (unpaidFrom is { } u && row.Date < u) continue;
-            if (await OwnItemOccurrenceAsync(row, item, group, old) is { } own)
+            if (await OwnItemOccurrenceAsync(row, item, before, group, old) is { } own)
             {
                 row.ScheduledItemId = item.Id;
                 row.ScheduledDate = own;
@@ -197,21 +205,21 @@ public sealed class OccurrenceMatcher(AppDbContext db)
     }
 
     /// <summary>
-    /// A released row's own item (R5 step 4), with no amount or name test: the occurrence of the edited schedule nearest
-    /// the old linked date, counting every occurrence (the earlier on a tie), if it is unsettled, on or after the start
-    /// date, and no more than <see cref="DaysBeforeDue"/> days after the row's own date unless the old link was already
-    /// that far ahead (a deliberate pre-payment); otherwise the occurrence R3 gives. So a re-fit never links a payment to
-    /// an occurrence well after it, and surplus rows after a change of frequency do not spread onto future occurrences.
-    /// Null when the item is inactive or the row does not fit it.
+    /// A released row's own item (R5 step 4), with no amount or name test. The old link O maps to N, the edited schedule's
+    /// occurrence nearest O (the earlier on a tie), only when O is itself the old schedule's occurrence nearest N (the
+    /// earlier on a tie), O is on or after the new start date, and N is on or after it and unsettled: a link moves with
+    /// its occurrence, judged by comparing the two schedules, never by the payment's own date. A link that has no
+    /// counterpart (off the old pattern, or one of several old occurrences nearest the same new one) takes the occurrence
+    /// R3 gives instead. Null when the item is inactive or the row does not fit it.
     /// </summary>
-    private async Task<DateOnly?> OwnItemOccurrenceAsync(Transaction row, ScheduledItem item, AccountGroup group, DateOnly old)
+    private async Task<DateOnly?> OwnItemOccurrenceAsync(Transaction row, ScheduledItem item, ItemBefore before, AccountGroup group, DateOnly old)
     {
         if (!item.IsActive || !Fits(row, item, group)) return null;
         var linked = await LinkedDatesAsync(item.Id, row);
-        var aheadLimit = row.Date.AddDays(DaysBeforeDue);
-        if (Nearest(ScheduleMapping.ToEngine(item), old) is { } nearest && nearest >= item.StartDate && !linked.Contains(nearest)
-            && (nearest <= aheadLimit || old > aheadLimit))
-            return nearest;
+        if (old >= item.StartDate && before.Schedule.Occurrences(old, old).Any()
+            && Nearest(ScheduleMapping.ToEngine(item), old) is { } mapped && mapped >= item.StartDate && !linked.Contains(mapped)
+            && Nearest(before.Schedule, mapped) == old)
+            return mapped;
         return Occurrence(row, item, linked);
     }
 
