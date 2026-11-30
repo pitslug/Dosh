@@ -12,39 +12,112 @@ export type Choice =
   | { kind: 'split' }
   | { kind: 'none' };
 
-export interface EntryOption { label: string; choice: Choice }
+/** `carriesEffect` is set on a transfer: whether it has a budget effect (cash with a loan or tracking account, SPEC 2.4). */
+export interface EntryOption { label: string; choice: Choice; carriesEffect?: boolean }
 
-/** Every leaf category, Unallocated (income), Split, and a transfer to each other open account. */
-export function entryOptions(categories: { value: string; label: string; unallocated?: boolean }[], accounts: Account[], accountId: string): EntryOption[] {
+/** A category as the Category box is given it; `group` names it when its own name is taken. */
+export interface CategoryChoiceSource { value: string; label: string; unallocated?: boolean; group?: string }
+
+const lower = (s: string) => s.toLowerCase();
+
+/**
+ * Claims a label no other answer has, case ignored: the name itself, or (when it must be qualified or is taken)
+ * the name with its group, "Split (Bills)", then a number, "Groceries (Food, 2)".
+ */
+function claimLabel(used: Set<string>, name: string, group: string | undefined, qualify: boolean): string {
+  let label = name;
+  if (qualify || used.has(lower(label))) {
+    label = group ? `${name} (${group})` : name;
+    for (let n = 2; used.has(lower(label)); n++) label = group ? `${name} (${group}, ${n})` : `${name} (${n})`;
+  }
+  used.add(lower(label));
+  return label;
+}
+
+const carriesEffect = (a?: Account['group'], b?: Account['group']) =>
+  (a === 'cash' && (b === 'loan' || b === 'tracking')) || (b === 'cash' && (a === 'loan' || a === 'tracking'));
+
+/**
+ * Every leaf category, Unallocated (income), Split, and a transfer to each other open account. Every answer has its
+ * own label, case ignored, so the box's text can never mean two things: Unallocated, Split and the transfers keep
+ * their words, and a category whose name matches one of them or another category's is shown with its group.
+ */
+export function entryOptions(categories: CategoryChoiceSource[], accounts: Account[], accountId: string): EntryOption[] {
+  const here = accounts.find((a) => a.id === accountId);
+  const used = new Set<string>();
+  const labels = new Map<CategoryChoiceSource, string>();
+  for (const c of categories) if (c.unallocated) labels.set(c, claimLabel(used, c.label, undefined, false));
+  const split: EntryOption = { label: claimLabel(used, L.split, undefined, false), choice: { kind: 'split' } };
+  const transfers = accounts.filter((a) => a.id !== accountId && !a.isClosed).map((a): EntryOption => ({
+    label: claimLabel(used, transferLabel(a.name), undefined, false), choice: { kind: 'transfer', accountId: a.id }, carriesEffect: carriesEffect(here?.group, a.group),
+  }));
+  const leaves = categories.filter((c) => !c.unallocated);
+  const named = new Map<string, number>();
+  for (const c of leaves) named.set(lower(c.label), (named.get(lower(c.label)) ?? 0) + 1);
+  for (const c of leaves) labels.set(c, claimLabel(used, c.label, c.group, (named.get(lower(c.label)) ?? 0) > 1));
   return [
-    ...categories.map((c): EntryOption => ({ label: c.label, choice: c.unallocated ? { kind: 'income' } : { kind: 'category', id: c.value } })),
-    { label: L.split, choice: { kind: 'split' } },
-    ...accounts.filter((a) => a.id !== accountId && !a.isClosed).map((a): EntryOption => ({ label: transferLabel(a.name), choice: { kind: 'transfer', accountId: a.id } })),
+    ...categories.map((c): EntryOption => ({ label: labels.get(c) ?? c.label, choice: c.unallocated ? { kind: 'income' } : { kind: 'category', id: c.value } })),
+    split,
+    ...transfers,
   ];
 }
+
+/** The answer the box's text names, case ignored. Labels are unique, so there is at most one. */
+export const findOption = (options: EntryOption[], text: string): EntryOption | undefined => {
+  const t = lower(text.trim());
+  return t ? options.find((o) => lower(o.label) === t) : undefined;
+};
 
 /** What a split line can be given: leaf categories only (income cannot be split, and a transfer is not a line). */
 export const lineOptions = (options: EntryOption[]): EntryOption[] => options.filter((o) => o.choice.kind === 'category');
 
+/**
+ * A stored split line's category that the box does not offer (it is hidden), as an extra answer for the lines, so
+ * the line opens showing it: "Fuel (hidden)".
+ */
+export function hiddenLineOptions(t: Transaction, options: EntryOption[]): EntryOption[] {
+  const known = new Set(options.flatMap((o) => (o.choice.kind === 'category' ? [o.choice.id] : [])));
+  const used = new Set(options.map((o) => lower(o.label)));
+  const extra: EntryOption[] = [];
+  for (const s of t.splits) {
+    if (!s.categoryId || known.has(s.categoryId)) continue;
+    known.add(s.categoryId);
+    extra.push({ label: claimLabel(used, `${s.categoryName ?? 'A hidden category'} (hidden)`, undefined, false), choice: { kind: 'category', id: s.categoryId } });
+  }
+  return extra;
+}
+
 export const transferLabel = (accountName: string): string => `${L.transfer}: ${accountName}`;
 
-/** Whether the Category box's text chooses Split. */
-export const isSplitText = (category: string): boolean => category.trim().toLowerCase() === L.split.toLowerCase();
+/** What a line held when the row opened, to tell whether it was changed. */
+interface LineText { category: string; memo: string; out: string; in: string }
 
-/** One split line as typed. `existing` is the figure a stored line had (a leading operator applies to it), null for a new line. */
-export interface LineForm { key: number; category: string; memo: string; out: string; in: string; existing: Columns | null }
+/**
+ * One split line as typed. `existing` is the figure a stored line had (a leading operator applies to it), null for
+ * a new line; `initial` is its text and place when the row opened, null for a new line.
+ */
+export interface LineForm extends LineText { key: number; existing: Columns | null; initial: (LineText & { at: number }) | null }
 
 let lastKey = 0;
 /** A new, empty line (its key only tells React the lines apart). */
-export const newLine = (category = ''): LineForm => ({ key: ++lastKey, category, memo: '', out: '', in: '', existing: null });
+export const newLine = (category = ''): LineForm => ({ key: ++lastKey, category, memo: '', out: '', in: '', existing: null, initial: null });
 
-/** `lines` are kept while the box says something other than Split, so they come back if Split is chosen again. */
-export interface EntryForm { date: IsoDate; payee: string; category: string; memo: string; out: string; in: string; lines: LineForm[] }
+/**
+ * `lines` are kept while the box says something other than Split, so they come back if Split is chosen again.
+ * `storedLines` is how many lines the stored split had (0 or absent for anything else).
+ */
+export interface EntryForm { date: IsoDate; payee: string; category: string; memo: string; out: string; in: string; lines: LineForm[]; storedLines?: number }
 
 export interface LineEntry { categoryId: string; amountCents: number; memo: string }
 
-/** `lines` is empty unless the choice is a split. */
-export interface Entry { date: IsoDate; payeeName: string | null; choice: Choice; memo: string; amountCents: number; lines: LineEntry[] }
+/**
+ * `lines` is empty unless the choice is a split whose lines are to be sent; `keepLines` says a stored split's lines
+ * and amount were left as they were, so none are sent. `transferCarriesEffect` is the chosen transfer's.
+ */
+export interface Entry {
+  date: IsoDate; payeeName: string | null; choice: Choice; memo: string; amountCents: number; lines: LineEntry[];
+  keepLines: boolean; transferCarriesEffect: boolean;
+}
 
 /** The Out and In figures an existing row had, as positive cents (one of them is 0). */
 export interface Columns { outCents: number; inCents: number }
@@ -84,8 +157,8 @@ function readAmount(outText: string, inText: string, existing: Columns | null, w
   return inn - out;
 }
 
-/** A refusal, naming the field to mark when it is about one. */
-export interface EntryError { error: string; field?: 'category' }
+/** A refusal, naming the field to mark when it is about one: the row's Category box, or (with `line`, its index) a line's. */
+export interface EntryError { error: string; field?: 'category'; line?: number }
 
 export const MISSING_CATEGORY = 'Choose a category. Use Unallocated for income, or a transfer.';
 
@@ -96,18 +169,16 @@ const lineIsBlank = (l: LineForm): boolean => !l.category.trim() && !l.memo.trim
  * request is refused here (an amount that cannot be read, a line with no category or one not in the list). Lines
  * that do not add up are the server's to refuse. A line with a category and no amount is sent as 0.
  */
-function readLines(lines: LineForm[], options: EntryOption[]): LineEntry[] | EntryError {
-  const allowed = lineOptions(options);
+function readLines(lines: LineForm[], allowed: EntryOption[]): LineEntry[] | EntryError {
   const read: LineEntry[] = [];
   for (const [i, l] of lines.entries()) {
     if (lineIsBlank(l)) continue;
     const n = i + 1;
     const amount = readAmount(l.out.trim(), l.in.trim(), l.existing, 'line');
     if (typeof amount !== 'number') return { error: `Line ${n}: ${amount.error}` };
-    const label = l.category.trim().toLowerCase();
-    if (!label) return { error: `Choose a category for line ${n}.` };
-    const found = allowed.find((o) => o.label.toLowerCase() === label);
-    if (found?.choice.kind !== 'category') return { error: `Line ${n}: Choose a category from the list.` };
+    if (!l.category.trim()) return { error: `Choose a category for line ${n}.`, field: 'category', line: i };
+    const found = findOption(allowed, l.category);
+    if (found?.choice.kind !== 'category') return { error: `Line ${n}: Choose a category from the list.`, field: 'category', line: i };
     read.push({ categoryId: found.choice.id, amountCents: amount, memo: l.memo.trim() });
   }
   // An empty list of lines is how a request says "no longer a split", so a split with none cannot be sent as one.
@@ -124,40 +195,54 @@ function readLines(lines: LineForm[], options: EntryOption[]): LineEntry[] | Ent
  * for income, a transfer counts as one, and a split's lines carry theirs;
  * `requireCategory` is false only for rows the server lets stand without one
  * (a starting balance). Nothing is saved when this returns an error.
+ * `lineExtras` are answers only a line may take (a stored line's hidden category). A stored split whose lines and
+ * amount were left as they were sends no lines, so its lines are not read at all.
  */
 export function readEntry(
   f: EntryForm, options: EntryOption[], requirePayee = true, existing: Columns | null = null, requireCategory = true,
+  lineExtras: EntryOption[] = [],
 ): Entry | EntryError {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(f.date)) return { error: 'Enter a date.' };
   const outText = f.out.trim(), inText = f.in.trim();
   if (!outText && !inText) return { error: 'Enter an amount out or in.' };
   const amountCents = readAmount(outText, inText, existing, 'row');
   if (typeof amountCents !== 'number') return amountCents;
-  const label = f.category.trim().toLowerCase();
-  let choice: Choice = { kind: 'none' };
-  if (label) {
-    const found = options.find((o) => o.label.toLowerCase() === label);
+  let found: EntryOption | undefined;
+  if (f.category.trim()) {
+    found = findOption(options, f.category);
     if (!found) return { error: 'Choose a category from the list.' };
-    choice = found.choice;
   }
+  const choice: Choice = found?.choice ?? { kind: 'none' };
   if (requireCategory && choice.kind === 'none') return { error: MISSING_CATEGORY, field: 'category' };
   const payee = f.payee.trim();
   if (requirePayee && choice.kind !== 'transfer' && !payee) return { error: 'Enter a payee.' };
   let lines: LineEntry[] = [];
+  let keepLines = false;
   if (choice.kind === 'split') {
-    const read = readLines(f.lines, options);
-    if ('error' in read) return read;
-    lines = read;
+    keepLines = linesUnchanged(f) && existing !== null && amountCents === existing.inCents - existing.outCents;
+    if (!keepLines) {
+      const read = readLines(f.lines, [...lineOptions(options), ...lineExtras]);
+      if ('error' in read) return read;
+      lines = read;
+    }
   }
-  return { date: f.date, payeeName: choice.kind === 'transfer' || !payee ? null : payee, choice, memo: f.memo.trim(), amountCents, lines };
+  return {
+    date: f.date, payeeName: choice.kind === 'transfer' || !payee ? null : payee, choice, memo: f.memo.trim(), amountCents, lines,
+    keepLines, transferCarriesEffect: found?.carriesEffect ?? false,
+  };
 }
 
+/** Whether a stored split's lines are all there and as they were when the row opened. */
+const linesUnchanged = (f: EntryForm): boolean =>
+  !!f.storedLines && f.lines.length === f.storedLines
+  && f.lines.every((l, i) => l.initial !== null && l.initial.at === i && l.category === l.initial.category && l.memo === l.initial.memo && l.out === l.initial.out && l.in === l.initial.in);
+
 /**
- * What is still to assign to a split's lines: the row's amount less the lines', in cents, positive while some is
+ * What is left to split among a split's lines: the row's amount less the lines', in cents, positive while some is
  * left and negative past it. Null while any amount cannot be read. Display arithmetic only: nothing is filled in
  * and nothing is refused because of it.
  */
-export function stillToAssign(f: EntryForm, existing: Columns | null): number | null {
+export function leftToSplit(f: EntryForm, existing: Columns | null): number | null {
   const total = readAmount(f.out.trim(), f.in.trim(), existing, 'row');
   if (typeof total !== 'number') return null;
   let assigned = 0;
@@ -171,10 +256,10 @@ export function stillToAssign(f: EntryForm, existing: Columns | null): number | 
   return total < 0 ? assigned - total : total - assigned;
 }
 
-export function stillToAssignText(left: number | null): string {
+export function leftToSplitText(left: number | null): string {
   if (left === null) return 'Check the amounts';
-  if (left === 0) return 'All assigned';
-  return left > 0 ? `Still to assign ${formatMoney(left)}` : `${formatMoney(-left)} more than the total`;
+  if (left === 0) return 'All split';
+  return left > 0 ? `Left to split ${formatMoney(left)}` : `${formatMoney(-left)} over the total`;
 }
 
 const splitRequests = (lines: LineEntry[]): SplitRequest[] =>
@@ -211,7 +296,8 @@ const sameLines = (t: Transaction, lines: LineEntry[]): boolean =>
 /**
  * PATCH /transactions/{id}: only what changed. A split sends its lines only when they or the amount changed, so
  * an edit to its date, payee or note keeps the stored lines. Becoming a split clears the category, income or
- * transfer it had; leaving one sends an empty list of lines.
+ * transfer it had (a transfer's category and income may sit on either leg, so both are cleared); leaving one sends
+ * an empty list of lines. Becoming a transfer with no budget effect clears the category or income the row had.
  */
 export function editBody(t: Transaction, e: Entry): EditTransactionRequest {
   const body: EditTransactionRequest = {};
@@ -221,17 +307,20 @@ export function editBody(t: Transaction, e: Entry): EditTransactionRequest {
   if (e.choice.kind !== 'transfer' && (e.payeeName ?? '') !== (t.payeeName ?? '')) body.payeeName = e.payeeName;
   const before = choiceOf(t);
   if (e.choice.kind === 'split') {
-    if (before.kind === 'split' && sameLines(t, e.lines) && body.amountCents === undefined) return body;
+    if (before.kind === 'split' && body.amountCents === undefined && (e.keepLines || sameLines(t, e.lines))) return body;
     body.splits = splitRequests(e.lines);
     if (before.kind === 'category') body.categoryId = null;
     if (before.kind === 'income') body.isIncome = false;
-    if (before.kind === 'transfer') body.transferAccountId = null;
+    if (before.kind === 'transfer') { body.transferAccountId = null; body.categoryId = null; body.isIncome = false; }
     return body;
   }
   if (!sameChoice(before, e.choice)) {
     if (before.kind === 'split') body.splits = [];
-    if (e.choice.kind === 'transfer') body.transferAccountId = e.choice.accountId;
-    else {
+    if (e.choice.kind === 'transfer') {
+      body.transferAccountId = e.choice.accountId;
+      if (!e.transferCarriesEffect && before.kind === 'category') body.categoryId = null;
+      if (!e.transferCarriesEffect && before.kind === 'income') body.isIncome = false;
+    } else {
       if (before.kind === 'transfer') body.transferAccountId = null;
       if (e.choice.kind === 'category') body.categoryId = e.choice.id;
       if (e.choice.kind === 'income') body.isIncome = true;
@@ -246,10 +335,14 @@ export function formFromTransaction(t: Transaction, labelOf: (c: Choice) => stri
   return {
     date: t.date, payee: t.payeeName ?? '', category: labelOf(choiceOf(t)), memo: t.memo,
     out: t.amountCents < 0 ? centsToEntry(-t.amountCents) : '', in: t.amountCents > 0 ? centsToEntry(t.amountCents) : '',
-    lines: t.splits.map((s) => ({
-      ...newLine(s.categoryId ? labelOf({ kind: 'category', id: s.categoryId }) : ''), memo: s.memo,
-      out: s.amountCents < 0 ? centsToEntry(-s.amountCents) : '', in: s.amountCents > 0 ? centsToEntry(s.amountCents) : '', existing: columnsOf(s),
-    })),
+    lines: t.splits.map((s, at) => {
+      const text: LineText = {
+        category: s.categoryId ? labelOf({ kind: 'category', id: s.categoryId }) : '', memo: s.memo,
+        out: s.amountCents < 0 ? centsToEntry(-s.amountCents) : '', in: s.amountCents > 0 ? centsToEntry(s.amountCents) : '',
+      };
+      return { ...newLine(), ...text, existing: columnsOf(s), initial: { ...text, at } };
+    }),
+    storedLines: t.splits.length,
   };
 }
 

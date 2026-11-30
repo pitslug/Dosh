@@ -14,9 +14,12 @@ vi.mock('../../api', async (importOriginal) => {
 
 const { createFixtureApi, FIXTURE_BUDGET_ID } = await import('../../api/fixtures');
 const { App } = await import('../../App');
+const { ApiError } = await import('../../api/api');
 
 interface Write { budgetId: string; method: string; args: unknown[] }
 let writes: Write[] = [];
+/** The next write is refused with this, as the server would refuse it, after being recorded. */
+let refuseNext: Error | null = null;
 const WRITES = new Set(['createTransaction', 'updateTransaction', 'deleteTransaction']);
 
 function recording(api: Api): Api {
@@ -30,7 +33,11 @@ function recording(api: Api): Api {
           get(t, k: string) {
             const fn = (t as unknown as Record<string, unknown>)[k];
             if (!WRITES.has(k) || typeof fn !== 'function') return fn;
-            return (...args: unknown[]) => { writes.push({ budgetId, method: k, args }); return (fn as (...a: unknown[]) => unknown).apply(t, args); };
+            return (...args: unknown[]) => {
+              writes.push({ budgetId, method: k, args });
+              if (refuseNext) { const e = refuseNext; refuseNext = null; return Promise.reject(e); }
+              return (fn as (...a: unknown[]) => unknown).apply(t, args);
+            };
           },
         });
       };
@@ -49,7 +56,7 @@ function open() {
   );
 }
 
-beforeEach(() => { sessionStorage.clear(); writes = []; server.api = recording(createFixtureApi({ signedIn: true })); });
+beforeEach(() => { sessionStorage.clear(); writes = []; refuseNext = null; server.api = recording(createFixtureApi({ signedIn: true })); });
 afterEach(() => { cleanup(); localStorage.clear(); });
 
 const box = (name: string | RegExp) => screen.getByRole('textbox', { name });
@@ -131,17 +138,17 @@ describe('making a split in the add row', () => {
     expect(order).toEqual(['Add line', 'Save', 'Cancel']);
   });
 
-  it('shows what is still to assign as the amounts are typed', async () => {
+  it('shows what is left to split as the amounts are typed', async () => {
     const { category, out } = await startAdding();
     type(category, 'Split');
     type(out, '30');
-    expect(screen.getByText('Still to assign $30.00')).toBeTruthy();
+    expect(screen.getByText('Left to split $30.00')).toBeTruthy();
     type(screen.getByRole('textbox', { name: 'Amount out, line 1' }), '17.60');
-    expect(screen.getByText('Still to assign $12.40')).toBeTruthy();
+    expect(screen.getByText('Left to split $12.40')).toBeTruthy();
     type(screen.getByRole('textbox', { name: 'Amount out, line 2' }), '12.40');
-    expect(screen.getByText('All assigned')).toBeTruthy();
+    expect(screen.getByText('All split')).toBeTruthy();
     type(screen.getByRole('textbox', { name: 'Amount out, line 2' }), '15.40');
-    expect(screen.getByText('$3.00 more than the total')).toBeTruthy();
+    expect(screen.getByText('$3.00 over the total')).toBeTruthy();
     type(screen.getByRole('textbox', { name: 'Amount out, line 2' }), '+5');
     expect(screen.getByText('Check the amounts')).toBeTruthy();
   });
@@ -196,8 +203,14 @@ describe('making a split in the add row', () => {
     const second = screen.getByRole('textbox', { name: 'Amount out, line 2' });
     type(second, '10');
     enter(second);
-    expect((await screen.findByRole('alert')).textContent).toBe('Choose a category for line 2.');
+    const alert = await screen.findByRole('alert');
+    expect(alert.textContent).toBe('Choose a category for line 2.');
     expect(savedWrites()).toEqual([]);
+    // The refusal is tied to line 2's box, and to no other.
+    expect(at(lineBoxes(), 1).getAttribute('aria-invalid')).toBe('true');
+    expect(at(lineBoxes(), 1).getAttribute('aria-describedby')).toBe(alert.id);
+    expect(at(lineBoxes(), 0).getAttribute('aria-invalid')).toBeNull();
+    expect(screen.getByRole('combobox', { name: /^Category, new transaction/ }).getAttribute('aria-invalid')).toBeNull();
   });
 
   it('shows the server\'s refusal of lines that do not add up in the row, which stays open as typed', async () => {
@@ -231,7 +244,7 @@ describe('editing a split', () => {
     expect((category as HTMLInputElement).value).toBe('Split');
     expect(lineBoxes().map((l) => (l as HTMLInputElement).value)).toEqual(['Groceries', 'Household']);
     expect((screen.getByRole('textbox', { name: 'Amount out, line 1' }) as HTMLInputElement).value).toBe('218.40');
-    expect(screen.getByText('All assigned')).toBeTruthy();
+    expect(screen.getByText('All split')).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Delete' })).toBeTruthy();
   });
 
@@ -288,5 +301,112 @@ describe('a split in the list', () => {
     expect(parent.className).toContain('cur');
     fireEvent.click(within(parent).getByRole('checkbox'));
     expect((await screen.findByRole('toolbar', { name: /selected/i })).textContent).toContain('1 selected');
+  });
+});
+
+describe('a category whose name is a word the Category box keeps for itself', () => {
+  it('cannot take a split\'s lines away: Split still means Split, and the category is shown with its group', async () => {
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    await server.api.forBudget(FIXTURE_BUDGET_ID).createCategory({ groupId: 'living', name: 'Split' });
+    await server.api.forBudget(FIXTURE_BUDGET_ID).createCategory({ groupId: 'living', name: 'unallocated' });
+    const { category } = await editSeededSplit();
+    await waitFor(() => expect(listOf(category)).toContain('Split (Living)'));
+    expect(listOf(category).filter((o) => o.toLowerCase() === 'split')).toEqual(['Split']);
+    expect(listOf(category)).toContain('unallocated (Living)');
+    expect(listOf(at(lineBoxes(), 0))).toContain('Split (Living)');
+    expect((category as HTMLInputElement).value).toBe('Split');
+    expect(lineBoxes().map((l) => (l as HTMLInputElement).value)).toEqual(['Groceries', 'Household']);
+    const note = box(/^Note, Harvest Lane Grocer/);
+    type(note, 'weekly shop');
+    enter(note);
+    await waitFor(() => expect(savedWrites()).toHaveLength(1));
+    expect(at(savedWrites(), 0).args[1]).toEqual({ memo: 'weekly shop' });
+    expect(errors.mock.calls.some((c) => String(c[0]).includes('same key'))).toBe(false);
+    errors.mockRestore();
+  });
+});
+
+describe('a split line on a hidden category', () => {
+  it('opens showing the category, marked hidden, and an edit of the note alone saves without touching the lines', async () => {
+    await server.api.forBudget(FIXTURE_BUDGET_ID).updateCategory('household', { isHidden: true });
+    await editSeededSplit();
+    await waitFor(() => expect(lineBoxes().map((l) => (l as HTMLInputElement).value)).toEqual(['Groceries', 'Household (hidden)']));
+    expect(listOf(at(lineBoxes(), 1))).toContain('Household (hidden)');
+    const note = box(/^Note, Harvest Lane Grocer/);
+    type(note, 'weekly shop');
+    enter(note);
+    await waitFor(() => expect(savedWrites()).toHaveLength(1));
+    expect(at(savedWrites(), 0).args[1]).toEqual({ memo: 'weekly shop' });
+  });
+});
+
+describe('the row\'s buttons and alert with the running total hidden', () => {
+  it('are always in a row the no-run rule leaves alone (tr.editing)', async () => {
+    // jsdom does not lay out, so the rule and the markup it keys on are checked separately.
+    // Read from disk: the test run turns imported CSS into nothing. Node's types are not in the client's build, hence the casts.
+    const nodeFs = 'node:fs';
+    const fs = (await import(/* @vite-ignore */ nodeFs)) as { readFileSync(path: string, encoding: string): string };
+    const cwd = (globalThis as unknown as { process: { cwd(): string } }).process.cwd();
+    const css = fs.readFileSync(`${cwd}/src/styles/tokens-and-layout.css`, 'utf8');
+    expect(css).toContain('.reg table.no-run tr:not(.editing) td:nth-child(8)');
+    expect(css).not.toMatch(/table\.no-run td:nth-child\(8\)/);
+    const inEditingRow = (el: HTMLElement) => expect(el.closest('tr')?.classList.contains('editing'), el.textContent ?? '').toBe(true);
+
+    const { category } = await startAdding();
+    for (const name of ['Save', 'Cancel']) inEditingRow(screen.getByRole('button', { name }));
+    type(category, 'Split');
+    for (const name of ['Save', 'Cancel', 'Add line', 'Remove line 1', 'Remove line 2']) inEditingRow(screen.getByRole('button', { name }));
+    enter(category);
+    inEditingRow(await screen.findByRole('alert'));
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+
+    fireEvent.click(await screen.findByRole('button', { name: /^Edit Corner Fruit Shop/ }));
+    for (const name of ['Save', 'Cancel', 'Delete']) inEditingRow(await screen.findByRole('button', { name }));
+  });
+});
+
+describe('a refusal from the server on a row that is not a split', () => {
+  const refuse = (status: number, words: string) => { refuseNext = new ApiError(status, words); };
+
+  it('shows in the add row in the server\'s words, keeps the row as typed, and clears when the row is edited', async () => {
+    const { payee, category, out } = await startAdding();
+    type(payee, 'Market Hall');
+    type(category, 'Groceries');
+    type(out, '12');
+    refuse(409, 'Everyday is closed. Reopen it to add transactions.');
+    enter(out);
+    expect((await screen.findByRole('alert')).textContent).toBe('Everyday is closed. Reopen it to add transactions.');
+    expect((payee as HTMLInputElement).value).toBe('Market Hall');
+    expect((out as HTMLInputElement).value).toBe('12');
+    type(out, '13');
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  it('shows in an edit row, and is gone when the row is cancelled and opened again', async () => {
+    open();
+    fireEvent.click(await screen.findByRole('button', { name: /^Edit Corner Fruit Shop/ }));
+    const out = await screen.findByRole('textbox', { name: /^Amount out, Corner Fruit Shop/ });
+    type(out, '40');
+    refuse(409, 'This transaction is cleared, so it needs a category. Un-clear it before removing its category.');
+    enter(out);
+    expect((await screen.findByRole('alert')).textContent).toBe('This transaction is cleared, so it needs a category. Un-clear it before removing its category.');
+    expect((out as HTMLInputElement).value).toBe('40');
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    fireEvent.click(await screen.findByRole('button', { name: /^Edit Corner Fruit Shop/ }));
+    await screen.findByRole('textbox', { name: /^Amount out, Corner Fruit Shop/ });
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  it('shows on a transfer, and clears when the row is edited', async () => {
+    const { category, out } = await startAdding();
+    type(category, 'Transfer: Offset');
+    type(out, '50');
+    refuse(409, 'Offset is closed. Reopen it to transfer to it.');
+    enter(out);
+    expect((await screen.findByRole('alert')).textContent).toBe('Offset is closed. Reopen it to transfer to it.');
+    expect(at(savedWrites(), 0).args[0]).toMatchObject({ transferAccountId: 'offset', amountCents: -5000 });
+    expect((category as HTMLInputElement).value).toBe('Transfer: Offset');
+    type(box(/^Note, new transaction/), 'top up');
+    expect(screen.queryByRole('alert')).toBeNull();
   });
 });

@@ -4,7 +4,7 @@ import type { Transaction } from '../../api/types';
 import { today } from '../../clock';
 import { toIso } from '../../dates';
 import {
-  columnsOf, createBody, editBody, formFromTransaction, isSplitText, labelFor, lineOptions, newLine, readEntry, stillToAssign,
+  columnsOf, createBody, editBody, findOption, formFromTransaction, hiddenLineOptions, labelFor, leftToSplit, lineOptions, newLine, readEntry,
   type EntryForm, type EntryOption,
 } from '../../register/entry';
 import { keys as queryKeys } from '../../queries';
@@ -24,12 +24,14 @@ export function EntryRow({ accountId, options: allOptions, transaction, actions,
   // A starting balance has only a date, an amount and a memo, so it is not offered Split.
   const options = useMemo(
     () => (transaction?.isStartingBalance ? allOptions.filter((o) => o.choice.kind !== 'split') : allOptions), [allOptions, transaction?.isStartingBalance]);
+  // A stored split line on a hidden category opens showing it, as an extra answer for the lines only.
+  const extras = useMemo(() => (transaction ? hiddenLineOptions(transaction, options) : []), [transaction, options]);
   const [f, setF] = useState<EntryForm>(() => transaction
-    ? formFromTransaction(transaction, (c) => labelFor(options, c))
+    ? formFromTransaction(transaction, (c) => labelFor([...options, ...extras], c))
     : { date: toIso(today()), payee: '', category: '', memo: '', out: '', in: '', lines: [] });
   const [confirmDelete, setConfirmDelete] = useState(false);
-  // A refusal, found before the round trip or given by the server, shown in the row (and the field it is about marked) until the next save.
-  const [problem, setProblem] = useState<{ text: string; field?: 'category' } | null>(null);
+  // A refusal, found before the round trip or given by the server, shown in the row (and the box it is about marked) until the row is edited.
+  const [problem, setProblem] = useState<{ text: string; field?: 'category'; line?: number } | null>(null);
   // The line (by key) or Add line button to move the focus to once drawn.
   const [focusTo, setFocusTo] = useState<number | 'add' | null>(null);
   const payeeRef = useRef<HTMLInputElement>(null);
@@ -38,14 +40,17 @@ export function EntryRow({ accountId, options: allOptions, transaction, actions,
   // The last category the box held, which the first line takes when the row becomes a split.
   const lastCategory = useRef(transaction?.categoryId ? labelFor(options, { kind: 'category', id: transaction.categoryId }) : '');
   const id = useId();
-  const canSplit = options.some((o) => o.choice.kind === 'split');
-  const isSplit = canSplit && isSplitText(f.category);
-  const isTransfer = f.category.startsWith('Transfer: ');
+  // What the box says is found among the answers, whose labels are unique: no category name can be read as Split or a transfer.
+  const chosen = findOption(options, f.category)?.choice.kind;
+  const isSplit = chosen === 'split';
+  const isTransfer = chosen === 'transfer';
   const existing = transaction ? columnsOf(transaction) : null;
   const { data: payees = [] } = useQuery({
     queryKey: queryKeys.payees(actions.api.budgetId, f.payee.trim().toLowerCase()), queryFn: () => actions.api.searchPayees(f.payee.trim()), placeholderData: (p) => p, enabled: !isTransfer,
   });
-  const set = (k: 'date' | 'payee' | 'memo' | 'out' | 'in') => (v: string) => setF((prev) => ({ ...prev, [k]: v }));
+  // Any edit to the row takes its refusal away.
+  const edit = (change: (prev: EntryForm) => EntryForm) => { setProblem(null); setF(change); };
+  const set = (k: 'date' | 'payee' | 'memo' | 'out' | 'in') => (v: string) => edit((prev) => ({ ...prev, [k]: v }));
 
   // The payee comes first: the date already says today, and a date box swallows typing and Tab.
   useEffect(() => { payeeRef.current?.focus(); }, []);
@@ -58,12 +63,12 @@ export function EntryRow({ accountId, options: allOptions, transaction, actions,
   }, [focusTo]);
 
   function setCategory(value: string) {
-    const match = options.find((o) => o.label.toLowerCase() === value.trim().toLowerCase());
+    const match = findOption(options, value);
     if (match?.choice.kind === 'category') lastCategory.current = match.label;
     // Becoming a split opens two lines, the first with the row's category. Lines hidden by a change back are kept and come back.
-    setF((prev) => ({
+    edit((prev) => ({
       ...prev, category: value,
-      lines: canSplit && isSplitText(value) && !prev.lines.length ? [newLine(lastCategory.current), newLine()] : prev.lines,
+      lines: match?.choice.kind === 'split' && !prev.lines.length ? [newLine(lastCategory.current), newLine()] : prev.lines,
     }));
   }
 
@@ -75,24 +80,24 @@ export function EntryRow({ accountId, options: allOptions, transaction, actions,
   }
 
   const setLine = (i: number, k: LineField, v: string) =>
-    setF((prev) => ({ ...prev, lines: prev.lines.map((l, j) => (j === i ? { ...l, [k]: v } : l)) }));
+    edit((prev) => ({ ...prev, lines: prev.lines.map((l, j) => (j === i ? { ...l, [k]: v } : l)) }));
   function addLine() {
     const line = newLine();
-    setF((prev) => ({ ...prev, lines: [...prev.lines, line] }));
+    edit((prev) => ({ ...prev, lines: [...prev.lines, line] }));
     setFocusTo(line.key);
   }
   function removeLine(i: number) {
     // The focus goes to the line that takes its place, or to Add line after the last.
     const next = f.lines[i + 1];
-    setF((prev) => ({ ...prev, lines: prev.lines.filter((_, j) => j !== i) }));
+    edit((prev) => ({ ...prev, lines: prev.lines.filter((_, j) => j !== i) }));
     setFocusTo(next ? next.key : 'add');
   }
 
   async function save() {
     if (saving.current) return;
     // Everything needs a category, except a starting balance, which the server lets stand without one.
-    const entry = readEntry(f, options, !transaction, existing, !transaction?.isStartingBalance);
-    if ('error' in entry) return setProblem({ text: entry.error, field: entry.field });
+    const entry = readEntry(f, options, !transaction, existing, !transaction?.isStartingBalance, extras);
+    if ('error' in entry) return setProblem({ text: entry.error, field: entry.field, line: entry.line });
     setProblem(null);
     saving.current = true;
     const refused = (text: string) => setProblem({ text });
@@ -148,7 +153,7 @@ export function EntryRow({ accountId, options: allOptions, transaction, actions,
         <td>
           <input type="text" list={`${id}-cats`} autoComplete="off" placeholder="Category or transfer" aria-label={`Category, ${label}`}
             value={f.category} onChange={(e) => setCategory(e.target.value)}
-            aria-invalid={problem?.field === 'category' ? true : undefined} aria-describedby={problem ? `${id}-problem` : undefined} />
+            aria-invalid={problem?.field === 'category' && problem.line === undefined ? true : undefined} aria-describedby={problem ? `${id}-problem` : undefined} />
           <datalist id={`${id}-cats`}>{options.map((o) => <option key={o.label} value={o.label} />)}</datalist>
         </td>
         <td className="hide-s"><input type="text" placeholder="Note" aria-label={`Note, ${label}`} value={f.memo} onChange={(e) => set('memo')(e.target.value)} /></td>
@@ -157,7 +162,8 @@ export function EntryRow({ accountId, options: allOptions, transaction, actions,
         <td colSpan={2}>{!isSplit && rowActions}</td>
       </tr>
       {isSplit && (
-        <SplitLines lines={f.lines} lineOptions={lineOptions(options)} listId={`${id}-linecats`} left={stillToAssign(f, existing)}
+        <SplitLines lines={f.lines} lineOptions={[...lineOptions(options), ...extras]} listId={`${id}-linecats`} left={leftToSplit(f, existing)}
+          invalidLine={problem?.line} problemId={`${id}-problem`}
           onLine={setLine} onAdd={addLine} onRemove={removeLine} onKeyDown={keys} actions={rowActions} />
       )}
     </>

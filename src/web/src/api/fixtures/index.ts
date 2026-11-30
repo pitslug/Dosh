@@ -880,13 +880,14 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
       }),
       createTransaction: (body) => requireSignIn(() => {
         const from = seedAccount(body.accountId);
+        // The server's order: the transfer (same account, then the other account) before the split lines.
+        if (body.transferAccountId === from.id) throw new ApiError(400, 'A transfer needs two different accounts.');
+        const to = body.transferAccountId ? seedAccount(body.transferAccountId) : null;
         checkSplits({
           accountId: body.accountId, transferAccountId: body.transferAccountId ?? null, amountCents: body.amountCents,
           categoryId: body.categoryId ?? null, isIncome: body.isIncome ?? false, splits: body.splits ?? [],
         });
-        if (body.transferAccountId) {
-          const to = seedAccount(body.transferAccountId);
-          if (to.id === from.id) throw new ApiError(400, 'A transfer needs two different accounts.');
+        if (to) {
           const pair = newId('pair');
           const leg = { ...blankTx(body.accountId, body.date, body.amountCents), transferAccountId: to.id, memo: body.memo ?? '', state: body.cleared ? 'cleared' as const : 'uncleared' as const };
           txns.push(leg, { ...blankTx(to.id, body.date, -body.amountCents), transferAccountId: from.id, memo: body.memo ?? '', id: pair });

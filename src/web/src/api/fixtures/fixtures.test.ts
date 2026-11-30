@@ -186,6 +186,9 @@ describe('fixture api', () => {
       .rejects.toMatchObject({ status: 400, message: 'Income cannot be split.' });
     await expect(api.createTransaction({ ...base, transferAccountId: 'bills', splits: lines }))
       .rejects.toMatchObject({ status: 400, message: 'A transfer cannot be split.' });
+    // The server checks the transfer before the lines.
+    await expect(api.createTransaction({ ...base, transferAccountId: 'everyday', splits: lines }))
+      .rejects.toMatchObject({ status: 400, message: 'A transfer needs two different accounts.' });
     await expect(api.createTransaction({ ...base, splits: [{ categoryId: 'utilities', amountCents: -3000 }] }))
       .rejects.toMatchObject({ status: 400, message: 'Utilities holds line items. Choose one of its line items instead.' });
     await expect(api.createTransaction({ ...base, splits: [{ categoryId: 'nope', amountCents: -3000 }] }))

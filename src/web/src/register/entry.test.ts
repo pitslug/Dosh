@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  createBody, editBody, entryOptions, formFromTransaction, labelFor, MISSING_CATEGORY, newLine, readEntry, stillToAssign, stillToAssignText,
+  columnsOf, createBody, editBody, entryOptions, formFromTransaction, hiddenLineOptions, labelFor, MISSING_CATEGORY, newLine, readEntry, leftToSplit, leftToSplitText,
   type Entry, type EntryForm, type LineForm,
 } from './entry';
 import type { Account, Transaction } from '../api/types';
@@ -114,7 +114,7 @@ describe('editBody', () => {
 describe('formFromTransaction', () => {
   it('fills the edit row from a transaction', () => {
     const t = tx({ transferAccountId: 's', categoryId: null, payeeName: null, amountCents: 5000 });
-    expect(formFromTransaction(t, (c) => labelFor(options, c))).toEqual({ date: '2026-12-10', payee: '', category: 'Transfer: Savings', memo: '', out: '', in: '50.00', lines: [] });
+    expect(formFromTransaction(t, (c) => labelFor(options, c))).toEqual({ date: '2026-12-10', payee: '', category: 'Transfer: Savings', memo: '', out: '', in: '50.00', lines: [], storedLines: 0 });
   });
 });
 
@@ -159,15 +159,15 @@ describe('split lines', () => {
   it('refuses before the round trip only what cannot become a request', () => {
     expect(readEntry(splitForm([{ category: 'Groceries', out: 'abc' }]), options)).toEqual({ error: 'Line 1: Could not read that amount.' });
     expect(readEntry(splitForm([{ category: 'Groceries', out: '5', in: '5' }]), options)).toEqual({ error: 'Line 1: Fill in Out or In, not both. Clear one of them.' });
-    expect(readEntry(splitForm([{ category: 'Groceries', out: '5' }, { out: '25' }]), options)).toEqual({ error: 'Choose a category for line 2.' });
-    expect(readEntry(splitForm([{ category: 'Groceries', out: '5' }, { memo: 'kids' }]), options)).toEqual({ error: 'Choose a category for line 2.' });
-    expect(readEntry(splitForm([{ category: 'Nope', out: '5' }]), options)).toEqual({ error: 'Line 1: Choose a category from the list.' });
+    expect(readEntry(splitForm([{ category: 'Groceries', out: '5' }, { out: '25' }]), options)).toEqual({ error: 'Choose a category for line 2.', field: 'category', line: 1 });
+    expect(readEntry(splitForm([{ category: 'Groceries', out: '5' }, { memo: 'kids' }]), options)).toEqual({ error: 'Choose a category for line 2.', field: 'category', line: 1 });
+    expect(readEntry(splitForm([{ category: 'Nope', out: '5' }]), options)).toEqual({ error: 'Line 1: Choose a category from the list.', field: 'category', line: 0 });
     expect(readEntry(splitForm([{}, {}]), options)).toEqual({ error: 'A split needs at least one line.' });
   });
   it('offers a line only leaf categories: Unallocated and transfers are not in the list', () => {
-    expect(readEntry(splitForm([{ category: 'Unallocated', out: '30' }]), options)).toEqual({ error: 'Line 1: Choose a category from the list.' });
-    expect(readEntry(splitForm([{ category: 'Transfer: Savings', out: '30' }]), options)).toEqual({ error: 'Line 1: Choose a category from the list.' });
-    expect(readEntry(splitForm([{ category: 'Split', out: '30' }]), options)).toEqual({ error: 'Line 1: Choose a category from the list.' });
+    expect(readEntry(splitForm([{ category: 'Unallocated', out: '30' }]), options)).toEqual({ error: 'Line 1: Choose a category from the list.', field: 'category', line: 0 });
+    expect(readEntry(splitForm([{ category: 'Transfer: Savings', out: '30' }]), options)).toEqual({ error: 'Line 1: Choose a category from the list.', field: 'category', line: 0 });
+    expect(readEntry(splitForm([{ category: 'Split', out: '30' }]), options)).toEqual({ error: 'Line 1: Choose a category from the list.', field: 'category', line: 0 });
   });
   it('never refuses lines that do not add up: the server decides', () => {
     expect(readSplit(splitForm([{ category: 'Groceries', out: '1' }])).lines).toEqual([{ categoryId: 'g', amountCents: -100, memo: '' }]);
@@ -195,7 +195,7 @@ describe('the body sent for a split', () => {
     expect(editBody(tx({ amountCents: -3000 }), asSplit)).toEqual({ splits, categoryId: null });
     expect(editBody(tx({ amountCents: -3000, categoryId: null, isIncome: true }), asSplit)).toEqual({ splits, isIncome: false });
     expect(editBody(tx({ amountCents: -3000, categoryId: null, transferAccountId: 's', payeeName: null }), asSplit))
-      .toEqual({ splits, transferAccountId: null, payeeName: 'Corner shop' });
+      .toEqual({ splits, transferAccountId: null, categoryId: null, isIncome: false, payeeName: 'Corner shop' });
   });
   it('sends every line, and the amount if it changed, when a split\'s lines or amount change', () => {
     const t = stored();
@@ -238,33 +238,145 @@ describe('the body sent for a split', () => {
   });
 });
 
-describe('still to assign', () => {
+describe('left to split', () => {
   it('is the row\'s amount less the lines\', in integer cents, for money out', () => {
-    expect(stillToAssign(splitForm([{ category: 'Groceries', out: '10.10' }, { out: '7.50' }]), null)).toBe(1240);
-    expect(stillToAssign(splitForm([{ out: '20' }, { out: '10' }]), null)).toBe(0);
-    expect(stillToAssign(splitForm([{ out: '20' }, { out: '13' }]), null)).toBe(-300);
+    expect(leftToSplit(splitForm([{ category: 'Groceries', out: '10.10' }, { out: '7.50' }]), null)).toBe(1240);
+    expect(leftToSplit(splitForm([{ out: '20' }, { out: '10' }]), null)).toBe(0);
+    expect(leftToSplit(splitForm([{ out: '20' }, { out: '13' }]), null)).toBe(-300);
   });
   it('works the same for money in, and counts a line the other way as taking from it', () => {
     const f = (lines: Partial<LineForm>[]) => splitForm(lines, { out: '', in: '25' });
-    expect(stillToAssign(f([{ in: '20' }]), null)).toBe(500);
-    expect(stillToAssign(f([{ in: '30' }, { out: '5' }]), null)).toBe(0);
+    expect(leftToSplit(f([{ in: '20' }]), null)).toBe(500);
+    expect(leftToSplit(f([{ in: '30' }, { out: '5' }]), null)).toBe(0);
   });
-  it('counts anything assigned to a row with no amount yet as more than the total', () => {
-    expect(stillToAssign(splitForm([{ out: '5' }], { out: '' }), null)).toBe(-500);
+  it('counts anything assigned to a row with no amount yet as over the total', () => {
+    expect(leftToSplit(splitForm([{ out: '5' }], { out: '' }), null)).toBe(-500);
   });
   it('cannot be worked out while any amount cannot be read', () => {
-    expect(stillToAssign(splitForm([{ out: 'abc' }]), null)).toBeNull();
-    expect(stillToAssign(splitForm([{ out: '5' }], { out: '30', in: '1' }), null)).toBeNull();
-    expect(stillToAssign(splitForm([{ out: '+5' }]), null)).toBeNull();
+    expect(leftToSplit(splitForm([{ out: 'abc' }]), null)).toBeNull();
+    expect(leftToSplit(splitForm([{ out: '5' }], { out: '30', in: '1' }), null)).toBeNull();
+    expect(leftToSplit(splitForm([{ out: '+5' }]), null)).toBeNull();
   });
   it('applies a leading operator to a line that had a figure and to the row being edited', () => {
     const f = storedForm(stored());
-    expect(stillToAssign({ ...f, out: '+1', lines: [{ ...at(f.lines, 0), out: '+1' }, at(f.lines, 1)] }, was3000)).toBe(0);
+    expect(leftToSplit({ ...f, out: '+1', lines: [{ ...at(f.lines, 0), out: '+1' }, at(f.lines, 1)] }, was3000)).toBe(0);
   });
   it('says it in words with formatMoney', () => {
-    expect(stillToAssignText(1240)).toBe('Still to assign $12.40');
-    expect(stillToAssignText(0)).toBe('All assigned');
-    expect(stillToAssignText(-300)).toBe('$3.00 more than the total');
-    expect(stillToAssignText(null)).toBe('Check the amounts');
+    expect(leftToSplitText(1240)).toBe('Left to split $12.40');
+    expect(leftToSplitText(0)).toBe('All split');
+    expect(leftToSplitText(-300)).toBe('$3.00 over the total');
+    expect(leftToSplitText(null)).toBe('Check the amounts');
+  });
+});
+
+describe('every answer in the Category box has its own words', () => {
+  const clash = entryOptions([
+    { value: '__u', label: 'Unallocated', unallocated: true },
+    { value: 'sp', label: 'Split', group: 'Bills' }, { value: 'sp2', label: 'split', group: 'Home' },
+    { value: 'ua', label: 'unallocated', group: 'Odd' }, { value: 'ts', label: 'Transfer: Savings', group: 'Odd' },
+    { value: 'g', label: 'Groceries', group: 'Food' }, { value: 'g2', label: 'Groceries', group: 'Food' },
+  ], [acct('e', 'Everyday'), acct('s', 'Savings')], 'e');
+  const choiceOfLabel = (label: string) => clash.find((o) => o.label === label)?.choice;
+
+  it('never gives two answers the same label, case ignored', () => {
+    const labels = clash.map((o) => o.label.toLowerCase());
+    expect(new Set(labels).size).toBe(labels.length);
+  });
+  it('keeps a reserved word for its own answer and shows a category that takes one with its group', () => {
+    expect(choiceOfLabel('Split')).toEqual({ kind: 'split' });
+    expect(choiceOfLabel('Unallocated')).toEqual({ kind: 'income' });
+    expect(choiceOfLabel('Transfer: Savings')).toEqual({ kind: 'transfer', accountId: 's' });
+    expect(choiceOfLabel('Split (Bills)')).toEqual({ kind: 'category', id: 'sp' });
+    expect(choiceOfLabel('split (Home)')).toEqual({ kind: 'category', id: 'sp2' });
+    expect(choiceOfLabel('unallocated (Odd)')).toEqual({ kind: 'category', id: 'ua' });
+    expect(choiceOfLabel('Transfer: Savings (Odd)')).toEqual({ kind: 'category', id: 'ts' });
+    expect(choiceOfLabel('Groceries (Food)')).toEqual({ kind: 'category', id: 'g' });
+    expect(choiceOfLabel('Groceries (Food, 2)')).toEqual({ kind: 'category', id: 'g2' });
+  });
+  it('lets a category named Split be chosen, on the row and on a line, by its qualified label', () => {
+    expect(readEntry(form({ category: 'split (bills)' }), clash)).toMatchObject({ choice: { kind: 'category', id: 'sp' } });
+    const s = readEntry(form({ category: 'Split', out: '30', lines: [line({ category: 'Split (Bills)', out: '30' })] }), clash);
+    expect(s).toMatchObject({ choice: { kind: 'split' }, lines: [{ categoryId: 'sp', amountCents: -3000 }] });
+  });
+  it('keeps a split\'s lines when only its note changes, whatever its categories are called', () => {
+    const t = stored({ splits: [
+      { id: 'a', categoryId: 'sp', categoryName: 'Split', amountCents: -2000, memo: '' },
+      { id: 'b', categoryId: 'g', categoryName: 'Groceries', amountCents: -1000, memo: '' },
+    ] });
+    const f = formFromTransaction(t, (c) => labelFor(clash, c));
+    expect(f.category).toBe('Split');
+    expect(f.lines.map((l) => l.category)).toEqual(['Split (Bills)', 'Groceries (Food)']);
+    const e = readEntry({ ...f, memo: 'weekly' }, clash, false, was3000);
+    if ('error' in e) throw new Error(e.error);
+    expect(editBody(t, e)).toEqual({ memo: 'weekly' });
+  });
+  it('keeps the lines of a new split', () => {
+    const e = readEntry(form({ category: 'Split', out: '30', lines: [line({ category: 'Split (Bills)', out: '20' }), line({ category: 'Groceries (Food)', out: '10' })] }), clash);
+    if ('error' in e) throw new Error(e.error);
+    expect(createBody('e', e).splits).toEqual([{ categoryId: 'sp', amountCents: -2000 }, { categoryId: 'g', amountCents: -1000 }]);
+  });
+});
+
+describe('a transfer and its category', () => {
+  const withLoan = entryOptions(
+    [{ value: '__u', label: 'Unallocated', unallocated: true }, { value: 'g', label: 'Groceries' }],
+    [acct('e', 'Everyday'), acct('s', 'Savings'), acct('l', 'Home loan', { group: 'loan' })], 'e',
+  );
+  const loanSide = entryOptions(
+    [{ value: '__u', label: 'Unallocated', unallocated: true }, { value: 'g', label: 'Groceries' }],
+    [acct('e', 'Everyday'), acct('l', 'Home loan', { group: 'loan' })], 'l',
+  );
+  const readWith = (opts: typeof withLoan, over: Partial<EntryForm>, from: Transaction) => {
+    const r = readEntry(form(over), opts, false, columnsOf(from));
+    if ('error' in r) throw new Error(r.error);
+    return r;
+  };
+  it('clears the category and income a transfer carried when it becomes a split, from either leg', () => {
+    const lines = [line({ category: 'Groceries', out: '30' })];
+    const cashLeg = tx({ amountCents: -3000, transferAccountId: 'l', categoryId: 'g', payeeName: null });
+    expect(editBody(cashLeg, readWith(withLoan, { category: 'Split', out: '30', lines }, cashLeg)))
+      .toMatchObject({ splits: [{ categoryId: 'g', amountCents: -3000 }], transferAccountId: null, categoryId: null, isIncome: false });
+    const loanLeg = tx({ accountId: 'l', amountCents: 3000, transferAccountId: 'e', categoryId: null, payeeName: null });
+    expect(editBody(loanLeg, readWith(loanSide, { category: 'Split', out: '', in: '30', lines: [line({ category: 'Groceries', in: '30' })] }, loanLeg)))
+      .toMatchObject({ transferAccountId: null, categoryId: null, isIncome: false });
+  });
+  it('clears a category or income when a row becomes a transfer with no budget effect', () => {
+    const row = tx({ amountCents: -3000 });
+    expect(editBody(row, readWith(withLoan, { category: 'Transfer: Savings', payee: '', out: '30' }, row)))
+      .toEqual({ transferAccountId: 's', categoryId: null });
+    const income = tx({ amountCents: 3000, categoryId: null, isIncome: true });
+    expect(editBody(income, readWith(withLoan, { category: 'Transfer: Savings', payee: '', out: '', in: '30' }, income)))
+      .toEqual({ transferAccountId: 's', isIncome: false });
+  });
+  it('keeps the category of a row that becomes a transfer to a loan, which carries it', () => {
+    const row = tx({ amountCents: -3000 });
+    expect(editBody(row, readWith(withLoan, { category: 'Transfer: Home loan', payee: '', out: '30' }, row))).toEqual({ transferAccountId: 'l' });
+  });
+});
+
+describe('a split line on a hidden category', () => {
+  const t = stored({ splits: [
+    { id: 'a', categoryId: 'old', categoryName: 'Old fuel', amountCents: -2000, memo: '' },
+    { id: 'b', categoryId: 'g', categoryName: 'Groceries', amountCents: -1000, memo: '' },
+  ] });
+  const extra = hiddenLineOptions(t, options);
+  const f = formFromTransaction(t, (c) => labelFor([...options, ...extra], c));
+
+  it('opens showing the hidden category, marked hidden, as an extra answer for its line', () => {
+    expect(extra).toEqual([{ label: 'Old fuel (hidden)', choice: { kind: 'category', id: 'old' } }]);
+    expect(at(f.lines, 0).category).toBe('Old fuel (hidden)');
+  });
+  it('sends the hidden category again when other lines change', () => {
+    const e = readEntry({ ...f, lines: [at(f.lines, 0), { ...at(f.lines, 1), memo: 'milk' }] }, options, false, was3000, true, extra);
+    if ('error' in e) throw new Error(e.error);
+    expect(editBody(t, e).splits).toEqual([{ categoryId: 'old', amountCents: -2000 }, { categoryId: 'g', amountCents: -1000, memo: 'milk' }]);
+  });
+  it('does not read the lines at all when a save sends none', () => {
+    const blank = stored({ splits: [{ id: 'a', categoryId: null, categoryName: null, amountCents: -3000, memo: '' }] });
+    const bf = formFromTransaction(blank, (c) => labelFor(options, c));
+    const e = readEntry({ ...bf, memo: 'weekly' }, options, false, was3000);
+    if ('error' in e) throw new Error(e.error);
+    expect(editBody(blank, e)).toEqual({ memo: 'weekly' });
+    expect(readEntry({ ...bf, memo: 'weekly', lines: [] }, options, false, was3000)).toEqual({ error: 'A split needs at least one line.' });
   });
 });
