@@ -34,8 +34,15 @@ function claimLabel(used: Set<string>, name: string, group: string | undefined, 
   return label;
 }
 
-const carriesEffect = (a?: Account['group'], b?: Account['group']) =>
-  (a === 'cash' && (b === 'loan' || b === 'tracking')) || (b === 'cash' && (a === 'loan' || a === 'tracking'));
+/**
+ * Whether a transfer between these groups has a budget effect. Mirrors the server's rule
+ * (`TransactionRules.LegCarriesBudgetEffect` / `IsTransferWithoutBudgetEffect` in src/Api/Transactions/TransactionRules.cs)
+ * only to choose which fields an edit clears; the server remains the judge. An unknown group may carry an effect,
+ * so nothing is cleared on a guess.
+ */
+export const transferCarriesEffect = (a?: Account['group'], b?: Account['group']): boolean =>
+  a === undefined || b === undefined
+  || (a === 'cash' && (b === 'loan' || b === 'tracking')) || (b === 'cash' && (a === 'loan' || a === 'tracking'));
 
 /**
  * Every leaf category, Unallocated (income), Split, and a transfer to each other open account. Every answer has its
@@ -49,7 +56,7 @@ export function entryOptions(categories: CategoryChoiceSource[], accounts: Accou
   for (const c of categories) if (c.unallocated) labels.set(c, claimLabel(used, c.label, undefined, false));
   const split: EntryOption = { label: claimLabel(used, L.split, undefined, false), choice: { kind: 'split' } };
   const transfers = accounts.filter((a) => a.id !== accountId && !a.isClosed).map((a): EntryOption => ({
-    label: claimLabel(used, transferLabel(a.name), undefined, false), choice: { kind: 'transfer', accountId: a.id }, carriesEffect: carriesEffect(here?.group, a.group),
+    label: claimLabel(used, transferLabel(a.name), undefined, false), choice: { kind: 'transfer', accountId: a.id }, carriesEffect: transferCarriesEffect(here?.group, a.group),
   }));
   const leaves = categories.filter((c) => !c.unallocated);
   const named = new Map<string, number>();
@@ -318,8 +325,10 @@ export function editBody(t: Transaction, e: Entry): EditTransactionRequest {
     if (before.kind === 'split') body.splits = [];
     if (e.choice.kind === 'transfer') {
       body.transferAccountId = e.choice.accountId;
-      if (!e.transferCarriesEffect && before.kind === 'category') body.categoryId = null;
-      if (!e.transferCarriesEffect && before.kind === 'income') body.isIncome = false;
+      // A transfer with no budget effect takes no category or income: clear what the row had. A transfer's may sit
+      // on either leg, so leaving one clears both.
+      if (!e.transferCarriesEffect && (before.kind === 'category' || before.kind === 'transfer')) body.categoryId = null;
+      if (!e.transferCarriesEffect && (before.kind === 'income' || before.kind === 'transfer')) body.isIncome = false;
     } else {
       if (before.kind === 'transfer') body.transferAccountId = null;
       if (e.choice.kind === 'category') body.categoryId = e.choice.id;

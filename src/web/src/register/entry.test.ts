@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  columnsOf, createBody, editBody, entryOptions, formFromTransaction, hiddenLineOptions, labelFor, MISSING_CATEGORY, newLine, readEntry, leftToSplit, leftToSplitText,
+  columnsOf, transferCarriesEffect, createBody, editBody, entryOptions, formFromTransaction, hiddenLineOptions, labelFor, MISSING_CATEGORY, newLine, readEntry, leftToSplit, leftToSplitText,
   type Entry, type EntryForm, type LineForm,
 } from './entry';
 import type { Account, Transaction } from '../api/types';
@@ -317,6 +317,29 @@ describe('every answer in the Category box has its own words', () => {
   });
 });
 
+describe('which transfers carry a budget effect', () => {
+  // Copied from the server's rule, src/Api/Transactions/TransactionRules.cs: LegCarriesBudgetEffect(leg, other) is
+  // leg == Cash && other is Loan or Tracking, and IsTransferWithoutBudgetEffect(a, b) is neither leg carrying it.
+  // A change on either side that is not mirrored on the other fails here.
+  const groups = ['cash', 'credit', 'loan', 'tracking'] as const;
+  const serverSaysEffect: Record<string, boolean> = {
+    'cash-cash': false, 'cash-credit': false, 'cash-loan': true, 'cash-tracking': true,
+    'credit-cash': false, 'credit-credit': false, 'credit-loan': false, 'credit-tracking': false,
+    'loan-cash': true, 'loan-credit': false, 'loan-loan': false, 'loan-tracking': false,
+    'tracking-cash': true, 'tracking-credit': false, 'tracking-loan': false, 'tracking-tracking': false,
+  };
+  for (const a of groups) for (const b of groups) {
+    it(`${a} to ${b}: ${serverSaysEffect[`${a}-${b}`] ? 'carries one' : 'carries none'}`, () => {
+      expect(transferCarriesEffect(a, b)).toBe(serverSaysEffect[`${a}-${b}`]);
+      const opts = entryOptions([], [acct('x', 'This', { group: a }), acct('y', 'That', { group: b })], 'x');
+      expect(opts.find((o) => o.choice.kind === 'transfer')?.carriesEffect).toBe(serverSaysEffect[`${a}-${b}`]);
+    });
+  }
+  it('may carry one when the row\'s own account is not known, so nothing is cleared on a guess', () => {
+    expect(transferCarriesEffect(undefined, 'cash')).toBe(true);
+  });
+});
+
 describe('a transfer and its category', () => {
   const withLoan = entryOptions(
     [{ value: '__u', label: 'Unallocated', unallocated: true }, { value: 'g', label: 'Groceries' }],
@@ -347,6 +370,26 @@ describe('a transfer and its category', () => {
     const income = tx({ amountCents: 3000, categoryId: null, isIncome: true });
     expect(editBody(income, readWith(withLoan, { category: 'Transfer: Savings', payee: '', out: '', in: '30' }, income)))
       .toEqual({ transferAccountId: 's', isIncome: false });
+  });
+  it('clears what a transfer that carried an effect had when it becomes one with none, from either leg', () => {
+    const withCash = entryOptions(
+      [{ value: 'g', label: 'Groceries' }],
+      [acct('e', 'Everyday'), acct('s', 'Savings'), acct('l', 'Home loan', { group: 'loan' }), acct('h', 'Home', { group: 'tracking' })], 'e',
+    );
+    const cashLeg = tx({ amountCents: -3000, transferAccountId: 'l', categoryId: 'g', payeeName: null });
+    expect(editBody(cashLeg, readWith(withCash, { category: 'Transfer: Savings', payee: '', out: '30' }, cashLeg)))
+      .toEqual({ transferAccountId: 's', categoryId: null, isIncome: false });
+    const fromLoan = entryOptions([{ value: 'g', label: 'Groceries' }],
+      [acct('e', 'Everyday'), acct('l', 'Home loan', { group: 'loan' }), acct('h', 'Home', { group: 'tracking' })], 'l');
+    const loanLeg = tx({ accountId: 'l', amountCents: 3000, transferAccountId: 'e', categoryId: null, payeeName: null });
+    expect(editBody(loanLeg, readWith(fromLoan, { category: 'Transfer: Home', payee: '', out: '', in: '30' }, loanLeg)))
+      .toEqual({ transferAccountId: 'h', categoryId: null, isIncome: false });
+  });
+  it('clears nothing on a guess when the row\'s own account is not known', () => {
+    const unknown = entryOptions([{ value: 'g', label: 'Groceries' }], [acct('s', 'Savings')], 'gone');
+    expect(unknown.find((o) => o.choice.kind === 'transfer')?.carriesEffect).toBe(true);
+    const row = tx({ accountId: 'gone', amountCents: -3000 });
+    expect(editBody(row, readWith(unknown, { category: 'Transfer: Savings', payee: '', out: '30' }, row))).toEqual({ transferAccountId: 's' });
   });
   it('keeps the category of a row that becomes a transfer to a loan, which carries it', () => {
     const row = tx({ amountCents: -3000 });
