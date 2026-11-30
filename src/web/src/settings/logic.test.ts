@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { Invite, UserSummary } from '../api/types';
 import {
   inviteExpiryLine, inviteLink, inviteStatusText, isLastAdmin, joinErrorText, lastSignedInText, legacySection, readInviteToken,
-  sectionOf, settingsPath, signsInWith, strandedPeople, timeText, wizardStart,
+  newBudgetPath, sectionOf, settingsPath, signsInWith, strandedPeople, timeText, wizardStart,
 } from './logic';
 
 const at = (y: number, m: number, d: number, h = 0, min = 0) => new Date(y, m - 1, d, h, min);
@@ -15,13 +15,18 @@ const invite = (over: Partial<Invite> = {}): Invite => ({
 
 describe('settings sections', () => {
   it('default to Budget and accept the three known sections', () => {
-    expect(sectionOf(null, true)).toBe('budget');
+    expect(sectionOf(null, true)).toBe('people');
     expect(sectionOf('people', false)).toBe('people');
     expect(sectionOf('sso', true)).toBe('sso');
-    expect(sectionOf('nonsense', true)).toBe('budget');
+    expect(sectionOf('budget', true)).toBe('budget');
+    expect(sectionOf('nonsense', true)).toBe('people');
   });
-  it('send a member who asks for single sign-on to Budget', () => {
-    expect(sectionOf('sso', false)).toBe('budget');
+  it('send a member who asks for single sign-on or Budgets to their own account', () => {
+    expect(sectionOf('sso', false)).toBe('people');
+    expect(sectionOf('budget', false)).toBe('people');
+  });
+  it('open Budgets with the create form from the budget menu’s New budget', () => {
+    expect(newBudgetPath()).toBe('/settings?section=budget&new=1');
   });
   it('build the address a round trip comes back to', () => {
     expect(settingsPath('people')).toBe('/settings?section=people');

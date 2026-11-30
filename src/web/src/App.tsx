@@ -10,6 +10,7 @@ import { SIGN_IN_PATH } from './api/http';
 import { useDocumentTitle } from './queries';
 import { JoinPage } from './pages/JoinPage';
 import { SettingsPage } from './pages/settings/SettingsPage';
+import { BudgetSettingsPage } from './pages/budgetSettings/BudgetSettingsPage';
 import { JOIN_PATH, SETTINGS_PATH } from './settings/logic';
 
 /** The client's earlier sign-in path, kept so old links and bookmarks still work. */
@@ -19,7 +20,7 @@ function OldSignInPath() {
 }
 
 /**
- * Budget pages live under `/b/{budgetId}` (SPEC 4.10). `/`, `/budget` and `/accounts` (and an old account link)
+ * Budget pages, the budget's own settings among them, live under `/b/{budgetId}` (SPEC 4.10). `/`, `/budget` and `/accounts` (and an old account link)
  * open the last-opened budget, or the first by name.
  */
 export function App() {
@@ -40,6 +41,7 @@ export function App() {
             <Route path="budget" element={<BudgetPage />} />
             <Route path="accounts" element={<FirstAccountRedirect />} />
             <Route path="accounts/:accountId" element={<AccountPage />} />
+            <Route path="settings" element={<BudgetSettingsPage />} />
           </Route>
           <Route element={<SettingsFrame />}>
             <Route path={SETTINGS_PATH} element={<SettingsPage />} />

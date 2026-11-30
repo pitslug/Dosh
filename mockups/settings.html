@@ -21,12 +21,13 @@
 /* Settings mock-up. Every person, address and secret here is invented. Nothing is saved. */
 const SITE = 'https://budget.example.net';
 const CALLBACK = SITE + '/signin-oidc';
-const WEEKDAYS = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
-const SECTIONS = [['budget', 'Budgets', 'Each budget and its settings'], ['people', 'People', 'Who can sign in'], ['sso', 'Single sign-on', 'Sign in through a provider']];
+/* App settings. A budget's own settings (its name, the weekday weeks are counted by, its pay) are on its Budget
+   settings page, reached from the budget menu at the top of its side panel. */
+const SECTIONS = [['people', 'People', 'Who can sign in'], ['sso', 'Single sign-on', 'Sign in through a provider'], ['budget', 'Budgets', 'Create and delete budgets']];
 const EXAMPLE = { issuer: 'https://id.example.net/application/o/household/', clientId: 'household-budget', secret: 'invented-secret-for-the-mock', label: 'Household sign-in', scopes: 'openid profile email', autoCreate: false };
 const INVITE_DAYS = 7;
 
-const S = { section: 'people', viewer: 'admin', sso: 'set', budgets: 'two', landing: null, focus: null };
+const S = { section: 'people', viewer: mockViewer(), sso: 'set', budgets: 'two', landing: null, focus: null };
 let PEOPLE = [];
 
 function token() { const a = new Uint8Array(16); crypto.getRandomValues(a); return Array.from(a, b => 'abcdefghijkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789'[b % 56]).join(''); }
@@ -60,7 +61,7 @@ function seed() {
   S.saved = savedOf(S.wiz);
   /* The button icon is saved the moment it is chosen, apart from the provider details. */
   S.icon = on ? EXAMPLE_SSO_ICON : null;
-  if (!isAdmin() && S.section === 'sso') S.section = 'people';
+  if (!isAdmin() && (S.section === 'sso' || S.section === 'budget')) S.section = 'people';
 }
 const savedOf = w => ({ issuer: w.issuer.trim(), clientId: w.clientId.trim(), label: w.label, scopes: w.scopes, autoCreate: w.autoCreate });
 
@@ -102,37 +103,27 @@ const visibleBudgets = () => isAdmin() ? BUDGETS : BUDGETS.filter(b => (me().bud
 const B = id => BUDGETS.find(b => b.id === id);
 function budgetCard(b) {
   const id = b.id, d = S.draft, e = S.bedit;
-  const fridays = w => (w === 'Thursday' || w === 'Wednesday' || w === 'Tuesday' ? 5 : 4);
-  const head = e.renaming === id
-    ? `<form data-form="b-rename-save" data-id="${id}"><input id="bname-${id}" aria-label="New name for ${esc(b.name)}" data-bind="draft.bname-${id}" value="${esc(d['bname-' + id] ?? b.name)}">
-        <button class="btn blue sm" type="submit">Save name</button>${btn('b-rename-cancel', 'Cancel', 'ghost sm', id)}</form>`
-    : `<h2 id="bt-${id}" tabindex="-1">${esc(b.name)}</h2>${isAdmin() ? btn('b-rename', 'Rename', 'ghost sm', id, `aria-label="Rename ${esc(b.name)}"`) + btn('b-delete', 'Delete…', 'ghost sm', id, `aria-label="Delete ${esc(b.name)}"`) : ''}`;
+  const head = `<h2 id="bt-${id}" tabindex="-1">${esc(b.name)}</h2>
+      <a class="btn ghost sm" href="budget-settings.html" data-budget-go="${id}" aria-label="Budget settings for ${esc(b.name)}">Budget settings</a>
+      ${btn('b-delete', 'Delete…', 'ghost sm', id, `aria-label="Delete ${esc(b.name)}"`)}`;
   const del = e.deleting !== id ? '' : `<div class="panel"><h3>Delete ${esc(b.name)}</h3>
       <div class="warnbox" role="note"><p><b>This cannot be undone.</b> Every account, transaction, category, bill and pay in ${esc(b.name)} is removed, reconciled and imported ones included. Nobody can use it afterwards.</p></div>
       <form data-form="b-delete-ok" data-id="${id}">${fld('bdel-' + id, `Type <b>${esc(b.name)}</b> to confirm`, 'draft.bdel-' + id, 'autocomplete="off"')}
         <div class="btnrow" style="margin-top:0"><button class="btn danger sm" type="submit" ${d['bdel-' + id] ? '' : 'disabled'} data-bdel="${id}">Delete budget</button>${btn('b-delete-cancel', 'Cancel', 'ghost sm', id)}</div></form>
       ${proofHtml('bdel-' + id)}</div>`;
-  return `<article class="bcard" aria-labelledby="bt-${id}"><header>${head}</header>${del}
-    <div class="setting">
-      <div><h3><label for="wd-${id}">Weekday used to count weeks</label></h3>
-        <p class="note">A weekly amount needs one week of money for each time this weekday falls in the month, so some months need 4 weeks and some 5. Pick the day most of your weekly spending is counted from, usually payday.</p></div>
-      <div class="field sm"><select id="wd-${id}" data-bwd="${id}">${WEEKDAYS.map(w => `<option ${w === b.weekday ? 'selected' : ''}>${w}</option>`).join('')}</select>
-        <small>December 2026 has ${fridays(b.weekday)} of them.</small></div>
-    </div></article>`;
+  return `<article class="bcard" aria-labelledby="bt-${id}"><header>${head}</header>${del}</article>`;
 }
 function budgetSection() {
   const list = visibleBudgets(), e = S.bedit;
-  const intro = isAdmin() ? 'Each budget is a separate set of accounts, categories and transactions. Its settings apply to everyone who uses it.'
-    : 'The budgets you can use. Their settings apply to everyone who uses them.';
+  const intro = 'Each budget is a separate set of accounts, categories and transactions. Its own settings, such as its name and pay, are on its Budget settings page.';
   const add = !e.adding ? '' : `<form class="addcard" data-form="b-add-save" aria-labelledby="badd-title"><h2 id="badd-title">New budget</h2>
       ${fld('badd-name', 'Name', 'draft.badd-name', 'autocomplete="off"', '<small>Up to 60 characters. It starts empty: no accounts, categories or transactions.</small>')}
       <div class="btnrow" style="margin-top:0"><button class="btn blue sm" type="submit">Create budget</button>${btn('b-add-cancel', 'Cancel')}</div></form>`;
   const empty = list.length ? '' : `<p class="nobudget">${isAdmin() ? 'There are no budgets yet. Create one to start.' : 'You have not been given a budget yet. Ask an admin.'}</p>`;
   return `<section aria-labelledby="sec-title">
-    <div class="sechead${isAdmin() ? ' withbtn' : ''}"><div><h1 id="sec-title" tabindex="-1">${isAdmin() ? 'Budgets' : 'Budget'}</h1><p>${intro}</p></div>
-      ${isAdmin() && !e.adding ? `<button type="button" class="btn ghost" id="badd-btn" data-go="b-add">+ New budget</button>` : ''}</div>
+    <div class="sechead withbtn"><div><h1 id="sec-title" tabindex="-1">Budgets</h1><p>${intro}</p></div>
+      ${!e.adding ? `<button type="button" class="btn ghost" id="badd-btn" data-go="b-add">+ New budget</button>` : ''}</div>
     ${add}${empty}<div class="blist">${list.map(budgetCard).join('')}</div>
-    <div class="setting later">More budget settings will join each budget as they are added, each with its explanation on the left and its control on the right.</div>
   </section>`;
 }
 /* The tick list of budgets, for a person or an invite. `bind` holds the ticked ids. */
@@ -454,7 +445,7 @@ function mockStrip() {
     <button type="button" class="btn ghost sm" data-go="landing">Open an invite link</button></div></div>`;
 }
 function sideNav() {
-  const secs = SECTIONS.filter(([s]) => s !== 'sso' || isAdmin());
+  const secs = SECTIONS.filter(([s]) => s === 'people' || isAdmin());
   return `<nav class="setnav" aria-label="Settings sections"><h2>Settings</h2>${secs.map(([s, t, sub]) =>
     `<button type="button" data-sec="${s}" ${s === S.section ? 'aria-current="page"' : ''}><span>${s === 'people' && !isAdmin() ? 'Your account' : t}</span><small>${s === 'people' && !isAdmin() ? 'How you sign in' : sub}</small></button>`).join('')}</nav>`;
 }
@@ -500,14 +491,6 @@ const GO = {
     if (BUDGETS.some(b => b.name.toLowerCase() === name.toLowerCase())) { S.focus = 'badd-name'; return toast('Another budget already has that name.'); }
     const b = { id: 'b-' + token().slice(0, 6), name, weekday: 'Friday' };
     BUDGETS.push(b); BUDGETS.sort((x, y) => x.name.localeCompare(y.name)); S.bedit = {}; delete S.draft['badd-name']; S.focus = 'bt-' + b.id; toast(`${name} created. It is empty: add its accounts first.`);
-  },
-  'b-rename'(id) { S.bedit = { renaming: id }; S.pending = null; S.draft['bname-' + id] = B(id).name; S.focus = 'bname-' + id; },
-  'b-rename-cancel'(id) { S.bedit = {}; S.focus = 'bt-' + id; },
-  'b-rename-save'(id) {
-    const name = (S.draft['bname-' + id] || '').trim();
-    if (!name) return toast('Give the budget a name');
-    if (BUDGETS.some(b => b.id !== id && b.name.toLowerCase() === name.toLowerCase())) return toast('Another budget already has that name.');
-    B(id).name = name; BUDGETS.sort((x, y) => x.name.localeCompare(y.name)); S.bedit = {}; S.focus = 'bt-' + id; toast('Budget renamed');
   },
   'b-delete'(id) { S.bedit = { deleting: id }; S.pending = null; S.draft['bdel-' + id] = ''; S.focus = 'bdel-' + id; },
   'b-delete-cancel'(id) { S.bedit = {}; S.pending = null; S.focus = 'bt-' + id; },
@@ -656,7 +639,7 @@ document.addEventListener('click', e => {
   if (d.go) { e.preventDefault(); if (GO[d.go](d.id, t) === false) return; }
   else if (d.sec) { S.section = d.sec; S.pending = null; S.focus = 'sec-title'; history.replaceState(null, '', '#' + d.sec); }
   else if (d.pick) { if (d.pick !== S.sel || S.adding) pick(d.pick); S.focus = 'pr-' + d.pick; }
-  else if (d.viewer) { S.viewer = d.viewer; seed(); }
+  else if (d.viewer) { S.viewer = d.viewer; setMockViewer(d.viewer); seed(); }
   else if (d.ssostate) { S.sso = d.ssostate; seed(); }
   else if (d.budgets) { S.budgets = d.budgets; seed(); }
   render();
@@ -674,7 +657,6 @@ document.addEventListener('change', e => {
   const el = e.target;
   /* A tick list: changing it drops anything held for a fresh sign-in, so Confirm only ever sends what is ticked. */
   if (el.dataset.tick) { const list = get(el.dataset.tick) || []; set(el.dataset.tick, el.checked ? [...list, el.value] : list.filter(x => x !== el.value)); S.pending = null; S.focus = el.id; render(); return; }
-  if (el.dataset.bwd) { const b = B(el.dataset.bwd); b.weekday = el.value; toast(`${b.name}: weeks are now counted by ${el.value}s`); S.focus = el.id; render(); return; }
   const b = el.dataset.bind; if (!b) return;
   const v = el.type === 'checkbox' ? el.checked : el.value;
   if (el.type !== 'checkbox' && el.type !== 'radio' && el.tagName !== 'SELECT') return;
@@ -705,7 +687,10 @@ document.addEventListener('keydown', e => {
 
 const hash = location.hash.slice(1);
 if (SECTIONS.some(([s]) => s === hash)) S.section = hash;
+/* New budget in the budget menu opens Budgets with the create form open. */
+if (hash === 'budget-new') S.section = 'budget';
 seed();
+if (hash === 'budget-new' && isAdmin()) { S.bedit = { adding: true }; S.focus = 'badd-name'; history.replaceState(null, '', '#budget'); }
 render();
 </script>
 </body>

@@ -31,15 +31,6 @@ small { color: var(--muted); font-size: 12.5px; }
 .nav nav a { text-decoration: none; padding: 6px 12px; border-radius: 6px; color: #c9d6d4; }
 .nav nav a[aria-current] { background: #fff; color: var(--ink); font-weight: 600; }
 .fake { margin-left: auto; font-size: 12.5px; color: #9fb3b0; }
-/* The current budget's name beside the app name; with more than one budget, a menu to switch (SPEC 4.10). */
-.budgetpick { position: relative; margin-left: -12px; }
-.budgetname { display: inline-flex; gap: 6px; align-items: center; max-width: 240px; padding: 5px 10px; border: 1px solid #3d5754; border-radius: 6px; background: none; color: #e4ecea; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-span.budgetname { border-color: transparent; }
-button.budgetname:hover, button.budgetname[aria-expanded="true"] { background: #213a37; }
-.budgetmenu { position: absolute; top: calc(100% + 6px); left: 0; z-index: 30; min-width: 220px; max-width: 320px; display: grid; gap: 2px; padding: 6px; background: var(--surface); color: var(--ink); border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 8px 24px rgba(16, 37, 34, .18); }
-.budgetmenu a { display: block; padding: 8px 10px; border-radius: 6px; text-decoration: none; overflow-wrap: anywhere; }
-.budgetmenu a:hover { background: var(--paper); }
-.budgetmenu a[aria-current] { background: var(--now-bg); box-shadow: inset 4px 0 0 var(--now); font-weight: 600; }
 
 /* headline strip */
 .headline { display: flex; flex-wrap: wrap; gap: 14px 36px; align-items: flex-end; padding: 18px 20px 14px; }
@@ -374,10 +365,6 @@ body.signin { min-height: 100vh; display: grid; place-items: center; padding: 20
 .bcard { border: 1px solid var(--line); border-radius: 10px; background: var(--surface); padding: 2px 16px 10px; display: grid; }
 .bcard > header { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; padding: 10px 0; }
 .bcard > header h2 { font-size: 18px; flex: 1; min-width: 0; overflow-wrap: anywhere; }
-.bcard > header form { flex: 1; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; min-width: 0; }
-.bcard > header form input { flex: 1; min-width: 160px; max-width: 360px; }
-.bcard .setting { padding: 12px 0; }
-.bcard .setting h3 { font-size: 15px; margin-bottom: 4px; }
 .nobudget { color: var(--muted); padding: 4px 0; }
 .bcard .panel { margin-bottom: 6px; }
 .bcard .panel form { display: grid; gap: 10px; max-width: 420px; }
@@ -510,3 +497,45 @@ details.more[open] { display: grid; gap: 10px; }
 .summary dd .field.sm { margin: 0; }
 /* In the summary the row heading already says "Button icon"; the hidden label still names the group. */
 .summary dd .field.sm > .lbl { display: none; }
+
+/* The budget menu (SPEC 4.10): the current budget's name at the top of the side panel, opening a menu of this budget's
+   settings and pay, the other budgets, and New budget. Where the side panel is not beside the page, the same menu sits
+   at the top of the page content (.budgetbar): on a phone, and on the budget page whenever its side panel is hidden. */
+.budgetpick { position: relative; margin: 0 0 8px; padding: 0 0 10px; border-bottom: 1px solid var(--line); }
+.budgetname { display: flex; width: 100%; justify-content: space-between; align-items: center; gap: 8px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--paper); color: var(--ink); font: 700 16px var(--display); text-align: left; }
+.budgetname span:first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.budgetname span[aria-hidden] { color: var(--muted); font-size: 13px; }
+.budgetname:hover, .budgetname[aria-expanded="true"] { border-color: var(--ink); }
+.budgetmenu { position: absolute; top: calc(100% - 6px); left: 0; right: 0; z-index: 30; display: grid; gap: 4px; padding: 6px; background: var(--surface); color: var(--ink); border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 8px 24px rgba(16, 37, 34, .18); }
+.budgetmenu h3 { font: 600 12px var(--body); color: var(--muted); text-transform: uppercase; letter-spacing: .05em; padding: 6px 10px 2px; }
+.budgetmenu a { display: block; padding: 7px 10px; border-radius: 6px; text-decoration: none; font-size: 14.5px; overflow-wrap: anywhere; }
+.budgetmenu a:hover { background: var(--paper); }
+.budgetmenu [role="group"] + [role="group"], .budgetmenu .bmfoot { border-top: 1px solid var(--line); padding-top: 4px; }
+/* The page-top menu is the frame's own first row, above the page, so every state of every page has it. */
+.budgetbar { display: none; }
+.budgetbar .budgetpick { max-width: 360px; margin: 0; padding: 0; border-bottom: 0; }
+body.app main.shell > .budgetbar { overflow: visible; max-height: none; position: relative; z-index: 5; }
+@media (max-width: 1100px) { .shell.budget > .budgetbar { display: block; } }
+/* In the fixed frame the bar is the budget page's first row, so the page keeps the rest of the height and scrolls inside it. */
+@media (min-width: 761px) and (max-width: 1100px) { body.app main.shell.budget { grid-template-rows: auto minmax(0, 1fr); } }
+/* In the side panel the open menu takes its place in the panel, pushing the accounts down, so a short panel (few or no
+   accounts) never clips it. Closed, the panel looks as it did. */
+.accounts .budgetmenu { position: static; margin-top: 6px; box-shadow: none; }
+@media (max-width: 760px) {
+  .budgetbar { display: block; }
+  .shell.side.top > .accounts .budgetpick { display: none; }
+}
+
+/* A category group's heading collapses its categories (display only). On the Board the button sits in the heading. */
+tr.group .twist { margin-left: -4px; }
+.board h2 .gname { font: inherit; color: inherit; display: inline-flex; align-items: center; gap: 2px; min-width: 0; }
+.board h2 .gname span { font: inherit; color: inherit; }
+
+/* Budget settings: one budget's own settings, then its pay. */
+.setpane > section + section { margin-top: 28px; }
+.sechead h2 { font-size: 22px; letter-spacing: -0.02em; }
+.sechead h2:focus { outline: none; }
+.setting .namerow { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.setting .namerow input { flex: 1; min-width: 140px; }
+.setting .shown { font: 700 18px var(--display); overflow-wrap: anywhere; }
+.bcard > header .btn { text-decoration: none; }

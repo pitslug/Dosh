@@ -10,17 +10,25 @@ export type SettingsSection = 'budget' | 'people' | 'sso';
 export const SETTINGS_PATH = '/settings';
 export const JOIN_PATH = '/join';
 
-/** The section `?section=` asks for. Single sign-on is for an administrator only; anything else opens Budget. */
+/**
+ * The section `?section=` asks for. Settings are the app's: Single sign-on and Budgets (creating and deleting them)
+ * are for an administrator only; anything else opens People (a member's "Your account"). A budget's own settings are
+ * on its Budget settings page, not here.
+ */
 export function sectionOf(value: string | null, isAdmin: boolean): SettingsSection {
-  if (value === 'people') return 'people';
   if (value === 'sso' && isAdmin) return 'sso';
-  return 'budget';
+  if (value === 'budget' && isAdmin) return 'budget';
+  return 'people';
 }
 
 /** "/settings?section=people", with any extra query values after it (a round trip's return address). */
 export function settingsPath(section: SettingsSection, extra: Record<string, string> = {}): string {
   return `${SETTINGS_PATH}?${new URLSearchParams({ section, ...extra }).toString()}`;
 }
+
+/** Where the budget menu's New budget goes: Budgets in Settings with the create form open. */
+export const NEW_BUDGET_PARAM = 'new';
+export const newBudgetPath = (): string => settingsPath('budget', { [NEW_BUDGET_PARAM]: '1' });
 
 /** The settings dialog's old `?settings=<tab>` values, so a round trip started before the change still lands somewhere sensible. */
 export function legacySection(value: string | null): SettingsSection | null {

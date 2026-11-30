@@ -144,46 +144,76 @@ let BUDGETS = [
   { id: 'home', name: 'Household', weekday: 'Friday' },
   { id: 'test', name: 'Trying things out', weekday: 'Thursday' },
 ];
-const budgetMenu = { open: false };
+const budgetMenu = { open: null };   /* null, or where the open menu is: 'side' or 'page' */
 function currentBudget() {
   let id = null; try { id = localStorage.getItem('mock-budget'); } catch (e) {}
   return BUDGETS.find(b => b.id === id) || BUDGETS[0] || null;
 }
 function chooseBudget(id) { try { localStorage.setItem('mock-budget', id); } catch (e) {} }
+/* Who the mock-up is viewed as. Settings and Budget settings have a mock-only switch for it. */
+function mockViewer() { try { return localStorage.getItem('mock-viewer') === 'member' ? 'member' : 'admin'; } catch (e) { return 'admin'; } }
+function setMockViewer(v) { try { localStorage.setItem('mock-viewer', v); } catch (e) {} }
 
 /* ---------- shared chrome ---------- */
-/* The budget's name sits beside the app name. With more than one budget it opens a menu to switch: the same page of the
-   other budget (its Budget page from an account), or from Settings its Budget page. */
-function budgetPickHtml(active) {
-  const cur = currentBudget();
-  if (!cur) return '';
-  if (BUDGETS.length < 2) return `<span class="budgetpick"><span class="budgetname">${esc(cur.name)}</span></span>`;
-  /* The mock-up has one Budget page; the app goes to the same page of the other budget where it can. */
-  return `<div class="budgetpick"><button type="button" class="budgetname" id="budget-menu-btn" aria-expanded="${budgetMenu.open}" aria-controls="budget-menu" data-budget-menu="1"
-      aria-label="Budget: ${esc(cur.name)}. Switch budget">${esc(cur.name)} <span aria-hidden="true">▾</span></button>
-    ${budgetMenu.open ? `<div class="budgetmenu" id="budget-menu" role="group" aria-label="Switch budget">${BUDGETS.map(b =>
-      `<a href="budget.html" data-budget-go="${b.id}"${b.id === cur.id ? ' aria-current="true"' : ''}>${esc(b.name)}</a>`).join('')}</div>` : ''}</div>`;
-}
 function navHtml(active) {
   const links = [['budget.html', 'Budget'], ['register.html', 'Accounts'], ['index.html', 'All mock-ups'], ['settings.html', 'Settings'], ['login.html', 'Sign out']];
-  return `<header class="nav"><a class="brand" href="index.html">${APP_NAME}</a>${budgetPickHtml(active)}<nav>${links.map(([h, t]) =>
+  return `<header class="nav"><a class="brand" href="index.html">${APP_NAME}</a><nav>${links.map(([h, t]) =>
     `<a href="${h}"${t === 'Settings' ? ' class="right"' : ''}${t === active ? ' aria-current="page"' : ''}>${t}</a>`).join('')}</nav><span class="fake">Mock-up, invented figures</span></header>`;
 }
+
+/* The budget menu (SPEC 4.10): the current budget's name at the top of the side panel, on every page that has the
+   panel. It opens a menu: this budget's settings and pay, the other budgets to switch to, and for an administrator
+   New budget. Where the side panel is not beside the page (a phone, or the budget page on a narrow screen) the same
+   menu sits at the top of the page instead: `where` is 'side' or 'page', and the stylesheet shows one of the two. */
+function budgetMenuHtml(where) {
+  const cur = currentBudget();
+  if (!cur) return '';
+  const open = budgetMenu.open === where, id = 'bm-' + where;
+  const page = location.pathname.split('/').pop();
+  /* Switching goes to the same page of the other budget: Budget settings to its Budget settings, anything else to its Budget page. */
+  const switchTo = page === 'budget-settings.html' ? 'budget-settings.html' : 'budget.html';
+  const others = BUDGETS.filter(b => b.id !== cur.id);
+  const menu = !open ? '' : `<div class="budgetmenu" id="${id}">
+      <div role="group" aria-labelledby="${id}-this"><h3 id="${id}-this">This budget</h3>
+        <a href="budget-settings.html">Budget settings</a><a href="budget-settings.html#pay">Pay</a></div>
+      ${others.length ? `<div role="group" aria-labelledby="${id}-switch"><h3 id="${id}-switch">Switch to</h3>${others.map(b =>
+        `<a href="${switchTo}" data-budget-go="${b.id}">${esc(b.name)}</a>`).join('')}</div>` : ''}
+      ${mockViewer() === 'admin' ? `<div class="bmfoot"><a href="settings.html#budget-new">New budget</a></div>` : ''}</div>`;
+  return `<div class="budgetpick"><button type="button" class="budgetname" id="${id}-btn" aria-expanded="${open}" aria-controls="${id}" data-budget-menu="${where}"
+      aria-label="${esc(cur.name)}: budget menu"><span>${esc(cur.name)}</span><span aria-hidden="true">▾</span></button>${menu}</div>`;
+}
+/* The copy of the menu that sits at the top of the page content. */
+const budgetBarHtml = () => `<div class="budgetbar">${budgetMenuHtml('page')}</div>`;
 document.addEventListener('click', e => {
-  const btn = e.target.closest('[data-budget-menu]'), go = e.target.closest('[data-budget-go]');
-  if (go) { chooseBudget(go.dataset.budgetGo); budgetMenu.open = false; return; /* the link goes on to the page */ }
-  if (btn) { budgetMenu.open = !budgetMenu.open; }
-  else if (budgetMenu.open && !e.target.closest('.budgetmenu')) budgetMenu.open = false;
+  const btn = e.target.closest('[data-budget-menu]'), go = e.target.closest('[data-budget-go]'), inMenu = e.target.closest('.budgetmenu');
+  if (go) chooseBudget(go.dataset.budgetGo);
+  if (inMenu) { budgetMenu.open = null; return; /* a link goes on to its page */ }
+  if (btn) budgetMenu.open = budgetMenu.open === btn.dataset.budgetMenu ? null : btn.dataset.budgetMenu;
+  else if (budgetMenu.open) budgetMenu.open = null;
   else return;
   if (typeof render === 'function') render();
-  if (budgetMenu.open) { const first = $('#budget-menu a[aria-current]') || $('#budget-menu a'); if (first) first.focus(); }
+  if (budgetMenu.open) { const first = $('#bm-' + budgetMenu.open + ' a'); if (first) first.focus(); }
 }, true);
 document.addEventListener('keydown', e => {
   if (e.key !== 'Escape' || !budgetMenu.open) return;
-  budgetMenu.open = false; e.stopPropagation();
+  const where = budgetMenu.open; budgetMenu.open = null; e.stopPropagation();
   if (typeof render === 'function') render();
-  const b = $('#budget-menu-btn'); if (b) b.focus();
+  const b = $('#bm-' + where + '-btn'); if (b) b.focus();
 }, true);
+
+/* Which category groups are collapsed, remembered for each budget. Display only: no figure changes. */
+const groupsKey = () => 'mock-groups:' + (currentBudget() || { id: 'none' }).id;
+function groupsShut() { try { return JSON.parse(localStorage.getItem(groupsKey()) || '[]'); } catch (e) { return []; } }
+const groupShut = id => groupsShut().includes(id);
+function toggleGroup(id) {
+  const shut = groupsShut(), next = shut.includes(id) ? shut.filter(x => x !== id) : [...shut, id];
+  try { localStorage.setItem(groupsKey(), JSON.stringify(next)); } catch (e) {}
+}
+/* The button on a group's heading row that hides or shows its categories. */
+function groupTwist(g) {
+  const open = !groupShut(g.id);
+  return `<button class="twist" data-gtwist="${g.id}" aria-expanded="${open}" aria-label="${open ? 'Hide' : 'Show'} categories in ${esc(g.name)}">${open ? '▾' : '▸'}</button>`;
+}
 /* ---------- accounts side panel: grouped, collapsible, with add and edit ---------- */
 const ACCT_GROUPS = [['cash', 'Cash'], ['credit', 'Credit cards'], ['loan', 'Loans'], ['tracking', 'Tracking'], ['closed', 'Closed']];
 const acctOpen = { cash: true, credit: true, loan: true, tracking: true, closed: false };
@@ -197,7 +227,7 @@ function accountsHtml(activeId) {
       (open ? list.map(a => `<div class="acct${a.id === activeId ? ' on' : ''}"><a href="register.html">${esc(a.name)}</a>
         <button class="pen" data-acct-edit="${a.id}" aria-label="Edit ${esc(a.name)}">${PENCIL}</button><b class="${a.balance < 0 ? 'neg' : ''}">${fmt(a.balance)}</b></div>`).join('') : '');
   }).join('');
-  return `<div class="acct-list"><h2>Accounts</h2>${groups}<button class="btn ghost addacct" data-acct-add="1">+ Add account</button></div>`;
+  return `<div class="acct-list">${budgetMenuHtml('side')}<h2>Accounts</h2>${groups}<button class="btn ghost addacct" data-acct-add="1">+ Add account</button></div>`;
 }
 
 /* The add and edit window. form: null, or the account being added or edited. */

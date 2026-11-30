@@ -7,7 +7,7 @@ import { addMonths, dayText, monthTitle } from '../../dates';
 import { FUND_TOOLTIP, L, SCALE_LABEL } from '../../labels';
 import { formatMoney } from '../../money';
 import { useInvalidateMoney } from '../../queries';
-import { budgetPath } from '../../budgets/paths';
+import { budgetPath, budgetSettingsPath, PAY_SECTION_ID } from '../../budgets/paths';
 import { Seg } from '../../ui/Seg';
 import { useToast } from '../../ui/Toast';
 import type { WriteTarget } from '../../budget/target';
@@ -82,9 +82,9 @@ function MonthNav({ month, current, onMonth }: { month: IsoMonth; current: IsoMo
   );
 }
 
-export function Headline({ data, target, month, view, onView, currentMonth, onMonth, onPay, layoutSwitch = true }: {
+export function Headline({ data, target, month, view, onView, currentMonth, onMonth, layoutSwitch = true }: {
   data: BudgetMonth; target: WriteTarget | null; month: IsoMonth; view: BudgetView; onView: (patch: Partial<BudgetView>) => void;
-  currentMonth: IsoMonth; onMonth: (m: IsoMonth) => void; onPay: () => void;
+  currentMonth: IsoMonth; onMonth: (m: IsoMonth) => void;
   /** False on a phone, which always shows the Board. */
   layoutSwitch?: boolean;
 }) {
@@ -106,8 +106,9 @@ export function Headline({ data, target, month, view, onView, currentMonth, onMo
       </div>
       <div className="fact">
         <span>{L.nextPay}</span>
-        {pay ? <><b>{formatMoney(pay.amountCents, true)}</b><span className="hide-s">{pay.name}, {dayText(pay.nextDate)}</span></> : <b>None set</b>}
-        <button type="button" className="btn ghost fund" onClick={onPay}>{pay ? 'Pay' : 'Set up pay'}</button>
+        {/* Pay is managed in Budget settings, reached from the budget menu; with none set up, a link goes there. */}
+        {pay ? <><b>{formatMoney(pay.amountCents, true)}</b><span className="hide-s">{pay.name}, {dayText(pay.nextDate)}</span></>
+          : <><b>None set</b><Link to={budgetSettingsPath(data.budgetId, PAY_SECTION_ID)}>{L.setUpPay}</Link></>}
       </div>
       <div className="controls">
         <MonthNav month={month} current={currentMonth} onMonth={onMonth} />
