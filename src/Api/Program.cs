@@ -76,14 +76,18 @@ foreach (var feature in features) feature.MapBudgetEndpoints(budget);
 app.MapFallback("/api/{**rest}", () => Results.NotFound()).AllowAnonymous();
 app.MapFallbackToFile("index.html").AllowAnonymous();
 
+// Started here, not with RunAsync: RunAsync disposes the host, and its logger, before a start failure reaches a catch,
+// so the failure could not be reported in the app's own format.
 try
 {
-    await app.RunAsync();
+    await app.StartAsync();
 }
 catch (Exception ex) when (StartupFailure.IsReportable(ex))
 {
     return await StartupFailure.ReportAsync(app, ex, StartupFailure.Stage.Run);
 }
+await app.WaitForShutdownAsync();
+await app.DisposeAsync();
 return 0;
 
 public partial class Program;

@@ -1,3 +1,5 @@
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.TestHost;
 using System.Data.Common;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.Logging;
@@ -40,5 +42,32 @@ public class StartupFailureTests
         Assert.DoesNotContain("wombat", written, StringComparison.OrdinalIgnoreCase);
         Assert.DoesNotContain("password authentication", written, StringComparison.Ordinal);
         Assert.DoesNotContain(app.Logs.Records, r => r.Text.StartsWith("Started", StringComparison.Ordinal));
+    }
+
+    private sealed class ThrowsAtStart : Microsoft.Extensions.Hosting.IHostedService
+    {
+        public Task StartAsync(CancellationToken cancellationToken) => throw new InvalidOperationException("address already in use by wombatservice");
+        public Task StopAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+    }
+
+    [Fact]
+    public void A_host_that_cannot_start_is_one_error_line_written_while_the_log_still_works()
+    {
+        using var host = new TestHost { UseTestAuth = true };
+        var logs = new RecordingLogs();
+        using var factory = host.WithWebHostBuilder(b =>
+        {
+            b.ConfigureLogging(l => l.AddProvider(logs));
+            b.ConfigureServices(s => Microsoft.Extensions.DependencyInjection.ServiceCollectionHostedServiceExtensions.AddHostedService<ThrowsAtStart>(s));
+        });
+
+        Assert.ThrowsAny<Exception>(() => factory.CreateClient());
+
+        // The host writes its own error line too, in the same format; the app's line is the one that carries the hint.
+        var failed = Assert.Single(logs.Records, r => r.Level >= LogLevel.Error && r.Category == "Budgeting.Api.Startup");
+        Assert.StartsWith("The app stopped with an error.", failed.Text, StringComparison.Ordinal);
+        Assert.Contains("    System.InvalidOperationException", failed.Formatted, StringComparison.Ordinal);
+        var written = string.Join("\n", logs.Records.Select(r => r.Formatted + "\n" + r.Json));
+        Assert.DoesNotContain("wombat", written, StringComparison.OrdinalIgnoreCase);
     }
 }
