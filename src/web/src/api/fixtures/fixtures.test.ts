@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { createFixtureApi, FIXTURE_BUDGET_ID, fixtureImageKind } from '.';
+import type { ScheduledItemRequest } from '../types';
 
 function must<T>(v: T | undefined): T {
   if (v === undefined) throw new Error('missing fixture row');
@@ -297,6 +298,60 @@ describe('fixture runway', () => {
     expect(gas.cells.map((c) => c.hasBill)).toEqual([false, false, true, false, false, false, false, false]);
     // A card's payment category has no need, so it has no row.
     expect(r.rows.some((x) => x.categoryId === 'cardpay')).toBe(false);
+  });
+
+  it('names the pays in each period, by first date, and totals them in payCents, like the server', async () => {
+    const r = await home().getRunway('2026-12', 'week');
+    expect(r.periods.map((p) => p.pays.map((x) => x.name))).toEqual([[], ['Jordan'], [], ['Alex', 'Jordan'], [], ['Jordan'], [], ['Jordan']]);
+    for (const p of r.periods) expect(p.payCents).toBe(p.pays.reduce((t, x) => t + x.amountCents, 0));
+  });
+
+  it('sends a row for a category with line items, just before them, adding up their cells like the server', async () => {
+    for (const scale of ['week', 'fortnight', 'month', 'year'] as const) {
+      const r = await home().getRunway('2026-12', scale);
+      const at = r.rows.findIndex((x) => x.categoryId === 'utilities');
+      const parent = must(r.rows[at]);
+      expect(parent.isParent).toBe(true);
+      const items = r.rows.slice(at + 1, at + 5);
+      expect(items.map((x) => x.categoryId)).toEqual(['power', 'gas', 'water', 'internet']);
+      expect(items.every((x) => !x.isParent)).toBe(true);
+      parent.cells.forEach((cell, i) => {
+        const these = items.map((x) => must(x.cells[i]));
+        expect(cell.neededCents).toBe(these.reduce((t, c) => t + c.neededCents, 0));
+        expect(cell.hasBill).toBe(these.some((c) => c.hasBill));
+        // Funded means covered through the end of the period, for a parent as for a leaf.
+        expect(cell.funded).toBe(these.every((c) => c.funded));
+      });
+    }
+  });
+
+  it('lists every pay and unpaid bill occurrence from today to 21 days ahead on the budget month, like the server', async () => {
+    const m = await home().getBudget('2026-12', 'month', 'now');
+    // A bill is named after its category, as the server does; nothing in the seed is overdue.
+    expect(m.comingUp.map((e) => [e.date, e.kind, e.name, e.amountCents, e.overdueCount])).toEqual([
+      ['2026-12-14', 'bill', 'Streaming', -2299, 0],
+      ['2026-12-17', 'pay', 'Jordan', 245000, 0],
+      ['2026-12-18', 'bill', 'Internet', -8900, 0],
+      ['2026-12-22', 'bill', 'Gas', -16000, 0],
+      ['2026-12-28', 'bill', 'Home and car insurance', -18600, 0],
+      ['2026-12-30', 'pay', 'Alex', 790000, 0],
+      ['2026-12-31', 'pay', 'Jordan', 245000, 0],
+    ]);
+  });
+
+  it('collapses a bill’s unpaid occurrences before today into one entry with their total and count, like the server', async () => {
+    const api = home();
+    const gas = (await api.listScheduledItems()).find((s) => s.categoryId === 'gas');
+    if (!gas) throw new Error('missing');
+    // The fixtures count a bill from its stored next due date (its first unpaid one), which no real request sets;
+    // the fixture server's update merges whatever it is given, so it is moved back that way. Every second month from
+    // 22 August: 22 August and 22 October are unpaid and past, 22 December is to come.
+    await api.updateScheduledItem(gas.id, { nextDue: '2026-08-22' } as Partial<ScheduledItemRequest>);
+    const m = await api.getBudget('2026-12', 'month', 'now');
+    expect(m.comingUp.filter((e) => e.categoryId === 'gas').map((e) => [e.date, e.amountCents, e.overdueCount])).toEqual([
+      ['2026-08-22', -32000, 2],
+      ['2026-12-22', -16000, 0],
+    ]);
   });
 
   it('labels month columns like the server', async () => {

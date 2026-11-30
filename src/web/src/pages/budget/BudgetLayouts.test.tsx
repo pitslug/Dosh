@@ -7,6 +7,7 @@ import { FIXTURE_BUDGET_ID } from '../../api/fixtures';
 import { budgetGroupsKey, budgetViewKey } from '../../budgets/paths';
 import { BudgetScope } from '../../budgets/scope';
 import { ToastProvider } from '../../ui/Toast';
+import { formatMoney } from '../../money';
 
 // The page runs against the invented fixtures (December 2026), as `npm run dev:fixtures` does.
 const holder = vi.hoisted(() => ({ api: null as Api | null }));
@@ -112,10 +113,32 @@ describe('the Board layout', () => {
     expect(tilesOf(board).some((t) => t.hasAttribute('aria-pressed'))).toBe(false);
   });
 
-  it('shows the coming-up strip as a named group', async () => {
+  it('shows the coming-up strip as a named group, with a fortnightly pay each time it lands', async () => {
     open('board');
     const strip = await screen.findByRole('group', { name: 'Coming up in the next three weeks' });
-    expect(within(strip).getByText('Pay, Jordan')).toBeTruthy();
+    expect(within(strip).getAllByText('Pay, Jordan')).toHaveLength(2);
+  });
+
+  it('shows exactly the server’s coming-up list, in its order, overdue entries included', async () => {
+    const original = home().getBudget.bind(home());
+    const getBudget = vi.spyOn(home(), 'getBudget').mockImplementation(async (m, s, mode) => ({
+      ...(await original(m, s, mode)),
+      comingUp: [
+        { kind: 'bill', scheduledItemId: 'si-x', categoryId: 'phones', name: 'Phones', date: '2026-09-09', amountCents: -19500, overdueCount: 3 },
+        { kind: 'pay', scheduledItemId: 'si-y', categoryId: null, name: 'Sam', date: '2026-12-11', amountCents: 10000, overdueCount: 0 },
+        { kind: 'pay', scheduledItemId: 'si-y', categoryId: null, name: 'Sam', date: '2026-12-25', amountCents: 10000, overdueCount: 0 },
+      ],
+    }));
+    try {
+      open('board');
+      const strip = await screen.findByRole('group', { name: 'Coming up in the next three weeks' });
+      await waitFor(() => expect(Array.from(strip.children).map((e) => e.className)).toEqual(['out', 'in', 'in']));
+      expect(Array.from(strip.querySelectorAll('b')).map((b) => b.textContent)).toEqual(['Phones, 3 overdue', 'Pay, Sam', 'Pay, Sam']);
+      expect(Array.from(strip.querySelectorAll('small')).map((b) => b.textContent)).toEqual(['Wed, 9 Sep', 'Fri, 11 Dec', 'Fri, 25 Dec']);
+      expect(strip.children[0]?.textContent).toContain('−$195');
+    } finally {
+      getBudget.mockRestore();
+    }
   });
 
   it('holds writes while the URL has moved to a month not yet loaded, then saves to the month that arrived', async () => {
@@ -198,7 +221,7 @@ describe('the Runway layout', () => {
     const runway = await screen.findByRole('region', { name: 'Runway' });
     await waitFor(() => expect(within(runway).getByText('Pay coming in')).toBeTruthy());
     const heads = within(runway).getAllByRole('columnheader').map((h) => h.textContent);
-    expect(heads.slice(2, 4)).toEqual(['Dec 2026Pay', 'Jan 2027Pay']);
+    expect(heads.slice(2, 5)).toEqual(['Dec 2026Pay: Jordan, Alex', 'Jan 2027Pay: Jordan', 'Feb 2027Pay: Alex, Jordan']);
     const groceries = must(within(runway).getByText('Groceries').closest('tr'));
     // December 2026 has four Fridays: $1,600 falls due, and Groceries holds $1,167, so it is not yet covered.
     expect(groceries.querySelectorAll('td.cell')[0]?.textContent).toBe('$1,600');
@@ -206,6 +229,38 @@ describe('the Runway layout', () => {
     const gas = must(within(runway).getByText('Gas').closest('tr'));
     expect(gas.querySelectorAll('td.cell')[0]?.className).toBe('cell full due');
     expect(within(runway).getByText(/Funded-ahead line, Thu, 21 Jan/)).toBeTruthy();
+  });
+
+  it('shows the server’s cells for a category with line items in Now, and adds nothing up itself', async () => {
+    const api = home();
+    const original = api.getRunway.bind(api);
+    const getRunway = vi.spyOn(api, 'getRunway').mockImplementation(async (month, scale) => {
+      const r = await original(month, scale);
+      return { ...r, rows: r.rows.map((row) => row.categoryId === 'utilities'
+        ? { ...row, cells: row.cells.map((c, i) => (i === 0 ? { neededCents: 1234500, funded: true, hasBill: true } : c)) } : row) };
+    });
+    try {
+      open('runway');
+      const runway = await screen.findByRole('region', { name: 'Runway' });
+      await waitFor(() => expect(within(runway).getByText('Utilities')).toBeTruthy());
+      await waitFor(() => expect(must(within(runway).getByText('Utilities').closest('tr')).querySelectorAll('td.cell')[0]?.textContent).toBe('$12,345'));
+      const cells = must(within(runway).getByText('Utilities').closest('tr')).querySelectorAll('td.cell');
+      expect(cells[0]?.className).toBe('cell full due');
+      // The other columns are the server's parent cells as sent.
+      const parent = must((await original('2026-12', 'month')).rows.find((r) => r.categoryId === 'utilities'));
+      expect(parent.isParent).toBe(true);
+      const second = must(parent.cells[1]);
+      expect(cells[1]?.textContent).toBe(second.neededCents ? formatMoney(second.neededCents, true) : ' ');
+    } finally {
+      getRunway.mockRestore();
+    }
+  });
+
+  it('shows the server’s Plan figure for a category with line items', async () => {
+    open('runway', { mode: 'plan' });
+    const runway = await screen.findByRole('region', { name: 'Runway' });
+    const utilities = must((await home().getBudget('2026-12', 'month', 'plan')).groups.flatMap((g) => g.categories).find((c) => c.id === 'utilities'));
+    await waitFor(() => expect(must(within(runway).getByText('Utilities').closest('tr')).querySelector('td.cell')?.textContent).toBe(formatMoney(utilities.figures.planCents, true)));
   });
 
   it('opens the explain panel when a row is selected', async () => {
@@ -258,7 +313,7 @@ describe('the Runway layout', () => {
     const stale = screen.getByRole('region', { name: 'Runway' });
     expect(stale.className).toContain('stale');
     // The month columns are still the ones on screen, and they are marked as such.
-    expect(within(stale).getAllByRole('columnheader')[2]?.textContent).toBe('Dec 2026Pay');
+    expect(within(stale).getAllByRole('columnheader')[2]?.textContent).toBe('Dec 2026Pay: Jordan, Alex');
   });
 
   it('draws an uncovered bill before the funded-ahead line as a gap and one after it as later', async () => {

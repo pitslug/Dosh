@@ -1,53 +1,58 @@
 import { describe, expect, it } from 'vitest';
-import type { BudgetCategory, BudgetGroup, BudgetPay, Figures } from '../api/types';
-import { parseIso } from '../dates';
-import { comingUp, effectiveLayout, meterPercent, periodHolding, runwayCellClass, type RunwayPeriod } from './layouts';
+import type { ComingUpEntry, Figures } from '../api/types';
+import { comingEvents, effectiveLayout, payFlag, meterPercent, periodHolding, runwayCellClass, type RunwayPeriod } from './layouts';
 
 const figures = (over: Partial<Figures> = {}): Figures => ({
   neededCents: 0, monthNeededCents: 0, planCents: 0, allocatedCents: 0, activityCents: 0, availableCents: 0, underfundedCents: 0,
   cashOverspentCents: 0, creditOverspentCents: 0, fundedWeeks: null, status: 'covered', ...over,
 });
-const cat = (id: string, over: Partial<BudgetCategory> = {}): BudgetCategory => ({
-  id, name: id, kind: 'normal', isHidden: false, priority: 'important', need: null, dueDate: null, bill: null,
-  figures: figures(), funding: null, items: [], ...over,
-});
-const bill = (id: string, nextDue: string | null, amountCents: number) =>
-  cat(id, { bill: { scheduledItemId: 'si-' + id, amountCents, nextDue, paidThrough: null } });
 function must<T>(v: T | undefined): T {
   if (v === undefined) throw new Error('missing');
   return v;
 }
-const pay = (name: string, nextDate: string | null, amountCents: number): BudgetPay => ({ scheduledItemId: 'si-' + name, name, amountCents, nextDate });
+const entry = (kind: 'pay' | 'bill', name: string, date: string, amountCents: number, overdueCount = 0): ComingUpEntry =>
+  ({ kind, scheduledItemId: 'si-' + name, categoryId: kind === 'bill' ? 'c-' + name : null, name, date, amountCents, overdueCount });
 
 describe('the coming-up strip on the Board', () => {
-  const today = parseIso('2026-12-10');
-  const groups: BudgetGroup[] = [{
-    id: 'bills', name: 'Bills', totals: figures(), categories: [
-      cat('utilities', { items: [bill('gas', '2026-12-22', 16000), bill('power', '2027-01-19', 42000)] }),
-      bill('streaming', '2026-12-14', 2299),
-      bill('phones', '2026-12-09', 6500),
-      bill('rego', null, 78000),
-    ],
-  }];
+  it('words an entry the server collapsed from overdue occurrences by its count, with the server total', () => {
+    const [gas, next] = comingEvents([entry('bill', 'Gas', '2026-09-20', -48000, 3), entry('bill', 'Gas', '2026-12-20', -16000)]);
+    expect([gas?.title, gas?.date, gas?.amountCents]).toEqual(['Gas, 3 overdue', '2026-09-20', -48000]);
+    expect(next?.title).toBe('Gas');
+    expect(gas?.key).not.toBe(next?.key);
+  });
 
-  it('lists the next pay and bill dates the server gave that fall in the next three weeks, soonest first', () => {
-    const events = comingUp(groups, [pay('Alex', '2026-12-30', 790000), pay('Jordan', '2026-12-17', 245000)], today);
+  it('shows exactly the server list in its order, overdue and repeated entries included, with no dates worked out', () => {
+    const list = [
+      entry('bill', 'Phones', '2026-12-01', -6500, 1),
+      entry('bill', 'Streaming', '2026-12-14', -2299),
+      entry('pay', 'Jordan', '2026-12-17', 245000),
+      entry('pay', 'Jordan', '2026-12-31', 245000),
+      entry('bill', 'Far away', '2027-06-01', -100),
+    ];
+    const events = comingEvents(list);
     expect(events.map((e) => [e.date, e.title, e.amountCents, e.kind])).toEqual([
-      ['2026-12-14', 'streaming', -2299, 'out'],
+      ['2026-12-01', 'Phones, 1 overdue', -6500, 'out'],
+      ['2026-12-14', 'Streaming', -2299, 'out'],
       ['2026-12-17', 'Pay, Jordan', 245000, 'in'],
-      ['2026-12-22', 'gas', -16000, 'out'],
-      ['2026-12-30', 'Pay, Alex', 790000, 'in'],
+      ['2026-12-31', 'Pay, Jordan', 245000, 'in'],
+      ['2027-06-01', 'Far away', -100, 'out'],
     ]);
+    expect(new Set(events.map((e) => e.key)).size).toBe(list.length);
   });
 
-  it('includes today and leaves out anything already past, without a date, or three weeks away or more', () => {
-    const events = comingUp([{ ...must(groups[0]), categories: [bill('a', '2026-12-10', 100), bill('b', '2026-12-31', 100), bill('c', '2026-12-30', 100)] }], [pay('Sam', null, 1)], today);
-    expect(events.map((e) => e.date)).toEqual(['2026-12-10', '2026-12-30']);
+  it('is empty when the server sends nothing', () => {
+    expect(comingEvents([])).toEqual([]);
   });
+});
 
-  it('puts a pay before a bill on the same day', () => {
-    const events = comingUp([{ ...must(groups[0]), categories: [bill('rent', '2026-12-17', 100)] }], [pay('Jordan', '2026-12-17', 245000)], today);
-    expect(events.map((e) => e.kind)).toEqual(['in', 'out']);
+describe('the Runway pay flag', () => {
+  it('names the pays in the server order, and is empty when none land', () => {
+    const p = (names: string[]): RunwayPeriod => ({
+      start: '2026-12-14', end: '2026-12-20', label: '14 Dec', payCents: 0,
+      pays: names.map((name) => ({ scheduledItemId: 'si-' + name, name, amountCents: 1 })),
+    });
+    expect(payFlag(p(['Jordan', 'Alex']))).toBe('Pay: Jordan, Alex');
+    expect(payFlag(p([]))).toBe('');
   });
 });
 
@@ -67,8 +72,8 @@ describe('a tile meter', () => {
 
 describe('runway periods and cells', () => {
   const periods: RunwayPeriod[] = [
-    { start: '2026-12-07', end: '2026-12-13', label: '7 Dec', payCents: 0 },
-    { start: '2026-12-14', end: '2026-12-20', label: '14 Dec', payCents: 245000 },
+    { start: '2026-12-07', end: '2026-12-13', label: '7 Dec', payCents: 0, pays: [] },
+    { start: '2026-12-14', end: '2026-12-20', label: '14 Dec', payCents: 245000, pays: [{ scheduledItemId: 'si-jordan', name: 'Jordan', amountCents: 245000 }] },
   ];
 
   it('finds the period holding a date, both ends included', () => {

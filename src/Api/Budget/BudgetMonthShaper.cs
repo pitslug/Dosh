@@ -80,7 +80,51 @@ public static class BudgetMonthShaper
             s.Weekday,
             WeeksToPay(pays, s.Today, s.Weekday),
             pays,
+            ComingUp(s),
             groups);
+    }
+
+    /// <summary>How many days after today the coming-up list reaches; that last day is included.</summary>
+    public const int ComingUpDays = 21;
+
+    /// <summary>
+    /// Every occurrence of an active pay, and every unpaid occurrence of an active bill in a visible category, from today
+    /// to <see cref="ComingUpDays"/> days ahead, by date then name. A bill's unpaid occurrences before today are one
+    /// entry dated at the earliest of them, with their total and count, so it comes first. Nothing before an item's
+    /// start date is listed. A bill is named after its category. About today, whatever month is viewed.
+    /// </summary>
+    private static List<ComingUpView> ComingUp(BudgetSnapshot s)
+    {
+        var hidden = BudgetOrder.Leaves(s).Where(l => l.Hidden).Select(l => l.Leaf.Id).ToHashSet();
+        var categoryNames = s.Categories.ToDictionary(c => c.Id, c => c.Name);
+        var end = s.Today.AddDays(ComingUpDays);
+        var list = new List<ComingUpView>();
+        foreach (var item in s.ScheduledItems.Where(i => i.IsActive))
+        {
+            var bill = item.Kind == ScheduledKind.Bill;
+            if (bill && item.CategoryId is { } categoryId && hidden.Contains(categoryId)) continue;
+            // What is still to come, so the paid-through date as it stands now (SPEC 2.2).
+            var paidThrough = s.Settlements.PaidThroughNow(item);
+            // A bill counts from its first unpaid occurrence (overdue ones included); a pay from today. Paid-through
+            // is never before the day before the start, so neither reaches before the start date.
+            var from = bill ? paidThrough.AddDays(1) : ScheduledRules.ClipToStart(item, s.Today);
+            if (from > end) continue;
+            var amount = bill ? -item.AmountCents : item.AmountCents;
+            // A bill is its category's need, so the strip names the category.
+            var name = bill && item.CategoryId is { } cat && categoryNames.TryGetValue(cat, out var categoryName) ? categoryName : item.Name;
+            var categoryOf = bill ? item.CategoryId : null;
+            var dates = ScheduleMapping.ToEngine(item).Occurrences(from, end)
+                .Where(d => d > paidThrough && !s.Settlements.IsLinked(item.Id, d))
+                .ToList();
+            // Overdue occurrences (only a bill's can be) are one entry, so a long-unpaid bill cannot flood the strip.
+            var overdue = dates.Where(d => d < s.Today).ToList();
+            if (overdue.Count > 0)
+                list.Add(new ComingUpView(item.Kind, item.Id, categoryOf, name, overdue[0], amount * overdue.Count, overdue.Count));
+            list.AddRange(dates.Where(d => d >= s.Today).Select(d => new ComingUpView(item.Kind, item.Id, categoryOf, name, d, amount, 0)));
+        }
+        // A pay before a bill on the same day and name; the item id makes the order the same on every database.
+        return list.OrderBy(e => e.Date).ThenBy(e => e.Name, StringComparer.OrdinalIgnoreCase)
+            .ThenBy(e => e.Kind == ScheduledKind.Pay ? 0 : 1).ThenBy(e => e.ScheduledItemId).ToList();
     }
 
     private static FiguresView LeafFigures(BudgetComputation c, Guid id, Scale scale, DateOnly reference)
