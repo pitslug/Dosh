@@ -22,9 +22,14 @@ public static class PlanHashing
 
         foreach (var a in plan.Accounts.OrderBy(a => a.SourceId, StringComparer.Ordinal))
         {
-            c.Add("account", a.SourceId, a.Name, a.Group.ToString(), a.TrackingKind?.ToString() ?? "", a.CloseAfter ? "close" : "open",
+            string[] line =
+            [
+                "account", a.SourceId, a.Name, a.Group.ToString(), a.TrackingKind?.ToString() ?? "", a.CloseAfter ? "close" : "open",
                 Num(a.ValuationCents), a.Reconciliation is { } r ? r.At.ToUniversalTime().ToString("O", CultureInfo.InvariantCulture) : "",
-                Num(a.Reconciliation?.BalanceCents));
+                Num(a.Reconciliation?.BalanceCents),
+            ];
+            // A chosen payment category is part of the account's line; with none the line is as it always was.
+            c.Add(a.PaymentCategorySourceId is string chosen ? [.. line, "payment:" + chosen] : line);
         }
         foreach (var g in plan.Groups.OrderBy(g => g.SourceId, StringComparer.Ordinal))
             c.Add("group", g.SourceId, g.Name, Num(g.SortOrder));

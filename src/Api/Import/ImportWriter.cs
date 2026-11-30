@@ -71,6 +71,7 @@ public sealed class ImportWriter(AppDbContext db, IngestService ingest, Transact
                 ExternalId = a.SourceId,
                 AsAt = a.Group == AccountGroup.Tracking ? today : null,
                 OpeningCents = a.ValuationCents ?? 0,
+                PaymentCategoryExternalId = a.PaymentCategorySourceId,
             }, today);
         }
         await db.SaveChangesAsync(ct);

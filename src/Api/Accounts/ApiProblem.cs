@@ -32,6 +32,9 @@ public sealed class ApiProblem : Exception
     /// <summary>400: the request itself is malformed or incomplete.</summary>
     public static ApiProblem BadInput(string detail) => new(StatusCodes.Status400BadRequest, "Invalid request", detail);
 
+    /// <summary>400 with a fixed code the client acts on.</summary>
+    public static ApiProblem BadInput(string detail, string code) => new(StatusCodes.Status400BadRequest, "Invalid request", detail, code);
+
     /// <summary>404: the id in the path does not exist.</summary>
     public static ApiProblem NotFound(string detail) => new(StatusCodes.Status404NotFound, "Not found", detail);
 

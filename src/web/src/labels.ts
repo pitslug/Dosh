@@ -120,10 +120,12 @@ export const IMPORT_ITEM_GROUPS: readonly { title: string; takes: (code: string)
   { title: 'Not changed here', takes: (c) => /^(left|gone|skipped)-/.test(c) },
   { title: 'Needed to set by hand', takes: (c) => c === 'needed-not-brought' },
   { title: 'Possible bills and pays', takes: (c) => c === 'possible-bill-or-pay' },
-  { title: 'Accounts to check', takes: (c) => /^(account|tracking|row-account)-/.test(c) || c === 'loan-without-terms' },
+  // A target on a chosen payment category: for a loan, the action is entering its terms.
+  { title: 'Accounts to check', takes: (c) => /^(account|tracking|row-account)-/.test(c) || c === 'loan-without-terms' || c === 'needed-on-payment-category' },
   {
     title: 'Categories and allocations',
-    takes: (c) => c === 'category-not-created' || c === 'allocation-on-category-with-items' || c === 'allocation-categories-combined' || c === 'unallocated-below-zero',
+    takes: (c) => c === 'category-not-created' || c === 'category-treated-as-uncategorised' || c === 'category-group-gone'
+      || c === 'allocation-on-category-with-items' || c === 'allocation-categories-combined' || c === 'unallocated-below-zero',
   },
   { title: 'Other things to know', takes: () => true },
 ];

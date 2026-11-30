@@ -80,8 +80,11 @@ public static class PaymentCategories
         _ => null,
     };
 
-    /// <summary>Adds the payment category for a card or loan to the unit of work and links the account to it.</summary>
-    public static async Task CreateForAsync(AppDbContext db, Account account)
+    /// <summary>
+    /// Adds the payment category for a card or loan to the unit of work and links the account to it. Only an import passes
+    /// <paramref name="externalId"/>: the source category the owner chose as this payment category.
+    /// </summary>
+    public static async Task CreateForAsync(AppDbContext db, Account account, string? externalId = null)
     {
         var kind = KindFor(account.Group) ?? throw new InvalidOperationException($"{account.Group} accounts have no payment category.");
         var groupName = kind == CategoryKind.CardPayment ? CardGroupName : LoanGroupName;
@@ -100,7 +103,7 @@ public static class PaymentCategories
             db.Set<Category>().Local.Where(c => c.GroupId == group.Id).Select(c => (int?)c.SortOrder).Max() ?? -1);
         // A loan's repayment is funded first by default (brief 5.6); the owner can lower it.
         var priority = kind == CategoryKind.LoanPayment ? CategoryPriority.Critical : CategoryPriority.Important;
-        var category = new Category { GroupId = group.Id, Name = account.Name, Kind = kind, Priority = priority, SortOrder = nextOrder + 1 };
+        var category = new Category { GroupId = group.Id, Name = account.Name, Kind = kind, Priority = priority, SortOrder = nextOrder + 1, ExternalId = externalId };
         db.Add(category);
         account.PaymentCategoryId = category.Id;
     }

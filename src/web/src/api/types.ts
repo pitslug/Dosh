@@ -514,7 +514,9 @@ export interface Settings { weekCountWeekday: Weekday }
 export interface ImportPlanChoice { id: string; name: string; firstMonth: string | null; lastMonth: string | null }
 
 /** Every import call carries the token in its body, never in a URL. The client never keeps the token (SPEC 4.11). */
-export interface ImportPreviewRequest { token: string; planId: string; replaceAllocations?: boolean }
+export interface ImportPreviewRequest { token: string; planId: string; replaceAllocations?: boolean; paymentCategories?: ImportPaymentCategoryChoice[] }
+/** The owner's choice of a YNAB category as a new card's or loan's payment category: both are YNAB's ids. */
+export interface ImportPaymentCategoryChoice { accountId: string; categoryId: string }
 export interface ImportApplyRequest extends ImportPreviewRequest { planHash: string }
 
 export interface ImportKindCounts { created: number; updated: number; deleted: number; leftAlone: number }
@@ -536,4 +538,11 @@ export interface ImportReport {
   items: ImportReportItem[];
   balances: ImportBalanceLine[];
   available: ImportAvailableLine[];
+  /** Each new card or loan no category matched by name, in YNAB's order, with the choice this report was made with. */
+  paymentChoices: ImportPaymentChoice[];
+  /** Every YNAB category this run would otherwise create as an ordinary one, in YNAB's order. */
+  paymentCandidates: ImportPaymentCandidate[];
 }
+export interface ImportPaymentChoice { accountId: string; accountName: string; kind: 'card' | 'loan'; categoryId: string | null }
+/** `groupName` is the group it would have gone to here; `hidden` is whether YNAB hides it. */
+export interface ImportPaymentCandidate { categoryId: string; name: string; groupName: string; hidden: boolean }

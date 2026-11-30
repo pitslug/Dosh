@@ -86,4 +86,40 @@ describe('fixture import from YNAB', () => {
     expect(replacing.planHash).not.toBe(plain.planHash);
     await expect(api.ynabApply({ token: T.rerun, planId, planHash: plain.planHash, replaceAllocations: true })).rejects.toMatchObject({ code: 'plan-changed' });
   });
+
+  it('offers payment categories on a first import, answers with the choices made, and refuses one it did not offer as the server does', async () => {
+    const planId = await firstPlan(T.first);
+    const plain = await home().ynabPreview({ token: T.first, planId });
+    expect(plain.paymentChoices.map((c) => [c.accountId, c.kind, c.categoryId])).toEqual([['fx-acct-car-loan', 'loan', null], ['fx-acct-store-card', 'card', null]]);
+    expect(plain.paymentCandidates.map((c) => c.categoryId)).toEqual(['fx-cat-car-repayments', 'fx-cat-rent', 'fx-cat-groceries', 'fx-cat-store-fund']);
+    const chosen = await home().ynabPreview({ token: T.first, planId, paymentCategories: [{ accountId: 'fx-acct-car-loan', categoryId: 'fx-cat-rent' }] });
+    expect(chosen.paymentChoices[0]?.categoryId).toBe('fx-cat-rent');
+    expect(chosen.planHash).not.toBe(plain.planHash);
+
+    const refused = { status: 400, code: 'payment-choice-refused', message: "Choose payment categories from the preview's lists. Preview again." };
+    for (const paymentCategories of [
+      [{ accountId: 'fx-acct-nowhere', categoryId: 'fx-cat-rent' }],
+      [{ accountId: 'fx-acct-car-loan', categoryId: 'fx-cat-nowhere' }],
+      [{ accountId: 'fx-acct-car-loan', categoryId: 'fx-cat-rent' }, { accountId: 'fx-acct-store-card', categoryId: 'fx-cat-rent' }],
+      [{ accountId: 'fx-acct-car-loan', categoryId: 'fx-cat-rent' }, { accountId: 'fx-acct-car-loan', categoryId: 'fx-cat-groceries' }],
+    ]) await expect(home().ynabPreview({ token: T.first, planId, paymentCategories })).rejects.toMatchObject(refused);
+
+    const rerun = await home().ynabPreview({ token: T.rerun, planId: await firstPlan(T.rerun) });
+    expect([rerun.paymentChoices, rerun.paymentCandidates]).toEqual([[], []]);
+    await expect(home().ynabPreview({ token: T.rerun, planId, paymentCategories: [{ accountId: 'fx-acct-car-loan', categoryId: 'fx-cat-rent' }] })).rejects.toMatchObject(refused);
+  });
+
+  it('accepts a choice already in effect after an Apply as changing nothing, as the server does, and refuses any other', async () => {
+    const api = home();
+    const planId = await firstPlan(T.first);
+    const choice = [{ accountId: 'fx-acct-car-loan', categoryId: 'fx-cat-rent' }];
+    const preview = await api.ynabPreview({ token: T.first, planId, paymentCategories: choice });
+    await api.ynabApply({ token: T.first, planId, planHash: preview.planHash, paymentCategories: choice });
+    const none = await api.ynabPreview({ token: T.first, planId });
+    const again = await api.ynabPreview({ token: T.first, planId, paymentCategories: choice });
+    expect(again.planHash).toBe(none.planHash);
+    expect(again.paymentChoices).toEqual([]);
+    await expect(api.ynabPreview({ token: T.first, planId, paymentCategories: [{ accountId: 'fx-acct-car-loan', categoryId: 'fx-cat-groceries' }] }))
+      .rejects.toMatchObject({ status: 400, code: 'payment-choice-refused' });
+  });
 });

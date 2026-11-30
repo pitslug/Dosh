@@ -21,8 +21,13 @@
 //   fake-token-too-large      YNAB's answer is too large (502 source-too-large)
 //   fake-token-limit          YNAB's hourly limit (503)
 //   anything with a space     not a token at all (400)
+//
+// A first import offers two payment category choices (a loan and a card); choosing one previews again with it, and a
+// choice the report does not offer is refused with the server's one 400.
 import { ApiError } from '../api';
-import type { ImportApplyRequest, ImportKindCounts, ImportPlanChoice, ImportPreviewRequest, ImportReport, ImportReportItem } from '../types';
+import type {
+  ImportApplyRequest, ImportKindCounts, ImportPaymentCategoryChoice, ImportPlanChoice, ImportPreviewRequest, ImportReport, ImportReportItem,
+} from '../types';
 
 export const FIXTURE_YNAB_TOKENS = {
   first: 'fake-token-first',
@@ -60,6 +65,8 @@ const TRY_AGAIN = 'This change clashed with another change saved at the same tim
 const UNREADABLE = "YNAB's answer could not be read.";
 const TOO_LARGE = "YNAB's answer is too large to import.";
 const OTHER_PLAN = 'This budget was imported from a different budget in YNAB. Import that one into a new, empty budget instead.';
+const CHOICE_REFUSED = "Choose payment categories from the preview's lists. Preview again.";
+const CHOICE_REFUSED_CODE = 'payment-choice-refused';
 
 const PLANS: ImportPlanChoice[] = [
   { id: FIXTURE_YNAB_PLAN_ID, name: FIXTURE_YNAB_PLAN_NAME, firstMonth: '2024-07-01', lastMonth: '2026-12-01' },
@@ -98,7 +105,45 @@ function firstReport(): ImportReport {
       { category: 'Everyday Visa payment', hereCents: 41250, sourceCents: 39800 },
       { category: 'Car rego', hereCents: -2000, sourceCents: 0 },
     ],
+    // A loan and a card no category in YNAB is named like: either may take one of these as its payment category.
+    paymentChoices: [
+      { accountId: 'fx-acct-car-loan', accountName: 'Car loan', kind: 'loan', categoryId: null },
+      { accountId: 'fx-acct-store-card', accountName: 'Harbour Store card', kind: 'card', categoryId: null },
+    ],
+    paymentCandidates: [
+      { categoryId: 'fx-cat-car-repayments', name: 'Car repayments', groupName: 'Bills', hidden: false },
+      { categoryId: 'fx-cat-rent', name: 'Rent', groupName: 'Bills', hidden: false },
+      { categoryId: 'fx-cat-groceries', name: 'Groceries', groupName: 'Everyday', hidden: false },
+      { categoryId: 'fx-cat-store-fund', name: 'Store card fund', groupName: 'Old things', hidden: true },
+    ],
   };
+}
+
+/**
+ * The owner's payment category choices applied to a report, as the server plans them: each must pair an account and a
+ * category the report offers, no account and no category twice; anything else is the server's one refusal.
+ */
+function withChoices(report: ImportReport, choices: ImportPaymentCategoryChoice[], inEffect: ReadonlySet<string>): string {
+  const accounts = new Set<string>();
+  const categories = new Set<string>();
+  const made: ImportPaymentCategoryChoice[] = [];
+  for (const c of choices) {
+    // Already in effect (applied before, the answer perhaps lost): accepted, and changes nothing.
+    if (inEffect.has(`${c.accountId}=${c.categoryId}`)) continue;
+    made.push(c);
+    const line = report.paymentChoices.find((x) => x.accountId === c.accountId);
+    const candidate = report.paymentCandidates.find((x) => x.categoryId === c.categoryId);
+    if (!line || !candidate || accounts.has(c.accountId) || categories.has(c.categoryId)) throw new ApiError(400, CHOICE_REFUSED, null, CHOICE_REFUSED_CODE);
+    accounts.add(c.accountId);
+    categories.add(c.categoryId);
+    line.categoryId = c.categoryId;
+    report.counts.categories.created -= 1;
+    report.items.push({
+      code: 'account-payment-category-matched',
+      text: `You chose the category ${candidate.name} in YNAB as the payment category for the ${line.kind} ${line.accountName}.`,
+    });
+  }
+  return made.map((c) => `-${c.accountId}=${c.categoryId}`).join('');
 }
 
 function rerunReport(): ImportReport {
@@ -116,6 +161,8 @@ function rerunReport(): ImportReport {
       { account: 'Everyday Visa', hereCents: -38000, sourceCents: -38000, causes: [] },
     ],
     available: [{ category: 'Groceries', hereCents: 18400, sourceCents: 24400 }],
+    paymentChoices: [],
+    paymentCandidates: [],
   };
 }
 
@@ -127,6 +174,8 @@ export function fixtureYnabImport(isAdmin: () => boolean, source: { get: () => s
   // How far YNAB has "moved on" since a preview: the changed token moves it once, on the first Apply.
   let drift = 0;
   let drifted = false;
+  // The payment category choices an Apply brought across, as "account=category".
+  const applied = new Set<string>();
 
   const check = (token: string) => {
     if (!isAdmin()) throw new ApiError(403, NOT_ADMIN);
@@ -155,7 +204,8 @@ export function fixtureYnabImport(isAdmin: () => boolean, source: { get: () => s
     const replace = body.replaceAllocations === true;
     if (replace && rerun) report.counts.allocations = k(612, 0, 4);
     if (drift > 0) report.counts.transactions.created += 2 * drift;
-    report.planHash = `fx-${rerun ? 'rerun' : 'first'}-${replace ? 'replace' : 'keep'}-${drift}`;
+    const chosen = withChoices(report, body.paymentCategories ?? [], applied);
+    report.planHash = `fx-${rerun ? 'rerun' : 'first'}-${replace ? 'replace' : 'keep'}-${drift}${chosen}`;
     return report;
   };
 
@@ -170,6 +220,7 @@ export function fixtureYnabImport(isAdmin: () => boolean, source: { get: () => s
       const now = plan(body);
       if (now.planHash !== body.planHash.trim()) throw new ApiError(409, PLAN_CHANGED, null, 'plan-changed', { detail: PLAN_CHANGED, code: 'plan-changed', report: now });
       source.set(body.planId);
+      for (const c of body.paymentCategories ?? []) applied.add(`${c.accountId}=${c.categoryId}`);
       // Applied, but the answer never arrives: the client hears only that the request failed.
       if (token === FIXTURE_YNAB_TOKENS.noAnswer) throw new TypeError('Failed to fetch');
       return { ...now, applied: true };

@@ -36,6 +36,12 @@ public static class ImportPlanner
     public static readonly string[] InflowNames = ["Inflow: Ready to Assign", "Inflow: To be Budgeted", "Ready to Assign", "To be Budgeted"];
     public static readonly string[] UncategorisedNames = ["Uncategorized", "Uncategorised"];
 
+    /// <summary>The one answer to a payment category choice the report did not offer (400, nothing planned).</summary>
+    public const string ChoiceRefused = "Choose payment categories from the preview's lists. Preview again.";
+
+    /// <summary>The refusal's problem code: the client recovers on it by previewing again with no choices, keeping the token.</summary>
+    public const string ChoiceRefusedCode = "payment-choice-refused";
+
     public static ImportPlan Plan(YnabPlan export, ImportSnapshot snapshot, ImportOptions options) =>
         new Run(export, snapshot, options).Plan();
 
@@ -63,6 +69,9 @@ public static class ImportPlanner
         public bool ClosedHere => Here?.IsClosed == true;
         public bool IsTracking => Group == AccountGroup.Tracking;
         public CategoryRef? PaymentRef { get; set; }
+
+        /// <summary>The source category the owner chose as this new account's payment category, or null.</summary>
+        public YnabCategory? Chosen { get; set; }
     }
 
     private sealed class NewCat
@@ -130,6 +139,7 @@ public static class ImportPlanner
         private readonly Dictionary<string, Causes> _causes = new(StringComparer.Ordinal);
         private readonly Dictionary<string, int> _trackingNotLanded = new(StringComparer.Ordinal);
         private readonly List<(YnabCategory Category, YnabCategoryGroup? Group)> _treatedAsUncategorised = [];
+        private readonly Dictionary<string, string> _choiceByCategory = new(StringComparer.Ordinal);
 
         // The budget as it stands.
         private readonly Dictionary<string, Transaction> _hereByKey = new(StringComparer.Ordinal);
@@ -486,7 +496,10 @@ public static class ImportPlanner
                 }
                 if (a.Group == AccountGroup.Loan)
                     Item("loan-without-terms", $"{a.Name} was brought across as a loan with no terms. Enter its rate and repayment. "
-                        + "Its repayments came across in the categories YNAB had for them, and the loan's own payment category here starts empty.", a.Src);
+                        + (a.Chosen is { } chosen
+                            ? $"Its repayments came across in its payment category, from {chosen.Name?.Trim()} in YNAB."
+                            : "Its repayments came across in the categories YNAB had for them, and the loan's own payment category here starts empty.")
+                        + " When you enter its terms, set the next repayment date to the next one due: repayments already made are not matched to earlier dates.", a.Src);
 
                 PlannedReconciliation? reconciliation = null;
                 if (!a.IsTracking)
@@ -500,7 +513,7 @@ public static class ImportPlanner
                     }
                 }
                 _plan.Accounts.Add(new PlannedAccount(a.Src, a.Name, a.Group, a.IsTracking ? TrackingKind.Other : null, closeAfter,
-                    a.IsTracking ? a.BalanceCents : null, reconciliation));
+                    a.IsTracking ? a.BalanceCents : null, reconciliation, a.Chosen?.Id));
             }
         }
 
@@ -571,8 +584,9 @@ public static class ImportPlanner
                 _treatedAsUncategorised.Add((c, GroupOf(c)));
             }
 
+            ReadChoices();
             var orderInGroup = new Dictionary<string, int>(StringComparer.Ordinal);
-            var pairings = new List<(YnabCategory Category, Acct Account)>();
+            var pairings = new List<(YnabCategory Category, Acct Account, bool Chosen)>();
             foreach (var c in live)
             {
                 if (_catMap.ContainsKey(c.Id!)) continue;
@@ -586,7 +600,7 @@ public static class ImportPlanner
                             ? new CatMap(MapKind.Category, pay)
                             : throw new ImportStoppedException(
                                 $"The import was stopped: the payment category {Facts(c, g)} matches the account {account.Name}, which has no payment category here.");
-                        pairings.Add((c, account));
+                        pairings.Add((c, account, false));
                         continue;
                     }
                     note = new ReportItem("account-payment-category-without-account",
@@ -601,6 +615,22 @@ public static class ImportPlanner
                     _catMap[c.Id!] = new CatMap(MapKind.Category, CategoryRef.Existing(here.Id));
                     continue;
                 }
+
+                // From here the category would be created as an ordinary one, so it may be chosen as a new card's or loan's
+                // payment category instead: then it maps there, as a match by name does, and no group is resolved for it.
+                var groupName = g is null ? (c.Hidden == true ? HiddenGroupName : RemovedGroupName)
+                    : _b.Groups.FirstOrDefault(e => e.ExternalId == g.Id)?.Name ?? Shorten(g.Name!, FieldLimits.Name);
+                // Hidden as it will be here: as the source hides it, or because its group is gone (as when it is created below).
+                _plan.PaymentCandidates.Add(new PaymentCandidate(c.Id!, Shorten(c.Name!, FieldLimits.Name), groupName, c.Hidden == true || g?.Hidden == true || g is null));
+                if (_choiceByCategory.TryGetValue(c.Id!, out var chosenId) && _accts.TryGetValue(chosenId, out var chosenFor)
+                    && chosenFor is { Here: null, PaymentRef: { } chosenPay })
+                {
+                    _catMap[c.Id!] = new CatMap(MapKind.Category, chosenPay);
+                    chosenFor.Chosen = c;
+                    pairings.Add((c, chosenFor, true));
+                    continue;
+                }
+
                 var groupRef = g is not null ? GroupFor(g, groupBase + groupIndex[g.Id!])
                     : c.Hidden == true ? SyntheticGroup(HiddenGroupSourceId, HiddenGroupName, 1)
                     : SyntheticGroup(RemovedGroupSourceId, RemovedGroupName, 0);
@@ -621,6 +651,7 @@ public static class ImportPlanner
                     Note = note,
                 });
             }
+            OfferChoices(pairings);
             ListPayments(pairings);
 
             // A category id that transactions use but the export does not list becomes a hidden "Removed category".
@@ -680,18 +711,69 @@ public static class ImportPlanner
             return null;
         }
 
-        /// <summary>Said once, by the run that creates the accounts: every pairing made, and every card nothing matched.</summary>
-        private void ListPayments(List<(YnabCategory Category, Acct Account)> pairings)
+        private static ApiProblem ChoiceProblem() => ApiProblem.BadInput(ChoiceRefused, ChoiceRefusedCode);
+
+        /// <summary>The owner's choices as sent: ids of the importer's shape, no account and no category twice. Checked again against the report's lists after the category loop.</summary>
+        private void ReadChoices()
+        {
+            var accounts = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var choice in o.PaymentCategories ?? [])
+            {
+                if (choice is null || !IsValidId(choice.AccountId) || !IsValidId(choice.CategoryId)) throw ChoiceProblem();
+                if (!accounts.Add(choice.AccountId!) || !_choiceByCategory.TryAdd(choice.CategoryId!, choice.AccountId!)) throw ChoiceProblem();
+            }
+        }
+
+        /// <summary>
+        /// Which new cards and loans may take a chosen payment category (none a category matched by name), in export order;
+        /// every choice sent must be one of them paired with one of the offered categories. Nothing to choose offers nothing.
+        /// </summary>
+        private void OfferChoices(List<(YnabCategory Category, Acct Account, bool Chosen)> pairings)
+        {
+            var byName = pairings.Where(p => !p.Chosen).Select(p => p.Account.Src).ToHashSet(StringComparer.Ordinal);
+            var offered = Live(x.Accounts, a => a.Deleted).Select(y => _accts[y.Id!])
+                .Where(a => a.Here is null && a.Group is AccountGroup.Credit or AccountGroup.Loan && !byName.Contains(a.Src))
+                .ToList();
+            var offeredIds = offered.Select(a => a.Src).ToHashSet(StringComparer.Ordinal);
+            var candidates = _plan.PaymentCandidates.Select(c => c.CategoryId).ToHashSet(StringComparer.Ordinal);
+            foreach (var (categoryId, accountId) in _choiceByCategory)
+                if (!InEffect(accountId, categoryId) && (!offeredIds.Contains(accountId) || !candidates.Contains(categoryId) || _accts[accountId].Chosen?.Id != categoryId))
+                    throw ChoiceProblem();
+
+            foreach (var a in offered)
+                _plan.PaymentChoices.Add(new PaymentChoiceLine(a.Src, a.Name, a.Group == AccountGroup.Loan ? "loan" : "card", a.Chosen?.Id));
+            if (offered.Count == 0) _plan.PaymentCandidates.Clear();
+
+            // A chosen category's Needed is never set: on a loan's payment category it would stop the repayment bill being made.
+            foreach (var a in offered.Where(a => a.Chosen?.GoalType is not null))
+                Item("needed-on-payment-category",
+                    $"{a.Chosen!.Name?.Trim()} had {TargetWords(a.Chosen)} in YNAB. It is {a.Name}'s payment category here, so it has no Needed; "
+                    + "for a loan, the repayment becomes the Needed when you enter its terms.", a.Chosen.Id);
+        }
+
+        /// <summary>
+        /// A choice already in effect: the account is here and its payment category came from that source category. Sent again
+        /// after an Apply whose answer was lost, it is accepted and changes nothing.
+        /// </summary>
+        private bool InEffect(string accountId, string categoryId) =>
+            _accts.TryGetValue(accountId, out var a) && a.Here?.PaymentCategoryId is Guid pay
+            && _b.Categories.Any(c => c.Id == pay && c.ExternalId == categoryId);
+
+        /// <summary>Said once, by the run that creates the accounts: every pairing made (by name or chosen by the owner), and every card nothing matched.</summary>
+        private void ListPayments(List<(YnabCategory Category, Acct Account, bool Chosen)> pairings)
         {
             var created = pairings.Where(p => p.Account.Here is null).OrderBy(p => p.Category.Id, StringComparer.Ordinal).ToList();
             if (created.Count > 0)
             {
                 static string For(Acct a) => $"the {(a.Group == AccountGroup.Loan ? "loan" : "card")} {a.Name}";
+                var one = created[0];
                 Item("account-payment-category-matched",
                     created.Count == 1
-                        ? $"The category {created[0].Category.Name?.Trim()} in YNAB was taken as the payment category for {For(created[0].Account)}."
+                        ? one.Chosen
+                            ? $"You chose the category {one.Category.Name?.Trim()} in YNAB as the payment category for {For(one.Account)}."
+                            : $"The category {one.Category.Name?.Trim()} in YNAB was taken as the payment category for {For(one.Account)}."
                         : "These categories in YNAB were taken as payment categories: "
-                            + string.Join("; ", created.Select(p => $"{p.Category.Name?.Trim()} for {For(p.Account)}")) + ".",
+                            + string.Join("; ", created.Select(p => $"{p.Category.Name?.Trim()} for {For(p.Account)}{(p.Chosen ? " (you chose it)" : "")}")) + ".",
                     string.Join(",", created.Select(p => p.Category.Id)));
             }
             var paired = pairings.Select(p => p.Account.Src).ToHashSet(StringComparer.Ordinal);
@@ -794,30 +876,43 @@ public static class ImportPlanner
         private PlannedNeed? NeedFor(YnabCategory c, string name)
         {
             if (c.GoalType is null) return null;
-            long? target = c.GoalTarget is long t ? t / 10 : null;
-            if (target is long amount && amount >= 0)
-            {
-                if (c.GoalType == "MF") return new PlannedNeed(NeedKind.Monthly, amount, NeedMode.SetAside);
-                if (c.GoalType == "NEED" && c.GoalCadenceFrequency == 1 && c.GoalNeedsWholeAmount is bool whole)
-                {
-                    var mode = whole ? NeedMode.SetAside : NeedMode.TopUp;
-                    if (c.GoalCadence == 1) return new PlannedNeed(NeedKind.Monthly, amount, mode);
-                    if (c.GoalCadence == 2) return new PlannedNeed(NeedKind.Weekly, amount, mode);
-                }
-            }
-            var description = c.GoalType switch
-            {
-                "TB" => "a balance to reach",
-                "TBD" => "a balance to reach by a date",
-                "MF" => "a monthly amount",
-                "NEED" => "an amount needed on a repeating schedule",
-                "DEBT" => "a debt repayment amount",
-                _ => "a savings aim",
-            };
-            var amountText = target is long a ? " of " + CentsText.Format(a) : "";
-            var dateText = c.GoalTargetDate is string d ? " by " + d : "";
-            Item("needed-not-brought", $"{name} had {description}{amountText}{dateText} in YNAB. Nothing here matches it, so it has no Needed; set one by hand.", c.Id);
+            if (MapNeed(c) is { } need) return need;
+            Item("needed-not-brought", $"{name} had {TargetWords(c)} in YNAB. Nothing here matches it, so it has no Needed; set one by hand.", c.Id);
             return null;
+        }
+
+        /// <summary>The Needed a source target maps to, or null when nothing here matches it.</summary>
+        private static PlannedNeed? MapNeed(YnabCategory c)
+        {
+            if (c.GoalTarget is not long t || t / 10 < 0) return null;
+            var amount = t / 10;
+            if (c.GoalType == "MF") return new PlannedNeed(NeedKind.Monthly, amount, NeedMode.SetAside);
+            if (c.GoalType == "NEED" && c.GoalCadenceFrequency == 1 && c.GoalNeedsWholeAmount is bool whole)
+            {
+                var mode = whole ? NeedMode.SetAside : NeedMode.TopUp;
+                if (c.GoalCadence == 1) return new PlannedNeed(NeedKind.Monthly, amount, mode);
+                if (c.GoalCadence == 2) return new PlannedNeed(NeedKind.Weekly, amount, mode);
+            }
+            return null;
+        }
+
+        /// <summary>A source target in the app's own words, with its amount and date: "a monthly amount of $600.00".</summary>
+        private static string TargetWords(YnabCategory c)
+        {
+            var description = MapNeed(c) is { } need
+                ? need.Kind == NeedKind.Weekly ? "a weekly amount" : "a monthly amount"
+                : c.GoalType switch
+                {
+                    "TB" => "a balance to reach",
+                    "TBD" => "a balance to reach by a date",
+                    "MF" => "a monthly amount",
+                    "NEED" => "an amount needed on a repeating schedule",
+                    "DEBT" => "a debt repayment amount",
+                    _ => "a savings aim",
+                };
+            var amountText = c.GoalTarget is long a ? " of " + CentsText.Format(a / 10) : "";
+            var dateText = c.GoalTargetDate is string d ? " by " + d : "";
+            return description + amountText + dateText;
         }
 
         // ---------------------------------------------------------------- transactions: what the source has

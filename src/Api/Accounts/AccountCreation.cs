@@ -18,6 +18,9 @@ public sealed record NewAccount(string? Name, AccountGroup Group, TrackingKind? 
     public DateOnly? AsAt { get; init; }
     public long OpeningCents { get; init; }
     public LoanInput? Loan { get; init; }
+
+    /// <summary>Only an import sets it: the source category the owner chose, kept as the payment category's <c>ExternalId</c>.</summary>
+    public string? PaymentCategoryExternalId { get; init; }
 }
 
 /// <summary>
@@ -48,7 +51,9 @@ public static class AccountCreation
         };
         db.Add(account);
 
-        if (PaymentCategories.KindFor(spec.Group) is not null) await PaymentCategories.CreateForAsync(db, account);
+        if (spec.PaymentCategoryExternalId is not null && PaymentCategories.KindFor(spec.Group) is null)
+            throw new InvalidOperationException("Only a card or loan has a payment category.");
+        if (PaymentCategories.KindFor(spec.Group) is not null) await PaymentCategories.CreateForAsync(db, account, spec.PaymentCategoryExternalId);
 
         if (spec.AsAt is DateOnly asAt)
         {

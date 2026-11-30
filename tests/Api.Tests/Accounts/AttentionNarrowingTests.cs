@@ -44,6 +44,8 @@ public class AttentionNarrowingTests
         var balancedCard = await api.CreateAccount("Kind Card Balanced", group: "credit", openingCents: -30000);
         var loan = await api.CreateAccount("Kind Loan", group: "loan", openingCents: -1000000, loan: Loan);
         var tracking = await api.CreateAccount("Kind Shares", group: "tracking", trackingKind: "investment", openingCents: 100000);
+        var loan2 = await api.CreateAccount("Kind Loan Two", group: "loan", openingCents: -500000, loan: Loan);
+        var tracking2 = await api.CreateAccount("Kind House", group: "tracking", trackingKind: "property", openingCents: 500000);
         var food = await api.NewCategory("Kind Food");
         var fuel = await api.NewCategory("Kind Fuel");
         var n = 0;
@@ -70,21 +72,34 @@ public class AttentionNarrowingTests
 
         // Transfers between every allowed pairing of groups, both directions, with the far leg approved or waiting;
         // where the transfer carries a budget effect, with and without a category.
-        var pairs = new[] { (cashA, cashB), (cashA, cardC), (cardC, cardD), (cashA, loan), (cashA, tracking) };
-        foreach (var (x, y) in pairs)
+        // The pairings come from the transfer rule itself, so a pairing it starts to allow cannot escape the comparison.
+        var byGroup = new Dictionary<AccountGroup, (Guid First, Guid Second)>
+        {
+            [AccountGroup.Cash] = (cashA, cashB), [AccountGroup.Credit] = (cardC, cardD), [AccountGroup.Loan] = (loan, loan2), [AccountGroup.Tracking] = (tracking, tracking2),
+        };
+        var groups = Enum.GetValues<AccountGroup>();
+        Assert.Equal(groups.Order(), byGroup.Keys.Order());
+        var pairs = new List<(Guid X, Guid Y, bool Effect)>();
+        for (var i = 0; i < groups.Length; i++)
+            for (var j = i; j < groups.Length; j++)
+                if (TransactionRules.IsAllowedTransfer(groups[i], groups[j]))
+                    pairs.Add((byGroup[groups[i]].First, i == j ? byGroup[groups[j]].Second : byGroup[groups[j]].First,
+                        !TransactionRules.IsTransferWithoutBudgetEffect(groups[i], groups[j])));
+        Assert.Contains(pairs, p => p.X == cashA && p.Y == loan);
+        foreach (var (x, y, effect) in pairs)
         {
             foreach (var (from, to) in new[] { (x, y), (y, x) })
             {
                 foreach (var waiting in new[] { false, true })
                 {
                     await AddAsync(host.Services, Transfer(from, Id(), to, Id(), state: TransactionState.Uncleared, otherNeedsApproval: waiting));
-                    if (to == loan || to == tracking || from == loan || from == tracking)
+                    if (effect)
                         await AddAsync(host.Services, Transfer(from, Id(), to, Id(), categoryId: food, state: TransactionState.Uncleared, otherNeedsApproval: waiting));
                 }
             }
         }
 
-        var accounts = new[] { cashA, cashB, cardC, cardD, balancedCard, loan, tracking };
+        var accounts = new[] { cashA, cashB, cardC, cardD, balancedCard, loan, tracking, loan2, tracking2 };
         var (narrowed, unnarrowed, narrowedRows, allRows) = await CompareAsync(host, accounts);
 
         Assert.Equal(Sorted(unnarrowed), Sorted(narrowed));
