@@ -68,6 +68,30 @@ public class CurrentBudgetTests(TestHost host) : IClassFixture<TestHost>
     }
 
     [Fact]
+    public async Task Deleting_a_budget_covers_every_budget_data_entity_in_the_model()
+    {
+        var owned = await InScopeAsync((db, _) => Task.FromResult(db.Model.GetEntityTypes()
+            .Select(e => e.ClrType).Where(t => typeof(IBudgetOwned).IsAssignableFrom(t)).OrderBy(t => t.FullName).ToList()));
+        Assert.Equal(13, owned.Count);
+        Assert.Equal(owned, Budgeting.Api.Budgets.BudgetRemoval.Deletes.OrderBy(t => t.FullName).ToList());
+    }
+
+    [Fact]
+    public async Task Reading_the_settings_of_a_budget_deleted_meanwhile_answers_as_the_access_filter_does()
+    {
+        var problem = await Assert.ThrowsAsync<ApiProblem>(ReadSettingsOfMissingBudgetAsync);
+        Assert.Equal((404, Budgeting.Api.Budgets.BudgetAccessFilter.NotFoundCode), (problem.Status, problem.Code));
+    }
+
+    private async Task<int> ReadSettingsOfMissingBudgetAsync()
+    {
+        await using var scope = host.Services.CreateAsyncScope();
+        scope.ServiceProvider.GetRequiredService<CurrentBudget>().Set(Guid.NewGuid()); // as if it passed the filter, then the budget went
+        await scope.ServiceProvider.GetRequiredService<Budgeting.Api.Settings.BudgetSettingsStore>().GetAsync();
+        return 0;
+    }
+
+    [Fact]
     public async Task A_row_of_another_budget_cannot_be_added_or_moved_to_another_budget()
     {
         var other = await BudgetKit.CreateBudgetAsync(_api.Client, BudgetKit.Name("Other"));

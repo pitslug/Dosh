@@ -9,14 +9,25 @@ namespace Budgeting.Api.Accounts;
 /// </summary>
 public sealed class ApiProblem : Exception
 {
-    private ApiProblem(int status, string title, string detail) : base(detail)
+    private ApiProblem(int status, string title, string detail, string? code = null) : base(detail)
     {
         Status = status;
         Title = title;
+        Code = code;
     }
 
     public int Status { get; }
     public string Title { get; }
+
+    /// <summary>A fixed machine-readable code, sent as <c>code</c> in the problem body, or null.</summary>
+    public string? Code { get; }
+
+    /// <summary>
+    /// 404: the current budget is gone (deleted after the request passed <c>BudgetAccessFilter</c>). The same body the
+    /// filter sends, so the client treats it the same way.
+    /// </summary>
+    public static ApiProblem BudgetNotFound() => new(StatusCodes.Status404NotFound, Budgets.BudgetAccessFilter.NotFoundTitle,
+        Budgets.BudgetAccessFilter.NotFoundDetail, Budgets.BudgetAccessFilter.NotFoundCode);
 
     /// <summary>400: the request itself is malformed or incomplete.</summary>
     public static ApiProblem BadInput(string detail) => new(StatusCodes.Status400BadRequest, "Invalid request", detail);
@@ -39,7 +50,10 @@ public sealed class ApiErrorFilter : IEndpointFilter
         }
         catch (ApiProblem problem)
         {
-            return Results.Problem(title: problem.Title, detail: problem.Message, statusCode: problem.Status);
+            return problem.Code is null
+                ? Results.Problem(title: problem.Title, detail: problem.Message, statusCode: problem.Status)
+                : Results.Problem(title: problem.Title, detail: problem.Message, statusCode: problem.Status,
+                    extensions: new Dictionary<string, object?> { ["code"] = problem.Code });
         }
         catch (DbUpdateException)
         {

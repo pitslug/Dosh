@@ -82,7 +82,17 @@ public static class InviteEndpoints
         db.Add(invite);
         db.AddRange(budgetIds.Select(budgetId => new InviteBudget { InviteId = invite.Id, BudgetId = budgetId }));
         var cutoff = now - InviteService.KeepAfterExpiry;
-        await InviteService.SaveRemovingInvitesAsync(db, i => i.ExpiresAt < cutoff, ct);
+        try
+        {
+            await InviteService.SaveRemovingInvitesAsync(db, i => i.ExpiresAt < cutoff, ct);
+        }
+        catch (DbUpdateException) when (budgetIds.Count > 0)
+        {
+            // A budget on the invite was deleted in the same instant: nothing was saved, so ask to try again.
+            db.ChangeTracker.Clear();
+            if (await Budgets.BudgetsFeature.UnknownBudgetAsync(db, budgetIds, ct) is not null) return Budgets.BudgetsFeature.TryAgain();
+            throw;
+        }
         logger.LogInformation("Invite {InviteId} was created by user {UserId}.", invite.Id, actingId);
         return Results.Created($"/api/users/invites/{invite.Id}", new CreatedInviteResponse(ToResponse(invite, invites, budgetIds), token));
     }

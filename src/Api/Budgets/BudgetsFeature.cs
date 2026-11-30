@@ -84,6 +84,10 @@ public sealed class BudgetsFeature : IFeature
         {
             await db.SaveChangesAsync(ct);
         }
+        catch (DbUpdateConcurrencyException)
+        {
+            return NoSuchBudget(); // deleted by another request between loading and saving
+        }
         catch (DbUpdateException)
         {
             return NameTaken();
@@ -141,8 +145,7 @@ public sealed class BudgetsFeature : IFeature
         catch (DbUpdateException)
         {
             // A budget was deleted, or another change to this person's budgets was saved, in the same instant.
-            return AuthEndpoints.Problem(StatusCodes.Status409Conflict, "Not saved",
-                "This clashed with another change saved at the same time. Nothing was saved; try again.");
+            return TryAgain();
         }
         return Results.Ok(UserEndpoints.UserResponse.From(user, settings.Current, wanted.Order().ToList()));
     }
@@ -156,6 +159,11 @@ public sealed class BudgetsFeature : IFeature
         return known.Count == ids.Distinct().Count() ? null
             : AuthEndpoints.Problem(StatusCodes.Status400BadRequest, "Check the details", $"There is no budget with id {missing}.");
     }
+
+    /// <summary>The 409 for a save that lost a race with another change (such as a budget being deleted). Nothing was saved.</summary>
+    internal static IResult TryAgain() =>
+        AuthEndpoints.Problem(StatusCodes.Status409Conflict, "Not saved",
+            "This clashed with another change saved at the same time. Nothing was saved; try again.");
 
     private static IResult BadName(string error) => AuthEndpoints.Problem(StatusCodes.Status400BadRequest, "Check the name", error);
 

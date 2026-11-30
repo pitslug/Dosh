@@ -18,6 +18,18 @@ namespace Budgeting.Api.Budgets;
 public sealed class BudgetRemoval(AppDbContext db, CurrentBudget current, ILogger<BudgetRemoval> logger)
 {
     /// <summary>
+    /// Every entity <see cref="DeleteAsync"/> deletes, in its order. A test checks this is exactly the set of
+    /// <see cref="IBudgetOwned"/> entities in the model, so a new one cannot be missed here (a missed one would make
+    /// every deletion fail on its foreign key to the budget).
+    /// </summary>
+    public static readonly IReadOnlyList<Type> Deletes =
+    [
+        typeof(Transaction), typeof(ImportTombstone), typeof(Reconciliation), typeof(Valuation), typeof(LoanRate),
+        typeof(LoanTerms), typeof(ScheduledItem), typeof(Allocation), typeof(Need), typeof(Payee), typeof(Account),
+        typeof(Category), typeof(CategoryGroup),
+    ];
+
+    /// <summary>
     /// One database transaction, children before parents. False, with nothing removed, if any step fails (for example
     /// a row saved meanwhile that still points at this budget's data).
     /// </summary>

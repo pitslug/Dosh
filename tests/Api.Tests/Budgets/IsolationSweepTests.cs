@@ -105,7 +105,9 @@ public class IsolationSweepTests
                 }
                 case Shape.List:
                 {
-                    var text = await (await a.Client.GetAsync(TestApi.ForBudgetPath("/api" + c.Path!.Replace("{month}", Month), bId))).Content.ReadAsStringAsync();
+                    var listed = await a.Client.GetAsync(TestApi.ForBudgetPath("/api" + c.Path!.Replace("{month}", Month), bId));
+                    var text = await listed.Content.ReadAsStringAsync();
+                    Assert.True(listed.StatusCode == HttpStatusCode.OK, $"{key}: {(int)listed.StatusCode} {text}");
                     Assert.DoesNotContain("Alpha", text);
                     foreach (var id in world.All) Assert.DoesNotContain(id.ToString(), text);
                     break;

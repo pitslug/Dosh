@@ -36,7 +36,9 @@ public sealed class BudgetSettingsStore(AppDbContext db, CurrentBudget current)
     public async Task<BudgetSettings> GetAsync()
     {
         var id = current.Required;
-        var weekday = await db.Set<BudgetRow>().Where(b => b.Id == id).Select(b => b.WeekCountWeekday).SingleAsync();
+        // A request that passed the access filter can still lose a race with the budget's deletion: answer as the filter would.
+        var weekday = await db.Set<BudgetRow>().Where(b => b.Id == id).Select(b => (DayOfWeek?)b.WeekCountWeekday).SingleOrDefaultAsync()
+            ?? throw ApiProblem.BudgetNotFound();
         return new BudgetSettings(weekday);
     }
 
