@@ -360,7 +360,7 @@ Things that must never be broken. Carry these into AGENTS.md.
 - Balances are derived from transactions. Nothing stores an editable balance.
 - All transaction creation from outside the UI goes through the ingest API.
 - Ingest is idempotent on `import_id`.
-- Reconciled transactions are not changed without an explicit unlock. Deleting a whole budget is the one exception (`docs/SPEC.md` 4.10).
+- Reconciled transactions are not changed without an explicit unlock. The exceptions: deleting a whole budget (`docs/SPEC.md` 4.10), and merging one saved payee into another, which re-points reconciled rows to the other payee and changes nothing else on them: no balance or budget figure depends on it (4.12).
 - Budget data is read and written only inside one budget: every query is confined by the current-budget filter, which returns nothing when no budget is set, and every id taken from a request is loaded through that filter before it is used or stored. (An instance holds several budgets and people see only the ones an admin gave them, `docs/SPEC.md` 4.10.)
 - Deleting an imported transaction leaves an import-id tombstone, except when its whole budget is deleted or an import removes its own untouched row because the source no longer has it.
 - A budget someone may not see answers exactly as one that does not exist. (Otherwise a member could learn which budgets exist.)
