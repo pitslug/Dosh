@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Budget mock-up</title>
+<link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="assets/dosh.css">
 </head>
 <body class="app">
@@ -80,6 +81,31 @@ function commit(input) {
   it.allocated = v; it.available += delta; state.unallocated -= delta;
   toast(`${it.name}: ${delta > 0 ? 'added ' + fmt(delta) : 'took back ' + fmt(-delta)}, now ${fmt(v)}`);
 }
+/* Quick funding: fund to Needed in view, the rest collapsed. Earlier-month figures are invented from the need. */
+function fundChoices(it) {
+  const short = Math.max(0, it.need - it.allocated), over = it.need > 0 ? Math.max(0, it.allocated - it.need) : 0, left = Math.max(0, it.available);
+  const last = it.need || it.spent || 0, spent = Math.round((it.spent || last) * 1.04);
+  return { short,
+    earlier: [['Allocated last month', last, last], ['Spent last month', spent, spent], ['Average allocated', Math.round(last * 0.97), Math.round(last * 0.97)], ['Average spent', Math.round(spent * 0.96), Math.round(spent * 0.96)]],
+    back: [['Trim back to Needed', over, it.allocated - over], ['Take back what is left', left, it.allocated - left], ["Clear this month's allocation", it.allocated, 0]] };
+}
+function fundBox(it) {
+  if (!canAlloc(it)) return '';
+  const c = fundChoices(it), row = ([label, show, to]) =>
+    `<li><button data-fundset="${it.id}:${to}" ${to === it.allocated ? 'disabled' : ''}><span>${label}</span><span>${fmt(show)}</span></button></li>`;
+  return `<div class="fund">
+    <button class="btn blue" data-fundset="${it.id}:${it.allocated + c.short}" ${c.short ? '' : 'disabled'}>${c.short ? 'Fund to ' + LABELS.needed + ': ' + fmt(c.short) : 'Funded to ' + LABELS.needed}</button>
+    <details class="fundmore" ${state.fundOpen ? 'open' : ''}><summary>More funding options</summary>
+      <ul aria-label="Set this month's allocation from earlier months">${c.earlier.map(row).join('')}</ul>
+      <small class="hint">Averages cover the 3 months before this.</small>
+      <ul aria-label="Take money back">${c.back.map(row).join('')}</ul></details></div>`;
+}
+function fundSet(id, to) {
+  const it = find(id), delta = to - it.allocated; if (!delta) return;
+  if (delta > state.unallocated) return toast(`Only ${fmt(Math.max(0, state.unallocated))} is unallocated`);
+  it.allocated = to; it.available += delta; state.unallocated -= delta;
+  toast(`${it.name}: ${delta > 0 ? 'added ' + fmt(delta) : 'took back ' + fmt(-delta)}, now ${fmt(to)}`);
+}
 function detail() {
   const it = find(state.sel) || find('groceries'), f = figures(it), st = status(it);
   const perWeek = it.kind === 'weekly' && f.available > 0 ? `<dt>A week until pay (${WEEKS_TO_PAY} weeks)</dt><dd>${fmt(Math.floor(f.available / WEEKS_TO_PAY))}</dd>` : '';
@@ -93,6 +119,7 @@ function detail() {
       <div class="n"><small>Now, this ${per()}</small><b>${fmt(f.need, true)}</b><small>actual</small></div>
       <div class="p"><small>Plan, a ${per()}</small><b>${fmt(f.plan, true)}</b><small>averaged</small></div>
     </div>
+    ${fundBox(it)}
     <p class="why">${why(it)}</p>
     <dl><dt>${LABELS.allocated} in December${canAlloc(it) ? '<small class="hint" style="margin-top:0">Click it and type +23.15 to add</small>' : ''}</dt><dd>${allocCell(it, 'detail')}</dd>
       <dt>${LABELS.needed} in December</dt><dd>${fmt(f.monthNeed)}</dd>
@@ -222,9 +249,11 @@ function render() {
 }
 document.addEventListener('click', e => {
   if (e.target.matches('input.alloc')) return;
-  const t = e.target.closest('[data-edit],[data-scale],[data-mode],[data-dir],[data-twist],[data-act],[data-sel]'); if (!t) return;
+  const more = e.target.closest('.fundmore summary'); if (more) { state.fundOpen = !more.parentElement.open; return; }
+  const t = e.target.closest('[data-fundset],[data-edit],[data-scale],[data-mode],[data-dir],[data-twist],[data-act],[data-sel]'); if (!t) return;
   const d = t.dataset;
-  if (d.edit) { state.editing = d.edit; state.sel = d.edit.split(':')[1]; }
+  if (d.fundset) { const [id, to] = d.fundset.split(':'); fundSet(id, Number(to)); }
+  else if (d.edit) { state.editing = d.edit; state.sel = d.edit.split(':')[1]; }
   else if (d.scale) state.scale = d.scale;
   else if (d.mode) state.mode = d.mode;
   else if (d.dir) { dir = d.dir; history.replaceState(null, '', '#' + dir); }

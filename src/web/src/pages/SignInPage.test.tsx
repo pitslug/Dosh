@@ -17,7 +17,7 @@ vi.mock('../api', async (importOriginal) => {
 const { SignInPage } = await import('./SignInPage');
 
 function show(c: Partial<AuthConfig>, url = '/login') {
-  config.current = { appName: 'Household', passwordEnabled: true, oidcEnabled: false, oidcLabel: 'Company sign-in', needsSetup: false, ...c };
+  config.current = { appName: 'Household', passwordEnabled: true, oidcEnabled: false, oidcLabel: 'Company sign-in', needsSetup: false, oidcIconUrl: null, ...c };
   render(
     <QueryClientProvider client={new QueryClient()}>
       <MemoryRouter initialEntries={[url]}><SignInPage /></MemoryRouter>
@@ -39,6 +39,25 @@ describe('sign-in page', () => {
     expect(screen.getByRole('button', { name: 'Sign in' })).toBeTruthy();
     expect(screen.getByText('or')).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Company sign-in' })).toBeTruthy();
+  });
+
+  it('shows the uploaded icon before the label on the single sign-on button only, with an empty alt', async () => {
+    show({ oidcEnabled: true, oidcIconUrl: '/api/auth/oidc/icon?v=0123456789ab' });
+    const sso = await screen.findByRole('button', { name: 'Company sign-in' });
+    const img = sso.firstElementChild as HTMLImageElement;
+    expect(img.tagName).toBe('IMG');
+    expect(img.getAttribute('src')).toBe('/api/auth/oidc/icon?v=0123456789ab');
+    expect(img.getAttribute('alt')).toBe('');
+    expect(img.getAttribute('width')).toBe('20');
+    expect(document.querySelectorAll('img')).toHaveLength(1);
+    expect(screen.getByRole('button', { name: 'Sign in' }).querySelector('img')).toBeNull();
+  });
+
+  it('with no icon the single sign-on button is as it was', async () => {
+    show({ oidcEnabled: true });
+    const sso = await screen.findByRole('button', { name: 'Company sign-in' });
+    expect(sso.querySelector('img')).toBeNull();
+    expect(sso.className).toBe('btn ghost');
   });
 
   it('password only: no single sign-on button', async () => {

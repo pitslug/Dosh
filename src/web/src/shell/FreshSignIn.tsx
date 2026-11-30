@@ -1,11 +1,12 @@
 import { useState, type FormEvent } from 'react';
 import { api, ApiError, errorText } from '../api';
 import type { FreshSignIn as Proof } from '../api/types';
+import { settingsPath, type SettingsSection } from '../settings/logic';
 
-/** The address to come back to after a single-sign-on round trip: this page, with Settings open on a tab. */
+/** The address to come back to after a single-sign-on round trip: the Settings page, on a section. */
 // eslint-disable-next-line react-refresh/only-export-components
-export function settingsReturnUrl(tab: string): string {
-  return `${window.location.pathname}?settings=${encodeURIComponent(tab)}`;
+export function settingsReturnUrl(section: SettingsSection, extra: Record<string, string> = {}): string {
+  return settingsPath(section, extra);
 }
 
 interface State { need: Proof | null; message: string }
@@ -47,41 +48,48 @@ export function useFreshSignIn() {
 }
 
 /**
- * What the server asked for, under the form: the password box, or the single
- * sign-on explanation with its button. `beforeLeave` runs before the browser
- * goes to the provider (to keep a draft).
+ * What the server asked for, where the change was made: the password box, or the
+ * single sign-on explanation with its button (the mock-up's "Confirm it is you"
+ * box). `section` and `step` say where the round trip comes back to; `beforeLeave`
+ * runs before the browser goes to the provider (to keep a draft). It is a form of
+ * its own, so never put it inside another form.
  */
-export function FreshProof({ fresh, idPrefix, tab, onRetry, beforeLeave }: {
-  fresh: ReturnType<typeof useFreshSignIn>; idPrefix: string; tab: string; onRetry: () => void; beforeLeave?: () => void;
+export function FreshProof({ fresh, idPrefix, section, step, onRetry, beforeLeave, onCancel }: {
+  fresh: ReturnType<typeof useFreshSignIn>; idPrefix: string; section: SettingsSection; step?: string; onRetry: () => void; beforeLeave?: () => void;
+  /** Runs on Cancel, after the box closes: drop whatever request was being held for the retry. */
+  onCancel?: () => void;
 }) {
+  const cancel = () => { fresh.reset(); onCancel?.(); };
   if (fresh.need === 'password') {
     const submit = (e: FormEvent) => { e.preventDefault(); if (fresh.password) onRetry(); };
     return (
-      <form className="subform" onSubmit={submit}>
-        <p className="note" role="alert">{fresh.message}</p>
+      <form className="proof" onSubmit={submit} aria-labelledby={`${idPrefix}-proof-msg`}>
+        <p id={`${idPrefix}-proof-msg`} role="alert"><b>Confirm it is you.</b> {fresh.message}</p>
         <div className="field sm">
           <label htmlFor={`${idPrefix}-current`}>Your current password</label>
           <input id={`${idPrefix}-current`} type="password" autoComplete="current-password" value={fresh.password} autoFocus
-            onChange={(e) => fresh.setPassword(e.target.value)} />
+            onChange={(e) => fresh.setPassword(e.target.value)} onKeyDown={(e) => { if (e.key === 'Escape') { e.stopPropagation(); cancel(); } }} />
         </div>
-        <div className="btnrow">
-          <button type="submit" className="btn blue" disabled={!fresh.password || fresh.busy}>Confirm</button>
-          <button type="button" className="btn ghost" onClick={fresh.reset}>Cancel</button>
+        <div className="btnrow" style={{ marginTop: 0 }}>
+          <button type="submit" className="btn blue sm" disabled={!fresh.password || fresh.busy}>Confirm</button>
+          <button type="button" className="btn ghost sm" onClick={cancel}>Cancel</button>
         </div>
       </form>
     );
   }
   if (fresh.need === 'oidc') {
     return (
-      <div className="subform">
-        <p className="note" role="alert">
-          {fresh.message} Your account signs in through single sign-on, so the provider is asked to confirm it is you. You come back here afterwards and can save again.
-        </p>
-        <div className="btnrow">
-          <button type="button" className="btn blue" onClick={() => { beforeLeave?.(); window.location.assign(api.oidcReauthUrl(settingsReturnUrl(tab))); }}>
+      <div className="proof" role="group" aria-labelledby={`${idPrefix}-proof-msg`}>
+        <p id={`${idPrefix}-proof-msg`} role="alert"><b>Confirm it is you.</b> {fresh.message}</p>
+        <p className="note">Your account signs in through single sign-on, so the provider is asked to confirm it is you. You come back here afterwards and can try again.</p>
+        <div className="btnrow" style={{ marginTop: 0 }}>
+          <button type="button" className="btn blue sm" onClick={() => {
+            beforeLeave?.();
+            window.location.assign(api.oidcReauthUrl(settingsReturnUrl(section, step ? { step } : {})));
+          }}>
             Confirm with single sign-on
           </button>
-          <button type="button" className="btn ghost" onClick={fresh.reset}>Cancel</button>
+          <button type="button" className="btn ghost sm" onClick={cancel}>Cancel</button>
         </div>
       </div>
     );

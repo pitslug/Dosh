@@ -111,18 +111,19 @@ export function PayDialog({ onClose }: { onClose: () => void }) {
         <ul className="mlist">
           {pays.map((p) => (
             <li key={p.id}>
-              <span><b>{p.name}</b> {formatMoney(p.amountCents)}<small>{describeSchedule(p.schedule)}. {p.nextDue ? `Next ${dayText(p.nextDue)}` : 'Not active'}</small></span>
+              <span className="mmain"><b>{p.name}</b><small>{describeSchedule(p.schedule)}. {p.nextDue ? `Next ${dayText(p.nextDue)}` : 'Not active'}</small></span>
+              <span className="mamt">{formatMoney(p.amountCents)}</span>
               <span className="acts">
                 {confirm === p.id ? (
                   <>
                     <span role="alert">Delete {p.name}?</span>
-                    <button type="button" className="btn" onClick={() => void remove(p)}>Yes, delete</button>
-                    <button type="button" className="btn ghost" onClick={() => setConfirm(null)}>Keep</button>
+                    <button type="button" className="btn sm" onClick={() => void remove(p)}>Yes, delete</button>
+                    <button type="button" className="btn ghost sm" onClick={() => setConfirm(null)}>Keep</button>
                   </>
                 ) : (
                   <>
-                    <button type="button" className="btn ghost" onClick={() => setEditing(p)} aria-label={`Edit ${p.name}`}>Edit</button>
-                    <button type="button" className="btn ghost" onClick={() => setConfirm(p.id)} aria-label={`Delete ${p.name}`}>Delete</button>
+                    <button type="button" className="btn ghost sm" onClick={() => setEditing(p)} aria-label={`Edit ${p.name}`}>Edit</button>
+                    <button type="button" className="btn ghost sm" onClick={() => setConfirm(p.id)} aria-label={`Delete ${p.name}`}>Delete</button>
                   </>
                 )}
               </span>

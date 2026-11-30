@@ -59,6 +59,7 @@ public sealed class TransactionWriter(AppDbContext db, PayeeDirectory payees, Oc
         db.Add(row);
         await ApplyAsync(row, pair: null, children: [], draft, checkedDraft, replaceSplits: true, rememberCategory: true);
         await matcher.MatchAsync(row, isSplit: draft.Splits is not null);
+        await MatchOtherLegAsync(row, dateChanged: true);
         await db.SaveChangesAsync();
         return row.Id;
     }
@@ -152,7 +153,22 @@ public sealed class TransactionWriter(AppDbContext db, PayeeDirectory payees, Oc
         else if (MatchingFields.Any(patch.Has))
         {
             await matcher.MatchAsync(row, isSplit, dateChanged);
+            await MatchOtherLegAsync(row, dateChanged);
         }
+    }
+
+    /// <summary>
+    /// A transfer's category sits on its cash leg, which may be the other leg of the row being written (a loan
+    /// repayment entered from the loan's side). That leg is matched too, so the repayment settles the loan's bill
+    /// whichever side it was entered from. A reconciled leg is left as it is.
+    /// </summary>
+    private async Task MatchOtherLegAsync(Transaction row, bool dateChanged)
+    {
+        if (row.TransferPairId is not Guid pairId) return;
+        var other = db.Set<Transaction>().Local.FirstOrDefault(t =>
+            t.TransferPairId == pairId && !ReferenceEquals(t, row) && db.Entry(t).State != EntityState.Deleted);
+        if (other is null || other.State == TransactionState.Reconciled) return;
+        await matcher.MatchAsync(other, isSplit: false, dateChanged);
     }
 
     public async Task DeleteAsync(Guid id)

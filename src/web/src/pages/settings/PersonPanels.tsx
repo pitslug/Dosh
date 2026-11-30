@@ -1,0 +1,492 @@
+import { useState, type FormEvent, type ReactNode } from 'react';
+import { useNavigate } from 'react-router-dom';
+import { useQueryClient } from '@tanstack/react-query';
+import { api, ApiError } from '../../api';
+import { SIGN_IN_PATH } from '../../api/http';
+import type { AuthConfig, Invite, InviteWithToken, Me, UpdateUserRequest, UserSummary } from '../../api/types';
+import { now } from '../../clock';
+import { keys, useAuthConfig } from '../../queries';
+import { inviteExpiryLine, inviteLink, isLastAdmin, lastSignedInText, signsInWith, type SettingsSection } from '../../settings/logic';
+import { FreshProof, settingsReturnUrl } from '../../shell/FreshSignIn';
+import { SsoButton } from '../../ui/SsoButton';
+import { useToast } from '../../ui/Toast';
+import { useCopy, useGuarded } from './useGuarded';
+
+/** After you change your own password: this browser stays signed in, every other session ends. */
+export const OWN_PASSWORD_CHANGED = 'Your password was changed. Other devices have been signed out.';
+/** Shown on the sign-in page if, after that, this browser turns out to be signed out too. */
+export const OWN_PASSWORD_SIGNED_OUT = 'Your password was changed, so you were signed out. Sign in with the new password.';
+const INVITE_DAYS = 7;
+
+type Ways = Pick<AuthConfig, 'passwordEnabled' | 'oidcEnabled' | 'oidcLabel' | 'oidcIconUrl'>;
+const NO_CONFIG: Ways = { passwordEnabled: false, oidcEnabled: false, oidcLabel: 'Single sign-on', oidcIconUrl: null };
+const useWays = (): Ways => useAuthConfig().data ?? NO_CONFIG;
+/** Whether the server's sign-in set-up has arrived; until then nothing is explained from it. */
+const useWaysLoaded = (): boolean => !!useAuthConfig().data;
+
+function Row({ label, children }: { label: string; children: ReactNode }) {
+  return <div className="prow"><span className="lbl">{label}</span><div>{children}</div></div>;
+}
+
+export function Avatar({ name, kind }: { name: string; kind: '' | 'self' | 'off' | 'invited' }) {
+  return <span className={`avatar ${kind}`} aria-hidden="true">{(name.trim()[0] ?? '?').toUpperCase()}</span>;
+}
+
+function PanelTitle({ avatar, title, tags, sub }: { avatar: ReactNode; title: string; tags: ReactNode; sub: ReactNode }) {
+  return (
+    <div className="ptitle">
+      {avatar}
+      <div>
+        <h2 id="pp-title" tabIndex={-1}>{title} {tags}</h2>
+        <small>{sub}</small>
+      </div>
+    </div>
+  );
+}
+
+/** "Signs in with ...", as a sentence, with the no-way-in case in the warning colour. */
+function SignsIn({ u, ways }: { u: Pick<UserSummary, 'isDisabled' | 'hasPassword' | 'hasOidc'>; ways: Ways }) {
+  const text = signsInWith(u, ways);
+  return text.startsWith('Has no way') ? <span className="neg">{text}</span> : <>{text}</>;
+}
+
+/** Checks the session after your own password changed; if this browser was signed out after all, says so on the sign-in page. */
+function useAfterOwnPassword() {
+  const qc = useQueryClient();
+  const toast = useToast();
+  const navigate = useNavigate();
+  return () => {
+    void qc.fetchQuery({ queryKey: keys.me, queryFn: () => api.getMe(), staleTime: 0 })
+      .then(() => toast(OWN_PASSWORD_CHANGED))
+      .catch((e: unknown) => {
+        if (e instanceof ApiError && e.status === 401) {
+          qc.clear();
+          navigate(SIGN_IN_PATH, { replace: true, state: { notice: OWN_PASSWORD_SIGNED_OUT } });
+        } else toast(OWN_PASSWORD_CHANGED);
+      });
+  };
+}
+
+/**
+ * Your own account: your name and password (PATCH /auth/me), connecting or disconnecting single sign-on, and, for an
+ * administrator, stepping down. `users` is the people list when an administrator is looking, for the last-administrator rule.
+ */
+export function SelfPanel({ me, users, go }: { me: Me; users: UserSummary[] | undefined; go: (s: SettingsSection) => void }) {
+  const ways = useWays();
+  const loaded = useWaysLoaded();
+  const qc = useQueryClient();
+  const toast = useToast();
+  const afterOwnPassword = useAfterOwnPassword();
+  const name = useGuarded();
+  const pw = useGuarded();
+  const sso = useGuarded();
+  const role = useGuarded();
+  const [draftName, setDraftName] = useState(me.displayName);
+  const [editingPw, setEditingPw] = useState(false);
+  const [f, setF] = useState({ current: '', next: '', again: '' });
+  const [pwProblem, setPwProblem] = useState('');
+  const [ssoAction, setSsoAction] = useState<'connect' | 'disconnect'>('connect');
+  const asUser = users?.find((u) => u.id === me.id);
+  const lastAdmin = !!asUser && !!users && isLastAdmin(asUser, users);
+  const label = ways.oidcLabel;
+
+  const refresh = () => Promise.all([qc.invalidateQueries({ queryKey: keys.me }), qc.invalidateQueries({ queryKey: keys.users })]);
+
+  async function saveName(e?: FormEvent) {
+    e?.preventDefault();
+    await name.act(() => api.updateMe({ displayName: draftName.trim() }), (m) => {
+      qc.setQueryData(keys.me, m);
+      void qc.invalidateQueries({ queryKey: keys.users });
+      toast('Name saved');
+    });
+  }
+
+  async function savePassword(e: FormEvent) {
+    e.preventDefault();
+    setPwProblem('');
+    if (f.next !== f.again) { setF({ current: '', next: '', again: '' }); setPwProblem('The two new passwords do not match. Type them again.'); return; }
+    const sent = { ...f };
+    setF({ current: '', next: '', again: '' }); // every box is emptied as the request goes
+    // The typed current password is the proof on the first send; a resend after the server asks uses the proof box.
+    let first = true;
+    await pw.act((proof) => {
+      const currentPassword = first ? sent.current || proof : proof;
+      first = false;
+      return api.updateMe({ password: sent.next, ...(currentPassword ? { currentPassword } : {}) });
+    }, (m) => {
+      qc.setQueryData(keys.me, m);
+      void qc.invalidateQueries({ queryKey: keys.users });
+      setEditingPw(false);
+      afterOwnPassword();
+    });
+  }
+
+  /** Typing in the password form drops a request held for proof: Confirm only ever sends what the form shows. */
+  function editPw(change: Partial<typeof f>) { pw.drop(); setF((p) => ({ ...p, ...change })); }
+  function cancelPw() { pw.drop(); setEditingPw(false); setF({ current: '', next: '', again: '' }); setPwProblem(''); }
+
+  async function connect() {
+    setSsoAction('connect');
+    await sso.act((proof) => api.startOidcLink({ ...(proof ? { currentPassword: proof } : {}), returnUrl: settingsReturnUrl('people') }),
+      ({ url }) => window.location.assign(url));
+  }
+  async function disconnect() {
+    setSsoAction('disconnect');
+    await sso.act((proof) => api.unlinkOidc(proof ? { currentPassword: proof } : {}), () => {
+      toast('Single sign-on disconnected. Your other devices have been signed out.');
+      // The server re-issued this session and ended the others: check it again.
+      void refresh();
+    });
+  }
+  async function stepDown() {
+    await role.act((proof) => api.updateUser(me.id, proof ? { isAdmin: false, currentPassword: proof } : { isAdmin: false }), () => {
+      toast('You are no longer an administrator');
+      // Become a member on screen first, so the administrator-only lists unmount; then drop them rather than refetch (a member gets 403).
+      qc.setQueryData<Me>(keys.me, (old) => (old ? { ...old, isAdmin: false } : old));
+      for (const key of [keys.users, keys.invites, keys.signInSettings]) qc.removeQueries({ queryKey: key });
+      void qc.invalidateQueries({ queryKey: keys.me });
+    });
+  }
+
+  // Explained, not enforced: the server refuses a disconnect that would leave no way in, and its words are shown.
+  const stuck = loaded && (!me.hasPassword || !ways.passwordEnabled);
+  let ssoBody: ReactNode;
+  if (!loaded) {
+    ssoBody = <p aria-busy="true">Loading</p>;
+  } else if (!ways.oidcEnabled) {
+    ssoBody = me.isAdmin
+      ? <><p>Single sign-on is not set up yet.</p><div className="btnrow"><button type="button" className="btn ghost sm" onClick={() => go('sso')}>Set up single sign-on</button></div></>
+      : <p className="note">Single sign-on is not set up on this server, so there is nothing to connect.</p>;
+  } else if (me.hasOidc) {
+    ssoBody = (
+      <>
+        <p><span className="ok">Connected.</span> You can sign in with the {label} button.</p>
+        <div className="btnrow">
+          <button type="button" className="btn ghost sm" disabled={sso.fresh.busy} aria-describedby={stuck ? 'why-sso' : undefined} onClick={() => void disconnect()}>Disconnect</button>
+        </div>
+        {stuck && <small id="why-sso">It is your only way in, so it cannot be disconnected{ways.passwordEnabled ? '. Set a password first.' : ' while password sign-in is off.'}</small>}
+      </>
+    );
+  } else {
+    ssoBody = (
+      <>
+        <p>Not connected. Connect it to sign in with the {label} button instead of a password.</p>
+        <div className="btnrow"><SsoButton variant="blue sm" iconUrl={ways.oidcIconUrl} disabled={sso.fresh.busy} onClick={() => void connect()}>Connect {label}</SsoButton></div>
+        <small>You sign in at the provider once and come straight back here.</small>
+      </>
+    );
+  }
+
+  let pwBody: ReactNode;
+  if (!ways.passwordEnabled) pwBody = <p className="note">Password sign-in is turned off for everyone, so a password cannot be used here.</p>;
+  else if (editingPw) {
+    pwBody = (
+      <form onSubmit={(e) => void savePassword(e)} onKeyDown={(e) => { if (e.key === 'Escape') cancelPw(); }}>
+        {me.hasPassword && (
+          <div className="field sm"><label htmlFor="pw-cur">Current password</label>
+            <input id="pw-cur" type="password" autoComplete="current-password" value={f.current} autoFocus onChange={(e) => editPw({ current: e.target.value })} /></div>
+        )}
+        <div className="field sm"><label htmlFor="pw-new">New password</label>
+          <input id="pw-new" type="password" autoComplete="new-password" value={f.next} autoFocus={!me.hasPassword} onChange={(e) => editPw({ next: e.target.value })} />
+          <small>At least 10 characters.</small></div>
+        <div className="field sm"><label htmlFor="pw-new2">New password again</label>
+          <input id="pw-new2" type="password" autoComplete="new-password" value={f.again} onChange={(e) => editPw({ again: e.target.value })} /></div>
+        {pwProblem && <p className="err" role="alert">{pwProblem}</p>}
+        <div className="btnrow" style={{ marginTop: 0 }}>
+          <button className="btn blue sm" type="submit" disabled={!f.next || pw.fresh.busy}>{me.hasPassword ? 'Change password' : 'Set password'}</button>
+          <button type="button" className="btn ghost sm" onClick={cancelPw}>Cancel</button>
+        </div>
+      </form>
+    );
+  } else {
+    pwBody = (
+      <>
+        <p>{me.hasPassword ? 'You have a password.' : `You have no password here, so you sign in only through ${label}.`}</p>
+        <div className="btnrow"><button type="button" className="btn ghost sm" onClick={() => setEditingPw(true)}>{me.hasPassword ? 'Change password' : 'Set a password'}</button></div>
+        <small>Changing it signs you out on your other devices.</small>
+      </>
+    );
+  }
+
+  const tags = <><span className="tag you">You</span>{me.isAdmin && <span className="tag">Administrator</span>}</>;
+  return (
+    <>
+      <PanelTitle avatar={<Avatar name={me.displayName} kind="self" />} title={me.displayName} tags={tags}
+        sub={<>{me.username}. <SignsIn u={{ isDisabled: false, hasPassword: me.hasPassword, hasOidc: me.hasOidc }} ways={ways} />. Last signed in: {lastSignedInText(me.lastSignedInAt, now())}.</>} />
+      <Row label="Display name">
+        <form className="inline" style={{ maxWidth: 420 }} onSubmit={(e) => void saveName(e)}>
+          <input id="self-name" aria-label="Display name" value={draftName} autoComplete="name" onChange={(e) => { name.drop(); setDraftName(e.target.value); }} />
+          <button type="submit" className="btn ghost sm" disabled={name.fresh.busy || draftName.trim() === me.displayName}>Save</button>
+        </form>
+        <small>Your username is <b>{me.username}</b>. It is what you type with a password, and does not change.</small>
+        <FreshProof fresh={name.fresh} idPrefix="self-name" section="people" onRetry={() => void name.retry()} onCancel={name.drop} />
+      </Row>
+      <Row label="Password">
+        {pwBody}
+        <FreshProof fresh={pw.fresh} idPrefix="self-pw" section="people" onRetry={() => void pw.retry()} onCancel={pw.drop} />
+      </Row>
+      <Row label="Single sign-on">
+        {ssoBody}
+        <FreshProof fresh={sso.fresh} idPrefix={`self-${ssoAction}`} section="people" onRetry={() => void sso.retry()} onCancel={sso.drop} />
+      </Row>
+      {me.isAdmin && (
+        <Row label="Administrator">
+          <p>You are an administrator: you look after people and sign-in.</p>
+          <div className="btnrow">
+            <button type="button" className="btn ghost sm" disabled={role.fresh.busy} aria-describedby={lastAdmin ? 'why-admin' : undefined} onClick={() => void stepDown()}>
+              Stop being an administrator
+            </button>
+          </div>
+          {lastAdmin && <small id="why-admin">You are the only administrator. Make someone else one first.</small>}
+          <FreshProof fresh={role.fresh} idPrefix="self-admin" section="people" onRetry={() => void role.retry()} onCancel={role.drop} />
+        </Row>
+      )}
+    </>
+  );
+}
+
+/** Someone else, for an administrator: their role, whether they can sign in, and a new password. */
+export function OtherPanel({ u, users }: { u: UserSummary; users: UserSummary[] }) {
+  const ways = useWays();
+  const qc = useQueryClient();
+  const toast = useToast();
+  const g = useGuarded();
+  const [resetting, setResetting] = useState(false);
+  const [password, setPassword] = useState('');
+  const last = isLastAdmin(u, users);
+  const label = ways.oidcLabel;
+
+  function update(body: UpdateUserRequest, done: string) {
+    return g.act((proof) => api.updateUser(u.id, proof ? { ...body, currentPassword: proof } : body), () => {
+      void qc.invalidateQueries({ queryKey: keys.users });
+      void qc.invalidateQueries({ queryKey: keys.invites });
+      toast(done);
+    });
+  }
+  /** Cancelling the reset form also drops a password held for proof, so a later Confirm cannot set it. */
+  function cancelReset() { g.drop(); setResetting(false); setPassword(''); }
+  async function reset(e: FormEvent) {
+    e.preventDefault();
+    const sent = password;
+    setPassword(''); // the box is emptied as the request goes
+    if (await update({ password: sent }, `New password set for ${u.displayName}. They have been signed out everywhere.`)) setResetting(false);
+  }
+
+  const tags = <>{u.isAdmin && <span className="tag">Administrator</span>}{u.isDisabled && <span className="tag off">Turned off</span>}</>;
+  return (
+    <>
+      <PanelTitle avatar={<Avatar name={u.displayName} kind={u.isDisabled ? 'off' : ''} />} title={u.displayName} tags={tags}
+        sub={<>{u.username}. <SignsIn u={u} ways={ways} />. Last signed in: {lastSignedInText(u.lastSignedInAt, now())}.</>} />
+      <Row label="Signing in">
+        <p><SignsIn u={u} ways={ways} />.</p>
+        {ways.oidcEnabled && (u.hasOidc
+          ? <p><span className="ok">Has connected {label}.</span></p>
+          : <p>Has not connected {label} yet. They do that themselves, here under People, after they next sign in.</p>)}
+      </Row>
+      <Row label="Administrator">
+        <p>{u.isAdmin ? 'Is an administrator: looks after people and sign-in.' : 'Uses the budget. Cannot change people or sign-in.'}</p>
+        <div className="btnrow">
+          {u.isAdmin
+            ? <button type="button" className="btn ghost sm" disabled={g.fresh.busy} onClick={() => void update({ isAdmin: false }, `${u.displayName} is no longer an administrator`)}>Remove administrator</button>
+            : <button type="button" className="btn ghost sm" disabled={g.fresh.busy} onClick={() => void update({ isAdmin: true }, `${u.displayName} is now an administrator`)}>Make administrator</button>}
+        </div>
+        {last && <small>They are the only administrator. Make someone else one first.</small>}
+        {u.isAdmin && !last && <small>Removing it also cancels any invite links they made.</small>}
+      </Row>
+      <Row label="Access">
+        {u.isDisabled ? (
+          <>
+            <p>Turned off. They cannot sign in until turned back on.</p>
+            <div className="btnrow"><button type="button" className="btn ghost sm" disabled={g.fresh.busy} onClick={() => void update({ isDisabled: false }, `${u.displayName} turned back on`)}>Turn back on</button></div>
+          </>
+        ) : (
+          <>
+            <p>Can sign in.</p>
+            <div className="btnrow"><button type="button" className="btn ghost sm" disabled={g.fresh.busy} onClick={() => void update({ isDisabled: true }, `${u.displayName} turned off and signed out everywhere`)}>Turn off</button></div>
+            <small>Turning someone off signs them out everywhere straight away. Their history stays.</small>
+          </>
+        )}
+      </Row>
+      <Row label="Password">
+        {!ways.passwordEnabled ? <p className="note">Password sign-in is turned off, so there is nothing to reset.</p>
+          : resetting ? (
+            <form onSubmit={(e) => void reset(e)}>
+              <div className="field sm">
+                <label htmlFor={`reset-${u.id}`}>New password for {u.displayName}</label>
+                <input id={`reset-${u.id}`} type="password" autoComplete="new-password" value={password} autoFocus onChange={(e) => { g.drop(); setPassword(e.target.value); }}
+                  onKeyDown={(e) => { if (e.key === 'Escape') { e.stopPropagation(); cancelReset(); } }} />
+                <small>At least 10 characters. Tell them in person; they can change it after signing in.</small>
+              </div>
+              <div className="btnrow" style={{ marginTop: 0 }}>
+                <button className="btn blue sm" type="submit" disabled={!password || g.fresh.busy}>Set password</button>
+                <button type="button" className="btn ghost sm" onClick={cancelReset}>Cancel</button>
+              </div>
+            </form>
+          ) : (
+            <>
+              <p>{u.hasPassword ? 'Has a password.' : 'Has no password.'}</p>
+              <div className="btnrow"><button type="button" className="btn ghost sm" onClick={() => setResetting(true)}>{u.hasPassword ? 'Reset password' : 'Give them a password'}</button></div>
+            </>
+          )}
+      </Row>
+      <FreshProof fresh={g.fresh} idPrefix={`row-${u.id}`} section="people" onRetry={() => void g.retry()} onCancel={g.drop} />
+    </>
+  );
+}
+
+function waysIn(ways: Ways): string {
+  return [ways.oidcEnabled && ways.oidcLabel, ways.passwordEnabled && 'a username and password'].filter(Boolean).join(' or ') || 'how to sign in';
+}
+
+/**
+ * Someone invited who has not joined. The link is shown only straight after it was made or renewed (`token`), never
+ * again: the server keeps only a hash of it.
+ */
+export function InvitePanel({ inv, token, onRenewed, onCancelled }: {
+  inv: Invite; token: string | null; onRenewed: (r: InviteWithToken) => void; onCancelled: () => void;
+}) {
+  const ways = useWays();
+  const qc = useQueryClient();
+  const toast = useToast();
+  const copy = useCopy();
+  const g = useGuarded();
+  const link = token ? inviteLink(window.location.origin, token) : '';
+  const expiry = inviteExpiryLine(inv);
+
+  async function renew() {
+    await g.act((proof) => api.renewInvite(inv.id, proof ? { currentPassword: proof } : {}), (r) => {
+      void qc.invalidateQueries({ queryKey: keys.invites });
+      toast('New link made. The old one no longer works.');
+      onRenewed(r);
+    });
+  }
+  async function cancel() {
+    await g.act(() => api.cancelInvite(inv.id), () => {
+      void qc.invalidateQueries({ queryKey: keys.invites });
+      toast(`Invite for ${inv.displayName} cancelled. The link no longer works.`);
+      onCancelled();
+    });
+  }
+
+  const tags = <>{inv.isAdmin && <span className="tag">Administrator</span>}{inv.isExpired ? <span className="tag off">Invite expired</span> : <span className="tag wait">Invited, not yet joined</span>}</>;
+  return (
+    <>
+      <PanelTitle avatar={<Avatar name={inv.displayName} kind="invited" />} title={inv.displayName} tags={tags} sub={expiry} />
+      <Row label="Invite link">
+        {token ? (
+          <div className="linkout">
+            <div className="inline">
+              <input id={`link-${inv.id}`} aria-label={`Invite link for ${inv.displayName}`} value={link} readOnly onFocus={(e) => e.currentTarget.select()} />
+              <button type="button" className="btn blue sm" onClick={() => void copy(link, `link-${inv.id}`, 'Invite link')}>Copy link</button>
+            </div>
+            <small>
+              Send it to {inv.displayName} however suits: a message, an email. It works once and {expiry.replace(/^Invite link /, '')}. Anyone holding it can
+              join as {inv.displayName}, so send it only to them. It is shown only now: copy it before you leave this page.
+            </small>
+          </div>
+        ) : (
+          <p className="note">
+            {inv.isExpired ? 'The link has expired. Make a new link to invite them again.' : 'The link was shown once, when it was made, and is not kept here. If it was lost, make a new link.'}
+          </p>
+        )}
+      </Row>
+      <Row label="Joins as">
+        <p>{inv.isAdmin ? 'An administrator' : 'Someone who uses the budget (not an administrator)'}. They choose {waysIn(ways)} when they open the link.</p>
+      </Row>
+      <Row label="Invite">
+        <div className="btnrow">
+          <button type="button" className="btn ghost sm" disabled={g.fresh.busy} onClick={() => void renew()}>Make a new link</button>
+          <button type="button" className="btn ghost sm" disabled={g.fresh.busy} onClick={() => void cancel()}>Cancel invite</button>
+        </div>
+        <small>A new link stops the old one working and starts another {INVITE_DAYS} days.</small>
+      </Row>
+      <FreshProof fresh={g.fresh} idPrefix={`inv-${inv.id}`} section="people" onRetry={() => void g.retry()} onCancel={g.drop} />
+    </>
+  );
+}
+
+/**
+ * Add a person: an invite link by default, or a username and temporary password (the existing POST /users).
+ * Both need the administrator's fresh sign-in.
+ */
+export function AddPanel({ onInvited, onAdded, onCancel }: {
+  onInvited: (r: InviteWithToken) => void; onAdded: (u: UserSummary) => void; onCancel: () => void;
+}) {
+  const ways = useWays();
+  const qc = useQueryClient();
+  const toast = useToast();
+  const g = useGuarded();
+  const [f, setF] = useState({ name: '', isAdmin: false, mode: 'invite' as 'invite' | 'password', username: '', password: '' });
+  const pwMode = f.mode === 'password' && ways.passwordEnabled;
+
+  async function submit(e: FormEvent) {
+    e.preventDefault();
+    const displayName = f.name.trim();
+    if (pwMode) {
+      const body = { username: f.username.trim(), displayName, isAdmin: f.isAdmin, ...(f.password ? { password: f.password } : {}) };
+      setF((p) => ({ ...p, password: '' })); // the box is emptied as the request goes
+      await g.act((proof) => api.createUser(proof ? { ...body, currentPassword: proof } : body), (u) => {
+        void qc.invalidateQueries({ queryKey: keys.users });
+        toast(`${u.displayName} added. Tell them the password; they change it after signing in.`);
+        onAdded(u);
+      });
+    } else {
+      const body = { displayName, isAdmin: f.isAdmin };
+      await g.act((proof) => api.createInvite(proof ? { ...body, currentPassword: proof } : body), (r) => {
+        void qc.invalidateQueries({ queryKey: keys.invites });
+        toast(`Invite link made for ${r.invite.displayName}`);
+        onInvited(r);
+      });
+    }
+  }
+  const cancel = () => { g.drop(); setF((p) => ({ ...p, password: '' })); onCancel(); };
+  /** Any change to the form drops a request held for proof, so Confirm only ever sends what the form shows. */
+  const edit = (change: Partial<typeof f>) => { g.drop(); setF((p) => ({ ...p, ...change })); };
+
+  return (
+    <div style={{ display: 'grid', gap: 12 }} onKeyDown={(e) => { if (e.key === 'Escape' && !g.fresh.need) cancel(); }}>
+      <form className="addcard" role="group" aria-labelledby="add-title" onSubmit={(e) => void submit(e)}>
+        <h2 id="add-title">Add a person</h2>
+        <div className="field sm">
+          <label htmlFor="add-name">Their name</label>
+          <input id="add-name" autoComplete="off" value={f.name} autoFocus onChange={(e) => edit({ name: e.target.value })} />
+          <small>How they appear here. They can change it later.</small>
+        </div>
+        <label className="check" htmlFor="add-admin">
+          <input type="checkbox" id="add-admin" checked={f.isAdmin} onChange={(e) => edit({ isAdmin: e.target.checked })} />
+          <span>Make them an administrator (they can add people and change sign-in)</span>
+        </label>
+        <fieldset className="choice">
+          <legend>How they get in</legend>
+          <label>
+            <input type="radio" name="add-mode" value="invite" checked={!pwMode} onChange={() => edit({ mode: 'invite' })} />
+            <span><b>Send them an invite link</b><small>They open it and choose {waysIn(ways)}. Nobody else ever knows their password.</small></span>
+          </label>
+          <label>
+            <input type="radio" name="add-mode" value="password" checked={pwMode} disabled={!ways.passwordEnabled} onChange={() => edit({ mode: 'password' })} />
+            <span>
+              <b>Give them a username and temporary password</b>
+              <small>{ways.passwordEnabled ? 'For someone sitting next to you. Tell them the password; they change it after signing in.' : 'Not available while password sign-in is off.'}</small>
+            </span>
+          </label>
+        </fieldset>
+        {pwMode && (
+          <div className="two">
+            <div className="field sm"><label htmlFor="add-user">Username</label>
+              <input id="add-user" autoComplete="off" value={f.username} onChange={(e) => edit({ username: e.target.value })} /></div>
+            <div className="field sm"><label htmlFor="add-temp">Temporary password</label>
+              <input id="add-temp" type="password" autoComplete="new-password" value={f.password} onChange={(e) => edit({ password: e.target.value })} />
+              <small>At least 10 characters.</small></div>
+          </div>
+        )}
+        <div className="btnrow" style={{ marginTop: 0 }}>
+          <button type="submit" className="btn blue sm" disabled={!f.name.trim() || (pwMode && !f.username.trim()) || g.fresh.busy}>
+            {pwMode ? 'Add person' : 'Create invite link'}
+          </button>
+          <button type="button" className="btn ghost sm" onClick={cancel}>Cancel</button>
+        </div>
+      </form>
+      <FreshProof fresh={g.fresh} idPrefix="add" section="people" onRetry={() => void g.retry()} onCancel={g.drop} />
+    </div>
+  );
+}

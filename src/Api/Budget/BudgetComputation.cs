@@ -38,6 +38,15 @@ public sealed class BudgetComputation
     /// <summary>Weeks funded ahead from today per leaf category with a need.</summary>
     public IReadOnlyDictionary<Guid, int> FundedWeeks { get; private init; } = null!;
 
+    /// <summary>How many months before the one viewed the funding averages look at.</summary>
+    public const int AverageMonths = 3;
+
+    /// <summary>
+    /// The engine's rows for the months just before the one requested, latest first: up to
+    /// <see cref="AverageMonths"/> of them and none before the budget's first month. For the quick funding options.
+    /// </summary>
+    public IReadOnlyList<IReadOnlyDictionary<Guid, E.CategoryMonth>> EarlierMonths { get; private init; } = null!;
+
     /// <summary>Every leaf category: normal leaves, line items and payment categories.</summary>
     public IReadOnlyList<Guid> Leaves { get; private init; } = null!;
 
@@ -46,7 +55,9 @@ public sealed class BudgetComputation
     public static BudgetComputation Run(BudgetSnapshot snapshot, YearMonth month)
     {
         var current = snapshot.CurrentMonth;
-        var result = Calculate(snapshot, month);
+        var earlierCount = FirstMonth(snapshot) is { } first ? Math.Clamp(month - first, 0, AverageMonths) : 0;
+        var earlier = Enumerable.Range(1, earlierCount).Select(i => month.AddMonths(-i)).ToList();
+        var result = Calculate(snapshot, month, earlier.Count > 0 ? earlier[^1] : month);
 
         var monthResult = result.Month(month);
         var currentResult = result.Month(current);
@@ -74,23 +85,39 @@ public sealed class BudgetComputation
             OverallFundedAhead = funded.Overall,
             FundedWeeks = fundedWeeks,
             Leaves = leaves,
+            EarlierMonths = earlier
+                .Select(m => (IReadOnlyDictionary<Guid, E.CategoryMonth>)result.Month(m).Categories.ToDictionary(r => r.CategoryId))
+                .ToList(),
         };
+    }
+
+    /// <summary>The month of the earliest transaction or allocation, or null for an empty budget.</summary>
+    private static YearMonth? FirstMonth(BudgetSnapshot snapshot)
+    {
+        YearMonth? first = null;
+        foreach (var month in snapshot.Transactions.Select(t => YearMonth.From(t.Date)).Concat(snapshot.Allocations.Select(a => YearMonth.FromKey(a.Month))))
+            if (first is not { } known || month < known) first = month;
+        return first;
     }
 
     /// <summary>The engine's Unallocated for the month and for today's month, from the budget calculation alone.</summary>
     public static (Money InMonth, Money InCurrentMonth) Unallocated(BudgetSnapshot snapshot, YearMonth month)
     {
-        var result = Calculate(snapshot, month);
+        var result = Calculate(snapshot, month, month);
         return (result.Month(month).Unallocated, result.Month(snapshot.CurrentMonth).Unallocated);
     }
 
-    /// <summary>Runs the engine over the requested month and today's month (and everything between).</summary>
-    private static E.BudgetResult Calculate(BudgetSnapshot snapshot, YearMonth month)
+    /// <summary>
+    /// Runs the engine over the requested month and today's month (and everything between), starting from
+    /// <paramref name="earliest"/> when that is before both.
+    /// </summary>
+    private static E.BudgetResult Calculate(BudgetSnapshot snapshot, YearMonth month, YearMonth earliest)
     {
         var current = snapshot.CurrentMonth;
+        var from = month < current ? month : current;
         try
         {
-            return E.BudgetCalculator.Calculate(snapshot.ToEngineInputs(), month < current ? month : current, month > current ? month : current);
+            return E.BudgetCalculator.Calculate(snapshot.ToEngineInputs(), earliest < from ? earliest : from, month > current ? month : current);
         }
         catch (ArgumentException e)
         {

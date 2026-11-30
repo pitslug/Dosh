@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from 'react';
 import { api, errorText } from '../../api';
 import type { BudgetCategory, NeedMode, Priority, ScheduledItem, ScheduledItemRequest } from '../../api/types';
+import { isLoansOwnSchedule, loanNeedWarnings } from '../../budget/logic';
 import { blankScheduleForm, describeSchedule, formFromSchedule, scheduleFromForm, type ScheduleForm } from '../../budget/schedule';
 import { today } from '../../clock';
 import { dayText, toIso } from '../../dates';
@@ -41,9 +42,13 @@ export function NeedDialog({ category: c, onClose }: { category: BudgetCategory;
   const [form, setForm] = useState<ScheduleForm>(() => (bill ? formFromSchedule(bill.schedule, bill.startDate) : blankScheduleForm(start)));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  // The warnings the owner has already been shown for exactly this choice; saving again goes ahead.
+  const [warned, setWarned] = useState('');
+  const [warnings, setWarnings] = useState<string[]>([]);
   const toast = useToast();
   const invalidate = useInvalidatePlan();
-  const billAllowed = c.kind === 'normal';
+  const billAllowed = c.kind !== 'cardPayment';
+  const loan = c.kind === 'loanPayment' ? accounts.find((a) => a.paymentCategoryId === c.id)?.loan : undefined;
   const payFrom = accounts.filter((a) => (a.group === 'cash' || a.group === 'credit') && (!a.isClosed || a.id === accountId));
 
   async function save(e: FormEvent) {
@@ -62,6 +67,11 @@ export function NeedDialog({ category: c, onClose }: { category: BudgetCategory;
         startDate: form.startDate, schedule: built.schedule, isActive: active,
       };
     }
+    // A loan's repayment can be lowered or removed, but only after a warning (brief 5.6).
+    const found = loan ? loanNeedWarnings({ kind, amountCents: cents ?? 0, active, priority, scheduleChanged: !!request && !isLoansOwnSchedule(request.schedule, loan.frequency) }, loan.repaymentCents) : [];
+    setWarnings(found);
+    const shown = found.join(' | ');
+    if (found.length && shown !== warned) return setWarned(shown);
     setBusy(true);
     try {
       if (request) {
@@ -103,7 +113,6 @@ export function NeedDialog({ category: c, onClose }: { category: BudgetCategory;
             </select>
           </Field>
         )}
-        {!billAllowed && <p className="note">A payment category cannot have a bill. Give it a monthly amount for a repayment instead.</p>}
         {kind === 'weekly' && <p className="note">Each month needs this amount for every week the month holds, counted by the weekday in Settings.</p>}
         {kind !== 'none' && kind !== 'bill' && (
           <Field id="nd-amount" label={kind === 'weekly' ? 'Amount a week' : 'Amount a month'}>
@@ -148,8 +157,13 @@ export function NeedDialog({ category: c, onClose }: { category: BudgetCategory;
           </>
         )}
         {error && <p className="err" role="alert">{error}</p>}
+        {warnings.length > 0 && (
+          <div className="warnbox" role="alert">
+            {warnings.map((w) => <p key={w}>{w}</p>)}
+          </div>
+        )}
         <div className="btnrow">
-          <button className="btn blue" type="submit" disabled={busy}>Save</button>
+          <button className="btn blue" type="submit" disabled={busy}>{warnings.length > 0 ? 'Save anyway' : 'Save'}</button>
           <button className="btn ghost" type="button" onClick={onClose}>Cancel</button>
         </div>
       </form>

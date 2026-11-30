@@ -25,6 +25,23 @@ describe('http api client', () => {
     for (const call of calls.slice(1)) expect(headersOf(call[1])['X-Requested-With']).toBe('fetch');
   });
 
+  it('sends the button icon as the raw body, not as JSON, and removes it with DELETE', async () => {
+    const f = fakeFetch(200, { iconUrl: '/api/auth/oidc/icon?v=abc' });
+    const api = createHttpApi({ fetch: f });
+    const file = new Blob(['<svg/>'], { type: 'image/svg+xml' });
+    await api.uploadSignInIcon(file);
+    await api.removeSignInIcon();
+    const [upload, remove] = f.mock.calls;
+    expect(upload?.[0]).toBe('/api/auth/settings/icon');
+    expect(upload?.[1]?.method).toBe('PUT');
+    expect(upload?.[1]?.body).toBe(file);
+    expect(headersOf(upload?.[1])['Content-Type']).toBe('application/octet-stream');
+    expect(headersOf(upload?.[1])['X-Requested-With']).toBe('fetch');
+    expect(remove?.[0]).toBe('/api/auth/settings/icon');
+    expect(remove?.[1]?.method).toBe('DELETE');
+    expect(remove?.[1]?.body).toBeUndefined();
+  });
+
   it('uses same-origin credentials and the /api prefix', async () => {
     const f = fakeFetch(200, { appName: 'X' });
     await createHttpApi({ fetch: f }).getAuthConfig();
@@ -97,6 +114,46 @@ describe('http api client', () => {
     expect(f.mock.calls[0]?.[0]).toBe('/api/auth/oidc/link/start');
     expect(f.mock.calls[0]?.[1]?.method).toBe('POST');
     expect(api.oidcReauthUrl('/budget?settings=signin')).toBe('/api/auth/oidc/reauth/start?returnUrl=%2Fbudget%3Fsettings%3Dsignin');
+  });
+
+  it('sends an invite token only in a POST body, and a dead link never sends the browser to sign in', async () => {
+    const f = fakeFetch(200, { displayName: 'Sam' });
+    const onUnauthorised = vi.fn();
+    const api = createHttpApi({ fetch: f, onUnauthorised });
+    await api.lookupInvite('tok_123');
+    await api.acceptInvite({ token: 'tok_123', username: 'sam', password: 'pw' });
+    await api.startInviteOidc({ token: 'tok_123', username: 'sam' });
+    expect(f.mock.calls.map((c) => [c[0], c[1]?.method])).toEqual([
+      ['/api/auth/invites/lookup', 'POST'], ['/api/auth/invites/accept', 'POST'], ['/api/auth/invites/oidc/start', 'POST'],
+    ]);
+    for (const c of f.mock.calls) {
+      expect(String(c[0])).not.toContain('tok_123');
+      expect(String(c[1]?.body)).toContain('"token":"tok_123"');
+    }
+    const refused = createHttpApi({ fetch: fakeFetch(401), onUnauthorised });
+    await expect(refused.lookupInvite('x')).rejects.toMatchObject({ status: 401 });
+    expect(onUnauthorised).not.toHaveBeenCalled();
+  });
+
+  it('lets the caller handle a 401 from sign-out (the session had already ended) instead of sending the browser to sign in', async () => {
+    const onUnauthorised = vi.fn();
+    const api = createHttpApi({ fetch: fakeFetch(401), onUnauthorised });
+    await expect(api.logout()).rejects.toMatchObject({ status: 401 });
+    expect(onUnauthorised).not.toHaveBeenCalled();
+  });
+
+  it('calls the invite and own-account endpoints the spec names', async () => {
+    const f = fakeFetch(200, {});
+    const api = createHttpApi({ fetch: f });
+    await api.updateMe({ displayName: 'A' });
+    await api.listInvites();
+    await api.createInvite({ displayName: 'Sam', isAdmin: false });
+    await api.renewInvite('i/1', {});
+    f.mockResolvedValueOnce(new Response(null, { status: 204 }));
+    await api.cancelInvite('i1');
+    expect(f.mock.calls.map((c) => `${c[1]?.method} ${String(c[0])}`)).toEqual([
+      'PATCH /api/auth/me', 'GET /api/users/invites', 'POST /api/users/invites', 'POST /api/users/invites/i%2F1/renew', 'DELETE /api/users/invites/i1',
+    ]);
   });
 
   it('says try again shortly on a 429 with no detail', async () => {

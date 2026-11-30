@@ -29,6 +29,12 @@ public sealed class User
     public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;
 
     /// <summary>
+    /// When the user's latest session was issued, in UTC: set by first-run set-up, a password sign-in, a single-sign-on
+    /// sign-in and accepting an invite, and by nothing else (not a link, a re-authentication or a password change).
+    /// </summary>
+    public DateTimeOffset? LastSignedInAt { get; set; }
+
+    /// <summary>
     /// Copied into every session when it is issued and compared on each request. Changing it ends all of the
     /// user's existing sessions; <see cref="EndAllSessions"/> is called when the password changes or the user is disabled.
     /// </summary>

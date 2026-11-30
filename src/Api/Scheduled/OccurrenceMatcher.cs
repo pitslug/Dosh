@@ -10,7 +10,8 @@ namespace Budgeting.Api.Scheduled;
 /// Links a real transaction to the bill or pay occurrence it settles, by setting <c>ScheduledItemId</c> and
 /// <c>ScheduledDate</c>. Changes the row in the unit of work only; the caller's single SaveChanges stores it.
 /// <list type="bullet">
-/// <item>A bill matches money out of the bill's category.</item>
+/// <item>A bill matches money out of the bill's category. That includes the cash side of a transfer that carries
+/// the category, which is how a loan repayment is recorded.</item>
 /// <item>A pay matches money in that is income or uncategorised, on the pay's account if it has one, whose payee
 /// or memo contains the pay's name (ignoring case and spacing).</item>
 /// <item>The occurrence chosen is the earliest one not already settled whose due date is from
@@ -18,7 +19,7 @@ namespace Budgeting.Api.Scheduled;
 /// before the item's start date. Earliest first means a late payment settles the overdue occurrence, not the
 /// next one.</item>
 /// </list>
-/// Splits and transfers are never matched.
+/// Splits are never matched, and neither is a transfer that carries no category.
 /// </summary>
 public sealed class OccurrenceMatcher(AppDbContext db)
 {
@@ -74,8 +75,8 @@ public sealed class OccurrenceMatcher(AppDbContext db)
     {
         var item = (await ItemsAsync()).FirstOrDefault(i => i.Id == itemId)
             ?? throw ApiProblem.BadInput($"There is no scheduled item with id {itemId}.");
-        if (row.IsTransfer || isSplit || row.IsStartingBalance)
-            throw ApiProblem.BadInput("A transfer, a split or a starting balance cannot settle a bill or pay.");
+        if (isSplit || row.IsStartingBalance || (row.IsTransfer && (item.Kind == ScheduledKind.Pay || row.CategoryId is null)))
+            throw ApiProblem.BadInput("A split, a starting balance or a transfer with no category cannot settle a bill or pay.");
         if (!Fits(row, item, isSplit))
             throw ApiProblem.BadInput(item.Kind == ScheduledKind.Bill
                 ? $"Only money out of {item.Name}'s category can settle it."
@@ -90,14 +91,16 @@ public sealed class OccurrenceMatcher(AppDbContext db)
 
     /// <summary>
     /// Whether the row has the shape that can settle the item: a bill takes money out of its category; a pay takes
-    /// money in that is income or uncategorised, on the pay's account if it has one. Transfers, splits, split lines
-    /// and starting balances never settle anything.
+    /// money in that is income or uncategorised, on the pay's account if it has one. Splits, split lines and
+    /// starting balances never settle anything. A transfer settles a bill only through the leg that carries the
+    /// bill's category (only the cash side of a transfer with a loan or tracking account carries one, so a loan
+    /// repayment settles the loan's bill); a transfer never settles a pay.
     /// </summary>
     public static bool Fits(Transaction row, ScheduledItem item, bool isSplit = false)
     {
-        if (row.IsTransfer || isSplit || row.IsStartingBalance || row.SplitParentId is not null) return false;
+        if (isSplit || row.IsStartingBalance || row.SplitParentId is not null) return false;
         if (item.Kind == ScheduledKind.Bill) return row.AmountCents < 0 && row.CategoryId is not null && row.CategoryId == item.CategoryId;
-        if (row.AmountCents <= 0 || !(row.IsIncome || row.CategoryId is null)) return false;
+        if (row.IsTransfer || row.AmountCents <= 0 || !(row.IsIncome || row.CategoryId is null)) return false;
         return item.AccountId is not Guid accountId || accountId == row.AccountId;
     }
 

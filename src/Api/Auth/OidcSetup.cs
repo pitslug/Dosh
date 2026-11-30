@@ -27,9 +27,13 @@ public static class OidcSetup
     public const string ErrorSessionMismatch = "oidc_session_mismatch";
     public const string ErrorReauthMismatch = "oidc_reauth_mismatch";
     public const string ErrorReauthNotFresh = "oidc_reauth_not_fresh";
+    public const string ErrorInviteInvalid = "invite_invalid";
+    public const string ErrorInviteUsernameTaken = "invite_username_taken";
 
     public static string ErrorCodeFor(OidcRefusal refusal) => refusal switch
     {
+        OidcRefusal.InviteInvalid => ErrorInviteInvalid,
+        OidcRefusal.InviteUsernameTaken => ErrorInviteUsernameTaken,
         OidcRefusal.NoAccount => ErrorNoAccount,
         OidcRefusal.Disabled => ErrorDisabled,
         OidcRefusal.SetupRequired => ErrorSetupRequired,
@@ -42,8 +46,12 @@ public static class OidcSetup
     };
 
     /// <summary>Where a refused or failed round trip sends the browser.</summary>
-    public static string FailureTarget(OidcFlowMode mode, string? returnUrl, string code) =>
-        mode == OidcFlowMode.SignIn ? "/login?error=" + code : OidcFlow.ReturnWithError(returnUrl, code);
+    public static string FailureTarget(OidcFlowMode mode, string? returnUrl, string code) => mode switch
+    {
+        OidcFlowMode.SignIn => "/login?error=" + code,
+        OidcFlowMode.Join => OidcFlow.JoinPath + "?error=" + code,
+        _ => OidcFlow.ReturnWithError(returnUrl, code),
+    };
 
     public static void Configure(OpenIdConnectOptions options, SignInSnapshot settings, OidcHttpHandlerFactory handlers)
     {
@@ -106,6 +114,14 @@ public static class OidcSetup
         var returnUrl = context.Properties?.RedirectUri;
         var ct = context.HttpContext.RequestAborted;
 
+        // Joining creates a new account and signs it in, so it must never replace a session this browser already has.
+        // Checked before anything else about the identity; a valid session is left exactly as it was.
+        if (mode == OidcFlowMode.Join && (await context.HttpContext.AuthenticateAsync(AuthNames.CookieScheme)).Succeeded)
+        {
+            Refuse(context, mode, returnUrl, OidcRefusal.SessionMismatch);
+            return;
+        }
+
         var token = context.SecurityToken;
         if (string.IsNullOrEmpty(token?.Subject) || !string.Equals(token.Issuer, settings.Issuer.Value, StringComparison.Ordinal)
             || !OidcFlow.IsCurrentVersion(context.Properties, settings.Version))
@@ -137,6 +153,26 @@ public static class OidcSetup
                     .ConfirmAsync(new OidcReauthAttempt(OidcFlow.StartedBy(context.Properties), current, identity, AuthTime(token)), ct);
                 if (result.User is null) { Refuse(context, mode, returnUrl, result.Refusal!.Value); return; }
                 principal = AuthPrincipal.Create(result.User, result.ReauthAt);
+                break;
+            }
+            case OidcFlowMode.Join:
+            {
+                var join = OidcFlow.JoinOf(context.Properties);
+                if (join is null) { Refuse(context, mode, returnUrl, OidcRefusal.Failed); return; }
+                var result = await services.GetRequiredService<InviteService>()
+                    .CreateAccountAsync(join.InviteId, join.TokenHash, join.Username, join.DisplayName, passwordHash: null, identity, ct);
+                if (result.User is null)
+                {
+                    var refusal = result.Outcome switch
+                    {
+                        InviteOutcome.LinkInUse => OidcRefusal.LinkInUse,
+                        InviteOutcome.UsernameTaken => OidcRefusal.InviteUsernameTaken,
+                        _ => OidcRefusal.InviteInvalid,
+                    };
+                    Refuse(context, mode, returnUrl, refusal);
+                    return;
+                }
+                principal = AuthPrincipal.Create(result.User);
                 break;
             }
             default:

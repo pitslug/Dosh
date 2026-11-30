@@ -7,7 +7,7 @@ import type {
   Payee, ProviderTest, ReconcileRequest, SchedulePreview, SchedulePreviewRequest, SignInSettings, SignInSettingsUpdate, ReconcileResult, Register, RegisterQuery, Runway, Scale, ScheduledItem, ScheduledItemRequest,
   Settings, SetupRequest, Transaction, UpdateAccountRequest, UpdateCategoryRequest, UpdateTransactionRequest,
   UpdateUserRequest, UserSummary, Valuation, ValuationRequest,
-  FreshSignIn,
+  FreshSignIn, AcceptInviteRequest, CreateInviteRequest, Invite, InviteLookup, InviteOidcStartRequest, InviteWithToken, UpdateMeRequest,
 } from './types';
 
 export interface Api {
@@ -28,11 +28,27 @@ export interface Api {
   getSignInSettings(): Promise<SignInSettings>;
   updateSignInSettings(body: SignInSettingsUpdate): Promise<SignInSettings>;
   testSignInProvider(issuer: string): Promise<ProviderTest>;
+  /** 4.1c: the file goes as the raw body; the server decides its kind from the bytes. No fresh sign-in. */
+  uploadSignInIcon(file: Blob): Promise<SignInSettings>;
+  removeSignInIcon(): Promise<SignInSettings>;
   /** GET /auth/oidc/reauth/start is a browser redirect: the single-sign-on proof of a fresh sign-in. */
   oidcReauthUrl(returnUrl: string): string;
   /** "Connect single sign-on": returns the address to send the browser to. Needs a fresh sign-in, like a settings change. */
   startOidcLink(body: { currentPassword?: string; returnUrl: string }): Promise<{ url: string }>;
   unlinkOidc(body: { currentPassword?: string }): Promise<void>;
+
+  // 4.1b People, invites and your own account
+  /** Your own name, or your own password (which needs a fresh sign-in). Returns the GET /auth/me shape. */
+  updateMe(body: UpdateMeRequest): Promise<Me>;
+  listInvites(): Promise<Invite[]>;
+  createInvite(body: CreateInviteRequest): Promise<InviteWithToken>;
+  renewInvite(id: Id, body: { currentPassword?: string }): Promise<InviteWithToken>;
+  cancelInvite(id: Id): Promise<void>;
+  /** Anonymous. The token travels only in the body, never in a URL. */
+  lookupInvite(token: string): Promise<InviteLookup>;
+  acceptInvite(body: AcceptInviteRequest): Promise<void>;
+  /** Anonymous: returns the provider address for the browser to go to. */
+  startInviteOidc(body: InviteOidcStartRequest): Promise<{ url: string }>;
 
   // 4.2 Accounts
   listAccounts(): Promise<Account[]>;

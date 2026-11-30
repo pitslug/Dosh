@@ -16,10 +16,16 @@ public enum OidcFlowMode
 
     /// <summary>Prove a fresh sign-in for a sensitive change, by a user whose only way in is single sign-on.</summary>
     Reauth,
+
+    /// <summary>Accept an invite: create a new user linked to the identity. Never looks a user up or links an existing one.</summary>
+    Join,
 }
 
 /// <summary>The signed-in user and session stamp of the browser's current session.</summary>
 public sealed record SessionUser(Guid UserId, string Stamp);
+
+/// <summary>What a <c>Join</c> round trip carries in its protected state: the invite, and the username and name chosen for the new account.</summary>
+public sealed record JoinRequest(Guid InviteId, string TokenHash, string Username, string DisplayName);
 
 /// <summary>
 /// What goes into, and comes back out of, the protected state of a round trip. The state is encrypted and signed
@@ -31,9 +37,36 @@ public static class OidcFlow
     private const string VersionKey = "app.settings_version";
     private const string UserKey = "app.user";
     private const string StampKey = "app.stamp";
+    private const string InviteKey = "app.invite";
+    private const string InviteHashKey = "app.invite_hash";
+    private const string UsernameKey = "app.username";
+    private const string DisplayNameKey = "app.display_name";
+
+    /// <summary>Where a <c>Join</c> round trip returns, whether it succeeds or is refused.</summary>
+    public const string JoinPath = "/join";
 
     public static AuthenticationProperties SignInProperties(string returnUrl, int settingsVersion) =>
         Build(OidcFlowMode.SignIn, returnUrl, settingsVersion, null);
+
+    /// <summary>A <c>Join</c> round trip: <c>max_age=0</c>, returning to <see cref="JoinPath"/>, with the invite and chosen names in the protected state.</summary>
+    public static AuthenticationProperties JoinProperties(int settingsVersion, JoinRequest join)
+    {
+        var properties = Build(OidcFlowMode.Join, JoinPath, settingsVersion, null);
+        properties.Items[InviteKey] = join.InviteId.ToString();
+        properties.Items[InviteHashKey] = join.TokenHash;
+        properties.Items[UsernameKey] = join.Username;
+        properties.Items[DisplayNameKey] = join.DisplayName;
+        return properties;
+    }
+
+    public static JoinRequest? JoinOf(AuthenticationProperties? properties) =>
+        properties is not null
+        && properties.Items.TryGetValue(InviteKey, out var invite) && Guid.TryParse(invite, out var id)
+        && properties.Items.TryGetValue(InviteHashKey, out var hash) && !string.IsNullOrEmpty(hash)
+        && properties.Items.TryGetValue(UsernameKey, out var username) && !string.IsNullOrEmpty(username)
+        && properties.Items.TryGetValue(DisplayNameKey, out var name) && !string.IsNullOrEmpty(name)
+            ? new JoinRequest(id, hash, username, name)
+            : null;
 
     /// <summary>Link and re-authentication ask the provider for a fresh sign-in (<c>max_age=0</c>) and record who started them.</summary>
     public static AuthenticationProperties ForUser(OidcFlowMode mode, string returnUrl, int settingsVersion, SessionUser startedBy) =>

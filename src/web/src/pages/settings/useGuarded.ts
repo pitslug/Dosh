@@ -1,0 +1,56 @@
+import { useRef } from 'react';
+import { ApiError } from '../../api';
+import { useToast } from '../../ui/Toast';
+import { useFreshSignIn } from '../../shell/FreshSignIn';
+
+type Send<T> = (currentPassword?: string) => Promise<T>;
+
+/**
+ * A request the server may refuse for want of a fresh sign-in (SPEC 4.1a). `act` sends it; if the server asks for
+ * proof, the request is held here, in memory only, until FreshProof's Confirm resends it (`retry`) or Cancel drops
+ * it (`drop`). Any password inside the held request goes with it.
+ */
+export function useGuarded() {
+  const fresh = useFreshSignIn();
+  const pending = useRef<{ send: Send<unknown>; done: (v: unknown) => void; refused?: (e: unknown) => void } | null>(null);
+
+  async function send<T>(s: Send<T>, done: (v: T) => void, withPassword: boolean, refused?: (e: unknown) => void): Promise<boolean> {
+    const r = await fresh.run(async (pw) => ({ v: await s(pw) }), withPassword, (e) => {
+      if (!(e instanceof ApiError && e.status === 403 && e.freshSignIn)) pending.current = null;
+      refused?.(e);
+    });
+    if (!r) return false;
+    pending.current = null;
+    done(r.v);
+    return true;
+  }
+  /** Sends `s`; `done` runs with its result; `refused` sees any refusal, the server's error included. */
+  function act<T>(s: Send<T>, done: (v: T) => void, refused?: (e: unknown) => void): Promise<boolean> {
+    pending.current = { send: s as Send<unknown>, done: done as (v: unknown) => void, refused };
+    return send(s, done, false, refused);
+  }
+  async function retry(): Promise<boolean> {
+    const p = pending.current;
+    return p ? send(p.send, p.done, true, p.refused) : false;
+  }
+  /** Forget the held request and close the proof box. Call it as soon as the form the request came from is edited or cancelled, so Confirm only ever resends what the form shows. */
+  function drop() { pending.current = null; fresh.reset(); }
+  /** Whether a request is being held for a fresh sign-in (for tests and callers that need to know). */
+  const holding = () => pending.current !== null;
+  return { fresh, act, retry, drop, holding };
+}
+
+/** Copies text, or selects the box it is shown in and says how to copy it by hand. */
+export function useCopy() {
+  const toast = useToast();
+  return async (text: string, inputId: string, what: string) => {
+    try {
+      await navigator.clipboard.writeText(text);
+      toast(`${what} copied`);
+    } catch {
+      const el = document.getElementById(inputId);
+      if (el instanceof HTMLInputElement) { el.focus(); el.select(); }
+      toast('Could not copy here. It is selected: press Ctrl+C.');
+    }
+  };
+}

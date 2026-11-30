@@ -4,8 +4,8 @@
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 
-// Text that exists only in src/api/fixtures: an invented payee, the fixture storage keys and a preview label.
-const MARKERS = ['Harvest Lane Grocer', 'fixtures-sign-in-case', 'fixtures-sign-in-setup', 'Fixed by the server'];
+// Text that exists only in src/api/fixtures: an invented payee, the fixture storage keys, a preview label and a fixture invite token.
+const MARKERS = ['Harvest Lane Grocer', 'fixtures-sign-in-case', 'fixtures-sign-in-setup', 'Fixed by the server', 'fixtures-viewer', 'fixture-invite-for-sam'];
 const dist = new URL('../dist/', import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1');
 
 function files(dir) {

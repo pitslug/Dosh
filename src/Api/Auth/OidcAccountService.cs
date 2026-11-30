@@ -37,6 +37,12 @@ public enum OidcRefusal
 
     /// <summary>Anything else, including a token whose issuer is not the configured one.</summary>
     Failed,
+
+    /// <summary>Joining: the invite is unknown, expired, used, cancelled, or its creator is no longer an enabled administrator.</summary>
+    InviteInvalid,
+
+    /// <summary>Joining: the chosen username was taken during the round trip. The invite is still usable.</summary>
+    InviteUsernameTaken,
 }
 
 public sealed record OidcSignInResult(User? User, OidcRefusal? Refusal)
@@ -57,15 +63,19 @@ public sealed record OidcSignInResult(User? User, OidcRefusal? Refusal)
 /// <item>Otherwise create a non-admin account only if <c>OIDC_AUTO_CREATE</c> is true; if not, refuse.</item>
 /// </list>
 /// </summary>
-public sealed class OidcAccountService(AppDbContext db, FirstUserSetup firstUser, SignInSettingsService settings, ILogger<OidcAccountService> logger)
+public sealed class OidcAccountService(AppDbContext db, FirstUserSetup firstUser, SignInSettingsService settings, TimeProvider time, ILogger<OidcAccountService> logger)
 {
+    /// <summary>
+    /// Resolves the identity to a user who may sign in. This is the single-sign-on sign-in call site for
+    /// <see cref="User.LastSignedInAt"/>: it is set (and saved) on every successful result and never on a refusal.
+    /// </summary>
     public async Task<OidcSignInResult> ResolveAsync(OidcIdentity identity, CancellationToken ct = default)
     {
         var current = settings.Current;
         if (!string.Equals(identity.Issuer, current.Issuer.Value, StringComparison.Ordinal)) return OidcSignInResult.Refuse(OidcRefusal.Failed);
 
         var existing = await FindAsync(identity, ct);
-        if (existing is not null) return existing.IsDisabled ? OidcSignInResult.Refuse(OidcRefusal.Disabled) : OidcSignInResult.SignIn(existing);
+        if (existing is not null) return await SignInExistingAsync(existing, ct);
 
         if (!await firstUser.IsCompleteAsync(ct))
         {
@@ -75,6 +85,7 @@ public sealed class OidcAccountService(AppDbContext db, FirstUserSetup firstUser
                 return OidcSignInResult.Refuse(OidcRefusal.SetupRequired);
             }
             var admin = await NewUserAsync(identity, ct);
+            admin.LastSignedInAt = time.GetUtcNow();
             if (await firstUser.TryCreateFirstAdminAsync(admin, ct))
             {
                 logger.LogInformation("The first single sign-on user was created as the administrator.");
@@ -90,6 +101,7 @@ public sealed class OidcAccountService(AppDbContext db, FirstUserSetup firstUser
         }
 
         var user = await NewUserAsync(identity, ct);
+        user.LastSignedInAt = time.GetUtcNow();
         db.Add(user);
         try
         {
@@ -101,9 +113,17 @@ public sealed class OidcAccountService(AppDbContext db, FirstUserSetup firstUser
             db.ChangeTracker.Clear();
             var raced = await FindAsync(identity, ct);
             if (raced is null) throw;
-            return raced.IsDisabled ? OidcSignInResult.Refuse(OidcRefusal.Disabled) : OidcSignInResult.SignIn(raced);
+            return await SignInExistingAsync(raced, ct);
         }
         logger.LogInformation("A single sign-on account was created automatically.");
+        return OidcSignInResult.SignIn(user);
+    }
+
+    private async Task<OidcSignInResult> SignInExistingAsync(User user, CancellationToken ct)
+    {
+        if (user.IsDisabled) return OidcSignInResult.Refuse(OidcRefusal.Disabled);
+        user.LastSignedInAt = time.GetUtcNow();
+        await db.SaveChangesAsync(ct);
         return OidcSignInResult.SignIn(user);
     }
 

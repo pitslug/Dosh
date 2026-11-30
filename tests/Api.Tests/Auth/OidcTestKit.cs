@@ -263,6 +263,19 @@ internal sealed class AuthApp : IAsyncDisposable
         return await CompleteAsync(client, new Uri(url), subject, null, null, beforeCallback);
     }
 
+    /// <summary>
+    /// Accepts an invite with single sign-on: <c>POST /auth/invites/oidc/start</c>, then the round trip to the
+    /// address it returns, signing in at the provider as <paramref name="subject"/>. Returns the callback's response.
+    /// </summary>
+    public async Task<HttpResponseMessage> JoinAsync(HttpClient client, string token, string username, string subject,
+        string? displayName = null, Func<Task>? beforeCallback = null)
+    {
+        var start = await client.PostAsJsonAsync("/api/auth/invites/oidc/start", new { token, username, displayName });
+        Assert.Equal(HttpStatusCode.OK, start.StatusCode);
+        var url = (await start.Content.ReadFromJsonAsync<InviteEndpoints.JoinStartResponse>())!.Url;
+        return await CompleteAsync(client, new Uri(url), subject, null, null, beforeCallback);
+    }
+
     private async Task<HttpResponseMessage> CompleteAsync(HttpClient client, Uri authorize, string subject,
         DateTimeOffset? authTime, string? preferredUsername, Func<Task>? beforeCallback)
     {

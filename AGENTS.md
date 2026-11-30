@@ -74,11 +74,19 @@ Copied from `docs/BRIEF.md` section 12. If the two differ, the brief wins and th
 - Code that changes a transaction's category, date, amount or payee calls `OccurrenceMatcher.MatchAsync` before the single `SaveChanges`.
 - Dates and months that reach the engine are checked with `DateBounds` (1900-01-01 to 2999-12-31) before anything is saved.
 - A transaction settles a bill or pay only if `OccurrenceMatcher.Fits` passes, and each occurrence is settled by at most one transaction.
+- A transfer's category sits on its cash leg only. Code that matches a written transfer matches both legs (`TransactionWriter.MatchOtherLegAsync`), so a loan repayment settles the loan's bill from either side.
+- A loan's repayment bill is created and kept in step only by `LoanRepaymentBill.SyncAsync`, called wherever loan terms are written. It never overwrites an amount or schedule the owner changed.
+- A state-change endpoint (close, reopen, switch on or off) does nothing when the target is already in that state; side effects of the change never fire on a call that changes nothing.
+- Moving a scheduled item's `StartDate` forward discards anything owed before it. Only a real return from a time when nothing was owed may do it.
+- Turning a loan's bill back on (reopen, recreate) never creates arrears for the time it was off, and an edit that leaves a loan's frequency and next-due date unchanged never moves its bill's schedule.
+- `LoanTerms.NextDue` is not moved on as repayments are made. A schedule built from a stored date nobody just typed starts at its first occurrence on or after today, never earlier.
+- Links are pruned after a bill or pay changes only by `ScheduledRules.KeepOnlyFittingLinksAsync`. A link to an occurrence before the start date is kept.
 - The web client's sign-in route is `/login`, because the server redirects OIDC refusals to `/login?error=<code>`; only known codes get words on the page.
 - Budget figures come only from the server; the client never works out schedule dates (previews come from `POST /scheduled-items/preview`).
 - A refused request shows the server's `detail`; the client does not pre-empt server rules.
 - A money field shown as a positive amount (Out, In, amount owing) refuses a negative result, and a leading operator only applies when editing an existing value.
 - Writes on the budget page take their month, scale and mode from the data on screen, never from the URL.
+- A quick funding option is an ordinary allocation: the server supplies its figure (`funding` on each leaf) and the client sends it with `Allocate.setTo`. No funding option gets its own write endpoint.
 - A bill's month figure uses `Settlements.PaidThroughAtStartOf`; what is still to come uses `PaidThroughAsAt` or `PaidThroughNow`. Every call site names which one.
 - Funded ahead and the runway use `Need.DueInPeriod` (what falls due). The displayed Week and Fortnight figure uses `SetAsideInPeriod` (what to set aside). They are never swapped.
 - A hand-entered transaction always has a category, income, a split or a no-effect transfer. Only starting balances, `IsBalancing` rows and uncleared imports may lack one.
@@ -88,7 +96,18 @@ Copied from `docs/BRIEF.md` section 12. If the two differ, the brief wins and th
 - Every outbound request to an identity provider uses `OidcHttpHandlerFactory`; tests swap in `StubProvider` through it.
 - A single-sign-on round trip carries its mode, the settings version and the starting user in the protected state (`OidcFlow`). Refusals redirect with a fixed code, never by throwing.
 - Never log provider responses or exception messages; log only the exception type name.
+- A stored grant (an invite, or anything that later creates access) is checked against its creator's current rights when it is used, and removing someone's admin rights removes the grants they made.
+- A throttle for anything other than password sign-in is its own instance: it never shares a counter with sign-in and its key never has the shape of a username.
+- Accounts are created from an invite only through `InviteService.CreateAccountAsync`, which removes the tracked invite and adds the user in one `SaveChanges`; never consume an invite with `ExecuteDelete`. Code that takes away admin rights or disables a user deletes that user's own invites in the same save through `InviteService.SaveRemovingInvitesAsync`.
+- The invite endpoints use `InviteThrottle`, never `LoginThrottle`. A refusal made before the token was judged gives the reservation back; work that costs a password hash is never reachable without spending one.
+- A race between two requests is tested by interleaving them by hand (`InviteKit.WithRaceBeforeSaveAsync`), not by timing.
+- An uploaded file served from the app's own address takes its content type only from the server's check of its bytes (`ImageKinds.Detect`), every response from its GET (errors included) carries `nosniff` and a sandboxing content security policy, and the web client shows it only through an `img`. An upload is read into a fixed buffer of the limit plus one byte; the body is never bound or buffered whole.
+- The single sign-on button is always `SsoButton` (`src/web/src/ui/SsoButton.tsx`), on every page that has one.
+- An invite token is never in a URL the server sees, never logged, never stored except as a SHA-256 hash, and never written to browser storage.
 - Sign-in tests needing provider round trips use `AuthApp` (`tests/Api.Tests/Auth/OidcTestKit.cs`).
 - `npm run build` fails if fixture data reaches `dist`. Fixture-only screens are reached through the dynamic import in `src/web/src/dev/preview.tsx`, never a static import of `src/api/fixtures`.
+- An anonymous page that a successful round trip returns to (`/join`) sends a signed-in visitor with nothing left to do straight on to `/budget`; it never shows a start-again message.
+- A request held for a fresh sign-in (`useGuarded`) is dropped as soon as the form it came from is edited or cancelled, so Confirm only ever resends what the form shows. `FreshProof` is its own form and is never nested in another.
+- In fixtures mode a full page load resets every fixture change (they live in memory). A new fixture-only string or storage key goes into `MARKERS` in `src/web/scripts/check-no-fixtures.mjs`.
 - The web client never keeps a password or the client secret anywhere but the form and empties the field after every request. A request refused for want of a fresh sign-in is held in memory only and resent through `useFreshSignIn` and `FreshProof`.
 - Follow-ups file: `TODO.md`; closed items file: None; history file: None

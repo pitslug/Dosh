@@ -45,16 +45,18 @@ export function createHttpApi(options: HttpOptions = {}): Api {
   const doFetch = options.fetch ?? ((input: RequestInfo | URL, init?: RequestInit) => fetch(input, init));
   const onUnauthorised = options.onUnauthorised ?? (() => window.location.assign(signInUrl(window.location)));
 
+  /** A body that is a Blob is sent as it is (an uploaded file); anything else as JSON. */
   async function request<T>(method: Method, path: string, body?: unknown, redirectOn401 = true): Promise<T> {
     const headers: Record<string, string> = { Accept: 'application/json' };
     // Cross-site request guard: every non-GET request carries this header (SPEC 4).
     if (method !== 'GET') headers['X-Requested-With'] = 'fetch';
-    if (body !== undefined) headers['Content-Type'] = 'application/json';
+    const raw = body instanceof Blob;
+    if (body !== undefined) headers['Content-Type'] = raw ? 'application/octet-stream' : 'application/json';
     const res = await doFetch('/api' + path, {
       method,
       headers,
       credentials: 'same-origin',
-      body: body === undefined ? undefined : JSON.stringify(body),
+      body: body === undefined ? undefined : raw ? body : JSON.stringify(body),
     });
     if (res.status === 401 && redirectOn401) {
       onUnauthorised();
@@ -85,7 +87,8 @@ export function createHttpApi(options: HttpOptions = {}): Api {
     getAuthConfig: () => get('/auth/config'),
     setup: (body) => request('POST', '/auth/setup', body, false),
     login: (body) => request('POST', '/auth/login', body, false),
-    logout: () => post('/auth/logout'),
+    // An already-ended session answers 401: the caller treats that as signed out rather than being sent to sign in.
+    logout: () => request('POST', '/auth/logout', undefined, false),
     getMe: () => request('GET', '/auth/me', undefined, false),
     oidcStartUrl: (returnUrl) => '/api/auth/oidc/start' + qs({ returnUrl }),
     listUsers: () => get('/users'),
@@ -95,9 +98,21 @@ export function createHttpApi(options: HttpOptions = {}): Api {
     getSignInSettings: () => get('/auth/settings'),
     updateSignInSettings: (body) => put('/auth/settings', body),
     testSignInProvider: (issuer) => post('/auth/settings/test', { issuer }),
+    uploadSignInIcon: (file) => put('/auth/settings/icon', file),
+    removeSignInIcon: () => request('DELETE', '/auth/settings/icon'),
     oidcReauthUrl: (returnUrl) => '/api/auth/oidc/reauth/start' + qs({ returnUrl }),
     startOidcLink: (body) => post('/auth/oidc/link/start', body),
     unlinkOidc: (body) => post('/auth/oidc/unlink', body),
+
+    updateMe: (body) => patch('/auth/me', body),
+    listInvites: () => get('/users/invites'),
+    createInvite: (body) => post('/users/invites', body),
+    renewInvite: (id, body) => post(`/users/invites/${enc(id)}/renew`, body),
+    cancelInvite: (id) => del(`/users/invites/${enc(id)}`),
+    // Anonymous: a 401 here is not "your session ended", so it never sends the browser to sign in.
+    lookupInvite: (token) => request('POST', '/auth/invites/lookup', { token }, false),
+    acceptInvite: (body) => request('POST', '/auth/invites/accept', body, false),
+    startInviteOidc: (body) => request('POST', '/auth/invites/oidc/start', body, false),
 
     listAccounts: () => get('/accounts'),
     createAccount: (body) => post('/accounts', body),

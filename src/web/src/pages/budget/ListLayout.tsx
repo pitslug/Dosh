@@ -93,7 +93,7 @@ export function ListLayout(props: Omit<RowProps, 'c' | 'child' | 'payCents'> & {
         </tbody>
       </table>
       {empty && (
-        <div className="pad">
+        <div className="emptynote">
           <p>Nothing to budget yet. Add a group, such as Bills or Living, then the categories money goes to.</p>
         </div>
       )}

@@ -1,5 +1,6 @@
 using Budgeting.Api.Categories;
 using Budgeting.Api.Data;
+using Budgeting.Api.Scheduled;
 using Budgeting.Api.Transactions;
 using Microsoft.EntityFrameworkCore;
 
@@ -23,7 +24,7 @@ public sealed class AccountService(AppDbContext db, TimeProvider time)
     /// <summary>
     /// Adds an account with its opening figure: a starting transaction for a budget account (skipped when the
     /// figure is zero) or the first valuation for a tracking account. A card or loan also gets its payment
-    /// category, and a loan its terms and first rate.
+    /// category, and a loan its terms, its first rate and its repayment as a bill on that category.
     /// </summary>
     public async Task<Guid> CreateAsync(CreateAccountInput input)
     {
@@ -68,6 +69,7 @@ public sealed class AccountService(AppDbContext db, TimeProvider time)
             await ApplyLoanTermsAsync(account, terms, loan);
             db.Add(terms);
             db.Add(new LoanRate { AccountId = account.Id, FromDate = asAt, RateBasisPoints = rate });
+            await LoanRepaymentBill.SyncAsync(db, account, before: null, terms, Today());
         }
 
         await db.SaveChangesAsync();
@@ -80,9 +82,15 @@ public sealed class AccountService(AppDbContext db, TimeProvider time)
 
         if (input.Name is not null)
         {
+            var oldName = account.Name;
             account.Name = RequireName(input.Name);
             if (account.PaymentCategoryId is Guid paymentId && await db.Set<Category>().FindAsync(paymentId) is Category payment)
+            {
                 payment.Name = account.Name;
+                // The loan's repayment bill keeps the account's name unless the owner renamed it.
+                if (account.Group == AccountGroup.Loan && await LoanRepaymentBill.FindAsync(db, paymentId) is { } named && named.Name == oldName)
+                    named.Name = account.Name;
+            }
         }
 
         var group = input.Group ?? account.Group;
@@ -93,12 +101,14 @@ public sealed class AccountService(AppDbContext db, TimeProvider time)
         {
             if (group != AccountGroup.Loan) throw ApiProblem.BadInput("Only a loan account takes loan terms.");
             var terms = await db.Set<LoanTerms>().FirstOrDefaultAsync(t => t.AccountId == id);
+            LoanRepaymentBill.Terms? before = terms is null ? null : new(terms.RepaymentCents, terms.Frequency, terms.NextDue);
             if (terms is null)
             {
                 terms = new LoanTerms { AccountId = id };
                 db.Add(terms);
             }
             await ApplyLoanTermsAsync(account, terms, loan);
+            await LoanRepaymentBill.SyncAsync(db, account, before, terms, Today());
             if (loan.RateBasisPoints is int rate) await ChangeRateAsync(id, rate, DateBounds.Check(input.RateFrom ?? Today(), "rateFrom"));
         }
 
@@ -113,13 +123,17 @@ public sealed class AccountService(AppDbContext db, TimeProvider time)
         if (account.Group != AccountGroup.Tracking && totals.BalanceCents != 0)
             throw ApiProblem.Conflict($"{account.Name} has a balance of {CentsText.Format(totals.BalanceCents)}. An account can only be closed at zero.");
         account.IsClosed = true;
+        await LoanRepaymentBill.SetActiveAsync(db, account, false, Today());
         await db.SaveChangesAsync();
     }
 
     public async Task ReopenAsync(Guid id)
     {
         var account = await FindAsync(id);
+        // Reopening an open account does nothing: the bill's start only moves on a real return from being closed.
+        if (!account.IsClosed) return;
         account.IsClosed = false;
+        await LoanRepaymentBill.SetActiveAsync(db, account, true, Today());
         await db.SaveChangesAsync();
     }
 
@@ -136,6 +150,9 @@ public sealed class AccountService(AppDbContext db, TimeProvider time)
 
         if (PaymentCategories.KindFor(account.Group) != PaymentCategories.KindFor(group))
         {
+            // The loan's repayment bill goes with its category. The account has no transactions, so nothing is linked to it.
+            if (account.PaymentCategoryId is Guid oldCategoryId)
+                db.RemoveRange(await db.Set<ScheduledItem>().Where(s => s.CategoryId == oldCategoryId).ToListAsync());
             await PaymentCategories.RemoveForAsync(db, account);
             account.Group = group;
             if (PaymentCategories.KindFor(group) is not null) await PaymentCategories.CreateForAsync(db, account);
@@ -151,8 +168,9 @@ public sealed class AccountService(AppDbContext db, TimeProvider time)
     private async Task ApplyLoanTermsAsync(Account account, LoanTerms terms, LoanInput loan)
     {
         terms.RepaymentCents = loan.RepaymentCents ?? throw ApiProblem.BadInput("loan.repaymentCents is required.");
+        if (terms.RepaymentCents < 0) throw ApiProblem.BadInput("A repayment cannot be negative.");
         terms.Frequency = loan.Frequency ?? throw ApiProblem.BadInput("loan.frequency is required: weekly, fortnightly or monthly.");
-        terms.NextDue = loan.NextDue ?? throw ApiProblem.BadInput("loan.nextDue is required.");
+        terms.NextDue = DateBounds.Check(loan.NextDue ?? throw ApiProblem.BadInput("loan.nextDue is required."), "loan.nextDue");
         if (loan.OffsetAccountId is Guid offsetId)
         {
             var offset = await db.Set<Account>().FindAsync(offsetId) ?? throw ApiProblem.BadInput($"There is no account with id {offsetId}.");
@@ -186,12 +204,20 @@ public sealed class AccountService(AppDbContext db, TimeProvider time)
         var terms = await db.Set<LoanTerms>().ToDictionaryAsync(t => t.AccountId);
         var rates = (await db.Set<LoanRate>().ToListAsync()).ToLookup(r => r.AccountId);
         var today = Today();
+        // A loan's next repayment is its bill's next unpaid occurrence, so it moves on as repayments are recorded.
+        var bills = (await db.Set<ScheduledItem>().AsNoTracking().Where(s => s.Kind == ScheduledKind.Bill && s.IsActive).ToListAsync())
+            .GroupBy(s => s.CategoryId!.Value).ToDictionary(g => g.Key, g => g.First());
+        var settlements = bills.Count == 0 ? null : await Settlements.LoadAsync(db);
+        DateOnly NextDue(Account a, LoanTerms t) =>
+            a.PaymentCategoryId is Guid categoryId && bills.GetValueOrDefault(categoryId) is { } bill && settlements is not null
+                ? ScheduledRules.NextDue(bill, settlements, today) ?? t.NextDue
+                : t.NextDue;
 
         return accounts.ToDictionary(a => a.Id, a =>
         {
             var total = totals[a.Id];
             var loan = terms.GetValueOrDefault(a.Id) is LoanTerms t
-                ? new LoanView(CurrentRate(rates[a.Id].ToList(), today), t.RepaymentCents, t.Frequency, t.NextDue, t.OffsetAccountId)
+                ? new LoanView(CurrentRate(rates[a.Id].ToList(), today), t.RepaymentCents, t.Frequency, NextDue(a, t), t.OffsetAccountId)
                 : null;
             return new AccountView(
                 a.Id, a.Name, a.Group, a.TrackingKind, total.BalanceCents, total.ClearedBalanceCents, a.IsClosed, total.HasTransactions,

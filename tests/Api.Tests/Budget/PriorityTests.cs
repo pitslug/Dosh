@@ -54,8 +54,11 @@ public class PriorityTests
         var repayment = (await app.Api.Account(loan)).GetProperty("paymentCategoryId").GetGuid();
         var cardPayment = (await app.Api.Account(card)).GetProperty("paymentCategoryId").GetGuid();
 
+        // The loan's repayment bill is its need from the start; the owner may swap it for a monthly amount.
+        var bill = (await app.Api.Get("/api/scheduled-items")).EnumerateArray().Single(i => i.GetProperty("categoryId").GetGuid() == repayment);
+        await TestApi.Problem(await app.Api.Put($"/api/categories/{repayment}/need", new { kind = "monthly", amountCents = 320000 }), HttpStatusCode.Conflict);
+        await app.Api.Ok(app.Api.Client.DeleteAsync($"/api/scheduled-items/{bill.Id()}"));
         await app.SetNeed(repayment, "monthly", 320000);
-        await app.Api.Ok(app.Api.Patch($"/api/categories/{repayment}", new { priority = "critical" }));
         await TestApi.Problem(await app.Api.Put($"/api/categories/{cardPayment}/need", new { kind = "monthly", amountCents = 100 }), HttpStatusCode.Conflict);
 
         var month = await app.Month("2026-12");

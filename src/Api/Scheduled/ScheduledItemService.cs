@@ -94,7 +94,7 @@ public sealed class ScheduledItemService(AppDbContext db, TimeProvider clock)
         if (patch.Has("isActive")) item.IsActive = input.IsActive ?? throw ApiProblem.BadInput("isActive cannot be empty.");
         if (patch.Has("schedule")) ScheduleMapping.Apply(item, input.Schedule);
         await CheckAsync(item);
-        await KeepOnlyFittingLinksAsync(item);
+        await ScheduledRules.KeepOnlyFittingLinksAsync(db, item);
         await db.SaveChangesAsync();
         return await GetAsync(item.Id);
     }
@@ -123,24 +123,6 @@ public sealed class ScheduledItemService(AppDbContext db, TimeProvider clock)
         var item = await db.Set<ScheduledItem>().AsNoTracking().SingleAsync(i => i.Id == id);
         var settlements = Settlements.From(await db.Set<Transaction>().AsNoTracking().Where(t => t.ScheduledItemId == id).ToListAsync());
         return View(item, settlements, clock.Today());
-    }
-
-    /// <summary>
-    /// After an edit, a linked transaction keeps its link only if its date is still an occurrence of the item and
-    /// the row still fits it (as for an explicit link); the rest are unlinked in the same save. Refused if a link
-    /// that must go is on a reconciled row, since reconciled rows do not change.
-    /// </summary>
-    private async Task KeepOnlyFittingLinksAsync(ScheduledItem item)
-    {
-        var linked = await db.Set<Transaction>().Where(t => t.ScheduledItemId == item.Id).ToListAsync();
-        foreach (var row in linked)
-        {
-            if (row.ScheduledDate is { } date && ScheduledRules.IsOccurrence(item, date) && OccurrenceMatcher.Fits(row, item)) continue;
-            if (row.State == TransactionState.Reconciled)
-                throw ApiProblem.Conflict($"This change would unlink a reconciled transaction dated {row.Date:yyyy-MM-dd} from {item.Name}. Unlock it first.");
-            row.ScheduledItemId = null;
-            row.ScheduledDate = null;
-        }
     }
 
     private async Task CheckAsync(ScheduledItem item)
