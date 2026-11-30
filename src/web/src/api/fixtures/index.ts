@@ -561,8 +561,8 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
       return out;
     };
     /**
-     * Like the server: every active pay from today and every unpaid occurrence of a bill in a visible category (the
-     * seed's next due dates are the first unpaid ones) up to 21 days ahead, by date, then name, then a pay first. A
+     * Like the server: every occurrence from today of an active pay not yet received, and every unpaid occurrence of a
+     * bill in a visible category (the seed's next due dates are the first unpaid or unreceived ones) up to 21 days ahead, by date, then name, then a pay first. A
      * bill is named after its category, and its unpaid occurrences before today are one entry with their total.
      */
     const comingUp = (): ComingUpEntry[] => {
@@ -640,7 +640,8 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
               const these = items.map((r) => r.cells[i] ?? { neededCents: 0, funded: true, hasBill: false });
               return {
                 neededCents: these.reduce((t, x) => t + x.neededCents, 0),
-                funded: these.filter((x) => x.neededCents > 0).every((x) => x.funded),
+                // Covered through the end of the period, as for a leaf: every line item must be.
+                funded: these.every((x) => x.funded),
                 hasBill: these.some((x) => x.hasBill),
               };
             }),

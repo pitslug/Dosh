@@ -122,7 +122,9 @@ public static class BudgetMonthShaper
                 list.Add(new ComingUpView(item.Kind, item.Id, categoryOf, name, overdue[0], amount * overdue.Count, overdue.Count));
             list.AddRange(dates.Where(d => d >= s.Today).Select(d => new ComingUpView(item.Kind, item.Id, categoryOf, name, d, amount, 0)));
         }
-        return list.OrderBy(e => e.Date).ThenBy(e => e.Name, StringComparer.OrdinalIgnoreCase).ThenByDescending(e => e.Kind).ToList();
+        // A pay before a bill on the same day and name; the item id makes the order the same on every database.
+        return list.OrderBy(e => e.Date).ThenBy(e => e.Name, StringComparer.OrdinalIgnoreCase)
+            .ThenBy(e => e.Kind == ScheduledKind.Pay ? 0 : 1).ThenBy(e => e.ScheduledItemId).ToList();
     }
 
     private static FiguresView LeafFigures(BudgetComputation c, Guid id, Scale scale, DateOnly reference)

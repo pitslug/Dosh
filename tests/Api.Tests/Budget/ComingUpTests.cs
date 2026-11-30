@@ -173,6 +173,42 @@ public class ComingUpTests
     }
 
     [Fact]
+    public async Task A_pay_comes_before_a_bill_of_the_same_name_on_the_same_day()
+    {
+        using var app = new FixedDateApp(Today);
+        var cash = await app.Api.CreateAccount("Everyday", asAt: "2026-11-01");
+        // Eight bills on categories named Rent, created first: without the rule the pay would sit wherever its id fell.
+        for (var i = 0; i < 8; i++)
+            await app.MonthlyBill($"Rent bill {i}", await app.Category("Rent"), 180000, 10, "2026-12-01", cash);
+        await app.CreateScheduled(new
+        {
+            kind = "pay", name = "Rent", amountCents = 50000, accountId = cash, startDate = "2026-11-01",
+            schedule = new { pattern = "monthlyOnDay", dayOfMonth = 10 },
+        });
+
+        var list = await ComingUp(app.Api);
+        Assert.Equal(9, list.Count);
+        Assert.All(list, e => Assert.Equal("Rent", e.Str("name")));
+        Assert.Equal(["pay", .. Enumerable.Repeat("bill", 8)], list.Select(e => e.Str("kind")));
+    }
+
+    [Fact]
+    public async Task Entries_alike_in_date_name_and_kind_are_ordered_by_their_item_id()
+    {
+        using var app = new FixedDateApp(Today);
+        var cash = await app.Api.CreateAccount("Everyday", asAt: "2026-11-01");
+        var ids = new List<Guid>();
+        for (var i = 0; i < 6; i++)
+            ids.Add((await app.CreateScheduled(new
+            {
+                kind = "pay", name = "Sam", amountCents = 1000 + i, accountId = cash, startDate = "2026-11-01",
+                schedule = new { pattern = "monthlyOnDay", dayOfMonth = 10 },
+            })).Id());
+
+        Assert.Equal(ids.Order(), (await ComingUp(app.Api)).Select(e => e.GetProperty("scheduledItemId").GetGuid()));
+    }
+
+    [Fact]
     public async Task Nothing_from_another_budget_is_listed()
     {
         using var app = new FixedDateApp(Today);

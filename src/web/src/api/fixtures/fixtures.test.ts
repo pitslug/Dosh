@@ -319,7 +319,8 @@ describe('fixture runway', () => {
         const these = items.map((x) => must(x.cells[i]));
         expect(cell.neededCents).toBe(these.reduce((t, c) => t + c.neededCents, 0));
         expect(cell.hasBill).toBe(these.some((c) => c.hasBill));
-        expect(cell.funded).toBe(these.filter((c) => c.neededCents > 0).every((c) => c.funded));
+        // Funded means covered through the end of the period, for a parent as for a leaf.
+        expect(cell.funded).toBe(these.every((c) => c.funded));
       });
     }
   });

@@ -71,3 +71,4 @@ Open items found during the build that were not fixed in the slice that found th
 - The import answers any database failure during apply as 409 `try-again`, including ones a retry cannot fix (a value too long, say). Narrow it to clashes. `src/Api/Import/ImportFeature.cs`.
 - No supported Postgres version is written down; the migrations use `gen_random_uuid()`, which needs 13 or later (CI runs 17). Say so in the deployment notes.
 - Payees: no test covers keyboard row navigation in the table, and Delete is hidden from the cached transaction count rather than left to the server. `src/web/src/pages/budgetSettings/Payees.tsx`.
+- The Runway's first cell uses needs as at the month's last day, while the coming-up strip and `nextDue` use paid-through now, so a payment dated after this month and linked to an earlier occurrence shows as overdue in the Runway but not in the strip. `src/Api/Budget/BudgetComputation.cs`.

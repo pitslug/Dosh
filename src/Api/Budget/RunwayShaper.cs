@@ -64,17 +64,15 @@ public static class RunwayShaper
     }
 
     /// <summary>
-    /// A parent's cells from its line items' rows: what is needed added up, funded only when every line item's cell
-    /// that needs money is funded, and a bill if any line item has one.
+    /// A parent's cells from its line items' rows: what is needed added up, a bill if any line item has one, and funded
+    /// only when every line item is funded. A cell's funded means covered through the end of its period, for a leaf and
+    /// a parent alike, so a line item that fell short earlier keeps the parent unfunded even where nothing is needed.
     /// </summary>
     private static List<RunwayCell> ParentCells(IReadOnlyList<RunwayRow> items, int count) =>
         Enumerable.Range(0, count).Select(i =>
         {
             var cells = items.Select(r => r.Cells[i]).ToList();
-            return new RunwayCell(
-                cells.Sum(x => x.NeededCents),
-                cells.Where(x => x.NeededCents > 0).All(x => x.Funded),
-                cells.Any(x => x.HasBill));
+            return new RunwayCell(cells.Sum(x => x.NeededCents), cells.All(x => x.Funded), cells.Any(x => x.HasBill));
         }).ToList();
 
     private static List<DatePeriod> Periods(Scale scale, DateOnly reference)
@@ -97,7 +95,8 @@ public static class RunwayShaper
 
     /// <summary>
     /// Each active pay landing in the period, with its amount times its occurrences there (none counted before the pay
-    /// starts), ordered by its first date in the period, then name.
+    /// starts), ordered by its first date in the period, then name, then id. An occurrence already received is not
+    /// counted, whichever period it falls in: it is already in Unallocated, and the coming-up strip leaves it out too.
     /// </summary>
     private static List<RunwayPay> PaysIn(BudgetSnapshot s, DatePeriod period)
     {
@@ -106,13 +105,15 @@ public static class RunwayShaper
         {
             var from = ScheduledRules.ClipToStart(pay, period.Start);
             if (from > period.End) continue;
-            var schedule = ScheduleMapping.ToEngine(pay);
-            var dates = schedule.Occurrences(from, period.End).ToList();
+            // What is still to come, so the paid-through date as it stands now (SPEC 2.2), as the strip uses.
+            var paidThrough = s.Settlements.PaidThroughNow(pay);
+            var dates = ScheduleMapping.ToEngine(pay).Occurrences(from, period.End)
+                .Where(d => d > paidThrough && !s.Settlements.IsLinked(pay.Id, d)).ToList();
             if (dates.Count == 0) continue;
-            var amount = new Pay(Money.FromCents(pay.AmountCents), schedule).NowForPeriod(new DatePeriod(from, period.End)).Cents;
-            landing.Add((dates[0], new RunwayPay(pay.Id, pay.Name, amount)));
+            landing.Add((dates[0], new RunwayPay(pay.Id, pay.Name, (Money.FromCents(pay.AmountCents) * dates.Count).Cents)));
         }
-        return landing.OrderBy(x => x.First).ThenBy(x => x.Pay.Name, StringComparer.OrdinalIgnoreCase).Select(x => x.Pay).ToList();
+        return landing.OrderBy(x => x.First).ThenBy(x => x.Pay.Name, StringComparer.OrdinalIgnoreCase).ThenBy(x => x.Pay.ScheduledItemId)
+            .Select(x => x.Pay).ToList();
     }
 
     private static bool FallsIn(ScheduledItem bill, DatePeriod period)
