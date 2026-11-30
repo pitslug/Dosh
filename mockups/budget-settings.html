@@ -1,0 +1,128 @@
+<!doctype html>
+<html lang="en-AU">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Budget settings mock-up</title>
+<link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="assets/dosh.css">
+<style>
+/* The pay list and form are the app's existing pay management, moved here from its Pay window. These are its rules from
+   src/web/src/styles/app.css, repeated so the mock-up shows them as the app does. */
+.mlist { list-style: none; margin: 0; padding: 0; }
+.mlist li { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; padding: 8px 0; border-bottom: 1px solid var(--line); }
+.mlist li small { display: block; }
+.mlist .mmain { flex: 1 1 240px; min-width: 0; }
+.mlist .mamt { font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.mlist li:last-child { border-bottom: 0; }
+.acts { display: inline-flex; flex-wrap: wrap; gap: 4px; align-items: center; margin-left: auto; }
+.acts [role="alert"] { font-size: 13.5px; margin-right: 4px; }
+.subform { display: grid; gap: 12px; padding-top: 12px; border-top: 1px solid var(--line); }
+.subform h3 { font: 700 16px var(--display); margin: 0; }
+</style>
+</head>
+<body class="app">
+<div id="app"></div>
+<script src="assets/common.js"></script>
+<script>
+/* Budget settings: the settings of the budget that is open, inside its frame (the side panel and its budget menu).
+   Reached from the budget menu. Everything here belongs to this budget only; app settings stay in Settings. */
+const WEEKDAYS = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
+const HOW_OFTEN = [['Every week on Friday', 52], ['Every fortnight on Thursday', 26], ['Monthly on the 15th', 12]];
+const B = { renaming: null, payEdit: null, payConfirm: null, focus: null };
+const isAdmin = () => mockViewer() === 'admin';
+/* December 2026: Tuesdays, Wednesdays and Thursdays fall 5 times, the rest 4. The real figure comes from the server. */
+const timesInDecember = w => (['Tuesday', 'Wednesday', 'Thursday'].includes(w) ? 5 : 4);
+
+function nameSetting(b) {
+  const control = !isAdmin() ? `<p class="shown" id="bs-name">${esc(b.name)}</p>`
+    : `<form class="namerow" data-bsform="rename"><input id="bs-name" aria-label="Name of this budget" value="${esc(B.renaming ?? b.name)}" data-bsname="1" autocomplete="off">
+        <button class="btn blue sm" type="submit">Save name</button></form>`;
+  return `<div class="setting"><div><h2><label for="bs-name">Name</label></h2>
+      <p class="note">${isAdmin() ? 'Shown at the top of the side panel and in the budget menu, for everyone who uses this budget. Up to 60 characters.' : 'Shown at the top of the side panel and in the budget menu. An administrator can rename it.'}</p></div>
+    <div class="field sm">${control}</div></div>`;
+}
+function weekdaySetting(b) {
+  return `<div class="setting"><div><h2><label for="bs-weekday">Weekday used to count weeks</label></h2>
+      <p class="note">A weekly amount needs one week of money for each time this weekday falls in the month, so some months need 4 weeks and some 5. Pick the day most of your weekly spending is counted from, usually payday.</p></div>
+    <div class="field sm"><select id="bs-weekday" data-bswd="1">${WEEKDAYS.map(w => `<option ${w === b.weekday ? 'selected' : ''}>${w}</option>`).join('')}</select>
+      <small>December 2026 has ${timesInDecember(b.weekday)} of them.</small></div></div>`;
+}
+function payForm() {
+  const p = B.payEdit === 'new' ? { who: '', amount: 0, rule: HOW_OFTEN[0][0] } : PAYS[B.payEdit];
+  return `<form class="subform" data-bsform="pay"><h3>${B.payEdit === 'new' ? 'Add a pay' : 'Edit ' + esc(p.who)}</h3>
+    <div class="two"><div class="field sm"><label for="pf-name">Who or what pays it</label><input id="pf-name" value="${esc(p.who)}" placeholder="For example, Alex"></div>
+      <div class="field sm"><label for="pf-amount">Amount each time</label><input id="pf-amount" inputmode="decimal" placeholder="0.00" value="${p.amount ? (p.amount / 100).toFixed(2) : ''}"></div></div>
+    <div class="field sm"><label for="pf-often">How often</label><select id="pf-often">${HOW_OFTEN.map(([r]) => `<option ${r === p.rule ? 'selected' : ''}>${r}</option>`).join('')}</select></div>
+    <p class="note">The app has the full schedule here: start date, pattern and weekend rule, as in the add-a-bill window.</p>
+    <div class="btnrow"><button class="btn blue" type="submit">${B.payEdit === 'new' ? 'Add pay' : 'Save pay'}</button><button class="btn ghost" type="button" data-bs="pay-cancel">Cancel</button></div></form>`;
+}
+function paySection() {
+  const list = PAYS.map((p, i) => `<li><span class="mmain"><b>${esc(p.who)}</b><small>${esc(p.rule)}. Next ${day(iso(p.next))}</small></span>
+      <span class="mamt">${fmt(p.amount)}</span><span class="acts">${B.payConfirm === i
+        ? `<span role="alert">Delete ${esc(p.who)}?</span><button type="button" class="btn sm" data-bs="pay-delete" data-i="${i}">Yes, delete</button><button type="button" class="btn ghost sm" data-bs="pay-keep">Keep</button>`
+        : `<button type="button" class="btn ghost sm" data-bs="pay-edit" data-i="${i}" aria-label="Edit ${esc(p.who)}">Edit</button><button type="button" class="btn ghost sm" data-bs="pay-ask" data-i="${i}" aria-label="Delete ${esc(p.who)}">Delete</button>`}</span></li>`).join('');
+  return `<section aria-labelledby="pay-title" id="pay"><div class="sechead"><h2 id="pay-title" tabindex="-1" style="font-size:22px">Pay</h2>
+      <p>Each income stream with its own schedule. Pay feeds the Now figures, the weeks until pay and the Plan totals.</p></div>
+    ${PAYS.length ? `<ul class="mlist">${list}</ul>` : '<p class="note">No pay set up yet.</p>'}
+    ${B.payEdit !== null ? payForm() : `<div class="btnrow" style="margin-top:0"><button type="button" class="btn blue" data-bs="pay-new">Add a pay</button></div>`}</section>`;
+}
+function mockSwitch() {
+  return `<div class="setting later">Mock only, view as: <span class="seg" role="group" aria-label="View as">${[['admin', 'Administrator'], ['member', 'Member']].map(([v, t]) =>
+    `<button type="button" data-bsviewer="${v}" aria-pressed="${mockViewer() === v}">${t}</button>`).join('')}</span></div>`;
+}
+function render() {
+  const b = currentBudget();
+  const page = `<div class="pane setpane">${budgetBarHtml()}
+    <section aria-labelledby="bs-title"><div class="sechead"><h1 id="bs-title" tabindex="-1">Budget settings</h1>
+      <p>Settings for ${esc(b.name)}. They apply to everyone who uses it. Who can sign in, and creating or deleting budgets, are in Settings.</p></div>
+      ${nameSetting(b)}${weekdaySetting(b)}${mockSwitch()}</section>
+    ${paySection()}</div>`;
+  $('#app').innerHTML = navHtml('') + `<main class="shell side top"><aside class="pane accounts">${accountsHtml()}</aside>${page}</main>`;
+  const el = B.focus && document.getElementById(B.focus); B.focus = null; if (el) el.focus();
+}
+function goToPay() { render(); const h = $('#pay-title'); if (h) { h.scrollIntoView({ block: 'start' }); h.focus(); } }
+
+document.addEventListener('click', e => {
+  const t = e.target.closest('[data-bs],[data-bsviewer]'); if (!t) return;
+  if (t.dataset.bsviewer) { setMockViewer(t.dataset.bsviewer); B.renaming = null; return render(); }
+  const i = Number(t.dataset.i);
+  switch (t.dataset.bs) {
+    case 'pay-new': B.payEdit = 'new'; B.payConfirm = null; B.focus = 'pf-name'; break;
+    case 'pay-edit': B.payEdit = i; B.payConfirm = null; B.focus = 'pf-name'; break;
+    case 'pay-cancel': B.payEdit = null; break;
+    case 'pay-ask': B.payConfirm = i; break;
+    case 'pay-keep': B.payConfirm = null; break;
+    case 'pay-delete': { const who = PAYS[i].who; PAYS.splice(i, 1); B.payConfirm = null; toast(who + ' deleted'); break; }
+  }
+  render();
+});
+document.addEventListener('input', e => { if (e.target.dataset.bsname) B.renaming = e.target.value; });
+document.addEventListener('change', e => {
+  if (!e.target.dataset.bswd) return;
+  const b = currentBudget(); b.weekday = e.target.value; toast(`${b.name}: weeks are now counted by ${b.weekday}s`); B.focus = 'bs-weekday'; render();
+});
+document.addEventListener('submit', e => {
+  const f = e.target.closest('[data-bsform]'); if (!f) return; e.preventDefault();
+  if (f.dataset.bsform === 'rename') {
+    const name = (B.renaming ?? '').trim(), b = currentBudget();
+    if (!name) return toast('Give the budget a name');
+    if (BUDGETS.some(x => x.id !== b.id && x.name.toLowerCase() === name.toLowerCase())) return toast('Another budget already has that name.');
+    b.name = name; B.renaming = null; B.focus = 'bs-name'; toast('Budget renamed');
+  } else {
+    const who = $('#pf-name').value.trim(), cents = applyEntry($('#pf-amount').value, 0), rule = $('#pf-often').value;
+    if (!who) return toast('Say who or what pays it, such as a name or an employer.');
+    if (cents === null || cents < 0) return toast('Enter the amount of each pay.');
+    const perYear = HOW_OFTEN.find(([r]) => r === rule)[1];
+    if (B.payEdit === 'new') PAYS.push({ who, amount: cents, rule, perYear, next: '2026-12-18', dates: ['2026-12-18'] });
+    else Object.assign(PAYS[B.payEdit], { who, amount: cents, rule, perYear });
+    B.payEdit = null; toast(who + ' saved');
+  }
+  render();
+});
+/* The budget menu's Pay item, and the budget page's Set up pay link, come to #pay. */
+window.addEventListener('hashchange', () => { if (location.hash === '#pay') goToPay(); });
+if (location.hash === '#pay') goToPay(); else render();
+</script>
+</body>
+</html>

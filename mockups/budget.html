@@ -39,7 +39,8 @@ function headline() {
     <div class="unalloc ${cls}"><span>${LABELS.unallocated}</span><b>${fmt(u)}</b></div>
     ${underfundedButton()}
     <div class="fact"><span>Funded ahead</span><b>${FUNDED_WEEKS} weeks</b><span>to ${day(fundedUntil())}</span></div>
-    <div class="fact hide-s"><span>Next pay</span><b>${fmt(next.amount, true)}</b><span>${esc(next.who)}, ${day(iso(next.next))}</span></div>
+    ${next ? `<div class="fact hide-s"><span>Next pay</span><b>${fmt(next.amount, true)}</b><span>${esc(next.who)}, ${day(iso(next.next))}</span></div>`
+      : `<div class="fact"><span>Next pay</span><b>None set</b><a href="budget-settings.html#pay">Set up pay</a></div>`}
     <div class="controls">
       ${segHtml('dir', DIRS, dir)}
       ${segHtml('scale', [['week', 'Week'], ['fortnight', 'Fortnight'], ['month', 'Month'], ['year', 'Year']], state.scale)}
@@ -154,7 +155,7 @@ function viewA() {
     const tot = state.mode === 'now'
       ? `<td class="num">${fmt(t.need)}</td><td class="num hide-s">${fmt(t.allocated)}</td><td class="num hide-s">${fmt(t.spent)}</td>`
       : `<td class="num">${fmt(t.plan)}</td><td class="num hide-s">${(t.plan / planIncome(state.scale) * 100).toFixed(1)}%</td>`;
-    return `<tr class="group"><td>${esc(g.name)}</td>${tot}<td class="num">${fmt(t.available)}</td></tr>` + g.items.map(i => rowA(i)).join('');
+    return `<tr class="group"><td>${groupTwist(g)}${esc(g.name)}</td>${tot}<td class="num">${fmt(t.available)}</td></tr>` + (groupShut(g.id) ? '' : g.items.map(i => rowA(i)).join(''));
   }).join('');
   return `<div class="inner">
     <section class="pane" style="overflow:auto"><table><thead><tr><th>Category</th>${head}</tr></thead><tbody>${body}</tbody></table></section>${detail()}</div>`;
@@ -205,7 +206,7 @@ function viewB() {
   const payrow = `<tr class="payrow"><td>Pay coming in</td><td></td>${ps.map(p => {
     const amt = state.mode === 'plan' ? planIncome(colScale()) : PAYS.reduce((t, pay) => t + pay.amount * pay.dates.filter(d => inP(iso(d), p)).length, 0);
     return `<td class="cell">${amt ? fmt(amt, true) : ''}</td>`; }).join('')}</tr>`;
-  const body = GROUPS.map(g => `<tr class="group"><td colspan="${ps.length + 2}">${esc(g.name)}</td></tr>` + g.items.map(i => rowB(i, ps)).join('')).join('');
+  const body = GROUPS.map(g => `<tr class="group"><td colspan="${ps.length + 2}">${groupTwist(g)}${esc(g.name)}</td></tr>` + (groupShut(g.id) ? '' : g.items.map(i => rowB(i, ps)).join(''))).join('');
   const legend = state.mode === 'now'
     ? `<span><i style="background:var(--now-bg)"></i>Money is there</span><span><i style="background:repeating-linear-gradient(135deg,#fff 0 5px,#c9d2d0 5px 6px)"></i>Not funded yet</span>
        <span><i style="outline:2px solid var(--ink);outline-offset:-2px"></i>Bill falls here</span><span><i style="outline:2px solid var(--over);outline-offset:-2px"></i>Bill not covered</span>
@@ -235,7 +236,7 @@ function tile(it) {
 }
 function viewC() {
   const groups = GROUPS.map(g => { const t = figures({ children: g.items });
-    return `<h2>${esc(g.name)}<span>${fmt(t.available, true)} ${LABELS.available.toLowerCase()}</span></h2><div class="tiles">${g.items.map(tile).join('')}</div>`; }).join('');
+    return `<h2><span class="gname">${groupTwist(g)}${esc(g.name)}</span><span>${fmt(t.available, true)} ${LABELS.available.toLowerCase()}</span></h2>${groupShut(g.id) ? '' : `<div class="tiles">${g.items.map(tile).join('')}</div>`}`; }).join('');
   return `${coming()}<div class="inner"><section class="board">${groups}</section>${detail()}</div>`;
 }
 
@@ -243,14 +244,14 @@ function viewC() {
 function render() {
   document.body.classList.toggle('plan', state.mode === 'plan');
   const pos = ['.inner > section', '.inner > .detail'].map(q => $(q) ? [$(q).scrollTop, $(q).scrollLeft] : [0, 0]);
-  $('#app').innerHTML = navHtml('Budget') + `<main class="shell side top budget"><aside class="pane accounts">${accountsHtml()}</aside><div class="col">${headline()}${modebar()}${{ a: viewA, b: viewB, c: viewC }[dir]()}</div></main>`;
+  $('#app').innerHTML = navHtml('Budget') + `<main class="shell side top budget"><aside class="pane accounts">${accountsHtml()}</aside><div class="col">${budgetBarHtml()}${headline()}${modebar()}${{ a: viewA, b: viewB, c: viewC }[dir]()}</div></main>`;
   ['.inner > section', '.inner > .detail'].forEach((q, i) => { if ($(q)) { $(q).scrollTop = pos[i][0]; $(q).scrollLeft = pos[i][1]; } });
   const inp = $('input.alloc'); if (inp) { inp.focus(); inp.select(); }
 }
 document.addEventListener('click', e => {
   if (e.target.matches('input.alloc')) return;
   const more = e.target.closest('.fundmore summary'); if (more) { state.fundOpen = !more.parentElement.open; return; }
-  const t = e.target.closest('[data-fundset],[data-edit],[data-scale],[data-mode],[data-dir],[data-twist],[data-act],[data-sel]'); if (!t) return;
+  const t = e.target.closest('[data-fundset],[data-edit],[data-scale],[data-mode],[data-dir],[data-gtwist],[data-twist],[data-act],[data-sel]'); if (!t) return;
   const d = t.dataset;
   if (d.fundset) { const [id, to] = d.fundset.split(':'); fundSet(id, Number(to)); }
   else if (d.edit) { state.editing = d.edit; state.sel = d.edit.split(':')[1]; }
@@ -258,6 +259,7 @@ document.addEventListener('click', e => {
   else if (d.mode) state.mode = d.mode;
   else if (d.dir) { dir = d.dir; history.replaceState(null, '', '#' + dir); }
   else if (d.twist) state.open[d.twist] = !state.open[d.twist];
+  else if (d.gtwist) toggleGroup(d.gtwist);   /* the selection and every figure stay as they are */
   else if (d.act === 'fund') fundUnderfunded();
   else if (d.act) return toast('Not built in the mock-up');
   else if (d.sel) state.sel = d.sel;

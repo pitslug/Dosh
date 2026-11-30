@@ -141,7 +141,7 @@ function render() {
     <td><input type="text" id="na" placeholder="0.00" aria-label="Amount out" inputmode="decimal"></td><td></td><td class="hide-s"><small>Enter saves, Esc cancels</small></td><td></td></tr>` : '';
   $('#app').innerHTML = navHtml('Accounts') + `
     <main class="shell side top"><aside class="pane accounts">${accountsHtml('everyday')}</aside>
-      <div class="col">
+      <div class="col">${budgetBarHtml()}
       <header class="acct-head">
         <div class="titlerow"><div><h1>Everyday</h1><small>Cash account. Last reconciled ${lastRec}</small></div>
           <button class="btn blue" data-go="ask">Reconcile</button></div>
