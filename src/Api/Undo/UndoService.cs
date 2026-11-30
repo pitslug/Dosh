@@ -38,6 +38,16 @@ public sealed class UndoService(AppDbContext db, UndoJournal journal, BudgetServ
 
     private const string SomethingDeleted = "something it used has since been deleted.";
 
+    /// <summary>
+    /// The words an undo or redo gives for a shape refusal: the rule's own words, except that a missing account or category,
+    /// whose words name an id, is the fixed "something it used has since been deleted.", so no id reaches the detail.
+    /// </summary>
+    public static string ReasonFor(ShapeRefusal refusal) => refusal.Rule switch
+    {
+        ShapeRule.AccountNotFound or ShapeRule.TransferAccountNotFound or ShapeRule.CategoryNotFound => SomethingDeleted,
+        _ => refusal.Detail,
+    };
+
     private async Task<UndoAnswer> RunAsync(string idText, bool undo)
     {
         if (!Guid.TryParse(idText, out var id)) throw Gone();
@@ -100,11 +110,12 @@ public sealed class UndoService(AppDbContext db, UndoJournal journal, BudgetServ
         var written = rows.Transactions.Where(e => !e.Context).ToList();
         await RequireOpenAccountsAsync(written, undo);
         var target = TargetRows(rows, present, undo);
-        await RequireValidTargetAsync(written, target, present, undo);
+        var linesByParent = target.Values.Where(t => t.SplitParentId is not null).ToLookup(t => t.SplitParentId!.Value);
+        await RequireValidTargetAsync(written, target, linesByParent, present, undo);
 
         // 7. Every field but the link. Rows the step changes, or relies on, are written with the revision just read.
         var removedRevisions = new Dictionary<Guid, int>();
-        var added = new List<Transaction>();
+        var added = new Dictionary<Guid, Transaction>();
         foreach (var e in written)
         {
             var image = Target(e);
@@ -121,7 +132,7 @@ public sealed class UndoService(AppDbContext db, UndoJournal journal, BudgetServ
                 image.WriteFieldsTo(row);
                 db.Add(row);
                 db.RestoredRevisions[row.Id] = (undo ? e.BeforeRevision : e.AfterRevision) ?? -1;
-                added.Add(row);
+                added[row.Id] = row;
                 continue;
             }
             image.WriteFieldsTo(row);
@@ -148,9 +159,9 @@ public sealed class UndoService(AppDbContext db, UndoJournal journal, BudgetServ
         foreach (var e in written)
         {
             if (Target(e) is not { SplitParentId: null } image) continue;
-            if (added.Any(a => a.Id == e.Id))
+            if (added.TryGetValue(e.Id, out var addedRow))
             {
-                relink.Add((added.First(a => a.Id == e.Id), image));
+                relink.Add((addedRow, image));
                 continue;
             }
             var row = present[e.Id];
@@ -160,7 +171,7 @@ public sealed class UndoService(AppDbContext db, UndoJournal journal, BudgetServ
             relink.Add((row, image));
         }
         foreach (var (row, image) in relink.OrderBy(r => r.Row.Id))
-            await matcher.RestoreAsync(row, image.ScheduledItemId, image.ScheduledDate, isSplit: target.Values.Any(t => t.SplitParentId == row.Id));
+            await matcher.RestoreAsync(row, image.ScheduledItemId, image.ScheduledDate, isSplit: linesByParent.Contains(row.Id));
 
         // 9. Flip, keep beside each removed row's image the revision it had, and save once.
         foreach (var e in written.Where(e => removedRevisions.ContainsKey(e.Id)))
@@ -221,18 +232,26 @@ public sealed class UndoService(AppDbContext db, UndoJournal journal, BudgetServ
     /// <summary>
     /// 6. Every whole transaction the write leaves in existence is checked as the write paths check one: the date bounds, and
     /// <see cref="TransactionShape.Check"/> in <see cref="ShapeMode.Restore"/> with its lines and its transfer's effect. Every
-    /// account, category and payee the target names is loaded through the budget filter first.
+    /// account, category and payee the target names is loaded through the budget filter first, once for the whole step.
     /// </summary>
-    private async Task RequireValidTargetAsync(List<TransactionEntry> written, Dictionary<Guid, TransactionImage> target, Dictionary<Guid, Transaction> present, bool undo)
+    private async Task RequireValidTargetAsync(List<TransactionEntry> written, Dictionary<Guid, TransactionImage> target,
+        ILookup<Guid, TransactionImage> linesByParent, Dictionary<Guid, Transaction> present, bool undo)
     {
         var writtenTargets = written.Select(e => target.GetValueOrDefault(e.Id)).OfType<TransactionImage>().ToList();
-        var accountIds = writtenTargets.SelectMany(i => new[] { i.AccountId, i.TransferAccountId }).OfType<Guid>().Distinct().ToList();
-        var categoryIds = writtenTargets.Select(i => i.CategoryId).OfType<Guid>().Distinct().ToList();
+        var accountIds = target.Values.SelectMany(i => new[] { i.AccountId, i.TransferAccountId }).OfType<Guid>().Distinct().ToList();
+        var categoryIds = target.Values.Select(i => i.CategoryId).OfType<Guid>().Distinct().ToList();
         var payeeIds = writtenTargets.Select(i => i.PayeeId).OfType<Guid>().Distinct().ToList();
-        if (await db.Set<Account>().CountAsync(a => accountIds.Contains(a.Id)) != accountIds.Count
-            || await db.Set<Category>().CountAsync(c => categoryIds.Contains(c.Id)) != categoryIds.Count
+        var accounts = (await db.Set<Account>().AsNoTracking().Where(a => accountIds.Contains(a.Id)).ToListAsync())
+            .ToDictionary(a => a.Id, ShapeAccount.From);
+        var withItems = (await db.Set<Category>().AsNoTracking().Where(c => c.ParentId != null && categoryIds.Contains(c.ParentId.Value))
+            .Select(c => c.ParentId!.Value).Distinct().ToListAsync()).ToHashSet();
+        var categories = (await db.Set<Category>().AsNoTracking().Where(c => categoryIds.Contains(c.Id)).ToListAsync())
+            .ToDictionary(c => c.Id, c => ShapeCategory.From(c, withItems.Contains(c.Id)));
+        if (writtenTargets.Any(i => !accounts.ContainsKey(i.AccountId) || (i.TransferAccountId is Guid other && !accounts.ContainsKey(other))
+                || (i.CategoryId is Guid category && !categories.ContainsKey(category)))
             || await db.Set<Payee>().CountAsync(p => payeeIds.Contains(p.Id)) != payeeIds.Count)
             throw Refused(undo, SomethingDeleted);
+        var legsByPair = target.Values.Where(t => t.SplitParentId is null && t.TransferPairId is not null).ToLookup(t => t.TransferPairId!.Value);
 
         foreach (var top in writtenTargets.Where(i => i.SplitParentId is null))
         {
@@ -244,18 +263,17 @@ public sealed class UndoService(AppDbContext db, UndoJournal journal, BudgetServ
             {
                 throw Refused(undo, problem.Message);
             }
-            var leg = top.TransferPairId is Guid pair ? target.Values.FirstOrDefault(t => t.TransferPairId == pair && t.Id != top.Id && t.SplitParentId is null) : null;
-            var lines = target.Values.Where(t => t.SplitParentId == top.Id).OrderBy(t => t.CreatedAt).ThenBy(t => t.Id)
+            var leg = top.TransferPairId is Guid pair ? legsByPair[pair].FirstOrDefault(t => t.Id != top.Id) : null;
+            var lines = linesByParent[top.Id].OrderBy(t => t.CreatedAt).ThenBy(t => t.Id)
                 .Select(t => new SplitInput(t.CategoryId, t.AmountCents, t.Memo)).ToList();
             var draft = new ShapeDraft(top.AccountId, top.TransferAccountId, top.AmountCents, top.CategoryId ?? leg?.CategoryId,
                 top.IsIncome || (leg?.IsIncome ?? false), top.State, lines.Count == 0 ? null : lines, top.IsStartingBalance)
             {
                 IsBalancing = top.IsBalancing,
             };
-            var facts = await ShapeFacts.LoadAsync(db, draft);
             var existing = present.TryGetValue(top.Id, out var now) ? ShapeExisting.From(now) : null;
-            if (TransactionShape.Check(draft, ShapeMode.Restore, facts.Accounts, facts.Categories, existing) is { } refusal)
-                throw Refused(undo, refusal.Detail);
+            if (TransactionShape.Check(draft, ShapeMode.Restore, accounts, categories, existing) is { } refusal)
+                throw Refused(undo, ReasonFor(refusal));
         }
     }
 

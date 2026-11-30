@@ -1,7 +1,9 @@
 using System.Net;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using Budgeting.Api.Data;
 using Budgeting.Api.Tests.Budgets;
+using Microsoft.Extensions.DependencyInjection;
 using Budgeting.Api.Transactions;
 using Budgeting.Api.Undo;
 using Microsoft.EntityFrameworkCore;
@@ -60,6 +62,36 @@ public class UndoStepAccessTests
         Assert.Equal(GoneDetail, await UndoApp.Refused(await app.UndoResponse(Guid.NewGuid()), HttpStatusCode.NotFound, "undo_step_gone"));
         // The member can undo their own.
         await app.Api.Ok(app.UndoResponse(theirs, memberApi));
+    }
+
+    /// <summary>
+    /// Through the endpoints every race on a step is also caught by row revisions, the serialisable transaction or the
+    /// content check, so the step's own token is proven here, at the store: of two writers that read the step, the second
+    /// to flip it is refused.
+    /// </summary>
+    [Fact]
+    public async Task Of_two_writers_that_read_a_step_the_second_to_flip_it_is_refused()
+    {
+        using var app = new UndoApp();
+        var (cash, food) = await app.HouseholdAsync();
+        var step = UndoApp.StepOf(await app.Api.CreateTransaction(Purchase(cash, food)));
+
+        await using var first = app.Services.CreateAsyncScope();
+        await using var second = app.Services.CreateAsyncScope();
+        AppDbContext Db(AsyncServiceScope scope)
+        {
+            scope.ServiceProvider.GetRequiredService<CurrentBudget>().Set(TestHost.DefaultBudgetId);
+            return scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        }
+        var a = Db(first);
+        var b = Db(second);
+        var stepA = await a.Set<UndoStep>().SingleAsync(s => s.Id == step);
+        var stepB = await b.Set<UndoStep>().SingleAsync(s => s.Id == step);
+
+        stepA.IsUndone = true;
+        await a.SaveChangesAsync();
+        stepB.IsUndone = true;
+        await Assert.ThrowsAsync<DbUpdateConcurrencyException>(() => b.SaveChangesAsync());
     }
 
     [Fact]

@@ -105,9 +105,10 @@ public sealed class UndoJournal(AppDbContext db, TimeProvider time, IHttpContext
     public async Task<UndoStep?> FindAsync(Guid id)
     {
         if (UserId() is not Guid userId) return null;
-        var step = await db.Set<UndoStep>().SingleOrDefaultAsync(s => s.Id == id);
-        if (step is null || step.UserId != userId || step.Format != UndoStep.CurrentFormat) return null;
-        return step.CreatedTicks < time.GetUtcNow().UtcTicks - KeptFor.Ticks ? null : step;
+        // Every condition is in the query, so another person's step, or one of another format or too old, is never read.
+        var cutoff = time.GetUtcNow().UtcTicks - KeptFor.Ticks;
+        return await db.Set<UndoStep>().SingleOrDefaultAsync(s =>
+            s.Id == id && s.UserId == userId && s.Format == UndoStep.CurrentFormat && s.CreatedTicks >= cutoff);
     }
 
     /// <summary>What the step holds.</summary>
