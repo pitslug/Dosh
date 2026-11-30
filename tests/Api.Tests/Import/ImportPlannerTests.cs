@@ -136,13 +136,13 @@ public class ImportPlannerTests
     }
 
     [Fact]
-    public void An_export_with_transactions_and_no_category_marked_internal_stops_the_plan()
+    public void An_export_with_transactions_and_no_category_marked_internal_stops_the_plan_because_income_cannot_be_found()
     {
         var x = new ExportBuilder(withInternals: false);
         var cash = x.Account("Everyday");
         var group = x.Group("Internal Master Category");
         x.Tx(cash, 1000, payee: "Employer", categoryId: x.Category(group, "Inflow: Ready to Assign"));
-        Assert.Contains("system categories", Stopped(x));
+        Assert.Contains("the category YNAB uses for income could not be found", Stopped(x));
     }
 
     [Fact]
@@ -578,14 +578,7 @@ public class ImportPlannerTests
         Assert.Contains("more than one account", Stopped(x));
     }
 
-    [Fact]
-    public void An_internal_category_that_matches_nothing_stops_the_plan_with_its_name()
-    {
-        var x = new ExportBuilder();
-        x.Account("Everyday");
-        x.Category(x.Group("Internal", isInternal: true), "Mystery Bucket", isInternal: true);
-        Assert.Contains("Mystery Bucket", Stopped(x));
-    }
+    // An internal category that is not recognised no longer stops the plan: see ImportInternalCategoryTests.
 
     // ---------------------------------------------------------------- allocations
 
