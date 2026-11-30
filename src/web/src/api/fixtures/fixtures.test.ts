@@ -50,6 +50,48 @@ describe('fixture api', () => {
     expect(result).toEqual({ changed: 1, skippedReconciled: 1, skippedNoCategory: 1 });
   });
 
+  it('counts each account\'s rows to approve or categorise, and the count falls as they are categorised and approved', async () => {
+    const api = home();
+    const count = async (id: string) => must((await api.listAccounts()).find((a) => a.id === id)).attentionCount;
+    // Everyday: two rows from the bank with no category and one with a category, all waiting for approval.
+    expect(await count('everyday')).toBe(3);
+    expect(await count('bills')).toBe(0);
+    const { transactions } = await api.getRegister('everyday', {});
+    const grocer = must(transactions.find((t) => t.payeeName === 'Harvest Lane Grocer'));
+    await api.updateTransaction(grocer.id, { categoryId: 'groceries' });
+    expect(await count('everyday')).toBe(3);
+    await api.updateTransaction(grocer.id, { state: 'cleared' });
+    expect(await count('everyday')).toBe(2);
+    const evergas = must(transactions.find((t) => t.payeeName === 'Evergas'));
+    await api.bulkTransactions({ ids: [evergas.id], action: 'clear' });
+    expect(await count('everyday')).toBe(1);
+  });
+
+  it('flags a transfer with a loan that has no category on both legs, as the server does, and not a transfer between cash accounts', async () => {
+    const api = home();
+    const leg = await api.createTransaction({ accountId: 'bills', date: '2026-12-10', amountCents: -40000, transferAccountId: 'mortgage' });
+    expect([leg.needsCategory, leg.needsAttention]).toEqual([true, true]);
+    const loanLeg = must((await api.getRegister('mortgage', {})).transactions.find((t) => t.transferAccountId === 'bills'));
+    expect([loanLeg.needsCategory, loanLeg.needsAttention]).toEqual([true, true]);
+    const cashOnly = await api.createTransaction({ accountId: 'bills', date: '2026-12-10', amountCents: -1000, transferAccountId: 'offset' });
+    expect([cashOnly.needsCategory, cashOnly.needsAttention]).toEqual([false, false]);
+  });
+
+  it('gives each account an attentionCount equal to the rows its register flags, with every kind of row', async () => {
+    const api = home();
+    await api.createTransaction({ accountId: 'bills', date: '2026-12-10', amountCents: -40000, transferAccountId: 'mortgage' });
+    await api.createTransaction({ accountId: 'bills', date: '2026-12-10', amountCents: -1000, transferAccountId: 'offset' });
+    await api.reconcileAccount('card', { bankBalanceCents: -100000, addBalancingTransaction: true });
+    const accounts = await api.listAccounts();
+    for (const a of accounts.filter((x) => x.group !== 'tracking')) {
+      const flagged = (await api.getRegister(a.id, {})).transactions.filter((t) => t.needsAttention).length;
+      expect(a.attentionCount, a.name).toBe(flagged);
+    }
+    expect(must(accounts.find((a) => a.id === 'bills')).attentionCount).toBe(1);
+    expect(must(accounts.find((a) => a.id === 'mortgage')).attentionCount).toBe(1);
+    expect(must(accounts.find((a) => a.id === 'card')).attentionCount).toBe(0);
+  });
+
   it('reconciles when the bank agrees, locking every cleared row', async () => {
     const api = home();
     const before = must((await api.listAccounts()).find((a) => a.id === 'everyday'));

@@ -119,6 +119,12 @@ describe('the Board layout', () => {
   });
 
   it('holds writes while the URL has moved to a month not yet loaded, then saves to the month that arrived', async () => {
+    // January's figures are held until the test lets them go, so "not yet loaded" lasts as long as the checks need,
+    // however busy the machine is.
+    let release: () => void = () => undefined;
+    const held = new Promise<void>((r) => { release = r; });
+    const original = home().getBudget.bind(home());
+    vi.spyOn(home(), 'getBudget').mockImplementation(async (m, s, mode) => { if (m === '2027-01') await held; return original(m, s, mode); });
     open('board');
     const spy = vi.spyOn(home(), 'setAllocation');
     const board = await screen.findByRole('region', { name: 'Categories' });
@@ -126,9 +132,10 @@ describe('the Board layout', () => {
     await panel('Household');
     fireEvent.click(screen.getByRole('button', { name: 'Next month' }));
     // The URL says January but December is still on screen, so the funding button is held back.
-    const held = within(await panel('Household')).getByRole('button', { name: 'Fund to Needed: $50.00' });
-    expect(held.hasAttribute('disabled')).toBe(true);
+    const waiting = within(await panel('Household')).getByRole('button', { name: 'Fund to Needed: $50.00' });
+    expect(waiting.hasAttribute('disabled')).toBe(true);
     expect(within(await panel('Household')).getAllByText(/in December/, { selector: 'dt' }).length).toBeGreaterThan(0);
+    release();
     await waitFor(() => expect(within(screen.getByRole('complementary', { name: 'About Household' })).getAllByText(/in January/, { selector: 'dt' }).length).toBeGreaterThan(0));
     const fund = within(await panel('Household')).getByRole('button', { name: 'Fund to Needed: $50.00' });
     expect(fund.hasAttribute('disabled')).toBe(false);
@@ -379,6 +386,76 @@ describe('collapsing a category group', () => {
     await waitFor(() => expect(board.className).toBe('board'));
     expect(await unfold('Bills')).toBeTruthy();
     expect(tilesOf(board).map((t) => t.querySelector('span')?.textContent)).not.toContain('Council rates');
+  });
+});
+
+describe('editing categories', () => {
+  it('is not offered on the budget page: no Edit categories button in any layout, nor on a phone', async () => {
+    for (const layout of ['list', 'runway', 'board'] as const) {
+      open(layout);
+      await screen.findByRole('region', { name: layout === 'runway' ? 'Runway' : 'Categories' });
+      expect(screen.queryByRole('button', { name: /categories$/i })).toBeNull();
+      expect(screen.queryByText('Edit categories')).toBeNull();
+      cleanup();
+    }
+    phone(true);
+    open('list');
+    expect((await screen.findByRole('region', { name: 'Categories' })).className).toBe('board');
+    expect(screen.queryByText('Edit categories')).toBeNull();
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
+  /** The budget page of `budgetId` in a layout, as the app mounts it. */
+  const show = (budgetId: string, layout: 'list' | 'runway' | 'board') => {
+    localStorage.setItem(budgetViewKey(budgetId), JSON.stringify({ scale: 'month', mode: 'now', layout }));
+    render(
+      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+        <ToastProvider>
+          <MemoryRouter initialEntries={[`/b/${budgetId}/budget`]}>
+            <Routes><Route path="/b/:budgetId/budget" element={<InBudget />} /></Routes>
+          </MemoryRouter>
+        </ToastProvider>
+      </QueryClientProvider>,
+    );
+  };
+  /** In each layout, and on a phone: the note says `note`, and `link` goes to the Categories section of Budget settings. */
+  const inEveryLayout = async (budgetId: string, note: RegExp, link: string, notSaid: RegExp[]) => {
+    const check = async () => {
+      const a = await screen.findByRole('link', { name: link });
+      expect(a.getAttribute('href')).toBe(`/b/${budgetId}/settings#categories`);
+      expect(screen.getByText(note)).toBeTruthy();
+      for (const words of notSaid) expect(screen.queryByText(words)).toBeNull();
+      expect(screen.queryByRole('button', { name: link })).toBeNull();
+      cleanup();
+    };
+    for (const layout of ['list', 'runway', 'board'] as const) { show(budgetId, layout); await check(); }
+    phone(true);
+    show(budgetId, 'list');
+    await check();
+    phone(false);
+  };
+  const NOTHING = /^Nothing to budget yet\. Add a group/;
+  const NO_CATEGORIES = /^Nothing to budget yet\. Add the categories money goes to/;
+  const ALL_HIDDEN = /^Every category is hidden\./;
+
+  it('with no groups at all, says nothing is set up and links Add groups and categories, in every layout and on a phone', async () => {
+    const fresh = await must(holder.api).createBudget('Nothing in it yet');
+    await inEveryLayout(fresh.id, NOTHING, 'Add groups and categories', [NO_CATEGORIES, ALL_HIDDEN]);
+  });
+
+  it('with groups but no categories, says to add categories and links Add categories, in every layout and on a phone', async () => {
+    const fresh = await must(holder.api).createBudget('Groups only');
+    await must(holder.api).forBudget(fresh.id).createCategoryGroup({ name: 'Bills' });
+    await inEveryLayout(fresh.id, NO_CATEGORIES, 'Add categories', [NOTHING, ALL_HIDDEN]);
+  });
+
+  it('with categories that are all hidden, says so and links Show them in Budget settings, in every layout and on a phone', async () => {
+    const fresh = await must(holder.api).createBudget('All hidden');
+    const b = must(holder.api).forBudget(fresh.id);
+    const g = await b.createCategoryGroup({ name: 'Living' });
+    const c = await b.createCategory({ groupId: g.id, name: 'Groceries' });
+    await b.updateCategory(c.id, { isHidden: true });
+    await inEveryLayout(fresh.id, ALL_HIDDEN, 'Show them in Budget settings', [NOTHING, NO_CATEGORIES]);
   });
 });
 

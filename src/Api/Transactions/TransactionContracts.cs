@@ -52,6 +52,8 @@ public sealed record TransactionView(
     string Memo,
     TransactionState State,
     bool NeedsApproval,
+    bool NeedsAttention,
+    bool NeedsCategory,
     bool IsIncome,
     bool IsStartingBalance,
     Guid? TransferAccountId,

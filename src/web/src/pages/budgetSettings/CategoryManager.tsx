@@ -4,7 +4,6 @@ import type { Category, CategoryGroup, CategoryItem } from '../../api/types';
 import { reorderChanges } from '../../budget/reorder';
 import { L } from '../../labels';
 import { useCategories, useInvalidatePlan } from '../../queries';
-import { Dialog } from '../../ui/Dialog';
 import { useToast } from '../../ui/Toast';
 
 type Run = (work: () => Promise<unknown>, done: string) => Promise<boolean>;
@@ -94,7 +93,8 @@ function GroupBlock({ group, groups, index, run, b }: { group: CategoryGroup; gr
     for (const c of reorderChanges(groups, index, dir)) await b.updateCategoryGroup(c.id, { sortOrder: c.sortOrder });
   }, `${group.name} moved`);
   return (
-    <section className="mgroup" aria-label={`${L.group} ${group.name}`}>
+    // A group of controls, not a landmark: the page's landmarks are its own sections.
+    <div className="mgroup" role="group" aria-label={`${L.group} ${group.name}`}>
       <div className="mrow head">
         <NameCell name={group.name} renaming={renaming} onCancel={() => setRenaming(false)}
           onRename={(name) => void run(() => b.updateCategoryGroup(group.id, { name }), `Renamed to ${name}`).then((ok) => ok && setRenaming(false))} />
@@ -119,17 +119,17 @@ function GroupBlock({ group, groups, index, run, b }: { group: CategoryGroup; gr
         ))}
       </ul>
       <AddInline label={`New category in ${group.name}`} onAdd={(name) => run(() => b.createCategory({ groupId: group.id, name }), `${name} added`)} />
-    </section>
+    </div>
   );
 }
 
 /**
- * Add, rename, reorder, hide and delete groups, categories and line items. The
- * server decides what may be deleted or hidden; its reason is shown when it refuses.
- * There is no way to delete a group: the API has no endpoint for it.
+ * Add, rename, reorder, hide and delete groups, categories and line items, in the Categories section of Budget
+ * settings. The server decides what may be deleted or hidden; its reason is shown when it refuses. There is no way to
+ * delete a group: the API has no endpoint for it. `budgetId` is the budget on screen (from the server's list), which
+ * every change goes to; each change refreshes everything of that budget that shows categories.
  */
-/** `budgetId` is the budget whose figures are on screen; every change goes to it. */
-export function CategoryManager({ budgetId, onClose }: { budgetId: string; onClose: () => void }) {
+export function CategoryManager({ budgetId }: { budgetId: string }) {
   const { data: groups, error: loadError } = useCategories(budgetId);
   const b = api.forBudget(budgetId);
   const [error, setError] = useState('');
@@ -151,14 +151,12 @@ export function CategoryManager({ budgetId, onClose }: { budgetId: string; onClo
   };
 
   return (
-    <Dialog label={L.categories} onClose={onClose} wide>
-      <h2>{L.categories}</h2>
-      <p className="note">Money is allocated to a category, or to its line items when it has some. Hidden categories stay in the totals but leave the list.</p>
+    <>
       {error && <p className="err" role="alert">{error}</p>}
       {loadError && <p className="err" role="alert">{loadError.message}</p>}
+      {!groups && !loadError && <p aria-busy="true">Loading</p>}
       {groups?.map((g, gi) => <GroupBlock key={g.id} group={g} groups={groups} index={gi} run={run} b={b} />)}
       <AddInline label="New group, such as Bills or Living" onAdd={(name) => run(() => b.createCategoryGroup({ name }), `${name} added`)} />
-      <div className="btnrow"><button type="button" className="btn ghost" onClick={onClose}>Done</button></div>
-    </Dialog>
+    </>
   );
 }

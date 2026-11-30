@@ -7,7 +7,7 @@ import { today } from '../../clock';
 import { rangeDates } from '../../dates';
 import { COMING_LATER, L } from '../../labels';
 import { entryOptions } from '../../register/entry';
-import { expectedId, isTodo, matchesSearch, needsCategory, projectExpected, rangeBetween } from '../../register/logic';
+import { expectedId, isTodo, matchesSearch, projectExpected, rangeBetween } from '../../register/logic';
 import { keys, useAccounts, useCategories, useRegister, useScheduledItems } from '../../queries';
 import { accountPath } from '../../budgets/paths';
 import { useBudgetId } from '../../budgets/scope';
@@ -44,7 +44,7 @@ export function FirstAccountRedirect() {
   if (!first) return <div className="col"><p className="pane pad">No accounts yet. Add one from the side panel.</p></div>;
   if (todo) {
     if (registers.some((r) => r.isPending)) return <div className="col" aria-busy="true" />;
-    const at = registers.findIndex((r) => r.data?.transactions.some(needsCategory));
+    const at = registers.findIndex((r) => r.data?.transactions.some((t) => t.needsCategory));
     const target = candidates[at] ?? first;
     return <Navigate to={accountPath(target.budgetId, target.id) + (at >= 0 ? '?todo=1' : '')} replace />;
   }
@@ -106,7 +106,7 @@ function Register({ account, accounts }: { account: Account; accounts: Account[]
   const pickedRows = rows.filter((t) => picked.has(t.id));
   const allPicked = rows.length > 0 && rows.every((t) => picked.has(t.id));
   const toApprove = all.filter((t) => t.needsApproval).length;
-  const toCategorise = all.filter(needsCategory).length;
+  const toCategorise = all.filter((t) => t.needsCategory).length;
 
   const byId = (id: string | null): Transaction | undefined => (id ? rows.find((t) => t.id === id) : undefined);
 

@@ -102,6 +102,11 @@ export interface FixtureOptions {
   onBudgetNotFound?: (budgetId: string) => void;
   signedIn?: boolean;
   viewer?: FixtureViewer;
+  /**
+   * Tests only: transfers already brought across by an import, with no category on either leg. Hand entry refuses a
+   * transfer that needs a category; an import is the only way such a row arrives, so a test seeds it here.
+   */
+  importedTransfers?: { budgetId: string; accountId: string; transferAccountId: string; date: string; amountCents: number }[];
 }
 
 /** The invented server's two budgets: the household from the mock-ups, and a small second one. */
@@ -374,13 +379,21 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
       const cleared = a.group === 'tracking' ? balance : rows.filter((t) => t.state !== 'uncleared').reduce((s, t) => s + t.amountCents, 0);
       return {
         id: a.id, budgetId, name: a.name, group: a.group, trackingKind: a.trackingKind, balanceCents: balance, clearedBalanceCents: cleared,
-        isClosed: a.isClosed, hasTransactions: rows.length > 0, paymentCategoryId: a.paymentCategoryId, lastReconciledAt: a.lastReconciledAt, loan: a.loan,
+        isClosed: a.isClosed, hasTransactions: rows.length > 0,
+        // Like the server: rows waiting for approval or a category, none on a tracking account.
+        attentionCount: rows.filter(needsAttention).length,
+        paymentCategoryId: a.paymentCategoryId, lastReconciledAt: a.lastReconciledAt, loan: a.loan,
       };
     };
-    const txView = (t: SeedTransaction): Omit<Transaction, 'runningBalanceCents'> => ({
-      ...t, budgetId, categoryName: categoryName(t.categoryId),
-      splits: t.splits.map((s) => ({ ...s, categoryName: categoryName(s.categoryId) ?? s.categoryName })),
-    });
+    const txView = (stored: SeedTransaction): Omit<Transaction, 'runningBalanceCents'> => {
+      // isBalancing is the fixture's own note; the server never sends it.
+      const t = { ...stored };
+      delete t.isBalancing;
+      return {
+        ...t, budgetId, categoryName: categoryName(t.categoryId), needsAttention: needsAttention(stored), needsCategory: needsCategory(stored),
+        splits: t.splits.map((s) => ({ ...s, categoryName: categoryName(s.categoryId) ?? s.categoryName })),
+      };
+    };
     const withRunning = (t: SeedTransaction): Transaction =>
       orderRegister(topLevel(t.accountId).map(txView)).find((x) => x.id === t.id) ?? { ...txView(t), runningBalanceCents: 0 };
     const findTx = (id: string) => {
@@ -393,7 +406,24 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
       if (!a) throw new ApiError(404, 'There is no such account.');
       return a;
     };
-    const needsCategory = (t: SeedTransaction) => !t.categoryId && !t.transferAccountId && !t.splits.length && !t.isIncome && !t.isStartingBalance;
+    // Like the server's TransactionRules (SPEC 3): a transfer needs a category only between cash and a loan or tracking
+    // account, and then either leg's category or income will do. Nothing on a tracking account needs one.
+    const groupOf = (id: string) => accounts.find((a) => a.id === id)?.group;
+    const carriesEffect = (leg: string | undefined, other: string | undefined) => leg === 'cash' && (other === 'loan' || other === 'tracking');
+    const otherLeg = (t: SeedTransaction) => txns.find((o) => o !== t && o.accountId === t.transferAccountId && o.transferAccountId === t.accountId
+      && o.date === t.date && o.amountCents === -t.amountCents);
+    const needsCategory = (t: SeedTransaction): boolean => {
+      const group = groupOf(t.accountId);
+      if (group === 'tracking' || t.isStartingBalance || t.isBalancing) return false;
+      if (t.transferAccountId) {
+        const other = groupOf(t.transferAccountId);
+        if (!carriesEffect(group, other) && !carriesEffect(other, group)) return false;
+        const o = otherLeg(t);
+        return !(t.categoryId || o?.categoryId || t.isIncome || o?.isIncome);
+      }
+      return !t.categoryId && !t.splits.length && !t.isIncome;
+    };
+    const needsAttention = (t: SeedTransaction): boolean => groupOf(t.accountId) !== 'tracking' && (t.needsApproval || needsCategory(t));
     const payeeView = (p: FixturePayee): Payee => ({ id: p.id, name: p.name, lastCategoryId: p.lastCategoryId });
     const payeeDetail = (p: FixturePayee): PayeeDetail => ({
       ...payeeView(p),
@@ -613,6 +643,12 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
       needsApproval: false, isIncome: false, isStartingBalance: false, transferAccountId: null, splits: [],
       scheduledItemId: null, scheduledDate: null, expectedAmountCents: null,
     });
+    // Transfers an import brought across with no category (FixtureOptions.importedTransfers): both legs, as one pair.
+    for (const t of options.importedTransfers ?? []) {
+      if (t.budgetId !== budgetId) continue;
+      txns.push({ ...blankTx(t.accountId, t.date, t.amountCents), transferAccountId: t.transferAccountId },
+        { ...blankTx(t.transferAccountId, t.date, -t.amountCents), transferAccountId: t.accountId });
+    }
 
     return {
       budgetId,
@@ -664,7 +700,7 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
         let balanced = 0;
         if (cleared !== body.bankBalanceCents && body.addBalancingTransaction) {
           balanced = body.bankBalanceCents - cleared;
-          txns.push({ ...blankTx(id, FIXTURE_TODAY, balanced), memo: 'Balancing transaction', state: 'cleared', isIncome: seedAccount(id).group === 'cash' });
+          txns.push({ ...blankTx(id, FIXTURE_TODAY, balanced), memo: 'Balancing transaction', state: 'cleared', isIncome: seedAccount(id).group === 'cash', isBalancing: true });
           cleared = body.bankBalanceCents;
         }
         if (cleared !== body.bankBalanceCents) return { reconciled: false, differenceCents: body.bankBalanceCents - cleared, lockedCount: 0 };

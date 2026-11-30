@@ -80,6 +80,7 @@ function firstReport(): ImportReport {
     { code: 'possible-bill-or-pay', text: 'Pay from Riverbend Joinery: $2,450.00 every 2 weeks, next 2026-12-18. It was not brought across; add it as a bill or pay if you want.' },
     { code: 'loan-without-terms', text: 'Car loan was brought across as a loan with no terms. Enter its rate and repayment.' },
     { code: 'account-left-open', text: 'Old savings is closed in YNAB but its balance is $12.40, so it was left open.' },
+    { code: 'account-payment-category-matched', text: 'Bayside Rewards card payment in YNAB became the payment category of the Bayside Rewards card here.' },
     { code: 'unallocated-below-zero', text: 'In 2025-03, more was allocated than there was money: Unallocated ends at -$85.00.' },
     { code: 'name-cut', text: 'The payee A very long payee name from a card statement that… was longer than 100 characters and was cut short.' },
   ];

@@ -1,0 +1,96 @@
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { MemoryRouter } from 'react-router-dom';
+import type { Account } from '../api/types';
+
+// The panel reads the server's accounts and nothing else: no register, no rows. The counts here match no rows at all,
+// so a dot can only come from the server's attentionCount.
+const served = vi.hoisted(() => ({ accounts: [] as Account[] }));
+vi.mock('../queries', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../queries')>()),
+  useAccounts: () => ({ data: served.accounts }),
+}));
+
+const { AccountsPanel } = await import('./AccountsPanel');
+const { BudgetScope } = await import('../budgets/scope');
+
+const account = (id: string, name: string, attentionCount: number, extra: Partial<Account> = {}): Account => ({
+  id, budgetId: 'b1', name, group: 'cash', trackingKind: null, balanceCents: 1000, clearedBalanceCents: 1000, isClosed: false,
+  hasTransactions: true, attentionCount, paymentCategoryId: null, lastReconciledAt: null, loan: null, ...extra,
+});
+
+function show(accounts: Account[]) {
+  served.accounts = accounts;
+  render(
+    <MemoryRouter>
+      <BudgetScope.Provider value="b1">
+        <AccountsPanel activeId={undefined} onAdd={null} onEdit={() => {}} />
+      </BudgetScope.Provider>
+    </MemoryRouter>,
+  );
+}
+const ATTENTION = 'Holds transactions to approve or categorise';
+/** An account's link, found by its accessible name: the account's name and nothing else. */
+const link = (name: string) => screen.getByRole('link', { name });
+const row = (name: string) => link(name).closest('.acct') as HTMLElement;
+const dotIn = (el: HTMLElement) => el.querySelector<HTMLElement>('.att');
+/** A group's heading button, by the group's label at the start of its name. */
+const heading = (label: string) => screen.getByRole('button', { name: new RegExp(`^. ${label}`) });
+
+afterEach(cleanup);
+
+describe('the attention dot in the accounts panel', () => {
+  it('names each account link by the account alone, and describes it with how many wait, singular and plural', () => {
+    show([account('a1', 'Everyday', 1), account('a2', 'Savings', 2), account('a3', 'Bills', 0)]);
+    expect(screen.getByRole('link', { name: 'Everyday', description: '1 transaction to approve or categorise' })).toBeTruthy();
+    expect(screen.getByRole('link', { name: 'Savings', description: '2 transactions to approve or categorise' })).toBeTruthy();
+    expect(link('Bills').hasAttribute('aria-describedby')).toBe(false);
+  });
+
+  it('keeps the dot itself out of what is read, with the same words as its tooltip, and none beside an account with nothing waiting', () => {
+    show([account('a1', 'Everyday', 7), account('a2', 'Bills', 0)]);
+    const dot = dotIn(row('Everyday'));
+    expect(dot?.getAttribute('aria-hidden')).toBe('true');
+    expect(dot?.getAttribute('title')).toBe('7 transactions to approve or categorise');
+    expect(within(row('Everyday')).queryByRole('img')).toBeNull();
+    expect(dotIn(row('Bills'))).toBeNull();
+    // The count is read from a description outside the link, never as part of its name.
+    const described = document.getElementById(link('Everyday').getAttribute('aria-describedby') ?? '');
+    expect(described?.textContent).toBe('7 transactions to approve or categorise');
+    expect(described?.closest('a')).toBeNull();
+  });
+
+  it('keeps one link per account that wraps the name and the dot, so the row is clickable across the same width', () => {
+    show([account('a1', 'Everyday', 3), account('a2', 'Bills', 0)]);
+    const everyday = link('Everyday');
+    expect(everyday.getAttribute('href')).toBe('/b/b1/accounts/a1');
+    expect(everyday.textContent).toBe('Everyday');
+    expect(dotIn(row('Everyday'))?.closest('a')).toBe(everyday);
+    expect(within(row('Everyday')).getAllByRole('link')).toHaveLength(1);
+    // The same structure with or without a dot: the name sits in the link, the link fills the row's flexible part.
+    expect(everyday.firstElementChild?.textContent).toBe('Everyday');
+    expect(link('Bills').firstElementChild?.textContent).toBe('Bills');
+    expect(everyday.firstElementChild?.className).toBe(link('Bills').firstElementChild?.className);
+  });
+
+  it('on a collapsed group heading, describes the group as holding transactions that wait, outside its name; not when open', () => {
+    show([account('a1', 'Everyday', 2), account('c1', 'Visa', 0, { group: 'credit' })]);
+    expect(dotIn(heading('Cash'))).toBeNull();
+    expect(heading('Cash').hasAttribute('aria-describedby')).toBe(false);
+    fireEvent.click(heading('Cash'));
+    const cash = screen.getByRole('button', { name: /^. Cash/, description: ATTENTION });
+    expect(cash.textContent).not.toContain(ATTENTION);
+    expect(dotIn(cash)?.getAttribute('aria-hidden')).toBe('true');
+    expect(dotIn(cash)?.getAttribute('title')).toBe(ATTENTION);
+    fireEvent.click(heading('Credit cards'));
+    expect(dotIn(heading('Credit cards'))).toBeNull();
+    expect(heading('Credit cards').hasAttribute('aria-describedby')).toBe(false);
+  });
+
+  it('follows the same rule for closed accounts, whose group starts collapsed', () => {
+    show([account('a1', 'Old savings', 1, { isClosed: true, balanceCents: 0 })]);
+    expect(screen.getByRole('button', { name: /^. Closed/, description: ATTENTION })).toBeTruthy();
+    fireEvent.click(heading('Closed'));
+    expect(screen.getByRole('link', { name: 'Old savings', description: '1 transaction to approve or categorise' })).toBeTruthy();
+  });
+});

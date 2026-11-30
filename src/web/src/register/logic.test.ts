@@ -1,32 +1,32 @@
 import { describe, expect, it } from 'vitest';
-import { categoryText, isTodo, matchesSearch, needsCategory, orderRegister, payeeText, projectExpected, rangeBetween, tickCheck } from './logic';
+import { categoryText, isTodo, matchesSearch, orderRegister, payeeText, projectExpected, rangeBetween, tickCheck } from './logic';
 import type { Transaction } from '../api/types';
 
 const tx = (over: Partial<Transaction>): Transaction => ({
   id: 'x', budgetId: 'b1', accountId: 'a', date: '2026-12-01', amountCents: -100, payeeId: null, payeeName: 'Shop', categoryId: 'groceries', categoryName: 'Groceries',
-  memo: '', state: 'uncleared', needsApproval: false, isIncome: false, isStartingBalance: false, transferAccountId: null, splits: [], runningBalanceCents: 0,
+  memo: '', state: 'uncleared', needsApproval: false, needsAttention: false, needsCategory: false, isIncome: false, isStartingBalance: false, transferAccountId: null, splits: [], runningBalanceCents: 0,
   scheduledItemId: null, scheduledDate: null, expectedAmountCents: null, ...over,
 });
 const names = (id: string) => ({ bills: 'Bills account' }[id]);
 
-describe('needsCategory and tickCheck', () => {
-  it('a row with no category, transfer, split or income needs a category', () => {
-    expect(needsCategory(tx({ categoryId: null, categoryName: null }))).toBe(true);
-    expect(needsCategory(tx({ categoryId: null, transferAccountId: 'bills' }))).toBe(false);
-    expect(needsCategory(tx({ categoryId: null, isIncome: true }))).toBe(false);
-    expect(needsCategory(tx({ categoryId: null, splits: [{ id: 's', categoryId: 'g', categoryName: 'G', amountCents: -1, memo: '' }] }))).toBe(false);
+describe('isTodo and tickCheck read the flags the server sends', () => {
+  it('cannot tick a transaction the server says needs a category, even a transfer', () => {
+    expect(tickCheck(tx({ categoryId: null, categoryName: null, needsCategory: true, needsAttention: true }))).toBe('needsCategory');
+    expect(tickCheck(tx({ categoryId: null, transferAccountId: 'mortgage', needsCategory: true, needsAttention: true }))).toBe('needsCategory');
   });
-  it('cannot tick a transaction without a category', () => {
-    expect(tickCheck(tx({ categoryId: null, categoryName: null }))).toBe('needsCategory');
+  it('works out no category rule of its own: a row with no category the server does not flag can be ticked', () => {
+    expect(tickCheck(tx({ categoryId: null, categoryName: null }))).toBe('ok');
+    expect(isTodo(tx({ categoryId: null, categoryName: null }))).toBe(false);
   });
   it('can untick a cleared row even without a category', () => {
-    expect(tickCheck(tx({ categoryId: null, state: 'cleared' }))).toBe('ok');
+    expect(tickCheck(tx({ categoryId: null, state: 'cleared', needsCategory: true, needsAttention: true }))).toBe('ok');
   });
   it('cannot change a reconciled row', () => {
     expect(tickCheck(tx({ state: 'reconciled' }))).toBe('reconciled');
   });
-  it('a row waiting for approval is on the to-do list', () => {
-    expect(isTodo(tx({ needsApproval: true }))).toBe(true);
+  it('a row is on the to-do list exactly when the server says it needs attention', () => {
+    expect(isTodo(tx({ needsApproval: true, needsAttention: true }))).toBe(true);
+    expect(isTodo(tx({ categoryId: null, transferAccountId: 'mortgage', needsCategory: true, needsAttention: true }))).toBe(true);
     expect(isTodo(tx({}))).toBe(false);
   });
 });

@@ -21,7 +21,7 @@ let mode = 'both', error = '';
 function card() {
   const field = (id, label, type, auto) => `<div class="field sm"><label for="${id}">${label}</label><input id="${id}" type="${type}" autocomplete="${auto}"></div>`;
   const err = error ? `<div class="error" role="alert">${esc(error)}</div>` : '';
-  if (mode === 'setup') return `<div class="card"><div class="wordmark">${APP_NAME}</div>
+  if (mode === 'setup') return `<div class="card"><div class="wordmark">${wordmarkHtml(APP_NAME)}</div>
     <p>Welcome. Nobody has an account here yet, so create the first one. It will be the administrator.</p>${err}
     ${field('dn', 'Your name', 'text', 'name')}${field('un', 'Username', 'text', 'username')}${field('pw', 'Password', 'password', 'new-password')}${field('pw2', 'Password again', 'password', 'new-password')}
     <button class="btn blue" data-go="setup">Create account and sign in</button></div>`;
@@ -29,7 +29,7 @@ function card() {
     <button class="btn blue" data-go="login">Sign in</button>` : '';
   /* The single sign-on button shows the icon an administrator uploaded, here an invented example. */
   const sso = mode !== 'password' ? `<button class="btn ${mode === 'sso' ? 'blue' : 'ghost'}${ssoClass(EXAMPLE_SSO_ICON)}" data-go="sso">${ssoIcon(EXAMPLE_SSO_ICON)}Single sign-on</button>` : '';
-  return `<div class="card"><div class="wordmark">${APP_NAME}</div><p>Sign in to your household budget.</p>${err}
+  return `<div class="card"><div class="wordmark">${wordmarkHtml(APP_NAME)}</div><p>Sign in to your household budget.</p>${err}
     ${password}${password && sso ? '<div class="or">or</div>' : ''}${sso}</div>`;
 }
 function render() {

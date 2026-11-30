@@ -25,6 +25,7 @@ public sealed record AccountView(
     long ClearedBalanceCents,
     bool IsClosed,
     bool HasTransactions,
+    int AttentionCount,
     Guid? PaymentCategoryId,
     DateTimeOffset? LastReconciledAt,
     LoanView? Loan);

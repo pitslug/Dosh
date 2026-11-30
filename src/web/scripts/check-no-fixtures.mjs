@@ -10,7 +10,7 @@ import { join } from 'node:path';
 const MARKERS = ['Harvest Lane Grocer', 'fixtures-sign-in-case', 'fixtures-sign-in-setup', 'Fixed by the server', 'fixtures-viewer', 'fixture-invite-for-sam',
   'Kingfisher Craft Supplies', 'b-trial', 'fake-token-stop', 'Pinecone Lane household',
   'fake-token-busy', 'fake-token-clash', 'fake-token-unreadable', 'fake-token-too-large', 'fake-token-no-answer', 'fake-token-other-account',
-  'HARVEST LANE GROCER 0417', 'Harvest Lane Gr Bayside', 'STHN MOBILE PTY', 'Driftwood Picture Framers'];
+  'HARVEST LANE GROCER 0417', 'Harvest Lane Gr Bayside', 'STHN MOBILE PTY', 'Driftwood Picture Framers', 'Bayside Rewards card'];
 const dist = new URL('../dist/', import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1');
 
 function files(dir) {

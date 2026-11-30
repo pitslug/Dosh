@@ -1,10 +1,12 @@
 import { Fragment } from 'react';
 import type { BudgetCategory, BudgetMonth } from '../../api/types';
 import { comingUp, meterPercent } from '../../budget/layouts';
+import type { EmptyReason } from '../../budget/logic';
 import { cadenceText, dueText, type TextContext } from '../../budget/text';
 import { dayText } from '../../dates';
 import { L } from '../../labels';
 import { formatMoney } from '../../money';
+import { EmptyCategories } from './EmptyCategories';
 import { GroupTwist, type GroupFolding } from './GroupTwist';
 import { PILL } from './ListLayout';
 import type { BudgetView } from './useBudgetView';
@@ -49,8 +51,8 @@ function Tile({ c, view, ctx, selected, onSelect }: { c: BudgetCategory; view: B
 }
 
 /** The Board layout: each group's categories as tiles (brief 9.2). Also the phone layout. `data.groups` has hidden categories taken out. */
-export function BoardLayout({ data, view, ctx, selectedId, onSelect, onManage, shutGroups, onToggleGroup }: GroupFolding & {
-  data: BudgetMonth; view: BudgetView; ctx: TextContext; selectedId: string | null; onSelect: (id: string) => void; onManage: () => void;
+export function BoardLayout({ data, empty, view, ctx, selectedId, onSelect, shutGroups, onToggleGroup }: GroupFolding & {
+  data: BudgetMonth; empty: EmptyReason | null; view: BudgetView; ctx: TextContext; selectedId: string | null; onSelect: (id: string) => void;
 }) {
   const groups = data.groups.filter((g) => g.categories.length > 0);
   return (
@@ -74,10 +76,7 @@ export function BoardLayout({ data, view, ctx, selectedId, onSelect, onManage, s
           </Fragment>
         );
       })}
-      {!groups.length && <p className="emptynote">Nothing to budget yet. Add a group, such as Bills or Living, then the categories money goes to.</p>}
-      <div className="btnrow">
-        <button type="button" className="btn ghost" onClick={onManage}>{groups.length ? 'Edit categories' : 'Add groups and categories'}</button>
-      </div>
+      {empty && <EmptyCategories budgetId={data.budgetId} reason={empty} />}
     </section>
   );
 }

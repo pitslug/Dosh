@@ -1,0 +1,145 @@
+using Budgeting.Api.Accounts;
+using Budgeting.Api.Data;
+using Budgeting.Api.Transactions;
+using Microsoft.EntityFrameworkCore;
+using static Budgeting.Api.Tests.Ingest.ImportKit;
+
+namespace Budgeting.Api.Tests.Accounts;
+
+/// <summary>
+/// The attention count reads only rows that could count (SPEC 4.2), and that narrowing never drops a row the rule
+/// (<see cref="TransactionRules.NeedsAttention"/>) would count. Each test uses a fresh database. All data is invented.
+/// </summary>
+public class AttentionNarrowingTests
+{
+    private static readonly object Loan = new { rateBasisPoints = 600, repaymentCents = 150000, frequency = "monthly", nextDue = "2026-12-01" };
+
+    private static async Task<(Dictionary<Guid, int> Narrowed, Dictionary<Guid, int> Unnarrowed, int NarrowedRows, int AllRows)> CompareAsync(
+        TestHost host, IReadOnlyCollection<Guid> accountIds)
+    {
+        var result = default((Dictionary<Guid, int>, Dictionary<Guid, int>, int, int));
+        await host.WithDbAsync(async db =>
+        {
+            var groups = await db.Set<Account>().ToDictionaryAsync(a => a.Id, a => a.Group);
+            var ids = accountIds.ToList();
+            var narrowed = AccountAttention.Candidates(db, groups, ids);
+            var all = db.Set<Transaction>().Where(t => t.SplitParentId == null && ids.Contains(t.AccountId));
+            result = (await AccountAttention.CountAsync(db, narrowed, groups), await AccountAttention.CountAsync(db, all, groups),
+                await narrowed.CountAsync(), await all.CountAsync());
+        });
+        return result;
+    }
+
+    private static List<KeyValuePair<Guid, int>> Sorted(Dictionary<Guid, int> counts) => counts.Where(kv => kv.Value > 0).OrderBy(kv => kv.Key).ToList();
+
+    [Fact]
+    public async Task The_narrowed_read_counts_exactly_what_the_rule_counts_over_every_row_of_every_kind()
+    {
+        using var host = new TestHost();
+        var api = new TestApi(host.CreateClient());
+        var cashA = await api.CreateAccount("Kind Cash A", openingCents: 100000);
+        var cashB = await api.CreateAccount("Kind Cash B", openingCents: 50000);
+        var cardC = await api.CreateAccount("Kind Card C", group: "credit", openingCents: -20000);
+        var cardD = await api.CreateAccount("Kind Card D", group: "credit");
+        var balancedCard = await api.CreateAccount("Kind Card Balanced", group: "credit", openingCents: -30000);
+        var loan = await api.CreateAccount("Kind Loan", group: "loan", openingCents: -1000000, loan: Loan);
+        var tracking = await api.CreateAccount("Kind Shares", group: "tracking", trackingKind: "investment", openingCents: 100000);
+        var food = await api.NewCategory("Kind Food");
+        var fuel = await api.NewCategory("Kind Fuel");
+        var n = 0;
+        string Id() => $"kind:{++n}";
+
+        // Plain rows on cash and card: categorised or not, approved or waiting; income and splits, approved or waiting.
+        foreach (var account in new[] { cashA, cardC })
+        {
+            foreach (var waiting in new[] { false, true })
+            {
+                await AddAsync(host.Services, Plain(account, Id(), categoryId: food, needsApproval: waiting));
+                await AddAsync(host.Services, Plain(account, Id(), needsApproval: waiting));
+                await AddAsync(host.Services, Plain(account, Id(), -3000, needsApproval: waiting) with
+                {
+                    Splits = [new SplitInput(food, -2000, null), new SplitInput(fuel, -1000, null)],
+                });
+                if (account == cashA) await AddAsync(host.Services, Plain(account, Id(), 5000, needsApproval: waiting) with { IsIncome = true });
+            }
+        }
+        // A starting balance waiting for approval, alongside the approved ones every account above was opened with.
+        await AddAsync(host.Services, Plain(cashB, Id(), 2000, payeeName: null) with { IsStartingBalance = true });
+        // A balancing row on a card.
+        await api.Ok(api.Post($"/api/accounts/{balancedCard}/reconcile", new { bankBalanceCents = -31000, addBalancingTransaction = true }));
+
+        // Transfers between every allowed pairing of groups, both directions, with the far leg approved or waiting;
+        // where the transfer carries a budget effect, with and without a category.
+        var pairs = new[] { (cashA, cashB), (cashA, cardC), (cardC, cardD), (cashA, loan), (cashA, tracking) };
+        foreach (var (x, y) in pairs)
+        {
+            foreach (var (from, to) in new[] { (x, y), (y, x) })
+            {
+                foreach (var waiting in new[] { false, true })
+                {
+                    await AddAsync(host.Services, Transfer(from, Id(), to, Id(), state: TransactionState.Uncleared, otherNeedsApproval: waiting));
+                    if (to == loan || to == tracking || from == loan || from == tracking)
+                        await AddAsync(host.Services, Transfer(from, Id(), to, Id(), categoryId: food, state: TransactionState.Uncleared, otherNeedsApproval: waiting));
+                }
+            }
+        }
+
+        var accounts = new[] { cashA, cashB, cardC, cardD, balancedCard, loan, tracking };
+        var (narrowed, unnarrowed, narrowedRows, allRows) = await CompareAsync(host, accounts);
+
+        Assert.Equal(Sorted(unnarrowed), Sorted(narrowed));
+        Assert.True(Sorted(unnarrowed).Sum(kv => kv.Value) > 10, "the fixture should hold plenty of rows that count");
+        Assert.True(narrowedRows < allRows, $"read {narrowedRows} of {allRows} rows");
+    }
+
+    [Fact]
+    public async Task A_budget_of_categorised_approved_rows_and_transfers_with_no_budget_effect_reads_only_the_row_that_counts()
+    {
+        using var host = new TestHost();
+        var api = new TestApi(host.CreateClient());
+        var cash = await api.CreateAccount("Busy Cash", openingCents: 1000000);
+        var savings = await api.CreateAccount("Busy Savings", openingCents: 500000);
+        var card = await api.CreateAccount("Busy Card", group: "credit", openingCents: -10000);
+        var spending = await api.Spending();
+        for (var i = 1; i <= 20; i++)
+        {
+            await api.CreateTransaction(new { accountId = cash, date = "2026-11-05", amountCents = -100 - i, categoryId = spending, cleared = true });
+            await api.CreateTransaction(new { accountId = card, date = "2026-11-05", amountCents = -100 - i, categoryId = spending, cleared = true });
+        }
+        for (var i = 1; i <= 8; i++)
+        {
+            await AddAsync(host.Services, Transfer(cash, $"busy:s{i}", savings, $"busy:s{i}-in", state: TransactionState.Cleared, otherNeedsApproval: false));
+            await AddAsync(host.Services, Transfer(cash, $"busy:c{i}", card, $"busy:c{i}-in", state: TransactionState.Cleared, otherNeedsApproval: false));
+        }
+        await api.Ingest(cash, new { importId = "busy:waiting", date = "2026-11-10", amountCents = -2500, payeeName = "Busy Shop" });
+
+        var (narrowed, _, narrowedRows, allRows) = await CompareAsync(host, [cash, savings, card]);
+
+        Assert.Equal(1, narrowed.GetValueOrDefault(cash));
+        Assert.True(allRows > 70, $"the budget should hold many rows, not {allRows}");
+        Assert.Equal(1, narrowedRows);
+    }
+
+    [Fact]
+    public async Task Counting_one_account_reads_none_of_another_accounts_rows()
+    {
+        using var host = new TestHost();
+        var api = new TestApi(host.CreateClient());
+        var mine = await api.CreateAccount("Single Cash");
+        var other = await api.CreateAccount("Other Cash");
+        await api.Ingest(mine, new { importId = "single:1", date = "2026-11-10", amountCents = -2500, payeeName = "Single Shop" });
+        await api.Ingest(other,
+            new { importId = "other:1", date = "2026-11-10", amountCents = -2500, payeeName = "Other Shop" },
+            new { importId = "other:2", date = "2026-11-11", amountCents = -2600, payeeName = "Other Shop" });
+
+        await host.WithDbAsync(async db =>
+        {
+            var groups = await db.Set<Account>().ToDictionaryAsync(a => a.Id, a => a.Group);
+            var read = await AccountAttention.Candidates(db, groups, [mine]).Select(t => t.AccountId).ToListAsync();
+            Assert.All(read, id => Assert.Equal(mine, id));
+            var account = await db.Set<Account>().SingleAsync(a => a.Id == mine);
+            Assert.Equal(new[] { mine }, (await AccountAttention.ForAccountsAsync(db, [account])).Keys.ToArray());
+        });
+        Assert.Equal(1, (await api.Account(mine)).GetProperty("attentionCount").GetInt32());
+    }
+}

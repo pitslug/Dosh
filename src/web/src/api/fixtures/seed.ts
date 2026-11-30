@@ -91,7 +91,7 @@ export function seedScheduledItems(): SeedScheduledItem[] {
   ];
 }
 
-export type SeedAccount = Omit<Account, 'budgetId' | 'balanceCents' | 'clearedBalanceCents' | 'hasTransactions'> & { opening?: number; valuation?: number };
+export type SeedAccount = Omit<Account, 'budgetId' | 'balanceCents' | 'clearedBalanceCents' | 'hasTransactions' | 'attentionCount'> & { opening?: number; valuation?: number };
 
 export const SEED_ACCOUNTS: SeedAccount[] = [
   { id: 'everyday', name: 'Everyday', group: 'cash', trackingKind: null, isClosed: false, paymentCategoryId: null, lastReconciledAt: '2026-11-30T17:00:00', loan: null },
@@ -106,7 +106,8 @@ export const SEED_ACCOUNTS: SeedAccount[] = [
   { id: 'oldsave', name: 'Old savings', group: 'cash', trackingKind: null, isClosed: true, paymentCategoryId: null, lastReconciledAt: null, loan: null, opening: 0 },
 ];
 
-export type SeedTransaction = Omit<Transaction, 'runningBalanceCents' | 'budgetId'>;
+/** A stored row. The flags the server works out (needsAttention, needsCategory) are added when it is read; isBalancing marks reconcile's balancing row. */
+export type SeedTransaction = Omit<Transaction, 'runningBalanceCents' | 'budgetId' | 'needsAttention' | 'needsCategory'> & { isBalancing?: boolean };
 
 let n = 0;
 const t = (accountId: string, date: string, payeeName: string | null, amountCents: number, state: TransactionState, over: Partial<SeedTransaction> = {}): SeedTransaction => ({

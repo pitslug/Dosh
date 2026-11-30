@@ -28,6 +28,8 @@ public static class ImportPlanner
     public const string ImportIdPrefix = "ynab:";
     public const string RemovedGroupSourceId = "removed-in-ynab";
     public const string RemovedGroupName = "Removed in YNAB";
+    public const string HiddenGroupSourceId = "hidden-in-ynab";
+    public const string HiddenGroupName = "Hidden in YNAB";
     public const string StartingBalancePayee = "Starting Balance";
     public const long MaxCents = 1_000_000_000_000;
 
@@ -71,6 +73,9 @@ public static class ImportPlanner
         public required int SortOrder { get; init; }
         public required bool Hidden { get; init; }
         public YnabCategory? Y { get; init; }
+
+        /// <summary>Listed only by the run that creates the category, so an unchanged re-run lists nothing.</summary>
+        public ReportItem? Note { get; init; }
     }
 
     private sealed class Want
@@ -124,6 +129,7 @@ public static class ImportPlanner
         private readonly Dictionary<string, Want> _wantsByKey = new(StringComparer.Ordinal);
         private readonly Dictionary<string, Causes> _causes = new(StringComparer.Ordinal);
         private readonly Dictionary<string, int> _trackingNotLanded = new(StringComparer.Ordinal);
+        private readonly List<(YnabCategory Category, YnabCategoryGroup? Group)> _treatedAsUncategorised = [];
 
         // The budget as it stands.
         private readonly Dictionary<string, Transaction> _hereByKey = new(StringComparer.Ordinal);
@@ -150,6 +156,7 @@ public static class ImportPlanner
             foreach (var want in _wants.Where(w => !w.Done).ToList())
                 if (!want.Done) Land(want);
             PlanGone();
+            ListTreatedAsUncategorised();
             PlanAllocations();
             PlanCategories();
             PlanAccounts();
@@ -303,12 +310,20 @@ public static class ImportPlanner
 
         private void CheckCompleteness()
         {
-            foreach (var a in _accts.Values)
+            // The words are the owner's own figures shown to the owner; a stop's message is never logged.
+            foreach (var a in _accts.Values.OrderBy(a => a.Src, StringComparer.Ordinal))
             {
-                var sum = _txs.Where(t => t.AccountId == a.Src).Sum(t => t.Amount!.Value / 10);
-                if (sum != a.BalanceCents)
-                    Stop($"The import was stopped: the transactions of {a.Name} add up to {CentsText.Format(sum)} but its balance is "
-                        + $"{CentsText.Format(a.BalanceCents)}, so the export is incomplete. Nothing was imported.");
+                var rows = _txs.Where(t => t.AccountId == a.Src).ToList();
+                var sum = rows.Sum(t => t.Amount!.Value / 10);
+                if (sum == a.BalanceCents) continue;
+                var waiting = rows.Count(t => t.Approved != true);
+                var instead = a.Y.ClearedBalance is long cleared && cleared / 10 == sum ? "They add up to its cleared balance instead."
+                    : a.Y.UnclearedBalance is long uncleared && uncleared / 10 == sum ? "They add up to its uncleared balance instead."
+                    : "They match neither its cleared nor its uncleared balance.";
+                Stop($"The import was stopped: the transactions of {a.Name} add up to {CentsText.Format(sum)} but its balance in YNAB is "
+                    + $"{CentsText.Format(a.BalanceCents)}, {CentsText.Format(Math.Abs(a.BalanceCents - sum))} apart. "
+                    + $"{waiting} of its transactions {(waiting == 1 ? "is" : "are")} not yet approved. {instead} "
+                    + "So the export looks incomplete. Nothing was imported.");
             }
         }
 
@@ -391,13 +406,28 @@ public static class ImportPlanner
             _ => null,
         };
 
+        /// <summary>Untrusted text cut to letters, digits and spaces and to a length, for a stop's message.</summary>
+        private static string SafeText(string? value, int max)
+        {
+            var kept = new string((value ?? "").Where(ch => char.IsAsciiLetterOrDigit(ch) || ch == ' ').ToArray()).Trim();
+            return kept.Length == 0 ? "no kind given" : kept.Length <= max ? kept : kept[..max] + "…";
+        }
+
         private void MapAccounts()
         {
             var live = Live(x.Accounts, a => a.Deleted).ToList();
             foreach (var y in live)
             {
-                var group = KindOf(y) ?? throw new ImportStoppedException($"The import was stopped: account {y.Name} is of a kind the app does not know.");
+                var known = KindOf(y);
+                // An unknown kind kept off the budget cannot affect the budget, so it comes across as a tracking account.
+                if (known is null && y.OnBudget == true)
+                    Stop($"The import was stopped: the account {y.Name} is of a kind the app does not know ({SafeText(y.Type, 40)}).");
+                var group = known ?? AccountGroup.Tracking;
                 var here = _b.Accounts.FirstOrDefault(a => a.ExternalId == y.Id);
+                if (known is null && here is null)
+                    Item("account-kind-unknown",
+                        $"{Shorten(y.Name!, FieldLimits.Name)} is a kind of account the app does not know and is kept off the budget in YNAB, "
+                        + "so it was brought across as a tracking account.", y.Id);
                 var acct = new Acct
                 {
                     Src = y.Id!,
@@ -455,7 +485,8 @@ public static class ImportPlanner
                     else Item("account-left-open", $"{a.Name} is closed in YNAB but its balance is {CentsText.Format(a.BalanceCents)}, so it was left open.", a.Src);
                 }
                 if (a.Group == AccountGroup.Loan)
-                    Item("loan-without-terms", $"{a.Name} was brought across as a loan with no terms. Enter its rate and repayment.", a.Src);
+                    Item("loan-without-terms", $"{a.Name} was brought across as a loan with no terms. Enter its rate and repayment. "
+                        + "Its repayments came across in the categories YNAB had for them, and the loan's own payment category here starts empty.", a.Src);
 
                 PlannedReconciliation? reconciliation = null;
                 if (!a.IsTracking)
@@ -487,61 +518,123 @@ public static class ImportPlanner
 
         // ---------------------------------------------------------------- categories
 
+        /// <summary>
+        /// The source group that holds card and loan payment categories, matched as data (trimmed, any case); never shown as the app's own words.
+        /// </summary>
+        public const string PaymentGroupName = "Credit Card Payments";
+
+        private static bool SameName(string? a, string? b) => string.Equals(a?.Trim(), b?.Trim(), StringComparison.OrdinalIgnoreCase);
+
+        /// <summary>
+        /// SPEC 4.11, "Groups and categories". A group's own-use flag is set on every group in real exports and is never read.
+        /// Among categories whose own flag is set: the uncategorised one by name (optional), and the inflow one as the one that
+        /// remains. A payment category sits in the payment group and is named as exactly one card or loan. Every other category
+        /// is ordinary and always comes across, in its own group, hidden as the source has it.
+        /// </summary>
         private void MapCategories()
         {
-            var groups = Live(x.CategoryGroups, g => g.Deleted).ToDictionary(g => g.Id!, StringComparer.Ordinal);
-            var groupOrder = 0;
+            var groupList = Live(x.CategoryGroups, g => g.Deleted).ToList();
+            var groups = groupList.ToDictionary(g => g.Id!, StringComparer.Ordinal);
             var groupBase = (_b.Groups.Count == 0 ? -1 : _b.Groups.Max(g => g.SortOrder)) + 1;
             var groupIndex = new Dictionary<string, int>(StringComparer.Ordinal);
-            foreach (var g in groups.Values.Where(g => g.Internal != true)) groupIndex[g.Id!] = groupOrder++;
+            foreach (var g in groupList) groupIndex[g.Id!] = groupIndex.Count;
+            YnabCategoryGroup? GroupOf(YnabCategory c) => c.CategoryGroupId is null ? null : groups.GetValueOrDefault(c.CategoryGroupId);
 
-            if (Live(x.Transactions, t => t.Deleted).Any()
-                && !Live(x.Categories, c => c.Deleted).Any(c => c.Internal == true || (c.CategoryGroupId is string gid && groups.GetValueOrDefault(gid)?.Internal == true)))
-                Stop("The import was stopped: the export marks none of its categories as system categories, so income and card payments cannot be told apart.");
+            var live = Live(x.Categories, c => c.Deleted).ToList();
+            var hasTransactions = Live(x.Transactions, t => t.Deleted).Any();
+
+            // The source's own categories: the uncategorised one by name, the inflow one as what remains. A payment category is
+            // recognised by its group and name whatever its flag, so it never counts among them.
+            bool IsPayment(YnabCategory c) => GroupOf(c) is { } g && SameName(g.Name, PaymentGroupName)
+                && _accts.Values.Any(a => a.Group is AccountGroup.Credit or AccountGroup.Loan && SameName(a.Y.Name, c.Name));
+            var own = live.Where(c => c.Internal == true && !IsPayment(c)).ToList();
+            var uncategorised = own.Where(c => UncategorisedNames.Any(n => SameName(n, c.Name))).ToList();
+            var rest = own.Except(uncategorised).ToList();
+            YnabCategory? inflow = null;
+            if (rest.Count == 1) inflow = rest[0];
+            else if (rest.Count > 1)
+            {
+                var named = rest.Where(c => InflowNames.Any(n => SameName(n, c.Name))).ToList();
+                if (named.Count == 1) inflow = named[0];
+                else
+                    Stop($"The import was stopped: YNAB marks more than one category as its own ({string.Join("; ", rest.Select(c => Facts(c, GroupOf(c))))}), "
+                        + "so the category it uses for income cannot be told apart. Nothing was imported.");
+            }
+            if (inflow is null && hasTransactions)
+                Stop("The import was stopped: the category YNAB uses for income could not be found, so income cannot be told from spending. Nothing was imported.");
+            foreach (var c in uncategorised) _catMap[c.Id!] = new CatMap(MapKind.None, null);
+            if (inflow is not null) _catMap[inflow.Id!] = new CatMap(MapKind.Income, null);
+            // Any other self-flagged category is the source's own and of unknown purpose: treated as uncategorised, not created.
+            foreach (var c in rest.Where(c => c != inflow).OrderBy(c => c.Id, StringComparer.Ordinal))
+            {
+                _catMap[c.Id!] = new CatMap(MapKind.None, null);
+                _treatedAsUncategorised.Add((c, GroupOf(c)));
+            }
 
             var orderInGroup = new Dictionary<string, int>(StringComparer.Ordinal);
-            foreach (var c in Live(x.Categories, c => c.Deleted))
+            var pairings = new List<(YnabCategory Category, Acct Account)>();
+            foreach (var c in live)
             {
-                var g = c.CategoryGroupId is null ? null : groups.GetValueOrDefault(c.CategoryGroupId);
-                if (c.Internal == true || g?.Internal == true)
+                if (_catMap.ContainsKey(c.Id!)) continue;
+                var g = GroupOf(c);
+                ReportItem? note = null;
+                if (g is not null && SameName(g.Name, PaymentGroupName))
                 {
-                    _catMap[c.Id!] = MapInternal(c);
-                    continue;
+                    if (PaymentAccountFor(c, g) is { } account)
+                    {
+                        _catMap[c.Id!] = account.PaymentRef is { } pay
+                            ? new CatMap(MapKind.Category, pay)
+                            : throw new ImportStoppedException(
+                                $"The import was stopped: the payment category {Facts(c, g)} matches the account {account.Name}, which has no payment category here.");
+                        pairings.Add((c, account));
+                        continue;
+                    }
+                    note = new ReportItem("account-payment-category-without-account",
+                        $"The category {c.Name?.Trim()} in the group {g.Name} matched no card or loan by name, so it was brought across as an ordinary category. "
+                        + "Its card may have been closed or deleted in YNAB.", c.Id);
                 }
 
+                // Every other category is an ordinary one, whatever its flags.
                 var here = _b.Categories.FirstOrDefault(e => e.ExternalId == c.Id);
                 if (here is not null)
                 {
                     _catMap[c.Id!] = new CatMap(MapKind.Category, CategoryRef.Existing(here.Id));
                     continue;
                 }
-
-                var groupRef = g is null ? RemovedGroup() : GroupFor(g, groupBase + groupIndex[g.Id!]);
-                var key = groupRef.Key;
-                var order = orderInGroup.TryGetValue(key, out var n) ? n : BaseOrderIn(groupRef);
-                orderInGroup[key] = order + 1;
+                var groupRef = g is not null ? GroupFor(g, groupBase + groupIndex[g.Id!])
+                    : c.Hidden == true ? SyntheticGroup(HiddenGroupSourceId, HiddenGroupName, 1)
+                    : SyntheticGroup(RemovedGroupSourceId, RemovedGroupName, 0);
+                if (g is null && c.Hidden != true)
+                    note = new ReportItem("category-group-gone",
+                        $"The group of {c.Name?.Trim()} is gone in YNAB, so it was brought across hidden in the group {RemovedGroupName}.", c.Id);
+                var order = orderInGroup.TryGetValue(groupRef.Key, out var n) ? n : BaseOrderIn(groupRef);
+                orderInGroup[groupRef.Key] = order + 1;
                 AddNewCategory(new NewCat
                 {
                     Src = c.Id!,
                     Group = groupRef,
                     Name = Cut(c.Name!, FieldLimits.Name, "category name", c.Id),
                     SortOrder = order,
+                    // A category whose group is gone is hidden, as a removed one always was.
                     Hidden = c.Hidden == true || g?.Hidden == true || g is null,
                     Y = c,
+                    Note = note,
                 });
             }
+            ListPayments(pairings);
 
             // A category id that transactions use but the export does not list becomes a hidden "Removed category".
-            var used = Live(x.Transactions, t => t.Deleted).Select(t => t.CategoryId)
+            var listed = live.Select(c => c.Id!).ToHashSet(StringComparer.Ordinal);
+            var missing = Live(x.Transactions, t => t.Deleted).Select(t => t.CategoryId)
                 .Concat(Live(x.Subtransactions, t => t.Deleted).Select(t => t.CategoryId))
                 .OfType<string>()
-                .Where(id => !_catMap.ContainsKey(id))
+                .Where(id => !_catMap.ContainsKey(id) && !listed.Contains(id))
                 .Distinct(StringComparer.Ordinal)
                 .Order(StringComparer.Ordinal)
                 .ToList();
             var removedHere = _b.Groups.FirstOrDefault(g => g.ExternalId == RemovedGroupSourceId);
             var number = removedHere is null ? 0 : _b.Categories.Count(c => c.GroupId == removedHere.Id);
-            foreach (var id in used)
+            foreach (var id in missing)
             {
                 var here = _b.Categories.FirstOrDefault(e => e.ExternalId == id);
                 if (here is not null)
@@ -549,7 +642,7 @@ public static class ImportPlanner
                     _catMap[id] = new CatMap(MapKind.Category, CategoryRef.Existing(here.Id));
                     continue;
                 }
-                var groupRef = RemovedGroup();
+                var groupRef = SyntheticGroup(RemovedGroupSourceId, RemovedGroupName, 0);
                 var order = orderInGroup.TryGetValue(groupRef.Key, out var n) ? n : BaseOrderIn(groupRef);
                 orderInGroup[groupRef.Key] = order + 1;
                 number++;
@@ -562,6 +655,49 @@ public static class ImportPlanner
                     Hidden = true,
                 });
             }
+        }
+
+        /// <summary>
+        /// The card or loan a category in the payment group pays: the one account of its name (trimmed, any case), or, when
+        /// several share the name, the only one of them open in the source. Several open ones stop the plan.
+        /// </summary>
+        private Acct? PaymentAccountFor(YnabCategory c, YnabCategoryGroup g)
+        {
+            var matches = _accts.Values.Where(a => a.Group is AccountGroup.Credit or AccountGroup.Loan && SameName(a.Y.Name, c.Name))
+                .OrderBy(a => a.Src, StringComparer.Ordinal).ToList();
+            if (matches.Count <= 1) return matches.FirstOrDefault();
+            var open = matches.Where(a => a.Y.Closed != true).ToList();
+            if (open.Count == 1)
+            {
+                if (open[0].Here is null)
+                    Item("account-payment-category-open-one-taken",
+                        $"The category {c.Name?.Trim()} in the group {g.Name} is named like {matches.Count} accounts. It was taken as the payment category "
+                        + $"for {open[0].Name}, the only one of them still open in YNAB.", c.Id);
+                return open[0];
+            }
+            Stop($"The import was stopped: the payment category {Facts(c, g)} matches more than one account by name "
+                + $"({matches.Count} accounts named {matches[0].Name}, {open.Count} of them open), so it cannot be told apart.");
+            return null;
+        }
+
+        /// <summary>Said once, by the run that creates the accounts: every pairing made, and every card nothing matched.</summary>
+        private void ListPayments(List<(YnabCategory Category, Acct Account)> pairings)
+        {
+            var created = pairings.Where(p => p.Account.Here is null).OrderBy(p => p.Category.Id, StringComparer.Ordinal).ToList();
+            if (created.Count > 0)
+            {
+                static string For(Acct a) => $"the {(a.Group == AccountGroup.Loan ? "loan" : "card")} {a.Name}";
+                Item("account-payment-category-matched",
+                    created.Count == 1
+                        ? $"The category {created[0].Category.Name?.Trim()} in YNAB was taken as the payment category for {For(created[0].Account)}."
+                        : "These categories in YNAB were taken as payment categories: "
+                            + string.Join("; ", created.Select(p => $"{p.Category.Name?.Trim()} for {For(p.Account)}")) + ".",
+                    string.Join(",", created.Select(p => p.Category.Id)));
+            }
+            var paired = pairings.Select(p => p.Account.Src).ToHashSet(StringComparer.Ordinal);
+            foreach (var a in _accts.Values.Where(a => a.Here is null && a.Group == AccountGroup.Credit && !paired.Contains(a.Src)).OrderBy(a => a.Src, StringComparer.Ordinal))
+                Item("account-payment-category-unmatched",
+                    $"No category in YNAB matched the card {a.Name} by name, so its payment category here starts with no allocations.", a.Src);
         }
 
         private void AddNewCategory(NewCat cat)
@@ -582,16 +718,17 @@ public static class ImportPlanner
             return new GroupRef(null, g.Id);
         }
 
-        private GroupRef RemovedGroup()
+        /// <summary>A group the import makes up ("Removed in YNAB", "Hidden in YNAB"), with a fixed source id so a re-run finds it.</summary>
+        private GroupRef SyntheticGroup(string sourceId, string name, int offset)
         {
-            var here = _b.Groups.FirstOrDefault(e => e.ExternalId == RemovedGroupSourceId);
+            var here = _b.Groups.FirstOrDefault(e => e.ExternalId == sourceId);
             if (here is not null) return new GroupRef(here.Id, null);
-            if (!_newGroups.ContainsKey(RemovedGroupSourceId))
+            if (!_newGroups.ContainsKey(sourceId))
             {
-                var order = (_b.Groups.Count == 0 ? -1 : _b.Groups.Max(g => g.SortOrder)) + 1 + (x.CategoryGroups?.Count ?? 0);
-                _newGroups[RemovedGroupSourceId] = new PlannedGroup(RemovedGroupSourceId, RemovedGroupName, order);
+                var order = (_b.Groups.Count == 0 ? -1 : _b.Groups.Max(g => g.SortOrder)) + 1 + (x.CategoryGroups?.Count ?? 0) + offset;
+                _newGroups[sourceId] = new PlannedGroup(sourceId, name, order);
             }
-            return new GroupRef(null, RemovedGroupSourceId);
+            return new GroupRef(null, sourceId);
         }
 
         private int BaseOrderIn(GroupRef group)
@@ -601,27 +738,12 @@ public static class ImportPlanner
             return inGroup.Count == 0 ? 0 : inGroup.Max(c => c.SortOrder) + 1;
         }
 
-        /// <summary>
-        /// Internal categories are mapped, not created: a card's or loan's payment category by an exact name match with
-        /// exactly one such account, the inflow category as income, the uncategorised one as no category. Anything else stops.
-        /// </summary>
-        private CatMap MapInternal(YnabCategory c)
+        /// <summary>A category as a stop names it: its name, its group, whether the source marks it as its own, and whether it is hidden.</summary>
+        private static string Facts(YnabCategory c, YnabCategoryGroup? g)
         {
-            var name = c.Name ?? "";
-            foreach (var group in new[] { AccountGroup.Credit, AccountGroup.Loan })
-            {
-                var matches = _accts.Values.Where(a => a.Group == group && a.Y.Name == name).ToList();
-                if (matches.Count > 1)
-                    Stop($"The import was stopped: the payment category {name} matches more than one account by name, so it cannot be told apart.");
-                if (matches.Count == 1)
-                    return matches[0].PaymentRef is { } pay
-                        ? new CatMap(MapKind.Category, pay)
-                        : throw new ImportStoppedException($"The import was stopped: {matches[0].Name} has no payment category here.");
-            }
-            if (InflowNames.Contains(name, StringComparer.Ordinal)) return new CatMap(MapKind.Income, null);
-            if (UncategorisedNames.Contains(name, StringComparer.Ordinal)) return new CatMap(MapKind.None, null);
-            Stop($"The import was stopped: the system category {name} could not be matched to anything here.");
-            return null!;
+            var where = g is null ? "in no group the export lists" : $"in the group {g.Name}";
+            var marked = c.Internal == true ? "marks" : "does not mark";
+            return $"{c.Name} ({where}; YNAB {marked} the category as its own; the category is {(c.Hidden == true ? "hidden" : "not hidden")})";
         }
 
         private (CategoryRef? Ref, bool Income) MapCategory(string? id)
@@ -659,6 +781,7 @@ public static class ImportPlanner
                 PlannedNeed? need = null;
                 if (cat.Y is { } y) need = NeedFor(y, cat.Name);
                 _plan.Categories.Add(new PlannedCategory(cat.Src, cat.Group, cat.Name, cat.SortOrder, cat.Hidden, need));
+                if (cat.Note is { } note) _plan.Items.Add(note);
             }
             foreach (var g in _newGroups.Values.Where(g => groupsNeeded.Contains(g.SourceId)).OrderBy(g => g.SourceId, StringComparer.Ordinal))
                 _plan.Groups.Add(g);
@@ -1347,6 +1470,33 @@ public static class ImportPlanner
             }
         }
 
+        /// <summary>
+        /// A self-flagged category treated as uncategorised is said on the first import, and on a later run only when a row
+        /// it names is written, so an unchanged re-run lists nothing.
+        /// </summary>
+        private void ListTreatedAsUncategorised()
+        {
+            if (_treatedAsUncategorised.Count == 0) return;
+            // Every planned row's import id carries the prefix today; the filter keeps a row from elsewhere from ever breaking this.
+            var written = WrittenRows().SelectMany(r => new[] { r.ImportId, r.Transfer?.ImportId }).OfType<string>()
+                .Where(id => id.StartsWith(ImportIdPrefix, StringComparison.Ordinal))
+                .Select(id => id[ImportIdPrefix.Length..]).ToHashSet(StringComparer.Ordinal);
+            foreach (var (c, g) in _treatedAsUncategorised)
+            {
+                var used = _txs.Any(t => written.Contains(t.Id!)
+                    && (t.CategoryId == c.Id || (_subsOf.TryGetValue(t.Id!, out var subs) && subs.Any(sub => sub.CategoryId == c.Id))));
+                if (!_first && !used) continue;
+                var where = g is null ? "" : $", in the group {g.Name},";
+                // Its allocations have nowhere to go, so Unallocated here ends higher than in YNAB by their total: say it.
+                var allocated = Live(x.Months, m => m.Deleted).SelectMany(m => Live(m.Categories, k => k.Deleted))
+                    .Where(k => k.Id == c.Id).Sum(k => (k.Budgeted ?? 0) / 10);
+                var dropped = allocated == 0 ? "" : $" Its allocations, {CentsText.Format(allocated)} in all, were not brought across.";
+                Item("category-treated-as-uncategorised",
+                    $"YNAB marks {c.Name?.Trim()}{where} as one of its own categories. It was treated as uncategorised: its transactions wait here to be given a category.{dropped}",
+                    c.Id);
+            }
+        }
+
         private IEnumerable<PlannedRow> WrittenRows()
         {
             foreach (var c in _plan.Creates) yield return c.Row;
@@ -1363,7 +1513,10 @@ public static class ImportPlanner
         {
             if (!_first && !o.ReplaceAllocations) return;
 
+            // Two source categories can be one category here (both match a card by name, or both are already one category):
+            // their allocations are added together, month by month, never one written over the other.
             var wanted = new Dictionary<(int Month, string Key), (CategoryRef Ref, long Cents)>();
+            var sources = new Dictionary<(int Month, string Key), SortedSet<string>>();
             foreach (var m in Live(x.Months, m => m.Deleted))
             {
                 var month = YearMonth.From(Date(m.Month, "a month")).Key;
@@ -1378,9 +1531,18 @@ public static class ImportPlanner
                             $"An allocation of {CentsText.Format(cents)} in {YearMonth.FromKey(month)} was not brought across: its category holds line items here.", c.Id);
                         continue;
                     }
-                    wanted[(month, map.Ref.Key)] = (map.Ref, cents);
+                    var key = (month, map.Ref.Key);
+                    // Each part is within the bound (checked with the export), so the running sum cannot overflow; the bound is
+                    // held to the final sum below.
+                    wanted[key] = (map.Ref, (wanted.TryGetValue(key, out var so) ? so.Cents : 0) + cents);
+                    if (!sources.TryGetValue(key, out var set)) sources[key] = set = new SortedSet<string>(StringComparer.Ordinal);
+                    set.Add(c.Id!);
                 }
             }
+            // Parts that add up to zero write an explicit zero allocation, which is harmless and keeps the rule simple.
+            foreach (var ((month, _), (r, cents)) in wanted.OrderBy(w => w.Key.Month).ThenBy(w => w.Key.Key, StringComparer.Ordinal))
+                if (cents > MaxCents || cents < -MaxCents)
+                    Stop($"The import was stopped: the allocations for {TargetName(r)} in {YearMonth.FromKey(month)} add up to more than the largest amount the app can hold.");
 
             if (!_first)
             {
@@ -1397,7 +1559,36 @@ public static class ImportPlanner
             }
             foreach (var ((month, _), (r, cents)) in wanted.OrderBy(w => w.Key.Month).ThenBy(w => w.Key.Key, StringComparer.Ordinal))
                 _plan.AllocationSets.Add(new PlannedAllocation(month, r, cents));
+
+            // Listed once per category here, by the run that writes a combined allocation; an unchanged re-run writes none.
+            var combined = wanted.Keys.Where(k => sources[k].Count > 1)
+                .GroupBy(k => k.Key, StringComparer.Ordinal)
+                .OrderBy(g => g.Key, StringComparer.Ordinal);
+            foreach (var target in combined)
+            {
+                var ids = target.SelectMany(k => sources[k]).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToList();
+                var names = ids.Select(SourceCategoryWords).ToList();
+                var list = names.Count == 2 ? $"{names[0]} and {names[1]}" : string.Join(", ", names[..^1]) + " and " + names[^1];
+                Item("allocation-categories-combined",
+                    $"The allocations of {list} were added together, month by month: {(names.Count == 2 ? "both" : "all")} are {TargetName(wanted[target.First()].Ref)} here.",
+                    string.Join(",", ids));
+            }
         }
+
+        /// <summary>A source category in plain words: its name and its group.</summary>
+        private string SourceCategoryWords(string id)
+        {
+            var c = Live(x.Categories, c => c.Deleted).FirstOrDefault(c => c.Id == id);
+            if (c is null) return "a category the export does not list";
+            var g = Live(x.CategoryGroups, g => g.Deleted).FirstOrDefault(g => g.Id == c.CategoryGroupId);
+            return g is null ? $"{c.Name} in no group the export lists" : $"{c.Name} in the group {g.Name}";
+        }
+
+        /// <summary>The name of a category here, or of one the plan creates.</summary>
+        private string TargetName(CategoryRef r) =>
+            r.Id is Guid id ? _b.Categories.First(c => c.Id == id).Name
+            : r.SourceId is string src ? _newCats[src].Name
+            : _accts[r.PaymentOfAccount!].Name;
 
         // ---------------------------------------------------------------- listed only
 
@@ -1532,13 +1723,19 @@ public static class ImportPlanner
                 Item("unallocated-below-zero", $"In {month.Month}, more was allocated than there was money: Unallocated ends at {CentsText.Format(month.Unallocated.Cents)}.", null);
 
             var now = result.Month(current);
-            foreach (var c in Live(x.Categories, c => c.Deleted).OrderBy(c => c.Name, StringComparer.Ordinal))
+            // One line per category here: several source categories that are one category here are compared as their sum.
+            var sourceBalances = new Dictionary<Guid, long>();
+            foreach (var c in Live(x.Categories, c => c.Deleted))
             {
                 if (!_catMap.TryGetValue(c.Id!, out var map) || map.Kind != MapKind.Category || c.Balance is not long balance) continue;
                 var id = MemOf(map.Ref!);
                 if (!categories.Any(k => k.Id == id)) continue;
+                sourceBalances[id] = sourceBalances.GetValueOrDefault(id) + balance / 10;
+            }
+            foreach (var (id, source) in sourceBalances.Select(p => (p.Key, p.Value)).OrderBy(p => categories.First(k => k.Id == p.Key).Name, StringComparer.Ordinal).ThenBy(p => p.Key))
+            {
                 var here = now.Categories.FirstOrDefault(r => r.CategoryId == id)?.Available.Cents ?? 0;
-                if (here != balance / 10) _plan.Available.Add(new AvailableLine(categories.First(k => k.Id == id).Name, here, balance / 10));
+                if (here != source) _plan.Available.Add(new AvailableLine(categories.First(k => k.Id == id).Name, here, source));
             }
         }
 

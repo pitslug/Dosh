@@ -16,6 +16,9 @@ export const L = {
   category: 'Category',
   uncategorised: 'Uncategorised',
   pay: 'Pay',
+  /** The Budget settings section, and its budget menu item, that holds the pays. One entry is still a pay. */
+  income: 'Income',
+  payees: 'Payees',
   lineItem: 'Line item',
   group: 'Group',
 
@@ -48,6 +51,11 @@ export const LAYOUT_LABEL = { list: 'List', runway: 'Runway', board: 'Board' } a
 export const SCALE_LABEL = { week: 'Week', fortnight: 'Fortnight', month: 'Month', year: 'Year' } as const;
 
 export const STATUS_TEXT = { covered: 'Covered', short: 'Short this month', overspent: 'Overspent' } as const;
+
+/** The side panel's dot: an account's transactions waiting for approval or a category (the server's attentionCount). */
+export const attentionText = (count: number): string => `${count} transaction${count === 1 ? '' : 's'} to approve or categorise`;
+/** The same dot on a collapsed group heading, which says no number: the client adds up no counts. */
+export const GROUP_ATTENTION_TEXT = 'Holds transactions to approve or categorise';
 
 export const STATE_TEXT = {
   uncleared: 'Entered, not at the bank yet',
@@ -96,7 +104,10 @@ export const IMPORT_ITEM_GROUPS: readonly { title: string; takes: (code: string)
   { title: 'Needed to set by hand', takes: (c) => c === 'needed-not-brought' },
   { title: 'Possible bills and pays', takes: (c) => c === 'possible-bill-or-pay' },
   { title: 'Accounts to check', takes: (c) => /^(account|tracking|row-account)-/.test(c) || c === 'loan-without-terms' },
-  { title: 'Categories and allocations', takes: (c) => c === 'category-not-created' || c === 'allocation-on-category-with-items' || c === 'unallocated-below-zero' },
+  {
+    title: 'Categories and allocations',
+    takes: (c) => c === 'category-not-created' || c === 'allocation-on-category-with-items' || c === 'allocation-categories-combined' || c === 'unallocated-below-zero',
+  },
   { title: 'Other things to know', takes: () => true },
 ];
 

@@ -44,6 +44,22 @@ public sealed class TransactionQueries(AppDbContext db, ExpectedOccurrences expe
         var ordered = RegisterOrder.Sort(rows.Where(t => t.SplitParentId is null));
         var running = RegisterOrder.RunningBalances(ordered);
 
+        // What the category rule needs, read once for the whole register: every account's group, and the other leg
+        // of each transfer on this account (its category or income counts for a leg with a budget effect).
+        var groups = await db.Set<Account>().ToDictionaryAsync(a => a.Id, a => a.Group);
+        var pairIds = ordered.Where(t => t.TransferPairId is not null).Select(t => t.TransferPairId!.Value).Distinct().ToList();
+        var otherLegs = pairIds.Count == 0
+            ? new Dictionary<Guid, Transaction>()
+            : (await db.Set<Transaction>().AsNoTracking().Where(t => t.AccountId != accountId && t.TransferPairId != null && pairIds.Contains(t.TransferPairId.Value)).ToListAsync())
+                .GroupBy(t => t.TransferPairId!.Value).ToDictionary(g => g.Key, g => g.First());
+        StoredCategoryFacts Facts(Transaction t)
+        {
+            var other = t.TransferPairId is Guid pairId ? otherLegs.GetValueOrDefault(pairId) : null;
+            return new StoredCategoryFacts(
+                t.CategoryId, t.IsIncome, linesByParent[t.Id].Any(), TransactionRules.MayBeUncategorised(t), groups[t.AccountId],
+                t.TransferAccountId is Guid otherId && groups.TryGetValue(otherId, out var otherGroup) ? otherGroup : null, other?.CategoryId, other?.IsIncome ?? false);
+        }
+
         // Household-sized lists: loading every name is simpler and cheaper than one query per row.
         var payeeNames = await db.Set<Payee>().ToDictionaryAsync(p => p.Id, p => p.Name);
         var categoryNames = await db.Set<Category>().ToDictionaryAsync(c => c.Id, c => c.Name);
@@ -56,7 +72,7 @@ public sealed class TransactionQueries(AppDbContext db, ExpectedOccurrences expe
 
         return ordered.Select((t, i) => new TransactionView(
             t.Id, t.BudgetId, t.AccountId, t.Date, t.AmountCents, t.PayeeId, PayeeName(t.PayeeId), t.CategoryId, CategoryName(t.CategoryId),
-            t.Memo, t.State, t.NeedsApproval, t.IsIncome, t.IsStartingBalance, t.TransferAccountId,
+            t.Memo, t.State, t.NeedsApproval, TransactionRules.NeedsAttention(t.NeedsApproval, Facts(t)), TransactionRules.NeedsCategory(Facts(t)), t.IsIncome, t.IsStartingBalance, t.TransferAccountId,
             linesByParent[t.Id].OrderBy(l => l.CreatedAt).ThenBy(l => l.Id).Select(l => new SplitView(l.Id, l.CategoryId, CategoryName(l.CategoryId), l.AmountCents, l.Memo)).ToList(),
             running[i], t.ScheduledItemId, t.ScheduledDate, ExpectedAmount(t))).ToList();
     }

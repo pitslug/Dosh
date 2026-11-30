@@ -1,3 +1,4 @@
+import { Wordmark } from '../ui/Wordmark';
 import { useEffect, useLayoutEffect, useState, type FormEvent } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { useQueryClient } from '@tanstack/react-query';
@@ -187,7 +188,7 @@ function JoinCard() {
   return (
     <div>
       <form className="card" onSubmit={submit} noValidate aria-busy={busy}>
-        <div className="wordmark">{appName}</div>
+        <div className="wordmark"><Wordmark name={appName} /></div>
         {body}
       </form>
     </div>

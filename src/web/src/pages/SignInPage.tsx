@@ -1,3 +1,4 @@
+import { Wordmark } from '../ui/Wordmark';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { useQueryClient } from '@tanstack/react-query';
@@ -87,7 +88,7 @@ export function SignInPage() {
   return (
     <div>
       <form className="card" ref={formRef} onSubmit={submit} noValidate>
-        <div className="wordmark">{config.appName}</div>
+        <div className="wordmark"><Wordmark name={config.appName} /></div>
         {setup ? (
           <>
             <p>Welcome. Nobody has an account here yet, so create the first one. It will be the administrator.</p>

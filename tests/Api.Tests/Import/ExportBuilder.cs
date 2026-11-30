@@ -48,6 +48,12 @@ public sealed class ExportBuilder
     /// <summary>Sets an account's balance in cents, to make the export disagree with its rows.</summary>
     public void Balance(string accountId, long cents) => _balanceOverride[accountId] = cents * 10;
 
+    private readonly Dictionary<string, (long? Cleared, long? Uncleared)> _partsOverride = new();
+
+    /// <summary>Sets an account's cleared and uncleared balances in cents.</summary>
+    public void BalanceParts(string accountId, long? clearedCents, long? unclearedCents) =>
+        _partsOverride[accountId] = (clearedCents * 10, unclearedCents * 10);
+
     public string Payee(string name)
     {
         var found = Payees.FirstOrDefault(p => p.Name == name && p.TransferAccountId is null);
@@ -57,9 +63,9 @@ public sealed class ExportBuilder
         return id;
     }
 
-    public string Group(string name, bool isInternal = false, bool hidden = false)
+    public string Group(string name, bool isInternal = false, bool hidden = false, string? id = null)
     {
-        var id = NextId("grp");
+        id ??= NextId("grp");
         Groups.Add(new YnabCategoryGroup { Id = id, Name = name, Internal = isInternal, Hidden = hidden, Deleted = false });
         return id;
     }
@@ -211,6 +217,8 @@ public sealed class ExportBuilder
             Id = a.Id, Name = a.Name, Type = a.Type, OnBudget = a.OnBudget, Closed = a.Closed, LastReconciledAt = a.LastReconciledAt, Deleted = a.Deleted,
             Balance = _balanceOverride.TryGetValue(a.Id!, out var b) ? b
                 : Transactions.Where(t => t.AccountId == a.Id && t.Deleted != true).Sum(t => t.Amount ?? 0),
+            ClearedBalance = _partsOverride.TryGetValue(a.Id!, out var p) ? p.Cleared : null,
+            UnclearedBalance = _partsOverride.TryGetValue(a.Id!, out var q) ? q.Uncleared : null,
         }).ToList(),
         Payees = Payees.ToList(),
         CategoryGroups = Groups.ToList(),

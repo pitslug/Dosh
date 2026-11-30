@@ -4,7 +4,7 @@ import type { IsoMonth } from '../../api/types';
 import { today } from '../../clock';
 import { parseMonthParam, toIsoMonth } from '../../dates';
 import { effectiveLayout } from '../../budget/layouts';
-import { findCategory, leaves, visibleGroups } from '../../budget/logic';
+import { emptyReason, findCategory, leaves, visibleGroups } from '../../budget/logic';
 import { writeTarget } from '../../budget/target';
 import type { TextContext } from '../../budget/text';
 import { useAccounts, useBudget, useScheduledItems } from '../../queries';
@@ -17,13 +17,13 @@ import { ListLayout } from './ListLayout';
 import { BoardLayout, ComingUp } from './BoardLayout';
 import { RunwayLayout } from './RunwayLayout';
 import { ExplainPanel } from './ExplainPanel';
-import { CategoryManager } from './CategoryManager';
 import { NeedDialog } from './NeedDialog';
 import { useAllocate } from './useAllocate';
 import { useBudgetView } from './useBudgetView';
 import { useCollapsedGroups } from './useCollapsedGroups';
 
-type Open = { kind: 'categories' } | { kind: 'need'; categoryId: string } | null;
+/** The window open over the page. Categories are edited in Budget settings, not here. */
+type Open = { kind: 'need'; categoryId: string } | null;
 
 export function BudgetPage() {
   // The budget in the address decides what is read; writes go to `data.budgetId`, the budget whose figures are shown.
@@ -50,6 +50,8 @@ export function BudgetPage() {
   // Every write goes to the month on screen, and none while another month is loading behind it.
   const target = writeTarget(data, budget.isPlaceholderData);
   const allocate = useAllocate(target);
+  // Why nothing shows, if nothing does: from every group and category, hidden ones included.
+  const empty = useMemo(() => (data ? emptyReason(data.groups) : null), [data]);
   const shown = useMemo(() => (data ? { ...data, groups: visibleGroups(data.groups) } : undefined), [data]);
   const ctx: TextContext | null = useMemo(() => data ? {
     month: data.month, weeksInMonth: data.weeksInMonth, weekCountWeekday: data.weekCountWeekday,
@@ -64,7 +66,6 @@ export function BudgetPage() {
   const selectedCat = selectedId ? findCategory(shown.groups, selectedId) : undefined;
   const toggle = (id: string) => setCollapsed((s) => { const n = new Set(s); if (n.has(id)) n.delete(id); else n.add(id); return n; });
   const needCategory = open?.kind === 'need' && data ? findCategory(data.groups, open.categoryId) : undefined;
-  const manage = () => setOpen({ kind: 'categories' });
 
   return (
     <div className="col">
@@ -73,15 +74,15 @@ export function BudgetPage() {
       {layout === 'board' && <ComingUp data={shown} today={today()} />}
       <div className="inner">
         {layout === 'list' && (
-          <ListLayout data={shown} view={view} ctx={ctx} selectedId={selectedId} onSelect={setSelected}
-            collapsed={collapsed} onToggle={toggle} allocate={allocate} onManage={manage} shutGroups={shutGroups} onToggleGroup={onToggleGroup} />
+          <ListLayout data={shown} empty={empty} view={view} ctx={ctx} selectedId={selectedId} onSelect={setSelected}
+            collapsed={collapsed} onToggle={toggle} allocate={allocate} shutGroups={shutGroups} onToggleGroup={onToggleGroup} />
         )}
         {layout === 'runway' && (
-          <RunwayLayout data={shown} view={view} today={today()} selectedId={selectedId} onSelect={setSelected} collapsed={collapsed} onToggle={toggle}
+          <RunwayLayout data={shown} empty={empty} view={view} today={today()} selectedId={selectedId} onSelect={setSelected} collapsed={collapsed} onToggle={toggle}
             shutGroups={shutGroups} onToggleGroup={onToggleGroup} />
         )}
         {layout === 'board' && (
-          <BoardLayout data={shown} view={view} ctx={ctx} selectedId={selectedId} onSelect={setSelected} onManage={manage}
+          <BoardLayout data={shown} empty={empty} view={view} ctx={ctx} selectedId={selectedId} onSelect={setSelected}
             shutGroups={shutGroups} onToggleGroup={onToggleGroup} />
         )}
         {selectedCat && (
@@ -89,7 +90,6 @@ export function BudgetPage() {
             onEditNeed={() => setOpen({ kind: 'need', categoryId: selectedCat.id })} />
         )}
       </div>
-      {open?.kind === 'categories' && <CategoryManager budgetId={shown.budgetId} onClose={() => setOpen(null)} />}
       {needCategory && <NeedDialog budgetId={shown.budgetId} category={needCategory} onClose={() => setOpen(null)} />}
     </div>
   );

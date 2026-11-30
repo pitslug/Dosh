@@ -166,6 +166,8 @@ export interface Account {
   clearedBalanceCents: Cents;
   isClosed: boolean;
   hasTransactions: boolean;
+  /** Transactions waiting for approval or a category (SPEC 4.2). Always 0 on a tracking account. */
+  attentionCount: number;
   paymentCategoryId: Id | null;
   /** Timestamp of the last reconciliation, or null. */
   lastReconciledAt: string | null;
@@ -306,6 +308,10 @@ export interface Transaction {
   memo: string;
   state: TransactionState;
   needsApproval: boolean;
+  /** Waiting for approval or a category, by the server's rule (SPEC 4.4). The client works out neither flag. */
+  needsAttention: boolean;
+  /** No category in the sense of SPEC 3; a transfer leg counts its other leg's category. */
+  needsCategory: boolean;
   isIncome: boolean;
   isStartingBalance: boolean;
   transferAccountId: Id | null;

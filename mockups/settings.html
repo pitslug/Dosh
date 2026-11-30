@@ -430,7 +430,7 @@ function landingHtml() {
       <p class="note" style="font-size:13px">This link works once and expires ${longDay(inv.expires)}.</p>`;
   }
   const states = [['open', 'Link works'], ['expired', 'Link expired or used']];
-  return `<div><div class="card"><div class="wordmark">${APP_NAME}</div>${body}</div>
+  return `<div><div class="card"><div class="wordmark">${wordmarkHtml(APP_NAME)}</div>${body}</div>
     <div class="switch" role="group" aria-label="Which state to preview (mock only)">${states.map(([v, t]) => `<button data-go="landing-state" data-id="${v}" aria-pressed="${L.state === v || (v === 'open' && L.state === 'done')}">${t}</button>`).join('')}
       <button data-go="landing-back">Back to settings</button></div></div>`;
 }

@@ -24,6 +24,17 @@
 .plist .rowpick:focus-visible { outline: 3px solid var(--mode); outline-offset: 2px; }
 .emptynote { padding: 20px 16px; color: var(--muted); }
 .err { margin: 0; background: var(--over-bg); color: var(--over); padding: 8px 10px; border-radius: 8px; font-size: 14px; }
+/* The category editor, moved here from its window on the budget page; its rules from app.css. */
+.mgroup { border: 1px solid var(--line); border-radius: 10px; padding: 6px 10px 10px; }
+.mgroup ul { list-style: none; margin: 0; padding: 0; }
+.mrow { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; padding: 6px 0; border-bottom: 1px solid var(--line); }
+.mrow.head { font: 700 15px var(--display); }
+.mrow.child { padding-left: 24px; }
+.mrow.hidden .mname { color: var(--muted); text-decoration: line-through; }
+.mname { display: inline-flex; gap: 6px; align-items: center; }
+.mname input, .addline input { font: 500 15px var(--body); padding: 5px 8px; border: 1px solid var(--line); border-radius: 8px; background: #fff; }
+.addline { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 8px; }
+.addline input { flex: 1; min-width: 180px; }
 </style>
 </head>
 <body class="app">
@@ -67,11 +78,86 @@ function paySection() {
       <span class="mamt">${fmt(p.amount)}</span><span class="acts">${B.payConfirm === i
         ? `<span role="alert">Delete ${esc(p.who)}?</span><button type="button" class="btn sm" data-bs="pay-delete" data-i="${i}">Yes, delete</button><button type="button" class="btn ghost sm" data-bs="pay-keep">Keep</button>`
         : `<button type="button" class="btn ghost sm" data-bs="pay-edit" data-i="${i}" aria-label="Edit ${esc(p.who)}">Edit</button><button type="button" class="btn ghost sm" data-bs="pay-ask" data-i="${i}" aria-label="Delete ${esc(p.who)}">Delete</button>`}</span></li>`).join('');
-  return `<section aria-labelledby="pay-title" id="pay"><div class="sechead"><h2 id="pay-title" tabindex="-1">Pay</h2>
-      <p>Each income stream with its own schedule. Pay feeds the Now figures, the weeks until pay and the Plan totals.</p></div>
+  return `<section aria-labelledby="pay-title" id="pay"><div class="sechead"><h2 id="pay-title" tabindex="-1">Income</h2>
+      <p>Each pay and when it arrives. Income feeds the Now figures, the weeks until pay and the Plan totals.</p></div>
     ${PAYS.length ? `<ul class="mlist">${list}</ul>` : '<p class="note">No pay set up yet.</p>'}
     ${B.payEdit !== null ? payForm() : `<div class="btnrow" style="margin-top:0"><button type="button" class="btn blue" data-bs="pay-new">Add a pay</button></div>`}</section>`;
 }
+/* ---------- Categories, for anyone who can see the budget ----------
+   The category editor that was a window on the budget page: add, rename, reorder, hide and delete groups, categories
+   and line items. The budget page has no button for it; the budget menu's Categories item, and an empty budget's
+   "Add groups and categories" link, come to #categories. Every change is the server's to allow; the invented server
+   refuses to delete a payment category or a category holding line items, as the real one does. */
+const C = { rename: null, confirm: null, addingTo: null, problem: '' };
+function catLine(it, list, i, groupId, child) {
+  const payment = it.kind === 'system';
+  const name = C.rename === it.id
+    ? `<form class="mname" data-bsform="cat-rename" data-id="${it.id}"><input aria-label="New name for ${esc(it.name)}" value="${esc(it.name)}" id="cat-rename"><button type="submit" class="btn ghost">Save</button></form>`
+    : `<span class="mname">${esc(it.name)}</span>`;
+  const acts = C.confirm === it.id
+    ? `<span role="alert">Delete ${esc(it.name)}?</span><button type="button" class="btn" data-bs="cat-delete" data-id="${it.id}">Yes, delete</button><button type="button" class="btn ghost" data-bs="cat-keep">Keep</button>`
+    : `<button type="button" class="btn ghost sm" aria-label="Move ${esc(it.name)} up" data-bs="cat-move" data-id="${it.id}" data-d="-1" ${i === 0 ? 'disabled' : ''}>↑</button>
+       <button type="button" class="btn ghost sm" aria-label="Move ${esc(it.name)} down" data-bs="cat-move" data-id="${it.id}" data-d="1" ${i === list.length - 1 ? 'disabled' : ''}>↓</button>
+       <button type="button" class="btn ghost sm" aria-label="Rename ${esc(it.name)}" data-bs="cat-rename" data-id="${it.id}">Rename</button>
+       <button type="button" class="btn ghost sm" aria-label="${it.hidden ? 'Show' : 'Hide'} ${esc(it.name)}" data-bs="cat-hide" data-id="${it.id}">${it.hidden ? 'Show' : 'Hide'}</button>
+       ${!child && !payment ? `<button type="button" class="btn ghost sm" aria-label="Add a line item to ${esc(it.name)}" data-bs="cat-additem" data-id="${it.id}">+ Line item</button>` : ''}
+       <button type="button" class="btn ghost sm" aria-label="Delete ${esc(it.name)}" data-bs="cat-ask" data-id="${it.id}">Delete</button>`;
+  return `<li class="mrow${child ? ' child' : ''}${it.hidden ? ' hidden' : ''}">${name}${it.hidden ? '<small>hidden</small>' : ''}${payment ? '<small>payment category</small>' : ''}<span class="acts">${acts}</span></li>`;
+}
+function addLine(label, form, extra = '') {
+  return `<form class="addline" data-bsform="${form}" ${extra}><input aria-label="${esc(label)}" placeholder="${esc(label)}"><button type="submit" class="btn ghost">Add</button></form>`;
+}
+function categoriesSection() {
+  const groups = GROUPS.map((g, gi) => `<div class="mgroup" role="group" aria-label="Group ${esc(g.name)}">
+      <div class="mrow head">${C.rename === g.id
+        ? `<form class="mname" data-bsform="grp-rename" data-id="${g.id}"><input aria-label="New name for ${esc(g.name)}" value="${esc(g.name)}" id="cat-rename"><button type="submit" class="btn ghost">Save</button></form>`
+        : `<span class="mname">${esc(g.name)}</span>`}
+        <span class="acts"><button type="button" class="btn ghost sm" aria-label="Move group ${esc(g.name)} up" data-bs="grp-move" data-id="${g.id}" data-d="-1" ${gi === 0 ? 'disabled' : ''}>↑</button>
+          <button type="button" class="btn ghost sm" aria-label="Move group ${esc(g.name)} down" data-bs="grp-move" data-id="${g.id}" data-d="1" ${gi === GROUPS.length - 1 ? 'disabled' : ''}>↓</button>
+          <button type="button" class="btn ghost sm" aria-label="Rename group ${esc(g.name)}" data-bs="cat-rename" data-id="${g.id}">Rename</button></span></div>
+      <ul>${g.items.map((c, ci) => `<li class="mcat"><ul>${catLine(c, g.items, ci, g.id)}${(c.children || []).map((k, ki) => catLine(k, c.children, ki, g.id, true)).join('')}</ul>
+        ${C.addingTo === c.id ? addLine(`New line item in ${c.name}`, 'cat-additem', `data-id="${c.id}"`) : ''}</li>`).join('')}</ul>
+      ${addLine(`New category in ${g.name}`, 'cat-add', `data-id="${g.id}"`)}</div>`).join('');
+  return `<section aria-labelledby="categories-title" id="categories"><div class="sechead"><h2 id="categories-title" tabindex="-1">Categories</h2>
+      <p>The groups and categories money is allocated to. Money goes to a category, or to its line items when it has some. Hidden categories stay in the totals but leave the budget page.</p></div>
+    ${C.problem ? `<p class="err" role="alert">${esc(C.problem)}</p>` : ''}
+    ${groups}${addLine('New group, such as Bills or Living', 'grp-add')}</section>`;
+}
+/* Where an item sits: its list and its index there. */
+function catPlace(id) {
+  for (const g of GROUPS) {
+    const i = g.items.findIndex(c => c.id === id); if (i >= 0) return { list: g.items, i };
+    for (const c of g.items) { const k = (c.children || []).findIndex(x => x.id === id); if (k >= 0) return { list: c.children, i: k }; }
+  }
+}
+const newCatId = () => 'c' + Date.now();
+function catAct(what, id, d) {
+  C.problem = '';
+  if (what === 'grp-move' || what === 'cat-move') {
+    const p = what === 'grp-move' ? { list: GROUPS, i: GROUPS.findIndex(g => g.id === id) } : catPlace(id), j = p.i + d;
+    if (j < 0 || j >= p.list.length) return;
+    [p.list[p.i], p.list[j]] = [p.list[j], p.list[p.i]]; toast(`${p.list[j].name} moved`);
+  } else if (what === 'cat-hide') {
+    const it = find(id); it.hidden = !it.hidden; toast(`${it.name} ${it.hidden ? 'hidden' : 'shown'}`);
+  } else if (what === 'cat-delete') {
+    const it = find(id), p = catPlace(id); C.confirm = null;
+    if (it.kind === 'system') { C.problem = `${it.name} is a payment category, so it cannot be deleted while its account is open.`; return; }
+    if (it.children?.length) { C.problem = `${it.name} holds line items. Delete or move them first.`; return; }
+    p.list.splice(p.i, 1); toast(`${it.name} deleted`);
+  }
+}
+function catSubmit(f) {
+  const v = (f.querySelector('input').value || '').trim(), id = f.dataset.id;
+  if (!v) return;
+  C.problem = '';
+  if (f.dataset.bsform === 'grp-add') { GROUPS.push({ id: newCatId(), name: v, items: [] }); toast(`${v} added`); }
+  else if (f.dataset.bsform === 'cat-add') { GROUPS.find(g => g.id === id).items.push({ id: newCatId(), name: v, kind: 'monthly', perMonth: 0, need: 0, allocated: 0, spent: 0, available: 0, cover: 0 }); toast(`${v} added`); }
+  else if (f.dataset.bsform === 'cat-additem') {
+    const c = find(id); c.children = c.children || []; c.children.push({ id: newCatId(), name: v, kind: 'monthly', perMonth: 0, need: 0, allocated: 0, spent: 0, available: 0, cover: 0 });
+    C.addingTo = null; toast(`${v} added to ${c.name}`);
+  } else { const it = f.dataset.bsform === 'grp-rename' ? GROUPS.find(g => g.id === id) : find(id); it.name = v; C.rename = null; toast(`Renamed to ${v}`); }
+}
+
 /* ---------- Import from YNAB (SPEC 4.11), administrators only ----------
    Mock only: the token picks what the invented server answers. fake-token-first (or any other token) is a first import,
    fake-token-rerun a run on a budget brought in before, fake-token-stop an export that cannot be imported,
@@ -102,6 +188,7 @@ const FIRST_REPORT = {
     { code: 'possible-bill-or-pay', text: 'Pay: $2,450.00 every 2 weeks, next 2026-12-18. It was not brought across; add it as a bill or pay if you want.' },
     { code: 'loan-without-terms', text: 'Car loan was brought across as a loan with no terms. Enter its rate and repayment.' },
     { code: 'account-left-open', text: 'Old savings is closed in YNAB but its balance is $12.40, so it was left open.' },
+    { code: 'account-payment-category-matched', text: 'Bayside Rewards card payment in YNAB became the payment category of the Bayside Rewards card here.' },
     { code: 'unallocated-below-zero', text: 'In 2025-03, more was allocated than there was money: Unallocated ends at -$85.00.' },
     { code: 'name-cut', text: 'The payee A very long payee name from a card statement that runs… was longer than 100 characters and was cut short.' },
   ],
@@ -125,7 +212,7 @@ const GROUPS_OF_ITEMS = [
   ['Needed to set by hand', c => c === 'needed-not-brought'],
   ['Possible bills and pays', c => c === 'possible-bill-or-pay'],
   ['Accounts to check', c => /^(account|tracking|row-account)-/.test(c) || c === 'loan-without-terms'],
-  ['Categories and allocations', c => c === 'category-not-created' || c === 'allocation-on-category-with-items' || c === 'unallocated-below-zero'],
+  ['Categories and allocations', c => c === 'category-not-created' || c === 'allocation-on-category-with-items' || c === 'allocation-categories-combined' || c === 'unallocated-below-zero'],
   ['Other things to know', () => true],
 ];
 const signed = c => (c < 0 ? '-' : '') + fmt(Math.abs(c));
@@ -325,7 +412,7 @@ function payeePanel() {
     ${problem}${nameRow}${catRow}${mergeRow}${namesRow}${delRow}`;
 }
 function payeesSection() {
-  return `<section aria-labelledby="payees-title" class="payees"><div class="sechead"><h2 id="payees-title">Payees</h2>
+  return `<section aria-labelledby="payees-title" class="payees" id="payees"><div class="sechead"><h2 id="payees-title" tabindex="-1">Payees</h2>
       <p>Who this budget's transactions are with. Select a payee to rename it, merge it into another, change the category it suggests, or remove a name it answers to.</p></div>
     <div class="field sm pyfilter"><label for="py-filter">Filter payees</label><input id="py-filter" type="search" placeholder="Name or other name" value="${esc(PY.filter)}" data-pyfilter="1" autocomplete="off"></div>
     <div class="pinner"><div class="pane plist">${payeeRows()}</div>
@@ -380,14 +467,19 @@ function render() {
     <section aria-labelledby="bs-title"><div class="sechead"><h1 id="bs-title" tabindex="-1">Budget settings</h1>
       <p>Settings for ${esc(b.name)}. They apply to everyone who uses it. Who can sign in, and creating or deleting budgets, are in Settings.</p></div>
       ${nameSetting(b)}${weekdaySetting(b)}${mockSwitch()}</section>
-    ${paySection()}${importSection()}${payeesSection()}</div>`;
+    ${categoriesSection()}${paySection()}${payeesSection()}${importSection()}</div>`;
   /* The token field is redrawn with the dialog, so its value is carried across one redraw here and nowhere else. */
   const token = tokenNow();
   $('#app').innerHTML = navHtml('') + `<main class="shell side top"><aside class="pane accounts">${accountsHtml()}</aside>${budgetBarHtml()}${page}</main>` + importDialog();
   if ($('#imp-token') && token) $('#imp-token').value = token;
   const el = B.focus && document.getElementById(B.focus); B.focus = null; if (el) el.focus();
 }
-function goToPay() { render(); const h = $('#pay-title'); if (h) { h.scrollIntoView({ block: 'start' }); h.focus(); } }
+/* #categories, #pay and #payees go to that section's heading. */
+function goToSection() {
+  render();
+  const h = { '#pay': $('#pay-title'), '#categories': $('#categories-title'), '#payees': $('#payees-title') }[location.hash];
+  if (h) { h.scrollIntoView({ block: 'start' }); h.focus(); }
+}
 
 document.addEventListener('click', e => {
   const row = e.target.closest('[data-pypick]'); if (row) return pickPayee(row.dataset.pypick);
@@ -416,6 +508,11 @@ document.addEventListener('click', e => {
     case 'py-name-ask': PY.confirm = { name: t.dataset.n }; PY.problem = ''; break;
     case 'py-name-yes': pyAct('name', t.dataset.n); break;
     case 'py-cancel': PY.confirm = null; break;
+    case 'cat-rename': C.rename = t.dataset.id; C.confirm = null; B.focus = 'cat-rename'; break;
+    case 'cat-ask': C.confirm = t.dataset.id; break;
+    case 'cat-keep': C.confirm = null; break;
+    case 'cat-additem': C.addingTo = t.dataset.id; render(); $(`form[data-bsform="cat-additem"] input`)?.focus(); return;
+    case 'cat-move': case 'grp-move': case 'cat-hide': case 'cat-delete': catAct(t.dataset.bs, t.dataset.id, Number(t.dataset.d)); break;
   }
   render();
 });
@@ -440,6 +537,7 @@ document.addEventListener('change', e => {
 });
 document.addEventListener('submit', e => {
   const f = e.target.closest('[data-bsform]'); if (!f) return; e.preventDefault();
+  if (/^(grp|cat)-/.test(f.dataset.bsform)) { catSubmit(f); return render(); }
   if (f.dataset.bsform === 'py-rename') { pyAct('rename'); render(); return $('#py-name')?.focus(); }
   if (f.dataset.bsform === 'rename') {
     const name = (B.renaming ?? '').trim(), b = currentBudget();
@@ -457,9 +555,10 @@ document.addEventListener('submit', e => {
   }
   render();
 });
-/* The budget menu's Pay item, and the budget page's Set up pay link, come to #pay. */
-window.addEventListener('hashchange', () => { if (location.hash === '#pay') goToPay(); });
-if (location.hash === '#pay') goToPay(); else render();
+/* The budget menu's Categories, Income and Payees items, and the budget page's Add groups and categories and Set up
+   pay links, come to #categories, #pay and #payees. */
+window.addEventListener('hashchange', goToSection);
+goToSection();
 </script>
 </body>
 </html>

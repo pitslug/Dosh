@@ -9,12 +9,13 @@ const FUNDED_WEEKS = 6;                        // funded-ahead measure
 const DIVISOR = { week: 52, fortnight: 26, month: 12, year: 1 };
 const PERIOD_LABEL = { week: 'This week, 7 to 13 Dec', fortnight: 'This fortnight, 7 to 20 Dec', month: 'December 2026', year: '2026' };
 
-/* group: cash | credit | loan | tracking. Tracking accounts are not part of the budget. */
+/* group: cash | credit | loan | tracking. Tracking accounts are not part of the budget.
+   attention: how many transactions wait to be approved or given a category (the server's attentionCount). */
 const ACCOUNTS = [
-  { id: 'everyday', name: 'Everyday', group: 'cash', balance: 481240, hasTxns: true },
+  { id: 'everyday', name: 'Everyday', group: 'cash', balance: 481240, hasTxns: true, attention: 3 },
   { id: 'bills', name: 'Bills account', group: 'cash', balance: 295000, hasTxns: true },
   { id: 'offset', name: 'Offset', group: 'cash', balance: 2150000, hasTxns: true },
-  { id: 'card', name: 'Credit card', group: 'credit', balance: -128455, hasTxns: true },
+  { id: 'card', name: 'Credit card', group: 'credit', balance: -128455, hasTxns: true, attention: 1 },
   { id: 'mortgage', name: 'Home loan', group: 'loan', balance: -41230000, hasTxns: true, rate: '5.50', repay: '3200.00', every: 'Monthly', nextDue: '2026-12-21', offset: 'offset' },
   { id: 'super-a', name: 'Super, Alex', group: 'tracking', sub: 'Super', balance: 8420000 },
   { id: 'super-j', name: 'Super, Jordan', group: 'tracking', sub: 'Super', balance: 6175000 },
@@ -154,15 +155,22 @@ function chooseBudget(id) { try { localStorage.setItem('mock-budget', id); } cat
 function mockViewer() { try { return localStorage.getItem('mock-viewer') === 'member' ? 'member' : 'admin'; } catch (e) { return 'admin'; } }
 function setMockViewer(v) { try { localStorage.setItem('mock-viewer', v); } catch (e) {} }
 
+/* The wordmark. When the name begins with D the mark stands in for that letter; any other name is plain text. */
+function wordmarkHtml(name) {
+  if (!/^d/i.test(name)) return esc(name);
+  /* As the client draws it: the mark and the rest of the name are hidden from screen readers, which read the whole name. */
+  return `<span class="wm"><svg class="wm-d" viewBox="12 11 40 42" aria-hidden="true"><rect x="13" y="12" width="9.5" height="40" rx="4.75" fill="currentColor"/><path d="M30 13.5A18.5 18.5 0 0 1 30 50.5" fill="none" stroke="currentColor" stroke-opacity=".6" stroke-width="9.5"/><path d="M30 13.5A18.5 18.5 0 0 1 44.17 43.89" fill="none" stroke="currentColor" stroke-width="9.5"/><circle cx="31" cy="32" r="5" fill="currentColor"/></svg><span aria-hidden="true">${esc(name.slice(1))}</span><span class="sr-only">${esc(name)}</span></span>`;
+}
+
 /* ---------- shared chrome ---------- */
 function navHtml(active) {
   const links = [['budget.html', 'Budget'], ['register.html', 'Accounts'], ['index.html', 'All mock-ups'], ['settings.html', 'Settings'], ['login.html', 'Sign out']];
-  return `<header class="nav"><a class="brand" href="index.html">${APP_NAME}</a><nav>${links.map(([h, t]) =>
+  return `<header class="nav"><a class="brand" href="index.html">${wordmarkHtml(APP_NAME)}</a><nav>${links.map(([h, t]) =>
     `<a href="${h}"${t === 'Settings' ? ' class="right"' : ''}${t === active ? ' aria-current="page"' : ''}>${t}</a>`).join('')}</nav><span class="fake">Mock-up, invented figures</span></header>`;
 }
 
 /* The budget menu (SPEC 4.10): the current budget's name at the top of the side panel, on every page that has the
-   panel. It opens a menu: this budget's settings and pay, the other budgets to switch to, and for an administrator
+   panel. It opens a menu: this budget's settings, categories, income and payees, the other budgets to switch to, and for an administrator
    New budget. Where the side panel is not beside the page (a phone, or the budget page on a narrow screen) the same
    menu sits at the top of the page instead: `where` is 'side' or 'page', and the stylesheet shows one of the two. */
 function budgetMenuHtml(where) {
@@ -175,7 +183,7 @@ function budgetMenuHtml(where) {
   const others = BUDGETS.filter(b => b.id !== cur.id);
   const menu = !open ? '' : `<div class="budgetmenu" id="${id}">
       <div role="group" aria-labelledby="${id}-this"><h3 id="${id}-this">This budget</h3>
-        <a href="budget-settings.html">Budget settings</a><a href="budget-settings.html#pay">Pay</a></div>
+        <a href="budget-settings.html">Budget settings</a><a href="budget-settings.html#categories">Categories</a><a href="budget-settings.html#pay">Income</a><a href="budget-settings.html#payees">Payees</a></div>
       ${others.length ? `<div role="group" aria-labelledby="${id}-switch"><h3 id="${id}-switch">Switch to</h3>${others.map(b =>
         `<a href="${switchTo}" data-budget-go="${b.id}">${esc(b.name)}</a>`).join('')}</div>` : ''}
       ${mockViewer() === 'admin' ? `<div class="bmfoot"><a href="settings.html#budget-new">New budget</a></div>` : ''}</div>`;
@@ -218,13 +226,20 @@ function groupTwist(g) {
 const ACCT_GROUPS = [['cash', 'Cash'], ['credit', 'Credit cards'], ['loan', 'Loans'], ['tracking', 'Tracking'], ['closed', 'Closed']];
 const acctOpen = { cash: true, credit: true, loan: true, tracking: true, closed: false };
 const PENCIL = '<svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true"><path d="M3 13l.6-2.9L11 2.7l2.3 2.3-7.4 7.4L3 13z" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/></svg>';
+/* A small dot beside an account with transactions waiting for the person. A collapsed group shows it on its heading.
+   The dot is not read itself: its words are the link's or heading's description, so their names stay just the name. */
+const attText = n => `${n} transaction${n === 1 ? '' : 's'} to approve or categorise`;
+const GROUP_ATT = 'Holds transactions to approve or categorise';
+const attDot = label => `<span class="att" aria-hidden="true" title="${label}"></span>`;
+const attNote = (id, label) => `<span id="${id}" class="sr-only">${label}</span>`;
 function accountsHtml(activeId) {
   const groups = ACCT_GROUPS.map(([g, label]) => {
     const list = ACCOUNTS.filter(a => g === 'closed' ? a.closed : !a.closed && a.group === g);
     if (!list.length) return '';
     const total = list.reduce((t, a) => t + a.balance, 0), open = acctOpen[g];
-    return `<button class="grp" data-grp="${g}" aria-expanded="${open}"><span>${open ? '▾' : '▸'} ${label}</span>${g === 'closed' ? '' : `<b class="${total < 0 ? 'neg' : ''}">${fmt(total)}</b>`}</button>` +
-      (open ? list.map(a => `<div class="acct${a.id === activeId ? ' on' : ''}"><a href="register.html">${esc(a.name)}</a>
+    const waits = !open && list.some(a => a.attention);
+    return `<button class="grp" data-grp="${g}" aria-expanded="${open}"${waits ? ` aria-describedby="att-g-${g}"` : ''}><span>${open ? '▾' : '▸'} ${label}${waits ? attDot(GROUP_ATT) : ''}</span>${g === 'closed' ? '' : `<b class="${total < 0 ? 'neg' : ''}">${fmt(total)}</b>`}</button>${waits ? attNote(`att-g-${g}`, GROUP_ATT) : ''}` +
+      (open ? list.map(a => `<div class="acct${a.id === activeId ? ' on' : ''}"><a href="register.html"${a.attention ? ` aria-describedby="att-a-${a.id}"` : ''}><span class="nm">${esc(a.name)}</span>${a.attention ? attDot(attText(a.attention)) : ''}</a>${a.attention ? attNote(`att-a-${a.id}`, attText(a.attention)) : ''}
         <button class="pen" data-acct-edit="${a.id}" aria-label="Edit ${esc(a.name)}">${PENCIL}</button><b class="${a.balance < 0 ? 'neg' : ''}">${fmt(a.balance)}</b></div>`).join('') : '');
   }).join('');
   return `<div class="acct-list">${budgetMenuHtml('side')}<h2>Accounts</h2>${groups}<button class="btn ghost addacct" data-acct-add="1">+ Add account</button></div>`;
