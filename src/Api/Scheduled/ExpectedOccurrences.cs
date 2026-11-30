@@ -25,12 +25,9 @@ public sealed class ExpectedOccurrences(AppDbContext db, TimeProvider clock)
         var rows = new List<ExpectedView>();
         foreach (var item in items)
         {
-            var from = ScheduledRules.ClipToStart(item, today);
-            if (from > end) continue;
-            var paidThrough = settlements.PaidThroughNow(item);
             var signed = item.Kind == ScheduledKind.Bill ? -item.AmountCents : item.AmountCents;
-            rows.AddRange(ScheduleMapping.ToEngine(item).Occurrences(from, end)
-                .Where(d => d > paidThrough && !settlements.IsLinked(item.Id, d))
+            // Still to be paid, as it stands now (SPEC 4.15): from today, not linked.
+            rows.AddRange(settlements.Unsettled(item, today, end)
                 .Select(d => new ExpectedView(item.Id, d, item.Name, signed, item.CategoryId, item.Kind == ScheduledKind.Bill ? "bill" : "pay")));
         }
         return rows.OrderBy(r => r.Date).ThenBy(r => r.Name, StringComparer.OrdinalIgnoreCase).ToList();

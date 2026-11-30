@@ -94,21 +94,18 @@ public static class RunwayShaper
         : p.Start.ToString("d MMM", CultureInfo.InvariantCulture);
 
     /// <summary>
-    /// Each active pay landing in the period, with its amount times its occurrences there (none counted before the pay
-    /// starts), ordered by its first date in the period, then name, then id. An occurrence already received is not
-    /// counted, whichever period it falls in: it is already in Unallocated, and the coming-up strip leaves it out too.
+    /// Each active pay landing in the period, with its amount times its occurrences there that are still to come (on or
+    /// after today, on or after its start date and not linked: <see cref="Settlements.Unsettled"/> from today, SPEC 4.15
+    /// R6, as the coming-up strip uses), ordered by its first date in the period, then name, then id. An occurrence
+    /// already received is in Unallocated; one missed is not owed. So a period wholly before today lists no pays.
     /// </summary>
     private static List<RunwayPay> PaysIn(BudgetSnapshot s, DatePeriod period)
     {
         var landing = new List<(DateOnly First, RunwayPay Pay)>();
         foreach (var pay in s.ActivePays)
         {
-            var from = ScheduledRules.ClipToStart(pay, period.Start);
-            if (from > period.End) continue;
-            // What is still to come, so the paid-through date as it stands now (SPEC 2.2), as the strip uses.
-            var paidThrough = s.Settlements.PaidThroughNow(pay);
-            var dates = ScheduleMapping.ToEngine(pay).Occurrences(from, period.End)
-                .Where(d => d > paidThrough && !s.Settlements.IsLinked(pay.Id, d)).ToList();
+            // Still to come, as it stands now: from today or the period's start, whichever is later.
+            var dates = s.Settlements.Unsettled(pay, period.Start > s.Today ? period.Start : s.Today, period.End);
             if (dates.Count == 0) continue;
             landing.Add((dates[0], new RunwayPay(pay.Id, pay.Name, (Money.FromCents(pay.AmountCents) * dates.Count).Cents)));
         }

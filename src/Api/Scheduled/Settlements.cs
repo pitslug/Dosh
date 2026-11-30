@@ -2,6 +2,7 @@ using Budgeting.Api.Data;
 using Budgeting.Api.Transactions;
 using Budgeting.Engine;
 using Microsoft.EntityFrameworkCore;
+using BillNeed = Budgeting.Engine.Needs.BillNeed;
 
 namespace Budgeting.Api.Scheduled;
 
@@ -10,8 +11,14 @@ public readonly record struct SettlementLink(Guid ItemId, DateOnly Date, DateOnl
 
 /// <summary>
 /// What real transactions have settled, read from their links (<c>ScheduledItemId</c>, <c>ScheduledDate</c>).
-/// The engine never infers "paid" from dates or balances (SPEC 2.2); these are the facts the API hands it.
+/// The engine never infers "paid" from dates or balances (SPEC 2.2); these are the facts the API hands it. Each
+/// occurrence is settled or not on its own (SPEC 4.15 R1): a later one being paid never pays an earlier one.
 /// </summary>
+/// <remarks>
+/// Which set a figure uses, and every caller names it (SPEC 4.15): a month's own figure takes
+/// <see cref="SettledAtStartOf"/>; a figure compared with a balance takes <see cref="SettledAsAt"/> the last day of the
+/// month the balance is for; a list of what is still to be paid takes <see cref="SettledNow"/> or <see cref="Unsettled"/>.
+/// </remarks>
 public sealed class Settlements
 {
     private readonly ILookup<Guid, SettlementLink> _byItem;
@@ -25,41 +32,51 @@ public sealed class Settlements
     public static async Task<Settlements> LoadAsync(AppDbContext db) => From(
         await db.Set<Transaction>().AsNoTracking().Where(t => t.ScheduledItemId != null && t.ScheduledDate != null).ToListAsync());
 
-    // Two paid-through dates are used, and every caller names which (SPEC 2.2):
-    // - PaidThroughAtStartOf: for a month's own figure (Needed for the month, Underfunded). Only transactions dated
-    //   before the month began count, so nothing done during the month moves that month's figure.
-    // - PaidThroughAsAt / PaidThroughNow: for what is still to come (Week, Fortnight and Year Now figures, next due,
-    //   expected rows, runway, funded ahead).
+    /// <summary>
+    /// The dates linked by transactions dated before the month's first day: for the month's own figure, so nothing
+    /// done during the month moves it (SPEC 2.2).
+    /// </summary>
+    public IReadOnlySet<DateOnly> SettledAtStartOf(ScheduledItem item, YearMonth month) =>
+        month.First == DateOnly.MinValue ? new HashSet<DateOnly>() : SettledAsAt(item, month.First.AddDays(-1));
+
+    /// <summary>The dates linked by transactions dated on or before <paramref name="asAt"/>.</summary>
+    public IReadOnlySet<DateOnly> SettledAsAt(ScheduledItem item, DateOnly asAt) =>
+        _byItem[item.Id].Where(l => l.Date <= asAt).Select(l => l.ScheduledDate).ToHashSet();
+
+    /// <summary>Every linked date, whatever the transaction's date.</summary>
+    public IReadOnlySet<DateOnly> SettledNow(ScheduledItem item) => SettledAsAt(item, DateOnly.MaxValue);
+
+    /// <summary>True if some transaction, whatever its date, is linked to the occurrence.</summary>
+    public bool IsSettled(Guid itemId, DateOnly occurrence) => _byItem[itemId].Any(l => l.ScheduledDate == occurrence);
 
     /// <summary>
-    /// The paid-through date a month's own bill figure uses: the latest occurrence settled by a transaction dated
-    /// before the month's first day, or the day before the item starts if that is later.
+    /// The item's occurrences from the later of <paramref name="from"/> and its start date to <paramref name="to"/>
+    /// that are not <see cref="IsSettled"/>, ascending; empty when that window is reversed. The one still-to-come
+    /// rule: a caller asking about a pay passes a <paramref name="from"/> no earlier than today (R6); a bill's overdue
+    /// entries pass its start date.
     /// </summary>
-    public DateOnly PaidThroughAtStartOf(ScheduledItem item, YearMonth month) =>
-        PaidThroughAsAt(item, month.First.AddDays(-1));
-
-    /// <summary>
-    /// The paid-through date as it stood at the end of <paramref name="asAt"/>: the latest occurrence settled by a
-    /// transaction dated on or before it, or the day before the item starts if that is later (nothing before
-    /// the start is ever owed).
-    /// </summary>
-    public DateOnly PaidThroughAsAt(ScheduledItem item, DateOnly asAt)
+    public IReadOnlyList<DateOnly> Unsettled(ScheduledItem item, DateOnly from, DateOnly to)
     {
-        var beforeStart = item.StartDate == DateOnly.MinValue ? item.StartDate : item.StartDate.AddDays(-1);
-        var latest = _byItem[item.Id].Where(l => l.Date <= asAt).Select(l => (DateOnly?)l.ScheduledDate).Max();
-        return latest is { } date && date > beforeStart ? date : beforeStart;
+        var low = ScheduledRules.ClipToStart(item, from);
+        if (low > to) return [];
+        return ScheduleMapping.ToEngine(item).Occurrences(low, to).Where(d => !IsSettled(item.Id, d)).ToList();
     }
 
-    /// <summary>The paid-through date as it stands now, counting every link whatever its transaction date.</summary>
-    public DateOnly PaidThroughNow(ScheduledItem item) => PaidThroughAsAt(item, DateOnly.MaxValue);
-
-    /// <summary>The latest occurrence any transaction settles, or null if none has (a bill never paid).</summary>
-    public DateOnly? LatestSettled(Guid itemId) => LatestSettled(itemId, DateOnly.MaxValue);
-
-    /// <summary>The latest occurrence settled by a transaction dated on or before <paramref name="asAt"/>, or null.</summary>
-    public DateOnly? LatestSettled(Guid itemId, DateOnly asAt) =>
-        _byItem[itemId].Where(l => l.Date <= asAt).Select(l => (DateOnly?)l.ScheduledDate).Max();
-
-    /// <summary>True if some transaction is linked to this occurrence.</summary>
-    public bool IsLinked(Guid itemId, DateOnly occurrence) => _byItem[itemId].Any(l => l.ScheduledDate == occurrence);
+    /// <summary>
+    /// With the set <see cref="SettledAsAt"/>, the occurrence just before the first unpaid occurrence on or after the
+    /// start date; null when that first unpaid one is the first occurrence on or after the start date. A display
+    /// figure only (<c>bill.paidThrough</c>): nothing is worked out from it, and later occurrences may be paid too.
+    /// </summary>
+    public DateOnly? PaidUpTo(ScheduledItem item, DateOnly asAt)
+    {
+        var settled = SettledAsAt(item, asAt);
+        var schedule = ScheduleMapping.ToEngine(item);
+        var firstUnpaid = new BillNeed(Money.FromCents(item.AmountCents), schedule, item.StartDate, settled).NextUnpaid();
+        // Every occurrence from the start date up to the first unpaid one is settled, so the latest settled
+        // occurrence before it is the one just before it.
+        return settled
+            .Where(d => d >= item.StartDate && (firstUnpaid is not { } f || d < f) && ScheduledRules.IsOccurrence(item, d))
+            .Select(d => (DateOnly?)d)
+            .Max();
+    }
 }

@@ -20,7 +20,7 @@ public abstract record Need
     /// set-aside needs ignore it.
     /// </param>
     /// <remarks>
-    /// For a bill, both the carry-over and the bill's paid-through date must be as they stood when the month
+    /// For a bill, both the carry-over and the bill's settled occurrences must be as they stood when the month
     /// began (SPEC 2.2), so nothing done during the month changes the month's figure.
     /// </remarks>
     public abstract Money NeededForMonth(YearMonth month, DayOfWeek nominatedWeekday, Money carryIn);
@@ -50,7 +50,7 @@ public abstract record Need
     /// <param name="period">The week or fortnight.</param>
     /// <param name="nominatedWeekday">The budget-wide weekday that counts weeks.</param>
     /// <param name="viewedMonth">The month being viewed.</param>
-    /// <param name="carryIn">The carry into the viewed month; for a bill, with its paid-through as at the month's start.</param>
+    /// <param name="carryIn">The carry into the viewed month; for a bill, with its settled set as at the month's start.</param>
     public virtual Money SetAsideInPeriod(DatePeriod period, DayOfWeek nominatedWeekday, YearMonth viewedMonth, Money carryIn) =>
         DueInPeriod(period, nominatedWeekday);
 
@@ -60,8 +60,8 @@ public abstract record Need
     /// reference date's month, and at the Year scale <see cref="DueInPeriod"/> over the year.
     /// </summary>
     /// <remarks>
-    /// A bill uses its own paid-through date at every scale. Callers that keep two paid-through dates (the
-    /// month's start for the month's own figure, today for what is to come) call the three methods directly.
+    /// A bill uses its one settled set at every scale. Callers that keep more than one settled set (the month's
+    /// start for the month's own figure, a later date for what is to come) call the three methods directly.
     /// </remarks>
     public Money NowFigure(Scale scale, DateOnly reference, DayOfWeek nominatedWeekday, Money carryIn) => scale switch
     {
@@ -169,26 +169,30 @@ public sealed record MonthlyNeed : Need
 }
 
 /// <summary>
-/// A bill: an amount due on a schedule. <see cref="PaidThrough"/> is the date of the latest occurrence a real
-/// transaction has settled, supplied by the caller; the engine never guesses "paid" from dates or balances.
+/// A bill: an amount due on a schedule. Each occurrence is paid or unpaid on its own (SPEC 2.2, 4.15): the caller
+/// supplies <see cref="Settled"/>, the occurrence dates real transactions settle, and <see cref="OwedFrom"/>, the date
+/// nothing before is owed. The engine never guesses "paid" from dates or balances, and a later occurrence being paid
+/// never pays an earlier one.
 /// </summary>
 public sealed record BillNeed : Need
 {
     /// <summary>Creates the need.</summary>
     /// <param name="amount">The amount due each occurrence.</param>
     /// <param name="schedule">When it is due.</param>
-    /// <param name="paidThrough">
-    /// The latest occurrence date settled by a real transaction. It may be any date, not only an occurrence date:
-    /// for a bill never paid the API passes the day before the bill starts, so earlier unpaid occurrences count as
-    /// overdue. Null means nothing before the month in question is owed.
+    /// <param name="owedFrom">The bill's start date: no occurrence before it is owed.</param>
+    /// <param name="settled">
+    /// The occurrence dates real transactions settle. A date that is not an occurrence on or after
+    /// <paramref name="owedFrom"/> counts for nothing, and a date given twice counts once.
     /// </param>
-    /// <exception cref="ArgumentException">The amount is negative or the schedule is missing.</exception>
-    public BillNeed(Money amount, Schedule schedule, DateOnly? paidThrough)
+    /// <exception cref="ArgumentException">The amount is negative, or the schedule or settled set is missing.</exception>
+    public BillNeed(Money amount, Schedule schedule, DateOnly owedFrom, IEnumerable<DateOnly> settled)
     {
         ArgumentNullException.ThrowIfNull(schedule);
+        ArgumentNullException.ThrowIfNull(settled);
         Amount = RequireNotNegative(amount, nameof(amount));
         Schedule = schedule;
-        PaidThrough = paidThrough;
+        OwedFrom = owedFrom;
+        Settled = settled.ToHashSet();
     }
 
     /// <summary>The amount due each occurrence.</summary>
@@ -197,34 +201,42 @@ public sealed record BillNeed : Need
     /// <summary>When it is due.</summary>
     public Schedule Schedule { get; }
 
-    /// <summary>The date up to which occurrences are settled (any date, not only an occurrence date), or null.</summary>
-    public DateOnly? PaidThrough { get; }
+    /// <summary>No occurrence before this date is owed.</summary>
+    public DateOnly OwedFrom { get; }
+
+    /// <summary>The occurrence dates real transactions settle.</summary>
+    public IReadOnlySet<DateOnly> Settled { get; }
+
+    /// <summary>The first occurrence on or after <see cref="OwedFrom"/> that is not settled, or null if there is none.</summary>
+    public DateOnly? NextUnpaid() => FirstUnpaidOnOrAfter(OwedFrom);
 
     /// <summary>
-    /// The first unpaid occurrence as seen from the month: the first occurrence after <see cref="PaidThrough"/>,
-    /// or with nothing paid, the first on or after the first of the month. Null if there is none.
+    /// The occurrences from the later of <paramref name="from"/> and <see cref="OwedFrom"/> to <paramref name="to"/>,
+    /// both included, that are not settled, in ascending order. Empty when that window is reversed.
     /// </summary>
-    public DateOnly? NextUnpaid(YearMonth month) =>
-        PaidThrough is { } paid ? Schedule.NextAfter(paid) : Schedule.NextOnOrAfter(month.First);
+    public IEnumerable<DateOnly> Unpaid(DateOnly from, DateOnly to)
+    {
+        var low = from > OwedFrom ? from : OwedFrom;
+        if (low > to || FirstUnpaidOnOrAfter(low) is not { } first || first > to) return [];
+        return Schedule.Occurrences(first, to).Where(d => !Settled.Contains(d));
+    }
 
     /// <summary>
-    /// If the next unpaid occurrence is in this month or earlier: the amount times the unpaid occurrences up to
-    /// the end of the month, less carry-over. Otherwise the amount less carry-over, spread over the months up to
-    /// and including the due month and rounded up to the cent. Never below zero.
+    /// If anything is unpaid up to the end of the month (due now, or overdue however long ago): the amount times those
+    /// unpaid occurrences, less carry-over. Otherwise the amount less carry-over, spread over the months up to and
+    /// including the month of the next unpaid occurrence and rounded up to the cent. Never below zero.
     /// </summary>
     /// <remarks>
-    /// SPEC 2.2: <paramref name="carryIn"/> (floored at zero) and <see cref="PaidThrough"/> must be as they stood
-    /// when the month began, so a payment made during the month, early, late or on the day, never moves the figure.
+    /// SPEC 2.2: <paramref name="carryIn"/> (floored at zero) and <see cref="Settled"/> must be as they stood when the
+    /// month began, so a payment made during the month, early, late or on the day, never moves the figure.
     /// </remarks>
     public override Money NeededForMonth(YearMonth month, DayOfWeek nominatedWeekday, Money carryIn)
     {
         var carry = carryIn.ClampToZero();
-        if (NextUnpaid(month) is not { } next) return Money.Zero;
-        if (next <= month.Last)
-        {
-            int count = Schedule.Occurrences(next, month.Last).Count();
-            return (Amount * count - carry).ClampToZero();
-        }
+        int due = Unpaid(OwedFrom, month.Last).Count();
+        if (due > 0) return (Amount * due - carry).ClampToZero();
+        var after = month.Last == DateOnly.MaxValue ? (DateOnly?)null : month.Last.AddDays(1);
+        if (after is not { } day || FirstUnpaidOnOrAfter(day > OwedFrom ? day : OwedFrom) is not { } next) return Money.Zero;
         int months = YearMonth.From(next) - month + 1;
         return (Amount - carry).DivideCeiling(months).ClampToZero();
     }
@@ -232,17 +244,9 @@ public sealed record BillNeed : Need
     /// <inheritdoc />
     public override Money PlanFigure(Scale scale) => ScaleMaths.PlanFigure(Amount, Schedule.OccurrencesPerYear, scale);
 
-    /// <summary>
-    /// The amount times the unpaid occurrences dated before the given date, counting from the first occurrence
-    /// after <see cref="PaidThrough"/>. Zero when nothing has been paid through (null).
-    /// </summary>
-    public override Money OverdueBefore(DateOnly date)
-    {
-        if (PaidThrough is not { } paid || date == DateOnly.MinValue) return Money.Zero;
-        var end = date.AddDays(-1);
-        if (paid >= end) return Money.Zero;
-        return Amount * Schedule.Occurrences(paid.AddDays(1), end).Count();
-    }
+    /// <summary>The amount times the unpaid occurrences from <see cref="OwedFrom"/> to the day before the given date.</summary>
+    public override Money OverdueBefore(DateOnly date) =>
+        date == DateOnly.MinValue ? Money.Zero : Amount * Unpaid(OwedFrom, date.AddDays(-1)).Count();
 
     /// <summary>
     /// Weekly shares of the viewed month's <see cref="NeededForMonth"/> figure, for the nominated weekdays in the
@@ -251,15 +255,18 @@ public sealed record BillNeed : Need
     public override Money SetAsideInPeriod(DatePeriod period, DayOfWeek nominatedWeekday, YearMonth viewedMonth, Money carryIn) =>
         ScaleMaths.MonthShareInPeriod(NeededForMonth(viewedMonth, nominatedWeekday, carryIn), viewedMonth, period, nominatedWeekday);
 
-    /// <summary>The amount times the occurrences in the period, not counting any on or before <see cref="PaidThrough"/>.</summary>
-    public override Money DueInPeriod(DatePeriod period, DayOfWeek nominatedWeekday)
+    /// <summary>The amount times the unpaid occurrences in the period.</summary>
+    public override Money DueInPeriod(DatePeriod period, DayOfWeek nominatedWeekday) =>
+        Amount * Unpaid(period.Start, period.End).Count();
+
+    /// <summary>
+    /// The first occurrence on or after the date that is not settled. Steps over settled occurrences one at a time,
+    /// so a bill paid in order costs one step per payment, never a walk from a distant start.
+    /// </summary>
+    private DateOnly? FirstUnpaidOnOrAfter(DateOnly date)
     {
-        var start = period.Start;
-        if (PaidThrough is { } paid && paid >= start)
-        {
-            if (paid >= period.End) return Money.Zero;
-            start = paid.AddDays(1);
-        }
-        return Amount * Schedule.Occurrences(start, period.End).Count();
+        var next = Schedule.NextOnOrAfter(date);
+        while (next is { } d && Settled.Contains(d)) next = Schedule.NextAfter(d);
+        return next;
     }
 }

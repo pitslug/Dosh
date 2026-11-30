@@ -1,5 +1,6 @@
 using Budgeting.Api.Accounts;
 using Budgeting.Api.Data;
+using Budgeting.Api.Transactions;
 using Budgeting.Engine.Scheduling;
 using Microsoft.EntityFrameworkCore;
 
@@ -26,18 +27,19 @@ public static class LoanRepaymentBill
     /// own occurrences is the same schedule). Its amount follows only while it still equals the old repayment,
     /// and not when the frequency changed under a schedule that stayed put.</item>
     /// </list>
-    /// The stored next-due date is not moved on as repayments are made. While the loan has an active bill the
-    /// account reports the bill's real next unpaid date, so what comes back is trusted. With no active bill it
-    /// reports the stored date, so a date this edit did not change is stale: a schedule built from it starts at
-    /// its first occurrence on or after today, never with a run of repayments that were not owed. A date the
-    /// owner has just given is taken as given, past or not.
+    /// The stored next-due date is not moved on as repayments are made. A next-due date sent back equal to what the
+    /// account reported before the edit (the bill's next unpaid occurrence while it is active, otherwise the stored
+    /// date) was not typed by the owner: a schedule built from it starts at its first occurrence on or after today,
+    /// never with a run of repayments that were not owed (SPEC 4.8, the echo rule). A date the owner has just given
+    /// is taken as given, past or not. When the schedule moves, the bill's links are re-fitted
+    /// (<see cref="OccurrenceMatcher.RefitAsync"/>) with nothing owed-and-paid before the new start date.
     /// </summary>
     /// <param name="before">The terms before this edit, or null for a loan being created.</param>
-    public static async Task SyncAsync(AppDbContext db, Account account, Terms? before, LoanTerms now, DateOnly today)
+    public static async Task SyncAsync(AppDbContext db, OccurrenceMatcher matcher, Account account, Terms? before, LoanTerms now, DateOnly today)
     {
         if (account.PaymentCategoryId is not Guid categoryId) return;
         var bill = await FindAsync(db, categoryId);
-        var stale = before is { } was && was.NextDue == now.NextDue && bill is not { IsActive: true };
+        var stale = before is { } was && now.NextDue == await ReportedNextDueAsync(db, bill, was.NextDue, today);
         if (bill is null)
         {
             if (await db.Set<Budgeting.Api.Categories.Need>().AnyAsync(n => n.CategoryId == categoryId)) return;
@@ -62,13 +64,26 @@ public static class LoanRepaymentBill
             bill.AmountCents = now.RepaymentCents;
         if (!scheduleFollows) return;
         ApplySchedule(bill, now, stale, today);
-        await ScheduledRules.KeepOnlyFittingLinksAsync(db, bill);
+        // A next-due date the owner typed is unpaid by definition, and so is one rolled on from an echo: no
+        // repayment dated before it settles it or anything after it.
+        await matcher.RefitAsync(bill, unpaidFrom: bill.StartDate);
+    }
+
+    /// <summary>
+    /// What <c>GET /accounts</c> reported as the loan's next-due date before this edit: the bill's next unpaid occurrence
+    /// while it is active (links as stored), otherwise the stored date.
+    /// </summary>
+    private static async Task<DateOnly> ReportedNextDueAsync(AppDbContext db, ScheduledItem? bill, DateOnly stored, DateOnly today)
+    {
+        if (bill is not { IsActive: true }) return stored;
+        var settlements = Settlements.From(await db.Set<Transaction>().AsNoTracking().Where(t => t.ScheduledItemId == bill.Id).ToListAsync());
+        return ScheduledRules.NextDue(bill, settlements, today) ?? stored;
     }
 
     /// <summary>
     /// Switches the loan's bill on or off with the account. Coming back on never creates arrears for the time it
     /// was off: a closed loan owed nothing, so a start date that has passed moves to the bill's first occurrence
-    /// on or after today.
+    /// on or after today. No re-fit runs, so no link moves: links before the new start date stay as history.
     /// </summary>
     public static async Task SetActiveAsync(AppDbContext db, Account account, bool active, DateOnly today)
     {

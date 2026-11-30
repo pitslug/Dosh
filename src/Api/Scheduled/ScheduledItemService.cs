@@ -50,7 +50,7 @@ public static class SchedulePreviewer
 }
 
 /// <summary>Adds, edits, lists and deletes bills and pays (SPEC 4.3).</summary>
-public sealed class ScheduledItemService(AppDbContext db, TimeProvider clock)
+public sealed class ScheduledItemService(AppDbContext db, TimeProvider clock, OccurrenceMatcher matcher)
 {
     public async Task<List<ScheduledItemView>> ListAsync()
     {
@@ -85,6 +85,7 @@ public sealed class ScheduledItemService(AppDbContext db, TimeProvider clock)
     public async Task<ScheduledItemView> UpdateAsync(Guid id, PatchBody<ScheduledItemInput> patch)
     {
         var item = await FindAsync(id);
+        var before = (item.Kind, item.CategoryId, item.AccountId, item.StartDate, ScheduleMapping.ToDto(item));
         var input = patch.Value;
         if (patch.Has("kind")) item.Kind = input.Kind ?? throw ApiProblem.BadInput("kind cannot be empty.");
         if (patch.Has("name")) item.Name = RequireName(input.Name);
@@ -95,7 +96,10 @@ public sealed class ScheduledItemService(AppDbContext db, TimeProvider clock)
         if (patch.Has("isActive")) item.IsActive = input.IsActive ?? throw ApiProblem.BadInput("isActive cannot be empty.");
         if (patch.Has("schedule")) ScheduleMapping.Apply(item, input.Schedule);
         await CheckAsync(item);
-        await ScheduledRules.KeepOnlyFittingLinksAsync(db, item);
+        // Links are re-fitted only when something that decides them changed (SPEC 4.15 R5): a name, an amount or
+        // isActive moves no link.
+        if (before != (item.Kind, item.CategoryId, item.AccountId, item.StartDate, ScheduleMapping.ToDto(item)))
+            await matcher.RefitAsync(item);
         await db.SaveChangesAsync();
         return await GetAsync(item.Id);
     }

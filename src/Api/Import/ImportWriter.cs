@@ -21,7 +21,7 @@ namespace Budgeting.Api.Import;
 /// is checked.
 /// </para>
 /// </summary>
-public sealed class ImportWriter(AppDbContext db, IngestService ingest, TransactionWriter writer, TimeProvider clock)
+public sealed class ImportWriter(AppDbContext db, IngestService ingest, TransactionWriter writer, OccurrenceMatcher matcher, TimeProvider clock)
 {
     /// <summary>Tags the query that loads the rows a plan changes, so a test can interleave another writer just before it.</summary>
     public const string LoadTag = "import: load the rows the plan changes";
@@ -66,7 +66,7 @@ public sealed class ImportWriter(AppDbContext db, IngestService ingest, Transact
         }
         foreach (var a in plan.Accounts)
         {
-            _accounts[a.SourceId] = await AccountCreation.AddAsync(db, new NewAccount(a.Name, a.Group, a.TrackingKind)
+            _accounts[a.SourceId] = await AccountCreation.AddAsync(db, matcher, new NewAccount(a.Name, a.Group, a.TrackingKind)
             {
                 ExternalId = a.SourceId,
                 AsAt = a.Group == AccountGroup.Tracking ? today : null,

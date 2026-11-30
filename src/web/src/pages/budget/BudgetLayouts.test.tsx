@@ -84,6 +84,16 @@ describe('the List layout', () => {
     fireEvent.click(within(table).getByText('Council rates'));
     expect(await panel('Council rates')).toBeTruthy();
   });
+
+  it('shows the paid-up-to date as sent, or None, never "Not paid yet" (a first gap may sit before paid occurrences)', async () => {
+    open('list');
+    const table = await screen.findByRole('region', { name: 'Categories' });
+    fireEvent.click(within(table).getByText('Council rates'));
+    const about = await panel('Council rates');
+    const paidUpTo = within(about).getByText('Paid up to', { selector: 'dt' });
+    expect(paidUpTo.nextElementSibling?.textContent).toBe('None');
+    expect(within(about).queryByText('Not paid yet')).toBeNull();
+  });
 });
 
 describe('the Board layout', () => {

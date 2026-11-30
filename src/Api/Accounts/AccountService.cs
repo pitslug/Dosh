@@ -7,7 +7,7 @@ using Microsoft.EntityFrameworkCore;
 namespace Budgeting.Api.Accounts;
 
 /// <summary>Adds, edits, closes and lists accounts.</summary>
-public sealed class AccountService(AppDbContext db, TimeProvider time)
+public sealed class AccountService(AppDbContext db, TimeProvider time, OccurrenceMatcher matcher)
 {
     public async Task<List<AccountView>> ListAsync()
     {
@@ -38,7 +38,7 @@ public sealed class AccountService(AppDbContext db, TimeProvider time)
             throw ApiProblem.BadInput("A loan needs its terms: rateBasisPoints, repaymentCents, frequency and nextDue.");
         if (group != AccountGroup.Loan && input.Loan is not null) throw ApiProblem.BadInput("Only a loan account takes loan terms.");
 
-        var account = await AccountCreation.AddAsync(db,
+        var account = await AccountCreation.AddAsync(db, matcher,
             new NewAccount(name, group, trackingKind) { AsAt = asAt, OpeningCents = opening, Loan = input.Loan }, Today());
         await db.SaveChangesAsync();
         return account.Id;
@@ -76,7 +76,7 @@ public sealed class AccountService(AppDbContext db, TimeProvider time)
                 db.Add(terms);
             }
             await AccountCreation.ApplyLoanTermsAsync(db, account, terms, loan);
-            await LoanRepaymentBill.SyncAsync(db, account, before, terms, Today());
+            await LoanRepaymentBill.SyncAsync(db, matcher, account, before, terms, Today());
             if (loan.RateBasisPoints is int rate) await ChangeRateAsync(id, rate, DateBounds.Check(input.RateFrom ?? Today(), "rateFrom"));
         }
 
