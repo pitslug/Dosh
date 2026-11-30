@@ -121,7 +121,7 @@ const RERUN_REPORT = {
 };
 const GROUPS_OF_ITEMS = [
   ['Brought across without a category', c => c === 'approved-without-category' || /^(rule|split|transfer|other-side)-/.test(c)],
-  ['Left as they are here', c => /^(left|gone|skipped)-/.test(c)],
+  ['Not changed here', c => /^(left|gone|skipped)-/.test(c)],
   ['Needed to set by hand', c => c === 'needed-not-brought'],
   ['Possible bills and pays', c => c === 'possible-bill-or-pay'],
   ['Accounts to check', c => /^(account|tracking|row-account)-/.test(c) || c === 'loan-without-terms'],

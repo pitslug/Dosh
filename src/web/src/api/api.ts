@@ -134,7 +134,7 @@ export interface BudgetApi {
   /** Writes nothing. */
   ynabPreview(body: ImportPreviewRequest): Promise<ImportReport>;
   /** A 409 `plan-changed` applied nothing and carries the new report in `ApiError.problem.report`. */
-  ynabApply(body: ImportApplyRequest): Promise<ImportReport>;
+  ynabApply(body: ImportApplyRequest, signal?: AbortSignal): Promise<ImportReport>;
 }
 
 /** An error response from the API, carrying the problem details' human `detail`. */

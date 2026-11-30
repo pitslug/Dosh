@@ -61,6 +61,13 @@ describe('http api client', () => {
     ]);
   });
 
+  it('passes an import Apply’s abort signal to the request', async () => {
+    const f = fakeFetch(200, {});
+    const stop = new AbortController();
+    await createHttpApi({ fetch: f }).forBudget('b1').ynabApply({ token: 't', planId: 'p', planHash: 'h' }, stop.signal);
+    expect(f.mock.calls[0]?.[1]?.signal).toBe(stop.signal);
+  });
+
   it('uses same-origin credentials and the /api prefix', async () => {
     const f = fakeFetch(200, { appName: 'X' });
     await createHttpApi({ fetch: f }).getAuthConfig();

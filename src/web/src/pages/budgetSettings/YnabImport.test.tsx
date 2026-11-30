@@ -289,6 +289,56 @@ describe('Import from YNAB', () => {
     await waitFor(() => expect(document.activeElement).toBe(heading));
   });
 
+  it('leaves the focus where it is when the next Apply clears the plan-changed notice', async () => {
+    open();
+    await toPreview(T.changed);
+    fireEvent.click(applyButton());
+    await alertText();
+    const heading = dialog().getByRole('heading', { name: 'Import from YNAB', level: 2 });
+    await waitFor(() => expect(document.activeElement).toBe(heading));
+    const real = home().ynabApply.bind(home());
+    let release: () => void = () => undefined;
+    const held = new Promise<void>((r) => { release = r; });
+    vi.spyOn(home(), 'ynabApply').mockImplementation(async (body) => { await held; return real(body); });
+    const apply = applyButton();
+    apply.focus();
+    fireEvent.click(apply);
+    // The notice is gone as the Apply starts; that alone moves nothing.
+    await waitFor(() => expect(dialog().queryByText(/changed since the preview/)).toBeNull());
+    expect(document.activeElement).toBe(apply);
+    release();
+    await dialog().findByText(`Imported from ${FIXTURE_YNAB_PLAN_NAME} in YNAB.`);
+  });
+
+  it('gives up on an Apply that gets no answer within 5 minutes: says it may have been applied, offers only Preview again, and can then be closed', async () => {
+    open();
+    await toPreview(T.first);
+    const seen: (AbortSignal | undefined)[] = [];
+    vi.spyOn(home(), 'ynabApply').mockImplementation((_body, signal) => {
+      seen.push(signal);
+      return new Promise((_resolve, reject) => signal?.addEventListener('abort', () => reject(new DOMException('The operation was aborted.', 'AbortError'))));
+    });
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      fireEvent.click(applyButton());
+      expect((dialog().getByRole('button', { name: 'Cancel' }) as HTMLButtonElement).disabled).toBe(true);
+      await act(async () => { await vi.advanceTimersByTimeAsync(5 * 60 * 1000 - 1000); });
+      expect(screen.getByRole('dialog')).toBeTruthy();
+      expect(dialog().queryByText(/may or may not have been applied/)).toBeNull();
+      await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
+      expect(dialog().getByText('No answer came back, so the import may or may not have been applied. Preview again to see where things stand.')).toBeTruthy();
+      expect(seen[0]?.aborted).toBe(true);
+      expect(dialog().queryByRole('button', { name: 'Apply import' })).toBeNull();
+      expect(dialog().getByRole('button', { name: 'Preview again' })).toBeTruthy();
+      const cancel = dialog().getByRole('button', { name: 'Cancel' }) as HTMLButtonElement;
+      expect(cancel.disabled).toBe(false);
+      fireEvent.click(cancel);
+      expect(screen.queryByRole('dialog')).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('goes to the stop when Apply is answered import-stopped, with nothing to apply', async () => {
     vi.spyOn(home(), 'ynabApply').mockRejectedValue(new ApiError(409, 'Everyday no longer adds up in YNAB.', null, 'import-stopped'));
     open();

@@ -51,7 +51,7 @@ export function createHttpApi(options: HttpOptions = {}): Api {
   const onUnauthorised = options.onUnauthorised ?? (() => window.location.assign(signInUrl(window.location)));
 
   /** A body that is a Blob is sent as it is (an uploaded file); anything else as JSON. */
-  async function request<T>(method: Method, path: string, body?: unknown, redirectOn401 = true, budgetId?: string): Promise<T> {
+  async function request<T>(method: Method, path: string, body?: unknown, redirectOn401 = true, budgetId?: string, signal?: AbortSignal): Promise<T> {
     const headers: Record<string, string> = { Accept: 'application/json' };
     // Cross-site request guard: every non-GET request carries this header (SPEC 4).
     if (method !== 'GET') headers['X-Requested-With'] = 'fetch';
@@ -62,6 +62,7 @@ export function createHttpApi(options: HttpOptions = {}): Api {
       headers,
       credentials: 'same-origin',
       body: body === undefined ? undefined : raw ? body : JSON.stringify(body),
+      ...(signal ? { signal } : {}),
     });
     if (res.status === 401 && redirectOn401) {
       onUnauthorised();
@@ -156,7 +157,7 @@ export function createHttpApi(options: HttpOptions = {}): Api {
 
       ynabPlans: (token) => post('/import/ynab/plans', { token }),
       ynabPreview: (body) => post('/import/ynab/preview', body),
-      ynabApply: (body) => post('/import/ynab/apply', body),
+      ynabApply: (body, signal) => request('POST', prefix + '/import/ynab/apply', body, true, budgetId, signal),
     };
     bound.set(budgetId, made);
     return made;

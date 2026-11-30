@@ -7,6 +7,7 @@ import { IMPORT_ITEM_GROUPS, L } from '../../labels';
 import { formatMoney } from '../../money';
 import { keys } from '../../queries';
 import { Dialog } from '../../ui/Dialog';
+import { APPLY_TIMEOUT_MS, applyRequest, type Shown } from './importApply';
 
 export const IMPORT_TITLE = 'Import from YNAB';
 
@@ -35,11 +36,6 @@ export function YnabImportSection({ budget }: { budget: Budget }) {
 }
 
 type Step = 'start' | 'preview' | 'stopped' | 'done';
-/**
- * The preview on screen: the report, and everything Apply sends with it except the token (the plan's id and the
- * allocations option it was previewed with), plus the plan's name for the labels. Apply and every label read only this.
- */
-interface Shown { report: ImportReport; planId: string; planName: string; replace: boolean }
 
 const STEP_NAMES = ['Token and budget', 'Preview', 'Done'] as const;
 const stepNumber = (s: Step) => (s === 'start' ? 1 : s === 'done' ? 3 : 2);
@@ -96,15 +92,16 @@ function ImportDialog({ budget: b, onClose }: { budget: Budget; onClose: () => v
   const inFlight = useRef(false);
   const applyingNow = useRef(false);
 
-  // Each new step, a plan-changed notice and a lost answer move the focus to the heading, where reading starts; the
-  // button that was pressed has gone or must not take a second press unread.
+  // Each new step, a plan-changed notice appearing and a lost answer move the focus to the heading, where reading
+  // starts; the button that was pressed has gone or must not take a second press unread. A notice or warning being
+  // cleared (as the next request starts) moves nothing.
   const heading = useRef<HTMLHeadingElement>(null);
   const seen = useRef({ step, notice, lost });
   useEffect(() => {
     const was = seen.current;
-    if (was.step === step && was.notice === notice && was.lost === lost) return;
     seen.current = { step, notice, lost };
-    heading.current?.focus();
+    const appeared = (notice !== '' && notice !== was.notice) || (lost && !was.lost);
+    if (was.step !== step || appeared) heading.current?.focus();
   }, [step, notice, lost]);
 
   const target = api.forBudget(b.id);
@@ -202,10 +199,12 @@ function ImportDialog({ budget: b, onClose }: { budget: Budget; onClose: () => v
     if (!shown) return;
     applyingNow.current = true;
     setApplying(true);
+    // A connection that hangs must not hold the dialog open for ever: after the timeout the request is abandoned and
+    // treated as no answer (it may or may not have been applied), which also lets the dialog close.
+    const giveUp = new AbortController();
+    const timer = setTimeout(() => giveUp.abort(), APPLY_TIMEOUT_MS);
     try {
-      const result = await target.ynabApply({
-        token: token(), planId: shown.planId, planHash: shown.report.planHash, ...(shown.replace ? { replaceAllocations: true } : {}),
-      });
+      const result = await target.ynabApply(applyRequest(shown, token()), giveUp.signal);
       clearToken();
       setShown({ ...shown, report: result });
       setStep('done');
@@ -226,6 +225,7 @@ function ImportDialog({ budget: b, onClose }: { budget: Budget; onClose: () => v
       }
       throw e;
     } finally {
+      clearTimeout(timer);
       applyingNow.current = false;
       setApplying(false);
     }
