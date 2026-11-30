@@ -255,8 +255,9 @@ public static class PlannerKit
         Tombstones = [],
     };
 
-    public static ImportPlan Plan(ExportBuilder export, bool replaceAllocations = false, ImportSnapshot? snapshot = null) =>
-        ImportPlanner.Plan(export.Build(), snapshot ?? Empty(), new ImportOptions(replaceAllocations));
+    public static ImportPlan Plan(ExportBuilder export, bool replaceAllocations = false, ImportSnapshot? snapshot = null,
+        IReadOnlyList<PaymentCategoryChoice>? choices = null) =>
+        ImportPlanner.Plan(export.Build(), snapshot ?? Empty(), new ImportOptions(replaceAllocations, choices));
 
     public static string Stopped(ExportBuilder export) =>
         Assert.Throws<ImportStoppedException>(() => Plan(export)).Message;

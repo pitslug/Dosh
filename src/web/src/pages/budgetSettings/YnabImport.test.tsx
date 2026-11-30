@@ -589,4 +589,92 @@ describe('Import from YNAB', () => {
     await waitFor(() => expect(apply).toHaveBeenCalledTimes(1));
     expect(apply.mock.calls[0]?.[0]).not.toHaveProperty('replaceAllocations');
   });
+
+  // ---------- choosing a payment category (SPEC 4.11, "Choosing a payment category")
+
+  const chooser = (account: string) => dialog().getByRole('combobox', { name: account }) as HTMLSelectElement;
+  const choose = (account: string, categoryId: string) => fireEvent.change(chooser(account), { target: { value: categoryId } });
+  const LOAN = 'Car loan (loan)';
+  const CARD = 'Harbour Store card (card)';
+
+  it('shows no payment categories when there is nothing to choose, and one choice per new loan or card when there is', async () => {
+    open();
+    await toPreview(T.rerun);
+    expect(dialog().queryByRole('heading', { name: 'Payment categories' })).toBeNull();
+    expect(dialog().queryByRole('combobox')).toBeNull();
+    cleanup();
+    open();
+    await toPreview(T.first);
+    expect(dialog().getByRole('heading', { name: 'Payment categories' })).toBeTruthy();
+    const loan = chooser(LOAN);
+    expect(loan.value).toBe('');
+    expect([...loan.options].map((o) => o.text)).toEqual([
+      'None: its payment category starts empty', 'Car repayments', 'Rent', 'Groceries', 'Store card fund (hidden in YNAB)',
+    ]);
+    expect([...loan.querySelectorAll('optgroup')].map((g) => g.label)).toEqual(['Bills', 'Everyday', 'Old things']);
+    expect(chooser(CARD)).toBeTruthy();
+    expect(dialog().getByText(/^If you budgeted for this loan or card in an ordinary category in YNAB, choose it\./)).toBeTruthy();
+  });
+
+  it('previews again at once with the whole set of choices, and Apply sends exactly the choices of the preview on screen', async () => {
+    const preview = vi.spyOn(home(), 'ynabPreview');
+    const apply = vi.spyOn(home(), 'ynabApply');
+    open();
+    await toPreview(T.first);
+    expect(preview.mock.calls[0]?.[0]).not.toHaveProperty('paymentCategories');
+
+    choose(LOAN, 'fx-cat-car-repayments');
+    await waitFor(() => expect(preview).toHaveBeenCalledTimes(2));
+    expect(preview.mock.calls[1]?.[0]).toMatchObject({ planId: FIXTURE_YNAB_PLAN_ID, paymentCategories: [{ accountId: 'fx-acct-car-loan', categoryId: 'fx-cat-car-repayments' }] });
+    await waitFor(() => expect(chooser(LOAN).value).toBe('fx-cat-car-repayments'));
+
+    choose(CARD, 'fx-cat-store-fund');
+    await waitFor(() => expect(preview).toHaveBeenCalledTimes(3));
+    const both = [{ accountId: 'fx-acct-car-loan', categoryId: 'fx-cat-car-repayments' }, { accountId: 'fx-acct-store-card', categoryId: 'fx-cat-store-fund' }];
+    expect(preview.mock.calls[2]?.[0].paymentCategories).toEqual(both);
+    const last = await (preview.mock.results[2]?.value as Promise<{ planHash: string }>);
+    await waitFor(() => expect((applyButton() as HTMLButtonElement).disabled).toBe(false));
+
+    fireEvent.click(applyButton());
+    await waitFor(() => expect(apply).toHaveBeenCalledTimes(1));
+    expect(apply.mock.calls[0]?.[0]).toMatchObject({ planHash: last.planHash, paymentCategories: both });
+  });
+
+  it('sends no choices once every account is back to none', async () => {
+    const preview = vi.spyOn(home(), 'ynabPreview');
+    open();
+    await toPreview(T.first);
+    choose(LOAN, 'fx-cat-rent');
+    await waitFor(() => expect(preview).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(chooser(LOAN).value).toBe('fx-cat-rent'));
+    choose(LOAN, '');
+    await waitFor(() => expect(preview).toHaveBeenCalledTimes(3));
+    expect(preview.mock.calls[2]?.[0]).not.toHaveProperty('paymentCategories');
+  });
+
+  it('disables a category already chosen for another account', async () => {
+    open();
+    await toPreview(T.first);
+    choose(LOAN, 'fx-cat-car-repayments');
+    await waitFor(() => expect(chooser(LOAN).value).toBe('fx-cat-car-repayments'));
+    const card = [...chooser(CARD).options];
+    expect(card.filter((o) => o.disabled).map((o) => o.value)).toEqual(['fx-cat-car-repayments']);
+    expect([...chooser(LOAN).options].filter((o) => o.disabled)).toHaveLength(0);
+  });
+
+  it('disables every choice while a request is on its way and after a lost Apply, and Preview again sends no choices', async () => {
+    const preview = vi.spyOn(home(), 'ynabPreview');
+    open();
+    await toPreview(T.noAnswer);
+    choose(LOAN, 'fx-cat-car-repayments');
+    expect(chooser(LOAN).disabled).toBe(true);
+    await waitFor(() => expect(chooser(LOAN).disabled).toBe(false));
+    await waitFor(() => expect((applyButton() as HTMLButtonElement).disabled).toBe(false));
+    fireEvent.click(applyButton());
+    await dialog().findByText(/may or may not have been applied/);
+    expect([chooser(LOAN).disabled, chooser(CARD).disabled]).toEqual([true, true]);
+    fireEvent.click(dialog().getByRole('button', { name: 'Preview again' }));
+    await waitFor(() => expect(preview).toHaveBeenCalledTimes(3));
+    expect(preview.mock.calls[2]?.[0]).not.toHaveProperty('paymentCategories');
+  });
 });

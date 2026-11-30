@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { api, ApiError, errorText } from '../../api';
-import type { Budget, ImportKindCounts, ImportPlanChoice, ImportReport } from '../../api/types';
+import type { Budget, ImportKindCounts, ImportPaymentCategoryChoice, ImportPlanChoice, ImportReport } from '../../api/types';
 import { monthTitle } from '../../dates';
 import { IMPORT_ITEM_GROUPS, L } from '../../labels';
 import { formatMoney } from '../../money';
@@ -145,10 +145,12 @@ function ImportDialog({ budget: b, onClose }: { budget: Budget; onClose: () => v
     setStep('stopped');
   }
 
-  async function previewOf(planId: string, planName: string, replace: boolean) {
+  async function previewOf(planId: string, planName: string, replace: boolean, choices: ImportPaymentCategoryChoice[] = []) {
     try {
-      const report = await target.ynabPreview({ token: token(), planId, ...(replace ? { replaceAllocations: true } : {}) });
-      setShown({ report, planId, planName, replace });
+      const report = await target.ynabPreview({
+        token: token(), planId, ...(replace ? { replaceAllocations: true } : {}), ...(choices.length > 0 ? { paymentCategories: choices } : {}),
+      });
+      setShown({ report, planId, planName, replace, choices });
       setLost(false);
       if (!report.firstImport) setLearntSource(planId);
       setStep('preview');
@@ -184,10 +186,22 @@ function ImportDialog({ budget: b, onClose }: { budget: Budget; onClose: () => v
     await previewOf(plan.id, plan.name, false);
   });
 
-  /** The same plan again, with the option given: the tick box, and Preview again after a lost answer. */
-  const previewAgain = (replace: boolean) => run(async () => {
-    if (shown) await previewOf(shown.planId, shown.planName, replace);
+  /**
+   * The same plan again, with the options given: the tick box keeps the choices on screen; Preview again after a lost
+   * answer sends none (if that Apply landed, the accounts exist and nothing is offered).
+   */
+  const previewAgain = (replace: boolean, choices: ImportPaymentCategoryChoice[]) => run(async () => {
+    if (shown) await previewOf(shown.planId, shown.planName, replace, choices);
   });
+
+  /** A payment category chosen (or '' for none) for one account: the whole set, as the report on screen has it, with this change. */
+  const choosePayment = (accountId: string, categoryId: string) => {
+    if (!shown) return;
+    const choices = shown.report.paymentChoices
+      .map((c) => ({ accountId: c.accountId, categoryId: c.accountId === accountId ? categoryId : c.categoryId ?? '' }))
+      .filter((c) => c.categoryId !== '');
+    void previewAgain(shown.replace, choices);
+  };
 
   /** Everything cached for the budget, and the budget list, which then names the plan the budget came from. */
   const refreshAfterApply = () => {
@@ -297,13 +311,14 @@ function ImportDialog({ budget: b, onClose }: { budget: Budget; onClose: () => v
           <>
             <p className="warnbox">{`This budget was brought in from ${shown.planName} before. This run brings across what changed in YNAB since, and leaves alone anything changed or reconciled here.`}</p>
             <label className="check">
-              <input type="checkbox" checked={shown.replace} disabled={busy || lost} onChange={(e) => void previewAgain(e.target.checked)} />
+              <input type="checkbox" checked={shown.replace} disabled={busy || lost} onChange={(e) => void previewAgain(e.target.checked, shown.choices)} />
               <span>Also replace allocations with YNAB's<small className="note" style={{ display: 'block' }}>Every month's allocations are replaced with YNAB's. Leave it off to keep the allocations made here.</small></span>
             </label>
           </>
         )}
         {notice && <p className="failbox" role="alert">{notice}</p>}
         {lost && <p className="warnbox" role="alert">No answer came back, so the import may or may not have been applied. Preview again to see where things stand.</p>}
+        <PaymentChooser report={shown.report} disabled={busy || lost} onChoose={choosePayment} />
         <ReportView report={shown.report} />
       </>
     );
@@ -312,7 +327,7 @@ function ImportDialog({ budget: b, onClose }: { budget: Budget; onClose: () => v
         {error}
         <div className="btnrow">
           {lost
-            ? <button type="button" className="btn blue" disabled={busy || !hasToken} onClick={() => void previewAgain(shown.replace)}>Preview again</button>
+            ? <button type="button" className="btn blue" disabled={busy || !hasToken} onClick={() => void previewAgain(shown.replace, [])}>Preview again</button>
             : <button type="button" className="btn blue" disabled={busy || !hasToken} onClick={() => void apply()}>Apply import</button>}
           {canGoBack && <button type="button" className="btn ghost" disabled={busy} onClick={back}>Back</button>}
           {cancel}
@@ -366,6 +381,46 @@ function ImportDialog({ budget: b, onClose }: { budget: Budget; onClose: () => v
       )}
       {after}
     </Dialog>
+  );
+}
+
+/**
+ * One choice per new card or loan no category matched by name: none, or a YNAB category it would otherwise create, grouped
+ * by the group it would have gone to. A category chosen for another account cannot be chosen again. The value shown is
+ * the report's own, so the screen always says what the preview on screen was made with.
+ */
+function PaymentChooser({ report: r, disabled, onChoose }: { report: ImportReport; disabled: boolean; onChoose: (accountId: string, categoryId: string) => void }) {
+  if (r.paymentChoices.length === 0) return null;
+  const groups = [...new Set(r.paymentCandidates.map((c) => c.groupName))];
+  return (
+    <div className="ipart">
+      <h3>Payment categories</h3>
+      {r.paymentChoices.map((choice) => {
+        const takenElsewhere = new Set(r.paymentChoices.filter((c) => c.accountId !== choice.accountId).map((c) => c.categoryId));
+        const id = `imp-pay-${choice.accountId}`;
+        return (
+          <div key={choice.accountId} className="field sm">
+            <label htmlFor={id}>{`${choice.accountName} (${choice.kind})`}</label>
+            <select id={id} value={choice.categoryId ?? ''} disabled={disabled} onChange={(e) => onChoose(choice.accountId, e.target.value)}>
+              <option value="">None: its payment category starts empty</option>
+              {groups.map((g) => (
+                <optgroup key={g} label={g}>
+                  {r.paymentCandidates.filter((c) => c.groupName === g).map((c) => (
+                    <option key={c.categoryId} value={c.categoryId} disabled={takenElsewhere.has(c.categoryId)}>
+                      {c.hidden ? `${c.name} (hidden in YNAB)` : c.name}
+                    </option>
+                  ))}
+                </optgroup>
+              ))}
+            </select>
+          </div>
+        );
+      })}
+      <p className="note">
+        If you budgeted for this loan or card in an ordinary category in YNAB, choose it. Its transactions and allocations come across in the
+        account's own payment category, so there is one place to fund it.
+      </p>
+    </div>
   );
 }
 

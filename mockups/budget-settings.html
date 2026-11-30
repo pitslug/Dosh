@@ -166,7 +166,7 @@ function catSubmit(f) {
    one came from. The mock-only switch "Imported from YNAB before" stands for the server saying which YNAB budget this
    budget came from: the dialog then goes straight from the token to the preview of that budget.
    The token is read from its field when a button is pressed and is kept nowhere else. */
-const I = { open: false, step: 1, plans: null, planId: null, report: null, replace: false, stop: null, problem: '', notice: '', busy: false, staleOnce: false, lost: false };
+const I = { open: false, step: 1, plans: null, planId: null, report: null, replace: false, choices: {}, stop: null, problem: '', notice: '', busy: false, staleOnce: false, lost: false };
 let MOCK_SOURCE = null;   /* the YNAB budget id this budget was imported from, or null */
 const PLANS = [
   { id: 'p-ours', name: 'Our money', firstMonth: '2024-07-01', lastMonth: '2026-12-01' },
@@ -192,6 +192,17 @@ const FIRST_REPORT = {
     { code: 'unallocated-below-zero', text: 'In 2025-03, more was allocated than there was money: Unallocated ends at -$85.00.' },
     { code: 'name-cut', text: 'The payee A very long payee name from a card statement that runs… was longer than 100 characters and was cut short.' },
   ],
+  /* The new cards and loans no category matched by name, and the categories that could be their payment category. */
+  paymentChoices: [
+    { accountId: 'a-car', accountName: 'Car loan', kind: 'loan', categoryId: null },
+    { accountId: 'a-store', accountName: 'Harbour Store card', kind: 'card', categoryId: null },
+  ],
+  paymentCandidates: [
+    { categoryId: 'c-rent', name: 'Rent', groupName: 'Bills', hidden: false },
+    { categoryId: 'c-car-repay', name: 'Car repayments', groupName: 'Bills', hidden: false },
+    { categoryId: 'c-groceries', name: 'Groceries', groupName: 'Everyday', hidden: false },
+    { categoryId: 'c-store-fund', name: 'Store card fund', groupName: 'Old things', hidden: true },
+  ],
 };
 for (let n = 1; n <= 9; n++) FIRST_REPORT.items.push({ code: 'rule-SplitLinesDoNotAddUp', text: `The split of -$${20 + n}.00 on 2026-0${n}-15 at Variety Store was brought across as a plain row with no category, waiting for approval: the split lines must add up to the amount.` });
 const RERUN_REPORT = {
@@ -205,14 +216,16 @@ const RERUN_REPORT = {
     { code: 'account-not-in-export', text: 'Old savings is not in the export (deleted or left out in YNAB). Nothing in it was changed.' },
     { code: 'category-not-created', text: 'Pet insurance is not here. Nothing brought across uses it, so it was not created.' },
   ],
+  paymentChoices: [], paymentCandidates: [],
 };
 const GROUPS_OF_ITEMS = [
   ['Brought across without a category', c => c === 'approved-without-category' || /^(rule|split|transfer|other-side)-/.test(c)],
   ['Not changed here', c => /^(left|gone|skipped)-/.test(c)],
-  ['Needed to set by hand', c => c === 'needed-not-brought'],
+  ['Needed to set by hand', c => c === 'needed-not-brought' || c === 'needed-on-payment-category'],
   ['Possible bills and pays', c => c === 'possible-bill-or-pay'],
   ['Accounts to check', c => /^(account|tracking|row-account)-/.test(c) || c === 'loan-without-terms'],
-  ['Categories and allocations', c => c === 'category-not-created' || c === 'allocation-on-category-with-items' || c === 'allocation-categories-combined' || c === 'unallocated-below-zero'],
+  ['Categories and allocations', c => c === 'category-not-created' || c === 'category-treated-as-uncategorised' || c === 'category-group-gone'
+    || c === 'allocation-on-category-with-items' || c === 'allocation-categories-combined' || c === 'unallocated-below-zero'],
   ['Other things to know', () => true],
 ];
 const signed = c => (c < 0 ? '-' : '') + fmt(Math.abs(c));
@@ -253,6 +266,19 @@ function reportHtml(r) {
       `<details class="igroup" ${g.items.length <= 5 ? 'open' : ''}><summary>${g.title}<span class="count">${g.items.length}</span></summary>
         <ul>${g.items.map(it => `<li>${esc(it.text)}</li>`).join('')}</ul></details>`).join('')}</div>` : ''}`;
 }
+/* Step 2, above the report: one choice per new card or loan no category matched by name. A change previews again at once. */
+function choicesHtml(r) {
+  if (!r.paymentChoices.length) return '';
+  const groups = [...new Set(r.paymentCandidates.map(c => c.groupName))];
+  const taken = r.paymentChoices.map(c => c.categoryId).filter(Boolean);
+  const off = I.busy || I.lost ? 'disabled' : '';
+  return `<div class="ipart"><h3>Payment categories</h3>${r.paymentChoices.map(c => `<div class="field sm"><label for="imp-pay-${c.accountId}">${esc(c.accountName)} (${c.kind})</label>
+      <select id="imp-pay-${c.accountId}" data-impchoice="${c.accountId}" ${off}><option value="" ${c.categoryId ? '' : 'selected'}>None: its payment category starts empty</option>
+      ${groups.map(g => `<optgroup label="${esc(g)}">${r.paymentCandidates.filter(k => k.groupName === g).map(k =>
+        `<option value="${k.categoryId}" ${k.categoryId === c.categoryId ? 'selected' : ''} ${k.categoryId !== c.categoryId && taken.includes(k.categoryId) ? 'disabled' : ''}>${esc(k.name)}${k.hidden ? ' (hidden in YNAB)' : ''}</option>`).join('')}</optgroup>`).join('')}
+      </select></div>`).join('')}
+    <p class="note">If you budgeted for this loan or card in an ordinary category in YNAB, choose it. Its transactions and allocations come across in the account's own payment category, so there is one place to fund it.</p></div>`;
+}
 function tokenField() {
   return `<div class="field sm"><label for="imp-token">YNAB personal access token</label>
     <input id="imp-token" type="password" autocomplete="off" spellcheck="false">
@@ -284,7 +310,7 @@ function importDialog() {
         <label class="check"><input type="checkbox" data-impreplace="1" ${I.replace ? 'checked' : ''}><span>Also replace allocations with YNAB's<small class="note" style="display:block">Every month's allocations are replaced with YNAB's. Leave it off to keep the allocations made here.</small></span></label>`}
       ${I.notice ? `<p class="failbox" role="alert">${esc(I.notice)}</p>` : ''}
       ${I.lost ? `<p class="warnbox" role="alert">No answer came back, so the import may or may not have been applied. Preview again to see where things stand.</p>` : ''}
-      ${reportHtml(r)}${tokenField()}
+      ${choicesHtml(r)}${reportHtml(r)}${tokenField()}
       ${I.problem ? `<p class="err" role="alert">${esc(I.problem)}</p>` : ''}
       <div class="btnrow">${I.lost
         ? `<button type="button" class="btn blue" data-bs="imp-preview">Preview again</button>`
@@ -305,6 +331,14 @@ function impAnswer(kind, token) {
   const base = token === 'fake-token-rerun' ? RERUN_REPORT : FIRST_REPORT;
   const r = structuredClone(base);
   if (I.replace) { r.counts.allocations = k(612, 0, 4); r.planHash += '-r'; }
+  for (const c of r.paymentChoices) {
+    c.categoryId = I.choices[c.accountId] ?? null;
+    if (!c.categoryId) continue;
+    const k2 = r.paymentCandidates.find(x => x.categoryId === c.categoryId);
+    r.planHash += `-${c.accountId}=${c.categoryId}`;
+    r.counts.categories.created -= 1;
+    r.items.push({ code: 'account-payment-category-matched', text: `You chose the category ${k2.name} in YNAB as the payment category for the ${c.kind} ${c.accountName}.` });
+  }
   if (kind === 'apply' && token === 'fake-token-changed' && !I.staleOnce) {
     I.staleOnce = true; r.planHash += '-new'; r.counts.transactions.created += 2;
     return { changed: 'YNAB or this budget changed since the preview. Nothing was imported; read the new preview and apply again.', report: r };
@@ -494,12 +528,12 @@ document.addEventListener('click', e => {
     case 'pay-ask': B.payConfirm = i; break;
     case 'pay-keep': B.payConfirm = null; break;
     case 'pay-delete': { const who = PAYS[i].who; PAYS.splice(i, 1); B.payConfirm = null; toast(who + ' deleted'); break; }
-    case 'imp-open': Object.assign(I, { open: true, step: 1, plans: null, planId: null, report: null, replace: false, stop: null, problem: '', notice: '', staleOnce: false }); render(); $('#imp-token').focus(); return;
+    case 'imp-open': Object.assign(I, { open: true, step: 1, plans: null, planId: null, report: null, replace: false, choices: {}, stop: null, problem: '', notice: '', staleOnce: false }); render(); $('#imp-token').focus(); return;
     case 'imp-close': clearToken(); I.open = false; break;
     case 'imp-back': I.step = 1; I.stop = null; I.report = null; I.problem = ''; I.notice = ''; break;
     case 'imp-plans': impAct('plans'); break;
     case 'imp-source': impAct('source'); break;
-    case 'imp-preview': impAct('preview'); break;
+    case 'imp-preview': I.choices = {}; impAct('preview'); break;
     case 'imp-apply': impAct('apply'); break;
     case 'py-merge': PY.confirm = 'merge'; PY.problem = ''; break;
     case 'py-merge-yes': pyAct('merge'); break;
@@ -519,6 +553,7 @@ document.addEventListener('click', e => {
 document.addEventListener('change', e => {
   if (e.target.dataset.impplan) { I.planId = e.target.value; render(); }
   else if (e.target.dataset.impreplace) { I.replace = e.target.checked; impAct('preview'); render(); }
+  else if (e.target.dataset.impchoice) { I.choices = { ...I.choices, [e.target.dataset.impchoice]: e.target.value || null }; impAct('preview'); render(); }
 });
 document.addEventListener('keydown', e => { if (e.key === 'Escape' && I.open) { clearToken(); I.open = false; render(); } });
 document.addEventListener('input', e => {

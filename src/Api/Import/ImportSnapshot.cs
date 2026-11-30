@@ -27,7 +27,13 @@ public sealed class ImportSnapshot
     public bool IsEmpty => Budget.Accounts.Count == 0 && Budget.Categories.Count == 0 && Budget.Transactions.Count == 0;
 }
 
-public sealed record ImportOptions(bool ReplaceAllocations);
+/// <summary>
+/// The owner's choice of a source category as a new card's or loan's payment category (SPEC 4.11, "Choosing a payment
+/// category"). Both ids are the source's.
+/// </summary>
+public sealed record PaymentCategoryChoice(string? AccountId, string? CategoryId);
+
+public sealed record ImportOptions(bool ReplaceAllocations, IReadOnlyList<PaymentCategoryChoice>? PaymentCategories = null);
 
 /// <summary>
 /// Which budget an import may write to (SPEC 4.11, "Target"): an empty one, or one this source's plan was imported into

@@ -53,11 +53,18 @@ public sealed record PlannedReconciliation(DateTimeOffset At, long BalanceCents)
 
 /// <summary>
 /// An account to create. A tracking account gets one valuation of <see cref="ValuationCents"/> dated the day of the import;
-/// <see cref="CloseAfter"/> closes it once its rows are written.
+/// <see cref="CloseAfter"/> closes it once its rows are written. <see cref="PaymentCategorySourceId"/>: the source category
+/// the owner chose as its payment category, which becomes that category's <c>ExternalId</c>; null when none was chosen.
 /// </summary>
 public sealed record PlannedAccount(
     string SourceId, string Name, AccountGroup Group, TrackingKind? TrackingKind, bool CloseAfter, long? ValuationCents,
-    PlannedReconciliation? Reconciliation);
+    PlannedReconciliation? Reconciliation, string? PaymentCategorySourceId = null);
+
+/// <summary>A card or loan this run creates that no category matched by name: the owner may choose its payment category.</summary>
+public sealed record PaymentChoiceLine(string AccountId, string AccountName, string Kind, string? CategoryId);
+
+/// <summary>A source category this run would otherwise create as an ordinary one, offered as a payment category.</summary>
+public sealed record PaymentCandidate(string CategoryId, string Name, string GroupName, bool Hidden);
 
 public sealed record PlannedGroup(string SourceId, string Name, int SortOrder);
 
@@ -139,6 +146,10 @@ public sealed class ImportPlan
     public List<ReportItem> Items { get; } = [];
     public List<BalanceLine> Balances { get; } = [];
     public List<AvailableLine> Available { get; } = [];
+
+    /// <summary>What the owner may choose (SPEC 4.11, "Choosing a payment category"); not written, so not hashed itself.</summary>
+    public List<PaymentChoiceLine> PaymentChoices { get; } = [];
+    public List<PaymentCandidate> PaymentCandidates { get; } = [];
 
     public int AccountsLeftAlone { get; set; }
     public int RowsLeftAlone { get; set; }
