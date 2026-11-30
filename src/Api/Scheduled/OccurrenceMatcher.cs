@@ -198,14 +198,19 @@ public sealed class OccurrenceMatcher(AppDbContext db)
 
     /// <summary>
     /// A released row's own item (R5 step 4), with no amount or name test: the occurrence of the edited schedule nearest
-    /// the old linked date, counting every occurrence (the earlier on a tie), if it is unsettled and on or after the start
-    /// date; otherwise the occurrence R3 gives. Null when the item is inactive or the row does not fit it.
+    /// the old linked date, counting every occurrence (the earlier on a tie), if it is unsettled, on or after the start
+    /// date, and no more than <see cref="DaysBeforeDue"/> days after the row's own date unless the old link was already
+    /// that far ahead (a deliberate pre-payment); otherwise the occurrence R3 gives. So a re-fit never links a payment to
+    /// an occurrence well after it, and surplus rows after a change of frequency do not spread onto future occurrences.
+    /// Null when the item is inactive or the row does not fit it.
     /// </summary>
     private async Task<DateOnly?> OwnItemOccurrenceAsync(Transaction row, ScheduledItem item, AccountGroup group, DateOnly old)
     {
         if (!item.IsActive || !Fits(row, item, group)) return null;
         var linked = await LinkedDatesAsync(item.Id, row);
-        if (Nearest(ScheduleMapping.ToEngine(item), old) is { } nearest && nearest >= item.StartDate && !linked.Contains(nearest))
+        var aheadLimit = row.Date.AddDays(DaysBeforeDue);
+        if (Nearest(ScheduleMapping.ToEngine(item), old) is { } nearest && nearest >= item.StartDate && !linked.Contains(nearest)
+            && (nearest <= aheadLimit || old > aheadLimit))
             return nearest;
         return Occurrence(row, item, linked);
     }
@@ -322,9 +327,9 @@ public sealed class OccurrenceMatcher(AppDbContext db)
     /// </summary>
     public static bool AmountFits(Transaction row, ScheduledItem item)
     {
+        if (row.AmountCents == long.MinValue) return false;
         long a = item.AmountCents;
         if (a == 0) return true;
-        if (row.AmountCents == long.MinValue) return false;
         long r = RowSize(row, item);
         return r >= a - a / 2 && r - a <= a;
     }

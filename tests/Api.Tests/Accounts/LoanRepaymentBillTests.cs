@@ -1,6 +1,7 @@
 using System.Net;
 using System.Text.Json;
 using Budgeting.Api.Tests.Budget;
+using Budgeting.Api.Tests.Scheduled;
 using Budgeting.Api.Transactions;
 using Microsoft.EntityFrameworkCore;
 
@@ -428,7 +429,9 @@ public class LoanRepaymentBillTests
         using var app = new FixedDateApp("2026-12-05");
         var cash = await app.Api.CreateAccount("Everyday", openingCents: 1000000, asAt: "2026-11-01");
         var (loan, repayment) = await NewLoan(app, openingCents: -320000);
-        var paid = await Repay(app, cash, loan, repayment, "2026-12-01");
+        var paid = await Repay(app, cash, loan, repayment, "2026-12-28");
+        // A link a re-fit would move: off the pattern and before the new start, while 1 January is in the row's window.
+        await app.StoreLink(paid.Id(), (await BillOf(app, repayment))!.Value.Id(), "2026-12-03");
         await app.Api.Ok(app.Api.Post($"/api/accounts/{loan}/close", null));
 
         await app.Api.Ok(app.Api.Post($"/api/accounts/{loan}/reopen", null));
@@ -436,7 +439,7 @@ public class LoanRepaymentBillTests
         Assert.Equal("2027-01-01", (await BillOf(app, repayment))!.Value.Str("startDate"));
         var row = await app.Api.Transaction(cash, paid.Id());
         Assert.Equal((await BillOf(app, repayment))!.Value.Id(), row.GetProperty("scheduledItemId").GetGuid());
-        Assert.Equal("2026-12-01", row.Str("scheduledDate"));
+        Assert.Equal("2026-12-03", row.Str("scheduledDate"));
     }
 
     [Fact]

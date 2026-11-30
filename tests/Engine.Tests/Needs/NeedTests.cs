@@ -364,6 +364,17 @@ public class NeedTests
     }
 
     [Fact]
+    public void Two_bills_with_the_same_amount_schedule_start_and_settled_dates_are_equal()
+    {
+        var one = new BillNeed(Dollars(80), On14th(), D(2026, 9, 14), [D(2026, 9, 14), D(2026, 10, 14)]);
+        var two = new BillNeed(Dollars(80), On14th(), D(2026, 9, 14), [D(2026, 10, 14), D(2026, 9, 14), D(2026, 9, 14)]);
+        Assert.Equal(one, two);
+        Assert.Equal(one.GetHashCode(), two.GetHashCode());
+        Assert.NotEqual(one, new BillNeed(Dollars(80), On14th(), D(2026, 9, 14), [D(2026, 9, 14)]));
+        Assert.NotEqual(one, new BillNeed(Dollars(80), On14th(), D(2026, 9, 15), [D(2026, 9, 14), D(2026, 10, 14)]));
+    }
+
+    [Fact]
     public void Owed_from_and_settled_are_kept_as_given()
     {
         var bill = new BillNeed(Dollars(80), On14th(), D(2026, 9, 14), [D(2026, 9, 14), D(2026, 9, 14)]);

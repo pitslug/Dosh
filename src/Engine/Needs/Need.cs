@@ -207,6 +207,18 @@ public sealed record BillNeed : Need
     /// <summary>The occurrence dates real transactions settle.</summary>
     public IReadOnlySet<DateOnly> Settled { get; }
 
+    /// <summary>Equal when the amount, schedule and owed-from date are equal and the settled sets hold the same dates.</summary>
+    public bool Equals(BillNeed? other) =>
+        other is not null && Amount == other.Amount && Schedule == other.Schedule && OwedFrom == other.OwedFrom && Settled.SetEquals(other.Settled);
+
+    /// <inheritdoc />
+    public override int GetHashCode()
+    {
+        var hash = HashCode.Combine(Amount, Schedule, OwedFrom, Settled.Count);
+        foreach (var date in Settled.Order()) hash = HashCode.Combine(hash, date);
+        return hash;
+    }
+
     /// <summary>The first occurrence on or after <see cref="OwedFrom"/> that is not settled, or null if there is none.</summary>
     public DateOnly? NextUnpaid() => FirstUnpaidOnOrAfter(OwedFrom);
 

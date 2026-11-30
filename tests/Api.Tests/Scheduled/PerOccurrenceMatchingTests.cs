@@ -163,12 +163,19 @@ public class PerOccurrenceMatchingTests
         Assert.Equal(later, (await app.Api.Transaction(third, byLater)).GetProperty("scheduledItemId").GetGuid());
         Assert.Equal("2026-11-20", await app.LinkOf(third, byLater));
 
-        // Everything equal: the lower item id.
-        var fourth = await app.Api.CreateAccount("Id Cash", asAt: "2026-10-01");
-        var one = await app.Pay("Acme", 100000, "2026-11-01", OccurrenceKit.MonthlyOn(15), fourth);
-        var two = await app.Pay("Acme", 100000, "2026-11-01", OccurrenceKit.MonthlyOn(15), fourth);
-        var byId = await app.Deposit(fourth, "2026-11-15", 100000, memo: "ACME");
-        Assert.Equal(one.CompareTo(two) < 0 ? one : two, (await app.Api.Transaction(fourth, byId)).GetProperty("scheduledItemId").GetGuid());
+        // Everything equal: the lower item id, whichever was created first. Pairs are made until both orders occur.
+        bool lowerFirst = false, higherFirst = false;
+        for (var n = 0; n < 40 && !(lowerFirst && higherFirst); n++)
+        {
+            var account = await app.Api.CreateAccount($"Id Cash {n}", asAt: "2026-10-01");
+            var one = await app.Pay("Acme", 100000, "2026-11-01", OccurrenceKit.MonthlyOn(15), account);
+            var two = await app.Pay("Acme", 100000, "2026-11-01", OccurrenceKit.MonthlyOn(15), account);
+            if (one.CompareTo(two) < 0 ? lowerFirst : higherFirst) continue;
+            if (one.CompareTo(two) < 0) lowerFirst = true; else higherFirst = true;
+            var byId = await app.Deposit(account, "2026-11-15", 100000, memo: "ACME");
+            Assert.Equal(one.CompareTo(two) < 0 ? one : two, (await app.Api.Transaction(account, byId)).GetProperty("scheduledItemId").GetGuid());
+        }
+        Assert.True(lowerFirst && higherFirst);
     }
 
     [Fact]
