@@ -92,7 +92,9 @@ export function RunwayLayout({ data, view, today, selectedId, onSelect, collapse
     enabled: view.mode === 'plan',
   });
   const runway = runwayQuery.data;
-  if (runwayQuery.error) return <section className="pane runway"><p className="emptynote" role="alert">{runwayQuery.error.message}</p></section>;
+  // A failed Plan request would otherwise leave every column blank with no reason given.
+  const error = runwayQuery.error ?? (view.mode === 'plan' ? plan.error : null);
+  if (error) return <section className="pane runway" aria-label="Runway"><p className="emptynote" role="alert">{error.message}</p></section>;
   if (!runway) return <section className="pane runway" aria-busy="true" aria-label="Runway" />;
 
   const now = view.mode === 'now';
@@ -104,9 +106,11 @@ export function RunwayLayout({ data, view, today, selectedId, onSelect, collapse
     view, runway, planMonth, rowsById: new Map(runway.rows.map((r) => [r.categoryId, r])), selectedId, onSelect, collapsed, onToggle,
   };
   const groups = data.groups.filter((g) => g.categories.length > 0);
+  // While another month or scale loads, the old columns stay on screen: dim them and say so, so week columns are never read as month columns.
+  const stale = runwayQuery.isPlaceholderData;
 
   return (
-    <section className="pane runway" aria-label="Runway">
+    <section className={'pane runway' + (stale ? ' stale' : '')} aria-label="Runway" aria-busy={stale || undefined}>
       <table>
         <thead>
           <tr>

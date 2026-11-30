@@ -13,7 +13,7 @@ export function ComingUp({ data, today }: { data: BudgetMonth; today: Date }) {
   const events = comingUp(data.groups, data.pays, today);
   if (!events.length) return null;
   return (
-    <div className="coming" aria-label="Coming up in the next three weeks">
+    <div className="coming" role="group" aria-label="Coming up in the next three weeks">
       {events.map((e) => (
         <div key={e.key} className={e.kind}>
           <small>{dayText(e.date)}</small><b>{e.title}</b>{e.amountCents > 0 ? '+' : ''}{formatMoney(e.amountCents, true)}
@@ -32,7 +32,7 @@ function Tile({ c, view, ctx, selected, onSelect }: { c: BudgetCategory; view: B
     : `Averages ${formatMoney(f.planCents, true)} a ${view.scale}`;
   return (
     <button type="button" className={'tile ' + PILL[f.status] + (c.items.length ? ' wide' : '') + (selected ? ' sel' : '')}
-      aria-pressed={selected} onClick={() => onSelect(c.id)}>
+      aria-current={selected ? 'true' : undefined} onClick={() => onSelect(c.id)}>
       <span>{c.name}</span>
       <span className="big">{formatMoney(f.availableCents, true)}</span>
       {c.items.length > 0 && (

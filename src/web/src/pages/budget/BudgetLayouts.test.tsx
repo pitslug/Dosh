@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import type { Api } from '../../api/api';
@@ -37,15 +37,26 @@ function must<T>(v: T | null | undefined): T {
 
 const panel = (name: string) => screen.findByRole('complementary', { name: `About ${name}` });
 
+/** A stand-in for matchMedia whose phone width can be switched while the page is open. */
+const screenWidth = { phone: false, listeners: new Set<() => void>() };
 function phone(matches: boolean) {
+  screenWidth.phone = matches;
   window.matchMedia = ((query: string) => ({
-    matches: matches && query === '(max-width: 760px)', media: query, onchange: null,
-    addEventListener: () => undefined, removeEventListener: () => undefined, addListener: () => undefined, removeListener: () => undefined, dispatchEvent: () => false,
+    get matches() { return screenWidth.phone && query === '(max-width: 760px)'; },
+    media: query, onchange: null,
+    addEventListener: (_: string, fn: () => void) => { screenWidth.listeners.add(fn); },
+    removeEventListener: (_: string, fn: () => void) => { screenWidth.listeners.delete(fn); },
+    addListener: () => undefined, removeListener: () => undefined, dispatchEvent: () => false,
   })) as unknown as typeof window.matchMedia;
 }
+function turnTo(phoneWidth: boolean) {
+  screenWidth.phone = phoneWidth;
+  act(() => { for (const fn of screenWidth.listeners) fn(); });
+}
+const tilesOf = (board: HTMLElement) => Array.from(board.querySelectorAll<HTMLButtonElement>('button.tile'));
 
 beforeEach(() => phone(false));
-afterEach(() => { cleanup(); localStorage.clear(); });
+afterEach(() => { cleanup(); localStorage.clear(); screenWidth.listeners.clear(); });
 
 describe('the List layout', () => {
   it('shows a row per category from the fixture month, and selecting one opens the explain panel', async () => {
@@ -63,7 +74,7 @@ describe('the Board layout', () => {
     open('board');
     const board = await screen.findByRole('region', { name: 'Categories' });
     expect(board.className).toBe('board');
-    const tiles = within(board).getAllByRole('button', { pressed: false }).concat(within(board).queryAllByRole('button', { pressed: true }));
+    const tiles = tilesOf(board);
     const names = tiles.map((t) => t.querySelector('span')?.textContent);
     expect(names).toEqual(expect.arrayContaining(['Utilities', 'Council rates', 'Groceries', 'Eating out', 'Home loan repayment', 'Rainy day']));
     const utilities = tiles.find((t) => t.querySelector('span')?.textContent === 'Utilities');
@@ -80,16 +91,34 @@ describe('the Board layout', () => {
     fireEvent.click(within(board).getByText('Household'));
     const about = await panel('Household');
     expect(within(about).getByRole('button', { name: 'Fund to Needed: $50.00' })).toBeTruthy();
-    expect(within(board).getByText('Household').closest('button')?.getAttribute('aria-pressed')).toBe('true');
+    // The selected tile is marked current, not pressed: it is not a toggle.
+    expect(within(board).getByText('Household').closest('button')?.getAttribute('aria-current')).toBe('true');
+    expect(tilesOf(board).filter((t) => t.hasAttribute('aria-current'))).toHaveLength(1);
+    expect(tilesOf(board).some((t) => t.hasAttribute('aria-pressed'))).toBe(false);
   });
 
-  it('saves a funding choice to the month on screen through the shared allocation', async () => {
+  it('shows the coming-up strip as a named group', async () => {
+    open('board');
+    const strip = await screen.findByRole('group', { name: 'Coming up in the next three weeks' });
+    expect(within(strip).getByText('Pay, Jordan')).toBeTruthy();
+  });
+
+  it('holds writes while the URL has moved to a month not yet loaded, then saves to the month that arrived', async () => {
     open('board');
     const spy = vi.spyOn(must(holder.api), 'setAllocation');
     const board = await screen.findByRole('region', { name: 'Categories' });
     fireEvent.click(within(board).getByText('Household'));
-    fireEvent.click(within(await panel('Household')).getByRole('button', { name: 'Fund to Needed: $50.00' }));
-    expect(spy).toHaveBeenCalledWith('2026-12', 'household', 15000, 'month', 'now');
+    await panel('Household');
+    fireEvent.click(screen.getByRole('button', { name: 'Next month' }));
+    // The URL says January but December is still on screen, so the funding button is held back.
+    const held = within(await panel('Household')).getByRole('button', { name: 'Fund to Needed: $50.00' });
+    expect(held.hasAttribute('disabled')).toBe(true);
+    expect(within(await panel('Household')).getAllByText(/in December/, { selector: 'dt' }).length).toBeGreaterThan(0);
+    await waitFor(() => expect(within(screen.getByRole('complementary', { name: 'About Household' })).getAllByText(/in January/, { selector: 'dt' }).length).toBeGreaterThan(0));
+    const fund = within(await panel('Household')).getByRole('button', { name: 'Fund to Needed: $50.00' });
+    expect(fund.hasAttribute('disabled')).toBe(false);
+    fireEvent.click(fund);
+    expect(spy).toHaveBeenCalledWith('2027-01', 'household', 15000, 'month', 'now');
   });
 
   it('is what a phone shows, whatever layout was chosen, with no layout switch', async () => {
@@ -99,6 +128,24 @@ describe('the Board layout', () => {
     expect(board.className).toBe('board');
     expect(screen.queryByRole('group', { name: 'Layout' })).toBeNull();
     expect(screen.queryByRole('region', { name: 'Runway' })).toBeNull();
+  });
+
+  it('leaves a stored Runway choice as it was when a phone shows the Board', async () => {
+    phone(true);
+    open('runway');
+    await screen.findByRole('region', { name: 'Categories' });
+    expect(JSON.parse(localStorage.getItem('budget-view') ?? '{}')).toMatchObject({ layout: 'runway' });
+  });
+
+  it('switches layout as the window crosses the phone width, and back', async () => {
+    open('runway');
+    await screen.findByRole('region', { name: 'Runway' });
+    turnTo(true);
+    expect((await screen.findByRole('region', { name: 'Categories' })).className).toBe('board');
+    expect(screen.queryByRole('group', { name: 'Layout' })).toBeNull();
+    turnTo(false);
+    expect(await screen.findByRole('region', { name: 'Runway' })).toBeTruthy();
+    expect(screen.getByRole('group', { name: 'Layout' })).toBeTruthy();
   });
 });
 
@@ -131,6 +178,56 @@ describe('the Runway layout', () => {
     const runway = await screen.findByRole('region', { name: 'Runway' });
     await waitFor(() => expect(must(within(runway).getByText('Groceries').closest('tr')).querySelector('td.cell')?.textContent).toBe('$1,733'));
     expect(within(runway).getByText(/Every column is the same averaged amount/)).toBeTruthy();
+  });
+
+  it('at Year scale in Plan, asks for the month figures and fills each monthly column with them', async () => {
+    const api = must(holder.api);
+    const getBudget = vi.spyOn(api, 'getBudget');
+    open('runway', { scale: 'year', mode: 'plan' });
+    const runway = await screen.findByRole('region', { name: 'Runway' });
+    // $400 a week averages $1,733 a month; the year's figure would be $20,800.
+    await waitFor(() => expect(must(within(runway).getByText('Groceries').closest('tr')).querySelector('td.cell')?.textContent).toBe('$1,733'));
+    const cells = must(within(runway).getByText('Groceries').closest('tr')).querySelectorAll('td.cell');
+    expect(cells).toHaveLength(12);
+    expect(Array.from(cells).every((c) => c.textContent === '$1,733')).toBe(true);
+    expect(getBudget).toHaveBeenCalledWith('2026-12', 'month', 'plan');
+  });
+
+  it('says why when the Plan figures cannot be loaded, instead of leaving the columns blank', async () => {
+    const api = must(holder.api);
+    const original = api.getBudget.bind(api);
+    vi.spyOn(api, 'getBudget').mockImplementation((month, scale, mode) =>
+      scale === 'month' && mode === 'plan' ? Promise.reject(new Error('The averaged figures could not be loaded.')) : original(month, scale, mode));
+    open('runway', { scale: 'year', mode: 'plan' });
+    expect((await screen.findByRole('alert')).textContent).toBe('The averaged figures could not be loaded.');
+  });
+
+  it('dims the old columns and marks the runway busy while another scale loads', async () => {
+    const api = must(holder.api);
+    const original = api.getRunway.bind(api);
+    vi.spyOn(api, 'getRunway').mockImplementation((month, scale) => (scale === 'week' ? new Promise(() => undefined) : original(month, scale)));
+    open('runway');
+    const runway = await screen.findByRole('region', { name: 'Runway' });
+    await waitFor(() => expect(within(runway).getByText('Pay coming in')).toBeTruthy());
+    expect(runway.getAttribute('aria-busy')).toBeNull();
+    fireEvent.click(within(screen.getByRole('group', { name: 'Scale' })).getByRole('button', { name: 'Week' }));
+    await waitFor(() => expect(screen.getByRole('region', { name: 'Runway' }).getAttribute('aria-busy')).toBe('true'));
+    const stale = screen.getByRole('region', { name: 'Runway' });
+    expect(stale.className).toContain('stale');
+    // The month columns are still the ones on screen, and they are marked as such.
+    expect(within(stale).getAllByRole('columnheader')[2]?.textContent).toBe('Dec 2026Pay');
+  });
+
+  it('draws an uncovered bill before the funded-ahead line as a gap and one after it as later', async () => {
+    open('runway');
+    const runway = await screen.findByRole('region', { name: 'Runway' });
+    await waitFor(() => expect(within(runway).getByText('Pay coming in')).toBeTruthy());
+    // Funded ahead to 21 January. Electricity's $420 on 19 January is more than its $280: a gap.
+    const power = must(within(runway).getByText('Electricity').closest('tr')).querySelectorAll('td.cell');
+    expect(power[1]?.className).toBe('cell due gap');
+    // Water's $310 on 8 February is more than its $163, in a month that starts after the line: later.
+    const water = must(within(runway).getByText('Water').closest('tr')).querySelectorAll('td.cell');
+    expect(water[2]?.className).toBe('cell due later');
   });
 });
 
