@@ -1,0 +1,118 @@
+using System.Net;
+
+namespace Budgeting.Api.Tests.Undo;
+
+/// <summary>Undoing and redoing allocations (docs/SPEC.md 4.14, "Undoing an allocation step").</summary>
+public class UndoAllocationTests
+{
+    private static async Task<(Guid Cash, Guid Food, Guid Fun)> FundedHouseholdAsync(UndoApp app, long incomeCents = 100_000)
+    {
+        var (cash, food) = await app.HouseholdAsync(openingCents: 0);
+        var fun = await app.Api.NewCategory("Fun");
+        await app.Api.CreateTransaction(new { accountId = cash, date = "2026-11-02", amountCents = incomeCents, isIncome = true, cleared = true });
+        return (cash, food, fun);
+    }
+
+    private static Task<System.Text.Json.JsonElement> Put(UndoApp app, string month, Guid category, long cents) =>
+        app.Api.Ok(app.Api.Put($"/api/budget/{month}/categories/{category}", new { allocatedCents = cents }));
+
+    [Fact]
+    public async Task Setting_an_allocation_undoes_and_redoes_exactly_in_this_month_and_a_later_one()
+    {
+        using var app = new UndoApp();
+        var (_, food, _) = await FundedHouseholdAsync(app);
+        await Put(app, "2026-11", food, 10_000);
+
+        var november = await app.RoundTripAsync(() => Put(app, "2026-11", food, 30_000));
+        var december = await app.RoundTripAsync(() => Put(app, "2026-12", food, 20_000));
+
+        var body = await app.Redo(december);
+        Assert.Equal(("allocation", "2026-12"), (body.Str("kind"), body.GetProperty("months")[0].GetString()));
+        Assert.Empty(body.GetProperty("transactionIds").EnumerateArray());
+        Assert.Equal("2026-11", (await app.Undo(november)).GetProperty("months")[0].GetString());
+    }
+
+    [Fact]
+    public async Task Setting_the_same_amount_records_no_step_and_a_read_carries_none()
+    {
+        using var app = new UndoApp();
+        var (_, food, _) = await FundedHouseholdAsync(app);
+        await Put(app, "2026-11", food, 10_000);
+        Assert.Equal(System.Text.Json.JsonValueKind.Null, (await Put(app, "2026-11", food, 10_000)).GetProperty("undoStepId").ValueKind);
+        Assert.Equal(System.Text.Json.JsonValueKind.Null, (await app.Api.Get("/api/budget/2026-11")).GetProperty("undoStepId").ValueKind);
+    }
+
+    [Fact]
+    public async Task Fund_underfunded_undoes_and_redoes_every_allocation_it_wrote()
+    {
+        using var app = new UndoApp();
+        var (_, food, fun) = await FundedHouseholdAsync(app);
+        await app.Api.Ok(app.Api.Put($"/api/categories/{food}/need", new { kind = "monthly", amountCents = 40_000 }));
+        await app.Api.Ok(app.Api.Put($"/api/categories/{fun}/need", new { kind = "monthly", amountCents = 5_000 }));
+        await Put(app, "2026-11", fun, 1_000);
+
+        var step = await app.RoundTripAsync(() => app.Api.Ok(app.Api.Post("/api/budget/2026-11/fund-underfunded", new { })));
+
+        Assert.Equal(["2026-11"], (await app.Redo(step)).GetProperty("months").EnumerateArray().Select(m => m.GetString()));
+    }
+
+    [Fact]
+    public async Task A_later_allocation_to_the_same_category_and_month_makes_the_step_stale()
+    {
+        using var app = new UndoApp();
+        var (_, food, _) = await FundedHouseholdAsync(app);
+        var step = UndoApp.StepOf(await Put(app, "2026-11", food, 30_000));
+        await Put(app, "2026-11", food, 35_000);
+        var before = await app.StateAsync();
+
+        Assert.Equal("This was changed afterwards, so it cannot be undone.",
+            await UndoApp.Refused(await app.UndoResponse(step), HttpStatusCode.Conflict, "undo_stale"));
+        Assert.Equal(before, await app.StateAsync());
+    }
+
+    [Fact]
+    public async Task Undoing_a_decrease_after_the_money_was_allocated_elsewhere_is_refused_with_the_allocation_words()
+    {
+        using var app = new UndoApp();
+        var (_, food, fun) = await FundedHouseholdAsync(app, incomeCents: 100_000);
+        await Put(app, "2026-11", food, 100_000);
+        var decrease = UndoApp.StepOf(await Put(app, "2026-11", food, 0));
+        await Put(app, "2026-11", fun, 100_000);
+        var before = await app.StateAsync();
+
+        var detail = await UndoApp.Refused(await app.UndoResponse(decrease), HttpStatusCode.Conflict, "undo_refused");
+
+        Assert.Equal("This cannot be undone: Nothing is unallocated in 2026-11, so this allocation would spend money you do not have. Allocate less, or add income first.", detail);
+        Assert.Equal(before, await app.StateAsync());
+    }
+
+    [Fact]
+    public async Task Undoing_an_increase_is_always_allowed_even_with_unallocated_below_zero()
+    {
+        using var app = new UndoApp();
+        var (cash, food, _) = await FundedHouseholdAsync(app, incomeCents: 100_000);
+        var increase = UndoApp.StepOf(await Put(app, "2026-11", food, 100_000));
+        await app.Api.CreateTransaction(new { accountId = cash, date = "2026-11-02", amountCents = -100_000, categoryId = food, cleared = true });
+        await app.Undo(increase);
+    }
+
+    [Fact]
+    public async Task A_category_made_a_parent_or_deleted_since_makes_the_undo_refused()
+    {
+        using var app = new UndoApp();
+        var (_, food, fun) = await FundedHouseholdAsync(app);
+        await Put(app, "2026-11", food, 10_000);
+        await Put(app, "2026-11", fun, 10_000);
+        var foodBack = UndoApp.StepOf(await Put(app, "2026-11", food, 0));
+        var funBack = UndoApp.StepOf(await Put(app, "2026-11", fun, 0));
+        var group = Guid.Empty;
+        await app.WithDbAsync(async db => group = (await db.Set<Budgeting.Api.Categories.Category>().FindAsync(food))!.GroupId);
+        await app.Api.CreateCategory(group, "Fruit", parentId: food);
+        await app.Api.Ok(app.Api.Delete($"/api/categories/{fun}"));
+
+        Assert.Equal("This cannot be undone: Groceries holds line items. Allocate to its line items instead.",
+            await UndoApp.Refused(await app.UndoResponse(foodBack), HttpStatusCode.Conflict, "undo_refused"));
+        Assert.Equal("This cannot be undone: something it used has since been deleted.",
+            await UndoApp.Refused(await app.UndoResponse(funBack), HttpStatusCode.Conflict, "undo_refused"));
+    }
+}

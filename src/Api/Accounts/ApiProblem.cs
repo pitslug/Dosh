@@ -38,6 +38,9 @@ public sealed class ApiProblem : Exception
     /// <summary>404: the id in the path does not exist.</summary>
     public static ApiProblem NotFound(string detail) => new(StatusCodes.Status404NotFound, "Not found", detail);
 
+    /// <summary>404 with a fixed code the client acts on.</summary>
+    public static ApiProblem NotFound(string detail, string code) => new(StatusCodes.Status404NotFound, "Not found", detail, code);
+
     /// <summary>409: the request is well formed but breaks a rule, such as changing a reconciled transaction.</summary>
     public static ApiProblem Conflict(string detail) => new(StatusCodes.Status409Conflict, "Not allowed", detail);
 

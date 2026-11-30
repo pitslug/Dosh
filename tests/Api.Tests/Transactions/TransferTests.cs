@@ -91,7 +91,7 @@ public class TransferTests(TestHost host) : IClassFixture<TestHost>
         var to = await _api.CreateAccount("Delete To");
         var row = await _api.CreateTransaction(new { accountId = from, date = "2026-11-08", amountCents = -500, transferAccountId = to });
 
-        Assert.Equal(HttpStatusCode.NoContent, (await _api.Delete($"/api/transactions/{row.Id()}")).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await _api.Delete($"/api/transactions/{row.Id()}")).StatusCode);
 
         Assert.Equal(0, (await _api.Transactions(from)).GetArrayLength());
         Assert.Equal(0, (await _api.Transactions(to)).GetArrayLength());
@@ -164,7 +164,7 @@ public class TransferTests(TestHost host) : IClassFixture<TestHost>
         await _api.Ok(_api.Patch($"/api/transactions/{importedRow}", new { transferAccountId = typed }));
         var typedLeg = (await Legs(importedRow)).Single(l => l.AccountId == typed).Id;
 
-        Assert.Equal(HttpStatusCode.NoContent, (await _api.Delete($"/api/transactions/{typedLeg}")).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await _api.Delete($"/api/transactions/{typedLeg}")).StatusCode);
 
         await host.WithDbAsync(async db =>
             Assert.True(await db.Set<ImportTombstone>().AnyAsync(t => t.AccountId == imported && t.ImportId == "leg:1")));

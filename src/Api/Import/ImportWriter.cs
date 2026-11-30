@@ -103,7 +103,7 @@ public sealed class ImportWriter(AppDbContext db, IngestService ingest, Transact
                 throw Refused(d.ImportId[ImportPlanner.ImportIdPrefix.Length..], problem);
             }
         }
-        var now = clock.GetUtcNow();
+        var now = Timestamps.ToMicroseconds(clock.GetUtcNow());
         var order = 0;
         foreach (var c in plan.Creates)
         {
@@ -140,7 +140,7 @@ public sealed class ImportWriter(AppDbContext db, IngestService ingest, Transact
                     throw Refused(a.SourceId, problem);
                 }
             }
-            if (a.Reconciliation is { } r) db.Add(new Reconciliation { AccountId = account.Id, At = r.At, BalanceCents = r.BalanceCents });
+            if (a.Reconciliation is { } r) db.Add(new Reconciliation { AccountId = account.Id, At = Timestamps.ToMicroseconds(r.At), BalanceCents = r.BalanceCents });
         }
 
         // Allocations are history: written as the source has them, without the "only money you have" check.

@@ -5,6 +5,7 @@ using Budgeting.Api.Infrastructure;
 using Budgeting.Api.Payees;
 using Budgeting.Api.Scheduled;
 using Budgeting.Api.Transactions;
+using Budgeting.Api.Undo;
 using Budgeting.Engine;
 using Budgeting.Engine.Needs;
 using Microsoft.AspNetCore.Mvc;
@@ -33,21 +34,22 @@ public sealed class BudgetFeature : IFeature
         group.MapGet("/budget/{month}", (string month, string? scale, string? mode, BudgetService budget) =>
             budget.MonthAsync(BudgetQuery.Month(month), BudgetQuery.Scale(scale), BudgetQuery.Mode(mode)));
 
-        group.MapPut("/budget/{month}/categories/{id:guid}", async (string month, Guid id, string? scale, string? mode, AllocationInput input, BudgetService budget) =>
+        group.MapPut("/budget/{month}/categories/{id:guid}", async (string month, Guid id, string? scale, string? mode, AllocationInput input, BudgetService budget,
+            UndoJournal journal) =>
         {
             var m = BudgetQuery.Month(month);
             var (s, md) = (BudgetQuery.Scale(scale), BudgetQuery.Mode(mode));
             await budget.SetAllocationAsync(m, id, input);
-            return await budget.MonthAsync(m, s, md);
+            return await budget.MonthAsync(m, s, md) with { UndoStepId = journal.LastStepId };
         });
 
         group.MapPost("/budget/{month}/fund-underfunded", async (string month, string? scale, string? mode,
-            [FromBody(EmptyBodyBehavior = EmptyBodyBehavior.Allow)] FundUnderfundedInput? input, BudgetService budget) =>
+            [FromBody(EmptyBodyBehavior = EmptyBodyBehavior.Allow)] FundUnderfundedInput? input, BudgetService budget, UndoJournal journal) =>
         {
             var m = BudgetQuery.Month(month);
             var (s, md) = (BudgetQuery.Scale(scale), BudgetQuery.Mode(mode));
             var (total, funded, leftShort) = await budget.FundUnderfundedAsync(m, input);
-            return new FundUnderfundedResult(total, funded, leftShort, await budget.MonthAsync(m, s, md));
+            return new FundUnderfundedResult(total, funded, leftShort, await budget.MonthAsync(m, s, md), journal.LastStepId);
         });
 
         group.MapGet("/budget/{month}/runway", (string month, string? scale, BudgetService budget) =>

@@ -67,7 +67,7 @@ public static class AccountCreation
                     AmountCents = spec.OpeningCents,
                     State = TransactionState.Cleared,
                     IsStartingBalance = true,
-                    CreatedAt = DateTimeOffset.UtcNow,
+                    CreatedAt = Timestamps.ToMicroseconds(DateTimeOffset.UtcNow),
                 });
         }
 

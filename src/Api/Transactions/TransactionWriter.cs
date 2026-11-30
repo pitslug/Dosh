@@ -3,6 +3,7 @@ using Budgeting.Api.Categories;
 using Budgeting.Api.Data;
 using Budgeting.Api.Payees;
 using Budgeting.Api.Scheduled;
+using Budgeting.Api.Undo;
 using Microsoft.EntityFrameworkCore;
 
 namespace Budgeting.Api.Transactions;
@@ -15,7 +16,7 @@ namespace Budgeting.Api.Transactions;
 /// <see cref="RemoveImportedAsync"/>) do not save: the importer composes them into its own transaction. Nor does
 /// <see cref="MovePayeeAsync"/>, which a payee merge saves with the rest of the merge.
 /// </summary>
-public sealed class TransactionWriter(AppDbContext db, PayeeDirectory payees, OccurrenceMatcher matcher)
+public sealed class TransactionWriter(AppDbContext db, PayeeDirectory payees, OccurrenceMatcher matcher, UndoJournal journal)
 {
     /// <summary>What a transaction should look like once the request is applied, before it is checked.</summary>
     private sealed class Draft
@@ -64,12 +65,12 @@ public sealed class TransactionWriter(AppDbContext db, PayeeDirectory payees, Oc
         };
         var checkedDraft = await CheckAsync(draft, existing: null, ShapeMode.HandNew);
 
-        var row = new Transaction { CreatedAt = DateTimeOffset.UtcNow };
+        var row = new Transaction { CreatedAt = Timestamps.ToMicroseconds(DateTimeOffset.UtcNow) };
         db.Add(row);
         await ApplyAsync(row, pair: null, children: [], draft, checkedDraft, replaceSplits: true, rememberCategory: true);
         await matcher.MatchAsync(row, isSplit: draft.Splits is not null);
         await MatchOtherLegAsync(row, dateChanged: true);
-        await db.SaveChangesAsync();
+        await SaveRecordedAsync();
         return row.Id;
     }
 
@@ -84,10 +85,25 @@ public sealed class TransactionWriter(AppDbContext db, PayeeDirectory payees, Oc
             if (input.Unlock != true) throw ApiProblem.BadInput("unlock can only be true.");
             if (patch.Fields.Count > 1) throw ApiProblem.BadInput("Send unlock on its own: unlock first, then make the change.");
             if (row.State == TransactionState.Reconciled) SetState(row, children, TransactionState.Cleared);
-            await db.SaveChangesAsync();
-            return;
         }
+        else await EditAsync(row, children, patch);
+        await SaveRecordedAsync();
+    }
 
+    /// <summary>
+    /// The one save of a hand write: the undo step it records lands with it or not at all (docs/SPEC.md 4.14), and old steps
+    /// are pruned only after it has committed.
+    /// </summary>
+    private async Task SaveRecordedAsync()
+    {
+        await journal.RecordAsync(UndoKind.Register);
+        await db.SaveChangesAsync();
+        await journal.PruneAsync();
+    }
+
+    private async Task EditAsync(Transaction row, List<Transaction> children, PatchBody<PatchTransactionInput> patch)
+    {
+        var input = patch.Value;
         TransactionRules.RequireNotReconciled(row);
         if (row.IsStartingBalance && StartingBalanceChange(input, patch) is string field)
             throw ApiProblem.Conflict($"A starting balance has only a date, an amount and a memo, so its {field} cannot be set.");
@@ -134,7 +150,6 @@ public sealed class TransactionWriter(AppDbContext db, PayeeDirectory payees, Oc
         await ApplyAsync(row, pair, children, draft, checkedDraft, replaceSplits: patch.Has("splits"), rememberCategory,
             rememberOnPayeeChange: true);
         await LinkScheduledAsync(row, patch, isSplit: draft.Splits is not null, dateChanged);
-        await db.SaveChangesAsync();
     }
 
     /// <summary>Fields whose change can change which bill or pay occurrence the row settles.</summary>
@@ -190,7 +205,7 @@ public sealed class TransactionWriter(AppDbContext db, PayeeDirectory payees, Oc
 
         await RemoveAsync(row);
         if (pair is not null) await RemoveAsync(pair);
-        await db.SaveChangesAsync();
+        await SaveRecordedAsync();
     }
 
     /// <summary>
@@ -269,8 +284,8 @@ public sealed class TransactionWriter(AppDbContext db, PayeeDirectory payees, Oc
             }
         }
 
-        await db.SaveChangesAsync();
-        return new BulkResult(changed, skippedReconciled, skippedNoCategory);
+        await SaveRecordedAsync();
+        return new BulkResult(changed, skippedReconciled, skippedNoCategory, journal.LastStepId);
     }
 
     /// <summary>
@@ -325,7 +340,7 @@ public sealed class TransactionWriter(AppDbContext db, PayeeDirectory payees, Oc
         var dateChanged = row is null || row.Date != draft.Date;
         if (row is null)
         {
-            row = new Transaction { ImportId = fields.ImportId, IsStartingBalance = fields.IsStartingBalance, CreatedAt = createdAt ?? DateTimeOffset.UtcNow };
+            row = new Transaction { ImportId = fields.ImportId, IsStartingBalance = fields.IsStartingBalance, CreatedAt = Timestamps.ToMicroseconds(createdAt ?? DateTimeOffset.UtcNow) };
             db.Add(row);
         }
         await ApplyAsync(row, pair, children, draft, checkedDraft, replaceSplits: !SameLines(children, draft.Splits), rememberCategory: false,
@@ -557,6 +572,9 @@ public sealed class TransactionWriter(AppDbContext db, PayeeDirectory payees, Oc
                 CreatedAt = row.CreatedAt.AddMicroseconds(i + 1),
             }).ToList();
             db.AddRange(lines);
+            // A holder of the parent row (an undo step, an import plan) sees a split arrive or change under it.
+            if (db.Entry(row).State != EntityState.Added && (children.Count > 0 || lines.Count > 0))
+                db.Entry(row).Property(r => r.Revision).IsModified = true;
         }
         foreach (var line in lines)
         {

@@ -98,6 +98,9 @@ public sealed record BudgetMonthView(
 {
     /// <summary>The budget these figures belong to (docs/SPEC.md 4.10); a write takes its budget from here, never from the URL.</summary>
     public Guid BudgetId { get; init; }
+
+    /// <summary>The undo step the allocation that returned this recorded (docs/SPEC.md 4.14); always null on a read.</summary>
+    public Guid? UndoStepId { get; init; }
 }
 
 public sealed record AllocationInput(long? AllocatedCents);
@@ -107,7 +110,8 @@ public sealed record FundUnderfundedInput(List<Guid>? CategoryIds);
 public sealed record FundedCategory(Guid CategoryId, long AmountCents);
 
 /// <summary>What fund underfunded did. <c>LeftShort</c> lists every category it could not fund in full, with the amount still missing.</summary>
-public sealed record FundUnderfundedResult(long AllocatedCents, IReadOnlyList<FundedCategory> Funded, IReadOnlyList<FundedCategory> LeftShort, BudgetMonthView Month);
+public sealed record FundUnderfundedResult(long AllocatedCents, IReadOnlyList<FundedCategory> Funded, IReadOnlyList<FundedCategory> LeftShort, BudgetMonthView Month,
+    Guid? UndoStepId = null);
 
 /// <summary>A pay landing in a runway period: its amount times its occurrences in the period.</summary>
 public sealed record RunwayPay(Guid ScheduledItemId, string Name, long AmountCents);

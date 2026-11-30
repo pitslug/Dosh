@@ -354,7 +354,7 @@ public class PayeeManagementTests(TestHost host) : IClassFixture<TestHost>
 
         Assert.Contains("merge", await TestApi.Problem(await _api.Delete($"/api/payees/{pelican}"), HttpStatusCode.Conflict), StringComparison.OrdinalIgnoreCase);
 
-        Assert.Equal(HttpStatusCode.NoContent, (await _api.Delete($"/api/transactions/{row}")).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await _api.Delete($"/api/transactions/{row}")).StatusCode);
         Assert.Equal(HttpStatusCode.NoContent, (await _api.Delete($"/api/payees/{pelican}")).StatusCode);
         Assert.Empty(await FoundByAsync(_api, "Pelican"));
         await host.WithDbAsync(async db => Assert.False(await db.Set<PayeeName>().AnyAsync(n => n.PayeeId == pelican)));

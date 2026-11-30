@@ -1,0 +1,160 @@
+using System.Net;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using Budgeting.Api.Tests.Budgets;
+using Budgeting.Api.Transactions;
+using Budgeting.Api.Undo;
+using Microsoft.EntityFrameworkCore;
+
+namespace Budgeting.Api.Tests.Undo;
+
+/// <summary>Who may reach a step, and how long steps are kept (docs/SPEC.md 4.14, "Scope" and "Keeping").</summary>
+public class UndoStepAccessTests
+{
+    private const string GoneDetail = "This can no longer be undone.";
+
+    private static object Purchase(Guid account, Guid category, long cents = -100) =>
+        new { accountId = account, date = "2026-11-12", amountCents = cents, categoryId = category };
+
+    private static async Task<string> BodyAsync(HttpResponseMessage response)
+    {
+        var node = JsonNode.Parse(await response.Content.ReadAsStringAsync())!.AsObject();
+        node.Remove("traceId");
+        return $"{(int)response.StatusCode} {node.ToJsonString()}";
+    }
+
+    [Fact]
+    public async Task Another_persons_step_an_unknown_id_a_pruned_step_a_step_of_another_format_and_a_malformed_id_answer_the_same_404()
+    {
+        using var app = new UndoApp();
+        var (cash, food) = await app.HouseholdAsync();
+        var member = await BudgetKit.AddUserAsync(app.Services, "undo.member");
+        await BudgetKit.GrantAsync(app.Services, member, TestHost.DefaultBudgetId);
+        var memberApi = new TestApi(app.ClientAs(member));
+
+        var pruned = UndoApp.StepOf(await app.Api.CreateTransaction(Purchase(cash, food)));
+        var theirs = UndoApp.StepOf(await memberApi.CreateTransaction(Purchase(cash, food, -200)));
+        var mine = Guid.Empty;
+        for (var i = 0; i < UndoJournal.KeptPerPerson; i++) mine = UndoApp.StepOf(await app.Api.CreateTransaction(Purchase(cash, food, -400 - i)));
+        var otherFormat = UndoApp.StepOf(await app.Api.CreateTransaction(Purchase(cash, food, -300)));
+        await app.WithDbAsync(async db =>
+        {
+            Assert.False(await db.Set<UndoStep>().AnyAsync(s => s.Id == pruned));
+            (await db.Set<UndoStep>().SingleAsync(s => s.Id == otherFormat)).Format = UndoStep.CurrentFormat + 1;
+            await db.SaveChangesAsync();
+        });
+
+        var answers = new List<string>
+        {
+            await BodyAsync(await app.UndoResponse(pruned)),
+            await BodyAsync(await app.UndoResponse(theirs)),
+            await BodyAsync(await app.RedoResponse(theirs)),
+            await BodyAsync(await app.UndoResponse(mine, memberApi)),
+            await BodyAsync(await app.UndoResponse(Guid.NewGuid())),
+            await BodyAsync(await app.UndoResponse(otherFormat)),
+            await BodyAsync(await app.Api.Post("/api/undo-steps/not-a-step/undo", null)),
+            await BodyAsync(await app.Api.Post("/api/undo-steps/not-a-step/redo", null)),
+        };
+
+        Assert.Single(answers.Distinct());
+        Assert.Equal(GoneDetail, await UndoApp.Refused(await app.UndoResponse(Guid.NewGuid()), HttpStatusCode.NotFound, "undo_step_gone"));
+        // The member can undo their own.
+        await app.Api.Ok(app.UndoResponse(theirs, memberApi));
+    }
+
+    [Fact]
+    public async Task Each_person_keeps_their_newest_twenty_and_pruning_happens_after_the_write()
+    {
+        using var app = new UndoApp();
+        var (cash, food) = await app.HouseholdAsync();
+        var steps = new List<Guid>();
+        for (var i = 0; i < UndoJournal.KeptPerPerson + 2; i++)
+            steps.Add(UndoApp.StepOf(await app.Api.CreateTransaction(Purchase(cash, food, -100 - i))));
+
+        Assert.Equal(UndoJournal.KeptPerPerson, await app.StepCountAsync());
+        foreach (var gone in steps.Take(2))
+            await UndoApp.Refused(await app.UndoResponse(gone), HttpStatusCode.NotFound, "undo_step_gone");
+        await app.Undo(steps[2]);
+    }
+
+    [Fact]
+    public async Task Steps_older_than_a_day_are_removed_after_any_write_and_answer_gone_even_before_they_are()
+    {
+        using var app = new UndoApp();
+        var (cash, food) = await app.HouseholdAsync();
+        var old = UndoApp.StepOf(await app.Api.CreateTransaction(Purchase(cash, food)));
+        app.Clock.Advance(TimeSpan.FromHours(24) + TimeSpan.FromSeconds(1));
+
+        // Never pruned yet, but older than a day: gone all the same.
+        await UndoApp.Refused(await app.UndoResponse(old), HttpStatusCode.NotFound, "undo_step_gone");
+        await app.WithDbAsync(async db => Assert.True(await db.Set<UndoStep>().AnyAsync(s => s.Id == old)));
+
+        var member = await BudgetKit.AddUserAsync(app.Services, "undo.pruner");
+        await BudgetKit.GrantAsync(app.Services, member, TestHost.DefaultBudgetId);
+        await new TestApi(app.ClientAs(member)).CreateTransaction(Purchase(cash, food, -5));
+
+        // Anyone's write prunes every step in the budget older than a day.
+        await app.WithDbAsync(async db => Assert.False(await db.Set<UndoStep>().AnyAsync(s => s.Id == old)));
+    }
+
+    [Fact]
+    public async Task Two_overlapping_writes_at_the_limit_both_succeed()
+    {
+        using var app = new UndoApp();
+        var (cash, food) = await app.HouseholdAsync();
+        for (var i = 0; i < UndoJournal.KeptPerPerson; i++) await app.Api.CreateTransaction(Purchase(cash, food, -100 - i));
+        Guid? inner = null;
+        app.Race.When = db => db.ChangeTracker.Entries<UndoStep>().Any(e => e.State == EntityState.Added);
+        app.Race.Race = async () => inner = UndoApp.StepOf(await app.Api.CreateTransaction(Purchase(cash, food, -999)));
+
+        var outer = UndoApp.StepOf(await app.Api.CreateTransaction(Purchase(cash, food, -998)));
+
+        Assert.True(app.Race.Ran);
+        Assert.Equal(UndoJournal.KeptPerPerson, await app.StepCountAsync());
+        await app.Undo(outer);
+        await app.Undo(inner!.Value);
+    }
+
+    [Fact]
+    public async Task A_pruning_failure_does_not_fail_the_write_an_allocation_write_included()
+    {
+        using var app = new UndoApp();
+        var (cash, food) = await app.HouseholdAsync();
+        await app.Api.CreateTransaction(new { accountId = cash, date = "2026-11-02", amountCents = 100_000, isIncome = true });
+        for (var i = 0; i < UndoJournal.KeptPerPerson; i++) await app.Api.CreateTransaction(Purchase(cash, food, -100 - i));
+        app.Prune.On = true;
+
+        var row = await app.Api.CreateTransaction(Purchase(cash, food, -5));
+        var allocation = await app.Api.Ok(app.Api.Put($"/api/budget/2026-11/categories/{food}", new { allocatedCents = 1_000 }));
+        var funded = await app.Api.Ok(app.Api.Post("/api/budget/2026-11/fund-underfunded", new { }));
+
+        Assert.True(app.Prune.Refused >= 2, $"pruning was tried {app.Prune.Refused} times");
+        await app.Undo(UndoApp.StepOf(row));
+        await app.Undo(UndoApp.StepOf(allocation));
+        Assert.Equal(JsonValueKind.Null, funded.GetProperty("undoStepId").ValueKind); // nothing needed funding
+    }
+
+    [Fact]
+    public async Task A_change_of_more_than_two_thousand_rows_records_no_step_but_is_made()
+    {
+        using var app = new UndoApp();
+        var (cash, food) = await app.HouseholdAsync();
+        var ids = new List<Guid>();
+        await app.WithDbAsync(async db =>
+        {
+            for (var i = 0; i < UndoJournal.MaxRows + 1; i++)
+            {
+                var row = new Transaction { AccountId = cash, Date = new DateOnly(2026, 11, 10), AmountCents = -1, CategoryId = food, CreatedAt = DateTimeOffset.UnixEpoch.AddSeconds(i) };
+                db.Add(row);
+                ids.Add(row.Id);
+            }
+            await db.SaveChangesAsync();
+        });
+
+        var at = await app.Api.Ok(app.Api.Post("/api/transactions/bulk", new { ids = ids.Take(UndoJournal.MaxRows), action = "clear" }));
+        UndoApp.StepOf(at);
+        var over = await app.Api.Ok(app.Api.Post("/api/transactions/bulk", new { ids, action = "setCategory", categoryId = await app.Api.NewCategory("Other") }));
+        Assert.Equal(UndoJournal.MaxRows + 1, over.GetProperty("changed").GetInt32());
+        Assert.Equal(JsonValueKind.Null, over.GetProperty("undoStepId").ValueKind);
+    }
+}
