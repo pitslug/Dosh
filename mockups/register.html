@@ -21,7 +21,7 @@ const PADLOCK = '<svg viewBox="0 0 12 12" width="11" height="11" aria-hidden="tr
 const realTx = () => TXNS.filter(t => !t.expected);
 const clearedBal = () => OPENING + realTx().filter(t => t.state !== 'u').reduce((s, t) => s + t.amt, 0);
 function lockAll() { lockedCount = realTx().filter(t => t.state === 'c').length; realTx().forEach(t => { if (t.state === 'c') t.state = 'r'; }); rec = 'done'; lastRec = 'Today, ' + fmt(clearedBal()); }
-function compare() { const v = applyEntry($('#sb').value, 0); if (v === null) return toast('Enter the balance from your bank'); bank = v; rec = 'dig'; if (bank === clearedBal()) { remember(); lockAll(); toast('Everyday is reconciled'); } }
+function compare() { const v = applyEntry($('#sb').value, 0); if (v === null) return toast('Enter the balance from your bank'); bank = v; rec = 'dig'; if (bank === clearedBal()) { remember('reconciled Everyday'); lockAll(); toast('Everyday is reconciled'); } }
 function recPanel() {
   if (!rec) return '';
   const c = clearedBal(); let h;
@@ -43,14 +43,18 @@ function recPanel() {
 const STATE_NAME = { u: 'Entered, not at the bank yet', c: 'Cleared by the bank', r: 'Reconciled' };
 
 /* Undo and redo: a snapshot before every change to the transactions. */
-const undoStack = [], redoStack = [];
+/* Each step carries the words for what it did; only the last 5 are kept. */
+const undoStack = [], redoStack = [], KEEP = 5;
 const snap = () => JSON.stringify({ tx: TXNS, lastRec });
-function remember() { undoStack.push(snap()); redoStack.length = 0; }
+const money = c => fmt(Math.abs(c));
+const about = t => `${t.payee || 'a transaction'}, ${money(t.amt)}`;
+function remember(label) { undoStack.push({ label, st: snap() }); if (undoStack.length > KEEP) undoStack.shift(); redoStack.length = 0; }
 function restore(from, to, word) {
   if (!from.length) return toast('Nothing to ' + word.toLowerCase());
-  to.push(snap()); const st = JSON.parse(from.pop());
-  TXNS.length = 0; TXNS.push(...st.tx); lastRec = st.lastRec; picked.clear(); rec = null; bank = null; toast(word === 'Undo' ? 'Undone' : 'Redone');
+  const step = from.pop(); to.push({ label: step.label, st: snap() }); const st = JSON.parse(step.st);
+  TXNS.length = 0; TXNS.push(...st.tx); lastRec = st.lastRec; picked.clear(); rec = null; bank = null; toast((word === 'Undo' ? 'Undone: ' : 'Redone: ') + step.label);
 }
+const stepTitle = (word, stack, keys) => entry ? 'Save or cancel the row first' : stack.length ? `${word} ${esc(stack[stack.length - 1].label)} (${keys})` : `Nothing to ${word.toLowerCase()}`;
 const picked = new Set();   /* multi-select holds transaction objects, any state */
 let lastPick = null, onlyTodo = false;
 const CATS = ['Unallocated'].concat(allItems().flatMap(leaves).map(l => l.name));
@@ -147,7 +151,7 @@ function saveEntry() {
   };
   if (transfer) t.transfer = true;
   if (split) t.splits = lines;
-  remember();
+  remember((e.at >= 0 ? 'changed ' : 'added ') + about(t));
   if (e.at >= 0) { TXNS[e.at] = t; cur = e.at; }
   else { const at = TXNS.findIndex(x => x.expected); TXNS.splice(at, 0, t); cur = at; }
   entry = null; toast('Saved');
@@ -255,8 +259,8 @@ function render() {
           <div class="fact"><span>Not cleared</span><b>${fmt(balance - cleared)}</b></div><i>=</i>
           <div class="fact"><span>Balance</span><b>${fmt(balance)}</b></div></div>
         <div class="toolrow"><button class="btn ic" data-go="add">${ICON.add}Add transaction</button>
-          <button class="btn ghost ic" data-go="undo" ${undoStack.length ? '' : 'disabled'} title="Undo, Ctrl+Z">${ICON.undo}Undo</button>
-          <button class="btn ghost ic" data-go="redo" ${redoStack.length ? '' : 'disabled'} title="Redo, Ctrl+Y">${ICON.redo}Redo</button>
+          <button class="btn ghost ic" data-go="undo" ${undoStack.length && !entry ? '' : 'disabled'} title="${stepTitle('Undo', undoStack, 'Ctrl+Z')}">${ICON.undo}Undo</button>
+          <button class="btn ghost ic" data-go="redo" ${redoStack.length && !entry ? '' : 'disabled'} title="${stepTitle('Redo', redoStack, 'Ctrl+Y')}">${ICON.redo}Redo</button>
           <span class="right"><input id="q" type="search" placeholder="Search payee or category" value="${esc(query)}" aria-label="Search">
             <span class="anchor"><button class="btn ghost ic" data-go="view" aria-expanded="${viewOpen}" aria-haspopup="dialog" title="${viewLabel()}">${ICON.filter}Filter${filtered() ? '<em class="dot" aria-label="filter is on"></em>' : ''}</button>${viewPanel()}</span>
             <button class="btn ghost ic" data-act="import" title="Import a bank file">${ICON.import}Import</button></span></div>
@@ -276,7 +280,7 @@ function toggle(i) {
   const t = TXNS[i]; if (!t || t.expected) return;
   if (t.state === 'r') return toast('Reconciled. Unlock it first to change it.');
   if (t.state === 'u' && !t.cat) return toast('Choose a category first. It cannot be approved without one.');
-  remember();
+  remember(`marked ${about(t)} ${t.state === 'u' ? 'cleared' : 'not cleared'}`);
   t.state = t.state === 'u' ? 'c' : 'u'; if (t.state === 'c') t.fresh = false;
   afterChange();
 }
@@ -298,7 +302,7 @@ function bulk(what) {
   else if (what === 'clear' || what === 'unclear') {
     const nocat = what === 'clear' ? list.filter(t => t.state === 'u' && !t.cat).length : 0;
     const unlocked = list.filter(t => t.state !== 'r' && !(what === 'clear' && !t.cat)), skipped = list.length - unlocked.length - nocat;
-    remember(); unlocked.forEach(t => { t.state = what === 'clear' ? 'c' : 'u'; if (what === 'clear') t.fresh = false; });
+    remember(`marked ${unlocked.length} ${what === 'clear' ? 'cleared' : 'not cleared'}`); unlocked.forEach(t => { t.state = what === 'clear' ? 'c' : 'u'; if (what === 'clear') t.fresh = false; });
     toast(`${unlocked.length} marked ${what === 'clear' ? 'cleared' : 'not cleared'}${skipped ? `, ${skipped} reconciled left alone` : ''}${nocat ? `, ${nocat} still need a category` : ''}`); afterChange();
   } else toast('Not built in the mock-up');
 }
@@ -314,14 +318,14 @@ document.addEventListener('click', e => {
   }
   if (g) {
     const go = g.dataset.go;
-    if (go === 'yes' || go === 'lock') { remember(); lockAll(); toast('Everyday is reconciled'); }
+    if (go === 'yes' || go === 'lock') { remember('reconciled Everyday'); lockAll(); toast('Everyday is reconciled'); }
     else if (go === 'todo') onlyTodo = !onlyTodo;
     else if (go === 'view') viewOpen = !viewOpen;
     else if (go === 'add') { entry = newEntry(); focusAfter = '#np'; }
     else if (go === 'addline') { entry.lines.push(blankLine()); focusAfter = `[data-l="${entry.lines.length - 1}"][data-f="cat"]`; }
     else if (go === 'save') { focusAfter = '[data-go="save"]'; saveEntry(); }
     else if (go === 'cancel') entry = null;
-    else if (go === 'delete') { remember(); TXNS.splice(entry.at, 1); entry = null; toast('Deleted'); }
+    else if (go === 'delete') { remember('deleted ' + about(TXNS[entry.at])); TXNS.splice(entry.at, 1); entry = null; toast('Deleted'); }
     else if (go === 'undo') restore(undoStack, redoStack, 'Undo');
     else if (go === 'redo') restore(redoStack, undoStack, 'Redo');
     else if (go.startsWith('range:')) view.range = go.slice(6);
@@ -329,7 +333,7 @@ document.addEventListener('click', e => {
     else if (go === 'no') rec = 'enter';
     else if (go === 'close') { rec = null; bank = null; }
     else if (go === 'compare') compare();
-    else if (go === 'balance') { remember(); const at = TXNS.findIndex(t => t.expected); TXNS.splice(at, 0, { d: '2026-12-10', payee: 'Balancing transaction', cat: 'Unallocated', amt: bank - clearedBal(), state: 'c' }); lockAll(); toast('Balanced and reconciled'); }
+    else if (go === 'balance') { remember('reconciled Everyday with a balancing transaction'); const at = TXNS.findIndex(t => t.expected); TXNS.splice(at, 0, { d: '2026-12-10', payee: 'Balancing transaction', cat: 'Unallocated', amt: bank - clearedBal(), state: 'c' }); lockAll(); toast('Balanced and reconciled'); }
     return render();
   }
   if (bk) { bulk(bk.dataset.bulk); return render(); }
@@ -345,7 +349,7 @@ document.addEventListener('click', e => {
 document.addEventListener('change', e => { const v = e.target.closest('[data-view]'); if (!v) return;
   const k = v.dataset.view; if (v.type === 'checkbox') view[k] = v.checked; else if (v.value) { view[k] = v.value; view.range = 'custom'; if (view.from > view.to) view[k === 'from' ? 'to' : 'from'] = v.value; }
   render(); });
-document.addEventListener('change', e => { const c = e.target.closest('[data-cat]'); if (c && c.value) { const t = TXNS[+c.dataset.cat]; remember(); t.cat = c.value; toast(t.payee + ' is now ' + c.value); render(); } });
+document.addEventListener('change', e => { const c = e.target.closest('[data-cat]'); if (c && c.value) { const t = TXNS[+c.dataset.cat]; remember(`gave ${about(t)} a category`); t.cat = c.value; toast(t.payee + ' is now ' + c.value); render(); } });
 document.addEventListener('dblclick', e => { const r = e.target.closest('[data-row]'); if (r && !entry) { openEdit(+r.dataset.row); render(); } });
 /* Typing in the add or edit row. The page is drawn again only when the row changes shape (split, transfer). */
 document.addEventListener('input', e => {

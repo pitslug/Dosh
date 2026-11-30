@@ -13,23 +13,25 @@ vi.mock('../ui/Toast', async (importOriginal) => ({ ...(await importOriginal<typ
 const { reportBudgetGone } = await import('../api/budgetGone');
 const { useBudgetGone } = await import('./useBudgetGone');
 const { keys } = await import('../queries');
+const { UndoProvider, useUndoHistory } = await import('./UndoProvider');
+const { budgetUndoPage, registerUndoPage } = await import('../register/undo');
 
 function setup(path: string) {
   const qc = new QueryClient();
   qc.setQueryData(keys.accounts('gone'), []);
   qc.setQueryData(keys.accounts('kept'), []);
   const wrapper = ({ children }: { children: ReactNode }) => (
-    <QueryClientProvider client={qc}><MemoryRouter initialEntries={[path]}>{children}</MemoryRouter></QueryClientProvider>
+    <QueryClientProvider client={qc}><MemoryRouter initialEntries={[path]}><UndoProvider>{children}</UndoProvider></MemoryRouter></QueryClientProvider>
   );
-  renderHook(() => useBudgetGone(), { wrapper });
-  return qc;
+  const hook = renderHook(() => { useBudgetGone(); return useUndoHistory(); }, { wrapper });
+  return { qc, hook };
 }
 
 afterEach(() => { cleanup(); navigate.mockReset(); toast.mockReset(); localStorage.clear(); });
 
 describe('useBudgetGone', () => {
   it('handles several refusals for one budget once: one move to /, one message', async () => {
-    const qc = setup('/b/gone/budget');
+    const { qc } = setup('/b/gone/budget');
     act(() => { reportBudgetGone('gone'); reportBudgetGone('gone'); reportBudgetGone('gone'); });
     expect(navigate).toHaveBeenCalledTimes(1);
     expect(navigate).toHaveBeenCalledWith('/', { replace: true });
@@ -43,5 +45,16 @@ describe('useBudgetGone', () => {
     act(() => reportBudgetGone('gone'));
     expect(navigate).not.toHaveBeenCalled();
     expect(toast).not.toHaveBeenCalled();
+  });
+
+  it('drops the vanished budget’s undo steps, on every page of it, and keeps the others', async () => {
+    const { hook } = setup('/b/kept/budget');
+    const pages = [budgetUndoPage('gone'), registerUndoPage('gone', 'everyday'), budgetUndoPage('kept')];
+    for (const [i, page] of pages.entries()) {
+      await act(() => hook.result.current.track(page, () => Promise.resolve({ id: `s${i}` }), (r) => ({ id: r.id, label: 'a step' })));
+    }
+    expect(pages.map((p) => hook.result.current.page(p).pair.undo.length)).toEqual([1, 1, 1]);
+    act(() => reportBudgetGone('gone'));
+    expect(pages.map((p) => hook.result.current.page(p).pair.undo.length)).toEqual([0, 0, 1]);
   });
 });

@@ -1,6 +1,7 @@
 import { useEffect } from 'react';
 import { useQuery, useQueryClient, type Query, type QueryKey } from '@tanstack/react-query';
 import { api } from './api';
+import { useUndoHistory } from './shell/UndoProvider';
 import type { IsoMonth, Mode, RegisterQuery, Scale } from './api/types';
 
 /**
@@ -112,7 +113,10 @@ export function useInvalidatePayees() {
  */
 export function useOwnBudgetsChanged() {
   const qc = useQueryClient();
+  const undo = useUndoHistory();
   return () => {
+    // Undo history too: a step on a budget they can no longer see must not stay on a button.
+    undo.clear();
     qc.removeQueries({ queryKey: ['b'] });
     return qc.invalidateQueries({ queryKey: keys.budgets });
   };

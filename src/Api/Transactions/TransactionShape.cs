@@ -17,6 +17,12 @@ public enum ShapeMode
 
     /// <summary>A row written by an import: it may have no category only while uncleared, or as a starting balance.</summary>
     Import,
+
+    /// <summary>
+    /// A stored row put back by undo or redo (docs/SPEC.md 4.14): as for an import, it may have no category only while
+    /// uncleared, or as a starting balance or a balancing row; every other rule is as for a hand edit.
+    /// </summary>
+    Restore,
 }
 
 /// <summary>The rule a draft broke. Stable, so an importer can report it without parsing words.</summary>
@@ -63,7 +69,11 @@ public sealed record ShapeDraft(
     bool IsIncome,
     TransactionState State,
     IReadOnlyList<SplitInput>? Splits,
-    bool IsStartingBalance = false);
+    bool IsStartingBalance = false)
+{
+    /// <summary>The balancing row a reconcile adds; only <see cref="ShapeMode.Restore"/> reads it.</summary>
+    public bool IsBalancing { get; init; }
+}
 
 /// <summary>The facts about an account the rules need.</summary>
 public sealed record ShapeAccount(Guid Id, string Name, AccountGroup Group, bool IsClosed)
@@ -210,6 +220,9 @@ public static class TransactionShape
                     : "Choose a category before clearing this transaction.");
             case ShapeMode.Ingest:
                 return null;
+            case ShapeMode.Restore:
+                if (draft.State == TransactionState.Uncleared || draft.IsStartingBalance || draft.IsBalancing) return null;
+                return Conflict(ShapeRule.ClearedNeedsCategory, "Choose a category before clearing this transaction.");
             default:
                 if (draft.State == TransactionState.Uncleared || draft.IsStartingBalance || existing?.MayBeUncategorised == true) return null;
                 return Conflict(ShapeRule.ClearedNeedsCategory, "Choose a category before clearing this transaction.");

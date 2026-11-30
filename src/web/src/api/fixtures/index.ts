@@ -5,7 +5,7 @@
 import { ApiError, BUDGET_NOT_FOUND, type Api, type BudgetApi } from '../api';
 import type {
   Account, AuthConfig, Budget, FreshSignIn, SignInSettings, SignInSettingsUpdate, BudgetCategory, BudgetGroup, BudgetMonth, CategoryGroup, CategoryItem, CategorySummary, Figures, Funding, Mode,
-  ComingUpEntry, Need, Payee, PayeeDetail, PayeeOtherName, Priority, ProblemDetails, Runway, Scale, ScheduledItem, Transaction, UserSummary, Valuation, Invite, Me,
+  ComingUpEntry, Need, Payee, PayeeDetail, PayeeOtherName, Priority, ProblemDetails, Runway, Scale, ScheduledItem, Transaction, UndoResult, UserSummary, Valuation, Invite, Me,
 } from '../types';
 import { fixtureYnabImport } from './ynabImport';
 import { orderRegister } from '../../register/logic';
@@ -107,7 +107,15 @@ export interface FixtureOptions {
    * transfer that needs a category; an import is the only way such a row arrives, so a test seeds it here.
    */
   importedTransfers?: { budgetId: string; accountId: string; transferAccountId: string; date: string; amountCents: number }[];
+  /**
+   * Tests only: answers the next undo or redo calls give instead of the real one, first first, each used once. The test
+   * keeps the array and pushes to it. 'conflict' is the plain 409 of a clash at save; 'no-answer' a request that never
+   * came back.
+   */
+  undoAnswers?: FixtureUndoAnswer[];
 }
+
+export type FixtureUndoAnswer = 'undo_step_gone' | 'undo_stale' | 'undo_refused' | 'conflict' | 'no-answer';
 
 /** The invented server's two budgets: the household from the mock-ups, and a small second one. */
 export const FIXTURE_BUDGET_ID = 'b-home';
@@ -390,7 +398,7 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
       const t = { ...stored };
       delete t.isBalancing;
       return {
-        ...t, budgetId, categoryName: categoryName(t.categoryId), needsAttention: needsAttention(stored), needsCategory: needsCategory(stored),
+        ...t, budgetId, categoryName: categoryName(t.categoryId), needsAttention: needsAttention(stored), needsCategory: needsCategory(stored), undoStepId: null,
         splits: t.splits.map((s) => ({ ...s, categoryName: categoryName(s.categoryId) ?? s.categoryName })),
       };
     };
@@ -574,6 +582,7 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
         pays,
         comingUp: comingUp(),
         groups: bgroups,
+        undoStepId: null,
       };
     };
 
@@ -727,6 +736,132 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
         { ...blankTx(t.transferAccountId, t.date, -t.amountCents), transferAccountId: t.accountId });
     }
 
+    // ---------- 4.14 undo journal ----------
+    // A snapshot per step: every row the write changed, before and after, so undo and redo really work in fixtures mode.
+    // Staleness is judged on content, as on the server. Payees a write created are not put back, as on the server.
+    type Image = SeedTransaction | null;
+    type RegisterStep = {
+      kind: 'register'; isUndone: boolean; before: Map<string, Image>; after: Map<string, Image>;
+      rec: { accountId: string; before: string | null; after: string | null }[];
+      tombstones: { added: string[]; removed: string[] }; imported: { added: [string, string][]; removed: [string, string][] };
+    };
+    type AllocationStep = { kind: 'allocation'; isUndone: boolean; month: string; changes: { id: string; before: number; after: number }[] };
+    const steps = new Map<string, RegisterStep | AllocationStep>();
+    const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+    /** Runs a register write and records what it changed as one step; a write that changed nothing records none. */
+    const recordRegister = <T,>(work: () => T): { result: T; undoStepId: string | null } => {
+      const before = new Map<string, Image>(txns.map((t) => [t.id, clone(t)]));
+      const recBefore = new Map(accounts.map((a) => [a.id, a.lastReconciledAt]));
+      const tombBefore = new Set(tombstones), impBefore = new Map(imported);
+      const result = work();
+      const after = new Map<string, Image>(txns.map((t) => [t.id, clone(t)]));
+      const step: RegisterStep = {
+        kind: 'register', isUndone: false, before: new Map(), after: new Map(),
+        rec: accounts.filter((a) => recBefore.get(a.id) !== a.lastReconciledAt).map((a) => ({ accountId: a.id, before: recBefore.get(a.id) ?? null, after: a.lastReconciledAt })),
+        tombstones: { added: [...tombstones].filter((x) => !tombBefore.has(x)), removed: [...tombBefore].filter((x) => !tombstones.has(x)) },
+        imported: { added: [...imported].filter(([k, v]) => impBefore.get(k) !== v), removed: [...impBefore].filter(([k, v]) => imported.get(k) !== v) },
+      };
+      for (const id of new Set([...before.keys(), ...after.keys()])) {
+        const b = before.get(id) ?? null, a = after.get(id) ?? null;
+        if (!same(b, a)) { step.before.set(id, b); step.after.set(id, a); }
+      }
+      if (!step.before.size && !step.rec.length) return { result, undoStepId: null };
+      const undoStepId = newId('undo');
+      steps.set(undoStepId, step);
+      return { result, undoStepId };
+    };
+    const recordAllocation = (month: string, changes: AllocationStep['changes']): string | null => {
+      const real = changes.filter((c) => c.before !== c.after);
+      if (!real.length) return null;
+      const undoStepId = newId('undo');
+      steps.set(undoStepId, { kind: 'allocation', isUndone: false, month, changes: real });
+      return undoStepId;
+    };
+    const stepView = (id: string, s: RegisterStep | AllocationStep): UndoResult => ({
+      id, kind: s.kind, isUndone: s.isUndone,
+      transactionIds: s.kind === 'register' ? [...(s.isUndone ? s.before : s.after)].filter(([, t]) => t).map(([txId]) => txId) : [],
+      months: s.kind === 'allocation' ? [s.month] : [],
+    });
+    const UNDO_GONE = 'This can no longer be undone.';
+    const doneWord = (d: 'undo' | 'redo') => (d === 'undo' ? 'undone' : 'redone');
+    const undoGone = () => new ApiError(404, UNDO_GONE, null, 'undo_step_gone');
+    const undoStale = (d: 'undo' | 'redo', detail?: string) =>
+      new ApiError(409, detail ?? `This was changed afterwards, so it cannot be ${doneWord(d)}.`, null, 'undo_stale');
+    const undoRefused = (d: 'undo' | 'redo', reason: string) => new ApiError(409, `This cannot be ${doneWord(d)}: ${reason}`, null, 'undo_refused');
+    const GONE_REASON = 'something it used has since been deleted.';
+    /** A refusal a test asked for, in the words the server gives it; 'no-answer' stands for a request that never came back. */
+    const forcedUndo = (d: 'undo' | 'redo'): ApiError | TypeError | null => {
+      const forced = options.undoAnswers?.shift();
+      switch (forced) {
+        case 'undo_step_gone': return undoGone();
+        case 'undo_stale': return undoStale(d);
+        case 'undo_refused': return undoRefused(d, GONE_REASON);
+        case 'conflict': return new ApiError(409, 'This change clashed with another change saved at the same time. Nothing was saved; try again.');
+        case 'no-answer': return new TypeError('Failed to fetch');
+        default: return null;
+      }
+    };
+    const applyStep = (id: string, d: 'undo' | 'redo'): UndoResult => {
+      const s = steps.get(id);
+      if (!s) throw undoGone();
+      const toUndone = d === 'undo';
+      if (s.isUndone === toUndone) return stepView(id, s);
+      if (s.kind === 'allocation') {
+        let raise = 0;
+        for (const c of s.changes) {
+          const leaf = leafById(c.id);
+          if (!leaf) throw undoRefused(d, GONE_REASON);
+          if (leaf.allocated !== (toUndone ? c.after : c.before)) throw undoStale(d);
+          raise += toUndone ? c.before - c.after : c.after - c.before;
+        }
+        if (raise > 0 && unallocated - raise < 0) {
+          throw undoRefused(d, `Only ${formatMoney(Math.max(0, unallocated))} is unallocated, so ${formatMoney(raise)} more cannot be allocated.`);
+        }
+        for (const c of s.changes) {
+          const leaf = leafById(c.id);
+          if (!leaf) continue;
+          const to = toUndone ? c.before : c.after, delta = to - leaf.allocated;
+          leaf.allocated = to; leaf.available += delta; unallocated -= delta;
+        }
+      } else {
+        const expected = toUndone ? s.after : s.before, target = toUndone ? s.before : s.after;
+        for (const [txId, image] of expected) if (!same(txns.find((t) => t.id === txId) ?? null, image)) throw undoStale(d);
+        for (const r of s.rec) {
+          const a = seedAccount(r.accountId);
+          if (a.lastReconciledAt !== (toUndone ? r.after : r.before)) throw undoStale(d, `${a.name} has been reconciled again since, so this cannot be ${doneWord(d)}.`);
+        }
+        for (const image of [...s.before.values(), ...s.after.values()]) {
+          if (!image) continue;
+          const a = accounts.find((x) => x.id === image.accountId);
+          if (!a) throw undoRefused(d, GONE_REASON);
+          if (a.isClosed) throw undoRefused(d, `${a.name} is closed. Reopen it first.`);
+        }
+        for (const [txId, image] of target) {
+          const at = txns.findIndex((t) => t.id === txId);
+          if (!image) txns = txns.filter((t) => t.id !== txId);
+          else if (at >= 0) txns[at] = clone(image);
+          else txns.push(clone(image));
+        }
+        for (const r of s.rec) seedAccount(r.accountId).lastReconciledAt = toUndone ? r.before : r.after;
+        const [addT, removeT] = toUndone ? [s.tombstones.removed, s.tombstones.added] : [s.tombstones.added, s.tombstones.removed];
+        for (const x of removeT) tombstones.delete(x);
+        for (const x of addT) tombstones.add(x);
+        const [addI, removeI] = toUndone ? [s.imported.removed, s.imported.added] : [s.imported.added, s.imported.removed];
+        for (const [k] of removeI) imported.delete(k);
+        for (const [k, v] of addI) imported.set(k, v);
+      }
+      s.isUndone = toUndone;
+      return stepView(id, s);
+    };
+    const undoEndpoint = (id: string, d: 'undo' | 'redo'): Promise<UndoResult> => {
+      const forced = forcedUndo(d);
+      if (forced instanceof TypeError) return new Promise((_, reject) => setTimeout(() => reject(forced), 60));
+      return requireSignIn(() => {
+        if (forced) throw forced;
+        return applyStep(id, d);
+      });
+    };
+
     return {
       budgetId,
       // ---------- 4.2 ----------
@@ -773,15 +908,18 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
       }),
       reconcileAccount: (id, body) => requireSignIn(() => {
         if (seedAccount(id).group === 'tracking') throw new ApiError(409, 'A tracking account is not reconciled.');
-        let cleared = accountView(id).clearedBalanceCents;
-        let balanced = 0;
-        if (cleared !== body.bankBalanceCents && body.addBalancingTransaction) {
-          balanced = body.bankBalanceCents - cleared;
-          txns.push({ ...blankTx(id, FIXTURE_TODAY, balanced), memo: 'Balancing transaction', state: 'cleared', isIncome: seedAccount(id).group === 'cash', isBalancing: true });
-          cleared = body.bankBalanceCents;
-        }
-        if (cleared !== body.bankBalanceCents) return { reconciled: false, differenceCents: body.bankBalanceCents - cleared, lockedCount: 0 };
-        return { reconciled: true, differenceCents: balanced, lockedCount: reconcileNow(id) };
+        const { result, undoStepId } = recordRegister(() => {
+          let cleared = accountView(id).clearedBalanceCents;
+          let balanced = 0;
+          if (cleared !== body.bankBalanceCents && body.addBalancingTransaction) {
+            balanced = body.bankBalanceCents - cleared;
+            txns.push({ ...blankTx(id, FIXTURE_TODAY, balanced), memo: 'Balancing transaction', state: 'cleared', isIncome: seedAccount(id).group === 'cash', isBalancing: true });
+            cleared = body.bankBalanceCents;
+          }
+          if (cleared !== body.bankBalanceCents) return { reconciled: false, differenceCents: body.bankBalanceCents - cleared, lockedCount: 0 };
+          return { reconciled: true, differenceCents: balanced, lockedCount: reconcileNow(id) };
+        });
+        return { ...result, undoStepId: result.reconciled ? undoStepId : null };
       }),
       listValuations: (accountId) => requireSignIn(() => {
         requireTracking(accountId);
@@ -927,6 +1065,7 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
         return { transactions, expected };
       }),
       createTransaction: (body) => requireSignIn(() => {
+        const { result, undoStepId } = recordRegister((): Transaction => {
         const from = seedAccount(body.accountId);
         // The server's order: the transfer (same account, then the other account) before the split lines.
         if (body.transferAccountId === from.id) throw new ApiError(400, 'A transfer needs two different accounts.');
@@ -954,8 +1093,11 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
         };
         txns.push(t);
         return withRunning(t);
+        });
+        return { ...result, undoStepId };
       }),
       updateTransaction: (id, body) => requireSignIn(() => {
+        const { result, undoStepId } = recordRegister((): Transaction => {
         const t = findTx(id);
         if ('unlock' in body) {
           if (t.state === 'reconciled') t.state = 'cleared';
@@ -993,14 +1135,19 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
           }
         }
         return withRunning(t);
+        });
+        return { ...result, undoStepId };
       }),
       deleteTransaction: (id) => requireSignIn(() => {
         const t = findTx(id);
         if (t.state === 'reconciled') throw new ApiError(409, 'This transaction is reconciled. Unlock it before deleting it.');
-        for (const [importId, txId] of imported) if (txId === id) { tombstones.add(`${t.accountId}|${importId}`); imported.delete(importId); }
-        txns = txns.filter((x) => x.id !== id);
-      }),
+        return recordRegister(() => {
+          for (const [importId, txId] of imported) if (txId === id) { tombstones.add(`${t.accountId}|${importId}`); imported.delete(importId); }
+          txns = txns.filter((x) => x.id !== id);
+        }).undoStepId;
+      }).then((undoStepId) => ({ undoStepId })),
       bulkTransactions: (body) => requireSignIn(() => {
+        const { result, undoStepId } = recordRegister(() => {
         let changed = 0, skippedReconciled = 0, skippedNoCategory = 0;
         const remove = new Set<string>();
         for (const id of body.ids) {
@@ -1022,7 +1169,11 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
         }
         txns = txns.filter((x) => !remove.has(x.id));
         return { changed, skippedReconciled, skippedNoCategory };
+        });
+        return { ...result, undoStepId: result.changed ? undoStepId : null };
       }),
+      undoStep: (id) => undoEndpoint(id, 'undo'),
+      redoStep: (id) => undoEndpoint(id, 'redo'),
       searchPayees: (query) => requireSignIn(() => {
         // Like the server: any name a payee answers to matches, and the payee it belongs to is returned.
         const q = normName(query);
@@ -1099,20 +1250,23 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
       setAllocation: (month, id, allocatedCents, scale = 'month', mode = 'now') => requireSignIn(() => {
         const leaf = leafById(id);
         if (!leaf) throw new ApiError(404, 'There is no such category.');
+        let undoStepId: string | null = null;
         if (month === FIXTURE_MONTH) {
           const delta = allocatedCents - leaf.allocated;
           // Like the server: an increase that would take Unallocated below zero is refused; a decrease always goes through.
           if (delta > 0 && unallocated - delta < 0) {
             throw new ApiError(409, `Only ${formatMoney(Math.max(0, unallocated))} is unallocated, so ${formatMoney(delta)} more cannot be allocated.`);
           }
+          undoStepId = recordAllocation(month, [{ id, before: leaf.allocated, after: allocatedCents }]);
           leaf.allocated = allocatedCents; leaf.available += delta; unallocated -= delta;
         }
-        return budget(month, scale, mode);
+        return { ...budget(month, scale, mode), undoStepId };
       }),
       fundUnderfunded: (month, categoryIds, scale = 'month', mode = 'now') => requireSignIn(() => {
         let left = Math.max(0, unallocated), moved = 0;
         const funded: { categoryId: string; amountCents: number }[] = [];
         const leftShort: { categoryId: string; amountCents: number }[] = [];
+        const changes: { id: string; before: number; after: number }[] = [];
         // Most critical first, then display order within a priority.
         const order = allLeaves().map((l, i) => ({ l, i })).sort((a, b) => RANK[priorityOf(a.l.id)] - RANK[priorityOf(b.l.id)] || a.i - b.i).map((x) => x.l);
         for (const l of order) {
@@ -1121,13 +1275,15 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
           if (!short) continue;
           const give = Math.min(short, left);
           if (give) {
+            changes.push({ id: l.id, before: l.allocated, after: l.allocated + give });
             l.allocated += give; l.available += give; left -= give; moved += give;
             funded.push({ categoryId: l.id, amountCents: give });
           }
           if (give < short) leftShort.push({ categoryId: l.id, amountCents: short - give });
         }
         unallocated -= moved;
-        return { allocatedCents: moved, funded, leftShort, month: budget(month, scale, mode) };
+        const undoStepId = recordAllocation(month, changes);
+        return { undoStepId, allocatedCents: moved, funded, leftShort, month: budget(month, scale, mode) };
       }),
       getRunway: (month, scale) => requireSignIn(() => runway(month, scale)),
 

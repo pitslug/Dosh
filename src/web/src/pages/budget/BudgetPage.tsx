@@ -8,6 +8,9 @@ import { emptyReason, findCategory, leaves, visibleGroups } from '../../budget/l
 import { writeTarget } from '../../budget/target';
 import type { TextContext } from '../../budget/text';
 import { useAccounts, useBudget, useScheduledItems } from '../../queries';
+import { UNDO_TEXT } from '../../labels';
+import { budgetUndoPage } from '../../register/undo';
+import { useUndoControls } from '../../shell/useUndoControls';
 import { useBudgetId } from '../../budgets/scope';
 import { useBodyClass } from '../../ui/useBodyClass';
 import { PHONE_QUERY, useMediaQuery } from '../../ui/useMediaQuery';
@@ -50,6 +53,8 @@ export function BudgetPage() {
   // Every write goes to the month on screen, and none while another month is loading behind it.
   const target = writeTarget(data, budget.isPlaceholderData);
   const allocate = useAllocate(target);
+  // Undo and redo for this budget's allocations (SPEC 4.14), on the budget whose figures are shown.
+  const undo = useUndoControls(data ? budgetUndoPage(data.budgetId) : null, allocate.editing ? UNDO_TEXT.amountOpen : null);
   // Why nothing shows, if nothing does: from every group and category, hidden ones included.
   const empty = useMemo(() => (data ? emptyReason(data.groups) : null), [data]);
   const shown = useMemo(() => (data ? { ...data, groups: visibleGroups(data.groups) } : undefined), [data]);
@@ -69,7 +74,7 @@ export function BudgetPage() {
 
   return (
     <div className="col">
-      <Headline data={shown} target={target} month={month} view={view} onView={setView} currentMonth={currentMonth} onMonth={setMonth} layoutSwitch={!phone} />
+      <Headline data={shown} target={target} month={month} view={view} onView={setView} currentMonth={currentMonth} onMonth={setMonth} undo={undo} layoutSwitch={!phone} />
       <ModeBar data={shown} view={view} />
       {layout === 'board' && <ComingUp data={shown} />}
       <div className="inner">

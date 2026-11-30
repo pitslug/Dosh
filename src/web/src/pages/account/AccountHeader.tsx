@@ -4,7 +4,9 @@ import { ACCOUNT_KIND_TEXT, COMING_LATER, L } from '../../labels';
 import { formatMoney } from '../../money';
 import { parseIso, shortDate, toIso } from '../../dates';
 import { today } from '../../clock';
-import { AddIcon, FilterIcon, ImportIcon, RedoIcon, UndoIcon } from '../../ui/icons';
+import { AddIcon, FilterIcon, ImportIcon } from '../../ui/icons';
+import { UndoButtons } from '../../ui/UndoButtons';
+import type { UndoControls } from '../../shell/useUndoControls';
 import { FilterPanel } from './FilterPanel';
 import { isFiltered, viewLabel, type RegisterView } from './useRegisterView';
 
@@ -17,10 +19,12 @@ function lastReconciledText(at: string | null): string {
 }
 
 /** The account page header in the approved arrangement (brief 5.2). */
-export function AccountHeader({ account, view, onView, query, onQuery, searchRef, onAdd, onReconcile, filterOpen, setFilterOpen }: {
+export function AccountHeader({ account, view, onView, query, onQuery, searchRef, onAdd, onReconcile, filterOpen, setFilterOpen, undo }: {
   account: Account; view: RegisterView; onView: (patch: Partial<RegisterView>) => void;
   query: string; onQuery: (q: string) => void; searchRef: RefObject<HTMLInputElement>;
   onAdd: () => void; onReconcile: () => void; filterOpen: boolean; setFilterOpen: (open: boolean) => void;
+  /** Undo and Redo, beside Add transaction (SPEC 4.14). */
+  undo: UndoControls;
 }) {
   const cleared = account.clearedBalanceCents, balance = account.balanceCents;
   return (
@@ -36,8 +40,7 @@ export function AccountHeader({ account, view, onView, query, onQuery, searchRef
       </div>
       <div className="toolrow">
         <button type="button" className="btn ic" onClick={onAdd}><AddIcon />Add transaction</button>
-        <button type="button" className="btn ghost ic" disabled title={`Undo, Ctrl+Z. ${COMING_LATER}`}><UndoIcon />Undo</button>
-        <button type="button" className="btn ghost ic" disabled title={`Redo, Ctrl+Y. ${COMING_LATER}`}><RedoIcon />Redo</button>
+        <UndoButtons controls={undo} />
         <span className="right">
           <input ref={searchRef} type="search" placeholder="Search payee or category" value={query} aria-label="Search"
             onChange={(e) => onQuery(e.target.value)} />

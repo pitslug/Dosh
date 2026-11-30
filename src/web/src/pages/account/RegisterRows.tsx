@@ -1,6 +1,7 @@
 import type { MouseEvent } from 'react';
 import type { Transaction } from '../../api/types';
-import { STATE_TEXT } from '../../labels';
+import { STATE_TEXT, UNDO_TEXT } from '../../labels';
+import { isMac, modKeyName } from '../../register/undo';
 import { formatMoney } from '../../money';
 import { shortDate } from '../../dates';
 import { categoryText, payeeText, type ProjectedRow } from '../../register/logic';
@@ -117,6 +118,7 @@ export function KeysLegend() {
       <div className="keys">
         <span><kbd>↑</kbd> <kbd>↓</kbd> move</span><span><kbd>Space</kbd> select</span><span><kbd>C</kbd> tick or untick</span>
         <span><kbd>A</kbd> approve</span><span><kbd>E</kbd> edit</span><span><kbd>N</kbd> new transaction, payees are remembered</span><span><kbd>R</kbd> reconcile</span>
+        <span><kbd>{modKeyName(isMac())}</kbd> <kbd>Z</kbd> {UNDO_TEXT.keyLegend}</span>
         <span><kbd>/</kbd> search</span><span><kbd>Esc</kbd> cancel</span>
         <span>Shift-click a box to select a range. Grey italic rows are expected from bills and pay; their running total is a projection.</span>
       </div>

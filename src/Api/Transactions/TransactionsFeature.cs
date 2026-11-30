@@ -1,5 +1,6 @@
 using Budgeting.Api.Accounts;
 using Budgeting.Api.Infrastructure;
+using Budgeting.Api.Undo;
 
 namespace Budgeting.Api.Transactions;
 
@@ -23,19 +24,22 @@ public sealed class TransactionsFeature : IFeature
             (Guid id, string? from, string? to, bool? includeReconciled, TransactionQueries queries) =>
                 queries.ListAsync(id, from, to, includeReconciled));
 
-        group.MapPost("/transactions", async (CreateTransactionInput input, TransactionWriter writer, TransactionQueries queries) =>
-            await queries.GetAsync(await writer.CreateAsync(input)));
-
-        group.MapPatch("/transactions/{id:guid}", async (Guid id, HttpRequest request, TransactionWriter writer, TransactionQueries queries) =>
+        group.MapPost("/transactions", async (CreateTransactionInput input, TransactionWriter writer, TransactionQueries queries, UndoJournal journal) =>
         {
-            await writer.UpdateAsync(id, await PatchBody.ReadAsync<PatchTransactionInput>(request));
-            return await queries.GetAsync(id);
+            var id = await writer.CreateAsync(input);
+            return await queries.GetAsync(id) with { UndoStepId = journal.LastStepId };
         });
 
-        group.MapDelete("/transactions/{id:guid}", async (Guid id, TransactionWriter writer) =>
+        group.MapPatch("/transactions/{id:guid}", async (Guid id, HttpRequest request, TransactionWriter writer, TransactionQueries queries, UndoJournal journal) =>
+        {
+            await writer.UpdateAsync(id, await PatchBody.ReadAsync<PatchTransactionInput>(request));
+            return await queries.GetAsync(id) with { UndoStepId = journal.LastStepId };
+        });
+
+        group.MapDelete("/transactions/{id:guid}", async (Guid id, TransactionWriter writer, UndoJournal journal) =>
         {
             await writer.DeleteAsync(id);
-            return Results.NoContent();
+            return new UndoStepAnswer(journal.LastStepId);
         });
 
         group.MapPost("/transactions/bulk", (BulkInput input, TransactionWriter writer) => writer.BulkAsync(input));

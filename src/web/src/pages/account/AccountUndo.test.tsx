@@ -1,0 +1,245 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { MemoryRouter } from 'react-router-dom';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import type { Api, BudgetApi } from '../../api/api';
+import type { FixtureUndoAnswer } from '../../api/fixtures';
+
+// The whole app against the invented server, fresh for each test (SPEC 4.14, web client).
+const server = vi.hoisted(() => ({ api: null as unknown as Api }));
+vi.mock('../../api', async (importOriginal) => {
+  const real = await importOriginal<typeof import('../../api')>();
+  const api = new Proxy({}, { get: (_t, key: string) => (server.api as unknown as Record<string, unknown>)[key] }) as Api;
+  return { ...real, useFixtures: false, api };
+});
+
+const { createFixtureApi, FIXTURE_BUDGET_ID } = await import('../../api/fixtures');
+const { App } = await import('../../App');
+
+let undoAnswers: FixtureUndoAnswer[] = [];
+/** Calls to hold: a test releases the held answer itself, to look at the page while it waits. */
+const holds = new Map<string, Promise<void>>();
+
+beforeEach(() => {
+  sessionStorage.clear();
+  undoAnswers = [];
+  holds.clear();
+  const real = createFixtureApi({ signedIn: true, undoAnswers });
+  server.api = new Proxy(real, {
+    get: (target, key: string) => key !== 'forBudget' ? (target as unknown as Record<string, unknown>)[key] : (id: string) => {
+      const b = target.forBudget(id);
+      return new Proxy(b, {
+        get: (bt, k: string) => {
+          const fn = (bt as unknown as Record<string, unknown>)[k];
+          const held = holds.get(k);
+          if (typeof fn !== 'function' || !held) return fn;
+          return (...args: unknown[]) => held.then(() => (fn as (...a: unknown[]) => unknown).apply(bt, args));
+        },
+      });
+    },
+  }) as Api;
+});
+afterEach(() => { cleanup(); localStorage.clear(); });
+
+function open() {
+  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(
+    <QueryClientProvider client={qc}>
+      <MemoryRouter initialEntries={[`/b/${FIXTURE_BUDGET_ID}/accounts/everyday`]}>
+        <App />
+      </MemoryRouter>
+    </QueryClientProvider>,
+  );
+}
+const hold = (name: keyof BudgetApi) => {
+  let release: () => void = () => undefined;
+  holds.set(name, new Promise<void>((r) => { release = r; }));
+  return () => { holds.delete(name); release(); };
+};
+const undoButton = () => screen.getByRole('button', { name: 'Undo' });
+const redoButton = () => screen.getByRole('button', { name: 'Redo' });
+const enabled = (b: HTMLElement) => b.getAttribute('aria-disabled') !== 'true';
+const toastText = () => document.getElementById('toast')?.textContent ?? '';
+const fruitTick = () => screen.findByRole('button', { name: /^[^.]+\. Corner Fruit Shop$/ });
+const LABEL = 'marked Corner Fruit Shop, $34.60 cleared';
+
+/** Ticks Corner Fruit Shop and waits for its step to reach the Undo button. */
+async function tickFruit() {
+  fireEvent.click(await fruitTick());
+  await waitFor(() => expect(undoButton().title).toBe(`Undo ${LABEL} (Ctrl+Z)`));
+}
+const fruitState = async () => (await fruitTick()).getAttribute('aria-label')?.split('.')[0];
+const ctrl = (key: string, target: Element = document.body, extra: Partial<KeyboardEventInit> = {}) =>
+  fireEvent.keyDown(target, { key, ctrlKey: true, ...extra });
+
+describe('undo and redo on the account page', () => {
+  it('start with nothing to undo or redo', async () => {
+    open();
+    await fruitTick();
+    expect(enabled(undoButton())).toBe(false);
+    expect(undoButton().title).toBe('Nothing to undo');
+    expect(enabled(redoButton())).toBe(false);
+    expect(redoButton().title).toBe('Nothing to redo');
+  });
+
+  it('undo a tick by button, redo it by Ctrl+Y, naming the step in the toast, and keep the focus where it was', async () => {
+    open();
+    await tickFruit();
+    await waitFor(async () => expect(await fruitState()).toBe('Cleared by the bank'));
+    undoButton().focus();
+    fireEvent.click(undoButton());
+    await waitFor(() => expect(toastText()).toBe(`Undone: ${LABEL}`));
+    await waitFor(async () => expect(await fruitState()).toBe('Entered, not at the bank yet'));
+    expect(document.activeElement).toBe(undoButton());
+    expect(redoButton().title).toBe(`Redo ${LABEL} (Ctrl+Y)`);
+    ctrl('y');
+    await waitFor(() => expect(toastText()).toBe(`Redone: ${LABEL}`));
+    await waitFor(async () => expect(await fruitState()).toBe('Cleared by the bank'));
+    // Ctrl+Shift+Z redoes too, once there is something to redo.
+    ctrl('z');
+    await waitFor(() => expect(enabled(redoButton())).toBe(true));
+    ctrl('Z', document.body, { shiftKey: true });
+    await waitFor(() => expect(toastText()).toBe(`Redone: ${LABEL}`));
+  });
+
+  it('take the keys while a row’s checkbox has the focus, but not in a text box, on a held key or under a dialog', async () => {
+    open();
+    await tickFruit();
+    const search = screen.getByRole('searchbox', { name: 'Search' });
+    ctrl('z', search);
+    ctrl('z', document.body, { repeat: true });
+    const veil = document.body.appendChild(Object.assign(document.createElement('div'), { className: 'veil' }));
+    ctrl('z');
+    veil.remove();
+    await new Promise((r) => setTimeout(r, 150));
+    expect(await fruitState()).toBe('Cleared by the bank');
+    expect(enabled(undoButton())).toBe(true);
+
+    const box = screen.getByRole('checkbox', { name: /^Select Corner Fruit Shop/ });
+    box.focus();
+    ctrl('z', box);
+    await waitFor(() => expect(toastText()).toBe(`Undone: ${LABEL}`));
+  });
+
+  it('are disabled while a row is being edited', async () => {
+    open();
+    await tickFruit();
+    fireEvent.click(screen.getByRole('button', { name: 'Add transaction' }));
+    await waitFor(() => expect(undoButton().title).toBe('Save or cancel the row first'));
+    expect(enabled(undoButton())).toBe(false);
+    expect(enabled(redoButton())).toBe(false);
+    expect(redoButton().title).toBe('Save or cancel the row first');
+  });
+
+  it('are disabled while a write from the page is waiting for its answer', async () => {
+    open();
+    await tickFruit();
+    const release = hold('updateTransaction');
+    fireEvent.click(await screen.findByRole('button', { name: /^[^.]+\. Southern Mobile$/ }));
+    await waitFor(() => expect(enabled(undoButton())).toBe(false));
+    ctrl('z');
+    release();
+    await waitFor(() => expect(undoButton().title).toBe('Undo marked Southern Mobile, $65.00 cleared (Ctrl+Z)'));
+    expect(enabled(undoButton())).toBe(true);
+    expect(toastText()).not.toContain('Undone');
+  });
+
+  it('are disabled while an undo is running', async () => {
+    open();
+    await tickFruit();
+    const release = hold('undoStep');
+    fireEvent.click(undoButton());
+    await waitFor(() => expect(enabled(undoButton())).toBe(false));
+    expect(enabled(redoButton())).toBe(false);
+    release();
+    await waitFor(() => expect(toastText()).toBe(`Undone: ${LABEL}`));
+    expect(enabled(redoButton())).toBe(true);
+  });
+
+  for (const [code, detail] of [
+    ['undo_step_gone', 'This can no longer be undone.'],
+    ['undo_stale', 'This was changed afterwards, so it cannot be undone.'],
+    ['undo_refused', 'This cannot be undone: something it used has since been deleted.'],
+  ] as const) {
+    it(`drop the step and show the server’s words on ${code}`, async () => {
+      open();
+      await tickFruit();
+      undoAnswers.push(code);
+      fireEvent.click(undoButton());
+      await waitFor(() => expect(toastText()).toBe(detail));
+      await waitFor(() => expect(undoButton().title).toBe('Nothing to undo'));
+      expect(enabled(redoButton())).toBe(false);
+    });
+  }
+
+  it('keep the step after any other refusal, showing its words', async () => {
+    open();
+    await tickFruit();
+    undoAnswers.push('conflict');
+    fireEvent.click(undoButton());
+    await waitFor(() => expect(toastText()).toBe('This change clashed with another change saved at the same time. Nothing was saved; try again.'));
+    await waitFor(() => expect(enabled(undoButton())).toBe(true));
+    expect(undoButton().title).toBe(`Undo ${LABEL} (Ctrl+Z)`);
+  });
+
+  it('keep the step when no answer came, and ask again on the next press', async () => {
+    open();
+    await tickFruit();
+    undoAnswers.push('no-answer');
+    fireEvent.click(undoButton());
+    await waitFor(() => expect(toastText()).toBe('Could not reach the server. Try again.'));
+    await waitFor(() => expect(enabled(undoButton())).toBe(true));
+    expect(undoButton().title).toBe(`Undo ${LABEL} (Ctrl+Z)`);
+    fireEvent.click(undoButton());
+    await waitFor(() => expect(toastText()).toBe(`Undone: ${LABEL}`));
+  });
+
+  it('clear the selection, close the reconcile panel and make the step’s row current after an undo', async () => {
+    open();
+    await tickFruit();
+    fireEvent.click(screen.getByRole('checkbox', { name: /^Select Pier Fish and Chips/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'Reconcile' }));
+    expect(await screen.findByRole('region', { name: 'Reconcile' })).toBeTruthy();
+    fireEvent.click(undoButton());
+    await waitFor(() => expect(toastText()).toBe(`Undone: ${LABEL}`));
+    await waitFor(() => expect(screen.queryByRole('region', { name: 'Reconcile' })).toBeNull());
+    expect(screen.queryByRole('toolbar', { name: 'Actions for selected transactions' })).toBeNull();
+    await waitFor(() => expect(document.querySelector('tr.cur')?.textContent).toContain('Corner Fruit Shop'));
+  });
+
+  it('name each kind of write in its step: a reconcile, a bulk change and a delete', async () => {
+    open();
+    await fruitTick();
+    fireEvent.click(screen.getByRole('checkbox', { name: /^Select Pier Fish and Chips/ }));
+    fireEvent.click(screen.getByRole('checkbox', { name: /^Select Coastline Fuel/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'Mark not cleared' }));
+    await waitFor(() => expect(undoButton().title).toBe('Undo marked 2 not cleared (Ctrl+Z)'));
+    await waitFor(() => expect(toastText()).toBe('2 marked not cleared'));
+
+    fireEvent.click(screen.getByRole('button', { name: 'Reconcile' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Yes, it matches' }));
+    await waitFor(() => expect(undoButton().title).toBe('Undo reconciled Everyday (Ctrl+Z)'));
+
+    fireEvent.click(screen.getByRole('button', { name: 'Clear selection' }));
+    fireEvent.click(screen.getByRole('button', { name: /^Edit Corner Fruit Shop/ }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Delete' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Yes, delete' }));
+    await waitFor(() => expect(undoButton().title).toBe('Undo deleted Corner Fruit Shop, $34.60 (Ctrl+Z)'));
+    fireEvent.click(undoButton());
+    await waitFor(() => expect(toastText()).toBe('Undone: deleted Corner Fruit Shop, $34.60'));
+    expect(await fruitTick()).toBeTruthy();
+  });
+
+  it('write nothing to storage', async () => {
+    open();
+    await fruitTick();
+    const before = { local: { ...localStorage }, session: { ...sessionStorage } };
+    await tickFruit();
+    fireEvent.click(undoButton());
+    await waitFor(() => expect(toastText()).toBe(`Undone: ${LABEL}`));
+    await act(() => new Promise((r) => setTimeout(r, 50)));
+    expect({ ...localStorage }).toEqual(before.local);
+    expect({ ...sessionStorage }).toEqual(before.session);
+    expect(window.location.href).not.toContain('undo');
+  });
+});

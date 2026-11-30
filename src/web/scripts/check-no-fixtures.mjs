@@ -6,8 +6,8 @@ import { join } from 'node:path';
 
 // Text that exists only in src/api/fixtures: invented payees (one from each fixture budget), the fixture storage keys,
 // a preview label, a fixture invite token, the second fixture budget's id, the import fixture's fake token and plan,
-// and the invented payees' other names and unused payee.
-const MARKERS = ['Harvest Lane Grocer', 'fixtures-sign-in-case', 'fixtures-sign-in-setup', 'Fixed by the server', 'fixtures-viewer', 'fixture-invite-for-sam',
+// the invented payees' other names and unused payee, and the undo journal's stale-reconcile words.
+const MARKERS = ['has been reconciled again since, so this cannot be','Harvest Lane Grocer', 'fixtures-sign-in-case', 'fixtures-sign-in-setup', 'Fixed by the server', 'fixtures-viewer', 'fixture-invite-for-sam',
   'Kingfisher Craft Supplies', 'b-trial', 'fake-token-stop', 'Pinecone Lane household',
   'fake-token-busy', 'fake-token-clash', 'fake-token-unreadable', 'fake-token-too-large', 'fake-token-no-answer', 'fake-token-other-account',
   'HARVEST LANE GROCER 0417', 'Harvest Lane Gr Bayside', 'STHN MOBILE PTY', 'Driftwood Picture Framers', 'Bayside Rewards card',

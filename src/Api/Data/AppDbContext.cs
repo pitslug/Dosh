@@ -65,9 +65,17 @@ public sealed class AppDbContext : DbContext
     }
 
     /// <summary>
+    /// Transaction id to the revision it had when it was last removed, for rows an undo or redo adds back (docs/SPEC.md
+    /// 4.14): such a row starts one above it, never at 0, so a revision only rises and an import planned against an earlier
+    /// life of the id cannot write over it. Only <c>UndoService</c> fills it.
+    /// </summary>
+    public Dictionary<Guid, int> RestoredRevisions { get; } = new();
+
+    /// <summary>
     /// Every changed <see cref="IRevisioned"/> row goes up by one from the revision it was loaded with (or the one a
     /// caller set as its original value). The update is sent with that original value, so if another writer changed
-    /// or deleted the row in between, nothing matches and the save fails. A deleted row is checked the same way.
+    /// or deleted the row in between, nothing matches and the save fails. A deleted row is checked the same way. A
+    /// transaction added back by undo starts above its last revision (<see cref="RestoredRevisions"/>).
     /// </summary>
     private void BumpRevisions()
     {
@@ -76,6 +84,9 @@ public sealed class AppDbContext : DbContext
             var revision = entry.Property(e => e.Revision);
             revision.CurrentValue = revision.OriginalValue + 1;
         }
+        if (RestoredRevisions.Count == 0) return;
+        foreach (var entry in ChangeTracker.Entries<Transactions.Transaction>().Where(e => e.State == EntityState.Added))
+            if (RestoredRevisions.TryGetValue(entry.Entity.Id, out var last)) entry.Entity.Revision = last + 1;
     }
 
     /// <summary>

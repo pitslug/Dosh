@@ -5,7 +5,7 @@
 import type {
   Account, AuthConfig, Budget, BudgetMonth, BulkRequest, BulkResult, CategoryGroup, CategoryGroupRequest, CategoryGroupSummary,
   CategorySummary, CategoryTransaction, CreateAccountRequest, CreateCategoryRequest, CreateTransactionRequest,
-  CreateUserRequest, FundUnderfundedResult, Id, IngestRequest, IngestResult, IsoMonth, LoginRequest, Me, Mode, NeedRequest,
+  CreateUserRequest, DeleteResult, FundUnderfundedResult, UndoResult, Id, IngestRequest, IngestResult, IsoMonth, LoginRequest, Me, Mode, NeedRequest,
   Payee, PayeeDetail, UpdatePayeeRequest, ProviderTest, ReconcileRequest, SchedulePreview, SchedulePreviewRequest, SignInSettings, SignInSettingsUpdate, ReconcileResult, Register, RegisterQuery, Runway, Scale, ScheduledItem, ScheduledItemRequest,
   Settings, SetupRequest, Transaction, UpdateAccountRequest, UpdateCategoryRequest, UpdateTransactionRequest,
   UpdateUserRequest, UserSummary, Valuation, ValuationRequest,
@@ -101,8 +101,12 @@ export interface BudgetApi {
   getRegister(accountId: Id, query: RegisterQuery): Promise<Register>;
   createTransaction(body: CreateTransactionRequest): Promise<Transaction>;
   updateTransaction(id: Id, body: UpdateTransactionRequest): Promise<Transaction>;
-  deleteTransaction(id: Id): Promise<void>;
+  deleteTransaction(id: Id): Promise<DeleteResult>;
   bulkTransactions(body: BulkRequest): Promise<BulkResult>;
+
+  // 4.14 Undo and redo: only the caller's own steps; neither takes a body.
+  undoStep(id: Id): Promise<UndoResult>;
+  redoStep(id: Id): Promise<UndoResult>;
   searchPayees(query: string): Promise<Payee[]>;
 
   // 4.12 Managing payees (anyone who can see the budget)
@@ -158,6 +162,13 @@ export class ApiError extends Error {
 
 /** The code on the 404 for a budget that does not exist or that the caller may not see (SPEC 4.10). */
 export const BUDGET_NOT_FOUND = 'budget_not_found';
+
+/**
+ * The codes on a refused undo or redo (SPEC 4.14) that mean that step can never be used: the client shows the detail and
+ * drops the step. Any other refusal keeps it.
+ */
+export const UNDO_DROP_CODES: readonly string[] = ['undo_step_gone', 'undo_stale', 'undo_refused'];
+export const isUndoStepDead = (e: unknown): boolean => e instanceof ApiError && e.code !== null && UNDO_DROP_CODES.includes(e.code);
 
 /** Whether an error says the budget itself is gone or out of sight, as opposed to an ordinary missing row. */
 export function isBudgetNotFound(e: unknown): boolean {

@@ -94,3 +94,6 @@ tr.row:focus-visible { outline: 3px solid var(--mode); outline-offset: -3px; }
 .nobudgetpage p { margin: 0; }
 /* Add account waits for the budget list, which names the budget the account goes into. */
 .addacct:disabled { opacity: .6; cursor: default; }
+
+/* Undo and Redo that cannot act are aria-disabled, not disabled, so focus stays on them: drawn as .btn:disabled is. */
+.btn[aria-disabled="true"] { opacity: .4; cursor: not-allowed; }

@@ -75,13 +75,20 @@ public static class ScheduledRules
         var linked = await db.Set<Transaction>().Where(t => t.ScheduledItemId == item.Id).ToListAsync();
         foreach (var row in linked)
         {
-            if (row.ScheduledDate is { } date && OccurrenceMatcher.Fits(row, item) && (date < item.StartDate || IsOccurrence(item, date))) continue;
+            if (row.ScheduledDate is { } date && OccurrenceMatcher.Fits(row, item) && IsLinkableDate(item, date, keepsEarlier: true)) continue;
             if (row.State == TransactionState.Reconciled)
                 throw ApiProblem.Conflict($"This change would unlink a reconciled transaction dated {row.Date:yyyy-MM-dd} from {item.Name}. Unlock it first.");
             row.ScheduledItemId = null;
             row.ScheduledDate = null;
         }
     }
+
+    /// <summary>
+    /// True if a link to this date may stand: one of the item's occurrences on or after its start date, or, for a link
+    /// already made (<paramref name="keepsEarlier"/>), any date before the start date, kept as history.
+    /// </summary>
+    public static bool IsLinkableDate(ScheduledItem item, DateOnly date, bool keepsEarlier) =>
+        (keepsEarlier && date < item.StartDate) || IsOccurrence(item, date);
 
     /// <summary>True if the date is one of the item's occurrences on or after its start date.</summary>
     public static bool IsOccurrence(ScheduledItem item, DateOnly date) =>

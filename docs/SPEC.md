@@ -419,7 +419,7 @@ Owner, 30 November 2026: "would be cool to be able to add an icon for the SSO to
 | GET `/accounts/{id}/transactions?from=&to=&includeReconciled=` | | `{ transactions: [T], expected: [E] }` |
 | POST `/transactions` | `{ accountId, date, amountCents, payeeName?, categoryId?, memo?, cleared?, isIncome?, transferAccountId?, splits?: [{ categoryId, amountCents, memo? }] }` | T |
 | PATCH `/transactions/{id}` | any of the same fields, or `{ state }`, or `{ unlock: true }` | T |
-| DELETE `/transactions/{id}` | | 204; writes an import tombstone if the row was imported |
+| DELETE `/transactions/{id}` | | 200 `{ undoStepId }` (4.14); writes an import tombstone if the row was imported |
 | POST `/transactions/bulk` | `{ ids, action: clear \| unclear \| setCategory \| delete, categoryId? }` | `{ changed, skippedReconciled, skippedNoCategory }` |
 | GET `/payees?query=` | | `[{ id, name, lastCategoryId }]`, prefix match first |
 
@@ -532,7 +532,7 @@ Owner, 30 November 2026: an instance can hold several budgets (an imported one, 
 
 - `AppDbContext` (changed by the coordinator, not by a feature) takes `CurrentBudget` in its constructor and applies one global query filter to every `IBudgetOwned` entity: `BudgetId == CurrentBudgetId`, where `CurrentBudgetId` is a property of the context that reads the service at query time. Unset reads as `Guid.Empty`, which no budget has, so with no current budget every budget-data query returns nothing. It never returns everything. The context is never pooled. A second constructor without the service exists only for design-time tools and `MigrationTests`; a context made that way has no current budget.
 - `SaveChanges` and `SaveChangesAsync` are overridden once. They look only at added, changed and deleted `IBudgetOwned` entries; a save with none of those (sign-in, users, settings) is untouched. Each added entry is given the current budget's id. If there are such entries and no current budget, or any of them carries a different budget's id, the save throws and nothing is written. `BudgetId` is never changed on an existing row.
-- `IgnoreQueryFilters` and raw SQL are not used anywhere in the running code of `src/Api`, with no exception; a test fails the build if either appears outside `Data/Migrations`, where a migration's own SQL is allowed. `ExecuteDelete` on budget data is used only by `BudgetRemoval` (below) and `ExecuteUpdate` on budget data not at all.
+- `IgnoreQueryFilters` and raw SQL are not used anywhere in the running code of `src/Api`, with no exception; a test fails the build if either appears outside `Data/Migrations`, where a migration's own SQL is allowed. `ExecuteDelete` on budget data is used only by `BudgetRemoval` (below) and by `UndoJournal` to prune old undo steps (4.14), and `ExecuteUpdate` on budget data not at all.
 - **Every id taken from a request is loaded through the filtered context before it is used or stored.** No foreign key is assigned from input unchecked. With no composite keys in the database, this rule is what stops a row pointing into another budget, and the tests below hold it in place.
 - Code that runs outside a request (start-up, the sign-in start-up service, cookie validation) has no current budget, touches no budget data, and is unaffected because the instance entities are not filtered.
 - Because a request has exactly one budget and the context lives for one request, a tracked entity is always from the current budget; `FindAsync` and `Local` need no special handling.
@@ -865,6 +865,136 @@ Client only; the API is 4.4's `splits` on `POST` and `PATCH /transactions`. Desi
 - In the list a split shows Split and the running total; its lines always show beneath it with their own note and amount. Clicking a line acts on its parent; lines have no box or tick of their own.
 - A remembered payee's category is never filled in on a split.
 
+### 4.14 Undo and redo
+
+Brief 5.2 and 5.1, with the owner's decisions of 1 December 2026: undo is for reversing a recent mistake in entering a transaction or an allocation; the server keeps a journal of those changes, and the client sends "undo this step" or "redo this step"; each page offers the last 5. The client holds only the list of step ids, in memory. This replaces the brief's earlier wording, in which the client would send the compensating change itself: only the server can properly reverse a delete (the row must come back with its own id, import id and links) or a reconcile.
+
+**Two kinds of step.** A register step holds whole transactions, with the tombstones and the reconciliation record the change wrote. An allocation step holds allocations. A step is one kind or the other, never both.
+
+**Data.**
+
+| Entity | Fields beyond Id |
+|---|---|
+| `UndoStep` | BudgetId; UserId; CreatedTicks; Kind (Register, Allocation); Format; IsUndone; Rows |
+
+- `UserId` is the person who made the change (`AuthPrincipal.UserId`). No foreign key: the fixed test admin has no user row. With no user id, `Record` still inspects the change (so its guard below runs under the test admin) but stores nothing.
+- `CreatedTicks` is the UTC time as a `long`, so steps can be ordered in SQL on both databases; order is `CreatedTicks` then `Id`.
+- `Format` is 1. A migration that adds a stored column to `Transaction` or `Allocation` either raises the format the code writes or deletes all steps; a step whose format is not the current one answers `undo_step_gone`.
+- `IsUndone` is a concurrency token and flips on every undo and redo.
+- `Rows` is JSON text written and read only by `UndoJournal`. It is never returned by an endpoint and never logged.
+- `UndoStep` is budget data: a fifteenth `IBudgetOwned` entity, with everything 4.10 requires of one (the filter; `BudgetRemoval`, its `Deletes` list and statements; the model-against-list test; the budget deletion test; the isolation sweep; the Postgres migration test's table list). Index (BudgetId, UserId, CreatedTicks). Migration `UndoSteps`, made with the tool.
+- The same migration adds `Account.ReconcileRevision` (int, a concurrency token, raised only by `Reconciler.ReconcileAsync` when it reconciles and by the undo or redo of a step that holds a `Reconciliation`; never by the save override, the `Payee.Revision` pattern). `Allocation` gains no token: every check-then-save on allocations, undo included, runs inside `BudgetService`'s serialisable transaction, which is the one rule that serialises them.
+
+**What a register step holds.** The unit is the whole transaction, never a loose row. A whole transaction is a top-level row, every split line under it, and for a transfer the other leg and every line under that. For each whole transaction the change touched in any way (a field of any of its rows, a line added or removed, a leg added or removed), the step holds a before image and an after image of every one of its rows; rows the change left alone have equal images. The other leg of a transfer (and any line under it), when the change left it alone, is a context row: it is in the step only to show the transfer is still the same transfer. A whole transaction the change created has no before images; one it removed has no after images. `UndoJournal.RecordAsync` therefore loads, without tracking, any row of a touched transaction that the write did not load.
+
+- An image of a `Transaction` is every stored column except `BudgetId` (so it includes `ImportId`, `ImportHash`, `State`, `NeedsApproval`, `IsIncome`, `IsStartingBalance`, `IsBalancing`, `TransferAccountId`, `TransferPairId`, `SplitParentId`, `ScheduledItemId`, `ScheduledDate`, `CreatedAt`). `Revision` is kept beside the image, not in it: it is never compared (below). A test fails if `Transaction` gains a stored column the image does not carry.
+- An image of an `ImportTombstone` is its id, `AccountId` and `ImportId`; of a `Reconciliation`, its id, `AccountId`, `At` and `BalanceCents`. Only tombstones and the record the change itself wrote or removed are in the step.
+- Timestamps are compared after a round trip through the database, and Postgres keeps microseconds: `Transaction.CreatedAt` and `Reconciliation.At` are truncated to whole microseconds where they are made.
+
+**What an allocation step holds.** For each allocation the change wrote: month, category, the amount before and the amount after. A missing row and a row of zero are the same thing here.
+
+**Recording.** These call `UndoJournal.RecordAsync(kind)` immediately before their one `SaveChanges`, so the step lands with the change or not at all:
+
+- Register: `TransactionWriter.CreateAsync`, `UpdateAsync`, `DeleteAsync` and `BulkAsync`, and `Reconciler.ReconcileAsync`.
+- Allocation: `BudgetService`'s two writes, `PUT /budget/{month}/categories/{id}` and `POST /budget/{month}/fund-underfunded`.
+
+`RecordAsync` runs `DetectChanges` and reads the change tracker. For a register step it takes the added, changed and deleted `Transaction`, `ImportTombstone` and `Reconciliation` entries (original values before, current values after), widens them to whole transactions as above, and ignores added `Payee` and `PayeeName` rows, a payee's `LastCategoryId`, and an account's `ReconcileRevision`. For an allocation step it takes `Allocation` entries only. Any other budget-data entity changed in that save is a programming error and it throws; the existing test suites exercise that guard on every write. A save that changes nothing of the step's kind records no step. A change whose step would hold more than 2,000 rows, counted after widening to whole transactions, records no step: the write still happens and its `undoStepId` is null.
+
+Each of these is exactly one step: adding a plain row, a transfer or a split; an edit (including one that adds or removes a transfer leg, or replaces split lines); a delete; a tick, an approve, an unlock; a bulk action (only the transactions it changed); a reconcile (every transaction it locked, the balancing row if any, and the record); one typed allocation; one fund-underfunded call (every allocation it wrote).
+
+Not recorded, so not undoable: ingest, an import, a payee rename, merge or delete, a scheduled-item edit that unlinks rows, and category, need, account and valuation changes. Each changes rows in ways that make earlier steps on them stale (below).
+
+**Keeping.** Little is kept. After the write's save has succeeded, and never as part of it, `UndoJournal` removes the person's steps in that budget beyond their newest 20, and every step in the budget, whoever's, older than 24 hours. "After the save" means after the database transaction has committed: for the two allocation writes, after `BudgetService`'s serialisable transaction. Pruning, like anything else whose failure is swallowed, never runs inside an open transaction (Postgres would abort it). `CreatedTicks` comes from the injected `TimeProvider`. It selects ids only (never `Rows`), deletes with `ExecuteDelete` (a named exception in `BudgetFilterSourceTests`, like `BudgetRemoval`), and a failure or a step already gone is swallowed, logging only the exception's type name: pruning never fails or delays the answer to the write it follows. Deleting a budget removes its steps.
+
+**Answers on the existing writes.**
+
+| Endpoint | Change |
+|---|---|
+| POST `/transactions`, PATCH `/transactions/{id}` | T gains `undoStepId`: the step this write recorded, or null. Always null in lists |
+| DELETE `/transactions/{id}` | 200 `{ undoStepId }` instead of 204 |
+| POST `/transactions/bulk` | the result gains `undoStepId`, null when `changed` is 0 |
+| POST `/accounts/{id}/reconcile` | the result gains `undoStepId`, null when nothing was reconciled |
+| PUT `/budget/{month}/categories/{id}` | the month gains `undoStepId`, null when the amount did not change; always null on GET |
+| POST `/budget/{month}/fund-underfunded` | the result gains `undoStepId`, null when nothing was allocated |
+
+**Endpoints.** Under `/api/budgets/{budgetId}`, for any member of the budget; neither takes a body.
+
+| Method and path | Returns (200) |
+|---|---|
+| POST `/undo-steps/{id}/undo` | `{ id, kind, isUndone: true, transactionIds, months }` |
+| POST `/undo-steps/{id}/redo` | `{ id, kind, isUndone: false, transactionIds, months }` |
+
+`transactionIds` are the top-level rows of the step that exist afterwards (empty for an allocation step); `months` are the months of the allocations in the step, in the route's form (empty for a register step). Undoing a step that is already undone, or redoing one that is not, changes nothing and answers 200 with the same body, so a lost answer costs nothing.
+
+| Status and `code` | When | `detail` |
+|---|---|---|
+| 404 `undo_step_gone` | no such step in this budget, another person's step, a pruned step, a step older than 24 hours whether or not it has been pruned, a step of another format, or a caller with no user id | "This can no longer be undone." The same body for all, apart from `traceId` |
+| 409 `undo_stale` | something the step covers is not as the step expects | "This was changed afterwards, so it cannot be undone." (or "redone") |
+| 409 `undo_stale` | the step holds a `Reconciliation` and the account has a later one | "{Account} has been reconciled again since, so this cannot be undone." (or "redone") |
+| 409 `undo_refused` | the result would break a rule as things stand now | "This cannot be undone: " (or "redone: ") then the reason. A shape or date refusal gives the rule's own words; a closed account "{name} is closed. Reopen it first."; a missing account, category or payee "something it used has since been deleted."; an allocation refusal the words of 4.6 |
+| 409, no code | a clash at save (the existing answer to a concurrency failure) | the existing words |
+
+**Undoing a register step.** One `SaveChanges`, all or nothing. For undo the target is the before images and the expected present is the after images; redo is the reverse.
+
+1. Load the step through the budget filter. It must be the caller's, of the current format and no older than 24 hours. If it is already in the state asked for, answer 200 and stop.
+2. Load the present: every row the step names by id, and also every row that now belongs to one of its whole transactions (by `SplitParentId` of its top-level rows, and by `TransferPairId`), all through the filter. The present must equal the expected images exactly: every named row equal in every imaged field or absent where its image is absent, and no row present that the expected images do not name (a split or a leg someone added since). A context row is compared only on the fields that tie it to the transaction (account, transfer account, pair id, split parent, date, amount, category, income flag): its state, memo, link and the rest may have moved, so a tick or a reconcile on the other account does not make a step stale. Otherwise `undo_stale` and nothing is written. Staleness is judged on content, never on `Revision`: a person's own later undo raises a row's revision without changing what an older step expects. A field changed and changed back by someone else is therefore not stale, and nothing that differs is ever overwritten.
+3. Every row loaded in step 2 other than a context row is written with the revision just read, whether or not its fields change: its `Revision` is marked modified, as `ImportWriter` does for rows it relies on, so a change that commits between the check and the save fails the save with the plain 409. A row the target adds is protected by its primary key. A context row is never written, held or re-linked. A hold that changes nothing but `Revision` is not a change to the row.
+4. A step that holds a `Reconciliation` is undone or redone only while the account has no later reconciliation, and it raises the account's `ReconcileRevision` in the same save, as a reconcile does, so of an undo and a new reconcile racing each other one fails with the plain 409.
+5. No account that any row in the step other than a context row, before or after, is on may be closed or missing.
+6. Every whole transaction the write leaves in existence is checked from the target images (a context row taken as it is now), as `TransactionWriter` checks one: `DateBounds`, and `TransactionShape.Check` in the new mode `Restore` with its lines and its transfer's effect. Every account, category and payee id in the target is loaded through the budget filter before it is stored. A refusal is `undo_refused`.
+7. Write every field except the link: changed rows take the target's fields; rows absent now are added with their own id and every imaged field (import id, import hash, state, approval, `CreatedAt`, transfer pair, split parent); rows with no target image are removed, with no tombstone written; the step's tombstones and reconciliation follow their images, with their own ids. `ScheduledItemId` and `ScheduledDate` are never written here.
+8. Links, after step 7 has been applied to every row: first clear the link of every top-level row, other than a context row, whose target link differs from its present one; then, taking those rows and each row added in id order: a target with no link ends with no link, and is not matched (the person may have unlinked it on purpose). A target with a link keeps it only if the one check `OccurrenceMatcher` applies before it links passes, which this adds as a shared predicate (the item exists, the date is a real occurrence on or after the start date or the link is to one before it that 4.9 keeps, the row `Fits`, and no other row, in the database or in this write, settles that occurrence); otherwise the row goes through `MatchAsync` as an edited row does. This is `OccurrenceMatcher.RestoreAsync`, and it is the only code undo uses to set a link.
+9. Flip `IsUndone`, store beside each removed row's image the revision it had when removed, and save. An undo or redo records no new step.
+
+`UndoJournal` is the only code that reads or writes `Rows` (recording, and step 9's rewrite); `UndoService` holds the two endpoints' logic and calls it. So that a holder of a parent row sees a split arrive under it, every write that adds or replaces split lines marks the parent's `Revision` modified (`TransactionWriter` and `ImportWriter`).
+
+**A row's revision only rises.** A row that undo or redo re-adds starts one above the revision stored when it was last removed (step 9, or the delete that recorded the step), not at 0, so an import that planned against an earlier life of that id cannot write over it. The save override stamps this from `AppDbContext.RestoredRevisions` (transaction id to the revision to start above), which only `UndoService` fills; nothing else sets `Revision`.
+
+Not put back, since neither changes a balance or a budget figure: a payee's suggested category (other entries move it too), and a payee created by name for a row that undo removes (it stays, unused, and can be deleted in Budget settings).
+
+**`ShapeMode.Restore`.** `ShapeDraft` gains `IsBalancing` (default false). A row may lack a category only while Uncleared, or when it is a starting balance or a balancing row, the same as `Import`; this is what lets a balancing row on a card or loan be re-added. Every other rule is as for a hand edit. A stored row in a shape today's rules refuse cannot be restored: `undo_refused`.
+
+**Tombstones.** Undoing a person's delete of an imported row brings the row back with its id and import id and removes the tombstone that delete wrote, in the same save; redo deletes the row and puts the tombstone back. The tombstone records the person's delete, and the delete is withdrawn: keeping both would leave a row an import can neither update nor create. An import run in between skipped the row; the next finds it by import id. A tombstone that existed before the delete is not in the step and is never touched. Removing a row during undo or redo writes no tombstone other than one in the step's images.
+
+**Reconciled rows.** Undoing a reconcile is the explicit unlock of exactly the rows that reconcile locked: they return to Cleared, the balancing row is removed, and the `Reconciliation` record is removed, so `lastReconciledAt` goes back. Redo locks the same rows and re-adds the same balancing row and record. Undoing an unlock locks the row again. Apart from those, undo and redo never write a reconciled row: a row the step changed that was reconciled afterwards makes the step stale, because its state no longer matches.
+
+**Approve.** Undoing an approve restores Uncleared with `NeedsApproval` true together, so a row waiting for approval is still always Uncleared.
+
+**Undoing an allocation step.** The whole of it, from reading the present amounts to the one `SaveChanges`, runs inside `BudgetService`'s serialisable transaction, and a clash answers the plain 409. Steps 1 and 9 as above. Each allocation's present amount (a missing row counts as zero) must equal the expected amount, or `undo_stale`. Each category must still exist and still be a leaf that can hold an allocation, or `undo_refused`. The target amounts are then written under 4.6's money-in-hand rule, using the same check `PUT /budget/{month}/categories/{id}` uses, applied to the step as a whole: if afterwards Unallocated would be below zero in any month of the step or in today's month, and the step as a whole raises what is allocated, it is `undo_refused` with 4.6's words; a step that lowers what is allocated is always allowed.
+
+**Scope.** A step belongs to one person in one budget. Nobody can undo another person's step, admin included; it answers exactly as an unknown one. Removing a person's access to a budget leaves their steps unreachable (the access filter refuses first) until they age out.
+
+**Imports and payees.** An undo between an import's preview and its apply changes the plan or raises a held revision, so the apply refuses as 4.11 already says. An undo that restores an imported row's `ImportHash` together with its fields makes the row untouched again. A payee merged away or deleted since makes the undo `undo_stale` (the row's `PayeeId` moved) or `undo_refused` (the target's payee is gone); the Restrict foreign key turns a racing merge into the plain 409. An import that writes an allocation makes an allocation step on it stale.
+
+**Web client.**
+
+- One provider at the app root holds an undo stack and a redo stack for each budget page: one pair per budget and account for the account page, one pair per budget for the budget page. In memory only: never in storage, a URL or a query cache. They last for the tab and are lost on reload or sign-out. A budget's stacks are dropped when `useBudgetGone` fires for it or `useOwnBudgetsChanged` runs. Each stack keeps its newest 5 steps.
+- Every accepted write from those pages that returns an `undoStepId` pushes a step with a label and clears that page's redo stack. Steps are ordered by when their requests were sent, not when the answers came. Labels are built from what was on screen and from the server's counts, with no arithmetic in the client: "added Woolworths, $45.20", "added a transfer to Savings, $200.00", "changed ...", "deleted ...", "approved ...", "marked ... cleared", "marked ... not cleared", "unlocked ...", "marked 4 cleared", "gave 3 a category", "deleted 2", "reconciled Everyday"; and for allocations "Groceries set to $450.00 in December" and "funded 4 categories in December".
+- Account page: Undo and Redo sit beside Add transaction, as in the mock-up. Budget page: they sit in the headline controls, before the layout switch (mock-up approved by the owner, 1 December 2026), in all three layouts. Each is disabled when its stack is empty, while an undo or redo is running, while any write from that page is still waiting for its answer, and while a row or an allocation is being edited (title "Save or cancel the row first", or "Finish the amount first"). Enabled, the title names the step: "Undo deleted Woolworths, $45.20 (Ctrl+Z)".
+- Ctrl+Z undoes; Ctrl+Y and Ctrl+Shift+Z redo; Cmd stands for Ctrl on a Mac. The keys do nothing on a held key, while a dialog is open, while the button would be disabled, and while focus is in a text-entry control (an input other than a checkbox, radio or button; a textarea; a select; editable content), where the browser's own text undo applies. This is its own `isTextEntry` check, since a row's checkbox must not block the keys.
+- After an undo or redo: the step moves to the other stack; the register and every money figure refresh (all of `keys.budgetAll` for that budget); on the account page the first of `transactionIds` on screen becomes the current row, the selection clears and the reconcile panel closes; the toast says "Undone: ..." or "Redone: ..."; focus stays put.
+- `undo_step_gone`, `undo_stale` and `undo_refused` show the server's detail and drop that step only. Any other refusal keeps the step. With no answer at all the client refreshes and keeps the step, since asking again is harmless.
+- Fixtures answer the same statuses, codes and words: the fixture keeps a snapshot per step, answers `undo_step_gone` for an unknown id, and can be told to answer each code for the tests.
+- The mock-ups (`mockups/register.html`, `mockups/budget.html`) were changed first and are the reference; their allocation labels are brought into line with the wording above.
+
+**Tests.** Written first and watched failing.
+
+- For each kind of change listed under Recording: the change, undo (everything as before: fields, state, links, balances, the budget month's figures), redo (everything as after), undo again. A repeated undo and a repeated redo are 200 and change nothing.
+- Whole transactions: a split added by someone else to a row an earlier step edited makes that step `undo_stale`; a step that only replaced a split's lines names its parent in `transactionIds`; after any undo a split still adds up and its lines share the parent's date and account.
+- Links: undoing an unlink after another row has taken the occurrence does not link both; a restored link the schedule no longer allows is re-matched; undoing a tick on one leg of a transfer still works after the other leg was ticked or reconciled, and leaves that other leg untouched.
+- Tombstones: undoing a delete of an imported row removes its tombstone and an ingest of the same import id answers `duplicate`; redo restores the tombstone; a tombstone that existed before is untouched; an import run between the delete and its undo, then again after, lists nothing wrong; an undo makes an imported row untouched again.
+- Reconcile: undo returns exactly its rows to Cleared and removes the balancing row and record; a second reconcile in between makes it `undo_stale`; a reconcile interleaved before the undo's save (`TestHost.Interceptors`) leaves one of the two refused. Undoing an unlock re-locks.
+- Stale: each of another edit, a bulk change, an import, a payee merge, a pruned link and a delete, between the step and its undo, answers `undo_stale` and writes nothing. A person's own chain (add, edit, undo edit, undo add) works.
+- Refused: a closed account (for a step that adds and one that removes), a deleted payee, a deleted category; the detail names no id.
+- Another person's step, an unknown id, a pruned step, a step of another format and a malformed id answer the same 404 body. The isolation sweep has a case for each route.
+- Races: an edit interleaved before the undo's save gives 409 and nothing changes; two undos of one step leave it undone once; a re-added row's revision is above its last.
+- Keeping: beyond 20 and older than 24 hours are removed after the write; two overlapping writes at the limit both succeed; a pruning failure does not fail the write, an allocation write included; a step older than 24 hours that was never pruned is `undo_step_gone`; the keeping tests use an advancing clock; more than 2,000 rows records no step.
+- Allocations: PUT and fund-underfunded each undo and redo exactly, across months; a later PUT or an import makes the step stale; undoing a decrease when the money has since been allocated elsewhere is `undo_refused` with 4.6's words; a category deleted or made a parent since is `undo_refused`; on Postgres (CI), an undo that raises one category racing a PUT that raises another cannot together take Unallocated below zero.
+- Conservation: after every undo and redo in the budget tests the month's figures equal those of the state returned to.
+- On Postgres (CI): add, undo, redo, undo of a plain row and of a reconcile, proving the timestamps compare equal.
+- The image test, the shape test for `Restore`, and a source test that only the seven write paths call `RecordAsync` and only `UndoJournal` and `BudgetRemoval` delete steps.
+- Web: the stack logic (push, cap of 5, redo cleared, request order); the keys and the text-entry rule; buttons disabled in each listed case; each code drops the step and shows the detail; no answer keeps it; stacks dropped by `useBudgetGone`; nothing written to storage.
+
 ## 5. Web client
 
 `src/web`: React 18, TypeScript strict, Vite, React Router, TanStack Query. No component library. Headless primitives are allowed for accessibility (dialog, popover, combobox). Styling is plain CSS with custom properties.
@@ -889,7 +1019,7 @@ One image: the API serving the built web client from `wwwroot`. It listens on 80
 
 ## 8. Not in this pass
 
-Bank file import, undo and redo, the loan page, bank links, native apps. (The Runway and Board layouts, several budgets (4.10) and the YNAB import (4.11) were added after the first pass.)
+Bank file import, the loan page, bank links, native apps. (The Runway and Board layouts, several budgets (4.10) and the YNAB import (4.11) and undo and redo (4.14) were added after the first pass.)
 
 ## 9. Work packages
 

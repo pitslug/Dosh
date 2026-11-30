@@ -5,7 +5,7 @@ import type { Transaction } from '../api/types';
 const tx = (over: Partial<Transaction>): Transaction => ({
   id: 'x', budgetId: 'b1', accountId: 'a', date: '2026-12-01', amountCents: -100, payeeId: null, payeeName: 'Shop', categoryId: 'groceries', categoryName: 'Groceries',
   memo: '', state: 'uncleared', needsApproval: false, needsAttention: false, needsCategory: false, isIncome: false, isStartingBalance: false, transferAccountId: null, splits: [], runningBalanceCents: 0,
-  scheduledItemId: null, scheduledDate: null, expectedAmountCents: null, ...over,
+  scheduledItemId: null, scheduledDate: null, expectedAmountCents: null, undoStepId: null, ...over,
 });
 const names = (id: string) => ({ bills: 'Bills account' }[id]);
 

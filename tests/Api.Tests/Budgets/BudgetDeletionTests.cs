@@ -56,7 +56,7 @@ public class BudgetDeletionTests
 
         var imported = (await api.Ingest(everyday, new { importId = "del:1", date = "2026-11-06", amountCents = -1500, payeeName = "Bakery" }))
             .GetProperty("results")[0].GetProperty("transactionId").GetGuid();
-        Assert.Equal(HttpStatusCode.NoContent, (await api.Delete($"/api/transactions/{imported}")).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await api.Delete($"/api/transactions/{imported}")).StatusCode);
 
         var cleared = (await api.Account(everyday)).Cents("clearedBalanceCents");
         var reconciled = await api.Ok(api.Post($"/api/accounts/{everyday}/reconcile", new { bankBalanceCents = cleared, addBalancingTransaction = false }));
@@ -93,6 +93,7 @@ public class BudgetDeletionTests
             await Check<ScheduledItem>();
             await Check<Transaction>();
             await Check<ImportTombstone>();
+            await Check<Budgeting.Api.Undo.UndoStep>();
         });
         return any;
     }

@@ -11,5 +11,5 @@ const options = { onUnauthorised: toSignIn, onBudgetNotFound: reportBudgetGone }
 
 export const api: Api = useFixtures ? createFixtureApi(options) : createHttpApi(options);
 
-export { ApiError, errorText, isBudgetNotFound } from './api';
+export { ApiError, errorText, isBudgetNotFound, isUndoStepDead } from './api';
 export type { Api, BudgetApi } from './api';

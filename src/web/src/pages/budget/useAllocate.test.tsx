@@ -6,6 +6,7 @@ import { ApiError } from '../../api/api';
 import type { BudgetCategory, BudgetMonth } from '../../api/types';
 import { keys } from '../../queries';
 import { ToastProvider } from '../../ui/Toast';
+import { UndoProvider } from '../../shell/UndoProvider';
 
 const setAllocation = vi.hoisted(() => vi.fn());
 const forBudget = vi.hoisted(() => vi.fn());
@@ -24,7 +25,7 @@ function setup() {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   qc.setQueryData(keys.budget('b-home', '2026-12', 'month', 'now'), december);
   const wrapper = ({ children }: { children: ReactNode }) => (
-    <QueryClientProvider client={qc}><ToastProvider>{children}</ToastProvider></QueryClientProvider>
+    <QueryClientProvider client={qc}><ToastProvider><UndoProvider>{children}</UndoProvider></ToastProvider></QueryClientProvider>
   );
   return { qc, ...renderHook(() => useAllocate(target), { wrapper }) };
 }

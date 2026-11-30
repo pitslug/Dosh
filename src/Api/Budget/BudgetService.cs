@@ -3,6 +3,7 @@ using System.Data.Common;
 using Budgeting.Api.Accounts;
 using Budgeting.Api.Categories;
 using Budgeting.Api.Data;
+using Budgeting.Api.Undo;
 using Budgeting.Engine;
 using Budgeting.Engine.Needs;
 using Microsoft.EntityFrameworkCore;
@@ -10,7 +11,7 @@ using Microsoft.EntityFrameworkCore;
 namespace Budgeting.Api.Budget;
 
 /// <summary>The budget endpoints of SPEC 4.6: read a month, allocate, fund underfunded, runway.</summary>
-public sealed class BudgetService(AppDbContext db, BudgetSnapshotLoader loader, CurrentBudget current)
+public sealed class BudgetService(AppDbContext db, BudgetSnapshotLoader loader, CurrentBudget current, UndoJournal journal)
 {
     public async Task<BudgetMonthView> MonthAsync(YearMonth month, Scale scale, BudgetMode mode) =>
         BudgetMonthShaper.Shape(BudgetComputation.Run(await loader.LoadAsync(), month), scale, mode) with { BudgetId = current.Required };
@@ -20,18 +21,32 @@ public sealed class BudgetService(AppDbContext db, BudgetSnapshotLoader loader, 
 
     /// <summary>
     /// Sets what is allocated to a leaf category in the month (replacing, not adding). Payment categories may be
-    /// allocated to. A zero allocation removes the row, so an empty month never counts as a month with data.
+    /// allocated to. A zero allocation removes the row, so an empty month never counts as a month with data. Records its
+    /// undo step (docs/SPEC.md 4.14) with the save, and prunes old steps once the transaction has committed.
     /// </summary>
-    public Task SetAllocationAsync(YearMonth month, Guid categoryId, AllocationInput input) =>
-        SerialisableAsync(async () =>
+    public async Task SetAllocationAsync(YearMonth month, Guid categoryId, AllocationInput input)
+    {
+        await SerialisableAsync(async () =>
         {
             await SetAllocationInTransactionAsync(month, categoryId, input);
             return true;
         });
+        await journal.PruneAsync();
+    }
 
-    /// <summary>Fund underfunded, read and saved in one serialisable database transaction.</summary>
-    public Task<(long Total, List<FundedCategory> Funded, List<FundedCategory> LeftShort)> FundUnderfundedAsync(YearMonth month, FundUnderfundedInput? input) =>
-        SerialisableAsync(() => FundUnderfundedInTransactionAsync(month, input));
+    /// <summary>Fund underfunded, read and saved in one serialisable database transaction, with its undo step; prunes after.</summary>
+    public async Task<(long Total, List<FundedCategory> Funded, List<FundedCategory> LeftShort)> FundUnderfundedAsync(YearMonth month, FundUnderfundedInput? input)
+    {
+        var result = await SerialisableAsync(() => FundUnderfundedInTransactionAsync(month, input));
+        await journal.PruneAsync();
+        return result;
+    }
+
+    /// <summary>
+    /// Runs undo or redo of an allocation step (docs/SPEC.md 4.14) in the same serialisable transaction that serialises
+    /// every allocation write, from reading the present amounts to the one save.
+    /// </summary>
+    internal Task<T> InAllocationTransactionAsync<T>(Func<Task<T>> work) => SerialisableAsync(work);
 
     /// <summary>
     /// Runs a check-then-save in one serialisable database transaction, so two requests at once cannot both pass a
@@ -47,10 +62,22 @@ public sealed class BudgetService(AppDbContext db, BudgetSnapshotLoader loader, 
             await transaction.CommitAsync();
             return result;
         }
-        catch (DbException e) when (e.SqlState == "40001")
+        catch (Exception e) when (IsSerialisationClash(e))
         {
             throw ApiProblem.Conflict("This change clashed with another change made at the same time. Nothing was saved; try again.");
         }
+    }
+
+    /// <summary>
+    /// True when the database refused the transaction because it could not be serialised (SQLSTATE 40001). The failure
+    /// may come from the commit, bare, or from a save, where it arrives wrapped by EF Core and by the provider (seen on
+    /// Postgres), so the whole chain of inner exceptions is searched.
+    /// </summary>
+    internal static bool IsSerialisationClash(Exception? e)
+    {
+        for (; e is not null; e = e.InnerException)
+            if (e is DbException { SqlState: "40001" }) return true;
+        return false;
     }
 
     private async Task SetAllocationInTransactionAsync(YearMonth month, Guid categoryId, AllocationInput input)
@@ -61,25 +88,34 @@ public sealed class BudgetService(AppDbContext db, BudgetSnapshotLoader loader, 
             throw ApiProblem.Conflict($"{category.Name} holds line items. Allocate to its line items instead.");
 
         var row = await db.Set<Allocation>().FirstOrDefaultAsync(a => a.Month == month.Key && a.CategoryId == categoryId);
-        if (amount > (row?.AmountCents ?? 0)) await RequireMoneyInHandAsync(month, categoryId, amount);
+        if (amount > (row?.AmountCents ?? 0) && await MoneyInHandRefusalAsync([(month, categoryId, amount)]) is string refusal)
+            throw ApiProblem.Conflict(refusal);
         Put(row, month, categoryId, amount);
+        await journal.RecordAsync(UndoKind.Allocation);
         await db.SaveChangesAsync();
     }
 
     /// <summary>
-    /// SPEC 4.6, only allocate money you have: an increase is refused if afterwards Unallocated would be below zero
-    /// in the month being allocated or in today's month. A decrease never comes here, so it is always allowed.
+    /// SPEC 4.6, only allocate money you have: with these allocations set, the words refusing them if Unallocated would be
+    /// below zero in any of their months or in today's month, or null. Only a change that raises what is allocated is
+    /// checked; a decrease is always allowed. Undo checks a whole step at once with the same rule and words.
     /// </summary>
-    private async Task RequireMoneyInHandAsync(YearMonth month, Guid categoryId, long amount)
+    internal async Task<string?> MoneyInHandRefusalAsync(IReadOnlyList<(YearMonth Month, Guid CategoryId, long AmountCents)> allocations)
     {
         var snapshot = await loader.LoadAsync();
-        var after = BudgetComputation.Unallocated(snapshot.WithAllocation(month, categoryId, amount), month);
-        if (!after.InMonth.IsNegative && !after.InCurrentMonth.IsNegative) return;
+        var changed = snapshot;
+        foreach (var (month, categoryId, amount) in allocations) changed = changed.WithAllocation(month, categoryId, amount);
+        foreach (var month in allocations.Select(a => a.Month).Distinct().Order())
+        {
+            var after = BudgetComputation.Unallocated(changed, month);
+            if (!after.InMonth.IsNegative && !after.InCurrentMonth.IsNegative) continue;
 
-        var before = BudgetComputation.Unallocated(snapshot, month);
-        var (binding, held) = after.InMonth.IsNegative ? (month, before.InMonth) : (snapshot.CurrentMonth, before.InCurrentMonth);
-        var inHand = held.IsPositive ? $"Only {CentsText.Format(held.Cents)} is unallocated in {binding}" : $"Nothing is unallocated in {binding}";
-        throw ApiProblem.Conflict($"{inHand}, so this allocation would spend money you do not have. Allocate less, or add income first.");
+            var before = BudgetComputation.Unallocated(snapshot, month);
+            var (binding, held) = after.InMonth.IsNegative ? (month, before.InMonth) : (snapshot.CurrentMonth, before.InCurrentMonth);
+            var inHand = held.IsPositive ? $"Only {CentsText.Format(held.Cents)} is unallocated in {binding}" : $"Nothing is unallocated in {binding}";
+            return $"{inHand}, so this allocation would spend money you do not have. Allocate less, or add income first.";
+        }
+        return null;
     }
 
     /// <summary>
@@ -125,12 +161,14 @@ public sealed class BudgetService(AppDbContext db, BudgetSnapshotLoader loader, 
                 var row = rows.GetValueOrDefault(f.CategoryId);
                 Put(row, month, f.CategoryId, (row?.AmountCents ?? 0) + f.AmountCents);
             }
+            await journal.RecordAsync(UndoKind.Allocation);
             await db.SaveChangesAsync();
         }
         return (funded.Sum(f => f.AmountCents), funded, leftShort);
     }
 
-    private void Put(Allocation? row, YearMonth month, Guid categoryId, long amount)
+    /// <summary>Sets one allocation; zero removes the row, so an empty month never counts as a month with data.</summary>
+    internal void Put(Allocation? row, YearMonth month, Guid categoryId, long amount)
     {
         if (amount == 0)
         {
