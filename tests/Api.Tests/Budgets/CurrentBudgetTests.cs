@@ -72,7 +72,7 @@ public class CurrentBudgetTests(TestHost host) : IClassFixture<TestHost>
     {
         var owned = await InScopeAsync((db, _) => Task.FromResult(db.Model.GetEntityTypes()
             .Select(e => e.ClrType).Where(t => typeof(IBudgetOwned).IsAssignableFrom(t)).OrderBy(t => t.FullName).ToList()));
-        Assert.Equal(14, owned.Count); // the thirteen of 4.10 and PayeeName (4.12)
+        Assert.Equal(15, owned.Count); // the thirteen of 4.10, PayeeName (4.12) and UndoStep (4.14)
         Assert.Equal(owned, Budgeting.Api.Budgets.BudgetRemoval.Deletes.OrderBy(t => t.FullName).ToList());
     }
 

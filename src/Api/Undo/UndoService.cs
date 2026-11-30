@@ -1,0 +1,315 @@
+using Budgeting.Api.Accounts;
+using Budgeting.Api.Budget;
+using Budgeting.Api.Categories;
+using Budgeting.Api.Data;
+using Budgeting.Api.Payees;
+using Budgeting.Api.Scheduled;
+using Budgeting.Api.Transactions;
+using Budgeting.Engine;
+using Microsoft.EntityFrameworkCore;
+
+namespace Budgeting.Api.Undo;
+
+/// <summary>
+/// The logic of <c>POST /undo-steps/{id}/undo</c> and <c>/redo</c> (docs/SPEC.md 4.14). For undo the target is the step's
+/// before images and the expected present its after images; redo is the reverse. Nothing that differs from what the step
+/// expects is ever overwritten: staleness is judged on content, never on revisions. A register step is one save; an
+/// allocation step runs inside <see cref="BudgetService"/>'s serialisable transaction. An undo or redo records no new step.
+/// </summary>
+public sealed class UndoService(AppDbContext db, UndoJournal journal, BudgetService budget, OccurrenceMatcher matcher)
+{
+    public const string GoneCode = "undo_step_gone";
+    public const string StaleCode = "undo_stale";
+    public const string RefusedCode = "undo_refused";
+
+    public Task<UndoAnswer> UndoAsync(string id) => RunAsync(id, undo: true);
+
+    public Task<UndoAnswer> RedoAsync(string id) => RunAsync(id, undo: false);
+
+    /// <summary>One body for every step that cannot be reached: unknown, another person's, pruned, too old, another format.</summary>
+    private static ApiProblem Gone() => ApiProblem.NotFound("This can no longer be undone.", GoneCode);
+
+    private static string Verb(bool undo) => undo ? "undone" : "redone";
+
+    private static ApiProblem Stale(bool undo) => ApiProblem.Conflict($"This was changed afterwards, so it cannot be {Verb(undo)}.", StaleCode);
+
+    private static ApiProblem Refused(bool undo, string reason) =>
+        ApiProblem.Conflict($"This cannot be {Verb(undo)}: {reason}", RefusedCode);
+
+    private const string SomethingDeleted = "something it used has since been deleted.";
+
+    private async Task<UndoAnswer> RunAsync(string idText, bool undo)
+    {
+        if (!Guid.TryParse(idText, out var id)) throw Gone();
+        var step = await journal.FindAsync(id) ?? throw Gone();
+        return step.Kind == UndoKind.Allocation
+            ? await budget.InAllocationTransactionAsync(() => AllocationAsync(step, undo))
+            : await RegisterAsync(step, undo);
+    }
+
+    // ---- Register steps ----
+
+    private async Task<UndoAnswer> RegisterAsync(UndoStep step, bool undo)
+    {
+        var rows = journal.Read(step);
+        TransactionImage? Target(TransactionEntry e) => undo ? e.Before : e.After;
+        TransactionImage? Expected(TransactionEntry e) => undo ? e.After : e.Before;
+        if (step.IsUndone == undo) return Answer(step, rows, undo);
+
+        // 2. The present: every row the step names, and every row that now belongs to one of its whole transactions.
+        var ids = rows.Transactions.Select(e => e.Id).ToList();
+        var images = rows.Transactions.SelectMany(e => new[] { e.Before, e.After }).OfType<TransactionImage>().ToList();
+        var tops = images.Where(i => i.SplitParentId is null).Select(i => i.Id).Distinct().ToList();
+        var pairs = images.Select(i => i.TransferPairId).OfType<Guid>().Distinct().ToList();
+        var present = (await db.Set<Transaction>()
+            .Where(t => ids.Contains(t.Id)
+                || (t.SplitParentId != null && tops.Contains(t.SplitParentId.Value))
+                || (t.TransferPairId != null && pairs.Contains(t.TransferPairId.Value)))
+            .ToListAsync()).ToDictionary(t => t.Id);
+        var tombstoneIds = rows.Tombstones.Select(t => t.Id).ToList();
+        var tombstones = (await db.Set<ImportTombstone>().Where(t => tombstoneIds.Contains(t.Id)).ToListAsync()).ToDictionary(t => t.Id);
+        var reconciliationIds = rows.Reconciliations.Select(r => r.Id).ToList();
+        var reconciliations = (await db.Set<Reconciliation>().Where(r => reconciliationIds.Contains(r.Id)).ToListAsync()).ToDictionary(r => r.Id);
+
+        // 4. A step holding a reconciliation runs only while its account has no later one, and raises the account's token.
+        await HoldReconciledAccountsAsync(rows, undo);
+
+        // The present must be exactly what the step expects.
+        foreach (var e in rows.Transactions)
+        {
+            var expected = Expected(e);
+            present.TryGetValue(e.Id, out var row);
+            if (expected is null ? row is not null
+                : row is null || (e.Context ? !expected.SameTies(TransactionImage.From(row)) : expected != TransactionImage.From(row)))
+                throw Stale(undo);
+        }
+        if (present.Keys.Except(ids).Any()) throw Stale(undo);
+        foreach (var e in rows.Tombstones)
+        {
+            var expected = undo ? e.After : e.Before;
+            tombstones.TryGetValue(e.Id, out var stored);
+            if (expected != (stored is null ? null : TombstoneImage.From(stored))) throw Stale(undo);
+        }
+        foreach (var e in rows.Reconciliations)
+        {
+            var expected = undo ? e.After : e.Before;
+            reconciliations.TryGetValue(e.Id, out var stored);
+            if (expected != (stored is null ? null : ReconciliationImage.From(stored))) throw Stale(undo);
+        }
+
+        var written = rows.Transactions.Where(e => !e.Context).ToList();
+        await RequireOpenAccountsAsync(written, undo);
+        var target = TargetRows(rows, present, undo);
+        await RequireValidTargetAsync(written, target, present, undo);
+
+        // 7. Every field but the link. Rows the step changes, or relies on, are written with the revision just read.
+        var removedRevisions = new Dictionary<Guid, int>();
+        var added = new List<Transaction>();
+        foreach (var e in written)
+        {
+            var image = Target(e);
+            present.TryGetValue(e.Id, out var row);
+            if (image is null)
+            {
+                removedRevisions[e.Id] = row!.Revision;
+                db.Remove(row);
+                continue;
+            }
+            if (row is null)
+            {
+                row = new Transaction { Id = image.Id };
+                image.WriteFieldsTo(row);
+                db.Add(row);
+                db.RestoredRevisions[row.Id] = (undo ? e.BeforeRevision : e.AfterRevision) ?? -1;
+                added.Add(row);
+                continue;
+            }
+            image.WriteFieldsTo(row);
+            db.Entry(row).Property(r => r.Revision).IsModified = true;
+        }
+        foreach (var e in rows.Tombstones)
+        {
+            var image = undo ? e.Before : e.After;
+            tombstones.TryGetValue(e.Id, out var stored);
+            if (image is null && stored is not null) db.Remove(stored);
+            else if (image is not null && stored is null) db.Add(new ImportTombstone { Id = image.Id, AccountId = image.AccountId, ImportId = image.ImportId });
+        }
+        foreach (var e in rows.Reconciliations)
+        {
+            var image = undo ? e.Before : e.After;
+            reconciliations.TryGetValue(e.Id, out var stored);
+            if (image is null && stored is not null) db.Remove(stored);
+            else if (image is not null && stored is null)
+                db.Add(new Reconciliation { Id = image.Id, AccountId = image.AccountId, At = image.At, BalanceCents = image.BalanceCents });
+        }
+
+        // 8. Links, once every row stands as the target has it.
+        var relink = new List<(Transaction Row, TransactionImage Image)>();
+        foreach (var e in written)
+        {
+            if (Target(e) is not { SplitParentId: null } image) continue;
+            if (added.Any(a => a.Id == e.Id))
+            {
+                relink.Add((added.First(a => a.Id == e.Id), image));
+                continue;
+            }
+            var row = present[e.Id];
+            if ((row.ScheduledItemId, row.ScheduledDate) == (image.ScheduledItemId, image.ScheduledDate)) continue;
+            row.ScheduledItemId = null;
+            row.ScheduledDate = null;
+            relink.Add((row, image));
+        }
+        foreach (var (row, image) in relink.OrderBy(r => r.Row.Id))
+            await matcher.RestoreAsync(row, image.ScheduledItemId, image.ScheduledDate, isSplit: target.Values.Any(t => t.SplitParentId == row.Id));
+
+        // 9. Flip, keep beside each removed row's image the revision it had, and save once.
+        foreach (var e in written.Where(e => removedRevisions.ContainsKey(e.Id)))
+        {
+            if (undo) e.AfterRevision = removedRevisions[e.Id];
+            else e.BeforeRevision = removedRevisions[e.Id];
+        }
+        step.IsUndone = undo;
+        journal.Rewrite(step, rows);
+        await db.SaveChangesAsync();
+        return Answer(step, rows, undo);
+    }
+
+    /// <summary>
+    /// Every reconciliation the step holds must still be its account's latest: one made since (at the same moment or later)
+    /// makes the step stale. The account's <see cref="Account.ReconcileRevision"/> rises in this save, as a reconcile's does,
+    /// so of this and a reconcile racing it one fails.
+    /// </summary>
+    private async Task HoldReconciledAccountsAsync(StepRows rows, bool undo)
+    {
+        var held = rows.Reconciliations.Select(r => (r.Before ?? r.After)!).ToList();
+        if (held.Count == 0) return;
+        var stepIds = held.Select(r => r.Id).ToList();
+        foreach (var group in held.GroupBy(r => r.AccountId))
+        {
+            var account = await db.Set<Account>().FindAsync(group.Key) ?? throw Refused(undo, SomethingDeleted);
+            var others = await db.Set<Reconciliation>().AsNoTracking().Where(r => r.AccountId == group.Key && !stepIds.Contains(r.Id)).ToListAsync();
+            // On sqlite DateTimeOffset is compared in memory, never in SQL.
+            var since = group.Min(r => r.At);
+            if (others.Any(r => r.At >= since))
+                throw ApiProblem.Conflict($"{account.Name} has been reconciled again since, so this cannot be {Verb(undo)}.", StaleCode);
+            account.ReconcileRevision++;
+        }
+    }
+
+    /// <summary>5. No account a written row is on, before or after, may be closed or missing.</summary>
+    private async Task RequireOpenAccountsAsync(List<TransactionEntry> written, bool undo)
+    {
+        var accountIds = written.SelectMany(e => new[] { e.Before, e.After }).OfType<TransactionImage>().Select(i => i.AccountId).Distinct().ToList();
+        var accounts = await db.Set<Account>().Where(a => accountIds.Contains(a.Id)).ToListAsync();
+        if (accounts.Count != accountIds.Count) throw Refused(undo, SomethingDeleted);
+        if (accounts.OrderBy(a => a.Name, StringComparer.Ordinal).ThenBy(a => a.Id).FirstOrDefault(a => a.IsClosed) is { } closed)
+            throw Refused(undo, $"{closed.Name} is closed. Reopen it first.");
+    }
+
+    /// <summary>Every row as the write leaves it: the target image of a written row, and a context row as it is now.</summary>
+    private static Dictionary<Guid, TransactionImage> TargetRows(StepRows rows, Dictionary<Guid, Transaction> present, bool undo)
+    {
+        var target = new Dictionary<Guid, TransactionImage>();
+        foreach (var e in rows.Transactions)
+        {
+            if (e.Context) target[e.Id] = TransactionImage.From(present[e.Id]);
+            else if ((undo ? e.Before : e.After) is { } image) target[e.Id] = image;
+        }
+        return target;
+    }
+
+    /// <summary>
+    /// 6. Every whole transaction the write leaves in existence is checked as the write paths check one: the date bounds, and
+    /// <see cref="TransactionShape.Check"/> in <see cref="ShapeMode.Restore"/> with its lines and its transfer's effect. Every
+    /// account, category and payee the target names is loaded through the budget filter first.
+    /// </summary>
+    private async Task RequireValidTargetAsync(List<TransactionEntry> written, Dictionary<Guid, TransactionImage> target, Dictionary<Guid, Transaction> present, bool undo)
+    {
+        var writtenTargets = written.Select(e => target.GetValueOrDefault(e.Id)).OfType<TransactionImage>().ToList();
+        var accountIds = writtenTargets.SelectMany(i => new[] { i.AccountId, i.TransferAccountId }).OfType<Guid>().Distinct().ToList();
+        var categoryIds = writtenTargets.Select(i => i.CategoryId).OfType<Guid>().Distinct().ToList();
+        var payeeIds = writtenTargets.Select(i => i.PayeeId).OfType<Guid>().Distinct().ToList();
+        if (await db.Set<Account>().CountAsync(a => accountIds.Contains(a.Id)) != accountIds.Count
+            || await db.Set<Category>().CountAsync(c => categoryIds.Contains(c.Id)) != categoryIds.Count
+            || await db.Set<Payee>().CountAsync(p => payeeIds.Contains(p.Id)) != payeeIds.Count)
+            throw Refused(undo, SomethingDeleted);
+
+        foreach (var top in writtenTargets.Where(i => i.SplitParentId is null))
+        {
+            try
+            {
+                DateBounds.Check(top.Date, "date");
+            }
+            catch (ApiProblem problem)
+            {
+                throw Refused(undo, problem.Message);
+            }
+            var leg = top.TransferPairId is Guid pair ? target.Values.FirstOrDefault(t => t.TransferPairId == pair && t.Id != top.Id && t.SplitParentId is null) : null;
+            var lines = target.Values.Where(t => t.SplitParentId == top.Id).OrderBy(t => t.CreatedAt).ThenBy(t => t.Id)
+                .Select(t => new SplitInput(t.CategoryId, t.AmountCents, t.Memo)).ToList();
+            var draft = new ShapeDraft(top.AccountId, top.TransferAccountId, top.AmountCents, top.CategoryId ?? leg?.CategoryId,
+                top.IsIncome || (leg?.IsIncome ?? false), top.State, lines.Count == 0 ? null : lines, top.IsStartingBalance)
+            {
+                IsBalancing = top.IsBalancing,
+            };
+            var facts = await ShapeFacts.LoadAsync(db, draft);
+            var existing = present.TryGetValue(top.Id, out var now) ? ShapeExisting.From(now) : null;
+            if (TransactionShape.Check(draft, ShapeMode.Restore, facts.Accounts, facts.Categories, existing) is { } refusal)
+                throw Refused(undo, refusal.Detail);
+        }
+    }
+
+    // ---- Allocation steps ----
+
+    /// <summary>
+    /// Inside the serialisable transaction: each present amount (a missing row is zero) must be what the step expects; each
+    /// category must still exist and be a leaf; and a step that as a whole raises what is allocated is held to 4.6's rule
+    /// in every month of the step and today's month. A step that lowers what is allocated is always allowed.
+    /// </summary>
+    private async Task<UndoAnswer> AllocationAsync(UndoStep step, bool undo)
+    {
+        var rows = journal.Read(step);
+        if (step.IsUndone == undo) return Answer(step, rows, undo);
+
+        var stored = new List<(AllocationEntry Entry, Allocation? Row)>();
+        foreach (var e in rows.Allocations)
+        {
+            var row = await db.Set<Allocation>().FirstOrDefaultAsync(a => a.Month == e.Month && a.CategoryId == e.CategoryId);
+            if ((row?.AmountCents ?? 0) != (undo ? e.After : e.Before)) throw Stale(undo);
+            stored.Add((e, row));
+        }
+        foreach (var categoryId in rows.Allocations.Select(a => a.CategoryId).Distinct())
+        {
+            var category = await db.Set<Category>().FindAsync(categoryId) ?? throw Refused(undo, SomethingDeleted);
+            if (await CategoryRules.HasItemsAsync(db, categoryId)) throw Refused(undo, $"{category.Name} holds line items. Allocate to its line items instead.");
+        }
+
+        var targets = rows.Allocations.Select(e => (Month: YearMonth.FromKey(e.Month), e.CategoryId, AmountCents: undo ? e.Before : e.After)).ToList();
+        if (targets.Sum(t => t.AmountCents) > stored.Sum(s => s.Row?.AmountCents ?? 0)
+            && await budget.MoneyInHandRefusalAsync(targets) is string refusal)
+            throw Refused(undo, refusal);
+
+        foreach (var ((_, row), t) in stored.Zip(targets))
+            budget.Put(row, t.Month, t.CategoryId, t.AmountCents);
+        step.IsUndone = undo;
+        await db.SaveChangesAsync();
+        return Answer(step, rows, undo);
+    }
+
+    private static UndoAnswer Answer(UndoStep step, StepRows rows, bool undo)
+    {
+        var transactionIds = rows.Transactions
+            .Where(e => (undo ? e.Before : e.After) is { SplitParentId: null })
+            .OrderBy(e => e.Context)
+            .Select(e => e.Id)
+            .ToList();
+        var months = rows.Allocations.Select(a => a.Month).Distinct().Order().Select(m => YearMonth.FromKey(m).ToString()).ToList();
+        return new UndoAnswer(step.Id, step.Kind, step.IsUndone, transactionIds, months);
+    }
+}
+
+/// <summary>
+/// What undo and redo answer: <c>transactionIds</c> are the step's top-level rows that exist afterwards (empty for an
+/// allocation step); <c>months</c> the months of its allocations as <c>yyyy-MM</c> (empty for a register step).
+/// </summary>
+public sealed record UndoAnswer(Guid Id, UndoKind Kind, bool IsUndone, IReadOnlyList<Guid> TransactionIds, IReadOnlyList<string> Months);

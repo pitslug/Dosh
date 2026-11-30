@@ -79,7 +79,7 @@ public class IngestTests(TestHost host) : IClassFixture<TestHost>
         var first = await _api.Ingest(account, Row("i4:a"));
         var id = first.GetProperty("results")[0].GetProperty("transactionId").GetGuid();
 
-        Assert.Equal(HttpStatusCode.NoContent, (await _api.Delete($"/api/transactions/{id}")).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await _api.Delete($"/api/transactions/{id}")).StatusCode);
         await host.WithDbAsync(async db =>
             Assert.True(await db.Set<ImportTombstone>().AnyAsync(t => t.AccountId == account && t.ImportId == "i4:a")));
 

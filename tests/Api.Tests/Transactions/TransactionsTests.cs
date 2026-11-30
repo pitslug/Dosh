@@ -194,7 +194,7 @@ public class TransactionsTests(TestHost host) : IClassFixture<TestHost>
         var account = await _api.CreateAccount("Delete Cash");
         var row = await _api.CreateTransaction(new { accountId = account, date = "2026-11-05", amountCents = -100, categoryId = await _api.Spending() });
 
-        Assert.Equal(HttpStatusCode.NoContent, (await _api.Delete($"/api/transactions/{row.Id()}")).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await _api.Delete($"/api/transactions/{row.Id()}")).StatusCode);
         Assert.Equal(0, (await _api.Transactions(account)).GetArrayLength());
         await TestApi.Problem(await _api.Delete($"/api/transactions/{row.Id()}"), HttpStatusCode.NotFound);
     }

@@ -69,7 +69,7 @@ public sealed class IngestService(AppDbContext db, PayeeDirectory payees, Occurr
             .Select(t => t.ImportId)
             .ToListAsync()).ToHashSet();
 
-        var now = DateTimeOffset.UtcNow;
+        var now = Timestamps.ToMicroseconds(DateTimeOffset.UtcNow);
         var results = new List<IngestRowResult>();
         for (var i = 0; i < rows.Count; i++)
         {

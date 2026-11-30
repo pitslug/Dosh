@@ -80,16 +80,56 @@ public sealed class OccurrenceMatcher(AppDbContext db)
             ?? throw ApiProblem.BadInput($"There is no scheduled item with id {itemId}.");
         if (isSplit || row.IsStartingBalance || (row.IsTransfer && (item.Kind == ScheduledKind.Pay || row.CategoryId is null)))
             throw ApiProblem.BadInput("A split, a starting balance or a transfer with no category cannot settle a bill or pay.");
-        if (!Fits(row, item, isSplit))
-            throw ApiProblem.BadInput(item.Kind == ScheduledKind.Bill
-                ? $"Only money out of {item.Name}'s category can settle it."
-                : $"Only income or uncategorised money in{(item.AccountId is null ? "" : " on its account")} can settle {item.Name}.");
-        if (!ScheduledRules.IsOccurrence(item, date))
-            throw ApiProblem.BadInput($"{item.Name} is not due on {date:yyyy-MM-dd}. Choose one of its occurrences on or after {item.StartDate:yyyy-MM-dd}.");
-        if ((await LinkedDatesAsync(itemId, row)).Contains(date))
-            throw ApiProblem.Conflict($"Another transaction already settles {item.Name} due {date:yyyy-MM-dd}. Unlink it first.");
+        switch (await CheckLinkAsync(row, item, date, isSplit, keepsEarlier: false))
+        {
+            case LinkProblem.DoesNotFit:
+                throw ApiProblem.BadInput(item.Kind == ScheduledKind.Bill
+                    ? $"Only money out of {item.Name}'s category can settle it."
+                    : $"Only income or uncategorised money in{(item.AccountId is null ? "" : " on its account")} can settle {item.Name}.");
+            case LinkProblem.NotAnOccurrence:
+                throw ApiProblem.BadInput($"{item.Name} is not due on {date:yyyy-MM-dd}. Choose one of its occurrences on or after {item.StartDate:yyyy-MM-dd}.");
+            case LinkProblem.Taken:
+                throw ApiProblem.Conflict($"Another transaction already settles {item.Name} due {date:yyyy-MM-dd}. Unlink it first.");
+        }
         row.ScheduledItemId = itemId;
         row.ScheduledDate = date;
+    }
+
+    /// <summary>
+    /// Sets the link an undo or redo puts back (docs/SPEC.md 4.14); the only code undo uses to set a link. A row whose target
+    /// has no link ends with none and is not matched (the person may have unlinked it on purpose). A target link is kept
+    /// only if the one check made before any link passes (<see cref="CheckLinkAsync"/>, keeping a link to an occurrence
+    /// before the start date as 4.9 keeps one); otherwise the row is matched as an edited row is. The caller clears the
+    /// links of every row it restores first, so a row it restores later never finds an occurrence held by one it moved.
+    /// </summary>
+    public async Task RestoreAsync(Transaction row, Guid? itemId, DateOnly? date, bool isSplit)
+    {
+        row.ScheduledItemId = null;
+        row.ScheduledDate = null;
+        if (itemId is not Guid id || date is not DateOnly on) return;
+        if ((await ItemsAsync()).FirstOrDefault(i => i.Id == id) is { } item
+            && await CheckLinkAsync(row, item, on, isSplit, keepsEarlier: true) == LinkProblem.None)
+        {
+            row.ScheduledItemId = id;
+            row.ScheduledDate = on;
+            return;
+        }
+        await MatchAsync(row, isSplit, dateChanged: true);
+    }
+
+    private enum LinkProblem { None, DoesNotFit, NotAnOccurrence, Taken }
+
+    /// <summary>
+    /// The one check made before a row is linked to an occurrence, by hand or by a restore: the row fits the item, the date
+    /// is one of its occurrences on or after its start date (or, when <paramref name="keepsEarlier"/>, a date before the start
+    /// date, as a kept link may be), and no other row, stored or in this unit of work, settles that occurrence.
+    /// </summary>
+    private async Task<LinkProblem> CheckLinkAsync(Transaction row, ScheduledItem item, DateOnly date, bool isSplit, bool keepsEarlier)
+    {
+        if (!Fits(row, item, isSplit)) return LinkProblem.DoesNotFit;
+        if (!ScheduledRules.IsLinkableDate(item, date, keepsEarlier)) return LinkProblem.NotAnOccurrence;
+        if ((await LinkedDatesAsync(item.Id, row)).Contains(date)) return LinkProblem.Taken;
+        return LinkProblem.None;
     }
 
     /// <summary>

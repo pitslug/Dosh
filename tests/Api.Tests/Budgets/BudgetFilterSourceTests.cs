@@ -3,7 +3,7 @@ namespace Budgeting.Api.Tests.Budgets;
 /// <summary>
 /// Nothing in the running code of <c>src/Api</c> can step around the budget filter (docs/SPEC.md 4.10):
 /// no <c>IgnoreQueryFilters</c> and no raw SQL outside <c>Data/Migrations</c>, <c>ExecuteDelete</c> only in
-/// <c>BudgetRemoval</c>, and <c>ExecuteUpdate</c> only on sign-in settings.
+/// <c>BudgetRemoval</c> and <c>UndoJournal</c>'s pruning, and <c>ExecuteUpdate</c> only on sign-in settings.
 /// </summary>
 public class BudgetFilterSourceTests
 {
@@ -41,7 +41,9 @@ public class BudgetFilterSourceTests
     public void Execute_delete_is_used_only_by_budget_removal_and_execute_update_only_on_sign_in_settings()
     {
         var files = RunningCode().ToList();
-        Assert.Equal(["Budgets/BudgetRemoval.cs"], files.Where(f => f.Text.Contains("ExecuteDelete")).Select(f => f.Relative));
+        // UndoJournal prunes old undo steps (docs/SPEC.md 4.14), the one named exception besides BudgetRemoval.
+        Assert.Equal(["Budgets/BudgetRemoval.cs", "Undo/UndoJournal.cs"],
+            files.Where(f => f.Text.Contains("ExecuteDelete")).Select(f => f.Relative).Order(StringComparer.Ordinal));
         Assert.Equal(["Auth/SignInSettingsEndpoints.cs"], files.Where(f => f.Text.Contains("ExecuteUpdate")).Select(f => f.Relative));
     }
 }

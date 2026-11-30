@@ -1,5 +1,6 @@
 using Budgeting.Api.Data;
 using Budgeting.Api.Transactions;
+using Budgeting.Api.Undo;
 using Microsoft.EntityFrameworkCore;
 
 namespace Budgeting.Api.Accounts;
@@ -9,7 +10,7 @@ namespace Budgeting.Api.Accounts;
 /// transaction is locked as reconciled. If not, either a cleared balancing transaction for the difference is
 /// added first and then everything is locked, or nothing changes and the difference is reported.
 /// </summary>
-public sealed class Reconciler(AppDbContext db, TimeProvider time)
+public sealed class Reconciler(AppDbContext db, TimeProvider time, UndoJournal journal)
 {
     public const string BalancingMemo = "Balancing transaction";
 
@@ -39,9 +40,12 @@ public sealed class Reconciler(AppDbContext db, TimeProvider time)
         foreach (var row in toLock.Concat(splitLines.Where(l => lockedIds.Contains(l.SplitParentId!.Value))))
             row.State = TransactionState.Reconciled;
 
-        db.Add(new Reconciliation { AccountId = accountId, At = time.GetUtcNow(), BalanceCents = bankBalance });
+        db.Add(new Reconciliation { AccountId = accountId, At = Timestamps.ToMicroseconds(time.GetUtcNow()), BalanceCents = bankBalance });
+        account.ReconcileRevision++;
+        await journal.RecordAsync(UndoKind.Register);
         await db.SaveChangesAsync();
-        return new ReconcileResult(true, difference, toLock.Count);
+        await journal.PruneAsync();
+        return new ReconcileResult(true, difference, toLock.Count, journal.LastStepId);
     }
 
     /// <summary>
@@ -57,6 +61,6 @@ public sealed class Reconciler(AppDbContext db, TimeProvider time)
         State = TransactionState.Cleared,
         IsIncome = account.Group == AccountGroup.Cash,
         IsBalancing = true,
-        CreatedAt = time.GetUtcNow(),
+        CreatedAt = Timestamps.ToMicroseconds(time.GetUtcNow()),
     };
 }

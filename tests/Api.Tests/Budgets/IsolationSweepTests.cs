@@ -22,9 +22,9 @@ public class IsolationSweepTests
     private sealed record Case(Shape Shape, string? Path = null, Func<World, Guid>? Target = null, object? Body = null, string? Why = null);
 
     private sealed record World(Guid Cash, Guid Tracking, Guid Valuation, Guid Group, Guid Category, Guid BillCategory, Guid Transaction, Guid Bill,
-        Guid Payee, Guid OtherName)
+        Guid Payee, Guid OtherName, Guid UndoStep)
     {
-        public IEnumerable<Guid> All => [Cash, Tracking, Valuation, Group, Category, BillCategory, Transaction, Bill, Payee, OtherName];
+        public IEnumerable<Guid> All => [Cash, Tracking, Valuation, Group, Category, BillCategory, Transaction, Bill, Payee, OtherName, UndoStep];
     }
 
     private const string Month = "2026-11";
@@ -78,6 +78,8 @@ public class IsolationSweepTests
         ["PATCH /transactions/{id:guid}"] = new(Shape.IdInPath, "/transactions/{id}", w => w.Transaction, new { memo = "changed" }),
         ["DELETE /transactions/{id:guid}"] = new(Shape.IdInPath, "/transactions/{id}", w => w.Transaction),
         ["POST /transactions/bulk"] = new(Shape.Neither, Why: "Acts only on rows found in the current budget; ids and categoryId are checked in CrossBudgetBodyTests."),
+        ["POST /undo-steps/{id}/undo"] = new(Shape.IdInPath, "/undo-steps/{id}/undo", w => w.UndoStep),
+        ["POST /undo-steps/{id}/redo"] = new(Shape.IdInPath, "/undo-steps/{id}/redo", w => w.UndoStep),
     };
 
     [Fact]
@@ -172,10 +174,12 @@ public class IsolationSweepTests
         var group = await a.CreateGroup("Alpha Group");
         var category = await a.CreateCategory(group, "Alpha Food");
         var billCategory = await a.CreateCategory(group, "Alpha Housing");
-        var transaction = (await a.CreateTransaction(new
+        var created = await a.CreateTransaction(new
         {
             accountId = cash, date = "2026-11-05", amountCents = -2500, payeeName = "Alpha Shop", categoryId = category, memo = "alpha memo",
-        })).Id();
+        });
+        var transaction = created.Id();
+        var undoStep = created.GetProperty("undoStepId").GetGuid();
         var bill = (await a.Ok(a.Post("/api/scheduled-items", new
         {
             kind = "bill", name = "Alpha Rent", amountCents = 40000, categoryId = billCategory, accountId = cash, startDate = "2026-11-01",
@@ -183,6 +187,6 @@ public class IsolationSweepTests
         }))).Id();
         var payee = (await a.Get("/api/payees?query=alpha")).EnumerateArray().Single().Id();
         var otherName = (await a.Ok(a.Patch($"/api/payees/{payee}", new { name = "Alpha Store" }))).GetProperty("otherNames")[0].Id();
-        return new World(cash, tracking, valuation, group, category, billCategory, transaction, bill, payee, otherName);
+        return new World(cash, tracking, valuation, group, category, billCategory, transaction, bill, payee, otherName, undoStep);
     }
 }

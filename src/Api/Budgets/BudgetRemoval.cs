@@ -5,6 +5,7 @@ using Budgeting.Api.Data;
 using Budgeting.Api.Payees;
 using Budgeting.Api.Scheduled;
 using Budgeting.Api.Transactions;
+using Budgeting.Api.Undo;
 using Microsoft.EntityFrameworkCore;
 
 namespace Budgeting.Api.Budgets;
@@ -12,7 +13,7 @@ namespace Budgeting.Api.Budgets;
 /// <summary>
 /// Deletes a whole budget (docs/SPEC.md 4.10): the one operation that removes reconciled transactions without an
 /// unlock, imported transactions without tombstones, and accounts with history. It is also the only user of
-/// <c>ExecuteDelete</c> on budget data. It sets <see cref="CurrentBudget"/> to the budget being deleted, so the ordinary
+/// <c>ExecuteDelete</c> on budget data besides <c>UndoJournal</c>'s pruning of old undo steps. It sets <see cref="CurrentBudget"/> to the budget being deleted, so the ordinary
 /// query filter confines every statement to that budget.
 /// </summary>
 public sealed class BudgetRemoval(AppDbContext db, CurrentBudget current, ILogger<BudgetRemoval> logger)
@@ -26,7 +27,7 @@ public sealed class BudgetRemoval(AppDbContext db, CurrentBudget current, ILogge
     [
         typeof(Transaction), typeof(ImportTombstone), typeof(Reconciliation), typeof(Valuation), typeof(LoanRate),
         typeof(LoanTerms), typeof(ScheduledItem), typeof(Allocation), typeof(Need), typeof(PayeeName), typeof(Payee), typeof(Account),
-        typeof(Category), typeof(CategoryGroup),
+        typeof(Category), typeof(CategoryGroup), typeof(UndoStep),
     ];
 
     /// <summary>
@@ -57,6 +58,7 @@ public sealed class BudgetRemoval(AppDbContext db, CurrentBudget current, ILogge
             await db.Set<Category>().Where(c => c.ParentId != null).ExecuteDeleteAsync(ct);
             await db.Set<Category>().ExecuteDeleteAsync(ct);
             await db.Set<CategoryGroup>().ExecuteDeleteAsync(ct);
+            await db.Set<UndoStep>().ExecuteDeleteAsync(ct);
             // The budget row last; its access and invite rows go with it by cascade.
             await db.Set<Budget>().Where(b => b.Id == budgetId).ExecuteDeleteAsync(ct);
             await transaction.CommitAsync(ct);

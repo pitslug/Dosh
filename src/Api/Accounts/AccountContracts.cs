@@ -11,7 +11,8 @@ public sealed record UpdateAccountInput(string? Name, AccountGroup? Group, Track
 
 public sealed record ReconcileInput(long? BankBalanceCents, bool? AddBalancingTransaction);
 
-public sealed record ReconcileResult(bool Reconciled, long DifferenceCents, int LockedCount);
+/// <summary><c>UndoStepId</c>: the undo step the reconcile recorded (docs/SPEC.md 4.14), null when nothing was reconciled.</summary>
+public sealed record ReconcileResult(bool Reconciled, long DifferenceCents, int LockedCount, Guid? UndoStepId = null);
 
 public sealed record LoanView(int? RateBasisPoints, long RepaymentCents, LoanFrequency Frequency, DateOnly NextDue, Guid? OffsetAccountId);
 
