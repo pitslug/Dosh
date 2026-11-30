@@ -1,0 +1,57 @@
+import { afterEach, describe, expect, it } from 'vitest';
+import type { Budget } from '../api/types';
+import {
+  accountPath, budgetIdOf, budgetPath, budgetToOpen, budgetViewKey, forgetBudget, LAST_BUDGET_KEY, lastBudget, registerViewKey, rememberBudget, switchPath,
+} from './paths';
+
+const budget = (id: string, name: string): Budget => ({ id, name, weekCountWeekday: 'friday', createdAt: '2026-01-01T00:00:00Z' });
+const list = [budget('a', 'Alpha'), budget('b', 'Beta')];
+
+afterEach(() => localStorage.clear());
+
+describe('budget addresses', () => {
+  it('puts every budget page under /b/{budgetId}', () => {
+    expect(budgetPath('b 1')).toBe('/b/b%201/budget');
+    expect(budgetPath('b1', 'accounts')).toBe('/b/b1/accounts');
+    expect(accountPath('b1', 'acc 1')).toBe('/b/b1/accounts/acc%201');
+    expect(budgetIdOf('/b/b%201/accounts/x')).toBe('b 1');
+    expect(budgetIdOf('/settings')).toBeNull();
+    expect(budgetIdOf('/budget')).toBeNull();
+  });
+
+  it('switches to the same page of the other budget, and to its Budget page from an account or from Settings', () => {
+    expect(switchPath('/b/a/budget', '?month=2027-01', 'b')).toBe('/b/b/budget?month=2027-01');
+    expect(switchPath('/b/a/accounts', '', 'b')).toBe('/b/b/accounts');
+    // An account belongs to the old budget, so the other budget's Budget page, not an account id from elsewhere.
+    expect(switchPath('/b/a/accounts/acc1', '?todo=1', 'b')).toBe('/b/b/budget');
+    expect(switchPath('/settings', '?section=people', 'b')).toBe('/b/b/budget');
+  });
+});
+
+describe('which budget / opens', () => {
+  it('is the last-opened budget while the list still has it, otherwise the first by name', () => {
+    expect(budgetToOpen(list, 'b')?.id).toBe('b');
+    expect(budgetToOpen(list, 'gone')?.id).toBe('a');
+    expect(budgetToOpen(list, null)?.id).toBe('a');
+    expect(budgetToOpen([], 'a')).toBeNull();
+  });
+
+  it('keeps the last-opened budget under last-budget, and forgets only that budget', () => {
+    rememberBudget('b');
+    expect(localStorage.getItem(LAST_BUDGET_KEY)).toBe('b');
+    expect(lastBudget()).toBe('b');
+    forgetBudget('a');
+    expect(lastBudget()).toBe('b');
+    forgetBudget('b');
+    expect(lastBudget()).toBeNull();
+  });
+});
+
+describe('storage keys', () => {
+  it('give each budget its own budget view and register view', () => {
+    expect(budgetViewKey('b1')).toBe('budget-view:b1');
+    expect(budgetViewKey('b1')).not.toBe(budgetViewKey('b2'));
+    expect(registerViewKey('b1', 'acc')).toBe('register-view:b1:acc');
+    expect(registerViewKey('b1', 'acc')).not.toBe(registerViewKey('b2', 'acc'));
+  });
+});

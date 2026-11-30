@@ -1,0 +1,171 @@
+using System.Net;
+using System.Net.Http.Json;
+using System.Text.Json;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Routing;
+using Microsoft.Extensions.DependencyInjection;
+
+namespace Budgeting.Api.Tests.Budgets;
+
+/// <summary>
+/// Every budget-data endpoint, reached through another budget's route, behaves as if the first budget's rows did not
+/// exist (docs/SPEC.md 4.10). The cases are keyed by method and route; the test fails if an endpoint has no case.
+/// </summary>
+public class IsolationSweepTests
+{
+    private enum Shape { IdInPath, List, Neither }
+
+    /// <summary>
+    /// <see cref="Path"/> is the route after <c>/api/budgets/{budgetId}</c> with <c>{id}</c> for the id and
+    /// <c>{month}</c> for the month; <see cref="Target"/> picks budget A's row to aim at.
+    /// </summary>
+    private sealed record Case(Shape Shape, string? Path = null, Func<World, Guid>? Target = null, object? Body = null, string? Why = null);
+
+    private sealed record World(Guid Cash, Guid Tracking, Guid Valuation, Guid Group, Guid Category, Guid BillCategory, Guid Transaction, Guid Bill)
+    {
+        public IEnumerable<Guid> All => [Cash, Tracking, Valuation, Group, Category, BillCategory, Transaction, Bill];
+    }
+
+    private const string Month = "2026-11";
+    private const string Prefix = "/api/budgets/{budgetId}";
+
+    private static readonly object Batch = new { source = "sweep", transactions = new[] { new { importId = "sweep-1", date = "2026-11-10", amountCents = -100 } } };
+
+    private static readonly Dictionary<string, Case> Cases = new()
+    {
+        ["GET /accounts"] = new(Shape.List, "/accounts"),
+        ["POST /accounts"] = new(Shape.Neither, Why: "Creates in the current budget; loan.offsetAccountId is checked in CrossBudgetBodyTests."),
+        ["PATCH /accounts/{id:guid}"] = new(Shape.IdInPath, "/accounts/{id}", w => w.Cash, new { name = "Renamed" }),
+        ["POST /accounts/{id:guid}/close"] = new(Shape.IdInPath, "/accounts/{id}/close", w => w.Cash),
+        ["POST /accounts/{id:guid}/reopen"] = new(Shape.IdInPath, "/accounts/{id}/reopen", w => w.Cash),
+        ["POST /accounts/{id:guid}/reconcile"] = new(Shape.IdInPath, "/accounts/{id}/reconcile", w => w.Cash, new { bankBalanceCents = 0 }),
+        ["GET /accounts/{id:guid}/transactions"] = new(Shape.IdInPath, "/accounts/{id}/transactions", w => w.Cash),
+        ["GET /accounts/{id:guid}/valuations"] = new(Shape.IdInPath, "/accounts/{id}/valuations", w => w.Tracking),
+        ["POST /accounts/{id:guid}/valuations"] = new(Shape.IdInPath, "/accounts/{id}/valuations", w => w.Tracking, new { date = "2026-11-02", amountCents = 1 }),
+        ["DELETE /valuations/{id:guid}"] = new(Shape.IdInPath, "/valuations/{id}", w => w.Valuation),
+        ["GET /budget/{month}"] = new(Shape.List, "/budget/{month}"),
+        ["PUT /budget/{month}/categories/{id:guid}"] = new(Shape.IdInPath, "/budget/{month}/categories/{id}", w => w.Category, new { allocatedCents = 0 }),
+        ["POST /budget/{month}/fund-underfunded"] = new(Shape.Neither, Why: "Funds the current budget only; categoryIds is checked in CrossBudgetBodyTests."),
+        ["GET /budget/{month}/runway"] = new(Shape.List, "/budget/{month}/runway"),
+        ["GET /categories/{id:guid}/transactions"] = new(Shape.IdInPath, "/categories/{id}/transactions", w => w.Category),
+        ["GET /categories"] = new(Shape.List, "/categories"),
+        ["POST /category-groups"] = new(Shape.Neither, Why: "Creates in the current budget and takes no id."),
+        ["PATCH /category-groups/{id:guid}"] = new(Shape.IdInPath, "/category-groups/{id}", w => w.Group, new { name = "Renamed" }),
+        ["POST /categories"] = new(Shape.Neither, Why: "Creates in the current budget; groupId and parentId are checked in CrossBudgetBodyTests."),
+        ["PATCH /categories/{id:guid}"] = new(Shape.IdInPath, "/categories/{id}", w => w.Category, new { name = "Renamed" }),
+        ["DELETE /categories/{id:guid}"] = new(Shape.IdInPath, "/categories/{id}", w => w.Category),
+        ["PUT /categories/{id:guid}/need"] = new(Shape.IdInPath, "/categories/{id}/need", w => w.Category, new { kind = "monthly", amountCents = 100 }),
+        ["POST /ingest/accounts/{id:guid}/transactions"] = new(Shape.IdInPath, "/ingest/accounts/{id}/transactions", w => w.Cash, Batch),
+        ["GET /payees"] = new(Shape.List, "/payees"),
+        ["GET /scheduled-items"] = new(Shape.List, "/scheduled-items"),
+        ["POST /scheduled-items"] = new(Shape.Neither, Why: "Creates in the current budget; categoryId and accountId are checked in CrossBudgetBodyTests."),
+        ["POST /scheduled-items/preview"] = new(Shape.Neither, Why: "Works out dates from the body and reads no data."),
+        ["PATCH /scheduled-items/{id:guid}"] = new(Shape.IdInPath, "/scheduled-items/{id}", w => w.Bill, new { name = "Renamed" }),
+        ["DELETE /scheduled-items/{id:guid}"] = new(Shape.IdInPath, "/scheduled-items/{id}", w => w.Bill),
+        ["GET /settings"] = new(Shape.Neither, Why: "Reads the current budget's own row; checked below by changing one budget's weekday."),
+        ["PUT /settings"] = new(Shape.Neither, Why: "Writes the current budget's own row; checked below by changing one budget's weekday."),
+        ["POST /transactions"] = new(Shape.Neither, Why: "Creates in the current budget; every id in the body is checked in CrossBudgetBodyTests."),
+        ["PATCH /transactions/{id:guid}"] = new(Shape.IdInPath, "/transactions/{id}", w => w.Transaction, new { memo = "changed" }),
+        ["DELETE /transactions/{id:guid}"] = new(Shape.IdInPath, "/transactions/{id}", w => w.Transaction),
+        ["POST /transactions/bulk"] = new(Shape.Neither, Why: "Acts only on rows found in the current budget; ids and categoryId are checked in CrossBudgetBodyTests."),
+    };
+
+    [Fact]
+    public async Task Every_budget_data_endpoint_through_another_budgets_route_sees_none_of_the_first_budgets_rows()
+    {
+        using var host = new TestHost();
+        var a = new TestApi(host.CreateClient());
+        var bId = await BudgetKit.CreateBudgetAsync(a.Client, "Sweep B");
+        var b = a.ForBudget(bId);
+        var world = await ArrangeAsync(a);
+
+        // Every endpoint under the budget prefix has a case.
+        var endpoints = host.Services.GetRequiredService<EndpointDataSource>().Endpoints.OfType<RouteEndpoint>()
+            .Where(e => e.RoutePattern.RawText?.StartsWith(Prefix, StringComparison.Ordinal) == true)
+            .SelectMany(e => e.Metadata.GetMetadata<IHttpMethodMetadata>()!.HttpMethods.Select(m => $"{m} {Key(e.RoutePattern.RawText!)}"))
+            .ToList();
+        var missing = endpoints.Where(e => !Cases.ContainsKey(e)).ToList();
+        Assert.True(missing.Count == 0, "Budget-data endpoints with no isolation case: " + string.Join(", ", missing));
+        var stale = Cases.Keys.Where(k => !endpoints.Contains(k)).ToList();
+        Assert.True(stale.Count == 0, "Cases for endpoints that do not exist: " + string.Join(", ", stale));
+
+        foreach (var (key, c) in Cases)
+        {
+            var method = new HttpMethod(key.Split(' ')[0]);
+            switch (c.Shape)
+            {
+                case Shape.IdInPath:
+                {
+                    var foreign = await SendAsync(b, method, Fill(c.Path!, c.Target!(world)), c.Body);
+                    var unknown = await SendAsync(b, method, Fill(c.Path!, Guid.NewGuid()), c.Body);
+                    var foreignText = await BudgetKit.RefusalAsync(foreign);
+                    Assert.True(foreign.StatusCode == HttpStatusCode.NotFound, $"{key}: {foreignText}");
+                    Assert.True(foreignText == await BudgetKit.RefusalAsync(unknown), $"{key}: another budget's id and an unknown id answered differently.");
+                    break;
+                }
+                case Shape.List:
+                {
+                    var listed = await a.Client.GetAsync(TestApi.ForBudgetPath("/api" + c.Path!.Replace("{month}", Month), bId));
+                    var text = await listed.Content.ReadAsStringAsync();
+                    Assert.True(listed.StatusCode == HttpStatusCode.OK, $"{key}: {(int)listed.StatusCode} {text}");
+                    Assert.DoesNotContain("Alpha", text);
+                    foreach (var id in world.All) Assert.DoesNotContain(id.ToString(), text);
+                    break;
+                }
+                case Shape.Neither:
+                    Assert.False(string.IsNullOrWhiteSpace(c.Why), $"{key} needs a reason.");
+                    break;
+            }
+        }
+
+        // Settings belong to each budget.
+        await b.Ok(b.Put("/api/settings", new { weekCountWeekday = "saturday" }));
+        Assert.Equal("friday", (await a.Get("/api/settings")).Str("weekCountWeekday"));
+        Assert.Equal("saturday", (await b.Get("/api/settings")).Str("weekCountWeekday"));
+
+        // Nothing aimed at budget A through B's route changed anything in A.
+        Assert.Contains((await a.Get("/api/accounts")).EnumerateArray(), x => x.Id() == world.Cash && x.Str("name") == "Alpha Cash" && !x.GetProperty("isClosed").GetBoolean());
+        Assert.Contains((await a.Transactions(world.Cash)).EnumerateArray(), t => t.Id() == world.Transaction && t.Str("memo") == "alpha memo");
+        Assert.Equal(2, (await a.Transactions(world.Cash)).GetArrayLength()); // the starting balance and the one row: nothing ingested
+        Assert.Contains((await a.Get($"/api/accounts/{world.Tracking}/valuations")).EnumerateArray(), v => v.Id() == world.Valuation);
+        Assert.Contains((await a.Get("/api/scheduled-items")).EnumerateArray(), s => s.Id() == world.Bill && s.Str("name") == "Alpha Rent");
+        var tree = (await a.Get("/api/categories")).EnumerateArray().Single(g => g.Id() == world.Group);
+        Assert.Equal("Alpha Group", tree.Str("name"));
+        Assert.Contains(tree.GetProperty("categories").EnumerateArray(), x => x.Id() == world.Category && x.Str("name") == "Alpha Food");
+    }
+
+    private static string Key(string rawText)
+    {
+        var rest = rawText[Prefix.Length..].TrimEnd('/');
+        return rest.Length == 0 ? "/" : rest;
+    }
+
+    private static string Fill(string path, Guid id) => path.Replace("{id}", id.ToString()).Replace("{month}", Month);
+
+    private static Task<HttpResponseMessage> SendAsync(TestApi api, HttpMethod method, string path, object? body)
+    {
+        var request = new HttpRequestMessage(method, TestApi.ForBudgetPath("/api" + path, api.BudgetId));
+        if (body is not null) request.Content = JsonContent.Create(body);
+        return api.Client.SendAsync(request);
+    }
+
+    private static async Task<World> ArrangeAsync(TestApi a)
+    {
+        var cash = await a.CreateAccount("Alpha Cash", openingCents: 100000);
+        var tracking = await a.CreateAccount("Alpha House", group: "tracking", openingCents: 5000000, trackingKind: "property");
+        var valuation = (await a.Ok(a.Post($"/api/accounts/{tracking}/valuations", new { date = "2026-11-03", amountCents = 5100000 }))).Id();
+        var group = await a.CreateGroup("Alpha Group");
+        var category = await a.CreateCategory(group, "Alpha Food");
+        var billCategory = await a.CreateCategory(group, "Alpha Housing");
+        var transaction = (await a.CreateTransaction(new
+        {
+            accountId = cash, date = "2026-11-05", amountCents = -2500, payeeName = "Alpha Shop", categoryId = category, memo = "alpha memo",
+        })).Id();
+        var bill = (await a.Ok(a.Post("/api/scheduled-items", new
+        {
+            kind = "bill", name = "Alpha Rent", amountCents = 40000, categoryId = billCategory, accountId = cash, startDate = "2026-11-01",
+            schedule = new { pattern = "monthlyOnDay", dayOfMonth = 20 },
+        }))).Id();
+        return new World(cash, tracking, valuation, group, category, billCategory, transaction, bill);
+    }
+}

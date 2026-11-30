@@ -1,11 +1,13 @@
 using System.Globalization;
 using Budgeting.Api.Data;
 using Microsoft.EntityFrameworkCore;
+using BudgetRow = Budgeting.Api.Budgets.Budget;
 
 namespace Budgeting.Api.Auth;
 
 /// <summary>
 /// Creates the first user, who is always an admin. Used by <c>/auth/setup</c> and by the first OIDC sign-in.
+/// The first budget, named "Budget", is created in the same save.
 /// The guard is the unique <c>setup_complete</c> setting: it is inserted in the same database transaction as the
 /// user, so of two concurrent attempts only one can commit. The cheap <see cref="IsCompleteAsync"/> check is
 /// only for a friendly early answer; correctness never depends on it.
@@ -30,6 +32,8 @@ public sealed class FirstUserSetup(AppDbContext db)
         {
             db.Add(new Setting { Key = SettingKeys.SetupComplete, Value = DateTimeOffset.UtcNow.ToString("O", CultureInfo.InvariantCulture) });
             db.Add(user);
+            // The instance starts with one budget (docs/SPEC.md 4.10), unless an upgraded database already brought one.
+            if (!await db.Set<BudgetRow>().AnyAsync(ct)) db.Add(BudgetRow.Create(BudgetRow.FirstBudgetName, DateTimeOffset.UtcNow));
             try
             {
                 await db.SaveChangesAsync(ct);

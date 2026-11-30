@@ -8,6 +8,7 @@ import { findCategory, leaves, visibleGroups } from '../../budget/logic';
 import { writeTarget } from '../../budget/target';
 import type { TextContext } from '../../budget/text';
 import { useAccounts, useBudget, useScheduledItems } from '../../queries';
+import { useBudgetId } from '../../budgets/scope';
 import { useBodyClass } from '../../ui/useBodyClass';
 import { PHONE_QUERY, useMediaQuery } from '../../ui/useMediaQuery';
 import { Headline } from './Headline';
@@ -25,7 +26,9 @@ import { useBudgetView } from './useBudgetView';
 type Open = { kind: 'categories' } | { kind: 'need'; categoryId: string } | { kind: 'pay' } | null;
 
 export function BudgetPage() {
-  const [view, setView] = useBudgetView();
+  // The budget in the address decides what is read; writes go to `data.budgetId`, the budget whose figures are shown.
+  const budgetId = useBudgetId();
+  const [view, setView] = useBudgetView(budgetId);
   useBodyClass('plan', view.mode === 'plan');
   // A phone shows the Board whatever was chosen, and the choice is kept for a wider screen (brief 9.2).
   const phone = useMediaQuery(PHONE_QUERY);
@@ -34,9 +37,9 @@ export function BudgetPage() {
   const currentMonth = toIsoMonth(today());
   const month = parseMonthParam(params.get('month')) ?? currentMonth;
   const setMonth = (m: IsoMonth) => setParams(m === currentMonth ? {} : { month: m }, { replace: true });
-  const budget = useBudget(month, view.scale, view.mode);
-  const { data: scheduledItems = [] } = useScheduledItems();
-  const { data: accounts = [] } = useAccounts();
+  const budget = useBudget(budgetId, month, view.scale, view.mode);
+  const { data: scheduledItems = [] } = useScheduledItems(budgetId);
+  const { data: accounts = [] } = useAccounts(budgetId);
   const [selected, setSelected] = useState<string | null>(null);
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
   const [open, setOpen] = useState<Open>(null);
@@ -80,9 +83,9 @@ export function BudgetPage() {
             onEditNeed={() => setOpen({ kind: 'need', categoryId: selectedCat.id })} />
         )}
       </div>
-      {open?.kind === 'categories' && <CategoryManager onClose={() => setOpen(null)} />}
-      {needCategory && <NeedDialog category={needCategory} onClose={() => setOpen(null)} />}
-      {open?.kind === 'pay' && <PayDialog onClose={() => setOpen(null)} />}
+      {open?.kind === 'categories' && <CategoryManager budgetId={shown.budgetId} onClose={() => setOpen(null)} />}
+      {needCategory && <NeedDialog budgetId={shown.budgetId} category={needCategory} onClose={() => setOpen(null)} />}
+      {open?.kind === 'pay' && <PayDialog budgetId={shown.budgetId} onClose={() => setOpen(null)} />}
     </div>
   );
 }

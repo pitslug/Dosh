@@ -16,7 +16,11 @@ public sealed class ValuationsFeature : IFeature
 
     public void MapEndpoints(IEndpointRouteBuilder api)
     {
-        var group = api.MapGroup("").AddEndpointFilter<ApiErrorFilter>();
+    }
+
+    public void MapBudgetEndpoints(RouteGroupBuilder budget)
+    {
+        var group = budget.MapGroup("").AddEndpointFilter<ApiErrorFilter>();
         group.MapGet("/accounts/{id:guid}/valuations", (Guid id, ValuationService valuations) => valuations.ListAsync(id));
         group.MapPost("/accounts/{id:guid}/valuations", (Guid id, ValuationInput input, ValuationService valuations) => valuations.AddAsync(id, input));
         group.MapDelete("/valuations/{id:guid}", async (Guid id, ValuationService valuations) =>

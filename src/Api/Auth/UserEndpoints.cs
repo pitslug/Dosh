@@ -1,3 +1,4 @@
+using Budgeting.Api.Budgets;
 using Budgeting.Api.Data;
 using Microsoft.EntityFrameworkCore;
 
@@ -6,11 +7,13 @@ namespace Budgeting.Api.Auth;
 /// <summary>The admin-only <c>/api/users</c> endpoints (docs/SPEC.md 4.1).</summary>
 public static class UserEndpoints
 {
-    public sealed record UserResponse(Guid Id, string Username, string DisplayName, bool IsAdmin, bool IsDisabled, bool HasPassword, bool HasOidc, DateTimeOffset? LastSignedInAt)
+    public sealed record UserResponse(Guid Id, string Username, string DisplayName, bool IsAdmin, bool IsDisabled, bool HasPassword, bool HasOidc, DateTimeOffset? LastSignedInAt,
+        IReadOnlyList<Guid> BudgetIds)
     {
         /// <summary><c>hasOidc</c> is true only for a link under the current issuer: a link under an old issuer no longer lets anyone in.</summary>
-        public static UserResponse From(User u, SignInSnapshot settings) =>
-            new(u.Id, u.Username, u.DisplayName, u.IsAdmin, u.IsDisabled, u.PasswordHash is not null, settings.HasCurrentLink(u), u.LastSignedInAt);
+        /// <remarks><c>budgetIds</c> are the budgets the user has been given (docs/SPEC.md 4.10). An admin sees every budget whatever this holds.</remarks>
+        public static UserResponse From(User u, SignInSnapshot settings, IReadOnlyList<Guid> budgetIds) =>
+            new(u.Id, u.Username, u.DisplayName, u.IsAdmin, u.IsDisabled, u.PasswordHash is not null, settings.HasCurrentLink(u), u.LastSignedInAt, budgetIds);
     }
 
     /// <summary><c>currentPassword</c> is the acting admin's own password, the fresh-sign-in proof every create needs.</summary>
@@ -31,7 +34,8 @@ public static class UserEndpoints
     {
         var users = await db.Set<User>().AsNoTracking().OrderBy(u => u.NormalisedUsername).ToListAsync(ct);
         var current = settings.Current;
-        return users.Select(u => UserResponse.From(u, current)).ToList();
+        var access = (await db.Set<BudgetAccess>().AsNoTracking().ToListAsync(ct)).ToLookup(a => a.UserId, a => a.BudgetId);
+        return users.Select(u => UserResponse.From(u, current, access[u.Id].Order().ToList())).ToList();
     }
 
     private static async Task<IResult> CreateAsync(CreateUserRequest body, HttpContext http, AppDbContext db, PasswordHasher hasher, PasswordHashingGate gate,
@@ -70,7 +74,7 @@ public static class UserEndpoints
         {
             return UsernameTaken(); // created by a concurrent request between the check and the insert
         }
-        return Results.Created($"/api/users/{user.Id}", UserResponse.From(user, settings.Current));
+        return Results.Created($"/api/users/{user.Id}", UserResponse.From(user, settings.Current, []));
     }
 
     private static async Task<IResult> UpdateAsync(Guid id, UpdateUserRequest body, HttpContext http, AppDbContext db, PasswordHasher hasher, PasswordHashingGate gate,
@@ -120,8 +124,11 @@ public static class UserEndpoints
         else await db.SaveChangesAsync(ct);
         // An admin who set their own password stays signed in here; their other sessions have ended.
         if (newHash is not null && AuthPrincipal.UserId(http.User) == user.Id) await AuthEndpoints.SignInAsync(http, user);
-        return Results.Ok(UserResponse.From(user, settings.Current));
+        return Results.Ok(UserResponse.From(user, settings.Current, await BudgetIdsOfAsync(db, user.Id, ct)));
     }
+
+    internal static async Task<List<Guid>> BudgetIdsOfAsync(AppDbContext db, Guid userId, CancellationToken ct) =>
+        (await db.Set<BudgetAccess>().Where(a => a.UserId == userId).Select(a => a.BudgetId).ToListAsync(ct)).Order().ToList();
 
     /// <summary>The acting admin's fresh-sign-in proof, as for a sensitive settings change. Null when it is good.</summary>
     internal static async Task<IResult?> RequireFreshSignInAsync(HttpContext http, AppDbContext db, SignInSettingsService settings, FreshSignIn fresh,

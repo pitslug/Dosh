@@ -38,13 +38,14 @@ export function useAllocate(target: WriteTarget | null): Allocate {
     if (!target) return toast('Wait for the month to load, then try again.');
     const delta = next - c.figures.allocatedCents;
     if (!delta) return;
-    const { month, scale, mode } = target;
-    api.setAllocation(month, c.id, next, scale, mode)
+    // The budget, month, scale and mode all come from the figures on screen, never the address (SPEC 4.10).
+    const { budgetId, month, scale, mode } = target;
+    api.forBudget(budgetId).setAllocation(month, c.id, next, scale, mode)
       .then((updated) => {
         // The answer is the month as it now stands: show it at once, so a second quick edit starts from the new figure.
-        qc.setQueryData(keys.budget(updated.month, updated.scale, updated.mode), updated);
+        qc.setQueryData(keys.budget(updated.budgetId, updated.month, updated.scale, updated.mode), updated);
         toast(`${c.name}: ${delta > 0 ? 'added ' + formatMoney(delta) : 'took back ' + formatMoney(-delta)}, now ${formatMoney(next)}`);
-        return invalidate();
+        return invalidate(updated.budgetId);
       })
       .catch((e: unknown) => toast(errorText(e)));
   }

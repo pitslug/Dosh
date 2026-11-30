@@ -10,14 +10,16 @@ import { useToast } from '../../ui/Toast';
 
 /** A tracking account: its value over time. It is never part of the budget. */
 export function TrackingAccount({ account }: { account: Account }) {
-  const { data: valuations, error } = useValuations(account.id);
+  const { data: valuations, error } = useValuations(account.budgetId, account.id);
   const [date, setDate] = useState(toIso(today()));
   const [amount, setAmount] = useState('');
   const [problem, setProblem] = useState('');
   const [confirm, setConfirm] = useState<string | null>(null);
   const qc = useQueryClient();
   const toast = useToast();
-  const refresh = () => Promise.all([qc.invalidateQueries({ queryKey: keys.valuations(account.id) }), qc.invalidateQueries({ queryKey: keys.accounts })]);
+  // Writes go to the account's own budget, from the server's answer (SPEC 4.10).
+  const b = api.forBudget(account.budgetId);
+  const refresh = () => Promise.all([qc.invalidateQueries({ queryKey: keys.valuations(account.budgetId, account.id) }), qc.invalidateQueries({ queryKey: keys.accounts(account.budgetId) })]);
 
   async function add(e: FormEvent) {
     e.preventDefault();
@@ -26,7 +28,7 @@ export function TrackingAccount({ account }: { account: Account }) {
     if (cents === null) return setProblem('Could not read that value.');
     if (!date) return setProblem('Enter the date of the valuation.');
     try {
-      await api.addValuation(account.id, { date, amountCents: cents });
+      await b.addValuation(account.id, { date, amountCents: cents });
       await refresh();
       setAmount('');
       toast(`Valued at ${formatMoney(cents)}`);
@@ -38,7 +40,7 @@ export function TrackingAccount({ account }: { account: Account }) {
   async function remove(id: string) {
     setProblem('');
     try {
-      await api.deleteValuation(id);
+      await b.deleteValuation(id);
       await refresh();
       toast('Valuation deleted');
     } catch (err) {

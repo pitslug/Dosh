@@ -14,7 +14,11 @@ public sealed class AccountsFeature : IFeature
 
     public void MapEndpoints(IEndpointRouteBuilder api)
     {
-        var group = api.MapGroup("/accounts").AddEndpointFilter<ApiErrorFilter>();
+    }
+
+    public void MapBudgetEndpoints(RouteGroupBuilder budget)
+    {
+        var group = budget.MapGroup("/accounts").AddEndpointFilter<ApiErrorFilter>();
 
         group.MapGet("", (AccountService accounts) => accounts.ListAsync());
 

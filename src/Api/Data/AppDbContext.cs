@@ -7,11 +7,91 @@ namespace Budgeting.Api.Data;
 /// The one database context. Entities are not listed here: each feature adds an
 /// <see cref="IEntityTypeConfiguration{TEntity}"/> in its own folder and it is picked up automatically.
 /// Query with <c>db.Set&lt;T&gt;()</c>.
+/// <para>
+/// Budget data (every <see cref="IBudgetOwned"/> entity, docs/SPEC.md 4.10) is confined to the request's
+/// <see cref="CurrentBudget"/>: one query filter reads <see cref="CurrentBudgetId"/> at query time, so with no current
+/// budget every budget-data query returns nothing, never everything; and every save stamps added rows with the current
+/// budget and refuses rows of any other. Never pooled: the filter depends on this instance's service.
+/// </para>
 /// </summary>
-public sealed class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(options)
+public sealed class AppDbContext : DbContext
 {
-    protected override void OnModelCreating(ModelBuilder modelBuilder) =>
+    private readonly CurrentBudget? _currentBudget;
+
+    public AppDbContext(DbContextOptions<AppDbContext> options, CurrentBudget currentBudget) : base(options) =>
+        _currentBudget = currentBudget;
+
+    /// <summary>For design-time tools and model tests only. A context made this way has no current budget.</summary>
+    public AppDbContext(DbContextOptions<AppDbContext> options) : base(options)
+    {
+    }
+
+    /// <summary>Read by the query filter each time a query runs. <see cref="Guid.Empty"/>, which no budget has, when unset.</summary>
+    public Guid CurrentBudgetId => _currentBudget?.Id ?? Guid.Empty;
+
+    protected override void OnModelCreating(ModelBuilder modelBuilder)
+    {
         modelBuilder.ApplyConfigurationsFromAssembly(typeof(AppDbContext).Assembly);
+
+        var budgetType = typeof(Budgets.Budget);
+        foreach (var entity in modelBuilder.Model.GetEntityTypes().Where(e => typeof(IBudgetOwned).IsAssignableFrom(e.ClrType)).ToList())
+        {
+            var builder = modelBuilder.Entity(entity.ClrType);
+            builder.Property(nameof(IBudgetOwned.BudgetId)).IsRequired();
+            builder.HasOne(budgetType).WithMany().HasForeignKey(nameof(IBudgetOwned.BudgetId)).OnDelete(DeleteBehavior.Restrict);
+            builder.HasIndex(nameof(IBudgetOwned.BudgetId));
+            ConfineMethod.MakeGenericMethod(entity.ClrType).Invoke(this, [modelBuilder]);
+        }
+    }
+
+    private static readonly System.Reflection.MethodInfo ConfineMethod =
+        typeof(AppDbContext).GetMethod(nameof(ConfineToCurrentBudget), System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!;
+
+    private void ConfineToCurrentBudget<T>(ModelBuilder modelBuilder) where T : class, IBudgetOwned =>
+        modelBuilder.Entity<T>().HasQueryFilter(e => e.BudgetId == CurrentBudgetId);
+
+    public override int SaveChanges(bool acceptAllChangesOnSuccess)
+    {
+        StampBudget();
+        return base.SaveChanges(acceptAllChangesOnSuccess);
+    }
+
+    public override Task<int> SaveChangesAsync(bool acceptAllChangesOnSuccess, CancellationToken cancellationToken = default)
+    {
+        StampBudget();
+        return base.SaveChangesAsync(acceptAllChangesOnSuccess, cancellationToken);
+    }
+
+    /// <summary>
+    /// Looks only at added, changed and deleted budget-data entries; a save with none (sign-in, users, settings) is
+    /// untouched. Added rows get the current budget. With no current budget, or a row of another budget, or a row
+    /// whose budget is being changed, the save throws before anything is written.
+    /// </summary>
+    private void StampBudget()
+    {
+        var entries = ChangeTracker.Entries<IBudgetOwned>()
+            .Where(e => e.State is EntityState.Added or EntityState.Modified or EntityState.Deleted)
+            .ToList();
+        if (entries.Count == 0) return;
+
+        var current = CurrentBudgetId;
+        if (current == Guid.Empty)
+            throw new InvalidOperationException("Budget data cannot be saved without a current budget.");
+        foreach (var entry in entries)
+        {
+            if (entry.State == EntityState.Added)
+            {
+                if (entry.Entity.BudgetId == Guid.Empty) entry.Entity.BudgetId = current;
+                else if (entry.Entity.BudgetId != current)
+                    throw new InvalidOperationException("A row of another budget cannot be added in this request.");
+                continue;
+            }
+
+            var property = entry.Property(e => e.BudgetId);
+            if (property.OriginalValue != current || property.CurrentValue != current)
+                throw new InvalidOperationException("A row of another budget cannot be changed in this request, and a row's budget never changes.");
+        }
+    }
 }
 
 public static class DatabaseSetup

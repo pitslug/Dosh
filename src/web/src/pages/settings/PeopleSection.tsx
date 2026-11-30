@@ -114,7 +114,7 @@ function AdminPeople({ me, titleRef, notice, go }: SectionProps) {
   return (
     <section aria-labelledby="sec-title">
       <SectionHead title="People" titleRef={titleRef} notice={notice}
-        intro="Everyone who can sign in to this budget. Select a person to change how they sign in."
+        intro="Everyone who can sign in. Select a person to change how they sign in."
         action={<button type="button" className="btn ghost" id="add-btn" onClick={() => pick({ kind: 'add' })}>+ Add a person</button>} />
       <div className="pinner">
         <div className="pane plist">

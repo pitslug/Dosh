@@ -24,7 +24,11 @@ public sealed class BudgetFeature : IFeature
 
     public void MapEndpoints(IEndpointRouteBuilder api)
     {
-        var group = api.MapGroup("").AddEndpointFilter<ApiErrorFilter>();
+    }
+
+    public void MapBudgetEndpoints(RouteGroupBuilder budget)
+    {
+        var group = budget.MapGroup("").AddEndpointFilter<ApiErrorFilter>();
 
         group.MapGet("/budget/{month}", (string month, string? scale, string? mode, BudgetService budget) =>
             budget.MonthAsync(BudgetQuery.Month(month), BudgetQuery.Scale(scale), BudgetQuery.Mode(mode)));
@@ -63,7 +67,7 @@ public sealed class BudgetFeature : IFeature
         var payees = await db.Set<Payee>().Where(p => payeeIds.Contains(p.Id)).ToDictionaryAsync(p => p.Id, p => p.Name);
         // On sqlite DateTimeOffset is sorted in memory, never in SQL.
         return rows.OrderByDescending(t => t.Date).ThenByDescending(t => t.CreatedAt).ThenByDescending(t => t.Id).Take(take)
-            .Select(t => new CategoryTransactionView(t.Id, t.Date, t.PayeeId is Guid p ? payees.GetValueOrDefault(p) : null, t.AmountCents, t.AccountId))
+            .Select(t => new CategoryTransactionView(t.Id, t.BudgetId, t.Date, t.PayeeId is Guid p ? payees.GetValueOrDefault(p) : null, t.AmountCents, t.AccountId))
             .ToList();
     }
 }

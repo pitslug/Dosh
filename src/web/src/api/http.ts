@@ -1,4 +1,4 @@
-import { ApiError, type Api } from './api';
+import { ApiError, BUDGET_NOT_FOUND, type Api, type BudgetApi } from './api';
 import type { ProblemDetails } from './types';
 
 /** The sign-in route. The server sends refused single sign-on here as /login?error=<code> (SPEC 4.1). */
@@ -21,6 +21,11 @@ export interface HttpOptions {
   fetch?: typeof fetch;
   /** Called on a 401 from any endpoint except sign-in, first-run setup and the session check. */
   onUnauthorised?: () => void;
+  /**
+   * Called when a budget-data request answers 404 with `code: budget_not_found` (SPEC 4.10): that budget is gone or
+   * no longer visible. Any other 404 is an ordinary missing row and does not call this.
+   */
+  onBudgetNotFound?: (budgetId: string) => void;
 }
 
 type Method = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
@@ -46,7 +51,7 @@ export function createHttpApi(options: HttpOptions = {}): Api {
   const onUnauthorised = options.onUnauthorised ?? (() => window.location.assign(signInUrl(window.location)));
 
   /** A body that is a Blob is sent as it is (an uploaded file); anything else as JSON. */
-  async function request<T>(method: Method, path: string, body?: unknown, redirectOn401 = true): Promise<T> {
+  async function request<T>(method: Method, path: string, body?: unknown, redirectOn401 = true, budgetId?: string): Promise<T> {
     const headers: Record<string, string> = { Accept: 'application/json' };
     // Cross-site request guard: every non-GET request carries this header (SPEC 4).
     if (method !== 'GET') headers['X-Requested-With'] = 'fetch';
@@ -70,7 +75,10 @@ export function createHttpApi(options: HttpOptions = {}): Api {
         // not JSON; the message falls back to the status
       }
       const fresh = res.status === 403 && (problem?.freshSignIn === 'password' || problem?.freshSignIn === 'oidc') ? problem.freshSignIn : null;
-      throw new ApiError(res.status, problemMessage(res.status, problem), fresh);
+      const code = typeof problem?.code === 'string' ? problem.code : null;
+      const error = new ApiError(res.status, problemMessage(res.status, problem), fresh, code);
+      if (budgetId !== undefined && res.status === 404 && code === BUDGET_NOT_FOUND) options.onBudgetNotFound?.(budgetId);
+      throw error;
     }
     if (res.status === 204) return undefined as T;
     const text = await res.text();
@@ -83,7 +91,76 @@ export function createHttpApi(options: HttpOptions = {}): Api {
   const patch = <T>(path: string, body: unknown) => request<T>('PATCH', path, body);
   const del = (path: string): Promise<undefined> => request<undefined>('DELETE', path);
 
+  /** The budget-data endpoints of one budget, under /api/budgets/{budgetId}. One object per budget, made once. */
+  const bound = new Map<string, BudgetApi>();
+  function forBudget(budgetId: string): BudgetApi {
+    const existing = bound.get(budgetId);
+    if (existing) return existing;
+    const prefix = `/budgets/${enc(budgetId)}`;
+    const r = <T>(method: Method, path: string, body?: unknown) => request<T>(method, prefix + path, body, true, budgetId);
+    const get = <T>(path: string) => r<T>('GET', path);
+    const post = <T>(path: string, body?: unknown) => r<T>('POST', path, body);
+    const put = <T>(path: string, body: unknown) => r<T>('PUT', path, body);
+    const patch = <T>(path: string, body: unknown) => r<T>('PATCH', path, body);
+    const del = (path: string): Promise<undefined> => r<undefined>('DELETE', path);
+    const made: BudgetApi = {
+      budgetId,
+      listAccounts: () => get('/accounts'),
+      createAccount: (body) => post('/accounts', body),
+      updateAccount: (id, body) => patch(`/accounts/${enc(id)}`, body),
+      closeAccount: (id) => post(`/accounts/${enc(id)}/close`),
+      reopenAccount: (id) => post(`/accounts/${enc(id)}/reopen`),
+      reconcileAccount: (id, body) => post(`/accounts/${enc(id)}/reconcile`, body),
+      listValuations: (id) => get(`/accounts/${enc(id)}/valuations`),
+      addValuation: (id, body) => post(`/accounts/${enc(id)}/valuations`, body),
+      deleteValuation: (id) => del(`/valuations/${enc(id)}`),
+
+      listCategories: () => get('/categories'),
+      createCategoryGroup: (body) => post('/category-groups', body),
+      updateCategoryGroup: (id, body) => patch(`/category-groups/${enc(id)}`, body),
+      createCategory: (body) => post('/categories', body),
+      updateCategory: (id, body) => patch(`/categories/${enc(id)}`, body),
+      deleteCategory: (id) => del(`/categories/${enc(id)}`),
+      setNeed: (id, body) => put(`/categories/${enc(id)}/need`, body),
+      categoryTransactions: (id, limit) => get(`/categories/${enc(id)}/transactions` + qs({ limit })),
+      listScheduledItems: () => get('/scheduled-items'),
+      createScheduledItem: (body) => post('/scheduled-items', body),
+      updateScheduledItem: (id, body) => patch(`/scheduled-items/${enc(id)}`, body),
+      deleteScheduledItem: (id) => del(`/scheduled-items/${enc(id)}`),
+      previewSchedule: (body) => post('/scheduled-items/preview', body),
+
+      getRegister: (accountId, q) =>
+        get(`/accounts/${enc(accountId)}/transactions` + qs({ from: q.from, to: q.to, includeReconciled: q.includeReconciled })),
+      createTransaction: (body) => post('/transactions', body),
+      updateTransaction: (id, body) => patch(`/transactions/${enc(id)}`, body),
+      deleteTransaction: (id) => del(`/transactions/${enc(id)}`),
+      bulkTransactions: (body) => post('/transactions/bulk', body),
+      searchPayees: (query) => get('/payees' + qs({ query })),
+
+      ingest: (accountId, body) => post(`/ingest/accounts/${enc(accountId)}/transactions`, body),
+
+      getBudget: (month, scale, mode) => get(`/budget/${enc(month)}` + qs({ scale, mode })),
+      setAllocation: (month, id, allocatedCents, scale, mode) =>
+        put(`/budget/${enc(month)}/categories/${enc(id)}` + qs({ scale, mode }), { allocatedCents }),
+      fundUnderfunded: (month, categoryIds, scale, mode) =>
+        post(`/budget/${enc(month)}/fund-underfunded` + qs({ scale, mode }), categoryIds ? { categoryIds } : {}),
+      getRunway: (month, scale) => get(`/budget/${enc(month)}/runway` + qs({ scale })),
+
+      getSettings: () => get('/settings'),
+      updateSettings: (body) => put('/settings', body),
+    };
+    bound.set(budgetId, made);
+    return made;
+  }
+
   return {
+    forBudget,
+    listBudgets: () => get('/budgets'),
+    createBudget: (name) => post('/budgets', { name }),
+    renameBudget: (id, name) => patch(`/budgets/${enc(id)}`, { name }),
+    deleteBudget: (id, body) => request('DELETE', `/budgets/${enc(id)}`, body),
+    setUserBudgets: (id, body) => put(`/users/${enc(id)}/budgets`, body),
+
     getAuthConfig: () => get('/auth/config'),
     setup: (body) => request('POST', '/auth/setup', body, false),
     login: (body) => request('POST', '/auth/login', body, false),
@@ -113,49 +190,5 @@ export function createHttpApi(options: HttpOptions = {}): Api {
     lookupInvite: (token) => request('POST', '/auth/invites/lookup', { token }, false),
     acceptInvite: (body) => request('POST', '/auth/invites/accept', body, false),
     startInviteOidc: (body) => request('POST', '/auth/invites/oidc/start', body, false),
-
-    listAccounts: () => get('/accounts'),
-    createAccount: (body) => post('/accounts', body),
-    updateAccount: (id, body) => patch(`/accounts/${enc(id)}`, body),
-    closeAccount: (id) => post(`/accounts/${enc(id)}/close`),
-    reopenAccount: (id) => post(`/accounts/${enc(id)}/reopen`),
-    reconcileAccount: (id, body) => post(`/accounts/${enc(id)}/reconcile`, body),
-    listValuations: (id) => get(`/accounts/${enc(id)}/valuations`),
-    addValuation: (id, body) => post(`/accounts/${enc(id)}/valuations`, body),
-    deleteValuation: (id) => del(`/valuations/${enc(id)}`),
-
-    listCategories: () => get('/categories'),
-    createCategoryGroup: (body) => post('/category-groups', body),
-    updateCategoryGroup: (id, body) => patch(`/category-groups/${enc(id)}`, body),
-    createCategory: (body) => post('/categories', body),
-    updateCategory: (id, body) => patch(`/categories/${enc(id)}`, body),
-    deleteCategory: (id) => del(`/categories/${enc(id)}`),
-    setNeed: (id, body) => put(`/categories/${enc(id)}/need`, body),
-    categoryTransactions: (id, limit) => get(`/categories/${enc(id)}/transactions` + qs({ limit })),
-    listScheduledItems: () => get('/scheduled-items'),
-    createScheduledItem: (body) => post('/scheduled-items', body),
-    updateScheduledItem: (id, body) => patch(`/scheduled-items/${enc(id)}`, body),
-    deleteScheduledItem: (id) => del(`/scheduled-items/${enc(id)}`),
-    previewSchedule: (body) => post('/scheduled-items/preview', body),
-
-    getRegister: (accountId, q) =>
-      get(`/accounts/${enc(accountId)}/transactions` + qs({ from: q.from, to: q.to, includeReconciled: q.includeReconciled })),
-    createTransaction: (body) => post('/transactions', body),
-    updateTransaction: (id, body) => patch(`/transactions/${enc(id)}`, body),
-    deleteTransaction: (id) => del(`/transactions/${enc(id)}`),
-    bulkTransactions: (body) => post('/transactions/bulk', body),
-    searchPayees: (query) => get('/payees' + qs({ query })),
-
-    ingest: (accountId, body) => post(`/ingest/accounts/${enc(accountId)}/transactions`, body),
-
-    getBudget: (month, scale, mode) => get(`/budget/${enc(month)}` + qs({ scale, mode })),
-    setAllocation: (month, id, allocatedCents, scale, mode) =>
-      put(`/budget/${enc(month)}/categories/${enc(id)}` + qs({ scale, mode }), { allocatedCents }),
-    fundUnderfunded: (month, categoryIds, scale, mode) =>
-      post(`/budget/${enc(month)}/fund-underfunded` + qs({ scale, mode }), categoryIds ? { categoryIds } : {}),
-    getRunway: (month, scale) => get(`/budget/${enc(month)}/runway` + qs({ scale })),
-
-    getSettings: () => get('/settings'),
-    updateSettings: (body) => put('/settings', body),
   };
 }

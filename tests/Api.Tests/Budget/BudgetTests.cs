@@ -399,9 +399,9 @@ public class BudgetTests
     public async Task Bad_month_scale_or_mode_is_refused()
     {
         using var app = new FixedDateApp("2026-11-30");
-        await TestApi.Problem(await app.Api.Client.GetAsync("/api/budget/2026-13"), HttpStatusCode.BadRequest);
-        await TestApi.Problem(await app.Api.Client.GetAsync("/api/budget/2026-11?scale=day"), HttpStatusCode.BadRequest);
-        await TestApi.Problem(await app.Api.Client.GetAsync("/api/budget/2026-11?mode=later"), HttpStatusCode.BadRequest);
+        await TestApi.Problem(await app.Api.GetResponse("/api/budget/2026-13"), HttpStatusCode.BadRequest);
+        await TestApi.Problem(await app.Api.GetResponse("/api/budget/2026-11?scale=day"), HttpStatusCode.BadRequest);
+        await TestApi.Problem(await app.Api.GetResponse("/api/budget/2026-11?mode=later"), HttpStatusCode.BadRequest);
     }
 
     [Fact]
@@ -412,8 +412,8 @@ public class BudgetTests
 
         foreach (var month in new[] { "9999-12", "3000-01", "1899-12", "0001-01" })
         {
-            await TestApi.Problem(await app.Api.Client.GetAsync($"/api/budget/{month}"), HttpStatusCode.BadRequest);
-            await TestApi.Problem(await app.Api.Client.GetAsync($"/api/budget/{month}/runway"), HttpStatusCode.BadRequest);
+            await TestApi.Problem(await app.Api.GetResponse($"/api/budget/{month}"), HttpStatusCode.BadRequest);
+            await TestApi.Problem(await app.Api.GetResponse($"/api/budget/{month}/runway"), HttpStatusCode.BadRequest);
             await TestApi.Problem(await app.Api.Put($"/api/budget/{month}/categories/{groceries}", new { allocatedCents = 100 }), HttpStatusCode.BadRequest);
             await TestApi.Problem(await app.Api.Post($"/api/budget/{month}/fund-underfunded", new { }), HttpStatusCode.BadRequest);
         }

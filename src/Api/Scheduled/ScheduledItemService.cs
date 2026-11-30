@@ -17,6 +17,7 @@ public sealed record ScheduledItemInput(
 
 public sealed record ScheduledItemView(
     Guid Id,
+    Guid BudgetId,
     ScheduledKind Kind,
     string Name,
     long AmountCents,
@@ -143,7 +144,7 @@ public sealed class ScheduledItemService(AppDbContext db, TimeProvider clock)
     }
 
     private static ScheduledItemView View(ScheduledItem i, Settlements settlements, DateOnly today) => new(
-        i.Id, i.Kind, i.Name, i.AmountCents, i.CategoryId, i.AccountId, i.StartDate, ScheduleMapping.ToDto(i), i.IsActive,
+        i.Id, i.BudgetId, i.Kind, i.Name, i.AmountCents, i.CategoryId, i.AccountId, i.StartDate, ScheduleMapping.ToDto(i), i.IsActive,
         ScheduledRules.NextDue(i, settlements, today));
 
     private async Task<ScheduledItem> FindAsync(Guid id) =>

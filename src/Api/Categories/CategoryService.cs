@@ -19,14 +19,14 @@ public sealed record NeedView(NeedKind Kind, long AmountCents, NeedMode? Mode, G
 }
 
 public sealed record CategoryNode(
-    Guid Id, string Name, CategoryKind Kind, int SortOrder, bool IsHidden, CategoryPriority Priority, NeedView? Need, IReadOnlyList<CategoryNode> Items);
+    Guid Id, Guid BudgetId, string Name, CategoryKind Kind, int SortOrder, bool IsHidden, CategoryPriority Priority, NeedView? Need, IReadOnlyList<CategoryNode> Items);
 
 public sealed record CategoryGroupTree(Guid Id, string Name, int SortOrder, IReadOnlyList<CategoryNode> Categories);
 
 public sealed record CategoryGroupView(Guid Id, string Name, int SortOrder);
 
 public sealed record CategoryView(
-    Guid Id, Guid GroupId, Guid? ParentId, string Name, CategoryKind Kind, int SortOrder, bool IsHidden, CategoryPriority Priority, NeedView? Need);
+    Guid Id, Guid BudgetId, Guid GroupId, Guid? ParentId, string Name, CategoryKind Kind, int SortOrder, bool IsHidden, CategoryPriority Priority, NeedView? Need);
 
 public sealed record CategoryGroupInput(string? Name, int? SortOrder);
 
@@ -46,7 +46,7 @@ public sealed class CategoryService(AppDbContext db)
         var itemsByParent = categories.Where(c => c.ParentId is not null).ToLookup(c => c.ParentId!.Value);
 
         CategoryNode Node(Category c, bool withItems) => new(
-            c.Id, c.Name, c.Kind, c.SortOrder, c.IsHidden, c.Priority, needs.GetValueOrDefault(c.Id),
+            c.Id, c.BudgetId, c.Name, c.Kind, c.SortOrder, c.IsHidden, c.Priority, needs.GetValueOrDefault(c.Id),
             withItems ? Ordered(itemsByParent[c.Id]).Select(i => Node(i, false)).ToList() : []);
 
         return groups
@@ -209,7 +209,7 @@ public sealed class CategoryService(AppDbContext db)
     private async Task<CategoryView> ViewAsync(Category c)
     {
         var need = (await NeedsAsync(c.Id)).GetValueOrDefault(c.Id);
-        return new CategoryView(c.Id, c.GroupId, c.ParentId, c.Name, c.Kind, c.SortOrder, c.IsHidden, c.Priority, need);
+        return new CategoryView(c.Id, c.BudgetId, c.GroupId, c.ParentId, c.Name, c.Kind, c.SortOrder, c.IsHidden, c.Priority, need);
     }
 
     /// <summary>Each category's need: its Need row or its bill (at most one of the two). All categories when the id is null.</summary>

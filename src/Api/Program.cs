@@ -1,9 +1,12 @@
+using Budgeting.Api.Budgets;
 using Budgeting.Api.Data;
 using Budgeting.Api.Infrastructure;
 
 var builder = WebApplication.CreateBuilder(args);
 builder.Configuration.AddSecretFiles();
 
+// The budget a request works in (docs/SPEC.md 4.10). The context reads it for every query, so it is never pooled.
+builder.Services.AddScoped<CurrentBudget>();
 builder.Services.AddDbContext<AppDbContext>((sp, options) =>
     DatabaseSetup.Configure(options, sp.GetRequiredService<IConfiguration>()));
 builder.Services.AddProblemDetails();
@@ -47,6 +50,12 @@ app.MapGet("/api/health", () => Results.Ok(new { status = "ok" })).AllowAnonymou
 // Everything under /api needs a signed-in user unless an endpoint opts out.
 var api = app.MapGroup("/api").RequireAuthorization();
 foreach (var feature in features) feature.MapEndpoints(api);
+
+// Budget data lives under one budget (docs/SPEC.md 4.10). The access filter is the group's own, so it runs before
+// any handler and before each feature's ApiErrorFilter. The route has no guid constraint: a malformed id reaches
+// the filter and gets the same 404 as an unknown budget.
+var budget = api.MapGroup("/budgets/{budgetId}").AddEndpointFilter<BudgetAccessFilter>();
+foreach (var feature in features) feature.MapBudgetEndpoints(budget);
 
 // Unknown /api paths are a 404, not the web client.
 app.MapFallback("/api/{**rest}", () => Results.NotFound()).AllowAnonymous();

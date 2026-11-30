@@ -15,7 +15,11 @@ public sealed class ScheduledFeature : IFeature
 
     public void MapEndpoints(IEndpointRouteBuilder api)
     {
-        var group = api.MapGroup("/scheduled-items").AddEndpointFilter<ApiErrorFilter>();
+    }
+
+    public void MapBudgetEndpoints(RouteGroupBuilder budget)
+    {
+        var group = budget.MapGroup("/scheduled-items").AddEndpointFilter<ApiErrorFilter>();
 
         group.MapGet("", (ScheduledItemService items) => items.ListAsync());
         group.MapPost("", (ScheduledItemInput input, ScheduledItemService items) => items.CreateAsync(input));

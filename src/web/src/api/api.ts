@@ -1,7 +1,9 @@
 // One function per endpoint in docs/SPEC.md section 4. The HTTP client and the
-// fixtures both implement this interface.
+// fixtures both implement this interface. Instance endpoints are on `Api`; the
+// budget-data endpoints (under /api/budgets/{budgetId}, SPEC 4.10) are on the
+// `BudgetApi` that `forBudget(id)` returns.
 import type {
-  Account, AuthConfig, BudgetMonth, BulkRequest, BulkResult, CategoryGroup, CategoryGroupRequest, CategoryGroupSummary,
+  Account, AuthConfig, Budget, BudgetMonth, BulkRequest, BulkResult, CategoryGroup, CategoryGroupRequest, CategoryGroupSummary,
   CategorySummary, CategoryTransaction, CreateAccountRequest, CreateCategoryRequest, CreateTransactionRequest,
   CreateUserRequest, FundUnderfundedResult, Id, IngestRequest, IngestResult, IsoMonth, LoginRequest, Me, Mode, NeedRequest,
   Payee, ProviderTest, ReconcileRequest, SchedulePreview, SchedulePreviewRequest, SignInSettings, SignInSettingsUpdate, ReconcileResult, Register, RegisterQuery, Runway, Scale, ScheduledItem, ScheduledItemRequest,
@@ -11,6 +13,19 @@ import type {
 } from './types';
 
 export interface Api {
+  /** The budget-data endpoints of one budget. */
+  forBudget(budgetId: Id): BudgetApi;
+
+  // 4.10 Budgets
+  /** The budgets the caller may see, by name. */
+  listBudgets(): Promise<Budget[]>;
+  createBudget(name: string): Promise<Budget>;
+  renameBudget(id: Id, name: string): Promise<Budget>;
+  /** Needs the name typed exactly and a fresh sign-in. */
+  deleteBudget(id: Id, body: { confirmName: string; currentPassword?: string }): Promise<void>;
+  /** Replaces the budgets a person has been given; adding any needs a fresh sign-in. Returns the user as GET /users does. */
+  setUserBudgets(userId: Id, body: { budgetIds: Id[]; currentPassword?: string }): Promise<UserSummary>;
+
   // 4.1 Sign-in
   getAuthConfig(): Promise<AuthConfig>;
   setup(body: SetupRequest): Promise<void>;
@@ -49,6 +64,11 @@ export interface Api {
   acceptInvite(body: AcceptInviteRequest): Promise<void>;
   /** Anonymous: returns the provider address for the browser to go to. */
   startInviteOidc(body: InviteOidcStartRequest): Promise<{ url: string }>;
+}
+
+/** Everything under /api/budgets/{budgetId}: one budget's data (SPEC 4.10). */
+export interface BudgetApi {
+  readonly budgetId: Id;
 
   // 4.2 Accounts
   listAccounts(): Promise<Account[]>;
@@ -104,12 +124,23 @@ export class ApiError extends Error {
   readonly status: number;
   /** Set on a 403 that asks for a fresh sign-in: what proof the server wants. */
   readonly freshSignIn: FreshSignIn | null;
-  constructor(status: number, message: string, freshSignIn: FreshSignIn | null = null) {
+  /** The problem's fixed `code`, if it had one (for example `budget_not_found`). */
+  readonly code: string | null;
+  constructor(status: number, message: string, freshSignIn: FreshSignIn | null = null, code: string | null = null) {
     super(message);
     this.name = 'ApiError';
     this.status = status;
     this.freshSignIn = freshSignIn;
+    this.code = code;
   }
+}
+
+/** The code on the 404 for a budget that does not exist or that the caller may not see (SPEC 4.10). */
+export const BUDGET_NOT_FOUND = 'budget_not_found';
+
+/** Whether an error says the budget itself is gone or out of sight, as opposed to an ordinary missing row. */
+export function isBudgetNotFound(e: unknown): boolean {
+  return e instanceof ApiError && e.status === 404 && e.code === BUDGET_NOT_FOUND;
 }
 
 /** The words to show for a failed request: the server's own detail, or a plain fallback when it never answered. */

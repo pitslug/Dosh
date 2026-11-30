@@ -20,6 +20,8 @@ export interface ProblemDetails {
   detail?: string;
   /** On a 403 for a change that needs a fresh sign-in: what the server will accept as proof (SPEC 4.1a). */
   freshSignIn?: FreshSignIn;
+  /** A fixed code for a refusal the client acts on, such as `budget_not_found` (SPEC 4.10). */
+  code?: string;
 }
 
 export type FreshSignIn = 'password' | 'oidc';
@@ -54,7 +56,14 @@ export interface UserSummary {
   hasOidc: boolean;
   /** UTC; null if they have never signed in. */
   lastSignedInAt: string | null;
+  /** The budgets they have been given (SPEC 4.10). An administrator sees every budget whatever this holds. */
+  budgetIds: Id[];
 }
+
+// ---------- 4.10 Budgets ----------
+
+/** One budget in the instance: a complete, separate set of household data. */
+export interface Budget { id: Id; name: string; weekCountWeekday: Weekday; createdAt: string }
 
 // ---------- 4.1b People, invites and your own account ----------
 
@@ -62,8 +71,8 @@ export interface UserSummary {
 export interface UpdateMeRequest { displayName?: string; password?: string; currentPassword?: string }
 
 /** An invite is not a user: it has no username until it is accepted. Dates are UTC. */
-export interface Invite { id: Id; displayName: string; isAdmin: boolean; expiresAt: string; createdAt: string; isExpired: boolean }
-export interface CreateInviteRequest { displayName: string; isAdmin: boolean; currentPassword?: string }
+export interface Invite { id: Id; displayName: string; isAdmin: boolean; expiresAt: string; createdAt: string; isExpired: boolean; budgetIds: Id[] }
+export interface CreateInviteRequest { displayName: string; isAdmin: boolean; currentPassword?: string; budgetIds?: Id[] }
 /** The token is given once, straight after creating or renewing, and never again. */
 export interface InviteWithToken { invite: Invite; token: string }
 export interface InviteLookup { displayName: string; suggestedUsername: string; passwordEnabled: boolean; oidcEnabled: boolean; oidcLabel: string; oidcIconUrl: string | null }
@@ -121,7 +130,7 @@ export interface UpdateUserRequest { displayName?: string; isAdmin?: boolean; is
 // ---------- 4.2 Accounts ----------
 
 export type AccountGroup = 'cash' | 'credit' | 'loan' | 'tracking';
-export type TrackingKind = 'property' | 'super' | 'investment';
+export type TrackingKind = 'property' | 'super' | 'investment' | 'other';
 export type LoanFrequency = 'weekly' | 'fortnightly' | 'monthly';
 
 export interface LoanTerms {
@@ -142,6 +151,8 @@ export interface LoanTermsRequest {
 
 export interface Account {
   id: Id;
+  /** The budget this account belongs to (SPEC 4.10). Writes about it go there. */
+  budgetId: Id;
   name: string;
   group: AccountGroup;
   trackingKind: TrackingKind | null;
@@ -203,6 +214,7 @@ export type Need = NeedValue | null;
 
 export interface CategoryItem {
   id: Id;
+  budgetId: Id;
   name: string;
   kind: CategoryKind;
   sortOrder: number;
@@ -225,7 +237,7 @@ export interface UpdateCategoryRequest { groupId?: Id; parentId?: Id | null; nam
 export type NeedRequest = { kind: 'weekly' | 'monthly'; amountCents: Cents; mode: NeedMode } | null;
 
 /** GET /categories/{id}/transactions: recent rows and split lines in a category, newest first. */
-export interface CategoryTransaction { id: Id; date: IsoDate; payeeName: string | null; amountCents: Cents; accountId: Id }
+export interface CategoryTransaction { id: Id; budgetId: Id; date: IsoDate; payeeName: string | null; amountCents: Cents; accountId: Id }
 
 export type ScheduledItemKind = 'bill' | 'pay';
 export type SchedulePattern = 'everyNWeeks' | 'monthlyOnDay' | 'monthlyLastDay' | 'monthlyNthWeekday' | 'twiceMonthly';
@@ -248,6 +260,7 @@ export interface Schedule {
 
 export interface ScheduledItem {
   id: Id;
+  budgetId: Id;
   kind: ScheduledItemKind;
   name: string;
   /** Zero or more; the sign comes from the kind. */
@@ -261,7 +274,7 @@ export interface ScheduledItem {
   /** Bill: first unpaid occurrence (may be overdue). Pay: next from today. Null when inactive. */
   nextDue: IsoDate | null;
 }
-export type ScheduledItemRequest = Omit<ScheduledItem, 'id' | 'nextDue'>;
+export type ScheduledItemRequest = Omit<ScheduledItem, 'id' | 'budgetId' | 'nextDue'>;
 
 /** POST /scheduled-items/preview (coming to the server; not in SPEC yet). */
 export interface SchedulePreviewRequest { startDate: IsoDate; schedule: Schedule; count?: number }
@@ -275,6 +288,7 @@ export interface SplitLine { id: Id; categoryId: Id | null; categoryName: string
 
 export interface Transaction {
   id: Id;
+  budgetId: Id;
   accountId: Id;
   date: IsoDate;
   amountCents: Cents;
@@ -420,6 +434,8 @@ export interface BudgetPay { scheduledItemId: Id; name: string; amountCents: Cen
 export interface WeeksToPay { name: string; date: IsoDate; weeks: number }
 
 export interface BudgetMonth {
+  /** The budget these figures are for (SPEC 4.10): writes from the page go to it, never to the budget in the address. */
+  budgetId: Id;
   month: IsoMonth;
   scale: Scale;
   mode: Mode;

@@ -1,6 +1,6 @@
 // Invented data for developing without the API. Names and figures are the
 // mock-ups' (mockups/assets/common.js and txns.js); none of it is real.
-import type { Account, CategoryKind, NeedMode, Schedule, ScheduledItem, Transaction, TransactionState } from '../types';
+import type { Account, CategoryKind, NeedMode, Priority, Schedule, ScheduledItem, Transaction, TransactionState, Weekday } from '../types';
 
 /** Thursday 10 December 2026, the day the mock-ups show. */
 export const FIXTURE_TODAY = '2026-12-10';
@@ -72,8 +72,11 @@ const sched = (over: Partial<Schedule>): Schedule => ({
 /** Who each bill is paid to, where the mock-up names one. */
 const BILL_PAYEE: Record<string, string> = { streaming: 'Reelhouse', internet: 'Wattle Broadband', phones: 'Southern Mobile', gas: 'Evergas' };
 
-export function seedScheduledItems(): ScheduledItem[] {
-  const bills: ScheduledItem[] = SEED_GROUPS.flatMap((g) => g.categories.flatMap((c) => c.items ?? (c.leaf ? [c.leaf] : [])))
+/** A scheduled item as the invented server stores it; it gains its budget's id when it is handed out. */
+export type SeedScheduledItem = Omit<ScheduledItem, 'budgetId'>;
+
+export function seedScheduledItems(): SeedScheduledItem[] {
+  const bills: SeedScheduledItem[] = SEED_GROUPS.flatMap((g) => g.categories.flatMap((c) => c.items ?? (c.leaf ? [c.leaf] : [])))
     .flatMap((l) => l.need?.kind === 'bill' ? [{
       id: 'si-' + l.id, kind: 'bill' as const, name: BILL_PAYEE[l.id] ?? l.name, amountCents: l.need.amount, categoryId: l.id, accountId: l.need.accountId,
       startDate: '2026-01-01', schedule: sched({ anchor: l.need.due.slice(0, 8) + '01', everyN: l.need.everyMonths, dayOfMonth: Number(l.need.due.slice(8, 10)) }),
@@ -88,7 +91,7 @@ export function seedScheduledItems(): ScheduledItem[] {
   ];
 }
 
-type SeedAccount = Omit<Account, 'balanceCents' | 'clearedBalanceCents' | 'hasTransactions'> & { opening?: number; valuation?: number };
+export type SeedAccount = Omit<Account, 'budgetId' | 'balanceCents' | 'clearedBalanceCents' | 'hasTransactions'> & { opening?: number; valuation?: number };
 
 export const SEED_ACCOUNTS: SeedAccount[] = [
   { id: 'everyday', name: 'Everyday', group: 'cash', trackingKind: null, isClosed: false, paymentCategoryId: null, lastReconciledAt: '2026-11-30T17:00:00', loan: null },
@@ -103,7 +106,7 @@ export const SEED_ACCOUNTS: SeedAccount[] = [
   { id: 'oldsave', name: 'Old savings', group: 'cash', trackingKind: null, isClosed: true, paymentCategoryId: null, lastReconciledAt: null, loan: null, opening: 0 },
 ];
 
-export type SeedTransaction = Omit<Transaction, 'runningBalanceCents'>;
+export type SeedTransaction = Omit<Transaction, 'runningBalanceCents' | 'budgetId'>;
 
 let n = 0;
 const t = (accountId: string, date: string, payeeName: string | null, amountCents: number, state: TransactionState, over: Partial<SeedTransaction> = {}): SeedTransaction => ({
@@ -140,4 +143,70 @@ export function seedTransactions(): SeedTransaction[] {
   const openings = SEED_ACCOUNTS.filter((a) => a.opening !== undefined)
     .map((a) => t(a.id, '2026-11-01', 'Starting balance', a.opening ?? 0, 'reconciled', { isStartingBalance: true }));
   return [...everyday, ...openings];
+}
+
+/** Everything one invented budget starts with (SPEC 4.10: each budget is a complete, separate set of data). */
+export interface BudgetSeed {
+  groups: SeedGroup[];
+  scheduled: SeedScheduledItem[];
+  txns: SeedTransaction[];
+  accounts: SeedAccount[];
+  unallocated: number;
+  priorities: [string, Priority][];
+  weekCountWeekday: Weekday;
+  /** The group a new card's or loan's payment category goes into; made when first needed if null. */
+  debtGroupId: string | null;
+}
+
+/** The household from the mock-ups. */
+export function householdSeed(): BudgetSeed {
+  return {
+    groups: structuredClone(SEED_GROUPS), scheduled: seedScheduledItems(), txns: seedTransactions(), accounts: structuredClone(SEED_ACCOUNTS),
+    unallocated: FIXTURE_UNALLOCATED, weekCountWeekday: 'friday', debtGroupId: 'debt',
+    priorities: [['homeloan', 'critical'], ['insurance', 'critical'], ['streaming', 'flexible'], ['holiday', 'flexible']],
+  };
+}
+
+/**
+ * A second, smaller invented budget, so switching budgets can be tried: different names, ids and figures from the
+ * household's, so anything shown from the wrong budget is easy to spot.
+ */
+export function trialSeed(): BudgetSeed {
+  let k = 0;
+  const tx = (accountId: string, date: string, payeeName: string | null, amountCents: number, state: TransactionState, over: Partial<SeedTransaction> = {}): SeedTransaction => ({
+    ...t(accountId, date, payeeName, amountCents, state, over), id: `tt${++k}`,
+  });
+  return {
+    groups: [
+      { id: 'tr-day', name: 'Day to day', categories: [
+        single(weekly('tr-food', 'Food and drink', 9000, 36000, 12050, 23950, 2)),
+        single(monthly('tr-hobbies', 'Hobbies', 5000, 5000, 1890, 3110, 3)),
+      ] },
+      { id: 'tr-debt', name: 'Cards', categories: [
+        single({ id: 'tr-cardpay', name: 'Store card payment', kind: 'cardPayment', need: null, monthNeed: 0, allocated: 0, spent: 0, available: 2400, cover: 2 }),
+      ] },
+    ],
+    scheduled: [
+      { id: 'si-tr-pay', kind: 'pay', name: 'Casual work', amountCents: 180000, categoryId: null, accountId: 'tr-spending', startDate: '2026-11-06',
+        schedule: sched({ pattern: 'everyNWeeks', anchor: '2026-12-18', everyN: 2 }), isActive: true, nextDue: '2026-12-18' },
+    ],
+    txns: [
+      tx('tr-spending', '2026-11-01', 'Starting balance', 120000, 'reconciled', { isStartingBalance: true }),
+      tx('tr-card', '2026-11-01', 'Starting balance', -15000, 'reconciled', { isStartingBalance: true }),
+      tx('tr-spending', '2026-12-04', 'Casual work', 180000, 'cleared', { isIncome: true }),
+      tx('tr-spending', '2026-12-05', 'Paperbark Bakery', -1850, 'cleared', c('tr-food', 'Food and drink')),
+      tx('tr-spending', '2026-12-08', 'Kingfisher Craft Supplies', -1890, 'uncleared', c('tr-hobbies', 'Hobbies')),
+      tx('tr-card', '2026-12-09', 'Paperbark Bakery', -2400, 'uncleared', c('tr-food', 'Food and drink')),
+    ],
+    accounts: [
+      { id: 'tr-spending', name: 'Spending', group: 'cash', trackingKind: null, isClosed: false, paymentCategoryId: null, lastReconciledAt: null, loan: null },
+      { id: 'tr-card', name: 'Store card', group: 'credit', trackingKind: null, isClosed: false, paymentCategoryId: 'tr-cardpay', lastReconciledAt: null, loan: null },
+    ],
+    unallocated: 61000, weekCountWeekday: 'thursday', debtGroupId: 'tr-debt', priorities: [],
+  };
+}
+
+/** A budget just created: nothing in it. */
+export function emptySeed(): BudgetSeed {
+  return { groups: [], scheduled: [], txns: [], accounts: [], unallocated: 0, priorities: [], weekCountWeekday: 'friday', debtGroupId: null };
 }

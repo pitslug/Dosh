@@ -1,29 +1,31 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { createFixtureApi, fixtureImageKind } from '.';
+import { createFixtureApi, FIXTURE_BUDGET_ID, fixtureImageKind } from '.';
 
 function must<T>(v: T | undefined): T {
   if (v === undefined) throw new Error('missing fixture row');
   return v;
 }
 const signedIn = () => createFixtureApi({ signedIn: true });
+/** The household budget of a signed-in fixture server. */
+const home = () => signedIn().forBudget(FIXTURE_BUDGET_ID);
 
 describe('fixture api', () => {
   it('refuses data calls before sign-in and asks the app to redirect', async () => {
     const onUnauthorised = vi.fn();
     const api = createFixtureApi({ signedIn: false, onUnauthorised });
-    await expect(api.listAccounts()).rejects.toMatchObject({ status: 401 });
+    await expect(api.forBudget(FIXTURE_BUDGET_ID).listAccounts()).rejects.toMatchObject({ status: 401 });
     expect(onUnauthorised).toHaveBeenCalled();
   });
 
   it('derives the Everyday balance from its transactions, matching the mock-up', async () => {
-    const accounts = await signedIn().listAccounts();
+    const accounts = await home().listAccounts();
     const everyday = accounts.find((a) => a.id === 'everyday');
     expect(everyday?.balanceCents).toBe(481240);
     expect(everyday?.clearedBalanceCents).toBe(481240 - (-3460 - 6500 - 16730 - 1250 - 17130));
   });
 
   it('returns the register in the default order with the top row showing the balance', async () => {
-    const { transactions, expected } = await signedIn().getRegister('everyday', {});
+    const { transactions, expected } = await home().getRegister('everyday', {});
     expect(transactions[0]?.state).toBe('uncleared');
     expect(transactions[0]?.runningBalanceCents).toBe(481240);
     expect(transactions.at(-1)?.isStartingBalance).toBe(true);
@@ -32,13 +34,13 @@ describe('fixture api', () => {
   });
 
   it('keeps the true running total when reconciled rows are filtered out', async () => {
-    const { transactions } = await signedIn().getRegister('everyday', { includeReconciled: false });
+    const { transactions } = await home().getRegister('everyday', { includeReconciled: false });
     expect(transactions.some((t) => t.state === 'reconciled')).toBe(false);
     expect(transactions[0]?.runningBalanceCents).toBe(481240);
   });
 
   it('will not clear a transaction that has no category, alone or in bulk', async () => {
-    const api = signedIn();
+    const api = home();
     const { transactions } = await api.getRegister('everyday', {});
     const nocat = must(transactions.find((t) => t.payeeName === 'EFTPOS 4471 Bayside News'));
     await expect(api.updateTransaction(nocat.id, { state: 'cleared' })).rejects.toMatchObject({ status: 400 });
@@ -49,21 +51,21 @@ describe('fixture api', () => {
   });
 
   it('reconciles when the bank agrees, locking every cleared row', async () => {
-    const api = signedIn();
+    const api = home();
     const before = must((await api.listAccounts()).find((a) => a.id === 'everyday'));
     const result = await api.reconcileAccount('everyday', { bankBalanceCents: before.clearedBalanceCents, addBalancingTransaction: false });
     expect(result).toEqual({ reconciled: true, differenceCents: 0, lockedCount: 7 });
   });
 
   it('reports the difference and changes nothing when the bank disagrees', async () => {
-    const api = signedIn();
+    const api = home();
     const before = must((await api.listAccounts()).find((a) => a.id === 'everyday'));
     const result = await api.reconcileAccount('everyday', { bankBalanceCents: before.clearedBalanceCents + 500, addBalancingTransaction: false });
     expect(result).toEqual({ reconciled: false, differenceCents: 500, lockedCount: 0 });
   });
 
   it('funds underfunded categories in list order until Unallocated runs out', async () => {
-    const api = signedIn();
+    const api = home();
     const result = await api.fundUnderfunded('2026-12');
     // Water needs 43.34 more, car registration 65.00, household 50.00: 158.34 against 342.00 unallocated.
     expect(result.funded).toEqual([
@@ -73,13 +75,13 @@ describe('fixture api', () => {
   });
 
   it('offers remembered payees, prefix matches first', async () => {
-    const payees = await signedIn().searchPayees('har');
+    const payees = await home().searchPayees('har');
     expect(payees[0]?.name).toBe('Harvest Lane Grocer');
     expect(payees[0]?.lastCategoryId).toBe('groceries');
   });
 
   it('ingests idempotently and never brings back a deleted import', async () => {
-    const api = signedIn();
+    const api = home();
     const batch = { source: 'test', transactions: [{ importId: 'test:1', date: '2026-12-10', amountCents: -500, payeeName: 'Corner Fruit Shop' }] };
     const first = await api.ingest('everyday', batch);
     expect(first.created).toBe(1);
@@ -89,7 +91,7 @@ describe('fixture api', () => {
   });
 
   it('returns the server figures the budget page shows, with no second fetch needed', async () => {
-    const month = await signedIn().getBudget('2026-12', 'week', 'now');
+    const month = await home().getBudget('2026-12', 'week', 'now');
     const groceries = month.groups.flatMap((g) => g.categories).find((c) => c.id === 'groceries');
     expect(groceries?.figures.neededCents).toBe(40000);
     expect(groceries?.figures.monthNeededCents).toBe(160000);
@@ -99,7 +101,7 @@ describe('fixture api', () => {
   });
 
   it('keeps valuations for tracking accounts only, and never deletes the last', async () => {
-    const api = signedIn();
+    const api = home();
     const [only] = await api.listValuations('home');
     await expect(api.deleteValuation(must(only).id)).rejects.toMatchObject({ status: 409 });
     await api.addValuation('home', { date: '2026-12-01', amountCents: 79000000 });
@@ -108,12 +110,12 @@ describe('fixture api', () => {
   });
 
   it('lists the latest spending, split lines included, newest first', async () => {
-    const rows = await signedIn().categoryTransactions('groceries', 5);
+    const rows = await home().categoryTransactions('groceries', 5);
     expect(rows.map((r) => r.amountCents)).toEqual([-3460, -21840, -18420]);
   });
 
   it('keeps a need mode, top up by default, and none on a bill', async () => {
-    const api = signedIn();
+    const api = home();
     const leaves = (await api.listCategories()).flatMap((g) => g.categories.flatMap((c) => (c.items.length ? c.items : [c])));
     expect(leaves.find((c) => c.id === 'groceries')?.need?.mode).toBe('topUp');
     expect(leaves.find((c) => c.id === 'buffer')?.need?.mode).toBe('setAside');
@@ -124,12 +126,12 @@ describe('fixture api', () => {
   });
 
   it('refuses a hand-entered transaction with no category', async () => {
-    await expect(signedIn().createTransaction({ accountId: 'everyday', date: '2026-12-10', amountCents: -500, payeeName: 'Corner Fruit Shop' }))
+    await expect(home().createTransaction({ accountId: 'everyday', date: '2026-12-10', amountCents: -500, payeeName: 'Corner Fruit Shop' }))
       .rejects.toMatchObject({ status: 400, message: 'Choose a category for this transaction.' });
   });
 
   it('gives no funded-ahead figure when no category has a need', async () => {
-    const api = signedIn();
+    const api = home();
     expect((await api.getBudget('2026-12', 'month', 'now')).fundedAhead).not.toBeNull();
     const all = (await api.listCategories()).flatMap((g) => g.categories.flatMap((c) => (c.items.length ? c.items : [c])));
     for (const c of all) {
@@ -140,7 +142,7 @@ describe('fixture api', () => {
   });
 
   it('funds the most critical first and reports what is left short', async () => {
-    const api = signedIn();
+    const api = home();
     await api.setNeed('gifts', { kind: 'monthly', amountCents: 100000, mode: 'topUp' });
     await api.updateCategory('gifts', { priority: 'critical' });
     const r = await api.fundUnderfunded('2026-12');
@@ -154,7 +156,7 @@ describe('fixture api', () => {
   });
 
   it('refuses to allocate more than is unallocated, and changes nothing', async () => {
-    const api = signedIn();
+    const api = home();
     const before = await api.getBudget('2026-12', 'month', 'now');
     await expect(api.setAllocation('2026-12', 'household', 10000 + 34201)).rejects.toMatchObject({ status: 409, message: expect.stringMatching(/Only \$342\.00 is unallocated/) });
     expect(await api.getBudget('2026-12', 'month', 'now')).toEqual(before);
@@ -206,7 +208,7 @@ describe('fixture api', () => {
   });
 
   it('refuses to delete a category that holds money', async () => {
-    await expect(signedIn().deleteCategory('groceries')).rejects.toMatchObject({ status: 409 });
+    await expect(home().deleteCategory('groceries')).rejects.toMatchObject({ status: 409 });
   });
 });
 
@@ -240,7 +242,7 @@ describe('fixture sign-in button icon', () => {
 
 describe('fixture runway', () => {
   it('has eight weeks from the week holding the fixtures day, pay where it lands, and a row per leaf with a need', async () => {
-    const r = await signedIn().getRunway('2026-12', 'week');
+    const r = await home().getRunway('2026-12', 'week');
     expect(r.periods.map((p) => p.label)).toEqual(['7 Dec', '14 Dec', '21 Dec', '28 Dec', '4 Jan', '11 Jan', '18 Jan', '25 Jan']);
     expect(r.periods[0]).toMatchObject({ start: '2026-12-07', end: '2026-12-13', payCents: 0 });
     expect(r.periods[1]?.payCents).toBe(245000);
@@ -256,7 +258,7 @@ describe('fixture runway', () => {
   });
 
   it('labels month columns like the server', async () => {
-    const r = await signedIn().getRunway('2026-12', 'year');
+    const r = await home().getRunway('2026-12', 'year');
     expect(r.periods).toHaveLength(12);
     expect(r.periods[0]).toMatchObject({ start: '2026-12-01', end: '2026-12-31', label: 'Dec 2026' });
   });

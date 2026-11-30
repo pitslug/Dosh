@@ -1,3 +1,4 @@
+using Budgeting.Api.Data;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Metadata.Builders;
 
@@ -12,9 +13,10 @@ public enum CategoryKind { Normal, CardPayment, LoanPayment }
 public enum CategoryPriority { Critical, Important, Flexible }
 
 /// <summary>A heading in the budget that holds categories.</summary>
-public sealed class CategoryGroup
+public sealed class CategoryGroup : IBudgetOwned
 {
     public Guid Id { get; set; } = Guid.NewGuid();
+    public Guid BudgetId { get; set; }
     public required string Name { get; set; }
     public int SortOrder { get; set; }
 }
@@ -23,9 +25,10 @@ public sealed class CategoryGroup
 /// A budget category, or a line item under one when <see cref="ParentId"/> is set (one level only).
 /// Money is allocated and spent only on leaves: categories with no line items.
 /// </summary>
-public sealed class Category
+public sealed class Category : IBudgetOwned
 {
     public Guid Id { get; set; } = Guid.NewGuid();
+    public Guid BudgetId { get; set; }
     public Guid GroupId { get; set; }
     public Guid? ParentId { get; set; }
     public required string Name { get; set; }

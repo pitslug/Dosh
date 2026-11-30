@@ -29,8 +29,8 @@ export function ReconcilePanel({ account, step, setStep, unclearedCount }: {
     if (busy.current) return;
     busy.current = true;
     try {
-      const r = await api.reconcileAccount(account.id, { bankBalanceCents: bankCents, addBalancingTransaction: addBalancing });
-      await invalidate();
+      const r = await api.forBudget(account.budgetId).reconcileAccount(account.id, { bankBalanceCents: bankCents, addBalancingTransaction: addBalancing });
+      await invalidate(account.budgetId);
       if (r.reconciled) {
         setStep('done');
         toast(addBalancing ? 'Balanced and reconciled' : `${name} is reconciled`);

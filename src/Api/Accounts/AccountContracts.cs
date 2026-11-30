@@ -17,6 +17,7 @@ public sealed record LoanView(int? RateBasisPoints, long RepaymentCents, LoanFre
 
 public sealed record AccountView(
     Guid Id,
+    Guid BudgetId,
     string Name,
     AccountGroup Group,
     TrackingKind? TrackingKind,

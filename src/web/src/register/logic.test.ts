@@ -3,7 +3,7 @@ import { categoryText, isTodo, matchesSearch, needsCategory, orderRegister, paye
 import type { Transaction } from '../api/types';
 
 const tx = (over: Partial<Transaction>): Transaction => ({
-  id: 'x', accountId: 'a', date: '2026-12-01', amountCents: -100, payeeId: null, payeeName: 'Shop', categoryId: 'groceries', categoryName: 'Groceries',
+  id: 'x', budgetId: 'b1', accountId: 'a', date: '2026-12-01', amountCents: -100, payeeId: null, payeeName: 'Shop', categoryId: 'groceries', categoryName: 'Groceries',
   memo: '', state: 'uncleared', needsApproval: false, isIncome: false, isStartingBalance: false, transferAccountId: null, splits: [], runningBalanceCents: 0,
   scheduledItemId: null, scheduledDate: null, expectedAmountCents: null, ...over,
 });

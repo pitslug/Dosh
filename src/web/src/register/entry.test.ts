@@ -3,7 +3,7 @@ import { createBody, editBody, entryOptions, formFromTransaction, labelFor, MISS
 import type { Account, Transaction } from '../api/types';
 
 const acct = (id: string, name: string, over: Partial<Account> = {}): Account => ({
-  id, name, group: 'cash', trackingKind: null, balanceCents: 0, clearedBalanceCents: 0, isClosed: false, hasTransactions: true,
+  id, budgetId: 'b1', name, group: 'cash', trackingKind: null, balanceCents: 0, clearedBalanceCents: 0, isClosed: false, hasTransactions: true,
   paymentCategoryId: null, lastReconciledAt: null, loan: null, ...over,
 });
 const options = entryOptions(
@@ -22,7 +22,7 @@ const read2 = (f: EntryForm, existing: { outCents: number; inCents: number }): E
   return r;
 };
 const tx = (over: Partial<Transaction>): Transaction => ({
-  id: 't', accountId: 'e', date: '2026-12-10', amountCents: -1250, payeeId: 'p', payeeName: 'Corner shop', categoryId: 'g', categoryName: 'Groceries',
+  id: 't', budgetId: 'b1', accountId: 'e', date: '2026-12-10', amountCents: -1250, payeeId: 'p', payeeName: 'Corner shop', categoryId: 'g', categoryName: 'Groceries',
   memo: '', state: 'uncleared', needsApproval: false, isIncome: false, isStartingBalance: false, transferAccountId: null, splits: [], runningBalanceCents: 0,
   scheduledItemId: null, scheduledDate: null, expectedAmountCents: null, ...over,
 });

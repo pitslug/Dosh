@@ -83,12 +83,12 @@ export function RunwayLayout({ data, view, today, selectedId, onSelect, collapse
   data: BudgetMonth; view: BudgetView; today: Date; selectedId: string | null; onSelect: (id: string) => void;
   collapsed: Set<string>; onToggle: (id: string) => void;
 }) {
-  const runwayQuery = useRunway(data.month, data.scale);
+  const runwayQuery = useRunway(data.budgetId, data.month, data.scale);
   // A year's runway has a column a month, so Plan asks for the month figures; other scales match their columns.
   const colScale: Scale = data.scale === 'year' ? 'month' : data.scale;
   const plan = useQuery({
-    queryKey: keys.budget(data.month, colScale, 'plan'),
-    queryFn: () => api.getBudget(data.month, colScale, 'plan'),
+    queryKey: keys.budget(data.budgetId, data.month, colScale, 'plan'),
+    queryFn: () => api.forBudget(data.budgetId).getBudget(data.month, colScale, 'plan'),
     enabled: view.mode === 'plan',
   });
   const runway = runwayQuery.data;

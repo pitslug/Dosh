@@ -1,3 +1,4 @@
+using Budgeting.Api.Data;
 using Budgeting.Api.Categories;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Metadata.Builders;
@@ -12,9 +13,10 @@ public enum TrackingKind { Property, Super, Investment }
 /// A bank account, card, loan or tracked asset. There is deliberately no balance column: a balance is
 /// always summed from transactions (or, for tracking accounts, read from the latest valuation).
 /// </summary>
-public sealed class Account
+public sealed class Account : IBudgetOwned
 {
     public Guid Id { get; set; } = Guid.NewGuid();
+    public Guid BudgetId { get; set; }
     public required string Name { get; set; }
     public AccountGroup Group { get; set; }
     public TrackingKind? TrackingKind { get; set; }

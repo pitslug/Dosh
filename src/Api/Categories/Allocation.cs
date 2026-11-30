@@ -1,3 +1,4 @@
+using Budgeting.Api.Data;
 using Budgeting.Engine.Needs;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Metadata.Builders;
@@ -5,9 +6,10 @@ using Microsoft.EntityFrameworkCore.Metadata.Builders;
 namespace Budgeting.Api.Categories;
 
 /// <summary>Money allocated to a leaf category in a month. No endpoint yet; the budget package adds it.</summary>
-public sealed class Allocation
+public sealed class Allocation : IBudgetOwned
 {
     public Guid Id { get; set; } = Guid.NewGuid();
+    public Guid BudgetId { get; set; }
 
     /// <summary>The month as yyyymm, for example 202612.</summary>
     public int Month { get; set; }
@@ -20,9 +22,10 @@ public sealed class Allocation
 public enum NeedKind { Weekly, Monthly, Bill }
 
 /// <summary>A weekly or monthly "Needed" amount on a leaf category. At most one per category.</summary>
-public sealed class Need
+public sealed class Need : IBudgetOwned
 {
     public Guid Id { get; set; } = Guid.NewGuid();
+    public Guid BudgetId { get; set; }
     public Guid CategoryId { get; set; }
     public NeedKind Kind { get; set; }
     public long AmountCents { get; set; }

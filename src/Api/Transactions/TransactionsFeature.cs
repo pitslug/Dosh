@@ -13,7 +13,11 @@ public sealed class TransactionsFeature : IFeature
 
     public void MapEndpoints(IEndpointRouteBuilder api)
     {
-        var group = api.MapGroup("").AddEndpointFilter<ApiErrorFilter>();
+    }
+
+    public void MapBudgetEndpoints(RouteGroupBuilder budget)
+    {
+        var group = budget.MapGroup("").AddEndpointFilter<ApiErrorFilter>();
 
         group.MapGet("/accounts/{id:guid}/transactions",
             (Guid id, string? from, string? to, bool? includeReconciled, TransactionQueries queries) =>

@@ -1,0 +1,47 @@
+namespace Budgeting.Api.Tests.Budgets;
+
+/// <summary>
+/// Nothing in the running code of <c>src/Api</c> can step around the budget filter (docs/SPEC.md 4.10):
+/// no <c>IgnoreQueryFilters</c> and no raw SQL outside <c>Data/Migrations</c>, <c>ExecuteDelete</c> only in
+/// <c>BudgetRemoval</c>, and <c>ExecuteUpdate</c> only on sign-in settings.
+/// </summary>
+public class BudgetFilterSourceTests
+{
+    private static readonly string[] Forbidden =
+        ["IgnoreQueryFilters", "FromSql", "ExecuteSql", "SqlQuery", ".Sql(", "CreateCommand", "DbCommand"];
+
+    private static string ApiSource()
+    {
+        var dir = new DirectoryInfo(AppContext.BaseDirectory);
+        while (dir is not null && !File.Exists(Path.Combine(dir.FullName, "Budgeting.sln"))) dir = dir.Parent;
+        Assert.True(dir is not null, "Could not find the repository root from " + AppContext.BaseDirectory);
+        return Path.Combine(dir!.FullName, "src", "Api");
+    }
+
+    private static IEnumerable<(string Relative, string Text)> RunningCode()
+    {
+        var root = ApiSource();
+        return Directory.EnumerateFiles(root, "*.cs", SearchOption.AllDirectories)
+            .Select(f => (Relative: Path.GetRelativePath(root, f).Replace('\\', '/'), Path: f))
+            .Where(f => !f.Relative.StartsWith("Data/Migrations/", StringComparison.Ordinal)
+                && !f.Relative.StartsWith("obj/", StringComparison.Ordinal) && !f.Relative.StartsWith("bin/", StringComparison.Ordinal))
+            .Select(f => (f.Relative, File.ReadAllText(f.Path)));
+    }
+
+    [Fact]
+    public void No_running_code_ignores_query_filters_or_runs_raw_sql()
+    {
+        var files = RunningCode().ToList();
+        Assert.NotEmpty(files);
+        var found = files.SelectMany(f => Forbidden.Where(f.Text.Contains).Select(word => $"{f.Relative}: {word}")).ToList();
+        Assert.True(found.Count == 0, "Found: " + string.Join(", ", found));
+    }
+
+    [Fact]
+    public void Execute_delete_is_used_only_by_budget_removal_and_execute_update_only_on_sign_in_settings()
+    {
+        var files = RunningCode().ToList();
+        Assert.Equal(["Budgets/BudgetRemoval.cs"], files.Where(f => f.Text.Contains("ExecuteDelete")).Select(f => f.Relative));
+        Assert.Equal(["Auth/SignInSettingsEndpoints.cs"], files.Where(f => f.Text.Contains("ExecuteUpdate")).Select(f => f.Relative));
+    }
+}

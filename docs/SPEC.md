@@ -169,7 +169,7 @@ EF Core entities, one folder per feature under `src/Api`. Ids are `Guid`. Money 
 | Entity | Fields beyond Id |
 |---|---|
 | `User` | Username (unique, case-insensitive), DisplayName, PasswordHash?, OidcIssuer?, OidcSubject? (unique together), IsAdmin, IsDisabled, CreatedAt |
-| `Account` | Name, Group (`Cash, Credit, Loan, Tracking`), TrackingKind? (`Property, Super, Investment`), PaymentCategoryId?, IsClosed, SortOrder |
+| `Account` | Name, Group (`Cash, Credit, Loan, Tracking`), TrackingKind? (`Property, Super, Investment, Other`), PaymentCategoryId?, IsClosed, SortOrder |
 | `CategoryGroup` | Name, SortOrder |
 | `Category` | GroupId, ParentId? (a line item under a category; one level only), Name, Kind (`Normal, CardPayment, LoanPayment`), Priority (`Critical, Important, Flexible`), SortOrder, IsHidden |
 | `Payee` | Name (unique, case-insensitive), LastCategoryId? |
@@ -194,7 +194,7 @@ Rules enforced in the API, each with a test:
 - A category has at most one need, counting both `Need` rows and bills (`ScheduledItem` with a category).
 - A Reconciled transaction rejects every change except an explicit unlock.
 - A CardPayment or LoanPayment category cannot be deleted or hidden while its account exists. It is created with the account.
-- An account's group cannot change once it has transactions. It can close only at a zero balance. Nothing deletes an account with history.
+- An account's group cannot change once it has transactions. It can close only at a zero balance. Nothing deletes an account with history, except deleting its whole budget (4.10).
 - A balance is always the sum of `AmountCents` over the account's rows with no `SplitParentId`. No column stores one. Tracking accounts report their latest `Valuation`.
 - **Everything needs a category** (owner, 30 November 2026). A transaction cannot be saved by hand, or become Cleared however it arrived, without one. "Has a category" means: a category, or flagged income, or a split whose lines each have one, or a transfer (a transfer between cash and a loan or tracking account needs a category or the income flag like anything else). The only rows that may exist without one are imported rows still waiting to be categorised (always Uncleared), starting balances, and the balancing row reconcile adds on a card or loan.
 
@@ -468,7 +468,7 @@ Fund underfunded takes leaf categories by priority, critical first, and within a
 These came out of implementing wave 1 and are part of the contract.
 
 - Create endpoints return 200 with the created object, except `POST /users` which returns 201. `DELETE /categories/{id}` returns 204. `PUT /settings` returns `{ weekCountWeekday }`.
-- `POST /accounts`: `openingCents` defaults to 0 and then no starting transaction is created; `asAt` is required. `loan` is required for a loan and rejected otherwise. A tracking account always gets a first valuation.
+- `POST /accounts`: `openingCents` defaults to 0 and then no starting transaction is created; `asAt` is required. `loan` is required for a loan created by hand and rejected for anything else; a loan made by an import (4.11) may have no terms until the owner enters them, and `PATCH` accepts adding them. A tracking account always gets a first valuation.
 - `PATCH /accounts/{id}`: `loan` replaces all the terms; `offsetAccountId: null` removes the offset; a changed `rateBasisPoints` adds a rate from `rateFrom` (default today). The reported `loan.rateBasisPoints` is today's rate.
 - Payment categories live in groups named "Credit card payments" and "Loan repayments", created on first use, and take the account's name.
 - **A loan's repayment bill** (owner, 30 November 2026). Adding a loan, or changing an account into one, creates a bill on the loan's payment category in the same save: amount `repaymentCents`, start date `nextDue`, schedule every week, every 2 weeks, or monthly on `nextDue`'s day; no account; named after the loan. The category is created `critical`. A bill may sit on a loan's payment category but never on a card's.
@@ -505,6 +505,253 @@ These came out of implementing wave 1 and are part of the contract.
 - **Preview.** `POST /scheduled-items/preview` with `{ startDate, schedule, count? }` returns `{ dates }`: the first occurrences on or after the start date (default 6, at most 24). It reads nothing from the database.
 - **Runway.** Rows are `{ categoryId, name, availableCents, cells }` for visible leaves with a need. The first cell includes overdue bill amounts. Labels are "30 Nov" for week and fortnight and "Dec 2026" for month and year.
 
+### 4.10 Several budgets in one instance
+
+Owner, 30 November 2026: an instance can hold several budgets (an imported one, a test one, later a clean start), and an admin chooses which budgets each person can see. This section replaces "one budget per instance" everywhere it is assumed. The engine does not change: it is given one budget's rows and nothing else.
+
+**Words.** A *budget* is a complete, separate set of household data. *Budget data* means the rows of these entities: `Account`, `LoanTerms`, `LoanRate`, `Valuation`, `Reconciliation`, `CategoryGroup`, `Category`, `Allocation`, `Need`, `Payee`, `ScheduledItem`, `Transaction`, `ImportTombstone`. Everything else (`User`, `Invite`, `StoredImage`, `Setting`, sign-in settings) belongs to the instance.
+
+**Data model.**
+
+| Entity | Fields beyond Id |
+|---|---|
+| `Budget` | Name, NormalisedName (unique), WeekCountWeekday (default Friday), CreatedAt |
+| `BudgetAccess` | UserId, BudgetId; unique together; both foreign keys cascade |
+| `InviteBudget` | InviteId, BudgetId; unique together; both foreign keys cascade |
+
+- Every budget-data entity implements `IBudgetOwned { Guid BudgetId }`, a required column with a foreign key to `Budget` (restrict) and an index. The column is on every one of the thirteen, including those that also reach a budget through a parent, so one rule covers them all.
+- `Payee`'s unique index becomes (BudgetId, NormalisedName). No other existing unique index changes: each is already keyed by a parent that belongs to one budget. (4.11 adds `ExternalId` columns, unique together with `BudgetId`.)
+- `week_count_weekday` leaves the `Setting` table and becomes `Budget.WeekCountWeekday`. `Setting` keeps only instance keys.
+- A name is 1 to 60 characters after trimming and unique without regard to case.
+
+**The current budget.** One scoped service, `CurrentBudget`, holds the budget a request is working in. It starts unset, can be set once, and throws if set a second time to a different budget.
+
+- `AppDbContext` (changed by the coordinator, not by a feature) takes `CurrentBudget` in its constructor and applies one global query filter to every `IBudgetOwned` entity: `BudgetId == CurrentBudgetId`, where `CurrentBudgetId` is a property of the context that reads the service at query time. Unset reads as `Guid.Empty`, which no budget has, so with no current budget every budget-data query returns nothing. It never returns everything. The context is never pooled. A second constructor without the service exists only for design-time tools and `MigrationTests`; a context made that way has no current budget.
+- `SaveChanges` and `SaveChangesAsync` are overridden once. They look only at added, changed and deleted `IBudgetOwned` entries; a save with none of those (sign-in, users, settings) is untouched. Each added entry is given the current budget's id. If there are such entries and no current budget, or any of them carries a different budget's id, the save throws and nothing is written. `BudgetId` is never changed on an existing row.
+- `IgnoreQueryFilters` and raw SQL are not used anywhere in the running code of `src/Api`, with no exception; a test fails the build if either appears outside `Data/Migrations`, where a migration's own SQL is allowed. `ExecuteDelete` on budget data is used only by `BudgetRemoval` (below) and `ExecuteUpdate` on budget data not at all.
+- **Every id taken from a request is loaded through the filtered context before it is used or stored.** No foreign key is assigned from input unchecked. With no composite keys in the database, this rule is what stops a row pointing into another budget, and the tests below hold it in place.
+- Code that runs outside a request (start-up, the sign-in start-up service, cookie validation) has no current budget, touches no budget data, and is unaffected because the instance entities are not filtered.
+- Because a request has exactly one budget and the context lives for one request, a tracked entity is always from the current budget; `FindAsync` and `Local` need no special handling.
+
+**Routes.** Every budget-data endpoint moves under `/api/budgets/{budgetId}`: `/accounts`, `/transactions`, `/valuations`, `/categories`, `/category-groups`, `/budget/{month}`, `/payees`, `/scheduled-items`, `/ingest`, `/settings`. Nothing else about their contracts changes, except that `GET /budget/{month}` carries `budgetId` at the top level and every account, transaction, category and scheduled item returned carries `budgetId` as a field, so list responses keep their shape. `Program.cs` (coordinator) builds that route group once and puts `BudgetAccessFilter` on it; `IFeature` gains `MapBudgetEndpoints(RouteGroupBuilder budget)` with an empty default, and each budget-data feature moves its mapping there. `/api/auth/*`, `/api/users/*` and `/api/health` stay where they are.
+
+`BudgetAccessFilter` runs before any handler and before each feature's own `ApiErrorFilter`. It reads `budgetId` from the route as text (the route has no `guid` constraint, so a malformed id reaches the filter and not the fallback), and continues only if that budget exists and the caller may see it; then it sets `CurrentBudget`. Otherwise it returns a 404 itself, never by throwing, with one fixed body whose `code` is `budget_not_found`. No handler binds `budgetId` as a parameter (binding runs before filters and would answer a malformed id with a 400); budget-scoped code reads `CurrentBudget`. A budget that does not exist, a budget the caller may not see, and a malformed id get the same status and the same body (apart from `traceId`), so a member cannot learn which budgets exist.
+
+**Who may see a budget.**
+
+- An admin sees every budget. Admin is decided exactly as `AuthNames.AdminPolicy` decides it; cookie validation re-reads the user on every request, so a demoted admin loses this on their next request.
+- A member sees a budget only if a `BudgetAccess` row links them to it. The row is read on every request; nothing caches it, so removing access takes effect on that person's next request.
+- A disabled user sees nothing, as now.
+- Access is all or nothing in this version: anyone who can see a budget can change it. There is no read-only access.
+- Removing someone's admin rights leaves them with only their own `BudgetAccess` rows, which may be none. Making someone an admin does not create rows.
+
+**Instance endpoints.**
+
+| Method and path | Who | Body | Returns |
+|---|---|---|---|
+| GET `/budgets` | anyone signed in | | `[{ id, name, weekCountWeekday, createdAt }]`: the budgets the caller may see, by name |
+| POST `/budgets` | admin | `{ name }` | the budget, empty; 409 if the name is taken |
+| PATCH `/budgets/{id}` | admin | `{ name }` | the budget |
+| DELETE `/budgets/{id}` | admin, fresh sign-in | `{ confirmName }` | 204 |
+| PUT `/users/{id}/budgets` | admin; fresh sign-in if it adds any | `{ budgetIds }` | the user, as in `GET /users` |
+
+- `GET /users` (admin only) adds `budgetIds` to each user: the budgets they have been given. An admin's list may be empty; they see everything regardless, and the client says so.
+- `PUT /users/{id}/budgets` replaces the user's set. An unknown budget id is a 400 and nothing changes. If the new set contains a budget the user does not already have, it requires `FreshSignIn.RequireAsync`: otherwise a stolen admin session could give a second account lasting sight of every budget. A change that only takes budgets away needs none.
+- `POST /users/invites` (which already needs a fresh sign-in) accepts `budgetIds` (default none), stored as `InviteBudget` rows and returned with the invite; an unknown id is a 400. When the invite is accepted, `InviteService.CreateAccountAsync` adds a `BudgetAccess` row for each of those budgets that still exists, in the same `SaveChanges` as the user. If a budget is deleted in the instant between, the save fails; that is answered as the existing "try again" refusal on the password path and by the existing `invite_invalid` code on the single sign-on path, never a 500. `PUT /users/{id}/budgets` losing the same race answers 409 saying to try again. Renewing an invite keeps its budgets.
+- A user created by `OIDC_AUTO_CREATE` gets no budgets.
+
+**Deleting a budget** removes the budget, all its budget data, and its `BudgetAccess` and `InviteBudget` rows. It is the one operation that removes reconciled transactions without an unlock, imported transactions without leaving tombstones, and accounts with history, so it is guarded three ways: admin only, `FreshSignIn.RequireAsync`, and `confirmName` must equal the budget's name exactly (400 otherwise). Any budget may be deleted, including the last.
+
+- One method does it, `BudgetRemoval.DeleteAsync`. It sets `CurrentBudget` to the budget being deleted, so the ordinary filter confines every statement to that budget.
+- It is one database transaction, in this order: split lines (transactions with a `SplitParentId`), the remaining transactions, import tombstones, reconciliations, valuations, loan rates, loan terms, scheduled items, allocations, needs, payees, accounts, line items (categories with a `ParentId`), the remaining categories, category groups, then the budget row (its access and invite rows cascade). Links that would block the order (`Transaction.ScheduledItemId`, `TransferAccountId`) are covered by deleting transactions first.
+- If any step fails nothing is removed and the answer is a 409 saying to try again, not a 500.
+
+**First run, and an instance with no budget.**
+
+- First-user set-up (both paths in `FirstUserSetup`) creates one budget named "Budget" in the same save as the first admin.
+- An instance may have no budgets (the last was deleted). An admin with no budget is shown "Create a budget"; a member is shown the no-budget message.
+
+**Migration.** `SeveralBudgets` is scaffolded with `dotnet ef migrations add` (so the designer file and snapshot are right) and its `Up` is then edited by hand. In order: create `Budgets`, `BudgetAccess`, `InviteBudgets`; if any user or any row in the thirteen tables exists, insert one budget named "Budget", taking `WeekCountWeekday` from the `week_count_weekday` setting if present; add `BudgetId` as nullable to the thirteen tables; set it to that budget on every row; make it required and add the foreign keys and indexes; replace the payee unique index; give every existing user who is not an admin, disabled or not, a `BudgetAccess` row for that budget, so nobody loses what they can see today; delete the `week_count_weekday` setting row. On an instance with no users and no data it creates the tables and columns only, and set-up creates the budget. `Down` refuses to run when more than one budget exists.
+
+**Web client.**
+
+- Budget pages live under `/b/{budgetId}`: `/b/{id}/budget`, `/b/{id}/accounts`, `/b/{id}/accounts/{accountId}`. `/settings` stays at the top level. `/`, `/budget` and `/accounts` send the visitor to the budget they last opened on this browser if `GET /budgets` still lists it, otherwise the first by name.
+- The route decides which budget a page reads. A write takes its budget from the data on screen (`budgetId` in the response it is acting on), never from the URL, as month, scale and mode already do.
+- `api.forBudget(id)` returns the budget-data methods bound to that budget; the instance methods stay on `api`. Fixtures gain a second budget.
+- Every budget-data query key starts `['b', budgetId, ...]`. Placeholder data from a previous query is kept only when that query was for the same budget; on a switch the page shows its loading state, never the other budget's figures.
+- A 404 whose `code` is `budget_not_found` means the budget is gone or no longer visible (any other 404 is an ordinary missing row and is shown as now): the client drops everything cached under `['b', id]`, forgets it as the last-opened budget, and goes to `/`.
+- Browser storage keys that hold a budget's view (`budget-view`, `register-view:{accountId}`) gain the budget id. The last-opened budget id is stored under `last-budget`.
+- The navigation bar shows the current budget's name; with more than one visible budget it is a menu to switch. Switching goes to the same page of the other budget (the Budget page when the current page is an account). On `/settings` the menu shows the last-opened budget and choosing one goes to its Budget page.
+- Settings, Budget section: the list of budgets the visitor can see, each with its own settings (the week-count weekday) editable in place; for an admin also create, rename, and delete with the name typed to confirm and a fresh sign-in. People: the person's panel gains "Budgets", a tick list an admin can change (adding one asks for a fresh sign-in); an admin's panel says they see every budget. The invite form gains the same tick list.
+- The mock-up (`mockups/`) gets the budget menu, the Budgets list and the tick list first; the client ports it.
+
+**Test harness changes.** `TestHost` makes a default budget and `TestApi` builds every budget-data path through one helper that adds the prefix. `WithDbAsync` takes the budget to work in and sets `CurrentBudget`; a check that rows are gone reads with `IgnoreQueryFilters` (allowed in tests only), because an unset budget reads as empty and such a check would otherwise pass without testing anything. `TestAuthHandler` can sign a request in as a named member with a real user row, chosen per request by a header that only the test host honours.
+
+**Tests required (API).** Each of these is a named test.
+
+- Isolation sweep, driven by a table of cases keyed by method and route. The test enumerates the budget-data endpoints from the endpoint data source and fails if any has no case. For a route with an id in its path, the case sends another budget's id and an unknown id and compares status and body with `traceId` and the id itself removed. For a list route, the case checks the other budget's rows are absent. For a route with neither, the case says so explicitly.
+- A request body naming another budget's row is refused the same way as an unknown id, on create and on edit, for every such field: `accountId`, `categoryId`, `payeeId`, `transferAccountId`, `loan.offsetAccountId`, `groupId`, `parentId`, split-line `categoryId`, bulk `ids` and `categoryId`, fund-underfunded `categoryIds`, `scheduledItemId` on a transaction link, and a scheduled item's `categoryId` and `accountId`.
+- Two budgets with the same accounts and transactions give the same budget month figures as one alone; adding a transaction to one changes nothing in the other, including Unallocated, balances, payees, payee suggestions, expected rows and matching.
+- The same payee name, category name and `importId` can exist in two budgets.
+- A member with no row gets 404 on every budget route and an empty `GET /budgets`; with a row, 200; after the row is removed, 404 on the next request. An admin gets 200 with no row. The 404 body for "no access", "no such budget" and a malformed id are equal, on a route whose handler takes other ids too, with a body that would bind.
+- Removing admin rights from someone with no rows leaves them seeing nothing on their next request.
+- `PUT /users/{id}/budgets`: adding needs a fresh sign-in, removing does not, an unknown id is 400 and changes nothing, a member is refused.
+- Saving a budget-data entity with no current budget throws; setting the current budget twice to different values throws; a query with no current budget returns nothing; a save with only instance entities and no current budget succeeds.
+- Deleting: wrong name 400, no fresh sign-in refused, a member 403. The deleted budget holds a split, a line item, a transfer, a loan with an offset account and its repayment bill, a tombstone, a valuation and a reconciled row; afterwards no row with its id remains in any of the thirteen tables (read without the filter), and the other budget's rows and figures are unchanged. The last budget can be deleted, after which `GET /budgets` is empty and `POST /budgets` works.
+- Invites: budgets on an invite become access on acceptance; an unknown id is 400; a budget deleted before acceptance is skipped; renewal keeps them.
+- Ingest into budget A's account through budget B's route is 404.
+- Migration (Postgres only, so CI only), two cases. With data: migrate to `SignInButtonIcon`; with plain SQL insert an admin, a member, a disabled member, an account, a category, a payee, a transaction and the weekday setting; migrate up; check every row has the one budget, both members have access and the admin has no row, the weekday moved and the setting row is gone. Never set up: an empty database migrates cleanly and has no budget. Both then read `information_schema` and check `BudgetId` is not null, has a foreign key and has an index on all thirteen tables.
+
+**Tests required (web).** Query keys and storage keys carry the budget id; after a switch nothing from the other budget is shown, including placeholder data; a write uses the budget in the data on screen; a `budget_not_found` 404 clears that budget's cache and leaves the page, while a 404 for a missing account or transaction does neither; the no-budget message and the admin's "Create a budget"; the Budgets list and tick list call the right endpoints; deleting asks for the name and a fresh sign-in.
+
+**Not in this version.** Read-only access, copying a budget, moving accounts between budgets, archiving, per-budget currency, and any credential for ingest other than a signed-in session.
+
+**Work packages.** B1 (server): everything above the web client heading, with the existing tests moved to the prefixed routes. B2 (mock-up, then web): after B1 and after the Board and Runway layouts are merged. B1 is done alone, with nothing else changing `src/Api` at the same time.
+
+### 4.11 Import from YNAB
+
+Brief 8.2, with the owner's decisions of 30 November 2026: the token is pasted for each run and never stored; the import only reads from YNAB; during the parallel-run month YNAB is the master for transactions, so a re-run updates what changed there unless the row was reconciled or edited here; all history comes across, including each month's allocations; a YNAB target that has no equivalent is left without a Needed and listed for the owner. The YNAB API was read on 30 November 2026 (specification 1.92.0); field names below are from it. YNAB calls a budget a *plan* in its API.
+
+**Never from this repository.** No test, script or developer run calls the YNAB API. Tests use a stub (`StubYnab`) with invented data. The first real run is the owner's, on a deployed instance.
+
+**Principle: every amount lands.** Every YNAB transaction on an imported account that is not a tracking account becomes a row, or rows, of the same amount on the same date in that account, so the account's balance equals YNAB's. What the app cannot express as YNAB had it is landed in the smallest valid shape (below) and listed in the report with the reason. Nothing is dropped silently and nothing is guessed. Tracking accounts are the exception: here a tracking account's balance is its valuation, so it receives only the legs of valid transfers.
+
+#### Shape: fetch, plan, apply
+
+1. **Fetch.** Read the plan from YNAB. Nothing is open in the database while this happens.
+2. **Plan.** A pure function, `ImportPlanner.Plan(export, budgetSnapshot, options)`, with no database or HTTP access, turns the export and a snapshot of the budget's current rows into an `ImportPlan`: a typed list of every create, update and delete with its field values, every degraded landing with its reason, and everything left alone with what differs. The export is checked against itself here (below). Most of the importer is tested at this level.
+3. **Preview** returns the report made from the plan, and `planHash`. It writes nothing.
+4. **Apply** fetches and plans again, compares `planHash`, and only if it is the same writes the plan in one database transaction through one service, `ImportWriter`. Any refusal rolls all of it back.
+
+`planHash` is a hash of the canonical change set (each write's entity kind, source id and field values, in a fixed order), the budget id, the plan id, `replaceAllocations` and the importer's version. It leaves out anything that depends on today's date, and no id the app generates ever enters it: a reference to something the plan itself creates is hashed by its source id (a payee by its normalised name), and a reference to something that already exists by its app id. Two plans of the same inputs give the same hash. If YNAB or this budget changed between preview and apply in any way that alters a single written value, the hash differs, nothing is applied, and the new report comes back with 409.
+
+`ImportWriter` is the only code that writes an import. It creates transactions through `IngestService` and changes them through the same checks and apply steps `TransactionWriter` uses, so every write-path rule holds: invalid shapes refused, starting-balance limits, a reconciled other leg respected, both legs of a transfer changed together, `OccurrenceMatcher.MatchAsync` before saving. It may save more than once inside its one transaction; that is this operation's stated exception to "one `SaveChanges`", and the transaction is what makes it all or nothing. If a write is refused despite the plan, everything rolls back and the answer names the source row.
+
+**The plan's reads are held to.** For every row the plan updates or deletes (both legs of a transfer and every split line included) the plan carries the `Revision` it saw in the snapshot. `ImportWriter` writes with that as the row's original value; it never reloads a row and saves it on the strength of an earlier decision. So an edit or a reconcile that commits at any moment after the snapshot, before or after the writer loads the row, makes the import fail with 409 and apply nothing.
+
+**One set of shape rules.** The rules for what a transaction may be (2.4, split lines, income, categories by account kind, transfers) move out of `TransactionWriter.CheckAsync` into one pure function, `TransactionShape.Check(draft, mode, accounts, categories, otherLeg)`, which returns a refusal code or none. `mode` says which caller it is (hand entry of a new row, hand edit, ingest, import), since they differ on when a category may be missing. `CheckAsync` loads what the function needs and calls it; `IngestService` and the planner call the same function. Nothing copies the rules.
+
+**Imported transfers.** `TransactionWriter` gains an internal apply for imported pairs, used only by `ImportWriter`: it sets each leg's own state, memo and import id, and removes a row without writing a tombstone. On a re-run, a plain row that YNAB now has as a transfer keeps its row and import id and gains the link to the other side's row, which is found by its own import id if it already exists here and created with it if not; nothing is ever created without its import id, so no side can be counted twice. A transfer that YNAB now has as a plain row loses the link, and the other side's row is removed, without a tombstone, only when YNAB no longer has it.
+
+**Accounts.** The part of `AccountService` that creates an account (sort order, the payment category through `PaymentCategories.CreateForAsync`, the close rule) is extracted so that `AccountService` and `ImportWriter` call the same code. The planner decides which payment categories will exist, so the in-memory figures below need nothing the writer adds.
+
+#### Ingest
+
+The HTTP ingest contract (4.5) does not change in this version. `IngestService` is the one service behind both the endpoint and the importer. The importer calls an internal method on it with parameters the HTTP body can never carry: category, income flag, split lines, a transfer with each leg's own state and memo, state, approval, "do not apply the payee's last category", and a leg on a tracking account.
+
+- A transfer checks both (account, import id) pairs against existing rows and tombstones before creating anything. If either exists or was deleted here, neither leg is created and the pair is reported as one result.
+- Rows the endpoint creates stay Uncleared and needing approval, as now.
+
+#### Data model
+
+- `Transaction.Revision`: an integer concurrency token, increased by the `SaveChanges` override of 4.10 for every changed transaction. Two writers changing or deleting the same row at once: the second fails and is answered 409 "try again", whoever they are. This is what stops an import overwriting a row that was reconciled or edited while it ran.
+- `Transaction.ImportHash?`: a hash of the row's own fields as the importer last wrote them (date, amount, payee, category, income flag, memo, state, transfer account, split lines). A row is "untouched here" when its current fields still hash to this value. Links made by `OccurrenceMatcher` are not part of it.
+- `Account.ExternalId?`, `CategoryGroup.ExternalId?`, `Category.ExternalId?`: the source's id, unique together with `BudgetId` when set.
+- `Budget.ImportSource?` (`ynab`) and `Budget.ImportSourceId?` (the plan id), set by the first import.
+
+#### Endpoints
+
+All under `/api/budgets/{budgetId}/import/ynab`, admin only, all POST so the token is only ever in a request body.
+
+| Path | Body | Returns |
+|---|---|---|
+| `/plans` | `{ token }` | `[{ id, name, firstMonth, lastMonth }]` |
+| `/preview` | `{ token, planId, replaceAllocations? }` | the report, with `planHash` |
+| `/apply` | `{ token, planId, planHash, replaceAllocations? }` | the report as applied |
+
+- **No fresh sign-in.** The import sends nothing out and makes no write an admin session cannot already make.
+- **The token** is trimmed and must match `[A-Za-z0-9_-]{1,200}`; anything else is a 400 with a fixed message that does not repeat it. It is used for that call's requests and then discarded. It is never written to the database, a file, a log, a cookie, a response or an error message, and never placed in a URL. These three endpoints catch every exception, logging only its type, so nothing unhandled reaches the host's logger. An `ApiProblem` (the target refused, a stale hash, a plan stopped on a named row) is answered as itself; a `DbUpdateException`, concurrency clashes included, is answered as the existing 409 saying to try again; anything else is a 500 with "The import could not be completed.", which is a different message from the ones for YNAB being unreachable.
+- **Outbound requests** go only to the fixed address `https://api.ynab.com/v1`, by GET, on a plain `HttpClient` made through `YnabHttpHandlerFactory` (tests swap in the stub through it) with no logging handlers; the token is set on each request, not as a default header. The address cannot be set by a request or a setting. Redirects are not followed. Timeout 60 seconds. The body is read as a stream with a limit of 50 MB counted after decompression and a JSON depth limit of 32; over either is refused.
+- **The plan id** must have the shape of a UUID, must be one of the ids `GET /plans` returns for this token (read on every preview and apply), and the plan that comes back must carry the same id. Aliases such as `last-used` are refused. The stored `ImportSourceId` is always the id from the response.
+- A run reads two things from YNAB: `GET /plans` and `GET /plans/{id}`, the whole plan. Its flat `transactions` and `subtransactions` are joined by `transaction_id`.
+- A 401 from YNAB is "YNAB did not accept that token."; a 429 is "YNAB's hourly limit has been reached. Try again later."; anything else is "YNAB could not be reached." None repeats the provider's body.
+- **Target.** The budget must be empty (no accounts, categories or transactions), or have `ImportSource = ynab` and the same `ImportSourceId`. Anything else is a 409. The check is made again inside the apply transaction.
+- **One import at a time in the instance**, held by an in-memory lock that is always released when the request ends, however it ends. A second request meanwhile is a 409. The lock assumes one running container, which is how the app is deployed.
+
+#### Checking the export before anything is written
+
+Everything from YNAB is untrusted. Any of these stops the import with a plain message, at the plan stage:
+
+- A plan whose `currency_format.decimal_digits` is not 2, or any amount not divisible by 10 milliunits. Cents = milliunits / 10.
+- Any amount, allocation, target amount or balance beyond 1,000,000,000,000 cents either way (the engine's arithmetic is checked, so one extreme value would break every calculation).
+- A date outside the bounds of 4.9.
+- An id that does not match `[A-Za-z0-9_-]{1,100}`, or the same id twice within a kind.
+- **Completeness:** for every account in the export, the sum of its transactions (the parent rows only, never subtransactions) must equal the account's `balance`. A difference means the export is incomplete, and it is judged on the export alone, so nothing done in this app can cause it.
+- On a re-run, an export containing fewer than half of the import ids already in the budget: it is not the same plan.
+
+Names and memos longer than the app's field limits are cut and listed. Deleted entities are ignored.
+
+#### What is brought across
+
+- **Accounts.** `checking`, `savings`, `cash` become Cash; `creditCard`, `lineOfCredit` become Credit; `mortgage`, `autoLoan`, `studentLoan`, `personalLoan`, `medicalDebt`, `otherDebt` become Loan; `otherAsset`, `otherLiability`, and any account with `on_budget` false that is not one of the loan kinds, become Tracking. `ImportWriter` creates accounts itself. A loan is created with no terms (YNAB's debt fields are undocumented); the report says to enter its rate and repayment. A tracking account is created with the kind `Other`, a new kind added to the three in section 3 and offered in the account dialog, and gets one valuation: YNAB's `balance` as at the day of the import. A closed account is imported and then closed if its balance is zero; otherwise left open and listed.
+- **Starting balance.** An account's earliest transaction whose payee is named "Starting Balance" becomes the account's starting-balance row, with import id `ynab:{id}`, and never carries a category or the income flag whatever YNAB had on it. If there is none the account has no starting-balance row.
+- **Groups and categories.** Each group and category that is not `internal` is created with its name, order and `hidden`. Internal categories are mapped, not created: the inflow category means the income flag; the uncategorised one means no category. A card's payment category in YNAB is the category in an internal group whose name equals exactly one Credit account's name; it maps to that card's own system payment category. A loan's is matched the same way. A category id that transactions use but the plan does not list becomes a hidden category "Removed category 1", "2" and so on in a hidden group "Removed in YNAB", with the missing id as its `ExternalId` so a re-run finds it again. An internal category that fits none of these stops the plan with its name.
+- **Needed, from YNAB's target fields.** Only these are set, and only when the category is created: `goal_type` `NEED` with `goal_cadence` 1 and `goal_cadence_frequency` 1 becomes monthly; `NEED` with cadence 2 and frequency 1 becomes weekly; `MF` becomes monthly, set aside. The amount is `goal_target`. For `NEED`, `goal_needs_whole_amount` true is set aside and false is top up. Every other target sets nothing and is listed with its amount and date. Categories start at Important.
+- **Payees.** Created by name as transactions need them. Transfer payees are not created. The payee's last category is never applied to an imported row.
+- **Allocations.** Each month's `budgeted` for each mapped category becomes that month's allocation. These are history and are written without the "only money you have" check; the report lists months where Unallocated ends below zero.
+- **State.** A row YNAB has not approved is Uncleared and needing approval, whatever its `cleared` value: here, a row waiting for approval is always Uncleared. An approved row takes the state of the same name (`uncleared`, `cleared`, `reconciled`), provided it has a category in the sense of section 3; if it has none it is Uncleared, needing approval, and listed.
+- **Transactions.** Import id `ynab:{id}`. A split becomes a split with one line per subtransaction. A transfer is one pair: each leg has its own side's import id, state and memo, and the category sits on the cash leg only.
+- **The smallest valid shape.** The planner runs the same shape rules the write path runs. When they refuse a row as YNAB had it, the row lands instead as a plain row: same account, date, amount, payee and memo; no category, no split, no transfer link; Uncleared and needing approval; listed with the rule that refused it. For a transfer, each side lands as its own plain row in its own account (a side on a tracking account is not landed). This covers, among others: income on a card or a loan; a split with an income line, an uncategorised line or lines that do not add up; a split with a transfer line, and the other account's side of that line; a transfer between a card and a loan or tracking account; a transfer whose two sides do not agree (other id, account, opposite amount); a transfer whose other account is not in the export; a row whose category has line items here. A transfer between two tracking accounts is not landed at all.
+- **Reconciled.** When an account is created, if any of its rows landed Reconciled it gets one `Reconciliation` at `last_reconciled_at` for the sum of them.
+- **Not brought across:** flags, scheduled transactions (listed in the report as possible bills and pays), payee locations, notes, money movements.
+
+#### Running it again
+
+Matching is by `ExternalId` for accounts, groups and categories, and by import id for transactions. A re-run that follows a successful one with nothing changed plans no writes at all.
+
+- **Accounts.** A new one is created. One that YNAB has closed, changed in kind, deleted or left out of the export is not changed here and is listed; no row in it is deleted. One that is closed here: its new and changed rows are skipped and listed, and the other side of a transfer with it lands as a plain row.
+- **Groups and categories.** A new one is created. A rename, move, hide or delete in YNAB changes nothing here. One the owner deleted here is created again only if a new or changed row or allocation needs it. Needed is never changed.
+- **Valuations and reconciliation rows** are made only when an account is created, never on a re-run.
+- **Transactions.** A new one is created. One that changed in YNAB is updated to match if it is untouched here (`ImportHash`) and not Reconciled here; for a transfer, only if that is true of both legs. A row or pair edited here or Reconciled here is left alone and listed with what differs. A row moving to reconciled in YNAB is an ordinary update.
+- **Gone from YNAB.** A row is deleted here only if it is untouched and not Reconciled, its account is in the export, and the export has at least one transaction. No tombstone is written for it (a tombstone records a person's delete; AGENTS.md). The report counts these before anything is applied.
+- A row the owner deleted here has a tombstone and never returns.
+- **Allocations** are not touched unless `replaceAllocations` is true, which replaces every month's allocations for mapped categories with YNAB's. Allocations carry no concurrency token: an allocation typed in at the same instant as such a run may be overwritten, which is accepted because the owner has just asked for exactly that replacement.
+
+#### The report
+
+The app's own words throughout: it never shows YNAB's field codes or product terms. A target is described in plain words ("a monthly amount", "a balance to reach by a date").
+
+- Counts created, updated, deleted and left alone for each kind, and every listed item above with its reason.
+- **Balances:** for every imported account that is not tracking, the balance here after the plan against YNAB's `balance`. On the first import they must be equal; a difference stops it. On a re-run a difference is shown with its causes: rows edited, reconciled, deleted or added here, rows skipped because their account is closed here, and pairs not created because one side already existed or was deleted here.
+- **Available:** for the current month, each category's Available against YNAB's `balance`, worked out by running the engine on the snapshot with the plan applied, in memory. Differences are shown for information; the two apps treat cards and overspending differently. The projection is built from the plan alone. If the engine throws on it, the planner is at fault and the preview says the import cannot be planned, with the exception's type logged.
+
+#### Web client
+
+Settings, Budget section, admin only, on a budget's row: "Import from YNAB" opens a dialog in three steps: paste the token and choose the plan; read the preview; apply. A re-run starts at the preview with the plan already known. The token field is a password field with `autocomplete="off"` and `spellcheck="false"`. The token lives only in that field: it is passed straight to the request function, never put in a query key, cached mutation state or browser storage, and the field is emptied when the dialog closes, after Apply, and on any error that is not a retry.
+
+#### To confirm at the first real run
+
+These are undocumented and the preview is built to expose each: whether the plan export holds all history and leaves out pending rows (the completeness check); how card payment categories and "Starting Balance" are identified (matched by name; an unmatched internal category stops the plan); whether ids are stable between runs (the half-the-ids rule stops a re-run if they are not); whether YNAB's plan ids always have the shape of a UUID (if not, the plan list is empty of usable plans and says so).
+
+#### Tests required
+
+Planner, pure, with invented exports:
+
+- Each account kind. Milliunits that are not whole cents, an extreme amount, a bad id, a duplicate id and a bad date each stop the plan. An export whose transactions do not add up to an account's balance stops the plan.
+- State: not approved and cleared lands Uncleared and needing approval; approved, cleared and uncategorised lands Uncleared and listed; approved and reconciled with a category lands Reconciled.
+- A transfer as one pair with each leg's own state and memo; card to card; cash to loan with a category; card to loan as two plain rows; a transfer with a tracking account from each side; tracking to tracking not landed; sides that disagree as plain rows.
+- A split; a split with an income line, an uncategorised line, lines that do not add up, and a transfer line, each landed as a plain row and listed.
+- Income on a card and on a loan. A starting balance that YNAB had as income lands with neither category nor income flag, and plans no change on a re-run.
+- Each target mapping and each unmapped target listed, with no YNAB code or term anywhere in the report text.
+- A removed category, found again on a re-run. Card and loan payment categories matched one to one; an ambiguous or unmatched internal category stops the plan.
+- `planHash` changes when one amount, one allocation, one local edit or the `replaceAllocations` option changes, does not change with the date, and is the same for two plans of the same inputs on a first import.
+- Every row shape the planner can produce, as YNAB had it or degraded, is accepted by `TransactionShape.Check` in import mode; and the hand-entry, hand-edit and ingest tests that existed before the rules moved still pass unchanged.
+
+Through the API with `StubYnab`:
+
+- Preview writes nothing: the full contents of every table are equal before and after, on a first import and on a re-run that plans updates and deletes.
+- Apply with a stale `planHash` applies nothing and returns 409 with the new report. A changed amount in YNAB between preview and apply does this.
+- All or nothing when a late write is refused. A second apply after a successful one creates nothing, valuations and reconciliation rows included.
+- A non-empty budget and a different plan refused; a plan id that is an alias, not in the list, or not the id that comes back, refused; a member refused; another budget untouched.
+- The importer racing a reconcile, and racing a memo edit, of a row it plans to update, interleaved by hand at two points: after the snapshot but before the writer loads the row, and after the load but before the save. Each time the import fails with 409, applies nothing, and the row is as the other writer left it.
+- A second import while one runs is 409; an aborted request frees the lock.
+- Re-run: an edited-here row left and listed; a Reconciled-here row left; a transfer with one edited leg left; a gone row deleted only when untouched, with no tombstone; a tombstoned row not returning; a re-run after a local delete, a local amount edit and a reconcile with a balancing row still runs, with the balance difference explained; an account missing from the export loses nothing; an empty export deletes nothing; fewer than half the ids refused; allocations untouched without the flag and replaced with it; a category deleted here returns only when needed; an account closed here; a plain row that becomes a transfer, including after its closed account is reopened, with each account's balance right and nothing counted twice; a transfer that becomes a plain row, with no tombstone written.
+- A loan imported with no terms: the accounts list, its register and the budget month all load, and its terms can then be entered. An imported tracking account can be renamed and its kind changed.
+- The token: with logging captured at Trace for every category, the token's value appears in no log line, no response body and no database table, across success, a malformed token, a token with spaces, 401, 429, timeout, malformed JSON, an oversized body and an exception thrown inside the importer. A malformed token is refused before any request is made.
+- The request goes to the fixed address whatever `planId` is sent; a redirect is not followed and the token is not sent on.
+- Ingest: the HTTP contract is unchanged; a transfer whose other side already exists or was deleted here creates neither leg.
+- Concurrency in general: two edits of one transaction interleaved by hand, the second is 409.
+
 ## 5. Web client
 
 `src/web`: React 18, TypeScript strict, Vite, React Router, TanStack Query. No component library. Headless primitives are allowed for accessibility (dialog, popover, combobox). Styling is plain CSS with custom properties.
@@ -529,7 +776,7 @@ One image: the API serving the built web client from `wwwroot`. It listens on 80
 
 ## 8. Not in this pass
 
-YNAB import, bank file import, the Runway and Board layouts in the real client, undo and redo, the loan page, bank links, native apps.
+Bank file import, undo and redo, the loan page, bank links, native apps. (The Runway and Board layouts, several budgets (4.10) and the YNAB import (4.11) were added after the first pass.)
 
 ## 9. Work packages
 

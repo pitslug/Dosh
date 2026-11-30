@@ -1,7 +1,9 @@
 using System.Security.Cryptography;
 using System.Text;
 using Budgeting.Api.Data;
+using Budgeting.Api.Budgets;
 using Microsoft.EntityFrameworkCore;
+using BudgetRow = Budgeting.Api.Budgets.Budget;
 
 namespace Budgeting.Api.Auth;
 
@@ -17,6 +19,9 @@ public enum InviteOutcome
 
     /// <summary><c>Join</c>: the identity already belongs to a user. The invite was not consumed.</summary>
     LinkInUse,
+
+    /// <summary>A budget on the invite was deleted in the instant before the save. Nothing was saved; the invite is still there.</summary>
+    TryAgain,
 }
 
 public sealed record InviteAccountResult(User? User, InviteOutcome Outcome);
@@ -126,8 +131,11 @@ public sealed class InviteService(AppDbContext db, TimeProvider time, ILogger<In
             LastSignedInAt = now,
         };
         user.SetUsername(username);
+        // The invite's budgets that still exist become the new user's (docs/SPEC.md 4.10); a deleted budget took its row with it.
+        var budgetIds = await BudgetIdsOfAsync(db, invite.Id, ct);
         db.Remove(invite);
         db.Add(user);
+        db.AddRange(budgetIds.Select(budgetId => new BudgetAccess { UserId = user.Id, BudgetId = budgetId }));
         try
         {
             await db.SaveChangesAsync(ct);
@@ -142,12 +150,18 @@ public sealed class InviteService(AppDbContext db, TimeProvider time, ILogger<In
             db.ChangeTracker.Clear();
             if (await UsernameTakenAsync(username, ct)) return new(null, InviteOutcome.UsernameTaken);
             if (identity is not null && await IdentityHeldAsync(identity, ct)) return new(null, InviteOutcome.LinkInUse);
+            if (budgetIds.Count > 0 && await db.Set<BudgetRow>().CountAsync(b => budgetIds.Contains(b.Id), ct) != budgetIds.Count)
+                return new(null, InviteOutcome.TryAgain);
             logger.LogError("Accepting an invite failed ({FailureType}).", ex.GetType().Name);
             throw;
         }
         logger.LogInformation("An invite was accepted; user {UserId} was created.", user.Id);
         return new(user, InviteOutcome.Created);
     }
+
+    /// <summary>The budgets an invite gives, in id order.</summary>
+    public static async Task<List<Guid>> BudgetIdsOfAsync(AppDbContext db, Guid inviteId, CancellationToken ct) =>
+        (await db.Set<InviteBudget>().Where(b => b.InviteId == inviteId).Select(b => b.BudgetId).ToListAsync(ct)).Order().ToList();
 
     private Task<bool> IdentityHeldAsync(OidcIdentity identity, CancellationToken ct) =>
         db.Set<User>().AnyAsync(u => u.OidcIssuer == identity.Issuer && u.OidcSubject == identity.Subject, ct);
