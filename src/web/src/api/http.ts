@@ -76,7 +76,7 @@ export function createHttpApi(options: HttpOptions = {}): Api {
       }
       const fresh = res.status === 403 && (problem?.freshSignIn === 'password' || problem?.freshSignIn === 'oidc') ? problem.freshSignIn : null;
       const code = typeof problem?.code === 'string' ? problem.code : null;
-      const error = new ApiError(res.status, problemMessage(res.status, problem), fresh, code);
+      const error = new ApiError(res.status, problemMessage(res.status, problem), fresh, code, problem);
       if (budgetId !== undefined && res.status === 404 && code === BUDGET_NOT_FOUND) options.onBudgetNotFound?.(budgetId);
       throw error;
     }
@@ -148,6 +148,10 @@ export function createHttpApi(options: HttpOptions = {}): Api {
 
       getSettings: () => get('/settings'),
       updateSettings: (body) => put('/settings', body),
+
+      ynabPlans: (token) => post('/import/ynab/plans', { token }),
+      ynabPreview: (body) => post('/import/ynab/preview', body),
+      ynabApply: (body) => post('/import/ynab/apply', body),
     };
     bound.set(budgetId, made);
     return made;

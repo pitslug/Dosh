@@ -1,0 +1,143 @@
+// The invented server's answers to the three import calls (SPEC 4.11). Nothing here talks to YNAB or any other service:
+// every plan, row and figure is invented. The fixture applies nothing to the budget's own data; it only answers.
+//
+// The token typed into the dialog picks what the invented server answers, so each state can be seen in
+// `npm run dev:fixtures` (Budget settings, Import from YNAB). Every one is obviously fake:
+//
+//   fake-token-first        a first import with a rich report (also any other well-formed token)
+//   fake-token-rerun        a run on a budget brought in before: updates, deletions and rows left alone, and the
+//                           "Also replace allocations" tick box
+//   fake-token-stop         an export that cannot be imported: a plain reason and nothing to apply
+//   fake-token-changed      the first Apply finds the plan changed since the preview (409 plan-changed, new report)
+//   fake-token-refused      a token YNAB does not accept (400)
+//   fake-token-unreachable  YNAB cannot be reached (502)
+//   fake-token-limit        YNAB's hourly limit (503)
+//   anything with a space   not a token at all (400)
+import { ApiError } from '../api';
+import type { ImportApplyRequest, ImportKindCounts, ImportPlanChoice, ImportPreviewRequest, ImportReport, ImportReportItem } from '../types';
+
+export const FIXTURE_YNAB_TOKENS = {
+  first: 'fake-token-first',
+  rerun: 'fake-token-rerun',
+  stop: 'fake-token-stop',
+  changed: 'fake-token-changed',
+  refused: 'fake-token-refused',
+  unreachable: 'fake-token-unreachable',
+  limit: 'fake-token-limit',
+} as const;
+
+/** The first invented plan, the one the fixture reports describe. */
+export const FIXTURE_YNAB_PLAN_NAME = 'Pinecone Lane household';
+
+// The server's fixed words (src/Api/Import), repeated so the fixture answers as it does.
+const BAD_TOKEN = 'That is not a YNAB personal access token. Paste the token exactly as YNAB shows it.';
+const REFUSED = 'YNAB did not accept that token.';
+const UNREACHABLE = 'YNAB could not be reached.';
+const LIMIT = "YNAB's hourly limit has been reached. Try again later.";
+const NOT_ADMIN = 'Only an admin can import.';
+const NOT_LISTED = 'That budget is not one this token can read in YNAB.';
+const BAD_PLAN = 'Choose one of your budgets in YNAB from the list.';
+const HASH_REQUIRED = 'Preview the import first: planHash is required.';
+const PLAN_CHANGED = 'YNAB or this budget changed since the preview. Nothing was imported; read the new preview and apply again.';
+const STOPPED = 'Everyday: its transactions add up to $1,204.50 but YNAB gives its balance as $1,254.50, so the export looks incomplete.';
+
+const PLANS: ImportPlanChoice[] = [
+  { id: '00000000-0000-4000-8000-00000000f001', name: FIXTURE_YNAB_PLAN_NAME, firstMonth: '2024-07-01', lastMonth: '2026-12-01' },
+  { id: '00000000-0000-4000-8000-00000000f002', name: 'Old flat share', firstMonth: '2021-02-01', lastMonth: '2023-11-01' },
+];
+
+const k = (created: number, updated = 0, deleted = 0, leftAlone = 0): ImportKindCounts => ({ created, updated, deleted, leftAlone });
+
+function firstReport(): ImportReport {
+  const items: ImportReportItem[] = [
+    { code: 'approved-without-category', text: 'The transaction of -$42.00 on 2026-11-03 at Corner Bakery has no category, so it waits for one here, uncleared.' },
+    { code: 'rule-IncomeOnCredit', text: 'The transaction of $15.00 on 2026-10-21 in Everyday Visa was brought across as a plain row with no category, waiting for approval: income cannot be recorded on a credit card.' },
+    { code: 'split-income-line', text: 'The split of -$120.00 on 2026-09-12 at Market Hall was brought across as a plain row with no category, waiting for approval: one of its lines is income, which a split cannot hold here.' },
+    { code: 'transfer-sides-disagree', text: 'The transfer of -$500.00 on 2026-08-01 in Everyday was brought across as a plain row with no category, waiting for approval: the two sides of this transfer do not agree.' },
+    { code: 'needed-not-brought', text: 'Holiday had a balance to reach by a date ($3,000.00 by 2027-06-01) in YNAB. Nothing here matches it, so it has no Needed; set one by hand.' },
+    { code: 'needed-not-brought', text: 'Gifts had a yearly amount ($600.00) in YNAB. Nothing here matches it, so it has no Needed; set one by hand.' },
+    { code: 'possible-bill-or-pay', text: 'Harbour Energy: -$310.00 every 3 months, next 2027-01-14. It was not brought across; add it as a bill or pay if you want.' },
+    { code: 'possible-bill-or-pay', text: 'Pay from Riverbend Joinery: $2,450.00 every 2 weeks, next 2026-12-18. It was not brought across; add it as a bill or pay if you want.' },
+    { code: 'loan-without-terms', text: 'Car loan was brought across as a loan with no terms. Enter its rate and repayment.' },
+    { code: 'account-left-open', text: 'Old savings is closed in YNAB but its balance is $12.40, so it was left open.' },
+    { code: 'unallocated-below-zero', text: 'In 2025-03, more was allocated than there was money: Unallocated ends at -$85.00.' },
+    { code: 'name-cut', text: 'The payee A very long payee name from a card statement that… was longer than 100 characters and was cut short.' },
+  ];
+  for (let n = 1; n <= 8; n++)
+    items.push({ code: 'rule-SplitLinesDoNotAddUp', text: `The split of -$${20 + n}.00 on 2026-0${n}-15 at Variety Corner was brought across as a plain row with no category, waiting for approval: the split lines must add up to the amount.` });
+  return {
+    planHash: '', firstImport: true, applied: false,
+    counts: { accounts: k(6), categoryGroups: k(5), categories: k(31), transactions: k(1284), allocations: k(612) },
+    items,
+    balances: [
+      { account: 'Everyday', hereCents: 120450, sourceCents: 120450, causes: [] },
+      { account: 'Everyday Visa', hereCents: -41250, sourceCents: -41250, causes: [] },
+    ],
+    available: [
+      { category: 'Everyday Visa payment', hereCents: 41250, sourceCents: 39800 },
+      { category: 'Car rego', hereCents: -2000, sourceCents: 0 },
+    ],
+  };
+}
+
+function rerunReport(): ImportReport {
+  return {
+    planHash: '', firstImport: false, applied: false,
+    counts: { accounts: k(0, 0, 0, 1), categoryGroups: k(0), categories: k(1), transactions: k(14, 3, 2, 2), allocations: k(0) },
+    items: [
+      { code: 'left-edited-here', text: 'The transaction of -$60.00 on 2026-11-28 in Everyday was left as it is: it was changed here. YNAB differs in: memo, category.' },
+      { code: 'left-reconciled-here', text: 'The transaction of -$12.50 on 2026-11-02 in Everyday was left as it is: it is reconciled here. YNAB differs in: amount.' },
+      { code: 'account-not-in-export', text: 'Old savings is not in the export (deleted or left out in YNAB). Nothing in it was changed.' },
+      { code: 'category-not-created', text: 'Pet insurance is not here. Nothing brought across uses it, so it was not created.' },
+    ],
+    balances: [
+      { account: 'Everyday', hereCents: 184520, sourceCents: 190520, causes: ['1 transaction changed here', '1 transaction reconciled here'] },
+      { account: 'Everyday Visa', hereCents: -38000, sourceCents: -38000, causes: [] },
+    ],
+    available: [{ category: 'Groceries', hereCents: 18400, sourceCents: 24400 }],
+  };
+}
+
+/** One budget's invented import server. `isAdmin` is asked on every call, as the server's admin filter does. */
+export function fixtureYnabImport(isAdmin: () => boolean) {
+  // How far YNAB has "moved on" since a preview: the changed token moves it once, on the first Apply.
+  let drift = 0;
+  let drifted = false;
+
+  const check = (token: string) => {
+    if (!isAdmin()) throw new ApiError(403, NOT_ADMIN);
+    const t = token.trim();
+    if (!/^[A-Za-z0-9_-]{1,200}$/.test(t)) throw new ApiError(400, BAD_TOKEN);
+    if (t === FIXTURE_YNAB_TOKENS.refused) throw new ApiError(400, REFUSED);
+    if (t === FIXTURE_YNAB_TOKENS.unreachable) throw new ApiError(502, UNREACHABLE);
+    if (t === FIXTURE_YNAB_TOKENS.limit) throw new ApiError(503, LIMIT);
+    return t;
+  };
+
+  const plan = (body: ImportPreviewRequest): ImportReport => {
+    const token = check(body.token);
+    if (!/^[0-9a-f-]{36}$/.test(body.planId ?? '')) throw new ApiError(400, BAD_PLAN);
+    if (!PLANS.some((p) => p.id === body.planId)) throw new ApiError(400, NOT_LISTED);
+    if (token === FIXTURE_YNAB_TOKENS.stop) throw new ApiError(409, STOPPED, null, 'import-stopped');
+    const rerun = token === FIXTURE_YNAB_TOKENS.rerun;
+    const report = rerun ? rerunReport() : firstReport();
+    const replace = body.replaceAllocations === true;
+    if (replace && rerun) report.counts.allocations = k(612, 0, 4);
+    if (drift > 0) report.counts.transactions.created += 2 * drift;
+    report.planHash = `fx-${rerun ? 'rerun' : 'first'}-${replace ? 'replace' : 'keep'}-${drift}`;
+    return report;
+  };
+
+  return {
+    plans: (token: string): ImportPlanChoice[] => { check(token); return PLANS; },
+    preview: (body: ImportPreviewRequest): ImportReport => plan(body),
+    apply: (body: ImportApplyRequest): ImportReport => {
+      check(body.token);
+      if (!body.planHash?.trim()) throw new ApiError(400, HASH_REQUIRED);
+      if (body.token.trim() === FIXTURE_YNAB_TOKENS.changed && !drifted) { drifted = true; drift++; }
+      const now = plan(body);
+      if (now.planHash !== body.planHash.trim()) throw new ApiError(409, PLAN_CHANGED, null, 'plan-changed', { detail: PLAN_CHANGED, code: 'plan-changed', report: now });
+      return { ...now, applied: true };
+    },
+  };
+}

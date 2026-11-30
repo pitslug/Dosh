@@ -44,7 +44,6 @@ tr.row:focus-visible { outline: 3px solid var(--mode); outline-offset: -3px; }
 .fundnote { display: block; max-width: 34ch; margin-top: 4px; }
 
 /* Plain dialogs for categories, needs and pay, built on the add-account dialog. Settings rules that the dialogs share (.check, .inline, .warnbox, .btn.sm) come from the mock-up stylesheet. */
-.dialog.wide { width: min(760px, 100%); }
 .dialog h3 { font: 700 16px var(--display); margin: 0; }
 .err { margin: 0; background: var(--over-bg); color: var(--over); padding: 8px 10px; border-radius: 8px; font-size: 14px; }
 .modes { border: 1px solid var(--line); border-radius: 8px; padding: 8px 12px 10px; margin: 0; display: grid; gap: 8px; }

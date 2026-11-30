@@ -85,6 +85,20 @@ export const LOAN_FREQUENCY_LABEL = { weekly: 'Weekly', fortnightly: 'Fortnightl
 
 export const COMING_LATER = 'Coming in a later version';
 
+/**
+ * Import from YNAB (SPEC 4.11): the headings the report's listed items are grouped under, in the order shown, and which
+ * item codes each takes. The words of each item are the server's. A code no group names goes under the last.
+ */
+export const IMPORT_ITEM_GROUPS: readonly { title: string; takes: (code: string) => boolean }[] = [
+  { title: 'Brought across without a category', takes: (c) => c === 'approved-without-category' || /^(rule|split|transfer)-/.test(c) },
+  { title: 'Left as they are here', takes: (c) => /^(left|gone|skipped|other-side)-/.test(c) },
+  { title: 'Targets not brought across', takes: (c) => c === 'needed-not-brought' },
+  { title: 'Possible bills and pays', takes: (c) => c === 'possible-bill-or-pay' },
+  { title: 'Accounts to check', takes: (c) => /^(account|tracking|row-account)-/.test(c) || c === 'loan-without-terms' },
+  { title: 'Categories and allocations', takes: (c) => c === 'category-not-created' || c === 'allocation-on-category-with-items' || c === 'unallocated-below-zero' },
+  { title: 'Other things to know', takes: () => true },
+];
+
 /** "If money is short": the priority choices, the list marker (important shows none) and the explain panel's line. */
 export const PRIORITY_OPTION = { critical: 'Critical: fund this first', important: 'Important', flexible: 'Flexible: fund this last' } as const;
 export const PRIORITY_MARK = { critical: 'critical', important: '', flexible: 'flexible' } as const;

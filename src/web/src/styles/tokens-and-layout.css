@@ -542,3 +542,39 @@ tr.group .twist { margin-left: -4px; }
 .setting .namerow input { flex: 1; min-width: 140px; }
 .setting .shown { font: 700 18px var(--display); overflow-wrap: anywhere; }
 .bcard > header .btn { text-decoration: none; }
+
+/* Import from YNAB (SPEC 4.11), on Budget settings: a wide dialog in three steps. The token, the budget to bring in,
+   the preview (counts, the two checks, the listed items in groups), then the result. */
+.dialog.wide { width: min(760px, 100%); }
+.isteps { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 6px 18px; font-size: 13.5px; color: var(--muted); }
+.isteps li { display: flex; align-items: center; gap: 6px; }
+.isteps .snum { width: 22px; height: 22px; font-size: 12px; }
+.isteps li[aria-current="step"] { color: var(--ink); font-weight: 600; }
+.isteps li[aria-current="step"] .snum { border-color: var(--now); color: var(--now); }
+.isteps li.done .snum { background: var(--ok); border-color: var(--ok); color: #fff; }
+.plans { border: 0; margin: 0; padding: 0; display: grid; gap: 6px; min-width: 0; }
+.plans legend { color: var(--muted); font-size: 13px; padding: 0; margin-bottom: 4px; }
+.plans label { display: flex; gap: 10px; align-items: flex-start; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; cursor: pointer; overflow-wrap: anywhere; }
+.plans label:has(input:checked) { border-color: var(--now); box-shadow: 0 0 0 1px var(--now); }
+.plans input { margin-top: 3px; accent-color: var(--ink); flex: none; }
+.plans small { display: block; color: var(--muted); }
+.ipart { display: grid; gap: 8px; }
+.ipart h3 { font: 700 16px var(--display); margin: 0; }
+.icounts { width: 100%; border-collapse: collapse; font-size: 14px; font-variant-numeric: tabular-nums; }
+.icounts th, .icounts td { padding: 5px 8px; border-bottom: 1px solid var(--line); text-align: right; }
+.icounts th:first-child, .icounts td:first-child { text-align: left; }
+.icounts thead th { color: var(--muted); font-weight: 500; font-size: 13px; }
+.icounts td.zero { color: var(--muted); }
+.icounts tr:last-child th { border-bottom: 0; }
+.ilines { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; font-size: 14px; }
+.ilines li { display: flex; flex-wrap: wrap; gap: 2px 12px; justify-content: space-between; }
+.ilines li > span:last-child { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.ilines small { flex-basis: 100%; color: var(--muted); font-size: 13px; }
+details.igroup { border: 1px solid var(--line); border-radius: 8px; }
+details.igroup summary { padding: 8px 12px; cursor: pointer; font-weight: 600; font-size: 14px; }
+details.igroup summary .count { color: var(--muted); font-weight: 500; margin-left: 6px; }
+details.igroup[open] summary { border-bottom: 1px solid var(--line); }
+details.igroup ul { margin: 0; padding: 8px 12px 10px 30px; display: grid; gap: 6px; font-size: 14px; overflow-wrap: anywhere; }
+@media (max-width: 760px) {
+  .icounts th, .icounts td { padding: 5px 3px; font-size: 13px; }
+}
