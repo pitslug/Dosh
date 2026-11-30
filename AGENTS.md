@@ -131,4 +131,9 @@ Copied from `docs/BRIEF.md` section 12. If the two differ, the brief wins and th
 - Outside `Budgeting.Api.Budgets`, refer to the `Budget` entity through an alias; plain `Budget` resolves to the `Budgeting.Api.Budget` namespace.
 - Every query key the budget page reads starts with `keys.budgetAll`, so one budget refresh refreshes them all. On phone-width screens the budget page shows the Board through `effectiveLayout` without changing the stored choice.
 - To try a worktree's web changes in the browser, run its own dev server from the worktree's `src/web`; the `.claude/launch.json` entries run from the main checkout.
+- Web: budget-data reads use the budget in the route (`useBudgetId()`); writes use `api.forBudget(x.budgetId)` where `x` is the server data on screen, and a dialog is passed `budgetId` from the data that opened it.
+- Web: every budget-data query key starts `['b', budgetId]`, built by the `keys.*(budgetId, ...)` helpers; placeholder data uses `sameBudgetPlaceholder(budgetId)`. Budget pages are reached only through `budgetPath` and `accountPath`, and `last-budget` only through `lastBudget`, `rememberBudget` and `forgetBudget` (`src/web/src/budgets/paths.ts`).
+- Web: a `budget_not_found` 404 is reported only by the API client and handled only by `useBudgetGone`, once per budget per page address; a page never handles it itself.
+- Web: when the signed-in person's own admin rights or own budgets change, call `useOwnBudgetsChanged()`, so nothing they can no longer see stays cached or listed.
+- Web: a test that something was forgotten as `last-budget` must end where nothing opens a budget afterwards, because opening any budget writes the key again.
 - Follow-ups file: `TODO.md`; closed items file: None; history file: None
