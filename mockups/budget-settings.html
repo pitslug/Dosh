@@ -70,9 +70,13 @@ function paySection() {
 /* ---------- Import from YNAB (SPEC 4.11), administrators only ----------
    Mock only: the token picks what the invented server answers. fake-token-first (or any other token) is a first import,
    fake-token-rerun a run on a budget brought in before, fake-token-stop an export that cannot be imported,
-   fake-token-changed a preview that goes stale before Apply, fake-token-refused a token the source does not accept.
+   fake-token-changed a preview that goes stale before Apply, fake-token-refused a token the source does not accept,
+   fake-token-no-answer an Apply that gets no answer, fake-token-other-account a token that cannot read the budget this
+   one came from. The mock-only switch "Imported from YNAB before" stands for the server saying which YNAB budget this
+   budget came from: the dialog then goes straight from the token to the preview of that budget.
    The token is read from its field when a button is pressed and is kept nowhere else. */
-const I = { open: false, step: 1, plans: null, planId: null, report: null, replace: false, stop: null, problem: '', notice: '', busy: false, staleOnce: false };
+const I = { open: false, step: 1, plans: null, planId: null, report: null, replace: false, stop: null, problem: '', notice: '', busy: false, staleOnce: false, lost: false };
+let MOCK_SOURCE = null;   /* the YNAB budget id this budget was imported from, or null */
 const PLANS = [
   { id: 'p-ours', name: 'Our money', firstMonth: '2024-07-01', lastMonth: '2026-12-01' },
   { id: 'p-flat', name: 'Old flat', firstMonth: '2021-02-01', lastMonth: '2023-11-01' },
@@ -85,7 +89,7 @@ const FIRST_REPORT = {
   balances: [], available: [{ category: 'Card payment: Everyday Visa', hereCents: 41250, sourceCents: 39800 }, { category: 'Car rego', hereCents: -2000, sourceCents: 0 }],
   items: [
     { code: 'approved-without-category', text: 'The transaction of -$42.00 on 2026-11-03 at Corner Bakery has no category, so it waits for one here, uncleared.' },
-    { code: 'rule-IncomeOnCard', text: 'The transaction of $15.00 on 2026-10-21 in Everyday Visa was brought across as a plain row with no category, waiting for approval: income cannot be recorded on a credit card.' },
+    { code: 'rule-IncomeNotOnCash', text: 'The transaction of $15.00 on 2026-10-21 in Everyday Visa was brought across as a plain row with no category, waiting for approval: income cannot be recorded on a credit card.' },
     { code: 'split-income-line', text: 'The split of -$120.00 on 2026-09-12 at Market Hall was brought across as a plain row with no category, waiting for approval: one of its lines is income.' },
     { code: 'needed-not-brought', text: 'Holiday had a balance to reach by a date ($3,000.00 by 2027-06-01) in YNAB. Nothing here matches it, so it has no Needed; set one by hand.' },
     { code: 'needed-not-brought', text: 'Gifts had a monthly amount that only counts what is left over ($50.00) in YNAB. Nothing here matches it, so it has no Needed; set one by hand.' },
@@ -111,9 +115,9 @@ const RERUN_REPORT = {
   ],
 };
 const GROUPS_OF_ITEMS = [
-  ['Brought across without a category', c => c === 'approved-without-category' || /^(rule|split|transfer)-/.test(c)],
-  ['Left as they are here', c => /^(left|gone|skipped|other-side)-/.test(c)],
-  ['Targets not brought across', c => c === 'needed-not-brought'],
+  ['Brought across without a category', c => c === 'approved-without-category' || /^(rule|split|transfer|other-side)-/.test(c)],
+  ['Left as they are here', c => /^(left|gone|skipped)-/.test(c)],
+  ['Needed to set by hand', c => c === 'needed-not-brought'],
   ['Possible bills and pays', c => c === 'possible-bill-or-pay'],
   ['Accounts to check', c => /^(account|tracking|row-account)-/.test(c) || c === 'loan-without-terms'],
   ['Categories and allocations', c => c === 'category-not-created' || c === 'allocation-on-category-with-items' || c === 'unallocated-below-zero'],
@@ -166,7 +170,11 @@ function importDialog() {
   if (!I.open) return '';
   const plan = PLANS.find(p => p.id === I.planId);
   let body = '';
-  if (I.step === 1) {
+  if (I.step === 1 && MOCK_SOURCE) {
+    body = `<p class="note">${esc(currentBudget().name)} was brought in from a budget in YNAB before. Paste a token for that YNAB account to see what changed there since.</p>${tokenField()}
+      ${I.problem ? `<p class="err" role="alert">${esc(I.problem)}</p>` : ''}
+      <div class="btnrow"><button type="button" class="btn blue" data-bs="imp-source">Preview</button><button type="button" class="btn ghost" data-bs="imp-close">Cancel</button></div>`;
+  } else if (I.step === 1) {
     body = `<p class="note">Bring ${esc(currentBudget().name)} across from a budget in YNAB. This reads from YNAB and changes nothing there.</p>${tokenField()}
       ${I.plans ? `<fieldset class="plans"><legend>Which budget in YNAB to bring in</legend>${I.plans.map(p => `<label><input type="radio" name="imp-plan" value="${p.id}" ${p.id === I.planId ? 'checked' : ''} data-impplan="1">
           <span><b>${esc(p.name)}</b><small>${monthWords(p.firstMonth)} to ${monthWords(p.lastMonth)}</small></span></label>`).join('')}</fieldset>` : ''}
@@ -183,9 +191,12 @@ function importDialog() {
       ${r.firstImport ? '' : `<p class="warnbox">This budget was brought in from ${esc(plan.name)} before. This run brings across what changed in YNAB since, and leaves alone anything changed or reconciled here.</p>
         <label class="check"><input type="checkbox" data-impreplace="1" ${I.replace ? 'checked' : ''}><span>Also replace allocations with YNAB's<small class="note" style="display:block">Every month's allocations are replaced with YNAB's. Leave it off to keep the allocations made here.</small></span></label>`}
       ${I.notice ? `<p class="failbox" role="alert">${esc(I.notice)}</p>` : ''}
+      ${I.lost ? `<p class="warnbox" role="alert">No answer came back, so the import may or may not have been applied. Preview again to see where things stand.</p>` : ''}
       ${reportHtml(r)}${tokenField()}
       ${I.problem ? `<p class="err" role="alert">${esc(I.problem)}</p>` : ''}
-      <div class="btnrow"><button type="button" class="btn blue" data-bs="imp-apply" ${I.busy ? 'disabled' : ''}>Apply import</button><button type="button" class="btn ghost" data-bs="imp-back">Back</button><button type="button" class="btn ghost" data-bs="imp-close">Cancel</button></div>`;
+      <div class="btnrow">${I.lost
+        ? `<button type="button" class="btn blue" data-bs="imp-preview">Preview again</button>`
+        : `<button type="button" class="btn blue" data-bs="imp-apply" ${I.busy ? 'disabled' : ''}>Apply import</button>`}${MOCK_SOURCE ? '' : `<button type="button" class="btn ghost" data-bs="imp-back">Back</button>`}<button type="button" class="btn ghost" data-bs="imp-close">Cancel</button></div>`;
   } else {
     body = `<p class="okbox" role="status">Imported from ${esc(plan.name)} in YNAB.</p>${reportHtml(I.report)}
       <div class="btnrow"><button type="button" class="btn blue" data-bs="imp-close">Close</button></div>`;
@@ -196,7 +207,8 @@ function importDialog() {
 function impAnswer(kind, token) {
   if (!/^[A-Za-z0-9_-]{1,200}$/.test(token)) return { error: 'That is not a YNAB personal access token. Paste the token exactly as YNAB shows it.' };
   if (token === 'fake-token-refused') return { error: 'YNAB did not accept that token.' };
-  if (kind === 'plans') return { plans: PLANS };
+  if (kind === 'plans') return { plans: token === 'fake-token-other-account' ? PLANS.slice(1) : PLANS };
+  if (kind === 'apply' && token === 'fake-token-no-answer') return { lost: true };
   if (token === 'fake-token-stop') return { stop: 'Everyday: its transactions add up to $1,204.50 but YNAB gives its balance as $1,254.50. The export looks incomplete.' };
   const base = token === 'fake-token-rerun' ? RERUN_REPORT : FIRST_REPORT;
   const r = structuredClone(base);
@@ -210,8 +222,15 @@ function impAnswer(kind, token) {
 }
 function impAct(what) {
   const token = tokenNow();
-  I.problem = ''; I.notice = '';
-  if (what === 'plans') {
+  I.problem = ''; I.notice = ''; I.lost = false;
+  if (what === 'source') {
+    const a = impAnswer('plans', token);
+    if (a.error) { clearToken(); I.problem = a.error; return; }
+    if (!a.plans.some(p => p.id === MOCK_SOURCE)) {
+      clearToken(); I.problem = `This token cannot read the budget in YNAB that ${currentBudget().name} was brought in from. Use a token from the YNAB account it came from.`; return;
+    }
+    I.plans = a.plans; I.planId = MOCK_SOURCE; return impAct('preview');
+  } else if (what === 'plans') {
     const a = impAnswer('plans', token);
     if (a.error) { clearToken(); I.problem = a.error; return; }
     I.plans = a.plans; I.planId = a.plans.length === 1 ? a.plans[0].id : I.planId;
@@ -223,6 +242,7 @@ function impAct(what) {
   } else if (what === 'apply') {
     if (I.busy) return;
     const a = impAnswer('apply', token);
+    if (a.lost) { I.lost = true; return; }
     if (a.changed) { I.notice = a.changed; I.report = a.report; return; }
     if (a.error) { clearToken(); I.problem = a.error; return; }
     clearToken(); I.step = 3; I.report = a.report;
@@ -231,7 +251,9 @@ function impAct(what) {
 
 function mockSwitch() {
   return `<div class="setting later">Mock only, view as: <span class="seg" role="group" aria-label="View as">${[['admin', 'Administrator'], ['member', 'Member']].map(([v, t]) =>
-    `<button type="button" data-bsviewer="${v}" aria-pressed="${mockViewer() === v}">${t}</button>`).join('')}</span></div>`;
+    `<button type="button" data-bsviewer="${v}" aria-pressed="${mockViewer() === v}">${t}</button>`).join('')}</span>
+    Imported from YNAB before: <span class="seg" role="group" aria-label="Imported from YNAB before">${[['', 'No'], ['p-ours', 'Yes']].map(([v, t]) =>
+    `<button type="button" data-bssource="${v}" aria-pressed="${(MOCK_SOURCE ?? '') === v}">${t}</button>`).join('')}</span></div>`;
 }
 function render() {
   const b = currentBudget();
@@ -249,7 +271,8 @@ function render() {
 function goToPay() { render(); const h = $('#pay-title'); if (h) { h.scrollIntoView({ block: 'start' }); h.focus(); } }
 
 document.addEventListener('click', e => {
-  const t = e.target.closest('[data-bs],[data-bsviewer]'); if (!t) return;
+  const t = e.target.closest('[data-bs],[data-bsviewer],[data-bssource]'); if (!t) return;
+  if (t.dataset.bssource !== undefined) { MOCK_SOURCE = t.dataset.bssource || null; return render(); }
   if (t.dataset.bsviewer) { setMockViewer(t.dataset.bsviewer); B.renaming = null; return render(); }
   const i = Number(t.dataset.i);
   switch (t.dataset.bs) {
@@ -263,6 +286,7 @@ document.addEventListener('click', e => {
     case 'imp-close': clearToken(); I.open = false; break;
     case 'imp-back': I.step = 1; I.stop = null; I.report = null; I.problem = ''; I.notice = ''; break;
     case 'imp-plans': impAct('plans'); break;
+    case 'imp-source': impAct('source'); break;
     case 'imp-preview': impAct('preview'); break;
     case 'imp-apply': impAct('apply'); break;
   }
