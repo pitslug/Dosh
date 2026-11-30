@@ -78,3 +78,9 @@ Open items found during the build that were not fixed in the slice that found th
 - Register: with the running total hidden, an edit row's buttons sit in a column of their own past In (the header's eighth cell is hidden, the row's is not). Check the look with the owner. `mockups/assets/dosh.css`.
 - Fixtures ignore `transferAccountId` on `PATCH /transactions`, so a row turned into or out of a transfer (and a split turned into one) does nothing in fixtures mode. `src/web/src/api/fixtures/index.ts`.
 - Register at phone width: the split lines' Category boxes are narrow and the row's buttons sit off to the right, as for any edit row; the table scrolls sideways. `mockups/register.html`.
+
+## Undo and redo (4.14), left after review
+- A bulk delete of one row is labelled "deleted 1"; it could name the row.
+- `IsUndone` cannot see an undo and a redo that both finish inside another undo of the same allocation step; Postgres's serialisable transaction catches that, sqlite cannot interleave it.
+- Undo by hand not yet tried for a reconcile, or at phone width against the real server.
+- Step 5 refuses undoing a change on an account closed since; a hand tick on a transfer whose other account closed is allowed, undo of it is too (context rows are exempt), but this pair has no test.
