@@ -14,8 +14,9 @@ vi.mock('../../api', async (importOriginal) => {
 
 const { createFixtureApi, FIXTURE_BUDGET_ID } = await import('../../api/fixtures');
 const { useAccounts } = await import('../../queries');
-const { useRegisterActions } = await import('./useRegisterActions');
-const { UndoProvider } = await import('../../shell/UndoProvider');
+const { useRegisterActions, UNALLOCATED_OPTION } = await import('./useRegisterActions');
+const { UndoProvider, useUndoHistory } = await import('../../shell/UndoProvider');
+const { registerUndoPage } = await import('../../register/undo');
 
 beforeEach(() => { cleanup(); server.api = createFixtureApi({ signedIn: true }); });
 
@@ -48,5 +49,34 @@ describe('the attention count after a change in the register', () => {
     const evergas = must(transactions.find((t) => t.payeeName === 'Evergas'));
     act(() => result.current.actions.approve([evergas]));
     await waitFor(() => expect(everydayCount(result)).toBe(1));
+  });
+});
+
+describe('the register’s undo steps', () => {
+  function onAccount(first: string) {
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const wrapper = ({ children }: { children: ReactNode }) => <QueryClientProvider client={qc}><UndoProvider>{children}</UndoProvider></QueryClientProvider>;
+    return renderHook(({ accountId }) => ({ actions: useRegisterActions(FIXTURE_BUDGET_ID, accountId), history: useUndoHistory() }),
+      { wrapper, initialProps: { accountId: first } });
+  }
+
+  it('land on the stack of the account the write was sent from, after moving to another account', async () => {
+    const { result, rerender } = onAccount('everyday');
+    const { transactions } = await server.api.forBudget(FIXTURE_BUDGET_ID).getRegister('everyday', {});
+    const fruit = must(transactions.find((t) => t.payeeName === 'Corner Fruit Shop'));
+    act(() => result.current.actions.toggle(fruit));
+    rerender({ accountId: 'bills' });
+    const everyday = registerUndoPage(FIXTURE_BUDGET_ID, 'everyday'), bills = registerUndoPage(FIXTURE_BUDGET_ID, 'bills');
+    await waitFor(() => expect(result.current.history.page(everyday).pair.undo.map((s) => s.label)).toEqual(['marked Corner Fruit Shop, $34.60 cleared']));
+    expect(result.current.history.page(bills).pair.undo).toEqual([]);
+  });
+
+  it('name choosing Unallocated in the list as marking it income', async () => {
+    const { result } = onAccount('everyday');
+    const { transactions } = await server.api.forBudget(FIXTURE_BUDGET_ID).getRegister('everyday', {});
+    const grocer = must(transactions.find((t) => t.payeeName === 'Harvest Lane Grocer' && t.needsCategory));
+    act(() => result.current.actions.setCategory(grocer, UNALLOCATED_OPTION, 'Unallocated'));
+    const page = registerUndoPage(FIXTURE_BUDGET_ID, 'everyday');
+    await waitFor(() => expect(result.current.history.page(page).pair.undo.map((s) => s.label)).toEqual(['marked Harvest Lane Grocer, $167.30 as income']));
   });
 });

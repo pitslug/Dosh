@@ -8,7 +8,6 @@ import { L } from '../labels';
 import { useAuthConfig, useBudgets } from '../queries';
 import { SETTINGS_PATH } from '../settings/logic';
 import { useToast } from '../ui/Toast';
-import { useUndoHistory } from './UndoProvider';
 
 export function Nav() {
   const { data: config } = useAuthConfig();
@@ -17,7 +16,6 @@ export function Nav() {
   const qc = useQueryClient();
   const navigate = useNavigate();
   const toast = useToast();
-  const undo = useUndoHistory();
 
   // The budget Budget and Accounts go to: the one in the address, or elsewhere (Settings) the one `/` would open. The
   // budget menu itself is in the side panel of a budget's pages, not here.
@@ -37,7 +35,6 @@ export function Nav() {
       }
     }
     qc.clear();
-    undo.clear();
     navigate(SIGN_IN_PATH, { replace: true });
   }
 
