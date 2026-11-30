@@ -15,6 +15,8 @@ export const keys = {
   signInSettings: ['sign-in-settings'] as const,
   budget: (month: IsoMonth, scale: Scale, mode: Mode) => ['budget', month, scale, mode] as const,
   budgetAll: ['budget'] as const,
+  /** Under the budget key, so anything that refreshes the budget refreshes the runway too. */
+  runway: (month: IsoMonth, scale: Scale) => ['budget', 'runway', month, scale] as const,
   register: (accountId: string, q: RegisterQuery) => ['register', accountId, q] as const,
   registerAll: ['register'] as const,
   categoryTransactions: (id: string) => ['category-transactions', id] as const,
@@ -30,6 +32,8 @@ export const useScheduledItems = () => useQuery({ queryKey: keys.scheduled, quer
 export const useSettings = () => useQuery({ queryKey: keys.settings, queryFn: () => api.getSettings() });
 export const useBudget = (month: IsoMonth, scale: Scale, mode: Mode) =>
   useQuery({ queryKey: keys.budget(month, scale, mode), queryFn: () => api.getBudget(month, scale, mode), placeholderData: (prev) => prev });
+export const useRunway = (month: IsoMonth, scale: Scale) =>
+  useQuery({ queryKey: keys.runway(month, scale), queryFn: () => api.getRunway(month, scale), placeholderData: (prev) => prev });
 export const useRegister = (accountId: string, q: RegisterQuery) =>
   useQuery({ queryKey: keys.register(accountId, q), queryFn: () => api.getRegister(accountId, q), placeholderData: (prev) => prev });
 export const useCategoryTransactions = (id: string) =>

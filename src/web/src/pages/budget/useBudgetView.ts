@@ -1,9 +1,11 @@
 import { useEffect, useState } from 'react';
 import type { Mode, Scale } from '../../api/types';
+import type { LayoutId } from '../../budget/layouts';
+import { LAYOUT_LABEL } from '../../labels';
 
-/** Budget layouts. List is built; Runway and Board join here in a later package (brief 9.2). */
-export const LAYOUTS = [['list', 'List']] as const;
-export type LayoutId = (typeof LAYOUTS)[number][0];
+/** The budget layouts, switchable views over the same month (brief 9.2). */
+export const LAYOUTS = (Object.keys(LAYOUT_LABEL) as LayoutId[]).map((id) => [id, LAYOUT_LABEL[id]] as const);
+export type { LayoutId };
 
 export interface BudgetView { scale: Scale; mode: Mode; layout: LayoutId }
 
