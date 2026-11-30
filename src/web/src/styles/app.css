@@ -85,3 +85,6 @@ tr.row:focus-visible { outline: 3px solid var(--mode); outline-offset: -3px; }
 .reg .rowedit { border: 0; background: none; color: var(--muted); padding: 0 4px; font-size: 12.5px; text-decoration: underline; }
 .valform { display: flex; flex-wrap: wrap; gap: 8px; align-items: flex-end; margin-top: 12px; }
 .valform label { display: grid; gap: 4px; font-size: 13px; color: var(--muted); }
+
+/* Runway columns still showing the previous month or scale while the next loads. */
+.runway.stale table { opacity: .5; }

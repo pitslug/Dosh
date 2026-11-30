@@ -81,9 +81,11 @@ function MonthNav({ month, current, onMonth }: { month: IsoMonth; current: IsoMo
   );
 }
 
-export function Headline({ data, target, month, view, onView, currentMonth, onMonth, onPay }: {
+export function Headline({ data, target, month, view, onView, currentMonth, onMonth, onPay, layoutSwitch = true }: {
   data: BudgetMonth; target: WriteTarget | null; month: IsoMonth; view: BudgetView; onView: (patch: Partial<BudgetView>) => void;
   currentMonth: IsoMonth; onMonth: (m: IsoMonth) => void; onPay: () => void;
+  /** False on a phone, which always shows the Board. */
+  layoutSwitch?: boolean;
 }) {
   const u = data.unallocatedCents;
   const pay = nextPay(data.pays);
@@ -108,7 +110,7 @@ export function Headline({ data, target, month, view, onView, currentMonth, onMo
       </div>
       <div className="controls">
         <MonthNav month={month} current={currentMonth} onMonth={onMonth} />
-        <Seg label="Layout" options={LAYOUTS} value={view.layout} onChange={(layout) => onView({ layout })} />
+        {layoutSwitch && <Seg label="Layout" options={LAYOUTS} value={view.layout} onChange={(layout) => onView({ layout })} />}
         <Seg label="Scale" options={SCALES} value={view.scale} onChange={(scale) => onView({ scale })} />
         <Seg label="Mode" className="mode" options={MODES} value={view.mode} onChange={(mode) => onView({ mode })} />
       </div>

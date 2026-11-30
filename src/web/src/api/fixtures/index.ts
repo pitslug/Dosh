@@ -5,10 +5,10 @@
 import { ApiError, type Api } from '../api';
 import type {
   Account, AuthConfig, FreshSignIn, SignInSettings, SignInSettingsUpdate, BudgetCategory, BudgetGroup, BudgetMonth, CategoryGroup, CategoryItem, CategorySummary, Figures, Funding, Mode,
-  Need, Payee, Priority, Scale, ScheduledItem, Transaction, UserSummary, Valuation, Invite, Me,
+  Need, Payee, Priority, Runway, Scale, ScheduledItem, Transaction, UserSummary, Valuation, Invite, Me,
 } from '../types';
 import { orderRegister } from '../../register/logic';
-import { addDays, countWeekday, parseIso, toIso } from '../../dates';
+import { addDays, countWeekday, parseIso, shortDate, startOfWeek, toIso } from '../../dates';
 import { formatMoney } from '../../money';
 import {
   FIXTURE_FUNDED_WEEKS, FIXTURE_MONTH, FIXTURE_TODAY, FIXTURE_UNALLOCATED, FIXTURE_WEEKS_IN_MONTH, SEED_ACCOUNTS, SEED_GROUPS,
@@ -290,6 +290,67 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
       pays,
       groups: bgroups,
     };
+  };
+
+  // ---------- runway (invented the simple way: the server's engine works these out properly) ----------
+  /** The next two years of a scheduled item's dates from its next due date. Handles the patterns the seed uses. */
+  const occurrences = (s: ScheduledItem): Date[] => {
+    if (!s.nextDue) return [];
+    const first = parseIso(s.nextDue), every = s.schedule.everyN ?? 1, out: Date[] = [];
+    for (let i = 0; i < 26; i++) {
+      if (s.schedule.pattern === 'everyNWeeks') out.push(addDays(first, i * 7 * every));
+      else if (s.schedule.pattern === 'monthlyNthWeekday') {
+        // The last Friday of each month, moved on by the offset (Alex's pay).
+        const last = new Date(first.getFullYear(), first.getMonth() + i + 1, 0);
+        const friday = addDays(last, -((last.getDay() + 2) % 7));
+        const d = addDays(friday, s.schedule.offsetDays ?? 0);
+        if (d >= first) out.push(d);
+      } else out.push(new Date(first.getFullYear(), first.getMonth() + i * every, first.getDate()));
+    }
+    return out;
+  };
+  const runway = (month: string, scale: Scale): Runway => {
+    const reference = month === FIXTURE_MONTH ? parseIso(FIXTURE_TODAY) : parseIso(month + '-01');
+    const spans: { start: Date; end: Date }[] = [];
+    if (scale === 'month' || scale === 'year') {
+      for (let k = 0; k < (scale === 'month' ? 6 : 12); k++) {
+        spans.push({ start: new Date(reference.getFullYear(), reference.getMonth() + k, 1), end: new Date(reference.getFullYear(), reference.getMonth() + k + 1, 0) });
+      }
+    } else {
+      const days = scale === 'week' ? 7 : 14, monday = startOfWeek(reference);
+      for (let k = 0; k < (scale === 'week' ? 8 : 6); k++) spans.push({ start: addDays(monday, k * days), end: addDays(monday, k * days + days - 1) });
+    }
+    const count = (dates: Date[], p: { start: Date; end: Date }) => dates.filter((d) => d >= p.start && d <= p.end).length;
+    const payDates = scheduled.filter((s) => s.kind === 'pay' && s.isActive).map((s) => ({ s, dates: occurrences(s) }));
+    const periods = spans.map((p) => ({
+      start: toIso(p.start), end: toIso(p.end),
+      label: scale === 'month' || scale === 'year' ? `${shortDate(p.start).split(' ')[1] ?? ''} ${p.start.getFullYear()}` : shortDate(p.start),
+      payCents: payDates.reduce((t, { s, dates }) => t + s.amountCents * count(dates, p), 0),
+    }));
+    const rows: Runway['rows'] = [];
+    for (const g of groups) for (const c of g.categories) {
+      if (hidden.has(c.id)) continue;
+      for (const l of c.items ?? (c.leaf ? [c.leaf] : [])) {
+        if (hidden.has(l.id) || !needOf(l)) continue;
+        const bill = billOf(l);
+        const dues = bill ? occurrences(bill) : [];
+        let cumulative = 0;
+        const cells = spans.map((p, i) => {
+          let needed = 0;
+          if (bill) needed = bill.amountCents * count(dues, p);
+          else if (l.need?.kind === 'weekly') needed = l.need.perWeek * countWeekday(p.start, addDays(p.end, 1), weekCountWeekday);
+          else if (l.need?.kind === 'monthly') {
+            // A month's amount falls in the period holding the 1st, and this month's is still owed in the first period.
+            const holdsFirst = (scale === 'month' || scale === 'year' || p.start.getDate() === 1 || p.end.getMonth() !== p.start.getMonth());
+            needed = holdsFirst || i === 0 ? l.need.perMonth : 0;
+          }
+          cumulative += needed;
+          return { neededCents: needed, funded: cumulative <= Math.max(0, l.available), hasBill: dues.some((d) => d >= p.start && d <= p.end) };
+        });
+        rows.push({ categoryId: l.id, name: l.name, availableCents: l.available, cells });
+      }
+    }
+    return { periods, rows, fundedUntil: toIso(addDays(parseIso(FIXTURE_TODAY), FIXTURE_FUNDED_WEEKS * 7)) };
   };
 
   const item = (l: SeedLeaf, i: number): CategoryItem => ({ id: l.id, name: l.name, kind: l.kind, sortOrder: i, isHidden: hidden.has(l.id), priority: priorityOf(l.id), need: needOf(l) });
@@ -997,7 +1058,7 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
       unallocated -= moved;
       return { allocatedCents: moved, funded, leftShort, month: budget(month, scale, mode) };
     }),
-    getRunway: () => requireSignIn(() => ({ periods: [], rows: [], fundedUntil: toIso(addDays(parseIso(FIXTURE_TODAY), FIXTURE_FUNDED_WEEKS * 7)) })),
+    getRunway: (month, scale) => requireSignIn(() => runway(month, scale)),
 
     // ---------- 4.7 ----------
     getSettings: () => requireSignIn(() => ({ weekCountWeekday })),

@@ -237,3 +237,27 @@ describe('fixture sign-in button icon', () => {
     expect((await api.getAuthConfig()).oidcIconUrl).toBeNull();
   });
 });
+
+describe('fixture runway', () => {
+  it('has eight weeks from the week holding the fixtures day, pay where it lands, and a row per leaf with a need', async () => {
+    const r = await signedIn().getRunway('2026-12', 'week');
+    expect(r.periods.map((p) => p.label)).toEqual(['7 Dec', '14 Dec', '21 Dec', '28 Dec', '4 Jan', '11 Jan', '18 Jan', '25 Jan']);
+    expect(r.periods[0]).toMatchObject({ start: '2026-12-07', end: '2026-12-13', payCents: 0 });
+    expect(r.periods[1]?.payCents).toBe(245000);
+    expect(r.periods[3]?.payCents).toBe(245000 + 790000);
+    expect(r.fundedUntil).toBe('2027-01-21');
+    const groceries = must(r.rows.find((x) => x.categoryId === 'groceries'));
+    expect(groceries.cells.map((c) => c.neededCents)).toEqual(Array(8).fill(40000));
+    expect(groceries.cells.map((c) => c.funded)).toEqual([true, true, false, false, false, false, false, false]);
+    const gas = must(r.rows.find((x) => x.categoryId === 'gas'));
+    expect(gas.cells.map((c) => c.hasBill)).toEqual([false, false, true, false, false, false, false, false]);
+    // A card's payment category has no need, so it has no row.
+    expect(r.rows.some((x) => x.categoryId === 'cardpay')).toBe(false);
+  });
+
+  it('labels month columns like the server', async () => {
+    const r = await signedIn().getRunway('2026-12', 'year');
+    expect(r.periods).toHaveLength(12);
+    expect(r.periods[0]).toMatchObject({ start: '2026-12-01', end: '2026-12-31', label: 'Dec 2026' });
+  });
+});
