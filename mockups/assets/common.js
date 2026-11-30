@@ -228,7 +228,7 @@ function accountsHtml(activeId) {
     if (!list.length) return '';
     const total = list.reduce((t, a) => t + a.balance, 0), open = acctOpen[g];
     return `<button class="grp" data-grp="${g}" aria-expanded="${open}"><span>${open ? '▾' : '▸'} ${label}${!open && list.some(a => a.attention) ? attDot('Holds transactions to approve or categorise') : ''}</span>${g === 'closed' ? '' : `<b class="${total < 0 ? 'neg' : ''}">${fmt(total)}</b>`}</button>` +
-      (open ? list.map(a => `<div class="acct${a.id === activeId ? ' on' : ''}"><a href="register.html">${esc(a.name)}</a>${a.attention ? attDot(attText(a.attention)) : ''}
+      (open ? list.map(a => `<div class="acct${a.id === activeId ? ' on' : ''}"><a href="register.html"><span class="nm">${esc(a.name)}</span>${a.attention ? attDot(attText(a.attention)) : ''}</a>
         <button class="pen" data-acct-edit="${a.id}" aria-label="Edit ${esc(a.name)}">${PENCIL}</button><b class="${a.balance < 0 ? 'neg' : ''}">${fmt(a.balance)}</b></div>`).join('') : '');
   }).join('');
   return `<div class="acct-list">${budgetMenuHtml('side')}<h2>Accounts</h2>${groups}<button class="btn ghost addacct" data-acct-add="1">+ Add account</button></div>`;

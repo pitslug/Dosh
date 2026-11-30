@@ -29,7 +29,9 @@ function show(accounts: Account[]) {
     </MemoryRouter>,
   );
 }
-const row = (name: string) => screen.getByRole('link', { name }).closest('.acct') as HTMLElement;
+// The link's accessible name starts with the account's name; a dot inside it adds its words after.
+const link = (name: string) => screen.getByRole('link', { name: new RegExp(`^${name}`) });
+const row = (name: string) => link(name).closest('.acct') as HTMLElement;
 const heading = (label: string) => screen.getByRole('button', { name: new RegExp(label) });
 
 afterEach(cleanup);
@@ -49,11 +51,18 @@ describe('the attention dot in the accounts panel', () => {
     expect(within(row('Savings')).getByRole('img').getAttribute('title')).toBe('2 transactions to approve or categorise');
   });
 
-  it('leaves the account link as it was', () => {
-    show([account('a1', 'Everyday', 3)]);
-    const link = screen.getByRole('link', { name: 'Everyday' });
-    expect(link.textContent).toBe('Everyday');
-    expect(link.getAttribute('href')).toBe('/b/b1/accounts/a1');
+  it('keeps one link per account that wraps the name and the dot, so the row is clickable across the same width', () => {
+    show([account('a1', 'Everyday', 3), account('a2', 'Bills', 0)]);
+    const everyday = link('Everyday');
+    expect(everyday.getAttribute('href')).toBe('/b/b1/accounts/a1');
+    expect(everyday.textContent).toBe('Everyday');
+    const dot = within(row('Everyday')).getByRole('img');
+    expect(dot.closest('a')).toBe(everyday);
+    expect(within(row('Everyday')).getAllByRole('link')).toHaveLength(1);
+    // The same structure with or without a dot: the name sits in the link, the link fills the row's flexible part.
+    expect(everyday.firstElementChild?.textContent).toBe('Everyday');
+    expect(link('Bills').firstElementChild?.textContent).toBe('Bills');
+    expect(everyday.firstElementChild?.className).toBe(link('Bills').firstElementChild?.className);
   });
 
   it('shows on a collapsed group heading when an account in it has one, and not when open', () => {

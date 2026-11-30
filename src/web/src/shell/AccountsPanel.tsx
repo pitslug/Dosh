@@ -35,8 +35,10 @@ export function AccountsPanel({ activeId, top, onAdd, onEdit }: {
           </button>
           {open[group] && list.map((a) => (
             <div key={a.id} className={'acct' + (a.id === activeId ? ' on' : '')}>
-              <Link to={accountPath(a.budgetId, a.id)} aria-current={a.id === activeId ? 'page' : undefined}>{a.name}</Link>
-              {a.attentionCount > 0 && <AttentionDot label={attentionText(a.attentionCount)} />}
+              <Link to={accountPath(a.budgetId, a.id)} aria-current={a.id === activeId ? 'page' : undefined}>
+                <span className="nm">{a.name}</span>
+                {a.attentionCount > 0 && <AttentionDot label={attentionText(a.attentionCount)} />}
+              </Link>
               <button type="button" className="pen" aria-label={`Edit ${a.name}`} onClick={() => onEdit(a.id)}><PencilIcon /></button>
               <b className={neg(a.balanceCents)}>{formatMoney(a.balanceCents)}</b>
             </div>
