@@ -53,7 +53,7 @@ public static class PlanHashing
     {
         var c = new Canon();
         c.Add(r.SourceId, r.Account.Key, r.ImportId, r.Date.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture), Num(r.AmountCents),
-            r.PayeeName ?? "", r.Category?.Key ?? "", r.IsIncome ? "income" : "", r.Memo, r.State.ToString(), r.NeedsApproval ? "waiting" : "approved",
+            Budgeting.Api.Payees.Payee.Normalise(r.PayeeName ?? ""), r.Category?.Key ?? "", r.IsIncome ? "income" : "", r.Memo, r.State.ToString(), r.NeedsApproval ? "waiting" : "approved",
             r.IsStartingBalance ? "start" : "");
         foreach (var line in r.Splits ?? []) c.Add("line", line.Category?.Key ?? "", Num(line.AmountCents), line.Memo);
         if (r.Transfer is { } s) c.Add("transfer", s.Account.Key, s.ImportId, s.State.ToString(), s.NeedsApproval ? "waiting" : "approved", s.Memo);
