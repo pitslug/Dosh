@@ -136,13 +136,13 @@ public class ImportPlannerTests
     }
 
     [Fact]
-    public void An_export_with_transactions_and_no_category_marked_internal_stops_the_plan()
+    public void An_export_with_transactions_and_no_category_marked_internal_stops_the_plan_because_income_cannot_be_found()
     {
         var x = new ExportBuilder(withInternals: false);
         var cash = x.Account("Everyday");
         var group = x.Group("Internal Master Category");
         x.Tx(cash, 1000, payee: "Employer", categoryId: x.Category(group, "Inflow: Ready to Assign"));
-        Assert.Contains("system categories", Stopped(x));
+        Assert.Contains("the category YNAB uses for income could not be found", Stopped(x));
     }
 
     [Fact]
