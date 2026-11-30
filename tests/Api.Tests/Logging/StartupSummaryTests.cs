@@ -47,8 +47,23 @@ public class StartupSummaryTests
         Assert.Equal("Dosh", started["App"]);
 
         var database = Assert.Single(app.Logs.Where("Database ready"));
-        Assert.Equal("sqlite", database["Provider"]);
-        Assert.Equal(0, database["MigrationsApplied"]);
+        // The test host runs on sqlite locally and on Postgres in CI (TEST_POSTGRES); the summary describes whichever it is.
+        var postgres = Environment.GetEnvironmentVariable("TEST_POSTGRES");
+        if (string.IsNullOrWhiteSpace(postgres))
+        {
+            Assert.Equal("sqlite", database["Provider"]);
+            Assert.Equal(0, database["MigrationsApplied"]);
+        }
+        else
+        {
+            var real = new Npgsql.NpgsqlConnectionStringBuilder(postgres);
+            Assert.Equal("postgres", database["Provider"]);
+            Assert.Equal(real.Host, database["Host"]);
+            Assert.False(string.IsNullOrWhiteSpace((string?)database["Database"]));
+            Assert.False(string.IsNullOrWhiteSpace((string?)database["LatestMigration"]));
+            // The real connection's password must not be written either.
+            Assert.DoesNotContain(real.Password!, app.Logs.Everything, StringComparison.Ordinal);
+        }
 
         var signIn = Assert.Single(app.Logs.Where("Sign-in methods"));
         Assert.Equal(("on", "on", "sign-in.invented.test"), ((string?)signIn["Password"], (string?)signIn["SingleSignOn"], (string?)signIn["IssuerHost"]));
