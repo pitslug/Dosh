@@ -146,6 +146,49 @@ public sealed class ExportBuilder
         return id;
     }
 
+    /// <summary>Changes one field of a transaction, as an edit in the source would.</summary>
+    public void Set(string transactionId, string property, object? value) =>
+        typeof(YnabTransaction).GetProperty(property)!.SetValue(Transactions.Single(t => t.Id == transactionId), value);
+
+    /// <summary>
+    /// A household with every kind of account and row: starting balances, income, a reconciled purchase, a split, a
+    /// transfer, card spending, a card payment, a loan repayment with its payment category, a removed category, a
+    /// tracking account and one month's allocations.
+    /// </summary>
+    public static ExportBuilder Household()
+    {
+        var x = new ExportBuilder();
+        var cash = x.Account("Everyday", id: "acct-everyday", lastReconciledAt: "2026-11-04T01:00:00Z");
+        var savings = x.Account("Savings", "savings", id: "acct-savings");
+        var card = x.Account("Visa", "creditCard", id: "acct-visa");
+        var loan = x.Account("Car Loan", "autoLoan", id: "acct-loan");
+        var house = x.Account("House", "otherAsset", onBudget: false, id: "acct-house");
+        var (inflow, _) = x.Internals();
+        var payments = x.Group("Credit Card Payments", isInternal: true);
+        x.Category(payments, "Visa", isInternal: true, id: "cat-visa-payment");
+        var carLoan = x.Category(payments, "Car Loan", isInternal: true, id: "cat-loan-payment");
+        var spending = x.Group("Spending");
+        var groceries = x.Category(spending, "Groceries", goalType: "NEED", goalTargetCents: 60_000, cadence: 1, frequency: 1, wholeAmount: false, id: "cat-groceries");
+        var fun = x.Category(spending, "Fun", id: "cat-fun");
+
+        x.Tx(cash, 500_000, "2026-01-01", payee: StartingBalancePayeeName, categoryId: inflow, cleared: "reconciled", id: "tx-cash-start");
+        x.Tx(loan, -2_000_000, "2026-01-01", payee: StartingBalancePayeeName, cleared: "reconciled", id: "tx-loan-start");
+        x.Tx(house, 60_000_000, "2026-01-01", payee: StartingBalancePayeeName, id: "tx-house-start");
+        x.Tx(cash, 300_000, "2026-11-01", payee: "Employer", categoryId: inflow, id: "tx-pay");
+        x.Tx(cash, -4_200, "2026-11-03", payee: "Grocer", categoryId: groceries, cleared: "reconciled", id: "tx-groceries");
+        x.Tx(cash, -1_500, "2026-11-08", payee: "Corner Shop", categoryId: "cat-gone", id: "tx-removed-category");
+        x.Tx(card, -2_000, "2026-11-09", payee: "Cinema", categoryId: fun, id: "tx-cinema");
+        x.Tx(cash, -3_300, "2026-11-10", payee: "Bakery", categoryId: groceries, memo: "bread", id: "tx-bakery");
+        x.Split(cash, -9_000, "2026-11-07", "Big Shop", (groceries, -6_000, null), (fun, -3_000, null));
+        x.Transfer(cash, savings, -50_000, "2026-11-06");
+        x.Transfer(cash, card, -1_000, "2026-11-11");
+        x.Transfer(loan, cash, 60_000, "2026-11-12", toCategoryId: carLoan, fromCleared: "cleared", toCleared: "cleared");
+        x.Month("2026-11-01", (groceries, 30_000), (fun, 5_000));
+        return x;
+    }
+
+    public const string StartingBalancePayeeName = "Starting Balance";
+
     public YnabPlan Build() => new()
     {
         Id = PlanId,

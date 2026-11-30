@@ -116,7 +116,8 @@ public sealed class ImportWriter(AppDbContext db, IngestService ingest, Transact
             {
                 throw Refused(c.Row.SourceId, problem);
             }
-            if (result.Status != IngestStatus.Created || result.TransactionId is not Guid id) throw ApiProblem.Conflict(Changed);
+            if (result.Status != IngestStatus.Created || result.TransactionId is not Guid id)
+                throw ApiProblem.Conflict($"The import stopped at {c.Row.SourceId} from YNAB: it was added or deleted here while the import ran. Nothing was imported; try again.");
             await CollectAsync(db.Set<Transaction>().Local.Single(t => t.Id == id));
         }
 
