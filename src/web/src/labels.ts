@@ -90,9 +90,10 @@ export const COMING_LATER = 'Coming in a later version';
  * item codes each takes. The words of each item are the server's. A code no group names goes under the last.
  */
 export const IMPORT_ITEM_GROUPS: readonly { title: string; takes: (code: string) => boolean }[] = [
-  { title: 'Brought across without a category', takes: (c) => c === 'approved-without-category' || /^(rule|split|transfer)-/.test(c) },
-  { title: 'Left as they are here', takes: (c) => /^(left|gone|skipped|other-side)-/.test(c) },
-  { title: 'Targets not brought across', takes: (c) => c === 'needed-not-brought' },
+  // Written, as plain rows with no category: including rows landed that way because of the other side of a transfer.
+  { title: 'Brought across without a category', takes: (c) => c === 'approved-without-category' || /^(rule|split|transfer|other-side)-/.test(c) },
+  { title: 'Left as they are here', takes: (c) => /^(left|gone|skipped)-/.test(c) },
+  { title: 'Needed to set by hand', takes: (c) => c === 'needed-not-brought' },
   { title: 'Possible bills and pays', takes: (c) => c === 'possible-bill-or-pay' },
   { title: 'Accounts to check', takes: (c) => /^(account|tracking|row-account)-/.test(c) || c === 'loan-without-terms' },
   { title: 'Categories and allocations', takes: (c) => c === 'category-not-created' || c === 'allocation-on-category-with-items' || c === 'unallocated-below-zero' },

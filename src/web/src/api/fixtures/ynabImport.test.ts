@@ -46,6 +46,38 @@ describe('fixture import from YNAB', () => {
     expect(applied.applied).toBe(true);
   });
 
+  it('answers the coded refusals: import-busy and try-again on 409, source-unreadable and source-too-large on 502', async () => {
+    const planId = await firstPlan(T.first);
+    await expect(home().ynabPreview({ token: T.busy, planId })).rejects.toMatchObject({ status: 409, code: 'import-busy' });
+    await expect(home().ynabApply({ token: T.clash, planId, planHash: 'any' })).rejects.toMatchObject({ status: 409, code: 'try-again' });
+    await expect(home().ynabPlans(T.unreadable)).rejects.toMatchObject({ status: 502, code: 'source-unreadable' });
+    await expect(home().ynabPlans(T.tooLarge)).rejects.toMatchObject({ status: 502, code: 'source-too-large' });
+    await expect(home().ynabPlans(T.unreachable)).rejects.toMatchObject({ status: 502, code: null });
+  });
+
+  it('records the plan a budget was imported from on a successful apply, lists it, and refuses another plan after that', async () => {
+    const api = createFixtureApi({ signedIn: true, viewer: 'admin' });
+    const budget = api.forBudget(FIXTURE_BUDGET_ID);
+    const [ours, other] = await budget.ynabPlans(T.first);
+    expect((await api.listBudgets()).find((b) => b.id === FIXTURE_BUDGET_ID)?.importSourceId ?? null).toBeNull();
+    const preview = await budget.ynabPreview({ token: T.first, planId: ours?.id ?? '' });
+    await budget.ynabApply({ token: T.first, planId: ours?.id ?? '', planHash: preview.planHash });
+    expect((await api.listBudgets()).find((b) => b.id === FIXTURE_BUDGET_ID)?.importSourceId).toBe(ours?.id);
+    expect((await budget.ynabPreview({ token: T.first, planId: ours?.id ?? '' })).firstImport).toBe(false);
+    await expect(budget.ynabPreview({ token: T.first, planId: other?.id ?? '' })).rejects.toMatchObject({ status: 409, code: null });
+  });
+
+  it('applies and then gives no answer for the no-answer token, and leaves out the imported plan for the other-account token', async () => {
+    const api = createFixtureApi({ signedIn: true, viewer: 'admin' });
+    const budget = api.forBudget(FIXTURE_BUDGET_ID);
+    const planId = (await budget.ynabPlans(T.noAnswer))[0]?.id ?? '';
+    const preview = await budget.ynabPreview({ token: T.noAnswer, planId });
+    const lost = await budget.ynabApply({ token: T.noAnswer, planId, planHash: preview.planHash }).catch((e: unknown) => e);
+    expect(lost).toBeInstanceOf(TypeError);
+    expect((await api.listBudgets()).find((b) => b.id === FIXTURE_BUDGET_ID)?.importSourceId).toBe(planId);
+    expect((await budget.ynabPlans(T.otherAccount)).map((p) => p.id)).not.toContain(planId);
+  });
+
   it('gives a different hash when allocations are replaced, and refuses an apply whose option differs from its preview', async () => {
     const api = home();
     const planId = (await api.ynabPlans(T.rerun))[0]?.id ?? '';

@@ -63,7 +63,7 @@ export function BudgetSettingsPage() {
         <PayManager key={budget.id} budgetId={budget.id} />
       </section>
       {/* Administrators only; the server remains the authority. Each later section (payees, for one) is its own <section>. */}
-      {isAdmin && <YnabImportSection budget={budget} />}
+      {isAdmin && <YnabImportSection key={budget.id} budget={budget} />}
     </div>
   );
 }

@@ -316,7 +316,10 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
     const payees = new Map<string, Payee>();
     const imported = new Map<string, string>();
     const tombstones = new Set<string>();
-    const ynab = fixtureYnabImport(() => me().isAdmin);
+    const ynab = fixtureYnabImport(() => me().isAdmin, {
+      get: () => budgets.find((x) => x.id === budgetId)?.importSourceId ?? null,
+      set: (planId) => { const b = budgets.find((x) => x.id === budgetId); if (b) b.importSourceId = planId; },
+    });
     const debtGroup = (): SeedGroup => {
       const found = groups.find((g) => g.id === seed.debtGroupId);
       if (found) return found;

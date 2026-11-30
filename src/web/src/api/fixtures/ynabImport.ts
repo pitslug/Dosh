@@ -1,18 +1,26 @@
 // The invented server's answers to the three import calls (SPEC 4.11). Nothing here talks to YNAB or any other service:
-// every plan, row and figure is invented. The fixture applies nothing to the budget's own data; it only answers.
+// every plan, row and figure is invented. The fixture changes none of the budget's own rows; a successful Apply only
+// records the plan the budget came from (`importSourceId` in the budget list), as the real server does, so opening the
+// dialog again shows a re-run. A full page load forgets it.
 //
 // The token typed into the dialog picks what the invented server answers, so each state can be seen in
 // `npm run dev:fixtures` (Budget settings, Import from YNAB). Every one is obviously fake:
 //
-//   fake-token-first        a first import with a rich report (also any other well-formed token)
-//   fake-token-rerun        a run on a budget brought in before: updates, deletions and rows left alone, and the
-//                           "Also replace allocations" tick box
-//   fake-token-stop         an export that cannot be imported: a plain reason and nothing to apply
-//   fake-token-changed      the first Apply finds the plan changed since the preview (409 plan-changed, new report)
-//   fake-token-refused      a token YNAB does not accept (400)
-//   fake-token-unreachable  YNAB cannot be reached (502)
-//   fake-token-limit        YNAB's hourly limit (503)
-//   anything with a space   not a token at all (400)
+//   fake-token-first          a first import with a rich report (also any other well-formed token)
+//   fake-token-rerun          a run on a budget brought in before: updates, deletions and rows left alone, and the
+//                             "Also replace allocations" tick box
+//   fake-token-stop           an export that cannot be imported: a plain reason and nothing to apply
+//   fake-token-changed        the first Apply finds the plan changed since the preview (409 plan-changed, new report)
+//   fake-token-no-answer      Apply is applied, then no answer comes back
+//   fake-token-other-account  a token whose list leaves out the budget this one was imported from
+//   fake-token-refused        a token YNAB does not accept (400)
+//   fake-token-busy           another import is running (409 import-busy, a retry)
+//   fake-token-clash          a clash with another change (409 try-again on Apply, a retry)
+//   fake-token-unreachable    YNAB cannot be reached (502, a retry)
+//   fake-token-unreadable     YNAB's answer cannot be read (502 source-unreadable)
+//   fake-token-too-large      YNAB's answer is too large (502 source-too-large)
+//   fake-token-limit          YNAB's hourly limit (503)
+//   anything with a space     not a token at all (400)
 import { ApiError } from '../api';
 import type { ImportApplyRequest, ImportKindCounts, ImportPlanChoice, ImportPreviewRequest, ImportReport, ImportReportItem } from '../types';
 
@@ -21,13 +29,20 @@ export const FIXTURE_YNAB_TOKENS = {
   rerun: 'fake-token-rerun',
   stop: 'fake-token-stop',
   changed: 'fake-token-changed',
+  noAnswer: 'fake-token-no-answer',
+  otherAccount: 'fake-token-other-account',
   refused: 'fake-token-refused',
+  busy: 'fake-token-busy',
+  clash: 'fake-token-clash',
   unreachable: 'fake-token-unreachable',
+  unreadable: 'fake-token-unreadable',
+  tooLarge: 'fake-token-too-large',
   limit: 'fake-token-limit',
 } as const;
 
 /** The first invented plan, the one the fixture reports describe. */
 export const FIXTURE_YNAB_PLAN_NAME = 'Pinecone Lane household';
+export const FIXTURE_YNAB_PLAN_ID = '00000000-0000-4000-8000-00000000f001';
 
 // The server's fixed words (src/Api/Import), repeated so the fixture answers as it does.
 const BAD_TOKEN = 'That is not a YNAB personal access token. Paste the token exactly as YNAB shows it.';
@@ -40,9 +55,14 @@ const BAD_PLAN = 'Choose one of your budgets in YNAB from the list.';
 const HASH_REQUIRED = 'Preview the import first: planHash is required.';
 const PLAN_CHANGED = 'YNAB or this budget changed since the preview. Nothing was imported; read the new preview and apply again.';
 const STOPPED = 'Everyday: its transactions add up to $1,204.50 but YNAB gives its balance as $1,254.50, so the export looks incomplete.';
+const BUSY = 'Another import is running. Try again when it has finished.';
+const TRY_AGAIN = 'This change clashed with another change saved at the same time. Nothing was saved; try again.';
+const UNREADABLE = "YNAB's answer could not be read.";
+const TOO_LARGE = "YNAB's answer is too large to import.";
+const OTHER_PLAN = 'This budget was imported from a different budget in YNAB. Import that one into a new, empty budget instead.';
 
 const PLANS: ImportPlanChoice[] = [
-  { id: '00000000-0000-4000-8000-00000000f001', name: FIXTURE_YNAB_PLAN_NAME, firstMonth: '2024-07-01', lastMonth: '2026-12-01' },
+  { id: FIXTURE_YNAB_PLAN_ID, name: FIXTURE_YNAB_PLAN_NAME, firstMonth: '2024-07-01', lastMonth: '2026-12-01' },
   { id: '00000000-0000-4000-8000-00000000f002', name: 'Old flat share', firstMonth: '2021-02-01', lastMonth: '2023-11-01' },
 ];
 
@@ -51,7 +71,7 @@ const k = (created: number, updated = 0, deleted = 0, leftAlone = 0): ImportKind
 function firstReport(): ImportReport {
   const items: ImportReportItem[] = [
     { code: 'approved-without-category', text: 'The transaction of -$42.00 on 2026-11-03 at Corner Bakery has no category, so it waits for one here, uncleared.' },
-    { code: 'rule-IncomeOnCredit', text: 'The transaction of $15.00 on 2026-10-21 in Everyday Visa was brought across as a plain row with no category, waiting for approval: income cannot be recorded on a credit card.' },
+    { code: 'rule-IncomeNotOnCash', text: 'The transaction of $15.00 on 2026-10-21 in Everyday Visa was brought across as a plain row with no category, waiting for approval: income cannot be recorded on a credit card.' },
     { code: 'split-income-line', text: 'The split of -$120.00 on 2026-09-12 at Market Hall was brought across as a plain row with no category, waiting for approval: one of its lines is income, which a split cannot hold here.' },
     { code: 'transfer-sides-disagree', text: 'The transfer of -$500.00 on 2026-08-01 in Everyday was brought across as a plain row with no category, waiting for approval: the two sides of this transfer do not agree.' },
     { code: 'needed-not-brought', text: 'Holiday had a balance to reach by a date ($3,000.00 by 2027-06-01) in YNAB. Nothing here matches it, so it has no Needed; set one by hand.' },
@@ -98,8 +118,11 @@ function rerunReport(): ImportReport {
   };
 }
 
-/** One budget's invented import server. `isAdmin` is asked on every call, as the server's admin filter does. */
-export function fixtureYnabImport(isAdmin: () => boolean) {
+/**
+ * One budget's invented import server. `isAdmin` is asked on every call, as the server's admin filter does; `source` reads
+ * and records the plan the budget was imported from, which the budget list shows as `importSourceId`.
+ */
+export function fixtureYnabImport(isAdmin: () => boolean, source: { get: () => string | null; set: (planId: string) => void }) {
   // How far YNAB has "moved on" since a preview: the changed token moves it once, on the first Apply.
   let drift = 0;
   let drifted = false;
@@ -110,16 +133,23 @@ export function fixtureYnabImport(isAdmin: () => boolean) {
     if (!/^[A-Za-z0-9_-]{1,200}$/.test(t)) throw new ApiError(400, BAD_TOKEN);
     if (t === FIXTURE_YNAB_TOKENS.refused) throw new ApiError(400, REFUSED);
     if (t === FIXTURE_YNAB_TOKENS.unreachable) throw new ApiError(502, UNREACHABLE);
+    if (t === FIXTURE_YNAB_TOKENS.unreadable) throw new ApiError(502, UNREADABLE, null, 'source-unreadable');
+    if (t === FIXTURE_YNAB_TOKENS.tooLarge) throw new ApiError(502, TOO_LARGE, null, 'source-too-large');
     if (t === FIXTURE_YNAB_TOKENS.limit) throw new ApiError(503, LIMIT);
     return t;
   };
+  const listFor = (token: string) => (token === FIXTURE_YNAB_TOKENS.otherAccount ? PLANS.filter((p) => p.id !== FIXTURE_YNAB_PLAN_ID) : PLANS);
 
   const plan = (body: ImportPreviewRequest): ImportReport => {
     const token = check(body.token);
+    if (token === FIXTURE_YNAB_TOKENS.busy) throw new ApiError(409, BUSY, null, 'import-busy');
     if (!/^[0-9a-f-]{36}$/.test(body.planId ?? '')) throw new ApiError(400, BAD_PLAN);
-    if (!PLANS.some((p) => p.id === body.planId)) throw new ApiError(400, NOT_LISTED);
+    if (!listFor(token).some((p) => p.id === body.planId)) throw new ApiError(400, NOT_LISTED);
+    // The target check: once imported, a budget takes only the plan it came from (no code, as the server answers it).
+    const imported = source.get();
+    if (imported !== null && imported !== body.planId) throw new ApiError(409, OTHER_PLAN);
     if (token === FIXTURE_YNAB_TOKENS.stop) throw new ApiError(409, STOPPED, null, 'import-stopped');
-    const rerun = token === FIXTURE_YNAB_TOKENS.rerun;
+    const rerun = token === FIXTURE_YNAB_TOKENS.rerun || imported !== null;
     const report = rerun ? rerunReport() : firstReport();
     const replace = body.replaceAllocations === true;
     if (replace && rerun) report.counts.allocations = k(612, 0, 4);
@@ -129,14 +159,18 @@ export function fixtureYnabImport(isAdmin: () => boolean) {
   };
 
   return {
-    plans: (token: string): ImportPlanChoice[] => { check(token); return PLANS; },
+    plans: (token: string): ImportPlanChoice[] => listFor(check(token)),
     preview: (body: ImportPreviewRequest): ImportReport => plan(body),
     apply: (body: ImportApplyRequest): ImportReport => {
-      check(body.token);
+      const token = check(body.token);
+      if (token === FIXTURE_YNAB_TOKENS.clash) throw new ApiError(409, TRY_AGAIN, null, 'try-again');
       if (!body.planHash?.trim()) throw new ApiError(400, HASH_REQUIRED);
-      if (body.token.trim() === FIXTURE_YNAB_TOKENS.changed && !drifted) { drifted = true; drift++; }
+      if (token === FIXTURE_YNAB_TOKENS.changed && !drifted) { drifted = true; drift++; }
       const now = plan(body);
       if (now.planHash !== body.planHash.trim()) throw new ApiError(409, PLAN_CHANGED, null, 'plan-changed', { detail: PLAN_CHANGED, code: 'plan-changed', report: now });
+      source.set(body.planId);
+      // Applied, but the answer never arrives: the client hears only that the request failed.
+      if (token === FIXTURE_YNAB_TOKENS.noAnswer) throw new TypeError('Failed to fetch');
       return { ...now, applied: true };
     },
   };

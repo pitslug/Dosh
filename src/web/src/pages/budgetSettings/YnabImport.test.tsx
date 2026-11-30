@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { MemoryRouter, useLocation } from 'react-router-dom';
+import { MemoryRouter, useLocation, useNavigate } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import type { Api } from '../../api/api';
 
@@ -14,7 +14,7 @@ vi.mock('../../api', async (importOriginal) => {
 });
 
 const { createFixtureApi, FIXTURE_BUDGET_ID, FIXTURE_SECOND_BUDGET_ID } = await import('../../api/fixtures');
-const { FIXTURE_YNAB_TOKENS: T, FIXTURE_YNAB_PLAN_NAME } = await import('../../api/fixtures/ynabImport');
+const { FIXTURE_YNAB_TOKENS: T, FIXTURE_YNAB_PLAN_NAME, FIXTURE_YNAB_PLAN_ID } = await import('../../api/fixtures/ynabImport');
 const { reportBudgetGone } = await import('../../api/budgetGone');
 const { App } = await import('../../App');
 const { ApiError } = await import('../../api/api');
@@ -23,12 +23,17 @@ function Where() {
   const { pathname, search, hash } = useLocation();
   return <output data-testid="where">{pathname + search + hash}</output>;
 }
+/** Moves the page to the other budget's settings, as following a link would. */
+function Elsewhere() {
+  const go = useNavigate();
+  return <button type="button" onClick={() => go(`/b/${FIXTURE_SECOND_BUDGET_ID}/settings`)}>go to the other budget</button>;
+}
 
 function open(url = `/b/${FIXTURE_BUDGET_ID}/settings`) {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(
     <QueryClientProvider client={qc}>
-      <MemoryRouter initialEntries={[url]}><App /><Where /></MemoryRouter>
+      <MemoryRouter initialEntries={[url]}><App /><Where /><Elsewhere /></MemoryRouter>
     </QueryClientProvider>,
   );
   return qc;
@@ -140,24 +145,239 @@ describe('Import from YNAB', () => {
     expect(tokenField()).toBeNull();
   });
 
-  const refusals: [string, number, string, string | null][] = [
-    ['a bad token', 400, 'That is not a YNAB personal access token. Paste the token exactly as YNAB shows it.', null],
-    ['a refused token', 400, 'YNAB did not accept that token.', null],
-    ['not an admin', 403, 'Only an admin can import.', null],
-    ['a refused target', 409, 'This budget already has accounts, categories or transactions and was not imported from this source. Import into a new, empty budget.', null],
-    ['another import running', 409, 'Another import is running. Try again when it has finished.', null],
-    ['a clash', 409, 'This change clashed with another change saved at the same time. Nothing was saved; try again.', null],
-    ['YNAB unreachable', 502, 'YNAB could not be reached.', null],
-    ['the hourly limit', 503, "YNAB's hourly limit has been reached. Try again later.", null],
-    ['a failure', 500, 'The import could not be completed.', null],
+  // [what, status, detail, code, whether the token stays for a retry]
+  const refusals: [string, number, string, string | null, boolean][] = [
+    ['a bad token', 400, 'That is not a YNAB personal access token. Paste the token exactly as YNAB shows it.', null, false],
+    ['a refused token', 400, 'YNAB did not accept that token.', null, false],
+    ['not an admin', 403, 'Only an admin can import.', null, false],
+    ['a refused target', 409, 'This budget already has accounts, categories or transactions and was not imported from this source. Import into a new, empty budget.', null, false],
+    ['another import running', 409, 'Another import is running. Try again when it has finished.', 'import-busy', true],
+    ['a clash', 409, 'This change clashed with another change saved at the same time. Nothing was saved; try again.', 'try-again', true],
+    ['an uncoded 409', 409, 'Something else was refused.', null, false],
+    ['an unknown 409 code', 409, 'Something new was refused.', 'something-new', false],
+    ['YNAB unreachable', 502, 'YNAB could not be reached.', null, true],
+    ['an unreadable answer', 502, "YNAB's answer could not be read.", 'source-unreadable', false],
+    ['an answer too large', 502, "YNAB's answer is too large to import.", 'source-too-large', false],
+    ['the hourly limit', 503, "YNAB's hourly limit has been reached. Try again later.", null, true],
+    ['a failure', 500, 'The import could not be completed.', null, false],
   ];
-  it.each(refusals)('shows %s in the server’s words', async (_what, status, detail, code) => {
+  it.each(refusals)('shows %s in the server’s words, and keeps the token only for a retry', async (_what, status, detail, code, kept) => {
     vi.spyOn(home(), 'ynabPlans').mockRejectedValue(new ApiError(status, detail, null, code));
     open();
     await openDialog();
     typeToken(T.first);
     fireEvent.click(dialog().getByRole('button', { name: 'Find my budgets' }));
     expect(await alertText()).toBe(detail);
+    expect(tokenField()?.value).toBe(kept ? T.first : '');
+  });
+
+  it('keeps the token when no answer comes at all', async () => {
+    vi.spyOn(home(), 'ynabPlans').mockRejectedValue(new TypeError('Failed to fetch'));
+    open();
+    await openDialog();
+    typeToken(T.first);
+    fireEvent.click(dialog().getByRole('button', { name: 'Find my budgets' }));
+    expect(await alertText()).toBe('Could not reach the server. Try again.');
+    expect(tokenField()?.value).toBe(T.first);
+  });
+
+  it('keeps the token on plan-changed, so the new report can be applied', async () => {
+    open();
+    await toPreview(T.changed);
+    fireEvent.click(applyButton());
+    await alertText();
+    expect(tokenField()?.value).toBe(T.changed);
+  });
+
+  it('empties the token on Escape and on a click on the veil', async () => {
+    open();
+    await openDialog();
+    typeToken(T.first);
+    const first = tokenField() as HTMLInputElement;
+    fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' });
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(first.value).toBe('');
+    await openDialog();
+    typeToken(T.first);
+    const second = tokenField() as HTMLInputElement;
+    const veil = screen.getByRole('dialog').parentElement as HTMLElement;
+    fireEvent.mouseDown(veil);
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(second.value).toBe('');
+  });
+
+  it('empties the token field when the dialog is taken off the page for any reason', async () => {
+    open();
+    await openDialog();
+    typeToken(T.first);
+    const field = tokenField() as HTMLInputElement;
+    cleanup();
+    expect(field.value).toBe('');
+  });
+
+  it('closes the dialog and empties the token when the page moves to another budget', async () => {
+    const other = vi.spyOn(server.api.forBudget(FIXTURE_SECOND_BUDGET_ID), 'ynabPlans');
+    open();
+    await openDialog();
+    typeToken(T.first);
+    const field = tokenField() as HTMLInputElement;
+    fireEvent.click(screen.getByRole('button', { name: 'go to the other budget' }));
+    await screen.findByText(/^Settings for Trying things out\./);
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(field.value).toBe('');
+    expect(other).not.toHaveBeenCalled();
+  });
+
+  it('sends a fresh preview after Back, and Apply sends that preview’s hash, never the earlier one', async () => {
+    const real = home().ynabPreview.bind(home());
+    let n = 0;
+    const preview = vi.spyOn(home(), 'ynabPreview').mockImplementation(async (body) => ({ ...(await real(body)), planHash: `hash-${++n}` }));
+    const apply = vi.spyOn(home(), 'ynabApply').mockImplementation(async (body) => ({ ...(await real(body)), applied: true }));
+    open();
+    await toPreview(T.first);
+    fireEvent.click(dialog().getByRole('button', { name: 'Back' }));
+    fireEvent.click(await dialog().findByRole('button', { name: 'Preview' }));
+    await waitFor(() => expect(preview).toHaveBeenCalledTimes(2));
+    await dialog().findByRole('heading', { name: 'What the import will do' });
+    fireEvent.click(applyButton());
+    await waitFor(() => expect(apply).toHaveBeenCalledTimes(1));
+    expect(apply.mock.calls[0]?.[0]).toMatchObject({ planHash: 'hash-2' });
+  });
+
+  it('applies the plan that was previewed, named as it was, even if the choice is touched while the preview is on its way', async () => {
+    const real = home().ynabPreview.bind(home());
+    let release: () => void = () => undefined;
+    const held = new Promise<void>((r) => { release = r; });
+    const preview = vi.spyOn(home(), 'ynabPreview').mockImplementation(async (body) => { await held; return real(body); });
+    const apply = vi.spyOn(home(), 'ynabApply');
+    open();
+    await openDialog();
+    typeToken(T.first);
+    fireEvent.click(dialog().getByRole('button', { name: 'Find my budgets' }));
+    const ours = await dialog().findByRole('radio', { name: new RegExp(FIXTURE_YNAB_PLAN_NAME) }) as HTMLInputElement;
+    fireEvent.click(ours);
+    fireEvent.click(dialog().getByRole('button', { name: 'Preview' }));
+    const other = dialog().getByRole('radio', { name: /Old flat share/ }) as HTMLInputElement;
+    expect(other.disabled).toBe(true);
+    fireEvent.click(other);
+    release();
+    await dialog().findByRole('heading', { name: 'What the import will do' });
+    expect(dialog().getByText(`From ${FIXTURE_YNAB_PLAN_NAME} in YNAB. Nothing has been imported yet.`)).toBeTruthy();
+    const shown = await (preview.mock.results[0]?.value as Promise<{ planHash: string }>);
+    fireEvent.click(applyButton());
+    await waitFor(() => expect(apply).toHaveBeenCalledTimes(1));
+    expect(apply.mock.calls[0]?.[0]).toMatchObject({ planId: ours.value, planHash: shown.planHash });
+    expect(await dialog().findByText(`Imported from ${FIXTURE_YNAB_PLAN_NAME} in YNAB.`)).toBeTruthy();
+  });
+
+  it('moves the focus to the dialog’s heading on each new step, and on plan-changed, never leaving it on Apply', async () => {
+    open();
+    await openDialog();
+    typeToken(T.changed);
+    fireEvent.click(dialog().getByRole('button', { name: 'Find my budgets' }));
+    fireEvent.click(await dialog().findByRole('radio', { name: new RegExp(FIXTURE_YNAB_PLAN_NAME) }));
+    const previewButton = dialog().getByRole('button', { name: 'Preview' });
+    previewButton.focus();
+    fireEvent.click(previewButton);
+    await dialog().findByRole('heading', { name: 'What the import will do' });
+    const heading = dialog().getByRole('heading', { name: 'Import from YNAB', level: 2 });
+    await waitFor(() => expect(document.activeElement).toBe(heading));
+    const apply = applyButton();
+    apply.focus();
+    fireEvent.click(apply);
+    await alertText();
+    await waitFor(() => expect(document.activeElement).toBe(heading));
+  });
+
+  it('goes to the stop when Apply is answered import-stopped, with nothing to apply', async () => {
+    vi.spyOn(home(), 'ynabApply').mockRejectedValue(new ApiError(409, 'Everyday no longer adds up in YNAB.', null, 'import-stopped'));
+    open();
+    await toPreview(T.first);
+    fireEvent.click(applyButton());
+    expect(await dialog().findByText('This budget in YNAB cannot be imported.')).toBeTruthy();
+    expect(dialog().getByText('Everyday no longer adds up in YNAB.')).toBeTruthy();
+    expect(dialog().queryByRole('button', { name: 'Apply import' })).toBeNull();
+    expect(dialog().queryByRole('heading', { name: 'What the import will do' })).toBeNull();
+  });
+
+  it('says an Apply with no answer may have been applied, and offers only Preview again', async () => {
+    const preview = vi.spyOn(home(), 'ynabPreview');
+    const qc = open();
+    await toPreview(T.noAnswer);
+    const refresh = vi.spyOn(qc, 'invalidateQueries');
+    fireEvent.click(applyButton());
+    expect(await dialog().findByText('No answer came back, so the import may or may not have been applied. Preview again to see where things stand.')).toBeTruthy();
+    // It may have been applied, so everything that would change is read again.
+    expect(refresh).toHaveBeenCalledWith({ queryKey: ['b', FIXTURE_BUDGET_ID] });
+    expect(refresh).toHaveBeenCalledWith({ queryKey: ['budgets'] });
+    expect(dialog().queryByRole('button', { name: 'Apply import' })).toBeNull();
+    expect(tokenField()?.value).toBe(T.noAnswer);
+    fireEvent.click(dialog().getByRole('button', { name: 'Preview again' }));
+    await waitFor(() => expect(preview).toHaveBeenCalledTimes(2));
+    expect(await dialog().findByRole('button', { name: 'Apply import' })).toBeTruthy();
+    expect(dialog().queryByText(/may or may not have been applied/)).toBeNull();
+  });
+
+  it('cannot be closed while an Apply is on its way: not by Cancel, Escape or the veil', async () => {
+    const real = home().ynabApply.bind(home());
+    let release: () => void = () => undefined;
+    const held = new Promise<void>((r) => { release = r; });
+    vi.spyOn(home(), 'ynabApply').mockImplementation(async (body) => { await held; return real(body); });
+    open();
+    await toPreview(T.first);
+    fireEvent.click(applyButton());
+    const cancel = dialog().getByRole('button', { name: 'Cancel' }) as HTMLButtonElement;
+    expect(cancel.disabled).toBe(true);
+    fireEvent.click(cancel);
+    fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' });
+    fireEvent.mouseDown(screen.getByRole('dialog').parentElement as HTMLElement);
+    expect(screen.getByRole('dialog')).toBeTruthy();
+    release();
+    expect(await dialog().findByText(`Imported from ${FIXTURE_YNAB_PLAN_NAME} in YNAB.`)).toBeTruthy();
+  });
+
+  it('after a first import, goes from the token straight to the preview of the budget it came from, offering no choice', async () => {
+    const plans = vi.spyOn(home(), 'ynabPlans');
+    const preview = vi.spyOn(home(), 'ynabPreview');
+    open();
+    await toPreview(T.first);
+    fireEvent.click(applyButton());
+    await dialog().findByText(`Imported from ${FIXTURE_YNAB_PLAN_NAME} in YNAB.`);
+    const sourceId = preview.mock.calls[0]?.[0].planId;
+    fireEvent.click(dialog().getByRole('button', { name: 'Close' }));
+    // The budget list now names the plan it came from.
+    await waitFor(async () => expect((await server.api.listBudgets()).find((b) => b.id === FIXTURE_BUDGET_ID)?.importSourceId).toBe(sourceId));
+
+    await openDialog();
+    await waitFor(() => expect(dialog().getByText(/^Household was brought in from a budget in YNAB before\./)).toBeTruthy());
+    expect(dialog().queryByRole('button', { name: 'Find my budgets' })).toBeNull();
+    typeToken(T.first);
+    fireEvent.click(dialog().getByRole('button', { name: 'Preview' }));
+    await dialog().findByRole('heading', { name: 'What the import will do' });
+    expect(plans).toHaveBeenCalledTimes(2);
+    expect(preview.mock.calls[1]?.[0]).toMatchObject({ planId: sourceId });
+    expect(dialog().queryByRole('radio')).toBeNull();
+    expect(dialog().queryByRole('button', { name: 'Back' })).toBeNull();
+    expect(dialog().getByText(new RegExp(`brought in from ${FIXTURE_YNAB_PLAN_NAME} before`))).toBeTruthy();
+  });
+
+  it('says plainly when the token cannot read the budget this one came from, and offers nothing else', async () => {
+    const base = server.api;
+    server.api = new Proxy(base, {
+      get: (t, key: string) => key === 'listBudgets'
+        ? async () => (await base.listBudgets()).map((b) => (b.id === FIXTURE_BUDGET_ID ? { ...b, importSourceId: FIXTURE_YNAB_PLAN_ID } : b))
+        : (t as unknown as Record<string, unknown>)[key],
+    });
+    const preview = vi.spyOn(home(), 'ynabPreview');
+    open();
+    await openDialog();
+    await waitFor(() => expect(dialog().getByText(/^Household was brought in from a budget in YNAB before\./)).toBeTruthy());
+    typeToken(T.otherAccount);
+    fireEvent.click(dialog().getByRole('button', { name: 'Preview' }));
+    expect(await alertText()).toBe('This token cannot read the budget in YNAB that Household was brought in from. Use a token from the YNAB account it came from.');
+    expect(preview).not.toHaveBeenCalled();
+    expect(dialog().queryByRole('radio')).toBeNull();
+    expect(tokenField()?.value).toBe('');
   });
 
   it('shows the server’s words when Apply is refused', async () => {
@@ -216,10 +436,40 @@ describe('Import from YNAB', () => {
       JSON.stringify({ ...localStorage }), JSON.stringify({ ...sessionStorage }),
       window.location.href, screen.getByTestId('where').textContent ?? '',
     ];
-    await toPreview(token);
+    const nowhere = () => { for (const place of [...everywhere(), document.body.innerHTML]) expect(place).not.toContain(token); };
+    const real = home().ynabPreview.bind(home());
+    vi.spyOn(home(), 'ynabPlans').mockRejectedValueOnce(new ApiError(502, 'YNAB could not be reached.'));
+    vi.spyOn(home(), 'ynabPreview').mockRejectedValueOnce(new ApiError(409, 'Another import is running. Try again when it has finished.', null, 'import-busy'));
+    const apply = vi.spyOn(home(), 'ynabApply');
+
+    // A retry on finding the plans, then on the preview.
+    await openDialog();
+    typeToken(token);
+    fireEvent.click(dialog().getByRole('button', { name: 'Find my budgets' }));
+    await alertText();
+    nowhere();
+    fireEvent.click(dialog().getByRole('button', { name: 'Find my budgets' }));
+    fireEvent.click(await dialog().findByRole('radio', { name: new RegExp(FIXTURE_YNAB_PLAN_NAME) }));
+    fireEvent.click(dialog().getByRole('button', { name: 'Preview' }));
+    await alertText();
+    nowhere();
+    fireEvent.click(dialog().getByRole('button', { name: 'Preview' }));
+    await dialog().findByRole('heading', { name: 'What the import will do' });
     // In the page, the token is only the field's value: no attribute or text carries it.
-    expect(document.body.innerHTML).not.toContain(token);
-    for (const place of everywhere()) expect(place).not.toContain(token);
+    nowhere();
+
+    // plan-changed, then a refusal that empties the field, then the token pasted again and applied.
+    const planId = (await home().ynabPlans(T.first))[0]?.id ?? '';
+    const fresh = await real({ token: T.first, planId });
+    apply.mockRejectedValueOnce(new ApiError(409, 'It changed.', null, 'plan-changed', { detail: 'It changed.', code: 'plan-changed', report: fresh }));
+    apply.mockRejectedValueOnce(new ApiError(500, 'The import could not be completed.'));
+    fireEvent.click(applyButton());
+    await alertText();
+    nowhere();
+    fireEvent.click(applyButton());
+    await waitFor(() => expect(tokenField()?.value).toBe(''));
+    nowhere();
+    typeToken(token);
     fireEvent.click(applyButton());
     await dialog().findByText(`Imported from ${FIXTURE_YNAB_PLAN_NAME} in YNAB.`);
     for (const place of [...everywhere(), document.body.innerHTML]) expect(place).not.toContain(token);

@@ -65,7 +65,11 @@ export interface UserSummary {
 // ---------- 4.10 Budgets ----------
 
 /** One budget in the instance: a complete, separate set of household data. */
-export interface Budget { id: Id; name: string; weekCountWeekday: Weekday; createdAt: string }
+export interface Budget {
+  id: Id; name: string; weekCountWeekday: Weekday; createdAt: string;
+  /** The YNAB plan this budget was imported from (SPEC 4.11), or null. Older servers leave it out: treat that as null. */
+  importSourceId?: string | null;
+}
 
 // ---------- 4.1b People, invites and your own account ----------
 
