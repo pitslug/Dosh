@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react';
 import type { BudgetCategory, BudgetMonth, Figures } from '../../api/types';
-import { shareOfPay } from '../../budget/logic';
+import { shareOfPay, type EmptyReason } from '../../budget/logic';
 import { cadenceText, dueText, type TextContext } from '../../budget/text';
 import { L, PRIORITY_MARK } from '../../labels';
 import { formatMoney } from '../../money';
@@ -70,11 +70,10 @@ function Row({ c, child, view, ctx, payCents, selectedId, onSelect, collapsed, o
 }
 
 /** The List layout. `data.groups` should already have hidden categories taken out. A collapsed group keeps its totals row. */
-export function ListLayout({ shutGroups, onToggleGroup, ...props }: Omit<RowProps, 'c' | 'child' | 'payCents'> & GroupFolding & { data: BudgetMonth }) {
-  const { data, view } = props;
+export function ListLayout({ shutGroups, onToggleGroup, ...props }: Omit<RowProps, 'c' | 'child' | 'payCents'> & GroupFolding & { data: BudgetMonth; empty: EmptyReason | null }) {
+  const { data, view, empty } = props;
   const payCents = data.planPayCents;
   const per = view.scale;
-  const empty = data.groups.every((g) => g.categories.length === 0);
   return (
     <section className="pane" style={{ overflow: 'auto' }} aria-label={L.categories}>
       <table>
@@ -95,7 +94,7 @@ export function ListLayout({ shutGroups, onToggleGroup, ...props }: Omit<RowProp
           ))}
         </tbody>
       </table>
-      {empty && <EmptyCategories budgetId={data.budgetId} />}
+      {empty && <EmptyCategories budgetId={data.budgetId} reason={empty} />}
     </section>
   );
 }

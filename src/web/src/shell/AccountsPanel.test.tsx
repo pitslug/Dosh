@@ -29,26 +29,35 @@ function show(accounts: Account[]) {
     </MemoryRouter>,
   );
 }
-// The link's accessible name starts with the account's name; a dot inside it adds its words after.
-const link = (name: string) => screen.getByRole('link', { name: new RegExp(`^${name}`) });
+const ATTENTION = 'Holds transactions to approve or categorise';
+/** An account's link, found by its accessible name: the account's name and nothing else. */
+const link = (name: string) => screen.getByRole('link', { name });
 const row = (name: string) => link(name).closest('.acct') as HTMLElement;
-const heading = (label: string) => screen.getByRole('button', { name: new RegExp(label) });
+const dotIn = (el: HTMLElement) => el.querySelector<HTMLElement>('.att');
+/** A group's heading button, by the group's label at the start of its name. */
+const heading = (label: string) => screen.getByRole('button', { name: new RegExp(`^. ${label}`) });
 
 afterEach(cleanup);
 
 describe('the attention dot in the accounts panel', () => {
-  it('shows beside an account the server says has transactions waiting, and not beside one with none', () => {
-    show([account('a1', 'Everyday', 7), account('a2', 'Bills', 0)]);
-    expect(within(row('Everyday')).getByRole('img', { name: '7 transactions to approve or categorise' })).toBeTruthy();
-    expect(within(row('Bills')).queryByRole('img')).toBeNull();
+  it('names each account link by the account alone, and describes it with how many wait, singular and plural', () => {
+    show([account('a1', 'Everyday', 1), account('a2', 'Savings', 2), account('a3', 'Bills', 0)]);
+    expect(screen.getByRole('link', { name: 'Everyday', description: '1 transaction to approve or categorise' })).toBeTruthy();
+    expect(screen.getByRole('link', { name: 'Savings', description: '2 transactions to approve or categorise' })).toBeTruthy();
+    expect(link('Bills').hasAttribute('aria-describedby')).toBe(false);
   });
 
-  it('says how many, in the singular for one, to screen readers and as a tooltip', () => {
-    show([account('a1', 'Everyday', 1), account('a2', 'Savings', 2)]);
-    const one = within(row('Everyday')).getByRole('img');
-    expect(one.getAttribute('aria-label')).toBe('1 transaction to approve or categorise');
-    expect(one.getAttribute('title')).toBe('1 transaction to approve or categorise');
-    expect(within(row('Savings')).getByRole('img').getAttribute('title')).toBe('2 transactions to approve or categorise');
+  it('keeps the dot itself out of what is read, with the same words as its tooltip, and none beside an account with nothing waiting', () => {
+    show([account('a1', 'Everyday', 7), account('a2', 'Bills', 0)]);
+    const dot = dotIn(row('Everyday'));
+    expect(dot?.getAttribute('aria-hidden')).toBe('true');
+    expect(dot?.getAttribute('title')).toBe('7 transactions to approve or categorise');
+    expect(within(row('Everyday')).queryByRole('img')).toBeNull();
+    expect(dotIn(row('Bills'))).toBeNull();
+    // The count is read from a description outside the link, never as part of its name.
+    const described = document.getElementById(link('Everyday').getAttribute('aria-describedby') ?? '');
+    expect(described?.textContent).toBe('7 transactions to approve or categorise');
+    expect(described?.closest('a')).toBeNull();
   });
 
   it('keeps one link per account that wraps the name and the dot, so the row is clickable across the same width', () => {
@@ -56,8 +65,7 @@ describe('the attention dot in the accounts panel', () => {
     const everyday = link('Everyday');
     expect(everyday.getAttribute('href')).toBe('/b/b1/accounts/a1');
     expect(everyday.textContent).toBe('Everyday');
-    const dot = within(row('Everyday')).getByRole('img');
-    expect(dot.closest('a')).toBe(everyday);
+    expect(dotIn(row('Everyday'))?.closest('a')).toBe(everyday);
     expect(within(row('Everyday')).getAllByRole('link')).toHaveLength(1);
     // The same structure with or without a dot: the name sits in the link, the link fills the row's flexible part.
     expect(everyday.firstElementChild?.textContent).toBe('Everyday');
@@ -65,19 +73,24 @@ describe('the attention dot in the accounts panel', () => {
     expect(everyday.firstElementChild?.className).toBe(link('Bills').firstElementChild?.className);
   });
 
-  it('shows on a collapsed group heading when an account in it has one, and not when open', () => {
+  it('on a collapsed group heading, describes the group as holding transactions that wait, outside its name; not when open', () => {
     show([account('a1', 'Everyday', 2), account('c1', 'Visa', 0, { group: 'credit' })]);
-    expect(within(heading('Cash')).queryByRole('img')).toBeNull();
+    expect(dotIn(heading('Cash'))).toBeNull();
+    expect(heading('Cash').hasAttribute('aria-describedby')).toBe(false);
     fireEvent.click(heading('Cash'));
-    expect(within(heading('Cash')).getByRole('img', { name: 'Holds transactions to approve or categorise' })).toBeTruthy();
+    const cash = screen.getByRole('button', { name: /^. Cash/, description: ATTENTION });
+    expect(cash.textContent).not.toContain(ATTENTION);
+    expect(dotIn(cash)?.getAttribute('aria-hidden')).toBe('true');
+    expect(dotIn(cash)?.getAttribute('title')).toBe(ATTENTION);
     fireEvent.click(heading('Credit cards'));
-    expect(within(heading('Credit cards')).queryByRole('img')).toBeNull();
+    expect(dotIn(heading('Credit cards'))).toBeNull();
+    expect(heading('Credit cards').hasAttribute('aria-describedby')).toBe(false);
   });
 
   it('follows the same rule for closed accounts, whose group starts collapsed', () => {
     show([account('a1', 'Old savings', 1, { isClosed: true, balanceCents: 0 })]);
-    expect(within(heading('Closed')).getByRole('img')).toBeTruthy();
+    expect(screen.getByRole('button', { name: /^. Closed/, description: ATTENTION })).toBeTruthy();
     fireEvent.click(heading('Closed'));
-    expect(within(row('Old savings')).getByRole('img', { name: '1 transaction to approve or categorise' })).toBeTruthy();
+    expect(screen.getByRole('link', { name: 'Old savings', description: '1 transaction to approve or categorise' })).toBeTruthy();
   });
 });

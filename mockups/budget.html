@@ -21,12 +21,23 @@ const DIRS = [['a', 'List'], ['b', 'Runway'], ['c', 'Board']];
 let dir = (location.hash || '#a').slice(1);
 if (!DIRS.some(d => d[0] === dir)) dir = 'a';
 const per = () => ({ week: 'week', fortnight: 'fortnight', month: 'month', year: 'year' }[state.scale]);
-/* Mock only: budget.html?empty shows a budget with no categories yet, as a new budget is. */
-if (new URLSearchParams(location.search).has('empty')) GROUPS.length = 0;
+/* Mock only: budget.html?empty shows a budget with no groups yet, as a new budget is; ?empty=groups one with groups
+   but no categories; ?empty=hidden one whose categories are all hidden. */
+const EMPTY = new URLSearchParams(location.search).get('empty');
+let ALL_HIDDEN = false;
+if (EMPTY === 'groups') GROUPS.forEach(g => { g.items.length = 0; });
+else if (EMPTY === 'hidden') { ALL_HIDDEN = true; GROUPS.forEach(g => { g.items.length = 0; }); }
+else if (EMPTY !== null) GROUPS.length = 0;
 /* Categories are edited in Budget settings, reached from the budget menu; the budget page has no button for it. With
-   nothing to show, every layout says so and links to that section. */
-const emptyNote = () => GROUPS.length ? '' : `<div class="emptynote"><p>Nothing to budget yet. Add a group, such as Bills or Living, then the categories money goes to.</p>
-  <p><a href="budget-settings.html#categories">Add groups and categories</a></p></div>`;
+   nothing to show, every layout says why, decided from every group and category (hidden ones included), and links to
+   that section. */
+function emptyNote() {
+  if (GROUPS.some(g => g.items.length)) return '';
+  const [note, link] = !GROUPS.length ? ['Nothing to budget yet. Add a group, such as Bills or Living, then the categories money goes to.', 'Add groups and categories']
+    : ALL_HIDDEN ? ['Every category is hidden.', 'Show them in Budget settings']
+    : ['Nothing to budget yet. Add the categories money goes to, in the groups you have.', 'Add categories'];
+  return `<div class="emptynote"><p>${note}</p><p><a href="budget-settings.html#categories">${link}</a></p></div>`;
+}
 
 /* ---------- shared parts ---------- */
 /* Underfunded: what each line still needs this month. One button tops them all up, in list order, until Unallocated runs out. */

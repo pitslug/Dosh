@@ -3,7 +3,7 @@ import { useQuery } from '@tanstack/react-query';
 import { api } from '../../api';
 import type { BudgetCategory, BudgetMonth, Runway, Scale } from '../../api/types';
 import { periodHolding, runwayCellClass } from '../../budget/layouts';
-import { findCategory } from '../../budget/logic';
+import { findCategory, type EmptyReason } from '../../budget/logic';
 import { dayText, toIso } from '../../dates';
 import { L } from '../../labels';
 import { formatMoney } from '../../money';
@@ -81,8 +81,8 @@ const swatch = (style: CSSProperties) => <i style={style} />;
  * cell is what falls due then and whether the category's money already covers it; in Plan every column is the
  * server's averaged figure. Nothing here works out a date or a figure. `data.groups` has hidden categories taken out.
  */
-export function RunwayLayout({ data, view, today, selectedId, onSelect, collapsed, onToggle, shutGroups, onToggleGroup }: GroupFolding & {
-  data: BudgetMonth; view: BudgetView; today: Date; selectedId: string | null; onSelect: (id: string) => void;
+export function RunwayLayout({ data, empty, view, today, selectedId, onSelect, collapsed, onToggle, shutGroups, onToggleGroup }: GroupFolding & {
+  data: BudgetMonth; empty: EmptyReason | null; view: BudgetView; today: Date; selectedId: string | null; onSelect: (id: string) => void;
   collapsed: Set<string>; onToggle: (id: string) => void;
 }) {
   const runwayQuery = useRunway(data.budgetId, data.month, data.scale);
@@ -140,7 +140,7 @@ export function RunwayLayout({ data, view, today, selectedId, onSelect, collapse
           ))}
         </tbody>
       </table>
-      {!groups.length && <EmptyCategories budgetId={data.budgetId} />}
+      {empty && <EmptyCategories budgetId={data.budgetId} reason={empty} />}
       <div className="legend">
         {now ? (
           <>

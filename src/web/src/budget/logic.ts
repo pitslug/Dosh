@@ -16,6 +16,17 @@ export function visibleGroups(groups: BudgetGroup[]): BudgetGroup[] {
   }));
 }
 
+/** Why the budget page has no category to show, from the budget as the server sent it (hidden ones included). */
+export type EmptyReason = 'noGroups' | 'noCategories' | 'allHidden';
+
+/** Null while any category shows. Decided from every group and category, not from what is left once hidden ones go. */
+export function emptyReason(groups: BudgetGroup[]): EmptyReason | null {
+  if (!groups.length) return 'noGroups';
+  if (groups.every((g) => g.categories.length === 0)) return 'noCategories';
+  if (visibleGroups(groups).every((g) => g.categories.length === 0)) return 'allHidden';
+  return null;
+}
+
 export function findCategory(groups: BudgetGroup[], id: string): BudgetCategory | undefined {
   for (const g of groups) for (const c of g.categories) {
     if (c.id === id) return c;

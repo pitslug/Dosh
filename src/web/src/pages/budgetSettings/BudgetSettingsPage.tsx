@@ -8,7 +8,7 @@ import { useBudgetId } from '../../budgets/scope';
 import { today } from '../../clock';
 import { monthTitle, toIsoMonth, WEEKDAY_NAME, WEEKDAYS } from '../../dates';
 import { L } from '../../labels';
-import { keys, useBudget, useBudgets, useMe } from '../../queries';
+import { keys, useBudget, useBudgets, useCategories, useMe } from '../../queries';
 import { reportBudgetGone } from '../../api/budgetGone';
 import { useToast } from '../../ui/Toast';
 import { CategoryManager } from './CategoryManager';
@@ -29,22 +29,26 @@ export function BudgetSettingsPage() {
   const loaded = budget !== undefined;
   const gone = budgets !== undefined && !loaded;
   const { hash, key } = useLocation();
+  // Whether the categories, which sit above Income and Payees, have arrived (or failed): a boolean, so a later refetch
+  // changes nothing here.
+  const categoriesSettled = !useCategories(budgetId).isPending;
   const payTitle = useRef<HTMLHeadingElement>(null);
   const categoriesTitle = useRef<HTMLHeadingElement>(null);
   const payeesTitle = useRef<HTMLHeadingElement>(null);
 
   // The budget menu's Categories, Income and Payees, the budget page's Add groups and categories and Set up pay, come
   // here with #categories, #pay or #payees: go to that section, once per arrival. It depends on the page having loaded,
-  // not on the budget's data, so a refetch after a change never moves the focus.
+  // not on the budget's data, so a refetch after a change never moves the focus. It also waits for the categories:
+  // drawn after the scroll, they would push a section below them off screen (Safari does not anchor the scroll).
   useEffect(() => {
-    if (!loaded) return;
+    if (!loaded || !categoriesSettled) return;
     const titles: Record<string, HTMLHeadingElement | null> = {
       [`#${CATEGORIES_SECTION_ID}`]: categoriesTitle.current, [`#${PAY_SECTION_ID}`]: payTitle.current, [`#${PAYEES_SECTION_ID}`]: payeesTitle.current,
     };
     const title = titles[hash] ?? null;
     title?.scrollIntoView?.({ block: 'start' });
     title?.focus();
-  }, [hash, key, loaded]);
+  }, [hash, key, loaded, categoriesSettled]);
 
   // The list no longer has this budget: it was deleted, or this person lost sight of it. Reported as any other vanished
   // budget, so the page leaves and the budget is forgotten (useBudgetGone).
@@ -75,7 +79,7 @@ export function BudgetSettingsPage() {
       <section aria-labelledby="pay-title" id={PAY_SECTION_ID}>
         <div className="sechead">
           <h2 id="pay-title" tabIndex={-1} ref={payTitle}>{L.income}</h2>
-          <p>Each income stream with its own schedule. Income feeds the {L.now} figures, the weeks until pay and the {L.plan} totals.</p>
+          <p>Each pay and when it arrives. Income feeds the {L.now} figures, the weeks until pay and the {L.plan} totals.</p>
         </div>
         {/* Keyed by budget, so a form left open never carries over to another budget. */}
         <PayManager key={budget.id} budgetId={budget.id} />

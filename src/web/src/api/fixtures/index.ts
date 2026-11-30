@@ -102,6 +102,11 @@ export interface FixtureOptions {
   onBudgetNotFound?: (budgetId: string) => void;
   signedIn?: boolean;
   viewer?: FixtureViewer;
+  /**
+   * Tests only: transfers already brought across by an import, with no category on either leg. Hand entry refuses a
+   * transfer that needs a category; an import is the only way such a row arrives, so a test seeds it here.
+   */
+  importedTransfers?: { budgetId: string; accountId: string; transferAccountId: string; date: string; amountCents: number }[];
 }
 
 /** The invented server's two budgets: the household from the mock-ups, and a small second one. */
@@ -638,6 +643,12 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
       needsApproval: false, isIncome: false, isStartingBalance: false, transferAccountId: null, splits: [],
       scheduledItemId: null, scheduledDate: null, expectedAmountCents: null,
     });
+    // Transfers an import brought across with no category (FixtureOptions.importedTransfers): both legs, as one pair.
+    for (const t of options.importedTransfers ?? []) {
+      if (t.budgetId !== budgetId) continue;
+      txns.push({ ...blankTx(t.accountId, t.date, t.amountCents), transferAccountId: t.transferAccountId },
+        { ...blankTx(t.transferAccountId, t.date, -t.amountCents), transferAccountId: t.accountId });
+    }
 
     return {
       budgetId,
