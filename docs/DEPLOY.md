@@ -38,7 +38,7 @@ The container listens on 8080, runs as a non-root user, and answers `GET /api/he
    - Restrict who may use the client (a group) if `OIDC_AUTO_CREATE` is `true`.
    - Put the client id in `.env` as `DOSH_OIDC_CLIENT_ID` and the secret in the file from step 2.
 
-4. **Variables.** Add to the stack's `.env`: `DOSH_PORT` (a free host port), `DOSH_OIDC_CLIENT_ID` and `DOSH_TRUSTED_PROXIES` (the reverse proxy's fixed address as the app sees it, not the Docker network; see "Before exposing it to the internet").
+4. **Variables.** Add to the stack's `.env`: `DOSH_PORT` (a free host port), `DOSH_OIDC_CLIENT_ID` and `DOSH_TRUSTED_PROXIES` (the reverse proxy's fixed address as the app sees it, not the Docker network; see "Before exposing it to the internet"). The compose file requires it: without it `docker compose` stops with a message instead of starting the app on the wide default.
 
 5. **Folders.** Create `$DATADIR/dosh/config` and `$DATADIR/dosh/db`. The config folder must be writable by `PUID:PGID` and by nobody else: `chmod 700 $DATADIR/dosh/config`. It holds the sign-in keys (see "Things to know").
 

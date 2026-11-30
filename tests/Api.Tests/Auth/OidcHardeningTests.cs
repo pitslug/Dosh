@@ -87,6 +87,30 @@ public class OidcHardeningTests
     }
 
     [Fact]
+    public async Task An_oversized_key_set_fails_the_round_trip()
+    {
+        await using var app = AuthApp.Start(settings: AuthApp.EnvOidc());
+        app.Stub.KeySetPadding = 300 * 1024;
+
+        var start = await app.Client().GetAsync("/api/auth/oidc/start");
+
+        Assert.Equal("/login?error=oidc_failed", start.Headers.Location!.OriginalString);
+    }
+
+    [Fact]
+    public async Task An_oversized_token_response_fails_the_round_trip()
+    {
+        await using var app = AuthApp.Start(settings: AuthApp.EnvOidc(("AUTH_PASSWORD_ENABLED", "false")));
+        app.Stub.TokenPadding = 300 * 1024;
+        var client = app.Client();
+
+        var callback = await app.RoundTripAsync(client, "/api/auth/oidc/start", "subject-1");
+
+        Assert.Equal("/login?error=oidc_failed", callback.Headers.Location!.OriginalString);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await client.GetAsync("/api/auth/me")).StatusCode);
+    }
+
+    [Fact]
     public async Task A_discovery_document_under_the_cap_still_works()
     {
         await using var app = AuthApp.Start(settings: AuthApp.EnvOidc());
