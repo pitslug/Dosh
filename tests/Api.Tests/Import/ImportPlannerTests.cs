@@ -578,14 +578,7 @@ public class ImportPlannerTests
         Assert.Contains("more than one account", Stopped(x));
     }
 
-    [Fact]
-    public void An_internal_category_that_matches_nothing_stops_the_plan_with_its_name()
-    {
-        var x = new ExportBuilder();
-        x.Account("Everyday");
-        x.Category(x.Group("Internal", isInternal: true), "Mystery Bucket", isInternal: true);
-        Assert.Contains("Mystery Bucket", Stopped(x));
-    }
+    // An internal category that is not recognised no longer stops the plan: see ImportInternalCategoryTests.
 
     // ---------------------------------------------------------------- allocations
 

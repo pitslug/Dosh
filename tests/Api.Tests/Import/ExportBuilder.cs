@@ -57,9 +57,9 @@ public sealed class ExportBuilder
         return id;
     }
 
-    public string Group(string name, bool isInternal = false, bool hidden = false)
+    public string Group(string name, bool isInternal = false, bool hidden = false, string? id = null)
     {
-        var id = NextId("grp");
+        id ??= NextId("grp");
         Groups.Add(new YnabCategoryGroup { Id = id, Name = name, Internal = isInternal, Hidden = hidden, Deleted = false });
         return id;
     }
