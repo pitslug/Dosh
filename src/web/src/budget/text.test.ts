@@ -15,7 +15,7 @@ const rates: ScheduledItem = {
 };
 const acct = (over: Partial<Account>): Account => ({
   id: 'a', budgetId: 'b1', name: 'A', group: 'cash', trackingKind: null, balanceCents: 0, clearedBalanceCents: 0, isClosed: false, hasTransactions: true,
-  paymentCategoryId: null, lastReconciledAt: null, loan: null, ...over,
+  attentionCount: 0, paymentCategoryId: null, lastReconciledAt: null, loan: null, ...over,
 });
 const ctx: TextContext = {
   month: '2026-12', weeksInMonth: 4, weekCountWeekday: 'friday', scheduled: new Map([[rates.id, rates]]),

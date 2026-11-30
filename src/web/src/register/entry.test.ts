@@ -4,7 +4,7 @@ import type { Account, Transaction } from '../api/types';
 
 const acct = (id: string, name: string, over: Partial<Account> = {}): Account => ({
   id, budgetId: 'b1', name, group: 'cash', trackingKind: null, balanceCents: 0, clearedBalanceCents: 0, isClosed: false, hasTransactions: true,
-  paymentCategoryId: null, lastReconciledAt: null, loan: null, ...over,
+  attentionCount: 0, paymentCategoryId: null, lastReconciledAt: null, loan: null, ...over,
 });
 const options = entryOptions(
   [{ value: '__u', label: 'Unallocated', unallocated: true }, { value: 'g', label: 'Groceries' }, { value: 'f', label: 'Fuel' }],

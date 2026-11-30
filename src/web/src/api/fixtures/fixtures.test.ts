@@ -50,6 +50,23 @@ describe('fixture api', () => {
     expect(result).toEqual({ changed: 1, skippedReconciled: 1, skippedNoCategory: 1 });
   });
 
+  it('counts each account\'s rows to approve or categorise, and the count falls as they are categorised and approved', async () => {
+    const api = home();
+    const count = async (id: string) => must((await api.listAccounts()).find((a) => a.id === id)).attentionCount;
+    // Everyday: two rows from the bank with no category and one with a category, all waiting for approval.
+    expect(await count('everyday')).toBe(3);
+    expect(await count('bills')).toBe(0);
+    const { transactions } = await api.getRegister('everyday', {});
+    const grocer = must(transactions.find((t) => t.payeeName === 'Harvest Lane Grocer'));
+    await api.updateTransaction(grocer.id, { categoryId: 'groceries' });
+    expect(await count('everyday')).toBe(3);
+    await api.updateTransaction(grocer.id, { state: 'cleared' });
+    expect(await count('everyday')).toBe(2);
+    const evergas = must(transactions.find((t) => t.payeeName === 'Evergas'));
+    await api.bulkTransactions({ ids: [evergas.id], action: 'clear' });
+    expect(await count('everyday')).toBe(1);
+  });
+
   it('reconciles when the bank agrees, locking every cleared row', async () => {
     const api = home();
     const before = must((await api.listAccounts()).find((a) => a.id === 'everyday'));

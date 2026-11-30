@@ -374,7 +374,10 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
       const cleared = a.group === 'tracking' ? balance : rows.filter((t) => t.state !== 'uncleared').reduce((s, t) => s + t.amountCents, 0);
       return {
         id: a.id, budgetId, name: a.name, group: a.group, trackingKind: a.trackingKind, balanceCents: balance, clearedBalanceCents: cleared,
-        isClosed: a.isClosed, hasTransactions: rows.length > 0, paymentCategoryId: a.paymentCategoryId, lastReconciledAt: a.lastReconciledAt, loan: a.loan,
+        isClosed: a.isClosed, hasTransactions: rows.length > 0,
+        // Like the server: rows waiting for approval or a category, none on a tracking account.
+        attentionCount: a.group === 'tracking' ? 0 : rows.filter((t) => t.needsApproval || needsCategory(t)).length,
+        paymentCategoryId: a.paymentCategoryId, lastReconciledAt: a.lastReconciledAt, loan: a.loan,
       };
     };
     const txView = (t: SeedTransaction): Omit<Transaction, 'runningBalanceCents'> => ({

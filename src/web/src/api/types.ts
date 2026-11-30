@@ -166,6 +166,8 @@ export interface Account {
   clearedBalanceCents: Cents;
   isClosed: boolean;
   hasTransactions: boolean;
+  /** Transactions waiting for approval or a category (SPEC 4.2). Always 0 on a tracking account. */
+  attentionCount: number;
   paymentCategoryId: Id | null;
   /** Timestamp of the last reconciliation, or null. */
   lastReconciledAt: string | null;

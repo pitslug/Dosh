@@ -91,7 +91,7 @@ export function seedScheduledItems(): SeedScheduledItem[] {
   ];
 }
 
-export type SeedAccount = Omit<Account, 'budgetId' | 'balanceCents' | 'clearedBalanceCents' | 'hasTransactions'> & { opening?: number; valuation?: number };
+export type SeedAccount = Omit<Account, 'budgetId' | 'balanceCents' | 'clearedBalanceCents' | 'hasTransactions' | 'attentionCount'> & { opening?: number; valuation?: number };
 
 export const SEED_ACCOUNTS: SeedAccount[] = [
   { id: 'everyday', name: 'Everyday', group: 'cash', trackingKind: null, isClosed: false, paymentCategoryId: null, lastReconciledAt: '2026-11-30T17:00:00', loan: null },
