@@ -18,6 +18,9 @@ public sealed class ImportSnapshot
     public required IReadOnlyList<Payee> Payees { get; init; }
     public required IReadOnlyList<ImportTombstone> Tombstones { get; init; }
 
+    /// <summary>Tracking accounts' valuations, to tell the owner when the source's balance has drifted from the latest one.</summary>
+    public IReadOnlyList<Valuation> Valuations { get; init; } = [];
+
     /// <summary>No accounts, categories or transactions (SPEC 4.11, "Target").</summary>
     public bool IsEmpty => Budget.Accounts.Count == 0 && Budget.Categories.Count == 0 && Budget.Transactions.Count == 0;
 }
@@ -65,6 +68,7 @@ public sealed class ImportSnapshotLoader(AppDbContext db, BudgetSnapshotLoader b
             Budget = await budget.LoadAsync(),
             Payees = await db.Set<Payee>().AsNoTracking().ToListAsync(ct),
             Tombstones = await db.Set<ImportTombstone>().AsNoTracking().ToListAsync(ct),
+            Valuations = await db.Set<Valuation>().AsNoTracking().ToListAsync(ct),
         };
     }
 }

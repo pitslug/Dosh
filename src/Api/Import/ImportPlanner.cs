@@ -320,8 +320,10 @@ public static class ImportPlanner
         private void CheckHalfTheIds()
         {
             if (_first) return;
-            var importedAccounts = _b.Accounts.Count(a => a.ExternalId is not null);
-            if (importedAccounts > 0 && _accts.Count > 0 && _accts.Values.All(a => a.Here is null))
+            // Only an imported account still holding imported rows is evidence: one emptied and deleted at the source is not.
+            var holding = _hereByKey.Values.Where(t => t.ImportId!.StartsWith(ImportIdPrefix, StringComparison.Ordinal)).Select(t => t.AccountId).ToHashSet();
+            holding.IntersectWith(_b.Accounts.Where(a => a.ExternalId is not null).Select(a => a.Id));
+            if (holding.Count > 0 && !_accts.Values.Any(a => a.Here is not null && holding.Contains(a.Here.Id)))
                 Stop("The import was stopped: none of the accounts imported here is in the export, so it does not look like the same budget.");
             if (_txs.Count == 0) return;
             var exported = _wants.Select(w => w.Key).ToHashSet(StringComparer.Ordinal);
@@ -416,6 +418,13 @@ public static class ImportPlanner
                     if (here.PaymentCategoryId is Guid pay) acct.PaymentRef = CategoryRef.Existing(pay);
                     if (here.Group != group)
                         Item("account-kind-differs", $"{here.Name} is a different kind of account in YNAB now. It was left as it is here.", y.Id);
+                    // Information only: valuations are made only when an account is created, so a drift is said, never written.
+                    if (here.Group == AccountGroup.Tracking
+                        && s.Valuations.Where(v => v.AccountId == here.Id).MaxBy(v => v.Date) is { } latest
+                        && latest.AmountCents != acct.BalanceCents)
+                        Item("tracking-valuation-differs",
+                            $"{here.Name} is worth {CentsText.Format(acct.BalanceCents)} in YNAB but its latest valuation here is "
+                            + $"{CentsText.Format(latest.AmountCents)}. Nothing was changed; add a valuation here if you want them to agree.", y.Id);
                     if (y.Closed == true && !here.IsClosed)
                         Item("account-closed-in-source", $"{here.Name} is closed in YNAB. It was left open here; close it here if you want to.", y.Id);
                 }
@@ -687,17 +696,24 @@ public static class ImportPlanner
         private void IndexTransactions()
         {
             foreach (var p in Live(x.Payees, p => p.Deleted)) _payees[p.Id!] = p;
+            var strays = new List<YnabTransaction>();
             foreach (var t in Live(x.Transactions, t => t.Deleted))
             {
                 if (!_accts.ContainsKey(t.AccountId!))
                 {
-                    // It cannot land anywhere, and no account's completeness counts it: it is listed instead.
-                    Item("row-account-not-in-export",
-                        $"The transaction of {CentsText.Format(t.Amount!.Value / 10)} on {t.Date} cannot be brought across: its account is not in the export.", t.Id);
+                    strays.Add(t);
                     continue;
                 }
                 _txById[t.Id!] = t;
                 _txs.Add(t);
+            }
+            // They cannot land anywhere, and no account's completeness counts them: said once per run, with the accounts named.
+            if (strays.Count > 0)
+            {
+                var accounts = strays.Select(t => t.AccountId!).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToList();
+                Item("row-account-not-in-export",
+                    $"{strays.Count} transaction{(strays.Count == 1 ? "" : "s")} cannot be brought across: {(accounts.Count == 1 ? "its account is" : "their accounts are")} not in the export.",
+                    string.Join(",", accounts));
             }
             foreach (var sub in Live(x.Subtransactions, t => t.Deleted).Where(t => _txById.ContainsKey(t.TransactionId!)))
             {
@@ -1402,11 +1418,21 @@ public static class ImportPlanner
         {
             foreach (var t in Live(x.ScheduledTransactions, t => t.Deleted).OrderBy(t => t.Id, StringComparer.Ordinal))
             {
-                var payee = PayeeOf(t.PayeeId) ?? (string.IsNullOrWhiteSpace(t.Memo) ? "A repeating transaction" : Cut(t.Memo!, FieldLimits.Memo, "memo", t.Id));
+                // Shown, not written: shortened for display and never listed as cut.
+                var payeeName = t.PayeeId is string pid && _payees.TryGetValue(pid, out var p) && p.TransferAccountId is null && !string.IsNullOrWhiteSpace(p.Name)
+                    ? Shorten(p.Name, FieldLimits.Name)
+                    : null;
+                var payee = payeeName ?? (string.IsNullOrWhiteSpace(t.Memo) ? "A repeating transaction" : Shorten(t.Memo!, FieldLimits.Memo));
                 var amount = t.Amount is long a ? CentsText.Format(a / 10) : "an amount";
                 var next = t.DateNext is string d ? $", next on {d}" : "";
                 Item("possible-bill-or-pay", $"{payee}: {amount} {FrequencyWords(t.Frequency)}{next}. It was not brought across; add it as a bill or pay if you want.", t.Id);
             }
+        }
+
+        private static string Shorten(string value, int max)
+        {
+            var trimmed = value.Trim();
+            return trimmed.Length <= max ? trimmed : trimmed[..max].TrimEnd() + "…";
         }
 
         private void Item(string code, string text, string? sourceId) => _plan.Items.Add(new ReportItem(code, text, sourceId));

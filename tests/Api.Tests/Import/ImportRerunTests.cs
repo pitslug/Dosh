@@ -115,6 +115,47 @@ public class ImportRerunTests
     }
 
     [Fact]
+    public async Task An_imported_account_with_no_rows_left_out_of_the_export_does_not_stop_the_rerun()
+    {
+        using var app = await ImportedAsync(x => x.Account("Emptied", id: "acct-emptied"));
+        app.X.Accounts.RemoveAll(a => a.Id == "acct-emptied");
+        await app.PreviewOk();
+    }
+
+    [Fact]
+    public async Task When_the_only_imported_account_held_no_rows_new_accounts_in_the_export_do_not_stop_the_rerun()
+    {
+        using var app = new ImportApp();
+        app.X.Account("Old Empty", id: "acct-old-empty");
+        await app.ImportOk();
+        app.X.Accounts.RemoveAll(a => a.Id == "acct-old-empty");
+        var cash = app.X.Account("New Everyday", id: "acct-new-everyday");
+        app.X.Tx(cash, 1_000, "2026-11-10", payee: "Employer", categoryId: app.X.Internals().Inflow, id: "tx-new-pay");
+
+        var report = await app.PreviewOk();
+
+        Assert.Equal((1, 1), (report.Count("accounts", "created"), report.Count("transactions", "created")));
+    }
+
+    [Fact]
+    public async Task A_tracking_account_whose_source_balance_drifted_from_its_valuation_is_listed_and_nothing_is_written()
+    {
+        using var app = await ImportedAsync();
+        var house = await AccountAsync(app, "acct-house");
+        app.X.Set("tx-house-start", nameof(YnabTransaction.Amount), 61_000_000_0L);
+
+        var report = await app.ImportOk();
+
+        var item = Assert.Single(report.Items());
+        Assert.Equal(("tracking-valuation-differs", "acct-house"), (item.Str("code"), item.Str("sourceId")));
+        Assert.Contains("$610,000.00", item.Str("text"));
+        Assert.Contains("$600,000.00", item.Str("text"));
+        Assert.Equal(0, report.Count("transactions", "created") + report.Count("transactions", "updated") + report.Count("accounts", "created"));
+        Assert.Equal(60_000_000, (await app.Api.Account(house)).Cents("balanceCents"));
+        Assert.Equal(1, (await app.Api.Get($"/api/accounts/{house}/valuations")).GetArrayLength());
+    }
+
+    [Fact]
     public async Task A_row_edited_here_is_left_and_listed_with_what_differs_and_the_balance_difference_is_explained()
     {
         using var app = await ImportedAsync();

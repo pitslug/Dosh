@@ -150,9 +150,13 @@ public class ImportPlannerTests
         var x = new ExportBuilder();
         x.Account("Everyday");
         var stray = x.Tx("acct-nowhere", -1000, payee: "Shop");
+        x.Tx("acct-nowhere", -2000, payee: "Shop");
+        x.Tx("acct-elsewhere", -3000, payee: "Shop");
         var plan = Plan(x);
         Assert.False(Lands(plan, stray));
-        Assert.Contains("row-account-not-in-export", Codes(plan, stray));
+        var item = Assert.Single(plan.Items, i => i.Code == "row-account-not-in-export");
+        Assert.Equal("acct-elsewhere,acct-nowhere", item.SourceId);
+        Assert.StartsWith("3 transactions", item.Text);
     }
 
     [Fact]
@@ -174,8 +178,10 @@ public class ImportPlannerTests
         var cash = x.Account("Everyday");
         var id = x.ScheduledTx(cash, -5000, "monthly", "2026-12-01");
         typeof(Budgeting.Api.Import.Ynab.YnabScheduledTransaction).GetProperty("Memo")!.SetValue(x.Scheduled.Single(), new string('m', 3000));
-        var item = Plan(x).Items.Single(i => i.Code == "possible-bill-or-pay" && i.SourceId == id);
+        var plan = Plan(x);
+        var item = plan.Items.Single(i => i.Code == "possible-bill-or-pay" && i.SourceId == id);
         Assert.True(item.Text.Length < FieldLimits.Memo + 200, $"{item.Text.Length}");
+        Assert.DoesNotContain("memo-cut", Codes(plan));
     }
 
     [Fact]
