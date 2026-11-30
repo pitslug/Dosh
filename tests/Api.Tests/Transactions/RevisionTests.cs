@@ -132,8 +132,9 @@ public class RevisionTests
         Assert.Equal("kept by the edit", (await app.RowAsync(id))!.Memo);
     }
 
+    /// <summary>EF Core refuses this case without the token (the update finds no row); it shows the answer is 409, not a 500.</summary>
     [Fact]
-    public async Task An_edit_that_loses_to_a_delete_is_refused()
+    public async Task An_edit_of_a_row_deleted_while_it_was_being_saved_is_answered_409_try_again()
     {
         using var app = new App();
         var account = await app.Api.CreateAccount("Edit Versus Delete");

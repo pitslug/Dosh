@@ -110,7 +110,10 @@ public sealed class IngestService(AppDbContext db, PayeeDirectory payees, Occurr
     /// <para>
     /// Contract: this method changes the unit of work only and never calls SaveChanges, so the importer can write a
     /// whole plan in its one database transaction. Rows added earlier in the same unit of work count as existing.
-    /// A row that breaks a rule is refused by throwing <see cref="ApiProblem"/>, with nothing added for it. Categories
+    /// A row that breaks a rule is refused by throwing <see cref="ApiProblem"/>, with nothing added for it (every check
+    /// comes before the first change); even so, a throw means the caller must abandon the whole unit of work. A row this
+    /// method created may be changed or removed later in the same unit of work through
+    /// <see cref="TransactionWriter.ApplyImportedAsync"/> and <see cref="TransactionWriter.RemoveImportedAsync"/>. Categories
     /// the row uses must already be saved (whether a category holds line items is read from the database); accounts
     /// may be new in the unit of work.
     /// </para>
