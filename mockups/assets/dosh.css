@@ -562,6 +562,7 @@ tr.group .twist { margin-left: -4px; }
 .icounts th:first-child, .icounts td:first-child { text-align: left; }
 .icounts thead th { color: var(--muted); font-weight: 500; font-size: 13px; }
 .icounts td.zero { color: var(--muted); }
+.icounts tr:last-child th { border-bottom: 0; }
 .ilines { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; font-size: 14px; }
 .ilines li { display: flex; flex-wrap: wrap; gap: 2px 12px; justify-content: space-between; }
 .ilines li > span:last-child { font-variant-numeric: tabular-nums; white-space: nowrap; }
