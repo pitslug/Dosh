@@ -144,9 +144,58 @@ public class PayeeManagementTests(TestHost host) : IClassFixture<TestHost>
 
         var renamed = await _api.Ok(_api.Patch($"/api/payees/{dingo}", new { name = "  Dingo  Diner " }));
 
-        Assert.Equal("Dingo  Diner", renamed.Str("name"));
+        Assert.Equal("Dingo Diner", renamed.Str("name"));
         Assert.Empty(OtherNames(renamed));
         await host.WithDbAsync(async db => Assert.Equal(1, await db.Set<PayeeName>().CountAsync(n => n.PayeeId == dingo)));
+    }
+
+    [Fact]
+    public async Task A_rename_stores_the_name_as_entry_does_with_repeated_spaces_kept_to_one()
+    {
+        var account = await _api.CreateAccount("Rename Spacing Cash");
+        await EntryAsync(_api, account, "Quokka   Quilts");
+        var entered = await PayeeIdAsync(_api, "Quokka Quilts");
+        await EntryAsync(_api, account, "Quokka Rugs");
+        var renamedId = await PayeeIdAsync(_api, "Quokka Rugs");
+
+        var renamed = await _api.Ok(_api.Patch($"/api/payees/{renamedId}", new { name = "  Quokka    Mats  " }));
+
+        Assert.Equal("Quokka Mats", renamed.Str("name"));
+        Assert.Equal("Quokka Quilts", (await PayeeAsync(_api, entered)).Str("name"));
+        await host.WithDbAsync(async db => Assert.Equal("Quokka Mats",
+            (await db.Set<PayeeName>().SingleAsync(n => n.PayeeId == renamedId && n.NormalisedName == "QUOKKA MATS")).Name));
+    }
+
+    [Fact]
+    public async Task Typing_another_name_of_the_same_payee_on_a_row_is_not_a_payee_change_and_leaves_its_suggested_category()
+    {
+        var account = await _api.CreateAccount("Remember Cash");
+        var food = await _api.NewCategory("Remember Food");
+        var fuel = await _api.NewCategory("Remember Fuel");
+        var row = await EntryAsync(_api, account, "Wren Wholesale", categoryId: food);
+        var wren = await PayeeIdAsync(_api, "Wren Wholesale");
+        await _api.Ok(_api.Patch($"/api/payees/{wren}", new { name = "Wren Traders", lastCategoryId = fuel }));
+
+        await _api.Ok(_api.Patch($"/api/transactions/{row}", new { payeeName = "wren wholesale" }));
+        Assert.Equal(fuel, (await PayeeAsync(_api, wren)).GetProperty("lastCategoryId").GetGuid());
+
+        // A real change of payee still teaches the new payee the row's category.
+        await _api.Ok(_api.Patch($"/api/transactions/{row}", new { payeeName = "Robin Retail" }));
+        Assert.Equal(food, (await PayeeAsync(_api, await PayeeIdAsync(_api, "Robin Retail"))).GetProperty("lastCategoryId").GetGuid());
+    }
+
+    [Fact]
+    public async Task Removing_a_name_that_belongs_to_another_payee_of_the_budget_answers_404()
+    {
+        var account = await _api.CreateAccount("Names Mixup Cash");
+        await EntryAsync(_api, account, "Heron Hats");
+        await EntryAsync(_api, account, "Egret Eggs");
+        var heron = await PayeeIdAsync(_api, "Heron Hats");
+        var egret = await PayeeIdAsync(_api, "Egret Eggs");
+        var egretOld = (await _api.Ok(_api.Patch($"/api/payees/{egret}", new { name = "Egret Eggery" }))).GetProperty("otherNames")[0].Id();
+
+        await TestApi.Problem(await _api.Delete($"/api/payees/{heron}/names/{egretOld}"), HttpStatusCode.NotFound);
+        Assert.Equal(["Egret Eggs"], OtherNames(await PayeeAsync(_api, egret)));
     }
 
     [Fact]

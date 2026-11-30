@@ -23,6 +23,9 @@ namespace Budgeting.Api.Scheduled;
 /// </summary>
 public sealed class OccurrenceMatcher(AppDbContext db)
 {
+    /// <summary>Payees whose stored names this unit of work has already loaded; later changes are seen through the tracker.</summary>
+    private readonly HashSet<Guid> _namesLoaded = [];
+
     /// <summary>A payment up to this many days before the due date can settle it.</summary>
     public const int DaysBeforeDue = 10;
 
@@ -125,7 +128,8 @@ public sealed class OccurrenceMatcher(AppDbContext db)
     /// <summary>Every normalised name of a payee as the unit of work now stands: stored, added or moved here, not removed.</summary>
     private async Task<HashSet<string>> PayeeNamesAsync(Guid payeeId)
     {
-        await db.Set<PayeeName>().Where(n => n.PayeeId == payeeId).LoadAsync();
+        // Loaded once per payee: the names are tracked from then on, so rows added or moved here are seen without asking again.
+        if (_namesLoaded.Add(payeeId)) await db.Set<PayeeName>().Where(n => n.PayeeId == payeeId).LoadAsync();
         var names = db.Set<PayeeName>().Local
             .Where(n => n.PayeeId == payeeId && db.Entry(n).State != EntityState.Deleted)
             .Select(n => n.NormalisedName)

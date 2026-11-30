@@ -81,8 +81,10 @@ namespace Budgeting.Api.Data.Migrations
         /// <inheritdoc />
         protected override void Down(MigrationBuilder migrationBuilder)
         {
-            // Edited by hand: the column is filled again from each payee's own name (the name row whose name is the payee's)
-            // before the unique index is re-created and the names are dropped. Other names are lost.
+            // Edited by hand: the column is filled again from each payee's own name row (the name row whose name is the
+            // payee's) before the unique index is re-created and the names are dropped. Other names are lost. A payee with no
+            // own name row stops the migration with a clear error, and the migration's transaction leaves everything as it was:
+            // no normalised name is ever worked out in SQL, which would not equal the app's own rule.
             migrationBuilder.DropColumn(
                 name: "Revision",
                 table: "Payees");
@@ -98,8 +100,14 @@ namespace Budgeting.Api.Data.Migrations
             migrationBuilder.Sql("""
                 UPDATE "Payees" p SET "NormalisedName" = n."NormalisedName"
                 FROM "PayeeNames" n WHERE n."PayeeId" = p."Id" AND n."Name" = p."Name";
-                UPDATE "Payees" SET "NormalisedName" = upper(regexp_replace(btrim("Name", ' '), ' +', ' ', 'g'))
-                WHERE "NormalisedName" = '';
+                DO $$
+                BEGIN
+                    IF EXISTS (SELECT 1 FROM "Payees" WHERE "NormalisedName" = '') THEN
+                        RAISE EXCEPTION 'ManagingPayees cannot be undone: % payee(s) have no own name row (a name row whose name is the payee''s name), so their normalised name cannot be restored. Nothing was changed.',
+                            (SELECT count(*) FROM "Payees" WHERE "NormalisedName" = '');
+                    END IF;
+                END
+                $$;
                 """);
 
             migrationBuilder.CreateIndex(

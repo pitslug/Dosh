@@ -148,13 +148,16 @@ internal sealed class ThrowAtSave : SaveChangesInterceptor
 {
     public bool Armed { get; set; }
 
+    /// <summary>What to throw; an invented failure when null.</summary>
+    public Exception? Exception { get; set; }
+
     public override ValueTask<InterceptionResult<int>> SavingChangesAsync(DbContextEventData eventData, InterceptionResult<int> result,
         CancellationToken cancellationToken = default)
     {
         if (Armed && eventData.Context!.ChangeTracker.Entries<Budgeting.Api.Transactions.Transaction>().Any())
         {
             Armed = false;
-            throw new InvalidOperationException("invented failure inside the importer");
+            throw Exception ?? new InvalidOperationException("invented failure inside the importer");
         }
         return ValueTask.FromResult(result);
     }

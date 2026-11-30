@@ -203,6 +203,26 @@ public class PayeeRaceTests
     }
 
     [Fact]
+    public async Task A_rename_racing_another_payee_taking_the_same_new_name_is_refused()
+    {
+        using var app = new App();
+        var account = await app.Api.CreateAccount("Race Cash");
+        var spending = await app.Api.Spending();
+        await EntryAsync(app.Api, account, "First Name Taker", spending);
+        await EntryAsync(app.Api, account, "Second Name Taker", spending);
+        var first = await app.PayeeIdAsync("First Name Taker");
+        var second = await app.PayeeIdAsync("Second Name Taker");
+        app.BeforeSave(Adds<PayeeName>, async () => await app.Api.Ok(app.Api.Patch($"/api/payees/{second}", new { name = "Wanted Name" })));
+
+        var response = await app.Api.Patch($"/api/payees/{first}", new { name = "WANTED name" });
+
+        Assert.True(app.Race.Ran);
+        Assert.Contains("try again", await TestApi.Problem(response, HttpStatusCode.Conflict));
+        Assert.Equal("First Name Taker", (await app.PayeeAsync(first))!.Name);
+        Assert.Equal("Wanted Name", (await app.PayeeAsync(second))!.Name);
+    }
+
+    [Fact]
     public async Task A_rename_racing_a_merge_of_the_same_payee_is_refused()
     {
         using var app = new App();

@@ -103,9 +103,8 @@ public sealed class PayeeService(AppDbContext db, TransactionWriter writer)
     /// </summary>
     private async Task RenameAsync(Payee payee, string? name)
     {
-        var shown = name?.Trim();
-        if (string.IsNullOrEmpty(shown)) throw ApiProblem.BadInput("name cannot be empty.");
-        FieldLimits.Check(shown, FieldLimits.Name, "name");
+        if (string.IsNullOrWhiteSpace(name)) throw ApiProblem.BadInput("name cannot be empty.");
+        var shown = PayeeDirectory.Clean(name, "name");
         if (shown == payee.Name) return;
 
         var key = Payee.Normalise(shown);

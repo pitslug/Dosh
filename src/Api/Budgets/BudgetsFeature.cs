@@ -13,9 +13,10 @@ namespace Budgeting.Api.Budgets;
 /// </summary>
 public sealed class BudgetsFeature : IFeature
 {
-    public sealed record BudgetView(Guid Id, string Name, DayOfWeek WeekCountWeekday, DateTimeOffset CreatedAt)
+    /// <summary><see cref="ImportSourceId"/>: the source plan the budget was imported from, null if never imported (SPEC 4.11).</summary>
+    public sealed record BudgetView(Guid Id, string Name, DayOfWeek WeekCountWeekday, DateTimeOffset CreatedAt, string? ImportSourceId)
     {
-        public static BudgetView From(Budget b) => new(b.Id, b.Name, b.WeekCountWeekday, b.CreatedAt);
+        public static BudgetView From(Budget b) => new(b.Id, b.Name, b.WeekCountWeekday, b.CreatedAt, b.ImportSourceId);
     }
 
     public sealed record BudgetNameRequest(string? Name);

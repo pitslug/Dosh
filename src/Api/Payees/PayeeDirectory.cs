@@ -20,7 +20,13 @@ public sealed class PayeeDirectory(AppDbContext db)
         var key = Payee.Normalise(name);
         if (key.Length == 0) return null;
         if (LocalName(key) is { } local) return await PayeeOfAsync(local.PayeeId);
-        return await db.Set<Payee>().FirstOrDefaultAsync(p => db.Set<PayeeName>().Any(n => n.PayeeId == p.Id && n.NormalisedName == key));
+        // One query that tracks both the name row and its payee, so the next lookup of this name in the unit of work is
+        // answered from memory: a batch of rows for one payee costs one query, not one per row.
+        var found = await db.Set<PayeeName>()
+            .Where(n => n.NormalisedName == key)
+            .Join(db.Set<Payee>(), n => n.PayeeId, p => p.Id, (n, p) => new { Name = n, Payee = p })
+            .FirstOrDefaultAsync();
+        return found?.Payee;
     }
 
     /// <summary>The payee that answers to this name, or a new one with it as its only name.</summary>
@@ -77,10 +83,13 @@ public sealed class PayeeDirectory(AppDbContext db)
         return payee;
     }
 
-    /// <summary>A name as it is stored: trimmed, repeated spaces kept to one, within the name limit.</summary>
-    private static string Clean(string name)
+    /// <summary>
+    /// A name as it is stored, by entry, ingest, import and rename alike: trimmed, repeated spaces kept to one, within the
+    /// name limit (checked against <paramref name="field"/>).
+    /// </summary>
+    internal static string Clean(string name, string field = "payeeName")
     {
-        FieldLimits.Check(name.Trim(), FieldLimits.Name, "payeeName");
+        FieldLimits.Check(name.Trim(), FieldLimits.Name, field);
         return string.Join(' ', name.Split(' ', StringSplitOptions.RemoveEmptyEntries));
     }
 }

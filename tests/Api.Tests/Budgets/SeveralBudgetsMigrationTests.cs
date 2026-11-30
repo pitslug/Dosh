@@ -164,6 +164,37 @@ public class SeveralBudgetsMigrationTests
         await AssertBudgetIdRequiredWithForeignKeyAndIndexAsync(db);
     }
 
+    /// <summary>
+    /// ManagingPayees' Down fills each payee's normalised name from its own name row, and refuses loudly, changing nothing,
+    /// when a payee has none rather than write a guess.
+    /// </summary>
+    [PostgresFact]
+    public async Task Undoing_managing_payees_restores_each_payees_normalised_name_and_refuses_when_one_has_no_own_name_row()
+    {
+        await using var db = new ThrowawayDatabase();
+        await db.CreateAsync();
+        await db.MigrateAsync();
+        Guid budget = Guid.NewGuid(), kept = Guid.NewGuid(), orphan = Guid.NewGuid();
+        await db.ExecuteAsync($"""
+            INSERT INTO "Budgets" ("Id", "Name", "NormalisedName", "WeekCountWeekday", "CreatedAt") VALUES ('{budget}', 'Budget', 'BUDGET', 'Friday', now());
+            INSERT INTO "Payees" ("Id", "BudgetId", "Name", "Revision") VALUES ('{kept}', '{budget}', 'Corner  Shop', 0), ('{orphan}', '{budget}', 'Lost Name', 0);
+            INSERT INTO "PayeeNames" ("Id", "BudgetId", "PayeeId", "Name", "NormalisedName") VALUES
+                ('{Guid.NewGuid()}', '{budget}', '{kept}', 'Corner  Shop', 'CORNER SHOP'),
+                ('{Guid.NewGuid()}', '{budget}', '{kept}', 'Old Corner', 'OLD CORNER'),
+                ('{Guid.NewGuid()}', '{budget}', '{orphan}', 'Something Else', 'SOMETHING ELSE');
+            """);
+
+        var refused = await Assert.ThrowsAnyAsync<Exception>(() => db.MigrateAsync("ImportFoundations"));
+        Assert.Contains("own name", refused.Message);
+        Assert.Single(await db.QueryAsync("""SELECT 1 FROM information_schema.tables WHERE table_name = 'PayeeNames'"""));
+
+        await db.ExecuteAsync($"""INSERT INTO "PayeeNames" ("Id", "BudgetId", "PayeeId", "Name", "NormalisedName") VALUES ('{Guid.NewGuid()}', '{budget}', '{orphan}', 'Lost Name', 'LOST NAME');""");
+        await db.MigrateAsync("ImportFoundations");
+
+        var restored = (await db.QueryAsync("""SELECT "Id", "NormalisedName" FROM "Payees" """)).ToDictionary(r => (Guid)r[0]!, r => (string)r[1]!);
+        Assert.Equal(new Dictionary<Guid, string> { [kept] = "CORNER SHOP", [orphan] = "LOST NAME" }, restored);
+    }
+
     [PostgresFact]
     public async Task Migrating_an_instance_never_set_up_creates_no_budget()
     {

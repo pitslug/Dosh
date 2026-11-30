@@ -93,7 +93,7 @@ public sealed class TransactionWriter(AppDbContext db, PayeeDirectory payees, Oc
             throw ApiProblem.Conflict($"A starting balance has only a date, an amount and a memo, so its {field} cannot be set.");
         var pair = await OtherLegAsync(row);
         var draft = await DraftFromRowAsync(row, pair, children);
-        var (originalCategoryId, originalPayeeName) = (draft.CategoryId, draft.PayeeName);
+        var originalCategoryId = draft.CategoryId;
 
         if (patch.Has("accountId")) draft.AccountId = input.AccountId ?? throw ApiProblem.BadInput("accountId cannot be empty.");
         if (patch.Has("date")) draft.Date = input.Date ?? throw ApiProblem.BadInput("date cannot be empty.");
@@ -126,12 +126,13 @@ public sealed class TransactionWriter(AppDbContext db, PayeeDirectory payees, Oc
         if (row.ImportId is not null && draft.AccountId != row.AccountId)
             throw ApiProblem.Conflict("An imported transaction stays on the account it was imported into.");
 
-        // Only an edit that changes the category or the payee says anything new about the payee's category.
-        var rememberCategory = draft.CategoryId != originalCategoryId
-            || Payee.Normalise(draft.PayeeName ?? "") != Payee.Normalise(originalPayeeName ?? "");
+        // Only an edit that changes the category or the payee says anything new about the payee's category. Whether the
+        // payee changed is judged on the payee the name resolves to, so typing another name of the same payee is no change.
+        var rememberCategory = draft.CategoryId != originalCategoryId;
         var checkedDraft = await CheckAsync(draft, row, ShapeMode.HandEdit);
         var dateChanged = draft.Date != row.Date;
-        await ApplyAsync(row, pair, children, draft, checkedDraft, replaceSplits: patch.Has("splits"), rememberCategory);
+        await ApplyAsync(row, pair, children, draft, checkedDraft, replaceSplits: patch.Has("splits"), rememberCategory,
+            rememberOnPayeeChange: true);
         await LinkScheduledAsync(row, patch, isSplit: draft.Splits is not null, dateChanged);
         await db.SaveChangesAsync();
     }
@@ -523,13 +524,15 @@ public sealed class TransactionWriter(AppDbContext db, PayeeDirectory payees, Oc
 
     private async Task ApplyAsync(
         Transaction row, Transaction? pair, List<Transaction> children, Draft draft, CheckedDraft checkedDraft, bool replaceSplits, bool rememberCategory,
-        ImportApply? import = null)
+        ImportApply? import = null, bool rememberOnPayeeChange = false)
     {
         var isTransfer = checkedDraft.TransferAccount is not null;
         var mainLegCarries = !isTransfer || checkedDraft.MainLegCarriesEffect;
 
         Payee? payee = isTransfer ? null : await PayeeOfAsync(draft);
-        if (rememberCategory && payee is not null && draft.CategoryId is not null) payee.LastCategoryId = draft.CategoryId;
+        var payeeChanged = payee?.Id != row.PayeeId;
+        if ((rememberCategory || (rememberOnPayeeChange && payeeChanged)) && payee is not null && draft.CategoryId is not null)
+            payee.LastCategoryId = draft.CategoryId;
 
         row.AccountId = draft.AccountId;
         row.Date = draft.Date;

@@ -37,18 +37,26 @@ public sealed class YnabClient(YnabHttpHandlerFactory handlers)
     public const string Unreadable = "YNAB's answer could not be read.";
     public const string TooLarge = "YNAB's answer is too large to import.";
 
+    /// <summary>The problem codes of an answer that could not be read and of one over the size limit (a plain unreachable 502 has none).</summary>
+    public const string UnreadableCode = "source-unreadable";
+    public const string TooLargeCode = "source-too-large";
+
+    private static ApiProblem UnreadableAnswer() => ApiProblem.BadGateway(Unreadable, UnreadableCode);
+
+    private static ApiProblem TooLargeAnswer() => ApiProblem.BadGateway(TooLarge, TooLargeCode);
+
     /// <summary>Every plan this token can read.</summary>
     public async Task<List<YnabPlanSummary>> PlansAsync(string token, CancellationToken ct)
     {
         var answer = await GetAsync<YnabEnvelope<YnabPlanListData>>(token, BaseAddress + "/plans", ct);
-        return answer.Data?.Plans ?? throw ApiProblem.BadGateway(Unreadable);
+        return answer.Data?.Plans ?? throw UnreadableAnswer();
     }
 
     /// <summary>One whole plan. The id is a parsed UUID, so nothing a request sends can change the address's shape.</summary>
     public async Task<YnabPlan> PlanAsync(string token, Guid planId, CancellationToken ct)
     {
         var answer = await GetAsync<YnabEnvelope<YnabPlanData>>(token, BaseAddress + "/plans/" + planId.ToString("D"), ct);
-        return answer.Data?.Plan ?? throw ApiProblem.BadGateway(Unreadable);
+        return answer.Data?.Plan ?? throw UnreadableAnswer();
     }
 
     private async Task<T> GetAsync<T>(string token, string address, CancellationToken requestAborted) where T : class
@@ -86,7 +94,7 @@ public sealed class YnabClient(YnabHttpHandlerFactory handlers)
                     // Includes every redirect: it is never followed, so the token never goes anywhere else.
                     throw ApiProblem.BadGateway(Unreachable);
             }
-            if (response.Content.Headers.ContentLength > YnabJson.MaxBytes) throw ApiProblem.BadGateway(TooLarge);
+            if (response.Content.Headers.ContentLength > YnabJson.MaxBytes) throw TooLargeAnswer();
 
             try
             {
@@ -95,7 +103,7 @@ public sealed class YnabClient(YnabHttpHandlerFactory handlers)
             }
             catch (YnabAnswerUnreadableException unreadable)
             {
-                throw ApiProblem.BadGateway(unreadable.TooLarge ? TooLarge : Unreadable);
+                throw unreadable.TooLarge ? TooLargeAnswer() : UnreadableAnswer();
             }
             catch (Exception ex) when (ex is HttpRequestException or IOException || (ex is OperationCanceledException && !requestAborted.IsCancellationRequested))
             {
