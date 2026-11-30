@@ -1,0 +1,144 @@
+using Budgeting.Api.Accounts;
+using Budgeting.Api.Categories;
+using Budgeting.Api.Transactions;
+using Budgeting.Engine.Needs;
+
+namespace Budgeting.Api.Import;
+
+/// <summary>
+/// An account the plan writes to: one already here (<see cref="Id"/>) or one the plan creates (<see cref="SourceId"/>).
+/// <see cref="Key"/> is what the plan hash sees: an app id only for something that already exists.
+/// </summary>
+public sealed record AccountRef(Guid? Id, string? SourceId)
+{
+    public static AccountRef Existing(Guid id) => new(id, null);
+    public static AccountRef New(string sourceId) => new(null, sourceId);
+    public string Key => Id is Guid id ? "id:" + id.ToString("N") : "src:" + SourceId;
+}
+
+/// <summary>A group already here or one the plan creates.</summary>
+public sealed record GroupRef(Guid? Id, string? SourceId)
+{
+    public string Key => Id is Guid id ? "id:" + id.ToString("N") : "src:" + SourceId;
+}
+
+/// <summary>
+/// A category already here (<see cref="Id"/>), one the plan creates (<see cref="SourceId"/>), or the payment category of
+/// an account the plan creates (<see cref="PaymentOfAccount"/>, the account's source id).
+/// </summary>
+public sealed record CategoryRef(Guid? Id, string? SourceId, string? PaymentOfAccount)
+{
+    public static CategoryRef Existing(Guid id) => new(id, null, null);
+    public static CategoryRef New(string sourceId) => new(null, sourceId, null);
+    public static CategoryRef PaymentOf(string accountSourceId) => new(null, null, accountSourceId);
+
+    public string Key => Id is Guid id ? "id:" + id.ToString("N") : SourceId is not null ? "src:" + SourceId : "pay:" + PaymentOfAccount;
+}
+
+public sealed record PlannedReconciliation(DateTimeOffset At, long BalanceCents);
+
+/// <summary>
+/// An account to create. A tracking account gets one valuation of <see cref="ValuationCents"/> dated the day of the import;
+/// <see cref="CloseAfter"/> closes it once its rows are written.
+/// </summary>
+public sealed record PlannedAccount(
+    string SourceId, string Name, AccountGroup Group, TrackingKind? TrackingKind, bool CloseAfter, long? ValuationCents,
+    PlannedReconciliation? Reconciliation);
+
+public sealed record PlannedGroup(string SourceId, string Name, int SortOrder);
+
+public sealed record PlannedNeed(NeedKind Kind, long AmountCents, NeedMode Mode);
+
+public sealed record PlannedCategory(string SourceId, GroupRef Group, string Name, int SortOrder, bool Hidden, PlannedNeed? Need);
+
+public sealed record PlannedLine(CategoryRef? Category, long AmountCents, string Memo);
+
+public sealed record PlannedSide(AccountRef Account, string ImportId, TransactionState State, bool NeedsApproval, string Memo);
+
+/// <summary>A row (or a transfer as one pair) as the import writes it. The plan's equivalent of <see cref="ImportedRow"/>.</summary>
+public sealed record PlannedRow(
+    string SourceId,
+    AccountRef Account,
+    string ImportId,
+    DateOnly Date,
+    long AmountCents,
+    string? PayeeName,
+    CategoryRef? Category,
+    bool IsIncome,
+    string Memo,
+    TransactionState State,
+    bool NeedsApproval,
+    IReadOnlyList<PlannedLine>? Splits,
+    PlannedSide? Transfer,
+    bool IsStartingBalance);
+
+/// <summary>A row the plan changes or deletes, with the revision the snapshot saw. The writer holds every one.</summary>
+public sealed record HeldRow(Guid Id, int Revision);
+
+public sealed record RowCreate(PlannedRow Row);
+
+/// <summary>
+/// An existing row rewritten as <see cref="Row"/>. <see cref="FormerOtherSide"/>: what becomes of the row's former
+/// other leg when the transfer goes (null: the source no longer has it, so it is removed). <see cref="Held"/> lists the
+/// row, its split lines, its other leg and any row the new transfer takes as its other leg.
+/// </summary>
+public sealed record RowUpdate(Guid RowId, PlannedRow Row, PlannedRow? FormerOtherSide, bool ReleasesFormerLeg, IReadOnlyList<HeldRow> Held);
+
+/// <summary>An existing row the source no longer has, removed without a tombstone (with its other leg and lines).</summary>
+public sealed record RowDelete(Guid RowId, string ImportId, IReadOnlyList<HeldRow> Held);
+
+public sealed record PlannedAllocation(int Month, CategoryRef Category, long AmountCents);
+
+public sealed record AllocationRemoval(Guid AllocationId, int Month, Guid CategoryId);
+
+/// <summary>One listed item of the report: a stable code, the words, and the source row or item it is about.</summary>
+public sealed record ReportItem(string Code, string Text, string? SourceId = null);
+
+public sealed record BalanceLine(string Account, long HereCents, long SourceCents, IReadOnlyList<string> Causes);
+
+public sealed record AvailableLine(string Category, long HereCents, long SourceCents);
+
+public sealed record KindCounts(int Created, int Updated, int Deleted, int LeftAlone);
+
+/// <summary>
+/// Everything an import will do, worked out from the export and a snapshot alone (SPEC 4.11). The writer applies it as it
+/// is; the report is made from it; <see cref="PlanHash"/> covers every write.
+/// </summary>
+public sealed class ImportPlan
+{
+    public required Guid BudgetId { get; init; }
+    public required string SourcePlanId { get; init; }
+    public required bool ReplaceAllocations { get; init; }
+    public required bool FirstImport { get; init; }
+
+    public List<PlannedAccount> Accounts { get; } = [];
+    public List<PlannedGroup> Groups { get; } = [];
+    public List<PlannedCategory> Categories { get; } = [];
+    public List<RowCreate> Creates { get; } = [];
+    public List<RowUpdate> Updates { get; } = [];
+    public List<RowDelete> Deletes { get; } = [];
+    public List<PlannedAllocation> AllocationSets { get; } = [];
+    public List<AllocationRemoval> AllocationRemovals { get; } = [];
+
+    public List<ReportItem> Items { get; } = [];
+    public List<BalanceLine> Balances { get; } = [];
+    public List<AvailableLine> Available { get; } = [];
+
+    public int AccountsLeftAlone { get; set; }
+    public int RowsLeftAlone { get; set; }
+
+    public string PlanHash { get; set; } = "";
+
+    public bool HasWrites =>
+        Accounts.Count + Groups.Count + Categories.Count + Creates.Count + Updates.Count + Deletes.Count
+        + AllocationSets.Count + AllocationRemovals.Count > 0;
+}
+
+/// <summary>The export cannot be imported as it is: the plan stops with a plain message and nothing is written.</summary>
+public sealed class ImportStoppedException(string message) : Exception(message);
+
+/// <summary>The engine refused the plan's projection: the planner is at fault. Carries only the engine's exception type.</summary>
+public sealed class ImportCannotBePlannedException(string innerType) : Exception("The import cannot be planned.")
+{
+    public string InnerType { get; } = innerType;
+}

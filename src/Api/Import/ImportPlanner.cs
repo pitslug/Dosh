@@ -1,0 +1,1521 @@
+using System.Globalization;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.RegularExpressions;
+using Budgeting.Api.Accounts;
+using Budgeting.Api.Budget;
+using Budgeting.Api.Categories;
+using Budgeting.Api.Import.Ynab;
+using Budgeting.Api.Payees;
+using Budgeting.Api.Transactions;
+using Budgeting.Engine;
+using Budgeting.Engine.Needs;
+using E = Budgeting.Engine.BudgetMaths;
+
+namespace Budgeting.Api.Import;
+
+/// <summary>
+/// Turns an export and a snapshot of the budget into an <see cref="ImportPlan"/> (SPEC 4.11, "Shape: fetch, plan, apply").
+/// Pure: no database, no HTTP, no clock (today is the snapshot's). The export is checked against itself first; then every
+/// account, category, transaction and allocation is decided, each row through <see cref="TransactionShape.Check"/> in
+/// import mode, landing in the smallest valid shape when the rules refuse it as the source had it.
+/// </summary>
+public static class ImportPlanner
+{
+    /// <summary>The importer's version; part of the plan hash.</summary>
+    public const string Version = "1";
+
+    public const string ImportIdPrefix = "ynab:";
+    public const string RemovedGroupSourceId = "removed-in-ynab";
+    public const string RemovedGroupName = "Removed in YNAB";
+    public const string StartingBalancePayee = "Starting Balance";
+    public const long MaxCents = 1_000_000_000_000;
+
+    public static readonly string[] InflowNames = ["Inflow: Ready to Assign", "Inflow: To be Budgeted", "Ready to Assign", "To be Budgeted"];
+    public static readonly string[] UncategorisedNames = ["Uncategorized", "Uncategorised"];
+
+    public static ImportPlan Plan(YnabPlan export, ImportSnapshot snapshot, ImportOptions options) =>
+        new Run(export, snapshot, options).Plan();
+
+    private static readonly Regex IdShape = new("^[A-Za-z0-9_-]{1,100}$", RegexOptions.CultureInvariant);
+
+    public static bool IsValidId(string? id) => id is not null && IdShape.IsMatch(id);
+
+    /// <summary>A fixed id for something the plan creates, used only inside the plan's in-memory checks and projection.</summary>
+    internal static Guid MemoryId(string key) => new(SHA256.HashData(Encoding.UTF8.GetBytes("import-memory|" + key))[..16]);
+
+    private enum MapKind { Category, Income, None }
+
+    private sealed record CatMap(MapKind Kind, CategoryRef? Ref);
+
+    private sealed class Acct
+    {
+        public required string Src { get; init; }
+        public required YnabAccount Y { get; init; }
+        public required AccountGroup Group { get; init; }
+        public required Account? Here { get; init; }
+        public required string Name { get; init; }
+        public required long BalanceCents { get; init; }
+        public AccountRef Ref => Here is null ? AccountRef.New(Src) : AccountRef.Existing(Here.Id);
+        public Guid Mem => Here?.Id ?? MemoryId(Ref.Key);
+        public bool ClosedHere => Here?.IsClosed == true;
+        public bool IsTracking => Group == AccountGroup.Tracking;
+        public CategoryRef? PaymentRef { get; set; }
+    }
+
+    private sealed class NewCat
+    {
+        public required string Src { get; init; }
+        public required GroupRef Group { get; init; }
+        public required string Name { get; init; }
+        public required int SortOrder { get; init; }
+        public required bool Hidden { get; init; }
+        public YnabCategory? Y { get; init; }
+    }
+
+    private sealed class Want
+    {
+        public required string SourceId { get; init; }
+        public required Acct A { get; init; }
+        public required string ImportId { get; init; }
+        public required DateOnly Date { get; init; }
+        public required long Amount { get; init; }
+        public string? Payee { get; init; }
+        public CategoryRef? Cat { get; init; }
+        public bool Income { get; init; }
+        public string Memo { get; init; } = "";
+        public TransactionState State { get; init; }
+        public bool NeedsApproval { get; init; }
+        public List<PlannedLine>? Lines { get; init; }
+        public bool StartingBalance { get; init; }
+        public Want? Other { get; set; }
+        public List<ReportItem> Notes { get; } = [];
+        public bool Done { get; set; }
+        public bool IsTransfer => Other is not null;
+        public string Key => KeyOf(A.Ref, ImportId);
+    }
+
+    private static string KeyOf(AccountRef account, string importId) => account.Key + "|" + importId;
+
+    private sealed class Causes
+    {
+        public int EditedHere, ReconciledHere, DeletedHere, SkippedClosed, PairsNotCreated;
+    }
+
+    private sealed class Run(YnabPlan x, ImportSnapshot s, ImportOptions o)
+    {
+        private readonly BudgetSnapshot _b = s.Budget;
+        private ImportPlan _plan = null!;
+        private bool _first;
+
+        private readonly Dictionary<string, Acct> _accts = new(StringComparer.Ordinal);
+        private readonly Dictionary<string, CatMap> _catMap = new(StringComparer.Ordinal);
+        private readonly Dictionary<string, NewCat> _newCats = new(StringComparer.Ordinal);
+        private readonly Dictionary<string, PlannedGroup> _newGroups = new(StringComparer.Ordinal);
+        private readonly Dictionary<Guid, ShapeAccount> _shapeAccounts = new();
+        private readonly Dictionary<Guid, ShapeCategory> _shapeCats = new();
+        private readonly Dictionary<string, YnabPayee> _payees = new(StringComparer.Ordinal);
+        private readonly Dictionary<string, YnabTransaction> _txById = new(StringComparer.Ordinal);
+        private readonly Dictionary<string, YnabSubtransaction> _subById = new(StringComparer.Ordinal);
+        private readonly Dictionary<string, List<YnabSubtransaction>> _subsOf = new(StringComparer.Ordinal);
+        private readonly List<YnabTransaction> _txs = [];
+        private readonly HashSet<string> _startingBalances = new(StringComparer.Ordinal);
+        private readonly List<Want> _wants = [];
+        private readonly Dictionary<string, Want> _wantsByKey = new(StringComparer.Ordinal);
+        private readonly Dictionary<string, Causes> _causes = new(StringComparer.Ordinal);
+        private readonly Dictionary<string, int> _trackingNotLanded = new(StringComparer.Ordinal);
+
+        // The budget as it stands.
+        private readonly Dictionary<string, Transaction> _hereByKey = new(StringComparer.Ordinal);
+        private ILookup<Guid, Transaction> _linesOf = null!;
+        private ILookup<Guid, Transaction> _byPair = null!;
+        private readonly HashSet<string> _tombs = new(StringComparer.Ordinal);
+        private Dictionary<Guid, string> _payeeNames = null!;
+        private readonly HashSet<Guid> _claimed = [];
+
+        public ImportPlan Plan()
+        {
+            Validate();
+            _first = ImportTarget.Check(s.ImportSource, s.ImportSourceId, s.IsEmpty, x.Id!);
+            _plan = new ImportPlan { BudgetId = s.BudgetId, SourcePlanId = x.Id!, ReplaceAllocations = o.ReplaceAllocations, FirstImport = _first };
+
+            IndexHere();
+            MapAccounts();
+            MapCategories();
+            IndexTransactions();
+            CheckCompleteness();
+            BuildWants();
+            CheckHalfTheIds();
+            foreach (var want in _wants.Where(w => !w.Done).ToList())
+                if (!want.Done) Land(want);
+            PlanGone();
+            PlanAllocations();
+            PlanCategories();
+            PlanAccounts();
+            ListTrackingActivity();
+            ListScheduled();
+            Project();
+            _plan.PlanHash = PlanHashing.Compute(_plan);
+            return _plan;
+        }
+
+        // ---------------------------------------------------------------- checking the export
+
+        private static void Stop(string message) => throw new ImportStoppedException(message);
+
+        private static long Cents(long? milliunits, string what)
+        {
+            if (milliunits is not long m) { Stop($"The import was stopped: {what} has no amount."); return 0; }
+            if (m % 10 != 0) Stop($"The import was stopped: {what} is not a whole number of cents.");
+            var cents = m / 10;
+            if (cents > MaxCents || cents < -MaxCents) Stop($"The import was stopped: {what} is beyond the largest amount the app can hold.");
+            return cents;
+        }
+
+        private static void CheckAmount(long? milliunits, string what)
+        {
+            if (milliunits is not null) Cents(milliunits, what);
+        }
+
+        private static DateOnly Date(string? text, string what)
+        {
+            if (!DateOnly.TryParseExact(text, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var date))
+                Stop($"The import was stopped: {what} does not have a valid date.");
+            if (date < DateBounds.Min || date > DateBounds.Max)
+                Stop($"The import was stopped: {what} has a date outside {DateBounds.Min:yyyy-MM-dd} to {DateBounds.Max:yyyy-MM-dd}.");
+            return date;
+        }
+
+        private static void CheckOptionalDate(string? text, string what)
+        {
+            if (text is not null) Date(text, what);
+        }
+
+        private static DateTimeOffset? Moment(string? text, string what)
+        {
+            if (text is null) return null;
+            if (!DateTimeOffset.TryParse(text, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var at))
+                Stop($"The import was stopped: {what} does not have a valid date.");
+            var day = DateOnly.FromDateTime(at.UtcDateTime);
+            if (day < DateBounds.Min || day > DateBounds.Max) Stop($"The import was stopped: {what} has a date outside the dates the app accepts.");
+            return at.ToUniversalTime();
+        }
+
+        private static void CheckIds(string kind, IEnumerable<string?> ids)
+        {
+            var seen = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var id in ids)
+            {
+                if (!IsValidId(id)) Stop($"The import was stopped: a {kind} has an id that is not in the expected form.");
+                if (!seen.Add(id!)) Stop($"The import was stopped: two {kind}s share the id {id}.");
+            }
+        }
+
+        private static void CheckRef(string? id, string what)
+        {
+            if (id is not null && !IsValidId(id)) Stop($"The import was stopped: {what} refers to an id that is not in the expected form.");
+        }
+
+        private void Validate()
+        {
+            if (!IsValidId(x.Id)) Stop("The import was stopped: the budget's id is not in the expected form.");
+            if (x.CurrencyFormat?.DecimalDigits != 2) Stop("The import was stopped: the budget's currency does not use two decimal places.");
+
+            CheckIds("account", (x.Accounts ?? []).Select(a => a.Id));
+            CheckIds("payee", (x.Payees ?? []).Select(p => p.Id));
+            CheckIds("category group", (x.CategoryGroups ?? []).Select(g => g.Id));
+            CheckIds("category", (x.Categories ?? []).Select(c => c.Id));
+            CheckIds("transaction", (x.Transactions ?? []).Select(t => t.Id));
+            CheckIds("split line", (x.Subtransactions ?? []).Select(t => t.Id));
+            CheckIds("scheduled transaction", (x.ScheduledTransactions ?? []).Select(t => t.Id));
+
+            foreach (var a in Live(x.Accounts, a => a.Deleted))
+            {
+                var what = $"account {a.Id}";
+                Cents(a.Balance, what + "'s balance");
+                CheckAmount(a.ClearedBalance, what + "'s cleared balance");
+                CheckAmount(a.UnclearedBalance, what + "'s uncleared balance");
+                Moment(a.LastReconciledAt, what + "'s last reconciliation");
+                if (string.IsNullOrWhiteSpace(a.Name)) Stop($"The import was stopped: {what} has no name.");
+                if (a.OnBudget is null || a.Closed is null) Stop($"The import was stopped: {what} is missing whether it is in the budget or closed.");
+            }
+            foreach (var p in Live(x.Payees, p => p.Deleted)) CheckRef(p.TransferAccountId, $"payee {p.Id}");
+            foreach (var g in Live(x.CategoryGroups, g => g.Deleted))
+                if (string.IsNullOrWhiteSpace(g.Name)) Stop($"The import was stopped: category group {g.Id} has no name.");
+            foreach (var c in Live(x.Categories, c => c.Deleted))
+            {
+                var what = $"category {c.Id}";
+                if (string.IsNullOrWhiteSpace(c.Name)) Stop($"The import was stopped: {what} has no name.");
+                CheckRef(c.CategoryGroupId, what);
+                CheckCategoryFigures(c, what);
+            }
+            foreach (var m in Live(x.Months, m => m.Deleted))
+            {
+                Date(m.Month, "a month");
+                CheckAmount(m.Income, $"month {m.Month}'s income");
+                CheckAmount(m.Budgeted, $"month {m.Month}'s allocations");
+                CheckAmount(m.Activity, $"month {m.Month}'s activity");
+                CheckAmount(m.ToBeBudgeted, $"month {m.Month}'s money left to allocate");
+                foreach (var c in Live(m.Categories, c => c.Deleted))
+                {
+                    if (!IsValidId(c.Id)) Stop($"The import was stopped: a category in month {m.Month} has an id that is not in the expected form.");
+                    CheckCategoryFigures(c, $"category {c.Id} in month {m.Month}");
+                }
+            }
+            foreach (var t in Live(x.Transactions, t => t.Deleted))
+            {
+                var what = $"transaction {t.Id}";
+                Date(t.Date, what);
+                Cents(t.Amount, what);
+                if (!IsValidId(t.AccountId)) Stop($"The import was stopped: {what} has no account.");
+                foreach (var r in new[] { t.PayeeId, t.CategoryId, t.TransferAccountId, t.TransferTransactionId }) CheckRef(r, what);
+                if (t.Cleared is not ("cleared" or "uncleared" or "reconciled")) Stop($"The import was stopped: {what} has an unknown cleared state.");
+                if (t.Approved is null) Stop($"The import was stopped: {what} is missing whether it is approved.");
+            }
+            foreach (var t in Live(x.Subtransactions, t => t.Deleted))
+            {
+                var what = $"split line {t.Id}";
+                Cents(t.Amount, what);
+                if (!IsValidId(t.TransactionId)) Stop($"The import was stopped: {what} has no transaction.");
+                foreach (var r in new[] { t.PayeeId, t.CategoryId, t.TransferAccountId, t.TransferTransactionId }) CheckRef(r, what);
+            }
+            foreach (var t in Live(x.ScheduledTransactions, t => t.Deleted))
+            {
+                var what = $"scheduled transaction {t.Id}";
+                CheckAmount(t.Amount, what);
+                CheckOptionalDate(t.DateFirst, what);
+                CheckOptionalDate(t.DateNext, what);
+                foreach (var r in new[] { t.AccountId, t.PayeeId, t.CategoryId, t.TransferAccountId }) CheckRef(r, what);
+            }
+        }
+
+        private static void CheckCategoryFigures(YnabCategory c, string what)
+        {
+            CheckAmount(c.Budgeted, what + "'s allocation");
+            CheckAmount(c.Activity, what + "'s activity");
+            CheckAmount(c.Balance, what + "'s balance");
+            CheckAmount(c.GoalTarget, what + "'s Needed amount");
+            CheckOptionalDate(c.GoalTargetDate, what);
+        }
+
+        private static IEnumerable<T> Live<T>(List<T>? items, Func<T, bool?> deleted) => (items ?? []).Where(i => deleted(i) != true);
+
+        private void CheckCompleteness()
+        {
+            foreach (var a in _accts.Values)
+            {
+                var sum = _txs.Where(t => t.AccountId == a.Src).Sum(t => t.Amount!.Value / 10);
+                if (sum != a.BalanceCents)
+                    Stop($"The import was stopped: the transactions of {a.Name} add up to {CentsText.Format(sum)} but its balance is "
+                        + $"{CentsText.Format(a.BalanceCents)}, so the export is incomplete. Nothing was imported.");
+            }
+        }
+
+        private void CheckHalfTheIds()
+        {
+            if (_first || _txs.Count == 0) return;
+            var exported = _wants.Select(w => w.Key).ToHashSet(StringComparer.Ordinal);
+            foreach (var t in _txs) exported.Add(KeyOf(_accts[t.AccountId!].Ref, ImportIdPrefix + t.Id));
+            var inExport = _accts.Values.Where(a => a.Here is not null).Select(a => a.Here!.Id).ToHashSet();
+            var here = _hereByKey.Values.Where(t => inExport.Contains(t.AccountId) && t.ImportId!.StartsWith(ImportIdPrefix, StringComparison.Ordinal)).ToList();
+            var found = here.Count(t => exported.Contains(KeyOf(AccountRef.Existing(t.AccountId), t.ImportId!)));
+            if (here.Count > 0 && found * 2 < here.Count)
+                Stop($"The import was stopped: the export has only {found} of the {here.Count} transactions already imported here, so it does not look like the same budget.");
+        }
+
+        // ---------------------------------------------------------------- the budget as it stands
+
+        private void IndexHere()
+        {
+            foreach (var t in _b.Transactions.Where(t => t.SplitParentId is null && t.ImportId is not null))
+                _hereByKey[KeyOf(AccountRef.Existing(t.AccountId), t.ImportId!)] = t;
+            _linesOf = _b.Transactions.Where(t => t.SplitParentId is not null).ToLookup(t => t.SplitParentId!.Value);
+            _byPair = _b.Transactions.Where(t => t.SplitParentId is null && t.TransferPairId is not null).ToLookup(t => t.TransferPairId!.Value);
+            foreach (var t in s.Tombstones) _tombs.Add(KeyOf(AccountRef.Existing(t.AccountId), t.ImportId));
+            _payeeNames = s.Payees.ToDictionary(p => p.Id, p => p.Name);
+            foreach (var a in _b.Accounts) _shapeAccounts[a.Id] = ShapeAccount.From(a);
+            foreach (var c in _b.Categories) _shapeCats[c.Id] = ShapeCategory.From(c, !_b.IsLeaf(c.Id));
+        }
+
+        private Transaction? PairOf(Transaction row) =>
+            row.TransferPairId is Guid pair ? _byPair[pair].FirstOrDefault(t => t.Id != row.Id) : null;
+
+        private List<Transaction> LinesOf(Transaction row) => _linesOf[row.Id].ToList();
+
+        private bool Untouched(Transaction row) =>
+            row.ImportHash is not null
+            && ImportHashing.Compute(row, row.PayeeId is Guid p ? _payeeNames.GetValueOrDefault(p) : null, LinesOf(row)) == row.ImportHash;
+
+        private static bool IsReconciled(Transaction row) => row.State == TransactionState.Reconciled;
+
+        private List<HeldRow> Held(params Transaction?[] rows)
+        {
+            var held = new List<HeldRow>();
+            foreach (var row in rows.OfType<Transaction>())
+            {
+                held.Add(new HeldRow(row.Id, row.Revision));
+                held.AddRange(LinesOf(row).Select(l => new HeldRow(l.Id, l.Revision)));
+            }
+            return held;
+        }
+
+        private Causes CausesOf(Acct a) => _causes.TryGetValue(a.Src, out var c) ? c : _causes[a.Src] = new Causes();
+
+        // ---------------------------------------------------------------- accounts
+
+        private static AccountGroup? KindOf(YnabAccount a) => a.Type switch
+        {
+            "mortgage" or "autoLoan" or "studentLoan" or "personalLoan" or "medicalDebt" or "otherDebt" => AccountGroup.Loan,
+            "otherAsset" or "otherLiability" => AccountGroup.Tracking,
+            "checking" or "savings" or "cash" => a.OnBudget == true ? AccountGroup.Cash : AccountGroup.Tracking,
+            "creditCard" or "lineOfCredit" => a.OnBudget == true ? AccountGroup.Credit : AccountGroup.Tracking,
+            _ => null,
+        };
+
+        private void MapAccounts()
+        {
+            var live = Live(x.Accounts, a => a.Deleted).ToList();
+            foreach (var y in live)
+            {
+                var group = KindOf(y) ?? throw new ImportStoppedException($"The import was stopped: account {y.Name} is of a kind the app does not know.");
+                var here = _b.Accounts.FirstOrDefault(a => a.ExternalId == y.Id);
+                var acct = new Acct
+                {
+                    Src = y.Id!,
+                    Y = y,
+                    Group = here?.Group ?? group,
+                    Here = here,
+                    Name = Cut(y.Name!, FieldLimits.Name, "account name", y.Id),
+                    BalanceCents = y.Balance!.Value / 10,
+                };
+                _accts[acct.Src] = acct;
+
+                if (here is null)
+                {
+                    _shapeAccounts[acct.Mem] = new ShapeAccount(acct.Mem, acct.Name, acct.Group, false);
+                    if (PaymentCategories.KindFor(acct.Group) is CategoryKind kind)
+                    {
+                        acct.PaymentRef = CategoryRef.PaymentOf(acct.Src);
+                        var mem = MemoryId(acct.PaymentRef.Key);
+                        _shapeCats[mem] = new ShapeCategory(mem, acct.Name, kind, false);
+                    }
+                }
+                else
+                {
+                    if (here.PaymentCategoryId is Guid pay) acct.PaymentRef = CategoryRef.Existing(pay);
+                    if (here.Group != group)
+                        Item("account-kind-differs", $"{here.Name} is a different kind of account in YNAB now. It was left as it is here.", y.Id);
+                    if (y.Closed == true && !here.IsClosed)
+                        Item("account-closed-in-source", $"{here.Name} is closed in YNAB. It was left open here; close it here if you want to.", y.Id);
+                    if (here.IsClosed)
+                        Item("account-closed-here", $"{here.Name} is closed here, so new and changed transactions for it are skipped.", y.Id);
+                }
+            }
+
+            var inExport = live.Select(a => a.Id!).ToHashSet(StringComparer.Ordinal);
+            foreach (var here in _b.Accounts.Where(a => a.ExternalId is not null && !inExport.Contains(a.ExternalId)))
+            {
+                _plan.AccountsLeftAlone++;
+                Item("account-not-in-export", $"{here.Name} is not in the export (deleted or left out in YNAB). Nothing in it was changed.", here.ExternalId);
+            }
+        }
+
+        private void PlanAccounts()
+        {
+            foreach (var a in _accts.Values.Where(a => a.Here is null).OrderBy(a => a.Src, StringComparer.Ordinal))
+            {
+                var closeAfter = false;
+                if (a.Y.Closed == true)
+                {
+                    if (a.BalanceCents == 0) closeAfter = true;
+                    else Item("account-left-open", $"{a.Name} is closed in YNAB but its balance is {CentsText.Format(a.BalanceCents)}, so it was left open.", a.Src);
+                }
+                if (a.Group == AccountGroup.Loan)
+                    Item("loan-without-terms", $"{a.Name} was brought across as a loan with no terms. Enter its rate and repayment.", a.Src);
+
+                PlannedReconciliation? reconciliation = null;
+                if (!a.IsTracking)
+                {
+                    var reconciled = ReconciledRowsOn(a);
+                    if (reconciled.Count > 0)
+                    {
+                        var at = Moment(a.Y.LastReconciledAt, $"account {a.Src}'s last reconciliation")
+                            ?? new DateTimeOffset(reconciled.Max(r => r.Date).ToDateTime(TimeOnly.MinValue), TimeSpan.Zero);
+                        reconciliation = new PlannedReconciliation(at, reconciled.Sum(r => r.Amount));
+                    }
+                }
+                _plan.Accounts.Add(new PlannedAccount(a.Src, a.Name, a.Group, a.IsTracking ? TrackingKind.Other : null, closeAfter,
+                    a.IsTracking ? a.BalanceCents : null, reconciliation));
+            }
+        }
+
+        /// <summary>The rows the plan creates on a new account that land reconciled, either leg of a transfer included.</summary>
+        private List<(DateOnly Date, long Amount)> ReconciledRowsOn(Acct a)
+        {
+            var rows = new List<(DateOnly, long)>();
+            foreach (var row in _plan.Creates.Select(c => c.Row))
+            {
+                if (row.Account.Key == a.Ref.Key && row.State == TransactionState.Reconciled) rows.Add((row.Date, row.AmountCents));
+                if (row.Transfer is { } side && side.Account.Key == a.Ref.Key && side.State == TransactionState.Reconciled) rows.Add((row.Date, -row.AmountCents));
+            }
+            return rows;
+        }
+
+        // ---------------------------------------------------------------- categories
+
+        private void MapCategories()
+        {
+            var groups = Live(x.CategoryGroups, g => g.Deleted).ToDictionary(g => g.Id!, StringComparer.Ordinal);
+            var groupOrder = 0;
+            var groupBase = (_b.Groups.Count == 0 ? -1 : _b.Groups.Max(g => g.SortOrder)) + 1;
+            var groupIndex = new Dictionary<string, int>(StringComparer.Ordinal);
+            foreach (var g in groups.Values.Where(g => g.Internal != true)) groupIndex[g.Id!] = groupOrder++;
+
+            var orderInGroup = new Dictionary<string, int>(StringComparer.Ordinal);
+            foreach (var c in Live(x.Categories, c => c.Deleted))
+            {
+                var g = c.CategoryGroupId is null ? null : groups.GetValueOrDefault(c.CategoryGroupId);
+                if (c.Internal == true || g?.Internal == true)
+                {
+                    _catMap[c.Id!] = MapInternal(c);
+                    continue;
+                }
+
+                var here = _b.Categories.FirstOrDefault(e => e.ExternalId == c.Id);
+                if (here is not null)
+                {
+                    _catMap[c.Id!] = new CatMap(MapKind.Category, CategoryRef.Existing(here.Id));
+                    continue;
+                }
+
+                var groupRef = g is null ? RemovedGroup() : GroupFor(g, groupBase + groupIndex[g.Id!]);
+                var key = groupRef.Key;
+                var order = orderInGroup.TryGetValue(key, out var n) ? n : BaseOrderIn(groupRef);
+                orderInGroup[key] = order + 1;
+                AddNewCategory(new NewCat
+                {
+                    Src = c.Id!,
+                    Group = groupRef,
+                    Name = Cut(c.Name!, FieldLimits.Name, "category name", c.Id),
+                    SortOrder = order,
+                    Hidden = c.Hidden == true || g?.Hidden == true || g is null,
+                    Y = c,
+                });
+            }
+
+            // A category id that transactions use but the export does not list becomes a hidden "Removed category".
+            var used = Live(x.Transactions, t => t.Deleted).Select(t => t.CategoryId)
+                .Concat(Live(x.Subtransactions, t => t.Deleted).Select(t => t.CategoryId))
+                .OfType<string>()
+                .Where(id => !_catMap.ContainsKey(id))
+                .Distinct(StringComparer.Ordinal)
+                .Order(StringComparer.Ordinal)
+                .ToList();
+            var removedHere = _b.Groups.FirstOrDefault(g => g.ExternalId == RemovedGroupSourceId);
+            var number = removedHere is null ? 0 : _b.Categories.Count(c => c.GroupId == removedHere.Id);
+            foreach (var id in used)
+            {
+                var here = _b.Categories.FirstOrDefault(e => e.ExternalId == id);
+                if (here is not null)
+                {
+                    _catMap[id] = new CatMap(MapKind.Category, CategoryRef.Existing(here.Id));
+                    continue;
+                }
+                var groupRef = RemovedGroup();
+                var order = orderInGroup.TryGetValue(groupRef.Key, out var n) ? n : BaseOrderIn(groupRef);
+                orderInGroup[groupRef.Key] = order + 1;
+                number++;
+                AddNewCategory(new NewCat
+                {
+                    Src = id,
+                    Group = groupRef,
+                    Name = $"Removed category {number}",
+                    SortOrder = order,
+                    Hidden = true,
+                });
+            }
+        }
+
+        private void AddNewCategory(NewCat cat)
+        {
+            _newCats[cat.Src] = cat;
+            var r = CategoryRef.New(cat.Src);
+            _catMap[cat.Src] = new CatMap(MapKind.Category, r);
+            var mem = MemoryId(r.Key);
+            _shapeCats[mem] = new ShapeCategory(mem, cat.Name, CategoryKind.Normal, false);
+        }
+
+        private GroupRef GroupFor(YnabCategoryGroup g, int sortOrder)
+        {
+            var here = _b.Groups.FirstOrDefault(e => e.ExternalId == g.Id);
+            if (here is not null) return new GroupRef(here.Id, null);
+            if (!_newGroups.ContainsKey(g.Id!))
+                _newGroups[g.Id!] = new PlannedGroup(g.Id!, Cut(g.Name!, FieldLimits.Name, "category group name", g.Id), sortOrder);
+            return new GroupRef(null, g.Id);
+        }
+
+        private GroupRef RemovedGroup()
+        {
+            var here = _b.Groups.FirstOrDefault(e => e.ExternalId == RemovedGroupSourceId);
+            if (here is not null) return new GroupRef(here.Id, null);
+            if (!_newGroups.ContainsKey(RemovedGroupSourceId))
+            {
+                var order = (_b.Groups.Count == 0 ? -1 : _b.Groups.Max(g => g.SortOrder)) + 1 + (x.CategoryGroups?.Count ?? 0);
+                _newGroups[RemovedGroupSourceId] = new PlannedGroup(RemovedGroupSourceId, RemovedGroupName, order);
+            }
+            return new GroupRef(null, RemovedGroupSourceId);
+        }
+
+        private int BaseOrderIn(GroupRef group)
+        {
+            if (group.Id is not Guid id) return 0;
+            var inGroup = _b.Categories.Where(c => c.GroupId == id && c.ParentId is null).ToList();
+            return inGroup.Count == 0 ? 0 : inGroup.Max(c => c.SortOrder) + 1;
+        }
+
+        /// <summary>
+        /// Internal categories are mapped, not created: a card's or loan's payment category by an exact name match with
+        /// exactly one such account, the inflow category as income, the uncategorised one as no category. Anything else stops.
+        /// </summary>
+        private CatMap MapInternal(YnabCategory c)
+        {
+            var name = c.Name ?? "";
+            foreach (var group in new[] { AccountGroup.Credit, AccountGroup.Loan })
+            {
+                var matches = _accts.Values.Where(a => a.Group == group && a.Y.Name == name).ToList();
+                if (matches.Count > 1)
+                    Stop($"The import was stopped: the payment category {name} matches more than one account by name, so it cannot be told apart.");
+                if (matches.Count == 1)
+                    return matches[0].PaymentRef is { } pay
+                        ? new CatMap(MapKind.Category, pay)
+                        : throw new ImportStoppedException($"The import was stopped: {matches[0].Name} has no payment category here.");
+            }
+            if (InflowNames.Contains(name, StringComparer.Ordinal)) return new CatMap(MapKind.Income, null);
+            if (UncategorisedNames.Contains(name, StringComparer.Ordinal)) return new CatMap(MapKind.None, null);
+            Stop($"The import was stopped: the system category {name} could not be matched to anything here.");
+            return null!;
+        }
+
+        private (CategoryRef? Ref, bool Income) MapCategory(string? id)
+        {
+            if (id is null || !_catMap.TryGetValue(id, out var map)) return (null, false);
+            return map.Kind switch
+            {
+                MapKind.Category => (map.Ref, false),
+                MapKind.Income => (null, true),
+                _ => (null, false),
+            };
+        }
+
+        private Guid MemOf(CategoryRef r) => r.Id ?? MemoryId(r.Key);
+
+        private void PlanCategories()
+        {
+            var needed = new HashSet<string>(StringComparer.Ordinal);
+            if (_first) needed.UnionWith(_newCats.Keys);
+            else
+            {
+                foreach (var row in WrittenRows())
+                {
+                    if (row.Category?.SourceId is string id) needed.Add(id);
+                    foreach (var line in row.Splits ?? []) if (line.Category?.SourceId is string lineId) needed.Add(lineId);
+                }
+                foreach (var a in _plan.AllocationSets) if (a.Category.SourceId is string id) needed.Add(id);
+            }
+
+            var groupsNeeded = new HashSet<string>(StringComparer.Ordinal);
+            if (_first) groupsNeeded.UnionWith(_newGroups.Keys.Where(k => k != RemovedGroupSourceId));
+            foreach (var cat in _newCats.Values.Where(c => needed.Contains(c.Src)).OrderBy(c => c.Src, StringComparer.Ordinal))
+            {
+                if (cat.Group.SourceId is string g) groupsNeeded.Add(g);
+                PlannedNeed? need = null;
+                if (cat.Y is { } y) need = NeedFor(y, cat.Name);
+                _plan.Categories.Add(new PlannedCategory(cat.Src, cat.Group, cat.Name, cat.SortOrder, cat.Hidden, need));
+            }
+            foreach (var g in _newGroups.Values.Where(g => groupsNeeded.Contains(g.SourceId)).OrderBy(g => g.SourceId, StringComparer.Ordinal))
+                _plan.Groups.Add(g);
+            if (!_first)
+                foreach (var cat in _newCats.Values.Where(c => !needed.Contains(c.Src) && c.Y is not null))
+                    Item("category-not-created", $"{cat.Name} is not here. Nothing brought across uses it, so it was not created.", cat.Src);
+        }
+
+        /// <summary>The Needed a source target becomes, or null with the target listed in plain words.</summary>
+        private PlannedNeed? NeedFor(YnabCategory c, string name)
+        {
+            if (c.GoalType is null) return null;
+            long? target = c.GoalTarget is long t ? t / 10 : null;
+            if (target is long amount && amount >= 0)
+            {
+                if (c.GoalType == "MF") return new PlannedNeed(NeedKind.Monthly, amount, NeedMode.SetAside);
+                if (c.GoalType == "NEED" && c.GoalCadenceFrequency == 1 && c.GoalNeedsWholeAmount is bool whole)
+                {
+                    var mode = whole ? NeedMode.SetAside : NeedMode.TopUp;
+                    if (c.GoalCadence == 1) return new PlannedNeed(NeedKind.Monthly, amount, mode);
+                    if (c.GoalCadence == 2) return new PlannedNeed(NeedKind.Weekly, amount, mode);
+                }
+            }
+            var description = c.GoalType switch
+            {
+                "TB" => "a balance to reach",
+                "TBD" => "a balance to reach by a date",
+                "MF" => "a monthly amount",
+                "NEED" => "an amount needed on a repeating schedule",
+                "DEBT" => "a debt repayment amount",
+                _ => "a savings aim",
+            };
+            var amountText = target is long a ? " of " + CentsText.Format(a) : "";
+            var dateText = c.GoalTargetDate is string d ? " by " + d : "";
+            Item("needed-not-brought", $"{name} had {description}{amountText}{dateText} in YNAB. Nothing here matches it, so it has no Needed; set one by hand.", c.Id);
+            return null;
+        }
+
+        // ---------------------------------------------------------------- transactions: what the source has
+
+        private void IndexTransactions()
+        {
+            foreach (var p in Live(x.Payees, p => p.Deleted)) _payees[p.Id!] = p;
+            foreach (var t in Live(x.Transactions, t => t.Deleted).Where(t => _accts.ContainsKey(t.AccountId!)))
+            {
+                _txById[t.Id!] = t;
+                _txs.Add(t);
+            }
+            foreach (var sub in Live(x.Subtransactions, t => t.Deleted).Where(t => _txById.ContainsKey(t.TransactionId!)))
+            {
+                _subById[sub.Id!] = sub;
+                if (!_subsOf.TryGetValue(sub.TransactionId!, out var list)) _subsOf[sub.TransactionId!] = list = [];
+                list.Add(sub);
+            }
+            _txs.Sort((a, b) => string.CompareOrdinal(a.Date, b.Date) is var byDate and not 0 ? byDate : string.CompareOrdinal(a.Id, b.Id));
+
+            foreach (var group in _txs.Where(IsStartingBalanceCandidate).GroupBy(t => t.AccountId!))
+                _startingBalances.Add(group.First().Id!);
+        }
+
+        private bool IsStartingBalanceCandidate(YnabTransaction t) =>
+            t.TransferAccountId is null && !_subsOf.ContainsKey(t.Id!)
+            && t.PayeeId is string p && _payees.TryGetValue(p, out var payee) && payee.Name == StartingBalancePayee && payee.TransferAccountId is null;
+
+        private string? PayeeOf(string? payeeId) =>
+            payeeId is not null && _payees.TryGetValue(payeeId, out var p) && p.TransferAccountId is null && !string.IsNullOrWhiteSpace(p.Name)
+                ? Cut(p.Name, FieldLimits.Name, "payee name", p.Id)
+                : null;
+
+        private string MemoOf(string? memo, string sourceId) => Cut(memo ?? "", FieldLimits.Memo, "memo", sourceId);
+
+        private static TransactionState StateNamed(string? cleared) => cleared switch
+        {
+            "cleared" => TransactionState.Cleared,
+            "reconciled" => TransactionState.Reconciled,
+            _ => TransactionState.Uncleared,
+        };
+
+        /// <summary>Not approved: Uncleared and waiting. Approved: the state of the same name, if it has a category.</summary>
+        private (TransactionState State, bool NeedsApproval, ReportItem? Note) StateFor(YnabTransaction t, bool hasCategory)
+        {
+            if (t.Approved != true) return (TransactionState.Uncleared, true, null);
+            if (!hasCategory)
+                return (TransactionState.Uncleared, true,
+                    new ReportItem("approved-without-category", $"{Describe(t)} has no category, so it waits for one here, uncleared.", t.Id));
+            return (StateNamed(t.Cleared), false, null);
+        }
+
+        private string Describe(YnabTransaction t) =>
+            $"The transaction of {CentsText.Format(t.Amount!.Value / 10)} on {t.Date} in {_accts[t.AccountId!].Name}";
+
+        private void BuildWants()
+        {
+            var handled = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var t in _txs)
+            {
+                if (!handled.Add(t.Id!)) continue;
+                var a = _accts[t.AccountId!];
+                if (_startingBalances.Contains(t.Id!)) AddStartingBalance(t, a);
+                else if (t.TransferAccountId is not null)
+                {
+                    var (other, reason) = OtherSideOf(t);
+                    if (other is null) AddPlainDegraded(t, reason!.Value.Code, reason.Value.Text);
+                    else
+                    {
+                        handled.Add(other.Id!);
+                        AddTransfer(t, other);
+                    }
+                }
+                else if (_subsOf.ContainsKey(t.Id!)) AddSplit(t, a);
+                else AddPlain(t, a);
+            }
+        }
+
+        private (YnabTransaction? Other, (string Code, string Text)? Reason) OtherSideOf(YnabTransaction t)
+        {
+            var ttid = t.TransferTransactionId;
+            if (ttid is not null && _subById.ContainsKey(ttid))
+                return (null, ("split-line-other-side", "it is the other side of one line of a split, which cannot be a transfer here"));
+            if (!_accts.ContainsKey(t.TransferAccountId!))
+                return (null, ("transfer-account-not-in-export", "the other account of this transfer is not in the export"));
+            if (ttid is null || !_txById.TryGetValue(ttid, out var o))
+                return (null, ("transfer-other-side-missing", "the other side of this transfer is not in the export"));
+            if (o.TransferTransactionId != t.Id || o.AccountId != t.TransferAccountId || o.TransferAccountId != t.AccountId
+                || o.AccountId == t.AccountId || o.Amount != -t.Amount || o.Date != t.Date)
+                return (null, ("transfer-sides-disagree", "the two sides of this transfer do not agree"));
+            if (_subsOf.ContainsKey(t.Id!) || _subsOf.ContainsKey(o.Id!))
+                return (null, ("split-transfer", "a transfer cannot be split here"));
+            return (o, null);
+        }
+
+        private void NotLandedOnTracking(Acct a) => _trackingNotLanded[a.Src] = _trackingNotLanded.GetValueOrDefault(a.Src) + 1;
+
+        private Want? DegradedFrom(YnabTransaction t, string code, string reason)
+        {
+            var a = _accts[t.AccountId!];
+            if (a.IsTracking)
+            {
+                NotLandedOnTracking(a);
+                return null;
+            }
+            var want = new Want
+            {
+                SourceId = t.Id!,
+                A = a,
+                ImportId = ImportIdPrefix + t.Id,
+                Date = Date(t.Date, t.Id!),
+                Amount = t.Amount!.Value / 10,
+                Payee = PayeeOf(t.PayeeId),
+                Memo = MemoOf(t.Memo, t.Id!),
+                State = TransactionState.Uncleared,
+                NeedsApproval = true,
+            };
+            want.Notes.Add(new ReportItem(code, $"{Describe(t)} was brought across as a plain row with no category, waiting for approval: {reason}.", t.Id));
+            return want;
+        }
+
+        private void AddPlainDegraded(YnabTransaction t, string code, string reason)
+        {
+            if (DegradedFrom(t, code, reason) is { } want) AddWant(want);
+        }
+
+        private void AddWant(Want want)
+        {
+            _wants.Add(want);
+            _wantsByKey[want.Key] = want;
+        }
+
+        private static string ShapeCode(ShapeRule rule) => "rule-" + rule.ToString();
+
+        private static string ShapeWords(ShapeRefusal refusal) => refusal.Detail.TrimEnd('.').Replace("categoryId", "category", StringComparison.Ordinal).Replace("amountCents", "amount", StringComparison.Ordinal);
+
+        private ShapeRefusal? Check(ShapeDraft draft) => TransactionShape.Check(draft, ShapeMode.Import, _shapeAccounts, _shapeCats);
+
+        private void AddStartingBalance(YnabTransaction t, Acct a)
+        {
+            if (a.IsTracking)
+            {
+                NotLandedOnTracking(a);
+                return;
+            }
+            var (state, needsApproval, note) = StateFor(t, hasCategory: true);
+            var want = new Want
+            {
+                SourceId = t.Id!, A = a, ImportId = ImportIdPrefix + t.Id, Date = Date(t.Date, t.Id!), Amount = t.Amount!.Value / 10,
+                Memo = MemoOf(t.Memo, t.Id!), State = state, NeedsApproval = needsApproval, StartingBalance = true,
+            };
+            if (note is not null) want.Notes.Add(note);
+            AddWant(want);
+        }
+
+        private void AddPlain(YnabTransaction t, Acct a)
+        {
+            if (a.IsTracking)
+            {
+                NotLandedOnTracking(a);
+                return;
+            }
+            var (cat, income) = MapCategory(t.CategoryId);
+            var (state, needsApproval, note) = StateFor(t, TransactionRules.HasCategory(CatId(cat), income, false, false));
+            var amount = t.Amount!.Value / 10;
+            var refusal = Check(new ShapeDraft(a.Mem, null, amount, cat is null ? null : MemOf(cat), income, state, null));
+            if (refusal is not null)
+            {
+                AddPlainDegraded(t, ShapeCode(refusal.Rule), ShapeWords(refusal));
+                return;
+            }
+            var want = new Want
+            {
+                SourceId = t.Id!, A = a, ImportId = ImportIdPrefix + t.Id, Date = Date(t.Date, t.Id!), Amount = amount, Payee = PayeeOf(t.PayeeId),
+                Cat = cat, Income = income, Memo = MemoOf(t.Memo, t.Id!), State = state, NeedsApproval = needsApproval,
+            };
+            if (note is not null) want.Notes.Add(note);
+            AddWant(want);
+        }
+
+        private void AddSplit(YnabTransaction t, Acct a)
+        {
+            if (a.IsTracking)
+            {
+                NotLandedOnTracking(a);
+                return;
+            }
+            var subs = _subsOf[t.Id!];
+            if (subs.Any(sub => sub.TransferAccountId is not null))
+            {
+                AddPlainDegraded(t, "split-transfer-line", "one of its split lines is a transfer, which a split cannot hold here");
+                return;
+            }
+            var lines = new List<PlannedLine>();
+            foreach (var sub in subs)
+            {
+                var (cat, income) = MapCategory(sub.CategoryId);
+                if (income)
+                {
+                    AddPlainDegraded(t, "split-income-line", "one of its split lines is income, which a split cannot hold here");
+                    return;
+                }
+                lines.Add(new PlannedLine(cat, sub.Amount!.Value / 10, MemoOf(sub.Memo, sub.Id!)));
+            }
+            var (state, needsApproval, note) = StateFor(t, hasCategory: true);
+            var amount = t.Amount!.Value / 10;
+            var draftLines = lines.Select(l => new SplitInput(l.Category is null ? null : MemOf(l.Category), l.AmountCents, l.Memo)).ToList();
+            if (Check(new ShapeDraft(a.Mem, null, amount, null, false, state, draftLines)) is { } refusal)
+            {
+                AddPlainDegraded(t, ShapeCode(refusal.Rule), ShapeWords(refusal));
+                return;
+            }
+            var want = new Want
+            {
+                SourceId = t.Id!, A = a, ImportId = ImportIdPrefix + t.Id, Date = Date(t.Date, t.Id!), Amount = amount, Payee = PayeeOf(t.PayeeId),
+                Memo = MemoOf(t.Memo, t.Id!), State = state, NeedsApproval = needsApproval, Lines = lines,
+            };
+            if (note is not null) want.Notes.Add(note);
+            AddWant(want);
+        }
+
+        private void AddTransfer(YnabTransaction t, YnabTransaction o)
+        {
+            var at = _accts[t.AccountId!];
+            var ao = _accts[o.AccountId!];
+            if (at.IsTracking && ao.IsTracking)
+            {
+                NotLandedOnTracking(at);
+                NotLandedOnTracking(ao);
+                return;
+            }
+
+            // The category of a transfer sits on the side that carries a budget effect, when one does.
+            var categoryId = TransactionRules.LegCarriesBudgetEffect(at.Group, ao.Group) ? t.CategoryId ?? o.CategoryId
+                : TransactionRules.LegCarriesBudgetEffect(ao.Group, at.Group) ? o.CategoryId ?? t.CategoryId
+                : t.CategoryId ?? o.CategoryId;
+            var (cat, income) = MapCategory(categoryId);
+            var catMem = cat is null ? (Guid?)null : MemOf(cat);
+            var withoutEffect = TransactionRules.IsTransferWithoutBudgetEffect(at.Group, ao.Group);
+            var hasCategory = TransactionRules.HasCategory(catMem, income, false, withoutEffect);
+            var (stateT, approvalT, noteT) = StateFor(t, hasCategory);
+            var (stateO, approvalO, noteO) = StateFor(o, hasCategory);
+            var amount = t.Amount!.Value / 10;
+
+            var refusal = Check(new ShapeDraft(at.Mem, ao.Mem, amount, catMem, income, stateT, null))
+                ?? Check(new ShapeDraft(ao.Mem, at.Mem, -amount, catMem, income, stateO, null));
+            if (refusal is not null)
+            {
+                AddPlainDegraded(t, ShapeCode(refusal.Rule), ShapeWords(refusal));
+                AddPlainDegraded(o, ShapeCode(refusal.Rule), ShapeWords(refusal));
+                return;
+            }
+
+            var date = Date(t.Date, t.Id!);
+            var wt = new Want
+            {
+                SourceId = t.Id!, A = at, ImportId = ImportIdPrefix + t.Id, Date = date, Amount = amount, Cat = cat, Income = income,
+                Memo = MemoOf(t.Memo, t.Id!), State = stateT, NeedsApproval = approvalT,
+            };
+            var wo = new Want
+            {
+                SourceId = o.Id!, A = ao, ImportId = ImportIdPrefix + o.Id, Date = date, Amount = -amount, Cat = cat, Income = income,
+                Memo = MemoOf(o.Memo, o.Id!), State = stateO, NeedsApproval = approvalO,
+            };
+            if (noteT is not null) wt.Notes.Add(noteT);
+            if (noteO is not null) wt.Notes.Add(noteO);
+            wt.Other = wo;
+            wo.Other = wt;
+            AddWant(wt);
+            _wantsByKey[wo.Key] = wo;
+        }
+
+        // ---------------------------------------------------------------- transactions: what to write
+
+        private static PlannedRow PlainRow(Want w) => new(
+            w.SourceId, w.A.Ref, w.ImportId, w.Date, w.Amount, w.Payee, w.Cat, w.Income, w.Memo, w.State, w.NeedsApproval,
+            w.Lines, null, w.StartingBalance);
+
+        private static PlannedRow TransferRow(Want main)
+        {
+            var o = main.Other!;
+            return new PlannedRow(main.SourceId, main.A.Ref, main.ImportId, main.Date, main.Amount, null, main.Cat, main.Income, main.Memo,
+                main.State, main.NeedsApproval, null, new PlannedSide(o.A.Ref, o.ImportId, o.State, o.NeedsApproval, o.Memo), false);
+        }
+
+        private Want? DegradeSide(Want side, string code, string reason)
+        {
+            var t = _txById[side.SourceId];
+            return DegradedFrom(t, code, reason);
+        }
+
+        private void Land(Want w)
+        {
+            w.Done = true;
+            if (w.Other is not null)
+            {
+                w.Other.Done = true;
+                LandTransfer(w);
+            }
+            else LandPlain(w);
+        }
+
+        private Transaction? HereFor(Want w) => w.A.Here is null ? null : _hereByKey.GetValueOrDefault(w.Key);
+
+        private bool Tombstoned(Want w) => w.A.Here is not null && _tombs.Contains(w.Key);
+
+        private void Create(PlannedRow row, Want w)
+        {
+            _plan.Creates.Add(new RowCreate(row));
+            _plan.Items.AddRange(w.Notes);
+            if (w.Other is not null) _plan.Items.AddRange(w.Other.Notes);
+        }
+
+        private void Update(Transaction row, PlannedRow planned, PlannedRow? former, bool releases, List<HeldRow> held, Want w)
+        {
+            _plan.Updates.Add(new RowUpdate(row.Id, planned, former, releases, held));
+            _plan.Items.AddRange(w.Notes);
+            if (w.Other is not null) _plan.Items.AddRange(w.Other.Notes);
+        }
+
+        private void LeaveAlone(Transaction row, Acct a, IReadOnlyCollection<string> differs, string? because = null)
+        {
+            _plan.RowsLeftAlone++;
+            var reconciled = IsReconciled(row);
+            var causes = CausesOf(a);
+            if (reconciled) causes.ReconciledHere++;
+            else causes.EditedHere++;
+            var why = because ?? (reconciled ? "it is reconciled here" : "it was changed here");
+            var what = differs.Count == 0 ? "" : $" YNAB differs in: {string.Join(", ", differs)}.";
+            _plan.Items.Add(new ReportItem(reconciled && because is null ? "left-reconciled-here" : "left-edited-here",
+                $"The transaction of {CentsText.Format(row.AmountCents)} on {row.Date:yyyy-MM-dd} in {a.Name} was left as it is: {why}.{what}",
+                row.ImportId?[ImportIdPrefix.Length..]));
+        }
+
+        private void SkipClosed(Want w)
+        {
+            CausesOf(w.A).SkippedClosed++;
+            _plan.Items.Add(new ReportItem("skipped-account-closed-here",
+                $"The transaction of {CentsText.Format(w.Amount)} on {w.Date:yyyy-MM-dd} in {w.A.Name} was skipped: the account is closed here.", w.SourceId));
+        }
+
+        private void Claim(Transaction? row)
+        {
+            if (row is null) return;
+            _claimed.Add(row.Id);
+            if (PairOf(row) is { } pair) _claimed.Add(pair.Id);
+        }
+
+        private void LandPlain(Want w)
+        {
+            if (w.A.Here is null)
+            {
+                Create(PlainRow(w), w);
+                return;
+            }
+            if (Tombstoned(w))
+            {
+                CausesOf(w.A).DeletedHere++;
+                return;
+            }
+            var ex = HereFor(w);
+            if (w.A.ClosedHere)
+            {
+                Claim(ex);
+                if (ex is not null && ex.TransferPairId is null && DiffPlain(ex, w).Count == 0) return;
+                SkipClosed(w);
+                return;
+            }
+            if (ex is null)
+            {
+                Create(PlainRow(w), w);
+                return;
+            }
+            Claim(ex);
+            if (ex.IsStartingBalance != w.StartingBalance || ex.IsBalancing)
+            {
+                LeaveAlone(ex, w.A, [], "it cannot become or stop being a starting balance");
+                return;
+            }
+
+            if (ex.TransferPairId is null)
+            {
+                var diff = DiffPlain(ex, w);
+                if (diff.Count == 0) return;
+                if (IsReconciled(ex) || !Untouched(ex))
+                {
+                    LeaveAlone(ex, w.A, diff);
+                    return;
+                }
+                Update(ex, PlainRow(w), null, false, Held(ex), w);
+                return;
+            }
+
+            // A transfer here that the source now has as a plain row: the link goes, and the former other leg is written as
+            // the source has it, or removed if the source no longer has it.
+            var former = PairOf(ex);
+            var formerAcct = former is null ? null : _accts.Values.FirstOrDefault(a => a.Here?.Id == former.AccountId);
+            var all = new[] { ex, former };
+            if (former is null || formerAcct is null || former.ImportId is null || formerAcct.ClosedHere)
+            {
+                LeaveAlone(ex, w.A, ["transfer"], "it is a transfer here that the import cannot undo");
+                return;
+            }
+            if (all.Any(r => IsReconciled(r!)) || all.Any(r => !Untouched(r!)))
+            {
+                LeaveAlone(ex, w.A, ["transfer"]);
+                return;
+            }
+            var formerWant = _wantsByKey.GetValueOrDefault(KeyOf(AccountRef.Existing(former.AccountId), former.ImportId));
+            PlannedRow? formerRow = null;
+            if (formerWant is not null)
+            {
+                if (formerWant.IsTransfer || formerWant.Done)
+                {
+                    LeaveAlone(ex, w.A, ["transfer"], "its other side is now part of another transfer");
+                    return;
+                }
+                formerWant.Done = true;
+                formerRow = PlainRow(formerWant);
+                _plan.Items.AddRange(formerWant.Notes);
+            }
+            Update(ex, PlainRow(w), formerRow, true, Held(ex, former), w);
+        }
+
+        private void LandTransfer(Want w)
+        {
+            var o = w.Other!;
+            var ex0 = HereFor(w);
+            var ex1 = HereFor(o);
+            var paired = ex0 is not null && ex1 is not null && ex0.TransferPairId is not null && ex0.TransferPairId == ex1.TransferPairId;
+
+            if (w.A.ClosedHere || o.A.ClosedHere)
+            {
+                Claim(ex0);
+                Claim(ex1);
+                if (paired && DiffPair(ex0!, ex1!, w).Count == 0) return;
+                foreach (var side in new[] { w, o })
+                {
+                    if (side.A.ClosedHere) SkipClosed(side);
+                    else if (!side.A.IsTracking && DegradeSide(side, "other-side-account-closed-here", "the other account of this transfer is closed here") is { } plain)
+                    {
+                        _wantsByKey[plain.Key] = plain;
+                        plain.Done = true;
+                        LandPlain(plain);
+                    }
+                }
+                return;
+            }
+
+            if (Tombstoned(w) || Tombstoned(o))
+            {
+                Claim(ex0);
+                Claim(ex1);
+                foreach (var side in new[] { w, o }.Where(side => !side.A.IsTracking)) CausesOf(side.A).PairsNotCreated++;
+                return;
+            }
+
+            if (ex0 is null && ex1 is null)
+            {
+                Create(TransferRow(w), w);
+                return;
+            }
+
+            if (paired)
+            {
+                Claim(ex0);
+                var diff = DiffPair(ex0!, ex1!, w);
+                if (diff.Count == 0) return;
+                if (IsReconciled(ex0!) || IsReconciled(ex1!) || !Untouched(ex0!) || !Untouched(ex1!))
+                {
+                    LeaveAlone(IsReconciled(ex1!) && !IsReconciled(ex0!) ? ex1! : ex0!, IsReconciled(ex1!) && !IsReconciled(ex0!) ? o.A : w.A, diff);
+                    return;
+                }
+                Update(ex0!, TransferRow(w), null, false, Held(ex0, ex1), w);
+                return;
+            }
+
+            // One or both sides exist as rows that are not this pair. A side already in another transfer, or a system row,
+            // cannot become a leg: both sides land as plain rows instead.
+            static bool CannotBeLeg(Transaction? r) => r is not null && (r.TransferPairId is not null || r.IsStartingBalance || r.IsBalancing);
+            if (CannotBeLeg(ex0) || CannotBeLeg(ex1))
+            {
+                foreach (var side in new[] { w, o })
+                {
+                    if (DegradeSide(side, "other-side-in-another-transfer", "one side of this transfer is already part of another transfer here") is { } plain)
+                    {
+                        _wantsByKey[plain.Key] = plain;
+                        plain.Done = true;
+                        LandPlain(plain);
+                    }
+                }
+                return;
+            }
+
+            var main = ex0 is not null ? w : o;
+            var exMain = ex0 ?? ex1!;
+            var exOther = ex0 is not null ? ex1 : null;
+            Claim(exMain);
+            Claim(exOther);
+            if (IsReconciled(exMain) || !Untouched(exMain) || (exOther is not null && (IsReconciled(exOther) || !Untouched(exOther))))
+            {
+                var stuck = IsReconciled(exMain) || !Untouched(exMain) ? exMain : exOther!;
+                LeaveAlone(stuck, ReferenceEquals(stuck, exMain) ? main.A : main.Other!.A, ["transfer"]);
+                return;
+            }
+            Update(exMain, TransferRow(main), null, false, Held(exMain, exOther), w);
+        }
+
+        private string Norm(string? payee) => Payee.Normalise(payee ?? "");
+
+        private Guid? CatId(CategoryRef? r) => r is null ? null : MemOf(r);
+
+        private List<string> DiffPlain(Transaction ex, Want w)
+        {
+            var diff = new List<string>();
+            if (ex.Date != w.Date) diff.Add("date");
+            if (ex.AmountCents != w.Amount) diff.Add("amount");
+            if (Norm(ex.PayeeId is Guid p ? _payeeNames.GetValueOrDefault(p) : null) != Norm(w.Payee)) diff.Add("payee");
+            if (ex.CategoryId != CatId(w.Cat)) diff.Add("category");
+            if (ex.IsIncome != w.Income) diff.Add("income");
+            if (ex.Memo != w.Memo) diff.Add("memo");
+            if (ex.State != w.State) diff.Add("state");
+            if (ex.NeedsApproval != w.NeedsApproval) diff.Add("approval");
+            if (ex.TransferAccountId is not null) diff.Add("transfer");
+            if (!SameLines(LinesOf(ex), w.Lines)) diff.Add("split lines");
+            return diff;
+        }
+
+        private bool SameLines(List<Transaction> here, List<PlannedLine>? wanted)
+        {
+            static string Key(Guid? c, long a, string m) => $"{c}|{a}|{m}";
+            var a = here.Select(l => Key(l.CategoryId, l.AmountCents, l.Memo)).Order(StringComparer.Ordinal);
+            var b = (wanted ?? []).Select(l => Key(CatId(l.Category), l.AmountCents, l.Memo)).Order(StringComparer.Ordinal);
+            return a.SequenceEqual(b);
+        }
+
+        /// <summary>What differs between a pair here and the source's pair, leg by leg.</summary>
+        private List<string> DiffPair(Transaction ex0, Transaction ex1, Want w0)
+        {
+            var diff = new List<string>();
+            foreach (var (ex, w) in new[] { (ex0, w0), (ex1, w0.Other!) })
+            {
+                var carries = TransactionRules.LegCarriesBudgetEffect(w.A.Group, w.Other!.A.Group);
+                void Add(string field)
+                {
+                    if (!diff.Contains(field)) diff.Add(field);
+                }
+                if (ex.Date != w.Date) Add("date");
+                if (ex.AmountCents != w.Amount) Add("amount");
+                if (ex.CategoryId != (carries ? CatId(w.Cat) : null)) Add("category");
+                if (ex.IsIncome != (carries && w.Income)) Add("income");
+                if (ex.Memo != w.Memo) Add("memo");
+                if (ex.State != w.State) Add("state");
+                if (ex.NeedsApproval != w.NeedsApproval) Add("approval");
+                if (ex.TransferAccountId != w.Other.A.Mem || ex.PayeeId is not null) Add("transfer");
+                if (_linesOf[ex.Id].Any()) Add("split lines");
+            }
+            return diff;
+        }
+
+        /// <summary>
+        /// Rows here the source no longer has: deleted only if untouched and not reconciled, their account is in the export
+        /// and not closed here, and the export has at least one transaction. No tombstone.
+        /// </summary>
+        private void PlanGone()
+        {
+            if (_txs.Count == 0) return;
+            var exportAccounts = _accts.Values.Where(a => a.Here is not null).ToDictionary(a => a.Here!.Id);
+            foreach (var row in _hereByKey.Values.OrderBy(r => r.Id))
+            {
+                if (_claimed.Contains(row.Id) || !row.ImportId!.StartsWith(ImportIdPrefix, StringComparison.Ordinal)) continue;
+                if (!exportAccounts.TryGetValue(row.AccountId, out var a)) continue;
+                if (_wantsByKey.ContainsKey(KeyOf(AccountRef.Existing(row.AccountId), row.ImportId))) continue;
+
+                var pair = PairOf(row);
+                if (pair is not null)
+                {
+                    if (_claimed.Contains(pair.Id)) continue;
+                    if (pair.ImportId is string pid && _wantsByKey.ContainsKey(KeyOf(AccountRef.Existing(pair.AccountId), pid))) continue;
+                }
+                _claimed.Add(row.Id);
+                if (pair is not null) _claimed.Add(pair.Id);
+
+                var pairAcct = pair is null ? null : exportAccounts.GetValueOrDefault(pair.AccountId);
+                if (a.ClosedHere || pairAcct?.ClosedHere == true)
+                {
+                    _plan.RowsLeftAlone++;
+                    Item("gone-account-closed-here",
+                        $"The transaction of {CentsText.Format(row.AmountCents)} on {row.Date:yyyy-MM-dd} in {a.Name} is no longer in YNAB. It was kept because the account is closed here.",
+                        row.ImportId[ImportIdPrefix.Length..]);
+                    continue;
+                }
+                var rows = new[] { row, pair }.OfType<Transaction>().ToList();
+                if (rows.Any(IsReconciled) || rows.Any(r => !Untouched(r)))
+                {
+                    _plan.RowsLeftAlone++;
+                    var reconciled = rows.Any(IsReconciled);
+                    Item(reconciled ? "gone-reconciled-here" : "gone-edited-here",
+                        $"The transaction of {CentsText.Format(row.AmountCents)} on {row.Date:yyyy-MM-dd} in {a.Name} is no longer in YNAB. It was kept because it is {(reconciled ? "reconciled" : "changed")} here.",
+                        row.ImportId[ImportIdPrefix.Length..]);
+                    continue;
+                }
+                _plan.Deletes.Add(new RowDelete(row.Id, row.ImportId, Held(row, pair)));
+            }
+        }
+
+        private IEnumerable<PlannedRow> WrittenRows()
+        {
+            foreach (var c in _plan.Creates) yield return c.Row;
+            foreach (var u in _plan.Updates)
+            {
+                yield return u.Row;
+                if (u.FormerOtherSide is { } f) yield return f;
+            }
+        }
+
+        // ---------------------------------------------------------------- allocations
+
+        private void PlanAllocations()
+        {
+            if (!_first && !o.ReplaceAllocations) return;
+
+            var wanted = new Dictionary<(int Month, string Key), (CategoryRef Ref, long Cents)>();
+            foreach (var m in Live(x.Months, m => m.Deleted))
+            {
+                var month = YearMonth.From(Date(m.Month, "a month")).Key;
+                foreach (var c in Live(m.Categories, c => c.Deleted))
+                {
+                    if (!_catMap.TryGetValue(c.Id!, out var map) || map.Kind != MapKind.Category) continue;
+                    var cents = c.Budgeted is long b ? b / 10 : 0;
+                    if (cents == 0) continue;
+                    if (map.Ref!.Id is Guid id && !_b.IsLeaf(id))
+                    {
+                        Item("allocation-on-category-with-items",
+                            $"An allocation of {CentsText.Format(cents)} in {YearMonth.FromKey(month)} was not brought across: its category holds line items here.", c.Id);
+                        continue;
+                    }
+                    wanted[(month, map.Ref.Key)] = (map.Ref, cents);
+                }
+            }
+
+            if (!_first)
+            {
+                var mapped = _catMap.Values.Where(m => m.Kind == MapKind.Category && m.Ref!.Id is not null).Select(m => m.Ref!.Id!.Value).ToHashSet();
+                foreach (var here in _b.Allocations.Where(a => mapped.Contains(a.CategoryId)).OrderBy(a => a.Id))
+                {
+                    var key = (here.Month, CategoryRef.Existing(here.CategoryId).Key);
+                    if (wanted.TryGetValue(key, out var want))
+                    {
+                        if (want.Cents == here.AmountCents) wanted.Remove(key);
+                    }
+                    else _plan.AllocationRemovals.Add(new AllocationRemoval(here.Id, here.Month, here.CategoryId));
+                }
+            }
+            foreach (var ((month, _), (r, cents)) in wanted.OrderBy(w => w.Key.Month).ThenBy(w => w.Key.Key, StringComparer.Ordinal))
+                _plan.AllocationSets.Add(new PlannedAllocation(month, r, cents));
+        }
+
+        // ---------------------------------------------------------------- listed only
+
+        private void ListTrackingActivity()
+        {
+            foreach (var (src, count) in _trackingNotLanded.OrderBy(p => p.Key, StringComparer.Ordinal))
+                Item("tracking-activity-not-landed",
+                    $"{count} transaction{(count == 1 ? "" : "s")} in {_accts[src].Name} were not brought across: a tracking account holds valuations, and its balance comes across as one.",
+                    src);
+        }
+
+        private static string FrequencyWords(string? frequency) => frequency switch
+        {
+            "never" => "once",
+            "daily" => "every day",
+            "weekly" => "every week",
+            "everyOtherWeek" => "every fortnight",
+            "twiceAMonth" => "twice a month",
+            "every4Weeks" => "every four weeks",
+            "monthly" => "every month",
+            "everyOtherMonth" => "every second month",
+            "every3Months" => "every three months",
+            "every4Months" => "every four months",
+            "twiceAYear" => "twice a year",
+            "yearly" => "every year",
+            "everyOtherYear" => "every second year",
+            _ => "on a repeating schedule",
+        };
+
+        private void ListScheduled()
+        {
+            foreach (var t in Live(x.ScheduledTransactions, t => t.Deleted).OrderBy(t => t.Id, StringComparer.Ordinal))
+            {
+                var payee = PayeeOf(t.PayeeId) ?? (string.IsNullOrWhiteSpace(t.Memo) ? "A repeating transaction" : t.Memo!.Trim());
+                var amount = t.Amount is long a ? CentsText.Format(a / 10) : "an amount";
+                var next = t.DateNext is string d ? $", next on {d}" : "";
+                Item("possible-bill-or-pay", $"{payee}: {amount} {FrequencyWords(t.Frequency)}{next}. It was not brought across; add it as a bill or pay if you want.", t.Id);
+            }
+        }
+
+        private void Item(string code, string text, string? sourceId) => _plan.Items.Add(new ReportItem(code, text, sourceId));
+
+        private string Cut(string value, int max, string what, string? sourceId)
+        {
+            var trimmed = value.Trim();
+            if (trimmed.Length <= max) return trimmed;
+            Item(what == "memo" ? "memo-cut" : "name-cut",
+                $"{(what == "memo" ? "A memo" : "The " + what + " " + trimmed[..Math.Min(40, trimmed.Length)] + "…")} was longer than {max} characters and was cut short.",
+                sourceId);
+            return trimmed[..max].TrimEnd();
+        }
+
+        // ---------------------------------------------------------------- the budget with the plan applied, in memory
+
+        private void Project()
+        {
+            var removed = _plan.Updates.SelectMany(u => u.Held).Concat(_plan.Deletes.SelectMany(d => d.Held)).Select(h => h.Id).ToHashSet();
+            var rows = _b.Transactions.Where(t => !removed.Contains(t.Id)).ToList();
+            foreach (var row in WrittenRows()) rows.AddRange(Rows(row));
+
+            var accounts = _b.Accounts.ToList();
+            var categories = _b.Categories.ToList();
+            foreach (var a in _plan.Accounts)
+            {
+                var acct = _accts[a.SourceId];
+                var pay = acct.PaymentRef is null ? (Guid?)null : MemOf(acct.PaymentRef);
+                accounts.Add(new Account { Id = acct.Mem, Name = a.Name, Group = a.Group, PaymentCategoryId = pay });
+                if (pay is Guid p)
+                    categories.Add(new Category { Id = p, Name = a.Name, Kind = PaymentCategories.KindFor(a.Group)!.Value });
+            }
+            foreach (var c in _plan.Categories)
+                categories.Add(new Category { Id = MemOf(CategoryRef.New(c.SourceId)), Name = c.Name, Kind = CategoryKind.Normal });
+
+            var allocations = _b.Allocations.Where(a => !_plan.AllocationRemovals.Any(r => r.AllocationId == a.Id)).ToList();
+            foreach (var set in _plan.AllocationSets)
+            {
+                var id = MemOf(set.Category);
+                allocations.RemoveAll(a => a.Month == set.Month && a.CategoryId == id);
+                allocations.Add(new Allocation { Month = set.Month, CategoryId = id, AmountCents = set.AmountCents });
+            }
+
+            var projected = new BudgetSnapshot
+            {
+                Today = _b.Today,
+                Weekday = _b.Weekday,
+                Accounts = accounts,
+                Groups = _b.Groups,
+                Categories = categories,
+                Allocations = allocations,
+                Transactions = rows,
+                NeedRows = _b.NeedRows,
+                ScheduledItems = _b.ScheduledItems,
+                Settlements = _b.Settlements,
+            };
+
+            // Balances: every account that is not tracking, here after the plan against the source's balance.
+            foreach (var a in _accts.Values.Where(a => !a.IsTracking).OrderBy(a => a.Name, StringComparer.Ordinal))
+            {
+                var here = rows.Where(t => t.AccountId == a.Mem && t.SplitParentId is null).Sum(t => t.AmountCents);
+                if (_first && here != a.BalanceCents)
+                    Stop($"The import cannot be planned: {a.Name} would hold {CentsText.Format(here)} here but {CentsText.Format(a.BalanceCents)} in YNAB.");
+                _plan.Balances.Add(new BalanceLine(a.Name, here, a.BalanceCents, here == a.BalanceCents ? [] : CausesText(a, rows)));
+            }
+
+            E.BudgetResult result;
+            var current = projected.CurrentMonth;
+            var months = rows.Select(t => YearMonth.From(t.Date)).Concat(allocations.Select(al => YearMonth.FromKey(al.Month))).ToList();
+            var from = months.Count == 0 ? current : months.Min() < current ? months.Min() : current;
+            var to = months.Count == 0 ? current : months.Max() > current ? months.Max() : current;
+            try
+            {
+                result = E.BudgetCalculator.Calculate(projected.ToEngineInputs(), from, to);
+            }
+            catch (Exception ex)
+            {
+                throw new ImportCannotBePlannedException(ex.GetType().Name);
+            }
+
+            foreach (var month in result.Months.Where(m => m.Unallocated.IsNegative))
+                Item("unallocated-below-zero", $"In {month.Month}, more was allocated than there was money: Unallocated ends at {CentsText.Format(month.Unallocated.Cents)}.", null);
+
+            var now = result.Month(current);
+            foreach (var c in Live(x.Categories, c => c.Deleted).OrderBy(c => c.Name, StringComparer.Ordinal))
+            {
+                if (!_catMap.TryGetValue(c.Id!, out var map) || map.Kind != MapKind.Category || c.Balance is not long balance) continue;
+                var id = MemOf(map.Ref!);
+                if (!categories.Any(k => k.Id == id)) continue;
+                var here = now.Categories.FirstOrDefault(r => r.CategoryId == id)?.Available.Cents ?? 0;
+                if (here != balance / 10) _plan.Available.Add(new AvailableLine(categories.First(k => k.Id == id).Name, here, balance / 10));
+            }
+        }
+
+        private List<string> CausesText(Acct a, List<Transaction> rows)
+        {
+            var list = new List<string>();
+            var c = _causes.GetValueOrDefault(a.Src) ?? new Causes();
+            var added = rows.Count(t => t.AccountId == a.Mem && t.SplitParentId is null
+                && (t.ImportId is null || !t.ImportId.StartsWith(ImportIdPrefix, StringComparison.Ordinal)));
+            void Add(int n, string words)
+            {
+                if (n > 0) list.Add($"{n} {words}");
+            }
+            Add(c.EditedHere, c.EditedHere == 1 ? "transaction changed here" : "transactions changed here");
+            Add(c.ReconciledHere, c.ReconciledHere == 1 ? "transaction reconciled here" : "transactions reconciled here");
+            Add(c.DeletedHere, c.DeletedHere == 1 ? "transaction deleted here" : "transactions deleted here");
+            Add(added, added == 1 ? "transaction added here" : "transactions added here");
+            Add(c.SkippedClosed, c.SkippedClosed == 1 ? "transaction skipped because the account is closed here" : "transactions skipped because the account is closed here");
+            Add(c.PairsNotCreated, c.PairsNotCreated == 1 ? "transfer not created because one side already exists or was deleted here"
+                : "transfers not created because one side already exists or was deleted here");
+            return list;
+        }
+
+        /// <summary>The rows a planned row becomes, with in-memory ids, for the projection.</summary>
+        private IEnumerable<Transaction> Rows(PlannedRow row)
+        {
+            var account = AccountMem(row.Account);
+            var main = new Transaction
+            {
+                Id = Guid.NewGuid(), AccountId = account, Date = row.Date, AmountCents = row.AmountCents, State = row.State,
+                IsStartingBalance = row.IsStartingBalance, ImportId = row.ImportId, Memo = row.Memo,
+            };
+            if (row.Transfer is { } side)
+            {
+                var other = AccountMem(side.Account);
+                var carries = TransactionRules.LegCarriesBudgetEffect(GroupOf(account), GroupOf(other));
+                var pair = Guid.NewGuid();
+                main.TransferAccountId = other;
+                main.TransferPairId = pair;
+                main.CategoryId = carries ? CatId(row.Category) : null;
+                main.IsIncome = carries && row.IsIncome;
+                yield return main;
+                yield return new Transaction
+                {
+                    Id = Guid.NewGuid(), AccountId = other, Date = row.Date, AmountCents = -row.AmountCents, State = side.State,
+                    TransferAccountId = account, TransferPairId = pair, ImportId = side.ImportId,
+                    CategoryId = carries ? null : CatId(row.Category), IsIncome = !carries && row.IsIncome,
+                };
+                yield break;
+            }
+            main.CategoryId = CatId(row.Category);
+            main.IsIncome = row.IsIncome;
+            yield return main;
+            foreach (var line in row.Splits ?? [])
+                yield return new Transaction
+                {
+                    Id = Guid.NewGuid(), AccountId = account, Date = row.Date, AmountCents = line.AmountCents, State = row.State,
+                    SplitParentId = main.Id, CategoryId = CatId(line.Category),
+                };
+        }
+
+        private Guid AccountMem(AccountRef r) => r.Id ?? _accts[r.SourceId!].Mem;
+
+        private AccountGroup GroupOf(Guid accountMem) => _shapeAccounts[accountMem].Group;
+    }
+}
