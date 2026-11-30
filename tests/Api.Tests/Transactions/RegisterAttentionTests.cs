@@ -82,6 +82,7 @@ public class RegisterAttentionTests(TestHost host) : IClassFixture<TestHost>
     {
         var cash = await _api.CreateAccount("Tally Cash", openingCents: 100000);
         var loan = await _api.CreateAccount("Tally Loan", group: "loan", openingCents: -1000000, loan: Loan);
+        var card = await _api.CreateAccount("Tally Card", group: "credit", openingCents: -20000);
         var food = await _api.NewCategory("Tally Food");
         var fuel = await _api.NewCategory("Tally Fuel");
         await Add(Plain(cash, "tally:waiting", categoryId: food));
@@ -96,12 +97,20 @@ public class RegisterAttentionTests(TestHost host) : IClassFixture<TestHost>
         await Add(Transfer(cash, "tally:repay", loan, "tally:repay-loan", state: TransactionState.Uncleared, otherNeedsApproval: false));
         await Add(Transfer(cash, "tally:repaid", loan, "tally:repaid-loan", categoryId: food, state: TransactionState.Uncleared, otherNeedsApproval: false));
 
-        foreach (var id in new[] { cash, loan })
+        // On the card: a categorised row, an uncategorised imported row, a transfer from cash and a balancing row.
+        await _api.CreateTransaction(new { accountId = card, date = "2026-11-05", amountCents = -1000, categoryId = food, cleared = true });
+        await Add(Plain(card, "tally:card-nocat", needsApproval: false));
+        await _api.CreateTransaction(new { accountId = cash, date = "2026-11-06", amountCents = -5000, transferAccountId = card });
+        await _api.Ok(_api.Post($"/api/accounts/{card}/reconcile", new { bankBalanceCents = -21500, addBalancingTransaction = true }));
+        Assert.Contains((await _api.Transactions(card)).EnumerateArray(), r => r.Str("memo") == "Balancing transaction");
+
+        foreach (var id in new[] { cash, loan, card })
         {
             var flagged = (await _api.Transactions(id)).EnumerateArray().Count(t => t.GetProperty("needsAttention").GetBoolean());
             Assert.Equal(flagged, (await _api.Account(id)).GetProperty("attentionCount").GetInt32());
         }
         Assert.Equal(5, (await _api.Account(cash)).GetProperty("attentionCount").GetInt32());
+        Assert.Equal(1, (await _api.Account(card)).GetProperty("attentionCount").GetInt32());
     }
 }
 
@@ -136,7 +145,10 @@ public class RegisterAttentionQueryCostTests
             counter.Counting = true;
             var rows = await api.Transactions(accountId);
             counter.Counting = false;
-            Assert.All(rows.EnumerateArray(), r => r.GetProperty("needsAttention").GetBoolean());
+            // Every transfer here is cash to a loan with no category, so each one is flagged.
+            var transfers = rows.EnumerateArray().Where(r => r.GetProperty("transferAccountId").ValueKind != JsonValueKind.Null).ToList();
+            Assert.NotEmpty(transfers);
+            Assert.All(transfers, r => Assert.True(r.GetProperty("needsAttention").GetBoolean()));
             return counter.Count;
         }
 

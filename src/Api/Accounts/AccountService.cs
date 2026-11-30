@@ -146,7 +146,7 @@ public sealed class AccountService(AppDbContext db, TimeProvider time)
     private async Task<Dictionary<Guid, AccountView>> ViewsAsync(IReadOnlyCollection<Account> accounts)
     {
         var totals = await AccountBalances.ForAccountsAsync(db, accounts);
-        var attention = await AccountAttention.ForAccountsAsync(db);
+        var attention = await AccountAttention.ForAccountsAsync(db, accounts);
         var lastReconciled = (await db.Set<Reconciliation>().ToListAsync())
             .GroupBy(r => r.AccountId)
             .ToDictionary(g => g.Key, g => g.Max(r => r.At));

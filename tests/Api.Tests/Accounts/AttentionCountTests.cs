@@ -192,7 +192,8 @@ public class AttentionCountQueryCostTests
         counter.Counting = true;
         var accounts = await api.Get("/api/accounts");
         counter.Counting = false;
-        Assert.All(accounts.EnumerateArray(), a => a.GetProperty("attentionCount").GetInt32());
+        // Every account in this fresh budget holds one row waiting from the bank.
+        Assert.All(accounts.EnumerateArray(), a => Assert.Equal(1, a.GetProperty("attentionCount").GetInt32()));
         return counter.Count;
     }
 
