@@ -109,6 +109,32 @@ public class ImportInternalCategoryApiTests
     }
 
     [Fact]
+    public async Task Two_source_categories_that_are_one_payment_category_apply_as_one_summed_allocation_and_an_unchanged_rerun_does_nothing()
+    {
+        using var app = new ImportApp();
+        app.X = ImportInternalCategoryTests.TwoPaymentCategories();
+
+        var applied = await app.ImportOk();
+        Assert.Single(applied.Items("allocation-categories-combined"));
+        AssertNoSourceTerms(applied);
+        foreach (var balance in applied.GetProperty("balances").EnumerateArray())
+            Assert.Equal(balance.Cents("sourceCents"), balance.Cents("hereCents"));
+
+        var payment = Guid.Empty;
+        await app.WithDbAsync(async db =>
+        {
+            payment = (await db.Set<Budgeting.Api.Accounts.Account>().SingleAsync(a => a.ExternalId == "acct-visa")).PaymentCategoryId!.Value;
+            Assert.Equal(1_500, (await db.Set<Allocation>().SingleAsync(a => a.CategoryId == payment && a.Month == 202610)).AmountCents);
+            Assert.Equal(500, (await db.Set<Allocation>().SingleAsync(a => a.CategoryId == payment && a.Month == 202611)).AmountCents);
+        });
+        await app.Api.Get("/api/budget/2026-10");
+        await app.Api.Get("/api/budget/2026-11");
+
+        AssertNothingPlannedOrListed(await app.PreviewOk());
+        AssertNothingPlannedOrListed(await app.PreviewOk(replaceAllocations: true));
+    }
+
+    [Fact]
     public async Task A_negative_allocation_is_written_as_it_is_and_the_budget_month_loads()
     {
         using var app = new ImportApp();

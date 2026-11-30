@@ -1425,7 +1425,10 @@ public static class ImportPlanner
         {
             if (!_first && !o.ReplaceAllocations) return;
 
+            // Two source categories can be one category here (both match a card by name, or both are already one category):
+            // their allocations are added together, month by month, never one written over the other.
             var wanted = new Dictionary<(int Month, string Key), (CategoryRef Ref, long Cents)>();
+            var sources = new Dictionary<(int Month, string Key), SortedSet<string>>();
             foreach (var m in Live(x.Months, m => m.Deleted))
             {
                 var month = YearMonth.From(Date(m.Month, "a month")).Key;
@@ -1440,7 +1443,13 @@ public static class ImportPlanner
                             $"An allocation of {CentsText.Format(cents)} in {YearMonth.FromKey(month)} was not brought across: its category holds line items here.", c.Id);
                         continue;
                     }
-                    wanted[(month, map.Ref.Key)] = (map.Ref, cents);
+                    var key = (month, map.Ref.Key);
+                    var sum = (wanted.TryGetValue(key, out var so) ? so.Cents : 0) + cents;
+                    if (sum > MaxCents || sum < -MaxCents)
+                        Stop($"The import was stopped: the allocations for {TargetName(map.Ref)} in {YearMonth.FromKey(month)} add up to more than the largest amount the app can hold.");
+                    wanted[key] = (map.Ref, sum);
+                    if (!sources.TryGetValue(key, out var set)) sources[key] = set = new SortedSet<string>(StringComparer.Ordinal);
+                    set.Add(c.Id!);
                 }
             }
 
@@ -1459,7 +1468,36 @@ public static class ImportPlanner
             }
             foreach (var ((month, _), (r, cents)) in wanted.OrderBy(w => w.Key.Month).ThenBy(w => w.Key.Key, StringComparer.Ordinal))
                 _plan.AllocationSets.Add(new PlannedAllocation(month, r, cents));
+
+            // Listed once per category here, by the run that writes a combined allocation; an unchanged re-run writes none.
+            var combined = wanted.Keys.Where(k => sources[k].Count > 1)
+                .GroupBy(k => k.Key, StringComparer.Ordinal)
+                .OrderBy(g => g.Key, StringComparer.Ordinal);
+            foreach (var target in combined)
+            {
+                var ids = target.SelectMany(k => sources[k]).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToList();
+                var names = ids.Select(SourceCategoryWords).ToList();
+                var list = names.Count == 2 ? $"{names[0]} and {names[1]}" : string.Join(", ", names[..^1]) + " and " + names[^1];
+                Item("allocation-categories-combined",
+                    $"The allocations of {list} were added together, month by month: {(names.Count == 2 ? "both" : "all")} are {TargetName(wanted[target.First()].Ref)} here.",
+                    string.Join(",", ids));
+            }
         }
+
+        /// <summary>A source category in plain words: its name and its group.</summary>
+        private string SourceCategoryWords(string id)
+        {
+            var c = Live(x.Categories, c => c.Deleted).FirstOrDefault(c => c.Id == id);
+            if (c is null) return "a category the export does not list";
+            var g = Live(x.CategoryGroups, g => g.Deleted).FirstOrDefault(g => g.Id == c.CategoryGroupId);
+            return g is null ? $"{c.Name} in no group the export lists" : $"{c.Name} in the group {g.Name}";
+        }
+
+        /// <summary>The name of a category here, or of one the plan creates.</summary>
+        private string TargetName(CategoryRef r) =>
+            r.Id is Guid id ? _b.Categories.First(c => c.Id == id).Name
+            : r.SourceId is string src ? _newCats[src].Name
+            : _accts[r.PaymentOfAccount!].Name;
 
         // ---------------------------------------------------------------- listed only
 

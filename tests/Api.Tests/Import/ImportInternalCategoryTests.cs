@@ -254,6 +254,63 @@ public class ImportInternalCategoryTests
         Assert.DoesNotContain(plan.Items, i => i.Code.StartsWith("allocation-", StringComparison.Ordinal));
     }
 
+    // ---------------------------------------------------------------- two source categories, one category here
+
+    /// <summary>A card's payment category beside a leftover hidden category of the card's name: both are that card's payment category.</summary>
+    internal static ExportBuilder TwoPaymentCategories(long first = 1_000, long second = 500)
+    {
+        var x = new ExportBuilder();
+        var cash = x.Account("Everyday", id: "acct-everyday");
+        x.Account("Visa", "creditCard", id: "acct-visa");
+        var (inflow, _) = x.Internals();
+        var payment = x.Category(x.Group("Credit Card Payments", isInternal: true), "Visa", isInternal: true, id: "cat-visa-a");
+        var leftover = x.Category(x.Group("Hidden Categories", isInternal: true), "Visa", hidden: true, id: "cat-visa-b");
+        x.Tx(cash, 50_000, "2026-10-01", payee: "Employer", categoryId: inflow, id: "tx-pay");
+        x.Tx(cash, -300, "2026-10-02", payee: "Bank", categoryId: payment, id: "tx-paid-a");
+        x.Tx(cash, -200, "2026-10-03", payee: "Bank", categoryId: leftover, id: "tx-paid-b");
+        x.Month("2026-10-01", (payment, first), (leftover, second));
+        x.Month("2026-11-01", (payment, 400), (leftover, 100));
+        return x;
+    }
+
+    [Fact]
+    public void Two_source_categories_that_are_one_category_here_have_their_allocations_added_together_and_are_listed_once()
+    {
+        var plan = Plan(TwoPaymentCategories());
+
+        var visa = CategoryRef.PaymentOf("acct-visa");
+        Assert.Equal([(202610, 1_500L), (202611, 500L)],
+            plan.AllocationSets.Where(a => a.Category == visa).Select(a => (a.Month, a.AmountCents)));
+        Assert.Equal(visa, Created(plan, "tx-paid-a").Category);
+        Assert.Equal(visa, Created(plan, "tx-paid-b").Category);
+        Assert.Empty(plan.Categories);
+        Assert.All(plan.Balances, b => Assert.Equal(b.SourceCents, b.HereCents));
+
+        var item = Assert.Single(plan.Items, i => i.Code == "allocation-categories-combined");
+        Assert.Equal("cat-visa-a,cat-visa-b", item.SourceId);
+        Assert.Equal(
+            "The allocations of Visa in the group Credit Card Payments and Visa in the group Hidden Categories were added together, "
+            + "month by month: both are Visa here.", item.Text);
+        ImportPlannerTests.AssertNoSourceTerms(plan);
+    }
+
+    [Fact]
+    public void The_plan_hash_of_combined_allocations_is_the_same_for_the_same_input_and_changes_with_either_amount()
+    {
+        var baseline = Plan(TwoPaymentCategories()).PlanHash;
+        Assert.Equal(baseline, Plan(TwoPaymentCategories()).PlanHash);
+        Assert.NotEqual(baseline, Plan(TwoPaymentCategories(first: 1_100)).PlanHash);
+        Assert.NotEqual(baseline, Plan(TwoPaymentCategories(second: 600)).PlanHash);
+    }
+
+    [Fact]
+    public void Combined_allocations_beyond_the_largest_amount_stop_the_plan()
+    {
+        var message = Stopped(TwoPaymentCategories(first: ImportPlanner.MaxCents, second: 1));
+        Assert.Contains("largest amount", message);
+        Assert.Contains("Visa", message);
+    }
+
     // ---------------------------------------------------------------- payment categories and their accounts
 
     [Fact]
