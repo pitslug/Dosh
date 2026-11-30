@@ -217,7 +217,8 @@ Example the owner gave: a streaming subscription on the 14th of every month for 
 Each occurrence is paid on its own (owner, 1 December 2026; `docs/SPEC.md` 4.15). An occurrence is paid only when a real transaction is linked to it; paying a later one never pays an earlier one, so a missed bill stays owed until it is settled. Nothing before a bill's start date is owed. The owner's decisions:
 
 - A transaction is matched to a bill or pay automatically only if its amount is between half and double the expected amount, both ends included. Linking by hand takes any amount, and a link settles the whole occurrence whatever the amount.
-- A payment with no unpaid occurrence near its date settles the oldest unpaid one; a pay does not, because a missed pay is not owed.
+- A payment with no unpaid occurrence near its date settles the oldest unpaid one due within the 100 days before it (an older gap is linked by hand); a pay does not, because a missed pay is not owed.
+- When a loan's repayment frequency changes and the next-due date shown is sent back unchanged but has passed, the schedule starts again from today and an old gap on that loan is dismissed: a false gap is likelier than a missed loan repayment, and rebuilding from it would invent months of arrears.
 - Gaps the old rule hid are allowed to show as overdue after the upgrade, with no change to stored data. A false one is cleared by linking its payment by hand or moving the bill's start date past it.
 - A payment up to 10 days before a bill's new first date may settle it, except for a loan, whose next-due date the owner types is always unpaid.
 - A pay with no account is matched only on cash accounts.
