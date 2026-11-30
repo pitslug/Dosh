@@ -49,7 +49,7 @@ public sealed class SessionStore(IServiceScopeFactory scopes, TimeProvider time,
 
     /// <summary>
     /// Removes the rows with these ids on its own scope and context, with no explicit transaction. A row already gone is
-    /// tolerated: the entries a conflict names are dropped and the rest saved again, at most five more times. Anything that
+    /// tolerated: after a conflict it reads which rows still exist and saves those again, at most five more times. Anything that
     /// still fails is logged as <c>SessionRemovalFailed</c> and swallowed. Returns how many rows it removed.
     /// </summary>
     public async Task<int> RemoveAsync(IReadOnlyCollection<Guid> ids)
@@ -69,10 +69,14 @@ public sealed class SessionStore(IServiceScopeFactory scopes, TimeProvider time,
                     await db.SaveChangesAsync(CancellationToken.None);
                     return pending;
                 }
-                catch (DbUpdateConcurrencyException ex) when (attempt < MaxRetries)
+                catch (DbUpdateConcurrencyException) when (attempt < MaxRetries)
                 {
-                    // Someone else removed these rows first; drop them and try the rest again.
-                    foreach (var entry in ex.Entries) entry.State = EntityState.Detached;
+                    // A conflict names only the one command that failed, not every missing row: read which rows still
+                    // exist and try again with those alone.
+                    var pendingIds = db.ChangeTracker.Entries<Session>().Where(e => e.State == EntityState.Deleted).Select(e => e.Entity.Id).ToList();
+                    var stillThere = (await db.Set<Session>().AsNoTracking().Where(s => pendingIds.Contains(s.Id)).Select(s => s.Id).ToListAsync(CancellationToken.None)).ToHashSet();
+                    foreach (var entry in db.ChangeTracker.Entries<Session>().Where(e => e.State == EntityState.Deleted && !stillThere.Contains(e.Entity.Id)).ToList())
+                        entry.State = EntityState.Detached;
                 }
             }
         }

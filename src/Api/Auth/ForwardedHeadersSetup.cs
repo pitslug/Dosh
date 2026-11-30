@@ -52,12 +52,13 @@ public static class ForwardedHeadersSetup
 
     /// <summary>
     /// True when a request from <paramref name="remote"/> would have its forwarded headers believed, judged exactly as the
-    /// framework's forwarded-headers middleware judges it: an IPv4-mapped address folded to IPv4 first.
+    /// framework's forwarded-headers middleware judges it: a match on either the address as it arrived or, for an
+    /// IPv4-mapped address, its IPv4 form.
     /// </summary>
     public static bool IsTrusted(ForwardedHeadersOptions options, IPAddress remote)
     {
-        var address = Fold(remote);
-        return options.KnownProxies.Contains(address) || options.KnownNetworks.Any(n => n.Contains(address));
+        bool Matches(IPAddress a) => options.KnownProxies.Contains(a) || options.KnownNetworks.Any(n => n.Contains(a));
+        return Matches(remote) || (remote.IsIPv4MappedToIPv6 && Matches(remote.MapToIPv4()));
     }
 
     public static IPAddress Fold(IPAddress address) => address.IsIPv4MappedToIPv6 ? address.MapToIPv4() : address;

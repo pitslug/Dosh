@@ -458,4 +458,73 @@ public class ServerSessionTests
         Assert.Contains(app.Logs.Lines, l => l.Contains("Session rows not removed", StringComparison.Ordinal) && l.Contains("DbUpdateConcurrencyException", StringComparison.Ordinal));
         Assert.Equal(HttpStatusCode.OK, (await Get(app, CookieFrom(signIn)!)).StatusCode);
     }
+
+    [Fact]
+    public async Task A_ticket_naming_another_persons_session_row_is_refused_and_the_owners_cookie_still_works()
+    {
+        var (app, admin) = await AdminAppAsync();
+        await using var _ = app;
+        var memberId = await CreateUserAsync(admin, "member.one", MemberPassword);
+        var owner = await CookieAsync(app, AdminUsername, AdminPassword);
+        var member = await app.Db(db => db.Set<User>().AsNoTracking().SingleAsync(u => u.Id == memberId));
+
+        // The other person's id with the owner's session and even the owner's stamp: the row must belong to the ticket's user.
+        var ownerStamp = PrincipalOf(app, owner).FindFirstValue(AuthPrincipal.SessionStampClaim)!;
+        var identity = (ClaimsIdentity)AuthPrincipal.Create(member, SessionIdOf(app, owner)).Identity!;
+        identity.RemoveClaim(identity.FindFirst(AuthPrincipal.SessionStampClaim));
+        identity.AddClaim(new Claim(AuthPrincipal.SessionStampClaim, ownerStamp));
+        var borrowed = Forge(app, new ClaimsPrincipal(identity));
+
+        Assert.Equal(HttpStatusCode.Unauthorized, (await Get(app, borrowed)).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await Get(app, owner)).StatusCode);
+    }
+
+    [Fact]
+    public async Task Removing_sessions_when_many_of_the_rows_are_already_gone_still_removes_the_rest()
+    {
+        var (app, admin) = await AdminAppAsync();
+        await using var _ = app;
+        var memberId = await CreateUserAsync(admin, "member.one", MemberPassword);
+        var real = await AddSessionsAsync(app, memberId, [DateTimeOffset.UtcNow.AddHours(-1), DateTimeOffset.UtcNow.AddHours(-2)]);
+        var gone = Enumerable.Range(0, 8).Select(_ => Guid.NewGuid()).ToList();
+
+        var removed = await app.Service<SessionStore>().RemoveAsync([.. gone, .. real]);
+
+        Assert.Equal(2, removed);
+        Assert.Empty(await SessionIdsOfAsync(app, memberId));
+    }
+
+    /// <summary>A request the browser abandoned (a tab closed) still ends the session: sign-out writes never take the request's token.</summary>
+
+    [Theory]
+    [InlineData("/api/auth/logout")]
+    [InlineData("/api/auth/logout/everywhere")]
+    public async Task A_sign_out_whose_request_was_abandoned_still_removes_the_session(string path)
+    {
+        var (app, admin) = await AdminAppAsync();
+        await using var _ = app;
+        await CreateUserAsync(admin, "member.one", MemberPassword);
+        var memberId = await UserIdAsync(app, "member.one");
+        var cookie = await CookieAsync(app, "member.one", MemberPassword);
+
+        // The test server may report the abandoned request as cancelled; what matters is what was written.
+        try
+        {
+            await app.Factory.Server.SendAsync(c =>
+            {
+            c.Request.Method = "POST";
+            c.Request.Scheme = "https";
+            c.Request.Path = path;
+            c.Request.Headers["Cookie"] = cookie;
+            c.Request.Headers["X-Requested-With"] = "fetch";
+            c.RequestAborted = new CancellationToken(canceled: true);
+            });
+        }
+        catch (OperationCanceledException)
+        {
+        }
+
+        Assert.DoesNotContain(SessionIdOf(app, cookie)!.Value, await SessionIdsOfAsync(app, memberId));
+        Assert.Equal(HttpStatusCode.Unauthorized, (await Get(app, cookie)).StatusCode);
+    }
 }

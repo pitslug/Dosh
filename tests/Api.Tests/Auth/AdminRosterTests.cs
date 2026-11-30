@@ -55,11 +55,17 @@ public class AdminRosterTests
         db.ChangeTracker.Entries<User>().Any(e => e.State == EntityState.Modified
             && (e.Property(u => u.IsAdmin).IsModified || e.Property(u => u.IsDisabled).IsModified));
 
+    /// <summary>
+    /// "check": the other request runs between the first one's last-administrator check and its save; only the roster
+    /// catches that. "before-target-read": it runs after the hold and before the target is read; the ordinary
+    /// last-administrator check then sees it, so these pass with or without the roster. The order of the hold is pinned
+    /// by <see cref="The_hold_comes_before_the_reads_its_decision_rests_on"/>.
+    /// </summary>
     public static TheoryData<string, string, string> Pairings => new()
     {
-        { "demote", "demote", "check" }, { "demote", "demote", "hold" },
-        { "disable", "disable", "check" }, { "disable", "disable", "hold" },
-        { "demote", "disable", "check" }, { "demote", "disable", "hold" },
+        { "demote", "demote", "check" }, { "demote", "demote", "before-target-read" },
+        { "disable", "disable", "check" }, { "disable", "disable", "before-target-read" },
+        { "demote", "disable", "check" }, { "demote", "disable", "before-target-read" },
     };
 
     private static object Body(string change) => change == "demote" ? new { isAdmin = false } : new { isDisabled = true };
@@ -74,7 +80,7 @@ public class AdminRosterTests
         HttpResponseMessage? other = null;
         Func<Task> race = async () => other = await PatchAsync(host, b, a, Body(second));
         if (between == "check") host.Interceptors.Add(new SaveHook(TakesAway, race));
-        else host.Interceptors.Add(new BeforeCommandNaming(b, race)); // after the hold, before the target is loaded and checked
+        else host.Interceptors.Add(new BeforeCommandNaming(b, race)); // before the target is loaded and checked
 
         var response = await PatchAsync(host, a, b, Body(first));
 
@@ -131,6 +137,25 @@ public class AdminRosterTests
     }
 
     [Fact]
+    public async Task The_hold_comes_before_the_reads_its_decision_rests_on()
+    {
+        await using var host = new TestHost();
+        var a = await AddUserAsync(host, "admin.a", admin: true);
+        var b = await AddUserAsync(host, "admin.b", admin: true);
+        HttpResponseMessage? other = null;
+        // The other request runs straight after the first one's last-administrator query, before its next command.
+        var hook = new AfterLastAdminQuery(async () => other = await PatchAsync(host, b, a, new { isAdmin = false }));
+        host.Interceptors.Add(hook);
+
+        var response = await PatchAsync(host, a, b, new { isAdmin = false });
+
+        Assert.True(hook.Ran);
+        Assert.Equal(HttpStatusCode.OK, other!.StatusCode);
+        await AssertAdministratorsChangedAsync(response);
+        Assert.Equal(1, await EnabledAdminsAsync(host));
+    }
+
+    [Fact]
     public async Task A_missing_roster_row_refuses_the_change_and_saves_nothing()
     {
         await using var host = new TestHost();
@@ -175,6 +200,30 @@ internal sealed class BeforeCommandNaming(Guid value, Func<Task> action) : DbCom
         if (_done == 0 && command.Parameters.Cast<DbParameter>().Any(p => string.Equals(p.Value?.ToString(), value.ToString(), StringComparison.OrdinalIgnoreCase))
             && Interlocked.Exchange(ref _done, 1) == 0)
             await action();
+        return result;
+    }
+}
+
+/// <summary>
+/// Runs <c>action</c> once, just before the next command after the first last-administrator query ("another enabled
+/// administrator exists", the query with <c>Id &lt;&gt; target</c>): between that read and whatever the request does next.
+/// </summary>
+internal sealed class AfterLastAdminQuery(Func<Task> action) : DbCommandInterceptor
+{
+    private int _seen;
+    private int _done;
+
+    public bool Ran => _done == 1;
+
+    public override async ValueTask<InterceptionResult<DbDataReader>> ReaderExecutingAsync(DbCommand command, CommandEventData eventData,
+        InterceptionResult<DbDataReader> result, CancellationToken cancellationToken = default)
+    {
+        if (_seen == 0)
+        {
+            if (command.CommandText.Contains("\"IsAdmin\"", StringComparison.Ordinal) && command.CommandText.Contains("<>", StringComparison.Ordinal))
+                _seen = 1;
+        }
+        else if (Interlocked.Exchange(ref _done, 1) == 0) await action();
         return result;
     }
 }

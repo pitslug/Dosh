@@ -177,6 +177,19 @@ public sealed class StartupHardeningTests : IDisposable
         Assert.DoesNotContain("::ffff:", line, StringComparison.Ordinal);
     }
 
+    [Theory]
+    [InlineData("::ffff:10.9.9.9", "::ffff:10.9.9.9")]
+    [InlineData("::ffff:0:0/96", "::ffff:203.0.113.5")]
+    public async Task Trust_is_judged_on_both_the_mapped_and_the_folded_form_as_the_framework_judges_it(string setting, string remote)
+    {
+        await using var app = AuthApp.Start(settings: [("TRUSTED_PROXIES", setting)]);
+
+        var context = await SendAsync(app, IPAddress.Parse(remote));
+
+        Assert.Equal("https", context.Request.Scheme);
+        Assert.Empty(Ignored(app));
+    }
+
     [Fact]
     public async Task At_most_20_distinct_untrusted_addresses_are_logged_in_a_run()
     {

@@ -129,8 +129,10 @@ public static class AuthEndpoints
     /// Ends this session (docs/SPEC.md 4.1d): its row is removed, so a copied cookie stops working too, then the cookie is
     /// cleared. Anonymous and always 204. A cookie that failed validation has already been turned away: nothing to remove.
     /// </summary>
-    private static async Task<IResult> LogoutAsync(HttpContext http, AppDbContext db, CancellationToken ct)
+    private static async Task<IResult> LogoutAsync(HttpContext http, AppDbContext db)
     {
+        // Never the request's token: a tab closed mid-request must not leave the session alive.
+        var ct = CancellationToken.None;
         // Only a session being ended is an event; a sign-out with nothing signed in is not.
         if (AuthPrincipal.UserId(http.User) is { } userId)
         {
@@ -158,8 +160,10 @@ public static class AuthEndpoints
     /// then the rows whose ids were read before it are removed, so a session a sign-in starts after the stamp save is kept.
     /// Only takes away, so needs no fresh sign-in.
     /// </summary>
-    private static async Task<IResult> LogoutEverywhereAsync(HttpContext http, AppDbContext db, SessionStore sessions, CancellationToken ct)
+    private static async Task<IResult> LogoutEverywhereAsync(HttpContext http, AppDbContext db, SessionStore sessions)
     {
+        // Never the request's token: a tab closed mid-request must not leave the sessions alive.
+        var ct = CancellationToken.None;
         var id = AuthPrincipal.UserId(http.User);
         var user = id is null ? null : await db.Set<User>().SingleOrDefaultAsync(u => u.Id == id.Value, ct);
         if (user is null) return Results.Unauthorized();

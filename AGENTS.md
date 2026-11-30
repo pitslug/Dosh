@@ -194,5 +194,9 @@ Copied from `docs/BRIEF.md` section 12. If the two differ, the brief wins and th
 - The CI Postgres server runs with durability off and `max_connections=500`, started by a `docker run` step with readiness checked over TCP.
 - The single-sign-on back channel is an `HttpClient` built in `OidcSetup.Configure` from `OidcHttpHandlerFactory`; setting `OpenIdConnectOptions.BackchannelHttpHandler` has no effect, so tests swap a provider in only through the factory.
 - Session and roster races in tests use `SaveHook` (before or after a chosen save) and `BeforeCommandNaming` (before the first query naming an id), in `tests/Api.Tests/Auth`. Session rows a test needs are added with `SessionKit.AddSessionsAsync`; a forged cookie (`SessionKit.Forge`) needs a real session row to be accepted.
+- Trust in a remote address is judged on both its IPv4-mapped form and its folded IPv4 form, as the framework's forwarded-headers middleware does (`ForwardedHeadersSetup.IsTrusted`).
+- A guard whose rule is an ordering (the roster hold before the reads it rests on) needs a test that fails when the order is swapped, not only one that fails when the guard is removed.
+- A `DbUpdateConcurrencyException` names the entries of the one command that failed, not every missing row. A batch delete that tolerates rows already gone re-reads which rows still exist and retries with those (`SessionStore.RemoveAsync`).
+- Sign-out writes (the row delete, the stamp save, the removals) never take the request's cancellation token: a tab closed mid-request must not leave a session alive.
 - When a guard is proven by removal and the file is put back by copying, touch it before building: a copy keeps its old timestamp and MSBuild then skips the compile, leaving the mutated binaries in place.
 - Follow-ups file: `TODO.md`; closed items file: None; history file: None
