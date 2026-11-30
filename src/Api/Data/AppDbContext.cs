@@ -53,13 +53,29 @@ public sealed class AppDbContext : DbContext
     public override int SaveChanges(bool acceptAllChangesOnSuccess)
     {
         StampBudget();
+        BumpRevisions();
         return base.SaveChanges(acceptAllChangesOnSuccess);
     }
 
     public override Task<int> SaveChangesAsync(bool acceptAllChangesOnSuccess, CancellationToken cancellationToken = default)
     {
         StampBudget();
+        BumpRevisions();
         return base.SaveChangesAsync(acceptAllChangesOnSuccess, cancellationToken);
+    }
+
+    /// <summary>
+    /// Every changed <see cref="IRevisioned"/> row goes up by one from the revision it was loaded with (or the one a
+    /// caller set as its original value). The update is sent with that original value, so if another writer changed
+    /// or deleted the row in between, nothing matches and the save fails. A deleted row is checked the same way.
+    /// </summary>
+    private void BumpRevisions()
+    {
+        foreach (var entry in ChangeTracker.Entries<IRevisioned>().Where(e => e.State == EntityState.Modified))
+        {
+            var revision = entry.Property(e => e.Revision);
+            revision.CurrentValue = revision.OriginalValue + 1;
+        }
     }
 
     /// <summary>

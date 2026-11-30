@@ -94,7 +94,10 @@ public static class PaymentCategories
             db.Add(group);
         }
 
-        var nextOrder = await db.Set<Category>().Where(c => c.GroupId == group.Id).MaxAsync(c => (int?)c.SortOrder) ?? -1;
+        // Counts categories added earlier in the unit of work too, so an import adding several cards orders them.
+        var nextOrder = Math.Max(
+            await db.Set<Category>().Where(c => c.GroupId == group.Id).MaxAsync(c => (int?)c.SortOrder) ?? -1,
+            db.Set<Category>().Local.Where(c => c.GroupId == group.Id).Select(c => (int?)c.SortOrder).Max() ?? -1);
         // A loan's repayment is funded first by default (brief 5.6); the owner can lower it.
         var priority = kind == CategoryKind.LoanPayment ? CategoryPriority.Critical : CategoryPriority.Important;
         var category = new Category { GroupId = group.Id, Name = account.Name, Kind = kind, Priority = priority, SortOrder = nextOrder + 1 };

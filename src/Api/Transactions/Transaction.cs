@@ -18,7 +18,7 @@ public enum TransactionState { Uncleared, Cleared, Reconciled }
 /// categories and add up to the parent. Balances sum only rows with no <see cref="SplitParentId"/>.</item>
 /// </list>
 /// </summary>
-public sealed class Transaction : IBudgetOwned
+public sealed class Transaction : IBudgetOwned, IRevisioned
 {
     public Guid Id { get; set; } = Guid.NewGuid();
     public Guid BudgetId { get; set; }
@@ -54,6 +54,18 @@ public sealed class Transaction : IBudgetOwned
 
     public DateTimeOffset CreatedAt { get; set; }
 
+    /// <summary>
+    /// The concurrency token (SPEC 4.11): 0 when added, one more on every save that changes the row (the save
+    /// override in <c>AppDbContext</c> does it). Never set by feature code.
+    /// </summary>
+    public int Revision { get; set; }
+
+    /// <summary>
+    /// <see cref="ImportHashing.Compute(Transaction, string?, IEnumerable{Transaction})"/> of the row's own fields as an import last wrote them, or null. The row is
+    /// "untouched here" while its fields still hash to this value.
+    /// </summary>
+    public string? ImportHash { get; set; }
+
     public bool IsTransfer => TransferAccountId is not null;
 }
 
@@ -78,6 +90,8 @@ public sealed class TransactionConfiguration : IEntityTypeConfiguration<Transact
         builder.Property(t => t.Memo).HasMaxLength(1000);
         builder.Property(t => t.State).HasConversion<string>().HasMaxLength(20);
         builder.Property(t => t.ImportId).HasMaxLength(300);
+        builder.Property(t => t.Revision).IsConcurrencyToken();
+        builder.Property(t => t.ImportHash).HasMaxLength(ImportHashing.Length);
 
         // Sqlite and Postgres both treat nulls as distinct in a unique index, so hand-entered rows (no
         // ImportId) never collide and no provider-specific filter is needed.

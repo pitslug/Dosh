@@ -33,45 +33,13 @@ public sealed class AccountService(AppDbContext db, TimeProvider time)
         var asAt = DateBounds.Check(input.AsAt ?? throw ApiProblem.BadInput("asAt is required: the date of the opening figure."), "asAt");
         var opening = input.OpeningCents ?? 0;
         var trackingKind = RequireTrackingKind(group, input.TrackingKind);
+        // Only an import may add a loan without its terms (SPEC 4.8); by hand they come with the loan.
         if (group == AccountGroup.Loan && input.Loan is null)
             throw ApiProblem.BadInput("A loan needs its terms: rateBasisPoints, repaymentCents, frequency and nextDue.");
         if (group != AccountGroup.Loan && input.Loan is not null) throw ApiProblem.BadInput("Only a loan account takes loan terms.");
 
-        var account = new Account
-        {
-            Name = name,
-            Group = group,
-            TrackingKind = trackingKind,
-            SortOrder = (await db.Set<Account>().MaxAsync(a => (int?)a.SortOrder) ?? -1) + 1,
-        };
-        db.Add(account);
-
-        if (PaymentCategories.KindFor(group) is not null) await PaymentCategories.CreateForAsync(db, account);
-
-        if (group == AccountGroup.Tracking)
-            db.Add(new Valuation { AccountId = account.Id, Date = asAt, AmountCents = opening });
-        else if (opening != 0)
-            db.Add(new Transaction
-            {
-                AccountId = account.Id,
-                Date = asAt,
-                AmountCents = opening,
-                State = TransactionState.Cleared,
-                IsStartingBalance = true,
-                CreatedAt = DateTimeOffset.UtcNow,
-            });
-
-        if (input.Loan is LoanInput loan)
-        {
-            var rate = loan.RateBasisPoints ?? throw ApiProblem.BadInput("loan.rateBasisPoints is required.");
-            if (rate < 0) throw ApiProblem.BadInput("A loan rate cannot be negative.");
-            var terms = new LoanTerms { AccountId = account.Id };
-            await ApplyLoanTermsAsync(account, terms, loan);
-            db.Add(terms);
-            db.Add(new LoanRate { AccountId = account.Id, FromDate = asAt, RateBasisPoints = rate });
-            await LoanRepaymentBill.SyncAsync(db, account, before: null, terms, Today());
-        }
-
+        var account = await AccountCreation.AddAsync(db,
+            new NewAccount(name, group, trackingKind) { AsAt = asAt, OpeningCents = opening, Loan = input.Loan }, Today());
         await db.SaveChangesAsync();
         return account.Id;
     }
@@ -107,7 +75,7 @@ public sealed class AccountService(AppDbContext db, TimeProvider time)
                 terms = new LoanTerms { AccountId = id };
                 db.Add(terms);
             }
-            await ApplyLoanTermsAsync(account, terms, loan);
+            await AccountCreation.ApplyLoanTermsAsync(db, account, terms, loan);
             await LoanRepaymentBill.SyncAsync(db, account, before, terms, Today());
             if (loan.RateBasisPoints is int rate) await ChangeRateAsync(id, rate, DateBounds.Check(input.RateFrom ?? Today(), "rateFrom"));
         }
@@ -118,12 +86,7 @@ public sealed class AccountService(AppDbContext db, TimeProvider time)
     public async Task CloseAsync(Guid id)
     {
         var account = await FindAsync(id);
-        var totals = await AccountBalances.ForAccountAsync(db, account);
-        // A tracking account's balance is a valuation, not money held, so it may close at any value (SPEC 4.8).
-        if (account.Group != AccountGroup.Tracking && totals.BalanceCents != 0)
-            throw ApiProblem.Conflict($"{account.Name} has a balance of {CentsText.Format(totals.BalanceCents)}. An account can only be closed at zero.");
-        account.IsClosed = true;
-        await LoanRepaymentBill.SetActiveAsync(db, account, false, Today());
+        await AccountCreation.CloseAsync(db, account, Today());
         await db.SaveChangesAsync();
     }
 
@@ -163,21 +126,6 @@ public sealed class AccountService(AppDbContext db, TimeProvider time)
             db.RemoveRange(await db.Set<LoanRate>().Where(r => r.AccountId == account.Id).ToListAsync());
         }
         account.Group = group;
-    }
-
-    private async Task ApplyLoanTermsAsync(Account account, LoanTerms terms, LoanInput loan)
-    {
-        terms.RepaymentCents = loan.RepaymentCents ?? throw ApiProblem.BadInput("loan.repaymentCents is required.");
-        if (terms.RepaymentCents < 0) throw ApiProblem.BadInput("A repayment cannot be negative.");
-        terms.Frequency = loan.Frequency ?? throw ApiProblem.BadInput("loan.frequency is required: weekly, fortnightly or monthly.");
-        terms.NextDue = DateBounds.Check(loan.NextDue ?? throw ApiProblem.BadInput("loan.nextDue is required."), "loan.nextDue");
-        if (loan.OffsetAccountId is Guid offsetId)
-        {
-            var offset = await db.Set<Account>().FindAsync(offsetId) ?? throw ApiProblem.BadInput($"There is no account with id {offsetId}.");
-            if (offset.Group != AccountGroup.Cash || offset.Id == account.Id)
-                throw ApiProblem.BadInput($"{offset.Name} cannot offset this loan; an offset must be a cash account.");
-        }
-        terms.OffsetAccountId = loan.OffsetAccountId;
     }
 
     /// <summary>A rate change adds to the history from a date; earlier entries are never rewritten.</summary>
@@ -228,15 +176,9 @@ public sealed class AccountService(AppDbContext db, TimeProvider time)
     private async Task<Account> FindAsync(Guid id) =>
         await db.Set<Account>().FindAsync(id) ?? throw ApiProblem.NotFound($"There is no account with id {id}.");
 
-    private static TrackingKind? RequireTrackingKind(AccountGroup group, TrackingKind? kind) => group switch
-    {
-        AccountGroup.Tracking => kind ?? throw ApiProblem.BadInput("A tracking account needs a trackingKind: property, super or investment."),
-        _ when kind is not null => throw ApiProblem.BadInput("Only a tracking account takes a trackingKind."),
-        _ => null,
-    };
+    private static TrackingKind? RequireTrackingKind(AccountGroup group, TrackingKind? kind) => AccountCreation.RequireTrackingKind(group, kind);
 
-    private static string RequireName(string? name) =>
-        string.IsNullOrWhiteSpace(name) ? throw ApiProblem.BadInput("A name is required.") : FieldLimits.Check(name.Trim(), FieldLimits.Name, "name")!;
+    private static string RequireName(string? name) => AccountCreation.RequireName(name);
 
     private DateOnly Today() => Today(time);
 

@@ -1,0 +1,132 @@
+using Budgeting.Api.Categories;
+using Budgeting.Api.Data;
+using Budgeting.Api.Scheduled;
+using Budgeting.Api.Transactions;
+using Microsoft.EntityFrameworkCore;
+
+namespace Budgeting.Api.Accounts;
+
+/// <summary>
+/// An account to add. <see cref="AsAt"/> with <see cref="OpeningCents"/> is the opening figure: a tracking account's
+/// first valuation, or a budget account's starting-balance row (none when the figure is zero). With no
+/// <see cref="AsAt"/> there is neither, which only an import asks for: its starting balance arrives as an imported row.
+/// A loan may come without <see cref="Loan"/> terms; the owner enters them later.
+/// </summary>
+public sealed record NewAccount(string? Name, AccountGroup Group, TrackingKind? TrackingKind)
+{
+    public string? ExternalId { get; init; }
+    public DateOnly? AsAt { get; init; }
+    public long OpeningCents { get; init; }
+    public LoanInput? Loan { get; init; }
+}
+
+/// <summary>
+/// The one way an account is added and closed (SPEC 4.11, "Accounts"), shared by <see cref="AccountService"/> and the
+/// importer: the sort order, the payment category of a card or loan, a loan's terms and repayment bill, and the rule
+/// that an account closes only at zero. Changes the unit of work only; the caller saves.
+/// </summary>
+public static class AccountCreation
+{
+    public static async Task<Account> AddAsync(AppDbContext db, NewAccount spec, DateOnly today)
+    {
+        var name = RequireName(spec.Name);
+        var trackingKind = RequireTrackingKind(spec.Group, spec.TrackingKind);
+        if (spec.Group != AccountGroup.Loan && spec.Loan is not null) throw ApiProblem.BadInput("Only a loan account takes loan terms.");
+        if (spec.Group == AccountGroup.Tracking && spec.AsAt is null) throw ApiProblem.BadInput("A tracking account needs its first valuation: asAt.");
+        if (spec.Loan is not null && spec.AsAt is null) throw ApiProblem.BadInput("asAt is required: the date of the opening figure.");
+        var externalId = await RequireFreeExternalIdAsync(db, spec.ExternalId);
+
+        var storedMax = await db.Set<Account>().MaxAsync(a => (int?)a.SortOrder) ?? -1;
+        var localMax = db.Set<Account>().Local.Select(a => (int?)a.SortOrder).Max() ?? -1;
+        var account = new Account
+        {
+            Name = name,
+            Group = spec.Group,
+            TrackingKind = trackingKind,
+            ExternalId = externalId,
+            SortOrder = Math.Max(storedMax, localMax) + 1,
+        };
+        db.Add(account);
+
+        if (PaymentCategories.KindFor(spec.Group) is not null) await PaymentCategories.CreateForAsync(db, account);
+
+        if (spec.AsAt is DateOnly asAt)
+        {
+            if (spec.Group == AccountGroup.Tracking)
+                db.Add(new Valuation { AccountId = account.Id, Date = asAt, AmountCents = spec.OpeningCents });
+            else if (spec.OpeningCents != 0)
+                db.Add(new Transaction
+                {
+                    AccountId = account.Id,
+                    Date = asAt,
+                    AmountCents = spec.OpeningCents,
+                    State = TransactionState.Cleared,
+                    IsStartingBalance = true,
+                    CreatedAt = DateTimeOffset.UtcNow,
+                });
+        }
+
+        if (spec.Loan is LoanInput loan)
+        {
+            var rate = loan.RateBasisPoints ?? throw ApiProblem.BadInput("loan.rateBasisPoints is required.");
+            if (rate < 0) throw ApiProblem.BadInput("A loan rate cannot be negative.");
+            var terms = new LoanTerms { AccountId = account.Id };
+            await ApplyLoanTermsAsync(db, account, terms, loan);
+            db.Add(terms);
+            db.Add(new LoanRate { AccountId = account.Id, FromDate = spec.AsAt!.Value, RateBasisPoints = rate });
+            await LoanRepaymentBill.SyncAsync(db, account, before: null, terms, today);
+        }
+
+        return account;
+    }
+
+    /// <summary>
+    /// An account closes only at a zero balance; a tracking account's balance is a valuation, not money held, so it may
+    /// close at any value (SPEC 4.8). A loan's bill goes inactive. The balance is read from the database, so the
+    /// account's rows must be saved first.
+    /// </summary>
+    public static async Task CloseAsync(AppDbContext db, Account account, DateOnly today)
+    {
+        var totals = await AccountBalances.ForAccountAsync(db, account);
+        if (account.Group != AccountGroup.Tracking && totals.BalanceCents != 0)
+            throw ApiProblem.Conflict($"{account.Name} has a balance of {CentsText.Format(totals.BalanceCents)}. An account can only be closed at zero.");
+        account.IsClosed = true;
+        await LoanRepaymentBill.SetActiveAsync(db, account, false, today);
+    }
+
+    internal static async Task ApplyLoanTermsAsync(AppDbContext db, Account account, LoanTerms terms, LoanInput loan)
+    {
+        terms.RepaymentCents = loan.RepaymentCents ?? throw ApiProblem.BadInput("loan.repaymentCents is required.");
+        if (terms.RepaymentCents < 0) throw ApiProblem.BadInput("A repayment cannot be negative.");
+        terms.Frequency = loan.Frequency ?? throw ApiProblem.BadInput("loan.frequency is required: weekly, fortnightly or monthly.");
+        terms.NextDue = DateBounds.Check(loan.NextDue ?? throw ApiProblem.BadInput("loan.nextDue is required."), "loan.nextDue");
+        if (loan.OffsetAccountId is Guid offsetId)
+        {
+            var offset = await db.Set<Account>().FindAsync(offsetId) ?? throw ApiProblem.BadInput($"There is no account with id {offsetId}.");
+            if (offset.Group != AccountGroup.Cash || offset.Id == account.Id)
+                throw ApiProblem.BadInput($"{offset.Name} cannot offset this loan; an offset must be a cash account.");
+        }
+        terms.OffsetAccountId = loan.OffsetAccountId;
+    }
+
+    internal static TrackingKind? RequireTrackingKind(AccountGroup group, TrackingKind? kind) => group switch
+    {
+        AccountGroup.Tracking => kind ?? throw ApiProblem.BadInput("A tracking account needs a trackingKind: property, super, investment or other."),
+        _ when kind is not null => throw ApiProblem.BadInput("Only a tracking account takes a trackingKind."),
+        _ => null,
+    };
+
+    internal static string RequireName(string? name) =>
+        string.IsNullOrWhiteSpace(name) ? throw ApiProblem.BadInput("A name is required.") : FieldLimits.Check(name.Trim(), FieldLimits.Name, "name")!;
+
+    /// <summary>An external id is unique within the budget; one already used, stored or added in this unit of work, is refused.</summary>
+    private static async Task<string?> RequireFreeExternalIdAsync(AppDbContext db, string? externalId)
+    {
+        if (externalId is null) return null;
+        if (string.IsNullOrWhiteSpace(externalId)) throw ApiProblem.BadInput("An external id cannot be blank.");
+        FieldLimits.Check(externalId, FieldLimits.ExternalId, "externalId");
+        if (db.Set<Account>().Local.Any(a => a.ExternalId == externalId) || await db.Set<Account>().AnyAsync(a => a.ExternalId == externalId))
+            throw ApiProblem.Conflict("Another account in this budget already has that external id.");
+        return externalId;
+    }
+}

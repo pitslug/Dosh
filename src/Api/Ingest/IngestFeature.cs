@@ -19,10 +19,17 @@ public sealed record IngestRowResult(string ImportId, IngestStatus Status, Guid?
 
 public sealed record IngestResult(int Created, int Duplicates, IReadOnlyList<IngestRowResult> Results);
 
+/// <summary>
+/// What happened to one imported row, or to both sides of an imported transfer, which are one result: either both
+/// legs were created, or neither was. <see cref="OtherTransactionId"/> is the other leg of a created transfer, or the
+/// row already on the other side when only that side exists.
+/// </summary>
+public sealed record ImportedIngestResult(IngestStatus Status, Guid? TransactionId, Guid? OtherTransactionId);
+
 public sealed class IngestFeature : IFeature
 {
     public void AddServices(IServiceCollection services, IConfiguration configuration) =>
-        services.AddScoped<Ingester>();
+        services.AddScoped<IngestService>();
 
     public void MapEndpoints(IEndpointRouteBuilder api)
     {
@@ -31,21 +38,25 @@ public sealed class IngestFeature : IFeature
     public void MapBudgetEndpoints(RouteGroupBuilder budget)
     {
         var group = budget.MapGroup("/ingest").AddEndpointFilter<ApiErrorFilter>();
-        group.MapPost("/accounts/{id:guid}/transactions", (Guid id, IngestBatch batch, Ingester ingester) => ingester.IngestAsync(id, batch));
+        group.MapPost("/accounts/{id:guid}/transactions", (Guid id, IngestBatch batch, IngestService ingest) => ingest.IngestAsync(id, batch));
     }
 }
 
 /// <summary>
-/// The one way transactions arrive from outside the UI. Idempotent on (account, importId); an import id the
-/// user deleted is never created again; a batch is saved with one SaveChanges, so all of it lands or none.
+/// The one way transactions arrive from outside the UI (SPEC 4.5 and 4.11), behind both the ingest endpoint and the
+/// importer. Idempotent on (account, importId); an import id the user deleted is never created again. Every row passes
+/// <see cref="TransactionShape.Check"/> and is matched to bills and pays before it is saved.
 /// </summary>
-public sealed class Ingester(AppDbContext db, PayeeDirectory payees, OccurrenceMatcher matcher)
+public sealed class IngestService(AppDbContext db, PayeeDirectory payees, OccurrenceMatcher matcher, TransactionWriter writer)
 {
+    /// <summary>
+    /// The endpoint's batch (SPEC 4.5, unchanged): plain rows, uncleared and waiting for approval, taking the payee's
+    /// last category if it fits. Saved with one SaveChanges, so all of it lands or none.
+    /// </summary>
     public async Task<IngestResult> IngestAsync(Guid accountId, IngestBatch batch)
     {
         var account = await db.Set<Account>().FindAsync(accountId) ?? throw ApiProblem.NotFound($"There is no account with id {accountId}.");
-        if (account.IsClosed) throw ApiProblem.Conflict($"{account.Name} is closed. Reopen it before importing.");
-        if (account.Group == AccountGroup.Tracking) throw ApiProblem.Conflict($"{account.Name} is a tracking account; it holds valuations, not transactions.");
+        RequireIngestible(account, isTransfer: false);
         var rows = batch.Transactions ?? throw ApiProblem.BadInput("transactions is required.");
         RequireComplete(rows);
 
@@ -85,6 +96,70 @@ public sealed class Ingester(AppDbContext db, PayeeDirectory payees, OccurrenceM
         return new IngestResult(createdCount, results.Count - createdCount, results);
     }
 
+    /// <summary>
+    /// The importer's way in (SPEC 4.11, "Ingest"): one row, or one transfer as a pair, with what the endpoint's body
+    /// can never carry: a category, the income flag, split lines, a transfer whose legs have their own import id,
+    /// state, approval and memo, the state and approval, a starting balance, and a leg on a tracking account (a
+    /// tracking account takes only transfer legs). The payee's last category is applied, as the endpoint does, only to
+    /// a plain row with no category, no income and no split, and never when <paramref name="skipPayeeLastCategory"/>.
+    /// <para>
+    /// A row whose (account, importId) already exists is a <see cref="IngestStatus.Duplicate"/>, and one deleted here
+    /// is <see cref="IngestStatus.PreviouslyDeleted"/>. A transfer checks both sides' (account, importId) first: if
+    /// either exists or was deleted here, neither leg is created and the pair is that one result (deleted wins).
+    /// </para>
+    /// <para>
+    /// Contract: this method changes the unit of work only and never calls SaveChanges, so the importer can write a
+    /// whole plan in its one database transaction. Rows added earlier in the same unit of work count as existing.
+    /// A row that breaks a rule is refused by throwing <see cref="ApiProblem"/>, with nothing added for it. Categories
+    /// the row uses must already be saved (whether a category holds line items is read from the database); accounts
+    /// may be new in the unit of work.
+    /// </para>
+    /// </summary>
+    internal async Task<ImportedIngestResult> AddImportedAsync(ImportedRow row, DateTimeOffset createdAt, bool skipPayeeLastCategory)
+    {
+        DateBounds.Check(row.Date, "date");
+        if (string.IsNullOrWhiteSpace(row.ImportId)) throw ApiProblem.BadInput("An imported transaction needs an importId.");
+        FieldLimits.Check(row.ImportId, FieldLimits.ImportId, "importId");
+        FieldLimits.Check(row.PayeeName?.Trim(), FieldLimits.Name, "payeeName");
+        FieldLimits.Check(row.Memo?.Trim(), FieldLimits.Memo, "memo");
+        var account = await db.Set<Account>().FindAsync(row.AccountId) ?? throw ApiProblem.NotFound($"There is no account with id {row.AccountId}.");
+        RequireIngestible(account, isTransfer: row.Transfer is not null);
+
+        var side = row.Transfer;
+        if (side is not null)
+        {
+            if (string.IsNullOrWhiteSpace(side.ImportId)) throw ApiProblem.BadInput("Each side of an imported transfer needs an importId.");
+            FieldLimits.Check(side.ImportId, FieldLimits.ImportId, "importId");
+            FieldLimits.Check(side.Memo?.Trim(), FieldLimits.Memo, "memo");
+        }
+
+        // Both sides are judged before anything is created, so a pair is created whole or not at all.
+        if (await writer.IsTombstonedAsync(row.AccountId, row.ImportId)
+            || (side is not null && await writer.IsTombstonedAsync(side.AccountId, side.ImportId)))
+            return new ImportedIngestResult(IngestStatus.PreviouslyDeleted, null, null);
+        var here = await writer.FindImportedAsync(row.AccountId, row.ImportId);
+        var there = side is null ? null : await writer.FindImportedAsync(side.AccountId, side.ImportId);
+        if (here is not null || there is not null)
+            return new ImportedIngestResult(IngestStatus.Duplicate, here?.Id, there?.Id);
+
+        if (!skipPayeeLastCategory && row is { CategoryId: null, IsIncome: false, Splits: null, Transfer: null, IsStartingBalance: false })
+            row = row with { CategoryId = await LastCategoryAsync(row.PayeeName, account) };
+
+        var created = await writer.ApplyImportedAsync(null, row, createdAt: createdAt);
+        var otherLeg = created.TransferPairId is Guid pairId
+            ? db.Set<Transaction>().Local.First(t => t.TransferPairId == pairId && !ReferenceEquals(t, created))
+            : null;
+        return new ImportedIngestResult(IngestStatus.Created, created.Id, otherLeg?.Id);
+    }
+
+    /// <summary>A closed account takes nothing; a tracking account takes only the legs of transfers.</summary>
+    private static void RequireIngestible(Account account, bool isTransfer)
+    {
+        if (account.IsClosed) throw ApiProblem.Conflict($"{account.Name} is closed. Reopen it before importing.");
+        if (account.Group == AccountGroup.Tracking && !isTransfer)
+            throw ApiProblem.Conflict($"{account.Name} is a tracking account; it holds valuations, not transactions.");
+    }
+
     /// <summary>Checks every row before anything is added, so a bad row refuses the whole batch.</summary>
     private static void RequireComplete(List<IngestRow> rows)
     {
@@ -102,16 +177,25 @@ public sealed class Ingester(AppDbContext db, PayeeDirectory payees, OccurrenceM
     }
 
     /// <summary>
-    /// The payee's last category is offered only if it is still a leaf and suits the account: a payment
-    /// category never lands on card spending.
+    /// The payee's last category, offered only if it is still a leaf and suits the account: a payment category never
+    /// lands on card spending. Finds the payee without creating it.
     /// </summary>
+    private async Task<Guid?> LastCategoryAsync(string? payeeName, Account account)
+    {
+        if (string.IsNullOrWhiteSpace(payeeName)) return null;
+        var key = Payee.Normalise(payeeName);
+        var payee = db.Set<Payee>().Local.FirstOrDefault(p => p.NormalisedName == key)
+            ?? await db.Set<Payee>().FirstOrDefaultAsync(p => p.NormalisedName == key);
+        return payee?.LastCategoryId is Guid last && await LastCategoryFitsAsync(last, account) ? last : null;
+    }
+
     private async Task<bool> LastCategoryFitsAsync(Guid categoryId, Account account) =>
         await db.Set<Category>().FindAsync(categoryId) is Category category
         && CategoryRules.CanBeUsedOn(category, account.Group)
         && !await CategoryRules.HasItemsAsync(db, categoryId);
 
     /// <summary>
-    /// An imported row waits for approval, uncleared, with the payee's last category if it has one.
+    /// An endpoint row waits for approval, uncleared, with the payee's last category if it has one.
     /// <paramref name="createdAt"/> steps by a microsecond per row so rows on one day keep the batch order.
     /// </summary>
     private async Task<Transaction> CreateAsync(Account account, IngestRow row, DateTimeOffset createdAt)
@@ -119,6 +203,9 @@ public sealed class Ingester(AppDbContext db, PayeeDirectory payees, OccurrenceM
         Payee? payee = string.IsNullOrWhiteSpace(row.PayeeName) ? null : await payees.FindOrCreateAsync(row.PayeeName);
         Guid? categoryId = null;
         if (payee?.LastCategoryId is Guid last && await LastCategoryFitsAsync(last, account)) categoryId = last;
+
+        var shape = new ShapeDraft(account.Id, null, row.AmountCents!.Value, categoryId, false, TransactionState.Uncleared, null);
+        (await ShapeFacts.LoadAsync(db, shape)).Require(shape, ShapeMode.Ingest, existing: null);
 
         var transaction = new Transaction
         {

@@ -11,6 +11,9 @@ public static class FieldLimits
     public const int Memo = 1000;
     public const int ImportId = 300;
 
+    /// <summary>An id from the source of an import (SPEC 4.11 allows 1 to 100 characters).</summary>
+    public const int ExternalId = 100;
+
     /// <summary>Returns the value, or refuses it with a 400 naming the field and its limit.</summary>
     public static string? Check(string? value, int max, string field) =>
         value is not null && value.Length > max

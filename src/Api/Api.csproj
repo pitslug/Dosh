@@ -15,6 +15,11 @@
     <PackageReference Include="Npgsql.EntityFrameworkCore.PostgreSQL" Version="8.0.11" />
   </ItemGroup>
 
+  <ItemGroup>
+    <!-- The importer-only methods are internal so no endpoint can reach them; the tests call them directly. -->
+    <InternalsVisibleTo Include="Api.Tests" />
+  </ItemGroup>
+
   <PropertyGroup>
     <TargetFramework>net8.0</TargetFramework>
     <RootNamespace>Budgeting.Api</RootNamespace>
