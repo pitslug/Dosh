@@ -1,6 +1,8 @@
 using System.Globalization;
 using System.Security.Claims;
 using Budgeting.Api.Data;
+using Budgeting.Api.Logging;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.OpenIdConnect;
 using Microsoft.IdentityModel.Protocols.OpenIdConnect;
@@ -54,6 +56,11 @@ public static class OidcSetup
         _ => OidcFlow.ReturnWithError(returnUrl, code),
     };
 
+    /// <summary>The most the handler reads from the provider in one response. The issuer test call has its own, smaller cap.</summary>
+    public const int BackchannelMaxBytes = 256 * 1024;
+
+    public static readonly TimeSpan BackchannelTimeout = TimeSpan.FromSeconds(10);
+
     public static void Configure(OpenIdConnectOptions options, SignInSnapshot settings, OidcHttpHandlerFactory handlers)
     {
         options.Authority = settings.Issuer.Value;
@@ -70,8 +77,14 @@ public static class OidcSetup
         options.MapInboundClaims = false;                 // keep the standard claim names ("sub", "name", ...)
         options.GetClaimsFromUserInfoEndpoint = false;
         options.RequireHttpsMetadata = !OutboundHttp.IsLoopbackHttp(settings.Issuer.Value);
-        options.BackchannelHttpHandler = handlers.Create();
-        options.BackchannelTimeout = TimeSpan.FromSeconds(10);
+        // The back channel (discovery, key set, token endpoint) is built here, so the framework does not build its own
+        // with a 10 MB cap: a larger response than BackchannelMaxBytes fails the fetch (docs/SPEC.md 4.1d).
+        options.Backchannel = new HttpClient(handlers.Create(), disposeHandler: false)
+        {
+            Timeout = BackchannelTimeout,
+            MaxResponseContentBufferSize = BackchannelMaxBytes,
+        };
+        options.BackchannelTimeout = BackchannelTimeout;
 
         options.Scope.Clear();
         foreach (var scope in settings.Scopes.Value.Split([' ', ','], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
@@ -123,9 +136,18 @@ public static class OidcSetup
             return;
         }
 
+        // A save may have committed a new version that this snapshot does not have yet (its reload not run, or failed).
+        // The stored version must equal both the round trip's and the snapshot's; a stale snapshot is reloaded.
+        var stored = await StoredSettingsVersionAsync(services.GetRequiredService<AppDbContext>(), ct);
+        if (!OidcFlow.IsCurrentVersion(context.Properties, stored) || stored != settings.Version)
+        {
+            Refuse(context, mode, returnUrl, OidcRefusal.SettingsChanged);
+            if (stored != settings.Version) ReloadSettings(services);
+            return;
+        }
+
         var token = context.SecurityToken;
-        if (string.IsNullOrEmpty(token?.Subject) || !string.Equals(token.Issuer, settings.Issuer.Value, StringComparison.Ordinal)
-            || !OidcFlow.IsCurrentVersion(context.Properties, settings.Version))
+        if (string.IsNullOrEmpty(token?.Subject) || !string.Equals(token.Issuer, settings.Issuer.Value, StringComparison.Ordinal))
         {
             Refuse(context, mode, returnUrl, OidcRefusal.Failed);
             return;
@@ -198,6 +220,26 @@ public static class OidcSetup
         context.Principal = principal;
         context.Properties ??= new AuthenticationProperties();
         context.Properties.IsPersistent = true;
+    }
+
+    /// <summary>The settings version as stored, read with no tracking. A missing row is version 0.</summary>
+    private static async Task<int> StoredSettingsVersionAsync(AppDbContext db, CancellationToken ct)
+    {
+        var value = await db.Set<Setting>().AsNoTracking().Where(s => s.Key == AuthSettingKeys.SettingsVersion).Select(s => s.Value).SingleOrDefaultAsync(ct);
+        return int.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out var version) ? version : 0;
+    }
+
+    /// <summary>Swaps in the settings in force and re-applies the scheme, as a save does. A failure is logged by type; the refusal stands.</summary>
+    private static void ReloadSettings(IServiceProvider services)
+    {
+        try
+        {
+            services.GetRequiredService<OidcSchemeManager>().Apply(services.GetRequiredService<SignInSettingsService>().Reload());
+        }
+        catch (Exception ex)
+        {
+            AppEvents.SettingsReloadFailed(services.GetRequiredService<ILoggerFactory>().CreateLogger(AppEvents.SignInCategory), ex.GetType().Name);
+        }
     }
 
     /// <summary>The validated token's <c>auth_time</c> (when the person last actually signed in at the provider), if it has one.</summary>
