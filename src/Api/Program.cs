@@ -1,15 +1,17 @@
 using Budgeting.Api.Budgets;
 using Budgeting.Api.Data;
 using Budgeting.Api.Infrastructure;
+using Budgeting.Api.Logging;
 
 var builder = WebApplication.CreateBuilder(args);
 builder.Configuration.AddSecretFiles();
+builder.Logging.AddAppLogging(); // LOG_LEVEL and LOG_FORMAT, docs/SPEC.md 6.1
 
 // The budget a request works in (docs/SPEC.md 4.10). The context reads it for every query, so it is never pooled.
 builder.Services.AddScoped<CurrentBudget>();
 builder.Services.AddDbContext<AppDbContext>((sp, options) =>
     DatabaseSetup.Configure(options, sp.GetRequiredService<IConfiguration>()));
-builder.Services.AddProblemDetails();
+builder.Services.AddProblemDetails(RequestLog.NoteProblems);
 builder.Services.AddAuthentication();
 builder.Services.AddAuthorization();
 builder.Services.ConfigureHttpJsonOptions(o =>
@@ -19,8 +21,21 @@ var features = FeatureDiscovery.FindAll();
 foreach (var feature in features) feature.AddServices(builder.Services, builder.Configuration);
 
 var app = builder.Build();
+LogSettings.Check(app.Configuration);
 
-await DatabaseSetup.InitialiseAsync(app.Services);
+DatabaseReady database;
+try
+{
+    database = await DatabaseSetup.InitialiseAsync(app.Services);
+}
+catch (Exception ex) when (StartupFailure.IsReportable(ex))
+{
+    return await StartupFailure.ReportAsync(app, ex, StartupFailure.Stage.Database); // one log line, never the message
+}
+StartupSummary.WriteWhenStarted(app, database);
+
+// Outermost, so it sees every status and any exception nothing else handled.
+app.UseRequestLog();
 
 // Bare error statuses (a body that will not bind, an unknown route) still get a problem-details body.
 app.UseStatusCodePages();
@@ -36,7 +51,7 @@ app.Use(async (context, next) =>
     if (changesState && request.Path.StartsWithSegments("/api") && request.Headers["X-Requested-With"] != "fetch")
     {
         context.Response.StatusCode = StatusCodes.Status400BadRequest;
-        await context.Response.WriteAsJsonAsync(new { title = "Missing request header", detail = "State-changing API calls must send X-Requested-With: fetch.", status = 400 });
+        await RequestLog.WriteProblemAsync(context, StatusCodes.Status400BadRequest, "Missing request header", "State-changing API calls must send X-Requested-With: fetch.");
         return;
     }
     await next();
@@ -61,6 +76,18 @@ foreach (var feature in features) feature.MapBudgetEndpoints(budget);
 app.MapFallback("/api/{**rest}", () => Results.NotFound()).AllowAnonymous();
 app.MapFallbackToFile("index.html").AllowAnonymous();
 
-app.Run();
+// Started here, not with RunAsync: RunAsync disposes the host, and its logger, before a start failure reaches a catch,
+// so the failure could not be reported in the app's own format.
+try
+{
+    await app.StartAsync();
+}
+catch (Exception ex) when (StartupFailure.IsReportable(ex))
+{
+    return await StartupFailure.ReportAsync(app, ex, StartupFailure.Stage.Run);
+}
+await app.WaitForShutdownAsync();
+await app.DisposeAsync();
+return 0;
 
 public partial class Program;

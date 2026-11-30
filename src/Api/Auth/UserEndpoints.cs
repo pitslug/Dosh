@@ -1,5 +1,6 @@
 using Budgeting.Api.Budgets;
 using Budgeting.Api.Data;
+using Budgeting.Api.Logging;
 using Microsoft.EntityFrameworkCore;
 
 namespace Budgeting.Api.Auth;
@@ -74,6 +75,7 @@ public static class UserEndpoints
         {
             return UsernameTaken(); // created by a concurrent request between the check and the insert
         }
+        AppEvents.PersonCreated(AppEvents.Logger(http, AppEvents.PeopleCategory), user.Id, user.IsAdmin, AuthPrincipal.UserId(http.User));
         return Results.Created($"/api/users/{user.Id}", UserResponse.From(user, settings.Current, []));
     }
 
@@ -106,6 +108,7 @@ public static class UserEndpoints
             newHash = result;
         }
 
+        var (wasAdmin, wasDisabled) = (user.IsAdmin, user.IsDisabled);
         if (body.DisplayName is not null) user.DisplayName = body.DisplayName.Trim();
         if (body.IsAdmin is not null) user.IsAdmin = body.IsAdmin.Value;
 
@@ -122,9 +125,21 @@ public static class UserEndpoints
         // invite they made deleted in this same save, so a link they kept is dead.
         if (!user.IsAdmin || user.IsDisabled) await InviteService.SaveRemovingInvitesOfAsync(db, user.Id, ct);
         else await db.SaveChangesAsync(ct);
+        LogChanges(http, user, wasAdmin, wasDisabled);
         // An admin who set their own password stays signed in here; their other sessions have ended.
         if (newHash is not null && AuthPrincipal.UserId(http.User) == user.Id) await AuthEndpoints.SignInAsync(http, user);
         return Results.Ok(UserResponse.From(user, settings.Current, await BudgetIdsOfAsync(db, user.Id, ct)));
+    }
+
+    /// <summary>One event for each change to a person's rights that this save made.</summary>
+    private static void LogChanges(HttpContext http, User user, bool wasAdmin, bool wasDisabled)
+    {
+        var logger = AppEvents.Logger(http, AppEvents.PeopleCategory);
+        var by = AuthPrincipal.UserId(http.User);
+        if (user.IsAdmin && !wasAdmin) AppEvents.PersonMadeAdmin(logger, user.Id, by);
+        if (!user.IsAdmin && wasAdmin) AppEvents.PersonNoLongerAdmin(logger, user.Id, by);
+        if (user.IsDisabled && !wasDisabled) AppEvents.PersonDisabled(logger, user.Id, by);
+        if (!user.IsDisabled && wasDisabled) AppEvents.PersonReEnabled(logger, user.Id, by);
     }
 
     internal static async Task<List<Guid>> BudgetIdsOfAsync(AppDbContext db, Guid userId, CancellationToken ct) =>
