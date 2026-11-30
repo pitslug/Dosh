@@ -273,17 +273,17 @@ public class ImportApiTests
     {
         using var app = new ImportApp();
         app.X = ExportBuilder.Household();
-        app.Stub.Gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        app.Hold.ArmAfterFetch(app.Stub);
         using var abort = new CancellationTokenSource();
         var running = app.Post("preview", new { token = StubYnab.Token, planId = app.X.PlanId }, ct: abort.Token);
-        await app.Stub.Entered.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        await app.Hold.Held.Task.WaitAsync(TimeSpan.FromSeconds(60));
 
         Assert.Equal(ImportFeature.Busy, await TestApi.Problem(await app.Preview(), HttpStatusCode.Conflict));
         Assert.Equal(ImportFeature.Busy, await TestApi.Problem(await app.Apply("whatever"), HttpStatusCode.Conflict));
+        Assert.False(running.IsCompleted);
 
         abort.Cancel();
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => running);
-        app.Stub.Gate = null;
         await WaitForAsync(async () => (await app.Preview()).StatusCode == HttpStatusCode.OK);
     }
 

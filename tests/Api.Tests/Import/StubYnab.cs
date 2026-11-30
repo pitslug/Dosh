@@ -21,7 +21,7 @@ namespace Budgeting.Api.Tests.Import;
 /// <summary>
 /// Stands in for the source's API. Every request the importer makes lands here, so no test ever reaches the network.
 /// Serves <c>/v1/plans</c> and <c>/v1/plans/{id}</c> from an invented export, and can answer with a status, a broken or
-/// oversized body, a redirect, a throw, or wait on a gate.
+/// oversized body, a redirect or a throw, or hold one request until the test releases it.
 /// </summary>
 public sealed class StubYnab : HttpMessageHandler
 {
@@ -48,16 +48,29 @@ public sealed class StubYnab : HttpMessageHandler
     public long? ClaimedLength { get; set; }
     public string? RedirectTo { get; set; }
     public Exception? Throw { get; set; }
-    public TaskCompletionSource? Gate { get; set; }
-    public TaskCompletionSource Entered { get; private set; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
-    public void ResetEntered() => Entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+    /// <summary>
+    /// Holds the next request inside the source fetch until <see cref="FetchHold.Release"/> completes. Release it in a
+    /// <c>finally</c>: the importer's own client timeout is the only other thing that ends the wait.
+    /// </summary>
+    public FetchHold HoldNextRequest() => _hold = new FetchHold();
+
+    private FetchHold? _hold;
+
+    public sealed class FetchHold
+    {
+        public TaskCompletionSource Held { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public TaskCompletionSource Release { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    }
 
     protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
     {
         Requests.Enqueue(new Seen(request.Method, request.RequestUri!, request.Headers.Authorization?.ToString()));
-        Entered.TrySetResult();
-        if (Gate is { } gate) await gate.Task.WaitAsync(cancellationToken);
+        if (Interlocked.Exchange(ref _hold, null) is { } hold)
+        {
+            hold.Held.TrySetResult();
+            await hold.Release.Task.WaitAsync(cancellationToken);
+        }
         if (Throw is { } ex) throw ex;
         if (RedirectTo is { } location)
             return new HttpResponseMessage(HttpStatusCode.Found) { Headers = { Location = new Uri(location) } };
@@ -105,6 +118,35 @@ internal static class YnabPlanCopy
 internal sealed class StubYnabFactory(StubYnab stub) : YnabHttpHandlerFactory
 {
     public override HttpMessageHandler Create() => stub;
+}
+
+/// <summary>
+/// Once armed with <see cref="ArmAfterFetch"/>, holds the first query after the source's plan was fetched (the start of
+/// the snapshot read, inside the import lock) until <see cref="Release"/> completes or the request is aborted. Unlike a
+/// gate on the stub, nothing times this wait out, so a test that is slow to send its next request still finds the
+/// import running.
+/// </summary>
+internal sealed class HoldAfterFetch : DbCommandInterceptor
+{
+    private Func<bool>? _armed;
+    private int _taken;
+
+    public TaskCompletionSource Held { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    public TaskCompletionSource Release { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+    public void ArmAfterFetch(StubYnab stub) =>
+        _armed = () => stub.Requests.Any(r => r.Uri.AbsolutePath.StartsWith("/v1/plans/", StringComparison.Ordinal));
+
+    public override async ValueTask<InterceptionResult<DbDataReader>> ReaderExecutingAsync(DbCommand command, CommandEventData eventData,
+        InterceptionResult<DbDataReader> result, CancellationToken cancellationToken = default)
+    {
+        if (_armed is { } armed && armed() && Interlocked.Exchange(ref _taken, 1) == 0)
+        {
+            Held.TrySetResult();
+            await Release.Task.WaitAsync(cancellationToken);
+        }
+        return result;
+    }
 }
 
 /// <summary>Runs <see cref="Race"/> once, just before the query tagged <see cref="ImportWriter.LoadTag"/>: after the snapshot, before the writer loads its rows.</summary>
@@ -178,6 +220,7 @@ public sealed class ImportApp : IDisposable
         _host.Interceptors.Add(BeforeLoad);
         _host.Interceptors.Add(BeforeTransaction);
         _host.Interceptors.Add(Thrower);
+        _host.Interceptors.Add(Hold);
         clock ??= new FixedClock(DateOnly.Parse(today, System.Globalization.CultureInfo.InvariantCulture));
         _factory = _host.WithWebHostBuilder(b =>
         {
@@ -206,6 +249,7 @@ public sealed class ImportApp : IDisposable
     internal RaceBeforeLoad BeforeLoad { get; } = new();
     internal RaceBeforeTransaction BeforeTransaction { get; } = new();
     internal ThrowAtSave Thrower { get; } = new();
+    internal HoldAfterFetch Hold { get; } = new();
     public ExportBuilder X { get; set; } = new();
     public TestApi Api { get; }
     public IServiceProvider Services => _factory.Services;

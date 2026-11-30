@@ -24,16 +24,38 @@ public class ImportRefusalCodeTests
     {
         using var app = new ImportApp();
         app.X = ExportBuilder.Household();
-        app.Stub.Gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        using var abort = new CancellationTokenSource();
-        var running = app.Post("preview", new { token = StubYnab.Token, planId = app.X.PlanId }, ct: abort.Token);
-        await app.Stub.Entered.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        app.Hold.ArmAfterFetch(app.Stub);
+        var running = app.Preview();
+        await app.Hold.Held.Task.WaitAsync(TimeSpan.FromSeconds(60));
 
         Assert.Equal((HttpStatusCode.Conflict, "import-busy", ImportFeature.Busy), await RefusalAsync(await app.Preview()));
         Assert.Equal((HttpStatusCode.Conflict, "import-busy", ImportFeature.Busy), await RefusalAsync(await app.Apply("whatever")));
+        Assert.False(running.IsCompleted);
 
-        abort.Cancel();
-        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => running);
+        app.Hold.Release.TrySetResult();
+        Assert.Equal(HttpStatusCode.OK, (await running).StatusCode);
+    }
+
+    /// <summary>The lock covers the fetch from the source too, not only the work after it.</summary>
+    [Fact]
+    public async Task An_import_still_fetching_from_the_source_refuses_another_with_the_code_import_busy()
+    {
+        using var app = new ImportApp();
+        app.X = ExportBuilder.Household();
+        var hold = app.Stub.HoldNextRequest();
+        var running = app.Preview();
+        try
+        {
+            await hold.Held.Task.WaitAsync(TimeSpan.FromSeconds(30));
+
+            Assert.Equal((HttpStatusCode.Conflict, "import-busy", ImportFeature.Busy), await RefusalAsync(await app.Preview()));
+            Assert.False(running.IsCompleted);
+        }
+        finally
+        {
+            hold.Release.TrySetResult();
+        }
+        Assert.Equal(HttpStatusCode.OK, (await running).StatusCode);
     }
 
     [Fact]

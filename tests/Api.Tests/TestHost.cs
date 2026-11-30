@@ -18,7 +18,8 @@ namespace Budgeting.Api.Tests;
 /// <summary>
 /// Runs the real API in memory against a private database. One instance per test class.
 /// The database is in-memory sqlite, unless the TEST_POSTGRES environment variable holds a Postgres
-/// connection string, in which case each host gets its own throwaway Postgres database (used in CI).
+/// connection string, in which case each host gets its own throwaway Postgres database (used in CI): a copy of a
+/// template migrated once per run, see <see cref="PostgresTestDatabases"/>.
 /// By default every request is signed in as a fixed test admin with no user row, so feature tests need no sign-in
 /// step, and the host has one budget, <see cref="DefaultBudgetId"/>, that <see cref="TestApi"/> works in. A request
 /// carrying <see cref="UserHeader"/> is signed in as that real user instead (an admin only if the row says so).
@@ -36,11 +37,24 @@ public sealed class TestHost : WebApplicationFactory<Program>
     public const string UserHeader = "X-Test-User";
 
     private readonly SqliteConnection _connection = new("DataSource=:memory:");
-    private readonly string? _postgres = Environment.GetEnvironmentVariable("TEST_POSTGRES");
+    private readonly string? _postgres = PostgresTestDatabases.Server;
     private readonly string _postgresDatabase = "t_" + Guid.NewGuid().ToString("N");
+    private readonly object _postgresLock = new();
+    private bool _postgresCreated;
 
-    private string PostgresConnectionString(string database) =>
-        new Npgsql.NpgsqlConnectionStringBuilder(_postgres) { Database = database, Pooling = false }.ConnectionString;
+    /// <summary>
+    /// Creates this host's database once, before the app's start-up runs. A host and the factories derived from it
+    /// (<c>WithWebHostBuilder</c>) share it.
+    /// </summary>
+    private void EnsurePostgresDatabase()
+    {
+        lock (_postgresLock)
+        {
+            if (_postgresCreated) return;
+            PostgresTestDatabases.Create(_postgresDatabase);
+            _postgresCreated = true;
+        }
+    }
 
     public bool UseTestAuth { get; init; } = true;
 
@@ -53,13 +67,14 @@ public sealed class TestHost : WebApplicationFactory<Program>
     protected override void ConfigureWebHost(IWebHostBuilder builder)
     {
         _connection.Open();
+        if (_postgres is not null) EnsurePostgresDatabase();
         builder.UseEnvironment("Testing");
         foreach (var (key, value) in Settings) builder.UseSetting(key, value);
         builder.ConfigureServices(services =>
         {
             services.RemoveAll<DbContextOptions<AppDbContext>>();
-            if (string.IsNullOrWhiteSpace(_postgres)) services.AddDbContext<AppDbContext>(o => o.UseSqlite(_connection).AddInterceptors(Interceptors));
-            else services.AddDbContext<AppDbContext>(o => o.UseNpgsql(PostgresConnectionString(_postgresDatabase)).AddInterceptors(Interceptors));
+            if (_postgres is null) services.AddDbContext<AppDbContext>(o => o.UseSqlite(_connection).AddInterceptors(Interceptors));
+            else services.AddDbContext<AppDbContext>(o => o.UseNpgsql(PostgresTestDatabases.HostConnectionString(_postgresDatabase)).AddInterceptors(Interceptors));
 
             if (!UseTestAuth) return;
             services.AddHostedService<DefaultBudgetSeeder>();
@@ -106,12 +121,12 @@ public sealed class TestHost : WebApplicationFactory<Program>
         base.Dispose(disposing);
         if (!disposing) return;
         _connection.Dispose();
-        if (string.IsNullOrWhiteSpace(_postgres)) return;
-        using var admin = new Npgsql.NpgsqlConnection(PostgresConnectionString("postgres"));
-        admin.Open();
-        using var drop = admin.CreateCommand();
-        drop.CommandText = $"DROP DATABASE IF EXISTS \"{_postgresDatabase}\" WITH (FORCE)";
-        drop.ExecuteNonQuery();
+        lock (_postgresLock)
+        {
+            if (!_postgresCreated) return;
+            PostgresTestDatabases.Drop(_postgresDatabase);
+            _postgresCreated = false;
+        }
     }
 
     /// <summary>Creates the default budget once the schema exists.</summary>
