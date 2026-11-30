@@ -44,6 +44,103 @@ public class DayMoveRefitTests
         Assert.Equal(8000, (await app.Month("2026-12")).Figures(phone).Cents("neededCents"));
     }
 
+    /// <summary>A monthly day, 0 meaning the last day of the month, as a schedule body.</summary>
+    internal static object Monthly(int day) => day == 0 ? new { pattern = "monthlyLastDay" } : OccurrenceKit.MonthlyOn(day);
+
+    /// <summary>The date a monthly day falls on in a month, clamped to the month's end; 0 is the last day.</summary>
+    internal static DateOnly On(int year, int month, int day)
+    {
+        var last = DateTime.DaysInMonth(year, month);
+        return new DateOnly(year, month, day == 0 || day > last ? last : day);
+    }
+
+    /// <summary>
+    /// 80.00 monthly on <paramref name="fromDay"/> (0 is the last day) from 1 January 2026, paid January to November,
+    /// across February and the 30-day months, <paramref name="paidDaysEarly"/> days before each due date; today
+    /// 1 December 2026; the day moved to <paramref name="toDay"/>. Every payment keeps a link and as many occurrences
+    /// stay settled.
+    /// </summary>
+    [Theory]
+    [InlineData(1, 15, 0, "2026-12-15")]
+    [InlineData(1, 16, 0, "2026-12-16")]
+    [InlineData(14, 29, 0, "2026-12-29")]
+    [InlineData(15, 31, 0, "2026-12-31")]
+    [InlineData(14, 25, 0, "2026-12-25")]
+    [InlineData(14, 24, 4, "2026-12-24")]
+    [InlineData(14, 15, 10, "2026-12-15")]
+    [InlineData(28, 14, 0, "2026-12-14")]
+    [InlineData(30, 0, 0, "2026-12-31")]
+    [InlineData(16, 1, 0, "2026-12-01")]
+    [InlineData(31, 15, 0, "2026-12-15")]
+    // Last day to the 1st: each payment takes the next day's 1st, so 1 January 2026, on the unchanged start date, is a
+    // new occurrence nobody paid.
+    [InlineData(0, 1, 0, "2026-01-01")]
+    public async Task A_pure_day_move_across_february_and_30_day_months_keeps_every_payment(int fromDay, int toDay, int paidDaysEarly, string nextDue)
+    {
+        using var app = new FixedDateApp("2026-12-01");
+        var cash = await app.Api.CreateAccount("Everyday", openingCents: 10000000, asAt: "2025-12-01");
+        var phone = await app.Category("Phone");
+        var bill = (await app.CreateScheduled(new
+        {
+            kind = "bill", name = "Phone", amountCents = 8000, categoryId = phone, accountId = cash, startDate = "2026-01-01", schedule = Monthly(fromDay),
+        })).Id();
+        var rows = new List<Guid>();
+        for (var month = 1; month <= 11; month++)
+        {
+            var due = On(2026, month, fromDay);
+            var row = await app.Payment(cash, phone, due.AddDays(-paidDaysEarly).ToString("yyyy-MM-dd"), 8000);
+            Assert.Equal(due.ToString("yyyy-MM-dd"), await app.LinkOf(cash, row));
+            rows.Add(row);
+        }
+        Assert.Equal(11, await app.SettledCount(bill));
+
+        await app.Api.Ok(app.Api.Patch($"/api/scheduled-items/{bill}", new { schedule = Monthly(toDay) }));
+
+        var links = new List<string?>();
+        foreach (var row in rows) links.Add(await app.LinkOf(cash, row));
+        Assert.DoesNotContain(null, links);
+        Assert.Equal(11, await app.SettledCount(bill));
+        Assert.Equal(nextDue, (await app.Item(bill)).Str("nextDue"));
+        Assert.Equal(8000, (await app.Month("2026-12")).Figures(phone).Cents("neededCents"));
+        if (fromDay != 0) Assert.Equal(On(2026, 3, toDay).ToString("yyyy-MM-dd"), links[2]);
+    }
+
+    [Fact]
+    public async Task Edited_between_the_old_and_new_day_14_december_paid_maps_to_28_december()
+    {
+        using var app = new FixedDateApp("2026-12-20");
+        var cash = await app.Api.CreateAccount("Everyday", openingCents: 10000000, asAt: "2025-12-01");
+        var phone = await app.Category("Phone");
+        var bill = await app.MonthlyBill("Phone", phone, 8000, 14, "2026-01-01", cash);
+        var rows = new List<Guid>();
+        for (var month = 1; month <= 12; month++) rows.Add(await app.Payment(cash, phone, $"2026-{month:00}-14", 8000));
+
+        await app.Api.Ok(app.Api.Patch($"/api/scheduled-items/{bill}", new { schedule = OccurrenceKit.MonthlyOn(28) }));
+
+        Assert.Equal("2026-01-28", await app.LinkOf(cash, rows[0]));
+        Assert.Equal("2026-12-28", await app.LinkOf(cash, rows[11]));
+        Assert.Equal("2027-01-28", (await app.Item(bill)).Str("nextDue"));
+        Assert.Equal(12, await app.SettledCount(bill));
+    }
+
+    [Fact]
+    public async Task Edited_between_the_old_and_new_day_28_november_maps_to_14_november_and_14_december_is_due()
+    {
+        using var app = new FixedDateApp("2026-12-20");
+        var cash = await app.Api.CreateAccount("Everyday", openingCents: 10000000, asAt: "2025-12-01");
+        var phone = await app.Category("Phone");
+        var bill = await app.MonthlyBill("Phone", phone, 8000, 28, "2026-01-01", cash);
+        var rows = new List<Guid>();
+        for (var month = 1; month <= 11; month++) rows.Add(await app.Payment(cash, phone, $"2026-{month:00}-28", 8000));
+
+        await app.Api.Ok(app.Api.Patch($"/api/scheduled-items/{bill}", new { schedule = OccurrenceKit.MonthlyOn(14) }));
+
+        Assert.Equal("2026-01-14", await app.LinkOf(cash, rows[0]));
+        Assert.Equal("2026-11-14", await app.LinkOf(cash, rows[10]));
+        Assert.Equal("2026-12-14", (await app.Item(bill)).Str("nextDue"));
+        Assert.Equal(11, await app.SettledCount(bill));
+    }
+
     [Fact]
     public async Task A_weekly_bill_re_anchored_to_another_weekday_keeps_every_payment()
     {

@@ -331,7 +331,7 @@ public class RefitTests
         DateOnly? linked = null;
         await app.WithDbAsync(async db =>
         {
-            var matcher = new OccurrenceMatcher(db);
+            var matcher = new OccurrenceMatcher(db, new FixedClock(new DateOnly(2026, 12, 1)));
             // Any match loads the matcher's cache of items as they are stored: due on the 14th.
             await matcher.MatchAsync(await db.Set<Transaction>().SingleAsync(t => t.Id == other));
             var item = await db.Set<ScheduledItem>().SingleAsync(i => i.Id == bill);
