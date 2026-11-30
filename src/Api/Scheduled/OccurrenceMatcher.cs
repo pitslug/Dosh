@@ -108,15 +108,30 @@ public sealed class OccurrenceMatcher(AppDbContext db)
     public static bool InWindow(DateOnly transactionDate, DateOnly dueDate) =>
         transactionDate >= dueDate.AddDays(-DaysBeforeDue) && transactionDate <= dueDate.AddDays(DaysAfterDue);
 
-    /// <summary>Automatic matching of a pay also needs the pay's name in the payee or memo; a bill needs nothing more.</summary>
+    /// <summary>
+    /// Automatic matching of a pay also needs the pay's name in the memo or in one of the payee's names: the name shown or
+    /// any other name it answers to (SPEC 4.12), so a merged-away name still matches. A bill needs nothing more.
+    /// </summary>
     private async Task<bool> NameMatchesAsync(Transaction row, ScheduledItem item)
     {
         if (item.Kind == ScheduledKind.Bill) return true;
         var name = Payee.Normalise(item.Name);
         if (name.Length == 0) return false;
-        var payee = row.PayeeId is Guid payeeId ? (await db.Set<Payee>().FindAsync(payeeId))?.Name : null;
-        return (payee is not null && Payee.Normalise(payee).Contains(name, StringComparison.Ordinal))
-            || Payee.Normalise(row.Memo).Contains(name, StringComparison.Ordinal);
+        if (Payee.Normalise(row.Memo).Contains(name, StringComparison.Ordinal)) return true;
+        if (row.PayeeId is not Guid payeeId) return false;
+        return (await PayeeNamesAsync(payeeId)).Any(n => n.Contains(name, StringComparison.Ordinal));
+    }
+
+    /// <summary>Every normalised name of a payee as the unit of work now stands: stored, added or moved here, not removed.</summary>
+    private async Task<HashSet<string>> PayeeNamesAsync(Guid payeeId)
+    {
+        await db.Set<PayeeName>().Where(n => n.PayeeId == payeeId).LoadAsync();
+        var names = db.Set<PayeeName>().Local
+            .Where(n => n.PayeeId == payeeId && db.Entry(n).State != EntityState.Deleted)
+            .Select(n => n.NormalisedName)
+            .ToHashSet(StringComparer.Ordinal);
+        if (await db.Set<Payee>().FindAsync(payeeId) is { } payee) names.Add(Payee.Normalise(payee.Name));
+        return names;
     }
 
     private async Task<DateOnly?> EarliestUnsettledAsync(Transaction row, ScheduledItem item)

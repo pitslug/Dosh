@@ -7,7 +7,8 @@ namespace Budgeting.Api.Import;
 /// <summary>
 /// The plan hash (SPEC 4.11): every write's kind, source id and field values in a fixed order, the budget id, the source's
 /// plan id, the allocation option and the importer's version. Nothing that depends on today's date enters it, and no id
-/// the app generates: something the plan creates is named by its source id, something that exists by its app id.
+/// the app generates: something the plan creates is named by its source id (a new payee by its normalised name),
+/// something that exists by its app id (a payee found through its names, SPEC 4.12).
 /// </summary>
 public static class PlanHashing
 {
@@ -53,7 +54,7 @@ public static class PlanHashing
     {
         var c = new Canon();
         c.Add(r.SourceId, r.Account.Key, r.ImportId, r.Date.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture), Num(r.AmountCents),
-            Budgeting.Api.Payees.Payee.Normalise(r.PayeeName ?? ""), r.Category?.Key ?? "", r.IsIncome ? "income" : "", r.Memo, r.State.ToString(), r.NeedsApproval ? "waiting" : "approved",
+            r.Payee?.Key ?? "", r.Category?.Key ?? "", r.IsIncome ? "income" : "", r.Memo, r.State.ToString(), r.NeedsApproval ? "waiting" : "approved",
             r.IsStartingBalance ? "start" : "");
         foreach (var line in r.Splits ?? []) c.Add("line", line.Category?.Key ?? "", Num(line.AmountCents), line.Memo);
         if (r.Transfer is { } s) c.Add("transfer", s.Account.Key, s.ImportId, s.State.ToString(), s.NeedsApproval ? "waiting" : "approved", s.Memo);

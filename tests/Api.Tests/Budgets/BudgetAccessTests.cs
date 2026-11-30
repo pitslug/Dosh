@@ -22,7 +22,8 @@ public class BudgetAccessTests(TestHost host) : IClassFixture<TestHost>
         host.Services.GetRequiredService<EndpointDataSource>().Endpoints.OfType<RouteEndpoint>()
             .Where(e => e.RoutePattern.RawText?.StartsWith("/api/budgets/{budgetId}", StringComparison.Ordinal) == true)
             .SelectMany(e => e.Metadata.GetMetadata<IHttpMethodMetadata>()!.HttpMethods.Select(m => (new HttpMethod(m),
-                e.RoutePattern.RawText!.Replace("{budgetId}", budgetId.ToString()).Replace("{id:guid}", Guid.NewGuid().ToString()).Replace("{month}", "2026-11"))))
+                System.Text.RegularExpressions.Regex.Replace(e.RoutePattern.RawText!.Replace("{budgetId}", budgetId.ToString()), @"\{[A-Za-z]+:guid\}", _ => Guid.NewGuid().ToString())
+                    .Replace("{month}", "2026-11"))))
             .ToList();
 
     private static Task<HttpResponseMessage> SendAsync(HttpClient client, HttpMethod method, string path)

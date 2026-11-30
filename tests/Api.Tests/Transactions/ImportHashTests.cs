@@ -21,13 +21,23 @@ public class ImportHashTests
         Memo = "Weekly shop",
         State = TransactionState.Cleared,
         ImportId = "src:hash",
+        PayeeId = CornerStore,
         CreatedAt = new DateTimeOffset(2026, 11, 10, 8, 0, 0, TimeSpan.Zero),
     };
 
     private static Transaction Line(Guid category, long amount, string memo = "") =>
         new() { AccountId = Account, CategoryId = category, AmountCents = amount, Memo = memo };
 
-    private static string Hash(Transaction row, string? payee = "Corner Store", params Transaction[] lines) => ImportHashing.Compute(row, payee, lines);
+    private static readonly Guid CornerStore = Guid.NewGuid();
+
+    private static string Hash(Transaction row, params Transaction[] lines) => ImportHashing.Compute(row, lines);
+
+    private static Transaction Row(Guid? payeeId)
+    {
+        var row = Row();
+        row.PayeeId = payeeId;
+        return row;
+    }
 
     [Fact]
     public void The_hash_is_lower_case_hex_of_the_stored_length()
@@ -54,13 +64,13 @@ public class ImportHashTests
         Assert.Equal(original, Hash(linked));
     }
 
+    /// <summary>SPEC 4.12: the payee is covered by its id, so renaming a payee changes no hash and pointing at another one does.</summary>
     [Fact]
-    public void The_payee_is_compared_by_name_without_regard_to_case_or_spacing()
+    public void The_payee_is_compared_by_its_id()
     {
-        Assert.Equal(Hash(Row(), "Corner Store"), Hash(Row(), "  corner   STORE "));
-        Assert.Equal(Hash(Row(), null), Hash(Row(), ""));
-        Assert.NotEqual(Hash(Row(), "Corner Store"), Hash(Row(), "Other Store"));
-        Assert.NotEqual(Hash(Row(), "Corner Store"), Hash(Row(), null));
+        Assert.Equal(Hash(Row(CornerStore)), Hash(Row(CornerStore)));
+        Assert.NotEqual(Hash(Row(CornerStore)), Hash(Row(Guid.NewGuid())));
+        Assert.NotEqual(Hash(Row(CornerStore)), Hash(Row(null)));
     }
 
     [Fact]
@@ -71,6 +81,7 @@ public class ImportHashTests
         {
             t => t.Date = t.Date.AddDays(1),
             t => t.AmountCents -= 1,
+            t => t.PayeeId = Guid.NewGuid(),
             t => t.CategoryId = Fuel,
             t => t.CategoryId = null,
             t => { t.CategoryId = null; t.IsIncome = true; },
@@ -95,13 +106,13 @@ public class ImportHashTests
     {
         var parent = Row();
         parent.CategoryId = null;
-        var asWritten = Hash(parent, "Corner Store", Line(Groceries, -3000, "Bread"), Line(Fuel, -1200));
-        Assert.Equal(asWritten, Hash(parent, "Corner Store", Line(Fuel, -1200), Line(Groceries, -3000, "Bread")));
+        var asWritten = Hash(parent, Line(Groceries, -3000, "Bread"), Line(Fuel, -1200));
+        Assert.Equal(asWritten, Hash(parent, Line(Fuel, -1200), Line(Groceries, -3000, "Bread")));
 
-        Assert.NotEqual(asWritten, Hash(parent, "Corner Store", Line(Groceries, -3001, "Bread"), Line(Fuel, -1199)));
-        Assert.NotEqual(asWritten, Hash(parent, "Corner Store", Line(Fuel, -3000, "Bread"), Line(Groceries, -1200)));
-        Assert.NotEqual(asWritten, Hash(parent, "Corner Store", Line(Groceries, -3000, "Rolls"), Line(Fuel, -1200)));
-        Assert.NotEqual(asWritten, Hash(parent, "Corner Store", Line(Groceries, -3000, "Bread"), Line(Fuel, -1200), Line(Fuel, 0)));
+        Assert.NotEqual(asWritten, Hash(parent, Line(Groceries, -3001, "Bread"), Line(Fuel, -1199)));
+        Assert.NotEqual(asWritten, Hash(parent, Line(Fuel, -3000, "Bread"), Line(Groceries, -1200)));
+        Assert.NotEqual(asWritten, Hash(parent, Line(Groceries, -3000, "Rolls"), Line(Fuel, -1200)));
+        Assert.NotEqual(asWritten, Hash(parent, Line(Groceries, -3000, "Bread"), Line(Fuel, -1200), Line(Fuel, 0)));
         Assert.NotEqual(asWritten, Hash(parent));
     }
 

@@ -8,14 +8,16 @@ using BudgetRow = Budgeting.Api.Budgets.Budget;
 
 namespace Budgeting.Api.Import;
 
-/// <summary>What the planner reads of the budget: its rows as they stand, its payees and tombstones, and where it was imported from.</summary>
+/// <summary>What the planner reads of the budget: its rows as they stand, its payees' names and tombstones, and where it was imported from.</summary>
 public sealed class ImportSnapshot
 {
     public required Guid BudgetId { get; init; }
     public string? ImportSource { get; init; }
     public string? ImportSourceId { get; init; }
     public required BudgetSnapshot Budget { get; init; }
-    public required IReadOnlyList<Payee> Payees { get; init; }
+
+    /// <summary>Every name every payee answers to (SPEC 4.12): a source name is resolved to a payee through these.</summary>
+    public required IReadOnlyList<PayeeName> PayeeNames { get; init; }
     public required IReadOnlyList<ImportTombstone> Tombstones { get; init; }
 
     /// <summary>Tracking accounts' valuations, to tell the owner when the source's balance has drifted from the latest one.</summary>
@@ -66,7 +68,7 @@ public sealed class ImportSnapshotLoader(AppDbContext db, BudgetSnapshotLoader b
             ImportSource = row.ImportSource,
             ImportSourceId = row.ImportSourceId,
             Budget = await budget.LoadAsync(),
-            Payees = await db.Set<Payee>().AsNoTracking().ToListAsync(ct),
+            PayeeNames = await db.Set<PayeeName>().AsNoTracking().ToListAsync(ct),
             Tombstones = await db.Set<ImportTombstone>().AsNoTracking().ToListAsync(ct),
             Valuations = await db.Set<Valuation>().AsNoTracking().ToListAsync(ct),
         };

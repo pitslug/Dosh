@@ -2,7 +2,6 @@ using Budgeting.Api.Accounts;
 using Budgeting.Api.Categories;
 using Budgeting.Api.Data;
 using Budgeting.Api.Ingest;
-using Budgeting.Api.Payees;
 using Budgeting.Api.Scheduled;
 using Budgeting.Api.Transactions;
 using Microsoft.EntityFrameworkCore;
@@ -122,7 +121,7 @@ public sealed class ImportWriter(AppDbContext db, IngestService ingest, Transact
         }
 
         foreach (var row in _written.Where(r => db.Entry(r).State != EntityState.Deleted && r.SplitParentId is null))
-            row.ImportHash = await HashAsync(row);
+            row.ImportHash = Hash(row);
         await db.SaveChangesAsync(ct);
 
         // Closing reads balances from the database, so it comes after the rows are saved.
@@ -207,22 +206,23 @@ public sealed class ImportWriter(AppDbContext db, IngestService ingest, Transact
         return Task.CompletedTask;
     }
 
-    /// <summary>The import hash of a row as it is about to be stored: memo trimmed, payee as stored, its split lines as they now stand.</summary>
-    private async Task<string> HashAsync(Transaction row)
+    /// <summary>The import hash of a row as it is about to be stored: memo trimmed, payee by id, its split lines as they now stand.</summary>
+    private string Hash(Transaction row)
     {
-        string? payeeName = null;
-        if (row.PayeeId is Guid payeeId)
-            payeeName = (db.Set<Payee>().Local.FirstOrDefault(p => p.Id == payeeId) ?? await db.Set<Payee>().FindAsync(payeeId))?.Name;
         var lines = db.Set<Transaction>().Local.Where(t => t.SplitParentId == row.Id && db.Entry(t).State != EntityState.Deleted).ToList();
-        return ImportHashing.Compute(row, payeeName, lines);
+        return ImportHashing.Compute(row, lines);
     }
 
+    /// <summary>
+    /// The row as the write path takes it. An existing payee goes by the id the plan was given and a new one is created by
+    /// name only (<see cref="ImportedRow.CreatesPayee"/>): the name is never looked up again (SPEC 4.12).
+    /// </summary>
     private ImportedRow Resolve(PlannedRow r) => new(
         AccountId(r.Account),
         r.ImportId,
         r.Date,
         r.AmountCents,
-        r.PayeeName,
+        r.Payee?.NewName,
         CategoryId(r.Category),
         r.IsIncome,
         r.Memo,
@@ -230,7 +230,11 @@ public sealed class ImportWriter(AppDbContext db, IngestService ingest, Transact
         r.NeedsApproval,
         r.Splits?.Select(l => new SplitInput(CategoryId(l.Category), l.AmountCents, l.Memo)).ToList(),
         r.Transfer is { } s ? new ImportedTransferSide(AccountId(s.Account), s.ImportId, s.State, s.NeedsApproval, s.Memo) : null,
-        r.IsStartingBalance);
+        r.IsStartingBalance)
+    {
+        PayeeId = r.Payee?.Id,
+        CreatesPayee = r.Payee is { Id: null },
+    };
 
     private Guid AccountId(AccountRef r) => r.Id ?? _accounts[r.SourceId!].Id;
 

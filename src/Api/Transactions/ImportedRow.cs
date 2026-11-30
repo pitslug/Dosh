@@ -13,6 +13,11 @@ public sealed record ImportedTransferSide(Guid AccountId, string ImportId, Trans
 /// whichever leg carries an effect (the cash side of a transfer with a loan or tracking account), never on the other.
 /// A transfer has no payee. <see cref="Splits"/> null means no split.
 /// </para>
+/// <para>
+/// The payee (SPEC 4.12) is one of: <see cref="PayeeId"/>, an existing payee used as it is (refused if it is gone); a
+/// <see cref="PayeeName"/> with <see cref="CreatesPayee"/>, a new payee by that name that is never looked up (the
+/// importer's writer); or a plain <see cref="PayeeName"/>, found or created by name as entry and ingest do.
+/// </para>
 /// </summary>
 public sealed record ImportedRow(
     Guid AccountId,
@@ -27,4 +32,9 @@ public sealed record ImportedRow(
     bool NeedsApproval,
     IReadOnlyList<SplitInput>? Splits = null,
     ImportedTransferSide? Transfer = null,
-    bool IsStartingBalance = false);
+    bool IsStartingBalance = false)
+{
+    public Guid? PayeeId { get; init; }
+
+    public bool CreatesPayee { get; init; }
+}

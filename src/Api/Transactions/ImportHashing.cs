@@ -1,8 +1,6 @@
 using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
-using Budgeting.Api.Payees;
-
 namespace Budgeting.Api.Transactions;
 
 /// <summary>One split line as the hash sees it.</summary>
@@ -10,13 +8,13 @@ public sealed record ImportHashLine(Guid? CategoryId, long AmountCents, string M
 
 /// <summary>
 /// The fields of a row that the import hash covers (SPEC 4.11): what a person can change about a row here. The payee
-/// is its name (compared as <see cref="Payee.Normalise"/> does), so the hash does not depend on which payee row an
-/// import created; split lines are compared as a set, so new line ids or a different save order do not matter.
+/// is its id (SPEC 4.12), so renaming a payee changes no hash and pointing the row at another payee does; split lines
+/// are compared as a set, so new line ids or a different save order do not matter.
 /// </summary>
 public sealed record ImportHashFields(
     DateOnly Date,
     long AmountCents,
-    string? PayeeName,
+    Guid? PayeeId,
     Guid? CategoryId,
     bool IsIncome,
     string Memo,
@@ -35,10 +33,10 @@ public static class ImportHashing
     /// <summary>The length of a hash: SHA-256 as lower-case hex.</summary>
     public const int Length = 64;
 
-    /// <summary>The hash of a stored row and its split lines. <paramref name="payeeName"/> is the name of the row's payee, or null.</summary>
-    public static string Compute(Transaction row, string? payeeName, IEnumerable<Transaction> splitLines) =>
+    /// <summary>The hash of a stored row (its payee by id) and its split lines.</summary>
+    public static string Compute(Transaction row, IEnumerable<Transaction> splitLines) =>
         Compute(new ImportHashFields(
-            row.Date, row.AmountCents, payeeName, row.CategoryId, row.IsIncome, row.Memo, row.State, row.TransferAccountId,
+            row.Date, row.AmountCents, row.PayeeId, row.CategoryId, row.IsIncome, row.Memo, row.State, row.TransferAccountId,
             splitLines.Select(l => new ImportHashLine(l.CategoryId, l.AmountCents, l.Memo)).ToList()));
 
     public static string Compute(ImportHashFields fields)
@@ -46,7 +44,7 @@ public static class ImportHashing
         var text = new StringBuilder();
         Append(text, fields.Date.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture));
         Append(text, fields.AmountCents.ToString(CultureInfo.InvariantCulture));
-        Append(text, Payee.Normalise(fields.PayeeName ?? ""));
+        Append(text, Id(fields.PayeeId));
         Append(text, Id(fields.CategoryId));
         Append(text, fields.IsIncome ? "1" : "0");
         Append(text, fields.Memo);

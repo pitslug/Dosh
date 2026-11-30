@@ -1,6 +1,7 @@
 using Budgeting.Api.Accounts;
 using Budgeting.Api.Categories;
 using Budgeting.Api.Import;
+using Budgeting.Api.Payees;
 using Budgeting.Api.Transactions;
 using Budgeting.Engine.Needs;
 using static Budgeting.Api.Tests.Import.PlannerKit;
@@ -167,7 +168,7 @@ public class ImportPlannerTests
         var id = x.Tx(cash, -1000, categoryId: x.Category(x.Group("Spending"), "Food"));
         x.Set(id, nameof(Budgeting.Api.Import.Ynab.YnabTransaction.PayeeId), "payee-vanished");
         var plan = Plan(x);
-        Assert.Null(Created(plan, id).PayeeName);
+        Assert.Null(Created(plan, id).Payee);
         Assert.Contains("payee-not-in-export", Codes(plan, id));
     }
 
@@ -257,7 +258,7 @@ public class ImportPlannerTests
         var plan = Plan(x);
         var row = Assert.Single(plan.Creates).Row;
         Assert.Equal(ImportPlanner.ImportIdPrefix + from, row.ImportId);
-        Assert.Equal((-50_000L, TransactionState.Cleared, false, "to savings", (string?)null), (row.AmountCents, row.State, row.NeedsApproval, row.Memo, row.PayeeName));
+        Assert.Equal((-50_000L, TransactionState.Cleared, false, "to savings", (PayeeRef?)null), (row.AmountCents, row.State, row.NeedsApproval, row.Memo, row.Payee));
         var side = row.Transfer!;
         Assert.Equal((ImportPlanner.ImportIdPrefix + to, TransactionState.Uncleared, true, "from everyday"), (side.ImportId, side.State, side.NeedsApproval, side.Memo));
         Assert.Null(row.Category);
@@ -479,7 +480,7 @@ public class ImportPlannerTests
         var plan = Plan(x);
         var row = Created(plan, start);
         Assert.True(row.IsStartingBalance);
-        Assert.Equal(((CategoryRef?)null, false, (string?)null, TransactionState.Cleared), (row.Category, row.IsIncome, row.PayeeName, row.State));
+        Assert.Equal(((CategoryRef?)null, false, (PayeeRef?)null, TransactionState.Cleared), (row.Category, row.IsIncome, row.Payee, row.State));
         Assert.Single(plan.Creates, c => c.Row.IsStartingBalance);
     }
 
@@ -635,7 +636,7 @@ public class ImportPlannerTests
                 Today = Today.AddDays(40), Weekday = later.Budget.Weekday, Accounts = [], Groups = [], Categories = [], Allocations = [],
                 Transactions = [], NeedRows = [], ScheduledItems = [], Settlements = later.Budget.Settlements,
             },
-            Payees = [], Tombstones = [],
+            PayeeNames = [], Tombstones = [],
         };
         Assert.Equal(first.PlanHash, Plan(Household(), snapshot: moved).PlanHash);
     }
@@ -647,6 +648,27 @@ public class ImportPlannerTests
         Assert.NotEqual(baseline, Plan(Household(groceries: -4300)).PlanHash);
         Assert.NotEqual(baseline, Plan(Household(allocation: 30_100)).PlanHash);
         Assert.NotEqual(baseline, Plan(Household(), replaceAllocations: true).PlanHash);
+    }
+
+    /// <summary>SPEC 4.12: a planned row names its payee by an existing payee's id, found through any of its names, or as new by name.</summary>
+    [Fact]
+    public void A_source_payee_is_planned_as_the_payee_one_of_whose_names_it_is_or_as_new_and_the_plan_hash_covers_which()
+    {
+        var grocer = Guid.Parse("00000000-0000-0000-0000-0000000000c1");
+        var empty = Empty();
+        var withName = new ImportSnapshot
+        {
+            BudgetId = empty.BudgetId, Budget = empty.Budget, Tombstones = [],
+            PayeeNames = [new PayeeName { PayeeId = grocer, Name = "The Grocer", NormalisedName = "THE GROCER" }, new PayeeName { PayeeId = grocer, Name = "grocer", NormalisedName = "GROCER" }],
+        };
+
+        var plain = Plan(Household());
+        var named = Plan(Household(), snapshot: withName);
+
+        Assert.Equal(PayeeRef.New("Grocer"), Created(plain, "tx-groceries").Payee);
+        Assert.Equal(PayeeRef.Existing(grocer), Created(named, "tx-groceries").Payee);
+        Assert.Equal(PayeeRef.New("Employer"), Created(named, "tx-pay").Payee);
+        Assert.NotEqual(plain.PlanHash, named.PlanHash);
     }
 
     // ---------------------------------------------------------------- every shape

@@ -25,7 +25,7 @@ public sealed class BudgetRemoval(AppDbContext db, CurrentBudget current, ILogge
     public static readonly IReadOnlyList<Type> Deletes =
     [
         typeof(Transaction), typeof(ImportTombstone), typeof(Reconciliation), typeof(Valuation), typeof(LoanRate),
-        typeof(LoanTerms), typeof(ScheduledItem), typeof(Allocation), typeof(Need), typeof(Payee), typeof(Account),
+        typeof(LoanTerms), typeof(ScheduledItem), typeof(Allocation), typeof(Need), typeof(PayeeName), typeof(Payee), typeof(Account),
         typeof(Category), typeof(CategoryGroup),
     ];
 
@@ -51,6 +51,7 @@ public sealed class BudgetRemoval(AppDbContext db, CurrentBudget current, ILogge
             await db.Set<ScheduledItem>().ExecuteDeleteAsync(ct);
             await db.Set<Allocation>().ExecuteDeleteAsync(ct);
             await db.Set<Need>().ExecuteDeleteAsync(ct);
+            await db.Set<PayeeName>().ExecuteDeleteAsync(ct);
             await db.Set<Payee>().ExecuteDeleteAsync(ct);
             await db.Set<Account>().ExecuteDeleteAsync(ct);
             await db.Set<Category>().Where(c => c.ParentId != null).ExecuteDeleteAsync(ct);

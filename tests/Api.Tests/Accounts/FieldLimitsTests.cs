@@ -57,7 +57,8 @@ public class FieldLimitsTests(TestHost host) : IClassFixture<TestHost>
             Assert.Equal(FieldLimits.Name, Max<Category>(nameof(Category.Name)));
             Assert.Equal(FieldLimits.Name, Max<CategoryGroup>(nameof(CategoryGroup.Name)));
             Assert.Equal(FieldLimits.Name, Max<Payee>(nameof(Payee.Name)));
-            Assert.Equal(FieldLimits.Name, Max<Payee>(nameof(Payee.NormalisedName)));
+            Assert.Equal(FieldLimits.Name, Max<PayeeName>(nameof(PayeeName.Name)));
+            Assert.Equal(FieldLimits.Name, Max<PayeeName>(nameof(PayeeName.NormalisedName)));
             Assert.Equal(FieldLimits.Memo, Max<Transaction>(nameof(Transaction.Memo)));
             Assert.Equal(FieldLimits.ImportId, Max<Transaction>(nameof(Transaction.ImportId)));
             Assert.Equal(FieldLimits.ImportId, Max<ImportTombstone>(nameof(ImportTombstone.ImportId)));

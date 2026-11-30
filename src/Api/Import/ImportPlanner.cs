@@ -130,7 +130,7 @@ public static class ImportPlanner
         private ILookup<Guid, Transaction> _linesOf = null!;
         private ILookup<Guid, Transaction> _byPair = null!;
         private readonly HashSet<string> _tombs = new(StringComparer.Ordinal);
-        private Dictionary<Guid, string> _payeeNames = null!;
+        private Dictionary<string, Guid> _payeeByName = null!;
         private readonly HashSet<Guid> _claimed = [];
 
         public ImportPlan Plan()
@@ -349,7 +349,7 @@ public static class ImportPlanner
             _linesOf = _b.Transactions.Where(t => t.SplitParentId is not null).ToLookup(t => t.SplitParentId!.Value);
             _byPair = _b.Transactions.Where(t => t.SplitParentId is null && t.TransferPairId is not null).ToLookup(t => t.TransferPairId!.Value);
             foreach (var t in s.Tombstones) _tombs.Add(KeyOf(AccountRef.Existing(t.AccountId), t.ImportId));
-            _payeeNames = s.Payees.ToDictionary(p => p.Id, p => p.Name);
+            _payeeByName = s.PayeeNames.ToDictionary(n => n.NormalisedName, n => n.PayeeId, StringComparer.Ordinal);
             // Shapes are judged as if an account closed here were open: what a closed account may take is decided only when
             // landing (new and changed rows skipped, unchanged ones left), never by degrading what the source has.
             foreach (var a in _b.Accounts) _shapeAccounts[a.Id] = ShapeAccount.From(a) with { IsClosed = false };
@@ -363,7 +363,7 @@ public static class ImportPlanner
 
         private bool Untouched(Transaction row) =>
             row.ImportHash is not null
-            && ImportHashing.Compute(row, row.PayeeId is Guid p ? _payeeNames.GetValueOrDefault(p) : null, LinesOf(row)) == row.ImportHash;
+            && ImportHashing.Compute(row, LinesOf(row)) == row.ImportHash;
 
         private static bool IsReconciled(Transaction row) => row.State == TransactionState.Reconciled;
 
@@ -991,8 +991,17 @@ public static class ImportPlanner
 
         // ---------------------------------------------------------------- transactions: what to write
 
-        private static PlannedRow PlainRow(Want w) => new(
-            w.SourceId, w.A.Ref, w.ImportId, w.Date, w.Amount, w.Payee, w.Cat, w.Income, w.Memo, w.State, w.NeedsApproval,
+        /// <summary>
+        /// A source payee name as the plan names it (SPEC 4.12): the payee here that answers to it, by id, or a new payee
+        /// with that name. Only the names in the snapshot are read, so the plan hash changes if they do.
+        /// </summary>
+        private PayeeRef? PayeeRefOf(string? name) =>
+            name is null ? null
+            : _payeeByName.TryGetValue(Payee.Normalise(name), out var id) ? PayeeRef.Existing(id)
+            : PayeeRef.New(name);
+
+        private PlannedRow PlainRow(Want w) => new(
+            w.SourceId, w.A.Ref, w.ImportId, w.Date, w.Amount, PayeeRefOf(w.Payee), w.Cat, w.Income, w.Memo, w.State, w.NeedsApproval,
             w.Lines, null, w.StartingBalance);
 
         private static PlannedRow TransferRow(Want main)
@@ -1225,8 +1234,6 @@ public static class ImportPlanner
             Update(exMain, TransferRow(main), null, false, Held(exMain, exOther), w);
         }
 
-        private string Norm(string? payee) => Payee.Normalise(payee ?? "");
-
         private Guid? CatId(CategoryRef? r) => r is null ? null : MemOf(r);
 
         private List<string> DiffPlain(Transaction ex, Want w)
@@ -1234,7 +1241,8 @@ public static class ImportPlanner
             var diff = new List<string>();
             if (ex.Date != w.Date) diff.Add("date");
             if (ex.AmountCents != w.Amount) diff.Add("amount");
-            if (Norm(ex.PayeeId is Guid p ? _payeeNames.GetValueOrDefault(p) : null) != Norm(w.Payee)) diff.Add("payee");
+            // A new payee is never the row's payee; an existing one is compared by id, so a rename or merge is no difference.
+            if (PayeeRefOf(w.Payee) is var payee && (payee is null ? ex.PayeeId is not null : payee.Id is null || payee.Id != ex.PayeeId)) diff.Add("payee");
             if (ex.CategoryId != CatId(w.Cat)) diff.Add("category");
             if (ex.IsIncome != w.Income) diff.Add("income");
             if (ex.Memo != w.Memo) diff.Add("memo");

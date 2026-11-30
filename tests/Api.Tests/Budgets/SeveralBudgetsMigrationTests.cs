@@ -25,7 +25,7 @@ public class SeveralBudgetsMigrationTests
     private static readonly string[] BudgetDataTables =
     [
         "Accounts", "LoanTerms", "LoanRates", "Valuations", "Reconciliations", "CategoryGroups", "Categories",
-        "Allocations", "Needs", "Payees", "ScheduledItems", "Transactions", "ImportTombstones",
+        "Allocations", "Needs", "Payees", "PayeeNames", "ScheduledItems", "Transactions", "ImportTombstones",
     ];
 
     private sealed class ThrowawayDatabase : IAsyncDisposable
@@ -149,6 +149,18 @@ public class SeveralBudgetsMigrationTests
         var access = (await db.QueryAsync($"""SELECT "UserId" FROM "BudgetAccess" WHERE "BudgetId" = '{budgetId}' """)).Select(r => (Guid)r[0]!).ToHashSet();
         Assert.Equal(new HashSet<Guid> { member, disabled }, access);
         Assert.Empty(await db.QueryAsync("""SELECT 1 FROM "Settings" WHERE "Key" = 'week_count_weekday' """));
+
+        // ManagingPayees (docs/SPEC.md 4.12): the payee has exactly one name row, its own, and is found by it.
+        var names = await db.QueryAsync($"""SELECT "PayeeId", "Name", "NormalisedName", "BudgetId" FROM "PayeeNames" WHERE "PayeeId" = '{payee}' """);
+        var name = Assert.Single(names);
+        Assert.Equal((payee, "Corner Shop", "CORNER SHOP", budgetId), ((Guid)name[0]!, (string)name[1]!, (string)name[2]!, (Guid)name[3]!));
+        var found = await db.QueryAsync("""
+            SELECT p."Id" FROM "Payees" p JOIN "PayeeNames" n ON n."PayeeId" = p."Id" WHERE n."NormalisedName" = 'CORNER SHOP'
+            """);
+        Assert.Equal(payee, (Guid)Assert.Single(found)[0]!);
+        Assert.Empty(await db.QueryAsync("""
+            SELECT 1 FROM information_schema.columns WHERE table_name = 'Payees' AND column_name = 'NormalisedName'
+            """));
         await AssertBudgetIdRequiredWithForeignKeyAndIndexAsync(db);
     }
 
