@@ -51,9 +51,29 @@ function underfundedButton() {
 }
 function fundUnderfunded() {
   let left = Math.max(0, state.unallocated), n = 0, moved = 0;
+  if (left && shortfalls().length) remember('funding the underfunded categories');
   for (const { l, short } of shortfalls()) { if (!left) break; const give = Math.min(short, left); l.allocated += give; l.available += give; left -= give; moved += give; n++; }
   state.unallocated -= moved;
   toast(moved ? `Allocated ${fmt(moved)} across ${n} ${n === 1 ? 'category' : 'categories'}` : 'Nothing left in Unallocated to give');
+}
+/* Undo and redo for allocations: the last 5 changes, each with the words for what it did. */
+const undoStack = [], redoStack = [], KEEP = 5;
+const UICON = {
+  undo: '<svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true"><path d="M5.5 3 2.5 6l3 3M2.5 6h6.5a3.5 3.5 0 0 1 0 7H6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+  redo: '<svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true"><path d="M10.5 3l3 3-3 3M13.5 6H7a3.5 3.5 0 0 0 0 7h3" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+};
+const snapAlloc = () => ({ u: state.unallocated, a: allItems().flatMap(leaves).map(l => [l.id, l.allocated, l.available]) });
+function remember(label) { undoStack.push({ label, st: snapAlloc() }); if (undoStack.length > KEEP) undoStack.shift(); redoStack.length = 0; }
+function restore(from, to, word) {
+  if (!from.length || state.editing) return;
+  const step = from.pop(); to.push({ label: step.label, st: snapAlloc() });
+  state.unallocated = step.st.u; step.st.a.forEach(([id, al, av]) => { const l = find(id); if (l) { l.allocated = al; l.available = av; } });
+  toast((word === 'Undo' ? 'Undone: ' : 'Redone: ') + step.label);
+}
+const stepTitle = (word, stack, keys) => state.editing ? 'Finish the amount first' : stack.length ? `${word} ${esc(stack[stack.length - 1].label)} (${keys})` : `Nothing to ${word.toLowerCase()}`;
+function undoButtons() {
+  return `<span class="undo-pair"><button class="btn ghost ic" data-act="undo" ${undoStack.length && !state.editing ? '' : 'disabled'} title="${stepTitle('Undo', undoStack, 'Ctrl+Z')}">${UICON.undo}Undo</button>
+      <button class="btn ghost ic" data-act="redo" ${redoStack.length && !state.editing ? '' : 'disabled'} title="${stepTitle('Redo', redoStack, 'Ctrl+Y')}">${UICON.redo}Redo</button></span>`;
 }
 function headline() {
   const u = state.unallocated, cls = u === 0 ? 'zero' : u < 0 ? 'negv' : 'pos';
@@ -65,6 +85,7 @@ function headline() {
     ${next ? `<div class="fact hide-s"><span>Next pay</span><b>${fmt(next.amount, true)}</b><span>${esc(next.who)}, ${day(iso(next.next))}</span></div>`
       : `<div class="fact"><span>Next pay</span><b>None set</b><a href="budget-settings.html#pay">Set up pay</a></div>`}
     <div class="controls">
+      ${undoButtons()}
       ${segHtml('dir', DIRS, dir)}
       ${segHtml('scale', [['week', 'Week'], ['fortnight', 'Fortnight'], ['month', 'Month'], ['year', 'Year']], state.scale)}
       <span class="seg mode" role="group" aria-label="mode">
@@ -102,6 +123,7 @@ function commit(input) {
   state.editing = null;
   if (v === null) return toast('Could not read that amount');
   const delta = v - it.allocated; if (!delta) return;
+  remember(`${it.name} ${delta > 0 ? 'given ' + fmt(delta) : 'reduced by ' + fmt(-delta)}`);
   it.allocated = v; it.available += delta; state.unallocated -= delta;
   toast(`${it.name}: ${delta > 0 ? 'added ' + fmt(delta) : 'took back ' + fmt(-delta)}, now ${fmt(v)}`);
 }
@@ -127,6 +149,7 @@ function fundBox(it) {
 function fundSet(id, to) {
   const it = find(id), delta = to - it.allocated; if (!delta) return;
   if (delta > state.unallocated) return toast(`Only ${fmt(Math.max(0, state.unallocated))} is unallocated`);
+  remember(`${it.name} ${delta > 0 ? 'given ' + fmt(delta) : 'reduced by ' + fmt(-delta)}`);
   it.allocated = to; it.available += delta; state.unallocated -= delta;
   toast(`${it.name}: ${delta > 0 ? 'added ' + fmt(delta) : 'took back ' + fmt(-delta)}, now ${fmt(to)}`);
 }
@@ -287,6 +310,8 @@ document.addEventListener('click', e => {
   else if (d.twist) state.open[d.twist] = !state.open[d.twist];
   else if (d.gtwist) toggleGroup(d.gtwist);   /* the selection and every figure stay as they are */
   else if (d.act === 'fund') fundUnderfunded();
+  else if (d.act === 'undo') restore(undoStack, redoStack, 'Undo');
+  else if (d.act === 'redo') restore(redoStack, undoStack, 'Redo');
   else if (d.act) return toast('Not built in the mock-up');
   else if (d.sel) state.sel = d.sel;
   save(); render();
@@ -298,6 +323,10 @@ document.addEventListener('keydown', e => {
     return;
   }
   if (e.key === 'Enter' && e.target.matches('tr[data-sel]')) { state.sel = e.target.dataset.sel; render(); }
+  /* Undo keys: never while typing in a field, where the browser's own text undo applies. */
+  const z = (e.ctrlKey || e.metaKey) && !e.repeat && !e.target.matches('input:not([type=checkbox]), textarea, select') ? e.key.toLowerCase() : '';
+  if (z === 'z' && !e.shiftKey) { e.preventDefault(); restore(undoStack, redoStack, 'Undo'); render(); }
+  else if (z === 'y' || (z === 'z' && e.shiftKey)) { e.preventDefault(); restore(redoStack, undoStack, 'Redo'); render(); }
 });
 document.addEventListener('focusout', e => { if (e.target.matches('input.alloc') && state.editing) { commit(e.target); setTimeout(render, 0); } });
 render();
