@@ -4,7 +4,9 @@ using Budgeting.Api.Accounts;
 using Budgeting.Api.Auth;
 using Budgeting.Api.Import.Ynab;
 using Budgeting.Api.Infrastructure;
+using Budgeting.Api.Logging;
 using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Http.HttpResults;
 using Microsoft.EntityFrameworkCore;
 
 namespace Budgeting.Api.Import;
@@ -83,13 +85,36 @@ public sealed class ImportFeature : IFeature
     }
 
     private static Task<IResult> PlansAsync(HttpContext http) =>
-        HandleAsync(http, locked: false, async (service, request, ct) => Results.Ok(await service.PlansAsync(request, ct)));
+        HandleAsync(http, locked: false, async (service, request, ct) =>
+        {
+            var plans = await service.PlansAsync(request, ct);
+            AppEvents.ImportPlansListed(Events(http), plans.Count, AuthPrincipal.UserId(http.User));
+            return Results.Ok(plans);
+        });
 
     private static Task<IResult> PreviewAsync(HttpContext http) =>
-        HandleAsync(http, locked: true, async (service, request, ct) => Results.Ok(await service.PreviewAsync(request, ct)));
+        HandleAsync(http, locked: true, async (service, request, ct) =>
+        {
+            var report = await service.PreviewAsync(request, ct);
+            var c = report.Counts;
+            AppEvents.ImportPreviewed(Events(http), c.Accounts.Created, c.Categories.Created, c.Transactions.Created, c.Transactions.Updated,
+                c.Transactions.Deleted, AuthPrincipal.UserId(http.User));
+            return Results.Ok(report);
+        });
 
     private static Task<IResult> ApplyAsync(HttpContext http) =>
-        HandleAsync(http, locked: true, (service, request, ct) => service.ApplyAsync(request, ct));
+        HandleAsync(http, locked: true, async (service, request, ct) =>
+        {
+            var result = await service.ApplyAsync(request, ct);
+            var by = AuthPrincipal.UserId(http.User);
+            if (result is Ok<ImportReport> { Value.Counts: var c })
+                AppEvents.ImportApplied(Events(http), c.Accounts.Created, c.Categories.Created, c.Transactions.Created, c.Transactions.Updated, c.Transactions.Deleted, by);
+            else if (result is ProblemHttpResult problem)
+                AppEvents.ImportRefused(Events(http), problem.StatusCode, (problem.ProblemDetails.Extensions.TryGetValue("code", out var code) ? code?.ToString() : null), by);
+            return result;
+        });
+
+    private static ILogger Events(HttpContext http) => AppEvents.Logger(http, AppEvents.ImportCategory);
 
     /// <summary>
     /// Every exception is caught here and only its type is logged, so nothing unhandled reaches the host's logger and no
@@ -98,7 +123,7 @@ public sealed class ImportFeature : IFeature
     private static async Task<IResult> HandleAsync(HttpContext http, bool locked, Func<YnabImportService, ImportRequest, CancellationToken, Task<IResult>> work)
     {
         var services = http.RequestServices;
-        var logger = services.GetRequiredService<ILoggerFactory>().CreateLogger("Budgeting.Api.Import");
+        var logger = services.GetRequiredService<ILoggerFactory>().CreateLogger(AppEvents.ImportCategory);
         var gate = services.GetRequiredService<ImportLock>();
         var entered = false;
         try
@@ -106,13 +131,18 @@ public sealed class ImportFeature : IFeature
             var request = await ReadBodyAsync(http);
             if (locked)
             {
-                if (!gate.TryEnter()) return Problem(StatusCodes.Status409Conflict, "Not allowed", Busy, BusyCode);
+                if (!gate.TryEnter())
+                {
+                    AppEvents.ImportRefused(logger, StatusCodes.Status409Conflict, BusyCode, AuthPrincipal.UserId(http.User));
+                    return Problem(StatusCodes.Status409Conflict, "Not allowed", Busy, BusyCode);
+                }
                 entered = true;
             }
             return await work(services.GetRequiredService<YnabImportService>(), request, http.RequestAborted);
         }
         catch (ApiProblem problem)
         {
+            AppEvents.ImportRefused(logger, problem.Status, problem.Code, AuthPrincipal.UserId(http.User));
             return problem.Code is null
                 ? Problem(problem.Status, problem.Title, problem.Message)
                 : Results.Problem(title: problem.Title, detail: problem.Message, statusCode: problem.Status,
@@ -120,6 +150,7 @@ public sealed class ImportFeature : IFeature
         }
         catch (ImportStoppedException stopped)
         {
+            AppEvents.ImportStopped(logger, "import-stopped", AuthPrincipal.UserId(http.User));
             return Results.Problem(title: "Not allowed", detail: stopped.Message, statusCode: StatusCodes.Status409Conflict,
                 extensions: new Dictionary<string, object?> { ["code"] = "import-stopped" });
         }

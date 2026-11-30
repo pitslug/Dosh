@@ -229,6 +229,7 @@ public sealed class ImportApp : IDisposable
                 l.SetMinimumLevel(LogLevel.Trace);
                 l.AddProvider(Logs);
                 l.AddFilter<LogCapture>(null, LogLevel.Trace);
+                l.AddProvider(Records);
             });
             b.ConfigureServices(s =>
             {
@@ -242,6 +243,9 @@ public sealed class ImportApp : IDisposable
 
     public StubYnab Stub { get; } = new();
     internal LogCapture Logs { get; } = new();
+
+    /// <summary>The same log calls under the app's own level rules, with their structured values.</summary>
+    internal Logging.RecordingLogs Records { get; } = new();
     internal RaceBeforeLoad BeforeLoad { get; } = new();
     internal RaceBeforeTransaction BeforeTransaction { get; } = new();
     internal ThrowAtSave Thrower { get; } = new();

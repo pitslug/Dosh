@@ -149,13 +149,26 @@ public static class DatabaseSetup
 
     /// <summary>
     /// Applies migrations on Postgres. On sqlite, or before the first migration exists, creates the schema
-    /// from the model.
+    /// from the model. Returns what the start-up summary says about the database.
     /// </summary>
-    public static async Task InitialiseAsync(IServiceProvider services)
+    public static async Task<DatabaseReady> InitialiseAsync(IServiceProvider services)
     {
         await using var scope = services.CreateAsyncScope();
         var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
-        if (db.Database.IsSqlite() || !db.Database.GetMigrations().Any()) await db.Database.EnsureCreatedAsync();
-        else await db.Database.MigrateAsync();
+        var description = Logging.StartupSummary.DescribeDatabase(db.Database.GetDbConnection());
+        if (db.Database.IsSqlite() || !db.Database.GetMigrations().Any())
+        {
+            await db.Database.EnsureCreatedAsync();
+            return new DatabaseReady(description, 0, db.Database.GetMigrations().LastOrDefault());
+        }
+        var pending = (await db.Database.GetPendingMigrationsAsync()).Count();
+        await db.Database.MigrateAsync();
+        return new DatabaseReady(description, pending, (await db.Database.GetAppliedMigrationsAsync()).LastOrDefault());
     }
 }
+
+/// <summary>
+/// The database as the start-up summary describes it: provider and where (never a user or password), how many migrations
+/// this start applied, and the latest one in the schema (on sqlite, the latest the model has; the schema is built from it).
+/// </summary>
+public sealed record DatabaseReady(IReadOnlyDictionary<string, object?> Description, int MigrationsApplied, string? LatestMigration);

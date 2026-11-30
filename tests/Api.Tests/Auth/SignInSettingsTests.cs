@@ -125,7 +125,7 @@ public class SignInSettingsTests
         await Put(admin, new { currentPassword = AdminPassword, oidc = new { issuer = StubProvider.Issuer, clientId = StubProvider.ClientId, clientSecret = secret, label = "Label value 55" } });
 
         var line = Assert.Single(app.Logs.Lines, l => l.Contains("Sign-in settings changed"));
-        Assert.Contains(AdminUsername, line);
+        Assert.DoesNotContain(AdminUsername, app.Logs.All); // the acting admin is named by id only
         Assert.Contains("clientSecret", line);
         Assert.DoesNotContain(secret, app.Logs.All);
         Assert.DoesNotContain("Label value 55", line);

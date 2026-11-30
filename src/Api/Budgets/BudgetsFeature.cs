@@ -1,6 +1,7 @@
 using Budgeting.Api.Auth;
 using Budgeting.Api.Data;
 using Budgeting.Api.Infrastructure;
+using Budgeting.Api.Logging;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.ModelBinding;
 using Microsoft.EntityFrameworkCore;
@@ -55,7 +56,7 @@ public sealed class BudgetsFeature : IFeature
         return visible.OrderBy(b => b.Name, StringComparer.OrdinalIgnoreCase).ThenBy(b => b.Id).Select(BudgetView.From).ToList();
     }
 
-    private static async Task<IResult> CreateAsync(BudgetNameRequest body, AppDbContext db, TimeProvider time, CancellationToken ct)
+    private static async Task<IResult> CreateAsync(BudgetNameRequest body, HttpContext http, AppDbContext db, TimeProvider time, CancellationToken ct)
     {
         if (Budget.ValidateName(body.Name) is { } error) return BadName(error);
         var budget = Budget.Create(body.Name!, time.GetUtcNow());
@@ -69,6 +70,7 @@ public sealed class BudgetsFeature : IFeature
         {
             return NameTaken(); // created by a concurrent request between the check and the insert
         }
+        AppEvents.BudgetCreated(AppEvents.Logger(http, AppEvents.BudgetsCategory), budget.Id, AuthPrincipal.UserId(http.User));
         return Results.Created($"/api/budgets/{budget.Id}", BudgetView.From(budget));
     }
 
@@ -114,7 +116,7 @@ public sealed class BudgetsFeature : IFeature
         if (!await removal.DeleteAsync(id, ct))
             return AuthEndpoints.Problem(StatusCodes.Status409Conflict, "Not deleted",
                 "The budget could not be deleted because something changed at the same time. Nothing was removed; try again.");
-        logger.LogInformation("Budget {BudgetId} was deleted by user {UserId}.", id, AuthPrincipal.UserId(http.User));
+        AppEvents.BudgetDeleted(logger, id, AuthPrincipal.UserId(http.User));
         return Results.NoContent();
     }
 
@@ -148,6 +150,10 @@ public sealed class BudgetsFeature : IFeature
             // A budget was deleted, or another change to this person's budgets was saved, in the same instant.
             return TryAgain();
         }
+        var logger = AppEvents.Logger(http, AppEvents.PeopleCategory);
+        var by = AuthPrincipal.UserId(http.User);
+        foreach (var budgetId in adding) AppEvents.BudgetGiven(logger, id, budgetId, by);
+        foreach (var removed in current.Where(a => !wanted.Contains(a.BudgetId))) AppEvents.BudgetTaken(logger, id, removed.BudgetId, by);
         return Results.Ok(UserEndpoints.UserResponse.From(user, settings.Current, wanted.Order().ToList()));
     }
 
