@@ -1374,6 +1374,12 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
       return wait(undefined);
     },
     logout: () => { setSignedIn(false); return wait(undefined); },
+    // 204, as the server answers, and the fixture session is signed out (SPEC 4.1d).
+    logoutEverywhere: () => {
+      if (!signedIn) return fail(401, 'Sign in first.');
+      setSignedIn(false);
+      return wait(undefined);
+    },
     getMe: () => {
       const u = users.find((x) => x.id === currentUserId);
       if (!signedIn || !u) return fail(401, 'Sign in first.');

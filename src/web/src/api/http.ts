@@ -178,6 +178,7 @@ export function createHttpApi(options: HttpOptions = {}): Api {
     login: (body) => request('POST', '/auth/login', body, false),
     // An already-ended session answers 401: the caller treats that as signed out rather than being sent to sign in.
     logout: () => request('POST', '/auth/logout', undefined, false),
+    logoutEverywhere: () => request('POST', '/auth/logout/everywhere', undefined, false),
     getMe: () => request('GET', '/auth/me', undefined, false),
     oidcStartUrl: (returnUrl) => '/api/auth/oidc/start' + qs({ returnUrl }),
     listUsers: () => get('/users'),
