@@ -205,7 +205,7 @@ A bill is: payee, amount, recurrence, next due date, category.
 From a bill the app derives:
 
 1. **The set-aside.** Amount still needed divided by months remaining until due, so a six-monthly bill is fully funded on time. The first cycle catches up from whatever is already available; after that the set-aside is steady.
-2. **An expected transaction.** Matched to the real transaction when it is entered or imported. Flag it if the amount differs or it does not arrive.
+2. **An expected transaction.** Matched to the real transaction when it is entered or imported (rules below). Flag it if the amount differs or it does not arrive.
 
 Refinement accepted by the owner, 29 November 2026: "divided by months remaining" only works for bills on a cycle longer than a month. The rule for any month should be:
 
@@ -213,6 +213,15 @@ Refinement accepted by the owner, 29 November 2026: "divided by months remaining
 - Bills on a longer cycle: (amount less what is already available) divided by the number of months up to and including the due month.
 
 Example the owner gave: a streaming subscription on the 14th of every month for a fixed amount, and council rates every six months for a larger amount, with the app working out the monthly set-aside so the money is there in time.
+
+Each occurrence is paid on its own (owner, 1 December 2026; `docs/SPEC.md` 4.15). An occurrence is paid only when a real transaction is linked to it; paying a later one never pays an earlier one, so a missed bill stays owed until it is settled. Nothing before a bill's start date is owed. The owner's decisions:
+
+- A transaction is matched to a bill or pay automatically only if its amount is between half and double the expected amount, both ends included. Linking by hand takes any amount, and a link settles the whole occurrence whatever the amount.
+- A payment with no unpaid occurrence near its date settles the oldest unpaid one; a pay does not, because a missed pay is not owed.
+- Gaps the old rule hid are allowed to show as overdue after the upgrade, with no change to stored data. A false one is cleared by linking its payment by hand or moving the bill's start date past it.
+- A payment up to 10 days before a bill's new first date may settle it, except for a loan, whose next-due date the owner types is always unpaid.
+- A pay with no account is matched only on cash accounts.
+- A genuinely skipped occurrence is dismissed by moving the start date past it; there is no skip record.
 
 ### 6.3 Pay
 

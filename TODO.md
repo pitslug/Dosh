@@ -19,13 +19,11 @@ Open items found during the build that were not fixed in the slice that found th
 - Database atomicity of an ingest batch relies on a single `SaveChanges` and has no failure-injection test. `tests/Api.Tests/Ingest`.
 - Deployment note: if the app ever listens on a Unix socket, the forwarded-headers middleware trusts the first hop; only safe behind a proxy that appends the client address. `src/Api/Auth/ForwardedHeadersSetup.cs`.
 - Payment category groups are found by name; renaming "Credit card payments" makes the next card create a duplicate group. Mark them with a system kind. `src/Api/Categories/CategoryRules.cs:72`.
-- Creating a bill does not link transactions that already exist; offer to link recent matching ones. `src/Api/Scheduled`.
-- Occurrence matching ignores amounts, so two bills in one category can be linked the wrong way round. `src/Api/Scheduled/OccurrenceMatcher.cs`.
-- A pay is matched to income by a plain substring of its name, so a pay called "Pay" also matches a "PayPal" refund; a pay with no account matches income on any account. `src/Api/Scheduled/OccurrenceMatcher.cs:85`.
+- Creating a bill, or moving its start date back, does not link transactions that already exist and are unlinked (a re-fit re-matches only the rows it released, `docs/SPEC.md` 4.15); offer to link recent matching ones. `src/Api/Scheduled`.
 - Fund underfunded on a past month uses that month's Unallocated, which can push later months negative; two requests at once can both spend the same Unallocated. `src/Api/Budget/BudgetService.cs:49`.
-- Matching issues queries per row, so a large import is slow. Batch them. `src/Api/Scheduled/OccurrenceMatcher.cs`, `src/Api/Ingest/IngestFeature.cs`.
-- Funded ahead uses paid-through as at the end of the current month, not today, so payments dated later this month count as made. `src/Api/Budget/BudgetComputation.cs:57`.
-- No database unique index on (scheduled item, occurrence date), so two concurrent requests could both settle one occurrence. `src/Api/Scheduled`.
+- Matching issues queries per row, so a large import is slow. Batch them (a re-fit adds one match per released row). `src/Api/Scheduled/OccurrenceMatcher.cs`, `src/Api/Ingest/IngestFeature.cs`.
+- Bills and pay, left out of the per-occurrence change on purpose (`docs/SPEC.md` 4.15): an amount per occurrence; one payment settling several occurrences; a skip record for an occurrence that will never be paid (today: move the start date past it); an "amount varies" switch that lets a bill match any amount automatically. `src/Api/Scheduled`.
+- No database unique index on (scheduled item, occurrence date), so two concurrent requests could both settle one occurrence (settled sets count it once). A plain unique index would break a swap of links inside one save (a re-fit, an undo); it needs a deferred check or another guard. `src/Api/Scheduled`.
 - An empty budget reports "Funded ahead 104 weeks" (the cap); show a dash when no category has a need. `src/web`, `src/Engine/Needs/FundedAhead.cs`.
 - The Fund underfunded button's accessible name is its tooltip text, not its label. `src/web/src/pages/budget`.
 - No endpoint deletes a category group, and none lists transactions needing a category across accounts (the client reads every register). `src/Api/Categories`, `src/Api/Transactions`.
@@ -35,7 +33,6 @@ Open items found during the build that were not fixed in the slice that found th
 - GitHub Actions warns that the actions used target Node 20; move to their newer major versions. `.github/workflows/ci.yml`.
 - `vite build` refuses to bundle fixtures; say so in `docs/DEPLOY.md` or a web README.
 - Balancing rows on card and loan accounts created before `IsBalancing` existed are not marked, and uncategorised cleared rows from before the category rule can still be reconciled. Backfill by memo and account kind. `src/Api/Accounts/Reconciler.cs`.
-- Paid-through is the latest settled occurrence, so once a later occurrence is paid an earlier unpaid one is forgotten. Track settled occurrences individually. `src/Api/Scheduled/Settlements.cs`.
 - A line item funds by its own priority; a parent category has none. Decide whether a parent should set a default for its items. **owner**
 - With the provider returning to the app by GET, the one-time code and state appear in reverse-proxy access logs; a code left unredeemed by a failed link stays valid for minutes. Consider form post with a SameSite=None correlation path for link mode. `src/Api/Auth/OidcSetup.cs:56`.
 - Discovery and key-set fetches made by the OIDC handler have only the framework's 10 MB cap, not the 64 KB cap the test call uses. `src/Api/Auth/OutboundHttp.cs`.
@@ -49,8 +46,7 @@ Open items found during the build that were not fixed in the slice that found th
 - Reopening a closed loan switches its repayment bill on even if the owner had switched it off before closing. `src/Api/Accounts/AccountService.cs`.
 - Loan payment categories created before 30 November 2026 stay Important; only new ones start Critical.
 - The web fixtures do not create a loan's repayment bill, so `npm run dev:fixtures` differs from the server there. `src/web/src/api/fixtures/index.ts`.
-- When a bill's schedule or start date moves, payments are not matched again to the new occurrences: one that was unlinked, or one whose link is now before the start date and so counts for nothing, leaves the moved occurrence showing unpaid, and editing the payment keeps the old link. Re-run the matcher over both kinds. `src/Api/Scheduled/ScheduledRules.cs`, `src/Api/Scheduled/OccurrenceMatcher.cs`.
-- Switching any bill back on (need window, Active) counts every occurrence since it was last paid as owed. A loan reopened does not, since its start moves to today; give a bill switched back on by hand the same choice. `src/Api/Scheduled/ScheduledItemService.cs`.
+- Switching any bill back on (need window, Active) counts every unpaid occurrence since its start date as owed. A loan reopened does not, since its start moves to today; today the owner dismisses them by moving the start date. Give a bill switched back on by hand the same choice. `src/Api/Scheduled/ScheduledItemService.cs`.
 - A loan's `nextDue` is stored once and also sent back by the account window on every save, so the server has to work out whether it was really changed. Send it only when the owner edits it, or keep it only on the bill. `src/Api/Accounts/AccountService.cs`, `src/web/src/shell/AccountDialog.tsx`.
 - The need window's loan warning does not work out whether a different schedule's yearly total still covers the repayments; it asks for a check. `src/web/src/budget/logic.ts`.
 - `ScheduledItem.StartDate` means both where the schedule begins and the date nothing is owed before, and a loan's schedule is held twice (`LoanTerms.NextDue` and its bill). Three reviews each found a path where that bit. Keep an owed-from date apart from the schedule start, and let the bill be the only holder of a loan's schedule. `src/Api/Scheduled`, `src/Api/Accounts/LoanTerms.cs`.
@@ -71,7 +67,6 @@ Open items found during the build that were not fixed in the slice that found th
 - A YNAB category id that transactions use but the export does not list ("Removed category 1") is not offered as a payment category. `src/Api/Import/ImportPlanner.cs`.
 - No supported Postgres version is written down; the migrations use `gen_random_uuid()`, which needs 13 or later (CI runs 17). Say so in the deployment notes.
 - Payees: no test covers keyboard row navigation in the table, and Delete is hidden from the cached transaction count rather than left to the server. `src/web/src/pages/budgetSettings/Payees.tsx`.
-- The Runway's first cell uses needs as at the month's last day, while the coming-up strip and `nextDue` use paid-through now, so a payment dated after this month and linked to an earlier occurrence shows as overdue in the Runway but not in the strip. `src/Api/Budget/BudgetComputation.cs`.
 - Register: a single-category row on a hidden category opens with an empty Category box and is refused before saving, because hidden categories are not offered (split lines show theirs as "Name (hidden)"). Do the same for the row. `src/web/src/pages/account/EntryRow.tsx`, `src/web/src/register/entry.ts`.
 - Register: with the running total hidden, an edit row's buttons sit in a column of their own past In (the header's eighth cell is hidden, the row's is not). Check the look with the owner. `mockups/assets/dosh.css`.
 - Fixtures ignore `transferAccountId` on `PATCH /transactions`, so a row turned into or out of a transfer (and a split turned into one) does nothing in fixtures mode. `src/web/src/api/fixtures/index.ts`.
