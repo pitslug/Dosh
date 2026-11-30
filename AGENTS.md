@@ -30,7 +30,13 @@ Copied from `docs/BRIEF.md` section 12. If the two differ, the brief wins and th
 - Budget data is read and written only inside one budget: every query is confined by the current-budget filter, which returns nothing when no budget is set, and every id taken from a request is loaded through that filter before it is used or stored. (An instance holds several budgets and people see only the ones an admin gave them, `docs/SPEC.md` 4.10.)
 - No minimal-API handler binds `budgetId`; budget-scoped code reads `CurrentBudget`, because binding runs before `BudgetAccessFilter`.
 - A budget someone may not see answers exactly as one that does not exist. (Otherwise a member could learn which budgets exist.)
-- Deleting a budget needs an admin, a fresh sign-in and the budget's name typed. It is the only operation that removes reconciled rows without an unlock, imported rows without tombstones, and accounts with history.
+- Deleting a budget needs an admin, a fresh sign-in and the budget's name typed. It is the only operation that removes reconciled rows without an unlock or accounts with history.
+- A row waiting for approval is always Uncleared: approving is clearing.
+- Fields only an importer may set (state, approval, a leg on a tracking account) are parameters of an internal method, never part of the ingest HTTP body.
+- An outside id used in a URL path must match a fixed shape and come from the provider's own listing. Amounts from outside are bounded before they are saved, because the engine's arithmetic is checked.
+- A writer that decides on an earlier read writes with the `Revision` it read; it never reloads a row and saves it.
+- The rules for what a transaction may be live in one pure function (`TransactionShape.Check`), used by every write path and by the import planner.
+- Ids the app generates never enter a hash that is compared across requests.
 - A token for another service that is pasted in for one job (the YNAB import) is never stored, logged, returned or put in a URL. (`docs/SPEC.md` 4.11.)
 - A bill's Needed for a month is worked out from where things stood when the month began: the carry-over and the occurrences settled by transactions dated before the month's first day. Nothing done during the month may change that month's figure. (`docs/SPEC.md` 2.2.)
 - A scheduled bill or pay has a stored start date; nothing before it is expected or owed. (Recurrence patterns run backwards without limit.)
@@ -61,7 +67,7 @@ Copied from `docs/BRIEF.md` section 12. If the two differ, the brief wins and th
 - A sign-in scheme that depends on configuration is registered inside `Configure<AuthenticationOptions>`, not at registration time; an unconfigured OIDC handler breaks every request.
 - A minimal-API handler taking only `HttpContext` and returning `Task<IResult>` must be cast to `Delegate` in `Map*`, or its result is dropped.
 - Problem-details bodies carry a per-request `traceId`; tests comparing two error bodies remove it first.
-- Every write operation in the API ends in exactly one `SaveChanges`, so related rows (transfer legs, split lines, tombstones, a whole ingest batch) land together. Rules throw `ApiProblem` before anything is saved.
+- Every write operation in the API ends in exactly one `SaveChanges`, so related rows (transfer legs, split lines, tombstones, a whole ingest batch) land together. Rules throw `ApiProblem` before anything is saved. The one exception is applying an import (`ImportWriter`), which may save more than once inside a single database transaction.
 - Test classes share one `TestHost` through `IClassFixture`, so the database is shared within a class: give each test its own accounts and names, and never assert global counts.
 - On sqlite, sort `DateTimeOffset` in memory, never in SQL.
 - Request bodies where a field may be cleared to null use `PatchBody<T>` and check `Has("field")`.

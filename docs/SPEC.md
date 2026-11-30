@@ -169,7 +169,7 @@ EF Core entities, one folder per feature under `src/Api`. Ids are `Guid`. Money 
 | Entity | Fields beyond Id |
 |---|---|
 | `User` | Username (unique, case-insensitive), DisplayName, PasswordHash?, OidcIssuer?, OidcSubject? (unique together), IsAdmin, IsDisabled, CreatedAt |
-| `Account` | Name, Group (`Cash, Credit, Loan, Tracking`), TrackingKind? (`Property, Super, Investment`), PaymentCategoryId?, IsClosed, SortOrder |
+| `Account` | Name, Group (`Cash, Credit, Loan, Tracking`), TrackingKind? (`Property, Super, Investment, Other`), PaymentCategoryId?, IsClosed, SortOrder |
 | `CategoryGroup` | Name, SortOrder |
 | `Category` | GroupId, ParentId? (a line item under a category; one level only), Name, Kind (`Normal, CardPayment, LoanPayment`), Priority (`Critical, Important, Flexible`), SortOrder, IsHidden |
 | `Payee` | Name (unique, case-insensitive), LastCategoryId? |
@@ -468,7 +468,7 @@ Fund underfunded takes leaf categories by priority, critical first, and within a
 These came out of implementing wave 1 and are part of the contract.
 
 - Create endpoints return 200 with the created object, except `POST /users` which returns 201. `DELETE /categories/{id}` returns 204. `PUT /settings` returns `{ weekCountWeekday }`.
-- `POST /accounts`: `openingCents` defaults to 0 and then no starting transaction is created; `asAt` is required. `loan` is required for a loan and rejected otherwise. A tracking account always gets a first valuation.
+- `POST /accounts`: `openingCents` defaults to 0 and then no starting transaction is created; `asAt` is required. `loan` is required for a loan created by hand and rejected for anything else; a loan made by an import (4.11) may have no terms until the owner enters them, and `PATCH` accepts adding them. A tracking account always gets a first valuation.
 - `PATCH /accounts/{id}`: `loan` replaces all the terms; `offsetAccountId: null` removes the offset; a changed `rateBasisPoints` adds a rate from `rateFrom` (default today). The reported `loan.rateBasisPoints` is today's rate.
 - Payment categories live in groups named "Credit card payments" and "Loan repayments", created on first use, and take the account's name.
 - **A loan's repayment bill** (owner, 30 November 2026). Adding a loan, or changing an account into one, creates a bill on the loan's payment category in the same save: amount `repaymentCents`, start date `nextDue`, schedule every week, every 2 weeks, or monthly on `nextDue`'s day; no account; named after the loan. The category is created `critical`. A bill may sit on a loan's payment category but never on a card's.
@@ -590,7 +590,7 @@ Owner, 30 November 2026: an instance can hold several budgets (an imported one, 
 **Tests required (API).** Each of these is a named test.
 
 - Isolation sweep, driven by a table of cases keyed by method and route. The test enumerates the budget-data endpoints from the endpoint data source and fails if any has no case. For a route with an id in its path, the case sends another budget's id and an unknown id and compares status and body with `traceId` and the id itself removed. For a list route, the case checks the other budget's rows are absent. For a route with neither, the case says so explicitly.
-- A request body naming another budget's row is refused the same way as an unknown id, on create and on edit, for every such field: `accountId`, `categoryId`, `payeeId`, `transferAccountId`, `loan.offsetAccountId`, `groupId`, `parentId`, split-line `categoryId`, bulk `ids` and `categoryId`, fund-underfunded `categoryIds`, `scheduledItemId` on a transaction link, a scheduled item's `categoryId` and `accountId`, and the ingest fields of 4.11 (`categoryId`, `transfer.accountId`, split-line `categoryId`).
+- A request body naming another budget's row is refused the same way as an unknown id, on create and on edit, for every such field: `accountId`, `categoryId`, `payeeId`, `transferAccountId`, `loan.offsetAccountId`, `groupId`, `parentId`, split-line `categoryId`, bulk `ids` and `categoryId`, fund-underfunded `categoryIds`, `scheduledItemId` on a transaction link, and a scheduled item's `categoryId` and `accountId`.
 - Two budgets with the same accounts and transactions give the same budget month figures as one alone; adding a transaction to one changes nothing in the other, including Unallocated, balances, payees, payee suggestions, expected rows and matching.
 - The same payee name, category name and `importId` can exist in two budgets.
 - A member with no row gets 404 on every budget route and an empty `GET /budgets`; with a row, 200; after the row is removed, 404 on the next request. An admin gets 200 with no row. The 404 body for "no access", "no such budget" and a malformed id are equal, on a route whose handler takes other ids too, with a body that would bind.
@@ -614,22 +614,39 @@ Brief 8.2, with the owner's decisions of 30 November 2026: the token is pasted f
 
 **Never from this repository.** No test, script or developer run calls the YNAB API. Tests use a stub (`StubYnab`) with invented data. The first real run is the owner's, on a deployed instance.
 
-**Principle: every amount lands.** Every YNAB transaction on an account that is imported becomes a row of the same amount on the same date in that account, so each account's balance equals YNAB's. What the app cannot express as YNAB had it is landed with no category, Uncleared and needing approval, and listed in the report with the reason. Nothing is dropped silently and nothing is guessed.
+**Principle: every amount lands.** Every YNAB transaction on an imported account that is not a tracking account becomes a row, or rows, of the same amount on the same date in that account, so the account's balance equals YNAB's. What the app cannot express as YNAB had it is landed in the smallest valid shape (below) and listed in the report with the reason. Nothing is dropped silently and nothing is guessed. Tracking accounts are the exception: here a tracking account's balance is its valuation, so it receives only the legs of valid transfers.
 
-#### Ingest grows first (changes 4.5)
+#### Shape: fetch, plan, apply
 
-`POST /budgets/{budgetId}/ingest/accounts/{id}/transactions` accepts these optional fields on each transaction: `categoryId`, `isIncome`, `state` (`uncleared`, the default, `cleared` or `reconciled`), `approved` (default false), `transfer: { accountId, importId }`, and `splits: [{ categoryId, amountCents, memo? }]`.
+1. **Fetch.** Read the plan from YNAB. Nothing is open in the database while this happens.
+2. **Plan.** A pure function, `ImportPlanner.Plan(export, budgetSnapshot, options)`, with no database or HTTP access, turns the export and a snapshot of the budget's current rows into an `ImportPlan`: a typed list of every create, update and delete with its field values, every degraded landing with its reason, and everything left alone with what differs. The export is checked against itself here (below). Most of the importer is tested at this level.
+3. **Preview** returns the report made from the plan, and `planHash`. It writes nothing.
+4. **Apply** fetches and plans again, compares `planHash`, and only if it is the same writes the plan in one database transaction through one service, `ImportWriter`. Any refusal rolls all of it back.
 
-- A row with none of them behaves exactly as before.
-- The same rules as a hand-entered transaction apply before anything is saved (2.4 invalid shapes, split lines adding up, a starting balance's limits, "everything needs a category" for a row that is not Uncleared). One bad row refuses the whole batch with the row's `importId` in the message.
-- `transfer` creates both legs, as the transactions endpoint does. The other leg is stored with `transfer.importId` as its own import id in the other account, so posting the other side later is a `duplicate`. The category of a transfer sits on its cash leg only.
-- The endpoint and every importer call one service, `IngestService`; nothing else creates transactions from outside the UI. A batch is still one save.
-- Tracking and closed accounts are still refused by the endpoint. The importer may write a transfer whose other leg is on a tracking account, posted from the cash side.
+`planHash` is a hash of the canonical change set (each write's entity kind, source id and field values, in a fixed order), the budget id, the plan id, `replaceAllocations` and the importer's version. It leaves out anything that depends on today's date, and no id the app generates ever enters it: a reference to something the plan itself creates is hashed by its source id (a payee by its normalised name), and a reference to something that already exists by its app id. Two plans of the same inputs give the same hash. If YNAB or this budget changed between preview and apply in any way that alters a single written value, the hash differs, nothing is applied, and the new report comes back with 409.
+
+`ImportWriter` is the only code that writes an import. It creates transactions through `IngestService` and changes them through the same checks and apply steps `TransactionWriter` uses, so every write-path rule holds: invalid shapes refused, starting-balance limits, a reconciled other leg respected, both legs of a transfer changed together, `OccurrenceMatcher.MatchAsync` before saving. It may save more than once inside its one transaction; that is this operation's stated exception to "one `SaveChanges`", and the transaction is what makes it all or nothing. If a write is refused despite the plan, everything rolls back and the answer names the source row.
+
+**The plan's reads are held to.** For every row the plan updates or deletes (both legs of a transfer and every split line included) the plan carries the `Revision` it saw in the snapshot. `ImportWriter` writes with that as the row's original value; it never reloads a row and saves it on the strength of an earlier decision. So an edit or a reconcile that commits at any moment after the snapshot, before or after the writer loads the row, makes the import fail with 409 and apply nothing.
+
+**One set of shape rules.** The rules for what a transaction may be (2.4, split lines, income, categories by account kind, transfers) move out of `TransactionWriter.CheckAsync` into one pure function, `TransactionShape.Check(draft, mode, accounts, categories, otherLeg)`, which returns a refusal code or none. `mode` says which caller it is (hand entry of a new row, hand edit, ingest, import), since they differ on when a category may be missing. `CheckAsync` loads what the function needs and calls it; `IngestService` and the planner call the same function. Nothing copies the rules.
+
+**Imported transfers.** `TransactionWriter` gains an internal apply for imported pairs, used only by `ImportWriter`: it sets each leg's own state, memo and import id, and removes a row without writing a tombstone. On a re-run, a plain row that YNAB now has as a transfer keeps its row and import id and gains the link to the other side's row, which is found by its own import id if it already exists here and created with it if not; nothing is ever created without its import id, so no side can be counted twice. A transfer that YNAB now has as a plain row loses the link, and the other side's row is removed, without a tombstone, only when YNAB no longer has it.
+
+**Accounts.** The part of `AccountService` that creates an account (sort order, the payment category through `PaymentCategories.CreateForAsync`, the close rule) is extracted so that `AccountService` and `ImportWriter` call the same code. The planner decides which payment categories will exist, so the in-memory figures below need nothing the writer adds.
+
+#### Ingest
+
+The HTTP ingest contract (4.5) does not change in this version. `IngestService` is the one service behind both the endpoint and the importer. The importer calls an internal method on it with parameters the HTTP body can never carry: category, income flag, split lines, a transfer with each leg's own state and memo, state, approval, "do not apply the payee's last category", and a leg on a tracking account.
+
+- A transfer checks both (account, import id) pairs against existing rows and tombstones before creating anything. If either exists or was deleted here, neither leg is created and the pair is reported as one result.
+- Rows the endpoint creates stay Uncleared and needing approval, as now.
 
 #### Data model
 
-- `Transaction.ImportHash?`: a hash of the row's own fields as the importer last wrote them (date, amount, payee, category, income flag, memo, state, transfer account, split lines). A row is "untouched here" when its current fields still hash to this value.
-- `Account.ExternalId?`, `CategoryGroup.ExternalId?`, `Category.ExternalId?`: the source's id, unique within a budget when set.
+- `Transaction.Revision`: an integer concurrency token, increased by the `SaveChanges` override of 4.10 for every changed transaction. Two writers changing or deleting the same row at once: the second fails and is answered 409 "try again", whoever they are. This is what stops an import overwriting a row that was reconciled or edited while it ran.
+- `Transaction.ImportHash?`: a hash of the row's own fields as the importer last wrote them (date, amount, payee, category, income flag, memo, state, transfer account, split lines). A row is "untouched here" when its current fields still hash to this value. Links made by `OccurrenceMatcher` are not part of it.
+- `Account.ExternalId?`, `CategoryGroup.ExternalId?`, `Category.ExternalId?`: the source's id, unique together with `BudgetId` when set.
 - `Budget.ImportSource?` (`ynab`) and `Budget.ImportSourceId?` (the plan id), set by the first import.
 
 #### Endpoints
@@ -639,59 +656,101 @@ All under `/api/budgets/{budgetId}/import/ynab`, admin only, all POST so the tok
 | Path | Body | Returns |
 |---|---|---|
 | `/plans` | `{ token }` | `[{ id, name, firstMonth, lastMonth }]` |
-| `/preview` | `{ token, planId, replaceAllocations? }` | the report, with `previewHash` |
-| `/apply` | `{ token, planId, previewHash, replaceAllocations? }` | the report as applied |
+| `/preview` | `{ token, planId, replaceAllocations? }` | the report, with `planHash` |
+| `/apply` | `{ token, planId, planHash, replaceAllocations? }` | the report as applied |
 
-- **The token** is used for the requests that call makes and then discarded. It is never written to the database, a file, a log, a cookie, a response or an error message, and never placed in a URL. The web client keeps it only in the form's field, between Preview and Apply, and empties the field when the dialog closes, on Apply, and on any error that is not a retry.
-- **Outbound requests** go only to the fixed address `https://api.ynab.com/v1`, by GET, through `YnabHttpHandlerFactory` (tests swap in the stub through it). The address is not configurable by a request or a setting. Redirects are not followed. Timeout 60 seconds; a response over 200 MB is refused. Responses and exception messages are never logged, only the exception type.
-- A run reads one thing from YNAB: `GET /plans/{id}`, the whole plan. Its flat `transactions` and `subtransactions` are joined by `transaction_id`. `/plans` reads `GET /plans`.
-- A 401 from YNAB is "YNAB did not accept that token."; a 429 is "YNAB's hourly limit has been reached. Try again later."; anything else is "YNAB could not be reached." None echoes the provider's body.
-- **Target.** The budget must be empty (no accounts, categories or transactions), or have `ImportSource = ynab` and the same `ImportSourceId`. Anything else is a 409.
-- **Preview is the import, rolled back.** `/preview` opens a database transaction, runs exactly the code `/apply` runs, works out the report from the result, and rolls back. `/apply` does the same and commits, but first compares the report's hash with `previewHash`; if YNAB changed in between it applies nothing and returns the new report with 409, so the owner never applies something they have not seen.
-- One import at a time per budget; a second request while one runs is a 409.
-- The whole import is one database transaction: it all lands or none of it does.
+- **No fresh sign-in.** The import sends nothing out and makes no write an admin session cannot already make.
+- **The token** is trimmed and must match `[A-Za-z0-9_-]{1,200}`; anything else is a 400 with a fixed message that does not repeat it. It is used for that call's requests and then discarded. It is never written to the database, a file, a log, a cookie, a response or an error message, and never placed in a URL. These three endpoints catch every exception, logging only its type, so nothing unhandled reaches the host's logger. An `ApiProblem` (the target refused, a stale hash, a plan stopped on a named row) is answered as itself; a `DbUpdateException`, concurrency clashes included, is answered as the existing 409 saying to try again; anything else is a 500 with "The import could not be completed.", which is a different message from the ones for YNAB being unreachable.
+- **Outbound requests** go only to the fixed address `https://api.ynab.com/v1`, by GET, on a plain `HttpClient` made through `YnabHttpHandlerFactory` (tests swap in the stub through it) with no logging handlers; the token is set on each request, not as a default header. The address cannot be set by a request or a setting. Redirects are not followed. Timeout 60 seconds. The body is read as a stream with a limit of 50 MB counted after decompression and a JSON depth limit of 32; over either is refused.
+- **The plan id** must have the shape of a UUID, must be one of the ids `GET /plans` returns for this token (read on every preview and apply), and the plan that comes back must carry the same id. Aliases such as `last-used` are refused. The stored `ImportSourceId` is always the id from the response.
+- A run reads two things from YNAB: `GET /plans` and `GET /plans/{id}`, the whole plan. Its flat `transactions` and `subtransactions` are joined by `transaction_id`.
+- A 401 from YNAB is "YNAB did not accept that token."; a 429 is "YNAB's hourly limit has been reached. Try again later."; anything else is "YNAB could not be reached." None repeats the provider's body.
+- **Target.** The budget must be empty (no accounts, categories or transactions), or have `ImportSource = ynab` and the same `ImportSourceId`. Anything else is a 409. The check is made again inside the apply transaction.
+- **One import at a time in the instance**, held by an in-memory lock that is always released when the request ends, however it ends. A second request meanwhile is a 409. The lock assumes one running container, which is how the app is deployed.
+
+#### Checking the export before anything is written
+
+Everything from YNAB is untrusted. Any of these stops the import with a plain message, at the plan stage:
+
+- A plan whose `currency_format.decimal_digits` is not 2, or any amount not divisible by 10 milliunits. Cents = milliunits / 10.
+- Any amount, allocation, target amount or balance beyond 1,000,000,000,000 cents either way (the engine's arithmetic is checked, so one extreme value would break every calculation).
+- A date outside the bounds of 4.9.
+- An id that does not match `[A-Za-z0-9_-]{1,100}`, or the same id twice within a kind.
+- **Completeness:** for every account in the export, the sum of its transactions (the parent rows only, never subtransactions) must equal the account's `balance`. A difference means the export is incomplete, and it is judged on the export alone, so nothing done in this app can cause it.
+- On a re-run, an export containing fewer than half of the import ids already in the budget: it is not the same plan.
+
+Names and memos longer than the app's field limits are cut and listed. Deleted entities are ignored.
 
 #### What is brought across
 
-Deleted YNAB entities are ignored. Amounts are milliunits; cents = milliunits / 10, and an amount not divisible by 10, or a plan whose `currency_format.decimal_digits` is not 2, stops the import. A date outside 4.9's bounds stops the import.
-
-- **Accounts.** `checking`, `savings`, `cash` become Cash; `creditCard`, `lineOfCredit` become Credit; `mortgage`, `autoLoan`, `studentLoan`, `personalLoan`, `medicalDebt`, `otherDebt` become Loan; `otherAsset`, `otherLiability`, and any account with `on_budget` false that is not one of the loan kinds, become Tracking. A tracking account gets one valuation, YNAB's `balance` as at the day of the import, and transactions only as the other leg of transfers. A loan's rate and repayment are not read (YNAB's debt fields are undocumented); the report says to enter them. A closed account is imported and then closed if its balance is zero; otherwise left open and reported.
-- **Starting balance.** An account's earliest transaction whose payee is named "Starting Balance" becomes the account's starting-balance row. If there is none the account opens at zero on its earliest transaction date.
-- **Groups and categories.** Each group and category that is not `internal` is created with its name, order and `hidden`. Internal categories are mapped, not created: "Inflow: Ready to Assign" means the income flag; "Uncategorized" means no category; a card's payment category in YNAB maps to the card's own system payment category here, matched by the account's name; a loan's paired category likewise. A category id that transactions use but the plan no longer lists becomes a hidden category named "Removed category 1", "2" and so on, in a hidden group "Removed in YNAB". An internal category that cannot be matched stops the preview with its name.
-- **Needed, from YNAB's target fields.** Only these are set: `goal_type` `NEED` with `goal_cadence` 1 and `goal_cadence_frequency` 1 becomes monthly; `NEED` with cadence 2 and frequency 1 becomes weekly; `MF` becomes monthly, set aside. The amount is `goal_target`. For `NEED`, `goal_needs_whole_amount` true is set aside and false is top up. Every other target (`TB`, `TBD`, `DEBT`, `NEED` at any other cadence) sets nothing and is listed with its figures. Categories start at Important.
-- **Payees.** Created by name as transactions need them. Transfer payees are not created.
+- **Accounts.** `checking`, `savings`, `cash` become Cash; `creditCard`, `lineOfCredit` become Credit; `mortgage`, `autoLoan`, `studentLoan`, `personalLoan`, `medicalDebt`, `otherDebt` become Loan; `otherAsset`, `otherLiability`, and any account with `on_budget` false that is not one of the loan kinds, become Tracking. `ImportWriter` creates accounts itself. A loan is created with no terms (YNAB's debt fields are undocumented); the report says to enter its rate and repayment. A tracking account is created with the kind `Other`, a new kind added to the three in section 3 and offered in the account dialog, and gets one valuation: YNAB's `balance` as at the day of the import. A closed account is imported and then closed if its balance is zero; otherwise left open and listed.
+- **Starting balance.** An account's earliest transaction whose payee is named "Starting Balance" becomes the account's starting-balance row, with import id `ynab:{id}`, and never carries a category or the income flag whatever YNAB had on it. If there is none the account has no starting-balance row.
+- **Groups and categories.** Each group and category that is not `internal` is created with its name, order and `hidden`. Internal categories are mapped, not created: the inflow category means the income flag; the uncategorised one means no category. A card's payment category in YNAB is the category in an internal group whose name equals exactly one Credit account's name; it maps to that card's own system payment category. A loan's is matched the same way. A category id that transactions use but the plan does not list becomes a hidden category "Removed category 1", "2" and so on in a hidden group "Removed in YNAB", with the missing id as its `ExternalId` so a re-run finds it again. An internal category that fits none of these stops the plan with its name.
+- **Needed, from YNAB's target fields.** Only these are set, and only when the category is created: `goal_type` `NEED` with `goal_cadence` 1 and `goal_cadence_frequency` 1 becomes monthly; `NEED` with cadence 2 and frequency 1 becomes weekly; `MF` becomes monthly, set aside. The amount is `goal_target`. For `NEED`, `goal_needs_whole_amount` true is set aside and false is top up. Every other target sets nothing and is listed with its amount and date. Categories start at Important.
+- **Payees.** Created by name as transactions need them. Transfer payees are not created. The payee's last category is never applied to an imported row.
 - **Allocations.** Each month's `budgeted` for each mapped category becomes that month's allocation. These are history and are written without the "only money you have" check; the report lists months where Unallocated ends below zero.
-- **Transactions.** Import id `ynab:{id}`. `cleared` maps to the state of the same name. `approved` false means needing approval. Memo is kept, cut to the field limit and reported if cut. A split becomes a split with one line per subtransaction. A transfer (`transfer_account_id` and `transfer_transaction_id`) is written once, from its cash side, with the other side's id as the other leg's import id.
-- **Landed without a category** (Uncleared, needing approval, listed with the reason): anything 2.4 calls invalid, such as income on a card; a split with a line that is itself a transfer, and the other account's side of that line; a row whose category could not be mapped; a transfer whose other account is not imported.
-- **Reconciled.** Rows YNAB has reconciled are created Reconciled, and each account gets one `Reconciliation` at `last_reconciled_at` for the sum of them.
-- **Not brought across:** flags, scheduled transactions (listed in the report as possible bills and pays), payee locations, notes on months, money movements.
+- **State.** A row YNAB has not approved is Uncleared and needing approval, whatever its `cleared` value: here, a row waiting for approval is always Uncleared. An approved row takes the state of the same name (`uncleared`, `cleared`, `reconciled`), provided it has a category in the sense of section 3; if it has none it is Uncleared, needing approval, and listed.
+- **Transactions.** Import id `ynab:{id}`. A split becomes a split with one line per subtransaction. A transfer is one pair: each leg has its own side's import id, state and memo, and the category sits on the cash leg only.
+- **The smallest valid shape.** The planner runs the same shape rules the write path runs. When they refuse a row as YNAB had it, the row lands instead as a plain row: same account, date, amount, payee and memo; no category, no split, no transfer link; Uncleared and needing approval; listed with the rule that refused it. For a transfer, each side lands as its own plain row in its own account (a side on a tracking account is not landed). This covers, among others: income on a card or a loan; a split with an income line, an uncategorised line or lines that do not add up; a split with a transfer line, and the other account's side of that line; a transfer between a card and a loan or tracking account; a transfer whose two sides do not agree (other id, account, opposite amount); a transfer whose other account is not in the export; a row whose category has line items here. A transfer between two tracking accounts is not landed at all.
+- **Reconciled.** When an account is created, if any of its rows landed Reconciled it gets one `Reconciliation` at `last_reconciled_at` for the sum of them.
+- **Not brought across:** flags, scheduled transactions (listed in the report as possible bills and pays), payee locations, notes, money movements.
 
 #### Running it again
 
-Matching is by `ExternalId` for accounts, groups and categories, and by import id for transactions.
+Matching is by `ExternalId` for accounts, groups and categories, and by import id for transactions. A re-run that follows a successful one with nothing changed plans no writes at all.
 
-- A new account, group, category or transaction in YNAB is created. Names, order and Needed already here are never changed.
-- A transaction that changed in YNAB is updated to match if it is untouched here (`ImportHash`) and not Reconciled here. A row edited here or Reconciled here is left alone and listed with what differs. A row moving to reconciled in YNAB is an ordinary update.
-- A transaction that has gone from YNAB is deleted here only if it is untouched and not Reconciled, and dated on or after the earliest transaction in the export; the report counts these before anything is applied. No tombstone is written for it.
+- **Accounts.** A new one is created. One that YNAB has closed, changed in kind, deleted or left out of the export is not changed here and is listed; no row in it is deleted. One that is closed here: its new and changed rows are skipped and listed, and the other side of a transfer with it lands as a plain row.
+- **Groups and categories.** A new one is created. A rename, move, hide or delete in YNAB changes nothing here. One the owner deleted here is created again only if a new or changed row or allocation needs it. Needed is never changed.
+- **Valuations and reconciliation rows** are made only when an account is created, never on a re-run.
+- **Transactions.** A new one is created. One that changed in YNAB is updated to match if it is untouched here (`ImportHash`) and not Reconciled here; for a transfer, only if that is true of both legs. A row or pair edited here or Reconciled here is left alone and listed with what differs. A row moving to reconciled in YNAB is an ordinary update.
+- **Gone from YNAB.** A row is deleted here only if it is untouched and not Reconciled, its account is in the export, and the export has at least one transaction. No tombstone is written for it (a tombstone records a person's delete; AGENTS.md). The report counts these before anything is applied.
 - A row the owner deleted here has a tombstone and never returns.
-- Allocations are not touched unless `replaceAllocations` is true, which replaces every month's allocations for mapped categories with YNAB's.
-- `OccurrenceMatcher.MatchAsync` runs for created and updated rows before the save.
+- **Allocations** are not touched unless `replaceAllocations` is true, which replaces every month's allocations for mapped categories with YNAB's. Allocations carry no concurrency token: an allocation typed in at the same instant as such a run may be overwritten, which is accepted because the owner has just asked for exactly that replacement.
 
 #### The report
 
-Counts created, updated, deleted and left alone for each kind; every listed item above with its reason; and two checks. **Balances:** for every imported account that is not tracking, the balance here after the import against YNAB's `balance`. Any difference stops the import, because it means the export was incomplete. **Available:** for the current month, each category's Available here against YNAB's `balance`, differences shown for information; the two apps treat cards and overspending differently, so differences are expected.
+The app's own words throughout: it never shows YNAB's field codes or product terms. A target is described in plain words ("a monthly amount", "a balance to reach by a date").
+
+- Counts created, updated, deleted and left alone for each kind, and every listed item above with its reason.
+- **Balances:** for every imported account that is not tracking, the balance here after the plan against YNAB's `balance`. On the first import they must be equal; a difference stops it. On a re-run a difference is shown with its causes: rows edited, reconciled, deleted or added here, rows skipped because their account is closed here, and pairs not created because one side already existed or was deleted here.
+- **Available:** for the current month, each category's Available against YNAB's `balance`, worked out by running the engine on the snapshot with the plan applied, in memory. Differences are shown for information; the two apps treat cards and overspending differently. The projection is built from the plan alone. If the engine throws on it, the planner is at fault and the preview says the import cannot be planned, with the exception's type logged.
 
 #### Web client
 
-Settings, Budget section, admin only: "Import from YNAB" opens a dialog in three steps: paste the token and choose the plan; read the preview; apply. The dialog names YNAB as the source; the app's own words are used for everything on this side. A re-run starts at the preview with the plan already known.
+Settings, Budget section, admin only, on a budget's row: "Import from YNAB" opens a dialog in three steps: paste the token and choose the plan; read the preview; apply. A re-run starts at the preview with the plan already known. The token field is a password field with `autocomplete="off"` and `spellcheck="false"`. The token lives only in that field: it is passed straight to the request function, never put in a query key, cached mutation state or browser storage, and the field is emptied when the dialog closes, after Apply, and on any error that is not a retry.
 
 #### To confirm at the first real run
 
-These are undocumented and the preview is built to expose each: whether a personal token can write (the importer only reads); whether the plan export holds all history and leaves out pending rows (the balance check); how card payment categories and "Starting Balance" are identified (matched by name; an unmatched one stops the preview); whether ids are stable between runs (a re-run would show everything as new and gone, which the counts make obvious).
+These are undocumented and the preview is built to expose each: whether the plan export holds all history and leaves out pending rows (the completeness check); how card payment categories and "Starting Balance" are identified (matched by name; an unmatched internal category stops the plan); whether ids are stable between runs (the half-the-ids rule stops a re-run if they are not); whether YNAB's plan ids always have the shape of a UUID (if not, the plan list is empty of usable plans and says so).
 
 #### Tests required
 
-With `StubYnab` and invented data: each account kind; milliunits that are not whole cents refused; a transfer written once and both sides' balances right; a split; a split with a transfer line landed as described; income on a card landed without a category; each target mapping and each unmapped target listed; allocations for past months without the money check; reconciled rows and the reconciliation row; a removed category; balances check stopping an incomplete export; preview writes nothing (row counts before and after); apply with a stale `previewHash` applies nothing; all-or-nothing when a late row is bad; a non-empty budget and a different plan refused; a member refused; another budget untouched; the token absent from the database, the logs and every response body (searched for by value); a 401, a 429 and a timeout each giving the fixed message; no request to any host but the stub. Re-run: nothing new on an unchanged plan; a changed row updated; an edited-here row left and listed; a Reconciled-here row left; a gone row deleted only when untouched; a tombstoned row not returning; allocations untouched without the flag and replaced with it. Ingest: each new field, each refusal, and the old contract unchanged.
+Planner, pure, with invented exports:
+
+- Each account kind. Milliunits that are not whole cents, an extreme amount, a bad id, a duplicate id and a bad date each stop the plan. An export whose transactions do not add up to an account's balance stops the plan.
+- State: not approved and cleared lands Uncleared and needing approval; approved, cleared and uncategorised lands Uncleared and listed; approved and reconciled with a category lands Reconciled.
+- A transfer as one pair with each leg's own state and memo; card to card; cash to loan with a category; card to loan as two plain rows; a transfer with a tracking account from each side; tracking to tracking not landed; sides that disagree as plain rows.
+- A split; a split with an income line, an uncategorised line, lines that do not add up, and a transfer line, each landed as a plain row and listed.
+- Income on a card and on a loan. A starting balance that YNAB had as income lands with neither category nor income flag, and plans no change on a re-run.
+- Each target mapping and each unmapped target listed, with no YNAB code or term anywhere in the report text.
+- A removed category, found again on a re-run. Card and loan payment categories matched one to one; an ambiguous or unmatched internal category stops the plan.
+- `planHash` changes when one amount, one allocation, one local edit or the `replaceAllocations` option changes, does not change with the date, and is the same for two plans of the same inputs on a first import.
+- Every row shape the planner can produce, as YNAB had it or degraded, is accepted by `TransactionShape.Check` in import mode; and the hand-entry, hand-edit and ingest tests that existed before the rules moved still pass unchanged.
+
+Through the API with `StubYnab`:
+
+- Preview writes nothing: the full contents of every table are equal before and after, on a first import and on a re-run that plans updates and deletes.
+- Apply with a stale `planHash` applies nothing and returns 409 with the new report. A changed amount in YNAB between preview and apply does this.
+- All or nothing when a late write is refused. A second apply after a successful one creates nothing, valuations and reconciliation rows included.
+- A non-empty budget and a different plan refused; a plan id that is an alias, not in the list, or not the id that comes back, refused; a member refused; another budget untouched.
+- The importer racing a reconcile, and racing a memo edit, of a row it plans to update, interleaved by hand at two points: after the snapshot but before the writer loads the row, and after the load but before the save. Each time the import fails with 409, applies nothing, and the row is as the other writer left it.
+- A second import while one runs is 409; an aborted request frees the lock.
+- Re-run: an edited-here row left and listed; a Reconciled-here row left; a transfer with one edited leg left; a gone row deleted only when untouched, with no tombstone; a tombstoned row not returning; a re-run after a local delete, a local amount edit and a reconcile with a balancing row still runs, with the balance difference explained; an account missing from the export loses nothing; an empty export deletes nothing; fewer than half the ids refused; allocations untouched without the flag and replaced with it; a category deleted here returns only when needed; an account closed here; a plain row that becomes a transfer, including after its closed account is reopened, with each account's balance right and nothing counted twice; a transfer that becomes a plain row, with no tombstone written.
+- A loan imported with no terms: the accounts list, its register and the budget month all load, and its terms can then be entered. An imported tracking account can be renamed and its kind changed.
+- The token: with logging captured at Trace for every category, the token's value appears in no log line, no response body and no database table, across success, a malformed token, a token with spaces, 401, 429, timeout, malformed JSON, an oversized body and an exception thrown inside the importer. A malformed token is refused before any request is made.
+- The request goes to the fixed address whatever `planId` is sent; a redirect is not followed and the token is not sent on.
+- Ingest: the HTTP contract is unchanged; a transfer whose other side already exists or was deleted here creates neither leg.
+- Concurrency in general: two edits of one transaction interleaved by hand, the second is 409.
 
 ## 5. Web client
 

@@ -361,7 +361,13 @@ Things that must never be broken. Carry these into AGENTS.md.
 - Budget data is read and written only inside one budget: every query is confined by the current-budget filter, which returns nothing when no budget is set, and every id taken from a request is loaded through that filter before it is used or stored. (An instance holds several budgets and people see only the ones an admin gave them, `docs/SPEC.md` 4.10.)
 - Deleting an imported transaction leaves an import-id tombstone, except when its whole budget is deleted or an import removes its own untouched row because the source no longer has it.
 - A budget someone may not see answers exactly as one that does not exist. (Otherwise a member could learn which budgets exist.)
-- Deleting a budget needs an admin, a fresh sign-in and the budget's name typed. It is the only operation that removes reconciled rows without an unlock, imported rows without tombstones, and accounts with history.
+- Deleting a budget needs an admin, a fresh sign-in and the budget's name typed. It is the only operation that removes reconciled rows without an unlock or accounts with history.
+- A row waiting for approval is always Uncleared: approving is clearing.
+- Fields only an importer may set (state, approval, a leg on a tracking account) are parameters of an internal method, never part of the ingest HTTP body.
+- An outside id used in a URL path must match a fixed shape and come from the provider's own listing. Amounts from outside are bounded before they are saved, because the engine's arithmetic is checked.
+- A writer that decides on an earlier read writes with the `Revision` it read; it never reloads a row and saves it.
+- The rules for what a transaction may be live in one pure function (`TransactionShape.Check`), used by every write path and by the import planner.
+- Ids the app generates never enter a hash that is compared across requests.
 - A token for another service that is pasted in for one job (the YNAB import) is never stored, logged, returned or put in a URL. (`docs/SPEC.md` 4.11.)
 - Credit card and loan payment categories are system-owned and cannot be deleted while the account exists.
 - The budget engine is a pure, separately testable library with no database or HTTP dependencies.
