@@ -2,6 +2,7 @@ using System.Text.Json;
 using Budgeting.Api.Accounts;
 using Budgeting.Api.Categories;
 using Budgeting.Api.Tests.Budget;
+using Budgeting.Api.Transactions;
 using Microsoft.EntityFrameworkCore;
 
 namespace Budgeting.Api.Tests.Import;
@@ -50,9 +51,11 @@ public class ImportInternalCategoryApiTests
         AssertNoSourceTerms(preview);
         var applied = await app.Api.Ok(app.Apply(preview.Str("planHash")!));
         AssertNoSourceTerms(applied);
-        Assert.Equal(["account-payment-category-matched"], applied.Items().Select(i => i.Str("code")));
+        Assert.Equal(["account-payment-category-matched", "approved-without-category", "approved-without-category", "loan-without-terms"],
+            applied.Items().Select(i => i.Str("code")).Order(StringComparer.Ordinal));
         foreach (var balance in applied.GetProperty("balances").EnumerateArray())
             Assert.Equal(balance.Cents("sourceCents"), balance.Cents("hereCents"));
+        var legs = ImportInternalCategoryTests.RepaymentCashLegs(app.X);
 
         await app.WithDbAsync(async db =>
         {
@@ -67,11 +70,48 @@ public class ImportInternalCategoryApiTests
             var card = await db.Set<Account>().SingleAsync(a => a.ExternalId == "acct-bluecard");
             Assert.Equal(5_000, (await db.Set<Allocation>().SingleAsync(a => a.CategoryId == card.PaymentCategoryId && a.Month == 202609)).AmountCents);
             Assert.True((await db.Set<Budgeting.Api.Transactions.Transaction>().SingleAsync(t => t.ImportId == "ynab:tx-pay")).IsIncome);
+
+            // Loan repayments: pairs with the category on the cash leg, cleared as YNAB had them; the uncategorised one waits.
+            var repayments = await db.Set<Category>().SingleAsync(c => c.ExternalId == "cat-car-repayments");
+            var loan = await db.Set<Account>().SingleAsync(a => a.ExternalId == "acct-car");
+            foreach (var leg in legs.Take(3))
+            {
+                var row = await db.Set<Budgeting.Api.Transactions.Transaction>().AsNoTracking().SingleAsync(t => t.ImportId == "ynab:" + leg);
+                Assert.Equal((repayments.Id, TransactionState.Cleared, false, loan.Id), (row.CategoryId!.Value, row.State, row.NeedsApproval, row.TransferAccountId!.Value));
+                Assert.NotNull(row.TransferPairId);
+            }
+            var waiting = await db.Set<Budgeting.Api.Transactions.Transaction>().AsNoTracking().SingleAsync(t => t.ImportId == "ynab:" + legs[3]);
+            Assert.Equal(((Guid?)null, TransactionState.Uncleared, true), (waiting.CategoryId, waiting.State, waiting.NeedsApproval));
+            Assert.NotNull(loan.PaymentCategoryId);
+            Assert.False(await db.Set<Allocation>().AnyAsync(a => a.CategoryId == loan.PaymentCategoryId));
+
+            // The hidden category keeps its rows, its allocations and its place in its own group.
+            var gym = await db.Set<Category>().SingleAsync(c => c.ExternalId == "cat-gym");
+            Assert.Equal(2, await db.Set<Budgeting.Api.Transactions.Transaction>().CountAsync(t => t.CategoryId == gym.Id));
+            Assert.Equal([1_500L, 2_000L], (await db.Set<Allocation>().Where(a => a.CategoryId == gym.Id).Select(a => a.AmountCents).ToListAsync()).Order());
         });
         var food = await CategoryAsync(app, "cat-food");
         Assert.Equal(20_000, (await app.Api.Get("/api/budget/2026-11")).Figures(food.Id).Cents("allocatedCents"));
         await app.Api.Get("/api/budget/2026-09");
 
+        AssertNothingPlannedOrListed(await app.PreviewOk());
+    }
+
+    [Fact]
+    public async Task A_second_flagged_category_treated_as_uncategorised_is_listed_on_the_first_run_and_when_a_new_row_uses_it_but_not_on_an_unchanged_rerun()
+    {
+        using var app = new ImportApp();
+        app.X = ImportInternalCategoryTests.RealShape();
+        var extra = app.X.Category("grp-home", "Mystery Bucket", isInternal: true, id: "cat-mystery");
+
+        var first = await app.ImportOk();
+        Assert.Single(first.Items("category-treated-as-uncategorised"), i => i.Str("sourceId") == extra);
+        AssertNothingPlannedOrListed(await app.PreviewOk());
+
+        app.X.Tx("acct-everyday", -700, "2026-11-18", payee: "Somewhere", categoryId: extra, id: "tx-mystery");
+        var used = await app.PreviewOk();
+        Assert.Single(used.Items("category-treated-as-uncategorised"), i => i.Str("sourceId") == extra);
+        await app.ImportOk();
         AssertNothingPlannedOrListed(await app.PreviewOk());
     }
 

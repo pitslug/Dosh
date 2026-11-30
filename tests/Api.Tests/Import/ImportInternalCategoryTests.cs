@@ -1,6 +1,7 @@
 using Budgeting.Api.Accounts;
 using Budgeting.Api.Categories;
 using Budgeting.Api.Import;
+using TransactionStateOf = Budgeting.Api.Transactions.TransactionState;
 using static Budgeting.Api.Tests.Import.PlannerKit;
 
 namespace Budgeting.Api.Tests.Import;
@@ -14,8 +15,9 @@ public class ImportInternalCategoryTests
 {
     /// <summary>
     /// The owner's case, shaped like real data with invented names: every group flagged as the source's own; the inflow and
-    /// uncategorised categories flagged themselves; a card's payment category named as the card and not flagged; ordinary
-    /// groups holding visible, hidden and never-used categories.
+    /// uncategorised categories flagged themselves; a card's payment category named as the card and not flagged; a loan
+    /// repaid from cash through an ordinary category on the cash leg (one repayment uncategorised); ordinary groups holding
+    /// visible, hidden and never-used categories, one hidden one with transactions and allocations.
     /// </summary>
     internal static ExportBuilder RealShape()
     {
@@ -24,40 +26,55 @@ public class ImportInternalCategoryTests
         foreach (var g in x.Groups) Assert.True(g.Internal);
         var cash = x.Account("Everyday", id: "acct-everyday");
         var card = x.Account("Bluecard", "creditCard", id: "acct-bluecard");
+        var loan = x.Account("Car Loan", "autoLoan", id: "acct-car");
         var payment = x.Category(x.Group("Credit Card Payments", isInternal: true, id: "grp-payments"), "Bluecard", id: "cat-bluecard");
         var home = x.Group("Home", isInternal: true, id: "grp-home");
         var rent = x.Category(home, "Rent", id: "cat-rent");
         var gym = x.Category(home, "Old Gym", hidden: true, id: "cat-gym");
+        var repayments = x.Category(home, "Car Repayments", id: "cat-car-repayments");
+        x.Category(home, "Old Phone", hidden: true, id: "cat-phone");
         var daily = x.Group("Daily", isInternal: true, id: "grp-daily");
         var food = x.Category(daily, "Food", goalType: "MF", goalTargetCents: 20_000, id: "cat-food");
         x.Category(daily, "Treats", id: "cat-treats");
+        x.Category(daily, "Old Takeaway", hidden: true, id: "cat-takeaway");
         var saving = x.Group("Saving", isInternal: true, id: "grp-saving");
         x.Category(saving, "Holiday", hidden: true, id: "cat-holiday");
         var rainy = x.Category(saving, "Rainy Day", id: "cat-rainy");
 
-        x.Tx(cash, 400_000, "2026-09-01", payee: "Employer", categoryId: inflow, id: "tx-pay");
+        x.Tx(loan, -2_000_000, "2026-01-01", payee: ExportBuilder.StartingBalancePayeeName, cleared: "reconciled", id: "tx-loan-start");
+        x.Tx(cash, 800_000, "2026-09-01", payee: "Employer", categoryId: inflow, id: "tx-pay");
         x.Tx(cash, -150_000, "2026-09-02", payee: "Landlord", categoryId: rent, id: "tx-rent");
         x.Tx(cash, -2_000, "2026-09-03", payee: "Gym", categoryId: gym, id: "tx-gym");
+        x.Tx(cash, -1_500, "2026-10-03", payee: "Gym", categoryId: gym, id: "tx-gym-2");
         x.Split(cash, -9_000, "2026-09-07", "Big Shop", (food, -6_000, null), (rent, -3_000, null));
         x.Tx(card, -5_000, "2026-09-10", payee: "Grocer", categoryId: food, id: "tx-card-food");
         x.Transfer(cash, card, -5_000, "2026-09-20");
-        x.Month("2026-09-01", (rent, 150_000), (food, 20_000), (payment, 5_000), (rainy, 1_000));
-        x.Month("2026-10-01", (rent, 150_000), (food, 20_000));
-        x.Month("2026-11-01", (food, 20_000), (payment, 3_000));
+        foreach (var month in new[] { "09", "10", "11" })
+            x.Transfer(loan, cash, 60_000, $"2026-{month}-12", toCategoryId: repayments, fromCleared: "cleared", toCleared: "cleared");
+        x.Transfer(loan, cash, 60_000, "2026-11-16", fromCleared: "cleared", toCleared: "cleared");
+        x.Month("2026-09-01", (rent, 150_000), (food, 20_000), (payment, 5_000), (rainy, 1_000), (gym, 2_000), (repayments, 60_000));
+        x.Month("2026-10-01", (rent, 150_000), (food, 20_000), (gym, 1_500), (repayments, 60_000));
+        x.Month("2026-11-01", (food, 20_000), (payment, 3_000), (repayments, 60_000));
         return x;
     }
 
     internal static readonly (string Id, string Name, string Group, bool Hidden)[] RealShapeCategories =
     [
         ("cat-rent", "Rent", "grp-home", false), ("cat-gym", "Old Gym", "grp-home", true),
-        ("cat-food", "Food", "grp-daily", false), ("cat-treats", "Treats", "grp-daily", false),
+        ("cat-car-repayments", "Car Repayments", "grp-home", false), ("cat-phone", "Old Phone", "grp-home", true),
+        ("cat-food", "Food", "grp-daily", false), ("cat-treats", "Treats", "grp-daily", false), ("cat-takeaway", "Old Takeaway", "grp-daily", true),
         ("cat-holiday", "Holiday", "grp-saving", true), ("cat-rainy", "Rainy Day", "grp-saving", false),
     ];
+
+    /// <summary>The cash legs of the loan repayments, in date order: three categorised, the last with none.</summary>
+    internal static List<string> RepaymentCashLegs(ExportBuilder x) =>
+        x.Transactions.Where(t => t.AccountId == "acct-everyday" && t.TransferAccountId == "acct-car").OrderBy(t => t.Date).Select(t => t.Id!).ToList();
 
     [Fact]
     public void Real_shaped_data_with_every_group_flagged_brings_every_ordinary_category_across_in_its_own_group_as_the_source_has_it()
     {
-        var plan = Plan(RealShape());
+        var x = RealShape();
+        var plan = Plan(x);
 
         Assert.Equal(["Home", "Daily", "Saving"], plan.Groups.OrderBy(g => g.SortOrder).Select(g => g.Name));
         Assert.Equal(["grp-home", "grp-daily", "grp-saving"], plan.Groups.OrderBy(g => g.SortOrder).Select(g => g.SourceId));
@@ -75,13 +92,38 @@ public class ImportInternalCategoryTests
         Assert.Contains(plan.AllocationSets, a => a is { Month: 202611, AmountCents: 3_000 } && a.Category == visa);
         Assert.Contains(plan.AllocationSets, a => a is { Month: 202609, AmountCents: 1_000 } && a.Category.SourceId == "cat-rainy");
         Assert.True(Created(plan, "tx-pay").IsIncome);
-        Assert.Equal("cat-gym", Created(plan, "tx-gym").Category!.SourceId);
         Assert.Equal("cat-food", Created(plan, "tx-card-food").Category!.SourceId);
-        Assert.All(plan.Balances, b => Assert.Equal(b.SourceCents, b.HereCents));
 
-        var item = Assert.Single(plan.Items);
-        Assert.Equal(("account-payment-category-matched", "cat-bluecard"), (item.Code, item.SourceId));
+        // The hidden category keeps its rows and allocations.
+        Assert.Equal("cat-gym", Created(plan, "tx-gym").Category!.SourceId);
+        Assert.Equal("cat-gym", Created(plan, "tx-gym-2").Category!.SourceId);
+        Assert.Equal([(202609, 2_000L), (202610, 1_500L)], plan.AllocationSets.Where(a => a.Category.SourceId == "cat-gym").Select(a => (a.Month, a.AmountCents)));
+
+        // Loan repayments: a pair each, the category on the cash leg, as cleared as YNAB had them; the uncategorised one waits.
+        var legs = RepaymentCashLegs(x);
+        foreach (var leg in legs.Take(3))
+        {
+            var row = Created(plan, leg);
+            Assert.NotNull(row.Transfer);
+            Assert.Equal(("cat-car-repayments", TransactionStateOf.Cleared, false), (row.Category?.SourceId, row.State, row.NeedsApproval));
+            Assert.Equal((TransactionStateOf.Cleared, false), (row.Transfer!.State, row.Transfer.NeedsApproval));
+            Assert.Empty(Codes(plan, leg));
+        }
+        var waiting = Created(plan, legs[3]);
+        var waitingLeg = waiting.ImportId == ImportPlanner.ImportIdPrefix + legs[3] ? (waiting.State, waiting.NeedsApproval) : (waiting.Transfer!.State, waiting.Transfer.NeedsApproval);
+        Assert.Equal(((CategoryRef?)null, TransactionStateOf.Uncleared, true), (waiting.Category, waitingLeg.State, waitingLeg.NeedsApproval));
+        Assert.Contains("approved-without-category", Codes(plan, legs[3]));
+        Assert.DoesNotContain(plan.AllocationSets, a => a.Category == CategoryRef.PaymentOf("acct-car"));
+        Assert.Equal(3, plan.AllocationSets.Count(a => a.Category.SourceId == "cat-car-repayments"));
+        Assert.All(plan.Balances, b => Assert.Equal(b.SourceCents, b.HereCents));
+        Assert.Contains(plan.Balances, b => b.Account == "Car Loan");
+
+        Assert.Equal(["account-payment-category-matched", "approved-without-category", "approved-without-category", "loan-without-terms"], plan.Items.Select(i => i.Code).Order(StringComparer.Ordinal));
+        var item = plan.Items.Single(i => i.Code == "account-payment-category-matched");
+        Assert.Equal("cat-bluecard", item.SourceId);
         Assert.Equal("The category Bluecard in YNAB was taken as the payment category for the card Bluecard.", item.Text);
+        Assert.Equal("Car Loan was brought across as a loan with no terms. Enter its rate and repayment. Its repayments came across in the "
+            + "categories YNAB had for them, and the loan's own payment category here starts empty.", plan.Items.Single(i => i.Code == "loan-without-terms").Text);
         Assert.Empty(plan.Available);
         AssertEveryRowPassesTheShapeRules(plan);
         ImportPlannerTests.AssertNoSourceTerms(plan);
@@ -105,16 +147,35 @@ public class ImportInternalCategoryTests
     }
 
     [Fact]
-    public void A_second_flagged_category_beside_the_named_inflow_category_is_an_ordinary_category()
+    public void A_second_flagged_category_beside_the_named_inflow_category_is_treated_as_uncategorised_and_listed()
+    {
+        var x = RealShape();
+        var extra = x.Category("grp-home", "Mystery Bucket", isInternal: true, id: "cat-mystery");
+        var row = x.Tx("acct-everyday", -700, "2026-10-20", payee: "Somewhere", categoryId: extra, id: "tx-mystery");
+
+        var plan = Plan(x);
+
+        Assert.True(Created(plan, "tx-pay").IsIncome);
+        Assert.DoesNotContain(plan.Categories, c => c.SourceId == extra);
+        var created = Created(plan, row);
+        Assert.Equal(((CategoryRef?)null, false, TransactionStateOf.Uncleared, true), (created.Category, created.IsIncome, created.State, created.NeedsApproval));
+        var item = Assert.Single(plan.Items, i => i.SourceId == extra);
+        Assert.Equal(("category-treated-as-uncategorised",
+            "YNAB marks Mystery Bucket, in the group Home, as one of its own categories. It was treated as uncategorised: its transactions "
+            + "wait here to be given a category."), (item.Code, item.Text));
+        ImportPlannerTests.AssertNoSourceTerms(plan);
+    }
+
+    [Fact]
+    public void A_second_flagged_category_treated_as_uncategorised_is_listed_on_the_first_run_even_when_nothing_uses_it()
     {
         var x = RealShape();
         var extra = x.Category("grp-home", "Mystery Bucket", isInternal: true, id: "cat-mystery");
 
         var plan = Plan(x);
 
-        Assert.True(Created(plan, "tx-pay").IsIncome);
-        Assert.Equal(("Mystery Bucket", "grp-home", false), plan.Categories.Where(c => c.SourceId == extra).Select(c => (c.Name, c.Group.SourceId, c.Hidden)).Single());
-        Assert.Empty(Codes(plan, extra));
+        Assert.DoesNotContain(plan.Categories, c => c.SourceId == extra);
+        Assert.Equal(["category-treated-as-uncategorised"], Codes(plan, extra));
     }
 
     [Fact]
@@ -153,7 +214,6 @@ public class ImportInternalCategoryTests
     {
         var x = RealShape();
         x.Account("Greencard", "creditCard", id: "acct-greencard");
-        x.Account("Car Loan", "autoLoan", id: "acct-car");
 
         var plan = Plan(x);
 
@@ -167,7 +227,6 @@ public class ImportInternalCategoryTests
     public void A_payment_category_is_matched_by_group_and_name_in_any_case_and_an_owners_category_of_a_cards_or_loans_name_elsewhere_stays_ordinary()
     {
         var x = RealShape();
-        x.Account("Car Loan", "autoLoan", id: "acct-car");
         var loanPayment = x.Category("grp-payments", "  car loan ", id: "cat-car-payment");
         var ownCard = x.Category("grp-daily", "Bluecard", id: "cat-own-bluecard");
         var ownLoan = x.Category("grp-home", "Car Loan", id: "cat-own-car");
@@ -241,6 +300,10 @@ public class ImportInternalCategoryTests
         Assert.Equal((ImportPlanner.RemovedGroupSourceId, true), plan.Categories.Where(c => c.SourceId == visible).Select(c => (c.Group.SourceId, c.Hidden)).Single());
         Assert.Equal("Hidden in YNAB", plan.Groups.Single(g => g.SourceId == ImportPlanner.HiddenGroupSourceId).Name);
         Assert.Equal("Removed in YNAB", plan.Groups.Single(g => g.SourceId == ImportPlanner.RemovedGroupSourceId).Name);
+        Assert.Empty(Codes(plan, hidden));
+        var item = Assert.Single(plan.Items, i => i.SourceId == visible);
+        Assert.Equal(("category-group-gone",
+            "The group of Odd Jobs is gone in YNAB, so it was brought across hidden in the group Removed in YNAB."), (item.Code, item.Text));
     }
 
     // ---------------------------------------------------------------- two categories of one name

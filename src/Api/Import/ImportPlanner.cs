@@ -129,6 +129,7 @@ public static class ImportPlanner
         private readonly Dictionary<string, Want> _wantsByKey = new(StringComparer.Ordinal);
         private readonly Dictionary<string, Causes> _causes = new(StringComparer.Ordinal);
         private readonly Dictionary<string, int> _trackingNotLanded = new(StringComparer.Ordinal);
+        private readonly List<(YnabCategory Category, YnabCategoryGroup? Group)> _treatedAsUncategorised = [];
 
         // The budget as it stands.
         private readonly Dictionary<string, Transaction> _hereByKey = new(StringComparer.Ordinal);
@@ -155,6 +156,7 @@ public static class ImportPlanner
             foreach (var want in _wants.Where(w => !w.Done).ToList())
                 if (!want.Done) Land(want);
             PlanGone();
+            ListTreatedAsUncategorised();
             PlanAllocations();
             PlanCategories();
             PlanAccounts();
@@ -483,7 +485,8 @@ public static class ImportPlanner
                     else Item("account-left-open", $"{a.Name} is closed in YNAB but its balance is {CentsText.Format(a.BalanceCents)}, so it was left open.", a.Src);
                 }
                 if (a.Group == AccountGroup.Loan)
-                    Item("loan-without-terms", $"{a.Name} was brought across as a loan with no terms. Enter its rate and repayment.", a.Src);
+                    Item("loan-without-terms", $"{a.Name} was brought across as a loan with no terms. Enter its rate and repayment. "
+                        + "Its repayments came across in the categories YNAB had for them, and the loan's own payment category here starts empty.", a.Src);
 
                 PlannedReconciliation? reconciliation = null;
                 if (!a.IsTracking)
@@ -540,8 +543,11 @@ public static class ImportPlanner
             var live = Live(x.Categories, c => c.Deleted).ToList();
             var hasTransactions = Live(x.Transactions, t => t.Deleted).Any();
 
-            // The source's own categories: the uncategorised one by name, the inflow one as what remains.
-            var own = live.Where(c => c.Internal == true).ToList();
+            // The source's own categories: the uncategorised one by name, the inflow one as what remains. A payment category is
+            // recognised by its group and name whatever its flag, so it never counts among them.
+            bool IsPayment(YnabCategory c) => GroupOf(c) is { } g && SameName(g.Name, PaymentGroupName)
+                && _accts.Values.Any(a => a.Group is AccountGroup.Credit or AccountGroup.Loan && SameName(a.Y.Name, c.Name));
+            var own = live.Where(c => c.Internal == true && !IsPayment(c)).ToList();
             var uncategorised = own.Where(c => UncategorisedNames.Any(n => SameName(n, c.Name))).ToList();
             var rest = own.Except(uncategorised).ToList();
             YnabCategory? inflow = null;
@@ -558,6 +564,12 @@ public static class ImportPlanner
                 Stop("The import was stopped: the category YNAB uses for income could not be found, so income cannot be told from spending. Nothing was imported.");
             foreach (var c in uncategorised) _catMap[c.Id!] = new CatMap(MapKind.None, null);
             if (inflow is not null) _catMap[inflow.Id!] = new CatMap(MapKind.Income, null);
+            // Any other self-flagged category is the source's own and of unknown purpose: treated as uncategorised, not created.
+            foreach (var c in rest.Where(c => c != inflow).OrderBy(c => c.Id, StringComparer.Ordinal))
+            {
+                _catMap[c.Id!] = new CatMap(MapKind.None, null);
+                _treatedAsUncategorised.Add((c, GroupOf(c)));
+            }
 
             var orderInGroup = new Dictionary<string, int>(StringComparer.Ordinal);
             var pairings = new List<(YnabCategory Category, Acct Account)>();
@@ -592,6 +604,9 @@ public static class ImportPlanner
                 var groupRef = g is not null ? GroupFor(g, groupBase + groupIndex[g.Id!])
                     : c.Hidden == true ? SyntheticGroup(HiddenGroupSourceId, HiddenGroupName, 1)
                     : SyntheticGroup(RemovedGroupSourceId, RemovedGroupName, 0);
+                if (g is null && c.Hidden != true)
+                    note = new ReportItem("category-group-gone",
+                        $"The group of {c.Name?.Trim()} is gone in YNAB, so it was brought across hidden in the group {RemovedGroupName}.", c.Id);
                 var order = orderInGroup.TryGetValue(groupRef.Key, out var n) ? n : BaseOrderIn(groupRef);
                 orderInGroup[groupRef.Key] = order + 1;
                 AddNewCategory(new NewCat
@@ -1452,6 +1467,27 @@ public static class ImportPlanner
                     continue;
                 }
                 _plan.Deletes.Add(new RowDelete(row.Id, row.ImportId, Held(row, pair)));
+            }
+        }
+
+        /// <summary>
+        /// A self-flagged category treated as uncategorised is said on the first import, and on a later run only when a row
+        /// it names is written, so an unchanged re-run lists nothing.
+        /// </summary>
+        private void ListTreatedAsUncategorised()
+        {
+            if (_treatedAsUncategorised.Count == 0) return;
+            var written = WrittenRows().SelectMany(r => new[] { r.ImportId, r.Transfer?.ImportId }).OfType<string>()
+                .Select(id => id[ImportIdPrefix.Length..]).ToHashSet(StringComparer.Ordinal);
+            foreach (var (c, g) in _treatedAsUncategorised)
+            {
+                var used = _txs.Any(t => written.Contains(t.Id!)
+                    && (t.CategoryId == c.Id || (_subsOf.TryGetValue(t.Id!, out var subs) && subs.Any(sub => sub.CategoryId == c.Id))));
+                if (!_first && !used) continue;
+                var where = g is null ? "" : $", in the group {g.Name},";
+                Item("category-treated-as-uncategorised",
+                    $"YNAB marks {c.Name?.Trim()}{where} as one of its own categories. It was treated as uncategorised: its transactions wait here to be given a category.",
+                    c.Id);
             }
         }
 
