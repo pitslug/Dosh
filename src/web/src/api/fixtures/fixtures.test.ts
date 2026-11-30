@@ -172,6 +172,53 @@ describe('fixture api', () => {
       .rejects.toMatchObject({ status: 400, message: 'Choose a category for this transaction.' });
   });
 
+  it('refuses split writes with the server\'s status and words (TransactionShape)', async () => {
+    const api = home();
+    const base = { accountId: 'everyday', date: '2026-12-10', amountCents: -3000, payeeName: 'Market Hall' };
+    const lines = [{ categoryId: 'groceries', amountCents: -2000 }, { categoryId: 'household', amountCents: -500 }];
+    await expect(api.createTransaction({ ...base, splits: lines }))
+      .rejects.toMatchObject({ status: 400, message: 'The split lines add up to -$25.00 but the transaction is -$30.00.' });
+    await expect(api.createTransaction({ ...base, amountCents: -123456789, splits: lines }))
+      .rejects.toMatchObject({ message: 'The split lines add up to -$25.00 but the transaction is -$1,234,567.89.' });
+    await expect(api.createTransaction({ ...base, categoryId: 'fuel', splits: lines }))
+      .rejects.toMatchObject({ status: 400, message: 'A split takes its categories from its lines, so leave categoryId empty.' });
+    await expect(api.createTransaction({ ...base, isIncome: true, splits: lines }))
+      .rejects.toMatchObject({ status: 400, message: 'Income cannot be split.' });
+    await expect(api.createTransaction({ ...base, transferAccountId: 'bills', splits: lines }))
+      .rejects.toMatchObject({ status: 400, message: 'A transfer cannot be split.' });
+    await expect(api.createTransaction({ ...base, splits: [{ categoryId: 'utilities', amountCents: -3000 }] }))
+      .rejects.toMatchObject({ status: 400, message: 'Utilities holds line items. Choose one of its line items instead.' });
+    await expect(api.createTransaction({ ...base, splits: [{ categoryId: 'nope', amountCents: -3000 }] }))
+      .rejects.toMatchObject({ status: 400, message: 'There is no category with id nope.' });
+  });
+
+  it('accepts a split and changes it as the server does', async () => {
+    const api = home();
+    const made = await api.createTransaction({
+      accountId: 'everyday', date: '2026-12-10', amountCents: -3000, payeeName: 'Market Hall',
+      splits: [{ categoryId: 'groceries', amountCents: -2000, memo: 'food' }, { categoryId: 'household', amountCents: -1000 }],
+    });
+    expect(made.splits.map((s) => [s.categoryName, s.amountCents, s.memo])).toEqual([['Groceries', -2000, 'food'], ['Household', -1000, '']]);
+    expect(made.needsCategory).toBe(false);
+    // Only the date changes: the lines keep their ids.
+    const ids = made.splits.map((s) => s.id);
+    expect((await api.updateTransaction(made.id, { date: '2026-12-11' })).splits.map((s) => s.id)).toEqual(ids);
+    // A new amount with the old lines no longer adds up.
+    await expect(api.updateTransaction(made.id, { amountCents: -4000 }))
+      .rejects.toMatchObject({ status: 400, message: 'The split lines add up to -$30.00 but the transaction is -$40.00.' });
+    // Becoming a category needs the lines cleared; a category beside lines is refused.
+    await expect(api.updateTransaction(made.id, { categoryId: 'fuel' }))
+      .rejects.toMatchObject({ status: 400, message: 'A split takes its categories from its lines, so leave categoryId empty.' });
+    const single = await api.updateTransaction(made.id, { splits: [], categoryId: 'fuel' });
+    expect(single.splits).toEqual([]);
+    expect(single.categoryId).toBe('fuel');
+    // And back: the category must be cleared in the same request.
+    const lines = [{ categoryId: 'groceries', amountCents: -3000 }];
+    await expect(api.updateTransaction(made.id, { splits: lines }))
+      .rejects.toMatchObject({ status: 400, message: 'A split takes its categories from its lines, so leave categoryId empty.' });
+    expect((await api.updateTransaction(made.id, { splits: lines, categoryId: null })).splits).toHaveLength(1);
+  });
+
   it('gives no funded-ahead figure when no category has a need', async () => {
     const api = home();
     expect((await api.getBudget('2026-12', 'month', 'now')).fundedAhead).not.toBeNull();

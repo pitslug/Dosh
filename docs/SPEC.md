@@ -832,6 +832,19 @@ Owner, 30 November 2026: saved payees need managing, from Budget settings. A pay
 - Races, interleaved by hand, each answered 409 and never 500: a merge and an edit of one of its rows; a merge and an import apply; a merge and a reconcile; a merge of A into B and of B into C; a rename and a merge of the same payee.
 - Isolation: another budget's payee, name row or category (`intoId`, `nameId`, `lastCategoryId`) answers as an unknown id; the 4.10 sweep and body-id tests gain the new routes and fields; deleting a budget removes its name rows.
 
+### 4.13 Splits in the register
+
+Client only; the API is 4.4's `splits` on `POST` and `PATCH /transactions`. Design reference: `mockups/register.html`.
+
+- The add and edit row's Category box offers Split (`L.split`) after the categories and before the transfers, except on a starting balance. Typing or choosing it opens the lines beneath the row; a row is a split or a transfer, never both.
+- Each line is a `tr.editing.split` row: a Category box in the Payee column offering leaf categories only (no Unallocated, no transfers), a Note, Out and In, and Remove. Two lines open when a row becomes a split, the first with the category the box last held. A closing row holds Add line, what is still to assign, and the row's Save, Cancel and Delete, so Tab runs row, lines, Add line, Save. Add line focuses the new line's Category box; Remove focuses the line that takes its place, or Add line.
+- Enter in any field saves the transaction; Escape cancels; Enter or Space on Add line or Remove presses that button only.
+- Still to assign is display arithmetic (`stillToAssign`, integer cents through `parseAmountEntry`): "Still to assign $12.40", "All assigned", "$3.00 more than the total", or "Check the amounts". Nothing is filled in and nothing is refused because of it.
+- Before the round trip the client refuses only what it cannot send: an amount it cannot read, a line with something typed and no category ("Choose a category for line 2."), a category not in the list, and a split with no lines left ("A split needs at least one line.", since an empty list means "not a split"). A blank line is left out; a line with a category and no amount is sent as 0. Any refusal from the server shows in the row's alert in its own words and the row stays open as typed.
+- A new split sends `splits` only. An edit (`editBody`) sends: to become a split, `splits` plus `categoryId: null`, `isIncome: false` or `transferAccountId: null` for what it was; a split whose lines (compared in order by category, amount and memo) or amount changed, every line and the changed amount; a split with only its date, payee or note changed, those fields alone, so the lines keep their ids; leaving a split, `splits: []` with the new category, `isIncome: true` or `transferAccountId`. Lines hidden by a change away from Split stay in the form until the row is saved or cancelled.
+- In the list a split shows Split and the running total; its lines always show beneath it with their own note and amount. Clicking a line acts on its parent; lines have no box or tick of their own.
+- A remembered payee's category is never filled in on a split.
+
 ## 5. Web client
 
 `src/web`: React 18, TypeScript strict, Vite, React Router, TanStack Query. No component library. Headless primitives are allowed for accessibility (dialog, popover, combobox). Styling is plain CSS with custom properties.

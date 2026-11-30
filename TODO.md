@@ -75,3 +75,8 @@ Open items found during the build that were not fixed in the slice that found th
 - The import answers any database failure during apply as 409 `try-again`, including ones a retry cannot fix (a value too long, say). Narrow it to clashes. `src/Api/Import/ImportFeature.cs`.
 - No supported Postgres version is written down; the migrations use `gen_random_uuid()`, which needs 13 or later (CI runs 17). Say so in the deployment notes.
 - Payees: no test covers keyboard row navigation in the table, and Delete is hidden from the cached transaction count rather than left to the server. `src/web/src/pages/budgetSettings/Payees.tsx`.
+- Register splits: a category named "Split" hides the Split choice (the box matches the category first). Reserve the word or pick by option, not text. `src/web/src/register/entry.ts`.
+- Register: with the running total hidden (`table.no-run`), the edit row's and a split's closing row's Save and Cancel cell is hidden too, because it is the 8th cell (`nth-child(8)`). Give the actions cell its own place. `mockups/assets/dosh.css`, `src/web/src/pages/account/EntryRow.tsx`, `SplitLines.tsx`.
+- Register: a split line, like a single-category row, on a hidden category opens with an empty Category box and is refused before saving, because hidden categories are not offered. `src/web/src/pages/account/categoryOptions.ts`.
+- Fixtures ignore `transferAccountId` on `PATCH /transactions`, so a row turned into or out of a transfer (and a split turned into one) does nothing in fixtures mode. `src/web/src/api/fixtures/index.ts`.
+- Register at phone width: the split lines' Category boxes are narrow and the row's buttons sit off to the right, as for any edit row; the table scrolls sideways. `mockups/register.html`.
