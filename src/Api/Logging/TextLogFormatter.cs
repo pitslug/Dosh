@@ -29,13 +29,13 @@ public sealed class TextLogFormatter(TimeProvider time) : ConsoleFormatter(Forma
         var first = true;
         foreach (var (type, stack) in LogLine.Chain(logEntry.Exception))
         {
-            text.Append("    ").Append(first ? "" : "---> ").Append(type).Append(Environment.NewLine);
+            text.Append("    ").Append(first ? "" : "---> ").Append(LogLine.Escape(type)).Append(Environment.NewLine);
             first = false;
             if (string.IsNullOrEmpty(stack)) continue;
             foreach (var frame in stack.Split('\n'))
             {
                 var trimmed = frame.TrimEnd('\r').Trim();
-                if (trimmed.Length > 0) text.Append("       ").Append(trimmed).Append(Environment.NewLine);
+                if (trimmed.Length > 0) text.Append("       ").Append(LogLine.Escape(trimmed)).Append(Environment.NewLine);
             }
         }
         textWriter.Write(text.ToString());
@@ -44,24 +44,12 @@ public sealed class TextLogFormatter(TimeProvider time) : ConsoleFormatter(Forma
     private static void AppendPair(StringBuilder text, string key, string value)
     {
         text.Append(' ').Append(key).Append('=');
-        if (value.Length > 0 && !value.Any(c => char.IsWhiteSpace(c) || c is '"' or '=' or '\\'))
+        if (value.Length > 0 && !value.Any(c => char.IsWhiteSpace(c) || LogLine.Unsafe(c) || c is '"' or '=' or '\\'))
         {
             text.Append(value);
             return;
         }
-        text.Append('"');
-        foreach (var c in value)
-        {
-            switch (c)
-            {
-                case '"': text.Append("\\\""); break;
-                case '\\': text.Append("\\\\"); break;
-                case '\n': text.Append("\\n"); break;
-                case '\r': text.Append("\\r"); break;
-                case '\t': text.Append("\\t"); break;
-                default: text.Append(c); break;
-            }
-        }
-        text.Append('"');
+        // Quoted: a quote or backslash is escaped with a backslash, anything unsafe as \uXXXX.
+        text.Append('"').Append(LogLine.Escape(value.Replace("\\", "\\\\", StringComparison.Ordinal).Replace("\"", "\\\"", StringComparison.Ordinal))).Append('"');
     }
 }

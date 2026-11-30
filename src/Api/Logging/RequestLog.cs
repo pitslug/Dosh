@@ -50,72 +50,87 @@ public static partial class RequestLog
     [LoggerMessage(Level = LogLevel.Error, Message = "Request failed {Method} {Path} {Status} {Code} {Ms} {User} {Trace}")]
     private static partial void Failed(ILogger logger, Exception? exception, string method, string path, int status, string? code, long ms, Guid? user, string trace);
 
-    private sealed class Middleware(RequestDelegate next, ILoggerFactory loggers, TimeProvider time)
+    internal sealed class Middleware(RequestDelegate next, ILoggerFactory loggers, TimeProvider time)
     {
         private readonly ILogger _logger = loggers.CreateLogger(Category);
 
         public async Task InvokeAsync(HttpContext http)
         {
-            var path = http.Request.PathBase.Add(http.Request.Path);
-            if (!path.StartsWithSegments("/api") || path.StartsWithSegments("/api/health"))
+            var fullPath = http.Request.PathBase.Add(http.Request.Path);
+            if (!fullPath.StartsWithSegments("/api") || fullPath.StartsWithSegments("/api/health"))
             {
                 await next(http);
                 return;
             }
 
+            var path = Cap(fullPath.Value ?? "");
             var started = time.GetTimestamp();
             try
             {
                 await next(http);
             }
+            catch (BadHttpRequestException bad) when (!http.Response.HasStarted)
+            {
+                // A body or request the server could not read: the client's fault, answered with its own status.
+                http.Response.Clear();
+                http.Response.StatusCode = bad.StatusCode;
+                await WriteProblemAsync(http, bad.StatusCode, "Bad request", "The request could not be read.");
+            }
             catch (Exception ex) when (!(ex is OperationCanceledException && http.RequestAborted.IsCancellationRequested))
             {
                 if (http.Response.HasStarted)
                 {
-                    Failed(_logger, ex, http.Request.Method, path.Value ?? "", http.Response.StatusCode, null, Ms(started), AuthPrincipal.UserId(http.User), TraceId(http));
+                    Failed(_logger, ex, http.Request.Method, path, http.Response.StatusCode, null, Ms(started), AuthPrincipal.UserId(http.User), TraceId(http));
                     http.Abort();
                     return;
                 }
                 http.Response.Clear();
                 http.Response.StatusCode = StatusCodes.Status500InternalServerError;
-                await WriteServerErrorAsync(http);
-                Failed(_logger, ex, http.Request.Method, path.Value ?? "", 500, null, Ms(started), AuthPrincipal.UserId(http.User), Trace(http));
+                await WriteProblemAsync(http, StatusCodes.Status500InternalServerError, "Server error",
+                    "The server could not complete this request. Nothing more is known here; the server's log has the details.");
+                Failed(_logger, ex, http.Request.Method, path, 500, null, Ms(started), AuthPrincipal.UserId(http.User), Trace(http));
                 return;
             }
 
             var status = http.Response.StatusCode;
             if (status < 400)
             {
-                Handled(_logger, http.Request.Method, path.Value ?? "", status, Ms(started), AuthPrincipal.UserId(http.User));
+                Handled(_logger, http.Request.Method, path, status, Ms(started), AuthPrincipal.UserId(http.User));
                 return;
             }
             var code = http.Items[CodeItem] as string;
             var user = AuthPrincipal.UserId(http.User);
-            if (status >= 500) Failed(_logger, null, http.Request.Method, path.Value ?? "", status, code, Ms(started), user, Trace(http));
+            if (status >= 500) Failed(_logger, null, http.Request.Method, path, status, code, Ms(started), user, Trace(http));
             else
             {
                 var level = status is StatusCodes.Status401Unauthorized or StatusCodes.Status404NotFound ? LogLevel.Information : LogLevel.Warning;
-                Refused(_logger, level, http.Request.Method, path.Value ?? "", status, code, Ms(started), user, Trace(http));
+                Refused(_logger, level, http.Request.Method, path, status, code, Ms(started), user, Trace(http));
             }
         }
 
         private long Ms(long started) => (long)time.GetElapsedTime(started).TotalMilliseconds;
 
         private static string Trace(HttpContext http) => http.Items[TraceItem] as string ?? TraceId(http);
+    }
 
-        private static async Task WriteServerErrorAsync(HttpContext http)
-        {
-            var problem = new ProblemDetails
-            {
-                Status = StatusCodes.Status500InternalServerError,
-                Title = "Server error",
-                Detail = "The server could not complete this request. Nothing more is known here; the server's log has the details.",
-            };
-            var service = http.RequestServices.GetService<IProblemDetailsService>();
-            if (service is not null && await service.TryWriteAsync(new ProblemDetailsContext { HttpContext = http, ProblemDetails = problem })) return;
-            problem.Extensions["traceId"] = TraceId(http);
-            http.Items[TraceItem] = TraceId(http);
-            await http.Response.WriteAsJsonAsync(problem, options: null, contentType: "application/problem+json");
-        }
+    /// <summary>A path longer than <see cref="MaxPath"/> characters, cut there and marked with an ellipsis.</summary>
+    private static string Cap(string path) => path.Length > MaxPath ? path[..MaxPath] + "…" : path;
+
+    /// <summary>The longest path a log line carries.</summary>
+    public const int MaxPath = 200;
+
+    /// <summary>
+    /// Writes a problem body through the problem-details service, so it carries the request's <c>traceId</c> and the
+    /// request log notes it; falls back to plain JSON with the same fields if the client accepts no JSON.
+    /// The caller sets the status code first.
+    /// </summary>
+    public static async Task WriteProblemAsync(HttpContext http, int status, string title, string detail)
+    {
+        var problem = new ProblemDetails { Status = status, Title = title, Detail = detail };
+        var service = http.RequestServices.GetService<IProblemDetailsService>();
+        if (service is not null && await service.TryWriteAsync(new ProblemDetailsContext { HttpContext = http, ProblemDetails = problem })) return;
+        problem.Extensions["traceId"] = TraceId(http);
+        http.Items[TraceItem] = TraceId(http);
+        await http.Response.WriteAsJsonAsync(problem, options: null, contentType: "application/problem+json");
     }
 }

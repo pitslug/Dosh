@@ -53,7 +53,9 @@ public sealed class JsonLogFormatter(TimeProvider time) : ConsoleFormatter(Forma
             }
             json.WriteEndObject();
         }
-        textWriter.Write(Encoding.UTF8.GetString(buffer.ToArray()));
+        // The relaxed encoder leaves U+0085, U+2028 and U+2029 raw. Unindented JSON holds such a character only inside a
+        // string, where \uXXXX means the same, so escaping the whole line keeps it one physical line.
+        textWriter.Write(LogLine.Escape(Encoding.UTF8.GetString(buffer.ToArray())));
         textWriter.Write(Environment.NewLine);
     }
 }

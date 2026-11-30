@@ -23,7 +23,15 @@ foreach (var feature in features) feature.AddServices(builder.Services, builder.
 var app = builder.Build();
 LogSettings.Check(app.Configuration);
 
-var database = await DatabaseSetup.InitialiseAsync(app.Services);
+DatabaseReady database;
+try
+{
+    database = await DatabaseSetup.InitialiseAsync(app.Services);
+}
+catch (Exception ex) when (StartupFailure.IsReportable(ex))
+{
+    return await StartupFailure.ReportAsync(app, ex, StartupFailure.Stage.Database); // one log line, never the message
+}
 StartupSummary.WriteWhenStarted(app, database);
 
 // Outermost, so it sees every status and any exception nothing else handled.
@@ -43,7 +51,7 @@ app.Use(async (context, next) =>
     if (changesState && request.Path.StartsWithSegments("/api") && request.Headers["X-Requested-With"] != "fetch")
     {
         context.Response.StatusCode = StatusCodes.Status400BadRequest;
-        await context.Response.WriteAsJsonAsync(new { title = "Missing request header", detail = "State-changing API calls must send X-Requested-With: fetch.", status = 400 });
+        await RequestLog.WriteProblemAsync(context, StatusCodes.Status400BadRequest, "Missing request header", "State-changing API calls must send X-Requested-With: fetch.");
         return;
     }
     await next();
@@ -68,6 +76,14 @@ foreach (var feature in features) feature.MapBudgetEndpoints(budget);
 app.MapFallback("/api/{**rest}", () => Results.NotFound()).AllowAnonymous();
 app.MapFallbackToFile("index.html").AllowAnonymous();
 
-app.Run();
+try
+{
+    await app.RunAsync();
+}
+catch (Exception ex) when (StartupFailure.IsReportable(ex))
+{
+    return await StartupFailure.ReportAsync(app, ex, StartupFailure.Stage.Run);
+}
+return 0;
 
 public partial class Program;

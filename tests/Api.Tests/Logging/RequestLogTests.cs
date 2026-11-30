@@ -1,7 +1,9 @@
 using System.Net;
 using System.Net.Http.Json;
 using Budgeting.Api.Accounts;
+using Microsoft.AspNetCore.Http;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.Logging;
 
@@ -125,6 +127,77 @@ public class RequestLogTests
         Assert.Equal(LogLevel.Debug, success.Level);
         Assert.Equal(200, (int?)success["Status"]);
         Assert.DoesNotContain(app.Logs.Records, r => r.Category == "Budgeting.Api.Requests" && ((string?)r["Path"])?.Contains("health", StringComparison.Ordinal) == true);
+    }
+
+    [Fact]
+    public async Task The_cross_site_guards_refusal_is_a_problem_body_whose_trace_id_is_the_log_lines()
+    {
+        using var app = new LoggedApp();
+        var client = app.Client();
+        client.DefaultRequestHeaders.Remove("X-Requested-With");
+
+        var response = await client.PostAsJsonAsync("/api/budgets", new { name = "Guarded" });
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        Assert.Equal("application/problem+json", response.Content.Headers.ContentType?.MediaType);
+        var body = await ProblemBody.Read(response);
+        Assert.Equal(("Missing request header", "State-changing API calls must send X-Requested-With: fetch.", 400),
+            (body.GetProperty("title").GetString(), body.GetProperty("detail").GetString(), body.GetProperty("status").GetInt32()));
+        Assert.Equal(body.GetProperty("traceId").GetString(), (string?)Line(app, "/api/budgets")["Trace"]);
+    }
+
+    [Fact]
+    public async Task Control_characters_and_line_separators_in_a_path_are_escaped_onto_one_line()
+    {
+        using var app = new LoggedApp(testAuth: false);
+
+        Assert.Equal(HttpStatusCode.NotFound, (await app.Client().GetAsync("/api/x%1B[31mred%E2%80%A8more%C2%85end%0Aline")).StatusCode);
+
+        var line = Assert.Single(app.Logs.Records, r => r.Category == "Budgeting.Api.Requests");
+        Assert.Contains(@"path=""/api/x\u001B[31mred\u2028more\u0085end\u000Aline""", line.Formatted, StringComparison.Ordinal);
+        LogPrivacyTests.AssertPlainLines(app.Logs);
+        Assert.Single(line.Formatted.Split(Environment.NewLine, StringSplitOptions.RemoveEmptyEntries));
+    }
+
+    [Fact]
+    public async Task A_long_path_is_cut_at_two_hundred_characters_with_an_ellipsis()
+    {
+        using var app = new LoggedApp(testAuth: false);
+        var path = "/api/" + new string('a', 400);
+
+        Assert.Equal(HttpStatusCode.NotFound, (await app.Client().GetAsync(path)).StatusCode);
+
+        var logged = (string?)Assert.Single(app.Logs.Records, r => r.Category == "Budgeting.Api.Requests")["Path"];
+        Assert.Equal(path[..200] + "…", logged);
+    }
+
+    [Fact]
+    public async Task A_bad_request_exception_is_answered_with_its_own_status_and_logged_as_a_warning()
+    {
+        var logs = new RecordingLogs();
+        await using var services = new Microsoft.Extensions.DependencyInjection.ServiceCollection()
+            .AddLogging(l => l.AddProvider(logs))
+            .AddProblemDetails(Budgeting.Api.Logging.RequestLog.NoteProblems)
+            .BuildServiceProvider();
+        var http = new Microsoft.AspNetCore.Http.DefaultHttpContext { RequestServices = services };
+        http.Request.Method = "POST";
+        http.Request.Path = "/api/budgets";
+        http.Response.Body = new MemoryStream();
+        var middleware = new Budgeting.Api.Logging.RequestLog.Middleware(
+            _ => throw new Microsoft.AspNetCore.Http.BadHttpRequestException("Request body too large: Quokka", StatusCodes.Status413PayloadTooLarge),
+            services.GetRequiredService<ILoggerFactory>(), TimeProvider.System);
+
+        await middleware.InvokeAsync(http);
+
+        Assert.Equal(StatusCodes.Status413PayloadTooLarge, http.Response.StatusCode);
+        var line = Assert.Single(logs.Records, r => r.Category == "Budgeting.Api.Requests");
+        Assert.Equal(LogLevel.Warning, line.Level);
+        Assert.Equal(413, (int?)line["Status"]);
+        Assert.DoesNotContain("Quokka", logs.Everything, StringComparison.Ordinal);
+        http.Response.Body.Position = 0;
+        var body = System.Text.Json.JsonDocument.Parse(http.Response.Body).RootElement;
+        Assert.Equal(413, body.GetProperty("status").GetInt32());
+        Assert.DoesNotContain("Quokka", body.ToString(), StringComparison.Ordinal);
     }
 
     private sealed class ThrowOnSave : SaveChangesInterceptor

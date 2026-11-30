@@ -8,11 +8,12 @@ namespace Budgeting.Api.Logging;
 /// The two log settings (docs/SPEC.md 6.1). <c>LOG_LEVEL</c>: trace, debug, information (the default), warning or error.
 /// <c>LOG_FORMAT</c>: text (the default) or json. Both are read from configuration when the first logger is made, so a
 /// value supplied as <c>NAME_FILE</c> or by the test host is seen; <see cref="Check"/> refuses a bad value at start-up.
+/// They are the only way to change what is logged: the framework's own <c>Logging</c> configuration section is not read.
 /// <para>
-/// At information and above, every <c>Microsoft.*</c> and <c>System.*</c> category is held at Warning (Entity Framework
-/// and data protection higher still: the request log reports a failed query, and the app reports where its keys are),
-/// so the default output is the app's own lines. At debug the framework speaks at Information, SQL text included; at
-/// trace, at Debug. Sensitive data logging is never turned on, so SQL parameters are never shown.
+/// Every <c>Microsoft.*</c>, <c>System.*</c> and <c>Npgsql*</c> category is held at Warning at every level (Entity Framework
+/// at Critical: the request log reports a failed query). At debug and trace only <see cref="OpenAtDebug"/> opens below
+/// that, at Information and Debug: framework categories below Warning can quote a query string, a header or a request
+/// line, so each one opened is named and checked. Sensitive data logging is never turned on, so SQL parameters are never shown.
 /// </para>
 /// </summary>
 public static class LogSettings
@@ -20,7 +21,20 @@ public static class LogSettings
     public const string LevelKey = "LOG_LEVEL";
     public const string FormatKey = "LOG_FORMAT";
 
-    private static readonly string[] FrameworkPrefixes = ["Microsoft", "System"];
+    private static readonly string[] FrameworkPrefixes = ["Microsoft", "System", "Npgsql"];
+
+    /// <summary>
+    /// The only framework categories that open below Warning, at debug and trace: SQL text and migrations, the session
+    /// cookie handler, the key ring, and the host's start and stop.
+    /// </summary>
+    public static readonly IReadOnlyList<string> OpenAtDebug =
+    [
+        "Microsoft.EntityFrameworkCore.Database.Command",
+        "Microsoft.EntityFrameworkCore.Migrations",
+        "Microsoft.AspNetCore.Authentication.Cookies",
+        "Microsoft.AspNetCore.DataProtection",
+        "Microsoft.Hosting.Lifetime",
+    ];
 
     /// <summary>The level named by <paramref name="value"/>, Information when it is empty, null when it is anything else.</summary>
     public static LogLevel? ParseLevel(string? value) => value?.Trim().ToLowerInvariant() switch
@@ -42,9 +56,18 @@ public static class LogSettings
         _ => null,
     };
 
-    /// <summary>Replaces the default providers with the console, written by the app's own formatters.</summary>
+    /// <summary>
+    /// Replaces the default providers with the console, written by the app's own formatters, and drops the filter rules
+    /// the host read from the <c>Logging</c> configuration section. Call it straight after creating the builder.
+    /// </summary>
     public static ILoggingBuilder AddAppLogging(this ILoggingBuilder logging)
     {
+        // The host binds the Logging section through one options class (internal to the framework, so found by name);
+        // the framework's default level stays, or a later AddLogging call would add it again after the app's rules.
+        foreach (var bound in logging.Services.Where(d => d.ServiceType == typeof(IConfigureOptions<LoggerFilterOptions>)
+                     && (d.ImplementationType ?? d.ImplementationInstance?.GetType())?.Name == "LoggerFilterConfigureOptions").ToList())
+            logging.Services.Remove(bound);
+        logging.Services.RemoveAll<IOptionsChangeTokenSource<LoggerFilterOptions>>();
         logging.ClearProviders();
         logging.AddConsole();
         logging.AddConsoleFormatter<TextLogFormatter, ConsoleFormatterOptions>();
@@ -71,20 +94,18 @@ public static class LogSettings
             // A bad value is refused by Check; until then it logs as the default.
             var level = ParseLevel(configuration[LevelKey]) ?? LogLevel.Information;
             options.MinLevel = level;
-            var framework = level switch
-            {
-                LogLevel.Trace => LogLevel.Debug,
-                LogLevel.Debug => LogLevel.Information,
-                _ => (LogLevel)Math.Max((int)level, (int)LogLevel.Warning),
-            };
-            foreach (var prefix in FrameworkPrefixes) options.Rules.Add(new LoggerFilterRule(null, prefix, framework, null));
-            // Its "Request starting" line carries the full address, query string included, at every level below Warning.
-            options.Rules.Add(new LoggerFilterRule(null, "Microsoft.AspNetCore.Hosting.Diagnostics", LogLevel.Warning, null));
+            var closed = (LogLevel)Math.Max((int)level, (int)LogLevel.Warning);
+            foreach (var prefix in FrameworkPrefixes) options.Rules.Add(new LoggerFilterRule(null, prefix, closed, null));
+            options.Rules.Add(new LoggerFilterRule(null, "Microsoft.EntityFrameworkCore", LogLevel.Critical, null));
+
             if (level >= LogLevel.Information)
             {
-                options.Rules.Add(new LoggerFilterRule(null, "Microsoft.EntityFrameworkCore", LogLevel.Critical, null));
+                // The app reports where its keys are kept; the key ring's own warnings repeat it on every start.
                 options.Rules.Add(new LoggerFilterRule(null, "Microsoft.AspNetCore.DataProtection", LogLevel.Error, null));
+                return;
             }
+            var open = level == LogLevel.Trace ? LogLevel.Debug : LogLevel.Information;
+            foreach (var category in OpenAtDebug) options.Rules.Add(new LoggerFilterRule(null, category, open, null));
         }
     }
 

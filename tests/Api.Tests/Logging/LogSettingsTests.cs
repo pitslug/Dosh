@@ -1,6 +1,8 @@
 using System.Net;
 using System.Net.Http.Json;
+using Budgeting.Api.Infrastructure;
 using Budgeting.Api.Logging;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 
 namespace Budgeting.Api.Tests.Logging;
@@ -67,6 +69,104 @@ public class LogSettingsTests
 
         Assert.Contains(app.Logs.Records, r => r.Category == "Microsoft.EntityFrameworkCore.Database.Command" && r.Text.Contains("INSERT", StringComparison.Ordinal));
         Assert.DoesNotContain(app.Logs.Records, r => r.Category.StartsWith("Microsoft.", StringComparison.Ordinal) && r.Level < LogLevel.Information);
+    }
+
+    private static bool Enabled(LoggedApp app, string category, LogLevel level) =>
+        app.Services.GetRequiredService<ILoggerFactory>().CreateLogger(category).IsEnabled(level);
+
+    [Theory]
+    [InlineData("debug")]
+    [InlineData("trace")]
+    public void At_debug_and_trace_only_the_named_framework_categories_open_below_warning(string level)
+    {
+        using var app = new LoggedApp(true, ("LOG_LEVEL", level));
+        _ = app.Client();
+        var open = level == "trace" ? LogLevel.Debug : LogLevel.Information;
+
+        foreach (var category in new[] { "Microsoft.EntityFrameworkCore.Database.Command", "Microsoft.EntityFrameworkCore.Migrations",
+                     "Microsoft.AspNetCore.Authentication.Cookies.CookieAuthenticationHandler", "Microsoft.AspNetCore.DataProtection.KeyManagement.XmlKeyManager",
+                     "Microsoft.Hosting.Lifetime" })
+            Assert.True(Enabled(app, category, open), category);
+
+        foreach (var category in new[] { "Microsoft.AspNetCore.Http.RequestDelegateFactory", "Microsoft.AspNetCore.Server.Kestrel.BadRequests",
+                     "Microsoft.AspNetCore.Hosting.Diagnostics", "Microsoft.AspNetCore.Routing.EndpointMiddleware", "Microsoft.EntityFrameworkCore.Update",
+                     "System.Net.Http.HttpClient.Default.LogicalHandler", "Npgsql.Connection", "Microsoft.AspNetCore.Authentication.OpenIdConnect.OpenIdConnectHandler" })
+            Assert.False(Enabled(app, category, LogLevel.Information), category);
+        Assert.True(Enabled(app, "Budgeting.Api.Anything", level == "trace" ? LogLevel.Trace : LogLevel.Debug));
+    }
+
+    [Fact]
+    public async Task At_trace_a_query_value_that_will_not_bind_never_reaches_the_log()
+    {
+        using var app = new LoggedApp(true, ("LOG_LEVEL", "trace"));
+        var api = new TestApi(app.Client());
+        var category = await api.Spending();
+
+        var response = await api.GetResponse($"/api/categories/{category}/transactions?limit=secret-query-value");
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        Assert.DoesNotContain("secret-query-value", app.Logs.Everything, StringComparison.Ordinal);
+        Assert.Contains(app.Logs.Records, r => r.Level == LogLevel.Debug && r.Category.StartsWith("Microsoft.EntityFrameworkCore", StringComparison.Ordinal)); // trace really is on
+    }
+
+    [Fact]
+    public void The_standard_logging_section_changes_nothing()
+    {
+        using var app = new LoggedApp(true,
+            ("Logging:LogLevel:Default", "Trace"),
+            ("Logging:LogLevel:Microsoft", "Trace"),
+            ("Logging:LogLevel:Microsoft.AspNetCore.Hosting.Diagnostics", "Trace"),
+            ("Logging:LogLevel:Microsoft.AspNetCore.Authentication.OpenIdConnect", "Trace"),
+            ("Logging:Console:LogLevel:Microsoft.AspNetCore.Hosting.Diagnostics", "Trace"),
+            ("Logging:Console:LogLevel:Microsoft.AspNetCore.Authentication.OpenIdConnect", "Trace"),
+            ("Logging:Console:FormatterName", "json"));
+        _ = app.Client();
+
+        Assert.False(Enabled(app, "Microsoft.AspNetCore.Hosting.Diagnostics", LogLevel.Information));
+        Assert.False(Enabled(app, "Microsoft.AspNetCore.Authentication.OpenIdConnect.OpenIdConnectHandler", LogLevel.Critical));
+        Assert.False(Enabled(app, "Microsoft.AspNetCore.Routing.EndpointMiddleware", LogLevel.Information));
+        Assert.False(Enabled(app, "Budgeting.Api.Anything", LogLevel.Debug));
+        Assert.Equal(TextLogFormatter.FormatterName, ConsoleFormatterName(app));
+    }
+
+    private static string? ConsoleFormatterName(LoggedApp app) =>
+        app.Services.GetRequiredService<Microsoft.Extensions.Options.IOptionsMonitor<Microsoft.Extensions.Logging.Console.ConsoleLoggerOptions>>().CurrentValue.FormatterName;
+
+    [Theory]
+    [InlineData(null, TextLogFormatter.FormatterName, typeof(TextLogFormatter))]
+    [InlineData("json", JsonLogFormatter.FormatterName, typeof(JsonLogFormatter))]
+    public void The_console_always_writes_through_the_apps_own_formatter(string? format, string name, Type type)
+    {
+        Assert.Equal(("app-text", "app-json"), (TextLogFormatter.FormatterName, JsonLogFormatter.FormatterName));
+        using var app = format is null ? new LoggedApp() : new LoggedApp(true, ("LOG_FORMAT", format));
+        _ = app.Client();
+
+        Assert.Equal(name, ConsoleFormatterName(app));
+        var formatter = Assert.Single(app.Services.GetServices<Microsoft.Extensions.Logging.Console.ConsoleFormatter>(), f => f.Name == name);
+        Assert.IsType(type, formatter);
+    }
+
+    [Theory]
+    [InlineData("debug", true)]
+    [InlineData("loud", false)]
+    public void Log_level_can_be_given_as_a_file(string content, bool accepted)
+    {
+        var file = Path.Combine(Path.GetTempPath(), "log-level-" + Guid.NewGuid().ToString("N"));
+        File.WriteAllText(file, content + "\n");
+        try
+        {
+            var configuration = new Microsoft.Extensions.Configuration.ConfigurationBuilder()
+                .AddSecretFiles(new System.Collections.Hashtable { ["LOG_LEVEL_FILE"] = file })
+                .Build();
+
+            Assert.Equal(content, configuration["LOG_LEVEL"]);
+            if (accepted) Assert.Equal(LogLevel.Debug, LogSettings.ParseLevel(configuration["LOG_LEVEL"]));
+            else Assert.Throws<InvalidOperationException>(() => LogSettings.Check(configuration));
+        }
+        finally
+        {
+            File.Delete(file);
+        }
     }
 
     [Fact]

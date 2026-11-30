@@ -25,10 +25,12 @@ public class LogPrivacyTests
         Assert.True(found.Count == 0, "Logged: " + string.Join(", ", found));
     }
 
-    [Fact]
-    public async Task Budget_work_at_debug_logs_no_names_amounts_memos_bodies_or_query_strings()
+    [Theory]
+    [InlineData("debug")]
+    [InlineData("trace")]
+    public async Task Budget_work_at_debug_or_trace_logs_no_names_amounts_memos_bodies_or_query_strings(string level)
     {
-        using var app = new LoggedApp(true, ("LOG_LEVEL", "debug"));
+        using var app = new LoggedApp(true, ("LOG_LEVEL", level));
         var client = app.Client();
         client.DefaultRequestHeaders.Add("Cookie", "other=dugong-cookie");
         var api = new TestApi(client);
@@ -45,19 +47,43 @@ public class LogPrivacyTests
         Assert.Equal(HttpStatusCode.Conflict, (await client.PostAsJsonAsync("/api/budgets", new { name = "Bilby Household" })).StatusCode);
         var missing = await client.GetAsync($"/api/budgets/{Guid.NewGuid()}/accounts?name=secret-query-value");
         Assert.Equal(HttpStatusCode.NotFound, missing.StatusCode);
+        // A query value that will not bind: the framework's own words about it name the value.
+        var unbound = await api.GetResponse($"/api/categories/{category}/transactions?limit=secret-query-value");
+        Assert.Equal(HttpStatusCode.BadRequest, unbound.StatusCode);
+        // Control characters and line separators in the path stay escaped on one line.
+        Assert.Equal(HttpStatusCode.NotFound, (await client.GetAsync("/api/x%1B[31mred%E2%80%A8more")).StatusCode);
 
         Assert.Contains(app.Logs.Records, r => r.Text.StartsWith("Request refused", StringComparison.Ordinal));
         Assert.Contains(app.Logs.Records, r => r.Category.StartsWith("Microsoft.EntityFrameworkCore", StringComparison.Ordinal)); // debug really is on
         AssertNoneIn(app.Logs.Everything);
+        AssertPlainLines(app.Logs);
     }
 
-    [Fact]
-    public async Task Sign_ins_at_debug_log_no_username_password_or_cookie()
+    /// <summary>No rendering carries a raw control character or line separator; a JSON line is one physical line.</summary>
+    internal static void AssertPlainLines(RecordingLogs logs)
     {
-        using var app = new LoggedApp(false, ("LOG_LEVEL", "debug"));
+        static bool Raw(char c) => c is '\u2028' or '\u2029' or '\u0085' || (char.IsControl(c) && c is not '\n' and not '\r');
+        foreach (var r in logs.Records)
+        {
+            Assert.False(r.Formatted.Any(Raw), r.Formatted);
+            Assert.False(r.Json.Any(Raw), r.Json);
+            Assert.Single(r.Json.Split(Environment.NewLine, StringSplitOptions.RemoveEmptyEntries));
+            Assert.All(r.Formatted.Split(Environment.NewLine, StringSplitOptions.RemoveEmptyEntries).Skip(1), l => Assert.StartsWith("    ", l));
+        }
+    }
+
+    [Theory]
+    [InlineData("debug")]
+    [InlineData("trace")]
+    public async Task Sign_ins_at_debug_or_trace_log_no_username_password_or_cookie(string level)
+    {
+        using var app = new LoggedApp(false, ("LOG_LEVEL", level));
         var client = app.Client(cookies: true);
         await AuthTestKit.SetUpAdminAsync(client);
         await AuthTestKit.CreateUserAsync(client, "numbat.parlour", "quibble-password-ok");
+        var settings = await client.PutAsJsonAsync("/api/auth/settings", new { currentPassword = AuthTestKit.AdminPassword, oidc = new { label = "Sign in here" } });
+        Assert.True(settings.IsSuccessStatusCode, await settings.Content.ReadAsStringAsync());
+        Assert.Contains(app.Logs.Records, r => r.Text.StartsWith("Sign-in settings changed", StringComparison.Ordinal));
         await client.PostAsync("/api/auth/logout", null);
 
         Assert.Equal(HttpStatusCode.Unauthorized, (await AuthTestKit.Login(client, "wrong.quibble", "quibble-password-bad")).StatusCode);
@@ -67,6 +93,7 @@ public class LogPrivacyTests
         Assert.Contains(app.Logs.Records, r => r.Text.StartsWith("Password sign-in failed", StringComparison.Ordinal));
         AssertNoneIn(app.Logs.Everything);
         Assert.DoesNotContain(AuthTestKit.AdminPassword, app.Logs.Everything, StringComparison.Ordinal);
+        Assert.DoesNotContain(AuthTestKit.AdminUsername, app.Logs.Everything, StringComparison.Ordinal);
     }
 
     [Fact]

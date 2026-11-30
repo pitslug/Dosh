@@ -106,9 +106,29 @@ internal sealed partial class LogLine
         return text.Trim().TrimEnd(':').TrimEnd();
     }
 
-    private static string OneLine(string text) => text.Contains('\n') || text.Contains('\r')
+    /// <summary>Line breaks become spaces (a framework message may hold SQL over several lines); anything else unsafe is escaped.</summary>
+    private static string OneLine(string text) => Escape(text.Contains('\n') || text.Contains('\r')
         ? Spaces().Replace(text.Replace('\r', ' ').Replace('\n', ' '), " ").Trim()
-        : text;
+        : text);
+
+    /// <summary>
+    /// True for a character that must never reach a log line raw: a control character (a terminal escape, a line break)
+    /// or a Unicode line or paragraph separator.
+    /// </summary>
+    public static bool Unsafe(char c) => char.IsControl(c) || c is '\u2028' or '\u2029' or '\u0085';
+
+    /// <summary>Each unsafe character as <c>\uXXXX</c>, so a line stays one physical line whatever a client sent.</summary>
+    public static string Escape(string text)
+    {
+        if (!text.Any(Unsafe)) return text;
+        var escaped = new StringBuilder(text.Length + 16);
+        foreach (var c in text)
+        {
+            if (Unsafe(c)) escaped.Append("\\u").Append(((int)c).ToString("X4", CultureInfo.InvariantCulture));
+            else escaped.Append(c);
+        }
+        return escaped.ToString();
+    }
 
     private static string CamelCase(string key)
     {

@@ -119,6 +119,24 @@ public class LogFormatterTests
     }
 
     [Fact]
+    public void Control_characters_and_unicode_line_separators_are_escaped_in_values_and_framework_messages()
+    {
+        const string nasty = "a\u001B[31mb\u2028c\u2029d\u0085e\nf\u0000g";
+        var app = Text(LogLevel.Information, "Budgeting.Api.Requests", new State("Request refused {Path}", ("Path", nasty)));
+        var framework = Text(LogLevel.Warning, "Microsoft.AspNetCore.Something", new State("Saw {thing} here", ("thing", nasty)));
+        var json = Json(LogLevel.Information, "Budgeting.Api.Requests", new State("Request refused {Path}", ("Path", nasty)));
+
+        Assert.Contains(@"path=""a\u001B[31mb\u2028c\u2029d\u0085e\u000Af\u0000g""", app, StringComparison.Ordinal);
+        Assert.Contains(@"Saw a\u001B[31mb\u2028c\u2029d\u0085e", framework, StringComparison.Ordinal);
+        foreach (var text in new[] { app, framework, json })
+        {
+            var body = text.TrimEnd('\r', '\n');
+            Assert.DoesNotContain(body, c => char.IsControl(c) || c is '\u2028' or '\u2029' or '\u0085');
+        }
+        Assert.Equal(nasty, JsonDocument.Parse(json).RootElement.GetProperty("path").GetString());
+    }
+
+    [Fact]
     public void A_message_never_spans_lines()
     {
         var text = Text(LogLevel.Information, "Microsoft.EntityFrameworkCore.Database.Command",
