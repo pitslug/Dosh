@@ -127,7 +127,7 @@ describe('the budget menu', () => {
     const { groups, links } = await openMenu('Household');
     expect(button.getAttribute('aria-expanded')).toBe('true');
     expect(groups).toEqual(['This budget', 'Switch to']);
-    expect(links).toEqual(['Budget settings', 'Pay', 'Trying things out', 'New budget']);
+    expect(links).toEqual(['Budget settings', 'Categories', 'Pay', 'Trying things out', 'New budget']);
     // The first item has the focus; Escape closes the menu and gives it back to the button.
     expect(document.activeElement?.textContent).toBe('Budget settings');
     fireEvent.keyDown(document.activeElement as Element, { key: 'Escape' });
@@ -141,7 +141,7 @@ describe('the budget menu', () => {
     await waitFor(() => expect(where()).toBe(`/b/${FIXTURE_BUDGET_ID}/budget`));
     const { groups, links } = await openMenu('Household');
     expect(groups).toEqual(['This budget']);
-    expect(links).toEqual(['Budget settings', 'Pay']);
+    expect(links).toEqual(['Budget settings', 'Categories', 'Pay']);
   });
 
   it('for a member who can see several budgets, lists the others to switch to, still with no New budget', async () => {
@@ -151,7 +151,7 @@ describe('the budget menu', () => {
     open(`/b/${FIXTURE_BUDGET_ID}/budget`);
     const { groups, links } = await openMenu('Household');
     expect(groups).toEqual(['This budget', 'Switch to']);
-    expect(links).toEqual(['Budget settings', 'Pay', 'Trying things out']);
+    expect(links).toEqual(['Budget settings', 'Categories', 'Pay', 'Trying things out']);
   });
 
   it('for an administrator with one budget, has no Switch to but keeps New budget', async () => {
@@ -159,7 +159,7 @@ describe('the budget menu', () => {
     open(`/b/${FIXTURE_BUDGET_ID}/budget`);
     const { groups, links } = await openMenu('Household');
     expect(groups).toEqual(['This budget']);
-    expect(links).toEqual(['Budget settings', 'Pay', 'New budget']);
+    expect(links).toEqual(['Budget settings', 'Categories', 'Pay', 'New budget']);
   });
 
   it('is on account pages too, and not on Settings, where Budget still goes back to the last-opened budget', async () => {
@@ -235,6 +235,23 @@ describe('the budget menu', () => {
     await waitFor(() => expect(where()).toBe('/settings?section=budget'));
     expect(await screen.findByRole('heading', { name: 'New budget' })).toBeTruthy();
     expect(screen.getByLabelText('Name')).toBeTruthy();
+  });
+
+  it('goes to the Categories section of Budget settings, from the budget page and from the Pay section', async () => {
+    open(`/b/${FIXTURE_BUDGET_ID}/budget`);
+    await openMenu('Household');
+    const item = screen.getByRole('link', { name: 'Categories' });
+    expect(item.getAttribute('href')).toBe(`/b/${FIXTURE_BUDGET_ID}/settings#categories`);
+    fireEvent.click(item);
+    await waitFor(() => expect(document.activeElement?.id).toBe('categories-title'));
+    expect(where()).toBe(`/b/${FIXTURE_BUDGET_ID}/settings`);
+    // From another section of the same page, it goes there again.
+    await openMenu('Household');
+    fireEvent.click(screen.getByRole('link', { name: 'Pay' }));
+    await waitFor(() => expect(document.activeElement?.id).toBe('pay-title'));
+    await openMenu('Household');
+    fireEvent.click(screen.getByRole('link', { name: 'Categories' }));
+    await waitFor(() => expect(document.activeElement?.id).toBe('categories-title'));
   });
 });
 

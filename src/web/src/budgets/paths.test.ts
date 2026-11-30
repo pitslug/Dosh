@@ -27,9 +27,10 @@ describe('budget addresses', () => {
     expect(switchPath('/settings', '?section=people', 'b')).toBe('/b/b/budget');
   });
 
-  it('puts a budget’s own settings at /b/{budgetId}/settings, its pay at #pay, and switches between budgets’ settings', () => {
+  it('puts a budget’s own settings at /b/{budgetId}/settings, its pay at #pay, its categories at #categories, and switches between budgets’ settings', () => {
     expect(budgetSettingsPath('b 1')).toBe('/b/b%201/settings');
     expect(budgetSettingsPath('b1', 'pay')).toBe('/b/b1/settings#pay');
+    expect(budgetSettingsPath('b1', 'categories')).toBe('/b/b1/settings#categories');
     expect(switchPath('/b/a/settings', '', 'b')).toBe('/b/b/settings');
   });
 });

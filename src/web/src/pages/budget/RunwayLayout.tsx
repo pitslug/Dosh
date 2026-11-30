@@ -8,6 +8,7 @@ import { dayText, toIso } from '../../dates';
 import { L } from '../../labels';
 import { formatMoney } from '../../money';
 import { keys, useRunway } from '../../queries';
+import { EmptyCategories } from './EmptyCategories';
 import { GroupTwist, type GroupFolding } from './GroupTwist';
 import { PILL } from './ListLayout';
 import type { BudgetView } from './useBudgetView';
@@ -139,6 +140,7 @@ export function RunwayLayout({ data, view, today, selectedId, onSelect, collapse
           ))}
         </tbody>
       </table>
+      {!groups.length && <EmptyCategories budgetId={data.budgetId} />}
       <div className="legend">
         {now ? (
           <>

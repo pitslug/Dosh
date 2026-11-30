@@ -6,6 +6,12 @@
 <title>Budget mock-up</title>
 <link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="assets/dosh.css">
+<style>
+/* The empty note, from src/web/src/styles/app.css, repeated so the mock-up shows it as the app does. */
+.emptynote { padding: 20px 16px; color: var(--muted); }
+.emptynote p { margin: 0; }
+.emptynote p + p { margin-top: 8px; }
+</style>
 </head>
 <body class="app">
 <div id="app"></div>
@@ -15,6 +21,12 @@ const DIRS = [['a', 'List'], ['b', 'Runway'], ['c', 'Board']];
 let dir = (location.hash || '#a').slice(1);
 if (!DIRS.some(d => d[0] === dir)) dir = 'a';
 const per = () => ({ week: 'week', fortnight: 'fortnight', month: 'month', year: 'year' }[state.scale]);
+/* Mock only: budget.html?empty shows a budget with no categories yet, as a new budget is. */
+if (new URLSearchParams(location.search).has('empty')) GROUPS.length = 0;
+/* Categories are edited in Budget settings, reached from the budget menu; the budget page has no button for it. With
+   nothing to show, every layout says so and links to that section. */
+const emptyNote = () => GROUPS.length ? '' : `<div class="emptynote"><p>Nothing to budget yet. Add a group, such as Bills or Living, then the categories money goes to.</p>
+  <p><a href="budget-settings.html#categories">Add groups and categories</a></p></div>`;
 
 /* ---------- shared parts ---------- */
 /* Underfunded: what each line still needs this month. One button tops them all up, in list order, until Unallocated runs out. */
@@ -108,7 +120,9 @@ function fundSet(id, to) {
   toast(`${it.name}: ${delta > 0 ? 'added ' + fmt(delta) : 'took back ' + fmt(-delta)}, now ${fmt(to)}`);
 }
 function detail() {
-  const it = find(state.sel) || find('groceries'), f = figures(it), st = status(it);
+  const it = find(state.sel) || find('groceries') || allItems()[0];
+  if (!it) return '';
+  const f = figures(it), st = status(it);
   const perWeek = it.kind === 'weekly' && f.available > 0 ? `<dt>A week until pay (${WEEKS_TO_PAY} weeks)</dt><dd>${fmt(Math.floor(f.available / WEEKS_TO_PAY))}</dd>` : '';
   const txns = { groceries: [['Sat 5 Dec', 'Harvest Lane Grocer', 21840], ['Tue 8 Dec', 'Corner Fruit Shop', 3460], ['Wed 9 Dec', 'Harvest Lane Grocer', 17980]],
     eating: [['Fri 4 Dec', 'Saltbush Kitchen', 14200], ['Sun 6 Dec', 'Pier Fish and Chips', 5850], ['Wed 9 Dec', 'Laneway Dumplings', 16500]] }[it.id] || [];
@@ -158,7 +172,7 @@ function viewA() {
     return `<tr class="group"><td>${groupTwist(g)}${esc(g.name)}</td>${tot}<td class="num">${fmt(t.available)}</td></tr>` + (groupShut(g.id) ? '' : g.items.map(i => rowA(i)).join(''));
   }).join('');
   return `<div class="inner">
-    <section class="pane" style="overflow:auto"><table><thead><tr><th>Category</th>${head}</tr></thead><tbody>${body}</tbody></table></section>${detail()}</div>`;
+    <section class="pane" style="overflow:auto"><table><thead><tr><th>Category</th>${head}</tr></thead><tbody>${body}</tbody></table>${emptyNote()}</section>${detail()}</div>`;
 }
 
 /* ---------- B: runway ---------- */
@@ -213,7 +227,7 @@ function viewB() {
        <span><i style="width:3px;background:var(--over)"></i>Funded-ahead line, ${day(edge)}</span>`
     : `<span><i style="background:var(--plan-bg)"></i>Every column is the same averaged amount. Switch to Now to see when money is really needed.</span>`;
   return `<div class="inner"><section class="pane runway"><table><thead><tr><th>Category</th><th class="num">${LABELS.available}</th>${head}</tr></thead>
-    <tbody>${payrow}${body}</tbody></table><div class="legend">${legend}</div></section>${detail()}</div>`;
+    <tbody>${payrow}${body}</tbody></table>${emptyNote()}<div class="legend">${legend}</div></section>${detail()}</div>`;
 }
 
 /* ---------- C: board ---------- */
@@ -238,7 +252,7 @@ function viewC() {
   const groups = GROUPS.map(g => { const t = figures({ children: g.items });
     /* The heading is named by the group's name and total; the fold button has its own name. */
     return `<h2 aria-labelledby="bg-${g.id}-name bg-${g.id}-total"><span class="gname">${groupTwist(g)}<span id="bg-${g.id}-name">${esc(g.name)}</span></span><span id="bg-${g.id}-total">${fmt(t.available, true)} ${LABELS.available.toLowerCase()}</span></h2>${groupShut(g.id) ? '' : `<div class="tiles">${g.items.map(tile).join('')}</div>`}`; }).join('');
-  return `${coming()}<div class="inner"><section class="board">${groups}</section>${detail()}</div>`;
+  return `${coming()}<div class="inner"><section class="board">${groups}${emptyNote()}</section>${detail()}</div>`;
 }
 
 /* ---------- wiring ---------- */

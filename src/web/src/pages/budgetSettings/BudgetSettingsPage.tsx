@@ -3,7 +3,7 @@ import { useLocation } from 'react-router-dom';
 import { useQueryClient } from '@tanstack/react-query';
 import { api, errorText } from '../../api';
 import type { Budget, Weekday } from '../../api/types';
-import { PAY_SECTION_ID } from '../../budgets/paths';
+import { CATEGORIES_SECTION_ID, PAY_SECTION_ID } from '../../budgets/paths';
 import { useBudgetId } from '../../budgets/scope';
 import { today } from '../../clock';
 import { monthTitle, toIsoMonth, WEEKDAY_NAME, WEEKDAYS } from '../../dates';
@@ -11,13 +11,14 @@ import { L } from '../../labels';
 import { keys, useBudget, useBudgets, useMe } from '../../queries';
 import { reportBudgetGone } from '../../api/budgetGone';
 import { useToast } from '../../ui/Toast';
+import { CategoryManager } from './CategoryManager';
 import { PayManager } from './PayManager';
 import { YnabImportSection } from './YnabImport';
 import { PayeesSection } from './Payees';
 
 /**
  * Budget settings, `/b/{budgetId}/settings` (SPEC 4.10): the settings of the open budget only, reached from the budget
- * menu. Its name (renamed by an administrator), the weekday weeks are counted by, and its pay. The budget in the address
+ * menu. Its name (renamed by an administrator), the weekday weeks are counted by, its categories and its pay. The budget in the address
  * decides what is read; every write goes to the budget on screen, from the server's list.
  */
 export function BudgetSettingsPage() {
@@ -29,13 +30,16 @@ export function BudgetSettingsPage() {
   const gone = budgets !== undefined && !loaded;
   const { hash, key } = useLocation();
   const payTitle = useRef<HTMLHeadingElement>(null);
+  const categoriesTitle = useRef<HTMLHeadingElement>(null);
 
-  // The budget menu's Pay and the budget page's Set up pay come here with #pay: go to that section, once per arrival.
-  // It depends on the page having loaded, not on the budget's data, so a refetch after a change never moves the focus.
+  // The budget menu's Categories and Pay, the budget page's Add groups and categories and Set up pay, come here with
+  // #categories or #pay: go to that section, once per arrival. It depends on the page having loaded, not on the
+  // budget's data, so a refetch after a change never moves the focus.
   useEffect(() => {
-    if (hash !== `#${PAY_SECTION_ID}` || !loaded) return;
-    payTitle.current?.scrollIntoView?.({ block: 'start' });
-    payTitle.current?.focus();
+    if (!loaded) return;
+    const title = hash === `#${PAY_SECTION_ID}` ? payTitle.current : hash === `#${CATEGORIES_SECTION_ID}` ? categoriesTitle.current : null;
+    title?.scrollIntoView?.({ block: 'start' });
+    title?.focus();
   }, [hash, key, loaded]);
 
   // The list no longer has this budget: it was deleted, or this person lost sight of it. Reported as any other vanished
@@ -54,6 +58,15 @@ export function BudgetSettingsPage() {
         </div>
         <NameSetting budget={budget} isAdmin={isAdmin} />
         <WeekdaySetting budget={budget} />
+      </section>
+      {/* Anyone who can see the budget. */}
+      <section aria-labelledby="categories-title" id={CATEGORIES_SECTION_ID}>
+        <div className="sechead">
+          <h2 id="categories-title" tabIndex={-1} ref={categoriesTitle}>{L.categories}</h2>
+          <p>The groups and categories money is allocated to. Money goes to a category, or to its line items when it has some. Hidden categories stay in the totals but leave the budget page.</p>
+        </div>
+        {/* Keyed by budget, so a rename or a new line item left open never carries over to another budget. */}
+        <CategoryManager key={budget.id} budgetId={budget.id} />
       </section>
       <section aria-labelledby="pay-title" id={PAY_SECTION_ID}>
         <div className="sechead">

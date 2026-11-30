@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import { Link, useLocation } from 'react-router-dom';
-import { budgetSettingsPath, PAY_SECTION_ID, switchPath } from '../budgets/paths';
+import { budgetSettingsPath, CATEGORIES_SECTION_ID, PAY_SECTION_ID, switchPath } from '../budgets/paths';
 import { useBudgetId } from '../budgets/scope';
 import { L } from '../labels';
 import { useBudgets, useMe } from '../queries';
@@ -8,7 +8,7 @@ import { newBudgetPath } from '../settings/logic';
 
 /**
  * The budget menu (SPEC 4.10): the open budget's name at the top of the side panel, opening a menu of this budget's
- * own settings and pay, the other budgets the person can see (to switch to the same page of another), and for an
+ * own settings, categories and pay, the other budgets the person can see (to switch to the same page of another), and for an
  * administrator New budget. It is on every page of a budget and on no other page.
  */
 export function BudgetMenu() {
@@ -55,6 +55,7 @@ export function BudgetMenu() {
           <div role="group" aria-labelledby={`${id}-this`}>
             <h3 id={`${id}-this`}>This budget</h3>
             <Link to={budgetSettingsPath(budgetId)} onClick={close}>{L.budgetSettings}</Link>
+            <Link to={budgetSettingsPath(budgetId, CATEGORIES_SECTION_ID)} onClick={close}>{L.categories}</Link>
             <Link to={budgetSettingsPath(budgetId, PAY_SECTION_ID)} onClick={close}>{L.pay}</Link>
           </div>
           {others.length > 0 && (

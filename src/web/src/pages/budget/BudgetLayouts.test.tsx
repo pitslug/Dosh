@@ -382,6 +382,50 @@ describe('collapsing a category group', () => {
   });
 });
 
+describe('editing categories', () => {
+  it('is not offered on the budget page: no Edit categories button in any layout, nor on a phone', async () => {
+    for (const layout of ['list', 'runway', 'board'] as const) {
+      open(layout);
+      await screen.findByRole('region', { name: layout === 'runway' ? 'Runway' : 'Categories' });
+      expect(screen.queryByRole('button', { name: /categories$/i })).toBeNull();
+      expect(screen.queryByText('Edit categories')).toBeNull();
+      cleanup();
+    }
+    phone(true);
+    open('list');
+    expect((await screen.findByRole('region', { name: 'Categories' })).className).toBe('board');
+    expect(screen.queryByText('Edit categories')).toBeNull();
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
+  it('with no categories, says so and links Add groups and categories to the Categories section of Budget settings, in every layout and on a phone', async () => {
+    const fresh = await must(holder.api).createBudget('Nothing in it yet');
+    const show = (layout: 'list' | 'runway' | 'board') => {
+      localStorage.setItem(budgetViewKey(fresh.id), JSON.stringify({ scale: 'month', mode: 'now', layout }));
+      render(
+        <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+          <ToastProvider>
+            <MemoryRouter initialEntries={[`/b/${fresh.id}/budget`]}>
+              <Routes><Route path="/b/:budgetId/budget" element={<InBudget />} /></Routes>
+            </MemoryRouter>
+          </ToastProvider>
+        </QueryClientProvider>,
+      );
+    };
+    const check = async () => {
+      const link = await screen.findByRole('link', { name: 'Add groups and categories' });
+      expect(link.getAttribute('href')).toBe(`/b/${fresh.id}/settings#categories`);
+      expect(screen.getByText(/^Nothing to budget yet\./)).toBeTruthy();
+      expect(screen.queryByRole('button', { name: 'Add groups and categories' })).toBeNull();
+      cleanup();
+    };
+    for (const layout of ['list', 'runway', 'board'] as const) { show(layout); await check(); }
+    phone(true);
+    show('list');
+    await check();
+  });
+});
+
 describe('the layout switch', () => {
   it('moves between the three layouts and remembers the choice', async () => {
     open('list');

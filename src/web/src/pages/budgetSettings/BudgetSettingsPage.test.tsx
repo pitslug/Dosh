@@ -184,6 +184,178 @@ describe('Budget settings', () => {
   });
 });
 
+describe('the Categories section', () => {
+  const categories = () => within(screen.getByRole('region', { name: 'Categories' }));
+  const follows = (a: Node, b: Node) => (a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0;
+
+  it('holds the category editor, after the weekday and before Pay', async () => {
+    open(`/b/${FIXTURE_SECOND_BUDGET_ID}/settings`);
+    await page();
+    const section = screen.getByRole('region', { name: 'Categories' });
+    expect(within(section).getByRole('heading', { name: 'Categories', level: 2 })).toBeTruthy();
+    expect(await categories().findByRole('region', { name: 'Group Day to day' })).toBeTruthy();
+    expect(categories().getByText('Food and drink')).toBeTruthy();
+    expect(categories().getByLabelText('New group, such as Bills or Living')).toBeTruthy();
+    expect(follows(weekday(), section)).toBe(true);
+    expect(follows(section, screen.getByRole('region', { name: 'Pay' }))).toBe(true);
+    // It is a section of the page, not a window: nothing to close.
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(categories().queryByRole('button', { name: 'Done' })).toBeNull();
+  });
+
+  it('sends each change to a group to the budget on screen, and to no other', async () => {
+    const trial = server.api.forBudget(FIXTURE_SECOND_BUDGET_ID);
+    const home = server.api.forBudget(FIXTURE_BUDGET_ID);
+    const createGroup = vi.spyOn(trial, 'createCategoryGroup');
+    const updateGroup = vi.spyOn(trial, 'updateCategoryGroup');
+    const homeCreate = vi.spyOn(home, 'createCategoryGroup');
+    const homeUpdate = vi.spyOn(home, 'updateCategoryGroup');
+    open(`/b/${FIXTURE_SECOND_BUDGET_ID}/settings`);
+    await page();
+    await categories().findByRole('region', { name: 'Group Day to day' });
+
+    fireEvent.change(categories().getByLabelText('New group, such as Bills or Living'), { target: { value: 'Fun' } });
+    fireEvent.click(must(categories().getByLabelText('New group, such as Bills or Living').closest('form')).querySelector('button[type="submit"]') as HTMLButtonElement);
+    await waitFor(() => expect(createGroup).toHaveBeenCalledWith({ name: 'Fun' }));
+    expect(await categories().findByRole('region', { name: 'Group Fun' })).toBeTruthy();
+
+    fireEvent.click(categories().getByRole('button', { name: 'Rename group Fun' }));
+    fireEvent.change(categories().getByLabelText('New name for Fun'), { target: { value: 'Treats' } });
+    fireEvent.click(within(categories().getByRole('region', { name: 'Group Fun' })).getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(updateGroup).toHaveBeenCalledWith(expect.any(String), { name: 'Treats' }));
+    expect(await categories().findByRole('region', { name: 'Group Treats' })).toBeTruthy();
+
+    fireEvent.click(categories().getByRole('button', { name: 'Move group Day to day down' }));
+    await waitFor(() => expect(updateGroup).toHaveBeenCalledWith('tr-day', expect.objectContaining({ sortOrder: expect.any(Number) })));
+    expect(homeCreate).not.toHaveBeenCalled();
+    expect(homeUpdate).not.toHaveBeenCalled();
+  });
+
+  it('sends each change to a category or line item to the budget on screen, and to no other', async () => {
+    const trial = server.api.forBudget(FIXTURE_SECOND_BUDGET_ID);
+    const home = server.api.forBudget(FIXTURE_BUDGET_ID);
+    const create = vi.spyOn(trial, 'createCategory');
+    const update = vi.spyOn(trial, 'updateCategory');
+    const remove = vi.spyOn(trial, 'deleteCategory');
+    const homeCalls = [vi.spyOn(home, 'createCategory'), vi.spyOn(home, 'updateCategory'), vi.spyOn(home, 'deleteCategory')];
+    open(`/b/${FIXTURE_SECOND_BUDGET_ID}/settings`);
+    await page();
+    const day = () => within(categories().getByRole('region', { name: 'Group Day to day' }));
+    await categories().findByRole('region', { name: 'Group Day to day' });
+
+    fireEvent.change(day().getByLabelText('New category in Day to day'), { target: { value: 'Books' } });
+    fireEvent.click(must(day().getByLabelText('New category in Day to day').closest('form')).querySelector('button[type="submit"]') as HTMLButtonElement);
+    await waitFor(() => expect(create).toHaveBeenCalledWith({ groupId: 'tr-day', name: 'Books' }));
+    expect(await day().findByText('Books')).toBeTruthy();
+
+    fireEvent.click(day().getByRole('button', { name: 'Rename Books' }));
+    fireEvent.change(day().getByLabelText('New name for Books'), { target: { value: 'Reading' } });
+    fireEvent.click(day().getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(update).toHaveBeenCalledWith(expect.any(String), { name: 'Reading' }));
+    expect(await day().findByText('Reading')).toBeTruthy();
+
+    fireEvent.click(day().getByRole('button', { name: 'Move Food and drink down' }));
+    await waitFor(() => expect(update).toHaveBeenCalledWith('tr-food', expect.objectContaining({ sortOrder: expect.any(Number) })));
+
+    fireEvent.click(day().getByRole('button', { name: 'Hide Hobbies' }));
+    await waitFor(() => expect(update).toHaveBeenCalledWith('tr-hobbies', { isHidden: true }));
+    expect(await day().findByRole('button', { name: 'Show Hobbies' })).toBeTruthy();
+
+    fireEvent.click(day().getByRole('button', { name: 'Add a line item to Reading' }));
+    fireEvent.change(day().getByLabelText('New line item in Reading'), { target: { value: 'Magazines' } });
+    fireEvent.click(must(day().getByLabelText('New line item in Reading').closest('form')).querySelector('button[type="submit"]') as HTMLButtonElement);
+    await waitFor(() => expect(create).toHaveBeenCalledWith({ groupId: 'tr-day', parentId: expect.any(String), name: 'Magazines' }));
+    expect(await day().findByText('Magazines')).toBeTruthy();
+
+    fireEvent.click(day().getByRole('button', { name: 'Delete Magazines' }));
+    fireEvent.click(day().getByRole('button', { name: 'Yes, delete' }));
+    await waitFor(() => expect(remove).toHaveBeenCalledWith(expect.any(String)));
+    await waitFor(() => expect(day().queryByText('Magazines')).toBeNull());
+    for (const spy of homeCalls) expect(spy).not.toHaveBeenCalled();
+  });
+
+  it('shows the server’s words when a change is refused', async () => {
+    vi.spyOn(server.api.forBudget(FIXTURE_SECOND_BUDGET_ID), 'deleteCategory').mockRejectedValue(new ApiError(409, 'Hobbies has transactions, so it cannot be deleted.'));
+    open(`/b/${FIXTURE_SECOND_BUDGET_ID}/settings`);
+    await page();
+    await categories().findByText('Hobbies');
+    fireEvent.click(categories().getByRole('button', { name: 'Delete Hobbies' }));
+    fireEvent.click(categories().getByRole('button', { name: 'Yes, delete' }));
+    expect((await categories().findByText('Hobbies has transactions, so it cannot be deleted.')).getAttribute('role')).toBe('alert');
+  });
+
+  it('arriving on #categories scrolls to its heading and gives it the focus', async () => {
+    const scrolled = vi.fn();
+    const original = Element.prototype.scrollIntoView;
+    Element.prototype.scrollIntoView = scrolled;
+    try {
+      open(`/b/${FIXTURE_BUDGET_ID}/settings#categories`);
+      await waitFor(() => expect(document.activeElement?.id).toBe('categories-title'));
+      expect(document.activeElement?.textContent).toBe('Categories');
+      expect(scrolled.mock.contexts).toContain(document.activeElement);
+    } finally {
+      Element.prototype.scrollIntoView = original;
+    }
+  });
+
+  it('lets a member make changes too', async () => {
+    server.api = fixtures('member');
+    const createGroup = vi.spyOn(server.api.forBudget(FIXTURE_BUDGET_ID), 'createCategoryGroup');
+    open(`/b/${FIXTURE_BUDGET_ID}/settings`);
+    await page();
+    await categories().findByRole('region', { name: 'Group Bills' });
+    fireEvent.change(categories().getByLabelText('New group, such as Bills or Living'), { target: { value: 'Pets' } });
+    fireEvent.click(must(categories().getByLabelText('New group, such as Bills or Living').closest('form')).querySelector('button[type="submit"]') as HTMLButtonElement);
+    await waitFor(() => expect(createGroup).toHaveBeenCalledWith({ name: 'Pets' }));
+    expect(await categories().findByRole('region', { name: 'Group Pets' })).toBeTruthy();
+  });
+
+  it('after switching budget, shows the other budget’s categories and none of the first’s', async () => {
+    open(`/b/${FIXTURE_BUDGET_ID}/settings#categories`);
+    await page();
+    expect(await categories().findByText('Council rates')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Household: budget menu' }));
+    fireEvent.click(screen.getByRole('link', { name: 'Trying things out' }));
+    await waitFor(() => expect(where()).toBe(`/b/${FIXTURE_SECOND_BUDGET_ID}/settings`));
+    expect(await categories().findByText('Food and drink')).toBeTruthy();
+    expect(categories().queryByText('Council rates')).toBeNull();
+    expect(categories().queryByRole('region', { name: 'Group Bills' })).toBeNull();
+  });
+
+  it('a category added here shows on the budget page it was reached from', async () => {
+    // The budget page's figures are read first, so the change has something to refresh.
+    open(`/b/${FIXTURE_SECOND_BUDGET_ID}/budget`);
+    expect(await within(await screen.findByRole('region', { name: 'Categories' })).findByText('Food and drink')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Trying things out: budget menu' }));
+    fireEvent.click(screen.getByRole('link', { name: 'Categories' }));
+    await page();
+    const day = await categories().findByRole('region', { name: 'Group Day to day' });
+    fireEvent.change(within(day).getByLabelText('New category in Day to day'), { target: { value: 'Gardening' } });
+    fireEvent.click(must(within(day).getByLabelText('New category in Day to day').closest('form')).querySelector('button[type="submit"]') as HTMLButtonElement);
+    expect(await within(day).findByText('Gardening')).toBeTruthy();
+    fireEvent.click(within(screen.getByRole('navigation', { name: 'Main' })).getByRole('link', { name: 'Budget' }));
+    await waitFor(() => expect(where()).toBe(`/b/${FIXTURE_SECOND_BUDGET_ID}/budget`));
+    const table = await screen.findByRole('region', { name: 'Categories' });
+    expect(await within(table).findByText('Gardening')).toBeTruthy();
+  });
+
+  it('the budget page of an empty budget links Add groups and categories here, and arriving focuses the section', async () => {
+    const fresh = await server.api.createBudget('Fresh start');
+    open(`/b/${fresh.id}/budget`);
+    const link = await screen.findByRole('link', { name: 'Add groups and categories' });
+    expect(screen.getByText(/Nothing to budget yet/)).toBeTruthy();
+    fireEvent.click(link);
+    await waitFor(() => expect(where()).toBe(`/b/${fresh.id}/settings`));
+    await waitFor(() => expect(document.activeElement?.id).toBe('categories-title'));
+    expect(screen.getByRole('region', { name: 'Categories' })).toBeTruthy();
+  });
+});
+
+function must<T>(v: T | null | undefined): T {
+  if (v === null || v === undefined) throw new Error('missing');
+  return v;
+}
+
 describe('the budget menu at phone width', () => {
   const original = window.matchMedia;
   beforeEach(() => widthMatches(...PHONE));
