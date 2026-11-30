@@ -123,7 +123,7 @@ public class ImportInternalCategoryTests
         Assert.Equal("cat-bluecard", item.SourceId);
         Assert.Equal("The category Bluecard in YNAB was taken as the payment category for the card Bluecard.", item.Text);
         Assert.Equal("Car Loan was brought across as a loan with no terms. Enter its rate and repayment. Its repayments came across in the "
-            + "categories YNAB had for them, and the loan's own payment category here starts empty.", plan.Items.Single(i => i.Code == "loan-without-terms").Text);
+            + "categories YNAB had for them, and the loan's own payment category here starts empty." + " When you enter its terms, set the next repayment date to the next one due: repayments already made are not matched to earlier dates.", plan.Items.Single(i => i.Code == "loan-without-terms").Text);
         Assert.Empty(plan.Available);
         AssertEveryRowPassesTheShapeRules(plan);
         ImportPlannerTests.AssertNoSourceTerms(plan);

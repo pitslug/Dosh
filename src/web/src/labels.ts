@@ -101,9 +101,10 @@ export const IMPORT_ITEM_GROUPS: readonly { title: string; takes: (code: string)
   // Written, as plain rows with no category: including rows landed that way because of the other side of a transfer.
   { title: 'Brought across without a category', takes: (c) => c === 'approved-without-category' || /^(rule|split|transfer|other-side)-/.test(c) },
   { title: 'Not changed here', takes: (c) => /^(left|gone|skipped)-/.test(c) },
-  { title: 'Needed to set by hand', takes: (c) => c === 'needed-not-brought' || c === 'needed-on-payment-category' },
+  { title: 'Needed to set by hand', takes: (c) => c === 'needed-not-brought' },
   { title: 'Possible bills and pays', takes: (c) => c === 'possible-bill-or-pay' },
-  { title: 'Accounts to check', takes: (c) => /^(account|tracking|row-account)-/.test(c) || c === 'loan-without-terms' },
+  // A target on a chosen payment category: for a loan, the action is entering its terms.
+  { title: 'Accounts to check', takes: (c) => /^(account|tracking|row-account)-/.test(c) || c === 'loan-without-terms' || c === 'needed-on-payment-category' },
   {
     title: 'Categories and allocations',
     takes: (c) => c === 'category-not-created' || c === 'category-treated-as-uncategorised' || c === 'category-group-gone'

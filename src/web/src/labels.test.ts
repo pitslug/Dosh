@@ -57,8 +57,8 @@ const EXPECTED: Record<string, string> = {
   'unallocated-below-zero': 'Categories and allocations',
   'category-treated-as-uncategorised': 'Categories and allocations',
   'category-group-gone': 'Categories and allocations',
-  // A target on a category the owner chose as a card's or loan's payment category: it has no Needed there.
-  'needed-on-payment-category': 'Needed to set by hand',
+  // A target on a category the owner chose as a card's or loan's payment category: for a loan, the action is entering its terms.
+  'needed-on-payment-category': 'Accounts to check',
   'memo-cut': 'Other things to know',
   'name-cut': 'Other things to know',
   'payee-not-in-export': 'Other things to know',

@@ -121,7 +121,7 @@ public class ImportPaymentChoiceTests
         Assert.Equal(("cat-car-repayments", "You chose the category Car Repayments in YNAB as the payment category for the loan Car Loan."),
             (pairing.SourceId, pairing.Text));
         Assert.Equal("Car Loan was brought across as a loan with no terms. Enter its rate and repayment. "
-            + "Its repayments came across in its payment category, from Car Repayments in YNAB.",
+            + "Its repayments came across in its payment category, from Car Repayments in YNAB." + " When you enter its terms, set the next repayment date to the next one due: repayments already made are not matched to earlier dates.",
             Assert.Single(plan.Items, i => i.Code == "loan-without-terms").Text);
         Assert.Equal("acct-bluecard", Assert.Single(plan.Items, i => i.Code == "account-payment-category-unmatched").SourceId);
     }
@@ -131,7 +131,7 @@ public class ImportPaymentChoiceTests
     {
         var plan = Plan(LoanAndCard());
         Assert.Equal("Car Loan was brought across as a loan with no terms. Enter its rate and repayment. Its repayments came across in the "
-            + "categories YNAB had for them, and the loan's own payment category here starts empty.", Assert.Single(plan.Items, i => i.Code == "loan-without-terms").Text);
+            + "categories YNAB had for them, and the loan's own payment category here starts empty." + " When you enter its terms, set the next repayment date to the next one due: repayments already made are not matched to earlier dates.", Assert.Single(plan.Items, i => i.Code == "loan-without-terms").Text);
         Assert.DoesNotContain(plan.Items, i => i.Code == "account-payment-category-matched");
     }
 
@@ -224,6 +224,28 @@ public class ImportPaymentChoiceTests
         Assert.NotEqual(none, other);
     }
 
+    [Fact]
+    public void A_candidate_whose_group_is_gone_is_reported_as_it_will_be_here_hidden_in_the_removed_group()
+    {
+        var x = LoanAndCard();
+        x.Category("grp-gone", "Odd Jobs", id: "cat-odd-jobs");
+        var plan = Plan(x);
+        Assert.Equal(new PaymentCandidate("cat-odd-jobs", "Odd Jobs", ImportPlanner.RemovedGroupName, true),
+            plan.PaymentCandidates.Single(c => c.CategoryId == "cat-odd-jobs"));
+        Assert.True(plan.Categories.Single(c => c.SourceId == "cat-odd-jobs").Hidden);
+    }
+
+    /// <summary>
+    /// Guards the plan hash of an export with no choice: a choice is added to an account's line only when one is made, so
+    /// with none the hash must stay what it was before choices existed. If this literal changes, every preview made before
+    /// the change would be answered plan-changed: change it only on purpose, with the importer's version.
+    /// </summary>
+    [Fact]
+    public void The_plan_hash_of_a_fixed_export_with_no_choice_is_a_known_value()
+    {
+        Assert.Equal("db9283c369d2b8f720b7106757be3f8a9b52dc3495da6f6c3cb6d45226317b7d", Plan(LoanAndCard()).PlanHash);
+    }
+
     // ---------------------------------------------------------------- refusals
 
     public static TheoryData<string, string, string> Refused => new()
@@ -254,7 +276,7 @@ public class ImportPaymentChoiceTests
         category = category switch { "INFLOW" => inflow, "UNCATEGORISED" => uncategorised, _ => category };
 
         var problem = Assert.Throws<ApiProblem>(() => Plan(x, choices: Choose((account, category))));
-        Assert.Equal((400, ImportPlanner.ChoiceRefused), (problem.Status, problem.Message));
+        Assert.Equal((400, ImportPlanner.ChoiceRefused, ImportPlanner.ChoiceRefusedCode), (problem.Status, problem.Message, problem.Code));
         Assert.NotEmpty(what);
     }
 
@@ -270,7 +292,7 @@ public class ImportPaymentChoiceTests
                  })
         {
             var problem = Assert.Throws<ApiProblem>(() => Plan(LoanAndCard(), choices: choices));
-            Assert.Equal((400, ImportPlanner.ChoiceRefused), (problem.Status, problem.Message));
+            Assert.Equal((400, ImportPlanner.ChoiceRefused, ImportPlanner.ChoiceRefusedCode), (problem.Status, problem.Message, problem.Code));
         }
     }
 }

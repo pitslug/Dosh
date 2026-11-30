@@ -39,6 +39,9 @@ public static class ImportPlanner
     /// <summary>The one answer to a payment category choice the report did not offer (400, nothing planned).</summary>
     public const string ChoiceRefused = "Choose payment categories from the preview's lists. Preview again.";
 
+    /// <summary>The refusal's problem code: the client recovers on it by previewing again with no choices, keeping the token.</summary>
+    public const string ChoiceRefusedCode = "payment-choice-refused";
+
     public static ImportPlan Plan(YnabPlan export, ImportSnapshot snapshot, ImportOptions options) =>
         new Run(export, snapshot, options).Plan();
 
@@ -495,7 +498,8 @@ public static class ImportPlanner
                     Item("loan-without-terms", $"{a.Name} was brought across as a loan with no terms. Enter its rate and repayment. "
                         + (a.Chosen is { } chosen
                             ? $"Its repayments came across in its payment category, from {chosen.Name?.Trim()} in YNAB."
-                            : "Its repayments came across in the categories YNAB had for them, and the loan's own payment category here starts empty."), a.Src);
+                            : "Its repayments came across in the categories YNAB had for them, and the loan's own payment category here starts empty.")
+                        + " When you enter its terms, set the next repayment date to the next one due: repayments already made are not matched to earlier dates.", a.Src);
 
                 PlannedReconciliation? reconciliation = null;
                 if (!a.IsTracking)
@@ -616,7 +620,8 @@ public static class ImportPlanner
                 // payment category instead: then it maps there, as a match by name does, and no group is resolved for it.
                 var groupName = g is null ? (c.Hidden == true ? HiddenGroupName : RemovedGroupName)
                     : _b.Groups.FirstOrDefault(e => e.ExternalId == g.Id)?.Name ?? Shorten(g.Name!, FieldLimits.Name);
-                _plan.PaymentCandidates.Add(new PaymentCandidate(c.Id!, Shorten(c.Name!, FieldLimits.Name), groupName, c.Hidden == true || g?.Hidden == true));
+                // Hidden as it will be here: as the source hides it, or because its group is gone (as when it is created below).
+                _plan.PaymentCandidates.Add(new PaymentCandidate(c.Id!, Shorten(c.Name!, FieldLimits.Name), groupName, c.Hidden == true || g?.Hidden == true || g is null));
                 if (_choiceByCategory.TryGetValue(c.Id!, out var chosenId) && _accts.TryGetValue(chosenId, out var chosenFor)
                     && chosenFor is { Here: null, PaymentRef: { } chosenPay })
                 {
@@ -706,7 +711,7 @@ public static class ImportPlanner
             return null;
         }
 
-        private static ApiProblem ChoiceProblem() => ApiProblem.BadInput(ChoiceRefused);
+        private static ApiProblem ChoiceProblem() => ApiProblem.BadInput(ChoiceRefused, ChoiceRefusedCode);
 
         /// <summary>The owner's choices as sent: ids of the importer's shape, no account and no category twice. Checked again against the report's lists after the category loop.</summary>
         private void ReadChoices()
@@ -732,7 +737,7 @@ public static class ImportPlanner
             var offeredIds = offered.Select(a => a.Src).ToHashSet(StringComparer.Ordinal);
             var candidates = _plan.PaymentCandidates.Select(c => c.CategoryId).ToHashSet(StringComparer.Ordinal);
             foreach (var (categoryId, accountId) in _choiceByCategory)
-                if (!offeredIds.Contains(accountId) || !candidates.Contains(categoryId) || _accts[accountId].Chosen?.Id != categoryId)
+                if (!InEffect(accountId, categoryId) && (!offeredIds.Contains(accountId) || !candidates.Contains(categoryId) || _accts[accountId].Chosen?.Id != categoryId))
                     throw ChoiceProblem();
 
             foreach (var a in offered)
@@ -745,6 +750,14 @@ public static class ImportPlanner
                     $"{a.Chosen!.Name?.Trim()} had {TargetWords(a.Chosen)} in YNAB. It is {a.Name}'s payment category here, so it has no Needed; "
                     + "for a loan, the repayment becomes the Needed when you enter its terms.", a.Chosen.Id);
         }
+
+        /// <summary>
+        /// A choice already in effect: the account is here and its payment category came from that source category. Sent again
+        /// after an Apply whose answer was lost, it is accepted and changes nothing.
+        /// </summary>
+        private bool InEffect(string accountId, string categoryId) =>
+            _accts.TryGetValue(accountId, out var a) && a.Here?.PaymentCategoryId is Guid pay
+            && _b.Categories.Any(c => c.Id == pay && c.ExternalId == categoryId);
 
         /// <summary>Said once, by the run that creates the accounts: every pairing made (by name or chosen by the owner), and every card nothing matched.</summary>
         private void ListPayments(List<(YnabCategory Category, Acct Account, bool Chosen)> pairings)

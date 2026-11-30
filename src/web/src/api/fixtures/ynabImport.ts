@@ -66,6 +66,7 @@ const UNREADABLE = "YNAB's answer could not be read.";
 const TOO_LARGE = "YNAB's answer is too large to import.";
 const OTHER_PLAN = 'This budget was imported from a different budget in YNAB. Import that one into a new, empty budget instead.';
 const CHOICE_REFUSED = "Choose payment categories from the preview's lists. Preview again.";
+const CHOICE_REFUSED_CODE = 'payment-choice-refused';
 
 const PLANS: ImportPlanChoice[] = [
   { id: FIXTURE_YNAB_PLAN_ID, name: FIXTURE_YNAB_PLAN_NAME, firstMonth: '2024-07-01', lastMonth: '2026-12-01' },
@@ -122,13 +123,17 @@ function firstReport(): ImportReport {
  * The owner's payment category choices applied to a report, as the server plans them: each must pair an account and a
  * category the report offers, no account and no category twice; anything else is the server's one refusal.
  */
-function withChoices(report: ImportReport, choices: ImportPaymentCategoryChoice[]): string {
+function withChoices(report: ImportReport, choices: ImportPaymentCategoryChoice[], inEffect: ReadonlySet<string>): string {
   const accounts = new Set<string>();
   const categories = new Set<string>();
+  const made: ImportPaymentCategoryChoice[] = [];
   for (const c of choices) {
+    // Already in effect (applied before, the answer perhaps lost): accepted, and changes nothing.
+    if (inEffect.has(`${c.accountId}=${c.categoryId}`)) continue;
+    made.push(c);
     const line = report.paymentChoices.find((x) => x.accountId === c.accountId);
     const candidate = report.paymentCandidates.find((x) => x.categoryId === c.categoryId);
-    if (!line || !candidate || accounts.has(c.accountId) || categories.has(c.categoryId)) throw new ApiError(400, CHOICE_REFUSED);
+    if (!line || !candidate || accounts.has(c.accountId) || categories.has(c.categoryId)) throw new ApiError(400, CHOICE_REFUSED, null, CHOICE_REFUSED_CODE);
     accounts.add(c.accountId);
     categories.add(c.categoryId);
     line.categoryId = c.categoryId;
@@ -138,7 +143,7 @@ function withChoices(report: ImportReport, choices: ImportPaymentCategoryChoice[
       text: `You chose the category ${candidate.name} in YNAB as the payment category for the ${line.kind} ${line.accountName}.`,
     });
   }
-  return choices.map((c) => `-${c.accountId}=${c.categoryId}`).join('');
+  return made.map((c) => `-${c.accountId}=${c.categoryId}`).join('');
 }
 
 function rerunReport(): ImportReport {
@@ -169,6 +174,8 @@ export function fixtureYnabImport(isAdmin: () => boolean, source: { get: () => s
   // How far YNAB has "moved on" since a preview: the changed token moves it once, on the first Apply.
   let drift = 0;
   let drifted = false;
+  // The payment category choices an Apply brought across, as "account=category".
+  const applied = new Set<string>();
 
   const check = (token: string) => {
     if (!isAdmin()) throw new ApiError(403, NOT_ADMIN);
@@ -197,7 +204,7 @@ export function fixtureYnabImport(isAdmin: () => boolean, source: { get: () => s
     const replace = body.replaceAllocations === true;
     if (replace && rerun) report.counts.allocations = k(612, 0, 4);
     if (drift > 0) report.counts.transactions.created += 2 * drift;
-    const chosen = withChoices(report, body.paymentCategories ?? []);
+    const chosen = withChoices(report, body.paymentCategories ?? [], applied);
     report.planHash = `fx-${rerun ? 'rerun' : 'first'}-${replace ? 'replace' : 'keep'}-${drift}${chosen}`;
     return report;
   };
@@ -213,6 +220,7 @@ export function fixtureYnabImport(isAdmin: () => boolean, source: { get: () => s
       const now = plan(body);
       if (now.planHash !== body.planHash.trim()) throw new ApiError(409, PLAN_CHANGED, null, 'plan-changed', { detail: PLAN_CHANGED, code: 'plan-changed', report: now });
       source.set(body.planId);
+      for (const c of body.paymentCategories ?? []) applied.add(`${c.accountId}=${c.categoryId}`);
       // Applied, but the answer never arrives: the client hears only that the request failed.
       if (token === FIXTURE_YNAB_TOKENS.noAnswer) throw new TypeError('Failed to fetch');
       return { ...now, applied: true };

@@ -91,18 +91,81 @@ public class ImportPaymentChoiceApiTests
     }
 
     [Fact]
-    public async Task A_rerun_sending_a_choice_for_the_loan_already_here_is_refused_and_changes_nothing()
+    public async Task A_rerun_sending_another_choice_for_an_account_already_here_is_refused_and_changes_nothing()
     {
         using var app = new ImportApp();
         app.X = ImportPaymentChoiceTests.LoanAndCard();
         await ImportWithChoice(app, LoanChoice);
         var before = await app.DumpAsync();
 
-        foreach (var choice in new[] { LoanChoice, ("acct-car", "cat-rent"), ("acct-bluecard", "cat-spare") })
+        foreach (var choice in new[] { ("acct-car", "cat-rent"), ("acct-bluecard", "cat-spare"), ("acct-bluecard", "cat-car-repayments") })
         {
-            Assert.Equal(ImportPlanner.ChoiceRefused, await TestApi.Problem(await app.Post("preview", Body(app, null, false, choice)), HttpStatusCode.BadRequest));
-            Assert.Equal(ImportPlanner.ChoiceRefused, await TestApi.Problem(await app.Post("apply", Body(app, "whatever", false, choice)), HttpStatusCode.BadRequest));
+            await Refused(await app.Post("preview", Body(app, null, false, choice)));
+            await Refused(await app.Post("apply", Body(app, "whatever", false, choice)));
         }
+        Assert.Equal(before, await app.DumpAsync());
+    }
+
+    /// <summary>A refused choice: 400 with the fixed words and the code the client recovers on.</summary>
+    private static async Task Refused(HttpResponseMessage response)
+    {
+        var text = await response.Content.ReadAsStringAsync();
+        Assert.True(response.StatusCode == HttpStatusCode.BadRequest, text);
+        var body = JsonDocument.Parse(text).RootElement;
+        Assert.Equal((ImportPlanner.ChoiceRefused, ImportPlanner.ChoiceRefusedCode), (body.Str("detail"), body.Str("code")));
+    }
+
+    /// <summary>
+    /// An Apply that landed but whose answer was lost: the client previews again with the same choices. They are already in
+    /// effect, so they are accepted and change nothing: the plan and its hash are those of sending none.
+    /// </summary>
+    [Fact]
+    public async Task A_choice_already_in_effect_after_an_apply_that_landed_is_accepted_and_changes_nothing()
+    {
+        using var app = new ImportApp();
+        app.X = ImportPaymentChoiceTests.LoanAndCard();
+        await ImportWithChoice(app, LoanChoice);
+        var before = await app.DumpAsync();
+
+        var none = await app.PreviewOk();
+        var again = await app.Api.Ok(app.Post("preview", Body(app, null, false, LoanChoice)));
+        Assert.Equal(none.Str("planHash"), again.Str("planHash"));
+        foreach (var kind in new[] { "accounts", "categoryGroups", "categories", "transactions", "allocations" })
+            Assert.Equal(0, again.Count(kind, "created"));
+        Assert.Empty(again.Items());
+        Assert.Empty(again.GetProperty("paymentChoices").EnumerateArray());
+        await app.Api.Ok(app.Post("apply", Body(app, again.Str("planHash"), false, LoanChoice)));
+        Assert.Equal(before, await app.DumpAsync());
+    }
+
+    /// <summary>An Apply that never landed: previewing again with the same choices still brings them across.</summary>
+    [Fact]
+    public async Task The_same_choices_sent_again_after_an_apply_that_did_not_land_still_apply()
+    {
+        using var app = new ImportApp();
+        app.X = ImportPaymentChoiceTests.LoanAndCard();
+        var first = await app.Api.Ok(app.Post("preview", Body(app, null, false, LoanChoice)));
+        var again = await app.Api.Ok(app.Post("preview", Body(app, null, false, LoanChoice)));
+        Assert.Equal(first.Str("planHash"), again.Str("planHash"));
+        await app.Api.Ok(app.Post("apply", Body(app, again.Str("planHash"), false, LoanChoice)));
+        var (_, payment) = await Loan(app);
+        await app.WithDbAsync(async db => Assert.Equal("cat-car-repayments", (await db.Set<Category>().SingleAsync(c => c.Id == payment)).ExternalId));
+    }
+
+    [Fact]
+    public async Task A_rerun_that_creates_a_new_loan_cannot_choose_a_category_already_here()
+    {
+        using var app = new ImportApp();
+        app.X = ImportPaymentChoiceTests.LoanAndCard();
+        await ImportWithChoice(app, LoanChoice);
+        app.X.Account("Boat Loan", "personalLoan", id: "acct-boat");
+
+        var offered = await app.PreviewOk();
+        Assert.Equal(["acct-boat"], offered.GetProperty("paymentChoices").EnumerateArray().Select(c => c.Str("accountId")));
+        Assert.DoesNotContain(offered.GetProperty("paymentCandidates").EnumerateArray(), c => c.Str("categoryId") is "cat-rent" or "cat-car-repayments");
+        var before = await app.DumpAsync();
+        foreach (var category in new[] { "cat-rent", "cat-car-repayments" })
+            await Refused(await app.Post("preview", Body(app, null, false, ("acct-boat", category))));
         Assert.Equal(before, await app.DumpAsync());
     }
 
@@ -180,7 +243,7 @@ public class ImportPaymentChoiceApiTests
                  })
         {
             var response = await app.Post("preview", new { token = StubYnab.Token, planId = app.X.PlanId, paymentCategories = bad });
-            Assert.Equal(ImportPlanner.ChoiceRefused, await TestApi.Problem(response, HttpStatusCode.BadRequest));
+            await Refused(response);
         }
         Assert.Empty(app.Stub.Requests);
     }

@@ -163,7 +163,8 @@ function catSubmit(f) {
    fake-token-rerun a run on a budget brought in before, fake-token-stop an export that cannot be imported,
    fake-token-changed a preview that goes stale before Apply, fake-token-refused a token the source does not accept,
    fake-token-no-answer an Apply that gets no answer, fake-token-other-account a token that cannot read the budget this
-   one came from. The mock-only switch "Imported from YNAB before" stands for the server saying which YNAB budget this
+   one came from, fake-token-choices-gone a run whose payment category choices no longer fit (refused, previewed again
+   with none). The mock-only switch "Imported from YNAB before" stands for the server saying which YNAB budget this
    budget came from: the dialog then goes straight from the token to the preview of that budget.
    The token is read from its field when a button is pressed and is kept nowhere else. */
 const I = { open: false, step: 1, plans: null, planId: null, report: null, replace: false, choices: {}, stop: null, problem: '', notice: '', busy: false, staleOnce: false, lost: false };
@@ -221,9 +222,9 @@ const RERUN_REPORT = {
 const GROUPS_OF_ITEMS = [
   ['Brought across without a category', c => c === 'approved-without-category' || /^(rule|split|transfer|other-side)-/.test(c)],
   ['Not changed here', c => /^(left|gone|skipped)-/.test(c)],
-  ['Needed to set by hand', c => c === 'needed-not-brought' || c === 'needed-on-payment-category'],
+  ['Needed to set by hand', c => c === 'needed-not-brought'],
   ['Possible bills and pays', c => c === 'possible-bill-or-pay'],
-  ['Accounts to check', c => /^(account|tracking|row-account)-/.test(c) || c === 'loan-without-terms'],
+  ['Accounts to check', c => /^(account|tracking|row-account)-/.test(c) || c === 'loan-without-terms' || c === 'needed-on-payment-category'],
   ['Categories and allocations', c => c === 'category-not-created' || c === 'category-treated-as-uncategorised' || c === 'category-group-gone'
     || c === 'allocation-on-category-with-items' || c === 'allocation-categories-combined' || c === 'unallocated-below-zero'],
   ['Other things to know', () => true],
@@ -272,12 +273,15 @@ function choicesHtml(r) {
   const groups = [...new Set(r.paymentCandidates.map(c => c.groupName))];
   const taken = r.paymentChoices.map(c => c.categoryId).filter(Boolean);
   const off = I.busy || I.lost ? 'disabled' : '';
-  return `<div class="ipart"><h3>Payment categories</h3>${r.paymentChoices.map(c => `<div class="field sm"><label for="imp-pay-${c.accountId}">${esc(c.accountName)} (${c.kind})</label>
+  const card = r.paymentChoices.some(c => c.kind === 'card');
+  return `<fieldset class="ipart ichoices"><legend>Payment categories</legend>
+    ${I.choicesGone ? `<p class="warnbox" role="alert">Those payment category choices no longer fit what is in YNAB. Choose again.</p>` : ''}
+    ${r.paymentChoices.map(c => `<div class="field sm"><label for="imp-pay-${c.accountId}">${esc(c.accountName)} (${c.kind})</label>
       <select id="imp-pay-${c.accountId}" data-impchoice="${c.accountId}" ${off}><option value="" ${c.categoryId ? '' : 'selected'}>None: its payment category starts empty</option>
       ${groups.map(g => `<optgroup label="${esc(g)}">${r.paymentCandidates.filter(k => k.groupName === g).map(k =>
         `<option value="${k.categoryId}" ${k.categoryId === c.categoryId ? 'selected' : ''} ${k.categoryId !== c.categoryId && taken.includes(k.categoryId) ? 'disabled' : ''}>${esc(k.name)}${k.hidden ? ' (hidden in YNAB)' : ''}</option>`).join('')}</optgroup>`).join('')}
       </select></div>`).join('')}
-    <p class="note">If you budgeted for this loan or card in an ordinary category in YNAB, choose it. Its transactions and allocations come across in the account's own payment category, so there is one place to fund it.</p></div>`;
+    <p class="note">If you budgeted for this loan or card in an ordinary category in YNAB, choose it. Its transactions and allocations come across in the account's own payment category, so there is one place to fund it.${card ? ' Card spending in it comes across without a category, waiting for you to choose one.' : ''}</p></fieldset>`;
 }
 function tokenField() {
   return `<div class="field sm"><label for="imp-token">YNAB personal access token</label>
@@ -331,6 +335,7 @@ function impAnswer(kind, token) {
   const base = token === 'fake-token-rerun' ? RERUN_REPORT : FIRST_REPORT;
   const r = structuredClone(base);
   if (I.replace) { r.counts.allocations = k(612, 0, 4); r.planHash += '-r'; }
+  if (token === 'fake-token-choices-gone' && Object.values(I.choices).some(Boolean)) return { choicesGone: true };
   for (const c of r.paymentChoices) {
     c.categoryId = I.choices[c.accountId] ?? null;
     if (!c.categoryId) continue;
@@ -362,6 +367,8 @@ function impAct(what) {
     I.plans = a.plans; I.planId = a.plans.length === 1 ? a.plans[0].id : I.planId;
   } else if (what === 'preview') {
     const a = impAnswer('preview', token);
+    /* The choices no longer fit: the token is kept, the choices cleared, and the preview made again at once with none. */
+    if (a.choicesGone) { I.choices = {}; impAct('preview'); I.choicesGone = true; return; }
     if (a.error) { clearToken(); I.problem = a.error; return; }
     I.step = 2; I.stop = a.stop ?? null; I.report = a.report ?? null;
     if (a.stop) clearToken();
@@ -369,6 +376,7 @@ function impAct(what) {
     if (I.busy) return;
     const a = impAnswer('apply', token);
     if (a.lost) { I.lost = true; return; }
+    if (a.choicesGone) { I.choices = {}; impAct('preview'); I.choicesGone = true; return; }
     if (a.changed) { I.notice = a.changed; I.report = a.report; return; }
     if (a.error) { clearToken(); I.problem = a.error; return; }
     clearToken(); I.step = 3; I.report = a.report;
@@ -533,7 +541,7 @@ document.addEventListener('click', e => {
     case 'imp-back': I.step = 1; I.stop = null; I.report = null; I.problem = ''; I.notice = ''; break;
     case 'imp-plans': impAct('plans'); break;
     case 'imp-source': impAct('source'); break;
-    case 'imp-preview': I.choices = {}; impAct('preview'); break;
+    case 'imp-preview': if (!I.lost) I.choices = {}; I.choicesGone = false; impAct('preview'); break;
     case 'imp-apply': impAct('apply'); break;
     case 'py-merge': PY.confirm = 'merge'; PY.problem = ''; break;
     case 'py-merge-yes': pyAct('merge'); break;

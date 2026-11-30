@@ -569,6 +569,8 @@ tr.group .twist { margin-left: -4px; }
 .plans input { margin-top: 3px; accent-color: var(--ink); flex: none; }
 .plans small { display: block; color: var(--muted); }
 .ipart { display: grid; gap: 8px; }
+fieldset.ichoices { border: 0; margin: 0; padding: 0; min-width: 0; }
+.ichoices legend { font: 700 16px var(--display); padding: 0; margin-bottom: 8px; }
 .ipart h3 { font: 700 16px var(--display); margin: 0; }
 .icounts { width: 100%; border-collapse: collapse; font-size: 14px; font-variant-numeric: tabular-nums; }
 .icounts th, .icounts td { padding: 5px 8px; border-bottom: 1px solid var(--line); text-align: right; }

@@ -239,7 +239,7 @@ public sealed partial class YnabImportService(YnabClient client, ImportSnapshotL
         if (!Guid.TryParseExact(planId, "D", out var planGuid)) throw ApiProblem.BadInput(BadPlanId);
         // Choices are checked for shape before any request; whether the report offers them is judged once the plan is made.
         var choices = (request.PaymentCategories ?? []).Select(c =>
-            c is { } ok && ImportPlanner.IsValidId(ok.AccountId) && ImportPlanner.IsValidId(ok.CategoryId) ? ok : throw ApiProblem.BadInput(ImportPlanner.ChoiceRefused)).ToList();
+            c is { } ok && ImportPlanner.IsValidId(ok.AccountId) && ImportPlanner.IsValidId(ok.CategoryId) ? ok : throw ApiProblem.BadInput(ImportPlanner.ChoiceRefused, ImportPlanner.ChoiceRefusedCode)).ToList();
 
         var listed = await client.PlansAsync(token, ct);
         var match = listed.FirstOrDefault(p => string.Equals(p.Id, planId, StringComparison.Ordinal)) ?? throw ApiProblem.BadInput(PlanNotListed);

@@ -40,6 +40,10 @@ type Step = 'start' | 'preview' | 'stopped' | 'done';
 const STEP_NAMES = ['Token and budget', 'Preview', 'Done'] as const;
 const stepNumber = (s: Step) => (s === 'start' ? 1 : s === 'done' ? 3 : 2);
 
+/** A choice of payment category the server no longer offers: recovered from by previewing again with none (SPEC 4.11). */
+const CHOICE_REFUSED = 'payment-choice-refused';
+export const CHOICES_GONE = 'Those payment category choices no longer fit what is in YNAB. Choose again.';
+
 /** 409 refusals that are worth sending again as they are. */
 const RETRY_409 = new Set(['import-busy', 'try-again']);
 /** 502 refusals that sending again will not mend. A 502 with no code (YNAB unreachable) is a retry. */
@@ -84,6 +88,8 @@ function ImportDialog({ budget: b, onClose }: { budget: Budget; onClose: () => v
   const [stop, setStop] = useState('');
   const [problem, setProblem] = useState('');
   const [notice, setNotice] = useState('');
+  // The choices sent no longer fitted, so the preview was made again with none: said above the chooser.
+  const [choicesGone, setChoicesGone] = useState(false);
   // Apply was sent and no answer came: it may or may not have been applied, so only a fresh preview is offered.
   const [lost, setLost] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -123,6 +129,7 @@ function ImportDialog({ budget: b, onClose }: { budget: Budget; onClose: () => v
     setBusy(true);
     setProblem('');
     setNotice('');
+    setChoicesGone(false);
     try {
       await work();
     } catch (e) {
@@ -156,8 +163,15 @@ function ImportDialog({ budget: b, onClose }: { budget: Budget; onClose: () => v
       setStep('preview');
     } catch (e) {
       if (e instanceof ApiError && e.code === 'import-stopped') { stopped(e.message); return; }
+      if (e instanceof ApiError && e.code === CHOICE_REFUSED && choices.length > 0) { await choicesNoLongerFit(planId, planName, replace); return; }
       throw e;
     }
+  }
+
+  /** The token stays; the choices go, and the same plan is previewed again at once with none. */
+  async function choicesNoLongerFit(planId: string, planName: string, replace: boolean) {
+    await previewOf(planId, planName, replace, []);
+    setChoicesGone(true);
   }
 
   const findPlans = () => run(async () => {
@@ -187,8 +201,8 @@ function ImportDialog({ budget: b, onClose }: { budget: Budget; onClose: () => v
   });
 
   /**
-   * The same plan again, with the options given: the tick box keeps the choices on screen; Preview again after a lost
-   * answer sends none (if that Apply landed, the accounts exist and nothing is offered).
+   * The same plan again, with the options given. The tick box and Preview again after a lost answer keep the choices on
+   * screen: if that Apply landed they are already in effect and change nothing; if it did not, they still apply.
    */
   const previewAgain = (replace: boolean, choices: ImportPaymentCategoryChoice[]) => run(async () => {
     if (shown) await previewOf(shown.planId, shown.planName, replace, choices);
@@ -231,6 +245,7 @@ function ImportDialog({ budget: b, onClose }: { budget: Budget; onClose: () => v
         return;
       }
       if (e instanceof ApiError && e.code === 'import-stopped') { stopped(e.message); return; }
+      if (e instanceof ApiError && e.code === CHOICE_REFUSED) { await choicesNoLongerFit(shown.planId, shown.planName, shown.replace); return; }
       if (!(e instanceof ApiError)) {
         // It may have been applied: read everything again, as after one that was.
         setLost(true);
@@ -318,7 +333,7 @@ function ImportDialog({ budget: b, onClose }: { budget: Budget; onClose: () => v
         )}
         {notice && <p className="failbox" role="alert">{notice}</p>}
         {lost && <p className="warnbox" role="alert">No answer came back, so the import may or may not have been applied. Preview again to see where things stand.</p>}
-        <PaymentChooser report={shown.report} disabled={busy || lost} onChoose={choosePayment} />
+        <PaymentChooser report={shown.report} disabled={busy || lost || !hasToken} gone={choicesGone} onChoose={choosePayment} />
         <ReportView report={shown.report} />
       </>
     );
@@ -327,7 +342,7 @@ function ImportDialog({ budget: b, onClose }: { budget: Budget; onClose: () => v
         {error}
         <div className="btnrow">
           {lost
-            ? <button type="button" className="btn blue" disabled={busy || !hasToken} onClick={() => void previewAgain(shown.replace, [])}>Preview again</button>
+            ? <button type="button" className="btn blue" disabled={busy || !hasToken} onClick={() => void previewAgain(shown.replace, shown.choices)}>Preview again</button>
             : <button type="button" className="btn blue" disabled={busy || !hasToken} onClick={() => void apply()}>Apply import</button>}
           {canGoBack && <button type="button" className="btn ghost" disabled={busy} onClick={back}>Back</button>}
           {cancel}
@@ -389,12 +404,16 @@ function ImportDialog({ budget: b, onClose }: { budget: Budget; onClose: () => v
  * by the group it would have gone to. A category chosen for another account cannot be chosen again. The value shown is
  * the report's own, so the screen always says what the preview on screen was made with.
  */
-function PaymentChooser({ report: r, disabled, onChoose }: { report: ImportReport; disabled: boolean; onChoose: (accountId: string, categoryId: string) => void }) {
+function PaymentChooser({ report: r, disabled, gone, onChoose }: {
+  report: ImportReport; disabled: boolean; gone: boolean; onChoose: (accountId: string, categoryId: string) => void;
+}) {
   if (r.paymentChoices.length === 0) return null;
   const groups = [...new Set(r.paymentCandidates.map((c) => c.groupName))];
+  const card = r.paymentChoices.some((c) => c.kind === 'card');
   return (
-    <div className="ipart">
-      <h3>Payment categories</h3>
+    <fieldset className="ipart ichoices">
+      <legend>Payment categories</legend>
+      {gone && <p className="warnbox" role="alert">{CHOICES_GONE}</p>}
       {r.paymentChoices.map((choice) => {
         const takenElsewhere = new Set(r.paymentChoices.filter((c) => c.accountId !== choice.accountId).map((c) => c.categoryId));
         const id = `imp-pay-${choice.accountId}`;
@@ -419,8 +438,9 @@ function PaymentChooser({ report: r, disabled, onChoose }: { report: ImportRepor
       <p className="note">
         If you budgeted for this loan or card in an ordinary category in YNAB, choose it. Its transactions and allocations come across in the
         account's own payment category, so there is one place to fund it.
+        {card && ' Card spending in it comes across without a category, waiting for you to choose one.'}
       </p>
-    </div>
+    </fieldset>
   );
 }
 
