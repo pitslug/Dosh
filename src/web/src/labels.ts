@@ -136,6 +136,8 @@ export const UNDO_TEXT = {
   markedNotCleared: (about: string) => `marked ${about} not cleared`,
   unlocked: (about: string) => `unlocked ${about}`,
   gaveCategory: (about: string) => `gave ${about} a category`,
+  /** Unallocated chosen in the register's list: the row became income, not a category. */
+  markedIncome: (about: string) => `marked ${about} as income`,
   bulkCleared: (n: number) => `marked ${n} cleared`,
   bulkNotCleared: (n: number) => `marked ${n} not cleared`,
   bulkApproved: (n: number) => `approved ${n}`,

@@ -81,8 +81,10 @@ export function useRegisterActions(budgetId: Id, accountId: Id, accountName: (id
         stepNamed((r) => BULK_STEP[action](r.changed)));
     },
     setCategory(t: Transaction, value: string, label: string) {
-      const body = value === UNALLOCATED_OPTION ? { isIncome: true, categoryId: null } : { categoryId: value };
-      void run(() => b.updateTransaction(t.id, body), () => `${t.payeeName ?? 'It'} is now ${label}`, undefined, stepNamed(() => UNDO_TEXT.gaveCategory(about(t))));
+      const income = value === UNALLOCATED_OPTION;
+      const body = income ? { isIncome: true, categoryId: null } : { categoryId: value };
+      void run(() => b.updateTransaction(t.id, body), () => `${t.payeeName ?? 'It'} is now ${label}`, undefined,
+        stepNamed(() => (income ? UNDO_TEXT.markedIncome : UNDO_TEXT.gaveCategory)(about(t))));
     },
     run,
     /** Names a transaction for an undo step, as the page shows it. */

@@ -53,6 +53,13 @@ describe('the undo stacks', () => {
     expect(ids(p.redo)).toEqual(['b']);
   });
 
+  it('leave redo empty when the undone step was no longer on top, since a newer push cleared redo', () => {
+    let p = pushAll(NO_STEPS, step('a', 1), step('b', 2));
+    p = stepDone(p, 'a', 'undo');
+    expect(ids(p.undo)).toEqual(['b']);
+    expect(ids(p.redo)).toEqual([]);
+  });
+
   it('drop one step from whichever stack holds it, leaving the rest', () => {
     let p = pushAll(NO_STEPS, step('a', 1), step('b', 2), step('c', 3));
     p = stepDone(p, 'c', 'undo');
@@ -133,6 +140,7 @@ describe('the words for a step', () => {
     expect(UNDO_TEXT.funded(4, 'December')).toBe('funded 4 categories in December');
     expect(UNDO_TEXT.funded(1, 'December')).toBe('funded 1 category in December');
     expect(UNDO_TEXT.bulkCategory(3)).toBe('gave 3 a category');
+    expect(UNDO_TEXT.markedIncome('Pay, Alex, $7,900.00')).toBe('marked Pay, Alex, $7,900.00 as income');
   });
 });
 
@@ -141,6 +149,7 @@ describe('the button title', () => {
     expect(undoTitle('undo', step('a', 1), null, false)).toBe('Undo step a (Ctrl+Z)');
     expect(undoTitle('redo', step('a', 1), null, false)).toBe('Redo step a (Ctrl+Y)');
     expect(undoTitle('undo', step('a', 1), null, true)).toBe('Undo step a (Cmd+Z)');
+    expect(undoTitle('redo', step('a', 1), null, true)).toBe('Redo step a (Cmd+Shift+Z)');
   });
 
   it('says why it is blocked, or that there is nothing to do', () => {

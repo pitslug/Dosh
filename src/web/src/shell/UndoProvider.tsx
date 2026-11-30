@@ -1,5 +1,7 @@
-import { createContext, useCallback, useContext, useMemo, useRef, useState, type ReactNode } from 'react';
-import type { Id } from '../api/types';
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
+import type { Id, Me } from '../api/types';
+import { keys } from '../queries';
 import { dropStep, NO_STEPS, pushStep, stepDone, type UndoDirection, type UndoPage, type UndoPair } from '../register/undo';
 
 export interface PageHistory { budgetId: Id; pair: UndoPair; pending: number; running: boolean }
@@ -28,6 +30,9 @@ export interface UndoHistory {
 
 const UndoContext = createContext<UndoHistory | null>(null);
 
+type Generation = { all: number; budget: Map<string, number> };
+const generationOf = (g: Generation, budgetId: Id) => `${g.all}:${g.budget.get(budgetId) ?? 0}`;
+
 /**
  * Holds every page's undo and redo stacks, in memory only: never in storage, a URL or the query cache. They last for the
  * tab and are lost on reload or sign-out.
@@ -40,13 +45,17 @@ export function UndoProvider({ children }: { children: ReactNode }) {
   const update = useCallback((page: UndoPage, change: (h: PageHistory) => PageHistory) =>
     setPages((all) => ({ ...all, [page.key]: change(all[page.key] ?? { ...EMPTY, budgetId: page.budgetId }) })), []);
 
+  // Raised each time history is forgotten, everywhere or for one budget: a write sent before that never pushes its step.
+  const generation = useRef<Generation>({ all: 0, budget: new Map() });
+
   const track = useCallback(async <T,>(page: UndoPage, work: () => Promise<T>, stepOf: StepOf<T>): Promise<T> => {
     const sent = ++order.current;
+    const sentIn = generationOf(generation.current, page.budgetId);
     update(page, (h) => ({ ...h, pending: h.pending + 1 }));
     try {
       const answer = await work();
       const step = stepOf(answer);
-      if (step?.id) {
+      if (step?.id && generationOf(generation.current, page.budgetId) === sentIn) {
         const id = step.id;
         update(page, (h) => ({ ...h, pair: pushStep(h.pair, { id, label: step.label, order: sent }) }));
       }
@@ -73,9 +82,31 @@ export function UndoProvider({ children }: { children: ReactNode }) {
     },
     done: (page: UndoPage, id: Id, direction: UndoDirection) => update(page, (h) => ({ ...h, pair: stepDone(h.pair, id, direction) })),
     drop: (page: UndoPage, id: Id) => update(page, (h) => ({ ...h, pair: dropStep(h.pair, id) })),
-    dropBudget: (budgetId: Id) => forget((h) => h.budgetId === budgetId),
-    clear: () => forget(() => true),
+    dropBudget: (budgetId: Id) => {
+      const g = generation.current.budget;
+      g.set(budgetId, (g.get(budgetId) ?? 0) + 1);
+      forget((h) => h.budgetId === budgetId);
+    },
+    clear: () => {
+      generation.current.all++;
+      forget(() => true);
+    },
   }), [track, update, forget]);
+
+  // The one place sign-out is handled: every sign-out path clears the query cache, which removes the signed-in
+  // person's query; a different person signing in replaces it. Either way nothing of the last person's history stays.
+  const qc = useQueryClient();
+  const clear = actions.clear;
+  useEffect(() => {
+    const personOf = (data: unknown) => (data as Me | undefined)?.id ?? null;
+    let person = personOf(qc.getQueryData(keys.me));
+    return qc.getQueryCache().subscribe((event) => {
+      if (event.query.queryKey[0] !== keys.me[0]) return;
+      const now = event.type === 'removed' ? null : personOf(event.query.state.data);
+      if (person !== null && now !== person) clear();
+      person = now;
+    });
+  }, [qc, clear]);
   const value = useMemo<UndoHistory>(() => ({ ...actions, page: (page) => pages[page.key] ?? EMPTY }), [actions, pages]);
 
   return <UndoContext.Provider value={value}>{children}</UndoContext.Provider>;

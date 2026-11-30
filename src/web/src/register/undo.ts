@@ -49,6 +49,8 @@ export function stepDone(p: UndoPair, id: Id, direction: UndoDirection): UndoPai
   const to = direction === 'undo' ? p.redo : p.undo;
   const step = from.find((s) => s.id === id);
   if (!step) return p;
+  // A write that answered while this ran pushed a newer step, which cleared redo: the step leaves, redo stays empty.
+  if (from[from.length - 1] !== step) return direction === 'undo' ? { undo: from.filter((s) => s !== step), redo: p.redo } : { undo: p.undo, redo: from.filter((s) => s !== step) };
   const moved = { from: from.filter((s) => s !== step), to: newest([...to.filter((s) => s.id !== id), step]) };
   return direction === 'undo' ? { undo: moved.from, redo: moved.to } : { undo: moved.to, redo: moved.from };
 }
@@ -91,10 +93,14 @@ export function undoKeyOf(e: KeyLike, mac: boolean): UndoDirection | null {
 export const isMac = (): boolean => typeof navigator !== 'undefined' && /Mac|iPhone|iPad|iPod/.test(navigator.platform || navigator.userAgent);
 export const modKeyName = (mac: boolean): string => (mac ? 'Cmd' : 'Ctrl');
 
+/** The keys a title names: Ctrl+Z and Ctrl+Y; on a Mac Cmd+Z and Cmd+Shift+Z, the Mac's own redo. */
+const redoKeys = (direction: UndoDirection, mac: boolean): string =>
+  direction === 'undo' ? `${modKeyName(mac)}+Z` : mac ? 'Cmd+Shift+Z' : 'Ctrl+Y';
+
 /** The button's title: why it cannot act now, that there is nothing to do, or the step it would act on and its key. */
 export function undoTitle(direction: UndoDirection, step: UndoStep | undefined, blocked: string | null, mac: boolean): string {
   if (blocked) return blocked;
   if (!step) return UNDO_TEXT.nothingTo(direction);
   const word = direction === 'undo' ? UNDO_TEXT.undo : UNDO_TEXT.redo;
-  return `${word} ${step.label} (${modKeyName(mac)}+${direction === 'undo' ? 'Z' : 'Y'})`;
+  return `${word} ${step.label} (${redoKeys(direction, mac)})`;
 }
