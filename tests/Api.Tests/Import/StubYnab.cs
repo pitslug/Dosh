@@ -172,12 +172,13 @@ public sealed class ImportApp : IDisposable
     private readonly TestHost _host = new();
     private readonly WebApplicationFactory<Program> _factory;
 
-    public ImportApp(string today = "2026-11-20")
+    /// <param name="clock">Another clock than a fixed midday on <paramref name="today"/>, for tests of stored timestamps.</param>
+    public ImportApp(string today = "2026-11-20", TimeProvider? clock = null)
     {
         _host.Interceptors.Add(BeforeLoad);
         _host.Interceptors.Add(BeforeTransaction);
         _host.Interceptors.Add(Thrower);
-        var clock = new FixedClock(DateOnly.Parse(today, System.Globalization.CultureInfo.InvariantCulture));
+        clock ??= new FixedClock(DateOnly.Parse(today, System.Globalization.CultureInfo.InvariantCulture));
         _factory = _host.WithWebHostBuilder(b =>
         {
             b.ConfigureLogging(l =>

@@ -307,6 +307,28 @@ public partial class UndoStaleAndRefusedTests
     }
 
     /// <summary>
+    /// Lines added under an uncategorised row change none of the parent's fields: only the rows the step does not name
+    /// show that its whole transaction is no longer what it expects.
+    /// </summary>
+    [Fact]
+    public async Task Split_lines_added_since_under_a_row_whose_fields_did_not_change_make_the_step_stale()
+    {
+        using var app = new UndoApp();
+        var (cash, food) = await app.HouseholdAsync();
+        var fuel = await app.Api.NewCategory("Fuel");
+        var row = await IngestAsync(app, cash, "feed:lines");
+        var step = UndoApp.StepOf(await app.Api.Ok(app.Api.Patch($"/api/transactions/{row}", new { memo = "mine" })));
+        var parentBefore = (await app.RowAsync(row))!;
+        await app.Api.Ok(app.Api.Patch($"/api/transactions/{row}",
+            new { splits = new[] { new { categoryId = food, amountCents = -1_000 }, new { categoryId = fuel, amountCents = -234 } } }));
+        var parentAfter = (await app.RowAsync(row))!;
+        Assert.Equal((parentBefore.CategoryId, parentBefore.Memo, parentBefore.AmountCents, parentBefore.State),
+            (parentAfter.CategoryId, parentAfter.Memo, parentAfter.AmountCents, parentAfter.State));
+
+        await AssertStaleAsync(app, step);
+    }
+
+    /// <summary>
     /// The parent of a split keeps every field when lines arrive under an uncategorised row, so only its revision, raised
     /// by every write that adds or replaces lines, tells a holder of the parent that the transaction changed.
     /// </summary>
@@ -365,6 +387,30 @@ public partial class UndoStaleAndRefusedTests
         Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
         await app.WithDbAsync(async db => Assert.Equal(2, await db.Set<Budgeting.Api.Accounts.Reconciliation>().CountAsync()));
         Assert.All(await RowsOfAsync(app, cash), t => Assert.Equal(TransactionState.Reconciled, t.State));
+    }
+
+    /// <summary>
+    /// Known behaviour, not an accident: an account's reconcile token is a concurrency token, so an account edit that a
+    /// reconcile overtook between its read and its save answers the plain 409 and changes nothing.
+    /// </summary>
+    [Fact]
+    public async Task An_account_rename_overtaken_by_a_reconcile_answers_the_plain_409_and_the_reconcile_stands()
+    {
+        using var app = new UndoApp();
+        var (cash, food) = await app.HouseholdAsync();
+        await app.Api.CreateTransaction(new { accountId = cash, date = "2026-11-12", amountCents = -4520, categoryId = food, cleared = true });
+        var balance = (await app.Api.Account(cash)).Cents("clearedBalanceCents");
+        app.Race.When = db => db.ChangeTracker.Entries<Budgeting.Api.Accounts.Account>()
+            .Any(e => e.State == EntityState.Modified && e.Property(a => a.Name).IsModified);
+        app.Race.Race = async () => await app.Api.Ok(app.Api.Post($"/api/accounts/{cash}/reconcile", new { bankBalanceCents = balance }));
+
+        var response = await app.Api.Patch($"/api/accounts/{cash}", new { name = "Renamed" });
+
+        Assert.True(app.Race.Ran);
+        Assert.Contains("try again", await UndoApp.Refused(response, HttpStatusCode.Conflict, code: null));
+        var account = await app.Api.Account(cash);
+        Assert.Equal("Everyday", account.Str("name"));
+        Assert.NotEqual(System.Text.Json.JsonValueKind.Null, account.GetProperty("lastReconciledAt").ValueKind);
     }
 
     private static async Task<List<Transaction>> RowsOfAsync(UndoApp app, Guid account)

@@ -60,6 +60,34 @@ public partial class UndoModelTests
             new ShapeDraft(Cash.Id, null, -500, null, false, TransactionState.Cleared, [new SplitInput(food.Id, -400, null)]), ShapeMode.Restore, Accounts, categories)?.Rule);
     }
 
+    [GeneratedRegex("[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-")]
+    private static partial Regex AnyGuid();
+
+    /// <summary>
+    /// A shape refusal reaches an undo's detail only through <see cref="UndoService.ReasonFor"/>: one about a missing
+    /// account or category, whose words name an id, becomes the fixed words, whatever order the checks run in.
+    /// </summary>
+    [Fact]
+    public void A_shape_refusal_about_something_missing_reaches_an_undo_as_the_fixed_words_with_no_id()
+    {
+        var missing = Guid.NewGuid();
+        var refusals = new[]
+        {
+            TransactionShape.Check(new ShapeDraft(missing, null, -500, null, false, TransactionState.Uncleared, null), ShapeMode.Restore, Accounts, NoCategories),
+            TransactionShape.Check(new ShapeDraft(Cash.Id, missing, -500, null, false, TransactionState.Uncleared, null), ShapeMode.Restore, Accounts, NoCategories),
+            TransactionShape.Check(new ShapeDraft(Cash.Id, null, -500, missing, false, TransactionState.Uncleared, null), ShapeMode.Restore, Accounts, NoCategories),
+            TransactionShape.Check(new ShapeDraft(Cash.Id, null, -500, null, false, TransactionState.Uncleared, [new SplitInput(missing, -500, null)]),
+                ShapeMode.Restore, Accounts, NoCategories),
+        };
+
+        Assert.Equal([ShapeRule.AccountNotFound, ShapeRule.TransferAccountNotFound, ShapeRule.CategoryNotFound, ShapeRule.CategoryNotFound],
+            refusals.Select(r => r!.Rule));
+        Assert.All(refusals, r => Assert.Equal("something it used has since been deleted.", UndoService.ReasonFor(r!)));
+        var other = TransactionShape.Check(new ShapeDraft(Card.Id, null, 500, null, true, TransactionState.Cleared, null), ShapeMode.Restore, Accounts, NoCategories)!;
+        Assert.Equal(other.Detail, UndoService.ReasonFor(other));
+        Assert.DoesNotMatch(AnyGuid(), UndoService.ReasonFor(refusals[0]!));
+    }
+
     private static string ApiRoot()
     {
         var dir = new DirectoryInfo(AppContext.BaseDirectory);
