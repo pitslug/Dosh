@@ -12,7 +12,9 @@
 <script src="assets/common.js"></script>
 <script src="assets/txns.js"></script>
 <script>
-let cur = 9, adding = false, query = '';
+let cur = 9, query = '';
+/* The add or edit row. null when closed; at is the row being edited, or -1 for a new one. */
+let entry = null;
 /* Reconcile happens here on the account page. rec: null | ask | enter | dig | done */
 let rec = null, bank = null, lockedCount = 0, lastRec = '30 Nov';
 const PADLOCK = '<svg viewBox="0 0 12 12" width="11" height="11" aria-hidden="true"><rect x="2.5" y="5.5" width="7" height="5" rx="1" fill="currentColor"/><path d="M4 5.5V4a2 2 0 0 1 4 0v1.5" fill="none" stroke="currentColor" stroke-width="1.4"/></svg>';
@@ -52,6 +54,109 @@ function restore(from, to, word) {
 const picked = new Set();   /* multi-select holds transaction objects, any state */
 let lastPick = null, onlyTodo = false;
 const CATS = ['Unallocated'].concat(allItems().flatMap(leaves).map(l => l.name));
+/* The add and edit row. Its Category box offers the categories, then Split, then a transfer to each other account
+   (a starting balance is not offered Split). A split's lines offer leaf categories only: no Unallocated, no transfers.
+   Every answer in the box has its own words: a category named like Unallocated, Split, a transfer or another category
+   shows its group too, as "Split (Bills)". A line on a hidden category shows it as "Name (hidden)". */
+const LEAF_CATS = CATS.slice(1);
+const TRANSFERS = ['Bills account', 'Offset'].map(a => 'Transfer: ' + a);
+const isSplitText = s => s.trim().toLowerCase() === 'split';
+const isTransferText = s => s.startsWith('Transfer: ');
+const blankLine = (cat = '') => ({ cat, memo: '', out: '', inn: '' });
+const lineBlank = l => !l.cat.trim() && !l.memo.trim() && !l.out.trim() && !l.inn.trim();
+const entryText = c => (c ? (Math.abs(c) / 100).toFixed(2) : '');
+const serverMoney = c => (c < 0 ? '-' : '') + fmt(Math.abs(c));
+let focusAfter = null;   /* what takes the focus after the next render */
+const focusKey = el => el.id ? '#' + el.id : el.dataset.l !== undefined ? `[data-l="${el.dataset.l}"][data-f="${el.dataset.f}"]` : el.dataset.e ? `[data-e="${el.dataset.e}"]` : null;
+/* One row's or line's Out and In, as signed cents; null when it cannot be read or both are filled in. */
+function amt(out, inn) {
+  const o = out.trim() ? applyEntry(out, 0) : 0, i = inn.trim() ? applyEntry(inn, 0) : 0;
+  return o === null || i === null || (out.trim() && inn.trim()) ? null : i - o;
+}
+function newEntry() { return { at: -1, payee: '', cat: '', memo: '', out: '', inn: '', lines: [], lastCat: '', problem: '' }; }
+function editEntry(i) {
+  const t = TXNS[i];
+  return {
+    at: i, payee: t.transfer ? '' : t.payee, cat: t.transfer ? 'Transfer: ' + t.payee.replace(/^Transfer (to|from) /, '') : t.cat, memo: t.memo || '',
+    out: t.amt < 0 ? entryText(t.amt) : '', inn: t.amt > 0 ? entryText(t.amt) : '',
+    lines: (t.splits || []).map(s => ({ cat: s[0], memo: s[2] || '', out: s[1] < 0 ? entryText(s[1]) : '', inn: s[1] > 0 ? entryText(s[1]) : '' })),
+    lastCat: LEAF_CATS.includes(t.cat) ? t.cat : '', problem: '',
+  };
+}
+/* Display arithmetic only: the row's amount less the lines'. Saving never waits on it; the server decides. */
+function stillText(e) {
+  const total = amt(e.out, e.inn), used = e.lines.filter(l => !lineBlank(l)).map(l => amt(l.out, l.inn));
+  if (total === null || used.includes(null)) return 'Check the amounts';
+  const assigned = used.reduce((s, c) => s + c, 0);
+  const left = total === 0 ? -Math.abs(assigned) : total < 0 ? assigned - total : total - assigned;
+  return left > 0 ? 'Left to split ' + fmt(left) : left === 0 ? 'All split' : fmt(-left) + ' over the total';
+}
+function entryHtml(e) {
+  const split = isSplitText(e.cat), editing = e.at >= 0, t = editing ? TXNS[e.at] : null;
+  const list = (id, items) => `<datalist id="${id}">${items.map(c => `<option value="${esc(c)}">`).join('')}</datalist>`;
+  const inp = (attrs, v, ph, label) => `<input type="text" ${attrs} value="${esc(v)}" placeholder="${ph}" aria-label="${label}" autocomplete="off">`;
+  const acts = `${e.problem ? `<span class="neg" role="alert" id="entry-problem">${esc(e.problem)}</span> ` : ''}<button class="btn" data-go="save">Save</button>
+    <button class="btn ghost" data-go="cancel">Cancel</button>${editing ? ' <button class="btn ghost" data-go="delete">Delete</button>' : ''}`;
+  let h = `<tr class="editing cur"><td></td><td>${day(iso(editing ? t.d : '2026-12-10'), { day: 'numeric', month: 'short' })}</td>
+    <td>${isTransferText(e.cat) ? '<small>No payee on a transfer</small>' : inp('id="np" data-e="payee" list="payees"', e.payee, 'Payee, start typing', 'Payee') + list('payees', [...payees().keys()])}</td>
+    <td>${inp('id="nc" data-e="cat" list="cats"', e.cat, 'Category or transfer', 'Category')}${list('cats', CATS.concat(['Split'], TRANSFERS))}</td>
+    <td class="hide-s">${inp('data-e="memo"', e.memo, 'Note', 'Note')}</td>
+    <td>${inp('id="na" data-e="out" inputmode="decimal"', e.out, '0.00', 'Amount out')}</td>
+    <td>${inp('data-e="inn" inputmode="decimal"', e.inn, '0.00', 'Amount in')}</td>
+    <td colspan="2">${split ? '' : acts}</td></tr>`;
+  if (!split) return h;
+  /* A split: its lines beneath it, each with Remove, then a closing row with Add line, what is left to split, and the row's buttons.
+     Every row of the add or edit row is tr.editing, so hiding the running total never hides its buttons or its alert. */
+  h += e.lines.map((l, k) => `<tr class="editing split cur"><td></td><td></td>
+    <td>${inp(`data-l="${k}" data-f="cat" list="leafcats"${e.problemLine === k ? ' aria-invalid="true" aria-describedby="entry-problem"' : ''}`, l.cat, 'Category', `Category, line ${k + 1}`)}</td><td></td>
+    <td class="hide-s">${inp(`data-l="${k}" data-f="memo"`, l.memo, 'Note', `Note, line ${k + 1}`)}</td>
+    <td>${inp(`data-l="${k}" data-f="out" inputmode="decimal"`, l.out, '0.00', `Amount out, line ${k + 1}`)}</td>
+    <td>${inp(`data-l="${k}" data-f="inn" inputmode="decimal"`, l.inn, '0.00', `Amount in, line ${k + 1}`)}</td>
+    <td colspan="2"><button class="btn ghost" data-remove="${k}" aria-label="Remove line ${k + 1}">Remove</button></td></tr>`).join('');
+  return h + `<tr class="editing split cur"><td></td><td></td><td><button class="btn ghost" data-go="addline">Add line</button>${list('leafcats', LEAF_CATS)}</td>
+    <td><small id="still">${stillText(e)}</small></td><td class="hide-s"></td><td></td><td></td><td colspan="2">${acts}</td></tr>`;
+}
+/* Saving: what the client refuses before the round trip, then what the server would say. */
+function saveEntry() {
+  const e = entry, split = isSplitText(e.cat), transfer = isTransferText(e.cat);
+  e.problem = ''; e.problemLine = null;
+  if (!e.out.trim() && !e.inn.trim()) return (e.problem = 'Enter an amount out or in.');
+  const total = amt(e.out, e.inn);
+  if (total === null) return (e.problem = 'Could not read that amount.');
+  if (!e.cat.trim()) return (e.problem = 'Choose a category. Use Unallocated for income, or a transfer.');
+  if (!split && !CATS.concat(TRANSFERS).includes(e.cat)) return (e.problem = 'Choose a category from the list.');
+  if (e.at < 0 && !transfer && !e.payee.trim()) return (e.problem = 'Enter a payee.');
+  const lines = [];
+  if (split) {
+    for (const [k, l] of e.lines.entries()) {
+      if (lineBlank(l)) continue;
+      const a = amt(l.out, l.inn);
+      if (a === null) return (e.problem = `Line ${k + 1}: Could not read that amount.`);
+      if (!l.cat.trim()) { e.problemLine = k; return (e.problem = `Choose a category for line ${k + 1}.`); }
+      if (!LEAF_CATS.includes(l.cat)) { e.problemLine = k; return (e.problem = `Line ${k + 1}: Choose a category from the list.`); }
+      lines.push([l.cat, a, l.memo.trim()]);
+    }
+    if (!lines.length) return (e.problem = 'A split needs at least one line.');
+    const sum = lines.reduce((s, l) => s + l[1], 0);
+    if (sum !== total) return (e.problem = `The split lines add up to ${serverMoney(sum)} but the transaction is ${serverMoney(total)}.`);
+  }
+  const to = transfer ? e.cat.slice(10) : '';
+  const t = {
+    d: e.at >= 0 ? TXNS[e.at].d : '2026-12-10', payee: transfer ? `Transfer ${total < 0 ? 'to' : 'from'} ${to}` : e.payee.trim(),
+    cat: split ? 'Split' : transfer ? 'Transfer' : e.cat, amt: total, memo: e.memo.trim(), state: e.at >= 0 ? TXNS[e.at].state : 'u',
+  };
+  if (transfer) t.transfer = true;
+  if (split) t.splits = lines;
+  remember();
+  if (e.at >= 0) { TXNS[e.at] = t; cur = e.at; }
+  else { const at = TXNS.findIndex(x => x.expected); TXNS.splice(at, 0, t); cur = at; }
+  entry = null; toast('Saved');
+}
+function openEdit(i) {
+  const t = TXNS[i]; if (!t || t.expected) return;
+  if (t.state === 'r') return toast('Reconciled. Unlock it first to change it.');
+  entry = editEntry(i); cur = i; focusAfter = t.transfer ? '#nc' : '#np';
+}
 /* Filter: which dates and columns the register shows. A floating window; changes apply straight away. */
 const RANGES = [['month', 'This month'], ['lastmonth', 'Last month'], ['3months', 'Last 3 months'], ['year', 'This year'], ['lastyear', 'Last year'], ['all', 'All dates']];
 const view = { range: 'all', from: '2026-11', to: '2026-12', showRec: true, showRun: true, showNote: true };
@@ -125,6 +230,7 @@ function render() {
   const cleared = OPENING + real.filter(t => t.state !== 'u').reduce((s, t) => s + t.amt, 0);
   const visible = rs.filter(r => !r.t.expected), allPicked = visible.length && visible.every(r => picked.has(r.t));
   const body = rs.map(({ t, i, bal }) => {
+    if (entry && entry.at === i) return entryHtml(entry);
     const pick = t.expected ? '' : `<input type="checkbox" data-pick="${i}" ${picked.has(t) ? 'checked' : ''} aria-label="Select ${esc(t.payee)}, ${fmt(t.amt)}">`;
     const st = t.expected ? '' : `<button class="st ${t.state}" data-st="${i}" title="${STATE_NAME[t.state]}" aria-label="${STATE_NAME[t.state]}">${t.state === 'r' ? PADLOCK : '&#10003;'}</button>`;
     let memo = t.flag ? `<span class="flag">${esc(t.flag)}</span>` : esc(t.memo || '');
@@ -133,12 +239,11 @@ function render() {
     let h = `<tr class="${t.expected ? 'expected' : ''}${t.fresh ? ' fresh' : ''}${picked.has(t) ? ' picked' : ''}${i === cur ? ' cur' : ''}" data-row="${i}">
       <td>${pick}</td><td>${day(iso(t.d), { day: 'numeric', month: 'short' })}</td><td>${esc(t.payee)}</td><td>${cat}</td><td class="hide-s">${memo}</td>
       <td class="num">${t.amt < 0 ? fmt(-t.amt) : ''}</td><td class="num">${t.amt > 0 ? fmt(t.amt) : ''}</td><td class="num hide-s">${fmt(bal)}</td><td>${st}</td></tr>`;
-    if (t.splits) h += t.splits.map(s => `<tr class="split"><td></td><td></td><td>${esc(s[0])}</td><td></td><td class="hide-s"></td><td class="num">${fmt(-s[1])}</td><td></td><td class="hide-s"></td><td></td></tr>`).join('');
+    /* A split's lines always show beneath it: category in the Payee column, its own note and amount, no running total. They act on the parent. */
+    if (t.splits) h += t.splits.map(s => `<tr class="split" data-row="${i}"><td></td><td></td><td>${esc(s[0])}</td><td></td><td class="hide-s">${esc(s[2] || '')}</td><td class="num">${s[1] < 0 ? fmt(-s[1]) : ''}</td><td class="num">${s[1] > 0 ? fmt(s[1]) : ''}</td><td class="hide-s"></td><td></td></tr>`).join('');
     return h;
   }).join('');
-  const addRow = adding ? `<tr class="cur"><td></td><td>10 Dec</td><td><input type="text" id="np" list="payees" autocomplete="off" placeholder="Payee, start typing" aria-label="Payee"><datalist id="payees">${[...payees().keys()].map(p => `<option value="${esc(p)}">`).join('')}</datalist></td>
-    <td><input type="text" id="nc" list="cats" autocomplete="off" placeholder="Category" aria-label="Category"><datalist id="cats">${CATS.map(c => `<option value="${esc(c)}">`).join('')}</datalist></td><td class="hide-s"></td>
-    <td><input type="text" id="na" placeholder="0.00" aria-label="Amount out" inputmode="decimal"></td><td></td><td class="hide-s"><small>Enter saves, Esc cancels</small></td><td></td></tr>` : '';
+  const addRow = entry && entry.at < 0 ? entryHtml(entry) : '';
   $('#app').innerHTML = navHtml('Accounts') + `
     <main class="shell side top"><aside class="pane accounts">${accountsHtml('everyday')}</aside>${budgetBarHtml()}
       <div class="col">
@@ -160,10 +265,10 @@ function render() {
         <thead><tr><th><input type="checkbox" data-pick="all" ${allPicked ? 'checked' : ''} aria-label="Select all"></th><th>Date</th><th>Payee</th><th>Category</th><th class="hide-s">Note</th><th class="num">Out</th><th class="num">In</th><th class="num hide-s">Running total</th><th></th></tr></thead>
         <tbody>${addRow}${body}</tbody></table></div>
         <div class="keys"><span><span class="st u"></span>Entered, not at the bank yet</span><span><span class="st c">&#10003;</span>Cleared by the bank</span><span><span class="st r">${PADLOCK}</span>Reconciled</span><span>Bold rows came from the bank. Tick one to approve it; that clears it.</span></div>
-        <div class="keys"><span><kbd>&uarr;</kbd> <kbd>&darr;</kbd> move</span><span><kbd>Space</kbd> select</span><span><kbd>C</kbd> tick or untick</span><span><kbd>N</kbd> new transaction, payees are remembered</span><span><kbd>R</kbd> reconcile</span><span><kbd>Ctrl</kbd> <kbd>Z</kbd> undo</span>
+        <div class="keys"><span><kbd>&uarr;</kbd> <kbd>&darr;</kbd> move</span><span><kbd>Space</kbd> select</span><span><kbd>C</kbd> tick or untick</span><span><kbd>E</kbd> edit</span><span><kbd>N</kbd> new transaction, payees are remembered</span><span><kbd>R</kbd> reconcile</span><span><kbd>Ctrl</kbd> <kbd>Z</kbd> undo</span>
           <span><kbd>/</kbd> search</span><span><kbd>Esc</kbd> cancel</span><span>Shift-click a box to select a range. Grey italic rows are expected from bills and pay; their running total is a projection.</span></div></section></div></main>`;
-  $('.reg .scroll').scrollTop = adding ? 0 : keep;
-  if (adding) $('#np').focus();
+  $('.reg .scroll').scrollTop = entry && entry.at < 0 ? 0 : keep;
+  if (focusAfter) { const f = $(focusAfter); focusAfter = null; if (f) f.focus(); }
   if (rec === 'enter') $('#sb').focus();
 }
 function afterChange() { if (rec === 'dig' && bank === clearedBal()) { lockAll(); toast('Everyday is reconciled'); } }
@@ -197,24 +302,26 @@ function bulk(what) {
     toast(`${unlocked.length} marked ${what === 'clear' ? 'cleared' : 'not cleared'}${skipped ? `, ${skipped} reconciled left alone` : ''}${nocat ? `, ${nocat} still need a category` : ''}`); afterChange();
   } else toast('Not built in the mock-up');
 }
-function saveNew() {
-  const cents = Math.round(parseFloat($('#na').value || '0') * 100);
-  if (!$('#np').value || !cents) return toast('Enter a payee and an amount');
-  const at = TXNS.findIndex(t => t.expected);
-  remember();
-  TXNS.splice(at, 0, { d: '2026-12-10', payee: $('#np').value, cat: $('#nc').value, amt: -cents, state: 'u' });
-  cur = at; adding = false; toast('Saved');
-}
 document.addEventListener('click', e => {
   if (viewOpen && !e.target.closest('.anchor')) { viewOpen = false; render(); return; }
   const s = e.target.closest('[data-st]'), r = e.target.closest('[data-row]'), a = e.target.closest('[data-act]'), g = e.target.closest('[data-go]');
-  const p = e.target.closest('[data-pick]'), ap = e.target.closest('[data-approve]'), bk = e.target.closest('[data-bulk]');
+  const p = e.target.closest('[data-pick]'), ap = e.target.closest('[data-approve]'), bk = e.target.closest('[data-bulk]'), rm = e.target.closest('[data-remove]');
+  if (rm) {
+    /* The focus goes to the line that takes its place, or Add line after the last. */
+    const k = +rm.dataset.remove; entry.lines.splice(k, 1);
+    focusAfter = k < entry.lines.length ? `[data-l="${k}"][data-f="cat"]` : '[data-go="addline"]';
+    return render();
+  }
   if (g) {
     const go = g.dataset.go;
     if (go === 'yes' || go === 'lock') { remember(); lockAll(); toast('Everyday is reconciled'); }
     else if (go === 'todo') onlyTodo = !onlyTodo;
     else if (go === 'view') viewOpen = !viewOpen;
-    else if (go === 'add') adding = true;
+    else if (go === 'add') { entry = newEntry(); focusAfter = '#np'; }
+    else if (go === 'addline') { entry.lines.push(blankLine()); focusAfter = `[data-l="${entry.lines.length - 1}"][data-f="cat"]`; }
+    else if (go === 'save') { focusAfter = '[data-go="save"]'; saveEntry(); }
+    else if (go === 'cancel') entry = null;
+    else if (go === 'delete') { remember(); TXNS.splice(entry.at, 1); entry = null; toast('Deleted'); }
     else if (go === 'undo') restore(undoStack, redoStack, 'Undo');
     else if (go === 'redo') restore(redoStack, undoStack, 'Redo');
     else if (go.startsWith('range:')) view.range = go.slice(6);
@@ -239,13 +346,35 @@ document.addEventListener('change', e => { const v = e.target.closest('[data-vie
   const k = v.dataset.view; if (v.type === 'checkbox') view[k] = v.checked; else if (v.value) { view[k] = v.value; view.range = 'custom'; if (view.from > view.to) view[k === 'from' ? 'to' : 'from'] = v.value; }
   render(); });
 document.addEventListener('change', e => { const c = e.target.closest('[data-cat]'); if (c && c.value) { const t = TXNS[+c.dataset.cat]; remember(); t.cat = c.value; toast(t.payee + ' is now ' + c.value); render(); } });
-document.addEventListener('input', e => { if (e.target.id === 'np') { const c = payees().get(e.target.value); if (c) { $('#nc').value = c; $('#na').focus(); } } });
+document.addEventListener('dblclick', e => { const r = e.target.closest('[data-row]'); if (r && !entry) { openEdit(+r.dataset.row); render(); } });
+/* Typing in the add or edit row. The page is drawn again only when the row changes shape (split, transfer). */
+document.addEventListener('input', e => {
+  if (!entry) return;
+  const f = e.target.dataset.e, k = e.target.dataset.l;
+  if (k !== undefined) entry.lines[+k][e.target.dataset.f] = e.target.value;
+  else if (f) {
+    const was = [isSplitText(entry.cat), isTransferText(entry.cat)];
+    entry[f] = e.target.value;
+    if (f === 'cat' && LEAF_CATS.includes(entry.cat)) entry.lastCat = entry.cat;
+    /* A remembered payee fills in its category, but never on a split. */
+    if (f === 'payee') { const c = payees().get(entry.payee); if (c && !entry.cat.trim()) { entry.cat = c; if (LEAF_CATS.includes(c)) entry.lastCat = c; focusAfter = '#na'; return render(); } }
+    if (f === 'cat' && (isSplitText(entry.cat) !== was[0] || isTransferText(entry.cat) !== was[1])) {
+      /* Becoming a split opens two lines, the first with the row's category; lines hidden by a change back come back. */
+      if (isSplitText(entry.cat) && !entry.lines.length) entry.lines = [blankLine(entry.lastCat), blankLine()];
+      render(); const c = $('#nc'); c.focus(); c.setSelectionRange(c.value.length, c.value.length); return;
+    }
+  }
+  const still = $('#still'); if (still) still.textContent = stillText(entry);
+});
 document.addEventListener('input', e => { if (e.target.id === 'q') { query = e.target.value; render(); const q = $('#q'); q.focus(); q.setSelectionRange(query.length, query.length); } });
 document.addEventListener('keydown', e => {
   const typing = e.target.matches('input[type=text],input[type=search],input[type=month],#sb,select');
   if (e.key === 'Escape' && viewOpen) { viewOpen = false; render(); return; }
-  if (e.key === 'Escape') { adding = false; query = ''; picked.clear(); render(); return; }
-  if (adding && e.key === 'Enter') { saveNew(); render(); return; }
+  if (e.key === 'Escape') { entry = null; query = ''; picked.clear(); render(); return; }
+  /* Enter or Space on a button presses it (Add line, Remove); they never save. */
+  if (e.target.matches('button') && (e.key === 'Enter' || e.key === ' ')) return;
+  if (entry && e.key === 'Enter') { e.preventDefault(); focusAfter = focusKey(e.target); saveEntry(); render(); return; }
+  if (entry) return;
   if (e.key === 'Enter' && e.target.id === 'sb') { compare(); render(); return; }
   if (typing) return;
   if (e.ctrlKey || e.metaKey || e.altKey) {
@@ -259,7 +388,8 @@ document.addEventListener('keydown', e => {
   else if (e.key === ' ') pick(cur, e.shiftKey);
   else if (k === 'a') approve(picked.size ? [...picked] : [TXNS[cur]]);
   else if (k === 'c') toggle(cur);
-  else if (k === 'n') adding = true;
+  else if (k === 'n') { entry = newEntry(); focusAfter = '#np'; }
+  else if (k === 'e' || e.key === 'Enter') openEdit(cur);
   else if (k === 'r') rec = rec || 'ask';
   else if (e.key === '/') { e.preventDefault(); $('#q').focus(); return; }
   else return;

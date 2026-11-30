@@ -76,8 +76,9 @@ export function TransactionRow({ t, current, picked, accountName, itemName, cate
           </button>
         </td>
       </tr>
+      {/* A split's lines always show beneath it. They have no box or tick: selecting, ticking and editing act on the parent. */}
       {t.splits.map((s) => (
-        <tr key={s.id} className="split">
+        <tr key={s.id} className="split" onClick={onRow} onDoubleClick={onEdit}>
           <td></td><td></td><td>{s.categoryName ?? 'No category'}</td><td></td><td className="hide-s">{s.memo}</td>
           <td className="num">{s.amountCents < 0 ? formatMoney(-s.amountCents) : ''}</td>
           <td className="num">{s.amountCents > 0 ? formatMoney(s.amountCents) : ''}</td>

@@ -424,6 +424,35 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
       return !t.categoryId && !t.splits.length && !t.isIncome;
     };
     const needsAttention = (t: SeedTransaction): boolean => groupOf(t.accountId) !== 'tracking' && (t.needsApproval || needsCategory(t));
+    /** Cents as the server's refusals write them (CentsText): "-$1,234.50". */
+    const centsText = (c: number) => {
+      const abs = Math.abs(c);
+      return `${c < 0 ? '-' : ''}$${String(Math.floor(abs / 100)).replace(/\B(?=(\d{3})+(?!\d))/g, ',')}.${String(abs % 100).padStart(2, '0')}`;
+    };
+    /** Like the server's TransactionShape.CheckSplits: the same checks in the same order, with its status and words. */
+    const checkSplits = (d: {
+      accountId: string; transferAccountId: string | null; amountCents: number; categoryId: string | null; isIncome: boolean;
+      splits: { categoryId: string | null; amountCents: number | null; memo?: string | null }[];
+    }) => {
+      if (!d.splits.length) return;
+      if (d.transferAccountId) throw new ApiError(400, 'A transfer cannot be split.');
+      if (d.categoryId) throw new ApiError(400, 'A split takes its categories from its lines, so leave categoryId empty.');
+      if (d.isIncome) throw new ApiError(400, 'Income cannot be split.');
+      let total = 0;
+      for (const line of d.splits) {
+        if (!line.categoryId) throw new ApiError(400, 'Every split line needs a categoryId.');
+        const found = findCat(line.categoryId);
+        if (!found) throw new ApiError(400, `There is no category with id ${line.categoryId}.`);
+        if (found.c.items?.length) throw new ApiError(400, `${found.c.name} holds line items. Choose one of its line items instead.`);
+        if (groupOf(d.accountId) === 'credit' && found.c.leaf && found.c.leaf.kind !== 'normal') {
+          throw new ApiError(400, `${found.c.name} is a payment category. Spending on a card must use a normal category.`);
+        }
+        if ((line.memo?.trim().length ?? 0) > 1000) throw new ApiError(400, 'A split line\'s memo is too long: it can be at most 1000 characters.');
+        if (line.amountCents === null || line.amountCents === undefined) throw new ApiError(400, 'Every split line needs an amountCents.');
+        total += line.amountCents;
+      }
+      if (total !== d.amountCents) throw new ApiError(400, `The split lines add up to ${centsText(total)} but the transaction is ${centsText(d.amountCents)}.`);
+    };
     const payeeView = (p: FixturePayee): Payee => ({ id: p.id, name: p.name, lastCategoryId: p.lastCategoryId });
     const payeeDetail = (p: FixturePayee): PayeeDetail => ({
       ...payeeView(p),
@@ -899,9 +928,14 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
       }),
       createTransaction: (body) => requireSignIn(() => {
         const from = seedAccount(body.accountId);
-        if (body.transferAccountId) {
-          const to = seedAccount(body.transferAccountId);
-          if (to.id === from.id) throw new ApiError(400, 'A transfer needs two different accounts.');
+        // The server's order: the transfer (same account, then the other account) before the split lines.
+        if (body.transferAccountId === from.id) throw new ApiError(400, 'A transfer needs two different accounts.');
+        const to = body.transferAccountId ? seedAccount(body.transferAccountId) : null;
+        checkSplits({
+          accountId: body.accountId, transferAccountId: body.transferAccountId ?? null, amountCents: body.amountCents,
+          categoryId: body.categoryId ?? null, isIncome: body.isIncome ?? false, splits: body.splits ?? [],
+        });
+        if (to) {
           const pair = newId('pair');
           const leg = { ...blankTx(body.accountId, body.date, body.amountCents), transferAccountId: to.id, memo: body.memo ?? '', state: body.cleared ? 'cleared' as const : 'uncleared' as const };
           txns.push(leg, { ...blankTx(to.id, body.date, -body.amountCents), transferAccountId: from.id, memo: body.memo ?? '', id: pair });
@@ -910,9 +944,6 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
         // Everything needs a category (SPEC 3): income, a category, or a split whose lines each have one.
         if (!body.categoryId && !body.isIncome && !(body.splits?.length && body.splits.every((x) => x.categoryId))) {
           throw new ApiError(400, 'Choose a category for this transaction.');
-        }
-        if (body.splits?.length && body.splits.reduce((s, x) => s + x.amountCents, 0) !== body.amountCents) {
-          throw new ApiError(400, 'The split lines must add up to the amount.');
         }
         const payee = body.payeeName ? rememberPayee(body.payeeName, body.categoryId ?? null) : null;
         const t: SeedTransaction = {
@@ -935,6 +966,15 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
           t.state = body.state;
           if (body.state === 'cleared') t.needsApproval = false;
         } else {
+          // What the row would be, worked out as the server's PATCH does, checked before anything changes.
+          let categoryId = body.categoryId !== undefined ? body.categoryId : t.categoryId;
+          let isIncome = t.isIncome;
+          if (body.categoryId && body.isIncome === undefined) isIncome = false;
+          if (body.isIncome !== undefined) { isIncome = body.isIncome; if (isIncome && body.categoryId === undefined) categoryId = null; }
+          checkSplits({
+            accountId: t.accountId, transferAccountId: body.transferAccountId !== undefined ? body.transferAccountId : t.transferAccountId,
+            amountCents: body.amountCents ?? t.amountCents, categoryId, isIncome, splits: body.splits ?? t.splits,
+          });
           if (body.date !== undefined) t.date = body.date;
           if (body.amountCents !== undefined) t.amountCents = body.amountCents;
           if (body.memo !== undefined) t.memo = body.memo;
