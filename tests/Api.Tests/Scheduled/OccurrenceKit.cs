@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Budgeting.Api.Scheduled;
 using Budgeting.Api.Tests.Budget;
 using Budgeting.Api.Transactions;
 using Microsoft.EntityFrameworkCore;
@@ -39,6 +40,20 @@ internal static class OccurrenceKit
         row.ScheduledDate = date is null ? null : DateOnly.Parse(date, System.Globalization.CultureInfo.InvariantCulture);
         await db.SaveChangesAsync();
     });
+
+    /// <summary>How many of the item's occurrences on or after its start date are settled: distinct linked dates that are occurrences.</summary>
+    public static async Task<int> SettledCount(this FixedDateApp app, Guid itemId)
+    {
+        var count = 0;
+        await app.WithDbAsync(async db =>
+        {
+            var item = await db.Set<ScheduledItem>().AsNoTracking().SingleAsync(i => i.Id == itemId);
+            var dates = await db.Set<Transaction>().AsNoTracking().Where(t => t.ScheduledItemId == itemId && t.ScheduledDate != null)
+                .Select(t => t.ScheduledDate!.Value).ToListAsync();
+            count = dates.Distinct().Count(d => ScheduledRules.IsOccurrence(item, d));
+        });
+        return count;
+    }
 
     /// <summary>The scheduled item as listed.</summary>
     public static async Task<JsonElement> Item(this FixedDateApp app, Guid id) =>
