@@ -19,6 +19,11 @@
 .acts [role="alert"] { font-size: 13.5px; margin-right: 4px; }
 .subform { display: grid; gap: 12px; padding-top: 12px; border-top: 1px solid var(--line); }
 .subform h3 { font: 700 16px var(--display); margin: 0; }
+/* The payee table's row button, the empty note and a refusal, also from app.css. */
+.plist .rowpick { border: 0; background: none; padding: 0; font: inherit; color: inherit; text-align: left; cursor: pointer; border-radius: 3px; }
+.plist .rowpick:focus-visible { outline: 3px solid var(--mode); outline-offset: 2px; }
+.emptynote { padding: 20px 16px; color: var(--muted); }
+.err { margin: 0; background: var(--over-bg); color: var(--over); padding: 8px 10px; border-radius: 8px; font-size: 14px; }
 </style>
 </head>
 <body class="app">
@@ -249,6 +254,120 @@ function impAct(what) {
   }
 }
 
+/* ---------- Payees (SPEC 4.12), for anyone who can see the budget ----------
+   A table of this budget's payees with a filter, and the selected payee in a panel beside it (People's pattern in
+   Settings). Every change is the server's to allow: the words of each refusal are the server's. Invented payees. */
+const PAYEES = [
+  { id: 'p1', name: 'Harvest Lane Grocer', cat: 'groceries', count: 14, other: [{ id: 'n1', name: 'HARVEST LANE GROCER 0417' }, { id: 'n2', name: 'Harvest Lane Gr Bayside' }] },
+  { id: 'p2', name: 'Saltbush Kitchen', cat: 'eating', count: 3, other: [] },
+  { id: 'p3', name: 'Coastline Fuel', cat: 'fuel', count: 9, other: [{ id: 'n3', name: 'COASTLINE FUEL 22' }] },
+  { id: 'p4', name: 'Corner Fruit Shop', cat: 'groceries', count: 4, other: [] },
+  { id: 'p5', name: 'EFTPOS 4471 Bayside News', cat: null, count: 1, other: [] },
+  { id: 'p6', name: 'Evergas', cat: 'gas', count: 6, other: [] },
+  { id: 'p7', name: 'Southern Mobile', cat: 'phones', count: 12, other: [{ id: 'n4', name: 'STHN MOBILE PTY' }] },
+  { id: 'p8', name: 'Driftwood Picture Framers', cat: 'household', count: 0, other: [] },
+];
+const PY = { sel: null, filter: '', draft: null, into: '', confirm: null, problem: '', busy: false };
+const norm = s => s.trim().replace(/\s+/g, ' ').toUpperCase();
+const txWords = n => n === 1 ? '1 transaction' : `${n} transactions`;
+const leafCats = () => allItems().flatMap(leaves).filter(l => l.kind !== 'system');
+const catName = id => (id && find(id)?.name) || '';
+const payeeById = id => PAYEES.find(p => p.id === id);
+function payeeMatches(p, f) {
+  const q = f.trim().toLowerCase();
+  return !q || p.name.toLowerCase().includes(q) || p.other.some(n => n.name.toLowerCase().includes(q));
+}
+function payeeRows() {
+  const shown = [...PAYEES].sort((a, b) => a.name.localeCompare(b.name, 'en-AU', { sensitivity: 'base' })).filter(p => payeeMatches(p, PY.filter));
+  if (!PAYEES.length) return '<p class="emptynote">No payees yet. They are added as transactions are entered or imported.</p>';
+  return `<table aria-label="Payees"><thead><tr><th scope="col">Name</th><th scope="col" class="num">Transactions</th><th scope="col">Suggested category</th><th scope="col">Other names</th></tr></thead>
+    <tbody>${shown.map(p => `<tr class="row${PY.sel === p.id ? ' sel' : ''}" data-pypick="${p.id}">
+      <td class="name"><button type="button" class="rowpick" id="py-${p.id}" ${PY.sel === p.id ? 'aria-current="true"' : ''}><b>${esc(p.name)}</b></button></td>
+      <td class="num">${p.count}</td><td${p.cat ? '' : ' class="dim"'}>${p.cat ? esc(catName(p.cat)) : 'None'}</td>
+      <td class="others${p.other.length ? '' : ' dim'}">${p.other.length ? p.other.map(n => esc(n.name)).join(', ') : 'None'}</td></tr>`).join('')}</tbody></table>
+    ${shown.length ? '' : '<p class="emptynote">No payee matches that filter.</p>'}`;
+}
+function payeePanel() {
+  const p = payeeById(PY.sel);
+  if (!p) return '<p class="note">Select a payee to rename it, merge it, change its suggested category or remove a name it answers to.</p>';
+  const into = payeeById(PY.into);
+  const others = PAYEES.filter(x => x.id !== p.id).sort((a, b) => a.name.localeCompare(b.name, 'en-AU', { sensitivity: 'base' }));
+  const c = PY.confirm;
+  const problem = PY.problem ? `<p class="err" role="alert">${esc(PY.problem)}</p>` : '';
+  const nameRow = `<div class="prow"><span class="lbl"><label for="py-name">Name</label></span><div>
+      <form class="inline" data-bsform="py-rename"><input id="py-name" value="${esc(PY.draft ?? p.name)}" data-pyname="1" autocomplete="off"><button class="btn ghost sm" type="submit">Save name</button></form>
+      <small>The old name stays as an other name, so rows that arrive with it still come to this payee.</small></div></div>`;
+  const catRow = `<div class="prow"><span class="lbl"><label for="py-cat">Suggested category</label></span><div>
+      <select id="py-cat" data-pycat="1"><option value="">No suggestion</option>${leafCats().map(l => `<option value="${l.id}" ${l.id === p.cat ? 'selected' : ''}>${esc(l.name)}</option>`).join('')}</select>
+      <small>Filled in when a new transaction is entered for this payee.</small></div></div>`;
+  const mergeBody = c === 'merge' && into
+    ? `<div class="warnbox" role="group" aria-label="Confirm merge"><p><b>Merge ${esc(p.name)} into ${esc(into.name)}?</b></p>
+        <p>${txWords(p.count)} will move from ${esc(p.name)} to ${esc(into.name)}, and every name ${esc(p.name)} answers to will then mean ${esc(into.name)}. ${esc(p.name)} is then gone. This cannot be undone.</p>
+        <div class="btnrow"><button type="button" class="btn blue sm" data-bs="py-merge-yes" ${PY.busy ? 'disabled' : ''}>Yes, merge</button><button type="button" class="btn ghost sm" data-bs="py-cancel">Cancel</button></div></div>`
+    : `<div class="inline"><select id="py-into" aria-label="Payee to merge into" data-pyinto="1"><option value="">Choose a payee</option>${others.map(x => `<option value="${x.id}" ${x.id === PY.into ? 'selected' : ''}>${esc(x.name)}</option>`).join('')}</select>
+        <button type="button" class="btn ghost sm" data-bs="py-merge" ${PY.into ? '' : 'disabled'}>Merge</button></div>
+      <small>Moves its transactions and names to the payee you choose. Use it when one shop has come in under two names.</small>`;
+  const mergeRow = `<div class="prow"><span class="lbl"><label for="py-into">Merge into</label></span><div>${mergeBody}</div></div>`;
+  const nameList = !p.other.length ? '<p class="note">No other names.</p>'
+    : `<ul class="mlist">${p.other.map(n => `<li><span class="mmain">${esc(n.name)}</span><span class="acts"><button type="button" class="btn ghost sm" data-bs="py-name-ask" data-n="${n.id}" aria-label="Remove ${esc(n.name)}">Remove</button></span></li>`).join('')}</ul>`;
+  const ask = c && c.name ? p.other.find(n => n.id === c.name) : null;
+  const removeBox = !ask ? '' : `<div class="warnbox" role="group" aria-label="Confirm removing a name"><p><b>Remove ${esc(ask.name)}?</b></p>
+      <p>A transaction that arrives with this name will make a new payee again. The next time an import is run again, imported rows that came in under ${esc(ask.name)} and have not been changed here will move to whatever ${esc(ask.name)} means then.</p>
+      <div class="btnrow"><button type="button" class="btn blue sm" data-bs="py-name-yes" data-n="${ask.id}">Yes, remove</button><button type="button" class="btn ghost sm" data-bs="py-cancel">Keep it</button></div></div>`;
+  const namesRow = `<div class="prow"><span class="lbl">Other names</span><div>${nameList}${removeBox}<small>Other names are names this payee also answers to, such as the one on a bank statement.</small></div></div>`;
+  const delRow = `<div class="prow"><span class="lbl">Delete</span><div>${p.count
+      ? `<p class="note">Used by ${txWords(p.count)}, so it cannot be deleted. Merge it into another payee instead.</p>`
+      : c === 'delete'
+        ? `<div class="warnbox" role="group" aria-label="Confirm delete"><p><b>Delete ${esc(p.name)}?</b> It and its names are removed. This cannot be undone.</p>
+            <div class="btnrow"><button type="button" class="btn blue sm" data-bs="py-delete-yes">Yes, delete</button><button type="button" class="btn ghost sm" data-bs="py-cancel">Keep</button></div></div>`
+        : `<p>Not used by any transaction.</p><div class="btnrow"><button type="button" class="btn ghost sm" data-bs="py-delete">Delete payee</button></div>`}</div></div>`;
+  return `<div class="ptitle"><div><h3 id="py-title" tabindex="-1">${esc(p.name)}</h3><small>${p.count ? `Used by ${txWords(p.count)}` : 'Not used by any transaction'}</small></div></div>
+    ${problem}${nameRow}${catRow}${mergeRow}${namesRow}${delRow}`;
+}
+function payeesSection() {
+  return `<section aria-labelledby="payees-title" class="payees"><div class="sechead"><h2 id="payees-title">Payees</h2>
+      <p>Who this budget's transactions are with. Select a payee to rename it, merge it into another, change the category it suggests, or remove a name it answers to.</p></div>
+    <div class="field sm pyfilter"><label for="py-filter">Filter payees</label><input id="py-filter" type="search" placeholder="Name or other name" value="${esc(PY.filter)}" data-pyfilter="1" autocomplete="off"></div>
+    <div class="pinner"><div class="pane plist">${payeeRows()}</div>
+      <aside class="pane ppanel" id="py-panel" aria-label="Selected payee">${payeePanel()}</aside></div></section>`;
+}
+/* The invented server's answers. */
+function pyAct(what, arg) {
+  const p = payeeById(PY.sel); if (!p) return;
+  PY.problem = '';
+  if (what === 'rename') {
+    const shown = (PY.draft ?? p.name).trim().replace(/\s+/g, ' ');
+    if (!shown) { PY.problem = 'name cannot be empty.'; return; }
+    if (shown === p.name) return;
+    const key = norm(shown);
+    const mine = norm(p.name) === key || p.other.some(n => norm(n.name) === key);
+    if (!mine && PAYEES.some(x => x.id !== p.id && (norm(x.name) === key || x.other.some(n => norm(n.name) === key)))) {
+      PY.problem = `Another payee already answers to ${shown}. Merge this payee into it instead.`; return;
+    }
+    const old = p.name;
+    p.other = p.other.filter(n => norm(n.name) !== key);
+    if (norm(old) !== key) p.other.push({ id: 'n' + Date.now(), name: old });
+    p.other.sort((a, b) => a.name.localeCompare(b.name));
+    p.name = shown; PY.draft = null; toast(`Renamed to ${shown}`);
+  } else if (what === 'merge') {
+    if (PY.busy) return;
+    const into = payeeById(PY.into); if (!into) return;
+    into.count += p.count; into.other.push({ id: 'n' + Date.now(), name: p.name }, ...p.other); into.cat = into.cat ?? p.cat;
+    into.other.sort((a, b) => a.name.localeCompare(b.name));
+    PAYEES.splice(PAYEES.indexOf(p), 1);
+    PY.sel = into.id; PY.into = ''; PY.confirm = null; PY.draft = null; toast(`${p.name} merged into ${into.name}`);
+  } else if (what === 'name') {
+    p.other = p.other.filter(n => n.id !== arg); PY.confirm = null; toast('Name removed');
+  } else if (what === 'delete') {
+    PAYEES.splice(PAYEES.indexOf(p), 1); PY.sel = null; PY.confirm = null; toast(`${p.name} deleted`);
+  }
+}
+function pickPayee(id) {
+  Object.assign(PY, { sel: id, draft: null, into: '', confirm: null, problem: '' });
+  render();
+  const t = $('#py-title'); if (t) { t.scrollIntoView({ block: 'nearest' }); t.focus(); }
+}
+
 function mockSwitch() {
   return `<div class="setting later">Mock only, view as: <span class="seg" role="group" aria-label="View as">${[['admin', 'Administrator'], ['member', 'Member']].map(([v, t]) =>
     `<button type="button" data-bsviewer="${v}" aria-pressed="${mockViewer() === v}">${t}</button>`).join('')}</span>
@@ -261,7 +380,7 @@ function render() {
     <section aria-labelledby="bs-title"><div class="sechead"><h1 id="bs-title" tabindex="-1">Budget settings</h1>
       <p>Settings for ${esc(b.name)}. They apply to everyone who uses it. Who can sign in, and creating or deleting budgets, are in Settings.</p></div>
       ${nameSetting(b)}${weekdaySetting(b)}${mockSwitch()}</section>
-    ${paySection()}${importSection()}</div>`;
+    ${paySection()}${importSection()}${payeesSection()}</div>`;
   /* The token field is redrawn with the dialog, so its value is carried across one redraw here and nowhere else. */
   const token = tokenNow();
   $('#app').innerHTML = navHtml('') + `<main class="shell side top"><aside class="pane accounts">${accountsHtml()}</aside>${budgetBarHtml()}${page}</main>` + importDialog();
@@ -271,6 +390,7 @@ function render() {
 function goToPay() { render(); const h = $('#pay-title'); if (h) { h.scrollIntoView({ block: 'start' }); h.focus(); } }
 
 document.addEventListener('click', e => {
+  const row = e.target.closest('[data-pypick]'); if (row) return pickPayee(row.dataset.pypick);
   const t = e.target.closest('[data-bs],[data-bsviewer],[data-bssource]'); if (!t) return;
   if (t.dataset.bssource !== undefined) { MOCK_SOURCE = t.dataset.bssource || null; return render(); }
   if (t.dataset.bsviewer) { setMockViewer(t.dataset.bsviewer); B.renaming = null; return render(); }
@@ -289,6 +409,13 @@ document.addEventListener('click', e => {
     case 'imp-source': impAct('source'); break;
     case 'imp-preview': impAct('preview'); break;
     case 'imp-apply': impAct('apply'); break;
+    case 'py-merge': PY.confirm = 'merge'; PY.problem = ''; break;
+    case 'py-merge-yes': pyAct('merge'); break;
+    case 'py-delete': PY.confirm = 'delete'; PY.problem = ''; break;
+    case 'py-delete-yes': pyAct('delete'); break;
+    case 'py-name-ask': PY.confirm = { name: t.dataset.n }; PY.problem = ''; break;
+    case 'py-name-yes': pyAct('name', t.dataset.n); break;
+    case 'py-cancel': PY.confirm = null; break;
   }
   render();
 });
@@ -297,13 +424,23 @@ document.addEventListener('change', e => {
   else if (e.target.dataset.impreplace) { I.replace = e.target.checked; impAct('preview'); render(); }
 });
 document.addEventListener('keydown', e => { if (e.key === 'Escape' && I.open) { clearToken(); I.open = false; render(); } });
-document.addEventListener('input', e => { if (e.target.dataset.bsname) B.renaming = e.target.value; });
+document.addEventListener('input', e => {
+  if (e.target.dataset.bsname) B.renaming = e.target.value;
+  else if (e.target.dataset.pyname) PY.draft = e.target.value;
+  else if (e.target.dataset.pyfilter) { PY.filter = e.target.value; $('.payees .plist').innerHTML = payeeRows(); }
+});
+document.addEventListener('change', e => {
+  const p = payeeById(PY.sel);
+  if (e.target.dataset.pyinto) { PY.into = e.target.value; PY.confirm = null; render(); $('#py-into')?.focus(); }
+  else if (e.target.dataset.pycat && p) { p.cat = e.target.value || null; PY.problem = ''; toast(p.cat ? `${p.name} now suggests ${catName(p.cat)}` : `${p.name} suggests no category`); render(); $('#py-cat')?.focus(); }
+});
 document.addEventListener('change', e => {
   if (!e.target.dataset.bswd) return;
   const b = currentBudget(); b.weekday = e.target.value; toast(`${b.name}: weeks are now counted by ${b.weekday}s`); B.focus = 'bs-weekday'; render();
 });
 document.addEventListener('submit', e => {
   const f = e.target.closest('[data-bsform]'); if (!f) return; e.preventDefault();
+  if (f.dataset.bsform === 'py-rename') { pyAct('rename'); render(); return $('#py-name')?.focus(); }
   if (f.dataset.bsform === 'rename') {
     const name = (B.renaming ?? '').trim(), b = currentBudget();
     if (!name) return toast('Give the budget a name');

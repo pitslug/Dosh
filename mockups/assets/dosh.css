@@ -575,3 +575,18 @@ details.igroup ul { margin: 0; padding: 8px 12px 10px 30px; display: grid; gap: 
 @media (max-width: 760px) {
   .icounts th, .icounts td { padding: 5px 3px; font-size: 13px; }
 }
+
+/* Payees (SPEC 4.12), on Budget settings: a filter, the table, and the selected payee in a panel beside it (People's
+   pattern in Settings). The section is wider than the others. The page scrolls as a whole; on a wide screen the panel
+   stays in view beside the table. Narrower, the panel drops below the table (.pinner). */
+.setpane > section.payees { max-width: 1180px; }
+.pyfilter { max-width: 320px; }
+.payees .plist td:first-child { white-space: normal; }
+.payees .plist td.name { overflow-wrap: anywhere; min-width: 140px; }
+.payees .plist td.others { font-size: 13.5px; overflow-wrap: anywhere; min-width: 140px; }
+.payees .ptitle h3 { font-size: 20px; overflow-wrap: anywhere; }
+.payees .ptitle h3:focus { outline: none; }
+.payees .warnbox .btnrow { margin-top: 2px; }
+@media (min-width: 1001px) {
+  .payees .ppanel { position: sticky; top: 0; max-height: calc(100vh - 40px); overflow: auto; }
+}
