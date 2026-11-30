@@ -303,6 +303,12 @@ th { z-index: 3; }
 .acct-list .acct b { font-weight: 500; white-space: nowrap; }
 .pen { border: 0; background: none; padding: 2px; color: var(--muted); opacity: 0; border-radius: 4px; display: inline-flex; }
 .acct:hover .pen, .pen:focus-visible { opacity: 1; } .pen:hover { color: var(--ink); background: #fff; }
+.att { display: inline-block; flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--short); vertical-align: middle; }
+/* The dot sits inside the account's link, right after the name, so the link still fills the row's flexible part.
+   The name is its own box so a long one is cut short before the dot is. */
+.grp .att { margin-left: 6px; }
+.acct-list .acct a { display: flex; align-items: center; gap: 6px; }
+.acct-list .acct .nm { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .addacct { width: calc(100% - 16px); margin: 12px 8px 2px; padding: 6px 10px; }
 @media (hover: none) { .pen { opacity: 1; } }
 

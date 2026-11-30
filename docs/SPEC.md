@@ -391,11 +391,13 @@ Owner, 30 November 2026: "would be cool to be able to add an icon for the SSO to
 
 | Method and path | Body | Returns |
 |---|---|---|
-| GET `/accounts` | | `[{ id, name, group, trackingKind, balanceCents, clearedBalanceCents, isClosed, hasTransactions, paymentCategoryId, lastReconciledAt, loan: { rateBasisPoints, repaymentCents, frequency, nextDue, offsetAccountId } \| null }]` |
+| GET `/accounts` | | `[{ id, name, group, trackingKind, balanceCents, clearedBalanceCents, isClosed, hasTransactions, attentionCount, paymentCategoryId, lastReconciledAt, loan: { rateBasisPoints, repaymentCents, frequency, nextDue, offsetAccountId } \| null }]` |
 | POST `/accounts` | `{ name, group, trackingKind?, openingCents, asAt, loan? }` | the account; creates the starting transaction or first valuation, and the payment category for a card or loan |
 | PATCH `/accounts/{id}` | `{ name?, group?, trackingKind?, loan?, rateFrom? }` | the account |
 | POST `/accounts/{id}/close`, `/reopen` | | the account |
 | POST `/accounts/{id}/reconcile` | `{ bankBalanceCents, addBalancingTransaction }` | `{ reconciled, differenceCents, lockedCount }`. If the cleared balance equals the bank balance, every Cleared transaction becomes Reconciled. If not and `addBalancingTransaction` is true, a cleared balancing transaction for the difference is created first. Otherwise nothing changes and the difference is returned. |
+
+`attentionCount` is the number of the account's transactions waiting for approval or with no category in the sense of section 3 (a split counts once, by its parent; a row with both reasons counts once); it is always 0 on a tracking account.
 
 ### 4.3 Categories, needs and scheduled items
 
@@ -421,7 +423,7 @@ Owner, 30 November 2026: "would be cool to be able to add an icon for the SSO to
 | POST `/transactions/bulk` | `{ ids, action: clear \| unclear \| setCategory \| delete, categoryId? }` | `{ changed, skippedReconciled, skippedNoCategory }` |
 | GET `/payees?query=` | | `[{ id, name, lastCategoryId }]`, prefix match first |
 
-T is `{ id, accountId, date, amountCents, payeeId, payeeName, categoryId, categoryName, memo, state, needsApproval, isIncome, isStartingBalance, transferAccountId, splits: [{ id, categoryId, categoryName, amountCents, memo }], runningBalanceCents }`. The list is in the default order (brief 5.2): uncleared first, then the rest, newest first within each; `runningBalanceCents` follows that order from the bottom up. E, an expected row from a bill or pay, is `{ scheduledItemId, date, name, amountCents, categoryId }` for occurrences from today to 31 days ahead that no real transaction has matched.
+T is `{ id, accountId, date, amountCents, payeeId, payeeName, categoryId, categoryName, memo, state, needsApproval, needsAttention, needsCategory, isIncome, isStartingBalance, transferAccountId, splits: [{ id, categoryId, categoryName, amountCents, memo }], runningBalanceCents }`. The list is in the default order (brief 5.2): uncleared first, then the rest, newest first within each; `runningBalanceCents` follows that order from the bottom up. E, an expected row from a bill or pay, is `{ scheduledItemId, date, name, amountCents, categoryId }` for occurrences from today to 31 days ahead that no real transaction has matched. `needsCategory` is true when the row has no category in the sense of section 3 (a transfer leg counts its other leg's category); `needsAttention` is true when it needs approval or a category, and the account's `attentionCount` (4.2) is the number of its rows with it. Both are always false on a tracking account, and the client takes them as given.
 
 Posting a transaction with a `payeeName` finds or creates the payee and updates its `lastCategoryId`.
 

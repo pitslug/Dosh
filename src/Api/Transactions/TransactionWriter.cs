@@ -508,14 +508,14 @@ public sealed class TransactionWriter(AppDbContext db, PayeeDirectory payees, Oc
     /// </summary>
     private async Task<bool> CanClearAsync(Transaction row, bool isSplit)
     {
-        if (TransactionRules.MayBeUncategorised(row)) return true;
-        if (row.TransferAccountId is not Guid otherId)
-            return TransactionRules.HasCategory(row.CategoryId, row.IsIncome, isSplit, isTransferWithoutBudgetEffect: false);
+        var mayBe = TransactionRules.MayBeUncategorised(row);
+        if (mayBe || row.TransferAccountId is not Guid otherId)
+            return TransactionRules.StoredRowHasCategory(new(row.CategoryId, row.IsIncome, isSplit, mayBe, default, null, null, false));
 
         var groups = await db.Set<Account>().Where(a => a.Id == row.AccountId || a.Id == otherId).ToDictionaryAsync(a => a.Id, a => a.Group);
-        if (TransactionRules.IsTransferWithoutBudgetEffect(groups[row.AccountId], groups[otherId])) return true;
         var pair = await OtherLegAsync(row);
-        return TransactionRules.HasCategory(row.CategoryId ?? pair?.CategoryId, row.IsIncome || (pair?.IsIncome ?? false), isSplit, false);
+        return TransactionRules.StoredRowHasCategory(new(
+            row.CategoryId, row.IsIncome, isSplit, mayBe, groups[row.AccountId], groups[otherId], pair?.CategoryId, pair?.IsIncome ?? false));
     }
 
     /// <summary>What an imported write adds to <see cref="ApplyAsync"/>: the source's own fields for both legs, and what

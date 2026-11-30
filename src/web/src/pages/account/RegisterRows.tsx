@@ -3,7 +3,7 @@ import type { Transaction } from '../../api/types';
 import { STATE_TEXT } from '../../labels';
 import { formatMoney } from '../../money';
 import { shortDate } from '../../dates';
-import { categoryText, needsCategory, payeeText, type ProjectedRow } from '../../register/logic';
+import { categoryText, payeeText, type ProjectedRow } from '../../register/logic';
 import { PadlockIcon } from '../../ui/icons';
 import type { CategoryOption } from './categoryOptions';
 
@@ -55,7 +55,7 @@ export function TransactionRow({ t, current, picked, accountName, itemName, cate
             onClick={(e) => { e.stopPropagation(); onRow(); onEdit(); }}>Edit</button>
         </td>
         <td>
-          {needsCategory(t) ? (
+          {t.needsCategory ? (
             <select className="catpick" aria-label={`Category for ${payee}`} value="" onClick={(e) => e.stopPropagation()}
               onChange={(e) => { const o = categories.find((c) => c.value === e.target.value); if (o) onCategory(o.value, o.label); }}>
               <option value="">Choose a category</option>
@@ -64,7 +64,7 @@ export function TransactionRow({ t, current, picked, accountName, itemName, cate
           ) : categoryText(t)}
         </td>
         <td className="hide-s">
-          {t.needsApproval && <small>{needsCategory(t) ? 'From the bank. Choose a category, then tick to approve.' : 'From the bank. Tick to approve.'}</small>}
+          {t.needsApproval && <small>{t.needsCategory ? 'From the bank. Choose a category, then tick to approve.' : 'From the bank. Tick to approve.'}</small>}
           {t.needsApproval && note ? ' ' : ''}{note}
         </td>
         {outCell(t.amountCents)}{inCell(t.amountCents)}

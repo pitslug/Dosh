@@ -49,6 +49,11 @@ export const SCALE_LABEL = { week: 'Week', fortnight: 'Fortnight', month: 'Month
 
 export const STATUS_TEXT = { covered: 'Covered', short: 'Short this month', overspent: 'Overspent' } as const;
 
+/** The side panel's dot: an account's transactions waiting for approval or a category (the server's attentionCount). */
+export const attentionText = (count: number): string => `${count} transaction${count === 1 ? '' : 's'} to approve or categorise`;
+/** The same dot on a collapsed group heading, which says no number: the client adds up no counts. */
+export const GROUP_ATTENTION_TEXT = 'Holds transactions to approve or categorise';
+
 export const STATE_TEXT = {
   uncleared: 'Entered, not at the bank yet',
   cleared: 'Cleared by the bank',

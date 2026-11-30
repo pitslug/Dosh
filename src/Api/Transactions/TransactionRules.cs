@@ -17,7 +17,37 @@ public static class TransactionRules
     /// The system rows that may exist, and be cleared, without a category: starting balances and the balancing row
     /// reconcile adds on a card or loan. (Imported rows may too, but only while uncleared.)
     /// </summary>
-    public static bool MayBeUncategorised(Transaction row) => row.IsStartingBalance || row.IsBalancing;
+    public static bool MayBeUncategorised(Transaction row) => MayBeUncategorised(row.IsStartingBalance, row.IsBalancing);
+
+    public static bool MayBeUncategorised(bool isStartingBalance, bool isBalancing) => isStartingBalance || isBalancing;
+
+    /// <summary>
+    /// Whether a stored top-level row has a category in the sense of SPEC 3, or is a system row that may go without.
+    /// The one rule for stored rows: it decides whether a row may be cleared and whether it counts towards an
+    /// account's <c>attentionCount</c>. A transfer leg counts the category or income its other leg carries, since
+    /// the category sits on the cash leg only.
+    /// </summary>
+    public static bool StoredRowHasCategory(StoredCategoryFacts f)
+    {
+        if (f.MayBeUncategorised) return true;
+        if (f.OtherGroup is not AccountGroup otherGroup) return HasCategory(f.CategoryId, f.IsIncome, f.IsSplit, isTransferWithoutBudgetEffect: false);
+        if (IsTransferWithoutBudgetEffect(f.Group, otherGroup)) return true;
+        return HasCategory(f.CategoryId ?? f.OtherLegCategoryId, f.IsIncome || f.OtherLegIsIncome, f.IsSplit, false);
+    }
+
+    /// <summary>
+    /// Whether a stored top-level row waits for a category (<see cref="StoredRowHasCategory"/>). Nothing on a
+    /// tracking account does, since a tracking account has no budget.
+    /// </summary>
+    public static bool NeedsCategory(StoredCategoryFacts f) => f.Group != AccountGroup.Tracking && !StoredRowHasCategory(f);
+
+    /// <summary>
+    /// Whether a stored top-level row waits for the person: it needs approval, or it needs a category
+    /// (<see cref="NeedsCategory"/>). Nothing on a tracking account does. The register's flags and each account's
+    /// <c>attentionCount</c> both come from here (SPEC 4.2, 4.4).
+    /// </summary>
+    public static bool NeedsAttention(bool needsApproval, StoredCategoryFacts f) =>
+        f.Group != AccountGroup.Tracking && (needsApproval || NeedsCategory(f));
 
     /// <summary>True when neither leg of a transfer between these accounts carries a budget effect.</summary>
     public static bool IsTransferWithoutBudgetEffect(AccountGroup leg, AccountGroup otherLeg) =>
@@ -48,6 +78,15 @@ public static class TransactionRules
 
     public const string OtherLegReconciled = "The other side of this transfer is reconciled. Unlock it before changing the transfer.";
 }
+
+/// <summary>
+/// What <see cref="TransactionRules.StoredRowHasCategory"/> needs to know about a stored top-level row.
+/// <see cref="OtherGroup"/> is the other account's group for a transfer leg, null otherwise; the other-leg fields
+/// are that leg's category and income flag.
+/// </summary>
+public readonly record struct StoredCategoryFacts(
+    Guid? CategoryId, bool IsIncome, bool IsSplit, bool MayBeUncategorised, AccountGroup Group, AccountGroup? OtherGroup,
+    Guid? OtherLegCategoryId, bool OtherLegIsIncome);
 
 /// <summary>The register's default order and its running total (brief 5.2, SPEC 4.4).</summary>
 public static class RegisterOrder

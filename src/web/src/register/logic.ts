@@ -2,20 +2,15 @@
 import type { Cents, ExpectedRow, Transaction } from '../api/types';
 import { L } from '../labels';
 
-/** A transaction with nothing to say where its money went: no category, transfer, split or income flag. */
-export function needsCategory(t: Transaction): boolean {
-  return !t.categoryId && !t.transferAccountId && t.splits.length === 0 && !t.isIncome && !t.isStartingBalance;
-}
-
-/** On the to-do banner: waiting for approval, or needing a category. */
-export const isTodo = (t: Transaction): boolean => t.needsApproval || needsCategory(t);
+/** On the to-do banner: the server says it waits for approval or a category. */
+export const isTodo = (t: Transaction): boolean => t.needsAttention;
 
 export type TickCheck = 'ok' | 'reconciled' | 'needsCategory';
 
 /** Whether a row's tick can be toggled. A transaction cannot be ticked without a category. */
 export function tickCheck(t: Transaction): TickCheck {
   if (t.state === 'reconciled') return 'reconciled';
-  if (t.state === 'uncleared' && needsCategory(t)) return 'needsCategory';
+  if (t.state === 'uncleared' && t.needsCategory) return 'needsCategory';
   return 'ok';
 }
 
