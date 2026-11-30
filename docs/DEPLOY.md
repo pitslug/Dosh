@@ -38,7 +38,7 @@ The container listens on 8080, runs as a non-root user, and answers `GET /api/he
    - Restrict who may use the client (a group) if `OIDC_AUTO_CREATE` is `true`.
    - Put the client id in `.env` as `DOSH_OIDC_CLIENT_ID` and the secret in the file from step 2.
 
-4. **Variables.** Add to the stack's `.env`: `DOSH_PORT` (a free host port), `DOSH_OIDC_CLIENT_ID` and `DOSH_TRUSTED_PROXIES` (the reverse proxy's address as the app sees it; see "Before exposing it to the internet").
+4. **Variables.** Add to the stack's `.env`: `DOSH_PORT` (a free host port), `DOSH_OIDC_CLIENT_ID` and `DOSH_TRUSTED_PROXIES` (the reverse proxy's fixed address as the app sees it, not the Docker network; see "Before exposing it to the internet").
 
 5. **Folders.** Create `$DATADIR/dosh/config` and `$DATADIR/dosh/db`. The config folder must be writable by `PUID:PGID` and by nobody else: `chmod 700 $DATADIR/dosh/config`. It holds the sign-in keys (see "Things to know").
 
@@ -75,7 +75,7 @@ Create a file containing two lines, a username and a new password, somewhere onl
 
 ## Before exposing it to the internet
 
-- **Pin `TRUSTED_PROXIES`.** Left unset, the app believes forwarded headers from any private address, so anything on your network that can reach the app directly can claim to be any visitor (and the app logs a warning at every start). Set it to the reverse proxy's own address as the app sees it. Prefer a fixed address for the proxy container over a whole Docker network: traffic to the published LAN port can arrive from the network's gateway address, which a whole-network value would also trust. The app logs, once per address, any address that sends forwarded headers without being trusted, so a wrong value shows up in the log.
+- **Pin `TRUSTED_PROXIES`.** Left unset, the app believes forwarded headers from any private address, so anything on your network that can reach the app directly can claim to be any visitor (and the app logs a warning at every start). Set it to the reverse proxy's own fixed address as the app sees it, not to a whole Docker network: traffic to the published LAN port can arrive from that network's gateway address, so a whole-network value would believe forwarded headers from anyone on your LAN. Give the proxy container a fixed address on the network and name that. The app logs, once per address, any address that sends forwarded headers without being trusted, so a wrong value shows up in the log.
 - **The LAN port is a fallback.** `DOSH_PORT` stays published so you can sign in with a password over plain HTTP on your own network when the proxy is down. The session cookie is marked Secure only on HTTPS requests, which is what lets that work.
 - **Single sign-on needs HTTPS.** Over plain HTTP the app refuses to start a single-sign-on round trip and says "Single sign-on needs HTTPS", except on `localhost`. If you see that message through the proxy, the proxy is not in `TRUSTED_PROXIES`.
 - **Behind a content delivery network,** the sign-in limits see the network's addresses, not your visitors', unless both the proxy and `TRUSTED_PROXIES` trust that network's published address ranges. Without that, one busy visitor can use up the limit for everyone coming through the same edge.
