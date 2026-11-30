@@ -182,4 +182,5 @@ Copied from `docs/BRIEF.md` section 12. If the two differ, the brief wins and th
 - A test never depends on a timeout in `src` being long enough. A request held mid-flight is held by the test and released in a `finally`: `StubYnab.HoldNextRequest()` inside the source fetch, `ImportApp.Hold` (a query interceptor) after it.
 - A test that describes the test host's database (provider, migrations applied) must be right on both sqlite and Postgres: branch on `TEST_POSTGRES`. A test that passes locally can still be wrong in CI.
 - The CI Postgres server runs with durability off and `max_connections=500`, started by a `docker run` step with readiness checked over TCP.
+- A test sends its API requests one at a time, never concurrently (`Task.WhenAll` over `TestApi` calls): the shared sqlite host can fail intermittently. `FixedDateApp(today, interceptors...)` takes interceptors, so budget tests interleave requests without touching `TestHost`. Engine bill tests written against a paid-through date run through both settled-set shapes (`BillShapes`).
 - Follow-ups file: `TODO.md`; closed items file: None; history file: None
