@@ -134,15 +134,21 @@ internal sealed class ApplyCostCounter : DbCommandInterceptor
     private readonly ConditionalWeakTable<DbContext, object> _seen = new();
     private int _commands;
     private int _detects;
+    private int _queries;
 
     public bool Armed { get; set; }
     public int Commands => _commands;
     public int Detects => _detects;
 
+    /// <summary>Commands other than inserts (a provider that does not batch sends one insert per row, which is linear).</summary>
+    public int Queries => _queries;
+
     public void Reset()
     {
         Interlocked.Exchange(ref _commands, 0);
         Interlocked.Exchange(ref _detects, 0);
+        Interlocked.Exchange(ref _queries, 0);
+        Shapes.Clear();
     }
 
     public override InterceptionResult<DbCommand> CommandCreating(CommandCorrelatedEventData eventData, InterceptionResult<DbCommand> result)
@@ -158,47 +164,54 @@ internal sealed class ApplyCostCounter : DbCommandInterceptor
         return result;
     }
 
-    private void Count()
+    /// <summary>Commands counted by the first words of their text, for reading where the commands go.</summary>
+    public System.Collections.Concurrent.ConcurrentDictionary<string, int> Shapes { get; } = new();
+
+    private void Count(DbCommand command)
     {
-        if (Armed) Interlocked.Increment(ref _commands);
+        if (!Armed) return;
+        Interlocked.Increment(ref _commands);
+        var text = string.Join(' ', command.CommandText.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
+        if (!text.StartsWith("INSERT", StringComparison.OrdinalIgnoreCase)) Interlocked.Increment(ref _queries);
+        Shapes.AddOrUpdate(text.Length > 90 ? text[..90] : text, 1, (_, n) => n + 1);
     }
 
     public override DbDataReader ReaderExecuted(DbCommand command, CommandExecutedEventData eventData, DbDataReader result)
     {
-        Count();
+        Count(command);
         return result;
     }
 
     public override ValueTask<DbDataReader> ReaderExecutedAsync(DbCommand command, CommandExecutedEventData eventData, DbDataReader result,
         CancellationToken cancellationToken = default)
     {
-        Count();
+        Count(command);
         return ValueTask.FromResult(result);
     }
 
     public override int NonQueryExecuted(DbCommand command, CommandExecutedEventData eventData, int result)
     {
-        Count();
+        Count(command);
         return result;
     }
 
     public override ValueTask<int> NonQueryExecutedAsync(DbCommand command, CommandExecutedEventData eventData, int result,
         CancellationToken cancellationToken = default)
     {
-        Count();
+        Count(command);
         return ValueTask.FromResult(result);
     }
 
     public override object? ScalarExecuted(DbCommand command, CommandExecutedEventData eventData, object? result)
     {
-        Count();
+        Count(command);
         return result;
     }
 
     public override ValueTask<object?> ScalarExecutedAsync(DbCommand command, CommandExecutedEventData eventData, object? result,
         CancellationToken cancellationToken = default)
     {
-        Count();
+        Count(command);
         return ValueTask.FromResult(result);
     }
 }

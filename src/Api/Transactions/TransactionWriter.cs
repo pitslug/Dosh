@@ -45,6 +45,9 @@ public sealed class TransactionWriter(AppDbContext db, PayeeDirectory payees, Oc
 
     private sealed record CheckedDraft(Account Account, Account? TransferAccount, bool MainLegCarriesEffect);
 
+    /// <summary>Set by the importer for its apply only: lookups read once instead of once per row (SPEC 4.11, "Cost").</summary>
+    internal ImportLookups? Lookups { get; set; }
+
     /// <summary>The fields of a transfer leg that its partner decides.</summary>
     private readonly record struct LegShape(Guid AccountId, Guid? TransferAccountId, DateOnly Date, long AmountCents, Guid? CategoryId, bool IsIncome);
 
@@ -479,6 +482,7 @@ public sealed class TransactionWriter(AppDbContext db, PayeeDirectory payees, Oc
         var local = db.Set<Transaction>().Local.FirstOrDefault(t =>
             t.AccountId == accountId && t.ImportId == importId && db.Entry(t).State != EntityState.Deleted);
         if (local is not null) return local;
+        if (Lookups?.MayBeStored(accountId, importId) == false) return null;
         var stored = await db.Set<Transaction>().FirstOrDefaultAsync(t => t.AccountId == accountId && t.ImportId == importId);
         return stored is null || db.Entry(stored).State == EntityState.Deleted ? null : stored;
     }
@@ -486,14 +490,14 @@ public sealed class TransactionWriter(AppDbContext db, PayeeDirectory payees, Oc
     /// <summary>Whether a person deleted the row with this import id on this account (a tombstone stored or added in this unit of work).</summary>
     internal async Task<bool> IsTombstonedAsync(Guid accountId, string importId) =>
         db.Set<ImportTombstone>().Local.Any(t => t.AccountId == accountId && t.ImportId == importId && db.Entry(t).State == EntityState.Added)
-        || await db.Set<ImportTombstone>().AnyAsync(t => t.AccountId == accountId && t.ImportId == importId);
+        || (Lookups?.StoredTombstone(accountId, importId) ?? await db.Set<ImportTombstone>().AnyAsync(t => t.AccountId == accountId && t.ImportId == importId));
 
     /// <summary>The other leg of an imported transfer must be valid from its own side too: its own state decides whether it may be uncategorised.</summary>
     private async Task CheckOtherSideAsync(Draft draft, ImportedTransferSide side, Transaction? existing)
     {
         var shape = new ShapeDraft(side.AccountId, draft.AccountId, -draft.AmountCents, draft.CategoryId, draft.IsIncome, side.State, null,
             existing?.IsStartingBalance ?? false);
-        (await ShapeFacts.LoadAsync(db, shape)).Require(shape, ShapeMode.Import, existing is null ? null : ShapeExisting.From(existing));
+        (await ShapeFacts.LoadAsync(db, shape, Lookups?.CategoriesWithItems)).Require(shape, ShapeMode.Import, existing is null ? null : ShapeExisting.From(existing));
     }
 
     /// <summary>Whether the stored split lines already are the lines asked for, so an unchanged split keeps its rows.</summary>
@@ -513,7 +517,7 @@ public sealed class TransactionWriter(AppDbContext db, PayeeDirectory payees, Oc
     {
         DateBounds.Check(draft.Date, "date");
         var shape = ToShape(draft);
-        var facts = await ShapeFacts.LoadAsync(db, shape);
+        var facts = await ShapeFacts.LoadAsync(db, shape, Lookups?.CategoriesWithItems);
         facts.Require(shape, mode, existing is null ? null : ShapeExisting.From(existing));
         var account = facts.AccountRows[draft.AccountId];
         var other = draft.TransferAccountId is Guid otherId ? facts.AccountRows[otherId] : null;

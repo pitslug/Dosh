@@ -13,7 +13,7 @@ namespace Budgeting.Api.Tests.Import;
 /// </summary>
 public class ImportApplyCostTests
 {
-    private static async Task<(int Created, int Commands, int Detects)> FirstImportCostAsync(int size)
+    private static async Task<(int Created, int Commands, int Queries, int Detects)> FirstImportCostAsync(int size)
     {
         var counter = new ApplyCostCounter();
         using var app = new ImportApp(extra: [counter], quietLogs: true);
@@ -24,7 +24,7 @@ public class ImportApplyCostTests
         var applied = await app.Api.Ok(app.Apply(preview.Str("planHash")!));
         counter.Armed = false;
         Assert.True(applied.GetProperty("applied").GetBoolean());
-        return (applied.Count("transactions", "created"), counter.Commands, counter.Detects);
+        return (applied.Count("transactions", "created"), counter.Commands, counter.Queries, counter.Detects);
     }
 
     [Fact]
@@ -38,9 +38,12 @@ public class ImportApplyCostTests
         // Each full DetectChanges scans every tracked row, so a count that grows with the rows makes the apply quadratic.
         Assert.True(large.Detects <= small.Detects + 10,
             $"Full change detections: {small.Detects} for {small.Created} rows, {large.Detects} for {large.Created} rows.");
-        // Inserts may each be a command on a provider that does not batch them; per-row lookups on top of that may not.
-        var perRow = (double)(large.Commands - small.Commands) / extraRows;
-        Assert.True(perRow <= 1.5, $"Commands: {small.Commands} for {small.Created} rows, {large.Commands} for {large.Created} rows ({perRow:F2} per extra row).");
+        // Inserts may each be a command on a provider that does not batch them (sqlite); per-row lookups on top of them may not.
+        var queriesPerRow = (double)(large.Queries - small.Queries) / extraRows;
+        Assert.True(queriesPerRow <= 0.1,
+            $"Commands other than inserts: {small.Queries} for {small.Created} rows, {large.Queries} for {large.Created} rows ({queriesPerRow:F2} per extra row).");
+        var commandsPerRow = (double)(large.Commands - small.Commands) / extraRows;
+        Assert.True(commandsPerRow <= 3, $"Commands: {small.Commands} for {small.Created} rows, {large.Commands} for {large.Created} rows ({commandsPerRow:F2} per extra row).");
     }
 
     private static async Task<Transaction> RowAsync(ImportApp app, string sourceId)
