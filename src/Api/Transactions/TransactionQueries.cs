@@ -45,7 +45,8 @@ public sealed class TransactionQueries(AppDbContext db)
 
         // What the category rule needs, read once for the whole register: every account's group, and the other leg
         // of each transfer on this account (its category or income counts for a leg with a budget effect).
-        var groups = await db.Set<Account>().ToDictionaryAsync(a => a.Id, a => a.Group);
+        var accounts = await db.Set<Account>().Select(a => new { a.Id, a.Group, a.PaymentCategoryId }).ToDictionaryAsync(a => a.Id);
+        var groups = accounts.ToDictionary(a => a.Key, a => a.Value.Group);
         var pairIds = ordered.Where(t => t.TransferPairId is not null).Select(t => t.TransferPairId!.Value).Distinct().ToList();
         var otherLegs = pairIds.Count == 0
             ? new Dictionary<Guid, Transaction>()
@@ -65,9 +66,29 @@ public sealed class TransactionQueries(AppDbContext db)
         string? PayeeName(Guid? id) => id is Guid key ? payeeNames.GetValueOrDefault(key) : null;
         string? CategoryName(Guid? id) => id is Guid key ? categoryNames.GetValueOrDefault(key) : null;
 
+        // A transfer's budget effect, the same on both legs (SPEC 4.4): the card's payment category for a card payment,
+        // otherwise the category or income on whichever leg stores it (the cash leg).
+        TransferCategoryView? TransferCategory(Transaction t)
+        {
+            if (t.TransferAccountId is not Guid otherId || !accounts.TryGetValue(otherId, out var otherAccount)) return null;
+            var here = accounts[t.AccountId];
+            var card = (here.Group, otherAccount.Group) switch
+            {
+                (AccountGroup.Cash, AccountGroup.Credit) => otherAccount,
+                (AccountGroup.Credit, AccountGroup.Cash) => here,
+                _ => null,
+            };
+            if (card is not null) return new TransferCategoryView(card.PaymentCategoryId, CategoryName(card.PaymentCategoryId), false, true);
+            if (TransactionRules.IsTransferWithoutBudgetEffect(here.Group, otherAccount.Group)) return null;
+            var other = t.TransferPairId is Guid pairId ? otherLegs.GetValueOrDefault(pairId) : null;
+            var categoryId = t.CategoryId ?? other?.CategoryId;
+            return new TransferCategoryView(categoryId, CategoryName(categoryId), t.IsIncome || (other?.IsIncome ?? false), false);
+        }
+
         return ordered.Select((t, i) => new TransactionView(
             t.Id, t.BudgetId, t.AccountId, t.Date, t.AmountCents, t.PayeeId, PayeeName(t.PayeeId), t.CategoryId, CategoryName(t.CategoryId),
             t.Memo, t.State, t.NeedsApproval, TransactionRules.NeedsAttention(t.NeedsApproval, Facts(t)), TransactionRules.NeedsCategory(Facts(t)), t.IsIncome, t.IsStartingBalance, t.TransferAccountId,
+            TransferCategory(t),
             linesByParent[t.Id].OrderBy(l => l.CreatedAt).ThenBy(l => l.Id).Select(l => new SplitView(l.Id, l.CategoryId, CategoryName(l.CategoryId), l.AmountCents, l.Memo)).ToList(),
             running[i])).ToList();
     }

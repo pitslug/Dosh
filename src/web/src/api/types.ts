@@ -295,6 +295,8 @@ export type TransactionState = 'uncleared' | 'cleared' | 'reconciled';
 
 export interface SplitLine { id: Id; categoryId: Id | null; categoryName: string | null; amountCents: Cents; memo: string }
 
+export interface TransferCategory { categoryId: Id | null; categoryName: string | null; isIncome: boolean; fixed: boolean }
+
 export interface Transaction {
   id: Id;
   budgetId: Id;
@@ -316,6 +318,12 @@ export interface Transaction {
   isIncome: boolean;
   isStartingBalance: boolean;
   transferAccountId: Id | null;
+  /**
+   * A transfer's budget effect, the same on both legs whichever leg stores it (SPEC 4.4): between cash and a loan or
+   * tracking account the cash leg's category or income (both empty when none is set); between cash and a card the
+   * card's payment category, `fixed`. Null on a transfer with no budget effect and on a row that is not a transfer.
+   */
+  transferCategory: TransferCategory | null;
   splits: SplitLine[];
   runningBalanceCents: Cents;
   /** On the answer to POST and PATCH: the undo step that write recorded, or null (SPEC 4.14). Always null in lists. */

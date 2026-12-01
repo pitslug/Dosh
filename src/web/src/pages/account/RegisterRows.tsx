@@ -1,5 +1,5 @@
 import type { MouseEvent } from 'react';
-import type { Transaction } from '../../api/types';
+import type { Account, Transaction } from '../../api/types';
 import { STATE_TEXT, UNDO_TEXT } from '../../labels';
 import { isMac, modKeyName } from '../../register/undo';
 import { formatMoney } from '../../money';
@@ -18,12 +18,12 @@ const inCell = (cents: number) => moneyCell(cents > 0 ? formatMoney(cents) : '')
  * (owner, 1 December 2026). The row's own controls stop the click: the box and tick make the row current through onRow
  * and never open it. There is no double-click handler; a double click is those two clicks.
  */
-export function TransactionRow({ t, current, picked, accountName, categories, onRow, onRowClick, onPick, onTick, onCategory, onEdit }: {
-  t: Transaction; current: boolean; picked: boolean; accountName: (id: string) => string | undefined;
+export function TransactionRow({ t, current, picked, accountName, accountGroup, categories, onRow, onRowClick, onPick, onTick, onCategory, onEdit }: {
+  t: Transaction; current: boolean; picked: boolean; accountName: (id: string) => string | undefined; accountGroup: (id: string) => Account['group'] | undefined;
   categories: CategoryOption[]; onRow: () => void; onRowClick: () => void; onPick: (shift: boolean) => void; onTick: () => void; onCategory: (value: string, label: string) => void;
   onEdit: () => void;
 }) {
-  const payee = payeeText(t, accountName);
+  const payee = payeeText(t, accountName, accountGroup);
   const state = STATE_TEXT[t.state];
   const stClass = { uncleared: 'u', cleared: 'c', reconciled: 'r' }[t.state];
   const note = t.memo;

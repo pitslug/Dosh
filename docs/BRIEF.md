@@ -149,7 +149,7 @@ Keep the YNAB model, confirmed by the owner:
 
 - Each card account has a system-owned payment category. It cannot be deleted while the card exists, but it may be hidden while the card is closed: closing the card hides it (unless it still holds money this month or a later one) and reopening shows it (owner, 1 December 2026; `docs/SPEC.md` 4.8)
 - Spending on the card from a funded category moves that amount of available money into the card's payment category
-- Paying the card is a transfer, funded from the payment category
+- Paying the card is a transfer, funded from the payment category. The register calls it a payment ("Payment: Credit card" in Payee, "Payment to Credit card" in the list) and shows the card's payment category beside it, read-only, on both registers (owner, 1 December 2026)
 - Refunds and returns reverse the movement
 - Unfunded card spending becomes debt and does not move money
 
@@ -161,7 +161,7 @@ Same shape as credit cards:
 
 - Each loan is a debt account with its own payment category in the budget. As for a card, it may be hidden while the loan is closed: closing a paid-off loan hides it and reopening shows it (owner, 1 December 2026)
 - The repayment is budgeted cash; the loan balance is not budget money
-- The repayment shows as Needed without anything being set up (owner, 30 November 2026). Adding a loan creates its repayment as a need by a date on the loan's payment category, from the amount, how often and the next date, at Critical priority. A repayment (a transfer from a cash account to the loan, with the loan's category) is spending from that category like any other; it is not matched to the need (owner, 1 December 2026, section 6).
+- The repayment shows as Needed without anything being set up (owner, 30 November 2026). Adding a loan creates its repayment as a need by a date on the loan's payment category, from the amount, how often and the next date, at Critical priority. A repayment (a transfer from a cash account to the loan, with the loan's category) is spending from that category like any other; it is not matched to the need (owner, 1 December 2026, section 6). The register calls it a payment ("Payment: Home loan") and fills in the loan's payment category, which the person can change; money out of the loan into cash (a redraw) is still a transfer and fills in Unallocated (owner, 1 December 2026). Its category shows on both registers.
 - The owner can override both, after a warning: a lower amount, a different schedule, a plain weekly or monthly amount, nothing at all, or a lower priority ("it could be a loan to a parent or friend that's a bit more flexible"). Whatever the owner changed is left alone when the loan's terms are edited later; what they did not change follows the terms.
 - Each payment splits into interest and principal using the loan's rate
 - Loan terms are stored as data: rate history, repayment schedule, and (for a mortgage) a linked offset account

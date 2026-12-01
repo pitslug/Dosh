@@ -407,6 +407,7 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
       delete t.isBalancing;
       return {
         ...t, budgetId, categoryName: categoryName(t.categoryId), needsAttention: needsAttention(stored), needsCategory: needsCategory(stored), undoStepId: null,
+        transferCategory: transferCategory(stored),
         splits: t.splits.map((s) => ({ ...s, categoryName: categoryName(s.categoryId) ?? s.categoryName })),
       };
     };
@@ -466,6 +467,21 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
       }
     };
     const needsAttention = (t: SeedTransaction): boolean => groupOf(t.accountId) !== 'tracking' && (t.needsApproval || needsCategory(t));
+    /**
+     * Like the server's TransactionQueries (SPEC 4.4): a transfer's budget effect on both legs. A card payment shows the
+     * card's payment category, fixed; a transfer between cash and a loan or tracking account the category or income on
+     * whichever leg holds it; any other transfer, and a plain row, none.
+     */
+    const transferCategory = (t: SeedTransaction): Transaction['transferCategory'] => {
+      const here = accounts.find((a) => a.id === t.accountId), there = accounts.find((a) => a.id === t.transferAccountId);
+      if (!here || !there) return null;
+      const card = here.group === 'cash' && there.group === 'credit' ? there : here.group === 'credit' && there.group === 'cash' ? here : undefined;
+      if (card) return { categoryId: card.paymentCategoryId, categoryName: categoryName(card.paymentCategoryId), isIncome: false, fixed: true };
+      if (withoutEffect(here.group, there.group)) return null;
+      const o = otherLeg(t);
+      const categoryId = t.categoryId ?? o?.categoryId ?? null;
+      return { categoryId, categoryName: categoryName(categoryId), isIncome: t.isIncome || !!o?.isIncome, fixed: false };
+    };
     /** Cents as the server's refusals write them (CentsText): "-$1,234.50". */
     const centsText = (c: number) => {
       const abs = Math.abs(c);

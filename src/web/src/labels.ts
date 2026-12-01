@@ -41,6 +41,8 @@ export const L = {
   runningTotal: 'Running total',
   reconcile: 'Reconcile',
   transfer: 'Transfer',
+  /** Money between cash and a card or a loan (owner, 1 December 2026). */
+  payment: 'Payment',
   split: 'Split',
   startingBalance: 'Starting balance',
 } as const;

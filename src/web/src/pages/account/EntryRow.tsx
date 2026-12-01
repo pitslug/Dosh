@@ -4,7 +4,7 @@ import type { Account, Payee, Transaction } from '../../api/types';
 import { today } from '../../clock';
 import { toIso } from '../../dates';
 import {
-  columnsOf, createBody, editBody, findOption, formFromTransaction, hiddenLineOptions, labelFor, leftToSplit, lineOptions, newLine, otherLegHoldsCategory, payeeOptions,
+  columnsOf, createBody, editBody, findOption, formFromTransaction, hiddenLineOptions, labelFor, leftToSplit, lineOptions, loanPaymentDefault, newLine, payeeOptions,
   payeeTextFor, plainRowTakesNoCategory, readEntry,
   type EntryForm, type EntryOption,
 } from '../../register/entry';
@@ -15,12 +15,15 @@ import type { useRegisterActions } from './useRegisterActions';
 
 /**
  * The row for adding a transaction, or editing one in place. The Payee box offers a
- * transfer to each other account first, then payees used before as you type;
- * choosing a payee fills in the category it last had (brief 5.2), except on a split,
- * and a transfer never does. A transfer with no budget effect shows a note in place
- * of the Category box; one that carries an effect keeps the box (SPEC 2.4). Choosing
- * Split in the Category box opens its lines beneath the row (SplitLines). Enter
- * saves, Escape cancels.
+ * payment to each card and loan, then a transfer to each other account, then payees
+ * used before as you type; choosing a payee fills in the category it last had (brief
+ * 5.2), except on a split. A loan payment fills in the loan's payment category, which
+ * follows the direction (Unallocated for a redraw) until the person changes it; any
+ * other transfer fills in nothing. A card payment shows the card's payment category as
+ * words; a transfer with no budget effect shows a note in place of the Category box;
+ * one that carries an effect keeps the box, showing what the server reports on either
+ * leg (SPEC 2.4, 4.4). Choosing Split in the Category box opens its lines beneath the
+ * row (SplitLines). Enter saves, Escape cancels.
  */
 export function EntryRow({ accountId, accountGroup, accounts, options: allOptions, transaction, actions, onDone }: {
   accountId: string; accountGroup: Account['group']; accounts: Account[]; options: EntryOption[]; transaction?: Transaction;
@@ -50,8 +53,9 @@ export function EntryRow({ accountId, accountGroup, accounts, options: allOption
   const saving = useRef(false);
   // The last category the box held, which the first line takes when the row becomes a split.
   const lastCategory = useRef(transaction?.categoryId ? labelFor(options, { kind: 'category', id: transaction.categoryId }) : '');
-  // The category a remembered payee filled in, while the person has not touched the box since; null otherwise.
+  // The category a remembered payee or a loan payment filled in, while the person has not touched the box since; null otherwise.
   const autoFilled = useRef<string | null>(null);
+  const untouched = (form: EntryForm) => autoFilled.current !== null && form.category === autoFilled.current;
   const id = useId();
   // What each box says is found among its answers, whose labels are unique: no payee name can be read as a transfer
   // and no category name as Split.
@@ -61,13 +65,10 @@ export function EntryRow({ accountId, accountGroup, accounts, options: allOption
   // A transfer is never a split, so its Category box does not offer Split.
   const categoryOpts = useMemo(() => (transfer ? options.filter((o) => o.choice.kind !== 'split') : options), [transfer, options]);
   const existing = transaction ? columnsOf(transaction) : null;
-  const here = accounts.find((a) => a.id === accountId)?.group;
-  const before = transaction?.transferAccountId ? accounts.find((a) => a.id === transaction.transferAccountId)?.group : undefined;
-  // Only while the server says the row has its category: a transfer brought in with none is flagged (needsCategory),
-  // and an empty box must not look answered or be saved as "keep it".
-  const heldByOtherLeg = !!transaction?.transferAccountId && !transaction.needsCategory && otherLegHoldsCategory(here, before);
-  // On the loan or tracking side of a stored transfer the cash leg holds the category, so an empty box keeps it.
-  const categoryPlaceholder = heldByOtherLeg && transfer?.carriesEffect ? 'Kept from the other side' : 'Category';
+  // A card payment's category is the card's payment category: shown as words, never chosen or sent. The server's name for
+  // it on a stored payment to the same card, otherwise the Category box's own label for it.
+  const stored = transaction?.transferAccountId === transfer?.accountId && transaction?.transferCategory?.fixed ? transaction.transferCategory.categoryName : null;
+  const fixedCategory = transfer?.fixedCategoryId ? stored ?? (labelFor(options, { kind: 'category', id: transfer.fixedCategoryId }) || null) : null;
   const { data: payees } = useQuery({
     queryKey: queryKeys.payees(actions.api.budgetId, f.payee.trim().toLowerCase()), queryFn: () => actions.api.searchPayees(f.payee.trim()), placeholderData: (p) => p, enabled: !transfer,
   });
@@ -84,6 +85,13 @@ export function EntryRow({ accountId, accountGroup, accounts, options: allOption
   // Any edit to the row takes its refusal away.
   const edit = (change: (prev: EntryForm) => EntryForm) => { setProblem(null); setF(change); };
   const set = (k: 'date' | 'payee' | 'memo' | 'out' | 'in') => (v: string) => edit((prev) => ({ ...prev, [k]: v }));
+  // While a loan payment's category is the untouched auto-fill, it follows the direction: Unallocated for a redraw.
+  const setAmount = (k: 'out' | 'in') => (v: string) => {
+    const fill = untouched(f) ? loanPaymentDefault(transfer, { ...f, [k]: v }, options) : null;
+    if (fill === null || fill === f.category) return set(k)(v);
+    autoFilled.current = fill;
+    edit((prev) => ({ ...prev, [k]: v, category: fill }));
+  };
 
   // The payee comes first: the date already says today, and a date box swallows typing and Tab.
   useEffect(() => { payeeRef.current?.focus(); }, []);
@@ -107,13 +115,21 @@ export function EntryRow({ accountId, accountGroup, accounts, options: allOption
 
   function choosePayee(value: string) {
     set('payee')(value);
-    // Only a saved payee remembers a category; a transfer's answer has none, and a category filled in from a payee
-    // and not touched since is taken away again, so a transfer is never filed under the payee's category unseen.
+    // A saved payee fills in the category it remembers, and a loan payment the loan's payment category, into an empty box
+    // or over an earlier fill the person has not touched. Any other transfer fills in nothing and takes an untouched
+    // fill away, so it is never filed under a payee's or a loan's category unseen. A category the person chose stays.
     const match = findOption(payeeOpts, value);
-    if (match?.transfer && autoFilled.current !== null && f.category === autoFilled.current) { autoFilled.current = null; setCategory(''); return; }
-    const remembered = match?.payee?.lastCategoryId;
-    const label = remembered ? labelFor(options, { kind: 'category', id: remembered }) : '';
-    if (label && !f.category.trim()) { setCategory(label); autoFilled.current = label; amountRef.current?.focus(); }
+    if (!match || (f.category.trim() && !untouched(f))) return;
+    const remembered = match.payee?.lastCategoryId;
+    const fill = match.transfer ? loanPaymentDefault(match.transfer, f, options) ?? '' : remembered ? labelFor(options, { kind: 'category', id: remembered }) : '';
+    if (fill) {
+      setCategory(fill);
+      autoFilled.current = fill;
+      if (match.payee) amountRef.current?.focus();
+    } else if (untouched(f)) {
+      autoFilled.current = null;
+      setCategory('');
+    }
   }
 
   const setLine = (i: number, k: LineField, v: string) =>
@@ -137,7 +153,7 @@ export function EntryRow({ accountId, accountGroup, accounts, options: allOption
     // so an emptied Payee box never turns it into a plain row.
     const entry = readEntry(f, options, !transaction || !!transaction.transferAccountId, existing,
       !transaction?.isStartingBalance && !plainRowTakesNoCategory(accountGroup), extras,
-      { payees: payeeOpts, otherLegHoldsCategory: heldByOtherLeg, payeeMustExist: !!transaction?.transferAccountId });
+      { payees: payeeOpts, payeeMustExist: !!transaction?.transferAccountId });
     if ('error' in entry) return setProblem({ text: entry.error, field: entry.field, line: entry.line });
     setProblem(null);
     saving.current = true;
@@ -196,9 +212,9 @@ export function EntryRow({ accountId, accountGroup, accounts, options: allOption
           <datalist id={`${id}-payees`}>{payeeOpts.map((o) => <option key={o.label} value={o.label} />)}</datalist>
         </td>
         <td>
-          {!categoryShown ? <small>No category on a transfer</small> : (
+          {fixedCategory !== null ? fixedCategory : !categoryShown ? <small>No category on a transfer</small> : (
             <>
-              <input type="text" list={`${id}-cats`} autoComplete="off" placeholder={categoryPlaceholder} aria-label={`Category, ${label}`}
+              <input type="text" list={`${id}-cats`} autoComplete="off" placeholder="Category" aria-label={`Category, ${label}`}
                 value={f.category} onChange={(e) => { autoFilled.current = null; setCategory(e.target.value); }}
                 aria-invalid={problem?.field === 'category' && problem.line === undefined ? true : undefined} aria-describedby={problem ? `${id}-problem` : undefined} />
               <datalist id={`${id}-cats`}>{categoryOpts.map((o) => <option key={o.label} value={o.label} />)}</datalist>
@@ -206,8 +222,8 @@ export function EntryRow({ accountId, accountGroup, accounts, options: allOption
           )}
         </td>
         <td className="hide-s"><input type="text" placeholder="Note" aria-label={`Note, ${label}`} value={f.memo} onChange={(e) => set('memo')(e.target.value)} /></td>
-        <td><input ref={amountRef} type="text" placeholder="0.00" aria-label={`Amount out, ${label}`} inputMode="decimal" value={f.out} onChange={(e) => set('out')(e.target.value)} /></td>
-        <td><input type="text" placeholder="0.00" aria-label={`Amount in, ${label}`} inputMode="decimal" value={f.in} onChange={(e) => set('in')(e.target.value)} /></td>
+        <td><input ref={amountRef} type="text" placeholder="0.00" aria-label={`Amount out, ${label}`} inputMode="decimal" value={f.out} onChange={(e) => setAmount('out')(e.target.value)} /></td>
+        <td><input type="text" placeholder="0.00" aria-label={`Amount in, ${label}`} inputMode="decimal" value={f.in} onChange={(e) => setAmount('in')(e.target.value)} /></td>
         <td colSpan={2}>{!isSplit && rowActions}</td>
       </tr>
       {isSplit && (

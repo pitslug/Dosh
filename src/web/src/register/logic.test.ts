@@ -5,9 +5,10 @@ import type { Transaction } from '../api/types';
 const tx = (over: Partial<Transaction>): Transaction => ({
   id: 'x', budgetId: 'b1', accountId: 'a', date: '2026-12-01', amountCents: -100, payeeId: null, payeeName: 'Shop', categoryId: 'groceries', categoryName: 'Groceries',
   memo: '', state: 'uncleared', needsApproval: false, needsAttention: false, needsCategory: false, isIncome: false, isStartingBalance: false, transferAccountId: null, splits: [], runningBalanceCents: 0,
-  undoStepId: null, ...over,
+  undoStepId: null, transferCategory: null, ...over,
 });
-const names = (id: string) => ({ bills: 'Bills account' }[id]);
+const names = (id: string) => ({ bills: 'Bills account', loan: 'Home loan', card: 'Credit card', a: 'Everyday', other: 'Other card', home: 'Home' }[id]);
+const groups = (id: string) => ({ bills: 'cash', a: 'cash', loan: 'loan', card: 'credit', other: 'credit', home: 'tracking' } as const)[id];
 
 describe('isTodo and tickCheck read the flags the server sends', () => {
   it('cannot tick a transaction the server says needs a category, even a transfer', () => {
@@ -71,9 +72,37 @@ describe('row text', () => {
     expect(payeeText(tx({ payeeName: null, transferAccountId: 'bills', amountCents: -60000 }), names)).toBe('Transfer to Bills account');
     expect(payeeText(tx({ payeeName: null, transferAccountId: 'bills', amountCents: 60000 }), names)).toBe('Transfer from Bills account');
   });
-  it('shows the category of a transfer that carries one, such as a loan repayment, and Unallocated for its income', () => {
-    expect(categoryText(tx({ transferAccountId: 'loan', categoryId: 'rp', categoryName: 'Home loan repayment' }))).toBe('Home loan repayment');
-    expect(categoryText(tx({ transferAccountId: 'loan', categoryId: null, categoryName: null, isIncome: true }))).toBe('Unallocated');
+  it('shows a transfer\'s category from transferCategory on either leg, Unallocated for its income, and Transfer where there is none', () => {
+    const repay = { categoryId: 'rp', categoryName: 'Home loan repayment', isIncome: false, fixed: false };
+    expect(categoryText(tx({ transferAccountId: 'loan', categoryId: 'rp', categoryName: 'Home loan repayment', transferCategory: repay }))).toBe('Home loan repayment');
+    // The loan's own leg stores none: the server says what the cash leg holds.
+    expect(categoryText(tx({ accountId: 'loan', transferAccountId: 'a', categoryId: null, categoryName: null, transferCategory: repay }))).toBe('Home loan repayment');
+    expect(categoryText(tx({ accountId: 'loan', transferAccountId: 'a', categoryId: null, categoryName: null,
+      transferCategory: { categoryId: null, categoryName: null, isIncome: true, fixed: false } }))).toBe('Unallocated');
+    expect(categoryText(tx({ accountId: 'home', transferAccountId: 'a', categoryId: null, categoryName: null,
+      transferCategory: { categoryId: null, categoryName: null, isIncome: false, fixed: false } }))).toBe('Transfer');
+  });
+  it('shows a card payment\'s payment category on both legs', () => {
+    const pay = { categoryId: 'cardpay', categoryName: 'Credit card payment', isIncome: false, fixed: true };
+    expect(categoryText(tx({ transferAccountId: 'card', categoryId: null, categoryName: null, transferCategory: pay }))).toBe('Credit card payment');
+    expect(categoryText(tx({ accountId: 'card', transferAccountId: 'a', categoryId: null, categoryName: null, transferCategory: pay }))).toBe('Credit card payment');
+  });
+  it('calls money into a card or loan a payment, and money out of one a transfer, from either side', () => {
+    const row = (accountId: string, transferAccountId: string, amountCents: number) =>
+      payeeText(tx({ accountId, transferAccountId, amountCents, payeeName: null }), names, groups);
+    expect(row('a', 'loan', -150000)).toBe('Payment to Home loan');
+    expect(row('loan', 'a', 150000)).toBe('Payment from Everyday');
+    expect(row('a', 'loan', 20000)).toBe('Transfer from Home loan');
+    expect(row('loan', 'a', -20000)).toBe('Transfer to Everyday');
+    expect(row('a', 'card', -5000)).toBe('Payment to Credit card');
+    expect(row('card', 'a', 5000)).toBe('Payment from Everyday');
+    expect(row('a', 'card', 900)).toBe('Transfer from Credit card');
+    expect(row('card', 'a', -900)).toBe('Transfer to Everyday');
+    expect(row('card', 'other', -900)).toBe('Transfer to Other card');
+    expect(row('a', 'home', -900)).toBe('Transfer to Home');
+    expect(row('a', 'bills', -900)).toBe('Transfer to Bills account');
+    // Without the accounts' groups, nothing is called a payment.
+    expect(payeeText(tx({ accountId: 'a', transferAccountId: 'loan', amountCents: -1, payeeName: null }), names)).toBe('Transfer to Home loan');
   });
   it('searches payee and category, ignoring case', () => {
     expect(matchesSearch(tx({ payeeName: 'Harvest Lane Grocer' }), 'harvest', names)).toBe(true);

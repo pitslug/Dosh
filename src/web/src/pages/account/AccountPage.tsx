@@ -82,6 +82,7 @@ function Register({ account, accounts }: { account: Account; accounts: Account[]
   const register = useRegister(budgetId, account.id, query);
   const { data: categoryGroups = [] } = useCategories(budgetId);
   const accountName = (id: string) => accounts.find((a) => a.id === id)?.name;
+  const accountGroup = (id: string) => accounts.find((a) => a.id === id)?.group;
   const actions = useRegisterActions(budgetId, account.id, accountName);
 
   const [search, setSearch] = useState('');
@@ -101,7 +102,7 @@ function Register({ account, accounts }: { account: Account; accounts: Account[]
   const options = useMemo(() => entryOptions(categories), [categories]);
 
   const all = register.data?.transactions ?? [];
-  const rows = all.filter((t) => (!onlyTodo || isTodo(t)) && matchesSearch(t, search, accountName));
+  const rows = all.filter((t) => (!onlyTodo || isTodo(t)) && matchesSearch(t, search, accountName, accountGroup));
   const order = rows.map((t) => t.id);
   // Only rows the user can see are acted on: a selection never reaches rows hidden by the search or filter.
   const pickedRows = rows.filter((t) => picked.has(t.id));
@@ -234,7 +235,7 @@ function Register({ account, accounts }: { account: Account; accounts: Account[]
                   onDone={() => { setEditing(null); setCur(t.id); }} />
               ) : (
                 <RowWithUnlock key={t.id} unlocking={unlocking === t.id} onUnlock={() => void unlockAndEdit(t)} onKeep={() => setUnlocking(null)} showNote={view.showNote}>
-                  <TransactionRow t={t} current={cur === t.id} picked={picked.has(t.id)} accountName={accountName} categories={categories}
+                  <TransactionRow t={t} current={cur === t.id} picked={picked.has(t.id)} accountName={accountName} accountGroup={accountGroup} categories={categories}
                     onRow={() => select(t.id)} onRowClick={() => rowClick(t)} onPick={(shift) => pick(t.id, shift)} onTick={() => actions.toggle(t)}
                     onCategory={(value, label) => actions.setCategory(t, value, label)} onEdit={() => edit(t)} />
                 </RowWithUnlock>

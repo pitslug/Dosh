@@ -58,7 +58,7 @@ describe('the register\'s to-do banner and filter', () => {
     expect(todo.textContent).toContain('1 to categorise');
     expect(todo.textContent).not.toContain('to approve');
     fireEvent.click(within(todo).getByRole('button', { name: 'Show only these' }));
-    await waitFor(() => expect(registerRows().filter((r) => r.includes('Transfer to Home loan'))).toHaveLength(1));
+    await waitFor(() => expect(registerRows().filter((r) => r.includes('Payment to Home loan'))).toHaveLength(1));
     expect(registerRows().some((r) => r.includes('Starting balance'))).toBe(false);
   });
 
@@ -103,7 +103,7 @@ describe('a loan\'s register', () => {
 
     fireEvent.click(await screen.findByRole('button', { name: /^Edit .*Bills account, \$1,500\.00$/ }));
     const payee = await screen.findByRole('combobox', { name: /^Payee, / });
-    expect((payee as HTMLInputElement).value).toBe('Transfer: Bills account');
+    expect((payee as HTMLInputElement).value).toBe('Payment: Bills account');
     type(payee, '');
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
 
