@@ -3586,7 +3586,7 @@ Category (69)
   BudgetId=budget | ExternalId="cat-g8-c8" | GroupId=group:grp-0039 | Id=category:cat-g8-c8 | IsHidden=false | Kind=Normal | Name="Category 8.8" | ParentId=null | Priority=Important | SortOrder=7
   BudgetId=budget | ExternalId=null | GroupId=group:Credit card payments | Id=category:CardPayment Card A | IsHidden=false | Kind=CardPayment | Name="Card A" | ParentId=null | Priority=Important | SortOrder=0
   BudgetId=budget | ExternalId=null | GroupId=group:Credit card payments | Id=category:CardPayment Card B | IsHidden=false | Kind=CardPayment | Name="Card B" | ParentId=null | Priority=Important | SortOrder=1
-  BudgetId=budget | ExternalId=null | GroupId=group:Credit card payments | Id=category:CardPayment Card C | IsHidden=false | Kind=CardPayment | Name="Card C" | ParentId=null | Priority=Important | SortOrder=2
+  BudgetId=budget | ExternalId=null | GroupId=group:Credit card payments | Id=category:CardPayment Card C | IsHidden=true | Kind=CardPayment | Name="Card C" | ParentId=null | Priority=Important | SortOrder=2
   BudgetId=budget | ExternalId=null | GroupId=group:Loan repayments | Id=category:LoanPayment Car Loan | IsHidden=false | Kind=LoanPayment | Name="Car Loan" | ParentId=null | Priority=Critical | SortOrder=0
   BudgetId=budget | ExternalId=null | GroupId=group:Loan repayments | Id=category:LoanPayment Home Loan | IsHidden=false | Kind=LoanPayment | Name="Home Loan" | ParentId=null | Priority=Critical | SortOrder=1
 CategoryGroup (10)
@@ -7726,7 +7726,7 @@ Category (69)
   BudgetId=budget | ExternalId="cat-g8-c8" | GroupId=group:grp-0039 | Id=category:cat-g8-c8 | IsHidden=false | Kind=Normal | Name="Category 8.8" | ParentId=null | Priority=Important | SortOrder=7
   BudgetId=budget | ExternalId=null | GroupId=group:Credit card payments | Id=category:CardPayment Card A | IsHidden=false | Kind=CardPayment | Name="Card A" | ParentId=null | Priority=Important | SortOrder=0
   BudgetId=budget | ExternalId=null | GroupId=group:Credit card payments | Id=category:CardPayment Card B | IsHidden=false | Kind=CardPayment | Name="Card B" | ParentId=null | Priority=Important | SortOrder=1
-  BudgetId=budget | ExternalId=null | GroupId=group:Credit card payments | Id=category:CardPayment Card C | IsHidden=false | Kind=CardPayment | Name="Card C" | ParentId=null | Priority=Important | SortOrder=2
+  BudgetId=budget | ExternalId=null | GroupId=group:Credit card payments | Id=category:CardPayment Card C | IsHidden=true | Kind=CardPayment | Name="Card C" | ParentId=null | Priority=Important | SortOrder=2
   BudgetId=budget | ExternalId=null | GroupId=group:Loan repayments | Id=category:LoanPayment Car Loan | IsHidden=false | Kind=LoanPayment | Name="Car Loan" | ParentId=null | Priority=Critical | SortOrder=0
   BudgetId=budget | ExternalId=null | GroupId=group:Loan repayments | Id=category:LoanPayment Home Loan | IsHidden=false | Kind=LoanPayment | Name="Home Loan" | ParentId=null | Priority=Critical | SortOrder=1
 CategoryGroup (10)
@@ -11580,7 +11580,7 @@ Category (69)
   BudgetId=budget | ExternalId="cat-g8-c8" | GroupId=group:grp-0039 | Id=category:cat-g8-c8 | IsHidden=false | Kind=Normal | Name="Category 8.8" | ParentId=null | Priority=Important | SortOrder=7
   BudgetId=budget | ExternalId=null | GroupId=group:Credit card payments | Id=category:CardPayment Card A | IsHidden=false | Kind=CardPayment | Name="Card A" | ParentId=null | Priority=Important | SortOrder=0
   BudgetId=budget | ExternalId=null | GroupId=group:Credit card payments | Id=category:CardPayment Card B | IsHidden=false | Kind=CardPayment | Name="Card B" | ParentId=null | Priority=Important | SortOrder=1
-  BudgetId=budget | ExternalId=null | GroupId=group:Credit card payments | Id=category:CardPayment Card C | IsHidden=false | Kind=CardPayment | Name="Card C" | ParentId=null | Priority=Important | SortOrder=2
+  BudgetId=budget | ExternalId=null | GroupId=group:Credit card payments | Id=category:CardPayment Card C | IsHidden=true | Kind=CardPayment | Name="Card C" | ParentId=null | Priority=Important | SortOrder=2
   BudgetId=budget | ExternalId=null | GroupId=group:Loan repayments | Id=category:LoanPayment Car Loan | IsHidden=false | Kind=LoanPayment | Name="Car Loan" | ParentId=null | Priority=Critical | SortOrder=0
   BudgetId=budget | ExternalId=null | GroupId=group:Loan repayments | Id=category:LoanPayment Home Loan | IsHidden=false | Kind=LoanPayment | Name="Home Loan" | ParentId=null | Priority=Critical | SortOrder=1
 CategoryGroup (10)

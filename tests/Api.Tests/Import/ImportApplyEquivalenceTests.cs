@@ -15,6 +15,8 @@ namespace Budgeting.Api.Tests.Import;
 /// IMPORT_EQUIVALENCE_RECORD=1; it holds every
 /// stored row's fields and revision, every report, and its counts, for a first import of a few hundred invented rows and
 /// a re-run with changes on both sides. Record again only for a change that is meant to change what an import writes.
+/// One such change was made by hand (1 December 2026): the payment category of the card the import closes is hidden
+/// (<c>IsHidden=true</c> on "Card C", once per stage), and nothing else differs.
 /// </summary>
 public class ImportApplyEquivalenceTests
 {

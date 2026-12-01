@@ -1,4 +1,5 @@
 using Budgeting.Api.Accounts;
+using Budgeting.Api.Budget;
 using Budgeting.Api.Data;
 using Budgeting.Api.Payees;
 using Budgeting.Api.Scheduled;
@@ -36,7 +37,7 @@ public sealed record PatchCategoryInput(Guid? GroupId, Guid? ParentId, string? N
 
 public sealed record NeedInput(NeedKind? Kind, long? AmountCents, NeedMode? Mode);
 
-public sealed class CategoryService(AppDbContext db)
+public sealed class CategoryService(AppDbContext db, BudgetSnapshotLoader budget)
 {
     public async Task<List<CategoryGroupTree>> TreeAsync()
     {
@@ -105,8 +106,7 @@ public sealed class CategoryService(AppDbContext db)
         if (patch.Has("isHidden"))
         {
             var hide = input.IsHidden ?? throw ApiProblem.BadInput("isHidden cannot be empty.");
-            if (hide && category.Kind != CategoryKind.Normal && await PaymentCategories.HasAccountAsync(db, id))
-                throw ApiProblem.Conflict($"{category.Name} is the payment category of an account, so it cannot be hidden while the account exists.");
+            if (hide && !category.IsHidden && category.Kind != CategoryKind.Normal) await PaymentCategories.RequireCanHideAsync(db, category, budget);
             category.IsHidden = hide;
         }
         if (patch.Has("priority")) category.Priority = input.Priority ?? throw ApiProblem.BadInput("priority cannot be empty: critical, important or flexible.");
