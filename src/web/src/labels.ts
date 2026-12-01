@@ -152,6 +152,7 @@ export const UNDO_TEXT = {
   reconciledBalancing: (account: string) => `reconciled ${account} with a balancing transaction`,
   setTo: (category: string, money: string, month: string) => `${category} set to ${money} in ${month}`,
   funded: (n: number, month: string) => `funded ${n} ${n === 1 ? 'category' : 'categories'} in ${month}`,
+  moved: (money: string, from: string, to: string, month: string) => `moved ${money} from ${from} to ${to} in ${month}`,
 } as const;
 
 /**

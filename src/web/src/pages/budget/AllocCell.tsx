@@ -1,6 +1,5 @@
 import { useRef } from 'react';
 import type { BudgetCategory } from '../../api/types';
-import { canAllocate } from '../../budget/logic';
 import { L } from '../../labels';
 import { centsToEntry, formatMoney } from '../../money';
 import type { Allocate } from './useAllocate';
@@ -15,7 +14,7 @@ export function AllocCell({ category, where, allocate }: { category: BudgetCateg
   const done = useRef(false);
   const amount = category.figures.allocatedCents;
   // No write target means another month is loading: the figure is shown but cannot be changed.
-  if (!canAllocate(category) || !allocate.target) return <>{formatMoney(amount)}</>;
+  if (!allocate.mayAllocate(category) || !allocate.target) return <>{formatMoney(amount)}</>;
 
   if (allocate.editing !== key) {
     return (

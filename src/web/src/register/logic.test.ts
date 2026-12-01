@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { categoryText, fieldAtColumn, isTodo, matchesSearch, orderRegister, payeeText, rangeBetween, tickCheck } from './logic';
+import { categoryText, fieldAtColumn, isTodo, lineFieldAtColumn, matchesSearch, orderRegister, payeeText, rangeBetween, tickCheck } from './logic';
 import type { Transaction } from '../api/types';
 
 const tx = (over: Partial<Transaction>): Transaction => ({
@@ -114,5 +114,11 @@ describe('row text', () => {
 describe('fieldAtColumn', () => {
   it('names the edit row box under each register column, and none for a column with no box', () => {
     expect([0, 1, 2, 3, 4, 5, 6, 7, 8, -1, 9].map(fieldAtColumn)).toEqual([null, 'date', 'payee', 'category', 'memo', 'out', 'in', null, null, null, null]);
+  });
+});
+
+describe('lineFieldAtColumn', () => {
+  it("maps a split line's Category, Note, Out and In cells to that line's boxes, and nothing else", () => {
+    expect([0, 1, 2, 3, 4, 5, 6, 7, 8, -1].map(lineFieldAtColumn)).toEqual([null, null, null, 'category', 'memo', 'out', 'in', null, null, null]);
   });
 });

@@ -26,12 +26,63 @@ public sealed class BudgetService(AppDbContext db, BudgetSnapshotLoader loader, 
     /// </summary>
     public async Task SetAllocationAsync(YearMonth month, Guid categoryId, AllocationInput input)
     {
+        // Bounded as a move is, so one absurd figure cannot make the engine's checked arithmetic throw on every read.
+        if (input.AllocatedCents is long cents && (cents > MaxMoveCents || cents < -MaxMoveCents))
+            throw ApiProblem.BadInput(BeyondLargest);
         await SerialisableAsync(async () =>
         {
             await SetAllocationInTransactionAsync(month, categoryId, input);
             return true;
         });
         await journal.PruneAsync();
+    }
+
+    /// <summary>
+    /// Moves money between two categories, or between one and Unallocated (a null side), in the month named, any month
+    /// (SPEC 4.6). It is two ordinary allocation changes in one save and one undo step, inside the serialisable
+    /// transaction, so a move is never half done. Never refused for want of money; an allocation may go below zero as a
+    /// hand allocation may. Hidden and payment categories are allowed on either side, as on the allocation PUT.
+    /// </summary>
+    public async Task MoveAsync(YearMonth month, MoveInput input)
+    {
+        var amount = input.AmountCents is > 0 ? input.AmountCents.Value : throw ApiProblem.BadInput("amountCents must be more than zero.");
+        if (amount > MaxMoveCents) throw ApiProblem.BadInput(BeyondLargest);
+        if (input.FromCategoryId is null && input.ToCategoryId is null) throw ApiProblem.BadInput("Choose a category to move money from or to.");
+        if (input.FromCategoryId == input.ToCategoryId) throw ApiProblem.BadInput("Money cannot be moved from a category to itself.");
+
+        await SerialisableAsync(async () =>
+        {
+            var sides = new List<(Guid Id, long Change)>();
+            if (input.FromCategoryId is Guid from) sides.Add((from, -amount));
+            if (input.ToCategoryId is Guid to) sides.Add((to, amount));
+            foreach (var (id, _) in sides) await LeafForAllocationAsync(id);
+            foreach (var (id, change) in sides)
+            {
+                var row = await db.Set<Allocation>().FirstOrDefaultAsync(a => a.Month == month.Key && a.CategoryId == id);
+                Put(row, month, id, checked((row?.AmountCents ?? 0) + change));
+            }
+            await journal.RecordAsync(UndoKind.Allocation);
+            await db.SaveChangesAsync();
+            return true;
+        });
+        await journal.PruneAsync();
+    }
+
+    /// <summary>
+    /// The largest single move, and the largest allocation either way, as the importer bounds an amount from outside
+    /// (10,000,000,000.00). Undo and redo restore stored figures and are not checked against it.
+    /// </summary>
+    public const long MaxMoveCents = Import.ImportPlanner.MaxCents;
+
+    private const string BeyondLargest = "amountCents is beyond the largest amount the app can hold.";
+
+    /// <summary>A category in this budget that may be allocated to: it exists and holds no line items.</summary>
+    private async Task<Category> LeafForAllocationAsync(Guid categoryId)
+    {
+        var category = await db.Set<Category>().FindAsync(categoryId) ?? throw ApiProblem.NotFound($"There is no category with id {categoryId}.");
+        if (await CategoryRules.HasItemsAsync(db, categoryId))
+            throw ApiProblem.Conflict($"{category.Name} holds line items. Allocate to its line items instead.");
+        return category;
     }
 
     /// <summary>Fund underfunded, read and saved in one serialisable database transaction, with its undo step; prunes after.</summary>
@@ -84,9 +135,7 @@ public sealed class BudgetService(AppDbContext db, BudgetSnapshotLoader loader, 
     private async Task SetAllocationInTransactionAsync(YearMonth month, Guid categoryId, AllocationInput input)
     {
         var amount = input.AllocatedCents ?? throw ApiProblem.BadInput("allocatedCents is required.");
-        var category = await db.Set<Category>().FindAsync(categoryId) ?? throw ApiProblem.NotFound($"There is no category with id {categoryId}.");
-        if (await CategoryRules.HasItemsAsync(db, categoryId))
-            throw ApiProblem.Conflict($"{category.Name} holds line items. Allocate to its line items instead.");
+        await LeafForAllocationAsync(categoryId);
 
         // SPEC 4.6 (owner, 1 December 2026): never refused for want of money. Unallocated may go below zero; that
         // figure is the warning.

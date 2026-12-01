@@ -26,10 +26,12 @@ export function categoryNames(groups: CategoryGroup[]): Map<Id, string> {
 
 /**
  * One row of an open list. An option puts `label` in the box when it is chosen and shows `text`, with `figure` (cents)
- * beside it when there is one; a sub-heading (a category that has line items) and a note cannot be chosen.
+ * beside it when there is one; a sub-heading (a category that has line items) and a note cannot be chosen. A `pinned`
+ * option (Split under the Category list) is drawn beneath the part of the list that scrolls, always in view, as the
+ * listbox's last option, whatever was typed.
  */
 export type ListItem =
-  | { kind: 'option'; label: string; text: string; figure?: number; indent?: boolean; add?: boolean; name?: string }
+  | { kind: 'option'; label: string; text: string; figure?: number; indent?: boolean; add?: boolean; name?: string; pinned?: boolean }
   | { kind: 'sub'; text: string }
   | { kind: 'note'; text: string };
 /** A section of a list: its heading, or none (a separator before it). */
@@ -70,7 +72,7 @@ export function payeeSections(options: PayeeOption[], q: string | null, { mustEx
  * The Category list, from the Category box's own answers (`options`, the row's hidden category included):
  * Suggested (`suggested`, in order, shown in full), Income with Unallocated, then each group as a heading with its
  * categories, a category that has line items as a sub-heading with its items indented beneath, then Split where the
- * answers include it. Within a group a row shows its own name; the box takes the full label. A split line (`line`) is
+ * answers include it, pinned beneath the list whatever was typed (owner, 2 December 2026). Within a group a row shows its own name; the box takes the full label. A split line (`line`) is
  * offered categories only. `figure` gives what is Available beside an answer, or undefined for none.
  */
 export function categorySections({ groups, options, suggested = [], q, line = false, figure = () => undefined }: {
@@ -113,26 +115,34 @@ export function categorySections({ groups, options, suggested = [], q, line = fa
   const loose = options.filter((o) => o.choice.kind === 'category' && !placed.has(o.choice.id) && matchesQuery(o.label, q));
   if (loose.length) sections.push({ head: null, items: loose.map((o) => option(o, o.label)) });
   const split = line ? undefined : options.find((o) => o.choice.kind === 'split');
-  if (split && matchesQuery(split.label, q)) sections.push({ head: null, items: [option(split, split.label)] });
+  if (split) sections.push({ head: null, items: [{ kind: 'option', label: split.label, text: split.label, pinned: true }] });
   return sections;
 }
 
-/** The options of a list, in the order shown. */
-export const optionsOf = (sections: ListSection[]): ListOption[] =>
-  sections.flatMap((s) => s.items.filter((i): i is ListOption => i.kind === 'option'));
+/** The options of a list, in the order shown: a pinned one last. */
+export const optionsOf = (sections: ListSection[]): ListOption[] => {
+  const all = sections.flatMap((s) => s.items.filter((i): i is ListOption => i.kind === 'option'));
+  return [...all.filter((o) => !o.pinned), ...all.filter((o) => o.pinned)];
+};
 
 /**
  * The option a list highlights once something is typed (owner review, 2 December 2026): an exact match of the typed text,
  * case ignored, to an answer's label or its own name (a payee's name, a category's name without its group); then an
  * answer whose label or own name starts with it; then the first match. `Add "…"` is never an exact or starting match, so
- * an existing payee's exact name is chosen over adding it again. -1 when nothing is listed.
+ * an existing payee's exact name is chosen over adding it again. A pinned answer, listed whatever was typed, comes first
+ * when its whole label is typed and otherwise counts only where the typed text is in its words, so it is never the
+ * highlight for text that names nothing. -1 when nothing is.
  */
 export function defaultHighlight(options: ListOption[], q: string): number {
   const t = lower(q.trim());
-  const words = (o: ListOption) => (o.add ? [] : [o.label, o.name].filter((s): s is string => s !== undefined).map(lower));
+  // A pinned answer's whole label typed (Split) is that answer, ahead of a category of the same own name, which is still
+  // reached by its full name or the arrows: the box's text "Split" already reads as the split answer (`findOption`).
+  const pinned = t ? options.findIndex((o) => o.pinned && lower(o.label) === t) : -1;
+  if (pinned >= 0) return pinned;
+  const words = (o: ListOption) => (o.add || (o.pinned && !matchesQuery(o.label, q)) ? [] : [o.label, o.name].filter((s): s is string => s !== undefined).map(lower));
   const exact = t ? options.findIndex((o) => words(o).includes(t)) : -1;
   if (exact >= 0) return exact;
   const starts = t ? options.findIndex((o) => words(o).some((w) => w.startsWith(t))) : -1;
   if (starts >= 0) return starts;
-  return options.length ? 0 : -1;
+  return options.findIndex((o) => !o.pinned || matchesQuery(o.label, q));
 }

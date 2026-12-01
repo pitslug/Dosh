@@ -466,6 +466,8 @@ export interface Funding {
   averageAllocatedCents: Cents | null;
   averageSpentCents: Cents | null;
   averageMonths: number;
+  /** Fund shortfall: the allocation that adds the larger of what the need still asks and the overspend. Equals the allocation when there is neither. */
+  toCoverShortfallCents: Cents;
 }
 
 export interface BudgetCategory {
@@ -521,9 +523,12 @@ export interface BudgetMonth {
   pays: BudgetPay[];
   comingUp: ComingUpEntry[];
   groups: BudgetGroup[];
-  /** On the answer to PUT /budget/{month}/categories/{id}: the undo step it recorded, null when the amount did not change. Always null on GET. */
+  /** On the answer to PUT /budget/{month}/categories/{id} and POST /budget/{month}/moves: the undo step it recorded, null when the amount did not change. Always null on GET. */
   undoStepId: Id | null;
 }
+
+/** POST /budget/{month}/moves (SPEC 4.6): a null side is Unallocated. */
+export interface MoveRequest { fromCategoryId: Id | null; toCategoryId: Id | null; amountCents: Cents }
 
 export interface FundUnderfundedResult {
   /** Null when nothing was allocated (SPEC 4.14). */

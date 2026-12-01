@@ -1,16 +1,19 @@
 import type { KeyboardEvent, ReactNode } from 'react';
 import { leftToSplitText, type LineForm } from '../../register/entry';
 import type { ListSection } from '../../register/lists';
+import type { LineField } from '../../register/logic';
 import { EntryCombo } from './EntryCombo';
 
-export type LineField = 'category' | 'memo' | 'out' | 'in';
+export type { LineField };
 
 /**
- * A split's lines beneath the add or edit row, as in the mock-up: each line's category in the Payee column, its
- * note, Out and In, and Remove; then a closing row with Add line, what is left to split, and the row's buttons
- * (`actions`), so Tab runs row, lines, Add line, Save. Every row is `tr.editing`, which the no-running-total rule
- * leaves whole. Each line's Category box carries `data-line` (its key) so the row can move the focus to it; the
- * line a refusal is about (`invalidLine`) is marked and pointed at the alert (`problemId`).
+ * A split's lines beneath the add or edit row, as in the mock-up: each line's boxes under the row's own (owner, 2 December
+ * 2026), its Category under Category, its note under Note, Out and In under Out and In, the Payee cell empty, and Remove;
+ * then a closing row with Add line under the lines' Category boxes, what is left to split under Out and In, and the row's
+ * buttons (`actions`), so Tab runs row, lines, Add line, Save. Every row is `tr.editing`, which the no-running-total rule
+ * leaves whole. Each line's boxes carry its key (`data-line` on Category, `data-line-memo`, `data-line-out`,
+ * `data-line-in`) so the row can move the focus to them; the line a refusal is about (`invalidLine`) is marked and
+ * pointed at the alert (`problemId`).
  */
 export function SplitLines({ lines, sections, left, invalidLine, problemId, onLine, onChooseLine, onTakeLine, onAdd, onRemove, onKeyDown, actions }: {
   lines: LineForm[]; sections: (q: string | null) => ListSection[]; left: number | null; invalidLine?: number; problemId?: string;
@@ -25,27 +28,26 @@ export function SplitLines({ lines, sections, left, invalidLine, problemId, onLi
         const invalid = invalidLine === i;
         return (
           <tr key={l.key} className="editing split cur" onKeyDown={onKeyDown}>
-            <td></td><td></td>
+            <td></td><td></td><td></td>
             <td>
               <EntryCombo placeholder="Category" aria-label={`Category, line ${n}`} data-line={l.key} listLabel="Categories" minWidth={300}
                 value={l.category} onType={(v) => onLine(i, 'category', v)} onChoose={(v) => onChooseLine(i, v)} onTake={onTakeLine && ((v) => onTakeLine(i, v))} sections={sections}
                 aria-invalid={invalid ? true : undefined} aria-describedby={invalid ? problemId : undefined} />
             </td>
-            <td></td>
             <td className="hide-s"><input type="text" className="ring" placeholder="Note" aria-label={`Note, line ${n}`} data-line-memo={l.key} {...field('memo')} /></td>
-            <td><input type="text" className="ring" placeholder="0.00" aria-label={`Amount out, line ${n}`} inputMode="decimal" {...field('out')} /></td>
-            <td><input type="text" className="ring" placeholder="0.00" aria-label={`Amount in, line ${n}`} inputMode="decimal" {...field('in')} /></td>
+            <td><input type="text" className="ring" placeholder="0.00" aria-label={`Amount out, line ${n}`} inputMode="decimal" data-line-out={l.key} {...field('out')} /></td>
+            <td><input type="text" className="ring" placeholder="0.00" aria-label={`Amount in, line ${n}`} inputMode="decimal" data-line-in={l.key} {...field('in')} /></td>
             <td colSpan={2}><button type="button" className="btn ghost" aria-label={`Remove line ${n}`} onClick={() => onRemove(i)}>Remove</button></td>
           </tr>
         );
       })}
       <tr className="editing split cur" onKeyDown={onKeyDown}>
-        <td></td><td></td>
+        <td></td><td></td><td></td>
         <td>
           <button type="button" className="btn ghost" data-add-line onClick={onAdd}>Add line</button>
         </td>
-        <td><small>{leftToSplitText(left)}</small></td>
-        <td className="hide-s"></td><td></td><td></td>
+        <td className="hide-s"></td>
+        <td colSpan={2} className="still"><small>{leftToSplitText(left)}</small></td>
         <td colSpan={2}>{actions}</td>
       </tr>
     </>

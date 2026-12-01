@@ -4,17 +4,42 @@ import type { Account, CategoryGroup, Payee, Transaction } from '../../api/types
 import { today } from '../../clock';
 import { DATE_ENTRY_HELP, numericDate, toIsoMonth } from '../../dates';
 import {
-  columnsOf, createBody, editBody, findOption, formFromTransaction, hiddenLineOptions, hiddenRowOptions, labelFor, leftToSplit, lineOptions, loanPaymentDefault, newLine, payeeOptions,
+  columnsOf, createBody, editBody, findOption, formFromTransaction, hiddenLineOptions, hiddenRowOptions, labelFor, leftToSplit, lineIsBlank, lineOptions, loanPaymentDefault, newLine, payeeOptions,
   payeeTextFor, plainRowTakesNoCategory, readEntry, suggestedOptions,
   type Choice, type EntryForm, type EntryOption,
 } from '../../register/entry';
 import { categoryNames, categorySections, payeeSections } from '../../register/lists';
 import { keys as queryKeys } from '../../queries';
-import type { EntryField } from '../../register/logic';
+import type { EntryField, EntryFocus } from '../../register/logic';
 import { UNDO_TEXT } from '../../labels';
 import { DateBox } from './DateBox';
 import { EntryCombo } from './EntryCombo';
 import { SplitLines, type LineField } from './SplitLines';
+
+/** A split line's box, by its key: Category, Note, Out or In. */
+const lineBox = (key: number, field: LineField) =>
+  field === 'category' ? `[data-line="${key}"]` : `[data-line-${field}="${key}"]`;
+/**
+ * The edit row's text boxes in order, as drawn: Date, Payee, Category, Note, Out, In, then each split line's. A box
+ * whose column is not shown (Note while notes are hidden, or at phone width) is left out, so Enter never stops there.
+ */
+function entryBoxes(body: Element | null | undefined): HTMLInputElement[] {
+  return [...(body?.querySelectorAll<HTMLInputElement>('tr.editing input:not([type=checkbox])') ?? [])].filter((el) => {
+    const cell = el.closest('td');
+    if (!cell) return true;
+    if (cell.cellIndex === 4 && el.closest('table')?.classList.contains('no-note')) return false;
+    return getComputedStyle(cell).display !== 'none';
+  });
+}
+/**
+ * The box after `el` in the edit row, as drawn now: the one rule for where Enter and a choice in a list move on to, so
+ * the two never disagree (a hidden Note is skipped by both). Null after the last box.
+ */
+function nextBoxAfter(el: HTMLElement): HTMLInputElement | null {
+  const boxes = entryBoxes(el.closest('tbody'));
+  const at = boxes.indexOf(el as HTMLInputElement);
+  return at < 0 ? null : boxes[at + 1] ?? null;
+}
 import type { useRegisterActions } from './useRegisterActions';
 
 /**
@@ -28,12 +53,15 @@ import type { useRegisterActions } from './useRegisterActions';
  * one that carries an effect keeps the box, showing what the server reports on either
  * leg (SPEC 2.4, 4.4). Choosing Split in the Category box opens its lines beneath the
  * row (SplitLines). Enter saves, Escape cancels. It opens with `focusField`'s box focused and its text selected, or
- * Payee's where that box is not shown (a payment's or transfer's Category) or none is named. `template` (Duplicate) fills
- * a new row from a stored one, dated today; nothing is written until Save, and only what a new row sends is sent.
+ * Payee's where that box is not shown (a payment's or transfer's Category) or none is named; `focusField` may name a split
+ * line's box. `template` (Duplicate) fills a new row from a stored one, dated today; nothing is written until Save, and
+ * only what a new row sends is sent. `startSplit` (the row menu's Split, owner 2 December 2026) opens a stored row already
+ * a split: its category, if it has one, on the first line with the whole amount, a second line empty, the focus in the
+ * second line's Category box.
  */
-export function EntryRow({ accountId, accountGroup, accounts, groups, options: allOptions, transaction, template, actions, focusField = null, showNote = true, onDone }: {
+export function EntryRow({ accountId, accountGroup, accounts, groups, options: allOptions, transaction, template, actions, focusField = null, startSplit = false, showNote = true, onDone }: {
   accountId: string; accountGroup: Account['group']; accounts: Account[]; groups: CategoryGroup[]; options: EntryOption[]; transaction?: Transaction; template?: Transaction;
-  actions: ReturnType<typeof useRegisterActions>; focusField?: EntryField | null; showNote?: boolean; onDone: (saved?: Transaction) => void;
+  actions: ReturnType<typeof useRegisterActions>; focusField?: EntryFocus | null; startSplit?: boolean; showNote?: boolean; onDone: (saved?: Transaction) => void;
 }) {
   // A starting balance has only a date, an amount and a memo, so it is not offered Split or a transfer.
   const offered = useMemo(
@@ -52,9 +80,18 @@ export function EntryRow({ accountId, accountGroup, accounts, groups, options: a
     source?.payeeName && source.payeeId ? [{ id: source.payeeId, name: source.payeeName, lastCategoryId: null, usedCategories: [] }] : []);
   const payeeOpts = useMemo(() => payeeOptions(accounts, accountId, known, { include: source?.transferAccountId, offerTransfers: !source?.isStartingBalance }),
     [accounts, accountId, known, source?.transferAccountId, source?.isStartingBalance]);
+  // Opened as a split from the row menu: only where Split is an answer (the menu does not offer it on a transfer, a
+  // starting balance or a split).
+  const splitAnswer = options.find((o) => o.choice.kind === 'split');
+  const openAsSplit = startSplit && !!transaction && !!splitAnswer && !transaction.transferAccountId && !transaction.splits.length;
   const [f, setF] = useState<EntryForm>(() => {
     if (!source) return { date: numericDate(today()), payee: '', category: '', memo: '', out: '', in: '', lines: [] };
     const form = formFromTransaction(source, (c) => labelFor([...options, ...extras], c), payeeTextFor(payeeOpts, source));
+    if (openAsSplit && splitAnswer) {
+      // The row's category (a line takes no Unallocated) goes on the first line with the whole amount.
+      const first = source.categoryId ? labelFor(options, { kind: 'category', id: source.categoryId }) : '';
+      return { ...form, category: splitAnswer.label, lines: [{ ...newLine(first), out: form.out, in: form.in }, newLine()] };
+    }
     // A duplicate is a new row: dated today, its lines new lines (no stored figures to work a sum on).
     return transaction ? form : { ...form, date: numericDate(today()), lines: form.lines.map((l) => ({ ...l, existing: null, initial: null })), storedLines: 0 };
   });
@@ -62,7 +99,8 @@ export function EntryRow({ accountId, accountGroup, accounts, groups, options: a
   const [problem, setProblem] = useState<{ text: string; field?: 'category' | 'payee' | 'date'; line?: number } | null>(null);
   // Where the focus goes once the row is drawn again, after a choice moved it on: one of the row's boxes, or a selector
   // (a line's Category or Note box, Add line). Set only by a choice the person made, never by a render or an answer.
-  const [focusTo, setFocusTo] = useState<EntryField | string | null>(null);
+  // `{ after }`: the box after that one (a field or a selector), found once the row is drawn again (`nextBoxAfter`).
+  const [focusTo, setFocusTo] = useState<EntryField | string | { after: EntryField | string } | null>(null);
   const payeeRef = useRef<HTMLInputElement>(null);
   const amountRef = useRef<HTMLInputElement>(null);
   const dateRef = useRef<HTMLInputElement>(null);
@@ -70,7 +108,8 @@ export function EntryRow({ accountId, accountGroup, accounts, groups, options: a
   const memoRef = useRef<HTMLInputElement>(null);
   const inRef = useRef<HTMLInputElement>(null);
   // The box to focus when the row opens, as it was asked for then: read once, so nothing later moves the focus again.
-  const openWith = useRef(focusField);
+  // Opened as a split, that is the second line's Category box.
+  const openWith = useRef<EntryFocus | null>(openAsSplit ? { line: 1, field: 'category' } : focusField);
   const saving = useRef(false);
   // The last category the box held, which the first line takes when the row becomes a split.
   const lastCategory = useRef(source?.categoryId ? labelFor(options, { kind: 'category', id: source.categoryId }) : '');
@@ -139,17 +178,26 @@ export function EntryRow({ accountId, accountGroup, accounts, groups, options: a
   // Once, when the row opens: the box asked for, else the payee, which comes first (the date already says today, and a
   // date box swallows typing and Tab). Its text is selected, so typing replaces it. A box not drawn (a payment's or a
   // transfer's Category, which is words) falls back to Payee.
+  // A split line's box asked for (a click on a line of an idle split) is that line's, found by its key.
   useEffect(() => {
     const boxes = { date: dateRef, payee: payeeRef, category: categoryRef, memo: memoRef, out: amountRef, in: inRef };
-    const box = (openWith.current ? boxes[openWith.current].current : null) ?? payeeRef.current;
+    const want = openWith.current;
+    const line = want !== null && typeof want === 'object' ? f.lines[want.line] : undefined;
+    const box = (want === null ? null
+      : typeof want === 'object' ? (line ? document.querySelector<HTMLInputElement>(lineBox(line.key, want.field)) : null)
+        : boxes[want].current) ?? payeeRef.current;
     box?.focus();
     box?.select();
+    // Once, when the row opens: the lines are read as they were then.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   useEffect(() => {
     if (focusTo === null) return;
     const boxes: Record<string, { current: HTMLInputElement | null }> = { date: dateRef, payee: payeeRef, category: categoryRef, memo: memoRef, out: amountRef, in: inRef };
-    const el = boxes[focusTo]?.current ?? (focusTo in boxes ? null : document.querySelector<HTMLElement>(focusTo));
+    const find = (to: string) => boxes[to]?.current ?? (to in boxes ? null : document.querySelector<HTMLElement>(to));
+    const from = typeof focusTo === 'object' ? find(focusTo.after) : null;
+    const el = typeof focusTo === 'object' ? (from ? nextBoxAfter(from) : null) : find(focusTo);
     el?.focus();
     if (el instanceof HTMLInputElement) el.select();
     setFocusTo(null);
@@ -169,7 +217,7 @@ export function EntryRow({ accountId, accountGroup, accounts, groups, options: a
   // The focus moves on to Note, or to the first line's Category when it is Split (mockups/register.html).
   function chooseCategory(label: string) {
     takeCategory(label);
-    setFocusTo(findOption(categoryOpts, label)?.choice.kind === 'split' ? '.reg tr.editing.split input[data-line]' : 'memo');
+    setFocusTo(findOption(categoryOpts, label)?.choice.kind === 'split' ? '.reg tr.editing.split input[data-line]' : { after: 'category' });
   }
 
   // Taking an answer without moving on (Ctrl+Enter with the list open, which then saves).
@@ -183,7 +231,7 @@ export function EntryRow({ accountId, accountGroup, accounts, groups, options: a
   function pickPayee(label: string) {
     choosePayee(label);
     const t = findOption(payeeOpts, label)?.transfer;
-    setFocusTo(t && !t.carriesEffect ? 'memo' : 'category');
+    setFocusTo(t && !t.carriesEffect ? { after: 'payee' } : 'category');
   }
 
   function choosePayee(value: string) {
@@ -212,16 +260,16 @@ export function EntryRow({ accountId, accountGroup, accounts, groups, options: a
 
   const setLine = (i: number, k: LineField, v: string) =>
     edit((prev) => ({ ...prev, lines: prev.lines.map((l, j) => (j === i ? { ...l, [k]: v } : l)) }));
-  // Choosing a line's category moves on to that line's Note.
+  // Choosing a line's category moves on to the box after it, that line's Note (or Out while notes are hidden).
   function chooseLine(i: number, v: string) {
     setLine(i, 'category', v);
     const line = f.lines[i];
-    if (line) setFocusTo(`[data-line-memo="${line.key}"]`);
+    if (line) setFocusTo({ after: lineBox(line.key, 'category') });
   }
   function addLine() {
     const line = newLine();
     edit((prev) => ({ ...prev, lines: [...prev.lines, line] }));
-    setFocusTo(`[data-line="${line.key}"]`);
+    setFocusTo(lineBox(line.key, 'category'));
   }
   function removeLine(i: number) {
     // The focus goes to the line that takes its place, or to Add line after the last.
@@ -262,9 +310,13 @@ export function EntryRow({ accountId, accountGroup, accounts, groups, options: a
   saveRef.current = save;
 
   /**
-   * The row's keys (owner, 1 December 2026): Enter moves to the next box, as Tab does; Enter in Out or In saves, and in
-   * a split Enter in its last box saves; Ctrl+Enter saves from anywhere; Escape cancels. Enter or Space on a button
-   * presses it. A key a list box handled (choosing, closing its list) is not the row's.
+   * The row's keys (owner, 1 December 2026): Enter moves to the next box, as Tab does; Enter in Out or In saves;
+   * Ctrl+Enter saves from anywhere; Escape cancels. Enter or Space on a button presses it. A key a list box handled
+   * (choosing, closing its list) is not the row's. In a split (owner, 2 December 2026) Enter on the row's amount moves to
+   * the first line's Category, and Enter on a line's Out or In to the next line's Category; on the last line it saves
+   * when the lines add up to the row's total (or the line is empty, and is left out, or an amount cannot be read, so the
+   * refusal shows), and otherwise adds a line and moves into it; with no lines at all it adds the first. A held Enter
+   * (a repeat) never saves or adds a line.
    */
   const keys = (e: KeyboardEvent) => {
     e.stopPropagation();
@@ -273,13 +325,33 @@ export function EntryRow({ accountId, accountGroup, accounts, groups, options: a
     if (e.key === 'Escape') { e.preventDefault(); onDone(); return; }
     if (e.key !== 'Enter' || !(e.target instanceof HTMLInputElement)) return;
     e.preventDefault();
-    const boxes = [...(e.currentTarget.parentElement?.querySelectorAll<HTMLInputElement>('tr.editing input:not([type=checkbox])') ?? [])];
-    const at = boxes.indexOf(e.target);
+    const body = e.currentTarget.parentElement;
+    const moveTo = (el: HTMLInputElement | null | undefined) => { if (el) { el.focus(); el.select(); } };
     const amount = e.target === amountRef.current || e.target === inRef.current;
-    if (isSplit ? at === boxes.length - 1 : amount) { void save(); return; }
-    const next = boxes[at + 1];
-    if (next) { next.focus(); next.select(); }
-    else e.currentTarget.parentElement?.querySelector<HTMLButtonElement>('tr.editing .acts button')?.focus();
+    if (!isSplit && amount) { if (!e.repeat) void save(); return; }
+    if (isSplit) {
+      const lineKey = e.target.dataset.lineOut ?? e.target.dataset.lineIn;
+      const first = f.lines[0];
+      if (amount) {
+        if (first) moveTo(body?.querySelector<HTMLInputElement>(lineBox(first.key, 'category')));
+        else if (!e.repeat) addLine();
+        return;
+      }
+      if (lineKey !== undefined) {
+        const at = f.lines.findIndex((l) => String(l.key) === lineKey);
+        const next = f.lines[at + 1];
+        if (next) { moveTo(body?.querySelector<HTMLInputElement>(lineBox(next.key, 'category'))); return; }
+        if (e.repeat) return;
+        const line = f.lines[at];
+        const left = leftToSplit(f, existing);
+        if (left === 0 || left === null || !line || lineIsBlank(line)) void save();
+        else addLine();
+        return;
+      }
+    }
+    const next = nextBoxAfter(e.target);
+    if (next) moveTo(next);
+    else body?.querySelector<HTMLButtonElement>('tr.editing .acts button')?.focus();
   };
   const label = transaction ? `${transaction.payeeName ?? 'transaction'}, ` : 'new transaction, ';
 

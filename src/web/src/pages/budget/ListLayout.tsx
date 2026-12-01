@@ -7,8 +7,10 @@ import { formatMoney } from '../../money';
 import { AllocCell } from './AllocCell';
 import { EmptyCategories } from './EmptyCategories';
 import { GroupTwist, type GroupFolding } from './GroupTwist';
+import { MoveFigure } from './MoveBox';
 import type { Allocate } from './useAllocate';
 import type { BudgetView } from './useBudgetView';
+import type { Mover } from './useMove';
 
 export const PILL = { covered: 'ok', short: 'short', overspent: 'over' } as const;
 
@@ -23,6 +25,7 @@ interface RowProps {
   collapsed: Set<string>;
   onToggle: (id: string) => void;
   allocate: Allocate;
+  mover: Mover;
 }
 
 function FigureCells({ f, view, payCents, allocCell }: { f: Figures; view: BudgetView; payCents: number; allocCell?: ReactNode }) {
@@ -38,7 +41,7 @@ function FigureCells({ f, view, payCents, allocCell }: { f: Figures; view: Budge
   );
 }
 
-function Row({ c, child, view, ctx, payCents, selectedId, onSelect, collapsed, onToggle, allocate }: RowProps) {
+function Row({ c, child, view, ctx, payCents, selectedId, onSelect, collapsed, onToggle, allocate, mover }: RowProps) {
   const open = !collapsed.has(c.id);
   const due = dueText(c);
   const f = c.figures;
@@ -59,11 +62,12 @@ function Row({ c, child, view, ctx, payCents, selectedId, onSelect, collapsed, o
         </td>
         <FigureCells f={f} view={view} payCents={payCents}
           allocCell={<AllocCell category={c} where="row" allocate={allocate} />} />
-        <td className="num"><span className={'pill ' + PILL[f.status]}>{formatMoney(f.availableCents)}</span></td>
+        {/* Clicking Available opens the move box; a parent that only totals its line items keeps a plain figure. */}
+        <td className="num"><MoveFigure category={c} mover={mover} className={'pill ' + PILL[f.status]}>{formatMoney(f.availableCents)}</MoveFigure></td>
       </tr>
       {open && c.items.map((item) => (
         <Row key={item.id} c={item} child view={view} ctx={ctx} payCents={payCents} selectedId={selectedId} onSelect={onSelect}
-          collapsed={collapsed} onToggle={onToggle} allocate={allocate} />
+          collapsed={collapsed} onToggle={onToggle} allocate={allocate} mover={mover} />
       ))}
     </>
   );

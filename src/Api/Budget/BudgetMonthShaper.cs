@@ -171,7 +171,10 @@ public static class BudgetMonthShaper
             earlier.Count == 0 ? null : Spent(earlier[0]).Cents,
             Average(row => row.Allocated),
             Average(Spent),
-            earlier.Count);
+            earlier.Count,
+            // Fund shortfall: the larger of what the need still asks and the overspend, so both are met. On a card
+            // overspend Available is negative too (SPEC 2.4); covering it moves the whole card spend to the payment category.
+            f.AllocatedCents + Math.Max(f.UnderfundedCents, Math.Max(0, -f.AvailableCents)));
     }
 
     private static (NeedView? Need, BillView? Bill) NeedDetails(BudgetComputation c, Guid categoryId)

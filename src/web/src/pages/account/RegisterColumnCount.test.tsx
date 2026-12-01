@@ -70,6 +70,27 @@ describe('every register row has as many columns as the header', () => {
       fireEvent.click(await screen.findByRole('button', { name: /^Edit Starting balance/ }));
       await screen.findByRole('button', { name: 'Unlock and edit' });
       expectEveryRowFits(view.showNote);
+      // A split's lines carry their category in full in the Category column (owner, 2 December 2026); the Payee cell is empty.
+      await waitFor(() => expect(document.querySelector('td[title="Living: Household"]')).toBeTruthy());
+      const lines = [...document.querySelectorAll<HTMLTableRowElement>('.reg tbody tr.split')];
+      expect(lines.map((l) => l.cells[3]?.textContent)).toEqual(['Living: Groceries', 'Living: Household']);
+      for (const l of lines) {
+        expect(l.cells[2]?.textContent).toBe('');
+        expect(l.cells[3]?.title).toBe(l.cells[3]?.textContent);
+      }
+    });
+
+    it(`${name}: a stored split being edited, its boxes under the row's own columns`, async () => {
+      open(view);
+      const parent = (await screen.findByRole('checkbox', { name: /^Select Harvest Lane Grocer, −\$257\.40/ })).closest('tr') as HTMLElement;
+      fireEvent.click(parent);
+      fireEvent.click(parent);
+      await waitFor(() => expect(screen.getAllByRole('combobox', { name: /^Category, line \d+$/ })).toHaveLength(2));
+      expectEveryRowFits(view.showNote);
+      const column = (name: string) => (screen.getByRole(name.startsWith('Category') ? 'combobox' : 'textbox', { name }).closest('td') as HTMLTableCellElement).cellIndex;
+      expect(['Category, line 1', 'Note, line 1', 'Amount out, line 1', 'Amount in, line 2'].map(column)).toEqual([3, 4, 5, 6]);
+      expect((screen.getByRole('combobox', { name: /^Category, Harvest Lane Grocer/ }).closest('td') as HTMLTableCellElement).cellIndex).toBe(3);
+      expect((screen.getByRole('button', { name: 'Add line' }).closest('td') as HTMLTableCellElement).cellIndex).toBe(3);
     });
 
     it(`${name}: the add row, a new split's lines and its closing row`, async () => {

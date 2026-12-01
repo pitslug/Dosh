@@ -51,6 +51,8 @@ const titled = text => (text ? ` title="${esc(text)}"` : '');
 /* The edit row's box under each column, by cell index; a click on the current row opens it with that box's text selected.
    The select box, running total and state open on Payee. */
 const BOX_AT = [null, '#nd', '#np', '#nc', '[data-e="memo"]', '#na', '[data-e="inn"]'];
+/* The same for a split's line (owner, 2 December 2026): its Category, Note, Out and In open on that line's box. */
+const LINE_BOX_AT = [null, null, null, 'cat', 'memo', 'out', 'inn'];
 /* Dates in the Date box: dd/mm/yyyy, or dd/mm for this year, with /, - or . between the parts (the same one throughout).
    A two-digit year is refused, not guessed. A plain text box, with its own calendar (owner, 1 December 2026). */
 const TODAY_ISO = '2026-12-10';
@@ -210,15 +212,17 @@ function entryHtml(e) {
     <td colspan="2">${split ? '' : acts}</td></tr>`;
   if (!split) return h + problem;
   /* A split: its lines beneath it, each with Remove, then a closing row with Add line, what is left to split, and the row's buttons.
-     Every row of the add or edit row is tr.editing, so hiding the running total never hides its buttons or its alert. */
-  h += e.lines.map((l, k) => `<tr class="editing split cur"><td></td><td></td>
-    <td>${inp(`data-l="${k}" data-f="cat" ${LIST}${e.problemLine === k ? ' aria-invalid="true" aria-describedby="entry-problem"' : ''}`, l.cat, 'Category', `Category, line ${k + 1}`)}</td><td></td>
+     Each line's boxes sit under the row's own (owner, 2 December 2026): Category under Category, Note under Note, Out and In under
+     Out and In; the Payee cell is empty. The closing row puts Add line under the lines' Category boxes and what is left to split
+     under Out and In. Every row of the add or edit row is tr.editing, so hiding the running total never hides its buttons or its alert. */
+  h += e.lines.map((l, k) => `<tr class="editing split cur"><td></td><td></td><td></td>
+    <td>${inp(`data-l="${k}" data-f="cat" ${LIST}${e.problemLine === k ? ' aria-invalid="true" aria-describedby="entry-problem"' : ''}`, l.cat, 'Category', `Category, line ${k + 1}`)}</td>
     <td class="hide-s">${inp(`class="ring" data-l="${k}" data-f="memo"`, l.memo, 'Note', `Note, line ${k + 1}`)}</td>
     <td>${inp(`class="ring" data-l="${k}" data-f="out" inputmode="decimal"`, l.out, '0.00', `Amount out, line ${k + 1}`)}</td>
     <td>${inp(`class="ring" data-l="${k}" data-f="inn" inputmode="decimal"`, l.inn, '0.00', `Amount in, line ${k + 1}`)}</td>
     <td colspan="2"><button class="btn ghost" data-remove="${k}" aria-label="Remove line ${k + 1}">Remove</button></td></tr>`).join('');
-  return h + `<tr class="editing split cur"><td></td><td></td><td><button class="btn ghost" data-go="addline">Add line</button></td>
-    <td><small id="still">${stillText(e)}</small></td><td class="hide-s"></td><td></td><td></td><td colspan="2">${acts}</td></tr>` + problem;
+  return h + `<tr class="editing split cur"><td></td><td></td><td></td><td><button class="btn ghost" data-go="addline">Add line</button></td>
+    <td class="hide-s"></td><td colspan="2" class="still"><small id="still">${stillText(e)}</small></td><td colspan="2">${acts}</td></tr>` + problem;
 }
 /* Saving: what the client refuses before the round trip, then what the server would say. */
 function saveEntry() {
@@ -421,8 +425,10 @@ function render() {
     let h = `<tr class="${t.fresh ? 'fresh' : ''}${picked.has(t) ? ' picked' : ''}${i === cur ? ' cur' : ''}" data-row="${i}">
       <td>${pick}</td><td>${numDate(t.d)}</td><td${titled(t.payee)}>${esc(t.payee)}</td><td${needsCat(t) ? '' : titled(fullCat(t.cat))}>${cat}</td><td class="hide-s"${titled(t.memo)}>${memo}</td>
       ${moneyCell(t.amt < 0 ? fmt(-t.amt) : '')}${moneyCell(t.amt > 0 ? fmt(t.amt) : '')}${moneyCell(fmt(bal), 'num hide-s')}<td>${st}</td></tr>`;
-    /* A split's lines always show beneath it: category in the Payee column, its own note and amount, no running total. They act on the parent. */
-    if (t.splits) h += t.splits.map(s => `<tr class="split" data-row="${i}"><td></td><td></td><td${titled(fullCat(s[0]))}>${esc(fullCat(s[0]))}</td><td></td><td class="hide-s"${titled(s[2])}>${esc(s[2] || '')}</td>${moneyCell(s[1] < 0 ? fmt(-s[1]) : '')}${moneyCell(s[1] > 0 ? fmt(s[1]) : '')}<td class="hide-s"></td><td></td></tr>`).join('');
+    /* A split's lines always show beneath it (owner, 2 December 2026): each line's category in full in the Category column, its own
+       note and amount, an empty Payee cell, no running total. They act on the parent; a click on the current split's line opens it
+       on that line's box under the clicked cell. */
+    if (t.splits) h += t.splits.map((s, k) => `<tr class="split" data-row="${i}" data-line="${k}"><td></td><td></td><td></td><td${titled(fullCat(s[0]))}>${esc(fullCat(s[0]))}</td><td class="hide-s"${titled(s[2])}>${esc(s[2] || '')}</td>${moneyCell(s[1] < 0 ? fmt(-s[1]) : '')}${moneyCell(s[1] > 0 ? fmt(s[1]) : '')}<td class="hide-s"></td><td></td></tr>`).join('');
     return h;
   }).join('');
   const addRow = entry && entry.at < 0 ? entryHtml(entry) : '';
@@ -534,9 +540,12 @@ function catSections(line, q) {
     }
     secs.push({ head: g.name, items });
   }
-  if (!line && shapeOf(entry) !== 'transfer-cat' && matches('Split', q)) secs.push({ head: null, items: [{ label: 'Split', text: 'Split' }] });
   return secs;
 }
+/* Split, where a split is allowed (owner, 2 December 2026): a button pinned under the Category list, always in view while it is open,
+   whatever was typed. It is the listbox's last option, so Down past the last answer reaches it and Enter takes it; typing "split"
+   highlights it. Not on a split's lines, a transfer or a starting balance; the Payee list has none. */
+const splitPinned = kind => kind === 'cat' && shapeOf(entry) !== 'transfer-cat';
 function popEl() {
   let p = $('#pop'); if (p) return p;
   p = document.createElement('div'); p.id = 'pop'; p.hidden = true; document.body.appendChild(p);
@@ -567,7 +576,7 @@ function drawPop() {
     el.setAttribute('aria-activedescendant', 'cal-' + isoOf(pop.act)); return placePop();
   }
   const secs = pop.kind === 'payee' ? payeeSections(pop.q) : catSections(pop.kind === 'line', pop.q);
-  pop.opts = []; let h = '';
+  pop.opts = []; pop.pinned = -1; let h = '';
   secs.forEach((s, n) => {
     if (!s.items.length) return;
     h += s.head ? `<div role="group" aria-labelledby="pop-h${n}"><div class="phead" id="pop-h${n}" role="presentation">${esc(s.head)}</div>`
@@ -580,32 +589,42 @@ function drawPop() {
     }
     h += '</div>';
   });
+  /* The answers scroll; a pinned Split sits beneath them, outside the scroll, as the listbox's last option. */
+  let foot = '';
+  if (splitPinned(pop.kind)) {
+    const k = pop.pinned = pop.opts.push({ label: 'Split', text: 'Split', pinned: true }) - 1;
+    foot = `<div class="pfoot" role="presentation"><div class="opt pin" role="option" id="pop-o${k}" data-k="${k}" aria-selected="false"><span>Split</span></div></div>`;
+  }
   p.className = 'pop list'; p.setAttribute('role', 'listbox'); p.setAttribute('aria-label', pop.kind === 'payee' ? 'Payees' : 'Categories');
-  p.innerHTML = h || '<div class="pnote" role="presentation">Nothing matches</div>'; p.hidden = false;
+  p.innerHTML = `<div class="pscroll" role="presentation">${h || '<div class="pnote" role="presentation">Nothing matches</div>'}</div>${foot}`; p.hidden = false;
   placePop();
   /* What was typed highlights an exact match, then one starting with it, then the first answer; otherwise the answer the box holds. */
   setHi(pop.q !== null ? defaultHi(pop.opts, pop.q) : pop.opts.findIndex(o => lc(o.label) === lc(el.value)), true);
 }
 /* Once something is typed: an answer whose words (its label, or its own name as the row shows it) are exactly what was typed,
-   case ignored; then one starting with it; then the first. Add "…" is never an exact or starting match. */
+   case ignored; then one starting with it; then the first that matches. Add "…" is never an exact or starting match, and the
+   pinned Split, shown whatever was typed, counts only when it matches what was typed. */
 function defaultHi(opts, q) {
-  const t = lc(q), words = o => o.add ? [] : [lc(o.label), lc(o.text)];
-  let k = t ? opts.findIndex(o => words(o).includes(t)) : -1; if (k >= 0) return k;
+  const t = lc(q), words = o => o.add ? [] : [lc(o.label), lc(o.text)], fits = o => !o.pinned || matches(o.label, q);
+  /* Split typed whole is the pinned Split, ahead of a category of that own name (still reached by its full name or the arrows). */
+  let k = t ? opts.findIndex(o => o.pinned && lc(o.label) === t) : -1; if (k >= 0) return k;
+  k = t ? opts.findIndex(o => words(o).includes(t)) : -1; if (k >= 0) return k;
   k = t ? opts.findIndex(o => words(o).some(w => w.startsWith(t))) : -1; if (k >= 0) return k;
-  return opts.length ? 0 : -1;
+  return opts.findIndex(fits);
 }
 function setHi(k, opening) {
-  const p = $('#pop'); pop.hi = k;
+  const p = $('#pop'), s = p.querySelector('.pscroll') || p; pop.hi = k;
   p.querySelectorAll('[aria-selected="true"]').forEach(o => o.setAttribute('aria-selected', 'false'));
   const o = k >= 0 ? $('#pop-o' + k) : null;
   if (!o) { pop.el.removeAttribute('aria-activedescendant'); return; }
   o.setAttribute('aria-selected', 'true'); pop.el.setAttribute('aria-activedescendant', o.id);
+  if (!s.contains(o)) return;   /* the pinned Split is always in view */
   /* In view, with its section heading when it is the first under one. */
   const head = o.previousElementSibling && o.previousElementSibling.matches('.phead, .psub') ? o.previousElementSibling : null;
   const top = (head || o).offsetTop, bottom = o.offsetTop + o.offsetHeight;
-  if (opening) p.scrollTop = Math.max(0, top - (p.clientHeight - o.offsetHeight) / 2);
-  else if (top < p.scrollTop) p.scrollTop = top;
-  else if (bottom > p.scrollTop + p.clientHeight) p.scrollTop = bottom - p.clientHeight;
+  if (opening) s.scrollTop = Math.max(0, top - (s.clientHeight - o.offsetHeight) / 2);
+  else if (top < s.scrollTop) s.scrollTop = top;
+  else if (bottom > s.scrollTop + s.clientHeight) s.scrollTop = bottom - s.clientHeight;
 }
 /* Under the box, the box's width or wider; above it when there is more room there. */
 function placePop() {
@@ -663,14 +682,15 @@ function choosePayee(o) {
 }
 function chooseCat(o) {
   const line = pop.kind === 'line' ? +pop.el.dataset.l : null; closePop();
-  if (line !== null) { entry.lines[line].cat = o.label; focusAfter = `[data-l="${line}"][data-f="memo"]`; selectAfter = true; return render(); }
+  /* Choosing moves on as Enter does: to the box after this one as drawn (Note, or Out while notes are hidden). */
+  if (line !== null) { entry.lines[line].cat = o.label; render(); return advance($(`[data-l="${line}"][data-f="cat"]`)); }
   /* Accepting the suggestion as it stands leaves it a suggestion; any other answer is the person's own choice. */
   if (o.label !== entry.sugCat && o.label !== entry.autoCat) entry.chosen = true;
   if (o.label !== entry.autoCat) entry.autoCat = null;
   entry.cat = o.label; if (LEAF_CATS.includes(o.label)) entry.lastCat = o.label;
   const split = isSplitText(o.label);
   if (split && !entry.lines.length) entry.lines = [blankLine(entry.lastCat), blankLine()];
-  focusAfter = split ? '[data-l="0"][data-f="cat"]' : '[data-e="memo"]'; selectAfter = true; render();
+  if (split) { focusAfter = '[data-l="0"][data-f="cat"]'; selectAfter = true; render(); } else { render(); advance($('#nc')); }
 }
 /* Keys on a box whose list or calendar is open. true: handled. */
 function popKey(e) {
@@ -692,8 +712,8 @@ function popKey(e) {
   if (e.key === 'Tab') { if (!e.shiftKey && pop.q !== null && pop.hi >= 0) { e.preventDefault(); choose(pop.opts[pop.hi]); return true; } closePop(); return false; }
   return false;
 }
-/* The edit row's boxes in order: Date, Payee, Category, Note, Out, In, then a split's lines. */
-const entryBoxes = () => [...document.querySelectorAll('.reg tr.editing input[type=text]')];
+/* The edit row's boxes in order: Date, Payee, Category, Note, Out, In, then a split's lines; Note is left out while notes are hidden. */
+const entryBoxes = () => [...document.querySelectorAll('.reg tr.editing input[type=text]')].filter(el => el.getClientRects().length);
 function advance(from) { const b = entryBoxes(), to = b[b.indexOf(from) + 1]; if (to) { to.focus(); to.select(); } else $('[data-go="save"]').focus(); }
 /* Keys on the edit row. Enter or Tab moves on (Tab is the browser's own); Enter in Out or In saves, as does Enter in a split's last
    box; Ctrl+Enter saves from anywhere. In Date, + and - step a day and Down opens the calendar. true: handled. */
@@ -711,9 +731,19 @@ function entryKey(e) {
   if (e.key === 'ArrowDown' && !pop && listKind(t)) { e.preventDefault(); openPop(listKind(t), t); return true; }
   if (e.key !== 'Enter') return false;
   e.preventDefault();
-  const b = entryBoxes(), amount = t.dataset.e === 'out' || t.dataset.e === 'inn';
-  if (shapeOf(entry) === 'split' ? t === b[b.length - 1] : amount) { focusAfter = focusKey(t); saveEntry(); render(); }
-  else advance(t);
+  const amount = t.dataset.e === 'out' || t.dataset.e === 'inn', lineAmount = t.dataset.f === 'out' || t.dataset.f === 'inn';
+  if (shapeOf(entry) !== 'split') { if (amount) { focusAfter = focusKey(t); saveEntry(); render(); } else advance(t); return true; }
+  /* In a split (owner, 2 December 2026): Enter on the row's amount goes to the first line's Category; Enter on a line's amount goes
+     to the next line's Category. On the last line it saves when the lines add up to the row's total (or the line is empty, which
+     is left out), and otherwise adds a line and moves into it. */
+  /* A split with no lines adds the first (they do not add up yet); a held Enter never adds or saves. */
+  if (amount) { const c = $('[data-l="0"][data-f="cat"]'); if (c) { c.focus(); c.select(); } else if (!e.repeat) { entry.lines.push(blankLine()); focusAfter = '[data-l="0"][data-f="cat"]'; render(); } return true; }
+  if (!lineAmount) { advance(t); return true; }
+  const k = +t.dataset.l, next = $(`[data-l="${k + 1}"][data-f="cat"]`);
+  if (next) { next.focus(); next.select(); return true; }
+  if (e.repeat) return true;
+  if (stillText(entry) === 'All split' || lineBlank(entry.lines[k]) || stillText(entry) === 'Check the amounts') { focusAfter = focusKey(t); saveEntry(); render(); return true; }
+  entry.lines.push(blankLine()); focusAfter = `[data-l="${k + 1}"][data-f="cat"]`; render();
   return true;
 }
 /* A focused box opens its list or calendar; a box drawn again (the row changed shape while typing) keeps what was typed. */
@@ -737,6 +767,7 @@ const targetsFor = i => picked.has(TXNS[i]) ? [...picked] : [TXNS[i]];
 function ctxItems() {
   const ts = ctx.list, one = ts.length === 1, open = ts.filter(t => t.state !== 'r'), items = [];
   items.push({ go: 'edit', label: 'Edit', key: 'E', off: one ? '' : 'Edit one transaction at a time' });
+  items.push({ go: 'split', label: 'Split', key: 'S', off: splitOff(ts) });
   if (ts.some(t => t.fresh)) items.push({ go: 'approve', label: 'Approve', key: 'A', off: ts.some(t => t.fresh && t.cat) ? '' : 'Choose a category first' });
   const toClear = open.some(t => t.state === 'u'), toUnclear = open.some(t => t.state === 'c');
   /* C does what the register's C key does for these rows: cleared while any is left to clear, else not cleared. */
@@ -746,6 +777,22 @@ function ctxItems() {
   items.push({ sep: true });
   items.push({ go: 'delete', label: 'Delete', key: 'Delete', off: open.length ? '' : LOCKED });
   return items;
+}
+/* Why Split cannot act on these rows, or '' (owner, 2 December 2026): one row only, not reconciled, not a transfer or payment, not
+   already a split (Edit is the way in there). */
+function splitOff(ts) {
+  const t = ts[0];
+  return ts.length !== 1 ? 'Split one transaction at a time' : t.state === 'r' ? LOCKED : t.transfer ? 'A transfer cannot be split.'
+    : t.splits ? 'Already split. Use Edit to change its lines.' : '';
+}
+/* Split from the row menu (S there): the row opens already a split, its category (if it has one) on the first line with the whole amount,
+   a second line empty, and the focus in the second line's Category box with its list open. */
+function openSplit(i) {
+  const t = TXNS[i]; if (!t || splitOff([t])) return toast(splitOff([t]));
+  entry = editEntry(i); cur = i;
+  entry.lines = [{ ...blankLine(entry.lastCat), out: entry.out, inn: entry.inn }, blankLine()];
+  entry.cat = 'Split'; entry.chosen = true; entry.autoCat = null; entry.sugCat = null;
+  focusAfter = '[data-l="1"][data-f="cat"]'; selectAfter = true;
 }
 function drawCtx() {
   let m = $('#ctx');
@@ -772,6 +819,7 @@ function ctxGo(b) {
   if (b.getAttribute('aria-disabled')) return toast(b.title);
   const go = b.dataset.ctx, list = ctx.list, i = TXNS.indexOf(list[0]); closeCtx(false);
   if (go === 'edit') openEdit(i);
+  else if (go === 'split') openSplit(i);
   else if (go === 'approve') approve(list);
   else if (go === 'clear' || go === 'unclear') { if (list.length === 1) toggle(i); else bulk(go, list); }
   else if (go === 'dup') duplicate(i);
@@ -852,7 +900,10 @@ document.addEventListener('click', e => {
   if (e.target.closest('select,[data-view]')) return;
   /* Click a row to make it the current row; click the current row again to edit it, with the box under the clicked cell ready
      to type in (owner, 1 December 2026). Its box, tick and category chooser never count as either click. A double click is those two clicks. */
-  if (r) { const i = +r.dataset.row, td = e.target.closest('td'); if (!p && !ap && !s && i === cur && !entry) openEdit(i, td ? BOX_AT[td.cellIndex] : null); else cur = i; }
+  /* On a split's line, the box is that line's (Category, Note, Out, In); its other cells open on Payee. */
+  if (r) { const i = +r.dataset.row, td = e.target.closest('td'), line = r.dataset.line;
+    const box = !td ? null : line === undefined ? BOX_AT[td.cellIndex] : LINE_BOX_AT[td.cellIndex] ? `[data-l="${line}"][data-f="${LINE_BOX_AT[td.cellIndex]}"]` : null;
+    if (!p && !ap && !s && i === cur && !entry) openEdit(i, box); else cur = i; }
   if (p) pick(+p.dataset.pick, e.shiftKey);
   else if (ap) approve([TXNS[+ap.dataset.approve]]);
   else if (s) toggle(+s.dataset.st);

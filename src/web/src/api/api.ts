@@ -5,7 +5,7 @@
 import type {
   Account, AuthConfig, Budget, BudgetMonth, BulkRequest, BulkResult, CategoryGroup, CategoryGroupRequest, CategoryGroupSummary,
   CategorySummary, CategoryTransaction, CreateAccountRequest, CreateCategoryRequest, CreateTransactionRequest,
-  CreateUserRequest, DeleteResult, FundUnderfundedResult, UndoResult, Id, IngestRequest, IngestResult, IsoMonth, LoginRequest, Me, Mode, NeedRequest,
+  CreateUserRequest, DeleteResult, FundUnderfundedResult, MoveRequest, UndoResult, Id, IngestRequest, IngestResult, IsoMonth, LoginRequest, Me, Mode, NeedRequest,
   Payee, PayeeDetail, UpdatePayeeRequest, ProviderTest, ReconcileRequest, SchedulePreview, SchedulePreviewRequest, SignInSettings, SignInSettingsUpdate, ReconcileResult, Register, RegisterQuery, Runway, Scale, ScheduledItem, ScheduledItemRequest,
   Settings, SetupRequest, Transaction, UpdateAccountRequest, UpdateCategoryRequest, UpdateTransactionRequest,
   UpdateUserRequest, UserSummary, Valuation, ValuationRequest,
@@ -128,6 +128,8 @@ export interface BudgetApi {
   // 4.6 Budget
   getBudget(month: IsoMonth, scale: Scale, mode: Mode): Promise<BudgetMonth>;
   setAllocation(month: IsoMonth, categoryId: Id, allocatedCents: number, scale?: Scale, mode?: Mode): Promise<BudgetMonth>;
+  /** Moves money between two categories, or one and Unallocated, in the month named: one undo step. Never refused for want of money. */
+  moveMoney(month: IsoMonth, body: MoveRequest, scale?: Scale, mode?: Mode): Promise<BudgetMonth>;
   fundUnderfunded(month: IsoMonth, categoryIds?: Id[], scale?: Scale, mode?: Mode): Promise<FundUnderfundedResult>;
   getRunway(month: IsoMonth, scale: Scale): Promise<Runway>;
 

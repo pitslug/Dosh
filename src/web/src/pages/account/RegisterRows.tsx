@@ -4,7 +4,7 @@ import { STATE_TEXT, UNDO_TEXT } from '../../labels';
 import { isMac, modKeyName } from '../../register/undo';
 import { formatMoney } from '../../money';
 import { numericDate } from '../../dates';
-import { categoryText, fieldAtColumn, payeeText, type CategoryNameOf, type EntryField } from '../../register/logic';
+import { categoryText, fieldAtColumn, lineFieldAtColumn, payeeText, type CategoryNameOf, type EntryFocus } from '../../register/logic';
 import { PadlockIcon } from '../../ui/icons';
 import type { CategoryOption } from './categoryOptions';
 
@@ -16,9 +16,15 @@ const inCell = (cents: number) => moneyCell(cents > 0 ? formatMoney(cents) : '')
 const titled = (text: string) => text || undefined;
 
 /** The edit row's box under the clicked cell, or null for a cell with none (owner, 1 December 2026). */
-const clickedField = (e: MouseEvent): EntryField | null => {
+const clickedField = (e: MouseEvent): EntryFocus | null => {
   const cell = (e.target as Element).closest('td');
   return cell ? fieldAtColumn(cell.cellIndex) : null;
+};
+/** The same on a split's line (owner, 2 December 2026): that line's Category, Note, Out or In; its other cells have none. */
+const clickedLineField = (e: MouseEvent, line: number): EntryFocus | null => {
+  const cell = (e.target as Element).closest('td');
+  const field = cell ? lineFieldAtColumn(cell.cellIndex) : null;
+  return field ? { line, field } : null;
 };
 
 /**
@@ -36,7 +42,7 @@ const approvalHint = (t: Transaction) => (t.needsCategory ? 'From the bank. Choo
  */
 export function TransactionRow({ t, current, picked, accountName, accountGroup, categories, nameOf, onRow, onRowClick, onPick, onTick, onCategory, onEdit, onMenu }: {
   t: Transaction; current: boolean; picked: boolean; accountName: (id: string) => string | undefined; accountGroup: (id: string) => Account['group'] | undefined;
-  categories: CategoryOption[]; nameOf: CategoryNameOf; onRow: () => void; onRowClick: (field: EntryField | null) => void; onPick: (shift: boolean) => void; onTick: () => void; onCategory: (value: string, label: string) => void;
+  categories: CategoryOption[]; nameOf: CategoryNameOf; onRow: () => void; onRowClick: (field: EntryFocus | null) => void; onPick: (shift: boolean) => void; onTick: () => void; onCategory: (value: string, label: string) => void;
   onEdit: () => void; onMenu: (e: MouseEvent) => void;
 }) {
   const payee = payeeText(t, accountName, accountGroup);
@@ -82,12 +88,14 @@ export function TransactionRow({ t, current, picked, accountName, accountGroup, 
           {hint && <span id={hintId} hidden>{hint}</span>}
         </td>
       </tr>
-      {/* A split's lines always show beneath it. They have no box or tick: selecting, ticking and editing act on the parent. */}
-      {t.splits.map((s) => {
+      {/* A split's lines always show beneath it, each line's category in full in the Category column and its Payee cell
+          empty (owner, 2 December 2026). They have no box or tick: selecting, ticking and editing act on the parent, and a
+          click on the current split's line opens it on that line's box under the clicked cell. */}
+      {t.splits.map((s, i) => {
         const name = (s.categoryId ? nameOf(s.categoryId) : undefined) ?? s.categoryName ?? 'No category';
         return (
-        <tr key={s.id} className="split" onClick={click} onContextMenu={onMenu}>
-          <td></td><td></td><td title={name}>{name}</td><td></td><td className="hide-s" title={titled(s.memo)}>{s.memo}</td>
+        <tr key={s.id} className="split" onClick={(e) => onRowClick(clickedLineField(e, i))} onContextMenu={onMenu}>
+          <td></td><td></td><td></td><td title={name}>{name}</td><td className="hide-s" title={titled(s.memo)}>{s.memo}</td>
           {outCell(s.amountCents)}
           {inCell(s.amountCents)}
           <td className="hide-s"></td><td></td>

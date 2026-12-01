@@ -8,7 +8,7 @@ import type { Allocate } from './useAllocate';
 const groceries = { id: 'groceries', name: 'Groceries', items: [], figures: { allocatedCents: 160000 } } as unknown as BudgetCategory;
 const allocate = (editing: string | null): Allocate => ({
   target: { budgetId: 'b-home', month: '2026-12', scale: 'month', mode: 'now' },
-  editing, setEditing: vi.fn(), commit: vi.fn(), setTo: vi.fn(),
+  editing, setEditing: vi.fn(), commit: vi.fn(), setTo: vi.fn(), mayAllocate: () => true,
 });
 
 afterEach(cleanup);

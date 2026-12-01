@@ -11,7 +11,7 @@ import { useUndoControls } from '../../shell/useUndoControls';
 import { entryOptions } from '../../register/entry';
 import { columnStyle } from '../../register/columns';
 import { categoryNames } from '../../register/lists';
-import { isTodo, matchesSearch, payeeText, rangeBetween, type EntryField } from '../../register/logic';
+import { isTodo, matchesSearch, payeeText, rangeBetween, type EntryFocus } from '../../register/logic';
 import { keys, useAccounts, useCategories, useRegister } from '../../queries';
 import { accountPath } from '../../budgets/paths';
 import { useBudgetId } from '../../budgets/scope';
@@ -91,8 +91,11 @@ function Register({ account, accounts }: { account: Account; accounts: Account[]
   const [onlyTodo, setOnlyTodo] = useState(params.get('todo') === '1');
   const [adding, setAdding] = useState(false);
   const [editing, setEditing] = useState<string | null>(null);
-  // The box the edit row opens with ready to type in: the clicked cell's, or Payee (null) from the keyboard or the Edit control.
-  const [editField, setEditField] = useState<EntryField | null>(null);
+  // The box the edit row opens with ready to type in: the clicked cell's (a split's line's included), or Payee (null) from
+  // the keyboard or the Edit control.
+  const [editField, setEditField] = useState<EntryFocus | null>(null);
+  // The edit row opens already turned into a split (the row menu's Split).
+  const [editSplit, setEditSplit] = useState(false);
   const [unlocking, setUnlocking] = useState<string | null>(null);
   const [filterOpen, setFilterOpen] = useState(false);
   const [rec, setRec] = useState<ReconcileStep | null>(null);
@@ -136,10 +139,14 @@ function Register({ account, accounts }: { account: Account; accounts: Account[]
     setLastPick(id);
   }
 
-  /** Editing a reconciled row asks first; anything else opens straight away, with `field`'s box (or Payee) ready to type in. */
-  function edit(t: Transaction, field: EntryField | null = null) {
+  /**
+   * Editing a reconciled row asks first; anything else opens straight away, with `field`'s box (or Payee) ready to type in.
+   * `split`: it opens already a split (the row menu's Split, which a reconciled row does not offer).
+   */
+  function edit(t: Transaction, field: EntryFocus | null = null, split = false) {
     setAdding(false);
     setEditField(field);
+    setEditSplit(split);
     if (t.state === 'reconciled') { setEditing(null); setUnlocking(t.id); }
     else { setUnlocking(null); setEditing(t.id); }
   }
@@ -152,7 +159,7 @@ function Register({ account, accounts }: { account: Account; accounts: Account[]
    * A click on a row: the first makes it current, a click on the current row opens it, as E does, with the box under
    * the clicked cell ready to type in (owner, 1 December 2026).
    */
-  function rowClick(t: Transaction, field: EntryField | null) {
+  function rowClick(t: Transaction, field: EntryFocus | null) {
     if (clickedCur.current === t.id) edit(t, field);
     else select(t.id);
   }
@@ -228,6 +235,7 @@ function Register({ account, accounts }: { account: Account; accounts: Account[]
     const one = list[0];
     if (!one) return;
     if (go === 'edit') edit(one);
+    else if (go === 'split') edit(one, null, true);
     else if (go === 'approve') actions.approve(list);
     else if (go === 'clear' || go === 'unclear') {
       if (list.length === 1) actions.toggle(one);
@@ -364,7 +372,7 @@ function Register({ account, accounts }: { account: Account; accounts: Account[]
               )}
               {rows.map((t) => editing === t.id ? (
                 <EntryRow key={t.id} accountId={account.id} accountGroup={account.group} accounts={accounts} groups={categoryGroups} options={options} actions={actions} transaction={t} showNote={view.showNote}
-                  focusField={editField} onDone={() => { setEditing(null); setCur(t.id); }} />
+                  focusField={editField} startSplit={editSplit} onDone={() => { setEditing(null); setCur(t.id); }} />
               ) : (
                 <RowWithUnlock key={t.id} unlocking={unlocking === t.id} onUnlock={() => void unlockAndEdit(t)} onKeep={() => setUnlocking(null)} showNote={view.showNote}>
                   <TransactionRow t={t} current={cur === t.id} picked={picked.has(t.id)} accountName={accountName} accountGroup={accountGroup} categories={categories} nameOf={nameOf}

@@ -15,6 +15,20 @@ export function tickCheck(t: Transaction): TickCheck {
   return 'ok';
 }
 
+/**
+ * Why the row menu's Split cannot act on these rows, or '' (owner, 2 December 2026): one row at a time, never a reconciled
+ * row, a transfer or payment, a starting balance, or a row that is already a split (Edit is the way in there).
+ */
+export function splitOff(list: Transaction[]): string {
+  const t = list[0];
+  if (list.length !== 1 || !t) return 'Split one transaction at a time';
+  if (t.state === 'reconciled') return 'Reconciled. Unlock it first.';
+  if (t.transferAccountId) return 'A transfer cannot be split.';
+  if (t.isStartingBalance) return 'A starting balance cannot be split.';
+  if (t.splits.length) return 'Already split. Use Edit to change its lines.';
+  return '';
+}
+
 /** Ids from `anchor` to `target` inclusive in display order, for shift-click selection. */
 export function rangeBetween(ids: string[], anchor: string, target: string): string[] {
   const a = ids.indexOf(anchor), b = ids.indexOf(target);
@@ -73,6 +87,20 @@ const FIELD_AT: readonly (EntryField | null)[] = [null, 'date', 'payee', 'catego
  * type in (owner, 1 December 2026).
  */
 export const fieldAtColumn = (index: number): EntryField | null => FIELD_AT[index] ?? null;
+
+/** A box on one of a split's lines in the add or edit row. */
+export type LineField = 'category' | 'memo' | 'out' | 'in';
+
+/** A box to open the edit row on: one of the row's own, or one on a split's line (`line`, its index). */
+export type EntryFocus = EntryField | { line: number; field: LineField };
+
+const LINE_FIELD_AT: readonly (LineField | null)[] = [null, null, null, 'category', 'memo', 'out', 'in'];
+
+/**
+ * The box under a register column on a split's line, or null where a line has none: a line's boxes sit under the row's
+ * own Category, Note, Out and In (owner, 2 December 2026). A click on a line of the current split opens it there.
+ */
+export const lineFieldAtColumn = (index: number): LineField | null => LINE_FIELD_AT[index] ?? null;
 
 export function matchesSearch(t: Transaction, query: string, accountName: (id: string) => string | undefined, groupOf?: GroupOf, nameOf?: CategoryNameOf): boolean {
   if (!query) return true;

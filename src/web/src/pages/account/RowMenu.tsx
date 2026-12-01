@@ -1,15 +1,17 @@
 import { useEffect, useLayoutEffect, useRef, type KeyboardEvent } from 'react';
 import { createPortal } from 'react-dom';
 import type { Transaction } from '../../api/types';
+import { splitOff } from '../../register/logic';
 import { useCloseOnScroll } from './floating';
 
-export type MenuAction = 'edit' | 'approve' | 'clear' | 'unclear' | 'duplicate' | 'delete';
+export type MenuAction = 'edit' | 'split' | 'approve' | 'clear' | 'unclear' | 'duplicate' | 'delete';
 interface MenuItem { go: MenuAction; label: string; key: string; off: string }
 
 const LOCKED = 'Reconciled. Unlock it first.';
 
 /**
- * What the menu offers for these rows (mockups/register.html): Edit and Duplicate for one row only; Approve while one waits
+ * What the menu offers for these rows (mockups/register.html): Edit and Duplicate for one row only; Split as `splitOff`
+ * allows; Approve while one waits
  * for approval; Mark cleared and Mark not cleared as their states allow, both when they differ; Delete unless every row
  * is reconciled. A choice that cannot act says why (`off`). Whether a waiting row can be approved is the server's to say.
  */
@@ -17,6 +19,7 @@ function menuItems(list: Transaction[]): MenuItem[] {
   const one = list.length === 1;
   const open = list.filter((t) => t.state !== 'reconciled');
   const items: MenuItem[] = [{ go: 'edit', label: 'Edit', key: 'E', off: one ? '' : 'Edit one transaction at a time' }];
+  items.push({ go: 'split', label: 'Split', key: 'S', off: splitOff(list) });
   if (list.some((t) => t.needsApproval)) items.push({ go: 'approve', label: 'Approve', key: 'A', off: '' });
   const toClear = open.some((t) => t.state === 'uncleared'), toUnclear = open.some((t) => t.state === 'cleared');
   // C does what the register's C key does for these rows: marks them cleared while any is left to clear, else not cleared.

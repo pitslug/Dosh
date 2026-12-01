@@ -67,9 +67,11 @@ describe('the row menu', () => {
     const shown = fireEvent.contextMenu(fuel.cells[2] as HTMLElement, { clientX: 200, clientY: 300 });
     expect(shown).toBe(false);
     expect(menu().getAttribute('aria-label')).toBe('Actions for Coastline Fuel, $94.15');
-    expect(items()).toEqual(['Edit', 'Mark not cleared', 'Duplicate', 'Delete']);
+    expect(items()).toEqual(['Edit', 'Split', 'Mark not cleared', 'Duplicate', 'Delete']);
     expect(fuel.className).toContain('cur');
     expect(document.activeElement?.textContent).toContain('Edit');
+    key('ArrowDown');
+    expect(document.activeElement?.textContent).toContain('Split');
     key('ArrowDown');
     expect(document.activeElement?.textContent).toContain('Mark not cleared');
     key('End');
@@ -83,7 +85,7 @@ describe('the row menu', () => {
   it('offers Approve on a row waiting for approval, and A approves it with an undo step', async () => {
     open();
     fireEvent.contextMenu((await rowOf(/^Select Evergas/)).cells[2] as HTMLElement);
-    expect(items()).toEqual(['Edit', 'Approve', 'Mark cleared', 'Duplicate', 'Delete']);
+    expect(items()).toEqual(['Edit', 'Split', 'Approve', 'Mark cleared', 'Duplicate', 'Delete']);
     key('a');
     await waitFor(() => expect(writes).toHaveLength(1));
     expect(writes[0]).toMatchObject({ method: 'bulkTransactions', args: [{ action: 'clear', ids: [expect.any(String)] }] });
@@ -97,7 +99,7 @@ describe('the row menu', () => {
     fireEvent.click(await screen.findByRole('checkbox', { name: /^Select Corner Fruit Shop/ }));
     fireEvent.contextMenu((await rowOf(/^Select Corner Fruit Shop/)).cells[3] as HTMLElement);
     expect(menu().textContent).toContain('2 selected');
-    expect(items()).toEqual(['Edit (off)', 'Mark cleared', 'Mark not cleared', 'Duplicate (off)', 'Delete']);
+    expect(items()).toEqual(['Edit (off)', 'Split (off)', 'Mark cleared', 'Mark not cleared', 'Duplicate (off)', 'Delete']);
     fireEvent.click(within(menu()).getByRole('menuitem', { name: /Mark cleared/ }));
     await waitFor(() => expect(writes).toHaveLength(1));
     expect(writes[0]).toMatchObject({ method: 'bulkTransactions', args: [{ action: 'clear' }] });
@@ -107,7 +109,7 @@ describe('the row menu', () => {
   it('on a reconciled row leads Edit to the unlock prompt and offers no state change or Delete', async () => {
     open();
     fireEvent.contextMenu((await rowOf(/^Select Harvest Lane Grocer, −\$184\.20/)).cells[2] as HTMLElement);
-    expect(items()).toEqual(['Edit', 'Mark not cleared (off)', 'Duplicate', 'Delete (off)']);
+    expect(items()).toEqual(['Edit', 'Split (off)', 'Mark not cleared (off)', 'Duplicate', 'Delete (off)']);
     fireEvent.click(within(menu()).getByRole('menuitem', { name: /Delete/ }));
     expect(writes).toHaveLength(0);
     fireEvent.contextMenu((await rowOf(/^Select Harvest Lane Grocer, −\$184\.20/)).cells[2] as HTMLElement);

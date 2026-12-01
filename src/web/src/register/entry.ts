@@ -314,7 +314,8 @@ const missingTransferCategory = (t: TransferTarget) => `Choose a category for th
  */
 export interface RowContext { payees?: PayeeOption[]; payeeMustExist?: boolean; today?: Date }
 
-const lineIsBlank = (l: LineForm): boolean => !l.category.trim() && !l.memo.trim() && !l.out.trim() && !l.in.trim();
+/** A line with nothing typed in it, which is left out when the row is read. */
+export const lineIsBlank = (l: LineForm): boolean => !l.category.trim() && !l.memo.trim() && !l.out.trim() && !l.in.trim();
 
 /**
  * A split's lines, in the order shown; a line with nothing typed in it is left out. Only what cannot become a
