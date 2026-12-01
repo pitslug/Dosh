@@ -10,6 +10,7 @@ import type {
 import { fixtureYnabImport } from './ynabImport';
 import { orderRegister } from '../../register/logic';
 import { addDays, countWeekday, parseIso, shortDate, startOfWeek, toIso } from '../../dates';
+import { formatMoney } from '../../money';
 import {
   emptySeed, FIXTURE_FUNDED_WEEKS, FIXTURE_MONTH, FIXTURE_TODAY, FIXTURE_WEEKS_IN_MONTH, householdSeed, trialSeed,
   type BudgetSeed, type SeedCategory, type SeedGroup, type SeedLeaf, type SeedTransaction,
