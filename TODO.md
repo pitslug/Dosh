@@ -112,3 +112,9 @@ Open items found during the build that were not fixed in the slice that found th
 - A need due on the 1st of a month is asked for only in that same month (its cycle begins the month after the previous date), so the money has to be assigned on the first day. Decide whether a need due in the first days of a month should be asked for in the month before. **owner**
 - The move box opens from the List row's and the category panel's Available, not from a Board tile: a tile is itself a button that selects its category, so its Available cannot be another. On a phone (Board only) moves start from the panel. `src/web/src/pages/budget/BoardLayout.tsx`.
 - The web fixtures keep one month of allocations, so a move (like a typed allocation) in any month but December 2026 changes nothing there; past-month moves are tested on the server and were tried against the real API. `src/web/src/api/fixtures/index.ts`.
+
+## Left after the split and move batch (2 December 2026)
+- **owner decision, 2 December 2026**: phone width gets its own interface later. Do not patch the register's or budget page's phone-width rough edges one by one, and do not raise them as review findings.
+- The move box re-derives Move or Cover each render, so a background change taking Available across zero while the box is open turns a typed "20 to Fuel" into "Cover: 20 from Fuel". Pin the direction when the box opens, or close on a sign change (`src/web/src/pages/budget/MoveBox.tsx`).
+- The allocation PUT's over-the-limit refusal says "amountCents is beyond..." though its field is `allocatedCents` (`BudgetService.BeyondLargest`); SPEC documents the same words.
+- The register's editing tips say "Enter on an amount saves"; inside a split Enter moves down the lines until they add up.
