@@ -3,6 +3,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 import { MemoryRouter } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import type { Api, BudgetApi } from '../../api/api';
+import { MISSING_CATEGORY } from '../../register/entry';
 
 // A transfer is chosen in the Payee box (owner, 1 December 2026; mockups/register.html). The whole app against the
 // invented server, fresh for each test. Writes are recorded with the budget they went to.
@@ -455,7 +456,8 @@ describe('the Category box beside a stored transfer', () => {
     await expectEmptyAndRequired('bills', /^Edit Payment to Home loan, −\$400\.00$/, 'Choose a category for this repayment.');
   });
 
-  it('is empty and required on the cash register of an imported transfer to a tracking account with no category', async () => {
+  // Tracking accounts have no register in the web client, so the tracking leg is checked only in entry.test.ts.
+  it('is empty and required on the cash register of an imported transfer to a tracking account with no category (the tracking leg has no register)', async () => {
     imported();
     await expectEmptyAndRequired('bills', /^Edit Transfer to Super, Alex, −\$300\.00$/, 'Choose a category for this transfer.');
   });
@@ -497,5 +499,92 @@ describe('the Category box beside a stored transfer', () => {
     type(categoryBox() as HTMLElement, 'Groceries');
     type(payee, 'Payment: Home loan');
     expect((categoryBox() as HTMLInputElement).value).toBe('Groceries');
+  });
+
+  it('takes an untouched fill away when Payee is overtyped with a new payee, and a remembered payee still fills its own', async () => {
+    const { payee, category, out } = await startAdding();
+    type(payee, 'Payment: Home loan');
+    expect((category as HTMLInputElement).value).toBe('Home loan repayment');
+    type(payee, 'Hardware store');
+    expect((categoryBox() as HTMLInputElement).value).toBe('');
+
+    type(payee, 'Corner');
+    await waitFor(() => expect(listOf(payee)).toContain('Corner Fruit Shop'));
+    type(payee, 'Corner Fruit Shop');
+    await waitFor(() => expect((categoryBox() as HTMLInputElement).value).toBe('Groceries'));
+    type(payee, 'Corner Fruit Shop Deli');
+    expect((categoryBox() as HTMLInputElement).value).toBe('');
+    type(out, '12');
+    save();
+    expect((await screen.findByRole('alert')).textContent).toBe(MISSING_CATEGORY);
+    expect(writes).toHaveLength(0);
+  });
+});
+
+describe('a stored row on a hidden category', () => {
+  /** A loan that is paid from Everyday, brought back to zero and closed, so its payment category is hidden. */
+  async function closedLoan() {
+    const b = budget();
+    const loan = await b.createAccount({ name: 'Car loan', group: 'loan', openingCents: 0, asAt: '2026-12-01' });
+    if (!loan.paymentCategoryId) throw new Error('no payment category');
+    await b.createTransaction({ accountId: 'everyday', date: '2026-12-05', amountCents: -50000, transferAccountId: loan.id, categoryId: loan.paymentCategoryId });
+    await b.createTransaction({ accountId: loan.id, date: '2026-12-06', amountCents: -50000, payeeName: 'Written off' });
+    await b.closeAccount(loan.id);
+    return loan.id;
+  }
+  async function noteOnly(account: string, row: RegExp, shows: string) {
+    open(account);
+    fireEvent.click(await screen.findByRole('button', { name: row }));
+    const category = await screen.findByRole('combobox', { name: /^Category, / });
+    expect((category as HTMLInputElement).value).toBe(shows);
+    expect(listOf(category)).toContain(shows);
+    type(screen.getByRole('textbox', { name: /^Note, / }), 'tidy up');
+    save();
+    await waitFor(() => expect(writes).toHaveLength(1));
+    expect(at(writes, 0).args[1]).toEqual({ memo: 'tidy up' });
+    writes = [];
+    cleanup();
+  }
+
+  it('opens a plain row showing its hidden category, and saves a note alone', async () => {
+    await budget().updateCategory('groceries', { isHidden: true });
+    await noteOnly('everyday', /^Edit Corner Fruit Shop, −\$34\.60$/, 'Groceries (hidden)');
+  });
+
+  it('opens a payment to a closed loan showing its hidden payment category, from the cash register and from the loan\'s', async () => {
+    const loan = await closedLoan();
+    await noteOnly('everyday', /^Edit Payment to Car loan, −\$500\.00$/, 'Car loan (hidden)');
+    await noteOnly(loan, /^Edit Payment from Everyday, \$500\.00$/, 'Car loan (hidden)');
+  });
+
+  it('is not offered on a new row', async () => {
+    await budget().updateCategory('groceries', { isHidden: true });
+    open('everyday');
+    fireEvent.click(await screen.findByRole('button', { name: 'Add transaction' }));
+    const box = await screen.findByRole('combobox', { name: /^Category, new transaction/ });
+    await waitFor(() => expect(listOf(box)).toContain('Home loan repayment'));
+    expect(listOf(box).filter((o) => o.toLowerCase().startsWith('groceries'))).toEqual([]);
+  });
+
+  it('clears an untouched Unallocated fill when the money goes out and the loan\'s payment category is hidden', async () => {
+    await closedLoan();
+    open('everyday');
+    fireEvent.click(await screen.findByRole('button', { name: /^Edit Payment to Car loan, −\$500\.00$/ }));
+    const payee = await screen.findByRole('combobox', { name: /^Payee, / });
+    const category = () => screen.getByRole('combobox', { name: /^Category, / }) as HTMLInputElement;
+    const out = screen.getByRole('textbox', { name: /^Amount out, / }), inn = screen.getByRole('textbox', { name: /^Amount in, / });
+    type(category(), '');
+    type(out, '');
+    type(inn, '200');
+    type(payee, 'Payment: Car');
+    type(payee, 'Payment: Car loan');
+    expect(category().value).toBe('Unallocated');
+    type(inn, '');
+    expect(category().value).toBe('');
+    type(out, '200');
+    expect(category().value).toBe('');
+    save();
+    expect((await screen.findByRole('alert')).textContent).toBe('Choose a category for this repayment.');
+    expect(writes).toHaveLength(0);
   });
 });

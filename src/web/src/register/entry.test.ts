@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  columnsOf, transferCarriesEffect, createBody, editBody, entryOptions, findOption, formFromTransaction, hiddenLineOptions, labelFor, loanPaymentDefault, MISSING_CATEGORY, newLine,
+  columnsOf, transferCarriesEffect, createBody, editBody, entryOptions, findOption, formFromTransaction, hiddenLineOptions, hiddenRowOptions, labelFor, loanPaymentDefault, MISSING_CATEGORY, newLine,
   payeeOptions, payeeTextFor, plainRowTakesNoCategory, readEntry, leftToSplit, leftToSplitText,
   type Entry, type EntryForm, type LineForm, type RowContext,
 } from './entry';
@@ -490,6 +490,15 @@ describe('a transfer chosen in Payee and its category', () => {
     expect(readEntry(form({ payee: 'Transfer: Everyday', category: '', out: '', in: '30' }), cats, true, columnsOf(none), false, [], tracking))
       .toEqual({ error: 'Choose a category for this transfer.', field: 'category' });
   });
+  it('opens the tracking leg of an imported transfer with no category empty, and asks for one (tracking accounts have no register in the web client, so it is checked only here)', () => {
+    const trackingLeg = tx({ accountId: 'h', amountCents: 3000, transferAccountId: 'e', categoryId: null, categoryName: null, payeeName: null, transferCategory: effect(null) });
+    const tracking: RowContext = { payees: payeeOptions(accounts, 'h', []), payeeMustExist: true };
+    const f = formFromTransaction(trackingLeg, (c) => labelFor(cats, c), payeeTextFor(tracking.payees ?? [], trackingLeg));
+    expect(f.payee).toBe('Transfer: Everyday');
+    expect(f.category).toBe('');
+    expect(readEntry({ ...f, memo: 'note' }, cats, true, columnsOf(trackingLeg), false, [], tracking))
+      .toEqual({ error: 'Choose a category for this transfer.', field: 'category' });
+  });
   it('turns the loan side of a repayment into a plain loan row, clearing the category or income the cash side held', () => {
     expect(editBody(loanLeg, readWith(loanSide, { payee: 'Interest added', category: '', out: '', in: '30' }, loanLeg, false)))
       .toEqual({ transferAccountId: null, payeeName: 'Interest added', categoryId: null, isIncome: false });
@@ -576,6 +585,45 @@ describe('payments', () => {
     expect(loanPaymentDefault(undefined, form({}), cats)).toBeNull();
     // A loan whose payment category is not offered (hidden) fills nothing.
     expect(loanPaymentDefault(findOption(cashSide, 'Payment: Home loan')?.transfer, form({}), options)).toBeNull();
+  });
+});
+
+describe('a stored row on a hidden category', () => {
+  // `options` offers Unallocated, Groceries and Fuel; 'old' and 'rp' are hidden, so the box does not offer them.
+  const plain = tx({ categoryId: 'old', categoryName: 'Old fuel' });
+  const accounts = [acct('e', 'Everyday'), acct('l', 'Car loan', { group: 'loan', paymentCategoryId: 'rp', isClosed: true })];
+  const effect = { categoryId: 'rp', categoryName: 'Car loan', isIncome: false, fixed: false };
+  const cashLeg = tx({ amountCents: -50000, transferAccountId: 'l', categoryId: 'rp', categoryName: 'Car loan', payeeName: null, transferCategory: effect });
+  const loanLeg = tx({ accountId: 'l', amountCents: 50000, transferAccountId: 'e', categoryId: null, categoryName: null, payeeName: null, transferCategory: effect });
+  const ctx = (t: Transaction): RowContext => ({ payees: payeeOptions(accounts, t.accountId, [{ name: 'Corner shop' }], { include: t.transferAccountId }), payeeMustExist: !!t.transferAccountId });
+  /** Opens the row as the register does, with the row's own extra answer, and saves it with only the note changed. */
+  const noteOnly = (t: Transaction, requireCategory = true) => {
+    const opts = [...options, ...hiddenRowOptions(t, options)];
+    const c = ctx(t);
+    const f = formFromTransaction(t, (x) => labelFor(opts, x), payeeTextFor(c.payees ?? [], t));
+    const e = readEntry({ ...f, memo: 'note' }, opts, !!t.transferAccountId, columnsOf(t), requireCategory, [], c);
+    if ('error' in e) throw new Error(e.error);
+    return { category: f.category, body: editBody(t, e) };
+  };
+
+  it('offers a plain row\'s own hidden category as an extra answer, marked hidden, so a note-only save sends only the note', () => {
+    expect(hiddenRowOptions(plain, options)).toEqual([{ label: 'Old fuel (hidden)', choice: { kind: 'category', id: 'old' } }]);
+    expect(noteOnly(plain)).toEqual({ category: 'Old fuel (hidden)', body: { memo: 'note' } });
+  });
+  it('offers a payment to a closed loan its hidden payment category, from the cash leg and from the loan\'s', () => {
+    expect(noteOnly(cashLeg)).toEqual({ category: 'Car loan (hidden)', body: { memo: 'note' } });
+    expect(noteOnly(loanLeg, false)).toEqual({ category: 'Car loan (hidden)', body: { memo: 'note' } });
+  });
+  it('offers nothing extra for a category the box offers, a split, income, a row with none, or a card payment', () => {
+    expect(hiddenRowOptions(tx({}), options)).toEqual([]);
+    expect(hiddenRowOptions(stored({}), options)).toEqual([]);
+    expect(hiddenRowOptions(tx({ categoryId: null, isIncome: true }), options)).toEqual([]);
+    expect(hiddenRowOptions(tx({ categoryId: null }), options)).toEqual([]);
+    expect(hiddenRowOptions(tx({ transferAccountId: 'c', categoryId: null, transferCategory: { categoryId: 'cp', categoryName: 'Visa', isIncome: false, fixed: true } }), options)).toEqual([]);
+  });
+  it('gives the extra answer a label no other answer has', () => {
+    const clash = entryOptions([{ value: '__u', label: 'Unallocated', unallocated: true }, { value: 'x', label: 'Old fuel (hidden)' }]);
+    expect(hiddenRowOptions(plain, clash).map((o) => o.label)).toEqual(['Old fuel (hidden) (2)']);
   });
 });
 
