@@ -28,6 +28,10 @@ describe('the allocation box', () => {
       // The box is the figure's own button box, positioned so the input can lie over it.
       expect(box).toContain('display: inline-block;');
       expect(box).toContain('position: relative;');
+      // ...as wide as the cell (its -4px side margins taken back), with the figure at the right as before. A
+      // percentage width does not count towards a table column's content size, so the column keeps its width.
+      expect(box).toContain('width: calc(100% + 8px);');
+      expect(box).toContain('text-align: right;');
       // The figure keeps its space but is not seen.
       expect(figure).toContain('visibility: hidden;');
       // The input takes no space and fills the figure's box exactly, the dashed underline included.
