@@ -30,6 +30,8 @@ const INVITE_DAYS = 7;
 const S = { section: 'people', viewer: mockViewer(), sso: 'set', budgets: 'two', landing: null, focus: null };
 let PEOPLE = [];
 
+/* An invite link carries its token after #, so it never reaches the server's logs (SPEC 4.1b): 32 random bytes as base64url. */
+function inviteLink() { const a = new Uint8Array(32); crypto.getRandomValues(a); return SITE + '/join#' + btoa(String.fromCharCode(...a)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, ''); }
 function token() { const a = new Uint8Array(16); crypto.getRandomValues(a); return Array.from(a, b => 'abcdefghijkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789'[b % 56]).join(''); }
 const meId = () => S.viewer === 'admin' ? 'alex' : 'jordan';
 const me = () => PEOPLE.find(p => p.id === meId());
@@ -52,9 +54,9 @@ function seed() {
     { id: 'alex', name: 'Alex', username: 'alex', admin: true, hasPassword: true, hasOidc: on, last: 'Today, 9:14 am', budgets: [] },
     { id: 'jordan', name: 'Jordan', username: 'jordan', admin: false, hasPassword: true, hasOidc: off, last: '3 Dec 2026', budgets: has(['home']) },
     { id: 'riley', name: 'Riley', username: 'riley', admin: false, off: true, hasPassword: true, hasOidc: false, last: '14 Sep 2026', budgets: has(['home']) },
-    { id: 'inv-sam', name: 'Sam', invited: true, last: 'Never', admin: false, made: addDays(TODAY, -2), expires: addDays(TODAY, INVITE_DAYS - 2), link: SITE + '/join/' + token(), by: 'Alex', budgets: has(['home', 'test']) },
+    { id: 'inv-sam', name: 'Sam', invited: true, last: 'Never', admin: false, made: addDays(TODAY, -2), expires: addDays(TODAY, INVITE_DAYS - 2), budgets: has(['home', 'test']) },
   ];
-  S.sel = meId(); S.panelReset = true; S.edit = {}; S.draft = { 'add-mode': 'invite', 'add-budgets': [] }; S.pending = null; S.adding = null; S.freshUntil = 0; S.bedit = {};
+  S.sel = meId(); S.panelReset = true; S.edit = {}; S.draft = { 'add-mode': 'invite', 'add-budgets': [] }; S.pending = null; S.adding = null; S.shown = null; S.freshUntil = 0; S.bedit = {};
   S.ssoEditing = false; S.offPanel = false; S.retest = null; S.landing = null;
   S.wiz = on ? { ...EXAMPLE, secret: '', secretSaved: true, step: 5, test: null, saved: true, finished: true, understood: false, fail: false }
     : { step: 1, issuer: '', clientId: '', secret: '', secretSaved: false, label: 'Single sign-on', scopes: 'openid profile email', autoCreate: false, test: null, saved: false, finished: false, understood: false, fail: false };
@@ -151,7 +153,7 @@ function statusHtml(p) {
   return p.invited ? `<span class="tag wait">Invited, expires ${shortDay(p.expires)}</span>` : p.off ? '<span class="tag off">Turned off</span>' : 'Active';
 }
 function rowHtml(p) {
-  const self = p.id === meId(), sel = S.sel === p.id && !(S.adding && !S.adding.made);
+  const self = p.id === meId(), sel = S.sel === p.id && !S.adding;
   const na = '<span aria-label="Not applicable">—</span>';
   const sso = !ssoLive() || p.invited ? na : p.hasOidc ? 'Connected' : 'Not connected';
   const pw = p.invited ? na : p.hasPassword ? 'Has one' : 'None';
@@ -247,11 +249,14 @@ function waysIn() {
   const w = [ssoLive() && esc(label()), passwordsOn() && 'a username and password'].filter(Boolean);
   return w.join(' or ');
 }
+/* The link exists only in the answer that made or renewed it: shown once, in that invite's panel, until another row is
+   selected. It is never kept, so an invite chosen later offers a new link instead (SPEC 4.1b). */
 function invitedBody(p) {
-  const id = p.id;
-  return `<div class="prow"><span class="lbl">Invite link</span><div>
-      <div class="inline"><input id="link-${id}" aria-label="Invite link for ${esc(p.name)}" value="${esc(p.link)}" readonly data-select="1">${btn('inv-copy', 'Copy link', 'blue sm', id)}</div>
-      <small>Works once and expires ${longDay(p.expires)}. Anyone holding it can join as ${esc(p.name)}, so send it only to them.</small></div></div>
+  const id = p.id, link = S.shown && S.shown.id === id ? S.shown.link : null;
+  return `<div class="prow"><span class="lbl">Invite link</span><div>${link
+      ? `<div class="linkout"><div class="inline"><input id="link-${id}" aria-label="Invite link for ${esc(p.name)}" value="${esc(link)}" readonly data-select="1">${btn('inv-copy', 'Copy link', 'blue sm', id)}</div>
+      <small>Send it to ${esc(p.name)} however suits: a message, an email. It works once and expires ${longDay(p.expires)}. Anyone holding it can join as ${esc(p.name)}, so send it only to them. It is shown only now: copy it before you leave this page.</small></div>`
+      : `<p class="note">${p.expires < TODAY ? 'The link has expired. Make a new link to invite them again.' : 'The link was shown once, when it was made, and is not kept here. If it was lost, make a new link.'}</p>`}</div></div>
     <div class="prow"><span class="lbl">Joins as</span><div><p>${p.admin ? 'An administrator' : 'Someone who uses the budgets they are given (not an administrator)'}. They choose ${waysIn()} when they open the link.</p></div></div>
     <div class="prow"><span class="lbl">Budgets</span><div><p>${p.admin ? 'Every budget, as an administrator.' : p.budgets.length ? budgetNames(p.budgets) + '.' : 'None yet. Give them budgets from their row once they have joined.'}</p>
       <small>Set when the invite was made. A new link keeps them.</small></div></div>
@@ -261,12 +266,6 @@ function invitedBody(p) {
 function addHtml() {
   if (!S.adding) return '';
   const d = S.draft;
-  if (S.adding.made) {
-    const p = PEOPLE.find(x => x.id === S.adding.made);
-    return `<div class="addcard" role="group" aria-labelledby="add-title"><h2 id="add-title">Invite link for ${esc(p.name)}</h2>
-      <div class="linkout">${copyField('add-link', p.link, 'add-copy', 'Invite link')}<small>Send it to ${esc(p.name)} however suits: a message, an email. It works once and expires ${longDay(p.expires)}. You can copy it again by selecting their row.</small></div>
-      <div class="btnrow" style="margin-top:0">${btn('add-done', 'Done', 'blue sm')}</div></div>`;
-  }
   const pwOnly = d['add-mode'] === 'password';
   return `<div class="addcard" role="group" aria-labelledby="add-title"><h2 id="add-title">Add a person</h2>
     ${fld('add-name', 'Their name', 'draft.add-name', 'autocomplete="off"', '<small>How they appear here. They can change it later.</small>')}
@@ -416,22 +415,24 @@ function ssoSection() {
 
 /* ---------- the invited person's landing page ---------- */
 function landingHtml() {
-  const L = S.landing, inv = PEOPLE.find(p => p.id === L.id) || { name: 'Sam', admin: false, expires: addDays(TODAY, 5), by: 'Alex' };
+  const L = S.landing, inv = PEOPLE.find(p => p.id === L.id) || { name: 'Sam', admin: false, expires: addDays(TODAY, 5) };
   let body;
-  if (L.state === 'expired') body = `<h1>This invite link no longer works</h1><p>It has expired or has already been used. Ask ${esc(inv.by)} for a new one. Links work once and last ${INVITE_DAYS} days.</p>`;
+  /* One answer for every dead link (unknown, expired, used, cancelled), and it names nobody (SPEC 4.1b). */
+  if (L.state === 'expired') body = `<h1>This invite link does not work</h1><div class="error" role="alert">This invite link is not valid. Ask for a new one.</div>`;
   else if (L.state === 'done') body = `<h1>Welcome, ${esc(L.name || inv.name)}</h1><p>${L.how === 'sso'
       ? `Your ${esc(label())} account is connected. Next time, use the ${esc(label())} button on the sign-in page.`
       : `Next time, sign in with the username <b>${esc(L.username)}</b> and your password.`}</p><a class="btn blue" href="budget.html">Go to the budget</a>`;
   else {
     const sso = ssoLive() ? `<button class="btn ${passwordsOn() ? 'ghost' : 'blue'}${ssoClass(S.icon)}" data-go="landing-sso">${ssoIcon(S.icon)}Continue with ${esc(label())}</button>` : '';
-    if (L.username === undefined) { L.username = inv.name.toLowerCase(); L.name = inv.name; }
-    const pw = passwordsOn() ? `${fld('lj-name', 'Your name', 'landing.name', 'autocomplete="name"')}${fld('lj-user', 'Choose a username', 'landing.username', 'autocomplete="username"')}
-      ${fld('lj-pw', 'Choose a password', 'landing.pw', 'type="password" autocomplete="new-password"', '<small>At least 10 characters.</small>')}${fld('lj-pw2', 'Password again', 'landing.pw2', 'type="password" autocomplete="new-password" data-enter="landing-pw"')}
+    /* The name and username are asked whichever way they sign in; the username starts as the server's suggestion. */
+    if (L.username === undefined) { L.username = inv.name.toLowerCase().replace(/[^a-z0-9._-]+/g, '') || 'user'; L.name = inv.name; }
+    const who = `${fld('lj-name', 'Your name', 'landing.name', 'autocomplete="name"')}${fld('lj-user', 'Choose a username', 'landing.username', 'autocomplete="username"')}`;
+    const pw = passwordsOn() ? `${fld('lj-pw', 'Choose a password', 'landing.pw', 'type="password" autocomplete="new-password"', '<small>At least 10 characters.</small>')}${fld('lj-pw2', 'Password again', 'landing.pw2', 'type="password" autocomplete="new-password" data-enter="landing-pw"')}
       <button class="btn blue" data-go="landing-pw">Create my sign-in</button>` : '';
-    body = `<h1>You are invited</h1><p>${esc(inv.by)} has invited you to the household’s budgets${inv.admin ? ' as an administrator' : ''}. Choose how you will sign in.</p>
+    body = `<h1>You are invited</h1><p>You have been invited to this household’s budgets. Check your name, choose a username, then choose how you will sign in.</p>
       ${L.error ? `<div class="error" role="alert">${esc(L.error)}</div>` : ''}
-      ${sso}${sso && pw ? '<div class="or">or set a password</div>' : ''}${pw}
-      <p class="note" style="font-size:13px">This link works once and expires ${longDay(inv.expires)}.</p>`;
+      ${who}${sso}${sso && pw ? '<div class="or">or set a password</div>' : ''}${pw}
+      <p class="note" style="font-size:13px">This link works once. If it stops working, ask for a new one.</p>`;
   }
   const states = [['open', 'Link works'], ['expired', 'Link expired or used']];
   return `<div><div class="card"><div class="wordmark">${wordmarkHtml(APP_NAME)}</div>${body}</div>
@@ -479,7 +480,7 @@ function copyText(text, inputId, what) {
   navigator.clipboard.writeText(text).then(() => toast(what + ' copied'), fallback);
 }
 function makeInvite(name, admin, budgets) {
-  const p = { id: 'inv-' + token().slice(0, 6), name, invited: true, last: 'Never', admin, made: TODAY, expires: addDays(TODAY, INVITE_DAYS), link: SITE + '/join/' + token(), by: me().name, budgets };
+  const p = { id: 'inv-' + token().slice(0, 6), name, invited: true, last: 'Never', admin, made: TODAY, expires: addDays(TODAY, INVITE_DAYS), budgets };
   PEOPLE.push(p); return p;
 }
 const GO = {
@@ -542,9 +543,9 @@ const GO = {
     if (v.length < 10) return toast('Use a password of at least 10 characters');
     needProof('row-' + id, `Setting ${p.name}'s password lets whoever knows it sign in as them.`, () => { p.hasPassword = true; S.edit[id] = null; clearPw(); toast(`New password set for ${p.name}. They have been signed out everywhere.`); });
   },
-  'inv-copy'(id) { copyText(P(id).link, 'link-' + id, 'Invite link'); return false; },
+  'inv-copy'(id) { copyText(S.shown.link, 'link-' + id, 'Invite link'); return false; },
   'inv-cancel'(id) { const p = P(id); PEOPLE = PEOPLE.filter(x => x !== p); toast(`Invite for ${p.name} cancelled. The link no longer works.`); pick(meId()); S.focus = 'pr-' + meId(); },
-  'inv-renew'(id) { needProof('row-' + id, 'A new invite link lets whoever holds it join.', () => { const p = P(id); p.link = SITE + '/join/' + token(); p.made = TODAY; p.expires = addDays(TODAY, INVITE_DAYS); toast('New link made. The old one no longer works.'); }); },
+  'inv-renew'(id) { needProof('row-' + id, 'A new invite link lets whoever holds it join.', () => { const p = P(id); S.shown = { id, link: inviteLink() }; p.made = TODAY; p.expires = addDays(TODAY, INVITE_DAYS); S.focus = 'link-' + id; toast('New link made. The old one no longer works.'); }); },
   'inv-preview'(id) { S.landing = { id, state: 'open' }; },
 
   'add-open'() { S.adding = {}; S.pending = null; S.edit = {}; S.draft['add-mode'] = 'invite'; S.panelReset = true; S.focus = 'add-name'; },
@@ -552,7 +553,7 @@ const GO = {
   'add-invite'() {
     const name = (S.draft['add-name'] || '').trim(); if (!name) { S.focus = 'add-name'; return toast('Give their name'); }
     needProof('add', `An invite link lets whoever holds it join${S.draft['add-admin'] ? ' as an administrator' : ''}.`, () => {
-      const p = makeInvite(name, !!S.draft['add-admin'], S.draft['add-admin'] ? [] : [...S.draft['add-budgets']]); S.adding = { made: p.id }; S.sel = p.id; ['add-name', 'add-admin'].forEach(k => delete S.draft[k]); S.draft['add-budgets'] = []; S.focus = 'add-link'; toast(`Invite link made for ${name}`);
+      const p = makeInvite(name, !!S.draft['add-admin'], S.draft['add-admin'] ? [] : [...S.draft['add-budgets']]); S.adding = null; S.sel = p.id; S.shown = { id: p.id, link: inviteLink() }; S.panelReset = true; ['add-name', 'add-admin'].forEach(k => delete S.draft[k]); S.draft['add-budgets'] = []; S.focus = 'link-' + p.id; toast(`Invite link made for ${name}`);
     });
   },
   'add-password'() {
@@ -564,8 +565,6 @@ const GO = {
       ['add-name', 'add-admin', 'add-user'].forEach(k => delete d[k]); pick(np.id); S.focus = 'pr-' + np.id; toast(`${name} added. Tell them the password; they change it after signing in.`);
     });
   },
-  'add-copy'() { const p = P(S.adding.made); copyText(p.link, 'add-link', 'Invite link'); return false; },
-  'add-done'() { S.adding = null; S.panelReset = true; S.focus = 'pr-' + S.sel; },
 
   'cb-copy'() { copyText(CALLBACK, $('#w-cb') ? 'w-cb' : 'e-cb', 'Callback address'); return false; },
   'wiz-example'() { Object.assign(S.wiz, EXAMPLE); S.focus = 'w-issuer'; },
@@ -622,7 +621,7 @@ const GO = {
     finishJoin('password');
   },
 };
-function pick(id) { S.sel = id; S.adding = null; S.pending = null; S.edit = {}; clearPw(); S.panelReset = true; }
+function pick(id) { if (!(S.shown && S.shown.id === id)) S.shown = null; S.sel = id; S.adding = null; S.pending = null; S.edit = {}; clearPw(); S.panelReset = true; }
 function runTest(issuer) {
   const v = (issuer || '').trim();
   if (!/^https:\/\//i.test(v)) return { ok: false, detail: 'The address must start with https://.' };
@@ -631,7 +630,7 @@ function runTest(issuer) {
 }
 function finishJoin(how) {
   const L = S.landing, p = P(L.id);
-  if (p) { p.invited = false; p.name = (L.name || p.name).trim(); p.username = (L.username || p.name.toLowerCase()).trim(); p.hasPassword = how === 'password'; p.hasOidc = how === 'sso'; p.last = 'Today, just now'; delete p.link; }
+  if (p) { p.invited = false; p.name = (L.name || p.name).trim(); p.username = (L.username || p.name.toLowerCase()).trim(); p.hasPassword = how === 'password'; p.hasOidc = how === 'sso'; p.last = 'Today, just now'; }
   S.landing = { id: L.id, state: 'done', how, username: p ? p.username : L.username, name: p ? p.name : L.name };
   toast(how === 'sso' ? 'Went to ' + label() + ' and back: account created and connected' : 'Account created');
 }

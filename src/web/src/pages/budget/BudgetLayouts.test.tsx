@@ -9,6 +9,7 @@ import { BudgetScope } from '../../budgets/scope';
 import { ToastProvider } from '../../ui/Toast';
 import { UndoProvider } from '../../shell/UndoProvider';
 import { formatMoney } from '../../money';
+import { FUND_TOOLTIP } from '../../labels';
 
 // The page runs against the invented fixtures (December 2026), as `npm run dev:fixtures` does.
 const holder = vi.hoisted(() => ({ api: null as Api | null }));
@@ -100,6 +101,21 @@ describe('the Board layout', () => {
     // Eating out is overspent: the tile takes the overspent colour.
     expect(tiles.find((t) => t.querySelector('span')?.textContent === 'Eating out')?.className).toContain('over');
     expect(within(board).getByRole('heading', { name: LIVING_HEADING }).textContent).toContain('available');
+  });
+
+  it('builds every tile from phrasing content only, since a button may not hold a list or a block', async () => {
+    open('board');
+    const board = await screen.findByRole('region', { name: 'Categories' });
+    const tiles = tilesOf(board);
+    expect(tiles.length).toBeGreaterThan(0);
+    const phrasing = new Set(['SPAN', 'SMALL', 'B', 'I']);
+    for (const t of tiles) {
+      expect([...t.querySelectorAll('*')].map((e) => e.tagName).filter((tag) => !phrasing.has(tag)), t.textContent ?? '').toEqual([]);
+    }
+    // The line items are still read out with their figures, in the parent tile.
+    const utilities = must(tiles.find((t) => t.querySelector('span')?.textContent === 'Utilities'));
+    expect(utilities.querySelectorAll('.kids > .kid')).toHaveLength(utilities.querySelectorAll('.kid').length);
+    expect(within(utilities).getByText('Electricity').parentElement?.className).toBe('kid');
   });
 
   it('opens the same explain panel, with funding options, when a tile is selected', async () => {
@@ -398,6 +414,14 @@ describe('collapsing a category group', () => {
     expect(within(table).queryByText('Council rates')).toBeNull();
     expect(await figuresOnScreen('Council rates')).toEqual(before);
     expect(within(await panel('Council rates')).getByRole('heading', { name: 'Council rates' })).toBeTruthy();
+  });
+
+  it('names the Fund button by its visible label, and keeps the tooltip as its description only', async () => {
+    open('list');
+    const button = await screen.findByRole('button', { name: /^Fund (it all|\$[\d,]+\.\d\d of it)$/ });
+    expect(button.getAttribute('aria-label')).toBe(button.textContent);
+    expect(button.title).toBe(FUND_TOOLTIP);
+    expect(screen.queryByRole('button', { name: FUND_TOOLTIP })).toBeNull();
   });
 
   it('leaves Fund it all funding every underfunded category, folded or not', async () => {

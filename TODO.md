@@ -25,13 +25,8 @@ Open items found during the build that were not fixed in the slice that found th
 - Funded ahead uses paid-through as at the end of the current month, not today, so payments dated later this month count as made. `src/Api/Budget/BudgetComputation.cs:57`.
 - No database unique index on (scheduled item, occurrence date), so two concurrent requests could both settle one occurrence. `src/Api/Scheduled`.
 - An empty budget reports "Funded ahead 104 weeks" (the cap); show a dash when no category has a need. `src/web`, `src/Engine/Needs/FundedAhead.cs`.
-- The Fund underfunded button's accessible name is its tooltip text, not its label. `src/web/src/pages/budget`.
 - No endpoint deletes a category group, and none lists transactions needing a category across accounts (the client reads every register). `src/Api/Categories`, `src/Api/Transactions`.
-- `docs/SPEC.md` 4.3 table predates the built shapes for settings, groups, categories and `need`; 4.8 and 4.9 are correct. Tidy the table.
 - Switching a category between a plain need and a bill is two calls from the client; if the second fails the first has already removed the old one. Add one server call that replaces a category's need atomically. `src/web/src/pages/budget/NeedDialog.tsx:58`, `src/Api/Categories`.
-- In a new register row "=*2" or "=/2" saves a $0.00 row: the leading-operator check does not strip a leading "=". `src/web/src/register/entry.ts:37`.
-- GitHub Actions warns that the actions used target Node 20; move to their newer major versions. `.github/workflows/ci.yml`.
-- `vite build` refuses to bundle fixtures; say so in `docs/DEPLOY.md` or a web README.
 - Balancing rows on card and loan accounts created before `IsBalancing` existed are not marked, and uncategorised cleared rows from before the category rule can still be reconciled. Backfill by memo and account kind. `src/Api/Accounts/Reconciler.cs`.
 - Paid-through is the latest settled occurrence, so once a later occurrence is paid an earlier unpaid one is forgotten. Track settled occurrences individually. `src/Api/Scheduled/Settlements.cs`.
 - A line item funds by its own priority; a parent category has none. Decide whether a parent should set a default for its items. **owner**
@@ -52,23 +47,19 @@ Open items found during the build that were not fixed in the slice that found th
 - A card's payment category shows "Spent last month" for what was paid to the card. Leave it out or reword it there. `src/Api/Budget/BudgetMonthShaper.cs`.
 - The funding averages count months from the earliest transaction of any kind, so a tracking-account row older than the budget's own data adds empty months and lowers them. `src/Api/Budget/BudgetComputation.cs`.
 - "Last signed in" is the start of a session that can last up to 90 days, so an active person can look long gone. A "last seen" was left out of the sign-in hardening (`docs/SPEC.md` 4.1d) because it writes on the read path; if wanted, write it at most once an hour. `src/Api/Auth`.
-- `mockups/settings.html` still shows an invite link as a path, a copy-again note and the inviter's name; `docs/SPEC.md` 4.1b wins. Bring the mock-up into line.
 - An invite inserted in the instant its creator is being demoted is missed by the demotion's clean-up. Accepting refuses it while the creator is not an admin, but it works again if they are re-promoted within its 7 days. Record an invite epoch on `User` that a demotion bumps and the invite must match. `src/Api/Auth/InviteService.cs`, `src/Api/Auth/UserEndpoints.cs`.
 - The button icon check refuses SVGs saved as UTF-16, with an `xml-stylesheet` instruction or a namespaced root (`svg:svg`), and accepts entity declarations inside a doctype (browsers cap their expansion; only an admin can upload). Widen or tighten if a real file trips it. `src/Api/Auth/ImageKinds.cs`.
 - No test proves the icon upload's memory bound when the body has no length; the read loop does bound it. `tests/Api.Tests/Auth/SignInIconTests.cs`.
-- Board tiles are a `button` holding a `ul`, which is invalid HTML. Change the mock-up's markup and CSS to spans first, then the client. `mockups/budget.html`, `mockups/assets/dosh.css`, `src/web/src/pages/budget/BoardLayout.tsx`.
-- `useBudgetGone` handles a budget once per page address, so a budget removed, given back and removed again while the person stays on one page is not picked up the second time until they change page. Clear the handled id when `GET /budgets` lists it again. `src/web/src/shell/useBudgetGone.ts`.
 - `POST /users` (temporary password) takes no `budgetIds`, and an invite's budgets cannot be changed after it is made; the client says so on both forms. `src/Api/Auth/UserEndpoints.cs`, `InviteEndpoints.cs`.
 - The import answers any database failure during apply as 409 `try-again`, including ones a retry cannot fix (a value too long, say). Narrow it to clashes. `src/Api/Import/ImportFeature.cs`.
 - A loan or card imported before payment categories could be chosen (or with none chosen) keeps its history in an ordinary category beside its empty payment category, and the importer cannot be asked again for an account already here. Moving the rows and allocations across is by hand. `src/Api/Import/ImportPlanner.cs`.
 - A YNAB category id that transactions use but the export does not list ("Removed category 1") is not offered as a payment category. `src/Api/Import/ImportPlanner.cs`.
-- No supported Postgres version is written down; the migrations use `gen_random_uuid()`, which needs 13 or later (CI runs 17). Say so in the deployment notes.
-- Payees: no test covers keyboard row navigation in the table, and Delete is hidden from the cached transaction count rather than left to the server. `src/web/src/pages/budgetSettings/Payees.tsx`.
+- **owner** Payees: Delete is shown only when the cached transaction count is 0, which pre-empts the server; `docs/SPEC.md` 4.12 (Web client) says "Delete when nothing uses it", so showing it always needs the spec changed first. `src/web/src/pages/budgetSettings/Payees.tsx`.
+- `useBudgetGone` keeps its own set of budgets already handled and clears an entry when `GET /budgets` lists it again; deriving "already handled" from the list's contents would leave one source of truth. `src/web/src/shell/useBudgetGone.ts`.
 - The Runway's first cell uses needs as at the month's last day, while the coming-up strip and `nextDue` use paid-through now, so a payment dated after this month and linked to an earlier occurrence shows as overdue in the Runway but not in the strip. `src/Api/Budget/BudgetComputation.cs`.
 - Register: a single-category row on a hidden category opens with an empty Category box and is refused before saving, because hidden categories are not offered (split lines show theirs as "Name (hidden)"). Do the same for the row. `src/web/src/pages/account/EntryRow.tsx`, `src/web/src/register/entry.ts`.
 - Register: with the running total hidden, an edit row's buttons sit in a column of their own past In (the header's eighth cell is hidden, the row's is not). Check the look with the owner. `mockups/assets/dosh.css`.
-- Fixtures ignore `transferAccountId` on `PATCH /transactions`, so a row turned into or out of a transfer (and a split turned into one) does nothing in fixtures mode. `src/web/src/api/fixtures/index.ts`.
-- Register at phone width: the split lines' Category boxes are narrow and the row's buttons sit off to the right, as for any edit row; the table scrolls sideways. `mockups/register.html`.
+- **owner** Register at phone width: the split lines' Category boxes are narrow and the row's buttons sit off to the right, as for any edit row; the whole register table (about 616 px at a 375 px screen) scrolls sideways, editing or not. A clean fix is a phone layout for the register (stacked rows, or editing in a sheet), which needs a design decision first. `mockups/register.html`.
 
 ## Undo and redo (4.14), left after review
 - A bulk delete of one row is labelled "deleted 1"; it could name the row.

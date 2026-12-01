@@ -77,6 +77,42 @@ describe('Payees', () => {
     expect(names).not.toContain('Kingfisher Craft Supplies');
   });
 
+  it('moves between rows with the arrow keys, and a keyboard pick opens the payee with focus on its name', async () => {
+    open();
+    await loaded();
+    const buttons = () => table().getAllByRole('row').slice(1).map((r) => within(r).getByRole('button'));
+    const [first, second] = buttons() as [HTMLElement, HTMLElement, ...HTMLElement[]];
+    first.focus();
+    fireEvent.keyDown(first, { key: 'ArrowDown' });
+    expect(document.activeElement).toBe(second);
+    fireEvent.keyDown(second, { key: 'ArrowUp' });
+    expect(document.activeElement).toBe(first);
+    // Nothing above the first row: focus stays put.
+    fireEvent.keyDown(first, { key: 'ArrowUp' });
+    expect(document.activeElement).toBe(first);
+    const last = buttons().at(-1) as HTMLElement;
+    last.focus();
+    fireEvent.keyDown(last, { key: 'ArrowDown' });
+    expect(document.activeElement).toBe(last);
+    // Other keys are left alone: focus stays put, nothing is selected and no panel opens.
+    second.focus();
+    for (const key of ['ArrowRight', 'ArrowLeft', 'Home', 'End']) fireEvent.keyDown(second, { key });
+    expect(document.activeElement).toBe(second);
+    expect(buttons().filter((b) => b.getAttribute('aria-current'))).toEqual([]);
+    expect(panel().queryByRole('heading', { level: 3 })).toBeNull();
+    // Enter or Space on the row's button is a click with no pointer (detail 0): the panel opens and takes focus.
+    second.focus();
+    fireEvent.click(second, { detail: 0 });
+    const title = await panel().findByRole('heading', { name: second.textContent ?? '' });
+    await waitFor(() => expect(document.activeElement).toBe(title));
+    expect(second.getAttribute('aria-current')).toBe('true');
+    // A pointer click opens it too, but leaves focus on the row's button the person clicked.
+    first.focus();
+    fireEvent.click(first, { detail: 1 });
+    await panel().findByRole('heading', { name: first.textContent ?? '' });
+    expect(document.activeElement).toBe(first);
+  });
+
   it('filters by the shown name and by other names, ignoring case', async () => {
     open();
     await loaded();

@@ -282,7 +282,7 @@ function coming() {
 function tile(it) {
   const f = figures(it), st = status(it), pct = f.monthNeed ? Math.min(100, Math.round(f.monthAllocated / f.monthNeed * 100)) : 100;
   const line = state.mode === 'now' ? `${fmt(f.allocated, true)} of ${fmt(f.need, true)} ${LABELS.needed.toLowerCase()}` : `Averages ${fmt(f.plan, true)} a ${per()}`;
-  const kids = it.children ? `<ul>${it.children.map(k => `<li><span>${esc(k.name)}</span><span>${fmt(k.available, true)}</span></li>`).join('')}</ul>` : '';
+  const kids = it.children ? `<span class="kids">${it.children.map(k => `<span class="kid"><span>${esc(k.name)}</span><span>${fmt(k.available, true)}</span></span>`).join('')}</span>` : '';
   return `<button class="tile ${st}${it.children ? ' wide' : ''}${state.sel === it.id ? ' sel' : ''}" data-sel="${it.id}">
     <span>${esc(it.name)}</span><span class="big">${fmt(f.available, true)}</span>${kids}
     <small>${line}</small><small>${it.due ? dueText(it) : cadence(it)}</small>

@@ -40,6 +40,21 @@ describe('useBudgetGone', () => {
     expect(qc.getQueryData(keys.accounts('kept'))).toEqual([]);
   });
 
+  it('handles a budget again once the budget list has it back: removed, given back and removed again on one page', () => {
+    const { qc } = setup('/b/gone/budget');
+    act(() => reportBudgetGone('gone'));
+    expect(navigate).toHaveBeenCalledTimes(1);
+    // A list without it changes nothing: a second refusal is still the same one.
+    act(() => { qc.setQueryData(keys.budgets, [{ id: 'kept', name: 'Kept' }]); });
+    act(() => reportBudgetGone('gone'));
+    expect(navigate).toHaveBeenCalledTimes(1);
+    // Given back: GET /budgets lists it again, so the next refusal is a new removal.
+    act(() => { qc.setQueryData(keys.budgets, [{ id: 'kept', name: 'Kept' }, { id: 'gone', name: 'Gone' }]); });
+    act(() => { reportBudgetGone('gone'); reportBudgetGone('gone'); });
+    expect(navigate).toHaveBeenCalledTimes(2);
+    expect(toast).toHaveBeenCalledTimes(2);
+  });
+
   it('stays on a page that is not the vanished budget’s, and says nothing', () => {
     setup('/b/kept/budget');
     act(() => reportBudgetGone('gone'));

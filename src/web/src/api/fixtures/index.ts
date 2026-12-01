@@ -431,6 +431,30 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
       }
       return !t.categoryId && !t.splits.length && !t.isIncome;
     };
+    const withoutEffect = (a: string | undefined, b: string | undefined) => !carriesEffect(a, b) && !carriesEffect(b, a);
+    /**
+     * The other account of a transfer, as TransactionShape.Check judges it, in its order and words: a different
+     * account, one that exists, open (unless the row already transfers to it), and allowed with this one (a card
+     * never transfers with a loan or tracking account). Null when the row is not a transfer.
+     */
+    const transferTarget = (fromId: string, toId: string | null | undefined, existingTransferId: string | null) => {
+      if (!toId) return null;
+      if (toId === fromId) throw new ApiError(400, 'A transfer needs two different accounts.');
+      const to = accounts.find((a) => a.id === toId);
+      if (!to) throw new ApiError(400, `There is no account with id ${toId}.`);
+      if (to.isClosed && existingTransferId !== to.id) throw new ApiError(409, `${to.name} is closed. Reopen it to transfer to it.`);
+      const a = groupOf(fromId), b = to.group;
+      if ((a === 'credit' && (b === 'loan' || b === 'tracking')) || (b === 'credit' && (a === 'loan' || a === 'tracking'))) {
+        throw new ApiError(400, 'A card can only transfer to or from a cash account or another card, not a loan or tracking account.');
+      }
+      return to;
+    };
+    /** TransactionShape's refusal of a category or income on a transfer where neither side carries the budget effect. */
+    const refuseCategoryWithoutEffect = (fromId: string, to: { group: string } | null, categoryId: string | null | undefined, isIncome: boolean | undefined) => {
+      if (to && (categoryId || isIncome) && withoutEffect(groupOf(fromId), to.group)) {
+        throw new ApiError(400, 'This transfer takes no category or income. Only the cash side of a transfer with a loan or tracking account does.');
+      }
+    };
     const needsAttention = (t: SeedTransaction): boolean => groupOf(t.accountId) !== 'tracking' && (t.needsApproval || needsCategory(t));
     /** Cents as the server's refusals write them (CentsText): "-$1,234.50". */
     const centsText = (c: number) => {
@@ -1068,16 +1092,24 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
         const { result, undoStepId } = recordRegister((): Transaction => {
         const from = seedAccount(body.accountId);
         // The server's order: the transfer (same account, then the other account) before the split lines.
-        if (body.transferAccountId === from.id) throw new ApiError(400, 'A transfer needs two different accounts.');
-        const to = body.transferAccountId ? seedAccount(body.transferAccountId) : null;
+        const to = transferTarget(from.id, body.transferAccountId, null);
         checkSplits({
           accountId: body.accountId, transferAccountId: body.transferAccountId ?? null, amountCents: body.amountCents,
           categoryId: body.categoryId ?? null, isIncome: body.isIncome ?? false, splits: body.splits ?? [],
         });
+        refuseCategoryWithoutEffect(from.id, to, body.categoryId, body.isIncome);
         if (to) {
-          const pair = newId('pair');
-          const leg = { ...blankTx(body.accountId, body.date, body.amountCents), transferAccountId: to.id, memo: body.memo ?? '', state: body.cleared ? 'cleared' as const : 'uncleared' as const };
-          txns.push(leg, { ...blankTx(to.id, body.date, -body.amountCents), transferAccountId: from.id, memo: body.memo ?? '', id: pair });
+          // As the server's NewLeg: the other leg starts uncleared, with an empty memo and no payee. The category or
+          // income sits only on the leg that carries the budget effect.
+          const rowCarries = carriesEffect(from.group, to.group);
+          const leg = {
+            ...blankTx(body.accountId, body.date, body.amountCents), transferAccountId: to.id, memo: body.memo ?? '', state: body.cleared ? 'cleared' as const : 'uncleared' as const,
+            categoryId: rowCarries ? body.categoryId ?? null : null, isIncome: rowCarries && (body.isIncome ?? false),
+          };
+          txns.push(leg, {
+            ...blankTx(to.id, body.date, -body.amountCents), transferAccountId: from.id,
+            categoryId: rowCarries ? null : body.categoryId ?? null, isIncome: !rowCarries && (body.isIncome ?? false),
+          });
           return withRunning(leg);
         }
         // Everything needs a category (SPEC 3): income, a category, or a split whose lines each have one.
@@ -1108,22 +1140,60 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
           t.state = body.state;
           if (body.state === 'cleared') t.needsApproval = false;
         } else {
-          // What the row would be, worked out as the server's PATCH does, checked before anything changes.
-          let categoryId = body.categoryId !== undefined ? body.categoryId : t.categoryId;
-          let isIncome = t.isIncome;
+          // What the row would be, worked out as the server's PATCH does (TransactionWriter.EditAsync), checked before
+          // anything changes. A stored transfer's category or income may sit on either leg, as the server drafts it.
+          const pair = t.transferAccountId ? otherLeg(t) : undefined;
+          const transferAccountId = body.transferAccountId !== undefined ? body.transferAccountId : t.transferAccountId;
+          let categoryId = body.categoryId !== undefined ? body.categoryId : t.categoryId ?? pair?.categoryId ?? null;
+          let isIncome = t.isIncome || (pair?.isIncome ?? false);
           if (body.categoryId && body.isIncome === undefined) isIncome = false;
           if (body.isIncome !== undefined) { isIncome = body.isIncome; if (isIncome && body.categoryId === undefined) categoryId = null; }
-          checkSplits({
-            accountId: t.accountId, transferAccountId: body.transferAccountId !== undefined ? body.transferAccountId : t.transferAccountId,
-            amountCents: body.amountCents ?? t.amountCents, categoryId, isIncome, splits: body.splits ?? t.splits,
-          });
+          const to = transferTarget(t.accountId, transferAccountId, t.transferAccountId);
+          const splits = body.splits ?? t.splits;
+          checkSplits({ accountId: t.accountId, transferAccountId, amountCents: body.amountCents ?? t.amountCents, categoryId, isIncome, splits });
+          refuseCategoryWithoutEffect(t.accountId, to, categoryId, isIncome);
+          // A hand edit never leaves a cleared row without a category, unless it is a system row (TransactionShape).
+          const hasCategory = !!categoryId || isIncome || splits.length > 0 || (!!to && withoutEffect(groupOf(t.accountId), to.group));
+          if (!hasCategory && t.state === 'cleared' && !t.isStartingBalance && !t.isBalancing) {
+            throw new ApiError(409, 'This transaction is cleared, so it needs a category. Un-clear it before removing its category.');
+          }
+          // The other leg stays only while the transfer stays with the same account; a leg that goes is deleted as a
+          // person's delete (with its tombstone). A reconciled leg refuses being removed, and refuses any change to its
+          // date, amount, category or income (ApplyOtherLegAsync).
+          const keep = to && pair && pair.accountId === to.id ? pair : undefined;
+          const rowCarries = to ? carriesEffect(groupOf(t.accountId), to.group) : true;
+          const newAmount = body.amountCents ?? t.amountCents;
+          const legChanges = keep && (keep.date !== (body.date ?? t.date) || keep.amountCents !== -newAmount
+            || keep.categoryId !== (rowCarries ? null : categoryId) || keep.isIncome !== (!rowCarries && isIncome));
+          if ((pair && !keep && pair.state === 'reconciled') || (legChanges && keep.state === 'reconciled')) {
+            throw new ApiError(409, 'The other side of this transfer is reconciled. Unlock it before changing the transfer.');
+          }
+          if (pair && !keep) {
+            for (const [importId, txId] of imported) if (txId === pair.id) { tombstones.add(`${pair.accountId}|${importId}`); imported.delete(importId); }
+            txns = txns.filter((x) => x !== pair);
+          }
           if (body.date !== undefined) t.date = body.date;
           if (body.amountCents !== undefined) t.amountCents = body.amountCents;
           if (body.memo !== undefined) t.memo = body.memo;
-          if (body.isIncome !== undefined) { t.isIncome = body.isIncome; if (body.isIncome) t.categoryId = null; }
-          if (body.categoryId !== undefined) { t.categoryId = body.categoryId; if (body.categoryId) t.isIncome = false; }
-          if (body.payeeName !== undefined) {
-            if (body.payeeName) { const p = rememberPayee(body.payeeName, t.categoryId); t.payeeId = p.id; t.payeeName = p.name; } else { t.payeeId = null; t.payeeName = null; }
+          t.categoryId = categoryId;
+          t.isIncome = isIncome;
+          t.transferAccountId = to?.id ?? null;
+          const payeeName = to ? null : body.payeeName;
+          if (to) {
+            // A transfer has no payee. Its category or income sits on the leg that carries the budget effect: this row
+            // unless it is the non-cash side of a cash transfer with a loan or tracking account.
+            const leg = keep ?? { ...blankTx(to.id, t.date, -t.amountCents), state: 'uncleared' as const };
+            if (!keep) txns.push(leg);
+            leg.transferAccountId = t.accountId;
+            leg.date = t.date;
+            leg.amountCents = -t.amountCents;
+            leg.categoryId = rowCarries ? null : categoryId;
+            leg.isIncome = !rowCarries && isIncome;
+            leg.payeeId = null; leg.payeeName = null;
+            if (!rowCarries) { t.categoryId = null; t.isIncome = false; }
+          }
+          if (payeeName !== undefined) {
+            if (payeeName) { const p = rememberPayee(payeeName, t.categoryId); t.payeeId = p.id; t.payeeName = p.name; } else { t.payeeId = null; t.payeeName = null; }
           } else if (t.payeeName && t.categoryId) rememberPayee(t.payeeName, t.categoryId);
           if (body.splits !== undefined) {
             t.splits = body.splits.map((s) => ({ id: newId('s'), categoryId: s.categoryId, categoryName: null, amountCents: s.amountCents, memo: s.memo ?? '' }));
