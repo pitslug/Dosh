@@ -208,15 +208,14 @@ export type Priority = 'critical' | 'important' | 'flexible';
 export type NeedKind = 'weekly' | 'monthly' | 'bill';
 
 /**
- * How a weekly or monthly need treats money left over from last month (SPEC 2.2):
- * `topUp` (the default) counts it towards the amount; `setAside` adds the full
- * amount whatever is left over, building a balance.
+ * How a need treats money left over (SPEC 2.2): `topUp` (the default) counts it towards the amount; `setAside` adds
+ * the full amount whatever is left over, building a balance. A need by a date has one too (SPEC 4.15).
  */
 export type NeedMode = 'topUp' | 'setAside';
 
 /**
- * SPEC 4.9: `scheduledItemId` is set for a bill and null otherwise; a bill's
- * amount is each occurrence's. `mode` is null for a bill.
+ * SPEC 4.9: `scheduledItemId` is set for a need by a date (`kind: bill`) and null otherwise; its amount is each
+ * date's. `mode` is set for every kind.
  */
 export interface NeedValue { kind: NeedKind; amountCents: Cents; mode: NeedMode | null; scheduledItemId: Id | null }
 export type Need = NeedValue | null;
@@ -275,12 +274,13 @@ export interface ScheduledItem {
   /** Zero or more; the sign comes from the kind. */
   amountCents: Cents;
   categoryId: Id | null;
-  accountId: Id | null;
   /** The first occurrence that counts. */
   startDate: IsoDate;
   schedule: Schedule;
   isActive: boolean;
-  /** Bill: first unpaid occurrence (may be overdue). Pay: next from today. Null when inactive. */
+  /** Top up or set aside for a need by a date; always null for a pay (SPEC 4.9). */
+  mode: NeedMode | null;
+  /** The first occurrence on or after today and the start date; null when inactive. Nothing is ever overdue. */
   nextDue: IsoDate | null;
 }
 export type ScheduledItemRequest = Omit<ScheduledItem, 'id' | 'budgetId' | 'nextDue'>;
@@ -318,19 +318,12 @@ export interface Transaction {
   transferAccountId: Id | null;
   splits: SplitLine[];
   runningBalanceCents: Cents;
-  /** The bill or pay occurrence this row settles (SPEC 4.9). */
-  scheduledItemId: Id | null;
-  scheduledDate: IsoDate | null;
-  /** The linked item's amount with this row's sign. */
-  expectedAmountCents: Cents | null;
   /** On the answer to POST and PATCH: the undo step that write recorded, or null (SPEC 4.14). Always null in lists. */
   undoStepId: Id | null;
 }
 
-/** An expected row from a bill or pay that no real transaction has matched yet. */
-export interface ExpectedRow { scheduledItemId: Id; date: IsoDate; name: string; amountCents: Cents; categoryId: Id | null; kind: ScheduledItemKind }
-
-export interface Register { transactions: Transaction[]; expected: ExpectedRow[] }
+/** An account's register: real transactions only (SPEC 4.15). */
+export interface Register { transactions: Transaction[] }
 export interface RegisterQuery { from?: IsoDate; to?: IsoDate; includeReconciled?: boolean }
 
 export interface SplitRequest { categoryId: Id; amountCents: Cents; memo?: string }
@@ -359,8 +352,6 @@ export interface EditTransactionRequest {
   isIncome?: boolean;
   transferAccountId?: Id | null;
   splits?: SplitRequest[];
-  scheduledItemId?: Id | null;
-  scheduledDate?: IsoDate;
 }
 
 /** PATCH takes field edits, or { state }, or { unlock: true } on its own. */
@@ -427,8 +418,22 @@ export interface Figures {
   status: FigureStatus;
 }
 
-/** A category's bill: the next due occurrence and the latest one paid (null if never paid). */
-export interface BudgetBill { scheduledItemId: Id; amountCents: Cents; nextDue: IsoDate | null; paidThrough: IsoDate | null }
+/**
+ * A category's need by a date (SPEC 4.9). `nextDue` is its first date on or after today. The rest describe the viewed
+ * month's cycle and are all null when the month is in no cycle: `dueDate` (in today's month, the first of the cycle's
+ * dates still to come), `dueCount` (its dates in the due month), `targetCents`, `assignedCents` (what has been assigned
+ * towards it, the month's own allocation included; a display figure only) and `monthsLeft` (this month included).
+ */
+export interface BudgetBill {
+  scheduledItemId: Id;
+  amountCents: Cents;
+  nextDue: IsoDate | null;
+  dueDate: IsoDate | null;
+  dueCount: number | null;
+  targetCents: Cents | null;
+  assignedCents: Cents | null;
+  monthsLeft: number | null;
+}
 
 /**
  * What each quick funding option would set a leaf category's allocation to in the month viewed. The last-month and
@@ -451,7 +456,6 @@ export interface BudgetCategory {
   isHidden: boolean;
   priority: Priority;
   need: Need;
-  dueDate: IsoDate | null;
   bill: BudgetBill | null;
   figures: Figures;
   /** Quick funding figures; null for a category that holds line items. */
@@ -467,13 +471,12 @@ export interface BudgetPay { scheduledItemId: Id; name: string; amountCents: Cen
 export interface WeeksToPay { name: string; date: IsoDate; weeks: number }
 
 /**
- * An entry in the Board's coming-up strip, from the server: every pay not yet received and every unpaid bill from today to 21 days ahead,
- * by date then name. Money in is positive, money out negative. A bill is named after its category. An entry with
- * `overdueCount` above 0 stands for that many unpaid bill occurrences before today: dated at the earliest, with their
- * total. Every other entry is one occurrence.
+ * One date in the Board's coming-up strip, from the server: every date of a pay or a need by a date from today to 21
+ * days ahead, by date then name; nothing is overdue. Money in is positive, money out negative. A need is named after
+ * its category and `covered` says whether what has been assigned towards it covers this date; a pay's is null.
  */
 export interface ComingUpEntry {
-  kind: 'pay' | 'bill'; scheduledItemId: Id; categoryId: Id | null; name: string; date: IsoDate; amountCents: Cents; overdueCount: number;
+  kind: 'pay' | 'bill'; scheduledItemId: Id; categoryId: Id | null; name: string; date: IsoDate; amountCents: Cents; covered: boolean | null;
 }
 
 export interface BudgetMonth {

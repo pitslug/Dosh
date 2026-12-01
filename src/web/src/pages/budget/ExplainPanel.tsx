@@ -2,7 +2,7 @@ import { Link } from 'react-router-dom';
 import type { BudgetCategory, BudgetMonth } from '../../api/types';
 import { canAllocate } from '../../budget/logic';
 import { cadenceText, dueText, whyText, type TextContext } from '../../budget/text';
-import { dayText, monthName, shortDate } from '../../dates';
+import { monthName, shortDate } from '../../dates';
 import { COMING_LATER, L, PRIORITY_LINE, STATUS_TEXT } from '../../labels';
 import { formatMoney } from '../../money';
 import { useCategoryTransactions } from '../../queries';
@@ -66,12 +66,6 @@ export function ExplainPanel({ category: c, data, view, ctx, allocate, onEditNee
           <><dt>A week until pay ({toPay.weeks} {toPay.weeks === 1 ? 'week' : 'weeks'})</dt><dd>{formatMoney(Math.floor(f.availableCents / toPay.weeks))}</dd></>
         )}
         {f.fundedWeeks !== null && <><dt>{L.fundedFor}</dt><dd>{f.fundedWeeks} {f.fundedWeeks === 1 ? 'week' : 'weeks'}</dd></>}
-        {c.bill && (
-          <>
-            <dt>Paid up to</dt><dd>{c.bill.paidThrough ? dayText(c.bill.paidThrough) : 'Not paid yet'}</dd>
-            <dt>Next due</dt><dd>{c.bill.nextDue ? dayText(c.bill.nextDue) : 'Not active'}</dd>
-          </>
-        )}
       </dl>
       {leaf && (
         <>

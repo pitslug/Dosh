@@ -35,7 +35,7 @@ const EXPECTED: Record<string, string> = {
   'gone-other-side-not-in-export': 'Not changed here',
   'skipped-account-closed-here': 'Not changed here',
   'needed-not-brought': 'Needed to set by hand',
-  'possible-bill-or-pay': 'Possible bills and pays',
+  'possible-bill-or-pay': 'Possible needs by a date and pays',
   'account-closed-in-source': 'Accounts to check',
   'account-kind-differs': 'Accounts to check',
   'account-left-open': 'Accounts to check',

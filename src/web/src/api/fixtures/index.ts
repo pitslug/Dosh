@@ -4,7 +4,7 @@
 // figures are canned, and its schedule preview dates are invented.
 import { ApiError, BUDGET_NOT_FOUND, type Api, type BudgetApi } from '../api';
 import type {
-  Account, AuthConfig, Budget, FreshSignIn, SignInSettings, SignInSettingsUpdate, BudgetCategory, BudgetGroup, BudgetMonth, CategoryGroup, CategoryItem, CategorySummary, Figures, Funding, Mode,
+  Account, AuthConfig, Budget, FreshSignIn, SignInSettings, SignInSettingsUpdate, BudgetBill, BudgetCategory, BudgetGroup, BudgetMonth, CategoryGroup, CategoryItem, CategorySummary, Figures, Funding, Mode,
   ComingUpEntry, Need, Payee, PayeeDetail, PayeeOtherName, Priority, ProblemDetails, Runway, Scale, ScheduledItem, Transaction, UndoResult, UserSummary, Valuation, Invite, Me,
 } from '../types';
 import { fixtureYnabImport } from './ynabImport';
@@ -515,7 +515,7 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
     const billOf = (l: SeedLeaf) => scheduled.find((s) => s.kind === 'bill' && s.categoryId === l.id);
     const needOf = (l: SeedLeaf): Need => {
       const bill = billOf(l);
-      if (bill) return { kind: 'bill', amountCents: bill.amountCents, mode: null, scheduledItemId: bill.id };
+      if (bill) return { kind: 'bill', amountCents: bill.amountCents, mode: bill.mode ?? 'topUp', scheduledItemId: bill.id };
       if (!l.need || l.need.kind === 'bill') return null;
       return { kind: l.need.kind, amountCents: l.need.kind === 'weekly' ? l.need.perWeek : l.need.perMonth, mode: l.need.mode ?? 'topUp', scheduledItemId: null };
     };
@@ -527,15 +527,29 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
       if (l.need.kind === 'monthly') return l.need.perMonth * 12;
       return 0;
     };
-    const nowNeed = (l: SeedLeaf, scale: Scale): number => {
+    /**
+     * Like the server's Week and Fortnight figure (SPEC 2.3): what is still to allocate this month, split over the
+     * nominated weekdays left from the Monday of the reference week (odd cents to the earliest), summed over the period.
+     */
+    const stillToAssign = (l: SeedLeaf, scale: 'week' | 'fortnight', month: string): number => {
+      const left = Math.max(0, l.monthNeed - l.allocated);
+      const first = parseIso(month + '-01'), after = new Date(first.getFullYear(), first.getMonth() + 1, 1);
+      const monday = startOfWeek(month === FIXTURE_MONTH ? parseIso(FIXTURE_TODAY) : first);
+      const from = monday > first ? monday : first;
+      const remaining = countWeekday(from, after, weekday());
+      if (remaining === 0) return left;
+      const end = addDays(monday, scale === 'week' ? 7 : 14);
+      const inPeriod = countWeekday(from, end < after ? end : after, weekday());
+      const each = Math.floor(left / remaining), extra = left % remaining, k = inPeriod || 1;
+      return k * each + Math.min(k, extra);
+    };
+    const nowNeed = (l: SeedLeaf, scale: Scale, month: string): number => {
       if (scale === 'year') return annual(l);
       if (scale === 'month') return l.monthNeed;
-      const weeks = scale === 'week' ? 1 : 2;
-      if (l.need?.kind === 'weekly') return l.need.perWeek * weeks;
-      return roundDiv(l.monthNeed * weeks, FIXTURE_WEEKS_IN_MONTH);
+      return stillToAssign(l, scale, month);
     };
-    const leafFigures = (l: SeedLeaf, scale: Scale): Figures => ({
-      neededCents: nowNeed(l, scale),
+    const leafFigures = (l: SeedLeaf, scale: Scale, month = FIXTURE_MONTH): Figures => ({
+      neededCents: nowNeed(l, scale, month),
       monthNeededCents: l.monthNeed,
       planCents: roundDiv(annual(l), DIVISOR[scale]),
       allocatedCents: l.allocated,
@@ -567,25 +581,44 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
       averageAllocatedCents: roundDiv(m.monthNeededCents * 97, 100), averageSpentCents: roundDiv(Math.max(0, -m.activityCents) * 104, 100),
       averageMonths: 3,
     });
-    const budgetLeaf = (l: SeedLeaf, scale: Scale): BudgetCategory => {
+    /** What the invented server says was assigned towards a need by a date this cycle: its money, payments left out. */
+    const assignedOf = (l: SeedLeaf): number => Math.max(0, l.available + l.spent);
+    /**
+     * A need by a date's fields for the viewed month (SPEC 4.9), invented the simple way from the seed's next due date:
+     * the cycle is the `everyN` months up to it. Months outside that cycle have no cycle fields.
+     */
+    const billView = (l: SeedLeaf, bill: ScheduledItem, month: string): BudgetBill => {
+      const none = { dueDate: null, dueCount: null, targetCents: null, assignedCents: null, monthsLeft: null };
+      const base = { scheduledItemId: bill.id, amountCents: bill.amountCents, nextDue: bill.nextDue };
+      if (!bill.nextDue) return { ...base, ...none };
+      const every = bill.schedule.pattern === 'monthlyOnDay' ? bill.schedule.everyN ?? 1 : 1;
+      const index = (m: string) => Number(m.slice(0, 4)) * 12 + Number(m.slice(5, 7));
+      let due = bill.nextDue;
+      // A monthly need due later in the year: the viewed month's own date.
+      if (every === 1 && due.slice(0, 7) !== month) due = `${month}-${due.slice(8, 10)}`;
+      const left = index(due.slice(0, 7)) - index(month) + 1;
+      if (left < 1 || left > every) return { ...base, ...none };
+      return { ...base, dueDate: due, dueCount: 1, targetCents: bill.amountCents, assignedCents: assignedOf(l), monthsLeft: left };
+    };
+    const budgetLeaf = (l: SeedLeaf, scale: Scale, month: string): BudgetCategory => {
       const bill = billOf(l);
       return {
-        id: l.id, name: l.name, kind: l.kind, isHidden: hidden.has(l.id), priority: priorityOf(l.id), need: needOf(l), dueDate: bill?.nextDue ?? l.dueDate ?? null,
-        bill: bill ? { scheduledItemId: bill.id, amountCents: bill.amountCents, nextDue: bill.nextDue, paidThrough: l.id === 'phones' ? '2026-12-09' : null } : null,
-        figures: leafFigures(l, scale), funding: fundingOf(leafFigures(l, 'month')), items: [],
+        id: l.id, name: l.name, kind: l.kind, isHidden: hidden.has(l.id), priority: priorityOf(l.id), need: needOf(l),
+        bill: bill ? billView(l, bill, month) : null,
+        figures: leafFigures(l, scale, month), funding: fundingOf(leafFigures(l, 'month')), items: [],
       };
     };
-    const budgetCategory = (c: SeedCategory, scale: Scale): BudgetCategory => {
-      if (c.leaf) return budgetLeaf(c.leaf, scale);
-      const items = (c.items ?? []).map((l) => budgetLeaf(l, scale));
-      return { id: c.id, name: c.name, kind: 'normal', isHidden: hidden.has(c.id), priority: priorityOf(c.id), need: null, dueDate: null, bill: null, figures: sumFigures(items.map((i) => i.figures)), funding: null, items };
+    const budgetCategory = (c: SeedCategory, scale: Scale, month: string): BudgetCategory => {
+      if (c.leaf) return budgetLeaf(c.leaf, scale, month);
+      const items = (c.items ?? []).map((l) => budgetLeaf(l, scale, month));
+      return { id: c.id, name: c.name, kind: 'normal', isHidden: hidden.has(c.id), priority: priorityOf(c.id), need: null, bill: null, figures: sumFigures(items.map((i) => i.figures)), funding: null, items };
     };
     const planPay = (scale: Scale) => scheduled.filter((s) => s.kind === 'pay' && s.isActive)
       .reduce((t, s) => { const [n, d] = occurrencesPerYear(s); return t + roundDiv(s.amountCents * n, d * DIVISOR[scale]); }, 0);
     const budget = (month: string, scale: Scale, mode: Mode): BudgetMonth => {
       const current = month === FIXTURE_MONTH;
       const bgroups: BudgetGroup[] = groups.map((g) => {
-        const categories = g.categories.map((c) => budgetCategory(c, scale));
+        const categories = g.categories.map((c) => budgetCategory(c, scale, month));
         return { id: g.id, name: g.name, totals: sumFigures(categories.map((c) => c.figures)), categories };
       });
       const pays = scheduled.filter((s) => s.kind === 'pay' && s.isActive && s.nextDue)
@@ -628,9 +661,9 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
       return out;
     };
     /**
-     * Like the server: every occurrence from today of an active pay not yet received, and every unpaid occurrence of a
-     * bill in a visible category (the seed's next due dates are the first unpaid or unreceived ones) up to 21 days ahead, by date, then name, then a pay first. A
-     * bill is named after its category, and its unpaid occurrences before today are one entry with their total.
+     * Like the server (SPEC 4.9): every date from today of an active pay, and of an active need by a date in a visible
+     * category, up to 21 days ahead, by date, then name, then a pay first. Nothing is overdue. A need is named after its
+     * category and is covered while what was assigned towards it reaches each of its dates in turn; a pay's is null.
      */
     const comingUp = (): ComingUpEntry[] => {
       const today = FIXTURE_TODAY, until = toIso(addDays(parseIso(FIXTURE_TODAY), 21));
@@ -638,15 +671,15 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
       return scheduled.filter((s) => s.isActive && !(s.kind === 'bill' && s.categoryId && hidden.has(s.categoryId)))
         .flatMap((s) => {
           const bill = s.kind === 'bill';
-          const entry = (date: string, times: number, overdueCount: number): ComingUpEntry => ({
+          const leaf = bill && s.categoryId ? leafById(s.categoryId) : undefined;
+          const money = leaf ? assignedOf(leaf) : 0;
+          return occurrences(s).map(toIso).filter((d) => d >= today && d <= until && d >= s.startDate).map((date, i): ComingUpEntry => ({
             kind: s.kind, scheduledItemId: s.id, categoryId: bill ? s.categoryId : null, name: (bill && categoryName(s.categoryId)) || s.name, date,
-            amountCents: (bill ? -s.amountCents : s.amountCents) * times, overdueCount,
-          });
-          const dates = occurrences(s).map(toIso).filter((d) => (bill || d >= today) && d <= until);
-          const overdue = dates.filter((d) => d < today);
-          return [...(overdue[0] ? [entry(overdue[0], overdue.length, overdue.length)] : []), ...dates.filter((d) => d >= today).map((d) => entry(d, 1, 0))];
+            amountCents: bill ? -s.amountCents : s.amountCents, covered: bill ? s.amountCents * (i + 1) <= money : null,
+          }));
         })
-        .sort((a, b) => a.date.localeCompare(b.date) || a.name.localeCompare(b.name, undefined, { sensitivity: 'accent' }) || (a.kind === 'pay' ? -1 : b.kind === 'pay' ? 1 : 0));
+        .sort((a, b) => a.date.localeCompare(b.date) || a.name.localeCompare(b.name, undefined, { sensitivity: 'accent' }) || (a.kind === 'pay' ? -1 : b.kind === 'pay' ? 1 : 0)
+          || a.scheduledItemId.localeCompare(b.scheduledItemId));
     };
     const runway = (month: string, scale: Scale): Runway => {
       const reference = month === FIXTURE_MONTH ? parseIso(FIXTURE_TODAY) : parseIso(month + '-01');
@@ -751,7 +784,6 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
     const blankTx = (accountId: string, date: string, amountCents: number): SeedTransaction => ({
       id: newId('t'), accountId, date, amountCents, payeeId: null, payeeName: null, categoryId: null, categoryName: null, memo: '', state: 'uncleared',
       needsApproval: false, isIncome: false, isStartingBalance: false, transferAccountId: null, splits: [],
-      scheduledItemId: null, scheduledDate: null, expectedAmountCents: null,
     });
     // Transfers an import brought across with no category (FixtureOptions.importedTransfers): both legs, as one pair.
     for (const t of options.importedTransfers ?? []) {
@@ -1030,13 +1062,13 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
         if (!leaf && f.c.items?.length) throw new ApiError(409, `${f.c.name} holds line items. Delete or move them first.`);
         if (txns.some((t) => t.categoryId === id)) throw new ApiError(409, `${f.c.name} has transactions. Move them to another category first.`);
         if (leaf?.allocated) throw new ApiError(409, `${f.c.name} has money allocated in the budget, so it cannot be deleted.`);
-        if (scheduled.some((s) => s.categoryId === id)) throw new ApiError(409, `${f.c.name} has a bill. Delete the bill or move it to another category first.`);
+        if (scheduled.some((s) => s.categoryId === id)) throw new ApiError(409, `${f.c.name} has a need by a date. Delete it or move it to another category first.`);
         for (const g of groups) g.categories = g.categories.filter((c) => c.id !== id).map((c) => (c.items ? { ...c, items: c.items.filter((i) => i.id !== id) } : c));
       }),
       setNeed: (id, body) => requireSignIn(() => {
         const leaf = leafById(id);
         if (!leaf) throw new ApiError(404, 'There is no such category.');
-        if (body && scheduled.some((s) => s.categoryId === id)) throw new ApiError(409, `${leaf.name} has a bill, which is its need. A category has one need.`);
+        if (body && scheduled.some((s) => s.categoryId === id)) throw new ApiError(409, `${leaf.name} has a need by a date, which is its need. A category has one need.`);
         leaf.need = body === null ? null : body.kind === 'weekly' ? { kind: 'weekly', perWeek: body.amountCents, mode: body.mode } : { kind: 'monthly', perMonth: body.amountCents, mode: body.mode };
         leaf.monthNeed = body === null ? 0 : body.kind === 'weekly' ? body.amountCents * FIXTURE_WEEKS_IN_MONTH : body.amountCents;
       }),
@@ -1051,9 +1083,16 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
       listScheduledItems: () => requireSignIn(() => scheduled),
       createScheduledItem: (body) => requireSignIn(() => {
         if (!body.name.trim()) throw new ApiError(400, 'A name is required.');
-        if (body.kind === 'bill' && !body.categoryId) throw new ApiError(400, 'A bill needs a categoryId: the category it is paid from.');
-        if (body.kind === 'bill' && scheduled.some((s) => s.categoryId === body.categoryId)) throw new ApiError(409, 'That category already has a bill.');
-        const created: ScheduledItem = { ...body, budgetId, id: newId('si'), nextDue: body.isActive ? body.startDate : null };
+        if (body.kind === 'pay' && body.mode !== null && body.mode !== undefined) throw new ApiError(400, 'A pay has no mode.');
+        if (body.kind === 'bill' && !body.categoryId) throw new ApiError(400, 'A need by a date needs a categoryId: the category whose need it is.');
+        if (body.kind === 'bill' && scheduled.some((s) => s.categoryId === body.categoryId)) {
+          const name = leafById(body.categoryId ?? '')?.name ?? 'That category';
+          throw new ApiError(409, `${name} already has a need by a date. A category has one need.`);
+        }
+        const created: ScheduledItem = {
+          ...body, budgetId, id: newId('si'), mode: body.kind === 'bill' ? body.mode ?? 'topUp' : null,
+          nextDue: body.isActive ? (body.startDate > FIXTURE_TODAY ? body.startDate : FIXTURE_TODAY) : null,
+        };
         scheduled.push(created);
         if (body.categoryId) { const leaf = leafById(body.categoryId); if (leaf) leaf.need = null; }
         return created;
@@ -1061,12 +1100,19 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
       updateScheduledItem: (id, body) => requireSignIn(() => {
         const found = scheduled.find((s) => s.id === id);
         if (!found) throw new ApiError(404, 'There is no such scheduled item.');
+        const kind = body.kind ?? found.kind;
+        if ('mode' in body) {
+          if (kind === 'pay' && body.mode !== null) throw new ApiError(400, 'A pay has no mode.');
+          if (kind === 'bill' && body.mode === null) throw new ApiError(400, 'mode cannot be empty: topUp or setAside.');
+        }
         Object.assign(found, body);
+        // A pay shows no mode; a need by a date made from a pay starts top up unless the request says otherwise.
+        found.mode = kind === 'pay' ? null : body.mode ?? (body.kind && body.kind !== kind ? 'topUp' : found.mode ?? 'topUp');
         return found;
       }),
       deleteScheduledItem: (id) => requireSignIn(() => {
+        // Like the server: no transaction is ever linked to an item, so deleting one touches none.
         scheduled = scheduled.filter((s) => s.id !== id);
-        for (const t of txns) if (t.scheduledItemId === id) { t.scheduledItemId = null; t.scheduledDate = null; t.expectedAmountCents = null; }
       }),
       previewSchedule: (body) => requireSignIn(() => {
         if (body.schedule.pattern === 'monthlyOnDay' && !body.schedule.dayOfMonth) throw new ApiError(400, 'The schedule is not valid: Monthly on a day needs dayOfMonth.');
@@ -1081,12 +1127,8 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
         const ordered = orderRegister(topLevel(accountId).map(txView));
         const transactions = ordered.filter((t) =>
           (q.includeReconciled !== false || t.state !== 'reconciled') && (!q.from || t.date >= q.from) && (!q.to || t.date <= q.to));
-        const horizon = toIso(addDays(parseIso(FIXTURE_TODAY), 31));
-        const expected = scheduled
-          .filter((s) => s.isActive && s.accountId === accountId && s.nextDue && s.nextDue >= FIXTURE_TODAY && s.nextDue <= horizon)
-          .map((s) => ({ scheduledItemId: s.id, date: s.nextDue ?? '', name: s.name, kind: s.kind,
-            amountCents: s.kind === 'bill' ? -s.amountCents : s.amountCents, categoryId: s.categoryId }));
-        return { transactions, expected };
+        // Real transactions only: a need by a date or a pay never appears in a register (SPEC 4.15).
+        return { transactions };
       }),
       createTransaction: (body) => requireSignIn(() => {
         const { result, undoStepId } = recordRegister((): Transaction => {
@@ -1199,10 +1241,7 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
             t.splits = body.splits.map((s) => ({ id: newId('s'), categoryId: s.categoryId, categoryName: null, amountCents: s.amountCents, memo: s.memo ?? '' }));
             if (t.splits.length) t.categoryId = null;
           }
-          if (body.scheduledItemId !== undefined) {
-            t.scheduledItemId = body.scheduledItemId;
-            t.scheduledDate = body.scheduledItemId ? body.scheduledDate ?? t.date : null;
-          }
+
         }
         return withRunning(t);
         });

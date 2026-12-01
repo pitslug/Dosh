@@ -50,16 +50,17 @@ export const LAYOUT_LABEL = { list: 'List', runway: 'Runway', board: 'Board' } a
 
 /** The Board's strip of pays and bills coming up (the window is the server's). */
 export const COMING_UP_TITLE = 'Coming up in the next three weeks';
-/** A strip entry the server made from a bill's unpaid occurrences before today: "Gas, 3 overdue". */
-export const overdueText = (name: string, count: number): string => `${name}, ${count} overdue`;
+/** The strip's mark on a need's date that what has been assigned towards it covers (SPEC 4.15). */
+export const COVERED_MARK = 'Covered';
+
 
 /** The Runway's pay row, its column flag, and its legend. */
 export const RUNWAY_TEXT = {
   payRow: 'Pay coming in',
   moneyThere: 'Money is there',
   notFunded: 'Not funded yet',
-  billFalls: 'Bill falls here',
-  billNotCovered: 'Bill not covered',
+  billFalls: 'Falls due here',
+  billNotCovered: 'Due, not covered',
   fundedLine: 'Funded-ahead line',
   planNote: `Every column is the same averaged amount. Switch to ${L.now} to see when money is really needed.`,
 } as const;
@@ -158,7 +159,7 @@ export const IMPORT_ITEM_GROUPS: readonly { title: string; takes: (code: string)
   { title: 'Brought across without a category', takes: (c) => c === 'approved-without-category' || /^(rule|split|transfer|other-side)-/.test(c) },
   { title: 'Not changed here', takes: (c) => /^(left|gone|skipped)-/.test(c) },
   { title: 'Needed to set by hand', takes: (c) => c === 'needed-not-brought' },
-  { title: 'Possible bills and pays', takes: (c) => c === 'possible-bill-or-pay' },
+  { title: 'Possible needs by a date and pays', takes: (c) => c === 'possible-bill-or-pay' },
   // A target on a chosen payment category: for a loan, the action is entering its terms.
   { title: 'Accounts to check', takes: (c) => /^(account|tracking|row-account)-/.test(c) || c === 'loan-without-terms' || c === 'needed-on-payment-category' },
   {

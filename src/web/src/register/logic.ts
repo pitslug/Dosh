@@ -1,5 +1,5 @@
 // Pure account-register rules (brief 5.2).
-import type { Cents, ExpectedRow, Transaction } from '../api/types';
+import type { Transaction } from '../api/types';
 import { L } from '../labels';
 
 /** On the to-do banner: the server says it waits for approval or a category. */
@@ -13,24 +13,6 @@ export function tickCheck(t: Transaction): TickCheck {
   if (t.state === 'uncleared' && t.needsCategory) return 'needsCategory';
   return 'ok';
 }
-
-export interface ProjectedRow extends ExpectedRow { runningCents: Cents }
-
-/**
- * Expected rows sit above everything else, newest first. Their running total
- * continues from the account balance as a projection, oldest first.
- */
-export function projectExpected(expected: ExpectedRow[], balanceCents: Cents): ProjectedRow[] {
-  let running = balanceCents;
-  return [...expected]
-    .map((e, i) => ({ e, i }))
-    .sort((a, b) => a.e.date.localeCompare(b.e.date) || a.i - b.i)
-    .map(({ e }) => { running += e.amountCents; return { ...e, runningCents: running }; })
-    .reverse();
-}
-
-/** A stable key for an expected row (it has no id of its own). */
-export const expectedId = (e: ExpectedRow): string => `expected:${e.scheduledItemId}:${e.date}`;
 
 /** Ids from `anchor` to `target` inclusive in display order, for shift-click selection. */
 export function rangeBetween(ids: string[], anchor: string, target: string): string[] {

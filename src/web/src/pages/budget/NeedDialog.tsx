@@ -4,7 +4,7 @@ import type { BudgetCategory, NeedMode, Priority, ScheduledItem, ScheduledItemRe
 import { isLoansOwnSchedule, loanNeedWarnings } from '../../budget/logic';
 import { blankScheduleForm, describeSchedule, formFromSchedule, scheduleFromForm, type ScheduleForm } from '../../budget/schedule';
 import { today } from '../../clock';
-import { dayText, toIso } from '../../dates';
+import { dayMonth, toIso } from '../../dates';
 import { L, PRIORITY_OPTION } from '../../labels';
 import { centsToEntry, parseAmountEntry } from '../../money';
 import { useAccounts, useInvalidatePlan, useScheduledItems } from '../../queries';
@@ -14,18 +14,21 @@ import { Field, ScheduleFields } from './ScheduleFields';
 
 type Kind = 'none' | 'weekly' | 'monthly' | 'bill';
 
-const KIND_TEXT: Record<Kind, string> = { none: 'Nothing', weekly: 'An amount each week', monthly: 'An amount each month', bill: 'A bill' };
+const KIND_TEXT: Record<Kind, string> = { none: 'Nothing', weekly: 'An amount each week', monthly: 'An amount each month', bill: 'An amount by a date' };
 
-/** The two ways a weekly or monthly amount treats last month's left-over, in the owner's words. */
-const MODES: readonly { value: NeedMode; label: string; hint: string }[] = [
-  { value: 'topUp', label: 'Top up to this amount', hint: 'Money left over from last month counts towards it.' },
-  { value: 'setAside', label: 'Set aside this much every time', hint: 'Adds the full amount whatever is left over. Builds a balance.' },
-];
+/** The two ways a need treats money left over, in the owner's words. */
+const MODE_LABEL: Record<NeedMode, string> = { topUp: 'Top up to this amount', setAside: 'Set aside this much every time' };
+const MODE_HINT: Record<'month' | 'cycle', Record<NeedMode, string>> = {
+  month: { topUp: 'Money left over from last month counts towards it.', setAside: 'Adds the full amount whatever is left over. Builds a balance.' },
+  // A need by a date (docs/SPEC.md 4.15): judged by what is assigned in each cycle of its dates.
+  cycle: { topUp: 'Money left over when a new cycle starts counts towards it.', setAside: 'Asks for the full amount every cycle, whatever is left over.' },
+};
+const MODES: readonly NeedMode[] = ['topUp', 'setAside'];
 
 /**
  * "Set what this needs" for a leaf category: nothing, a weekly or monthly
- * amount, or a bill with its schedule. A category has one need, so switching
- * kinds removes the old one first (the server refuses a second).
+ * amount, or an amount by a date with its schedule. A category has one need, so
+ * switching kinds removes the old one first (the server refuses a second).
  */
 export function NeedDialog({ budgetId, category: c, onClose }: { budgetId: string; category: BudgetCategory; onClose: () => void }) {
   const { data: items = [] } = useScheduledItems(budgetId);
@@ -37,7 +40,6 @@ export function NeedDialog({ budgetId, category: c, onClose }: { budgetId: strin
   const [mode, setMode] = useState<NeedMode>(c.need?.mode ?? 'topUp');
   const [priority, setPriority] = useState<Priority>(c.priority);
   const [name, setName] = useState(bill?.name ?? c.name);
-  const [accountId, setAccountId] = useState(bill?.accountId ?? '');
   const [active, setActive] = useState(bill?.isActive ?? true);
   const [form, setForm] = useState<ScheduleForm>(() => (bill ? formFromSchedule(bill.schedule, bill.startDate) : blankScheduleForm(start)));
   const [busy, setBusy] = useState(false);
@@ -49,7 +51,6 @@ export function NeedDialog({ budgetId, category: c, onClose }: { budgetId: strin
   const invalidate = useInvalidatePlan();
   const billAllowed = c.kind !== 'cardPayment';
   const loan = c.kind === 'loanPayment' ? accounts.find((a) => a.paymentCategoryId === c.id)?.loan : undefined;
-  const payFrom = accounts.filter((a) => (a.group === 'cash' || a.group === 'credit') && (!a.isClosed || a.id === accountId));
 
   async function save(e: FormEvent) {
     e.preventDefault();
@@ -61,10 +62,10 @@ export function NeedDialog({ budgetId, category: c, onClose }: { budgetId: strin
     if (kind === 'bill') {
       const built = scheduleFromForm(form);
       if ('error' in built) return setError(built.error);
-      if (!name.trim()) return setError('Give the bill a name, such as who it is paid to.');
+      if (!name.trim()) return setError('Give it a name, such as who it is paid to.');
       request = {
-        kind: 'bill', name: name.trim(), amountCents: cents ?? 0, categoryId: c.id, accountId: accountId || null,
-        startDate: form.startDate, schedule: built.schedule, isActive: active,
+        kind: 'bill', name: name.trim(), amountCents: cents ?? 0, categoryId: c.id,
+        startDate: form.startDate, schedule: built.schedule, isActive: active, mode,
       };
     }
     // A loan's repayment can be lowered or removed, but only after a warning (brief 5.6).
@@ -120,41 +121,36 @@ export function NeedDialog({ budgetId, category: c, onClose }: { budgetId: strin
             <input id="nd-amount" inputMode="decimal" placeholder="0.00" value={amount} onChange={(e) => setAmount(e.target.value)} />
           </Field>
         )}
-        {(kind === 'weekly' || kind === 'monthly') && (
+        {kind === 'bill' && (
+          <div className="two">
+            <Field id="nd-name" label="Paid to">
+              <input id="nd-name" value={name} onChange={(e) => setName(e.target.value)} />
+            </Field>
+            <Field id="nd-amount" label="Amount each time">
+              <input id="nd-amount" inputMode="decimal" placeholder="0.00" value={amount} onChange={(e) => setAmount(e.target.value)} />
+            </Field>
+          </div>
+        )}
+        {kind !== 'none' && (
           <fieldset className="modes">
-            <legend>Money left over from last month</legend>
+            <legend>{kind === 'bill' ? 'Money left over' : 'Money left over from last month'}</legend>
             {MODES.map((m) => (
-              <label key={m.value} className="check">
-                <input type="radio" name="nd-mode" value={m.value} checked={mode === m.value} onChange={() => setMode(m.value)} aria-describedby={`nd-mode-${m.value}`} />
-                <span><b>{m.label}</b><small id={`nd-mode-${m.value}`}>{m.hint}</small></span>
+              <label key={m} className="check">
+                <input type="radio" name="nd-mode" value={m} checked={mode === m} onChange={() => setMode(m)} aria-describedby={`nd-mode-${m}`} />
+                <span><b>{MODE_LABEL[m]}</b><small id={`nd-mode-${m}`}>{MODE_HINT[kind === 'bill' ? 'cycle' : 'month'][m]}</small></span>
               </label>
             ))}
           </fieldset>
         )}
         {kind === 'bill' && (
           <>
-            <div className="two">
-              <Field id="nd-name" label="Paid to">
-                <input id="nd-name" value={name} onChange={(e) => setName(e.target.value)} />
-              </Field>
-              <Field id="nd-amount" label="Amount each time">
-                <input id="nd-amount" inputMode="decimal" placeholder="0.00" value={amount} onChange={(e) => setAmount(e.target.value)} />
-              </Field>
-            </div>
-            <Field id="nd-account" label="Usually paid from (optional)">
-              <select id="nd-account" value={accountId} onChange={(e) => setAccountId(e.target.value)}>
-                <option value="">Any account</option>
-                {payFrom.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
-              </select>
-            </Field>
             <ScheduleFields budgetId={budgetId} idPrefix="nd" form={form} onChange={setForm} nextDue={bill?.nextDue} />
             {bill && (
               <p className="note">
-                Saved: {describeSchedule(bill.schedule)}.{bill.nextDue ? ` Next due ${dayText(bill.nextDue)}.` : ''}
-                {c.bill?.paidThrough ? ` Paid up to ${dayText(c.bill.paidThrough)}.` : ''}
+                Saved: {describeSchedule(bill.schedule)}.{bill.nextDue ? ` Next due ${dayMonth(bill.nextDue)}.` : ''}
               </p>
             )}
-            <label className="check"><input type="checkbox" checked={active} onChange={(e) => setActive(e.target.checked)} /> Active (an inactive bill asks for nothing)</label>
+            <label className="check"><input type="checkbox" checked={active} onChange={(e) => setActive(e.target.checked)} /> Active (an inactive need asks for nothing)</label>
           </>
         )}
         {error && <p className="err" role="alert">{error}</p>}

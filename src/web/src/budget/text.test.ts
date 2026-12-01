@@ -1,16 +1,19 @@
 import { describe, expect, it } from 'vitest';
 import { cadenceText, dueText, whyText, type TextContext } from './text';
-import type { Account, BudgetCategory, Figures, ScheduledItem } from '../api/types';
+import type { Account, BudgetBill, BudgetCategory, Figures, ScheduledItem } from '../api/types';
 
 const fig = (over: Partial<Figures> = {}): Figures => ({
   neededCents: 0, monthNeededCents: 0, planCents: 0, allocatedCents: 0, activityCents: 0, availableCents: 0, underfundedCents: 0,
   cashOverspentCents: 0, creditOverspentCents: 0, fundedWeeks: null, status: 'covered', ...over,
 });
 const cat = (over: Partial<BudgetCategory>): BudgetCategory => ({
-  id: 'c', name: 'C', kind: 'normal', isHidden: false, priority: 'important', need: null, dueDate: null, bill: null, figures: fig(), funding: null, items: [], ...over,
+  id: 'c', name: 'C', kind: 'normal', isHidden: false, priority: 'important', need: null, bill: null, figures: fig(), funding: null, items: [], ...over,
+});
+const bill = (over: Partial<BudgetBill> = {}): BudgetBill => ({
+  scheduledItemId: 'si-rates', amountCents: 114000, nextDue: '2027-02-15', dueDate: '2027-02-15', dueCount: 1, targetCents: 114000, assignedCents: 76000, monthsLeft: 3, ...over,
 });
 const rates: ScheduledItem = {
-  id: 'si-rates', budgetId: 'b1', kind: 'bill', name: 'Council rates', amountCents: 114000, categoryId: 'rates', accountId: null, startDate: '2026-08-15', isActive: true, nextDue: '2027-02-15',
+  id: 'si-rates', budgetId: 'b1', kind: 'bill', name: 'Council rates', amountCents: 114000, categoryId: 'rates', startDate: '2026-08-15', isActive: true, mode: 'topUp', nextDue: '2027-02-15',
   schedule: { pattern: 'monthlyOnDay', anchor: '2027-02-15', everyN: 6, dayOfMonth: 15, secondDayOfMonth: null, nth: null, weekday: null, offsetDays: 0, weekendRule: 'none' },
 };
 const acct = (over: Partial<Account>): Account => ({
@@ -30,12 +33,15 @@ describe('cadenceText', () => {
   it('words each kind of need', () => {
     expect(cadenceText(cat({ need: { kind: 'weekly', amountCents: 40000, mode: 'topUp', scheduledItemId: null } }), ctx)).toBe('$400 a week');
     expect(cadenceText(cat({ need: { kind: 'monthly', amountCents: 15000, mode: 'topUp', scheduledItemId: null } }), ctx)).toBe('$150 a month');
-    expect(cadenceText(cat({ need: { kind: 'bill', amountCents: 114000, mode: null, scheduledItemId: 'si-rates' } }), ctx)).toBe('$1,140.00 every 6 months');
+    expect(cadenceText(cat({ need: { kind: 'bill', amountCents: 114000, mode: 'topUp', scheduledItemId: 'si-rates' } }), ctx)).toBe('$1,140.00 every 6 months');
+    // The owner never sees the word "bill" (SPEC 4.15).
+    expect(cadenceText(cat({ need: { kind: 'bill', amountCents: 114000, mode: 'topUp', scheduledItemId: 'gone' } }), ctx)).toBe('$1,140.00 by a date');
     expect(cadenceText(cat({ items: [cat({}), cat({}), cat({})] }), ctx)).toBe('3 line items');
     expect(cadenceText(cat({ kind: 'cardPayment' }), ctx)).toBe('Fills from card spending');
   });
-  it('gives the due date', () => {
-    expect(dueText(cat({ dueDate: '2026-12-22' }))).toBe('Due Tue, 22 Dec');
+  it('gives the viewed month\'s due date from the server\'s bill fields', () => {
+    expect(dueText(cat({ bill: bill({ dueDate: '2027-01-19', nextDue: '2026-12-15' }) }))).toBe('Due 19 January');
+    expect(dueText(cat({ bill: bill({ dueDate: null }) }))).toBe('');
     expect(dueText(cat({}))).toBe('');
   });
 });
@@ -55,13 +61,24 @@ describe('whyText', () => {
     expect(whyText(cat({ need: { kind: 'monthly', amountCents: 15000, mode: 'setAside', scheduledItemId: null } }), ctx, 15000))
       .toBe('$150 every month. All of it is set aside again, whatever was left over.');
   });
-  it('explains a bill that falls months away', () => {
-    const c = cat({ need: { kind: 'bill', amountCents: 114000, mode: null, scheduledItemId: 'si-rates' }, dueDate: '2027-02-15', figures: fig({ availableCents: 76000 }) });
-    expect(whyText(c, ctx, 19000)).toBe('$1,140.00 is due 15 February 2027. $760.00 is already set aside, so $190.00 a month gets it there on time.');
+  it('says what has been assigned towards a need by a date, only from the server fields', () => {
+    const need = { kind: 'bill' as const, amountCents: 42000, mode: 'topUp' as const, scheduledItemId: 'si-power' };
+    // The figures and balance are ignored on purpose: the sentence is the server's assigned and target, never worked out.
+    const c = cat({ need, figures: fig({ availableCents: -99999 }), bill: bill({ dueDate: '2027-01-19', targetCents: 42000, assignedCents: 28000, monthsLeft: 2 }) });
+    expect(whyText(c, ctx, 12345)).toBe('$280.00 of $420.00 assigned towards 19 January; 2 months left, this one included.');
+    const january = cat({ need, bill: bill({ dueDate: '2027-01-19', targetCents: 42000, assignedCents: 42000, monthsLeft: 1 }) });
+    expect(whyText(january, ctx, 0)).toBe('$420.00 of $420.00 assigned towards 19 January; 1 month left, this one included.');
   });
-  it('explains an overdue monthly bill from the server figures', () => {
-    const c = cat({ need: { kind: 'bill', amountCents: 6500, mode: null, scheduledItemId: 'none' }, bill: { scheduledItemId: 'none', amountCents: 6500, nextDue: '2026-11-14', paidThrough: null } });
-    expect(whyText(c, ctx, 13000)).toBe('$65.00 was due 14 November 2026 and has not been paid, so December needs $130.00.');
+  it('counts the dates when a need falls due more than once in its month', () => {
+    const c = cat({ need: { kind: 'bill', amountCents: 150000, mode: 'topUp', scheduledItemId: 'si-rent' },
+      bill: bill({ dueDate: '2026-12-18', dueCount: 2, targetCents: 300000, assignedCents: 300000, monthsLeft: 1 }) });
+    expect(whyText(c, ctx, 300000)).toBe('$3,000.00 of $3,000.00 assigned towards 2 dates in December; 1 month left, this one included.');
+  });
+  it('says a need by a date is not active, and when a month is before its first cycle', () => {
+    const need = { kind: 'bill' as const, amountCents: 6500, mode: 'topUp' as const, scheduledItemId: 'none' };
+    expect(whyText(cat({ need, bill: bill({ nextDue: null }) }), ctx, 0)).toBe('Not active.');
+    expect(whyText(cat({ need, bill: bill({ dueDate: null, dueCount: null, targetCents: null, assignedCents: null, monthsLeft: null }) }), ctx, 0))
+      .toBe('Nothing is asked for in December: its first cycle has not begun.');
   });
   it('explains a loan payment category from its account', () => {
     expect(whyText(cat({ id: 'homeloan', kind: 'loanPayment' }), ctx, 320000))
