@@ -52,6 +52,7 @@ public sealed class AppDbContext : DbContext
 
     public override int SaveChanges(bool acceptAllChangesOnSuccess)
     {
+        DetectChangesIfManual();
         StampBudget();
         BumpRevisions();
         return base.SaveChanges(acceptAllChangesOnSuccess);
@@ -59,9 +60,20 @@ public sealed class AppDbContext : DbContext
 
     public override Task<int> SaveChangesAsync(bool acceptAllChangesOnSuccess, CancellationToken cancellationToken = default)
     {
+        DetectChangesIfManual();
         StampBudget();
         BumpRevisions();
         return base.SaveChangesAsync(acceptAllChangesOnSuccess, cancellationToken);
+    }
+
+    /// <summary>
+    /// With automatic change detection off (the importer turns it off while it writes, SPEC 4.11 "Cost"), nothing below
+    /// would see a changed property: entries are read here, and EF Core's own save detects only when it is on. One scan
+    /// first makes every save see exactly what it would with detection on.
+    /// </summary>
+    private void DetectChangesIfManual()
+    {
+        if (!ChangeTracker.AutoDetectChangesEnabled) ChangeTracker.DetectChanges();
     }
 
     /// <summary>

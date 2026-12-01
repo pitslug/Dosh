@@ -20,6 +20,11 @@ namespace Budgeting.Api.Import;
 /// any moment after the snapshot makes the save fail. Held rows are marked changed so even a row the writes leave as it is
 /// is checked.
 /// </para>
+/// <para>
+/// Its cost grows with the plan, not the plan squared (SPEC 4.11, "Cost"): after the first save change detection is manual,
+/// and what is known before the rows are written (stored import ids and tombstones, categories holding line items,
+/// allocations) is read once inside the transaction.
+/// </para>
 /// </summary>
 public sealed class ImportWriter(AppDbContext db, IngestService ingest, TransactionWriter writer, TimeProvider clock)
 {
@@ -76,6 +81,41 @@ public sealed class ImportWriter(AppDbContext db, IngestService ingest, Transact
         }
         await db.SaveChangesAsync(ct);
 
+        // From here change detection is manual (SPEC 4.11, "Cost"): with it automatic, every read of DbSet.Local, Entries or
+        // an entry's state scans every tracked row, and the writes below make such reads for every row, so the apply grew
+        // with the square of its size. The save override detects once before each save; nothing below reads a state that
+        // depends on detection (only Added and Deleted, which are set when a row is added or removed).
+        var autoDetect = db.ChangeTracker.AutoDetectChangesEnabled;
+        db.ChangeTracker.AutoDetectChangesEnabled = false;
+        try
+        {
+            writer.Lookups = await ImportLookups.LoadAsync(db, PlannedAccountIds(plan), plan.FirstImport, ct);
+            await WriteRowsAndAllocationsAsync(plan, loaded, today, ct);
+        }
+        finally
+        {
+            writer.Lookups = null;
+            db.ChangeTracker.AutoDetectChangesEnabled = autoDetect;
+        }
+        await transaction.CommitAsync(ct);
+    }
+
+    /// <summary>Every account a planned row or its other side is written to, the accounts this apply created included.</summary>
+    private List<Guid> PlannedAccountIds(ImportPlan plan)
+    {
+        var rows = plan.Creates.Select(c => c.Row).Concat(plan.Updates.Select(u => u.Row)).Concat(plan.Updates.Select(u => u.FormerOtherSide).OfType<PlannedRow>());
+        var ids = new HashSet<Guid>();
+        foreach (var r in rows)
+        {
+            ids.Add(AccountId(r.Account));
+            if (r.Transfer is { } side) ids.Add(AccountId(side.Account));
+        }
+        return ids.ToList();
+    }
+
+    /// <summary>Rows, then closes and reconciliations, then allocations; runs with change detection manual.</summary>
+    private async Task WriteRowsAndAllocationsAsync(ImportPlan plan, Dictionary<Guid, Transaction> loaded, DateOnly today, CancellationToken ct)
+    {
         // Rows: changes, then removals, then new rows. Any refusal is fatal for the whole import.
         foreach (var u in plan.Updates)
         {
@@ -143,24 +183,35 @@ public sealed class ImportWriter(AppDbContext db, IngestService ingest, Transact
             if (a.Reconciliation is { } r) db.Add(new Reconciliation { AccountId = account.Id, At = Timestamps.ToMicroseconds(r.At), BalanceCents = r.BalanceCents });
         }
 
-        // Allocations are history: written as the source has them, without the "only money you have" check.
-        foreach (var r in plan.AllocationRemovals)
+        // Allocations are history: written as the source has them, without the "only money you have" check. Every allocation
+        // of the budget is read once, inside the transaction, and found by month and category (at most one each, by the
+        // unique index); none is added or removed in this unit of work before this point. The planner never removes and sets
+        // the same month and category.
+        if (plan.AllocationRemovals.Count + plan.AllocationSets.Count > 0)
         {
-            var allocation = await db.Set<Allocation>().FirstOrDefaultAsync(a => a.Id == r.AllocationId, ct);
-            if (allocation is null || allocation.Month != r.Month || allocation.CategoryId != r.CategoryId) throw ApiProblem.Conflict(Changed);
-            db.Remove(allocation);
-        }
-        foreach (var s in plan.AllocationSets)
-        {
-            var categoryId = CategoryId(s.Category) ?? throw ApiProblem.Conflict(Changed);
-            var allocation = db.Set<Allocation>().Local.FirstOrDefault(a => a.Month == s.Month && a.CategoryId == categoryId && db.Entry(a).State != EntityState.Deleted)
-                ?? await db.Set<Allocation>().FirstOrDefaultAsync(a => a.Month == s.Month && a.CategoryId == categoryId, ct);
-            if (allocation is null) db.Add(new Allocation { Month = s.Month, CategoryId = categoryId, AmountCents = s.AmountCents });
-            else allocation.AmountCents = s.AmountCents;
+            var stored = await db.Set<Allocation>().ToListAsync(ct);
+            var byId = stored.ToDictionary(a => a.Id);
+            var byKey = stored.ToDictionary(a => (a.Month, a.CategoryId));
+            foreach (var r in plan.AllocationRemovals)
+            {
+                if (!byId.TryGetValue(r.AllocationId, out var allocation) || allocation.Month != r.Month || allocation.CategoryId != r.CategoryId)
+                    throw ApiProblem.Conflict(Changed);
+                db.Remove(allocation);
+            }
+            foreach (var s in plan.AllocationSets)
+            {
+                var categoryId = CategoryId(s.Category) ?? throw ApiProblem.Conflict(Changed);
+                if (byKey.TryGetValue((s.Month, categoryId), out var allocation)) allocation.AmountCents = s.AmountCents;
+                else
+                {
+                    allocation = new Allocation { Month = s.Month, CategoryId = categoryId, AmountCents = s.AmountCents };
+                    db.Add(allocation);
+                    byKey[(s.Month, categoryId)] = allocation;
+                }
+            }
         }
 
         await db.SaveChangesAsync(ct);
-        await transaction.CommitAsync(ct);
     }
 
     /// <summary>Loads every held row once and holds it at the plan's revision. A row the plan saw that is gone is a clash.</summary>

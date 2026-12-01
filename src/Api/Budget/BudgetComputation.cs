@@ -6,11 +6,15 @@ using E = Budgeting.Engine.BudgetMaths;
 namespace Budgeting.Api.Budget;
 
 /// <summary>
-/// One run of the engine for a requested month: the budget calculation, each category's need as it stood at
-/// that month's end, and funded ahead for today. Gathers and calls; every figure comes from the engine.
+/// One run of the engine for a requested month: the budget calculation, each need's history from that run, covering
+/// money, and funded ahead for today. Gathers and calls; every figure comes from the engine.
 /// </summary>
 public sealed class BudgetComputation
 {
+    private readonly Dictionary<Guid, NeedHistory> _histories = new();
+    private E.BudgetResult _result = null!;
+    private YearMonth? _firstDataMonth;
+
     private BudgetComputation(BudgetSnapshot snapshot, YearMonth month) => (Snapshot, Month) = (snapshot, month);
 
     public BudgetSnapshot Snapshot { get; }
@@ -21,25 +25,22 @@ public sealed class BudgetComputation
     /// <summary>The requested month's figures per category (leaves, payment categories, Uncategorised).</summary>
     public IReadOnlyDictionary<Guid, E.CategoryMonth> Rows { get; private init; } = null!;
 
-    /// <summary>
-    /// Each category's need for what is still to come in the requested month (Week, Fortnight and Year Now figures,
-    /// due dates, runway): bills paid through as at the end of the requested month.
-    /// </summary>
-    public IReadOnlyDictionary<Guid, Need> Needs { get; private init; } = null!;
+    /// <summary>Today's month's figures per category.</summary>
+    public IReadOnlyDictionary<Guid, E.CategoryMonth> CurrentRows { get; private init; } = null!;
 
-    /// <summary>
-    /// Each category's need for the requested month's own figure (Needed for the month, Underfunded): bills paid
-    /// through as they stood when the month began, so nothing done during the month moves it (SPEC 2.2).
-    /// </summary>
-    public IReadOnlyDictionary<Guid, Need> MonthFigureNeeds { get; private init; } = null!;
+    /// <summary>Each category's need, built once with today as <c>dueFrom</c> (SPEC 2.2).</summary>
+    public IReadOnlyDictionary<Guid, Need> Needs => Snapshot.Needs;
 
-    public FundedAheadRun OverallFundedAhead { get; private init; }
+    public FundedAheadRun OverallFundedAhead { get; private set; }
 
     /// <summary>Weeks funded ahead from today per leaf category with a need.</summary>
-    public IReadOnlyDictionary<Guid, int> FundedWeeks { get; private init; } = null!;
+    public IReadOnlyDictionary<Guid, int> FundedWeeks { get; private set; } = null!;
 
     /// <summary>How many months before the one viewed the funding averages look at.</summary>
     public const int AverageMonths = 3;
+
+    /// <summary>How many days after today the coming-up strip reaches; that last day is included.</summary>
+    public const int ComingUpDays = 21;
 
     /// <summary>
     /// The engine's rows for the months just before the one requested, latest first: up to
@@ -55,41 +56,93 @@ public sealed class BudgetComputation
     public static BudgetComputation Run(BudgetSnapshot snapshot, YearMonth month)
     {
         var current = snapshot.CurrentMonth;
-        var earlierCount = FirstMonth(snapshot) is { } first ? Math.Clamp(month - first, 0, AverageMonths) : 0;
+        var first = FirstMonth(snapshot);
+        var earlierCount = first is { } known ? Math.Clamp(month - known, 0, AverageMonths) : 0;
         var earlier = Enumerable.Range(1, earlierCount).Select(i => month.AddMonths(-i)).ToList();
-        var result = Calculate(snapshot, month, earlier.Count > 0 ? earlier[^1] : month);
+        var (from, to) = RunRange(snapshot, month, first, earlier.Count > 0 ? earlier[^1] : month);
+        var result = Calculate(snapshot, from, to);
 
         var monthResult = result.Month(month);
         var currentResult = result.Month(current);
         var leaves = snapshot.Categories.Where(c => snapshot.IsLeaf(c.Id)).Select(c => c.Id).ToList();
-
-        // Funded ahead is about today: today's month balances and needs, whatever month is being viewed (SPEC 2.6).
         var currentRows = currentResult.Categories.ToDictionary(r => r.CategoryId);
-        var currentNeeds = snapshot.NeedsAsAt(current.Last);
-        var funded = FundedAhead.Calculate(
-            snapshot.Today,
-            snapshot.Weekday,
-            leaves.Select(id => new FundedAheadCategory(Available(currentRows, id), currentNeeds.GetValueOrDefault(id))).ToList(),
-            currentResult.Unallocated + currentResult.FutureDraw);
-        var fundedWeeks = new Dictionary<Guid, int>();
-        for (var i = 0; i < leaves.Count; i++)
-            if (funded.PerCategory[i] is { } run) fundedWeeks[leaves[i]] = run.Weeks;
 
-        return new BudgetComputation(snapshot, month)
+        var computation = new BudgetComputation(snapshot, month)
         {
             MonthResult = monthResult,
             CurrentResult = currentResult,
             Rows = monthResult.Categories.ToDictionary(r => r.CategoryId),
-            Needs = month == current ? currentNeeds : snapshot.NeedsAsAt(month.Last),
-            MonthFigureNeeds = snapshot.NeedsForMonthFigure(month),
-            OverallFundedAhead = funded.Overall,
-            FundedWeeks = fundedWeeks,
+            CurrentRows = currentRows,
             Leaves = leaves,
             EarlierMonths = earlier
                 .Select(m => (IReadOnlyDictionary<Guid, E.CategoryMonth>)result.Month(m).Categories.ToDictionary(r => r.CategoryId))
                 .ToList(),
+            _result = result,
+            _firstDataMonth = first,
         };
+
+        // Funded ahead is about today: covering money and needs as they stand now, whatever month is viewed (SPEC 2.6).
+        var funded = FundedAhead.Calculate(
+            snapshot.Today,
+            snapshot.Weekday,
+            leaves.Select(id => new FundedAheadCategory(computation.Covering(id), snapshot.Needs.GetValueOrDefault(id))).ToList(),
+            currentResult.Unallocated + currentResult.FutureDraw);
+        var fundedWeeks = new Dictionary<Guid, int>();
+        for (var i = 0; i < leaves.Count; i++)
+            if (funded.PerCategory[i] is { } run) fundedWeeks[leaves[i]] = run.Weeks;
+        computation.OverallFundedAhead = funded.Overall;
+        computation.FundedWeeks = fundedWeeks;
+        return computation;
     }
+
+    /// <summary>
+    /// The months the engine runs over (SPEC 2.2): from the earliest of the viewed month, today's month, the funding
+    /// averages' first month and the cycle start of every need by a date in the viewed month and today's month, but never
+    /// before the budget's first data month; to the latest of the viewed month, today's month and the strip's last month.
+    /// </summary>
+    private static (YearMonth From, YearMonth To) RunRange(BudgetSnapshot snapshot, YearMonth month, YearMonth? first, YearMonth averagesFrom)
+    {
+        var current = snapshot.CurrentMonth;
+        var from = Earliest(Earliest(month, current), averagesFrom);
+        if (first is { } dataStart)
+        {
+            foreach (var need in snapshot.Needs.Values.OfType<BillNeed>())
+                foreach (var m in new[] { month, current })
+                    if (need.CycleFor(m) is { } cycle && cycle.Start < from)
+                        from = cycle.Start < dataStart ? Earliest(from, dataStart) : cycle.Start;
+        }
+        var stripEnd = YearMonth.From(snapshot.Today.AddDays(ComingUpDays));
+        var to = Latest(Latest(month, current), stripEnd);
+        return (from, to);
+    }
+
+    private static YearMonth Earliest(YearMonth a, YearMonth b) => a < b ? a : b;
+    private static YearMonth Latest(YearMonth a, YearMonth b) => a > b ? a : b;
+
+    /// <summary>The category's carry-over and allocations from this run, for its need (SPEC 2.2).</summary>
+    public NeedHistory History(Guid categoryId)
+    {
+        if (!_histories.TryGetValue(categoryId, out var history))
+            _histories[categoryId] = history = NeedHistory.From(_result, categoryId, _firstDataMonth);
+        return history;
+    }
+
+    /// <summary>
+    /// The category's covering money (SPEC 2.2) for funded ahead and today's Runway: for a need by a date, what has been
+    /// assigned towards its current cycle less what fell due in it before today; otherwise its positive Available now.
+    /// </summary>
+    public Money Covering(Guid categoryId)
+    {
+        var available = CurrentRow(categoryId).Available;
+        return Needs.GetValueOrDefault(categoryId) is BillNeed bill ? bill.CoveringMoney(History(categoryId), available) : available.ClampToZero();
+    }
+
+    /// <summary>
+    /// The money that judges one strip date (SPEC 2.2): covering money plus the allocations already made from the month
+    /// after today's up to that date's month. Only for the coming-up strip's <c>covered</c>, for a date inside the strip.
+    /// </summary>
+    public Money StripCovering(Guid categoryId, BillNeed bill, DateOnly date) =>
+        bill.CoveringMoney(History(categoryId), CurrentRow(categoryId).Available, date);
 
     /// <summary>The month of the earliest transaction or allocation, or null for an empty budget.</summary>
     private static YearMonth? FirstMonth(BudgetSnapshot snapshot)
@@ -103,21 +156,17 @@ public sealed class BudgetComputation
     /// <summary>The engine's Unallocated for the month and for today's month, from the budget calculation alone.</summary>
     public static (Money InMonth, Money InCurrentMonth) Unallocated(BudgetSnapshot snapshot, YearMonth month)
     {
-        var result = Calculate(snapshot, month, month);
-        return (result.Month(month).Unallocated, result.Month(snapshot.CurrentMonth).Unallocated);
+        var current = snapshot.CurrentMonth;
+        var result = Calculate(snapshot, Earliest(month, current), Latest(month, current));
+        return (result.Month(month).Unallocated, result.Month(current).Unallocated);
     }
 
-    /// <summary>
-    /// Runs the engine over the requested month and today's month (and everything between), starting from
-    /// <paramref name="earliest"/> when that is before both.
-    /// </summary>
-    private static E.BudgetResult Calculate(BudgetSnapshot snapshot, YearMonth month, YearMonth earliest)
+    /// <summary>Runs the engine over the months from <paramref name="from"/> to <paramref name="to"/>.</summary>
+    private static E.BudgetResult Calculate(BudgetSnapshot snapshot, YearMonth from, YearMonth to)
     {
-        var current = snapshot.CurrentMonth;
-        var from = month < current ? month : current;
         try
         {
-            return E.BudgetCalculator.Calculate(snapshot.ToEngineInputs(), earliest < from ? earliest : from, month > current ? month : current);
+            return E.BudgetCalculator.Calculate(snapshot.ToEngineInputs(), from, to);
         }
         catch (ArgumentException e)
         {
@@ -128,6 +177,6 @@ public sealed class BudgetComputation
     /// <summary>The month's engine row for a category, or zeros for one the engine does not report.</summary>
     public E.CategoryMonth Row(Guid categoryId) => Rows.GetValueOrDefault(categoryId) ?? E.CategoryMonth.Empty(categoryId);
 
-    private static Money Available(IReadOnlyDictionary<Guid, E.CategoryMonth> rows, Guid id) =>
-        rows.TryGetValue(id, out var row) ? row.Available : Money.Zero;
+    /// <summary>Today's month's engine row for a category, or zeros for one the engine does not report.</summary>
+    public E.CategoryMonth CurrentRow(Guid categoryId) => CurrentRows.GetValueOrDefault(categoryId) ?? E.CategoryMonth.Empty(categoryId);
 }

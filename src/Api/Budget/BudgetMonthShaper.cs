@@ -43,10 +43,10 @@ public static class BudgetMonthShaper
             if (items.Count > 0)
             {
                 var leafIds = BudgetOrder.Items(s, cat.Id).Select(i => i.Id).ToList();
-                return new BudgetCategoryView(cat.Id, cat.Name, cat.Kind, cat.IsHidden, cat.Priority, null, null, null, Combined(cat.Id, leafIds), null, items);
+                return new BudgetCategoryView(cat.Id, cat.Name, cat.Kind, cat.IsHidden, cat.Priority, null, null, Combined(cat.Id, leafIds), null, items);
             }
-            var (need, dueDate, bill) = NeedDetails(c, cat.Id);
-            return new BudgetCategoryView(cat.Id, cat.Name, cat.Kind, cat.IsHidden, cat.Priority, need, dueDate, bill, leafFigures[cat.Id], Funding(c, cat.Id, leafFigures[cat.Id]), []);
+            var (need, bill) = NeedDetails(c, cat.Id);
+            return new BudgetCategoryView(cat.Id, cat.Name, cat.Kind, cat.IsHidden, cat.Priority, need, bill, leafFigures[cat.Id], Funding(c, cat.Id, leafFigures[cat.Id]), []);
         }
 
         var groups = BudgetOrder.Groups(s).Select(g =>
@@ -57,8 +57,8 @@ public static class BudgetMonthShaper
         }).ToList();
 
         var pays = s.ActivePays
-            .Select(p => new PayView(p.Id, p.Name, p.AmountCents, ScheduledRules.NextDue(p, s.Settlements, s.Today)))
-            .OrderBy(p => p.NextDate ?? DateOnly.MaxValue).ThenBy(p => p.Name, StringComparer.OrdinalIgnoreCase)
+            .Select(p => new PayView(p.Id, p.Name, p.AmountCents, ScheduledRules.NextDue(p, s.Today)))
+            .OrderBy(p => p.NextDate ?? DateOnly.MaxValue).ThenBy(p => p.Name, StringComparer.OrdinalIgnoreCase).ThenBy(p => p.ScheduledItemId)
             .ToList();
         var planPay = s.ActivePays.Aggregate(Money.Zero, (sum, p) => sum + new Pay(Money.FromCents(p.AmountCents), ScheduleMapping.ToEngine(p)).PlanFigure(scale));
 
@@ -80,47 +80,46 @@ public static class BudgetMonthShaper
             s.Weekday,
             WeeksToPay(pays, s.Today, s.Weekday),
             pays,
-            ComingUp(s),
+            ComingUp(c),
             groups);
     }
 
-    /// <summary>How many days after today the coming-up list reaches; that last day is included.</summary>
-    public const int ComingUpDays = 21;
-
     /// <summary>
-    /// Every occurrence of an active pay, and every unpaid occurrence of an active bill in a visible category, from today
-    /// to <see cref="ComingUpDays"/> days ahead, by date then name. A bill's unpaid occurrences before today are one
-    /// entry dated at the earliest of them, with their total and count, so it comes first. Nothing before an item's
-    /// start date is listed. A bill is named after its category. About today, whatever month is viewed.
+    /// Every occurrence of an active pay, and of an active need by a date in a visible category, from today to
+    /// <see cref="BudgetComputation.ComingUpDays"/> days ahead, judged by date only (SPEC 4.9): nothing before today or
+    /// before an item's start date, nothing overdue. A need is named after its category and is covered while its covering
+    /// money plus the strip's extra reaches each date in turn. About today, whatever month is viewed.
     /// </summary>
-    private static List<ComingUpView> ComingUp(BudgetSnapshot s)
+    private static List<ComingUpView> ComingUp(BudgetComputation c)
     {
+        var s = c.Snapshot;
         var hidden = BudgetOrder.Leaves(s).Where(l => l.Hidden).Select(l => l.Leaf.Id).ToHashSet();
-        var categoryNames = s.Categories.ToDictionary(c => c.Id, c => c.Name);
-        var end = s.Today.AddDays(ComingUpDays);
+        var categoryNames = s.Categories.ToDictionary(cat => cat.Id, cat => cat.Name);
+        var end = s.Today.AddDays(BudgetComputation.ComingUpDays);
         var list = new List<ComingUpView>();
         foreach (var item in s.ScheduledItems.Where(i => i.IsActive))
         {
-            var bill = item.Kind == ScheduledKind.Bill;
-            if (bill && item.CategoryId is { } categoryId && hidden.Contains(categoryId)) continue;
-            // What is still to come, so the paid-through date as it stands now (SPEC 2.2).
-            var paidThrough = s.Settlements.PaidThroughNow(item);
-            // A bill counts from its first unpaid occurrence (overdue ones included); a pay from today. Paid-through
-            // is never before the day before the start, so neither reaches before the start date.
-            var from = bill ? paidThrough.AddDays(1) : ScheduledRules.ClipToStart(item, s.Today);
-            if (from > end) continue;
-            var amount = bill ? -item.AmountCents : item.AmountCents;
-            // A bill is its category's need, so the strip names the category.
-            var name = bill && item.CategoryId is { } cat && categoryNames.TryGetValue(cat, out var categoryName) ? categoryName : item.Name;
-            var categoryOf = bill ? item.CategoryId : null;
-            var dates = ScheduleMapping.ToEngine(item).Occurrences(from, end)
-                .Where(d => d > paidThrough && !s.Settlements.IsLinked(item.Id, d))
-                .ToList();
-            // Overdue occurrences (only a bill's can be) are one entry, so a long-unpaid bill cannot flood the strip.
-            var overdue = dates.Where(d => d < s.Today).ToList();
-            if (overdue.Count > 0)
-                list.Add(new ComingUpView(item.Kind, item.Id, categoryOf, name, overdue[0], amount * overdue.Count, overdue.Count));
-            list.AddRange(dates.Where(d => d >= s.Today).Select(d => new ComingUpView(item.Kind, item.Id, categoryOf, name, d, amount, 0)));
+            var isBill = item.Kind == ScheduledKind.Bill;
+            if (isBill && item.CategoryId is { } hiddenId && hidden.Contains(hiddenId)) continue;
+            var dates = ScheduledRules.StillToCome(item, s.Today, end).ToList();
+            if (dates.Count == 0) continue;
+            if (!isBill)
+            {
+                list.AddRange(dates.Select(d => new ComingUpView(item.Kind, item.Id, null, item.Name, d, item.AmountCents, null)));
+                continue;
+            }
+            // A need by a date is its category's need, so the strip names the category.
+            var categoryId = item.CategoryId!.Value;
+            var name = categoryNames.TryGetValue(categoryId, out var categoryName) ? categoryName : item.Name;
+            var need = s.BillByCategory.GetValueOrDefault(categoryId)?.Id == item.Id ? c.Needs.GetValueOrDefault(categoryId) as BillNeed : null;
+            var due = Money.Zero;
+            foreach (var date in dates)
+            {
+                // Each date is judged on its own money: what was assigned towards it by its month (SPEC 2.2).
+                due += Money.FromCents(item.AmountCents);
+                var money = need is null ? Money.Zero : c.StripCovering(categoryId, need, date);
+                list.Add(new ComingUpView(item.Kind, item.Id, categoryId, name, date, -item.AmountCents, due <= money));
+            }
         }
         // A pay before a bill on the same day and name; the item id makes the order the same on every database.
         return list.OrderBy(e => e.Date).ThenBy(e => e.Name, StringComparer.OrdinalIgnoreCase)
@@ -131,19 +130,18 @@ public static class BudgetMonthShaper
     {
         var row = c.Row(id);
         long needed = 0, monthNeeded = 0, plan = 0, underfunded = 0;
-        if (c.Needs.GetValueOrDefault(id) is { } need && c.MonthFigureNeeds.GetValueOrDefault(id) is { } monthNeed)
+        if (c.Needs.GetValueOrDefault(id) is { } need)
         {
-            // The month's own figure: carry and paid-through as they stood when the month began.
-            var month = monthNeed.NeededForMonth(c.Month, c.Weekday, row.Carry);
+            // The month's own figure: the need as set up and figures from before the month (SPEC 2.2).
+            var month = need.NeededForMonth(c.Month, c.Weekday, c.History(id));
             monthNeeded = month.Cents;
             var period = ScaleMaths.PeriodFor(scale, reference);
             needed = (scale switch
             {
                 Scale.Month => month,
-                // Week and fortnight spread the viewed month's own figure across its weeks (SPEC 2.3), so a bill
-                // uses the start-of-month inputs.
-                Scale.Week or Scale.Fortnight => monthNeed.SetAsideInPeriod(period, c.Weekday, c.Month, row.Carry),
-                // The year is what still falls due, so a bill uses the current paid-through.
+                // What is still to allocate this month, spread over the weeks left (SPEC 2.3).
+                Scale.Week or Scale.Fortnight => ScaleMaths.StillToAssignInPeriod(month, row.Allocated, c.Month, reference, period, c.Weekday),
+                // The year is what still falls due, from today.
                 _ => need.DueInPeriod(period, c.Weekday),
             }).Cents;
             plan = need.PlanFigure(scale).Cents;
@@ -168,7 +166,7 @@ public static class BudgetMonthShaper
             : earlier.Aggregate(Money.Zero, (sum, row) => sum + figure(row)).DivideRounded(earlier.Count).Cents;
         return new FundingView(
             f.AllocatedCents + f.UnderfundedCents,
-            c.MonthFigureNeeds.ContainsKey(id) ? Math.Max(0, f.AllocatedCents - f.MonthNeededCents) : 0,
+            c.Needs.ContainsKey(id) ? Math.Max(0, f.AllocatedCents - f.MonthNeededCents) : 0,
             earlier.Count == 0 ? null : earlier[0].Allocated.Cents,
             earlier.Count == 0 ? null : Spent(earlier[0]).Cents,
             Average(row => row.Allocated),
@@ -176,18 +174,22 @@ public static class BudgetMonthShaper
             earlier.Count);
     }
 
-    private static (NeedView? Need, DateOnly? DueDate, BillView? Bill) NeedDetails(BudgetComputation c, Guid categoryId)
+    private static (NeedView? Need, BillView? Bill) NeedDetails(BudgetComputation c, Guid categoryId)
     {
         var s = c.Snapshot;
         var row = s.NeedRows.FirstOrDefault(n => n.CategoryId == categoryId);
-        if (row is not null) return (NeedView.From(row), null, null);
-        if (!s.BillByCategory.TryGetValue(categoryId, out var item)) return (null, null, null);
+        if (row is not null) return (NeedView.From(row), null);
+        if (!s.BillByCategory.TryGetValue(categoryId, out var item) || c.Needs.GetValueOrDefault(categoryId) is not BillNeed need)
+            return (null, null);
 
-        var dueDate = c.Needs.GetValueOrDefault(categoryId) is BillNeed bill ? bill.NextUnpaid(c.Month) : null;
-        // A link to an occurrence before the start is history (it no longer counts), so it is not shown as paid up to.
-        var paidUpTo = s.Settlements.LatestSettled(item.Id, c.Month.Last) is { } latest && latest >= item.StartDate ? latest : (DateOnly?)null;
-        var billView = new BillView(item.Id, item.AmountCents, ScheduledRules.NextDue(item, s.Settlements, s.Today), paidUpTo);
-        return (NeedView.ForBill(item.AmountCents, item.Id), dueDate, billView);
+        var needView = NeedView.ForBill(item.AmountCents, item.Mode, item.Id);
+        if (need.CycleFor(c.Month, c.History(categoryId)) is not { } cycle)
+            return (needView, new BillView(item.Id, item.AmountCents, need.NextDue(), null, null, null, null, null));
+        // In today's month "Due" is the first of the cycle's dates still to come, or the cycle's first date once all have passed.
+        var dueDate = c.Month == s.CurrentMonth
+            ? ScheduledRules.StillToCome(item, s.Today > cycle.Due ? s.Today : cycle.Due, cycle.End.Last).Cast<DateOnly?>().FirstOrDefault() ?? cycle.Due
+            : cycle.Due;
+        return (needView, new BillView(item.Id, item.AmountCents, need.NextDue(), dueDate, cycle.DueCount, cycle.Target.Cents, cycle.Assigned.Cents, cycle.MonthsLeft));
     }
 
     /// <summary>The next pay on or after today among the largest pays (ties: earliest), and the nominated weekdays until the day before it.</summary>

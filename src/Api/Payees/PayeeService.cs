@@ -48,7 +48,7 @@ public sealed class PayeeService(AppDbContext db, TransactionWriter writer)
 
     /// <summary>
     /// Moves every transaction and split line, and every name, of one payee to another and deletes the first, in one save.
-    /// The second keeps its own name, and its suggested category unless it has none. Never runs bill and pay matching.
+    /// The second keeps its own name, and its suggested category unless it has none. There is no matching to run (docs/SPEC.md 4.15).
     /// </summary>
     public async Task<PayeeDetail> MergeAsync(Guid id, MergePayeeInput input)
     {

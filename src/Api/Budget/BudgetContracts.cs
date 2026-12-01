@@ -27,10 +27,20 @@ public sealed record FiguresView(
     BudgetStatus Status);
 
 /// <summary>
-/// A category's bill: its next due occurrence as of today, and the latest occurrence paid as it stood at the end of
-/// the month viewed (null if nothing was paid by then), matching the paid-through date behind the month's need.
+/// A category's need by a date (SPEC 4.9). <c>NextDue</c> is its first date on or after today. The rest describe the
+/// viewed month's cycle (SPEC 2.2), all null when the month is in no cycle: <c>DueDate</c> (when the viewed month is
+/// today's, the first of the cycle's dates on or after today), <c>DueCount</c> (its dates in the due month),
+/// <c>TargetCents</c> (T), <c>AssignedCents</c> (Assigned: a display figure only) and <c>MonthsLeft</c>.
 /// </summary>
-public sealed record BillView(Guid ScheduledItemId, long AmountCents, DateOnly? NextDue, DateOnly? PaidThrough);
+public sealed record BillView(
+    Guid ScheduledItemId,
+    long AmountCents,
+    DateOnly? NextDue,
+    DateOnly? DueDate,
+    int? DueCount,
+    long? TargetCents,
+    long? AssignedCents,
+    int? MonthsLeft);
 
 /// <summary>
 /// What each quick way of funding a leaf category would set its allocation to in the month viewed (brief 5.4).
@@ -55,7 +65,6 @@ public sealed record BudgetCategoryView(
     bool IsHidden,
     CategoryPriority Priority,
     NeedView? Need,
-    DateOnly? DueDate,
     BillView? Bill,
     FiguresView Figures,
     FundingView? Funding,
@@ -70,12 +79,11 @@ public sealed record PayView(Guid ScheduledItemId, string Name, long AmountCents
 public sealed record WeeksToPayView(string Name, DateOnly Date, int Weeks);
 
 /// <summary>
-/// An entry in the Board's coming-up strip: money in positive, money out negative. A bill is named after its
-/// category and <c>CategoryId</c> is that category; a pay keeps its own name and has no category. An entry with an
-/// <c>OverdueCount</c> above zero stands for that many unpaid bill occurrences before today: dated at the earliest,
-/// with their total. Every other entry is one occurrence and has <c>OverdueCount</c> 0.
+/// One occurrence in the Board's coming-up strip, from today on (SPEC 4.9): money in positive, money out negative. A need
+/// by a date is named after its category, <c>CategoryId</c> is that category, and <c>Covered</c> says whether what has
+/// been assigned towards it covers this date; a pay keeps its own name, has no category and <c>Covered</c> null.
 /// </summary>
-public sealed record ComingUpView(ScheduledKind Kind, Guid ScheduledItemId, Guid? CategoryId, string Name, DateOnly Date, long AmountCents, int OverdueCount);
+public sealed record ComingUpView(ScheduledKind Kind, Guid ScheduledItemId, Guid? CategoryId, string Name, DateOnly Date, long AmountCents, bool? Covered);
 
 public sealed record BudgetMonthView(
     string Month,

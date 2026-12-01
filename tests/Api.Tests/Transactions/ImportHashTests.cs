@@ -48,12 +48,10 @@ public class ImportHashTests
     }
 
     [Fact]
-    public void A_bill_link_the_revision_approval_and_generated_ids_leave_a_row_untouched()
+    public void The_revision_approval_and_generated_ids_leave_a_row_untouched()
     {
         var original = Hash(Row());
         var linked = Row();
-        linked.ScheduledItemId = Guid.NewGuid();
-        linked.ScheduledDate = new DateOnly(2026, 11, 12);
         linked.Revision = 7;
         linked.NeedsApproval = true;
         linked.Id = Guid.NewGuid();

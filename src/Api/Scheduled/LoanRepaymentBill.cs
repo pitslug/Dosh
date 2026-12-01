@@ -6,8 +6,9 @@ using Microsoft.EntityFrameworkCore;
 namespace Budgeting.Api.Scheduled;
 
 /// <summary>
-/// A loan's repayment is a bill on the loan's payment category, made from the loan's terms (brief 5.6), so the
-/// minimum repayment shows as Needed without the owner setting anything. The owner may change the bill or replace
+/// A loan's repayment is a need by a date (a bill in code) on the loan's payment category, made from the loan's terms
+/// (brief 5.6) and created top up, so the minimum repayment shows as Needed without the owner setting anything. It is
+/// never matched to a repayment (docs/SPEC.md 4.15). The owner may change the bill or replace
 /// it with another need; whatever they changed is then left alone when the terms change.
 /// Everything here changes the unit of work only; the caller's single SaveChanges stores it.
 /// </summary>
@@ -26,8 +27,8 @@ public static class LoanRepaymentBill
     /// own occurrences is the same schedule). Its amount follows only while it still equals the old repayment,
     /// and not when the frequency changed under a schedule that stayed put.</item>
     /// </list>
-    /// The stored next-due date is not moved on as repayments are made. While the loan has an active bill the
-    /// account reports the bill's real next unpaid date, so what comes back is trusted. With no active bill it
+    /// The stored next-due date is never moved by a repayment. While the loan has an active bill the account reports
+    /// the bill's own next due date (its first occurrence on or after today), so what comes back is trusted. With no active bill it
     /// reports the stored date, so a date this edit did not change is stale: a schedule built from it starts at
     /// its first occurrence on or after today, never with a run of repayments that were not owed. A date the
     /// owner has just given is taken as given, past or not.
@@ -62,7 +63,6 @@ public static class LoanRepaymentBill
             bill.AmountCents = now.RepaymentCents;
         if (!scheduleFollows) return;
         ApplySchedule(bill, now, stale, today);
-        await ScheduledRules.KeepOnlyFittingLinksAsync(db, bill);
     }
 
     /// <summary>

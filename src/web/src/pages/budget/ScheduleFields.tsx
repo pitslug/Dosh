@@ -34,7 +34,7 @@ function useSchedulePreview(budgetId: Id, form: ScheduleForm): Preview {
   return preview;
 }
 
-/** "How often" for a bill or a pay: the patterns of SPEC 2.1 in plain words, with a live preview of the next dates. */
+/** "How often" for a need by a date or a pay: the patterns of SPEC 2.1 in plain words, with a live preview of the next dates. */
 export function ScheduleFields({ budgetId, idPrefix, form, onChange, startLabel = 'First date that counts', nextDue }: {
   budgetId: Id; idPrefix: string; form: ScheduleForm; onChange: (f: ScheduleForm) => void; startLabel?: string; nextDue?: IsoDate | null;
 }) {

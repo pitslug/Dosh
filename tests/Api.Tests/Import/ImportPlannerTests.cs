@@ -628,7 +628,7 @@ public class ImportPlannerTests
             BudgetId = later.BudgetId, Budget = new Budgeting.Api.Budget.BudgetSnapshot
             {
                 Today = Today.AddDays(40), Weekday = later.Budget.Weekday, Accounts = [], Groups = [], Categories = [], Allocations = [],
-                Transactions = [], NeedRows = [], ScheduledItems = [], Settlements = later.Budget.Settlements,
+                Transactions = [], NeedRows = [], ScheduledItems = [],
             },
             PayeeNames = [], Tombstones = [],
         };

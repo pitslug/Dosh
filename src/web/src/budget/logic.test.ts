@@ -9,12 +9,12 @@ const fig = (over: Partial<Figures> = {}): Figures => ({
   cashOverspentCents: 0, creditOverspentCents: 0, fundedWeeks: null, status: 'covered', ...over,
 });
 const cat = (id: string, over: Partial<BudgetCategory> = {}): BudgetCategory => ({
-  id, name: id, kind: 'normal', isHidden: false, priority: 'important', need: null, dueDate: null, bill: null, figures: fig(), funding: null, items: [], ...over,
+  id, name: id, kind: 'normal', isHidden: false, priority: 'important', need: null, bill: null, figures: fig(), funding: null, items: [], ...over,
 });
 const group = (id: string, categories: BudgetCategory[]): BudgetGroup => ({ id, name: id, totals: fig(), categories });
 
 const pay = (over: Partial<ScheduledItem>): ScheduledItem => ({
-  id: 'p', budgetId: 'b1', kind: 'pay', name: 'Pay', amountCents: 0, categoryId: null, accountId: null, startDate: '2026-01-01', isActive: true, nextDue: null,
+  id: 'p', budgetId: 'b1', kind: 'pay', name: 'Pay', amountCents: 0, categoryId: null, startDate: '2026-01-01', isActive: true, mode: null, nextDue: null,
   schedule: { pattern: 'monthlyOnDay', anchor: null, everyN: 1, dayOfMonth: 1, secondDayOfMonth: null, nth: null, weekday: null, offsetDays: 0, weekendRule: 'none' },
   ...over,
 });
@@ -149,7 +149,7 @@ describe('loanNeedWarnings', () => {
   it('warns once when the need is removed, whatever the priority', () =>
     expect(loanNeedWarnings({ ...bill, kind: 'none', priority: 'flexible' }, 320000)).toEqual(['Nothing will be set aside for this loan. Its repayment is $3,200.00.']));
   it('warns when the bill is inactive or swapped for a plain amount', () => {
-    expect(loanNeedWarnings({ ...bill, active: false }, 320000)).toHaveLength(1);
+    expect(loanNeedWarnings({ ...bill, active: false }, 320000)).toEqual(["An inactive need asks for nothing. The loan's repayment is $3,200.00."]);
     expect(loanNeedWarnings({ ...bill, kind: 'monthly' }, 320000)).toHaveLength(1);
   });
 });

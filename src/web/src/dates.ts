@@ -35,6 +35,11 @@ export function shortDate(d: Date | IsoDate): string {
   const x = asDate(d);
   return `${x.getDate()} ${MONTH_SHORT[x.getMonth()]}`;
 }
+/** "19 January" */
+export function dayMonth(d: Date | IsoDate): string {
+  const x = asDate(d);
+  return `${x.getDate()} ${MONTH_LONG[x.getMonth()]}`;
+}
 /** "15 February 2027" */
 export function longDate(d: Date | IsoDate): string {
   const x = asDate(d);

@@ -16,9 +16,10 @@ public sealed record ShapeFacts(
 {
     /// <summary>
     /// Accounts are found with <c>FindAsync</c>, so one added earlier in the unit of work counts. Whether a category
-    /// holds line items is read from the database, so line items must be saved before rows that use their parent.
+    /// holds line items is read from the database, so line items must be saved before rows that use their parent; an import
+    /// passes <paramref name="categoriesWithItems"/>, read once for its whole apply, instead.
     /// </summary>
-    public static async Task<ShapeFacts> LoadAsync(AppDbContext db, ShapeDraft draft)
+    public static async Task<ShapeFacts> LoadAsync(AppDbContext db, ShapeDraft draft, IReadOnlySet<Guid>? categoriesWithItems = null)
     {
         var accounts = new Dictionary<Guid, Account>();
         foreach (var id in new[] { draft.AccountId, draft.TransferAccountId }.OfType<Guid>().Distinct())
@@ -28,7 +29,7 @@ public sealed record ShapeFacts(
         var categories = new Dictionary<Guid, ShapeCategory>();
         foreach (var id in categoryIds)
             if (await db.Set<Category>().FindAsync(id) is { } category)
-                categories[id] = ShapeCategory.From(category, await CategoryRules.HasItemsAsync(db, id));
+                categories[id] = ShapeCategory.From(category, categoriesWithItems?.Contains(id) ?? await CategoryRules.HasItemsAsync(db, id));
 
         return new ShapeFacts(accounts, accounts.ToDictionary(a => a.Key, a => ShapeAccount.From(a.Value)), categories);
     }

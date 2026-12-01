@@ -53,6 +53,23 @@ public sealed record Schedule
         return null;
     }
 
+    /// <summary>
+    /// The latest date the schedule falls on strictly before the given date, or null when none falls in the longest
+    /// gap the pattern allows (SPEC 2.1). The window is worked out in 64-bit and cut off at the earliest date, so a
+    /// stored gap far beyond today's bounds still answers and never throws.
+    /// </summary>
+    public DateOnly? PreviousBefore(DateOnly date)
+    {
+        if (date == DateOnly.MinValue) return null;
+        long low = Math.Max(DateOnly.MinValue.DayNumber, date.DayNumber - (Pattern.LongestGapDays + WeekendAllowance));
+        DateOnly? latest = null;
+        foreach (var d in OccurrencesIterator(DateOnly.FromDayNumber((int)low), date.AddDays(-1))) latest = d;
+        return latest;
+    }
+
+    // The weekend rule can stretch a gap by up to two days; three is the margin SPEC 2.1 states.
+    private const long WeekendAllowance = 3;
+
     /// <summary>The first date the schedule falls on that is strictly after the given date, or null if there is none.</summary>
     public DateOnly? NextAfter(DateOnly date) => date == DateOnly.MaxValue ? null : NextOnOrAfter(date.AddDays(1));
 

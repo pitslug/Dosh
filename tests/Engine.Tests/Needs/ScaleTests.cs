@@ -60,20 +60,6 @@ public class ScaleTests
     }
 
     [Fact]
-    public void Plan_figure_for_a_bill_uses_its_exact_occurrences_per_year()
-    {
-        var rates = new BillNeed(Dollars(1140),
-            new Schedule(new MonthlyOnDay(15, 6, new YearMonth(2027, 2))), null);
-        Assert.Equal(Dollars(190), rates.PlanFigure(Scale.Month));
-        Assert.Equal(Money.FromCents(4385), rates.PlanFigure(Scale.Week));
-        Assert.Equal(Dollars(2280), rates.PlanFigure(Scale.Year));
-
-        // Every three weeks: 52/3 a year.
-        var threeWeekly = new BillNeed(Dollars(100), new Schedule(new EveryNWeeks(D(2026, 1, 1), 3)), null);
-        Assert.Equal(Money.FromCents(14444), threeWeekly.PlanFigure(Scale.Month));
-    }
-
-    [Fact]
     public void Plan_figure_for_a_pay_uses_the_same_sum()
     {
         var fortnightly = new Pay(Dollars(2000), new Schedule(new EveryNWeeks(D(2026, 10, 1), 2)));
@@ -85,35 +71,24 @@ public class ScaleTests
         Assert.Equal(Money.FromCents(276923), monthlyPay.PlanFigure(Scale.Fortnight));
     }
 
-    // ---- Now (actual) ----
+    // ---- What falls due (SPEC 2.3) ----
 
     [Fact]
-    public void Now_figure_for_a_weekly_need_counts_the_nominated_weekday_in_the_period()
+    public void What_falls_due_for_a_weekly_need_counts_the_nominated_weekday_in_the_period()
     {
         var need = new WeeklyNeed(Dollars(400));
-        Assert.Equal(Dollars(400), need.NowFigure(Scale.Week, D(2026, 12, 2), Friday, Money.Zero));
-        Assert.Equal(Dollars(800), need.NowFigure(Scale.Fortnight, D(2026, 12, 2), Friday, Money.Zero));
-        Assert.Equal(Dollars(2000), need.NowFigure(Scale.Month, D(2027, 1, 20), Friday, Money.Zero));
-        Assert.Equal(Dollars(400 * 52), need.NowFigure(Scale.Year, D(2026, 6, 1), Friday, Money.Zero));
-    }
-
-    // ---- A month's money spread across its weeks (SPEC 2.3) ----
-
-    [Fact]
-    public void Monthly_need_of_400_shows_100_a_week_and_200_a_fortnight_in_a_four_Friday_month()
-    {
-        var need = new MonthlyNeed(Dollars(400));
-        Assert.Equal(Dollars(100), need.NowFigure(Scale.Week, D(2026, 12, 2), Friday, Money.Zero));
-        Assert.Equal(Dollars(100), need.NowFigure(Scale.Week, D(2026, 12, 9), Friday, Money.Zero));
-        Assert.Equal(Dollars(200), need.NowFigure(Scale.Fortnight, D(2026, 12, 2), Friday, Money.Zero));
-        Assert.Equal(Dollars(4800), need.NowFigure(Scale.Year, D(2026, 12, 9), Friday, Money.Zero));
+        Assert.Equal(Dollars(400), need.DueInPeriod(ScaleMaths.PeriodFor(Scale.Week, D(2026, 12, 2)), Friday));
+        Assert.Equal(Dollars(800), need.DueInPeriod(ScaleMaths.PeriodFor(Scale.Fortnight, D(2026, 12, 2)), Friday));
+        Assert.Equal(Dollars(400 * 52), need.DueInPeriod(ScaleMaths.PeriodFor(Scale.Year, D(2026, 6, 1)), Friday));
     }
 
     [Fact]
-    public void Monthly_need_of_400_shows_80_a_week_in_a_five_Friday_month()
+    public void What_falls_due_for_a_monthly_need_is_its_weekly_shares()
     {
         var need = new MonthlyNeed(Dollars(400));
-        Assert.Equal(Dollars(80), need.NowFigure(Scale.Week, D(2027, 1, 13), Friday, Money.Zero));
+        Assert.Equal(Dollars(100), need.DueInPeriod(ScaleMaths.PeriodFor(Scale.Week, D(2026, 12, 2)), Friday));
+        Assert.Equal(Dollars(80), need.DueInPeriod(ScaleMaths.PeriodFor(Scale.Week, D(2027, 1, 13)), Friday));
+        Assert.Equal(Dollars(4800), need.DueInPeriod(ScaleMaths.PeriodFor(Scale.Year, D(2026, 12, 9)), Friday));
     }
 
     [Fact]
@@ -136,49 +111,97 @@ public class ScaleTests
         // Fortnight from Monday 21 December 2026: Friday 25 December (a quarter of December's 400.00) and
         // Friday 1 January 2027 (a fifth of January's 400.00).
         var need = new MonthlyNeed(Dollars(400));
-        Assert.Equal(Dollars(180), need.NowFigure(Scale.Fortnight, D(2026, 12, 21), Friday, Money.Zero));
         Assert.Equal(Dollars(180), need.DueInPeriod(new DatePeriod(D(2026, 12, 21), D(2027, 1, 3)), Friday));
     }
 
+    // ---- Week and Fortnight Now: still to allocate this month, spread over the weeks left (SPEC 2.3) ----
+
+    private static readonly YearMonth Dec2026 = new(2026, 12);
+    private static readonly YearMonth Jan2027 = new(2027, 1);
+
+    private static Money Week(Money needed, Money allocated, YearMonth month, DateOnly reference, DateOnly inWeek) =>
+        ScaleMaths.StillToAssignInPeriod(needed, allocated, month, reference, ScaleMaths.PeriodFor(Scale.Week, inWeek), Friday);
+
     [Fact]
-    public void A_400_monthly_bill_fully_due_this_month_shows_100_a_week_in_a_four_week_month()
+    public void Five_week_month_with_nothing_allocated_shows_a_fifth_of_28_each_week()
     {
-        var bill = new BillNeed(Dollars(400), new Schedule(new MonthlyOnDay(14)), paidThrough: D(2026, 11, 14));
-        Assert.Equal(Dollars(100), bill.NowFigure(Scale.Week, D(2026, 12, 2), Friday, Money.Zero));
-        Assert.Equal(Dollars(100), bill.NowFigure(Scale.Week, D(2026, 12, 16), Friday, Money.Zero));
-        Assert.Equal(Dollars(200), bill.NowFigure(Scale.Fortnight, D(2026, 12, 2), Friday, Money.Zero));
-        // What falls due is the whole bill in the week of 14 December and nothing in the other weeks.
-        Assert.Equal(Money.Zero, bill.DueInPeriod(new DatePeriod(D(2026, 11, 30), D(2026, 12, 6)), Friday));
-        Assert.Equal(Dollars(400), bill.DueInPeriod(new DatePeriod(D(2026, 12, 14), D(2026, 12, 20)), Friday));
+        // January 2027 has five Fridays; today Friday 1 January, in the month's first week.
+        Assert.Equal(Money.FromCents(560), Week(Dollars(28), Money.Zero, Jan2027, D(2027, 1, 1), D(2027, 1, 1)));
+        Assert.Equal(Money.FromCents(560), Week(Dollars(28), Money.Zero, Jan2027, D(2027, 1, 1), D(2027, 1, 29)));
     }
 
     [Fact]
-    public void A_bills_weekly_share_comes_from_the_viewed_months_needed_figure_and_only_its_own_weekdays()
+    public void Today_in_the_months_last_week_with_nothing_allocated_shows_all_28_this_week()
     {
-        // Fortnightly 100.00 from 1 October 2026: three occurrences in October, which has five Fridays.
-        var fortnightly = new BillNeed(Dollars(100), new Schedule(new EveryNWeeks(D(2026, 10, 1), 2)), D(2026, 9, 17));
-        // Week of Monday 28 September holds Friday 2 October: one fifth of October's 300.00.
-        Assert.Equal(Dollars(60), fortnightly.NowFigure(Scale.Week, D(2026, 10, 1), Friday, Money.Zero));
-        // The fortnight from Monday 5 October holds two October Fridays, the 9th and the 16th.
-        Assert.Equal(Dollars(120), fortnightly.NowFigure(Scale.Fortnight, D(2026, 10, 7), Friday, Money.Zero));
-        // The Year figure is what falls due in the year.
-        Assert.Equal(Dollars(2600), fortnightly.NowFigure(Scale.Year, D(2027, 3, 1), Friday, Money.Zero));
+        Assert.Equal(Dollars(28), Week(Dollars(28), Money.Zero, Jan2027, D(2027, 1, 27), D(2027, 1, 27)));
     }
 
     [Fact]
-    public void What_falls_due_for_a_bill_does_not_count_an_occurrence_already_paid()
+    public void Fourteen_allocated_in_the_first_week_and_viewed_in_the_second_spreads_14_over_three_weeks()
     {
-        var bill = new BillNeed(Dollars(100), new Schedule(new EveryNWeeks(D(2026, 10, 1), 2)), D(2026, 10, 1));
-        Assert.Equal(Money.Zero, bill.DueInPeriod(new DatePeriod(D(2026, 9, 28), D(2026, 10, 4)), Friday));
-        Assert.Equal(Dollars(100), bill.DueInPeriod(new DatePeriod(D(2026, 10, 12), D(2026, 10, 18)), Friday));
+        var reference = D(2026, 12, 9);
+        Assert.Equal(Money.FromCents(467), Week(Dollars(28), Dollars(14), Dec2026, reference, D(2026, 12, 9)));
+        Assert.Equal(Money.FromCents(467), Week(Dollars(28), Dollars(14), Dec2026, reference, D(2026, 12, 16)));
+        Assert.Equal(Money.FromCents(466), Week(Dollars(28), Dollars(14), Dec2026, reference, D(2026, 12, 23)));
+        // The fortnight holds the first two shares.
+        Assert.Equal(Money.FromCents(934), ScaleMaths.StillToAssignInPeriod(Dollars(28), Dollars(14), Dec2026, reference, ScaleMaths.PeriodFor(Scale.Fortnight, reference), Friday));
     }
 
     [Fact]
-    public void Now_figure_at_month_scale_is_the_needed_for_month_figure()
+    public void Netflix_28_in_a_four_week_month_shows_7_a_week_and_14_a_fortnight_then_0_once_allocated()
     {
-        var rates = new BillNeed(Dollars(1140),
-            new Schedule(new MonthlyOnDay(15, 6, new YearMonth(2027, 2))), D(2026, 8, 15));
-        Assert.Equal(Dollars(190), rates.NowFigure(Scale.Month, D(2026, 12, 10), Friday, Dollars(570)));
+        var reference = D(2026, 12, 2);
+        Assert.Equal(Dollars(7), Week(Dollars(28), Money.Zero, Dec2026, reference, reference));
+        Assert.Equal(Dollars(14), ScaleMaths.StillToAssignInPeriod(Dollars(28), Money.Zero, Dec2026, reference, ScaleMaths.PeriodFor(Scale.Fortnight, reference), Friday));
+        foreach (var week in new[] { D(2026, 12, 2), D(2026, 12, 9), D(2026, 12, 16), D(2026, 12, 23) })
+            Assert.Equal(Money.Zero, Week(Dollars(28), Dollars(28), Dec2026, D(2026, 12, 2), week));
+    }
+
+    [Fact]
+    public void Over_allocated_shows_nothing_in_any_week()
+    {
+        foreach (var week in new[] { D(2026, 12, 2), D(2026, 12, 9), D(2026, 12, 16), D(2026, 12, 23), D(2026, 12, 30) })
+            Assert.Equal(Money.Zero, Week(Dollars(28), Dollars(40), Dec2026, D(2026, 12, 2), week));
+    }
+
+    [Fact]
+    public void A_week_holding_no_remaining_weekday_of_the_month_shows_the_first_remaining_share()
+    {
+        // Saturday 1 May 2027: that week's Friday is 30 April; May has four Fridays (7, 14, 21, 28).
+        var may = new YearMonth(2027, 5);
+        Assert.Equal(Dollars(7), Week(Dollars(28), Money.Zero, may, D(2027, 5, 1), D(2027, 5, 1)));
+    }
+
+    [Fact]
+    public void After_the_week_of_the_months_last_weekday_all_that_is_left_shows()
+    {
+        // Monday 28 December 2026: December's last Friday was the 25th.
+        Assert.Equal(Dollars(10), Week(Dollars(28), Dollars(18), Dec2026, D(2026, 12, 28), D(2026, 12, 28)));
+    }
+
+    [Fact]
+    public void A_fortnight_reaching_into_the_next_month_takes_nothing_from_it()
+    {
+        // The fortnight from Monday 21 December 2026 holds Friday 25 December and Friday 1 January; only December counts.
+        var reference = D(2026, 12, 21);
+        Assert.Equal(Dollars(28), ScaleMaths.StillToAssignInPeriod(Dollars(28), Money.Zero, Dec2026, reference, ScaleMaths.PeriodFor(Scale.Fortnight, reference), Friday));
+    }
+
+    [Fact]
+    public void A_weekly_need_of_400_with_nothing_allocated_shows_400_a_week_and_spreads_what_is_left_once_part_is_allocated()
+    {
+        var need = new WeeklyNeed(Dollars(400));
+        var needed = need.NeededForMonth(Dec2026, Friday, new NeedHistory(Dec2026, Dec2026, new[] { Money.Zero }, new[] { Money.Zero }));
+        Assert.Equal(Dollars(400), Week(needed, Money.Zero, Dec2026, D(2026, 12, 2), D(2026, 12, 2)));
+        Assert.Equal(Dollars(300), Week(needed, Dollars(400), Dec2026, D(2026, 12, 2), D(2026, 12, 2)));
+    }
+
+    [Fact]
+    public void A_monthly_need_viewed_from_a_future_months_first_day_counts_all_its_weekdays()
+    {
+        var need = new MonthlyNeed(Dollars(400));
+        var needed = need.NeededForMonth(Jan2027, Friday, new NeedHistory(Jan2027, Jan2027, new[] { Money.Zero }, new[] { Money.Zero }));
+        Assert.Equal(Dollars(80), Week(needed, Money.Zero, Jan2027, Jan2027.First, D(2027, 1, 15)));
     }
 
     [Fact]

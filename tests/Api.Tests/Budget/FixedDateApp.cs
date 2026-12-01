@@ -48,10 +48,10 @@ public sealed class FixedDateApp : IDisposable
 
     public async Task<JsonElement> CreateScheduled(object body) => await Api.Ok(Api.Post("/api/scheduled-items", body));
 
-    public async Task<Guid> MonthlyBill(string name, Guid categoryId, long amountCents, int day, string startDate, Guid? accountId = null) =>
+    public async Task<Guid> MonthlyBill(string name, Guid categoryId, long amountCents, int day, string startDate) =>
         (await CreateScheduled(new
         {
-            kind = "bill", name, amountCents, categoryId, accountId, startDate,
+            kind = "bill", name, amountCents, categoryId, startDate,
             schedule = new { pattern = "monthlyOnDay", dayOfMonth = day },
         })).Id();
 
@@ -59,9 +59,6 @@ public sealed class FixedDateApp : IDisposable
         await Api.Ok(Api.Put($"/api/budget/{month}/categories/{categoryId}", new { allocatedCents = cents }));
 
     public async Task<JsonElement> Month(string month, string query = "") => await Api.Get($"/api/budget/{month}{query}");
-
-    public async Task<JsonElement> Expected(Guid accountId) =>
-        (await Api.Get($"/api/accounts/{accountId}/transactions")).GetProperty("expected");
 
     public void Dispose()
     {

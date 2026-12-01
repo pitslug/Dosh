@@ -13,6 +13,13 @@ public abstract record SchedulePattern
     public abstract Fraction OccurrencesPerYear { get; }
 
     /// <summary>
+    /// The longest gap in days between two base dates (SPEC 2.1): 7n for every n weeks, 31n + 7 for the monthly kinds
+    /// (an nth weekday can fall five weeks after the last), 31 for twice monthly. Worked out in 64-bit, so a stored n
+    /// far above the API's bound cannot overflow.
+    /// </summary>
+    internal abstract long LongestGapDays { get; }
+
+    /// <summary>
     /// The base dates between the two dates inclusive, ascending, without duplicates. Must start near
     /// <paramref name="fromInclusive"/> rather than walking from the anchor, and must be lazy.
     /// </summary>
@@ -87,6 +94,8 @@ public sealed record EveryNWeeks : SchedulePattern
     /// <summary>52/n.</summary>
     public override Fraction OccurrencesPerYear => new(52, Weeks);
 
+    internal override long LongestGapDays => 7L * Weeks;
+
     internal override IEnumerable<DateOnly> BaseDates(DateOnly fromInclusive, DateOnly toInclusive)
     {
         long period = 7L * Weeks;
@@ -128,6 +137,8 @@ public sealed record MonthlyOnDay : SchedulePattern
     /// <summary>12/n.</summary>
     public override Fraction OccurrencesPerYear => new(12, EveryMonths);
 
+    internal override long LongestGapDays => 31L * EveryMonths + 7;
+
     internal override IEnumerable<DateOnly> BaseDates(DateOnly fromInclusive, DateOnly toInclusive)
     {
         foreach (var month in CycleMonths(fromInclusive, toInclusive, EveryMonths, AnchorMonth))
@@ -159,6 +170,8 @@ public sealed record MonthlyLastDay : SchedulePattern
 
     /// <summary>12/n.</summary>
     public override Fraction OccurrencesPerYear => new(12, EveryMonths);
+
+    internal override long LongestGapDays => 31L * EveryMonths + 7;
 
     internal override IEnumerable<DateOnly> BaseDates(DateOnly fromInclusive, DateOnly toInclusive)
     {
@@ -205,6 +218,8 @@ public sealed record MonthlyNthWeekday : SchedulePattern
     /// <summary>12/n.</summary>
     public override Fraction OccurrencesPerYear => new(12, EveryMonths);
 
+    internal override long LongestGapDays => 31L * EveryMonths + 7;
+
     internal override IEnumerable<DateOnly> BaseDates(DateOnly fromInclusive, DateOnly toInclusive)
     {
         foreach (var month in CycleMonths(fromInclusive, toInclusive, EveryMonths, AnchorMonth))
@@ -248,6 +263,8 @@ public sealed record TwiceMonthly : SchedulePattern
 
     /// <summary>24.</summary>
     public override Fraction OccurrencesPerYear => new(24, 1);
+
+    internal override long LongestGapDays => 31;
 
     internal override IEnumerable<DateOnly> BaseDates(DateOnly fromInclusive, DateOnly toInclusive)
     {

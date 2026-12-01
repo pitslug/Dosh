@@ -10,20 +10,24 @@ function must<T>(v: T | undefined): T {
   if (v === undefined) throw new Error('missing');
   return v;
 }
-const entry = (kind: 'pay' | 'bill', name: string, date: string, amountCents: number, overdueCount = 0): ComingUpEntry =>
-  ({ kind, scheduledItemId: 'si-' + name, categoryId: kind === 'bill' ? 'c-' + name : null, name, date, amountCents, overdueCount });
+const entry = (kind: 'pay' | 'bill', name: string, date: string, amountCents: number, covered: boolean | null = kind === 'bill' ? false : null): ComingUpEntry =>
+  ({ kind, scheduledItemId: 'si-' + name, categoryId: kind === 'bill' ? 'c-' + name : null, name, date, amountCents, covered });
 
 describe('the coming-up strip on the Board', () => {
-  it('words an entry the server collapsed from overdue occurrences by its count, with the server total', () => {
-    const [gas, next] = comingEvents([entry('bill', 'Gas', '2026-09-20', -48000, 3), entry('bill', 'Gas', '2026-12-20', -16000)]);
-    expect([gas?.title, gas?.date, gas?.amountCents]).toEqual(['Gas, 3 overdue', '2026-09-20', -48000]);
-    expect(next?.title).toBe('Gas');
-    expect(gas?.key).not.toBe(next?.key);
+  it('marks a need covered exactly when the server says so, and a pay never', () => {
+    const [gas, phone, pay] = comingEvents([entry('bill', 'Gas', '2026-12-20', -16000, true), entry('bill', 'Phone', '2026-12-21', -4500), entry('pay', 'Sam', '2026-12-22', 1000)]);
+    expect([gas?.title, gas?.covered, phone?.covered, pay?.covered]).toEqual(['Gas', true, false, false]);
   });
 
-  it('shows exactly the server list in its order, overdue and repeated entries included, with no dates worked out', () => {
+  it('gives each date of one need its own entry and key', () => {
+    const [first, second] = comingEvents([entry('bill', 'Gas', '2026-12-06', -1000), entry('bill', 'Gas', '2026-12-20', -1000)]);
+    expect([first?.title, second?.title]).toEqual(['Gas', 'Gas']);
+    expect(first?.key).not.toBe(second?.key);
+  });
+
+  it('shows exactly the server list in its order, repeated entries included, with no dates worked out', () => {
     const list = [
-      entry('bill', 'Phones', '2026-12-01', -6500, 1),
+      entry('bill', 'Phones', '2026-12-01', -6500),
       entry('bill', 'Streaming', '2026-12-14', -2299),
       entry('pay', 'Jordan', '2026-12-17', 245000),
       entry('pay', 'Jordan', '2026-12-31', 245000),
@@ -31,7 +35,7 @@ describe('the coming-up strip on the Board', () => {
     ];
     const events = comingEvents(list);
     expect(events.map((e) => [e.date, e.title, e.amountCents, e.kind])).toEqual([
-      ['2026-12-01', 'Phones, 1 overdue', -6500, 'out'],
+      ['2026-12-01', 'Phones', -6500, 'out'],
       ['2026-12-14', 'Streaming', -2299, 'out'],
       ['2026-12-17', 'Pay, Jordan', 245000, 'in'],
       ['2026-12-31', 'Pay, Jordan', 245000, 'in'],

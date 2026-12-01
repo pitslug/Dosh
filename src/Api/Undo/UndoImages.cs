@@ -26,25 +26,23 @@ public sealed record TransactionImage(
     Guid? TransferAccountId,
     Guid? TransferPairId,
     Guid? SplitParentId,
-    Guid? ScheduledItemId,
-    DateOnly? ScheduledDate,
     DateTimeOffset CreatedAt,
     string? ImportHash)
 {
     public static TransactionImage From(Transaction t) => new(
         t.Id, t.AccountId, t.Date, t.AmountCents, t.PayeeId, t.CategoryId, t.Memo, t.State, t.NeedsApproval, t.IsIncome, t.IsStartingBalance,
-        t.IsBalancing, t.ImportId, t.TransferAccountId, t.TransferPairId, t.SplitParentId, t.ScheduledItemId, t.ScheduledDate,
+        t.IsBalancing, t.ImportId, t.TransferAccountId, t.TransferPairId, t.SplitParentId,
         Timestamps.ToMicroseconds(t.CreatedAt), t.ImportHash);
 
     /// <summary>
     /// The fields that tie a context row (a transfer's other leg the change left alone) to its transaction: its state,
-    /// memo, link and the rest may move on without making the step stale.
+    /// memo and the rest may move on without making the step stale.
     /// </summary>
     public bool SameTies(TransactionImage other) =>
         (AccountId, TransferAccountId, TransferPairId, SplitParentId, Date, AmountCents, CategoryId, IsIncome)
         == (other.AccountId, other.TransferAccountId, other.TransferPairId, other.SplitParentId, other.Date, other.AmountCents, other.CategoryId, other.IsIncome);
 
-    /// <summary>Writes every field but the link (<c>ScheduledItemId</c>, <c>ScheduledDate</c>) onto a row with this id.</summary>
+    /// <summary>Writes every field onto a row with this id.</summary>
     public void WriteFieldsTo(Transaction t)
     {
         t.AccountId = AccountId;

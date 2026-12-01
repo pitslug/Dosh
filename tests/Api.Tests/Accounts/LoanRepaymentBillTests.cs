@@ -6,7 +6,10 @@ using Microsoft.EntityFrameworkCore;
 
 namespace Budgeting.Api.Tests.Accounts;
 
-/// <summary>A loan's repayment is a bill on its payment category, made from the loan's terms (brief 5.6).</summary>
+/// <summary>
+/// A loan's repayment is a need by a date (a bill in code) on its payment category, made from the loan's terms (brief 5.6),
+/// created top up and never matched to a repayment (docs/SPEC.md 4.15).
+/// </summary>
 public class LoanRepaymentBillTests
 {
     private static object Terms(long repaymentCents = 320000, string frequency = "monthly", string nextDue = "2026-12-01") =>
@@ -36,7 +39,9 @@ public class LoanRepaymentBillTests
         Assert.Equal(320000, december.Figures(repayment).Cents("neededCents"));
         Assert.Equal("critical", december.CategoryIn(repayment).Str("priority"));
         Assert.Equal("bill", december.CategoryIn(repayment).GetProperty("need").Str("kind"));
-        Assert.Equal("2026-12-01", december.CategoryIn(repayment).Str("dueDate"));
+        Assert.Equal("topUp", december.CategoryIn(repayment).GetProperty("need").Str("mode"));
+        Assert.Equal("topUp", (await BillOf(app, repayment))!.Value.Str("mode"));
+        Assert.Equal("2026-12-01", december.CategoryIn(repayment).GetProperty("bill").Str("dueDate"));
     }
 
     [Fact]
@@ -49,64 +54,32 @@ public class LoanRepaymentBillTests
         Assert.Equal(300000, (await app.Month("2026-12")).Figures(repayment).Cents("neededCents"));
     }
 
-    [Fact]
-    public async Task A_repayment_entered_from_the_cash_side_settles_the_loans_bill()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_repayment_from_either_side_is_spending_on_the_category_and_moves_no_figure_or_date(bool fromTheLoansSide)
     {
         using var app = new FixedDateApp("2026-12-05");
         var cash = await app.Api.CreateAccount("Everyday", openingCents: 1000000, asAt: "2026-11-01");
         var (loan, repayment) = await NewLoan(app);
+        var before = (await app.Month("2026-12")).Figures(repayment).Cents("neededCents");
+        var nextDue = (await app.Api.Account(loan)).GetProperty("loan").Str("nextDue");
 
-        var paid = await app.Api.CreateTransaction(new
-        {
-            accountId = cash, date = "2026-12-01", amountCents = -320000, transferAccountId = loan, categoryId = repayment,
-        });
+        var paid = await app.Api.CreateTransaction(fromTheLoansSide
+            ? new { accountId = loan, date = "2026-12-01", amountCents = 320000L, transferAccountId = cash, categoryId = repayment }
+            : new { accountId = cash, date = "2026-12-01", amountCents = -320000L, transferAccountId = loan, categoryId = repayment });
 
-        Assert.Equal("2026-12-01", paid.Str("scheduledDate"));
-        Assert.Equal("2027-01-01", (await app.Api.Account(loan)).GetProperty("loan").Str("nextDue"));
-        // December's figure was fixed when December began, so paying it does not move it (SPEC 2.2).
-        Assert.Equal(320000, (await app.Month("2026-12")).Figures(repayment).Cents("neededCents"));
+        Assert.False(paid.TryGetProperty("scheduledItemId", out _));
+        Assert.False(paid.TryGetProperty("scheduledDate", out _));
+        // Today is 5 December, so the next date is January's by date alone, paid or not.
+        Assert.Equal("2027-01-01", nextDue);
+        Assert.Equal(nextDue, (await app.Api.Account(loan)).GetProperty("loan").Str("nextDue"));
+        // December's figure depends only on what came before December (SPEC 2.2).
+        Assert.Equal(320000, before);
+        var december = await app.Month("2026-12");
+        Assert.Equal(before, december.Figures(repayment).Cents("neededCents"));
+        Assert.Equal(-320000, december.Figures(repayment).Cents("activityCents"));
         Assert.Equal(320000, (await app.Month("2027-01")).Figures(repayment).Cents("neededCents"));
-    }
-
-    [Fact]
-    public async Task A_repayment_entered_from_the_loans_side_settles_the_bill_on_its_cash_leg()
-    {
-        using var app = new FixedDateApp("2026-12-05");
-        var cash = await app.Api.CreateAccount("Everyday", openingCents: 1000000, asAt: "2026-11-01");
-        var (loan, repayment) = await NewLoan(app);
-
-        await app.Api.CreateTransaction(new
-        {
-            accountId = loan, date = "2026-12-01", amountCents = 320000, transferAccountId = cash, categoryId = repayment,
-        });
-
-        await app.WithDbAsync(async db =>
-        {
-            var cashLeg = await db.Set<Transaction>().SingleAsync(t => t.AccountId == cash && t.TransferAccountId == loan);
-            var loanLeg = await db.Set<Transaction>().SingleAsync(t => t.AccountId == loan && t.TransferAccountId == cash);
-            Assert.Equal(new DateOnly(2026, 12, 1), cashLeg.ScheduledDate);
-            Assert.Null(loanLeg.ScheduledItemId);
-        });
-        Assert.Equal("2027-01-01", (await app.Api.Account(loan)).GetProperty("loan").Str("nextDue"));
-    }
-
-    [Fact]
-    public async Task A_transfer_with_no_category_and_a_redraw_settle_nothing()
-    {
-        using var app = new FixedDateApp("2026-12-05");
-        var cash = await app.Api.CreateAccount("Everyday", openingCents: 1000000, asAt: "2026-11-01");
-        var savings = await app.Api.CreateAccount("Savings", asAt: "2026-11-01");
-        var (loan, repayment) = await NewLoan(app);
-
-        var between = await app.Api.CreateTransaction(new { accountId = cash, date = "2026-12-01", amountCents = -320000, transferAccountId = savings });
-        var redraw = await app.Api.CreateTransaction(new
-        {
-            accountId = cash, date = "2026-12-01", amountCents = 320000, transferAccountId = loan, categoryId = repayment,
-        });
-
-        Assert.Equal(JsonValueKind.Null, between.GetProperty("scheduledItemId").ValueKind);
-        Assert.Equal(JsonValueKind.Null, redraw.GetProperty("scheduledItemId").ValueKind);
-        Assert.Equal("2026-12-01", (await app.Api.Account(loan)).GetProperty("loan").Str("nextDue"));
     }
 
     [Fact]
@@ -158,12 +131,12 @@ public class LoanRepaymentBillTests
     }
 
     [Fact]
-    public async Task Changing_how_often_a_loan_is_repaid_moves_the_schedule_and_keeps_earlier_repayments_linked()
+    public async Task Changing_how_often_a_loan_is_repaid_moves_the_schedule()
     {
         using var app = new FixedDateApp("2026-12-05");
         var cash = await app.Api.CreateAccount("Everyday", openingCents: 1000000, asAt: "2026-11-01");
         var (loan, repayment) = await NewLoan(app);
-        var paid = await app.Api.CreateTransaction(new
+        await app.Api.CreateTransaction(new
         {
             accountId = cash, date = "2026-12-01", amountCents = -320000, transferAccountId = loan, categoryId = repayment,
         });
@@ -175,8 +148,6 @@ public class LoanRepaymentBillTests
         Assert.Equal("2026-12-15", bill.Str("startDate"));
         Assert.Equal("2026-12-15", bill.Str("nextDue"));
         Assert.Equal(160000, bill.Cents("amountCents"));
-        await app.WithDbAsync(async db =>
-            Assert.Equal(new DateOnly(2026, 12, 1), (await db.Set<Transaction>().SingleAsync(t => t.Id == paid.Id())).ScheduledDate));
     }
 
     [Fact]
@@ -258,8 +229,9 @@ public class LoanRepaymentBillTests
         var bill = (await BillOf(app, repayment))!.Value;
         Assert.Equal("2027-07-01", bill.Str("startDate"));
         Assert.Equal("2027-07-01", (await app.Api.Account(loan)).GetProperty("loan").Str("nextDue"));
-        // One repayment, due next month, saved for over two months: not seven months of arrears.
-        Assert.Equal(165000, (await app.Month("2027-06")).Figures(repayment).Cents("neededCents"));
+        // One repayment, due next month: not seven months of arrears. June is before its cycle (July), so it asks nothing.
+        Assert.Equal(0, (await app.Month("2027-06")).Figures(repayment).Cents("neededCents"));
+        Assert.Equal(330000, (await app.Month("2027-07")).Figures(repayment).Cents("neededCents"));
     }
 
     [Fact]
@@ -293,18 +265,19 @@ public class LoanRepaymentBillTests
     }
 
     [Fact]
-    public async Task An_overdue_repayment_is_not_skipped_when_the_frequency_of_a_live_bill_changes()
+    public async Task Changing_the_frequency_of_a_live_repayment_takes_the_date_sent_as_given()
     {
         using var app = new FixedDateApp("2026-12-05");
         var (loan, repayment) = await NewLoan(app, Terms(nextDue: "2026-12-01"));
-        // The bill is active and 1 December is unpaid, so the date the account reports is real, not stale.
-        Assert.Equal("2026-12-01", (await app.Api.Account(loan)).GetProperty("loan").Str("nextDue"));
+        // Nothing is overdue: the account reports the first date on or after today.
+        Assert.Equal("2027-01-01", (await app.Api.Account(loan)).GetProperty("loan").Str("nextDue"));
 
         await app.Api.Ok(app.Api.Patch($"/api/accounts/{loan}", new { loan = Terms(160000, "fortnightly", "2026-12-01") }));
 
         var bill = (await BillOf(app, repayment))!.Value;
         Assert.Equal("everyNWeeks", bill.GetProperty("schedule").Str("pattern"));
-        Assert.Equal("2026-12-01", bill.Str("nextDue"));
+        Assert.Equal("2026-12-01", bill.Str("startDate"));
+        Assert.Equal("2026-12-15", bill.Str("nextDue"));
     }
 
     [Fact]
@@ -319,8 +292,9 @@ public class LoanRepaymentBillTests
         var bill = (await BillOf(app, repayment))!.Value;
         Assert.Equal("2027-11-01", bill.Str("startDate"));
         Assert.Equal("2027-11-01", bill.Str("nextDue"));
-        // One repayment due next month, saved for over two months; not eight months of arrears.
-        Assert.Equal(160000, (await app.Month("2027-10")).Figures(repayment).Cents("neededCents"));
+        // Nothing from the closed time: October is before the cycle of 1 November, which asks for one repayment.
+        Assert.Equal(0, (await app.Month("2027-10")).Figures(repayment).Cents("neededCents"));
+        Assert.Equal(320000, (await app.Month("2027-11")).Figures(repayment).Cents("neededCents"));
     }
 
     [Fact]
@@ -363,31 +337,13 @@ public class LoanRepaymentBillTests
     }
 
     [Fact]
-    public async Task Editing_a_bill_keeps_links_to_occurrences_before_its_start_date()
-    {
-        using var app = new FixedDateApp("2026-12-20");
-        var cash = await app.Api.CreateAccount("Everyday", openingCents: 1000000, asAt: "2026-11-01");
-        var (loan, repayment) = await NewLoan(app);
-        var paid = await app.Api.CreateTransaction(new
-        {
-            accountId = cash, date = "2026-12-01", amountCents = -320000, transferAccountId = loan, categoryId = repayment,
-        });
-        await app.Api.Ok(app.Api.Patch($"/api/accounts/{loan}", new { loan = Terms(160000, "fortnightly", "2026-12-15") }));
-
-        // Any later edit of the bill runs the same rule and leaves the earlier repayment linked.
-        await app.Api.Ok(app.Api.Patch($"/api/scheduled-items/{(await BillOf(app, repayment))!.Value.Id()}", new { amountCents = 170000 }));
-
-        await app.WithDbAsync(async db =>
-            Assert.Equal(new DateOnly(2026, 12, 1), (await db.Set<Transaction>().SingleAsync(t => t.Id == paid.Id())).ScheduledDate));
-    }
-
-    [Fact]
-    public async Task Reopening_a_loan_that_is_already_open_leaves_what_it_owes_alone()
+    public async Task Reopening_a_loan_that_is_already_open_leaves_what_it_asks_alone()
     {
         using var app = new FixedDateApp("2026-12-05");
         var (loan, repayment) = await NewLoan(app, Terms(nextDue: "2026-10-01"));
         var owed = (await app.Month("2026-12")).Figures(repayment).Cents("neededCents");
-        Assert.Equal(960000, owed);
+        // December asks only for its own repayment; nothing from October or November is ever asked for again.
+        Assert.Equal(320000, owed);
 
         await app.Api.Ok(app.Api.Post($"/api/accounts/{loan}/reopen", null));
 

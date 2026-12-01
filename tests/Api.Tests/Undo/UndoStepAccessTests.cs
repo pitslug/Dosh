@@ -25,6 +25,27 @@ public class UndoStepAccessTests
         return $"{(int)response.StatusCode} {node.ToJsonString()}";
     }
 
+    /// <summary>docs/SPEC.md 4.15: the images lost the link fields, so steps written before that (format 1) are gone.</summary>
+    [Fact]
+    public async Task A_step_of_format_1_from_before_the_links_were_dropped_answers_undo_step_gone()
+    {
+        using var app = new UndoApp();
+        var (cash, food) = await app.HouseholdAsync();
+        var step = UndoApp.StepOf(await app.Api.CreateTransaction(Purchase(cash, food, -650)));
+        var fresh = await BodyAsync(await app.UndoResponse(Guid.NewGuid()));
+        await app.WithDbAsync(async db =>
+        {
+            (await db.Set<UndoStep>().SingleAsync(s => s.Id == step)).Format = 1;
+            await db.SaveChangesAsync();
+        });
+
+        Assert.Equal(2, UndoStep.CurrentFormat);
+        var answer = await app.UndoResponse(step);
+        Assert.Equal(HttpStatusCode.NotFound, answer.StatusCode);
+        Assert.Equal(fresh, await BodyAsync(answer));
+        Assert.Contains(UndoService.GoneCode, fresh);
+    }
+
     [Fact]
     public async Task Another_persons_step_an_unknown_id_a_pruned_step_a_step_of_another_format_and_a_malformed_id_answer_the_same_404()
     {

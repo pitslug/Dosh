@@ -186,7 +186,6 @@ public class ImportPaymentChoiceApiTests
         {
             var bill = await db.Set<ScheduledItem>().SingleAsync(s => s.CategoryId == payment);
             Assert.Equal((ScheduledKind.Bill, 60_000L), (bill.Kind, bill.AmountCents));
-            Assert.False(await db.Set<Transaction>().AnyAsync(t => t.ScheduledItemId == bill.Id));
         });
     }
 

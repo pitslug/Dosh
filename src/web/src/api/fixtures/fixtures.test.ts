@@ -26,12 +26,14 @@ describe('fixture api', () => {
   });
 
   it('returns the register in the default order with the top row showing the balance', async () => {
-    const { transactions, expected } = await home().getRegister('everyday', {});
+    const register = await home().getRegister('everyday', {});
+    const { transactions } = register;
     expect(transactions[0]?.state).toBe('uncleared');
     expect(transactions[0]?.runningBalanceCents).toBe(481240);
     expect(transactions.at(-1)?.isStartingBalance).toBe(true);
-    // Bills and pay on Everyday that fall due in the next 31 days.
-    expect(expected.map((e) => `${e.kind}:${e.name}`).sort()).toEqual(['bill:Reelhouse', 'bill:Southern Mobile', 'bill:Wattle Broadband', 'pay:Alex', 'pay:Jordan']);
+    // Real transactions only, as the server sends them (SPEC 4.15): no expected rows and no link fields.
+    expect(Object.keys(register)).toEqual(['transactions']);
+    expect(transactions.some((t) => 'scheduledItemId' in t || 'scheduledDate' in t || 'expectedAmountCents' in t)).toBe(false);
   });
 
   it('keeps the true running total when reconciled rows are filtered out', async () => {
@@ -136,7 +138,8 @@ describe('fixture api', () => {
   it('returns the server figures the budget page shows, with no second fetch needed', async () => {
     const month = await home().getBudget('2026-12', 'week', 'now');
     const groceries = month.groups.flatMap((g) => g.categories).find((c) => c.id === 'groceries');
-    expect(groceries?.figures.neededCents).toBe(40000);
+    // Fully allocated for December, so nothing is left to spread over the weeks (SPEC 2.3).
+    expect(groceries?.figures.neededCents).toBe(0);
     expect(groceries?.figures.monthNeededCents).toBe(160000);
     expect(month.planPayCents).toBeGreaterThan(0);
     expect(month.weeksToPay?.name).toBe('Alex');
@@ -157,12 +160,12 @@ describe('fixture api', () => {
     expect(rows.map((r) => r.amountCents)).toEqual([-3460, -21840, -18420]);
   });
 
-  it('keeps a need mode, top up by default, and none on a bill', async () => {
+  it('keeps a need mode, top up by default, a need by a date included', async () => {
     const api = home();
     const leaves = (await api.listCategories()).flatMap((g) => g.categories.flatMap((c) => (c.items.length ? c.items : [c])));
     expect(leaves.find((c) => c.id === 'groceries')?.need?.mode).toBe('topUp');
     expect(leaves.find((c) => c.id === 'buffer')?.need?.mode).toBe('setAside');
-    expect(leaves.find((c) => c.id === 'rates')?.need?.mode).toBeNull();
+    expect(leaves.find((c) => c.id === 'rates')?.need?.mode).toBe('topUp');
     await api.setNeed('fuel', { kind: 'weekly', amountCents: 7000, mode: 'setAside' });
     const fuel = (await api.listCategories()).flatMap((g) => g.categories).find((c) => c.id === 'fuel');
     expect(fuel?.need).toEqual({ kind: 'weekly', amountCents: 7000, mode: 'setAside', scheduledItemId: null });
@@ -543,33 +546,82 @@ describe('fixture runway', () => {
     }
   });
 
-  it('lists every pay and unpaid bill occurrence from today to 21 days ahead on the budget month, like the server', async () => {
+  it('lists every date of a pay or a need by a date from today to 21 days ahead on the budget month, like the server', async () => {
     const m = await home().getBudget('2026-12', 'month', 'now');
-    // A bill is named after its category, as the server does; nothing in the seed is overdue.
-    expect(m.comingUp.map((e) => [e.date, e.kind, e.name, e.amountCents, e.overdueCount])).toEqual([
-      ['2026-12-14', 'bill', 'Streaming', -2299, 0],
-      ['2026-12-17', 'pay', 'Jordan', 245000, 0],
-      ['2026-12-18', 'bill', 'Internet', -8900, 0],
-      ['2026-12-22', 'bill', 'Gas', -16000, 0],
-      ['2026-12-28', 'bill', 'Home and car insurance', -18600, 0],
-      ['2026-12-30', 'pay', 'Alex', 790000, 0],
-      ['2026-12-31', 'pay', 'Jordan', 245000, 0],
+    // A need is named after its category and says whether what was assigned covers it; a pay's covered is null.
+    expect(m.comingUp.map((e) => [e.date, e.kind, e.name, e.amountCents, e.covered])).toEqual([
+      ['2026-12-14', 'bill', 'Streaming', -2299, true],
+      ['2026-12-17', 'pay', 'Jordan', 245000, null],
+      ['2026-12-18', 'bill', 'Internet', -8900, true],
+      ['2026-12-22', 'bill', 'Gas', -16000, true],
+      ['2026-12-28', 'bill', 'Home and car insurance', -18600, true],
+      ['2026-12-30', 'pay', 'Alex', 790000, null],
+      ['2026-12-31', 'pay', 'Jordan', 245000, null],
     ]);
+    expect(m.comingUp.some((e) => 'overdueCount' in e)).toBe(false);
   });
 
-  it('collapses a bill’s unpaid occurrences before today into one entry with their total and count, like the server', async () => {
+  it('never lists a date before today: nothing is overdue, like the server', async () => {
     const api = home();
     const gas = (await api.listScheduledItems()).find((s) => s.categoryId === 'gas');
     if (!gas) throw new Error('missing');
-    // The fixtures count a bill from its stored next due date (its first unpaid one), which no real request sets;
-    // the fixture server's update merges whatever it is given, so it is moved back that way. Every second month from
-    // 22 August: 22 August and 22 October are unpaid and past, 22 December is to come.
+    // The fixtures count dates from the stored next due date, which no real request sets; the fixture server's update
+    // merges whatever it is given, so it is moved back that way. Every second month from 22 August: only 22 December is listed.
     await api.updateScheduledItem(gas.id, { nextDue: '2026-08-22' } as Partial<ScheduledItemRequest>);
     const m = await api.getBudget('2026-12', 'month', 'now');
-    expect(m.comingUp.filter((e) => e.categoryId === 'gas').map((e) => [e.date, e.amountCents, e.overdueCount])).toEqual([
-      ['2026-08-22', -32000, 2],
-      ['2026-12-22', -16000, 0],
-    ]);
+    expect(m.comingUp.filter((e) => e.categoryId === 'gas').map((e) => [e.date, e.amountCents])).toEqual([['2026-12-22', -16000]]);
+  });
+
+  it('gives a need by a date its mode and the viewed month’s cycle fields, with no paid-through or category due date', async () => {
+    const m = await home().getBudget('2026-12', 'month', 'now');
+    const rates = m.groups.flatMap((g) => g.categories).find((c) => c.id === 'rates');
+    expect(rates?.need?.mode).toBe('topUp');
+    expect(rates?.bill).toEqual({
+      scheduledItemId: 'si-rates', amountCents: 114000, nextDue: '2027-02-15', dueDate: '2027-02-15', dueCount: 1, targetCents: 114000, assignedCents: 76000, monthsLeft: 3,
+    });
+    expect(rates && 'dueDate' in rates).toBe(false);
+  });
+
+  it('shows the Week figure as what is still to allocate spread over the weeks left, like the server', async () => {
+    // Today is Thursday 10 December: Fridays 11, 18 and 25 are left. Water needs 103.34 with 60.00 allocated: 43.34 left.
+    const week = await home().getBudget('2026-12', 'week', 'now');
+    const water = week.groups.flatMap((g) => g.categories).flatMap((c) => [c, ...c.items]).find((c) => c.id === 'water');
+    expect(water?.figures.neededCents).toBe(1445);
+    const fortnight = await home().getBudget('2026-12', 'fortnight', 'now');
+    expect(fortnight.groups.flatMap((g) => g.categories).flatMap((c) => [c, ...c.items]).find((c) => c.id === 'water')?.figures.neededCents).toBe(2890);
+  });
+
+  it('gives a new item the first date on or after today as its next due, like the server', async () => {
+    const api = home();
+    const monthly = { pattern: 'monthlyOnDay' as const, anchor: null, everyN: 1, dayOfMonth: 3, secondDayOfMonth: null, nth: null, weekday: null, offsetDays: 0, weekendRule: 'none' as const };
+    // Started in November; today is 10 December, so the 3rd has passed and January's is next.
+    const pay = await api.createScheduledItem({ kind: 'pay', name: 'Pay, Sam', amountCents: 100, categoryId: null, startDate: '2026-11-01', schedule: monthly, isActive: true, mode: null });
+    expect(pay.nextDue).toBe('2027-01-03');
+    const fortnightly = { ...monthly, pattern: 'everyNWeeks' as const, anchor: '2026-11-06', everyN: 2, dayOfMonth: null };
+    const other = await api.createScheduledItem({ kind: 'pay', name: 'Pay, Lee', amountCents: 100, categoryId: null, startDate: '2026-11-06', schedule: fortnightly, isActive: true, mode: null });
+    expect(other.nextDue).toBe('2026-12-18');
+  });
+
+  it('stores top up when a need by a date becomes a pay and back, like the server', async () => {
+    const api = home();
+    const rates = (await api.listScheduledItems()).find((s) => s.categoryId === 'rates');
+    if (!rates) throw new Error('missing');
+    await api.updateScheduledItem(rates.id, { mode: 'setAside' });
+    expect((await api.updateScheduledItem(rates.id, { kind: 'pay', categoryId: null })).mode).toBeNull();
+    expect((await api.updateScheduledItem(rates.id, { kind: 'bill', categoryId: 'rates' })).mode).toBe('topUp');
+    expect((await api.updateScheduledItem(rates.id, { kind: 'pay', categoryId: null })).mode).toBeNull();
+    expect((await api.updateScheduledItem(rates.id, { kind: 'bill', categoryId: 'rates', mode: 'setAside' })).mode).toBe('setAside');
+  });
+
+  it('refuses a mode on a pay and an empty mode on a need by a date with the server’s words', async () => {
+    const api = home();
+    const schedule = { pattern: 'monthlyOnDay' as const, anchor: null, everyN: 1, dayOfMonth: 3, secondDayOfMonth: null, nth: null, weekday: null, offsetDays: 0, weekendRule: 'none' as const };
+    await expect(api.createScheduledItem({ kind: 'pay', name: 'Pay, Sam', amountCents: 100, categoryId: null, startDate: '2026-12-03', schedule, isActive: true, mode: 'setAside' }))
+      .rejects.toMatchObject({ status: 400, message: 'A pay has no mode.' });
+    const rates = (await api.listScheduledItems()).find((s) => s.categoryId === 'rates');
+    if (!rates) throw new Error('missing');
+    await expect(api.updateScheduledItem(rates.id, { mode: null })).rejects.toMatchObject({ status: 400, message: 'mode cannot be empty: topUp or setAside.' });
+    expect((await api.updateScheduledItem(rates.id, { mode: 'setAside' })).mode).toBe('setAside');
   });
 
   it('labels month columns like the server', async () => {

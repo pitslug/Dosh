@@ -45,9 +45,9 @@ public sealed class IngestFeature : IFeature
 /// <summary>
 /// The one way transactions arrive from outside the UI (SPEC 4.5 and 4.11), behind both the ingest endpoint and the
 /// importer. Idempotent on (account, importId); an import id the user deleted is never created again. Every row passes
-/// <see cref="TransactionShape.Check"/> and is matched to bills and pays before it is saved.
+/// <see cref="TransactionShape.Check"/> before it is saved; nothing is matched to a need by a date or a pay (docs/SPEC.md 4.15).
 /// </summary>
-public sealed class IngestService(AppDbContext db, PayeeDirectory payees, OccurrenceMatcher matcher, TransactionWriter writer)
+public sealed class IngestService(AppDbContext db, PayeeDirectory payees, TransactionWriter writer)
 {
     /// <summary>
     /// The endpoint's batch (SPEC 4.5, unchanged): plain rows, uncleared and waiting for approval, taking the payee's
@@ -224,7 +224,6 @@ public sealed class IngestService(AppDbContext db, PayeeDirectory payees, Occurr
             CreatedAt = createdAt,
         };
         db.Add(transaction);
-        await matcher.MatchAsync(transaction);
         return transaction;
     }
 }

@@ -28,7 +28,7 @@ public class SeveralBudgetsMigrationTests
         "Allocations", "Needs", "Payees", "PayeeNames", "ScheduledItems", "Transactions", "ImportTombstones", "UndoSteps",
     ];
 
-    private sealed class ThrowawayDatabase : IAsyncDisposable
+    internal sealed class ThrowawayDatabase : IAsyncDisposable
     {
         private readonly string _server = Environment.GetEnvironmentVariable("TEST_POSTGRES")!;
         private readonly string _name = "m_" + Guid.NewGuid().ToString("N");

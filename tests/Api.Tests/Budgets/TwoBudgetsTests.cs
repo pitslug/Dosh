@@ -20,7 +20,7 @@ public class TwoBudgetsTests
         await api.Ok(api.Put($"/api/categories/{food}/need", new { kind = "weekly", amountCents = 15000 }));
         var rent = (await api.Ok(api.Post("/api/scheduled-items", new
         {
-            kind = "bill", name = "Rent", amountCents = 180000, categoryId = rentCategory, accountId = everyday, startDate = "2026-11-01",
+            kind = "bill", name = "Rent", amountCents = 180000, categoryId = rentCategory, startDate = "2026-11-01",
             schedule = new { pattern = "monthlyOnDay", dayOfMonth = 20 },
         }))).Id();
         await api.CreateTransaction(new { accountId = everyday, date = "2026-11-02", amountCents = 320000, isIncome = true });
@@ -66,17 +66,14 @@ public class TwoBudgetsTests
         var secondHousehold = await ArrangeAsync(second);
         var before = await ViewAsync(app.Api, first);
 
-        // Income, a new payee, a payment that would settle the first budget's rent if matching crossed budgets.
+        // Income, a new payee, and a payment on the second budget's rent category.
         await second.CreateTransaction(new { accountId = secondHousehold.Everyday, date = "2026-11-10", amountCents = 99000, isIncome = true, payeeName = "Second Employer" });
-        var paid = await second.CreateTransaction(new
+        await second.CreateTransaction(new
         {
             accountId = secondHousehold.Everyday, date = "2026-11-20", amountCents = -180000, payeeName = "Rent", categoryId = secondHousehold.RentCategory,
         });
-        Assert.Equal(secondHousehold.Rent, paid.GetProperty("scheduledItemId").GetGuid());
 
         Assert.Equal(before, await ViewAsync(app.Api, first));
-        var expected = (await app.Api.Get($"/api/accounts/{first.Everyday}/transactions")).GetProperty("expected");
-        Assert.Contains(expected.EnumerateArray(), e => e.GetProperty("scheduledItemId").GetGuid() == first.Rent && e.Str("date") == "2026-11-20");
         Assert.Empty((await app.Api.Get("/api/payees?query=second")).EnumerateArray());
     }
 

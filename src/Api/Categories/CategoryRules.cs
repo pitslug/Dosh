@@ -60,7 +60,7 @@ public static class CategoryRules
         if (await db.Set<Need>().AnyAsync(n => n.CategoryId == parent.Id))
             throw ApiProblem.Conflict($"{parent.Name} has a Needed amount. Remove it before adding line items.");
         if (await ScheduledRules.HasBillAsync(db, parent.Id))
-            throw ApiProblem.Conflict($"{parent.Name} has a bill. Move the bill to another category before adding line items.");
+            throw ApiProblem.Conflict($"{parent.Name} has a need by a date. Move it to another category before adding line items.");
     }
 }
 
