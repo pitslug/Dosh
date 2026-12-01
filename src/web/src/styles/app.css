@@ -10,7 +10,9 @@
 .signin form.card { margin: 0 auto; }
 
 /* The selection bar's category picker and confirm text sit on the dark bar. */
-.selbar .catpick { border-color: #fff; }
+/* A select inherits its text colour, and the bar's is white: without this the box and its list are white on white. */
+.selbar .catpick { border-color: #fff; color: var(--ink); }
+.selbar .catpick option { color: var(--ink); background: #fff; }
 .selbar [role="alert"] { color: #fff; }
 
 /* People table: the name is a real button (one tab stop per row), drawn as plain text. */
