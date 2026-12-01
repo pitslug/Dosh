@@ -568,7 +568,7 @@ Written first and watched failing. Races are interleaved by hand, through `TestH
 
 ### 4.3 Categories, needs and scheduled items
 
-As built (`src/Api/Categories`, `src/Api/Scheduled`); 4.8 and 4.9 hold the rules behind these shapes. Every path is under `/api/budgets/{budgetId}` (4.10). Enum values are camelCase strings.
+As built (`src/Api/Categories`, `src/Api/Scheduled`, and `src/Api/Budget` for a category's transactions); 4.8 and 4.9 hold the rules behind these shapes. Every path is under `/api/budgets/{budgetId}` (4.10). Enum values are camelCase strings.
 
 | Method and path | Body | Returns |
 |---|---|---|
