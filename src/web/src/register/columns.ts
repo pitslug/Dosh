@@ -1,0 +1,107 @@
+// The register's resizable columns (owner, 1 December 2026): display only, remembered per browser and per budget.
+import { registerColumnsKey } from '../budgets/paths';
+
+export type ColumnId = 'date' | 'payee' | 'category' | 'out' | 'in' | 'run';
+
+/**
+ * The columns with a handle, by their place in the header (`nth`). Note (the fifth) has none: it takes whatever the
+ * others leave. `floor` is the narrowest a column may be, so the edit row always fits (the date box needs 122 px of
+ * a 132 px cell); `fallback` is its usual width, used before it has been measured on screen.
+ */
+export const RESIZABLE: readonly { id: ColumnId; nth: number; label: string; floor: number; fallback: number; usual?: number }[] = [
+  { id: 'date', nth: 2, label: 'Date', floor: 132, fallback: 132, usual: 132 },
+  { id: 'payee', nth: 3, label: 'Payee', floor: 80, fallback: 240 },
+  { id: 'category', nth: 4, label: 'Category', floor: 80, fallback: 170 },
+  { id: 'out', nth: 6, label: 'Out', floor: 80, fallback: 112, usual: 112 },
+  { id: 'in', nth: 7, label: 'In', floor: 80, fallback: 112, usual: 112 },
+  { id: 'run', nth: 8, label: 'Running total', floor: 80, fallback: 120, usual: 120 },
+];
+
+/** Note's floor: it has no handle and takes what is left, but the table grows (and scrolls) before Note goes below this. */
+export const NOTE_FLOOR = 80;
+/** The table's least width when nothing is set (the CSS default). */
+export const TABLE_MIN = 960;
+
+/** No column is ever wider than this; a stored width past it is not read. */
+export const COLUMN_MAX = 640;
+
+export type ColumnWidths = Partial<Record<ColumnId, number>>;
+
+const columnOf = (id: ColumnId) => RESIZABLE.find((c) => c.id === id);
+
+/** A width for the column in whole pixels, never below its floor or above the maximum. */
+export function clampColumn(id: ColumnId, px: number): number {
+  const floor = columnOf(id)?.floor ?? 0;
+  return Math.min(COLUMN_MAX, Math.max(floor, Math.round(px)));
+}
+
+/**
+ * The widths with one column set (clamped); a column set back to its usual fixed width is left out, so nothing differs
+ * from the defaults and Reset columns is not offered for it.
+ */
+export function withWidth(widths: ColumnWidths, id: ColumnId, px: number): ColumnWidths {
+  const w = clampColumn(id, px);
+  return w === columnOf(id)?.usual ? without(widths, id) : { ...widths, [id]: w };
+}
+
+/** The widths with one column back to its default. */
+export const without = (widths: ColumnWidths, id: ColumnId): ColumnWidths =>
+  Object.fromEntries(Object.entries(widths).filter(([k]) => k !== id)) as ColumnWidths;
+
+/** What a key does on a handle: a step in px, 'floor' for Home, or null for a key the handle leaves alone. */
+export function keyStep(key: string, shift: boolean): number | 'floor' | null {
+  if (key === 'ArrowRight') return shift ? 32 : 8;
+  if (key === 'ArrowLeft') return shift ? -32 : -8;
+  if (key === 'Home') return 'floor';
+  return null;
+}
+
+/**
+ * The table's custom properties, read above phone width only: one per stored width, and the table's least width
+ * (`--reg-min`), so that with the columns as set Note keeps its floor and the table scrolls sideways instead. Payee
+ * left as it was is 22% of the table; a hidden running total takes no width but the state column then takes 152 px.
+ */
+export function columnStyle(widths: ColumnWidths, showRun = true): Record<string, string> {
+  const style: Record<string, string> = {};
+  if (!Object.keys(widths).length) return style;
+  let fixed = 40 + NOTE_FLOOR + (showRun ? 40 : 152);
+  for (const c of RESIZABLE) {
+    const w = widths[c.id];
+    if (w !== undefined) style[`--col-${c.id}`] = `${w}px`;
+    if (c.id === 'run' && !showRun) continue;
+    if (c.id === 'payee' && w === undefined) continue;
+    fixed += w ?? (c.id === 'category' ? NOTE_FLOOR : c.fallback);
+  }
+  const least = Math.ceil(widths.payee === undefined ? fixed / 0.78 : fixed);
+  style['--reg-min'] = `${Math.max(TABLE_MIN, least)}px`;
+  return style;
+}
+
+/**
+ * Stored widths as read from storage, each kept only when it is a finite number within its column's floor and the
+ * maximum (rounded to whole pixels). Anything else, a column unknown here included, is ignored.
+ */
+export function readColumnWidths(raw: string | null): ColumnWidths {
+  let parsed: unknown;
+  try { parsed = raw === null ? null : JSON.parse(raw); } catch { return {}; }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
+  const out: ColumnWidths = {};
+  for (const c of RESIZABLE) {
+    const v = (parsed as Record<string, unknown>)[c.id];
+    if (typeof v === 'number' && Number.isFinite(v) && v >= c.floor && v <= COLUMN_MAX) out[c.id] = Math.round(v);
+  }
+  return out;
+}
+
+export function loadColumnWidths(budgetId: string): ColumnWidths {
+  try { return readColumnWidths(localStorage.getItem(registerColumnsKey(budgetId))); } catch { return {}; }
+}
+
+/** Stores the widths; none left removes the key. */
+export function saveColumnWidths(budgetId: string, widths: ColumnWidths): void {
+  try {
+    const key = registerColumnsKey(budgetId);
+    if (Object.keys(widths).length) localStorage.setItem(key, JSON.stringify(widths));
+    else localStorage.removeItem(key);
+  } catch { /* private mode */ }
+}

@@ -47,7 +47,7 @@ const STATE_NAME = { u: 'Entered, not at the bank yet', c: 'Cleared by the bank'
 const undoStack = [], redoStack = [], KEEP = 5;
 const snap = () => JSON.stringify({ tx: TXNS, lastRec });
 const money = c => fmt(Math.abs(c));
-const about = t => `${t.payee || 'a transaction'}, ${money(t.amt)}`;
+const about = t => `${t.payee || 'a transaction'}, ${moneyCell(t.amt)}`;
 function remember(label) { undoStack.push({ label, st: snap() }); if (undoStack.length > KEEP) undoStack.shift(); redoStack.length = 0; }
 function restore(from, to, word) {
   if (!from.length) return toast('Nothing to ' + word.toLowerCase());
@@ -92,7 +92,7 @@ const blankLine = (cat = '') => ({ cat, memo: '', out: '', inn: '' });
 const lineBlank = l => !l.cat.trim() && !l.memo.trim() && !l.out.trim() && !l.inn.trim();
 const entryText = c => (c ? (Math.abs(c) / 100).toFixed(2) : '');
 /* A money cell: a figure wider than its column is cut short with an ellipsis, so the whole figure is its title. */
-const money = (text, cls = 'num') => `<td class="${cls}"${text ? ` title="${esc(text)}"` : ''}>${text}</td>`;
+const moneyCell = (text, cls = 'num') => `<td class="${cls}"${text ? ` title="${esc(text)}"` : ''}>${text}</td>`;
 const serverMoney = c => (c < 0 ? '-' : '') + fmt(Math.abs(c));
 let focusAfter = null;   /* what takes the focus after the next render */
 const focusKey = el => el.id ? '#' + el.id : el.dataset.l !== undefined ? `[data-l="${el.dataset.l}"][data-f="${el.dataset.f}"]` : el.dataset.e ? `[data-e="${el.dataset.e}"]` : null;
@@ -194,6 +194,32 @@ function openEdit(i) {
 const RANGES = [['month', 'This month'], ['lastmonth', 'Last month'], ['3months', 'Last 3 months'], ['year', 'This year'], ['lastyear', 'Last year'], ['all', 'All dates']];
 const view = { range: 'all', from: '2026-11', to: '2026-12', showRec: true, showRun: true, showNote: true };
 let viewOpen = false;
+/* Column widths the person set by dragging a header handle (owner, 1 December 2026): one set for all of a budget's registers,
+   remembered in this browser. Note has no handle; it takes what the others leave. A width outside its floor and 640 px is not read. */
+const COLS = [['date', 'Date', 132], ['payee', 'Payee', 80], ['category', 'Category', 80], ['out', 'Out', 80], ['in', 'In', 80], ['run', 'Running total', 80]];
+const COL_MAX = 640;
+const colW = (() => { try { const s = JSON.parse(localStorage.getItem('mock-register-columns') || '{}') || {};
+  return Object.fromEntries(COLS.filter(([id, , min]) => typeof s[id] === 'number' && s[id] >= min && s[id] <= COL_MAX).map(([id]) => [id, Math.round(s[id])])); } catch { return {}; } })();
+const saveCols = () => { try { localStorage.setItem('mock-register-columns', JSON.stringify(colW)); } catch { /* private mode */ } };
+/* The table grows (and scrolls) before Note goes below 80 px: Payee left as it was is 22% of the table. */
+function colStyle() {
+  if (!Object.keys(colW).length) return '';
+  const usual = { date: 132, category: 80, out: 112, in: 112, run: 120 };
+  let fixed = 40 + 80 + (view.showRun ? 40 : 152);
+  for (const [id] of COLS) if (!(id === 'run' && !view.showRun) && !(id === 'payee' && colW.payee === undefined)) fixed += colW[id] ?? usual[id];
+  const least = Math.max(960, Math.ceil(colW.payee === undefined ? fixed / 0.78 : fixed));
+  return Object.entries(colW).map(([id, w]) => `--col-${id}:${w}px`).concat(`--reg-min:${least}px`).join(';');
+}
+const colNow = id => colW[id] ?? Math.round($(`[data-grip="${id}"]`)?.parentElement.getBoundingClientRect().width || 0);
+/* Set back to its usual fixed width, a column is no longer stored. */
+const COL_USUAL = { date: 132, out: 112, in: 112, run: 120 };
+const colSet = (id, px) => { const min = COLS.find(c => c[0] === id)[2]; colW[id] = Math.min(COL_MAX, Math.max(min, Math.round(px)));
+  $('.reg table').style.setProperty(`--col-${id}`, colW[id] + 'px'); if (colW[id] === COL_USUAL[id]) delete colW[id]; };
+function grip(id) {
+  const [, label, min] = COLS.find(c => c[0] === id);
+  return `<span class="colgrip" role="separator" aria-orientation="vertical" tabindex="0" data-grip="${id}" aria-label="Resize ${label} column" aria-valuemin="${min}" aria-valuemax="${COL_MAX}"${colW[id] ? ` aria-valuenow="${colW[id]}"` : ''}></span>`;
+}
+let colDrag = null;
 function span() {
   const y = TODAY.getFullYear(), m = TODAY.getMonth(), ym = s => { const [a, b] = s.split('-').map(Number); return [a, b - 1]; };
   switch (view.range) {
@@ -214,6 +240,7 @@ function viewPanel() {
   return `<div class="viewpanel" role="dialog" aria-label="Filter transactions"><h2>Filter</h2><div class="seg" role="group" aria-label="Dates">${RANGES.map(([v, t]) => `<button data-go="range:${v}" aria-pressed="${view.range === v}">${t}</button>`).join('')}</div>
     <div class="vrow"><label>From <input type="month" data-view="from" value="${view.from}"></label><label>To <input type="month" data-view="to" value="${view.to}"></label></div>
     <div class="vrow">${box('showRec', 'Show reconciled transactions')}${box('showRun', 'Show running total')}${box('showNote', 'Show notes')}
+      <button class="btn ghost" data-go="resetcols"${Object.keys(colW).length ? '' : ' disabled'}>Reset columns</button>
       <button class="btn ghost" data-go="view" style="margin-left:auto">Close</button></div></div>`;
 }
 const ICON = {
@@ -271,9 +298,9 @@ function render() {
     const cat = needsCat(t) ? `<select class="catpick" data-cat="${i}" aria-label="Category for ${esc(t.payee)}"><option value="">Choose a category</option>${CATS.map(c => `<option>${esc(c)}</option>`).join('')}</select>` : esc(t.cat);
     let h = `<tr class="${t.fresh ? 'fresh' : ''}${picked.has(t) ? ' picked' : ''}${i === cur ? ' cur' : ''}" data-row="${i}">
       <td>${pick}</td><td>${day(iso(t.d), { day: 'numeric', month: 'short' })}</td><td>${esc(t.payee)}</td><td>${cat}</td><td class="hide-s">${memo}</td>
-      ${money(t.amt < 0 ? fmt(-t.amt) : '')}${money(t.amt > 0 ? fmt(t.amt) : '')}${money(fmt(bal), 'num hide-s')}<td>${st}</td></tr>`;
+      ${moneyCell(t.amt < 0 ? fmt(-t.amt) : '')}${moneyCell(t.amt > 0 ? fmt(t.amt) : '')}${moneyCell(fmt(bal), 'num hide-s')}<td>${st}</td></tr>`;
     /* A split's lines always show beneath it: category in the Payee column, its own note and amount, no running total. They act on the parent. */
-    if (t.splits) h += t.splits.map(s => `<tr class="split" data-row="${i}"><td></td><td></td><td>${esc(s[0])}</td><td></td><td class="hide-s">${esc(s[2] || '')}</td>${money(s[1] < 0 ? fmt(-s[1]) : '')}${money(s[1] > 0 ? fmt(s[1]) : '')}<td class="hide-s"></td><td></td></tr>`).join('');
+    if (t.splits) h += t.splits.map(s => `<tr class="split" data-row="${i}"><td></td><td></td><td>${esc(s[0])}</td><td></td><td class="hide-s">${esc(s[2] || '')}</td>${moneyCell(s[1] < 0 ? fmt(-s[1]) : '')}${moneyCell(s[1] > 0 ? fmt(s[1]) : '')}<td class="hide-s"></td><td></td></tr>`).join('');
     return h;
   }).join('');
   const addRow = entry && entry.at < 0 ? entryHtml(entry) : '';
@@ -294,8 +321,8 @@ function render() {
             <span class="anchor"><button class="btn ghost ic" data-go="view" aria-expanded="${viewOpen}" aria-haspopup="dialog" title="${viewLabel()}">${ICON.filter}Filter${filtered() ? '<em class="dot" aria-label="filter is on"></em>' : ''}</button>${viewPanel()}</span>
             <button class="btn ghost ic" data-act="import" title="Import a bank file">${ICON.import}Import</button></span></div>
       </header>
-      ${recPanel()}<section class="pane reg">${todoBanner()}${selBar()}<div class="scroll"><table class="${view.showRun ? '' : 'no-run'} ${view.showNote ? '' : 'no-note'}">
-        <thead><tr><th><input type="checkbox" data-pick="all" ${allPicked ? 'checked' : ''} aria-label="Select all"></th><th>Date</th><th>Payee</th><th>Category</th><th class="hide-s">Note</th><th class="num">Out</th><th class="num">In</th><th class="num hide-s">Running total</th><th></th></tr></thead>
+      ${recPanel()}<section class="pane reg">${todoBanner()}${selBar()}<div class="scroll"><table class="${view.showRun ? '' : 'no-run'} ${view.showNote ? '' : 'no-note'}" style="${colStyle()}">
+        <thead><tr><th><input type="checkbox" data-pick="all" ${allPicked ? 'checked' : ''} aria-label="Select all"></th><th>Date${grip('date')}</th><th>Payee${grip('payee')}</th><th>Category${grip('category')}</th><th class="hide-s">Note</th><th class="num">Out${grip('out')}</th><th class="num">In${grip('in')}</th><th class="num hide-s">Running total${grip('run')}</th><th></th></tr></thead>
         <tbody>${addRow}${body}</tbody></table></div>
         <div class="keys"><span><span class="st u"></span>Entered, not at the bank yet</span><span><span class="st c">&#10003;</span>Cleared by the bank</span><span><span class="st r">${PADLOCK}</span>Reconciled</span><span>Bold rows came from the bank. Tick one to approve it; that clears it.</span></div>
         <div class="keys"><span><kbd>&uarr;</kbd> <kbd>&darr;</kbd> move</span><span><kbd>Space</kbd> select</span><span><kbd>C</kbd> tick or untick</span><span><kbd>E</kbd> edit</span><span><kbd>N</kbd> new transaction, payees are remembered</span><span><kbd>R</kbd> reconcile</span><span><kbd>Ctrl</kbd> <kbd>Z</kbd> undo</span>
@@ -335,7 +362,14 @@ function bulk(what) {
     toast(`${unlocked.length} marked ${what === 'clear' ? 'cleared' : 'not cleared'}${skipped ? `, ${skipped} reconciled left alone` : ''}${nocat ? `, ${nocat} still need a category` : ''}`); afterChange();
   } else toast('Not built in the mock-up');
 }
+/* Dragging a column handle: pointer capture, no text selection, widths live, stored on release. A double click sets the column back. */
+document.addEventListener('pointerdown', e => { const g = e.target.closest('[data-grip]'); if (!g || e.button > 0) return;
+  e.preventDefault(); g.setPointerCapture(e.pointerId); colDrag = { id: g.dataset.grip, x: e.clientX, w: colNow(g.dataset.grip) }; });
+document.addEventListener('pointermove', e => { if (colDrag) colSet(colDrag.id, colDrag.w + e.clientX - colDrag.x); });
+document.addEventListener('pointerup', () => { if (!colDrag) return; colDrag = null; saveCols(); render(); });
+document.addEventListener('dblclick', e => { const g = e.target.closest('[data-grip]'); if (!g) return; delete colW[g.dataset.grip]; saveCols(); render(); });
 document.addEventListener('click', e => {
+  if (e.target.closest('[data-grip]')) return;
   if (viewOpen && !e.target.closest('.anchor')) { viewOpen = false; render(); return; }
   const s = e.target.closest('[data-st]'), r = e.target.closest('[data-row]'), a = e.target.closest('[data-act]'), g = e.target.closest('[data-go]');
   const p = e.target.closest('[data-pick]'), ap = e.target.closest('[data-approve]'), bk = e.target.closest('[data-bulk]'), rm = e.target.closest('[data-remove]');
@@ -350,6 +384,7 @@ document.addEventListener('click', e => {
     if (go === 'yes' || go === 'lock') { remember('reconciled Everyday'); lockAll(); toast('Everyday is reconciled'); }
     else if (go === 'todo') onlyTodo = !onlyTodo;
     else if (go === 'view') viewOpen = !viewOpen;
+    else if (go === 'resetcols') { for (const id of Object.keys(colW)) delete colW[id]; saveCols(); }
     else if (go === 'add') { entry = newEntry(); focusAfter = '#np'; }
     else if (go === 'addline') { entry.lines.push(blankLine()); focusAfter = `[data-l="${entry.lines.length - 1}"][data-f="cat"]`; }
     else if (go === 'save') { focusAfter = '[data-go="save"]'; saveEntry(); }
@@ -402,6 +437,13 @@ document.addEventListener('input', e => {
 });
 document.addEventListener('input', e => { if (e.target.id === 'q') { query = e.target.value; render(); const q = $('#q'); q.focus(); q.setSelectionRange(query.length, query.length); } });
 document.addEventListener('keydown', e => {
+  /* A column handle takes Left and Right (8 px, 32 with Shift) and Home (its floor); no key on it reaches the register's shortcuts. */
+  const g = e.target.closest('[data-grip]');
+  if (g && e.key !== 'Tab') {
+    const id = g.dataset.grip, step = { ArrowRight: 8, ArrowLeft: -8 }[e.key];
+    if (step !== undefined || e.key === 'Home') { e.preventDefault(); colSet(id, e.key === 'Home' ? 0 : colNow(id) + step * (e.shiftKey ? 4 : 1)); saveCols(); focusAfter = `[data-grip="${id}"]`; render(); }
+    return;
+  }
   const typing = e.target.matches('input[type=text],input[type=search],input[type=month],#sb,select');
   if (e.key === 'Escape' && viewOpen) { viewOpen = false; render(); return; }
   if (e.key === 'Escape') { entry = null; query = ''; picked.clear(); render(); return; }

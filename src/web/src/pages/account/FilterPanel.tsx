@@ -3,7 +3,11 @@ import { Seg } from '../../ui/Seg';
 import { RANGES, type RegisterView } from './useRegisterView';
 
 /** The floating Filter window. Changes apply straight away. */
-export function FilterPanel({ view, onChange, onClose }: { view: RegisterView; onChange: (patch: Partial<RegisterView>) => void; onClose: () => void }) {
+export function FilterPanel({ view, onChange, onClose, columnsChanged, onResetColumns }: {
+  view: RegisterView; onChange: (patch: Partial<RegisterView>) => void; onClose: () => void;
+  /** Column widths are the budget's, not this account's view: Reset columns is offered only while one differs. */
+  columnsChanged: boolean; onResetColumns: () => void;
+}) {
   const ref = useRef<HTMLDivElement>(null);
   const close = useRef(onClose);
   useEffect(() => { close.current = onClose; });
@@ -43,6 +47,7 @@ export function FilterPanel({ view, onChange, onClose }: { view: RegisterView; o
         {box('showRec', 'Show reconciled transactions')}
         {box('showRun', 'Show running total')}
         {box('showNote', 'Show notes')}
+        <button type="button" className="btn ghost" disabled={!columnsChanged} onClick={onResetColumns}>Reset columns</button>
         <button type="button" className="btn ghost" style={{ marginLeft: 'auto' }} onClick={onClose}>Close</button>
       </div>
     </div>

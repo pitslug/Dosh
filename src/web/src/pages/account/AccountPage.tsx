@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { Navigate, useParams, useSearchParams } from 'react-router-dom';
 import { useQueries } from '@tanstack/react-query';
 import { api } from '../../api';
@@ -9,11 +9,14 @@ import { L, UNDO_TEXT } from '../../labels';
 import { registerUndoPage } from '../../register/undo';
 import { useUndoControls } from '../../shell/useUndoControls';
 import { entryOptions } from '../../register/entry';
+import { columnStyle } from '../../register/columns';
 import { isTodo, matchesSearch, rangeBetween } from '../../register/logic';
 import { keys, useAccounts, useCategories, useRegister } from '../../queries';
 import { accountPath } from '../../budgets/paths';
 import { useBudgetId } from '../../budgets/scope';
 import { AccountHeader } from './AccountHeader';
+import { ColumnGrip } from './ColumnGrip';
+import { useColumnWidths } from './useColumnWidths';
 import { EntryRow } from './EntryRow';
 import { categoryOptions } from './categoryOptions';
 import { ReconcilePanel, type ReconcileStep } from './ReconcilePanel';
@@ -69,6 +72,10 @@ function Register({ account, accounts }: { account: Account; accounts: Account[]
   // The account's own budget (from the server's answer), for its stored view, its reads and every write from here.
   const budgetId = account.budgetId;
   const [view, setView] = useRegisterView(budgetId, account.id);
+  // Column widths the person set, one set for all of the budget's registers; display only.
+  const columns = useColumnWidths(budgetId);
+  const layoutKey = `${JSON.stringify(columns.widths)} ${view.showNote} ${view.showRun}`;
+  const grip = (id: Parameters<typeof columns.set>[0]) => <ColumnGrip id={id} columns={columns} layoutKey={layoutKey} />;
   const [params] = useSearchParams();
   const query = useMemo(() => ({ ...rangeDates(view.range, today(), { from: view.from, to: view.to }), includeReconciled: view.showRec }),
     [view.range, view.from, view.to, view.showRec]);
@@ -200,19 +207,20 @@ function Register({ account, accounts }: { account: Account; accounts: Account[]
   return (
     <div className="col">
       <AccountHeader account={account} view={view} onView={setView} query={search} onQuery={setSearch} searchRef={searchRef}
-        onAdd={() => { setEditing(null); setAdding(true); }} onReconcile={() => setRec('ask')} filterOpen={filterOpen} setFilterOpen={setFilterOpen} undo={undo} />
+        onAdd={() => { setEditing(null); setAdding(true); }} onReconcile={() => setRec('ask')} filterOpen={filterOpen} setFilterOpen={setFilterOpen} undo={undo}
+        columnsChanged={columns.changed} onResetColumns={() => columns.reset()} />
       <ReconcilePanel account={account} step={rec} setStep={setRec} unclearedCount={all.filter((t) => t.state === 'uncleared').length} />
       <section className="pane reg" aria-label="Transactions">
         <TodoBanner toApprove={toApprove} toCategorise={toCategorise} onlyTodo={onlyTodo} onToggle={() => setOnlyTodo(!onlyTodo)} />
         <SelectionBar picked={pickedRows} onClear={() => setPicked(new Set())} actions={actions} categories={categories} />
         <div className="scroll" ref={scrollRef}>
-          <table className={[!view.showRun && 'no-run', !view.showNote && 'no-note'].filter(Boolean).join(' ')}>
+          <table className={[!view.showRun && 'no-run', !view.showNote && 'no-note'].filter(Boolean).join(' ')} style={columnStyle(columns.widths, view.showRun) as CSSProperties}>
             <thead>
               <tr>
                 <th><input type="checkbox" checked={allPicked} aria-label="Select all"
                   onChange={() => setPicked(allPicked ? new Set() : new Set(rows.map((t) => t.id)))} /></th>
-                <th>Date</th><th>Payee</th><th>{L.category}</th><th className="hide-s">Note</th>
-                <th className="num">Out</th><th className="num">In</th><th className="num hide-s">{L.runningTotal}</th>
+                <th>Date{grip('date')}</th><th>Payee{grip('payee')}</th><th>{L.category}{grip('category')}</th><th className="hide-s">Note</th>
+                <th className="num">Out{grip('out')}</th><th className="num">In{grip('in')}</th><th className="num hide-s">{L.runningTotal}{grip('run')}</th>
                 <th><span className="sr-only">State</span></th>
               </tr>
             </thead>

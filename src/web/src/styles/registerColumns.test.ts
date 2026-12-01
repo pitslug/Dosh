@@ -47,8 +47,8 @@ describe('the register\'s columns', () => {
 
   it('give the Payee column room for "Transfer: Home loan" even at the table\'s narrowest', async () => {
     const block = columnsBlock((await read()).client) ?? '';
-    const minWidth = Number(block.match(/\.reg table \{ table-layout: fixed; min-width: (\d+)px; \}/)?.[1]);
-    const payeeShare = Number(block.match(/\.reg thead th:nth-child\(3\) \{ width: (\d+)%; \}/)?.[1]);
+    const minWidth = Number(block.match(/\.reg table \{ table-layout: fixed; min-width: var\(--reg-min, (\d+)px\); \}/)?.[1]);
+    const payeeShare = Number(block.match(/\.reg thead th:nth-child\(3\) \{ width: var\(--col-payee, (\d+)%\); \}/)?.[1]);
     // Measured in Chrome at 13.5 px: the edit row's Payee box shows "Transfer: Home loan" and its list arrow whole
     // in a cell of 200 px (text about 135 px, the box's padding and border 14 px, the arrow about 20 px, the cell's
     // padding 20 px).
@@ -72,6 +72,23 @@ describe('the register\'s columns', () => {
       for (const { selector, body } of editors) {
         expect(body, `${file}: ${selector}`).not.toMatch(/(?:^|[;\s])(?:min-)?width:\s*[\d.]+(?:px|em|rem|ch|ex|vw|vh|vmin|vmax|cm|mm|in|pt|pc)\b/);
       }
+    }
+  });
+
+  it('take a stored width from the table\'s custom property, each with the default it had, and have handles only above phone width', async () => {
+    const { client, mockup } = await read();
+    const block = columnsBlock(client) ?? '';
+    for (const [nth, prop, fallback] of [[2, 'date', '132px'], [3, 'payee', '22%'], [4, 'category', 'auto'], [6, 'out', '112px'], [7, 'in', '112px'], [8, 'run', '120px']] as const) {
+      expect(block, prop).toContain(`.reg thead th:nth-child(${nth}) { width: var(--col-${prop}, ${fallback}); }`);
+    }
+    // Note (the fifth) never gets a width: it takes what is left.
+    expect(block).not.toMatch(/th:nth-child\(5\) \{ width/);
+    expect(block).toMatch(/\.colgrip \{ display: block;/);
+    for (const css of [client, mockup]) {
+      // Outside the block the handles are not drawn, so at phone width there are none and stored widths do nothing.
+      const outside = css.replace(columnsBlock(css) ?? '', '');
+      expect(rules(outside).find(({ selector }) => selector === '.colgrip')?.body).toMatch(/display: none;/);
+      expect(outside).not.toMatch(/var\(--col-/);
     }
   });
 

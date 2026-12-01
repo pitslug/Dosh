@@ -199,14 +199,21 @@ body.plan .runway tr.payrow td { background: var(--plan-bg); color: var(--plan);
 .vrow input[type=month] { padding: 4px 6px; border: 1px solid var(--line); border-radius: 6px; margin-left: 4px; }
 .vrow .btn { padding: 4px 12px; }
 .reg table.no-note td:nth-child(5), .reg table.no-note th:nth-child(5), .reg table.no-run tr:not(.editing) td:nth-child(8), .reg table.no-run th:nth-child(8) { display: none; }
+/* column handles in the register's header: drawn only where its columns are fixed (below), each column's width the person's (--col-*) or the usual one */
+.colgrip { display: none; }
 /* the register keeps its column widths in edit mode (owner, 1 December 2026): the header fixes every column, so no editor, button or row's text can move one; editors fill their cells. The running total, when hidden, keeps a column of no width, so an edit row's buttons always span the same two columns */
 @media (min-width: 761px) {
-  .reg table { table-layout: fixed; min-width: 960px; }
+  .reg table { table-layout: fixed; min-width: var(--reg-min, 960px); }
   .reg thead th:nth-child(1), .reg thead th:nth-child(9) { width: 40px; }
-  .reg thead th:nth-child(2) { width: 132px; }
-  .reg thead th:nth-child(3) { width: 22%; }
-  .reg thead th:nth-child(6), .reg thead th:nth-child(7) { width: 112px; }
-  .reg thead th:nth-child(8) { width: 120px; }
+  .reg thead th:nth-child(2) { width: var(--col-date, 132px); }
+  .reg thead th:nth-child(3) { width: var(--col-payee, 22%); }
+  .reg thead th:nth-child(4) { width: var(--col-category, auto); }
+  .reg thead th:nth-child(6) { width: var(--col-out, 112px); }
+  .reg thead th:nth-child(7) { width: var(--col-in, 112px); }
+  .reg thead th:nth-child(8) { width: var(--col-run, 120px); }
+  .colgrip { display: block; position: absolute; top: 0; right: 0; bottom: 0; width: 9px; cursor: col-resize; touch-action: none; user-select: none; z-index: 1; }
+  .colgrip::after { content: ''; position: absolute; top: 6px; bottom: 6px; right: 0; width: 1px; }
+  .colgrip:hover::after, .colgrip:focus-visible::after { background: currentColor; }
   .reg table.no-run tr:not(.editing) td:nth-child(8), .reg table.no-run th:nth-child(8) { display: table-cell; width: 0; padding: 0; overflow: hidden; visibility: hidden; }
   .reg table.no-run thead th:nth-child(9) { width: 152px; }
 }
