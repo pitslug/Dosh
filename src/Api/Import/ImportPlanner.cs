@@ -64,6 +64,12 @@ public static class ImportPlanner
         public required Account? Here { get; init; }
         public required string Name { get; init; }
         public required long BalanceCents { get; init; }
+
+        /// <summary>What its live transactions in the export add up to (parent rows only), and how many of them there are.</summary>
+        public long SumCents { get; set; }
+        public int RowCount { get; set; }
+        public int Unapproved { get; set; }
+        public bool AddsUp => SumCents == BalanceCents;
         public AccountRef Ref => Here is null ? AccountRef.New(Src) : AccountRef.Existing(Here.Id);
         public Guid Mem => Here?.Id ?? MemoryId(Ref.Key);
         public bool ClosedHere => Here?.IsClosed == true;
@@ -159,7 +165,7 @@ public static class ImportPlanner
             MapAccounts();
             MapCategories();
             IndexTransactions();
-            CheckCompleteness();
+            MeasureAccounts();
             BuildWants();
             NoteMissingPayees();
             CheckHalfTheIds();
@@ -318,23 +324,26 @@ public static class ImportPlanner
 
         private static IEnumerable<T> Live<T>(List<T>? items, Func<T, bool?> deleted) => (items ?? []).Where(i => deleted(i) != true);
 
-        private void CheckCompleteness()
+        /// <summary>
+        /// What each account's transactions in the export add up to. A sum that differs from the source's balance is not a stop
+        /// (owner, 1 December 2026): a loan's balance there can include interest its transactions do not, so the account comes
+        /// across as its transactions stand and is listed (<see cref="ListUnbalanced"/>). The one stop left is an account that
+        /// is not tracking, has a balance, and has no transactions in the export at all: that export really is incomplete.
+        /// </summary>
+        private void MeasureAccounts()
         {
+            foreach (var t in _txs)
+            {
+                var a = _accts[t.AccountId!];
+                a.SumCents += t.Amount!.Value / 10;
+                a.RowCount++;
+                if (t.Approved != true) a.Unapproved++;
+            }
             // The words are the owner's own figures shown to the owner; a stop's message is never logged.
             foreach (var a in _accts.Values.OrderBy(a => a.Src, StringComparer.Ordinal))
-            {
-                var rows = _txs.Where(t => t.AccountId == a.Src).ToList();
-                var sum = rows.Sum(t => t.Amount!.Value / 10);
-                if (sum == a.BalanceCents) continue;
-                var waiting = rows.Count(t => t.Approved != true);
-                var instead = a.Y.ClearedBalance is long cleared && cleared / 10 == sum ? "They add up to its cleared balance instead."
-                    : a.Y.UnclearedBalance is long uncleared && uncleared / 10 == sum ? "They add up to its uncleared balance instead."
-                    : "They match neither its cleared nor its uncleared balance.";
-                Stop($"The import was stopped: the transactions of {a.Name} add up to {CentsText.Format(sum)} but its balance in YNAB is "
-                    + $"{CentsText.Format(a.BalanceCents)}, {CentsText.Format(Math.Abs(a.BalanceCents - sum))} apart. "
-                    + $"{waiting} of its transactions {(waiting == 1 ? "is" : "are")} not yet approved. {instead} "
-                    + "So the export looks incomplete. Nothing was imported.");
-            }
+                if (!a.IsTracking && a.RowCount == 0 && a.BalanceCents != 0)
+                    Stop($"The import was stopped: {a.Name} has a balance of {CentsText.Format(a.BalanceCents)} in YNAB but the export holds none of its "
+                        + "transactions, so the export is incomplete. Nothing was imported.");
         }
 
         /// <summary>
@@ -491,8 +500,11 @@ public static class ImportPlanner
                 var closeAfter = false;
                 if (a.Y.Closed == true)
                 {
-                    if (a.BalanceCents == 0) closeAfter = true;
-                    else Item("account-left-open", $"{a.Name} is closed in YNAB but its balance is {CentsText.Format(a.BalanceCents)}, so it was left open.", a.Src);
+                    // Closed at the balance it will have here: what its rows add up to (a tracking account: its valuation), never
+                    // the source's figure, so an account is never closed with money in it.
+                    var here = a.IsTracking ? a.BalanceCents : PlannedSumOn(a);
+                    if (here == 0) closeAfter = true;
+                    else Item("account-left-open", $"{a.Name} is closed in YNAB but its balance {(a.AddsUp ? "is" : "here will be")} {CentsText.Format(here)}, so it was left open.", a.Src);
                 }
                 if (a.Group == AccountGroup.Loan)
                     Item("loan-without-terms", $"{a.Name} was brought across as a loan with no terms. Enter its rate and repayment. "
@@ -515,6 +527,18 @@ public static class ImportPlanner
                 _plan.Accounts.Add(new PlannedAccount(a.Src, a.Name, a.Group, a.IsTracking ? TrackingKind.Other : null, closeAfter,
                     a.IsTracking ? a.BalanceCents : null, reconciliation, a.Chosen?.Id));
             }
+        }
+
+        /// <summary>What the rows the plan writes on a new account add up to, either leg of a transfer included.</summary>
+        private long PlannedSumOn(Acct a)
+        {
+            var sum = 0L;
+            foreach (var row in _plan.Creates.Select(c => c.Row).Concat(_plan.Updates.Select(u => u.Row)))
+            {
+                if (row.Account.Key == a.Ref.Key) sum += row.AmountCents;
+                if (row.Transfer is { } side && side.Account.Key == a.Ref.Key) sum -= row.AmountCents;
+            }
+            return sum;
         }
 
         /// <summary>The rows the plan creates on a new account that land reconciled, either leg of a transfer included.</summary>
@@ -1791,13 +1815,16 @@ public static class ImportPlanner
             };
 
             // Balances: every account that is not tracking, here after the plan against the source's balance.
+            // On a first import every amount lands, so an account holds exactly what its source transactions add up to.
+            var heres = new Dictionary<string, long>(StringComparer.Ordinal);
             foreach (var a in _accts.Values.Where(a => !a.IsTracking).OrderBy(a => a.Name, StringComparer.Ordinal))
             {
-                var here = rows.Where(t => t.AccountId == a.Mem && t.SplitParentId is null).Sum(t => t.AmountCents);
-                if (_first && here != a.BalanceCents)
-                    Stop($"The import cannot be planned: {a.Name} would hold {CentsText.Format(here)} here but {CentsText.Format(a.BalanceCents)} in YNAB.");
+                var here = heres[a.Src] = rows.Where(t => t.AccountId == a.Mem && t.SplitParentId is null).Sum(t => t.AmountCents);
+                if (_first && here != a.SumCents)
+                    Stop($"The import cannot be planned: {a.Name} would hold {CentsText.Format(here)} here but its transactions in YNAB add up to {CentsText.Format(a.SumCents)}.");
                 _plan.Balances.Add(new BalanceLine(a.Name, here, a.BalanceCents, here == a.BalanceCents ? [] : CausesText(a, rows)));
             }
+            ListUnbalanced(heres);
 
             E.BudgetResult result;
             var current = projected.CurrentMonth;
@@ -1834,9 +1861,39 @@ public static class ImportPlanner
             }
         }
 
+        /// <summary>
+        /// Every account whose source transactions do not add up to the source's balance, while the gap still matters here: one
+        /// that is not tracking, while its balance here after the plan is not the source's (a reconcile here to the source's
+        /// figure settles it); a tracking account, only on the run that creates it, as its valuation is the source's figure.
+        /// Listed on every such preview, since it describes the source, and kept out of the items, so an unchanged re-run
+        /// still lists nothing there. Nothing is written to close a gap.
+        /// </summary>
+        private void ListUnbalanced(Dictionary<string, long> heres)
+        {
+            foreach (var a in _accts.Values.Where(a => !a.AddsUp).OrderBy(a => a.Name, StringComparer.Ordinal).ThenBy(a => a.Src, StringComparer.Ordinal))
+            {
+                var here = a.IsTracking ? a.BalanceCents : heres[a.Src];
+                if (a.IsTracking ? a.Here is not null : here == a.BalanceCents) continue;
+                var part = a.Y.ClearedBalance is long cleared && cleared / 10 == a.SumCents ? "cleared"
+                    : a.Y.UnclearedBalance is long uncleared && uncleared / 10 == a.SumCents ? "uncleared"
+                    : null;
+                var text = new StringBuilder($"{a.Name}'s transactions add up to {CentsText.Format(a.SumCents)}, but YNAB shows {CentsText.Format(a.BalanceCents)}: "
+                    + $"{CentsText.Format(Math.Abs(a.BalanceCents - a.SumCents))} apart. ");
+                text.Append(a.IsTracking
+                    ? $"It is a tracking account, so its balance here is a valuation of {CentsText.Format(here)}, YNAB's figure, and nothing needs correcting."
+                    : a.Here is null
+                        ? $"It will be brought across as its transactions stand, so its balance here will be {CentsText.Format(here)}. Reconcile it after the import to correct the difference."
+                        : $"Its balance here is {CentsText.Format(here)}, worked out from its transactions. Reconcile it to correct the difference.");
+                if (a.Unapproved > 0) text.Append($" {a.Unapproved} of its transactions {(a.Unapproved == 1 ? "is" : "are")} not yet approved.");
+                if (part is not null) text.Append($" They add up to its {part} balance instead.");
+                _plan.Unbalanced.Add(new UnbalancedLine(a.Src, a.Name, a.SumCents, a.BalanceCents, a.BalanceCents - a.SumCents, a.Unapproved, part, here, text.ToString()));
+            }
+        }
+
         private List<string> CausesText(Acct a, List<Transaction> rows)
         {
             var list = new List<string>();
+            if (!a.AddsUp) list.Add($"its transactions in YNAB add up to {CentsText.Format(a.SumCents)}, not its balance there");
             var c = _causes.GetValueOrDefault(a.Src) ?? new Causes();
             var added = rows.Count(t => t.AccountId == a.Mem && t.SplitParentId is null
                 && (t.ImportId is null || !t.ImportId.StartsWith(ImportIdPrefix, StringComparison.Ordinal)));

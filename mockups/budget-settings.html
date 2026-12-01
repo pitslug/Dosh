@@ -164,7 +164,8 @@ function catSubmit(f) {
    fake-token-changed a preview that goes stale before Apply, fake-token-refused a token the source does not accept,
    fake-token-no-answer an Apply that gets no answer, fake-token-other-account a token that cannot read the budget this
    one came from, fake-token-choices-gone a run whose payment category choices no longer fit (refused, previewed again
-   with none). The mock-only switch "Imported from YNAB before" stands for the server saying which YNAB budget this
+   with none), fake-token-unbalanced a first import with two loans whose transactions do not add up to YNAB's balance
+   (a warning above Apply, which still applies). The mock-only switch "Imported from YNAB before" stands for the server saying which YNAB budget this
    budget came from: the dialog then goes straight from the token to the preview of that budget.
    The token is read from its field when a button is pressed and is kept nowhere else. */
 const I = { open: false, step: 1, plans: null, planId: null, report: null, replace: false, choices: {}, stop: null, problem: '', notice: '', busy: false, staleOnce: false, lost: false };
@@ -258,7 +259,7 @@ function reportHtml(r) {
   return `<div class="ipart"><h3>${r.applied ? 'What was done' : 'What the import will do'}</h3>${countsHtml(r.counts)}</div>
     <div class="ipart"><h3>Balances</h3>${balances.length === 0
       ? `<p class="okbox">Every account's balance here ${r.applied ? 'matches' : 'will match'} YNAB.</p>`
-      : `<p class="note">These accounts will differ from YNAB, because of what was done here.</p><ul class="ilines">${balances.map(b =>
+      : `<p class="note">These accounts ${r.applied ? 'differ' : 'will differ'} from YNAB, for the reasons given.</p><ul class="ilines">${balances.map(b =>
           `<li><span>${esc(b.account)}</span><span>${signed(b.hereCents)} here, ${signed(b.sourceCents)} in YNAB</span><small>${b.causes.map(esc).join('; ')}</small></li>`).join('')}</ul>`}</div>
     <div class="ipart"><h3>Available this month</h3><p class="note">For information only: the two apps treat cards and overspending differently, so some categories differ.</p>
       ${r.available.length === 0 ? `<p class="note">Every category's Available matches YNAB.</p>`
@@ -266,6 +267,13 @@ function reportHtml(r) {
     ${r.items.length ? `<div class="ipart"><h3>Things to know</h3>${groups.filter(g => g.items.length).map(g =>
       `<details class="igroup" ${g.items.length <= 5 ? 'open' : ''}><summary>${g.title}<span class="count">${g.items.length}</span></summary>
         <ul>${g.items.map(it => `<li>${esc(it.text)}</li>`).join('')}</ul></details>`).join('')}</div>` : ''}`;
+}
+/* Accounts whose transactions in YNAB do not add up to YNAB's balance: a warning, never a stop. Just above Apply in step 2, and at the top of the result. */
+function unbalancedHtml(r) {
+  const u = r.unbalanced ?? [];
+  if (!u.length) return '';
+  return `<div class="warnbox" role="group" aria-label="Accounts that do not add up in YNAB"><p><b>${u.length === 1 ? "One account's transactions do not add up to its balance in YNAB." : `${u.length} accounts' transactions do not add up to their balances in YNAB.`}</b></p>
+    <ul>${u.map(x => `<li>${esc(x.text)}</li>`).join('')}</ul></div>`;
 }
 /* Step 2, above the report: one choice per new card or loan no category matched by name. A change previews again at once. */
 function choicesHtml(r) {
@@ -315,12 +323,13 @@ function importDialog() {
       ${I.notice ? `<p class="failbox" role="alert">${esc(I.notice)}</p>` : ''}
       ${I.lost ? `<p class="warnbox" role="alert">No answer came back, so the import may or may not have been applied. Preview again to see where things stand.</p>` : ''}
       ${choicesHtml(r)}${reportHtml(r)}${tokenField()}
+      ${unbalancedHtml(r)}
       ${I.problem ? `<p class="err" role="alert">${esc(I.problem)}</p>` : ''}
       <div class="btnrow">${I.lost
         ? `<button type="button" class="btn blue" data-bs="imp-preview">Preview again</button>`
         : `<button type="button" class="btn blue" data-bs="imp-apply" ${I.busy ? 'disabled' : ''}>Apply import</button>`}${MOCK_SOURCE ? '' : `<button type="button" class="btn ghost" data-bs="imp-back">Back</button>`}<button type="button" class="btn ghost" data-bs="imp-close">Cancel</button></div>`;
   } else {
-    body = `<p class="okbox" role="status">Imported from ${esc(plan.name)} in YNAB.</p>${reportHtml(I.report)}
+    body = `<p class="okbox" role="status">Imported from ${esc(plan.name)} in YNAB.</p>${unbalancedHtml(I.report)}${reportHtml(I.report)}
       <div class="btnrow"><button type="button" class="btn blue" data-bs="imp-close">Close</button></div>`;
   }
   return `<div class="veil"><div class="dialog wide" role="dialog" aria-modal="true" aria-label="Import from YNAB"><h2>Import from YNAB</h2>${stepsHtml()}${body}</div></div>`;
@@ -331,10 +340,20 @@ function impAnswer(kind, token) {
   if (token === 'fake-token-refused') return { error: 'YNAB did not accept that token.' };
   if (kind === 'plans') return { plans: token === 'fake-token-other-account' ? PLANS.slice(1) : PLANS };
   if (kind === 'apply' && token === 'fake-token-no-answer') return { lost: true };
-  if (token === 'fake-token-stop') return { stop: 'Everyday: its transactions add up to $1,204.50 but YNAB gives its balance as $1,254.50. The export looks incomplete.' };
+  if (token === 'fake-token-stop') return { stop: 'The import was stopped: Everyday has a balance of $1,254.50 in YNAB but the export holds none of its transactions, so the export is incomplete. Nothing was imported.' };
   const base = token === 'fake-token-rerun' ? RERUN_REPORT : FIRST_REPORT;
   const r = structuredClone(base);
   if (I.replace) { r.counts.allocations = k(612, 0, 4); r.planHash += '-r'; }
+  if (token === 'fake-token-unbalanced') {
+    r.planHash += '-u';
+    r.unbalanced = [
+      { accountId: 'a-home-loan', account: 'Bayview Home Loan', text: "Bayview Home Loan's transactions add up to -$412,380.55, but YNAB shows -$413,291.20: $910.65 apart. It will be brought across as its transactions stand, so its balance here will be -$412,380.55. Reconcile it after the import to correct the difference." },
+      { accountId: 'a-ute-loan', account: 'Old Ute Loan', text: "Old Ute Loan's transactions add up to $0.00, but YNAB shows -$84.10: $84.10 apart. It will be brought across as its transactions stand, so its balance here will be $0.00. Reconcile it after the import to correct the difference." },
+    ];
+    r.balances.push(
+      { account: 'Bayview Home Loan', hereCents: -41238055, sourceCents: -41329120, causes: ['its transactions in YNAB add up to -$412,380.55, not its balance there'] },
+      { account: 'Old Ute Loan', hereCents: 0, sourceCents: -8410, causes: ['its transactions in YNAB add up to $0.00, not its balance there'] });
+  }
   if (token === 'fake-token-choices-gone' && Object.values(I.choices).some(Boolean)) return { choicesGone: true };
   for (const c of r.paymentChoices) {
     c.categoryId = I.choices[c.accountId] ?? null;

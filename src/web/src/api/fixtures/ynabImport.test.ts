@@ -31,7 +31,23 @@ describe('fixture import from YNAB', () => {
   });
 
   it('stops an export that cannot be imported with import-stopped and a plain reason', async () => {
-    await expect(home().ynabPreview({ token: T.stop, planId: await firstPlan(T.stop) })).rejects.toMatchObject({ status: 409, code: 'import-stopped' });
+    await expect(home().ynabPreview({ token: T.stop, planId: await firstPlan(T.stop) })).rejects.toMatchObject({
+      status: 409, code: 'import-stopped',
+      message: 'The import was stopped: Everyday has a balance of $1,254.50 in YNAB but the export holds none of its transactions, so the export is incomplete. Nothing was imported.',
+    });
+  });
+
+  it('warns of accounts that do not add up in YNAB, in the server’s shape, and still applies; every other report has none', async () => {
+    const api = home();
+    const planId = await firstPlan(T.unbalanced);
+    const preview = await api.ynabPreview({ token: T.unbalanced, planId });
+    expect(preview.unbalanced.map((u) => [u.accountId, u.transactionsCents, u.sourceCents, u.differenceCents, u.hereCents])).toEqual([
+      ['fx-acct-home-loan', -41238055, -41329120, -91065, -41238055],
+      ['fx-acct-old-ute-loan', 0, -8410, -8410, 0],
+    ]);
+    expect((await api.ynabApply({ token: T.unbalanced, planId, planHash: preview.planHash })).unbalanced).toHaveLength(2);
+    expect((await home().ynabPreview({ token: T.first, planId: await firstPlan(T.first) })).unbalanced).toEqual([]);
+    expect((await home().ynabPreview({ token: T.rerun, planId: await firstPlan(T.rerun) })).unbalanced).toEqual([]);
   });
 
   it('answers the first apply of a drifting plan with plan-changed and a new report, then applies the new hash', async () => {

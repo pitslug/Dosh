@@ -6,7 +6,7 @@ namespace Budgeting.Api.Import;
 
 /// <summary>
 /// The plan hash (SPEC 4.11): every write's kind, source id and field values in a fixed order, the budget id, the source's
-/// plan id, the allocation option and the importer's version. Nothing that depends on today's date enters it, and no id
+/// plan id, the allocation option, the accounts listed as not adding up and the importer's version. Nothing that depends on today's date enters it, and no id
 /// the app generates: something the plan creates is named by its source id (a new payee by its normalised name),
 /// something that exists by its app id (a payee found through its names, SPEC 4.12).
 /// </summary>
@@ -47,6 +47,9 @@ public static class PlanHashing
             c.Add("allocation", Num(a.Month), a.Category.Key, Num(a.AmountCents));
         foreach (var r in plan.AllocationRemovals.OrderBy(r => r.AllocationId))
             c.Add("allocation-removal", r.AllocationId.ToString("N"), Num(r.Month), r.CategoryId.ToString("N"));
+        // A preview that warned of one gap never applies under another: the source's figures for each listed account.
+        foreach (var u in plan.Unbalanced.OrderBy(u => u.AccountId, StringComparer.Ordinal))
+            c.Add("unbalanced", u.AccountId, Num(u.TransactionsCents), Num(u.SourceCents));
         return c.Hash();
     }
 

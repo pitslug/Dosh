@@ -98,7 +98,7 @@ public sealed class ImportFeature : IFeature
             var report = await service.PreviewAsync(request, ct);
             var c = report.Counts;
             AppEvents.ImportPreviewed(Events(http), c.Accounts.Created, c.Categories.Created, c.Transactions.Created, c.Transactions.Updated,
-                c.Transactions.Deleted, AuthPrincipal.UserId(http.User));
+                c.Transactions.Deleted, report.Unbalanced.Count, AuthPrincipal.UserId(http.User));
             return Results.Ok(report);
         });
 
@@ -107,8 +107,9 @@ public sealed class ImportFeature : IFeature
         {
             var result = await service.ApplyAsync(request, ct);
             var by = AuthPrincipal.UserId(http.User);
-            if (result is Ok<ImportReport> { Value.Counts: var c })
-                AppEvents.ImportApplied(Events(http), c.Accounts.Created, c.Categories.Created, c.Transactions.Created, c.Transactions.Updated, c.Transactions.Deleted, by);
+            if (result is Ok<ImportReport> { Value: { Counts: var c } applied })
+                AppEvents.ImportApplied(Events(http), c.Accounts.Created, c.Categories.Created, c.Transactions.Created, c.Transactions.Updated, c.Transactions.Deleted,
+                    applied.Unbalanced.Count, by);
             else if (result is ProblemHttpResult problem)
                 AppEvents.ImportRefused(Events(http), problem.StatusCode, (problem.ProblemDetails.Extensions.TryGetValue("code", out var code) ? code?.ToString() : null), by);
             return result;
