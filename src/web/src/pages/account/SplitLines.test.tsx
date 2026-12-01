@@ -62,6 +62,8 @@ afterEach(() => { cleanup(); localStorage.clear(); });
 const box = (name: string | RegExp) => screen.getByRole('textbox', { name });
 const type = (el: HTMLElement, value: string) => fireEvent.change(el, { target: { value } });
 const enter = (el: HTMLElement) => fireEvent.keyDown(el, { key: 'Enter' });
+// Enter moves to the next box and saves only from Out or In (or a split's last box); Ctrl+Enter saves from any box.
+const ctrlEnter = (el: HTMLElement) => fireEvent.keyDown(el, { key: 'Enter', ctrlKey: true });
 /** Every answer the box's list offers (its labels, in order), opening the list if it is closed. */
 const listOf = (input: HTMLElement) => {
   if (input.getAttribute('aria-expanded') !== 'true') fireEvent.focus(input);
@@ -161,7 +163,7 @@ describe('making a split in the add row', () => {
     expect(screen.getByText('Check the amounts')).toBeTruthy();
   });
 
-  it('saves the whole split with Enter from a line, as lines in the order shown, to the budget on screen', async () => {
+  it('saves the whole split with Ctrl+Enter from a line, as lines in the order shown, to the budget on screen', async () => {
     const { payee, category, out } = await startAdding();
     type(payee, 'Market Hall');
     type(category, 'Split');
@@ -172,7 +174,7 @@ describe('making a split in the add row', () => {
     type(screen.getByRole('textbox', { name: 'Note, line 2' }), 'bin bags');
     const last = screen.getByRole('textbox', { name: 'Amount out, line 2' });
     type(last, '10');
-    enter(last);
+    ctrlEnter(last);
     await waitFor(() => expect(lineBoxes()).toHaveLength(0));
     expect(savedWrites()).toEqual([{
       budgetId: FIXTURE_BUDGET_ID, method: 'createTransaction',
@@ -210,7 +212,7 @@ describe('making a split in the add row', () => {
     type(screen.getByRole('textbox', { name: 'Amount out, line 1' }), '20');
     const second = screen.getByRole('textbox', { name: 'Amount out, line 2' });
     type(second, '10');
-    enter(second);
+    ctrlEnter(second);
     const alert = await screen.findByRole('alert');
     expect(alert.textContent).toBe('Choose a category for line 2.');
     expect(savedWrites()).toEqual([]);
@@ -229,7 +231,7 @@ describe('making a split in the add row', () => {
     type(at(lineBoxes(), 0), 'Living: Groceries');
     const amount = screen.getByRole('textbox', { name: 'Amount out, line 1' });
     type(amount, '20');
-    enter(amount);
+    ctrlEnter(amount);
     expect((await screen.findByRole('alert')).textContent).toBe('The split lines add up to -$20.00 but the transaction is -$30.00.');
     expect(savedWrites()).toHaveLength(1);
     expect((at(lineBoxes(), 0) as HTMLInputElement).value).toBe('Living: Groceries');
@@ -274,7 +276,7 @@ describe('editing a split', () => {
     await editSeededSplit();
     const note = box(/^Note, Harvest Lane Grocer/);
     type(note, 'weekly shop');
-    enter(note);
+    ctrlEnter(note);
     await waitFor(() => expect(savedWrites()).toHaveLength(1));
     expect(at(savedWrites(), 0).args[1]).toEqual({ memo: 'weekly shop' });
   });
@@ -326,7 +328,7 @@ describe('a category whose name is a word the Category box keeps for itself', ()
     expect(lineBoxes().map((l) => (l as HTMLInputElement).value)).toEqual(['Living: Groceries', 'Living: Household']);
     const note = box(/^Note, Harvest Lane Grocer/);
     type(note, 'weekly shop');
-    enter(note);
+    ctrlEnter(note);
     await waitFor(() => expect(savedWrites()).toHaveLength(1));
     expect(at(savedWrites(), 0).args[1]).toEqual({ memo: 'weekly shop' });
     expect(errors.mock.calls.some((c) => String(c[0]).includes('same key'))).toBe(false);
@@ -342,7 +344,7 @@ describe('a split line on a hidden category', () => {
     expect(listOf(at(lineBoxes(), 1))).toContain('Living: Household (hidden)');
     const note = box(/^Note, Harvest Lane Grocer/);
     type(note, 'weekly shop');
-    enter(note);
+    ctrlEnter(note);
     await waitFor(() => expect(savedWrites()).toHaveLength(1));
     expect(at(savedWrites(), 0).args[1]).toEqual({ memo: 'weekly shop' });
   });

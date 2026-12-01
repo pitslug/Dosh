@@ -29,9 +29,9 @@ import type { useRegisterActions } from './useRegisterActions';
  * row (SplitLines). Enter saves, Escape cancels. It opens with `focusField`'s box focused and its text selected, or
  * Payee's where that box is not shown (a payment's or transfer's Category) or none is named.
  */
-export function EntryRow({ accountId, accountGroup, accounts, groups, options: allOptions, transaction, actions, focusField = null, onDone }: {
+export function EntryRow({ accountId, accountGroup, accounts, groups, options: allOptions, transaction, actions, focusField = null, showNote = true, onDone }: {
   accountId: string; accountGroup: Account['group']; accounts: Account[]; groups: CategoryGroup[]; options: EntryOption[]; transaction?: Transaction;
-  actions: ReturnType<typeof useRegisterActions>; focusField?: EntryField | null; onDone: (saved?: Transaction) => void;
+  actions: ReturnType<typeof useRegisterActions>; focusField?: EntryField | null; showNote?: boolean; onDone: (saved?: Transaction) => void;
 }) {
   // A starting balance has only a date, an amount and a memo, so it is not offered Split or a transfer.
   const offered = useMemo(
@@ -54,8 +54,9 @@ export function EntryRow({ accountId, accountGroup, accounts, groups, options: a
   const [confirmDelete, setConfirmDelete] = useState(false);
   // A refusal, found before the round trip or given by the server, shown in the row (and the box it is about marked) until the row is edited.
   const [problem, setProblem] = useState<{ text: string; field?: 'category' | 'payee'; line?: number } | null>(null);
-  // The line (by key) or Add line button to move the focus to once drawn.
-  const [focusTo, setFocusTo] = useState<number | 'add' | null>(null);
+  // Where the focus goes once the row is drawn again, after a choice moved it on: one of the row's boxes, or a selector
+  // (a line's Category or Note box, Add line). Set only by a choice the person made, never by a render or an answer.
+  const [focusTo, setFocusTo] = useState<EntryField | string | null>(null);
   const payeeRef = useRef<HTMLInputElement>(null);
   const amountRef = useRef<HTMLInputElement>(null);
   const dateRef = useRef<HTMLInputElement>(null);
@@ -141,8 +142,10 @@ export function EntryRow({ accountId, accountGroup, accounts, groups, options: a
 
   useEffect(() => {
     if (focusTo === null) return;
-    const target = focusTo === 'add' ? '[data-add-line]' : `[data-line="${focusTo}"]`;
-    document.querySelector<HTMLElement>(target)?.focus();
+    const boxes: Record<string, { current: HTMLInputElement | null }> = { date: dateRef, payee: payeeRef, category: categoryRef, memo: memoRef, out: amountRef, in: inRef };
+    const el = boxes[focusTo]?.current ?? (focusTo in boxes ? null : document.querySelector<HTMLElement>(focusTo));
+    el?.focus();
+    if (el instanceof HTMLInputElement) el.select();
     setFocusTo(null);
   }, [focusTo]);
 
@@ -157,9 +160,19 @@ export function EntryRow({ accountId, accountGroup, accounts, groups, options: a
   }
 
   // Choosing an answer in the Category list: an untouched fill chosen again stays untouched; anything else is the person's.
+  // The focus moves on to Note, or to the first line's Category when it is Split (mockups/register.html).
   function chooseCategory(label: string) {
     if (label !== autoFilled.current) autoFilled.current = null;
     setCategory(label);
+    setFocusTo(findOption(categoryOpts, label)?.choice.kind === 'split' ? '.reg tr.editing.split input[data-line]' : 'memo');
+  }
+
+  // Choosing an answer in the Payee list fills in as typing it would, then moves on (owner, 1 December 2026): to Category,
+  // its text selected and its list open on what was filled in; to Note for a card payment or a transfer with no category.
+  function pickPayee(label: string) {
+    choosePayee(label);
+    const t = findOption(payeeOpts, label)?.transfer;
+    setFocusTo(t && !t.carriesEffect ? 'memo' : 'category');
   }
 
   function choosePayee(value: string) {
@@ -179,7 +192,6 @@ export function EntryRow({ accountId, accountGroup, accounts, groups, options: a
       setCategory(fill);
       autoFilled.current = fill;
       filledBy.current = match.label;
-      if (match.payee) amountRef.current?.focus();
     } else if (auto) {
       autoFilled.current = null;
       filledBy.current = null;
@@ -189,16 +201,22 @@ export function EntryRow({ accountId, accountGroup, accounts, groups, options: a
 
   const setLine = (i: number, k: LineField, v: string) =>
     edit((prev) => ({ ...prev, lines: prev.lines.map((l, j) => (j === i ? { ...l, [k]: v } : l)) }));
+  // Choosing a line's category moves on to that line's Note.
+  function chooseLine(i: number, v: string) {
+    setLine(i, 'category', v);
+    const line = f.lines[i];
+    if (line) setFocusTo(`[data-line-memo="${line.key}"]`);
+  }
   function addLine() {
     const line = newLine();
     edit((prev) => ({ ...prev, lines: [...prev.lines, line] }));
-    setFocusTo(line.key);
+    setFocusTo(`[data-line="${line.key}"]`);
   }
   function removeLine(i: number) {
     // The focus goes to the line that takes its place, or to Add line after the last.
     const next = f.lines[i + 1];
     edit((prev) => ({ ...prev, lines: prev.lines.filter((_, j) => j !== i) }));
-    setFocusTo(next ? next.key : 'add');
+    setFocusTo(next ? `[data-line="${next.key}"]` : '[data-add-line]');
   }
 
   async function save() {
@@ -233,29 +251,46 @@ export function EntryRow({ accountId, accountGroup, accounts, groups, options: a
     if (done) onDone();
   }
 
+  /**
+   * The row's keys (owner, 1 December 2026): Enter moves to the next box, as Tab does; Enter in Out or In saves, and in
+   * a split Enter in its last box saves; Ctrl+Enter saves from anywhere; Escape cancels. Enter or Space on a button
+   * presses it. A key a list box handled (choosing, closing its list) is not the row's.
+   */
   const keys = (e: KeyboardEvent) => {
     e.stopPropagation();
-    // A key a list box handled (choosing, closing its list) is not the row's.
     if (e.defaultPrevented) return;
-    if (e.key === 'Enter' && !(e.target instanceof HTMLButtonElement)) { e.preventDefault(); void save(); }
-    else if (e.key === 'Escape') { e.preventDefault(); onDone(); }
+    if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); void save(); return; }
+    if (e.key === 'Escape') { e.preventDefault(); onDone(); return; }
+    if (e.key !== 'Enter' || !(e.target instanceof HTMLInputElement)) return;
+    e.preventDefault();
+    const boxes = [...(e.currentTarget.parentElement?.querySelectorAll<HTMLInputElement>('tr.editing input:not([type=checkbox])') ?? [])];
+    const at = boxes.indexOf(e.target);
+    const amount = e.target === amountRef.current || e.target === inRef.current;
+    if (isSplit ? at === boxes.length - 1 : amount) { void save(); return; }
+    const next = boxes[at + 1];
+    if (next) { next.focus(); next.select(); }
+    else e.currentTarget.parentElement?.querySelector<HTMLButtonElement>('tr.editing .acts button')?.focus();
   };
   const label = transaction ? `${transaction.payeeName ?? 'transaction'}, ` : 'new transaction, ';
 
+  // One line (owner, 1 December 2026): Save and Cancel side by side; a refusal is a thin row beneath, so the row keeps its height.
   const rowActions = (
-    <div className="rowacts">
-      {problem && <span id={`${id}-problem`} className="neg" role="alert">{problem.text}</span>}
+    <span className="acts">
       <button type="button" className="btn" onClick={() => void save()}>Save</button>
       <button type="button" className="btn ghost" onClick={() => onDone()}>Cancel</button>
       {transaction && !confirmDelete && <button type="button" className="btn ghost" onClick={() => setConfirmDelete(true)}>Delete</button>}
-      {transaction && confirmDelete && (
-        <>
-          <span role="alert">Delete it{transaction.transferAccountId ? ' and the other side of the transfer' : ''}?</span>
-          <button type="button" className="btn" onClick={() => void remove()}>Yes, delete</button>
-        </>
-      )}
-    </div>
+      {transaction && confirmDelete && <button type="button" className="btn" onClick={() => void remove()}>Yes, delete</button>}
+    </span>
   );
+  const refusal = problem ?? (confirmDelete && transaction ? { text: `Delete it${transaction.transferAccountId ? ' and the other side of the transfer' : ''}?` } : null);
+  const problemRow = refusal && (
+    <tr className="editing problem cur">
+      <td></td>
+      <td colSpan={showNote ? 8 : 7}><span id={`${id}-problem`} className="neg" role="alert">{refusal.text}</span></td>
+    </tr>
+  );
+  // Card payments and transfers with no category show words in place of the Category box, cut short like an idle row's.
+  const words = (text: string, small = false) => <span className="words" title={text}>{small ? <small>{text}</small> : text}</span>;
 
   return (
     <>
@@ -264,28 +299,29 @@ export function EntryRow({ accountId, accountGroup, accounts, groups, options: a
         <td><input ref={dateRef} type="date" min="1900-01-01" max="2999-12-31" aria-label={`Date, ${label}`} value={f.date} onChange={(e) => set('date')(e.target.value)} /></td>
         <td>
           <EntryCombo ref={payeeRef} placeholder="Payee or transfer" aria-label={`Payee, ${label}`} listLabel="Payees"
-            value={f.payee} onType={choosePayee} onChoose={choosePayee}
+            value={f.payee} onType={choosePayee} onChoose={pickPayee}
             sections={(q) => payeeSections(payeeOpts, q, { mustExist: !!transaction?.transferAccountId })}
             aria-invalid={problem?.field === 'payee' ? true : undefined} aria-describedby={problem ? `${id}-problem` : undefined} />
         </td>
         <td>
-          {fixedCategory !== null ? fixedCategory : !categoryShown ? <small>No category on a transfer</small> : (
+          {fixedCategory !== null ? words(fixedCategory) : !categoryShown ? words('No category on a transfer', true) : (
             <EntryCombo ref={categoryRef} placeholder="Category" aria-label={`Category, ${label}`} listLabel="Categories" minWidth={300}
               value={f.category} onType={(v) => { autoFilled.current = null; setCategory(v); }} onChoose={chooseCategory}
               sections={(q) => categorySections({ groups, options: categoryOpts, suggested, q, figure })}
               aria-invalid={problem?.field === 'category' && problem.line === undefined ? true : undefined} aria-describedby={problem ? `${id}-problem` : undefined} />
           )}
         </td>
-        <td className="hide-s"><input ref={memoRef} type="text" placeholder="Note" aria-label={`Note, ${label}`} value={f.memo} onChange={(e) => set('memo')(e.target.value)} /></td>
-        <td><input ref={amountRef} type="text" placeholder="0.00" aria-label={`Amount out, ${label}`} inputMode="decimal" value={f.out} onChange={(e) => setAmount('out')(e.target.value)} /></td>
-        <td><input ref={inRef} type="text" placeholder="0.00" aria-label={`Amount in, ${label}`} inputMode="decimal" value={f.in} onChange={(e) => setAmount('in')(e.target.value)} /></td>
+        <td className="hide-s"><input ref={memoRef} type="text" className="ring" placeholder="Note" aria-label={`Note, ${label}`} value={f.memo} onChange={(e) => set('memo')(e.target.value)} /></td>
+        <td><input ref={amountRef} type="text" className="ring" placeholder="0.00" aria-label={`Amount out, ${label}`} inputMode="decimal" value={f.out} onChange={(e) => setAmount('out')(e.target.value)} /></td>
+        <td><input ref={inRef} type="text" className="ring" placeholder="0.00" aria-label={`Amount in, ${label}`} inputMode="decimal" value={f.in} onChange={(e) => setAmount('in')(e.target.value)} /></td>
         <td colSpan={2}>{!isSplit && rowActions}</td>
       </tr>
       {isSplit && (
         <SplitLines lines={f.lines} sections={(q) => categorySections({ groups, options: [...lineOptions(options), ...extras], q, line: true, figure })} left={leftToSplit(f, existing)}
           invalidLine={problem?.line} problemId={`${id}-problem`}
-          onLine={setLine} onAdd={addLine} onRemove={removeLine} onKeyDown={keys} actions={rowActions} />
+          onLine={setLine} onChooseLine={chooseLine} onAdd={addLine} onRemove={removeLine} onKeyDown={keys} actions={rowActions} />
       )}
+      {problemRow}
     </>
   );
 }

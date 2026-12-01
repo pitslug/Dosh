@@ -237,11 +237,11 @@ function Register({ account, accounts }: { account: Account; accounts: Account[]
             </thead>
             <tbody>
               {adding && (
-                <EntryRow accountId={account.id} accountGroup={account.group} accounts={accounts} groups={categoryGroups} options={options} actions={actions}
+                <EntryRow accountId={account.id} accountGroup={account.group} accounts={accounts} groups={categoryGroups} options={options} actions={actions} showNote={view.showNote}
                   onDone={(created) => { setAdding(false); if (created) setCur(created.id); }} />
               )}
               {rows.map((t) => editing === t.id ? (
-                <EntryRow key={t.id} accountId={account.id} accountGroup={account.group} accounts={accounts} groups={categoryGroups} options={options} actions={actions} transaction={t}
+                <EntryRow key={t.id} accountId={account.id} accountGroup={account.group} accounts={accounts} groups={categoryGroups} options={options} actions={actions} transaction={t} showNote={view.showNote}
                   focusField={editField} onDone={() => { setEditing(null); setCur(t.id); }} />
               ) : (
                 <RowWithUnlock key={t.id} unlocking={unlocking === t.id} onUnlock={() => void unlockAndEdit(t)} onKeep={() => setUnlocking(null)} showNote={view.showNote}>
