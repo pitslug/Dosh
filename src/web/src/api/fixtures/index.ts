@@ -376,6 +376,14 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
       return undefined;
     };
     const categoryName = (id: string | null | undefined): string | null => (id ? findCat(id)?.c.name ?? null : null);
+    /** As the server: a payment category is hidden only while its account is closed and it holds nothing this month. */
+    const refusePaymentHide = (name: string, leaf: SeedLeaf) => {
+      const account = accounts.find((a) => a.paymentCategoryId === leaf.id);
+      if (!account) return;
+      if (!account.isClosed) throw new ApiError(409, `${name} is the payment category of ${account.name}. Close the account to hide it.`);
+      if (leaf.available > 0) throw new ApiError(409, `${name} has ${formatMoney(leaf.available)} available this month. Move it to another category before hiding it.`);
+      if (leaf.available < 0) throw new ApiError(409, `${name} is overspent by ${formatMoney(-leaf.available)} this month. Cover it before hiding it.`);
+    };
     const topLevel = (accountId: string) => txns.filter((t) => t.accountId === accountId);
     const latestValuation = (accountId: string) =>
       [...valuations.filter((v) => v.accountId === accountId)].sort((a, b) => b.date.localeCompare(a.date))[0]?.amountCents ?? 0;
@@ -978,13 +986,22 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
         return accountView(id);
       }),
       closeAccount: (id) => requireSignIn(() => {
+        const a = seedAccount(id);
+        // Closing a closed account changes nothing, so a payment category shown by hand stays shown.
+        if (a.isClosed) return accountView(id);
         const view = accountView(id);
         if (view.group !== 'tracking' && view.balanceCents !== 0) throw new ApiError(409, 'Bring the balance to zero first.');
-        seedAccount(id).isClosed = true;
+        a.isClosed = true;
+        // As the server: the payment category is hidden unless it holds money this month.
+        const payment = a.paymentCategoryId ? findCat(a.paymentCategoryId)?.c.leaf : undefined;
+        if (payment && payment.available === 0) hidden.add(payment.id);
         return accountView(id);
       }),
       reopenAccount: (id) => requireSignIn(() => {
-        seedAccount(id).isClosed = false;
+        const a = seedAccount(id);
+        if (!a.isClosed) return accountView(id);
+        a.isClosed = false;
+        if (a.paymentCategoryId) hidden.delete(a.paymentCategoryId);
         return accountView(id);
       }),
       reconcileAccount: (id, body) => requireSignIn(() => {
@@ -1070,7 +1087,7 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
         }
         if (body.priority !== undefined) priorities.set(id, body.priority);
         if (body.isHidden !== undefined) {
-          if (body.isHidden && f.c.leaf && f.c.leaf.kind !== 'normal') throw new ApiError(409, `${f.c.name} is the payment category of an account, so it cannot be hidden while the account exists.`);
+          if (body.isHidden && !hidden.has(id) && f.c.leaf && f.c.leaf.kind !== 'normal') refusePaymentHide(f.c.name, f.c.leaf);
           if (body.isHidden) hidden.add(id); else hidden.delete(id);
         }
         if (body.sortOrder !== undefined) {

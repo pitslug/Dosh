@@ -12,7 +12,7 @@ namespace Budgeting.Api.Import;
 /// <summary>
 /// The only code that writes an import (SPEC 4.11). Applies a plan as it is, in one database transaction: groups,
 /// categories and accounts, then every row through <see cref="TransactionWriter"/> and <see cref="IngestService"/> (so every
-/// write-path rule holds), then closes, reconciliations and allocations. It saves more than once inside the transaction,
+/// write-path rule holds), then reconciliations and allocations, then closes. It saves more than once inside the transaction,
 /// which is this operation's stated exception to one SaveChanges; any refusal or clash rolls all of it back.
 /// <para>
 /// The plan's reads are held to: every row the plan changes or deletes (both legs, every split line) is loaded once, before
@@ -26,7 +26,7 @@ namespace Budgeting.Api.Import;
 /// allocations) is read once inside the transaction.
 /// </para>
 /// </summary>
-public sealed class ImportWriter(AppDbContext db, IngestService ingest, TransactionWriter writer, TimeProvider clock)
+public sealed class ImportWriter(AppDbContext db, IngestService ingest, TransactionWriter writer, TimeProvider clock, Budget.BudgetSnapshotLoader budget)
 {
     /// <summary>Tags the query that loads the rows a plan changes, so a test can interleave another writer just before it.</summary>
     public const string LoadTag = "import: load the rows the plan changes";
@@ -113,7 +113,7 @@ public sealed class ImportWriter(AppDbContext db, IngestService ingest, Transact
         return ids.ToList();
     }
 
-    /// <summary>Rows, then closes and reconciliations, then allocations; runs with change detection manual.</summary>
+    /// <summary>Rows, then reconciliations and allocations, then closes; runs with change detection manual.</summary>
     private async Task WriteRowsAndAllocationsAsync(ImportPlan plan, Dictionary<Guid, Transaction> loaded, DateOnly today, CancellationToken ct)
     {
         // Rows: changes, then removals, then new rows. Any refusal is fatal for the whole import.
@@ -165,23 +165,8 @@ public sealed class ImportWriter(AppDbContext db, IngestService ingest, Transact
             row.ImportHash = Hash(row);
         await db.SaveChangesAsync(ct);
 
-        // Closing reads balances from the database, so it comes after the rows are saved.
         foreach (var a in plan.Accounts)
-        {
-            var account = _accounts[a.SourceId];
-            if (a.CloseAfter)
-            {
-                try
-                {
-                    await AccountCreation.CloseAsync(db, account, today);
-                }
-                catch (ApiProblem problem)
-                {
-                    throw Refused(a.SourceId, problem);
-                }
-            }
-            if (a.Reconciliation is { } r) db.Add(new Reconciliation { AccountId = account.Id, At = Timestamps.ToMicroseconds(r.At), BalanceCents = r.BalanceCents });
-        }
+            if (a.Reconciliation is { } r) db.Add(new Reconciliation { AccountId = _accounts[a.SourceId].Id, At = Timestamps.ToMicroseconds(r.At), BalanceCents = r.BalanceCents });
 
         // Allocations are history: written as the source has them, without the "only money you have" check. Every allocation
         // of the budget is read once, inside the transaction, and found by month and category (at most one each, by the
@@ -211,6 +196,23 @@ public sealed class ImportWriter(AppDbContext db, IngestService ingest, Transact
             }
         }
 
+        await db.SaveChangesAsync(ct);
+
+        // Closing reads balances and this month's Available (whether a payment category is hidden) from the database, so it
+        // comes after the rows and allocations are saved.
+        var closing = plan.Accounts.Where(a => a.CloseAfter).ToList();
+        if (closing.Count == 0) return;
+        foreach (var a in closing)
+        {
+            try
+            {
+                await AccountCreation.CloseAsync(db, _accounts[a.SourceId], today, budget);
+            }
+            catch (ApiProblem problem)
+            {
+                throw Refused(a.SourceId, problem);
+            }
+        }
         await db.SaveChangesAsync(ct);
     }
 

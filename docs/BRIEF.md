@@ -147,7 +147,7 @@ Added by the owner, 29 November 2026:
 
 Keep the YNAB model, confirmed by the owner:
 
-- Each card account has a system-owned payment category
+- Each card account has a system-owned payment category. It cannot be deleted while the card exists, but it may be hidden while the card is closed: closing the card hides it (unless it still holds money that month) and reopening shows it (owner, 1 December 2026; `docs/SPEC.md` 4.8)
 - Spending on the card from a funded category moves that amount of available money into the card's payment category
 - Paying the card is a transfer, funded from the payment category
 - Refunds and returns reverse the movement
@@ -159,7 +159,7 @@ Build this into the core calculation from the start. It is painful to retrofit. 
 
 Same shape as credit cards:
 
-- Each loan is a debt account with its own payment category in the budget
+- Each loan is a debt account with its own payment category in the budget. As for a card, it may be hidden while the loan is closed: closing a paid-off loan hides it and reopening shows it (owner, 1 December 2026)
 - The repayment is budgeted cash; the loan balance is not budget money
 - The repayment shows as Needed without anything being set up (owner, 30 November 2026). Adding a loan creates its repayment as a need by a date on the loan's payment category, from the amount, how often and the next date, at Critical priority. A repayment (a transfer from a cash account to the loan, with the loan's category) is spending from that category like any other; it is not matched to the need (owner, 1 December 2026, section 6).
 - The owner can override both, after a warning: a lower amount, a different schedule, a plain weekly or monthly amount, nothing at all, or a lower priority ("it could be a loan to a parent or friend that's a bit more flexible"). Whatever the owner changed is left alone when the loan's terms are edited later; what they did not change follows the terms.
@@ -379,7 +379,7 @@ Things that must never be broken. Carry these into AGENTS.md.
 - The rules for what a transaction may be live in one pure function (`TransactionShape.Check`), used by every write path and by the import planner.
 - Ids the app generates never enter a hash that is compared across requests.
 - A token for another service that is pasted in for one job (the YNAB import) is never stored, logged, returned or put in a URL. (`docs/SPEC.md` 4.11.)
-- Credit card and loan payment categories are system-owned and cannot be deleted while the account exists.
+- Credit card and loan payment categories are system-owned and cannot be deleted while the account exists (it may be hidden while its account is closed; closing hides it and reopening shows it).
 - A need's Needed for a month depends only on the need as set up, the month, and figures from before the month; no transaction dated in the month or later, no allocation to the month itself and no passing day changes it. (`docs/SPEC.md` 2.2.)
 - A need by a date is never linked to, matched to or changed by a transaction; whether it is funded is judged by what was allocated towards it. Pay is an estimate for the cash projection only and never changes a budget figure. (Owner, 1 December 2026, `docs/SPEC.md` 4.15.)
 - A need by a date or a pay has a stored start date; nothing before it is due or expected.

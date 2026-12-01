@@ -130,4 +130,15 @@ public sealed class BudgetSnapshotLoader(AppDbContext db, BudgetSettingsStore se
         NeedRows = await db.Set<NeedRow>().AsNoTracking().ToListAsync(),
         ScheduledItems = await db.Set<ScheduledItem>().AsNoTracking().ToListAsync(),
     };
+
+    /// <summary>
+    /// A category's Available in today's month, from what is saved (rows and allocations added but not yet saved are not
+    /// seen). Zero for a category the engine has no row for.
+    /// </summary>
+    public async Task<long> AvailableNowAsync(Guid categoryId)
+    {
+        var snapshot = await LoadAsync();
+        var run = BudgetComputation.Run(snapshot, snapshot.CurrentMonth);
+        return run.CurrentRows.TryGetValue(categoryId, out var row) ? row.Available.Cents : 0;
+    }
 }
