@@ -165,8 +165,8 @@ body.plan .runway tr.payrow td { background: var(--plan-bg); color: var(--plan);
 .tile .meter i { display: block; height: 100%; background: var(--mode); }
 .tile.short .meter i { background: var(--short); } .tile.over .meter i { background: var(--over); }
 .tile.wide { grid-column: span 2; }
-.tile ul { list-style: none; margin: 4px 0; padding: 0; font-size: 13.5px; }
-.tile li { display: flex; justify-content: space-between; padding: 2px 0; }
+.tile .kids { display: flex; flex-direction: column; margin: 4px 0; font-size: 13.5px; }
+.tile .kid { display: flex; justify-content: space-between; padding: 2px 0; }
 
 /* register and reconcile */
 .reg table { font-size: 13.5px; }

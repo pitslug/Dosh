@@ -38,10 +38,11 @@ function Tile({ c, view, ctx, selected, onSelect }: { c: BudgetCategory; view: B
       aria-current={selected ? 'true' : undefined} onClick={() => onSelect(c.id)}>
       <span>{c.name}</span>
       <span className="big">{formatMoney(f.availableCents, true)}</span>
+      {/* Spans, not a list: a button may hold phrasing content only. */}
       {c.items.length > 0 && (
-        <ul>
-          {c.items.map((k) => <li key={k.id}><span>{k.name}</span><span>{formatMoney(k.figures.availableCents, true)}</span></li>)}
-        </ul>
+        <span className="kids">
+          {c.items.map((k) => <span key={k.id} className="kid"><span>{k.name}</span><span>{formatMoney(k.figures.availableCents, true)}</span></span>)}
+        </span>
       )}
       <small>{line}</small>
       <small>{due || cadenceText(c, ctx)}</small>

@@ -102,6 +102,21 @@ describe('the Board layout', () => {
     expect(within(board).getByRole('heading', { name: LIVING_HEADING }).textContent).toContain('available');
   });
 
+  it('builds every tile from phrasing content only, since a button may not hold a list or a block', async () => {
+    open('board');
+    const board = await screen.findByRole('region', { name: 'Categories' });
+    const tiles = tilesOf(board);
+    expect(tiles.length).toBeGreaterThan(0);
+    const phrasing = new Set(['SPAN', 'SMALL', 'B', 'I']);
+    for (const t of tiles) {
+      expect([...t.querySelectorAll('*')].map((e) => e.tagName).filter((tag) => !phrasing.has(tag)), t.textContent ?? '').toEqual([]);
+    }
+    // The line items are still read out with their figures, in the parent tile.
+    const utilities = must(tiles.find((t) => t.querySelector('span')?.textContent === 'Utilities'));
+    expect(utilities.querySelectorAll('.kids > .kid')).toHaveLength(utilities.querySelectorAll('.kid').length);
+    expect(within(utilities).getByText('Electricity').parentElement?.className).toBe('kid');
+  });
+
   it('opens the same explain panel, with funding options, when a tile is selected', async () => {
     open('board');
     const board = await screen.findByRole('region', { name: 'Categories' });
