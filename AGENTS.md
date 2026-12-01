@@ -38,7 +38,7 @@ Copied from `docs/BRIEF.md` section 12. If the two differ, the brief wins and th
 - The rules for what a transaction may be live in one pure function (`TransactionShape.Check`), used by every write path and by the import planner.
 - Ids the app generates never enter a hash that is compared across requests.
 - A token for another service that is pasted in for one job (the YNAB import) is never stored, logged, returned or put in a URL. (`docs/SPEC.md` 4.11.)
-- A need's Needed for a month depends only on the need as set up, the month, and figures from before the month (carry-over, and for a need by a date the carry into its cycle and allocations to the cycle's earlier months). No transaction, no allocation to the month itself and no passing day changes it. (`docs/SPEC.md` 2.2.)
+- A need's Needed for a month depends only on the need as set up, the month, and figures from before the month (carry-over, and for a need by a date the carry into its cycle and allocations to the cycle's earlier months). No transaction dated in the month or later, no allocation to the month itself and no passing day changes it. (`docs/SPEC.md` 2.2.)
 - A need by a date is never linked to, matched to or changed by a transaction, and no budget figure reads a transaction's relation to a schedule. Whether it is funded is judged by what was allocated towards it, never by spending. (`docs/SPEC.md` 4.15.)
 - A pay is an estimate used only for the cash projection (Next pay, the coming-up strip, the Runway's pays). It never changes Unallocated, income or any balance or category figure, and no deposit is matched to it.
 - A need by a date or a pay has a stored start date; nothing before it is due or expected. (Recurrence patterns run backwards without limit.)
@@ -109,6 +109,10 @@ Copied from `docs/BRIEF.md` section 12. If the two differ, the brief wins and th
 - Writes on the budget page take their month, scale and mode from the data on screen, never from the URL.
 - A quick funding option is an ordinary allocation: the server supplies its figure (`funding` on each leaf) and the client sends it with `Allocate.setTo`. No funding option gets its own write endpoint.
 - Needs are built once per request with today as `dueFrom`. `NeededForMonth` never reads `dueFrom`; `NextDue`, `DueInPeriod` and `CoveringMoney` count from it.
+- The need window sends a need by a date's start date as the schedule's anchor, so a start date is normally its first due date. Any rule that reads `StartDate` must be right for that shape; the start date decides which occurrences count, never where a cycle begins (`docs/SPEC.md` 2.2).
+- The engine run handed to needs (`NeedHistory`) covers every month a cycle reads, from the earliest cycle start of any need in the viewed month and today's month. A need asking for a month outside the run throws; it never reads zero.
+- An engine signature change and its API callers land in one change (one solution, warnings are errors); engine, API and web ship in one image.
+- A local sqlite database is never altered: sqlite builds its schema from the model only when it creates the file, so after a schema change delete it (for example `.devdata/dev.db`). Postgres migrations can be one-way; their upgrade notes say to back up first.
 - Funded ahead and the Runway use `Need.DueInPeriod` (what falls due) against covering money (what was allocated, excluding payments). The displayed Week and Fortnight figure uses `ScaleMaths.StillToAssignInPeriod` (what is still to allocate this month, spread over the weeks left). They are never swapped.
 - A hand-entered transaction always has a category, income, a split or a no-effect transfer. Only starting balances, `IsBalancing` rows and uncleared imports may lack one.
 - Tests that only need some category use `TestApi.Spending()`. Budget tests give income before allocating, since an allocation beyond Unallocated is refused.
