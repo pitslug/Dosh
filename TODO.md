@@ -58,7 +58,7 @@ Open items found during the build that were not fixed in the slice that found th
 - The Runway's first cell uses needs as at the month's last day, while the coming-up strip and `nextDue` use paid-through now, so a payment dated after this month and linked to an earlier occurrence shows as overdue in the Runway but not in the strip. `src/Api/Budget/BudgetComputation.cs`.
 - Register: a single-category row on a hidden category opens with an empty Category box and is refused before saving, because hidden categories are not offered (split lines show theirs as "Name (hidden)"). Do the same for the row. `src/web/src/pages/account/EntryRow.tsx`, `src/web/src/register/entry.ts`.
 - Register: with the running total hidden, an edit row's buttons sit in a column of their own past In (the header's eighth cell is hidden, the row's is not). Check the look with the owner. `mockups/assets/dosh.css`.
-- Register at phone width: the split lines' Category boxes are narrow and the row's buttons sit off to the right, as for any edit row; the table scrolls sideways. `mockups/register.html`.
+- **owner** Register at phone width: the split lines' Category boxes are narrow and the row's buttons sit off to the right, as for any edit row; the whole register table (about 616 px at a 375 px screen) scrolls sideways, editing or not. A clean fix is a phone layout for the register (stacked rows, or editing in a sheet), which needs a design decision first. `mockups/register.html`.
 
 ## Undo and redo (4.14), left after review
 - A bulk delete of one row is labelled "deleted 1"; it could name the row.
