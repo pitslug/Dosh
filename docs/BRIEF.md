@@ -106,9 +106,9 @@ Decided with the owner, 30 November 2026, from the mock-up:
 - **Account page layout** (owner, 30 November 2026): the accounts side panel runs from the top of the page, with the account name beside it. Reconcile sits top right, above the figures, in dark blue. The three figures read as a sum, cleared plus not cleared equals balance. Below them, Add transaction, Undo and Redo on the left; Search, Filter and Import on the right (short labels with icons).
 - **Undo and redo** (owner, 30 November 2026) on the account page, by button and Ctrl+Z / Ctrl+Y, covering every change to transactions including a reconcile; and on the budget page for allocations (owner, 1 December 2026). It is for reversing a recent mistake, so each page offers only the last 5 changes. Because the server is authoritative (A1), the server keeps a journal of each register change and undoes or redoes one step when the client asks (owner, 1 December 2026; `docs/SPEC.md` 4.14). Undo history is each person's own and lasts for the session. Imports, payee merges and changes made outside the register are not undoable.
 - **Remembered payees** (owner, 30 November 2026): every payee used before is offered as the user types (typing "Woo" offers Woolworths), and choosing one fills in the category it last had. Payees are their own table, not free text on the transaction.
-- **Default order** (owner, 29 November 2026): newest at the top. Uncleared transactions always sit above cleared and reconciled ones, whatever their date. Expected rows from bills and pay sit above those. The running total follows the displayed order from the bottom up, so the top settled row shows the cleared balance and the top uncleared row shows the account balance.
-- **Approving.** A transaction that arrives from the bank (import, and later the feeder) waits for approval. Approving it marks it cleared. There is no separate approve button: clicking the row's tick approves and clears in one action. **Everything needs a category, whichever way it arrived** (owner, 30 November 2026): a transaction cannot be entered by hand or ticked without one; the same holds for bulk actions, which skip uncategorised rows and say so. The account page shows a banner counting transactions to approve and to categorise, with a filter to show only those. A transaction typed in by hand has nothing to approve and is cleared by hand or by matching an import. Confirmed by the owner.
-- The account register shows a **running total** column (owner, 29 November 2026): the account balance after each transaction, derived, never stored. On expected rows from bills and pay it continues as a projection.
+- **Default order** (owner, 29 November 2026): newest at the top. Uncleared transactions always sit above cleared and reconciled ones, whatever their date. The register holds only real transactions: needs by a date and pay never appear in it (owner, 1 December 2026, section 6). The running total follows the displayed order from the bottom up, so the top settled row shows the cleared balance and the top uncleared row shows the account balance.
+- **Approving.** A transaction that arrives from the bank (import, and later the feeder) waits for approval. Approving it marks it cleared. There is no separate approve button: clicking the row's tick approves and clears in one action. **Everything needs a category, whichever way it arrived** (owner, 30 November 2026): a transaction cannot be entered by hand or ticked without one; the same holds for bulk actions, which skip uncategorised rows and say so. The account page shows a banner counting transactions to approve and to categorise, with a filter to show only those. A transaction typed in by hand has nothing to approve and is cleared by hand. Confirmed by the owner. (Merging a hand-entered transaction with the same one arriving from the bank is a later feature, section 11.)
+- The account register shows a **running total** column (owner, 29 November 2026): the account balance after each transaction, derived, never stored.
 
 ### 5.3 Reconciliation
 
@@ -161,7 +161,7 @@ Same shape as credit cards:
 
 - Each loan is a debt account with its own payment category in the budget
 - The repayment is budgeted cash; the loan balance is not budget money
-- The repayment shows as Needed without anything being set up (owner, 30 November 2026). Adding a loan creates its repayment as a bill on the loan's payment category, from the amount, how often and the next date, at Critical priority. Recording a repayment (a transfer from a cash account to the loan, with the loan's category) settles the bill.
+- The repayment shows as Needed without anything being set up (owner, 30 November 2026). Adding a loan creates its repayment as a need by a date on the loan's payment category, from the amount, how often and the next date, at Critical priority. A repayment (a transfer from a cash account to the loan, with the loan's category) is spending from that category like any other; it is not matched to the need (owner, 1 December 2026, section 6).
 - The owner can override both, after a warning: a lower amount, a different schedule, a plain weekly or monthly amount, nothing at all, or a lower priority ("it could be a loan to a parent or friend that's a bit more flexible"). Whatever the owner changed is left alone when the loan's terms are edited later; what they did not change follows the terms.
 - Each payment splits into interest and principal using the loan's rate
 - Loan terms are stored as data: rate history, repayment schedule, and (for a mortgage) a linked offset account
@@ -171,6 +171,8 @@ Storing the terms now is what makes payoff projections and LVR tracking cheap la
 ## 6. Bills, pay and targets
 
 This is the main departure from YNAB and the centre of the product.
+
+**Decided by the owner, 1 December 2026: a need by a date is not a scheduled bill.** "On the budget view I set a 'need' by a 'date' - for example Netflix needs $28 by the 15th. That only impacts the budget/runway tabs. It should NOT automatically schedule a bill." Scheduled bills never land exactly on the day and then have to be merged with the real transaction from the bank sync; scheduling suits accounts without bank sync. So a need by a date, and pay, drive the budget and Runway pages by date and by what has been allocated, and are never matched to transactions. Scheduled transactions on an account, which do not affect the budget, and matching them with bank arrivals are later features (section 11). This replaces the expected transactions, matching and paid-through dates described before. Details: `docs/SPEC.md` 4.15.
 
 ### 6.1 Recurrence engine (shared)
 
@@ -198,33 +200,32 @@ Required test cases:
 - Monthly on the 14th (a subscription)
 - Every 6 months (council rates)
 
-### 6.2 Bills
+### 6.2 Needs by a date (formerly bills)
 
-A bill is: payee, amount, recurrence, next due date, category.
+A need by a date is: a name, an amount, a recurrence, a start date, a mode, on a category. The UI says "need" and "by a date", not "bill" (owner, 1 December 2026).
 
-From a bill the app derives:
+From it the app derives **the set-aside**: the amount still to allocate divided by the months left in its cycle, including this one, so a six-monthly need is fully funded on time. It is judged by what has been **allocated** towards it, never by what is left after spending (owner, 1 December 2026: "Shouldn't Dosh calculate this based on what I've assigned and what's available excluding any payments"), so paying early, late or on the day changes nothing. With **top up** the money available when the cycle began counts too, so if nothing was spent last time there is nothing to top up; with **add every month** (set aside) only this cycle's allocations count. The first cycle catches up from what is already allocated; after that the set-aside is steady. Its next due date rolls forward by itself when the date passes. Nothing is ever overdue. It produces no expected transaction and is never matched to one (owner, 1 December 2026; the earlier "expected transaction, matched and flagged" is withdrawn).
 
-1. **The set-aside.** Amount still needed divided by months remaining until due, so a six-monthly bill is fully funded on time. The first cycle catches up from whatever is already available; after that the set-aside is steady.
-2. **An expected transaction.** Matched to the real transaction when it is entered or imported. Flag it if the amount differs or it does not arrive.
+Known edge, accepted: with top up, a payment still outstanding when the next cycle begins has its money counted towards the new cycle, so that month asks too little. It cannot be removed without tying payments to occurrences.
 
 Refinement accepted by the owner, 29 November 2026: "divided by months remaining" only works for bills on a cycle longer than a month. The rule for any month should be:
 
-- Bills due this month (weekly, fortnightly, monthly): the need is the sum of the occurrences that fall in the month. A fortnightly bill needs two payments in most months and three in some.
-- Bills on a longer cycle: (amount less what is already available) divided by the number of months up to and including the due month.
+- Needs due this month (weekly, fortnightly, monthly): the need is the sum of the occurrences that fall in the month. A fortnightly need asks for two payments in most months and three in some.
+- Needs on a longer cycle: (amount less what has been allocated towards it this cycle, and with top up what was available when the cycle began) divided by the number of months left up to and including the due month (changed 1 December 2026: it used to be "less what is already available").
 
 Example the owner gave: a streaming subscription on the 14th of every month for a fixed amount, and council rates every six months for a larger amount, with the app working out the monthly set-aside so the money is there in time.
 
 ### 6.3 Pay
 
-An income schedule mirrors a bill: source, amount, recurrence, next date. It produces expected income transactions and feeds Now mode (section 7) and the later cash-flow timeline.
+An income schedule mirrors a need by a date: source, amount, recurrence, next date. It is an estimate (owner, 1 December 2026: "you should make this much by this date (it might be more or less)"), used only to show whether the coming weeks are cash positive or negative and whether the month can be funded given when pay arrives and when needs fall due: Next pay, the coming-up strip, the Runway, and the later cash-flow timeline. It produces no expected transaction, is never matched to a deposit, and never changes Unallocated or any figure in the budget.
 
 Pay setup (owner, 29 November 2026): a household has any number of income streams, each with its own schedule. Setting one up asks who or what the source is, how much, and how often, using the patterns in 6.1. The owner's household has two: one fortnightly, one on the Wednesday after the last Friday of the month.
 
 ### 6.4 Targets
 
-- Bills are the main target mechanism
+- Needs by a date are the main target mechanism
 - A simple monthly target remains for categories that are not bills
-- A weekly or monthly need is either **top up** (the default: money left over from last month counts towards it) or **set aside** (the full amount every time, building a balance). Owner, 30 November 2026. Bills work out their own set-aside and have no such choice.
+- A weekly or monthly need is either **top up** (the default: money left over from last month counts towards it) or **set aside** (the full amount every time, building a balance). Owner, 30 November 2026. Since 1 December 2026 a need by a date has the same choice (top up is the default; the owner calls set aside "add every month").
 - **Weekly targets:** a category can be set per week, and the app works out how many weeks the current period holds, so a five-week stretch needs more than a four-week one
 
 **Decided (owner, 29 November 2026): how to count weeks in a calendar month.**
@@ -243,12 +244,12 @@ The owner's pay is the same each time but has to last four or five weeks; his wi
 
 ## 7. Scale toggle: Plan and Now
 
-Every target, bill and pay is stored at its own cadence. The budget page has a scale toggle: **week, fortnight, month, year**. Changing it recalculates every column. It is a display layer over the same data.
+Every need and pay is stored at its own cadence. The budget page has a scale toggle: **week, fortnight, month, year**. Changing it recalculates every column. It is a display layer over the same data.
 
 Two modes, and every figure is labelled as one or the other:
 
 - **Plan mode (averaged).** Annualise each item, then divide by 52, 26, 12 or 1. Answers "what does our life cost per week, and what is left over?" This is what the owner's old spreadsheet did.
-- **Now mode (actual).** The real current period: what is due, what is available, and available divided by time left (for example, groceries per week until next pay).
+- **Now mode (actual).** The real current period: what is due, what is available, and available divided by time left (for example, groceries per week until next pay). At the week and fortnight scales the figure is what is still to allocate this month, spread over the weeks left (owner, 1 December 2026: allocate Netflix's 28.00 in the first week and the later weeks show 0.00).
 
 The two numbers must never be confused. An averaged weekly cost assumes 4.33 weeks in a month, which is exactly the error described in 6.5.
 
@@ -317,8 +318,8 @@ Decided with the owner, 29 November 2026. Labels live in one place in the client
 Decided by the owner, 29 November 2026, after seeing the mock-ups in `mockups/`: **all three budget layouts ship**, as switchable views over the same data.
 
 - **List:** accounts on the left, nested categories in a table, an explain panel on the right.
-- **Runway:** time across the page, showing how far ahead each category is funded, where bills and pays land, and the funded-ahead line.
-- **Board:** categories as tiles with a strip of upcoming pays and bills. Also the phone layout.
+- **Runway:** time across the page, showing how far ahead each category is funded, where needs fall due and pays land, and the funded-ahead line.
+- **Board:** categories as tiles with a strip of upcoming pays and needs falling due. Also the phone layout.
 
 Build order within step 5 of section 13: List first, since it is the daily screen and the one needed for the parallel-run month; Board second, because the phone layout is in v1 scope; Runway third. All three share one data contract from the API and one explain panel, so the engine and API must return per-period figures (needed for Runway), not just a month total.
 
@@ -349,6 +350,9 @@ Flagged by the owner on 30 November 2026 as needing design later, not in the v1 
 - **Arranging categories on the budget page** (owner, 30 November 2026: wanted, not now). A plus beside each group to add a category and beside each category to add a line item, and drag and drop to reorder, on the budget page itself instead of a separate editor. To be built as an Arrange mode that is off by default: while it is on, rows show a grip, the plus signs, and rename, hide and delete in place, with hidden categories shown greyed; Done turns it off. Not a padlock (that symbol means reconciled) and not a stored lock. Needs one endpoint that saves a whole new order at once, move up and down buttons as the keyboard alternative, and the List layout first. Dragging a category into another to make it a line item is left out at first, since allocations sit only on the lowest level. Until then categories are edited from Budget settings.
 - **Per-budget display settings** (owner, 30 November 2026: not now, but they will be added). Date format, number format and currency, and (added by the owner the same day) layout and colour, set in Budget settings. Layout and colour need mock-ups for the owner to choose from before anything is built: which of the three budget layouts a budget opens in, and a colour or theme for the budget so two budgets are easy to tell apart at a glance. Date and number format are display only. Currency is the larger change: v1 assumes AUD and two decimal places everywhere money is formatted or typed, and the YNAB import refuses anything else (`docs/SPEC.md` 4.11). Until then, write nothing new that would make these harder: format money and dates only through the one formatting module, and keep amounts as integer cents with no currency assumption beyond two decimals.
 - **A different account page for loans.** The transaction register suits cash and card accounts. A mortgage needs its own treatment: balance over time, interest versus principal per repayment, rate history, the linked offset and its effect, and later the projections in item 5. In v1 a loan uses the standard register; the schema already stores the loan terms this page will need (5.6).
+- **Scheduled transactions on an account** (owner, 1 December 2026: "I should be able to schedule a transaction in the accounts/transactions tab, but it shouldn't impact the budget/needs view"). Best for accounts without bank sync. Separate from needs by a date.
+- **Matching entered or scheduled transactions with bank sync arrivals** (owner, 1 December 2026, "likely when we do scheduling"): a transaction entered by hand or scheduled, and the same one arriving from the bank, merge automatically, and the merged transaction still needs clearing (approval) as normal.
+- **"Skip payment this month"** on a need by a date was considered and left out (owner, 1 December 2026). Add it only if a genuine skip is missed.
 - **A bank link method.** How an account gets connected to a source of bank transactions: which feeder or aggregator, how an account is matched to it, where its credentials live (never in the repo, never returned by the API), how often it pulls, and what the user sees when a link breaks. Everything it brings in goes through the ingest API (A3) and waits for approval (5.2). Constrained by 8.4: no home-built bank feed.
 
 Also worth a look before designing net worth: an existing Australian product called Bickie covers super, offset accounts, property and shares.
@@ -374,6 +378,9 @@ Things that must never be broken. Carry these into AGENTS.md.
 - Ids the app generates never enter a hash that is compared across requests.
 - A token for another service that is pasted in for one job (the YNAB import) is never stored, logged, returned or put in a URL. (`docs/SPEC.md` 4.11.)
 - Credit card and loan payment categories are system-owned and cannot be deleted while the account exists.
+- A need's Needed for a month depends only on the need as set up, the month, and figures from before the month; no transaction, no allocation to that month and no passing day changes it. (`docs/SPEC.md` 2.2.)
+- A need by a date is never linked to, matched to or changed by a transaction; whether it is funded is judged by what was allocated towards it. Pay is an estimate for the cash projection only and never changes a budget figure. (Owner, 1 December 2026, `docs/SPEC.md` 4.15.)
+- A need by a date or a pay has a stored start date; nothing before it is due or expected.
 - The budget engine is a pure, separately testable library with no database or HTTP dependencies.
 - No code copied from Actual Budget. No YNAB terminology in the UI.
 - No identity provider is named or special-cased in code. OIDC is configuration only.
