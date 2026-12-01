@@ -335,6 +335,22 @@ describe('a starting balance', () => {
 });
 
 describe('the Category box beside a transfer', () => {
+  it('never says a category is kept when the server says the transfer has none, and asks for one on save', async () => {
+    // A cash-to-loan transfer brought in by an import with no category: the server flags it on both legs.
+    unrecorded = createFixtureApi({
+      signedIn: true,
+      importedTransfers: [{ budgetId: FIXTURE_BUDGET_ID, accountId: 'bills', transferAccountId: 'mortgage', date: '2026-12-10', amountCents: -40000 }],
+    });
+    server.api = recording(unrecorded);
+    open('mortgage');
+    fireEvent.click(await screen.findByRole('button', { name: /^Edit .*Bills account, \$400\.00$/ }));
+    const category = await screen.findByRole('combobox', { name: /^Category, / });
+    expect(category.getAttribute('placeholder')).toBe('Category');
+    save();
+    expect((await screen.findByRole('alert')).textContent).toBe('Choose a category for this repayment.');
+    expect(writes).toHaveLength(0);
+  });
+
   it('says the category is kept from the other side on the loan side of a stored repayment, and asks for one on a new row', async () => {
     await budget().createTransaction({ accountId: 'everyday', date: '2026-12-02', amountCents: -150000, transferAccountId: 'mortgage', categoryId: 'homeloan' });
     open('mortgage');

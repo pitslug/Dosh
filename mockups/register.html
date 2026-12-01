@@ -91,6 +91,8 @@ const shapeOf = e => { const to = transferOf(e); return to ? (to.effect ? 'trans
 const blankLine = (cat = '') => ({ cat, memo: '', out: '', inn: '' });
 const lineBlank = l => !l.cat.trim() && !l.memo.trim() && !l.out.trim() && !l.inn.trim();
 const entryText = c => (c ? (Math.abs(c) / 100).toFixed(2) : '');
+/* A money cell: a figure wider than its column is cut short with an ellipsis, so the whole figure is its title. */
+const money = (text, cls = 'num') => `<td class="${cls}"${text ? ` title="${esc(text)}"` : ''}>${text}</td>`;
 const serverMoney = c => (c < 0 ? '-' : '') + fmt(Math.abs(c));
 let focusAfter = null;   /* what takes the focus after the next render */
 const focusKey = el => el.id ? '#' + el.id : el.dataset.l !== undefined ? `[data-l="${el.dataset.l}"][data-f="${el.dataset.f}"]` : el.dataset.e ? `[data-e="${el.dataset.e}"]` : null;
@@ -269,9 +271,9 @@ function render() {
     const cat = needsCat(t) ? `<select class="catpick" data-cat="${i}" aria-label="Category for ${esc(t.payee)}"><option value="">Choose a category</option>${CATS.map(c => `<option>${esc(c)}</option>`).join('')}</select>` : esc(t.cat);
     let h = `<tr class="${t.fresh ? 'fresh' : ''}${picked.has(t) ? ' picked' : ''}${i === cur ? ' cur' : ''}" data-row="${i}">
       <td>${pick}</td><td>${day(iso(t.d), { day: 'numeric', month: 'short' })}</td><td>${esc(t.payee)}</td><td>${cat}</td><td class="hide-s">${memo}</td>
-      <td class="num">${t.amt < 0 ? fmt(-t.amt) : ''}</td><td class="num">${t.amt > 0 ? fmt(t.amt) : ''}</td><td class="num hide-s">${fmt(bal)}</td><td>${st}</td></tr>`;
+      ${money(t.amt < 0 ? fmt(-t.amt) : '')}${money(t.amt > 0 ? fmt(t.amt) : '')}${money(fmt(bal), 'num hide-s')}<td>${st}</td></tr>`;
     /* A split's lines always show beneath it: category in the Payee column, its own note and amount, no running total. They act on the parent. */
-    if (t.splits) h += t.splits.map(s => `<tr class="split" data-row="${i}"><td></td><td></td><td>${esc(s[0])}</td><td></td><td class="hide-s">${esc(s[2] || '')}</td><td class="num">${s[1] < 0 ? fmt(-s[1]) : ''}</td><td class="num">${s[1] > 0 ? fmt(s[1]) : ''}</td><td class="hide-s"></td><td></td></tr>`).join('');
+    if (t.splits) h += t.splits.map(s => `<tr class="split" data-row="${i}"><td></td><td></td><td>${esc(s[0])}</td><td></td><td class="hide-s">${esc(s[2] || '')}</td>${money(s[1] < 0 ? fmt(-s[1]) : '')}${money(s[1] > 0 ? fmt(s[1]) : '')}<td class="hide-s"></td><td></td></tr>`).join('');
     return h;
   }).join('');
   const addRow = entry && entry.at < 0 ? entryHtml(entry) : '';

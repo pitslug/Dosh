@@ -63,7 +63,9 @@ export function EntryRow({ accountId, accountGroup, accounts, options: allOption
   const existing = transaction ? columnsOf(transaction) : null;
   const here = accounts.find((a) => a.id === accountId)?.group;
   const before = transaction?.transferAccountId ? accounts.find((a) => a.id === transaction.transferAccountId)?.group : undefined;
-  const heldByOtherLeg = !!transaction?.transferAccountId && otherLegHoldsCategory(here, before);
+  // Only while the server says the row has its category: a transfer brought in with none is flagged (needsCategory),
+  // and an empty box must not look answered or be saved as "keep it".
+  const heldByOtherLeg = !!transaction?.transferAccountId && !transaction.needsCategory && otherLegHoldsCategory(here, before);
   // On the loan or tracking side of a stored transfer the cash leg holds the category, so an empty box keeps it.
   const categoryPlaceholder = heldByOtherLeg && transfer?.carriesEffect ? 'Kept from the other side' : 'Category';
   const { data: payees } = useQuery({

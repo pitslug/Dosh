@@ -22,6 +22,8 @@ a { color: inherit; }
 small { color: var(--muted); font-size: 12.5px; }
 .neg { color: var(--over); }
 .num { text-align: right; white-space: nowrap; }
+/* a figure wider than its register column is cut short, never painted over the next cell; the row keeps the whole figure as a title */
+.reg td.num { overflow: hidden; text-overflow: ellipsis; }
 /* Read by screen readers, not shown. */
 .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
 
@@ -203,8 +205,8 @@ body.plan .runway tr.payrow td { background: var(--plan-bg); color: var(--plan);
   .reg thead th:nth-child(1), .reg thead th:nth-child(9) { width: 40px; }
   .reg thead th:nth-child(2) { width: 132px; }
   .reg thead th:nth-child(3) { width: 22%; }
-  .reg thead th:nth-child(6), .reg thead th:nth-child(7) { width: 96px; }
-  .reg thead th:nth-child(8) { width: 112px; }
+  .reg thead th:nth-child(6), .reg thead th:nth-child(7) { width: 112px; }
+  .reg thead th:nth-child(8) { width: 120px; }
   .reg table.no-run tr:not(.editing) td:nth-child(8), .reg table.no-run th:nth-child(8) { display: table-cell; width: 0; padding: 0; overflow: hidden; visibility: hidden; }
   .reg table.no-run thead th:nth-child(9) { width: 152px; }
 }

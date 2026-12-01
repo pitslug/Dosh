@@ -7,12 +7,18 @@ import { describe, expect, it } from 'vitest';
  * auto-layout table, which is how it went wrong before. jsdom has no layout, so the rules are checked from the files
  * on disk, in the client and the mock-up alike; the widths themselves were measured in a browser.
  */
+type Fs = { readFileSync(path: string, encoding: string): string; readdirSync(path: string): string[] };
 const read = async () => {
   // Node's types are not in the client's build, hence the casts.
   const nodeFs = 'node:fs';
-  const fs = (await import(/* @vite-ignore */ nodeFs)) as { readFileSync(path: string, encoding: string): string };
+  const fs = (await import(/* @vite-ignore */ nodeFs)) as Fs;
   const cwd = (globalThis as unknown as { process: { cwd(): string } }).process.cwd();
+  // Every class an input or select in the register's components carries, read from their source.
+  const dir = `${cwd}/src/pages/account`;
+  const source = fs.readdirSync(dir).filter((f) => f.endsWith('.tsx') && !f.includes('.test.')).map((f) => fs.readFileSync(`${dir}/${f}`, 'utf8')).join('\n');
+  const editorClasses = [...source.matchAll(/<(?:input|select|textarea)\b[^>]*?className="([^"]+)"/g)].flatMap((m) => (m[1] ?? '').split(/\s+/));
   return {
+    editorClasses,
     client: fs.readFileSync(`${cwd}/src/styles/tokens-and-layout.css`, 'utf8'),
     app: fs.readFileSync(`${cwd}/src/styles/app.css`, 'utf8'),
     mockup: fs.readFileSync(`${cwd}/../../mockups/assets/dosh.css`, 'utf8'),
@@ -49,15 +55,32 @@ describe('the register\'s columns', () => {
     expect(minWidth * payeeShare / 100).toBeGreaterThanOrEqual(200);
   });
 
-  it('never get a px or em width or min-width from an editor in an edit row', async () => {
-    const { client, app, mockup } = await read();
+  it('never get a fixed width or min-width from a rule that can reach an editor in a row', async () => {
+    // A rule can reach an editor when it names the register's inputs, selects or edit rows, names a bare input,
+    // select or textarea anywhere, or names a class the register's components put on an input or select (such as
+    // `catpick`). Checkboxes are not editors. Any length that is not a percentage counts as fixed.
+    const { client, app, mockup, editorClasses } = await read();
+    expect(editorClasses).toContain('catpick');
+    const classes = new RegExp(`\\.(?:${editorClasses.map((c) => c.replace(/[-]/g, '\\-')).join('|')})\\b`);
+    const reachesEditor = (selector: string) => !/checkbox/.test(selector) && (
+      (/\.reg\b/.test(selector) && /(tr\.editing|\binput\b|\bselect\b|\btextarea\b)/.test(selector))
+      || selector.split(',').some((part) => /^\s*(?:input|select|textarea)(?:\[[^\]]*\])*\s*$/.test(part))
+      || classes.test(selector));
     for (const [file, css] of [['tokens-and-layout.css', client], ['app.css', app], ['dosh.css', mockup]] as const) {
-      const editors = rules(css).filter(({ selector }) =>
-        /\.reg\b/.test(selector) && /(tr\.editing|\binput\b|\bselect\b)/.test(selector) && !/checkbox/.test(selector));
+      const editors = rules(css).filter(({ selector }) => reachesEditor(selector));
       expect(editors.length, file).toBeGreaterThan(0);
       for (const { selector, body } of editors) {
-        expect(body, `${file}: ${selector}`).not.toMatch(/(?:^|[;\s])(?:min-)?width:\s*[\d.]+(?:px|em|rem)/);
+        expect(body, `${file}: ${selector}`).not.toMatch(/(?:^|[;\s])(?:min-)?width:\s*[\d.]+(?:px|em|rem|ch|ex|vw|vh|vmin|vmax|cm|mm|in|pt|pc)\b/);
       }
+    }
+  });
+
+  it('cut a money figure short with an ellipsis rather than paint it over the next cell', async () => {
+    const { client, mockup } = await read();
+    for (const css of [client, mockup]) {
+      const rule = rules(css).find(({ selector }) => selector === '.reg td.num');
+      expect(rule?.body).toMatch(/overflow: hidden;/);
+      expect(rule?.body).toMatch(/text-overflow: ellipsis;/);
     }
   });
 });

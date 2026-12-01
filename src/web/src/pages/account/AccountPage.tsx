@@ -225,7 +225,7 @@ function Register({ account, accounts }: { account: Account; accounts: Account[]
                 <EntryRow key={t.id} accountId={account.id} accountGroup={account.group} accounts={accounts} options={options} actions={actions} transaction={t}
                   onDone={() => { setEditing(null); setCur(t.id); }} />
               ) : (
-                <RowWithUnlock key={t.id} unlocking={unlocking === t.id} onUnlock={() => void unlockAndEdit(t)} onKeep={() => setUnlocking(null)}>
+                <RowWithUnlock key={t.id} unlocking={unlocking === t.id} onUnlock={() => void unlockAndEdit(t)} onKeep={() => setUnlocking(null)} showNote={view.showNote}>
                   <TransactionRow t={t} current={cur === t.id} picked={picked.has(t.id)} accountName={accountName} categories={categories}
                     onRow={() => select(t.id)} onRowClick={() => rowClick(t)} onPick={(shift) => pick(t.id, shift)} onTick={() => actions.toggle(t)}
                     onCategory={(value, label) => actions.setCategory(t, value, label)} onEdit={() => edit(t)} />
@@ -242,8 +242,10 @@ function Register({ account, accounts }: { account: Account; accounts: Account[]
   );
 }
 
-function RowWithUnlock({ unlocking, onUnlock, onKeep, children }: { unlocking: boolean; onUnlock: () => void; onKeep: () => void; children: ReactNode }) {
-  return <>{children}{unlocking && <UnlockRow onUnlock={onUnlock} onKeep={onKeep} />}</>;
+function RowWithUnlock({ unlocking, onUnlock, onKeep, showNote, children }: {
+  unlocking: boolean; onUnlock: () => void; onKeep: () => void; showNote: boolean; children: ReactNode;
+}) {
+  return <>{children}{unlocking && <UnlockRow onUnlock={onUnlock} onKeep={onKeep} showNote={showNote} />}</>;
 }
 
 function TodoBanner({ toApprove, toCategorise, onlyTodo, onToggle }: { toApprove: number; toCategorise: number; onlyTodo: boolean; onToggle: () => void }) {
