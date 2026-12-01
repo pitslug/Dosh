@@ -29,11 +29,11 @@ public class PayeeManagementTests(TestHost host) : IClassFixture<TestHost>
     private static List<string> OtherNames(JsonElement payee) =>
         payee.GetProperty("otherNames").EnumerateArray().Select(n => n.Str("name")!).ToList();
 
-    private async Task<Dictionary<Guid, (int Revision, Guid? PayeeId, Guid? ScheduledItemId, DateOnly? ScheduledDate)>> RowsAsync(Guid account)
+    private async Task<Dictionary<Guid, (int Revision, Guid? PayeeId)>> RowsAsync(Guid account)
     {
-        var rows = new Dictionary<Guid, (int, Guid?, Guid?, DateOnly?)>();
+        var rows = new Dictionary<Guid, (int, Guid?)>();
         await host.WithDbAsync(async db => rows = await db.Set<Transaction>().Where(t => t.AccountId == account)
-            .ToDictionaryAsync(t => t.Id, t => (t.Revision, t.PayeeId, t.ScheduledItemId, t.ScheduledDate)));
+            .ToDictionaryAsync(t => t.Id, t => (t.Revision, t.PayeeId)));
         return rows;
     }
 

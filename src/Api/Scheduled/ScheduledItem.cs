@@ -1,7 +1,7 @@
-using Budgeting.Api.Data;
 using Budgeting.Api.Accounts;
+using Budgeting.Api.Data;
 using Budgeting.Api.Categories;
-using Budgeting.Api.Transactions;
+using Budgeting.Engine.Needs;
 using Budgeting.Engine.Scheduling;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Metadata.Builders;
@@ -14,9 +14,10 @@ public enum ScheduledKind { Bill, Pay }
 public enum SchedulePatternKind { EveryNWeeks, MonthlyOnDay, MonthlyLastDay, MonthlyNthWeekday, TwiceMonthly }
 
 /// <summary>
-/// A bill (money out of a category on a schedule) or a pay (income on a schedule). The schedule fields map one
-/// for one onto the engine's <see cref="Schedule"/>; fields the pattern does not use are null.
-/// Nothing dated before <see cref="StartDate"/> is ever expected or owed.
+/// A bill, which the owner sees as a need by a date (an amount a category needs by each date of a schedule), or a pay
+/// (an estimate of income on a schedule, for the cash projection only). Neither is ever linked to a transaction
+/// (docs/SPEC.md 4.15). The schedule fields map one for one onto the engine's <see cref="Schedule"/>; fields the pattern
+/// does not use are null. Nothing dated before <see cref="StartDate"/> is ever due or expected.
 /// </summary>
 public sealed class ScheduledItem : IBudgetOwned
 {
@@ -28,11 +29,11 @@ public sealed class ScheduledItem : IBudgetOwned
     /// <summary>The amount each time, never negative. Bills are money out and pays money in.</summary>
     public long AmountCents { get; set; }
 
-    /// <summary>The category a bill is paid from. Always null for a pay.</summary>
+    /// <summary>The category whose need a bill is. Always null for a pay.</summary>
     public Guid? CategoryId { get; set; }
 
-    /// <summary>The account the money usually moves on; its register shows the expected rows.</summary>
-    public Guid? AccountId { get; set; }
+    /// <summary>Top up (the default) or set aside, for a bill. A pay stores <see cref="NeedMode.TopUp"/> and ignores it.</summary>
+    public NeedMode Mode { get; set; } = NeedMode.TopUp;
 
     public DateOnly StartDate { get; set; }
     public bool IsActive { get; set; } = true;
@@ -65,12 +66,8 @@ public sealed class ScheduledItemConfiguration : IEntityTypeConfiguration<Schedu
         builder.Property(s => s.Nth).HasConversion<string>().HasMaxLength(20);
         builder.Property(s => s.Weekday).HasConversion<string>().HasMaxLength(20);
         builder.Property(s => s.WeekendRule).HasConversion<string>().HasMaxLength(30);
+        builder.Property(s => s.Mode).HasConversion<string>().HasMaxLength(20);
         builder.HasIndex(s => s.CategoryId);
         builder.HasOne<Category>().WithMany().HasForeignKey(s => s.CategoryId).OnDelete(DeleteBehavior.Restrict);
-        builder.HasOne<Account>().WithMany().HasForeignKey(s => s.AccountId).OnDelete(DeleteBehavior.Restrict);
-
-        // The occurrence a transaction settles (SPEC 3). Configured from this side so the transactions feature
-        // needs no reference to scheduled items.
-        builder.HasMany<Transaction>().WithOne().HasForeignKey(t => t.ScheduledItemId).OnDelete(DeleteBehavior.Restrict);
     }
 }

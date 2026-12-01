@@ -46,12 +46,6 @@ public sealed class Transaction : IBudgetOwned, IRevisioned
     public Guid? TransferPairId { get; set; }
     public Guid? SplitParentId { get; set; }
 
-    /// <summary>The bill or pay this row settles. Unused until scheduled items exist.</summary>
-    public Guid? ScheduledItemId { get; set; }
-
-    /// <summary>The occurrence of that bill or pay this row settles. Unused until scheduled items exist.</summary>
-    public DateOnly? ScheduledDate { get; set; }
-
     public DateTimeOffset CreatedAt { get; set; }
 
     /// <summary>

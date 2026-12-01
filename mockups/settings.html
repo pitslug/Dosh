@@ -109,7 +109,7 @@ function budgetCard(b) {
       <a class="btn ghost sm" href="budget-settings.html" data-budget-go="${id}" aria-label="Budget settings for ${esc(b.name)}">Budget settings</a>
       ${btn('b-delete', 'Delete…', 'ghost sm', id, `aria-label="Delete ${esc(b.name)}"`)}`;
   const del = e.deleting !== id ? '' : `<div class="panel"><h3>Delete ${esc(b.name)}</h3>
-      <div class="warnbox" role="note"><p><b>This cannot be undone.</b> Every account, transaction, category, bill and pay in ${esc(b.name)} is removed, reconciled and imported ones included. Nobody can use it afterwards.</p></div>
+      <div class="warnbox" role="note"><p><b>This cannot be undone.</b> Every account, transaction, category, need and pay in ${esc(b.name)} is removed, reconciled and imported ones included. Nobody can use it afterwards.</p></div>
       <form data-form="b-delete-ok" data-id="${id}">${fld('bdel-' + id, `Type <b>${esc(b.name)}</b> to confirm`, 'draft.bdel-' + id, 'autocomplete="off"')}
         <div class="btnrow" style="margin-top:0"><button class="btn danger sm" type="submit" ${d['bdel-' + id] ? '' : 'disabled'} data-bdel="${id}">Delete budget</button>${btn('b-delete-cancel', 'Cancel', 'ghost sm', id)}</div></form>
       ${proofHtml('bdel-' + id)}</div>`;

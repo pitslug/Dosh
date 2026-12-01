@@ -3,7 +3,7 @@ using Microsoft.Extensions.DependencyInjection.Extensions;
 namespace Budgeting.Api.Scheduled;
 
 /// <summary>
-/// "Today" for the budget, scheduled items and expected rows. Always read from the registered
+/// "Today" for the budget and scheduled items. Always read from the registered
 /// <see cref="TimeProvider"/> so tests can fix the date; the engine itself takes today as a parameter.
 /// </summary>
 public static class Clock

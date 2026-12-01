@@ -11,7 +11,8 @@ namespace Budgeting.Api.Tests.Import;
 /// <summary>
 /// An import's apply writes exactly what it wrote before change detection inside the import became manual (SPEC 4.11,
 /// "Cost"). The expected text in <c>Expected/import-apply-equivalence.txt</c> was recorded by running this test on the
-/// code before that change (commit "Import apply: tests first"), with IMPORT_EQUIVALENCE_RECORD=1; it holds every
+/// code before that change (commit "Import apply equivalence: expectation recorded on the unchanged apply"), with
+/// IMPORT_EQUIVALENCE_RECORD=1; it holds every
 /// stored row's fields and revision, every report, and its counts, for a first import of a few hundred invented rows and
 /// a re-run with changes on both sides. Record again only for a change that is meant to change what an import writes.
 /// </summary>

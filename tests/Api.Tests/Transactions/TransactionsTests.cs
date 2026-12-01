@@ -53,7 +53,30 @@ public class TransactionsTests(TestHost host) : IClassFixture<TestHost>
         var account2 = await _api.Account(account);
         Assert.Equal(account2.Cents("clearedBalanceCents"), rows[2].Cents("runningBalanceCents"));
         Assert.Equal(account2.Cents("balanceCents"), rows[0].Cents("runningBalanceCents"));
-        Assert.Empty((await _api.Get($"/api/accounts/{account}/transactions")).GetProperty("expected").EnumerateArray());
+        // Only real transactions: no expected rows, and no row carries a link to a need by a date or a pay (docs/SPEC.md 4.15).
+        var list = await _api.Get($"/api/accounts/{account}/transactions");
+        Assert.Equal(["transactions"], list.EnumerateObject().Select(p => p.Name));
+        Assert.All(rows, r => Assert.DoesNotContain(r.EnumerateObject(), p => p.Name is "scheduledItemId" or "scheduledDate" or "expectedAmountCents"));
+    }
+
+    [Fact]
+    public async Task A_body_carrying_a_scheduled_item_or_date_has_them_ignored_and_changes_nothing()
+    {
+        var account = await _api.CreateAccount("Ignored Link Cash", openingCents: 100000, asAt: "2026-11-01");
+        var spending = await _api.Spending();
+        var created = await _api.CreateTransaction(new
+        {
+            accountId = account, date = "2026-11-05", amountCents = -2500, categoryId = spending, scheduledItemId = Guid.NewGuid(), scheduledDate = "2026-11-05",
+        });
+        var before = (await _api.Transactions(account)).GetRawText();
+        var revision = 0;
+        await host.WithDbAsync(async db => revision = (await db.Set<Transaction>().SingleAsync(t => t.Id == created.Id())).Revision);
+
+        var patched = await _api.Ok(_api.Patch($"/api/transactions/{created.Id()}", new { scheduledItemId = Guid.NewGuid(), scheduledDate = "2026-11-20" }));
+
+        Assert.False(patched.TryGetProperty("scheduledItemId", out _));
+        Assert.Equal(before, (await _api.Transactions(account)).GetRawText());
+        await host.WithDbAsync(async db => Assert.Equal(revision, (await db.Set<Transaction>().SingleAsync(t => t.Id == created.Id())).Revision));
     }
 
     [Fact]

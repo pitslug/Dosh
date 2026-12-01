@@ -1,6 +1,6 @@
 // The words the budget page puts beside the figures.
-import type { Account, BudgetCategory, Cents, IsoMonth, NeedMode, ScheduledItem, Weekday } from '../api/types';
-import { countWeekday, dayText, longDate, monthName, parseIso, weekdayPlural } from '../dates';
+import type { Account, BudgetBill, BudgetCategory, Cents, IsoMonth, NeedMode, ScheduledItem, Weekday } from '../api/types';
+import { countWeekday, dayMonth, monthName, parseIso, weekdayPlural } from '../dates';
 import { formatMoney } from '../money';
 import { aboutDollars, scheduleText, splitRepayment } from './logic';
 
@@ -25,11 +25,25 @@ export function cadenceText(c: BudgetCategory, ctx: TextContext): string {
   if (need.kind === 'weekly') return `${formatMoney(need.amountCents, true)} a week`;
   if (need.kind === 'monthly') return `${formatMoney(need.amountCents, true)} a month`;
   const bill = billOf(c, ctx);
-  return bill ? `${formatMoney(need.amountCents)} ${scheduleText(bill)}` : `${formatMoney(need.amountCents)} bill`;
+  return bill ? `${formatMoney(need.amountCents)} ${scheduleText(bill)}` : `${formatMoney(need.amountCents)} by a date`;
 }
 
-/** "Due Mon 22 Dec", or nothing. */
-export const dueText = (c: BudgetCategory): string => (c.dueDate ? `Due ${dayText(c.dueDate)}` : '');
+/** "Due 19 January": the viewed month's due date from the server (SPEC 4.15), or nothing. */
+export const dueText = (c: BudgetCategory): string => (c.bill?.dueDate ? `Due ${dayMonth(c.bill.dueDate)}` : '');
+
+/**
+ * The explain panel's sentence for a need by a date, built only from the server's fields (SPEC 4.15): "$280.00 of $420.00
+ * assigned towards 19 January; 2 months left, this one included." No arithmetic here.
+ */
+export function assignedText(bill: BudgetBill, month: IsoMonth): string {
+  if (!bill.nextDue) return 'Not active.';
+  if (bill.dueDate === null || bill.assignedCents === null || bill.targetCents === null || bill.monthsLeft === null || bill.dueCount === null) {
+    return `Nothing is asked for in ${monthName(month)}: its first cycle has not begun.`;
+  }
+  const towards = bill.dueCount > 1 ? `${bill.dueCount} dates in ${monthName(bill.dueDate.slice(0, 7))}` : dayMonth(bill.dueDate);
+  const left = bill.monthsLeft === 1 ? '1 month' : `${bill.monthsLeft} months`;
+  return `${formatMoney(bill.assignedCents)} of ${formatMoney(bill.targetCents)} assigned towards ${towards}; ${left} left, this one included.`;
+}
 
 function nextMonth(month: IsoMonth): { first: Date; after: Date; name: string } {
   const first = parseIso(month + '-01');
@@ -89,13 +103,5 @@ export function whyText(c: BudgetCategory, ctx: TextContext, monthNeededCents: C
   }
   if (need.kind === 'monthly') return `${formatMoney(need.amountCents, true)} every month. ` + modeText(need.mode, need.amountCents, monthNeededCents);
 
-  const bill = billOf(c, ctx);
-  const amount = need.amountCents;
-  const due = c.bill?.nextDue ?? c.dueDate;
-  const everyN = !bill || bill.schedule.pattern === 'everyNWeeks' || bill.schedule.pattern === 'twiceMonthly' ? 0 : bill.schedule.everyN ?? 1;
-  if (everyN > 1 && due) {
-    return `${formatMoney(amount)} is due ${longDate(due)}. ${formatMoney(Math.max(0, c.figures.availableCents))} is already set aside, so ${formatMoney(monthNeededCents)} a month gets it there on time.`;
-  }
-  if (due && due.slice(0, 7) < ctx.month) return `${formatMoney(amount)} was due ${longDate(due)} and has not been paid, so ${month} needs ${formatMoney(monthNeededCents)}.`;
-  return `${formatMoney(monthNeededCents)} of ${formatMoney(amount)} payments ${monthNeededCents === amount ? 'falls' : 'is still needed'} in ${month}.`;
+  return c.bill ? assignedText(c.bill, ctx.month) : 'Not active.';
 }

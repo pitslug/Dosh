@@ -16,7 +16,7 @@ namespace Budgeting.Api.Transactions;
 /// <see cref="RemoveImportedAsync"/>) do not save: the importer composes them into its own transaction. Nor does
 /// <see cref="MovePayeeAsync"/>, which a payee merge saves with the rest of the merge.
 /// </summary>
-public sealed class TransactionWriter(AppDbContext db, PayeeDirectory payees, OccurrenceMatcher matcher, UndoJournal journal)
+public sealed class TransactionWriter(AppDbContext db, PayeeDirectory payees, UndoJournal journal)
 {
     /// <summary>What a transaction should look like once the request is applied, before it is checked.</summary>
     private sealed class Draft
@@ -71,8 +71,6 @@ public sealed class TransactionWriter(AppDbContext db, PayeeDirectory payees, Oc
         var row = new Transaction { CreatedAt = Timestamps.ToMicroseconds(DateTimeOffset.UtcNow) };
         db.Add(row);
         await ApplyAsync(row, pair: null, children: [], draft, checkedDraft, replaceSplits: true, rememberCategory: true);
-        await matcher.MatchAsync(row, isSplit: draft.Splits is not null);
-        await MatchOtherLegAsync(row, dateChanged: true);
         await SaveRecordedAsync();
         return row.Id;
     }
@@ -149,54 +147,8 @@ public sealed class TransactionWriter(AppDbContext db, PayeeDirectory payees, Oc
         // payee changed is judged on the payee the name resolves to, so typing another name of the same payee is no change.
         var rememberCategory = draft.CategoryId != originalCategoryId;
         var checkedDraft = await CheckAsync(draft, row, ShapeMode.HandEdit);
-        var dateChanged = draft.Date != row.Date;
         await ApplyAsync(row, pair, children, draft, checkedDraft, replaceSplits: patch.Has("splits"), rememberCategory,
             rememberOnPayeeChange: true);
-        await LinkScheduledAsync(row, patch, isSplit: draft.Splits is not null, dateChanged);
-    }
-
-    /// <summary>Fields whose change can change which bill or pay occurrence the row settles.</summary>
-    private static readonly string[] MatchingFields =
-        ["accountId", "date", "amountCents", "payeeName", "categoryId", "isIncome", "transferAccountId", "splits"];
-
-    /// <summary>
-    /// An explicit <c>scheduledItemId</c> / <c>scheduledDate</c> sets or (with a null item) clears the link;
-    /// otherwise a change to a matching field keeps a link that still fits or matches again.
-    /// </summary>
-    private async Task LinkScheduledAsync(Transaction row, PatchBody<PatchTransactionInput> patch, bool isSplit, bool dateChanged)
-    {
-        var input = patch.Value;
-        if (patch.Has("scheduledItemId") || patch.Has("scheduledDate"))
-        {
-            var itemId = patch.Has("scheduledItemId") ? input.ScheduledItemId : row.ScheduledItemId;
-            if (itemId is not Guid id)
-            {
-                row.ScheduledItemId = null;
-                row.ScheduledDate = null;
-                return;
-            }
-            var date = patch.Has("scheduledDate") ? input.ScheduledDate : patch.Has("scheduledItemId") ? null : row.ScheduledDate;
-            await matcher.LinkAsync(row, id, date ?? throw ApiProblem.BadInput("scheduledDate is required with scheduledItemId: the occurrence this settles."), isSplit);
-        }
-        else if (MatchingFields.Any(patch.Has))
-        {
-            await matcher.MatchAsync(row, isSplit, dateChanged);
-            await MatchOtherLegAsync(row, dateChanged);
-        }
-    }
-
-    /// <summary>
-    /// A transfer's category sits on its cash leg, which may be the other leg of the row being written (a loan
-    /// repayment entered from the loan's side). That leg is matched too, so the repayment settles the loan's bill
-    /// whichever side it was entered from. A reconciled leg is left as it is.
-    /// </summary>
-    private async Task MatchOtherLegAsync(Transaction row, bool dateChanged)
-    {
-        if (row.TransferPairId is not Guid pairId) return;
-        var other = db.Set<Transaction>().Local.FirstOrDefault(t =>
-            t.TransferPairId == pairId && !ReferenceEquals(t, row) && db.Entry(t).State != EntityState.Deleted);
-        if (other is null || other.State == TransactionState.Reconciled) return;
-        await matcher.MatchAsync(other, isSplit: false, dateChanged);
     }
 
     public async Task DeleteAsync(Guid id)
@@ -270,7 +222,6 @@ public sealed class TransactionWriter(AppDbContext db, PayeeDirectory payees, Oc
                     row.CategoryId = category.Id;
                     row.IsIncome = false;
                     await RememberCategoryAsync(row.PayeeId, category.Id);
-                    await matcher.MatchAsync(row, dateChanged: false);
                     changed++;
                     break;
 
@@ -313,8 +264,7 @@ public sealed class TransactionWriter(AppDbContext db, PayeeDirectory payees, Oc
     /// otherwise it is unlinked and written as that plain row.</item>
     /// </list>
     /// Both legs pass <see cref="TransactionShape.Check"/> in <see cref="ShapeMode.Import"/>, a reconciled other leg is
-    /// never changed, the payee's last category is neither applied nor changed, and both legs are matched to bills and
-    /// pays before the caller's save.
+    /// never changed, and the payee's last category is neither applied nor changed.
     /// <para>
     /// Refusals: every rule (both legs' shapes, the starting-balance and balancing-row limits, a reconciled row or leg,
     /// a side deleted here or already in another transfer, a former leg's new shape, field lengths) is checked before
@@ -346,7 +296,6 @@ public sealed class TransactionWriter(AppDbContext db, PayeeDirectory payees, Oc
             throw ApiProblem.Conflict("Its payee was merged or deleted here after the import was worked out. Try again.");
 
         // Nothing above changes the unit of work; everything below does, and nothing below refuses.
-        var dateChanged = row is null || row.Date != draft.Date;
         if (row is null)
         {
             row = new Transaction { ImportId = fields.ImportId, IsStartingBalance = fields.IsStartingBalance, CreatedAt = Timestamps.ToMicroseconds(createdAt ?? DateTimeOffset.UtcNow) };
@@ -354,8 +303,6 @@ public sealed class TransactionWriter(AppDbContext db, PayeeDirectory payees, Oc
         }
         await ApplyAsync(row, pair, children, draft, checkedDraft, replaceSplits: !SameLines(children, draft.Splits), rememberCategory: false,
             new ImportApply(fields, formerOtherSide, foundLeg));
-        await matcher.MatchAsync(row, isSplit: draft.Splits is not null, dateChanged);
-        await MatchOtherLegAsync(row, dateChanged);
         return row;
     }
 
@@ -753,8 +700,7 @@ public sealed class TransactionWriter(AppDbContext db, PayeeDirectory payees, Oc
     /// <summary>
     /// Points every transaction and split line of one payee at another (a merge, SPEC 4.12). Sets <c>PayeeId</c> and nothing
     /// else, as tracked updates, so each moved row's revision rises as for any change; reconciled rows move too, since which
-    /// payee a row points at affects no balance or budget figure. Bill and pay links stay exactly as they are: this is the
-    /// stated exception to calling <see cref="OccurrenceMatcher.MatchAsync"/> when a payee changes. A row that was untouched
+    /// payee a row points at affects no balance or budget figure. A row that was untouched
     /// by the import's measure before the move has its <see cref="Transaction.ImportHash"/> written again after it, so a merge
     /// is not an edit. Changes the unit of work only; the caller saves once.
     /// </summary>

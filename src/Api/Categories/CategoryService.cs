@@ -8,14 +8,14 @@ using Microsoft.EntityFrameworkCore;
 namespace Budgeting.Api.Categories;
 
 /// <summary>
-/// A category's need. <see cref="Mode"/> is top up or set aside for a weekly or monthly need and null for a bill;
-/// for a bill, <see cref="ScheduledItemId"/> is the bill and the amount is each occurrence's.
+/// A category's need. <see cref="Mode"/> is top up or set aside for every kind (a need by a date's is its scheduled
+/// item's); for a need by a date (<c>bill</c>), <see cref="ScheduledItemId"/> names it and the amount is each occurrence's.
 /// </summary>
 public sealed record NeedView(NeedKind Kind, long AmountCents, NeedMode? Mode, Guid? ScheduledItemId)
 {
     public static NeedView From(Need need) => new(need.Kind, need.AmountCents, need.Mode, null);
 
-    public static NeedView ForBill(long amountCents, Guid scheduledItemId) => new(NeedKind.Bill, amountCents, null, scheduledItemId);
+    public static NeedView ForBill(long amountCents, NeedMode mode, Guid scheduledItemId) => new(NeedKind.Bill, amountCents, mode, scheduledItemId);
 }
 
 public sealed record CategoryNode(
@@ -128,7 +128,7 @@ public sealed class CategoryService(AppDbContext db)
         if (await CategoryRules.HasAllocationsAsync(db, id))
             throw ApiProblem.Conflict($"{category.Name} has money allocated in the budget, so it cannot be deleted.");
         if (await ScheduledRules.HasBillAsync(db, id))
-            throw ApiProblem.Conflict($"{category.Name} has a bill. Delete the bill or move it to another category first.");
+            throw ApiProblem.Conflict($"{category.Name} has a need by a date. Delete it or move it to another category first.");
 
         foreach (var payee in await db.Set<Payee>().Where(p => p.LastCategoryId == id).ToListAsync()) payee.LastCategoryId = null;
         var need = await db.Set<Need>().FirstOrDefaultAsync(n => n.CategoryId == id);
@@ -150,9 +150,9 @@ public sealed class CategoryService(AppDbContext db)
         }
 
         var kind = input.Kind ?? throw ApiProblem.BadInput("kind is required: weekly or monthly.");
-        if (kind == NeedKind.Bill) throw ApiProblem.BadInput("A bill need comes from a scheduled bill. Add one under scheduled items.");
+        if (kind == NeedKind.Bill) throw ApiProblem.BadInput("A need by a date is set up under scheduled items, not here.");
         if (await ScheduledRules.HasBillAsync(db, id))
-            throw ApiProblem.Conflict($"{category.Name} has a bill, which is its need. A category has one need.");
+            throw ApiProblem.Conflict($"{category.Name} has a need by a date, which is its need. A category has one need.");
         var amount = input.AmountCents ?? throw ApiProblem.BadInput("amountCents is required.");
         if (amount < 0) throw ApiProblem.BadInput("A Needed amount cannot be negative.");
         // A loan's repayment can carry a need (and so a priority); a card's payment category fills itself from spending.
@@ -212,7 +212,7 @@ public sealed class CategoryService(AppDbContext db)
         return new CategoryView(c.Id, c.BudgetId, c.GroupId, c.ParentId, c.Name, c.Kind, c.SortOrder, c.IsHidden, c.Priority, need);
     }
 
-    /// <summary>Each category's need: its Need row or its bill (at most one of the two). All categories when the id is null.</summary>
+    /// <summary>Each category's need: its Need row or its need by a date (at most one of the two). All categories when the id is null.</summary>
     private async Task<Dictionary<Guid, NeedView>> NeedsAsync(Guid? categoryId)
     {
         var needs = await db.Set<Need>().Where(n => categoryId == null || n.CategoryId == categoryId)
@@ -220,7 +220,7 @@ public sealed class CategoryService(AppDbContext db)
         var bills = await db.Set<ScheduledItem>()
             .Where(s => s.Kind == ScheduledKind.Bill && s.CategoryId != null && (categoryId == null || s.CategoryId == categoryId))
             .ToListAsync();
-        foreach (var bill in bills) needs.TryAdd(bill.CategoryId!.Value, NeedView.ForBill(bill.AmountCents, bill.Id));
+        foreach (var bill in bills) needs.TryAdd(bill.CategoryId!.Value, NeedView.ForBill(bill.AmountCents, bill.Mode, bill.Id));
         return needs;
     }
 

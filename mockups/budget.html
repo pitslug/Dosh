@@ -113,8 +113,8 @@ function why(it) {
   if (it.children) return `Adds up its ${it.children.length} line items. Money is allocated to the line items, not here.`;
   if (it.note) return it.note;
   if (it.kind === 'weekly') return `${fmt(it.perWeek, true)} a week × ${WEEKS_IN_MONTH} Fridays in December = ${fmt(it.perWeek * WEEKS_IN_MONTH, true)}. January has 5 Fridays, so it will need ${fmt(it.perWeek * 5, true)}.`;
-  if (it.kind === 'bill' && it.everyMonths > 1) return `${fmt(it.amount)} is due ${day(iso(it.due), { day: 'numeric', month: 'long', year: 'numeric' })}. ${fmt(it.available)} is already set aside, so ${fmt(it.need)} a month gets it there on time.`;
-  if (it.kind === 'bill') return `One payment of ${fmt(it.amount)} falls in December.`;
+  /* A need by a date: what has been assigned towards it this cycle, never what is left after spending. The figures come from the server. */
+  if (it.kind === 'bill') return `${fmt(it.assigned)} of ${fmt(it.amount)} assigned towards ${day(iso(it.due), { day: 'numeric', month: 'long' })}; ${it.monthsLeft === 1 ? '1 month' : it.monthsLeft + ' months'} left, this one included.`;
   return `A flat ${fmt(it.perMonth, true)} every month.`;
 }
 const canAlloc = it => !it.children && !(it.kind === 'system' && !it.perMonth);
@@ -263,7 +263,7 @@ function viewB() {
   const body = GROUPS.map(g => `<tr class="group"><td colspan="${ps.length + 2}">${groupTwist(g)}${esc(g.name)}</td></tr>` + (groupShut(g.id) ? '' : g.items.map(i => rowB(i, ps)).join(''))).join('');
   const legend = state.mode === 'now'
     ? `<span><i style="background:var(--now-bg)"></i>Money is there</span><span><i style="background:repeating-linear-gradient(135deg,#fff 0 5px,#c9d2d0 5px 6px)"></i>Not funded yet</span>
-       <span><i style="outline:2px solid var(--ink);outline-offset:-2px"></i>Bill falls here</span><span><i style="outline:2px solid var(--over);outline-offset:-2px"></i>Bill not covered</span>
+       <span><i style="outline:2px solid var(--ink);outline-offset:-2px"></i>Falls due here</span><span><i style="outline:2px solid var(--over);outline-offset:-2px"></i>Due, not covered</span>
        <span><i style="width:3px;background:var(--over)"></i>Funded-ahead line, ${day(edge)}</span>`
     : `<span><i style="background:var(--plan-bg)"></i>Every column is the same averaged amount. Switch to Now to see when money is really needed.</span>`;
   return `<div class="inner"><section class="pane runway"><table><thead><tr><th>Category</th><th class="num">${LABELS.available}</th>${head}</tr></thead>
@@ -274,10 +274,11 @@ function viewB() {
 function coming() {
   const ev = [];
   PAYS.forEach(p => p.dates.forEach(d => ev.push({ d: iso(d), t: 'Pay, ' + p.who, a: p.amount, k: 'in' })));
-  allItems().flatMap(leaves).forEach(l => dues(l).forEach(d => ev.push({ d, t: l.name, a: -(l.amount || l.perMonth), k: 'out' })));
   const end = addDays(TODAY, 21);
+  /* A need's entry is covered while what has been assigned towards it reaches this date's amount, its dates taken in order. */
+  allItems().flatMap(leaves).forEach(l => { let sum = 0; dues(l).filter(d => d >= TODAY && d < end).forEach(d => { sum += l.amount || l.perMonth; ev.push({ d, t: l.name, a: -(l.amount || l.perMonth), k: 'out', covered: sum <= Math.max(0, l.available) }); }); });
   return `<div class="coming" aria-label="Coming up in the next three weeks">${ev.filter(e => e.d >= TODAY && e.d < end).sort((a, b) => a.d - b.d).map(e =>
-    `<div class="${e.k}"><small>${day(e.d)}</small><b>${esc(e.t)}</b>${e.a > 0 ? '+' : ''}${fmt(e.a, true)}</div>`).join('')}</div>`;
+    `<div class="${e.k}"><small>${day(e.d)}</small><b>${esc(e.t)}</b>${e.a > 0 ? '+' : ''}${fmt(e.a, true)}${e.covered ? '<span class="covered">Covered</span>' : ''}</div>`).join('')}</div>`;
 }
 function tile(it) {
   const f = figures(it), st = status(it), pct = f.monthNeed ? Math.min(100, Math.round(f.monthAllocated / f.monthNeed * 100)) : 100;

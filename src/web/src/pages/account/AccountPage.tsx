@@ -9,15 +9,15 @@ import { L, UNDO_TEXT } from '../../labels';
 import { registerUndoPage } from '../../register/undo';
 import { useUndoControls } from '../../shell/useUndoControls';
 import { entryOptions } from '../../register/entry';
-import { expectedId, isTodo, matchesSearch, projectExpected, rangeBetween } from '../../register/logic';
-import { keys, useAccounts, useCategories, useRegister, useScheduledItems } from '../../queries';
+import { isTodo, matchesSearch, rangeBetween } from '../../register/logic';
+import { keys, useAccounts, useCategories, useRegister } from '../../queries';
 import { accountPath } from '../../budgets/paths';
 import { useBudgetId } from '../../budgets/scope';
 import { AccountHeader } from './AccountHeader';
 import { EntryRow } from './EntryRow';
 import { categoryOptions } from './categoryOptions';
 import { ReconcilePanel, type ReconcileStep } from './ReconcilePanel';
-import { ExpectedRowView, KeysLegend, TransactionRow, UnlockRow } from './RegisterRows';
+import { KeysLegend, TransactionRow, UnlockRow } from './RegisterRows';
 import { SelectionBar } from './SelectionBar';
 import { TrackingAccount } from './TrackingAccount';
 import { useRegisterActions } from './useRegisterActions';
@@ -74,7 +74,6 @@ function Register({ account, accounts }: { account: Account; accounts: Account[]
     [view.range, view.from, view.to, view.showRec]);
   const register = useRegister(budgetId, account.id, query);
   const { data: categoryGroups = [] } = useCategories(budgetId);
-  const { data: scheduledItems = [] } = useScheduledItems(budgetId);
   const accountName = (id: string) => accounts.find((a) => a.id === id)?.name;
   const actions = useRegisterActions(budgetId, account.id, accountName);
 
@@ -93,15 +92,10 @@ function Register({ account, accounts }: { account: Account; accounts: Account[]
 
   const categories = useMemo(() => categoryOptions(categoryGroups), [categoryGroups]);
   const options = useMemo(() => entryOptions(categories, accounts, account.id), [categories, accounts, account.id]);
-  const categoryName = (id: string | null) => (id ? categories.find((c) => c.value === id)?.label ?? '' : '');
-  const itemName = (id: string) => scheduledItems.find((s) => s.id === id)?.name;
 
   const all = register.data?.transactions ?? [];
-  const inRange = (date: string) => (!query.from || date >= query.from) && (!query.to || date <= query.to);
-  const expected = onlyTodo ? [] : projectExpected(register.data?.expected ?? [], account.balanceCents)
-    .filter((e) => inRange(e.date) && (!search || `${e.name} ${categoryName(e.categoryId)}`.toLowerCase().includes(search.toLowerCase())));
   const rows = all.filter((t) => (!onlyTodo || isTodo(t)) && matchesSearch(t, search, accountName));
-  const order = [...expected.map(expectedId), ...rows.map((t) => t.id)];
+  const order = rows.map((t) => t.id);
   // Only rows the user can see are acted on: a selection never reaches rows hidden by the search or filter.
   const pickedRows = rows.filter((t) => picked.has(t.id));
   const allPicked = rows.length > 0 && rows.every((t) => picked.has(t.id));
@@ -217,16 +211,12 @@ function Register({ account, accounts }: { account: Account; accounts: Account[]
                 <EntryRow accountId={account.id} options={options} actions={actions}
                   onDone={(created) => { setAdding(false); if (created) setCur(created.id); }} />
               )}
-              {expected.map((e) => (
-                <ExpectedRowView key={expectedId(e)} e={e} current={cur === expectedId(e)} categoryName={categoryName(e.categoryId)}
-                  onFocusRow={() => setCur(expectedId(e))} />
-              ))}
               {rows.map((t) => editing === t.id ? (
                 <EntryRow key={t.id} accountId={account.id} options={options} actions={actions} transaction={t}
                   onDone={() => { setEditing(null); setCur(t.id); }} />
               ) : (
                 <RowWithUnlock key={t.id} unlocking={unlocking === t.id} onUnlock={() => void unlockAndEdit(t)} onKeep={() => setUnlocking(null)}>
-                  <TransactionRow t={t} current={cur === t.id} picked={picked.has(t.id)} accountName={accountName} itemName={itemName} categories={categories}
+                  <TransactionRow t={t} current={cur === t.id} picked={picked.has(t.id)} accountName={accountName} categories={categories}
                     onRow={() => setCur(t.id)} onPick={(shift) => pick(t.id, shift)} onTick={() => actions.toggle(t)}
                     onCategory={(value, label) => actions.setCategory(t, value, label)} onEdit={() => edit(t)} />
                 </RowWithUnlock>

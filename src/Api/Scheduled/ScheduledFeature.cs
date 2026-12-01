@@ -9,8 +9,6 @@ public sealed class ScheduledFeature : IFeature
     {
         services.AddDefaultClock();
         services.AddScoped<ScheduledItemService>();
-        services.AddScoped<OccurrenceMatcher>();
-        services.AddScoped<ExpectedOccurrences>();
     }
 
     public void MapEndpoints(IEndpointRouteBuilder api)

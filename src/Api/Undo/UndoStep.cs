@@ -14,10 +14,11 @@ public enum UndoKind { Register, Allocation }
 public sealed class UndoStep : IBudgetOwned
 {
     /// <summary>
-    /// The format the code writes. A migration that adds a stored column to <c>Transaction</c> or <c>Allocation</c> raises
-    /// it or deletes every step; a step of another format answers <c>undo_step_gone</c>.
+    /// The format the code writes. A migration that adds or drops a stored column on <c>Transaction</c> or <c>Allocation</c>
+    /// raises it or deletes every step; a step of another format answers <c>undo_step_gone</c>. 2 since the links to bills
+    /// and pays were dropped (docs/SPEC.md 4.15).
     /// </summary>
-    public const int CurrentFormat = 1;
+    public const int CurrentFormat = 2;
 
     public Guid Id { get; set; } = Guid.NewGuid();
     public Guid BudgetId { get; set; }

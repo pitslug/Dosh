@@ -1,11 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { categoryText, isTodo, matchesSearch, orderRegister, payeeText, projectExpected, rangeBetween, tickCheck } from './logic';
+import { categoryText, isTodo, matchesSearch, orderRegister, payeeText, rangeBetween, tickCheck } from './logic';
 import type { Transaction } from '../api/types';
 
 const tx = (over: Partial<Transaction>): Transaction => ({
   id: 'x', budgetId: 'b1', accountId: 'a', date: '2026-12-01', amountCents: -100, payeeId: null, payeeName: 'Shop', categoryId: 'groceries', categoryName: 'Groceries',
   memo: '', state: 'uncleared', needsApproval: false, needsAttention: false, needsCategory: false, isIncome: false, isStartingBalance: false, transferAccountId: null, splits: [], runningBalanceCents: 0,
-  scheduledItemId: null, scheduledDate: null, expectedAmountCents: null, undoStepId: null, ...over,
+  undoStepId: null, ...over,
 });
 const names = (id: string) => ({ bills: 'Bills account' }[id]);
 
@@ -49,16 +49,6 @@ describe('orderRegister', () => {
   it('keeps entry order for rows on the same day', () => {
     const same = orderRegister([tx({ id: 'a', state: 'cleared' }), tx({ id: 'b', state: 'cleared' })]);
     expect(same.map((t) => t.id)).toEqual(['b', 'a']);
-  });
-});
-
-describe('projectExpected', () => {
-  it('continues the running total from the balance, oldest expected first, shown newest first', () => {
-    const rows = projectExpected([
-      { scheduledItemId: 'i', date: '2026-12-18', name: 'Internet', amountCents: -8900, categoryId: 'internet', kind: 'bill' },
-      { scheduledItemId: 's', date: '2026-12-14', name: 'Streaming', amountCents: -2299, categoryId: 'streaming', kind: 'bill' },
-    ], 100000);
-    expect(rows.map((r) => [r.name, r.runningCents])).toEqual([['Internet', 88801], ['Streaming', 97701]]);
   });
 });
 
