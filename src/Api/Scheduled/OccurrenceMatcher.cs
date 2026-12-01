@@ -7,8 +7,12 @@ using Microsoft.EntityFrameworkCore;
 
 namespace Budgeting.Api.Scheduled;
 
-/// <summary>An item's schedule and start date as they were before an edit, which a re-fit maps old links from.</summary>
-public readonly record struct ItemBefore(Schedule Schedule, DateOnly StartDate)
+/// <summary>
+/// An item's schedule and start date as they were before an edit, which a re-fit maps old links from.
+/// <see cref="StartFollows"/> is true when a pure move carried the start date with the schedule
+/// (<see cref="OccurrenceMatcher.StartAfterPureMove"/>): links on or after the old start are then paired, not history.
+/// </summary>
+public readonly record struct ItemBefore(Schedule Schedule, DateOnly StartDate, bool StartFollows = false)
 {
     /// <summary>Captures the item as it stands now; call before the edit is applied.</summary>
     public static ItemBefore Of(ScheduledItem item) => new(ScheduleMapping.ToEngine(item), item.StartDate);
@@ -31,7 +35,7 @@ public readonly record struct ItemBefore(Schedule Schedule, DateOnly StartDate)
 /// </list>
 /// Splits are never matched, and neither is a transfer that carries no category.
 /// </summary>
-public sealed class OccurrenceMatcher(AppDbContext db)
+public sealed class OccurrenceMatcher(AppDbContext db, TimeProvider clock)
 {
     /// <summary>Payees whose stored names this unit of work has already loaded; later changes are seen through the tracker.</summary>
     private readonly HashSet<Guid> _namesLoaded = [];
@@ -148,6 +152,9 @@ public sealed class OccurrenceMatcher(AppDbContext db)
             .Distinct()
             .ToList();
         var schedule = ScheduleMapping.ToEngine(item);
+        // A link before this is history. When a pure move carried the start date, links from the old start on are paired
+        // with new occurrences, so only those before both starts are history.
+        var historyBefore = before.StartFollows && before.StartDate < item.StartDate ? before.StartDate : item.StartDate;
 
         // 1 and 2: decide every row before changing any, so a refusal leaves the unit of work as it was.
         var released = new List<(Transaction Row, DateOnly OldDate, AccountGroup Group)>();
@@ -158,11 +165,11 @@ public sealed class OccurrenceMatcher(AppDbContext db)
             var fits = Fits(row, item, group);
             var stays = fits && ScheduledRules.IsOccurrence(item, old)
                 && !(unpaidFrom is { } u && row.Date < u && old >= u);
-            var history = fits && old < item.StartDate && schedule.Occurrences(old, old).Any();
+            var history = fits && old < historyBefore && schedule.Occurrences(old, old).Any();
             if (stays || history) continue;
             if (row.State == TransactionState.Reconciled)
             {
-                if (old < item.StartDate) continue;
+                if (old < historyBefore) continue;
                 throw ApiProblem.Conflict($"This change would unlink a reconciled transaction dated {row.Date:yyyy-MM-dd} from {item.Name}. Unlock it first.");
             }
             released.Add((row, old, group));
@@ -175,11 +182,13 @@ public sealed class OccurrenceMatcher(AppDbContext db)
             row.ScheduledDate = null;
         }
 
-        // 4. Match in date then id order; each match sees the links set before it.
+        // 4. Match in date then id order; each match sees the links set before it. The mapping from old to new
+        // occurrences is decided once for the whole edit.
+        var map = MapperFor(before, item);
         foreach (var (row, old, group) in released.OrderBy(r => r.Row.Date).ThenBy(r => r.Row.Id))
         {
             if (unpaidFrom is { } u && row.Date < u) continue;
-            if (await OwnItemOccurrenceAsync(row, item, before, group, old) is { } own)
+            if (await OwnItemOccurrenceAsync(row, item, before, map, group, old) is { } own)
             {
                 row.ScheduledItemId = item.Id;
                 row.ScheduledDate = own;
@@ -196,7 +205,7 @@ public sealed class OccurrenceMatcher(AppDbContext db)
         foreach (var (row, old, group) in released)
         {
             if (row.ScheduledItemId is not null) continue;
-            if (old < item.StartDate && Fits(row, item, group))
+            if (old < historyBefore && Fits(row, item, group))
             {
                 row.ScheduledItemId = item.Id;
                 row.ScheduledDate = old;
@@ -205,22 +214,87 @@ public sealed class OccurrenceMatcher(AppDbContext db)
     }
 
     /// <summary>
-    /// A released row's own item (R5 step 4), with no amount or name test. The old link O maps to N, the edited schedule's
-    /// occurrence nearest O (the earlier on a tie), only when O is itself the old schedule's occurrence nearest N (the
-    /// earlier on a tie), O is on or after the new start date, and N is on or after it and unsettled: a link moves with
-    /// its occurrence, judged by comparing the two schedules, never by the payment's own date. A link that has no
-    /// counterpart (off the old pattern, or one of several old occurrences nearest the same new one) takes the occurrence
-    /// R3 gives instead. Null when the item is inactive or the row does not fit it.
+    /// A released row's own item (R5 step 4), with no amount or name test: the occurrence <paramref name="map"/> gives the
+    /// old link, when the old link is an occurrence of the old schedule on or after the new start date and the mapped
+    /// occurrence is on or after it and unsettled. Otherwise the occurrence R3 gives. Never judged by the payment's own
+    /// date. Null when the item is inactive or the row does not fit it.
     /// </summary>
-    private async Task<DateOnly?> OwnItemOccurrenceAsync(Transaction row, ScheduledItem item, ItemBefore before, AccountGroup group, DateOnly old)
+    private async Task<DateOnly?> OwnItemOccurrenceAsync(Transaction row, ScheduledItem item, ItemBefore before, Func<DateOnly, DateOnly?> map,
+        AccountGroup group, DateOnly old)
     {
         if (!item.IsActive || !Fits(row, item, group)) return null;
         var linked = await LinkedDatesAsync(item.Id, row);
-        if (old >= item.StartDate && before.Schedule.Occurrences(old, old).Any()
-            && Nearest(ScheduleMapping.ToEngine(item), old) is { } mapped && mapped >= item.StartDate && !linked.Contains(mapped)
-            && Nearest(before.Schedule, mapped) == old)
+        var pairedFrom = before.StartFollows ? before.StartDate : item.StartDate;
+        if (old >= pairedFrom && before.Schedule.Occurrences(old, old).Any()
+            && map(old) is { } mapped && mapped >= item.StartDate && !linked.Contains(mapped))
             return mapped;
         return Occurrence(row, item, linked);
+    }
+
+    /// <summary>
+    /// The start date a pure move carries with it (SPEC 4.15 R5 step 4): the counterpart, by the edit's one shift, of the
+    /// first old occurrence on or after the old start date, so old and new occurrences pair off exactly and nothing is
+    /// owed or forgiven by the move. Null for a change of frequency. Only <see cref="ScheduledItemService"/> uses it, and
+    /// only when the same edit left the start date alone.
+    /// </summary>
+    public DateOnly? StartAfterPureMove(ItemBefore before, ScheduledItem item)
+    {
+        if (before.Schedule.OccurrencesPerYear != ScheduleMapping.ToEngine(item).OccurrencesPerYear) return null;
+        return before.Schedule.NextOnOrAfter(before.StartDate) is { } first ? MapperFor(before, item)(first) : null;
+    }
+
+    /// <summary>
+    /// How an edit maps an old occurrence to a new one (R5 step 4), decided once per edit.
+    /// <list type="bullet">
+    /// <item>A pure move (the same number of occurrences a year; only the day, weekday or anchor moved): one shift for every
+    /// link. The reference R is the latest old occurrence on or before today (on or after the old start date), or the first
+    /// old occurrence on or after the old start date if none is; its counterpart C is the new occurrence nearest R, on a tie
+    /// the one in R's calendar month, and if both or neither are, the later. Each old occurrence maps to the new occurrence
+    /// as many occurrences from C as it is from R, counted in each schedule.</item>
+    /// <item>A change of frequency: an old occurrence maps to the new occurrence nearest it (the earlier on a tie) only when
+    /// it is itself the old occurrence nearest that one.</item>
+    /// </list>
+    /// </summary>
+    private Func<DateOnly, DateOnly?> MapperFor(ItemBefore before, ScheduledItem item)
+    {
+        var from = before.Schedule;
+        var to = ScheduleMapping.ToEngine(item);
+        if (from.OccurrencesPerYear != to.OccurrencesPerYear)
+            return old => Nearest(to, old) is { } n && Nearest(from, n) == old ? n : null;
+        var today = clock.Today();
+        var reference = PreviousOnOrBefore(from, today) is { } p && p >= before.StartDate ? p : from.NextOnOrAfter(before.StartDate);
+        if (reference is not { } r || Counterpart(to, r) is not { } c) return _ => null;
+        return old =>
+        {
+            if (old >= r) return to.Occurrences(c, DateOnly.MaxValue).Cast<DateOnly?>().ElementAtOrDefault(from.Occurrences(r, old).Count() - 1);
+            return StepBack(to, c, from.Occurrences(old, r).Count() - 1);
+        };
+    }
+
+    /// <summary>The new occurrence nearest <paramref name="r"/>; on a tie the one in r's calendar month, and if both or neither are, the later.</summary>
+    private static DateOnly? Counterpart(Schedule schedule, DateOnly r)
+    {
+        var next = schedule.NextOnOrAfter(r);
+        var prev = PreviousOnOrBefore(schedule, r);
+        if (prev is not { } b) return next;
+        if (next is not { } a) return b;
+        int after = a.DayNumber - r.DayNumber, earlier = r.DayNumber - b.DayNumber;
+        if (after != earlier) return after < earlier ? a : b;
+        bool aIn = a.Year == r.Year && a.Month == r.Month, bIn = b.Year == r.Year && b.Month == r.Month;
+        return bIn && !aIn ? b : a;
+    }
+
+    /// <summary>The occurrence <paramref name="steps"/> occurrences before <paramref name="from"/> (itself an occurrence), or null.</summary>
+    private static DateOnly? StepBack(Schedule schedule, DateOnly from, int steps)
+    {
+        for (var span = 64L * (steps + 1); ; span *= 4)
+        {
+            var low = from.DayNumber - span <= DateBounds.Min.DayNumber ? DateBounds.Min : from.AddDays((int)-span);
+            if (low > from) return null;
+            var dates = schedule.Occurrences(low, from).ToList();
+            if (dates.Count > steps) return dates[dates.Count - 1 - steps];
+            if (low == DateBounds.Min) return null;
+        }
     }
 
     /// <summary>The schedule's date nearest <paramref name="date"/>, counting every date it falls on, the earlier on a tie.</summary>
