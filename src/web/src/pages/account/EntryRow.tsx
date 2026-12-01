@@ -4,7 +4,7 @@ import type { Account, Payee, Transaction } from '../../api/types';
 import { today } from '../../clock';
 import { toIso } from '../../dates';
 import {
-  columnsOf, createBody, editBody, findOption, formFromTransaction, hiddenLineOptions, labelFor, leftToSplit, lineOptions, loanPaymentDefault, newLine, payeeOptions,
+  columnsOf, createBody, editBody, findOption, formFromTransaction, hiddenLineOptions, hiddenRowOptions, labelFor, leftToSplit, lineOptions, loanPaymentDefault, newLine, payeeOptions,
   payeeTextFor, plainRowTakesNoCategory, readEntry,
   type EntryForm, type EntryOption,
 } from '../../register/entry';
@@ -30,8 +30,11 @@ export function EntryRow({ accountId, accountGroup, accounts, options: allOption
   actions: ReturnType<typeof useRegisterActions>; onDone: (saved?: Transaction) => void;
 }) {
   // A starting balance has only a date, an amount and a memo, so it is not offered Split or a transfer.
-  const options = useMemo(
+  const offered = useMemo(
     () => (transaction?.isStartingBalance ? allOptions.filter((o) => o.choice.kind !== 'split') : allOptions), [allOptions, transaction?.isStartingBalance]);
+  // A stored row on a hidden category opens showing it, as an extra answer on this row only, so a save that leaves the
+  // box alone never meets an empty, required box. Auto-fills read `offered`, so they never fill a hidden category.
+  const options = useMemo(() => (transaction ? [...offered, ...hiddenRowOptions(transaction, offered)] : offered), [transaction, offered]);
   // A stored split line on a hidden category opens showing it, as an extra answer for the lines only.
   const extras = useMemo(() => (transaction ? hiddenLineOptions(transaction, options) : []), [transaction, options]);
   // Every saved payee the box has been given while the row is open, the row's own first, so an answer stays an answer
@@ -55,6 +58,8 @@ export function EntryRow({ accountId, accountGroup, accounts, options: allOption
   const lastCategory = useRef(transaction?.categoryId ? labelFor(options, { kind: 'category', id: transaction.categoryId }) : '');
   // The category a remembered payee or a loan payment filled in, while the person has not touched the box since; null otherwise.
   const autoFilled = useRef<string | null>(null);
+  // The Payee answer (its label) that made the auto-fill, while there is one.
+  const filledBy = useRef<string | null>(null);
   const untouched = (form: EntryForm) => autoFilled.current !== null && form.category === autoFilled.current;
   const id = useId();
   // What each box says is found among its answers, whose labels are unique: no payee name can be read as a transfer
@@ -86,10 +91,14 @@ export function EntryRow({ accountId, accountGroup, accounts, options: allOption
   const edit = (change: (prev: EntryForm) => EntryForm) => { setProblem(null); setF(change); };
   const set = (k: 'date' | 'payee' | 'memo' | 'out' | 'in') => (v: string) => edit((prev) => ({ ...prev, [k]: v }));
   // While a loan payment's category is the untouched auto-fill, it follows the direction: Unallocated for a redraw.
+  // When the direction has no fill the box offers (the loan's payment category is hidden), the fill is taken away.
+  // A remembered payee's fill is not a loan payment's, so the amount never changes it.
   const setAmount = (k: 'out' | 'in') => (v: string) => {
-    const fill = untouched(f) ? loanPaymentDefault(transfer, { ...f, [k]: v }, options) : null;
-    if (fill === null || fill === f.category) return set(k)(v);
-    autoFilled.current = fill;
+    if (!untouched(f) || !transfer?.loanDefault) return set(k)(v);
+    const fill = loanPaymentDefault(transfer, { ...f, [k]: v }, offered) ?? '';
+    if (fill === f.category) return set(k)(v);
+    autoFilled.current = fill || null;
+    if (!fill) filledBy.current = null;
     edit((prev) => ({ ...prev, [k]: v, category: fill }));
   };
 
@@ -115,19 +124,25 @@ export function EntryRow({ accountId, accountGroup, accounts, options: allOption
 
   function choosePayee(value: string) {
     set('payee')(value);
-    // A saved payee fills in the category it remembers, and a loan payment the loan's payment category, into an empty box
-    // or over an earlier fill the person has not touched. Any other transfer fills in nothing and takes an untouched
-    // fill away, so it is never filed under a payee's or a loan's category unseen. A category the person chose stays.
+    // A category the person typed or chose stays, whatever Payee says.
+    const auto = untouched(f);
+    if (f.category.trim() && !auto) return;
+    // The answer that made an untouched fill keeps it. Any other text replaces it: a saved payee fills in the category it
+    // remembers, a loan payment the loan's payment category; anything else (another transfer, or text that names no
+    // answer, such as a new payee) fills in nothing and takes the untouched fill away, so the row is never filed under
+    // a payee's or a loan's category unseen.
     const match = findOption(payeeOpts, value);
-    if (!match || (f.category.trim() && !untouched(f))) return;
-    const remembered = match.payee?.lastCategoryId;
-    const fill = match.transfer ? loanPaymentDefault(match.transfer, f, options) ?? '' : remembered ? labelFor(options, { kind: 'category', id: remembered }) : '';
-    if (fill) {
+    if (auto && match && match.label === filledBy.current) return;
+    const remembered = match?.payee?.lastCategoryId;
+    const fill = !match ? '' : match.transfer ? loanPaymentDefault(match.transfer, f, offered) ?? '' : remembered ? labelFor(offered, { kind: 'category', id: remembered }) : '';
+    if (match && fill) {
       setCategory(fill);
       autoFilled.current = fill;
+      filledBy.current = match.label;
       if (match.payee) amountRef.current?.focus();
-    } else if (untouched(f)) {
+    } else if (auto) {
       autoFilled.current = null;
+      filledBy.current = null;
       setCategory('');
     }
   }

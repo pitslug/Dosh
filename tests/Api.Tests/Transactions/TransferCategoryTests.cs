@@ -275,6 +275,8 @@ public class TransferCategoryQueryCostTests
             }
         }
 
-        Assert.Equal(await CommandsFor(one), await CommandsFor(five));
+        var forOne = await CommandsFor(one);
+        Assert.True(forOne > 0, "the counter saw no query, so the comparison proves nothing");
+        Assert.Equal(forOne, await CommandsFor(five));
     }
 }

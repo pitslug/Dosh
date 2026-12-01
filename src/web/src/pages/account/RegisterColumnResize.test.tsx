@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import type { Api } from '../../api/api';
+import type { Api, BudgetApi } from '../../api/api';
 import { registerColumnsKey } from '../../budgets/paths';
 
 // The register's columns can be resized from the header (owner, 1 December 2026). jsdom has no layout, so a column's
@@ -28,7 +28,28 @@ function open(account = 'everyday') {
   );
 }
 
-beforeEach(() => { sessionStorage.clear(); server.api = createFixtureApi({ signedIn: true }); });
+// Every undo the page asks the server for, by step id.
+let undoCalls: string[] = [];
+function recordingUndo(api: Api): Api {
+  return new Proxy(api, {
+    get(target, key: string) {
+      const value = (target as unknown as Record<string, unknown>)[key];
+      if (key !== 'forBudget' || typeof value !== 'function') return value;
+      return (budgetId: string) => {
+        const scoped = (value as (id: string) => BudgetApi).call(target, budgetId);
+        return new Proxy(scoped, {
+          get(t, k: string) {
+            const fn = (t as unknown as Record<string, unknown>)[k];
+            if (k !== 'undoStep' || typeof fn !== 'function') return fn;
+            return (id: string) => { undoCalls.push(id); return (fn as (id: string) => unknown).call(t, id); };
+          },
+        });
+      };
+    },
+  });
+}
+
+beforeEach(() => { sessionStorage.clear(); undoCalls = []; server.api = recordingUndo(createFixtureApi({ signedIn: true })); });
 afterEach(() => { cleanup(); localStorage.clear(); });
 
 const KEY = registerColumnsKey(FIXTURE_BUDGET_ID);
@@ -109,13 +130,18 @@ describe('a column handle', () => {
     const payee = await handle('Payee');
     payee.focus();
     for (const k of ['n', 'e', 'a', 'c', ' ', 'ArrowDown', '/']) key(payee, k);
+    // An undo asks the server in the same task as the key (useUndoControls), so no call recorded now means none was made.
     fireEvent.keyDown(payee, { key: 'z', ctrlKey: true });
-    await new Promise((r) => setTimeout(r, 150));
+    expect(undoCalls).toEqual([]);
     expect(await fruit()).toBe('Cleared by the bank');
     expect(undo().getAttribute('aria-disabled')).not.toBe('true');
     expect(screen.queryByRole('combobox', { name: /^Payee, new transaction/ })).toBeNull();
     expect(document.querySelector('.reg tbody tr.cur')?.textContent).toBe(current?.textContent);
     expect(document.activeElement).toBe(payee);
+
+    // The probe is live: the same key from the page itself asks for the undo at once.
+    fireEvent.keyDown(document.body, { key: 'z', ctrlKey: true });
+    expect(undoCalls).toHaveLength(1);
   });
 
   it('ends a drag when the pointer capture is lost, so a later move without a press resizes nothing', async () => {

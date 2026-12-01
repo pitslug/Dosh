@@ -168,6 +168,20 @@ export function hiddenLineOptions(t: Transaction, options: EntryOption[]): Entry
   return extra;
 }
 
+/**
+ * A stored row's own category that the box does not offer (it is hidden: a closed card's or loan's payment category,
+ * or any category hidden by hand), as an extra answer for that row only, so the row opens showing it and a save that
+ * leaves it alone sends nothing about it: "Car loan (hidden)". A transfer's is read from `transferCategory`, on either
+ * leg. Empty for anything else: a category the box offers, income, a split (its lines have `hiddenLineOptions`), no
+ * category, or a card payment's fixed category.
+ */
+export function hiddenRowOptions(t: Transaction, options: EntryOption[]): EntryOption[] {
+  const c = choiceOf(t);
+  if (c.kind !== 'category' || options.some((o) => sameChoice(o.choice, c))) return [];
+  const name = (t.transferAccountId ? t.transferCategory?.categoryName : t.categoryName) ?? 'A hidden category';
+  return [{ label: claimLabel(new Set(options.map((o) => lower(o.label))), `${name} (hidden)`, undefined, false), choice: c }];
+}
+
 export const transferLabel = (accountName: string): string => `${L.transfer}: ${accountName}`;
 export const paymentLabel = (accountName: string): string => `${L.payment}: ${accountName}`;
 
