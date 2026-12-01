@@ -25,7 +25,6 @@ Open items found during the build that were not fixed in the slice that found th
 - Funded ahead uses paid-through as at the end of the current month, not today, so payments dated later this month count as made. `src/Api/Budget/BudgetComputation.cs:57`.
 - No database unique index on (scheduled item, occurrence date), so two concurrent requests could both settle one occurrence. `src/Api/Scheduled`.
 - An empty budget reports "Funded ahead 104 weeks" (the cap); show a dash when no category has a need. `src/web`, `src/Engine/Needs/FundedAhead.cs`.
-- The Fund underfunded button's accessible name is its tooltip text, not its label. `src/web/src/pages/budget`.
 - No endpoint deletes a category group, and none lists transactions needing a category across accounts (the client reads every register). `src/Api/Categories`, `src/Api/Transactions`.
 - `docs/SPEC.md` 4.3 table predates the built shapes for settings, groups, categories and `need`; 4.8 and 4.9 are correct. Tidy the table.
 - Switching a category between a plain need and a bill is two calls from the client; if the second fails the first has already removed the old one. Add one server call that replaces a category's need atomically. `src/web/src/pages/budget/NeedDialog.tsx:58`, `src/Api/Categories`.

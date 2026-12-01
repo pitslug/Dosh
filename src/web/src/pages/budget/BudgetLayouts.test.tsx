@@ -9,6 +9,7 @@ import { BudgetScope } from '../../budgets/scope';
 import { ToastProvider } from '../../ui/Toast';
 import { UndoProvider } from '../../shell/UndoProvider';
 import { formatMoney } from '../../money';
+import { FUND_TOOLTIP } from '../../labels';
 
 // The page runs against the invented fixtures (December 2026), as `npm run dev:fixtures` does.
 const holder = vi.hoisted(() => ({ api: null as Api | null }));
@@ -413,6 +414,14 @@ describe('collapsing a category group', () => {
     expect(within(table).queryByText('Council rates')).toBeNull();
     expect(await figuresOnScreen('Council rates')).toEqual(before);
     expect(within(await panel('Council rates')).getByRole('heading', { name: 'Council rates' })).toBeTruthy();
+  });
+
+  it('names the Fund button by its visible label, and keeps the tooltip as its description only', async () => {
+    open('list');
+    const button = await screen.findByRole('button', { name: /^Fund (it all|\$[\d,]+\.\d\d of it)$/ });
+    expect(button.getAttribute('aria-label')).toBe(button.textContent);
+    expect(button.title).toBe(FUND_TOOLTIP);
+    expect(screen.queryByRole('button', { name: FUND_TOOLTIP })).toBeNull();
   });
 
   it('leaves Fund it all funding every underfunded category, folded or not', async () => {
