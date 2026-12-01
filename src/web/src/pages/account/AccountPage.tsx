@@ -121,6 +121,16 @@ function Register({ account, accounts }: { account: Account; accounts: Account[]
     if (t.state === 'reconciled') { setEditing(null); setUnlocking(t.id); }
     else { setUnlocking(null); setEditing(t.id); }
   }
+  // The current row as of the last click, read by the next click before React has drawn the first (a double click's
+  // second click arrives before the re-render in some browsers and in tests). Kept in step with cur on every render.
+  const clickedCur = useRef<string | null>(null);
+  clickedCur.current = cur;
+  function select(id: string) { clickedCur.current = id; setCur(id); }
+  /** A click on a row: the first makes it current, a click on the current row opens it, as E does (owner, 1 December 2026). */
+  function rowClick(t: Transaction) {
+    if (clickedCur.current === t.id) edit(t);
+    else select(t.id);
+  }
   async function unlockAndEdit(t: Transaction) {
     const r = await actions.run(() => actions.api.updateTransaction(t.id, { unlock: true }), () => 'Unlocked. It is cleared again.', undefined,
       actions.stepNamed(() => UNDO_TEXT.unlocked(actions.about(t))));
@@ -217,7 +227,7 @@ function Register({ account, accounts }: { account: Account; accounts: Account[]
               ) : (
                 <RowWithUnlock key={t.id} unlocking={unlocking === t.id} onUnlock={() => void unlockAndEdit(t)} onKeep={() => setUnlocking(null)}>
                   <TransactionRow t={t} current={cur === t.id} picked={picked.has(t.id)} accountName={accountName} categories={categories}
-                    onRow={() => setCur(t.id)} onPick={(shift) => pick(t.id, shift)} onTick={() => actions.toggle(t)}
+                    onRow={() => select(t.id)} onRowClick={() => rowClick(t)} onPick={(shift) => pick(t.id, shift)} onTick={() => actions.toggle(t)}
                     onCategory={(value, label) => actions.setCategory(t, value, label)} onEdit={() => edit(t)} />
                 </RowWithUnlock>
               ))}
