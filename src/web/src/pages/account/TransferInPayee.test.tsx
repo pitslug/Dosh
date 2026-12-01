@@ -360,17 +360,3 @@ describe('the Category box beside a transfer', () => {
     expect((categoryBox() as HTMLInputElement).value).toBe('Home loan repayment');
   });
 });
-
-describe('the Payee box\'s width', () => {
-  it('is wide enough at desktop width for "Transfer: Home loan", the same rule in the mock-up and the client', async () => {
-    // Read from disk: the test run turns imported CSS into nothing. Node's types are not in the client's build, hence the casts.
-    const nodeFs = 'node:fs';
-    const fs = (await import(/* @vite-ignore */ nodeFs)) as { readFileSync(path: string, encoding: string): string };
-    const cwd = (globalThis as unknown as { process: { cwd(): string } }).process.cwd();
-    const rule = /^@media \(min-width: 1001px\) \{ \.reg tr\.editing:not\(\.split\) td:nth-child\(3\) input\[type=text\] \{ min-width: [\d.]+em; \} \}$/m;
-    const client = fs.readFileSync(`${cwd}/src/styles/tokens-and-layout.css`, 'utf8').match(rule)?.[0];
-    const mockup = fs.readFileSync(`${cwd}/../../mockups/assets/dosh.css`, 'utf8').match(rule)?.[0];
-    expect(client).toBeTruthy();
-    expect(client).toBe(mockup);
-  });
-});

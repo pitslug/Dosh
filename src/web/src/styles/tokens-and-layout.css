@@ -200,6 +200,17 @@ body.plan .runway tr.payrow td { background: var(--plan-bg); color: var(--plan);
 .vrow input[type=month] { padding: 4px 6px; border: 1px solid var(--line); border-radius: 6px; margin-left: 4px; }
 .vrow .btn { padding: 4px 12px; }
 .reg table.no-note td:nth-child(5), .reg table.no-note th:nth-child(5), .reg table.no-run tr:not(.editing) td:nth-child(8), .reg table.no-run th:nth-child(8) { display: none; }
+/* the register keeps its column widths in edit mode (owner, 1 December 2026): the header fixes every column, so no editor, button or row's text can move one; editors fill their cells. The running total, when hidden, keeps a column of no width, so an edit row's buttons always span the same two columns */
+@media (min-width: 761px) {
+  .reg table { table-layout: fixed; min-width: 960px; }
+  .reg thead th:nth-child(1), .reg thead th:nth-child(9) { width: 40px; }
+  .reg thead th:nth-child(2) { width: 132px; }
+  .reg thead th:nth-child(3) { width: 22%; }
+  .reg thead th:nth-child(6), .reg thead th:nth-child(7) { width: 96px; }
+  .reg thead th:nth-child(8) { width: 112px; }
+  .reg table.no-run tr:not(.editing) td:nth-child(8), .reg table.no-run th:nth-child(8) { display: table-cell; width: 0; padding: 0; overflow: hidden; visibility: hidden; }
+  .reg table.no-run thead th:nth-child(9) { width: 152px; }
+}
 .todo { display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center; justify-content: space-between; padding: 10px 14px; background: var(--short-bg); color: #6b4406; border-bottom: 1px solid #ecd9a6; border-radius: 9px 9px 0 0; }
 .todo.done { background: var(--now-bg); color: var(--ok); border-bottom-color: var(--line); }
 .todo .btn { padding: 4px 11px; background: #fff; }
@@ -216,7 +227,6 @@ body.plan .runway tr.payrow td { background: var(--plan-bg); color: var(--plan);
 .reg tr.split td { padding-top: 2px; padding-bottom: 2px; color: var(--muted); font-size: 13.5px; border-bottom: 0; }
 .reg tr.split td:nth-child(3) { padding-left: 28px; }
 .reg input[type=text] { width: 100%; padding: 4px 6px; border: 1px solid var(--now); border-radius: 4px; }
-@media (min-width: 1001px) { .reg tr.editing:not(.split) td:nth-child(3) input[type=text] { min-width: 13em; } }
 .st { display: inline-flex; align-items: center; justify-content: center; vertical-align: middle; width: 18px; height: 18px; line-height: 1; text-align: center; border-radius: 50%; border: 1.5px solid #b9c5c2; font-size: 10px; font-weight: 700; color: transparent; background: none; padding: 0; }
 .st.c { border-color: var(--ok); color: var(--ok); } .st.r { border: 1.5px solid var(--ok); color: var(--ok); line-height: 13px; }
 .reg .st svg { width: 12px; height: 12px; }
