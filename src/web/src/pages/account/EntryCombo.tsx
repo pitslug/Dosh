@@ -35,7 +35,8 @@ export interface EntryComboProps extends Omit<InputHTMLAttributes<HTMLInputEleme
  * it filters; Up and Down move the highlight (`aria-activedescendant`), Enter, Tab after typing, or a click chooses;
  * Escape closes it and Down opens it again. The box keeps the focus throughout, so typing always reaches it. A key it
  * handles is marked handled (`preventDefault`), so the row's own keys leave it alone: a second Escape, with the list
- * closed, reaches the row and cancels it. It closes when the focus leaves the box or the page really scrolls.
+ * closed, reaches the row and cancels it. It closes when the focus leaves the box or the page really scrolls. A pinned
+ * answer (Split under the Category list) sits beneath the scrolling answers as the listbox's last option.
  */
 export const EntryCombo = forwardRef<HTMLInputElement, EntryComboProps>(function EntryCombo(
   { value, onType, onChoose, onTake, sections, listLabel, minWidth = 240, onFocus, onBlur, onKeyDown, className, ...rest }, ref,
@@ -44,6 +45,8 @@ export const EntryCombo = forwardRef<HTMLInputElement, EntryComboProps>(function
   const listId = `${id}-list`;
   const box = useRef<HTMLInputElement>(null);
   const pop = useRef<HTMLDivElement>(null);
+  // The part of the list that scrolls; a pinned answer sits beneath it, always in view.
+  const scroller = useRef<HTMLDivElement>(null);
   useImperativeHandle(ref, () => box.current as HTMLInputElement);
   const [open, setOpen] = useState(false);
   // What was typed since the list opened; null while nothing has been.
@@ -68,10 +71,10 @@ export const EntryCombo = forwardRef<HTMLInputElement, EntryComboProps>(function
   // The highlighted option in view, with its heading when it is the first under one; centred when the list opens.
   const opened = useRef(false);
   useLayoutEffect(() => {
-    const list = pop.current;
+    const list = scroller.current;
     if (!open || !list) { opened.current = false; return; }
     const o = hi >= 0 ? document.getElementById(optionId(hi)) : null;
-    if (!o) return;
+    if (!o || !list.contains(o)) return;
     const prev = o.previousElementSibling;
     const head = prev && prev.matches('.phead, .psub') ? (prev as HTMLElement) : null;
     const top = (head ?? o).offsetTop, bottom = o.offsetTop + o.offsetHeight;
@@ -108,31 +111,42 @@ export const EntryCombo = forwardRef<HTMLInputElement, EntryComboProps>(function
     }
   }
 
+  // Options are numbered in the order `optionsOf` gives them: the scrolling answers, then a pinned one.
   let k = -1;
+  const optionRow = (it: ListOption, j: number) => {
+    const at = it.pinned ? options.indexOf(it) : ++k;
+    const f = it.figure;
+    return (
+      <div key={j} id={optionId(at)} role="option" aria-selected={at === hi} data-label={it.label}
+        className={['opt', it.indent && 'in1', it.add && 'add', it.pinned && 'pin'].filter(Boolean).join(' ')} onClick={() => choose(it)}>
+        <span>{it.text}</span>
+        {f !== undefined && <span className={['pav', f < 0 && 'neg', f === 0 && 'zero'].filter(Boolean).join(' ')}>{formatMoney(f)}</span>}
+      </div>
+    );
+  };
+  const pinned = options.filter((o) => o.pinned);
   const list = open && createPortal(
     <div ref={pop} id={listId} className="pop list" role="listbox" aria-label={listLabel}
       onMouseDown={(e: MouseEvent) => e.preventDefault()}>
-      {options.length === 0 && !shown.some((s) => s.items.length) && <div className="pnote" role="presentation">Nothing matches</div>}
-      {shown.map((s, n) => {
-        if (!s.items.length) return null;
-        const headId = `${id}-h${n}`;
-        const rows = s.items.map((it, j) => {
-          if (it.kind === 'sub') return <div key={j} className="psub" role="presentation">{it.text}</div>;
-          if (it.kind === 'note') return <div key={j} className="pnote" role="presentation">{it.text}</div>;
-          const at = ++k;
-          const f = it.figure;
-          return (
-            <div key={j} id={optionId(at)} role="option" aria-selected={at === hi} data-label={it.label}
-              className={['opt', it.indent && 'in1', it.add && 'add'].filter(Boolean).join(' ')} onClick={() => choose(it)}>
-              <span>{it.text}</span>
-              {f !== undefined && <span className={['pav', f < 0 && 'neg', f === 0 && 'zero'].filter(Boolean).join(' ')}>{formatMoney(f)}</span>}
-            </div>
-          );
-        });
-        return s.head
-          ? <div key={n} role="group" aria-labelledby={headId}><div className="phead" id={headId} role="presentation">{s.head}</div>{rows}</div>
-          : <div key={n} role="presentation">{n > 0 && <div className="psep" />}{rows}</div>;
-      })}
+      <div ref={scroller} className="pscroll" role="presentation">
+        {!shown.some((s) => s.items.some((it) => !(it.kind === 'option' && it.pinned))) && <div className="pnote" role="presentation">Nothing matches</div>}
+        {shown.map((s, n) => {
+          const items = s.items.filter((it) => !(it.kind === 'option' && it.pinned));
+          if (!items.length) return null;
+          const headId = `${id}-h${n}`;
+          const rows = items.map((it, j) => {
+            if (it.kind === 'sub') return <div key={j} className="psub" role="presentation">{it.text}</div>;
+            if (it.kind === 'note') return <div key={j} className="pnote" role="presentation">{it.text}</div>;
+            return optionRow(it, j);
+          });
+          return s.head
+            ? <div key={n} role="group" aria-labelledby={headId}><div className="phead" id={headId} role="presentation">{s.head}</div>{rows}</div>
+            : <div key={n} role="presentation">{n > 0 && <div className="psep" />}{rows}</div>;
+        })}
+      </div>
+      {/* A pinned answer (Split, owner 2 December 2026) is the listbox's last option, so Down past the last answer and a
+          screen reader reach it as any other; it is drawn beneath the scrolling part, always in view. */}
+      {pinned.length > 0 && <div className="pfoot" role="presentation">{pinned.map(optionRow)}</div>}
     </div>,
     document.body,
   );

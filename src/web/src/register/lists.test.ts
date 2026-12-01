@@ -38,3 +38,32 @@ describe('the default highlight', () => {
     expect(full[defaultHighlight(full, 'bills: gas')]?.label).toBe('Bills: Gas');
   });
 });
+
+describe('Split in the Category list (owner, 2 December 2026)', () => {
+  const groups = [{ id: 'g1', name: 'Living', categories: [{ id: 'fuel', name: 'Fuel', items: [] }, { id: 'food', name: 'Groceries', items: [] }] }] as unknown as CategoryGroup[];
+  const options = entryOptions([
+    { value: 'fuel', label: 'Living: Fuel', group: 'Living' }, { value: 'food', label: 'Living: Groceries', group: 'Living' },
+  ] as Parameters<typeof entryOptions>[0]);
+  const listed = (q: string | null) => optionsOf(categorySections({ groups, options, q }));
+
+  it('is a pinned last answer, shown whatever was typed', () => {
+    for (const q of [null, 'fuel', 'zzz']) {
+      const list = listed(q);
+      expect(list[list.length - 1], String(q)).toMatchObject({ label: 'Split', pinned: true });
+      expect(list.filter((o) => o.pinned)).toHaveLength(1);
+    }
+  });
+
+  it('is highlighted only when the typed text names it, never as the first answer for text that matches nothing', () => {
+    expect(defaultHighlight(listed('zzz'), 'zzz')).toBe(-1);
+    expect(listed('spl')[defaultHighlight(listed('spl'), 'spl')]?.label).toBe('Split');
+    expect(listed('split')[defaultHighlight(listed('split'), 'split')]?.label).toBe('Split');
+    expect(listed('fu')[defaultHighlight(listed('fu'), 'fu')]?.label).toBe('Living: Fuel');
+  });
+
+  it('is not offered on a split line, nor where the answers leave it out (a transfer, a starting balance)', () => {
+    expect(optionsOf(categorySections({ groups, options, q: null, line: true })).some((o) => o.label === 'Split')).toBe(false);
+    const noSplit = options.filter((o) => o.choice.kind !== 'split');
+    expect(optionsOf(categorySections({ groups, options: noSplit, q: null })).some((o) => o.pinned)).toBe(false);
+  });
+});

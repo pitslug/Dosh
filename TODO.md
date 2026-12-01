@@ -80,7 +80,9 @@ Open items found during the build that were not fixed in the slice that found th
 - **owner** Instead of guarding at hide time, the budget page could show any hidden category whose row in the viewed month is not zero. That would cover the item above, let the guard go, and remove the upgrade caveat. `src/web/src/budget/logic.ts` (`visibleGroups`).
 
 - The register's unlock prompt never wraps: `.reg td:nth-child(2) { white-space: nowrap; }` (the Date column rule) also reaches the prompt's spanning cell, so at 1000 px its words and buttons run past the cell (measured 1087 px of content in 920). Before this change too. `mockups/assets/dosh.css`.
-- A click on a split's line opens the parent with Payee focused, whatever the column; focusing the matching line's own box in the edit row would be closer to "where you click". `src/web/src/register/logic.ts` (`fieldAtColumn`).
+- **owner** Register: Split (row menu, 2 December 2026) has the letter S inside the menu only, not as a register key like E, A, C and D: the keys line at 1440 px has about 50 px to spare and "S split" needs about 63 px, so it would wrap. Decide whether S should be a register key (and what leaves the line for it). `src/web/src/pages/account/RegisterRows.tsx` (`KeysLegend`).
+- Register: a split's lines in the edit row are 32 px, not 33 px (the one-line height rule leaves out `tr.editing.split`, as before this change); the row above and the idle rows are 33 px. `mockups/assets/dosh.css`.
+- Register: the edit row's keys line still says "Enter on an amount saves"; in a split, Enter on an amount moves down the lines and saves only from the last line once they add up (`docs/SPEC.md` 4.13). Reword if the line has room. `src/web/src/pages/account/RegisterRows.tsx`.
 - The register's "Last reconciled 30 Nov" in the account header is not a transaction's date and keeps its short form; say if it should carry the year too. `src/web/src/pages/account/AccountHeader.tsx`.
 
 ## Undo and redo (4.14), left after review

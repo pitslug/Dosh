@@ -229,7 +229,8 @@ describe('the Category box', () => {
     await addRow();
     const category = await screen.findByRole('combobox', { name: /^Category, new transaction/ });
     fireEvent.change(category, { target: { value: 'living: gr' } });
-    expect(shown(category)).toEqual(['# Living', 'Groceries']);
+    // Split stays pinned beneath the list whatever is typed (owner, 2 December 2026).
+    expect(shown(category)).toEqual(['# Living', 'Groceries', 'Split']);
     key(category, 'Enter');
     expect((category as HTMLInputElement).value).toBe('Living: Groceries');
     fireEvent.change(category, { target: { value: 'utilities: g' } });
@@ -237,7 +238,7 @@ describe('the Category box', () => {
     expect((category as HTMLInputElement).value).toBe('Bills: Utilities: Gas');
     // A payment category keeps its own name.
     fireEvent.change(category, { target: { value: 'home loan' } });
-    expect(shown(category)).toEqual(['# Loans and cards', 'Home loan repayment']);
+    expect(shown(category)).toEqual(['# Loans and cards', 'Home loan repayment', 'Split']);
   });
 
   it('saves the category the full name names', async () => {
@@ -290,8 +291,10 @@ describe('the register', () => {
     expect(pay.cells[3]?.textContent).toBe('Unallocated');
     const split = await rowOf(/^Select Harvest Lane Grocer, −\$257\.40/);
     expect(split.cells[3]?.textContent).toBe('Split');
+    // A line's category is in the Category column, its Payee cell empty (owner, 2 December 2026).
     const line = split.nextElementSibling as HTMLTableRowElement;
-    expect(line.cells[2]?.textContent).toBe('Living: Groceries');
+    expect(line.cells[3]?.textContent).toBe('Living: Groceries');
+    expect(line.cells[2]?.textContent).toBe('');
   });
 
   it('the quick category pick and the bulk bar name categories in full', async () => {

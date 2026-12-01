@@ -241,7 +241,8 @@ body.plan .runway tr.payrow td { background: var(--plan-bg); color: var(--plan);
 .selbar .btn { padding: 5px 11px; border-color: #fff; background: #fff; color: var(--ink); }
 .selbar .btn.ghost { background: none; color: #fff; border-color: #5d7178; }
 .reg tr.split td { padding-top: 2px; padding-bottom: 2px; color: var(--muted); font-size: 13.5px; border-bottom: 0; }
-.reg tr.split td:nth-child(3) { padding-left: 28px; }
+/* a split's lines: the category in the Category column (owner, 2 December 2026), its Payee cell empty; what is left to split sits under Out and In */
+.reg tr.editing td.still { text-align: right; padding-right: 10px; }
 /* The edit row reads close to an ordinary row (owner, 1 December 2026): every box has a faint grey line, its text sits where the
    idle row's text sits (cell 4 px + line 1 px + box 5 px = the idle cell's 10 px), and no box draws the page's focus ring.
    Payee, Category and Date show their open list or calendar and selected text instead; Note, Out and In a thin teal line (.ring).
@@ -665,7 +666,11 @@ details.igroup ul { margin: 0; padding: 8px 12px 10px 30px; display: grid; gap: 
    normal weight whatever the row behind it, compact rows, a quiet shadow. Section headings are small, muted and cannot be chosen. */
 .pop, .ctx { position: fixed; z-index: 40; background: var(--surface); color: var(--ink); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 6px 18px rgba(20, 38, 45, .14); font: 400 13.5px/1.25 var(--body); font-variant-numeric: tabular-nums; text-align: left; }
 .pop[hidden], .ctx[hidden] { display: none; }
-.pop.list { overflow-y: auto; overscroll-behavior: contain; padding: 4px 0; }
+/* A list scrolls inside itself (.pscroll); a pinned choice (Split under the Category list, owner 2 December 2026) sits beneath it in .pfoot, always in view. */
+.pop.list { display: flex; flex-direction: column; overflow: hidden; }
+.pop .pscroll { position: relative; flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 4px 0; }
+.pop .pfoot { flex: none; padding: 5px 6px; border-top: 1px solid var(--line); }
+.pop .pfoot .opt { justify-content: center; border: 1px solid var(--line); border-radius: 6px; color: var(--now); }
 .pop .phead { padding: 7px 10px 3px; font-size: 11.5px; color: var(--muted); cursor: default; user-select: none; }
 .pop .psub { height: 27px; line-height: 27px; padding: 0 10px; color: var(--muted); cursor: default; user-select: none; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .pop .psep { margin: 4px 0; border-top: 1px solid var(--line); }
