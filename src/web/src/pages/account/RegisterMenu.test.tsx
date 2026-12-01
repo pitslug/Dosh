@@ -225,6 +225,22 @@ describe('Delete', () => {
     await waitFor(() => expect(document.activeElement?.closest('tr')?.className).toContain('cur'));
   });
 
+  it('ignores an Enter that is only a held key repeating, so a delete is never confirmed unread', async () => {
+    open();
+    fireEvent.click(await rowOf(/^Select Coastline Fuel/));
+    fireEvent.keyDown(document.body, { key: 'Delete' });
+    const yes = screen.getByRole('button', { name: 'Yes, delete' });
+    // A held key: the page's own Enter, and the press the browser would turn into a click on the focused button.
+    fireEvent.keyDown(document.body, { key: 'Enter', repeat: true });
+    expect(fireEvent.keyDown(yes, { key: 'Enter', repeat: true })).toBe(false);
+    expect(fireEvent.keyDown(yes, { key: ' ', repeat: true })).toBe(false);
+    expect(screen.getByRole('alertdialog')).toBeTruthy();
+    expect(writes).toHaveLength(0);
+    // A fresh press still confirms.
+    fireEvent.keyDown(document.body, { key: 'Enter' });
+    await waitFor(() => expect(writes).toEqual([{ method: 'deleteTransaction', args: [expect.any(String)] }]));
+  });
+
   it('is gone from the edit row', async () => {
     open();
     const fuel = await rowOf(/^Select Coastline Fuel/);

@@ -96,6 +96,9 @@ Open items found during the build that were not fixed in the slice that found th
 - A bulk action still runs payee memory one row at a time; setting a category on thousands of rows is slow. `src/Api/Transactions/TransactionWriter.cs`.
 
 ## Register entry (owner, 1 December 2026), left after the build
+- After the Delete question closes, focus lands on the current row's keyboard-only Edit control, so Space there opens the row for editing instead of ticking it.
+- An empty Date box takes today on Enter while the calendar is open and is refused while it is closed; pick one.
+- Ctrl+Z and Ctrl+Y still act while the Delete question is open (their own listener); harmless, the server refuses a delete of a row that is gone.
 - The Payee list knows no saved payee until the first payee search answers, which happens once, just after the row opens (later keystrokes keep the payees already known). Only Enter pressed within those first milliseconds, before that first answer, meets `Add "…"` for a name a saved payee has, and fills no category; it is not a race on every keystroke. Locally the first answer takes a few milliseconds; on a slow link the window is the link's round trip.
 - The row menu has no touch gesture at phone width (no long press); there Delete and Duplicate are reached through the selection bar and the D key only.
 - Approve in the row menu is offered on any waiting row and the server says when one still needs a category; the mock-up greyed it out. Decide which.

@@ -275,6 +275,8 @@ function Register({ account, accounts }: { account: Account; accounts: Account[]
       if (s.menu) return;
       // While Delete asks, only Enter (yes), Escape (keep) and Tab act; Enter or Space on one of its buttons presses it.
       if (s.deleting) {
+        // A key still held from whatever opened the question must not answer it: a repeating Enter or Space does nothing.
+        if (e.repeat && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); return; }
         if (e.key === 'Escape') { e.preventDefault(); s.keepDelete(); }
         else if (e.key === 'Enter' && !(e.target instanceof HTMLButtonElement) && !e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey) { e.preventDefault(); void s.confirmDelete(); }
         return;
