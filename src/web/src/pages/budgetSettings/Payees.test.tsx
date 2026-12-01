@@ -77,6 +77,38 @@ describe('Payees', () => {
     expect(names).not.toContain('Kingfisher Craft Supplies');
   });
 
+  it('moves between rows with the arrow keys, and a keyboard pick opens the payee with focus on its name', async () => {
+    open();
+    await loaded();
+    const buttons = () => table().getAllByRole('row').slice(1).map((r) => within(r).getByRole('button'));
+    const [first, second] = buttons();
+    first.focus();
+    fireEvent.keyDown(first, { key: 'ArrowDown' });
+    expect(document.activeElement).toBe(second);
+    fireEvent.keyDown(second, { key: 'ArrowUp' });
+    expect(document.activeElement).toBe(first);
+    // Nothing above the first row: focus stays put.
+    fireEvent.keyDown(first, { key: 'ArrowUp' });
+    expect(document.activeElement).toBe(first);
+    const last = buttons().at(-1) as HTMLElement;
+    last.focus();
+    fireEvent.keyDown(last, { key: 'ArrowDown' });
+    expect(document.activeElement).toBe(last);
+    // Other keys are left alone: they select nothing.
+    fireEvent.keyDown(second, { key: 'ArrowRight' });
+    expect(second.getAttribute('aria-current')).toBeNull();
+    // Enter or Space on the row's button is a click with no pointer (detail 0): the panel opens and takes focus.
+    second.focus();
+    fireEvent.click(second, { detail: 0 });
+    const title = await panel().findByRole('heading', { name: second.textContent ?? '' });
+    await waitFor(() => expect(document.activeElement).toBe(title));
+    expect(second.getAttribute('aria-current')).toBe('true');
+    // A pointer click opens it too, but leaves focus where the person clicked.
+    fireEvent.click(first, { detail: 1 });
+    await panel().findByRole('heading', { name: first.textContent ?? '' });
+    expect(document.activeElement).not.toBe(screen.getByRole('heading', { name: first.textContent ?? '', level: 3 }));
+  });
+
   it('filters by the shown name and by other names, ignoring case', async () => {
     open();
     await loaded();
