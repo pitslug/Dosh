@@ -121,7 +121,7 @@ const canAlloc = it => !it.children && !(it.kind === 'system' && !it.perMonth);
 function allocCell(it, where) {
   const key = where + ':' + it.id;
   if (!canAlloc(it)) return fmt(it.children ? figures(it).monthAllocated : it.allocated);
-  if (state.editing === key) return `<input class="alloc" data-commit="${it.id}" value="${(it.allocated / 100).toFixed(2)}" inputmode="decimal" aria-label="${LABELS.allocated} for ${esc(it.name)}. Type +23.15 to add to it.">`;
+  if (state.editing === key) return `<span class="edit alloc-box"><span class="alloc-fig" aria-hidden="true">${fmt(it.allocated)}</span><input class="alloc" data-commit="${it.id}" value="${(it.allocated / 100).toFixed(2)}" inputmode="decimal" aria-label="${LABELS.allocated} for ${esc(it.name)}. Type +23.15 to add to it."></span>`;
   return `<button class="edit" data-edit="${key}" title="Click, then type +23.15 to add to it">${fmt(it.allocated)}</button>`;
 }
 function commit(input) {
