@@ -1290,16 +1290,17 @@ public static class ImportPlanner
             if (w.Other is not null) _plan.Items.AddRange(w.Other.Notes);
         }
 
-        private void LeaveAlone(Transaction row, Acct a, IReadOnlyCollection<string> differs, string? because = null)
+        /// <param name="code">A code of its own for a reason that is not a change here; such a row is not counted as changed here.</param>
+        private void LeaveAlone(Transaction row, Acct a, IReadOnlyCollection<string> differs, string? because = null, string? code = null)
         {
             _plan.RowsLeftAlone++;
             var reconciled = IsReconciled(row);
             var causes = CausesOf(a);
-            if (reconciled) causes.ReconciledHere++;
-            else causes.EditedHere++;
+            if (code is null && reconciled) causes.ReconciledHere++;
+            else if (code is null) causes.EditedHere++;
             var why = because ?? (reconciled ? "it is reconciled here" : "it was changed here");
             var what = differs.Count == 0 ? "" : $" YNAB differs in: {string.Join(", ", differs)}.";
-            _plan.Items.Add(new ReportItem(reconciled && because is null ? "left-reconciled-here" : "left-edited-here",
+            _plan.Items.Add(new ReportItem(code ?? (reconciled && because is null ? "left-reconciled-here" : "left-edited-here"),
                 $"The transaction of {CentsText.Format(row.AmountCents)} on {row.Date:yyyy-MM-dd} in {a.Name} was left as it is: {why}.{what}",
                 row.ImportId?[ImportIdPrefix.Length..]));
         }
@@ -1364,34 +1365,86 @@ public static class ImportPlanner
             }
 
             // A transfer here that the source now has as a plain row: the link goes, and the former other leg is written as
-            // the source has it, or removed if the source no longer has it.
+            // the source has it, or removed if the source no longer has it. Whether the export justifies it is the one rule's.
             var former = PairOf(ex);
-            var formerAcct = former is null ? null : _accts.Values.FirstOrDefault(a => a.Here?.Id == former.AccountId);
-            var all = new[] { ex, former };
-            if (former is null || formerAcct is null || former.ImportId is null || formerAcct.ClosedHere)
+            if (former?.ImportId is null)
             {
                 LeaveAlone(ex, w.A, ["transfer"], "it is a transfer here that the import cannot undo");
                 return;
             }
-            if (all.Any(r => IsReconciled(r!)) || all.Any(r => !Untouched(r!)))
+            var formerWant = _wantsByKey.GetValueOrDefault(KeyOf(AccountRef.Existing(former.AccountId), former.ImportId));
+            if (formerWant is not null && (formerWant.IsTransfer || formerWant.Done))
             {
-                LeaveAlone(ex, w.A, ["transfer"]);
+                LeaveAlone(ex, w.A, ["transfer"], "its other side is now part of another transfer");
                 return;
             }
-            var formerWant = _wantsByKey.GetValueOrDefault(KeyOf(AccountRef.Existing(former.AccountId), former.ImportId));
+            var (refused, of) = PlanUnlink(ex, former, w, formerWant);
+            switch (refused)
+            {
+                case Refusal.None:
+                    return;
+                case Refusal.DoesNotAddUp:
+                    LeaveAlone(ex, w.A, ["transfer"], $"it is a transfer, and {of!.Name}'s transactions in YNAB do not add up to its balance there", "left-account-does-not-add-up");
+                    return;
+                case Refusal.Reconciled or Refusal.Edited:
+                    LeaveAlone(ex, w.A, ["transfer"]);
+                    return;
+                default:
+                    LeaveAlone(ex, w.A, ["transfer"], "it is a transfer here that the import cannot undo");
+                    return;
+            }
+        }
+
+        /// <summary>Why the export does not justify removing or unlinking a row here; <see cref="None"/> when it does.</summary>
+        private enum Refusal { None, RowAccountNotInExport, PairAccountNotInExport, ClosedHere, DoesNotAddUp, Reconciled, Edited }
+
+        /// <summary>
+        /// The one rule for every path that removes or unlinks a row here because the source lacks it or no longer has it as
+        /// it is here (SPEC 4.11): the row's account, and its transfer pair's account, are in the export, not closed here and
+        /// add up in this export (an export in which an account does not add up may simply have lost rows); and the row and
+        /// its pair are untouched here and not reconciled. Returns the first refusal and the account it is about.
+        /// </summary>
+        private (Refusal Why, Acct? Of) MayRemove(Transaction row, Transaction? pair)
+        {
+            var a = _accts.Values.FirstOrDefault(x => x.Here?.Id == row.AccountId);
+            if (a is null) return (Refusal.RowAccountNotInExport, null);
+            var p = pair is null ? null : _accts.Values.FirstOrDefault(x => x.Here?.Id == pair.AccountId);
+            if (pair is not null && p is null) return (Refusal.PairAccountNotInExport, a);
+            if (a.ClosedHere) return (Refusal.ClosedHere, a);
+            if (p?.ClosedHere == true) return (Refusal.ClosedHere, p);
+            if (!a.AddsUp) return (Refusal.DoesNotAddUp, a);
+            if (p is { AddsUp: false }) return (Refusal.DoesNotAddUp, p);
+            var rows = new[] { row, pair }.OfType<Transaction>().ToList();
+            if (rows.Any(IsReconciled)) return (Refusal.Reconciled, a);
+            if (rows.Any(r => !Untouched(r))) return (Refusal.Edited, a);
+            return (Refusal.None, a);
+        }
+
+        /// <summary>The only place a delete is planned: a row (and its transfer pair) the source no longer has, if the rule allows.</summary>
+        private (Refusal Why, Acct? Of) PlanDelete(Transaction row, Transaction? pair)
+        {
+            var verdict = MayRemove(row, pair);
+            if (verdict.Why == Refusal.None) _plan.Deletes.Add(new RowDelete(row.Id, row.ImportId!, Held(row, pair)));
+            return verdict;
+        }
+
+        /// <summary>
+        /// The only place a transfer here is unlinked: the row written as the source's plain row, and its former other leg
+        /// written as the source has it or, when the source no longer has it, removed; if the rule allows.
+        /// </summary>
+        private (Refusal Why, Acct? Of) PlanUnlink(Transaction ex, Transaction former, Want w, Want? formerWant)
+        {
+            var verdict = MayRemove(ex, former);
+            if (verdict.Why != Refusal.None) return verdict;
             PlannedRow? formerRow = null;
             if (formerWant is not null)
             {
-                if (formerWant.IsTransfer || formerWant.Done)
-                {
-                    LeaveAlone(ex, w.A, ["transfer"], "its other side is now part of another transfer");
-                    return;
-                }
                 formerWant.Done = true;
                 formerRow = PlainRow(formerWant);
                 _plan.Items.AddRange(formerWant.Notes);
             }
             Update(ex, PlainRow(w), formerRow, true, Held(ex, former), w);
+            return verdict;
         }
 
         private void LandTransfer(Want w)
@@ -1561,46 +1614,20 @@ public static class ImportPlanner
                 _claimed.Add(row.Id);
                 if (pair is not null) _claimed.Add(pair.Id);
 
-                var pairAcct = pair is null ? null : exportAccounts.GetValueOrDefault(pair.AccountId);
-                if (pair is not null && pairAcct is null)
+                // Whether the export justifies the delete is the one rule's; every refusal keeps the row (both legs) and says why.
+                var (refused, of) = PlanDelete(row, pair);
+                if (refused is Refusal.None or Refusal.RowAccountNotInExport) continue;
+                _plan.RowsLeftAlone++;
+                var (code, why) = refused switch
                 {
-                    // Nothing is deleted in an account deleted in or left out of the export, so neither leg goes.
-                    _plan.RowsLeftAlone++;
-                    Item("gone-other-side-not-in-export",
-                        $"The transfer of {CentsText.Format(row.AmountCents)} on {row.Date:yyyy-MM-dd} in {a.Name} is no longer in YNAB. It was kept because its other account is not in the export.",
-                        row.ImportId[ImportIdPrefix.Length..]);
-                    continue;
-                }
-                if (a.ClosedHere || pairAcct?.ClosedHere == true)
-                {
-                    _plan.RowsLeftAlone++;
-                    Item("gone-account-closed-here",
-                        $"The transaction of {CentsText.Format(row.AmountCents)} on {row.Date:yyyy-MM-dd} in {a.Name} is no longer in YNAB. It was kept because the account is closed here.",
-                        row.ImportId[ImportIdPrefix.Length..]);
-                    continue;
-                }
-                // An export in which the account does not add up may simply have lost rows: nothing is deleted on its strength.
-                if (!a.AddsUp || pairAcct?.AddsUp == false)
-                {
-                    _plan.RowsLeftAlone++;
-                    var uneven = !a.AddsUp ? a : pairAcct!;
-                    Item("gone-account-does-not-add-up",
-                        $"The transaction of {CentsText.Format(row.AmountCents)} on {row.Date:yyyy-MM-dd} in {a.Name} is no longer in YNAB. "
-                        + $"It was kept because {uneven.Name}'s transactions in YNAB do not add up to its balance there.",
-                        row.ImportId[ImportIdPrefix.Length..]);
-                    continue;
-                }
-                var rows = new[] { row, pair }.OfType<Transaction>().ToList();
-                if (rows.Any(IsReconciled) || rows.Any(r => !Untouched(r)))
-                {
-                    _plan.RowsLeftAlone++;
-                    var reconciled = rows.Any(IsReconciled);
-                    Item(reconciled ? "gone-reconciled-here" : "gone-edited-here",
-                        $"The transaction of {CentsText.Format(row.AmountCents)} on {row.Date:yyyy-MM-dd} in {a.Name} is no longer in YNAB. It was kept because it is {(reconciled ? "reconciled" : "changed")} here.",
-                        row.ImportId[ImportIdPrefix.Length..]);
-                    continue;
-                }
-                _plan.Deletes.Add(new RowDelete(row.Id, row.ImportId, Held(row, pair)));
+                    Refusal.PairAccountNotInExport => ("gone-other-side-not-in-export", "its other account is not in the export"),
+                    Refusal.ClosedHere => ("gone-account-closed-here", "the account is closed here"),
+                    Refusal.DoesNotAddUp => ("gone-account-does-not-add-up", $"{of!.Name}'s transactions in YNAB do not add up to its balance there"),
+                    Refusal.Reconciled => ("gone-reconciled-here", "it is reconciled here"),
+                    _ => ("gone-edited-here", "it is changed here"),
+                };
+                Item(code, $"The {(refused == Refusal.PairAccountNotInExport ? "transfer" : "transaction")} of {CentsText.Format(row.AmountCents)} on "
+                    + $"{row.Date:yyyy-MM-dd} in {a.Name} is no longer in YNAB. It was kept because {why}.", row.ImportId[ImportIdPrefix.Length..]);
             }
         }
 
@@ -1881,16 +1908,18 @@ public static class ImportPlanner
         /// that is not tracking, while its balance here after the plan is not the source's (a reconcile here to the source's
         /// figure settles it); a tracking account, only on the run that creates it, as its valuation is the source's figure.
         /// Listed on every such preview, since it describes the source, and kept out of the items, so an unchanged re-run
-        /// still lists nothing there. Nothing is written to close a gap. An account already here is described by its balance as
-        /// it stands; one closed here at zero is not listed. Each line has a preview and an applied wording.
+        /// still lists nothing there. Nothing is written to close a gap. The figure is the balance after the plan (the applied
+        /// report's "balance here" is the balance after the apply); a preview for an account already here also names its balance
+        /// as it stands when the plan changes it. One closed here at zero is not listed. Each line has a preview and an applied wording.
         /// </summary>
         private void ListUnbalanced(Dictionary<string, long> heres)
         {
             foreach (var a in _accts.Values.Where(a => !a.AddsUp).OrderBy(a => a.Name, StringComparer.Ordinal).ThenBy(a => a.Src, StringComparer.Ordinal))
             {
-                // An account already here is described as it stands, never as the plan's own changes would leave it.
-                var here = a.IsTracking ? a.BalanceCents
-                    : a.Here is null ? heres[a.Src]
+                // Listed on the balance after the plan, which is honest because no row is removed or unlinked on an account that
+                // does not add up. An account already here also names its balance as it stands, when the plan changes it.
+                var here = a.IsTracking ? a.BalanceCents : heres[a.Src];
+                var standing = a.Here is null || a.IsTracking ? here
                     : _b.Transactions.Where(t => t.AccountId == a.Here.Id && t.SplitParentId is null).Sum(t => t.AmountCents);
                 if (a.IsTracking ? a.Here is not null : here == a.BalanceCents) continue;
                 // Closed here at zero: nothing to correct, and a reconcile would be refused on a closed account.
@@ -1911,7 +1940,9 @@ public static class ImportPlanner
                     : a.Here is null
                         ? ($"It will be brought across as its transactions stand, so its balance here will be {money}. Reconcile it after the import to correct the difference.",
                             $"It was brought across as its transactions stand, so its balance here is {money}. Reconcile it to correct the difference.")
-                        : ($"Its balance here is {money}, worked out from its transactions. Reconcile it to correct the difference.",
+                        : (standing == here
+                                ? $"Its balance here is {money}, worked out from its transactions. Reconcile it to correct the difference."
+                                : $"Its balance here is {CentsText.Format(standing)} and will be {money}, worked out from its transactions. Reconcile it to correct the difference.",
                             $"Its balance here is {money}, worked out from its transactions. Reconcile it to correct the difference.");
                 var tail = (a.Unapproved > 0 ? $" {a.Unapproved} of its transactions {(a.Unapproved == 1 ? "is" : "are")} not yet approved." : "")
                     + (part is not null ? $" They add up to its {part} balance instead." : "");

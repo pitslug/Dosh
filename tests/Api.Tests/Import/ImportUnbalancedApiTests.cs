@@ -82,20 +82,8 @@ public class ImportUnbalancedApiTests
                 Assert.True(again.Count(kind, what) == 0, $"{kind} {what}");
     }
 
-    [Fact]
-    public async Task For_an_account_already_here_the_warning_gives_its_balance_as_it_stands_not_after_the_plans_own_changes()
-    {
-        using var app = new ImportApp();
-        var (x, _, loan) = ImportUnbalancedTests.LoanWithGap();
-        app.X = x;
-        await app.ImportOk();
-        x.Tx(loan, 10_000, "2026-11-19", payee: "Extra repayment");
-
-        var line = Assert.Single(Unbalanced(await app.PreviewOk()));
-
-        Assert.Equal(-1_940_000L, line.Cents("hereCents"));
-        Assert.Contains("Its balance here is -$19,400.00, worked out from its transactions.", line.Str("text"));
-    }
+    // An account already here: its balance now and after the plan, and the applied report against the real balance, are in
+    // ImportRemovalRuleTests.
 
     [Fact]
     public async Task A_tracking_account_that_does_not_add_up_is_listed_on_the_run_that_creates_it_and_not_on_a_rerun()
