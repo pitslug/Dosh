@@ -70,7 +70,8 @@ function payForm() {
     <div class="two"><div class="field sm"><label for="pf-name">Who or what pays it</label><input id="pf-name" value="${esc(p.who)}" placeholder="For example, Alex"></div>
       <div class="field sm"><label for="pf-amount">Amount each time</label><input id="pf-amount" inputmode="decimal" placeholder="0.00" value="${p.amount ? (p.amount / 100).toFixed(2) : ''}"></div></div>
     <div class="field sm"><label for="pf-often">How often</label><select id="pf-often">${HOW_OFTEN.map(([r]) => `<option ${r === p.rule ? 'selected' : ''}>${r}</option>`).join('')}</select></div>
-    <p class="note">The app has the full schedule here: start date, pattern and weekend rule, as in the add-a-bill window.</p>
+    <p class="note">The app has the full schedule here: start date, pattern and weekend rule, as in the need window.</p>
+    <p class="note">About this much on each date. It shows when money comes in; the real deposit may be more or less, and it never changes what you have to allocate.</p>
     <div class="btnrow"><button class="btn blue" type="submit">${B.payEdit === 'new' ? 'Add pay' : 'Save pay'}</button><button class="btn ghost" type="button" data-bs="pay-cancel">Cancel</button></div></form>`;
 }
 function paySection() {
@@ -79,7 +80,7 @@ function paySection() {
         ? `<span role="alert">Delete ${esc(p.who)}?</span><button type="button" class="btn sm" data-bs="pay-delete" data-i="${i}">Yes, delete</button><button type="button" class="btn ghost sm" data-bs="pay-keep">Keep</button>`
         : `<button type="button" class="btn ghost sm" data-bs="pay-edit" data-i="${i}" aria-label="Edit ${esc(p.who)}">Edit</button><button type="button" class="btn ghost sm" data-bs="pay-ask" data-i="${i}" aria-label="Delete ${esc(p.who)}">Delete</button>`}</span></li>`).join('');
   return `<section aria-labelledby="pay-title" id="pay"><div class="sechead"><h2 id="pay-title" tabindex="-1">Income</h2>
-      <p>Each pay and when it arrives. Income feeds the Now figures, the weeks until pay and the Plan totals.</p></div>
+      <p>Each pay and when it arrives. It feeds the weeks until pay, the coming-up strip, the Runway and the Plan totals.</p></div>
     ${PAYS.length ? `<ul class="mlist">${list}</ul>` : '<p class="note">No pay set up yet.</p>'}
     ${B.payEdit !== null ? payForm() : `<div class="btnrow" style="margin-top:0"><button type="button" class="btn blue" data-bs="pay-new">Add a pay</button></div>`}</section>`;
 }
@@ -185,8 +186,8 @@ const FIRST_REPORT = {
     { code: 'split-income-line', text: 'The split of -$120.00 on 2026-09-12 at Market Hall was brought across as a plain row with no category, waiting for approval: one of its lines is income.' },
     { code: 'needed-not-brought', text: 'Holiday had a balance to reach by a date ($3,000.00 by 2027-06-01) in YNAB. Nothing here matches it, so it has no Needed; set one by hand.' },
     { code: 'needed-not-brought', text: 'Gifts had a monthly amount that only counts what is left over ($50.00) in YNAB. Nothing here matches it, so it has no Needed; set one by hand.' },
-    { code: 'possible-bill-or-pay', text: 'Harbour Energy: -$310.00 every 3 months, next 2027-01-14. It was not brought across; add it as a bill or pay if you want.' },
-    { code: 'possible-bill-or-pay', text: 'Pay: $2,450.00 every 2 weeks, next 2026-12-18. It was not brought across; add it as a bill or pay if you want.' },
+    { code: 'possible-bill-or-pay', text: 'Harbour Energy: -$310.00 every 3 months, next 2027-01-14. It was not brought across; add it as a need by a date or a pay if you want.' },
+    { code: 'possible-bill-or-pay', text: 'Pay: $2,450.00 every 2 weeks, next 2026-12-18. It was not brought across; add it as a need by a date or a pay if you want.' },
     { code: 'loan-without-terms', text: 'Car loan was brought across as a loan with no terms. Enter its rate and repayment.' },
     { code: 'account-left-open', text: 'Old savings is closed in YNAB but its balance is $12.40, so it was left open.' },
     { code: 'account-payment-category-matched', text: 'Bayside Rewards card payment in YNAB became the payment category of the Bayside Rewards card here.' },
@@ -223,7 +224,7 @@ const GROUPS_OF_ITEMS = [
   ['Brought across without a category', c => c === 'approved-without-category' || /^(rule|split|transfer|other-side)-/.test(c)],
   ['Not changed here', c => /^(left|gone|skipped)-/.test(c)],
   ['Needed to set by hand', c => c === 'needed-not-brought'],
-  ['Possible bills and pays', c => c === 'possible-bill-or-pay'],
+  ['Possible needs by a date and pays', c => c === 'possible-bill-or-pay'],
   ['Accounts to check', c => /^(account|tracking|row-account)-/.test(c) || c === 'loan-without-terms' || c === 'needed-on-payment-category'],
   ['Categories and allocations', c => c === 'category-not-created' || c === 'category-treated-as-uncategorised' || c === 'category-group-gone'
     || c === 'allocation-on-category-with-items' || c === 'allocation-categories-combined' || c === 'unallocated-below-zero'],

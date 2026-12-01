@@ -156,6 +156,7 @@ body.plan .runway tr.payrow td { background: var(--plan-bg); color: var(--plan);
 .coming div { flex: 0 0 auto; background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 8px 12px; border-top: 4px solid var(--line); }
 .coming .in { border-top-color: var(--now); } .coming .out { border-top-color: var(--ink); }
 .coming b { display: block; }
+.coming .covered { display: block; margin-top: 2px; font-size: 11px; font-weight: 600; color: var(--ok); }
 .board h2 { margin: 18px 0 8px; font-size: 17px; display: flex; justify-content: space-between; gap: 12px; }
 .board h2:first-child { margin-top: 0; }
 .board h2 span { font: 500 14px var(--body); color: var(--muted); }
@@ -212,7 +213,6 @@ body.plan .runway tr.payrow td { background: var(--plan-bg); color: var(--plan);
 .selbar span { color: #c9d6d4; margin-right: 6px; }
 .selbar .btn { padding: 5px 11px; border-color: #fff; background: #fff; color: var(--ink); }
 .selbar .btn.ghost { background: none; color: #fff; border-color: #5d7178; }
-.reg tr.expected td { color: var(--muted); font-style: italic; background: #f7f9f8; }
 .reg tr.split td { padding-top: 2px; padding-bottom: 2px; color: var(--muted); font-size: 13.5px; border-bottom: 0; }
 .reg tr.split td:nth-child(3) { padding-left: 28px; }
 .reg input[type=text] { width: 100%; padding: 4px 6px; border: 1px solid var(--now); border-radius: 4px; }
