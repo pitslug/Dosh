@@ -20,7 +20,8 @@ public static class AccountAttention
     /// <summary>
     /// The top-level rows of these accounts that could count. Only narrows the read: <see cref="CountAsync"/> applies
     /// the rule, and every row this leaves out is one <see cref="TransactionRules.StoredRowHasCategory"/> says has a
-    /// category (or one on a tracking account, which never counts). A row waiting for approval is always read.
+    /// category or takes none (<see cref="TransactionRules.TakesNoCategory"/>: anything on a tracking account, which
+    /// never counts, and a plain row on a loan). A row waiting for approval is always read.
     /// </summary>
     internal static IQueryable<Transaction> Candidates(AppDbContext db, IReadOnlyDictionary<Guid, AccountGroup> groups, IReadOnlyCollection<Guid> accountIds)
     {
@@ -39,10 +40,12 @@ public static class AccountAttention
                     // A split has a category: its lines each carry one.
                     && !transactions.Any(c => c.SplitParentId == t.Id)
                     // A transfer needs one only between cash and a loan or tracking account (LegCarriesBudgetEffect
-                    // either way round); a tracking leg was left out above.
+                    // either way round); a tracking leg was left out above. A plain row on a loan takes none
+                    // (TakesNoCategory).
                     && (t.TransferAccountId == null
-                        || (cash.Contains(t.AccountId) && loansAndTracking.Contains(t.TransferAccountId.Value))
-                        || (loans.Contains(t.AccountId) && cash.Contains(t.TransferAccountId.Value)))));
+                        ? !loans.Contains(t.AccountId)
+                        : (cash.Contains(t.AccountId) && loansAndTracking.Contains(t.TransferAccountId.Value))
+                            || (loans.Contains(t.AccountId) && cash.Contains(t.TransferAccountId.Value)))));
     }
 
     /// <summary>Applies <see cref="TransactionRules.NeedsAttention"/> to the given top-level rows and counts per account.</summary>

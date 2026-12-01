@@ -1,6 +1,7 @@
 // Pure account-register rules (brief 5.2).
-import type { Transaction } from '../api/types';
+import type { Account, Transaction } from '../api/types';
 import { L } from '../labels';
+import { isPaymentPair } from './entry';
 
 /** On the to-do banner: the server says it waits for approval or a category. */
 export const isTodo = (t: Transaction): boolean => t.needsAttention;
@@ -21,29 +22,42 @@ export function rangeBetween(ids: string[], anchor: string, target: string): str
   return ids.slice(Math.min(a, b), Math.max(a, b) + 1);
 }
 
-/** The category column's text for a row. */
+/**
+ * The category column's text for a row. A transfer shows its budget effect as the server reports it on either leg
+ * (`transferCategory`: a category, Unallocated for income, a card payment's payment category), "Transfer" where none.
+ */
 export function categoryText(t: Transaction): string {
-  if (t.transferAccountId) return L.transfer;
+  if (t.transferAccountId) return t.transferCategory?.categoryName ?? (t.transferCategory?.isIncome ? L.unallocated : L.transfer);
   if (t.splits.length) return L.split;
   if (t.categoryName) return t.categoryName;
   if (t.isIncome || t.isStartingBalance) return L.unallocated;
   return '';
 }
 
-/** The payee column's text for a row. Transfers name the other account when they have no payee. */
-export function payeeText(t: Transaction, accountName: (id: string) => string | undefined): string {
+type GroupOf = (id: string) => Account['group'] | undefined;
+
+/**
+ * The payee column's text for a row. Transfers name the other account when they have no payee: money going into a card
+ * or loan from cash is "Payment to Home loan" on the cash side and "Payment from Everyday" on the card's or loan's;
+ * money coming out of one (a redraw, a refund) and every other pair is "Transfer to" or "Transfer from". The direction is
+ * the stored amount's sign; without the accounts' groups nothing is called a payment.
+ */
+export function payeeText(t: Transaction, accountName: (id: string) => string | undefined, groupOf: GroupOf = () => undefined): string {
   if (t.payeeName) return t.payeeName;
   if (t.transferAccountId) {
     const other = accountName(t.transferAccountId) ?? 'another account';
+    const here = groupOf(t.accountId);
+    const intoCardOrLoan = isPaymentPair(here, groupOf(t.transferAccountId)) && (here === 'cash' ? t.amountCents < 0 : t.amountCents > 0);
+    if (intoCardOrLoan) return here === 'cash' ? `Payment to ${other}` : `Payment from ${other}`;
     return t.amountCents < 0 ? `Transfer to ${other}` : `Transfer from ${other}`;
   }
   if (t.isStartingBalance) return L.startingBalance;
   return '';
 }
 
-export function matchesSearch(t: Transaction, query: string, accountName: (id: string) => string | undefined): boolean {
+export function matchesSearch(t: Transaction, query: string, accountName: (id: string) => string | undefined, groupOf?: GroupOf): boolean {
   if (!query) return true;
-  return `${payeeText(t, accountName)} ${categoryText(t)}`.toLowerCase().includes(query.toLowerCase());
+  return `${payeeText(t, accountName, groupOf)} ${categoryText(t)}`.toLowerCase().includes(query.toLowerCase());
 }
 
 const rank = (t: Pick<Transaction, 'state'>) => (t.state === 'uncleared' ? 1 : 0);

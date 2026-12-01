@@ -7,7 +7,7 @@ using Microsoft.EntityFrameworkCore;
 namespace Budgeting.Api.Accounts;
 
 /// <summary>Adds, edits, closes and lists accounts.</summary>
-public sealed class AccountService(AppDbContext db, TimeProvider time)
+public sealed class AccountService(AppDbContext db, TimeProvider time, Budget.BudgetSnapshotLoader budget)
 {
     public async Task<List<AccountView>> ListAsync()
     {
@@ -86,17 +86,19 @@ public sealed class AccountService(AppDbContext db, TimeProvider time)
     public async Task CloseAsync(Guid id)
     {
         var account = await FindAsync(id);
-        await AccountCreation.CloseAsync(db, account, Today());
+        await AccountCreation.CloseAsync(db, account, Today(), new Budget.MoneyAheadOnce(budget));
         await db.SaveChangesAsync();
     }
 
     public async Task ReopenAsync(Guid id)
     {
         var account = await FindAsync(id);
-        // Reopening an open account does nothing: the bill's start only moves on a real return from being closed.
+        // Reopening an open account does nothing: the bill's start only moves, and the payment category is only shown, on a
+        // real return from being closed.
         if (!account.IsClosed) return;
         account.IsClosed = false;
         await LoanRepaymentBill.SetActiveAsync(db, account, true, Today());
+        await PaymentCategories.ShowOnReopenAsync(db, account);
         await db.SaveChangesAsync();
     }
 

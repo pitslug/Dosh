@@ -1,4 +1,6 @@
+using System.Globalization;
 using Budgeting.Api.Accounts;
+using Budgeting.Api.Budget;
 using Budgeting.Api.Data;
 using Budgeting.Api.Scheduled;
 using Budgeting.Api.Transactions;
@@ -65,8 +67,9 @@ public static class CategoryRules
 }
 
 /// <summary>
-/// The system-owned category every card and loan pays from. It is created with the account and cannot be
-/// deleted or hidden while the account exists (and accounts with history are never deleted).
+/// The system-owned category every card and loan pays from. It is created with the account and cannot be deleted while
+/// the account exists (and accounts with history are never deleted). It may be hidden only while its account is closed
+/// and it holds nothing in today's month (owner, 1 December 2026): closing the account hides it, reopening shows it.
 /// </summary>
 public static class PaymentCategories
 {
@@ -121,4 +124,41 @@ public static class PaymentCategories
 
     public static Task<bool> HasAccountAsync(AppDbContext db, Guid categoryId) =>
         db.Set<Account>().AnyAsync(a => a.PaymentCategoryId == categoryId);
+
+    /// <summary>
+    /// Refuses to hide a payment category while its account is open, or while it holds money (or is overspent) in any month
+    /// from today's to the last month with data: a hidden category leaves the budget page, so its money would be out of
+    /// sight. A category with no account is ordinary in this respect.
+    /// </summary>
+    public static async Task RequireCanHideAsync(AppDbContext db, Category category, BudgetSnapshotLoader budget)
+    {
+        var account = await db.Set<Account>().FirstOrDefaultAsync(a => a.PaymentCategoryId == category.Id);
+        if (account is null) return;
+        if (!account.IsClosed)
+            throw ApiProblem.Conflict($"{category.Name} is the payment category of {account.Name}. Close the account to hide it.");
+        var money = await budget.MoneyAheadAsync();
+        if (money.FirstHeld(category.Id) is not var (month, cents)) return;
+        var when = month == money.CurrentMonth ? "this month" : "in " + month.First.ToString("MMMM yyyy", CultureInfo.InvariantCulture);
+        throw cents > 0
+            ? ApiProblem.Conflict($"{category.Name} has {CentsText.Format(cents)} available {when}. Move it to another category before hiding it.")
+            : ApiProblem.Conflict($"{category.Name} is overspent by {CentsText.Format(-cents)} {when}. Cover it before hiding it.");
+    }
+
+    /// <summary>
+    /// Closing a card or loan hides its payment category, unless it holds money (or is overspent) in any month from today's
+    /// to the last month with data, which leaves it shown so the money stays in sight. <paramref name="money"/> is read from
+    /// what is saved, at most once however many accounts close. Changes the unit of work only.
+    /// </summary>
+    public static async Task HideOnCloseAsync(AppDbContext db, Account account, MoneyAheadOnce money)
+    {
+        if (account.PaymentCategoryId is not Guid id || await db.Set<Category>().FindAsync(id) is not { IsHidden: false } category) return;
+        if ((await money.GetAsync()).FirstHeld(id) is not null) return;
+        category.IsHidden = true;
+    }
+
+    /// <summary>Reopening a card or loan shows its payment category: an open account's must be in sight. Changes the unit of work only.</summary>
+    public static async Task ShowOnReopenAsync(AppDbContext db, Account account)
+    {
+        if (account.PaymentCategoryId is Guid id && await db.Set<Category>().FindAsync(id) is { } category) category.IsHidden = false;
+    }
 }

@@ -27,6 +27,69 @@ public class ImportRerunTests
         return row;
     }
 
+    /// <summary>
+    /// Puts a plain loan row back as an import before 1 December 2026 left it: Uncleared and waiting, with the hash of
+    /// that, so it reads as untouched here.
+    /// </summary>
+    private static async Task AsAnOlderImportLeftItAsync(ImportApp app, string sourceId)
+    {
+        await app.WithDbAsync(async db =>
+        {
+            var row = await db.Set<Transaction>().SingleAsync(t => t.ImportId == "ynab:" + sourceId);
+            row.State = TransactionState.Uncleared;
+            row.NeedsApproval = true;
+            row.ImportHash = ImportHashing.Compute(row, []);
+            await db.SaveChangesAsync();
+        });
+    }
+
+    private static void WithLoanInterest(ExportBuilder x) => x.Tx("acct-loan", -18_000, "2026-11-15", payee: "Interest", id: "tx-loan-interest");
+
+    [Fact]
+    public async Task An_untouched_loan_row_an_older_import_left_waiting_for_a_category_is_brought_to_the_sources_state()
+    {
+        using var app = await ImportedAsync(WithLoanInterest);
+        await AsAnOlderImportLeftItAsync(app, "tx-loan-interest");
+
+        var report = await app.ImportOk();
+
+        Assert.Equal(1, report.Count("transactions", "updated"));
+        Assert.Equal(0, report.Count("transactions", "leftAlone"));
+        var row = (await RowAsync(app, "tx-loan-interest"))!;
+        Assert.Equal((TransactionState.Cleared, false, (Guid?)null), (row.State, row.NeedsApproval, row.CategoryId));
+        AssertNothingPlannedOrListed(await app.PreviewOk());
+    }
+
+    [Fact]
+    public async Task A_loan_row_ticked_here_that_now_equals_the_source_is_neither_written_nor_listed()
+    {
+        using var app = await ImportedAsync(WithLoanInterest);
+        await AsAnOlderImportLeftItAsync(app, "tx-loan-interest");
+        var id = (await RowAsync(app, "tx-loan-interest"))!.Id;
+        await app.Api.Ok(app.Api.Patch($"/api/transactions/{id}", new { state = "cleared" }));
+
+        AssertNothingPlannedOrListed(await app.PreviewOk());
+    }
+
+    [Fact]
+    public async Task A_reconciled_loan_row_with_no_category_is_left_untouched_and_unlisted()
+    {
+        using var app = await ImportedAsync(WithLoanInterest);
+        await app.WithDbAsync(async db =>
+        {
+            var row = await db.Set<Transaction>().SingleAsync(t => t.ImportId == "ynab:tx-loan-interest");
+            row.State = TransactionState.Reconciled;
+            row.NeedsApproval = false;
+            await db.SaveChangesAsync();
+        });
+        var before = (await RowAsync(app, "tx-loan-interest"))!;
+
+        AssertNothingPlannedOrListed(await app.PreviewOk());
+        await app.ImportOk();
+        var after = (await RowAsync(app, "tx-loan-interest"))!;
+        Assert.Equal((TransactionState.Reconciled, before.Revision), (after.State, after.Revision));
+    }
+
     private static async Task<Guid> AccountAsync(ImportApp app, string externalId)
     {
         var id = Guid.Empty;

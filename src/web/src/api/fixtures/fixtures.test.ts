@@ -70,6 +70,23 @@ describe('fixture api', () => {
     expect(await count('everyday')).toBe(1);
   });
 
+  it('approves a waiting row on a save with approveIfReady only once it has a category, as the server does', async () => {
+    const api = home();
+    const count = async () => must((await api.listAccounts()).find((a) => a.id === 'everyday')).attentionCount;
+    const { transactions } = await api.getRegister('everyday', {});
+    const grocer = must(transactions.find((t) => t.payeeName === 'Harvest Lane Grocer'));
+    const evergas = must(transactions.find((t) => t.payeeName === 'Evergas'));
+    const still = await api.updateTransaction(grocer.id, { memo: 'ask about this', approveIfReady: true });
+    expect([still.state, still.needsApproval]).toEqual(['uncleared', true]);
+    const saved = await api.updateTransaction(grocer.id, { categoryId: 'groceries', approveIfReady: true });
+    expect([saved.state, saved.needsApproval]).toEqual(['cleared', false]);
+    const flagOnly = await api.updateTransaction(evergas.id, { approveIfReady: true });
+    expect([flagOnly.state, flagOnly.needsApproval]).toEqual(['cleared', false]);
+    expect(await count()).toBe(1);
+    const typed = await api.createTransaction({ accountId: 'everyday', date: '2026-12-10', amountCents: -500, categoryId: 'groceries' });
+    expect((await api.updateTransaction(typed.id, { memo: 'milk', approveIfReady: true })).state).toBe('uncleared');
+  });
+
   it('flags a transfer with a loan that has no category on both legs, as the server does, and not a transfer between cash accounts', async () => {
     const api = home();
     const leg = await api.createTransaction({ accountId: 'bills', date: '2026-12-10', amountCents: -40000, transferAccountId: 'mortgage' });
@@ -169,6 +186,22 @@ describe('fixture api', () => {
     await api.setNeed('fuel', { kind: 'weekly', amountCents: 7000, mode: 'setAside' });
     const fuel = (await api.listCategories()).flatMap((g) => g.categories).find((c) => c.id === 'fuel');
     expect(fuel?.need).toEqual({ kind: 'weekly', amountCents: 7000, mode: 'setAside', scheduledItemId: null });
+  });
+
+  it('lets a plain row on a loan go without a category, as the server does, but never a card row', async () => {
+    const api = home();
+    const gift = await api.createTransaction({ accountId: 'mortgage', date: '2026-12-02', amountCents: 2500000, payeeName: 'Family gift', cleared: true });
+    expect(gift).toMatchObject({ categoryId: null, state: 'cleared', needsCategory: false, needsAttention: false });
+    const interest = await api.createTransaction({ accountId: 'mortgage', date: '2026-12-03', amountCents: -181000, payeeName: 'Interest added' });
+    expect((await api.updateTransaction(interest.id, { state: 'cleared' })).state).toBe('cleared');
+    const fee = await api.createTransaction({ accountId: 'mortgage', date: '2026-12-04', amountCents: -1500, payeeName: 'Fee' });
+    expect(await api.bulkTransactions({ ids: [fee.id], action: 'clear' })).toMatchObject({ changed: 1, skippedNoCategory: 0 });
+    const categorised = await api.createTransaction({ accountId: 'mortgage', date: '2026-12-05', amountCents: -900, payeeName: 'Bank fee', categoryId: 'groceries', cleared: true });
+    expect(await api.updateTransaction(categorised.id, { categoryId: null })).toMatchObject({ categoryId: null, state: 'cleared', needsCategory: false });
+    expect(must((await api.listAccounts()).find((a) => a.id === 'mortgage')).attentionCount).toBe(0);
+
+    await expect(api.createTransaction({ accountId: 'card', date: '2026-12-02', amountCents: -500, payeeName: 'Corner Cafe' }))
+      .rejects.toMatchObject({ status: 400, message: 'Choose a category for this transaction.' });
   });
 
   it('refuses a hand-entered transaction with no category', async () => {
@@ -419,13 +452,36 @@ describe('fixture api', () => {
     expect(r.month.unallocatedCents).toBe(0);
   });
 
-  it('refuses to allocate more than is unallocated, and changes nothing', async () => {
+  it('allocates more than is unallocated, like the server, and Unallocated reads below zero', async () => {
     const api = home();
-    const before = await api.getBudget('2026-12', 'month', 'now');
-    await expect(api.setAllocation('2026-12', 'household', 10000 + 34201)).rejects.toMatchObject({ status: 409, message: expect.stringMatching(/Only \$342\.00 is unallocated/) });
-    expect(await api.getBudget('2026-12', 'month', 'now')).toEqual(before);
-    // Taking money back is always allowed.
+    await expect(api.setAllocation('2026-12', 'household', 10000 + 34201)).resolves.toMatchObject({ unallocatedCents: -1 });
+    // Raising again while below zero is saved too, and taking money back works as before.
+    await expect(api.setAllocation('2026-12', 'household', 10000 + 34300)).resolves.toMatchObject({ unallocatedCents: -100 });
     await expect(api.setAllocation('2026-12', 'household', 5000)).resolves.toMatchObject({ unallocatedCents: 39200 });
+  });
+
+  it('funds nothing from an Unallocated already below zero and reports everything left short', async () => {
+    const api = home();
+    await api.setAllocation('2026-12', 'household', 10000 + 44200);
+    const r = await api.fundUnderfunded('2026-12');
+    expect(r.allocatedCents).toBe(0);
+    expect(r.funded).toEqual([]);
+    expect(r.leftShort.length).toBeGreaterThan(0);
+    expect(r.month.unallocatedCents).toBe(-10000);
+  });
+
+  it('undoes a decrease after the money went elsewhere, taking Unallocated below zero', async () => {
+    const api = home();
+    const down = await api.setAllocation('2026-12', 'household', 0);
+    expect(down.unallocatedCents).toBe(44200);
+    const step = down.undoStepId ?? '';
+    const gifts = down.groups.flatMap((g) => g.categories.flatMap((c) => (c.items.length ? c.items : [c]))).find((c) => c.id === 'gifts');
+    expect(gifts).toBeDefined();
+    await expect(api.setAllocation('2026-12', 'gifts', (gifts?.figures.allocatedCents ?? 0) + 44200)).resolves.toMatchObject({ unallocatedCents: 0 });
+    await api.undoStep(step);
+    expect((await api.getBudget('2026-12', 'month', 'now')).unallocatedCents).toBe(-10000);
+    await api.redoStep(step);
+    expect((await api.getBudget('2026-12', 'month', 'now')).unallocatedCents).toBe(0);
   });
 
   it('asks for the current password before a sign-in change, and keeps the secret write-only', async () => {

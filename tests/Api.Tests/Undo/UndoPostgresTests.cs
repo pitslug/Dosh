@@ -1,4 +1,5 @@
 using System.Net;
+using Budgeting.Api.Tests.Budget;
 using Budgeting.Api.Tests.Budgets;
 using Budgeting.Api.Undo;
 using Microsoft.EntityFrameworkCore;
@@ -31,22 +32,24 @@ public class UndoPostgresTests
     }
 
     [PostgresFact]
-    public async Task An_undo_that_raises_one_category_racing_a_put_that_raises_another_cannot_together_take_unallocated_below_zero()
+    public async Task An_undo_racing_a_put_to_the_same_category_and_month_is_refused_and_the_put_stands()
     {
+        // The undo has passed its staleness check when the PUT lands, so only the serialisable transaction stops it
+        // writing over the PUT.
         using var app = new UndoApp();
         var (cash, food) = await app.HouseholdAsync(openingCents: 0);
-        var fun = await app.Api.NewCategory("Fun");
         await app.Api.CreateTransaction(new { accountId = cash, date = "2026-11-02", amountCents = 100_000, isIncome = true, cleared = true });
         await app.Api.Ok(app.Api.Put($"/api/budget/2026-11/categories/{food}", new { allocatedCents = 100_000 }));
-        var decrease = UndoApp.StepOf(await app.Api.Ok(app.Api.Put($"/api/budget/2026-11/categories/{food}", new { allocatedCents = 0 })));
+        var decrease = UndoApp.StepOf(await app.Api.Ok(app.Api.Put($"/api/budget/2026-11/categories/{food}", new { allocatedCents = 40_000 })));
         HttpStatusCode? raced = null;
         app.Race.When = db => db.ChangeTracker.Entries<UndoStep>().Any(e => e.State == EntityState.Modified);
-        app.Race.Race = async () => raced = (await app.Api.Put($"/api/budget/2026-11/categories/{fun}", new { allocatedCents = 100_000 })).StatusCode;
+        app.Race.Race = async () => raced = (await app.Api.Put($"/api/budget/2026-11/categories/{food}", new { allocatedCents = 70_000 })).StatusCode;
 
         var undo = await app.UndoResponse(decrease);
 
         Assert.True(app.Race.Ran);
-        Assert.Contains(HttpStatusCode.Conflict, new[] { undo.StatusCode, raced!.Value });
-        Assert.True((await app.Api.Get("/api/budget/2026-11")).Cents("unallocatedCents") >= 0);
+        Assert.Equal(HttpStatusCode.OK, raced);
+        Assert.Equal(HttpStatusCode.Conflict, undo.StatusCode);
+        Assert.Equal(70_000, (await app.Api.Get("/api/budget/2026-11")).Figures(food).Cents("allocatedCents"));
     }
 }

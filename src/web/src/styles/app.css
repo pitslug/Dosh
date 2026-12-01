@@ -2,14 +2,17 @@
 
 /* Sign out is a button that looks like the nav links. */
 .nav nav .navlink { border: 0; background: none; padding: 6px 12px; border-radius: 6px; color: #c9d6d4; font: inherit; }
-.nav nav .navlink:hover, .nav nav a:hover { color: #fff; }
+/* Not the link for the page you are on: that one is dark text on white, and white on hover would hide its word. */
+.nav nav .navlink:hover, .nav nav a:not([aria-current]):hover { color: #fff; }
 .nav .brand { color: #fff; }
 
 /* The sign-in card is a form. */
 .signin form.card { margin: 0 auto; }
 
 /* The selection bar's category picker and confirm text sit on the dark bar. */
-.selbar .catpick { border-color: #fff; }
+/* A select inherits its text colour, and the bar's is white: without this the box and its list are white on white. */
+.selbar .catpick { border-color: #fff; color: var(--ink); }
+.selbar .catpick option { color: var(--ink); background: #fff; }
 .selbar [role="alert"] { color: #fff; }
 
 /* People table: the name is a real button (one tab stop per row), drawn as plain text. */
@@ -78,10 +81,16 @@ tr.row:focus-visible { outline: 3px solid var(--mode); outline-offset: -3px; }
 /* Register: editing a row in place, and the unlock confirm. */
 .reg tr.editing td { background: var(--now-bg); vertical-align: top; }
 .reg tr.editing input, .reg tr.editing select { width: 100%; padding: 4px 6px; border: 1px solid var(--now); border-radius: 4px; background: #fff; font-size: 13.5px; }
+/* The date box (the mock-up shows the date as text) needs about 122 px; the Date column's fixed 132 px holds it with narrower side padding. */
+.reg tr.editing td:nth-child(2) { padding-left: 4px; padding-right: 4px; }
 .reg tr.editing .rowacts { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
 .reg tr.editing .btn { padding: 3px 10px; font-size: 13px; }
 .reg tr.unlock td { background: var(--short-bg); color: #6b4406; }
-.reg .rowedit { border: 0; background: none; color: var(--muted); padding: 0 4px; font-size: 12.5px; text-decoration: underline; }
+/* A row's Edit control, for the keyboard and assistive technology: a click selects a row and a second click edits it
+   (owner, 1 December 2026), so it is out of sight and takes no space until it has keyboard focus. Not .sr-only, which
+   would keep it hidden while focused. */
+.reg .rowedit { position: absolute; width: 1px; height: 1px; margin: 0; padding: 0; border: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; background: none; color: var(--muted); font-size: 12.5px; text-decoration: underline; }
+.reg .rowedit:focus-visible { position: static; width: auto; height: auto; padding: 0 4px; margin-left: 4px; overflow: visible; clip-path: none; }
 .valform { display: flex; flex-wrap: wrap; gap: 8px; align-items: flex-end; margin-top: 12px; }
 .valform label { display: grid; gap: 4px; font-size: 13px; color: var(--muted); }
 

@@ -66,6 +66,9 @@ const listOf = (input: HTMLElement) => [...(document.getElementById(input.getAtt
 const lineBoxes = () => screen.queryAllByRole('combobox', { name: /^Category, line \d+$/ });
 const savedWrites = () => writes.filter((w) => w.method !== 'deleteTransaction');
 const at = <T,>(xs: readonly T[], i: number): T => { const v = xs[i]; if (v === undefined) throw new Error(`nothing at ${i}`); return v; };
+/** A register row found by its select box. A click makes it current; a click on the current row opens it. */
+const rowOf = async (name: RegExp) => (await screen.findByRole('checkbox', { name })).closest('tr') as HTMLElement;
+const clickTwice = async (name: RegExp) => { const row = await rowOf(name); fireEvent.click(row); fireEvent.click(row); };
 
 async function startAdding() {
   open();
@@ -80,7 +83,7 @@ async function startAdding() {
 /** Opens the seeded split (Harvest Lane Grocer, 5 Dec: Groceries $218.40 and Household $39.00) for editing. */
 async function editSeededSplit() {
   open();
-  fireEvent.click(await screen.findByRole('button', { name: /^Edit Harvest Lane Grocer, −\$257\.40/ }));
+  await clickTwice(/^Select Harvest Lane Grocer, −\$257\.40/);
   return { category: await screen.findByRole('combobox', { name: /^Category, Harvest Lane Grocer/ }), out: box(/^Amount out, Harvest Lane Grocer/) };
 }
 
@@ -101,10 +104,10 @@ describe('making a split in the add row', () => {
     expect(screen.getByRole('textbox', { name: 'Note, line 2' })).toBeTruthy();
   });
 
-  it('offers Split after the categories and before the transfers, and a line only leaf categories', async () => {
+  it('offers Split after the categories, and a line only leaf categories', async () => {
     const { category } = await startAdding();
     const offered = listOf(category);
-    expect(offered.indexOf('Split')).toBe(offered.findIndex((o) => o.startsWith('Transfer: ')) - 1);
+    expect(offered.indexOf('Split')).toBe(offered.length - 1);
     type(category, 'Split');
     const lineList = listOf(at(lineBoxes(), 0));
     expect(lineList).toContain('Groceries');
@@ -284,8 +287,7 @@ describe('editing a split', () => {
 describe('a split in the list', () => {
   it('shows Split and the running total on the parent, and each line beneath with no box or tick of its own', async () => {
     open();
-    const edit = await screen.findByRole('button', { name: /^Edit Harvest Lane Grocer, −\$257\.40/ });
-    const parent = edit.closest('tr') as HTMLElement;
+    const parent = await rowOf(/^Select Harvest Lane Grocer, −\$257\.40/);
     expect(within(parent).getByText('Split')).toBeTruthy();
     const lines = [parent.nextElementSibling, parent.nextElementSibling?.nextElementSibling] as HTMLElement[];
     expect(lines.map((l) => l.className)).toEqual(['split', 'split']);
@@ -360,7 +362,7 @@ describe('the row\'s buttons and alert with the running total hidden', () => {
     inEditingRow(await screen.findByRole('alert'));
     fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
 
-    fireEvent.click(await screen.findByRole('button', { name: /^Edit Corner Fruit Shop/ }));
+    await clickTwice(/^Select Corner Fruit Shop/);
     for (const name of ['Save', 'Cancel', 'Delete']) inEditingRow(await screen.findByRole('button', { name }));
   });
 });
@@ -384,7 +386,7 @@ describe('a refusal from the server on a row that is not a split', () => {
 
   it('shows in an edit row, and is gone when the row is cancelled and opened again', async () => {
     open();
-    fireEvent.click(await screen.findByRole('button', { name: /^Edit Corner Fruit Shop/ }));
+    await clickTwice(/^Select Corner Fruit Shop/);
     const out = await screen.findByRole('textbox', { name: /^Amount out, Corner Fruit Shop/ });
     type(out, '40');
     refuse(409, 'This transaction is cleared, so it needs a category. Un-clear it before removing its category.');
@@ -392,20 +394,21 @@ describe('a refusal from the server on a row that is not a split', () => {
     expect((await screen.findByRole('alert')).textContent).toBe('This transaction is cleared, so it needs a category. Un-clear it before removing its category.');
     expect((out as HTMLInputElement).value).toBe('40');
     fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
-    fireEvent.click(await screen.findByRole('button', { name: /^Edit Corner Fruit Shop/ }));
+    // A cancelled row stays the current row, so one click opens it again.
+    fireEvent.click(await rowOf(/^Select Corner Fruit Shop/));
     await screen.findByRole('textbox', { name: /^Amount out, Corner Fruit Shop/ });
     expect(screen.queryByRole('alert')).toBeNull();
   });
 
   it('shows on a transfer, and clears when the row is edited', async () => {
-    const { category, out } = await startAdding();
-    type(category, 'Transfer: Offset');
+    const { payee, out } = await startAdding();
+    type(payee, 'Transfer: Offset');
     type(out, '50');
     refuse(409, 'Offset is closed. Reopen it to transfer to it.');
     enter(out);
     expect((await screen.findByRole('alert')).textContent).toBe('Offset is closed. Reopen it to transfer to it.');
     expect(at(savedWrites(), 0).args[0]).toMatchObject({ transferAccountId: 'offset', amountCents: -5000 });
-    expect((category as HTMLInputElement).value).toBe('Transfer: Offset');
+    expect((payee as HTMLInputElement).value).toBe('Transfer: Offset');
     type(box(/^Note, new transaction/), 'top up');
     expect(screen.queryByRole('alert')).toBeNull();
   });

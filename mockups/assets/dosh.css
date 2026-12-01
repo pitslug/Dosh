@@ -22,6 +22,8 @@ a { color: inherit; }
 small { color: var(--muted); font-size: 12.5px; }
 .neg { color: var(--over); }
 .num { text-align: right; white-space: nowrap; }
+/* a figure wider than its register column is cut short, never painted over the next cell; the row keeps the whole figure as a title */
+.reg td.num { overflow: hidden; text-overflow: ellipsis; }
 /* Read by screen readers, not shown. */
 .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
 
@@ -107,7 +109,10 @@ tr.child td:first-child { padding-left: 40px; }
 /* allocate by typing a sum */
 .edit { border: 0; background: none; padding: 2px 4px; margin: -2px -4px; border-radius: 4px; border-bottom: 1px dashed var(--muted); font-weight: inherit; cursor: text; }
 .edit:hover { background: var(--mode-bg); }
-input.alloc { width: 116px; text-align: right; padding: 3px 6px; border: 2px solid var(--mode); border-radius: 5px; background: #fff; font-weight: 600; }
+/* the typing box lies over the figure it replaces, which stays in place unseen, so the cell keeps its width and height; the box is as wide as the cell, and a percentage width adds nothing to the column */
+.alloc-box { display: inline-block; position: relative; width: calc(100% + 8px); text-align: right; }
+.alloc-fig { visibility: hidden; }
+input.alloc { position: absolute; top: 0; left: 0; width: 100%; height: calc(100% + 1px); margin: 0; text-align: right; padding: 0 2px; border: 2px solid var(--mode); border-radius: 4px; background: #fff; font-weight: inherit; }
 .hint { display: block; margin-top: -4px; }
 /* quick funding in the category panel: fund to Needed in view, the rest in a collapsed menu */
 .fund { display: grid; gap: 8px; margin: 4px 0 14px; }
@@ -197,6 +202,24 @@ body.plan .runway tr.payrow td { background: var(--plan-bg); color: var(--plan);
 .vrow input[type=month] { padding: 4px 6px; border: 1px solid var(--line); border-radius: 6px; margin-left: 4px; }
 .vrow .btn { padding: 4px 12px; }
 .reg table.no-note td:nth-child(5), .reg table.no-note th:nth-child(5), .reg table.no-run tr:not(.editing) td:nth-child(8), .reg table.no-run th:nth-child(8) { display: none; }
+/* column handles in the register's header: drawn only where its columns are fixed (below), each column's width the person's (--col-*) or the usual one */
+.colgrip { display: none; }
+/* the register keeps its column widths in edit mode (owner, 1 December 2026): the header fixes every column, so no editor, button or row's text can move one; editors fill their cells. The running total, when hidden, keeps a column of no width, so an edit row's buttons always span the same two columns */
+@media (min-width: 761px) {
+  .reg table { table-layout: fixed; min-width: var(--reg-min, 960px); }
+  .reg thead th:nth-child(1), .reg thead th:nth-child(9) { width: 40px; }
+  .reg thead th:nth-child(2) { width: var(--col-date, 132px); }
+  .reg thead th:nth-child(3) { width: var(--col-payee, 22%); }
+  .reg thead th:nth-child(4) { width: var(--col-category, auto); }
+  .reg thead th:nth-child(6) { width: var(--col-out, 112px); }
+  .reg thead th:nth-child(7) { width: var(--col-in, 112px); }
+  .reg thead th:nth-child(8) { width: var(--col-run, 120px); }
+  .colgrip { display: block; position: absolute; top: 0; right: 0; bottom: 0; width: 9px; cursor: col-resize; touch-action: none; user-select: none; z-index: 1; }
+  .colgrip::after { content: ''; position: absolute; top: 6px; bottom: 6px; right: 0; width: 1px; }
+  .colgrip:hover::after, .colgrip:focus-visible::after { background: currentColor; }
+  .reg table.no-run tr:not(.editing) td:nth-child(8), .reg table.no-run th:nth-child(8) { display: table-cell; width: 0; padding: 0; overflow: hidden; visibility: hidden; }
+  .reg table.no-run thead th:nth-child(9) { width: 152px; }
+}
 .todo { display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center; justify-content: space-between; padding: 10px 14px; background: var(--short-bg); color: #6b4406; border-bottom: 1px solid #ecd9a6; border-radius: 9px 9px 0 0; }
 .todo.done { background: var(--now-bg); color: var(--ok); border-bottom-color: var(--line); }
 .todo .btn { padding: 4px 11px; background: #fff; }

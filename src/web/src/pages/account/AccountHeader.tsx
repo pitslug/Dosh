@@ -19,12 +19,14 @@ function lastReconciledText(at: string | null): string {
 }
 
 /** The account page header in the approved arrangement (brief 5.2). */
-export function AccountHeader({ account, view, onView, query, onQuery, searchRef, onAdd, onReconcile, filterOpen, setFilterOpen, undo }: {
+export function AccountHeader({ account, view, onView, query, onQuery, searchRef, onAdd, onReconcile, filterOpen, setFilterOpen, undo, columnsChanged, onResetColumns }: {
   account: Account; view: RegisterView; onView: (patch: Partial<RegisterView>) => void;
   query: string; onQuery: (q: string) => void; searchRef: RefObject<HTMLInputElement>;
   onAdd: () => void; onReconcile: () => void; filterOpen: boolean; setFilterOpen: (open: boolean) => void;
   /** Undo and Redo, beside Add transaction (SPEC 4.14). */
   undo: UndoControls;
+  /** Whether any register column has a width the person set, and setting them all back. */
+  columnsChanged: boolean; onResetColumns: () => void;
 }) {
   const cleared = account.clearedBalanceCents, balance = account.balanceCents;
   return (
@@ -49,7 +51,7 @@ export function AccountHeader({ account, view, onView, query, onQuery, searchRef
               onClick={() => setFilterOpen(!filterOpen)}>
               <FilterIcon />Filter{isFiltered(view) && <em className="dot" aria-label="filter is on" />}
             </button>
-            {filterOpen && <FilterPanel view={view} onChange={onView} onClose={() => setFilterOpen(false)} />}
+            {filterOpen && <FilterPanel view={view} onChange={onView} onClose={() => setFilterOpen(false)} columnsChanged={columnsChanged} onResetColumns={onResetColumns} />}
           </span>
           <button type="button" className="btn ghost ic" disabled title={`Import a bank file. ${COMING_LATER}`}><ImportIcon />Import</button>
         </span>

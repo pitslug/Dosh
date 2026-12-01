@@ -105,6 +105,9 @@ public sealed class TransactionWriter(AppDbContext db, PayeeDirectory payees, Un
     private async Task EditAsync(Transaction row, List<Transaction> children, PatchBody<PatchTransactionInput> patch)
     {
         var input = patch.Value;
+        var approveIfReady = patch.Has("approveIfReady") && input.ApproveIfReady == true;
+        if (approveIfReady && (patch.Has("cleared") || patch.Has("state")))
+            throw ApiProblem.BadInput("Send approveIfReady without cleared or state: it decides the state itself.");
         TransactionRules.RequireNotReconciled(row);
         if (row.IsStartingBalance && StartingBalanceChange(input, patch) is string field)
             throw ApiProblem.Conflict($"A starting balance has only a date, an amount and a memo, so its {field} cannot be set.");
@@ -146,6 +149,10 @@ public sealed class TransactionWriter(AppDbContext db, PayeeDirectory payees, Un
         // Only an edit that changes the category or the payee says anything new about the payee's category. Whether the
         // payee changed is judged on the payee the name resolves to, so typing another name of the same payee is no change.
         var rememberCategory = draft.CategoryId != originalCategoryId;
+        // Save on a row waiting for approval approves it when the edited row may be cleared, exactly as the tick would; a
+        // row that still may not stays waiting and is saved as an ordinary edit. Only this leg changes, as with the tick.
+        if (approveIfReady && row.NeedsApproval && draft.State == TransactionState.Uncleared && await MayClearAsync(draft, row))
+            draft.State = TransactionState.Cleared;
         var checkedDraft = await CheckAsync(draft, row, ShapeMode.HandEdit);
         await ApplyAsync(row, pair, children, draft, checkedDraft, replaceSplits: patch.Has("splits"), rememberCategory,
             rememberOnPayeeChange: true);
@@ -185,6 +192,12 @@ public sealed class TransactionWriter(AppDbContext db, PayeeDirectory payees, Un
         var linesByParent = (await db.Set<Transaction>()
                 .Where(t => t.SplitParentId != null && wanted.Contains(t.SplitParentId.Value)).ToListAsync())
             .OrderBy(t => t.CreatedAt).ToLookup(t => t.SplitParentId!.Value);
+        // The groups of every account the wanted rows touch, in one query, for the clear rule (a query per row is slow).
+        var accountIds = rows.Select(r => r.AccountId).Concat(rows.Where(r => r.TransferAccountId is not null).Select(r => r.TransferAccountId!.Value))
+            .Distinct().ToList();
+        var groups = action == BulkAction.Clear
+            ? await db.Set<Account>().Where(a => accountIds.Contains(a.Id)).ToDictionaryAsync(a => a.Id, a => a.Group)
+            : [];
         int changed = 0, skippedReconciled = 0, skippedNoCategory = 0;
         var removed = new HashSet<Guid>();
 
@@ -201,7 +214,7 @@ public sealed class TransactionWriter(AppDbContext db, PayeeDirectory payees, Un
             switch (action)
             {
                 case BulkAction.Clear:
-                    if (!await CanClearAsync(row, children.Count > 0))
+                    if (!await CanClearAsync(row, children.Count > 0, groups))
                     {
                         skippedNoCategory++;
                         continue;
@@ -471,20 +484,30 @@ public sealed class TransactionWriter(AppDbContext db, PayeeDirectory payees, Un
         return new CheckedDraft(account, other, other is null || TransactionRules.LegCarriesBudgetEffect(account.Group, other.Group));
     }
 
+    /// <summary>Whether <see cref="TransactionShape.Check"/> would accept the edited draft as Cleared (the tick's rule).</summary>
+    private async Task<bool> MayClearAsync(Draft draft, Transaction existing)
+    {
+        var shape = ToShape(draft) with { State = TransactionState.Cleared };
+        var facts = await ShapeFacts.LoadAsync(db, shape, Lookups?.CategoriesWithItems);
+        return TransactionShape.Check(shape, ShapeMode.HandEdit, facts.Accounts, facts.Categories, ShapeExisting.From(existing)) is null;
+    }
+
     private static ShapeDraft ToShape(Draft draft) =>
         new(draft.AccountId, draft.TransferAccountId, draft.AmountCents, draft.CategoryId, draft.IsIncome, draft.State, draft.Splits, draft.IsStartingBalance);
 
     /// <summary>
     /// Whether a stored row may be cleared: it has a category (for a transfer leg, counting the category or income
-    /// its other leg carries), or it is a system row that may be uncategorised.
+    /// its other leg carries), it is a system row that may be uncategorised, or it is a plain row on a loan, which
+    /// takes none (as <see cref="TransactionShape"/> judges a hand edit).
     /// </summary>
-    private async Task<bool> CanClearAsync(Transaction row, bool isSplit)
+    /// <param name="groups">The group of every account the row and its other leg are on.</param>
+    private async Task<bool> CanClearAsync(Transaction row, bool isSplit, IReadOnlyDictionary<Guid, AccountGroup> groups)
     {
         var mayBe = TransactionRules.MayBeUncategorised(row);
         if (mayBe || row.TransferAccountId is not Guid otherId)
-            return TransactionRules.StoredRowHasCategory(new(row.CategoryId, row.IsIncome, isSplit, mayBe, default, null, null, false));
+            return TransactionRules.StoredRowHasCategory(new(row.CategoryId, row.IsIncome, isSplit, mayBe, default, null, null, false))
+                || groups[row.AccountId] == AccountGroup.Loan;
 
-        var groups = await db.Set<Account>().Where(a => a.Id == row.AccountId || a.Id == otherId).ToDictionaryAsync(a => a.Id, a => a.Group);
         var pair = await OtherLegAsync(row);
         return TransactionRules.StoredRowHasCategory(new(
             row.CategoryId, row.IsIncome, isSplit, mayBe, groups[row.AccountId], groups[otherId], pair?.CategoryId, pair?.IsIncome ?? false));

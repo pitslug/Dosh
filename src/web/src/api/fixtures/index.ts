@@ -376,6 +376,14 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
       return undefined;
     };
     const categoryName = (id: string | null | undefined): string | null => (id ? findCat(id)?.c.name ?? null : null);
+    /** As the server: a payment category is hidden only while its account is closed and it holds nothing this month. */
+    const refusePaymentHide = (name: string, leaf: SeedLeaf) => {
+      const account = accounts.find((a) => a.paymentCategoryId === leaf.id);
+      if (!account) return;
+      if (!account.isClosed) throw new ApiError(409, `${name} is the payment category of ${account.name}. Close the account to hide it.`);
+      if (leaf.available > 0) throw new ApiError(409, `${name} has ${formatMoney(leaf.available)} available this month. Move it to another category before hiding it.`);
+      if (leaf.available < 0) throw new ApiError(409, `${name} is overspent by ${formatMoney(-leaf.available)} this month. Cover it before hiding it.`);
+    };
     const topLevel = (accountId: string) => txns.filter((t) => t.accountId === accountId);
     const latestValuation = (accountId: string) =>
       [...valuations.filter((v) => v.accountId === accountId)].sort((a, b) => b.date.localeCompare(a.date))[0]?.amountCents ?? 0;
@@ -399,6 +407,7 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
       delete t.isBalancing;
       return {
         ...t, budgetId, categoryName: categoryName(t.categoryId), needsAttention: needsAttention(stored), needsCategory: needsCategory(stored), undoStepId: null,
+        transferCategory: transferCategory(stored),
         splits: t.splits.map((s) => ({ ...s, categoryName: categoryName(s.categoryId) ?? s.categoryName })),
       };
     };
@@ -415,14 +424,16 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
       return a;
     };
     // Like the server's TransactionRules (SPEC 3): a transfer needs a category only between cash and a loan or tracking
-    // account, and then either leg's category or income will do. Nothing on a tracking account needs one.
+    // account, and then either leg's category or income will do. Nothing on a tracking account needs one, and nor does
+    // a plain row on a loan (TakesNoCategory: it has no budget effect).
     const groupOf = (id: string) => accounts.find((a) => a.id === id)?.group;
     const carriesEffect = (leg: string | undefined, other: string | undefined) => leg === 'cash' && (other === 'loan' || other === 'tracking');
     const otherLeg = (t: SeedTransaction) => txns.find((o) => o !== t && o.accountId === t.transferAccountId && o.transferAccountId === t.accountId
       && o.date === t.date && o.amountCents === -t.amountCents);
+    const plainLoanRow = (accountId: string, transferAccountId: string | null | undefined) => groupOf(accountId) === 'loan' && !transferAccountId;
     const needsCategory = (t: SeedTransaction): boolean => {
       const group = groupOf(t.accountId);
-      if (group === 'tracking' || t.isStartingBalance || t.isBalancing) return false;
+      if (group === 'tracking' || plainLoanRow(t.accountId, t.transferAccountId) || t.isStartingBalance || t.isBalancing) return false;
       if (t.transferAccountId) {
         const other = groupOf(t.transferAccountId);
         if (!carriesEffect(group, other) && !carriesEffect(other, group)) return false;
@@ -456,6 +467,21 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
       }
     };
     const needsAttention = (t: SeedTransaction): boolean => groupOf(t.accountId) !== 'tracking' && (t.needsApproval || needsCategory(t));
+    /**
+     * Like the server's TransactionQueries (SPEC 4.4): a transfer's budget effect on both legs. A card payment shows the
+     * card's payment category, fixed; a transfer between cash and a loan or tracking account the category or income on
+     * whichever leg holds it; any other transfer, and a plain row, none.
+     */
+    const transferCategory = (t: SeedTransaction): Transaction['transferCategory'] => {
+      const here = accounts.find((a) => a.id === t.accountId), there = accounts.find((a) => a.id === t.transferAccountId);
+      if (!here || !there) return null;
+      const card = here.group === 'cash' && there.group === 'credit' ? there : here.group === 'credit' && there.group === 'cash' ? here : undefined;
+      if (card) return { categoryId: card.paymentCategoryId, categoryName: categoryName(card.paymentCategoryId), isIncome: false, fixed: true };
+      if (withoutEffect(here.group, there.group)) return null;
+      const o = otherLeg(t);
+      const categoryId = t.categoryId ?? o?.categoryId ?? null;
+      return { categoryId, categoryName: categoryName(categoryId), isIncome: t.isIncome || !!o?.isIncome, fixed: false };
+    };
     /** Cents as the server's refusals write them (CentsText): "-$1,234.50". */
     const centsText = (c: number) => {
       const abs = Math.abs(c);
@@ -888,15 +914,10 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
       const toUndone = d === 'undo';
       if (s.isUndone === toUndone) return stepView(id, s);
       if (s.kind === 'allocation') {
-        let raise = 0;
         for (const c of s.changes) {
           const leaf = leafById(c.id);
           if (!leaf) throw undoRefused(d, GONE_REASON);
           if (leaf.allocated !== (toUndone ? c.after : c.before)) throw undoStale(d);
-          raise += toUndone ? c.before - c.after : c.after - c.before;
-        }
-        if (raise > 0 && unallocated - raise < 0) {
-          throw undoRefused(d, `Only ${formatMoney(Math.max(0, unallocated))} is unallocated, so ${formatMoney(raise)} more cannot be allocated.`);
         }
         for (const c of s.changes) {
           const leaf = leafById(c.id);
@@ -978,13 +999,22 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
         return accountView(id);
       }),
       closeAccount: (id) => requireSignIn(() => {
+        const a = seedAccount(id);
+        // Closing a closed account changes nothing, so a payment category shown by hand stays shown.
+        if (a.isClosed) return accountView(id);
         const view = accountView(id);
         if (view.group !== 'tracking' && view.balanceCents !== 0) throw new ApiError(409, 'Bring the balance to zero first.');
-        seedAccount(id).isClosed = true;
+        a.isClosed = true;
+        // As the server: the payment category is hidden unless it holds money this month.
+        const payment = a.paymentCategoryId ? findCat(a.paymentCategoryId)?.c.leaf : undefined;
+        if (payment && payment.available === 0) hidden.add(payment.id);
         return accountView(id);
       }),
       reopenAccount: (id) => requireSignIn(() => {
-        seedAccount(id).isClosed = false;
+        const a = seedAccount(id);
+        if (!a.isClosed) return accountView(id);
+        a.isClosed = false;
+        if (a.paymentCategoryId) hidden.delete(a.paymentCategoryId);
         return accountView(id);
       }),
       reconcileAccount: (id, body) => requireSignIn(() => {
@@ -1070,7 +1100,7 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
         }
         if (body.priority !== undefined) priorities.set(id, body.priority);
         if (body.isHidden !== undefined) {
-          if (body.isHidden && f.c.leaf && f.c.leaf.kind !== 'normal') throw new ApiError(409, `${f.c.name} is the payment category of an account, so it cannot be hidden while the account exists.`);
+          if (body.isHidden && !hidden.has(id) && f.c.leaf && f.c.leaf.kind !== 'normal') refusePaymentHide(f.c.name, f.c.leaf);
           if (body.isHidden) hidden.add(id); else hidden.delete(id);
         }
         if (body.sortOrder !== undefined) {
@@ -1180,8 +1210,9 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
           });
           return withRunning(leg);
         }
-        // Everything needs a category (SPEC 3): income, a category, or a split whose lines each have one.
-        if (!body.categoryId && !body.isIncome && !(body.splits?.length && body.splits.every((x) => x.categoryId))) {
+        // Everything needs a category (SPEC 3): income, a category, or a split whose lines each have one. A plain row on
+        // a loan takes none.
+        if (!plainLoanRow(body.accountId, null) && !body.categoryId && !body.isIncome && !(body.splits?.length && body.splits.every((x) => x.categoryId))) {
           throw new ApiError(400, 'Choose a category for this transaction.');
         }
         const payee = body.payeeName ? rememberPayee(body.payeeName, body.categoryId ?? null) : null;
@@ -1199,6 +1230,9 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
       updateTransaction: (id, body) => requireSignIn(() => {
         const { result, undoStepId } = recordRegister((): Transaction => {
         const t = findTx(id);
+        if ('approveIfReady' in body && body.approveIfReady && 'state' in body) {
+          throw new ApiError(400, 'Send approveIfReady without cleared or state: it decides the state itself.');
+        }
         if ('unlock' in body) {
           if (t.state === 'reconciled') t.state = 'cleared';
         } else if (t.state === 'reconciled') {
@@ -1220,8 +1254,10 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
           const splits = body.splits ?? t.splits;
           checkSplits({ accountId: t.accountId, transferAccountId, amountCents: body.amountCents ?? t.amountCents, categoryId, isIncome, splits });
           refuseCategoryWithoutEffect(t.accountId, to, categoryId, isIncome);
-          // A hand edit never leaves a cleared row without a category, unless it is a system row (TransactionShape).
-          const hasCategory = !!categoryId || isIncome || splits.length > 0 || (!!to && withoutEffect(groupOf(t.accountId), to.group));
+          // A hand edit never leaves a cleared row without a category, unless it is a system row or a plain row on a
+          // loan (TransactionShape).
+          const hasCategory = !!categoryId || isIncome || splits.length > 0 || (!!to && withoutEffect(groupOf(t.accountId), to.group))
+            || plainLoanRow(t.accountId, to?.id);
           if (!hasCategory && t.state === 'cleared' && !t.isStartingBalance && !t.isBalancing) {
             throw new ApiError(409, 'This transaction is cleared, so it needs a category. Un-clear it before removing its category.');
           }
@@ -1267,7 +1303,11 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
             t.splits = body.splits.map((s) => ({ id: newId('s'), categoryId: s.categoryId, categoryName: null, amountCents: s.amountCents, memo: s.memo ?? '' }));
             if (t.splits.length) t.categoryId = null;
           }
-
+          // Save on a row waiting for approval approves and clears it if it may then be cleared; otherwise it stays waiting.
+          if ('approveIfReady' in body && body.approveIfReady && t.needsApproval && t.state === 'uncleared' && !needsCategory(t)) {
+            t.state = 'cleared';
+            t.needsApproval = false;
+          }
         }
         return withRunning(t);
         });
@@ -1388,10 +1428,7 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
         let undoStepId: string | null = null;
         if (month === FIXTURE_MONTH) {
           const delta = allocatedCents - leaf.allocated;
-          // Like the server: an increase that would take Unallocated below zero is refused; a decrease always goes through.
-          if (delta > 0 && unallocated - delta < 0) {
-            throw new ApiError(409, `Only ${formatMoney(Math.max(0, unallocated))} is unallocated, so ${formatMoney(delta)} more cannot be allocated.`);
-          }
+          // Like the server: never refused for want of money; Unallocated may go below zero.
           undoStepId = recordAllocation(month, [{ id, before: leaf.allocated, after: allocatedCents }]);
           leaf.allocated = allocatedCents; leaf.available += delta; unallocated -= delta;
         }

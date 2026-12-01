@@ -383,6 +383,29 @@ describe('the Categories section', () => {
     expect((await categories().findByText('Hobbies has transactions, so it cannot be deleted.')).getAttribute('role')).toBe('alert');
   });
 
+  it('shows the server’s reason when an open account’s payment category cannot be hidden', async () => {
+    open(`/b/${FIXTURE_BUDGET_ID}/settings`);
+    await page();
+    await categories().findByText('Credit card payment');
+    fireEvent.click(categories().getByRole('button', { name: 'Hide Credit card payment' }));
+    const alert = await categories().findByText('Credit card payment is the payment category of Credit card. Close the account to hide it.');
+    expect(alert.getAttribute('role')).toBe('alert');
+    expect(categories().getByRole('button', { name: 'Hide Credit card payment' })).toBeTruthy();
+  });
+
+  it('hides and shows a closed account’s payment category like any other', async () => {
+    const home = server.api.forBudget(FIXTURE_BUDGET_ID);
+    const card = await home.createAccount({ name: 'Old Wattle card', group: 'credit', openingCents: 0, asAt: '2026-11-01' });
+    await home.closeAccount(card.id);
+    open(`/b/${FIXTURE_BUDGET_ID}/settings`);
+    await page();
+    // Closing hid it; it can be shown again and hidden again.
+    fireEvent.click(await categories().findByRole('button', { name: 'Show Old Wattle card' }));
+    fireEvent.click(await categories().findByRole('button', { name: 'Hide Old Wattle card' }));
+    expect(await categories().findByRole('button', { name: 'Show Old Wattle card' })).toBeTruthy();
+    expect(categories().queryByRole('alert')).toBeNull();
+  });
+
   it('arriving on #categories scrolls to its heading and gives it the focus', async () => {
     const scrolled = vi.fn();
     const original = Element.prototype.scrollIntoView;

@@ -1,5 +1,6 @@
 using System.Net;
 using Budgeting.Api.Accounts;
+using Budgeting.Api.Budget;
 using Budgeting.Api.Categories;
 using Budgeting.Api.Data;
 using Budgeting.Api.Scheduled;
@@ -7,6 +8,7 @@ using Budgeting.Api.Tests.Budget;
 using Budgeting.Api.Tests.Budgets;
 using Budgeting.Api.Transactions;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
 using static Budgeting.Api.Tests.Ingest.ImportKit;
 
 namespace Budgeting.Api.Tests.Accounts;
@@ -115,11 +117,12 @@ public class ImportedAccountTests(TestHost host) : IClassFixture<TestHost>
         await Ingest.ImportKit.AddAsync(host.Services, Plain(settled.Id, "src:z2", -5000, categoryId: spending));
         await Ingest.ImportKit.AddAsync(host.Services, Plain(owing.Id, "src:z3", 700, categoryId: spending));
 
-        await InScopeAsync(host.Services, async (_, db) =>
+        await InScopeAsync(host.Services, async (services, db) =>
         {
-            await AccountCreation.CloseAsync(db, await db.Set<Account>().SingleAsync(a => a.Id == settled.Id), Today);
+            var budget = new MoneyAheadOnce(services.GetRequiredService<BudgetSnapshotLoader>());
+            await AccountCreation.CloseAsync(db, await db.Set<Account>().SingleAsync(a => a.Id == settled.Id), Today, budget);
             var refused = await Assert.ThrowsAsync<ApiProblem>(async () =>
-                await AccountCreation.CloseAsync(db, await db.Set<Account>().SingleAsync(a => a.Id == owing.Id), Today));
+                await AccountCreation.CloseAsync(db, await db.Set<Account>().SingleAsync(a => a.Id == owing.Id), Today, budget));
             Assert.Equal(409, refused.Status);
             await db.SaveChangesAsync();
         });

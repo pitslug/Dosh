@@ -32,16 +32,20 @@ export function AllocCell({ category, where, allocate }: { category: BudgetCateg
     if (value === null) allocate.setEditing(null);
     else allocate.commit(category, value);
   };
+  // The box lies over the figure, which stays in place unseen, so the cell keeps its width and height while typing.
   return (
-    <input className="alloc" defaultValue={centsToEntry(amount)} inputMode="decimal" autoFocus
-      aria-label={`${L.allocated} for ${category.name}. Type +23.15 to add to it.`}
-      onFocus={(e) => e.currentTarget.select()}
-      onClick={(e) => e.stopPropagation()}
-      onKeyDown={(e) => {
-        e.stopPropagation();
-        if (e.key === 'Enter') finish(e.currentTarget.value);
-        else if (e.key === 'Escape') finish(null);
-      }}
-      onBlur={(e) => finish(e.currentTarget.value)} />
+    <span className="edit alloc-box">
+      <span className="alloc-fig" aria-hidden="true">{formatMoney(amount)}</span>
+      <input className="alloc" defaultValue={centsToEntry(amount)} inputMode="decimal" autoFocus
+        aria-label={`${L.allocated} for ${category.name}. Type +23.15 to add to it.`}
+        onFocus={(e) => e.currentTarget.select()}
+        onClick={(e) => e.stopPropagation()}
+        onKeyDown={(e) => {
+          e.stopPropagation();
+          if (e.key === 'Enter') finish(e.currentTarget.value);
+          else if (e.key === 'Escape') finish(null);
+        }}
+        onBlur={(e) => finish(e.currentTarget.value)} />
+    </span>
   );
 }
