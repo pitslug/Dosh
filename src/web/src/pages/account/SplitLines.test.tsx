@@ -255,7 +255,6 @@ describe('editing a split', () => {
     expect(lineBoxes().map((l) => (l as HTMLInputElement).value)).toEqual(['Living: Groceries', 'Living: Household']);
     expect((screen.getByRole('textbox', { name: 'Amount out, line 1' }) as HTMLInputElement).value).toBe('218.40');
     expect(screen.getByText('All split')).toBeTruthy();
-    expect(screen.getByRole('button', { name: 'Delete' })).toBeTruthy();
   });
 
   it('hides the lines when the box leaves Split, brings them back if Split is typed again, and sends an empty list of lines', async () => {
@@ -371,7 +370,7 @@ describe('the row\'s buttons and alert with the running total hidden', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
 
     await clickTwice(/^Select Corner Fruit Shop/);
-    for (const name of ['Save', 'Cancel', 'Delete']) inEditingRow(await screen.findByRole('button', { name }));
+    for (const name of ['Save', 'Cancel']) inEditingRow(await screen.findByRole('button', { name }));
   });
 });
 

@@ -28,10 +28,11 @@ import type { useRegisterActions } from './useRegisterActions';
  * one that carries an effect keeps the box, showing what the server reports on either
  * leg (SPEC 2.4, 4.4). Choosing Split in the Category box opens its lines beneath the
  * row (SplitLines). Enter saves, Escape cancels. It opens with `focusField`'s box focused and its text selected, or
- * Payee's where that box is not shown (a payment's or transfer's Category) or none is named.
+ * Payee's where that box is not shown (a payment's or transfer's Category) or none is named. `template` (Duplicate) fills
+ * a new row from a stored one, dated today; nothing is written until Save, and only what a new row sends is sent.
  */
-export function EntryRow({ accountId, accountGroup, accounts, groups, options: allOptions, transaction, actions, focusField = null, showNote = true, onDone }: {
-  accountId: string; accountGroup: Account['group']; accounts: Account[]; groups: CategoryGroup[]; options: EntryOption[]; transaction?: Transaction;
+export function EntryRow({ accountId, accountGroup, accounts, groups, options: allOptions, transaction, template, actions, focusField = null, showNote = true, onDone }: {
+  accountId: string; accountGroup: Account['group']; accounts: Account[]; groups: CategoryGroup[]; options: EntryOption[]; transaction?: Transaction; template?: Transaction;
   actions: ReturnType<typeof useRegisterActions>; focusField?: EntryField | null; showNote?: boolean; onDone: (saved?: Transaction) => void;
 }) {
   // A starting balance has only a date, an amount and a memo, so it is not offered Split or a transfer.
@@ -40,19 +41,23 @@ export function EntryRow({ accountId, accountGroup, accounts, groups, options: a
   // A stored row on a hidden category opens showing it, as an extra answer on this row only, so a save that leaves the
   // box alone never meets an empty, required box. Auto-fills read `offered`, so they never fill a hidden category.
   const names = useMemo(() => categoryNames(groups), [groups]);
-  const options = useMemo(() => (transaction ? [...offered, ...hiddenRowOptions(transaction, offered, (c) => names.get(c))] : offered), [transaction, offered, names]);
+  // The row the box's text comes from: the one being edited, or the one being duplicated.
+  const source = transaction ?? template;
+  const options = useMemo(() => (source ? [...offered, ...hiddenRowOptions(source, offered, (c) => names.get(c))] : offered), [source, offered, names]);
   // A stored split line on a hidden category opens showing it, as an extra answer for the lines only.
-  const extras = useMemo(() => (transaction ? hiddenLineOptions(transaction, options, (c) => names.get(c)) : []), [transaction, options, names]);
+  const extras = useMemo(() => (source ? hiddenLineOptions(source, options, (c) => names.get(c)) : []), [source, options, names]);
   // Every saved payee the box has been given while the row is open, the row's own first, so an answer stays an answer
   // after the search moves on (a "Name (payee)" label searches for nothing).
   const [known, setKnown] = useState<Payee[]>(() =>
-    transaction?.payeeName && transaction.payeeId ? [{ id: transaction.payeeId, name: transaction.payeeName, lastCategoryId: null, usedCategories: [] }] : []);
-  const payeeOpts = useMemo(() => payeeOptions(accounts, accountId, known, { include: transaction?.transferAccountId, offerTransfers: !transaction?.isStartingBalance }),
-    [accounts, accountId, known, transaction?.transferAccountId, transaction?.isStartingBalance]);
-  const [f, setF] = useState<EntryForm>(() => transaction
-    ? formFromTransaction(transaction, (c) => labelFor([...options, ...extras], c), payeeTextFor(payeeOpts, transaction))
-    : { date: numericDate(today()), payee: '', category: '', memo: '', out: '', in: '', lines: [] });
-  const [confirmDelete, setConfirmDelete] = useState(false);
+    source?.payeeName && source.payeeId ? [{ id: source.payeeId, name: source.payeeName, lastCategoryId: null, usedCategories: [] }] : []);
+  const payeeOpts = useMemo(() => payeeOptions(accounts, accountId, known, { include: source?.transferAccountId, offerTransfers: !source?.isStartingBalance }),
+    [accounts, accountId, known, source?.transferAccountId, source?.isStartingBalance]);
+  const [f, setF] = useState<EntryForm>(() => {
+    if (!source) return { date: numericDate(today()), payee: '', category: '', memo: '', out: '', in: '', lines: [] };
+    const form = formFromTransaction(source, (c) => labelFor([...options, ...extras], c), payeeTextFor(payeeOpts, source));
+    // A duplicate is a new row: dated today, its lines new lines (no stored figures to work a sum on).
+    return transaction ? form : { ...form, date: numericDate(today()), lines: form.lines.map((l) => ({ ...l, existing: null, initial: null })), storedLines: 0 };
+  });
   // A refusal, found before the round trip or given by the server, shown in the row (and the box it is about marked) until the row is edited.
   const [problem, setProblem] = useState<{ text: string; field?: 'category' | 'payee'; line?: number } | null>(null);
   // Where the focus goes once the row is drawn again, after a choice moved it on: one of the row's boxes, or a selector
@@ -68,7 +73,7 @@ export function EntryRow({ accountId, accountGroup, accounts, groups, options: a
   const openWith = useRef(focusField);
   const saving = useRef(false);
   // The last category the box held, which the first line takes when the row becomes a split.
-  const lastCategory = useRef(transaction?.categoryId ? labelFor(options, { kind: 'category', id: transaction.categoryId }) : '');
+  const lastCategory = useRef(source?.categoryId ? labelFor(options, { kind: 'category', id: source.categoryId }) : '');
   // The category a remembered payee or a loan payment filled in, while the person has not touched the box since; null otherwise.
   const autoFilled = useRef<string | null>(null);
   // The Payee answer (its label) that made the auto-fill, while there is one.
@@ -245,13 +250,6 @@ export function EntryRow({ accountId, accountGroup, accounts, groups, options: a
     if (saved) onDone(saved);
   }
 
-  async function remove() {
-    if (!transaction) return;
-    const done = await actions.run(() => actions.api.deleteTransaction(transaction.id), () => 'Deleted', undefined,
-      actions.stepNamed(() => UNDO_TEXT.deleted(actions.about(transaction))));
-    if (done) onDone();
-  }
-
   /**
    * The row's keys (owner, 1 December 2026): Enter moves to the next box, as Tab does; Enter in Out or In saves, and in
    * a split Enter in its last box saves; Ctrl+Enter saves from anywhere; Escape cancels. Enter or Space on a button
@@ -279,15 +277,12 @@ export function EntryRow({ accountId, accountGroup, accounts, groups, options: a
     <span className="acts">
       <button type="button" className="btn" onClick={() => void save()}>Save</button>
       <button type="button" className="btn ghost" onClick={() => onDone()}>Cancel</button>
-      {transaction && !confirmDelete && <button type="button" className="btn ghost" onClick={() => setConfirmDelete(true)}>Delete</button>}
-      {transaction && confirmDelete && <button type="button" className="btn" onClick={() => void remove()}>Yes, delete</button>}
     </span>
   );
-  const refusal = problem ?? (confirmDelete && transaction ? { text: `Delete it${transaction.transferAccountId ? ' and the other side of the transfer' : ''}?` } : null);
-  const problemRow = refusal && (
+  const problemRow = problem && (
     <tr className="editing problem cur">
       <td></td>
-      <td colSpan={showNote ? 8 : 7}><span id={`${id}-problem`} className="neg" role="alert">{refusal.text}</span></td>
+      <td colSpan={showNote ? 8 : 7}><span id={`${id}-problem`} className="neg" role="alert">{problem.text}</span></td>
     </tr>
   );
   // Card payments and transfers with no category show words in place of the Category box, cut short like an idle row's.

@@ -34,10 +34,10 @@ const approvalHint = (t: Transaction) => (t.needsCategory ? 'From the bank. Choo
  * click: the box and tick make the row current through onRow and never open it. There is no double-click handler; a
  * double click is those two clicks.
  */
-export function TransactionRow({ t, current, picked, accountName, accountGroup, categories, nameOf, onRow, onRowClick, onPick, onTick, onCategory, onEdit }: {
+export function TransactionRow({ t, current, picked, accountName, accountGroup, categories, nameOf, onRow, onRowClick, onPick, onTick, onCategory, onEdit, onMenu }: {
   t: Transaction; current: boolean; picked: boolean; accountName: (id: string) => string | undefined; accountGroup: (id: string) => Account['group'] | undefined;
   categories: CategoryOption[]; nameOf: CategoryNameOf; onRow: () => void; onRowClick: (field: EntryField | null) => void; onPick: (shift: boolean) => void; onTick: () => void; onCategory: (value: string, label: string) => void;
-  onEdit: () => void;
+  onEdit: () => void; onMenu: (e: MouseEvent) => void;
 }) {
   const payee = payeeText(t, accountName, accountGroup);
   const state = STATE_TEXT[t.state];
@@ -49,7 +49,7 @@ export function TransactionRow({ t, current, picked, accountName, accountGroup, 
   const click = (e: MouseEvent) => onRowClick(clickedField(e));
   return (
     <>
-      <tr className={[t.needsApproval && 'fresh', picked && 'picked', current && 'cur'].filter(Boolean).join(' ')} onClick={click}>
+      <tr className={[t.needsApproval && 'fresh', picked && 'picked', current && 'cur'].filter(Boolean).join(' ')} onClick={click} onContextMenu={onMenu}>
         <td>
           <input type="checkbox" checked={picked} aria-label={`Select ${payee}, ${formatMoney(t.amountCents)}`}
             onClick={(e: MouseEvent<HTMLInputElement>) => { e.stopPropagation(); onRow(); onPick(e.shiftKey); }} onChange={() => undefined} />
@@ -86,7 +86,7 @@ export function TransactionRow({ t, current, picked, accountName, accountGroup, 
       {t.splits.map((s) => {
         const name = (s.categoryId ? nameOf(s.categoryId) : undefined) ?? s.categoryName ?? 'No category';
         return (
-        <tr key={s.id} className="split" onClick={click}>
+        <tr key={s.id} className="split" onClick={click} onContextMenu={onMenu}>
           <td></td><td></td><td title={name}>{name}</td><td></td><td className="hide-s" title={titled(s.memo)}>{s.memo}</td>
           {outCell(s.amountCents)}
           {inCell(s.amountCents)}
