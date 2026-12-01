@@ -104,10 +104,10 @@ describe('making a split in the add row', () => {
     expect(screen.getByRole('textbox', { name: 'Note, line 2' })).toBeTruthy();
   });
 
-  it('offers Split after the categories and before the transfers, and a line only leaf categories', async () => {
+  it('offers Split after the categories, and a line only leaf categories', async () => {
     const { category } = await startAdding();
     const offered = listOf(category);
-    expect(offered.indexOf('Split')).toBe(offered.findIndex((o) => o.startsWith('Transfer: ')) - 1);
+    expect(offered.indexOf('Split')).toBe(offered.length - 1);
     type(category, 'Split');
     const lineList = listOf(at(lineBoxes(), 0));
     expect(lineList).toContain('Groceries');
@@ -401,14 +401,14 @@ describe('a refusal from the server on a row that is not a split', () => {
   });
 
   it('shows on a transfer, and clears when the row is edited', async () => {
-    const { category, out } = await startAdding();
-    type(category, 'Transfer: Offset');
+    const { payee, out } = await startAdding();
+    type(payee, 'Transfer: Offset');
     type(out, '50');
     refuse(409, 'Offset is closed. Reopen it to transfer to it.');
     enter(out);
     expect((await screen.findByRole('alert')).textContent).toBe('Offset is closed. Reopen it to transfer to it.');
     expect(at(savedWrites(), 0).args[0]).toMatchObject({ transferAccountId: 'offset', amountCents: -5000 });
-    expect((category as HTMLInputElement).value).toBe('Transfer: Offset');
+    expect((payee as HTMLInputElement).value).toBe('Transfer: Offset');
     type(box(/^Note, new transaction/), 'top up');
     expect(screen.queryByRole('alert')).toBeNull();
   });

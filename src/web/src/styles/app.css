@@ -81,6 +81,8 @@ tr.row:focus-visible { outline: 3px solid var(--mode); outline-offset: -3px; }
 /* Register: editing a row in place, and the unlock confirm. */
 .reg tr.editing td { background: var(--now-bg); vertical-align: top; }
 .reg tr.editing input, .reg tr.editing select { width: 100%; padding: 4px 6px; border: 1px solid var(--now); border-radius: 4px; background: #fff; font-size: 13.5px; }
+/* The date box (the mock-up shows the date as text) needs about 122 px; the Date column's fixed 132 px holds it with narrower side padding. */
+.reg tr.editing td:nth-child(2) { padding-left: 4px; padding-right: 4px; }
 .reg tr.editing .rowacts { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
 .reg tr.editing .btn { padding: 3px 10px; font-size: 13px; }
 .reg tr.unlock td { background: var(--short-bg); color: #6b4406; }

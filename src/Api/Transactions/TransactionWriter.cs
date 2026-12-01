@@ -105,6 +105,9 @@ public sealed class TransactionWriter(AppDbContext db, PayeeDirectory payees, Un
     private async Task EditAsync(Transaction row, List<Transaction> children, PatchBody<PatchTransactionInput> patch)
     {
         var input = patch.Value;
+        var approveIfReady = patch.Has("approveIfReady") && input.ApproveIfReady == true;
+        if (approveIfReady && (patch.Has("cleared") || patch.Has("state")))
+            throw ApiProblem.BadInput("Send approveIfReady without cleared or state: it decides the state itself.");
         TransactionRules.RequireNotReconciled(row);
         if (row.IsStartingBalance && StartingBalanceChange(input, patch) is string field)
             throw ApiProblem.Conflict($"A starting balance has only a date, an amount and a memo, so its {field} cannot be set.");
@@ -146,6 +149,10 @@ public sealed class TransactionWriter(AppDbContext db, PayeeDirectory payees, Un
         // Only an edit that changes the category or the payee says anything new about the payee's category. Whether the
         // payee changed is judged on the payee the name resolves to, so typing another name of the same payee is no change.
         var rememberCategory = draft.CategoryId != originalCategoryId;
+        // Save on a row waiting for approval approves it when the edited row may be cleared, exactly as the tick would; a
+        // row that still may not stays waiting and is saved as an ordinary edit. Only this leg changes, as with the tick.
+        if (approveIfReady && row.NeedsApproval && draft.State == TransactionState.Uncleared && await MayClearAsync(draft, row))
+            draft.State = TransactionState.Cleared;
         var checkedDraft = await CheckAsync(draft, row, ShapeMode.HandEdit);
         await ApplyAsync(row, pair, children, draft, checkedDraft, replaceSplits: patch.Has("splits"), rememberCategory,
             rememberOnPayeeChange: true);
@@ -475,6 +482,14 @@ public sealed class TransactionWriter(AppDbContext db, PayeeDirectory payees, Un
         var account = facts.AccountRows[draft.AccountId];
         var other = draft.TransferAccountId is Guid otherId ? facts.AccountRows[otherId] : null;
         return new CheckedDraft(account, other, other is null || TransactionRules.LegCarriesBudgetEffect(account.Group, other.Group));
+    }
+
+    /// <summary>Whether <see cref="TransactionShape.Check"/> would accept the edited draft as Cleared (the tick's rule).</summary>
+    private async Task<bool> MayClearAsync(Draft draft, Transaction existing)
+    {
+        var shape = ToShape(draft) with { State = TransactionState.Cleared };
+        var facts = await ShapeFacts.LoadAsync(db, shape, Lookups?.CategoriesWithItems);
+        return TransactionShape.Check(shape, ShapeMode.HandEdit, facts.Accounts, facts.Categories, ShapeExisting.From(existing)) is null;
     }
 
     private static ShapeDraft ToShape(Draft draft) =>

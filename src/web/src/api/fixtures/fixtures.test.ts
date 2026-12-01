@@ -70,6 +70,23 @@ describe('fixture api', () => {
     expect(await count('everyday')).toBe(1);
   });
 
+  it('approves a waiting row on a save with approveIfReady only once it has a category, as the server does', async () => {
+    const api = home();
+    const count = async () => must((await api.listAccounts()).find((a) => a.id === 'everyday')).attentionCount;
+    const { transactions } = await api.getRegister('everyday', {});
+    const grocer = must(transactions.find((t) => t.payeeName === 'Harvest Lane Grocer'));
+    const evergas = must(transactions.find((t) => t.payeeName === 'Evergas'));
+    const still = await api.updateTransaction(grocer.id, { memo: 'ask about this', approveIfReady: true });
+    expect([still.state, still.needsApproval]).toEqual(['uncleared', true]);
+    const saved = await api.updateTransaction(grocer.id, { categoryId: 'groceries', approveIfReady: true });
+    expect([saved.state, saved.needsApproval]).toEqual(['cleared', false]);
+    const flagOnly = await api.updateTransaction(evergas.id, { approveIfReady: true });
+    expect([flagOnly.state, flagOnly.needsApproval]).toEqual(['cleared', false]);
+    expect(await count()).toBe(1);
+    const typed = await api.createTransaction({ accountId: 'everyday', date: '2026-12-10', amountCents: -500, categoryId: 'groceries' });
+    expect((await api.updateTransaction(typed.id, { memo: 'milk', approveIfReady: true })).state).toBe('uncleared');
+  });
+
   it('flags a transfer with a loan that has no category on both legs, as the server does, and not a transfer between cash accounts', async () => {
     const api = home();
     const leg = await api.createTransaction({ accountId: 'bills', date: '2026-12-10', amountCents: -40000, transferAccountId: 'mortgage' });

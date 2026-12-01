@@ -407,6 +407,7 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
       delete t.isBalancing;
       return {
         ...t, budgetId, categoryName: categoryName(t.categoryId), needsAttention: needsAttention(stored), needsCategory: needsCategory(stored), undoStepId: null,
+        transferCategory: transferCategory(stored),
         splits: t.splits.map((s) => ({ ...s, categoryName: categoryName(s.categoryId) ?? s.categoryName })),
       };
     };
@@ -466,6 +467,21 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
       }
     };
     const needsAttention = (t: SeedTransaction): boolean => groupOf(t.accountId) !== 'tracking' && (t.needsApproval || needsCategory(t));
+    /**
+     * Like the server's TransactionQueries (SPEC 4.4): a transfer's budget effect on both legs. A card payment shows the
+     * card's payment category, fixed; a transfer between cash and a loan or tracking account the category or income on
+     * whichever leg holds it; any other transfer, and a plain row, none.
+     */
+    const transferCategory = (t: SeedTransaction): Transaction['transferCategory'] => {
+      const here = accounts.find((a) => a.id === t.accountId), there = accounts.find((a) => a.id === t.transferAccountId);
+      if (!here || !there) return null;
+      const card = here.group === 'cash' && there.group === 'credit' ? there : here.group === 'credit' && there.group === 'cash' ? here : undefined;
+      if (card) return { categoryId: card.paymentCategoryId, categoryName: categoryName(card.paymentCategoryId), isIncome: false, fixed: true };
+      if (withoutEffect(here.group, there.group)) return null;
+      const o = otherLeg(t);
+      const categoryId = t.categoryId ?? o?.categoryId ?? null;
+      return { categoryId, categoryName: categoryName(categoryId), isIncome: t.isIncome || !!o?.isIncome, fixed: false };
+    };
     /** Cents as the server's refusals write them (CentsText): "-$1,234.50". */
     const centsText = (c: number) => {
       const abs = Math.abs(c);
@@ -1214,6 +1230,9 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
       updateTransaction: (id, body) => requireSignIn(() => {
         const { result, undoStepId } = recordRegister((): Transaction => {
         const t = findTx(id);
+        if ('approveIfReady' in body && body.approveIfReady && 'state' in body) {
+          throw new ApiError(400, 'Send approveIfReady without cleared or state: it decides the state itself.');
+        }
         if ('unlock' in body) {
           if (t.state === 'reconciled') t.state = 'cleared';
         } else if (t.state === 'reconciled') {
@@ -1284,7 +1303,11 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
             t.splits = body.splits.map((s) => ({ id: newId('s'), categoryId: s.categoryId, categoryName: null, amountCents: s.amountCents, memo: s.memo ?? '' }));
             if (t.splits.length) t.categoryId = null;
           }
-
+          // Save on a row waiting for approval approves and clears it if it may then be cleared; otherwise it stays waiting.
+          if ('approveIfReady' in body && body.approveIfReady && t.needsApproval && t.state === 'uncleared' && !needsCategory(t)) {
+            t.state = 'cleared';
+            t.needsApproval = false;
+          }
         }
         return withRunning(t);
         });

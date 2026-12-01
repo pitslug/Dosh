@@ -41,6 +41,8 @@ export const L = {
   runningTotal: 'Running total',
   reconcile: 'Reconcile',
   transfer: 'Transfer',
+  /** Money between cash and a card or a loan (owner, 1 December 2026). */
+  payment: 'Payment',
   split: 'Split',
   startingBalance: 'Starting balance',
 } as const;
@@ -131,6 +133,8 @@ export const UNDO_TEXT = {
   aTransfer: (to: boolean, account: string) => `a transfer ${to ? 'to' : 'from'} ${account}`,
   added: (about: string) => `added ${about}`,
   changed: (about: string) => `changed ${about}`,
+  /** Save in the edit row on a row waiting for approval, which the server approved. */
+  changedAndApproved: (about: string) => `changed and approved ${about}`,
   deleted: (about: string) => `deleted ${about}`,
   approved: (about: string) => `approved ${about}`,
   markedCleared: (about: string) => `marked ${about} cleared`,

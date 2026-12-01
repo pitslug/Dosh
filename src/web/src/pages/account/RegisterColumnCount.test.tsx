@@ -1,0 +1,85 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { MemoryRouter } from 'react-router-dom';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import type { Api } from '../../api/api';
+import { registerViewKey } from '../../budgets/paths';
+
+/**
+ * Under `table-layout: fixed` (above phone width) the header decides the columns, and a row whose cells and colspans
+ * add up to more than the header's adds a column that takes width from the others. jsdom applies no stylesheet, so
+ * the view settings' hiding rules are applied here as the CSS states them: with notes hidden the fifth cell of every
+ * row and of the header is not drawn (`.reg table.no-note td:nth-child(5)`); with the running total hidden its column
+ * stays, with no width, so it still counts.
+ */
+const server = vi.hoisted(() => ({ api: null as unknown as Api }));
+vi.mock('../../api', async (importOriginal) => {
+  const real = await importOriginal<typeof import('../../api')>();
+  const api = new Proxy({}, { get: (_t, key: string) => (server.api as unknown as Record<string, unknown>)[key] }) as Api;
+  return { ...real, useFixtures: false, api };
+});
+
+const { createFixtureApi, FIXTURE_BUDGET_ID } = await import('../../api/fixtures');
+const { App } = await import('../../App');
+
+function open(view: { showNote: boolean; showRun: boolean }) {
+  localStorage.setItem(registerViewKey(FIXTURE_BUDGET_ID, 'everyday'), JSON.stringify(view));
+  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(
+    <QueryClientProvider client={qc}>
+      <MemoryRouter initialEntries={[`/b/${FIXTURE_BUDGET_ID}/accounts/everyday`]}>
+        <App />
+      </MemoryRouter>
+    </QueryClientProvider>,
+  );
+}
+
+beforeEach(() => { sessionStorage.clear(); server.api = createFixtureApi({ signedIn: true }); });
+afterEach(() => { cleanup(); localStorage.clear(); });
+
+const type = (el: HTMLElement, value: string) => fireEvent.change(el, { target: { value } });
+
+/** Columns a row takes as drawn: its cells' colspans, leaving out the fifth cell when notes are hidden. */
+const columnsOf = (row: HTMLTableRowElement, showNote: boolean) =>
+  [...row.cells].reduce((n, cell, i) => n + (!showNote && i === 4 ? 0 : cell.colSpan), 0);
+
+function expectEveryRowFits(showNote: boolean) {
+  const header = document.querySelector('.reg thead tr') as HTMLTableRowElement;
+  const width = columnsOf(header, showNote);
+  const rows = [...document.querySelectorAll<HTMLTableRowElement>('.reg tbody tr')];
+  expect(rows.length).toBeGreaterThan(0);
+  for (const row of rows) expect(columnsOf(row, showNote), `${row.className}: ${row.textContent}`).toBe(width);
+}
+
+describe('a money cell in the register', () => {
+  it('carries its whole figure as a title, since a narrow column cuts it short with an ellipsis', async () => {
+    open({ showNote: true, showRun: true });
+    await screen.findByRole('button', { name: /^Edit Starting balance/ });
+    const cells = [...document.querySelectorAll<HTMLTableCellElement>('.reg tbody td.num')].filter((td) => td.textContent);
+    expect(cells.length).toBeGreaterThan(3);
+    for (const td of cells) expect(td.title, td.textContent ?? '').toBe(td.textContent);
+  });
+});
+
+describe('every register row has as many columns as the header', () => {
+  for (const view of [{ showNote: false, showRun: true }, { showNote: true, showRun: false }, { showNote: false, showRun: false }, { showNote: true, showRun: true }]) {
+    const name = `notes ${view.showNote ? 'shown' : 'hidden'}, running total ${view.showRun ? 'shown' : 'hidden'}`;
+
+    it(`${name}: idle rows, a split's lines and the unlock prompt`, async () => {
+      open(view);
+      fireEvent.click(await screen.findByRole('button', { name: /^Edit Starting balance/ }));
+      await screen.findByRole('button', { name: 'Unlock and edit' });
+      expectEveryRowFits(view.showNote);
+    });
+
+    it(`${name}: the add row, a new split's lines and its closing row`, async () => {
+      open(view);
+      fireEvent.click(await screen.findByRole('button', { name: 'Add transaction' }));
+      const category = await screen.findByRole('combobox', { name: /^Category, new transaction/ });
+      expectEveryRowFits(view.showNote);
+      type(category, 'Split');
+      await waitFor(() => expect(screen.getAllByRole('combobox', { name: /^Category, line \d+$/ })).toHaveLength(2));
+      expectEveryRowFits(view.showNote);
+    });
+  }
+});
