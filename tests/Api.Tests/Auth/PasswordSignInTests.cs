@@ -193,7 +193,8 @@ public class PasswordSignInTests
     [Fact]
     public async Task Password_sign_in_is_refused_when_turned_off()
     {
-        await using var host = NewHost(("AUTH_PASSWORD_ENABLED", "false"));
+        // Single sign-on is set up, since start-up refuses settings that leave no way to sign in.
+        await using var host = NewHost(("AUTH_PASSWORD_ENABLED", "false"), ("OIDC_ISSUER", "https://id.example.test"), ("OIDC_CLIENT_ID", "budget-client"));
         var response = await Login(NewClient(host), "anyone", "any-password-at-all");
         Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
     }

@@ -206,7 +206,11 @@ function selfBody(p) {
       ${lastAdmin(p) ? `<small id="la-${id}">You are the only administrator. Make someone else one first.</small>` : ''}</div></div>`;
   const budgets = `<div class="prow"><span class="lbl">Budgets</span><div>${p.admin ? '<p>You see every budget, as an administrator.</p>'
       : `<p>${p.budgets.length ? 'You can use ' + budgetNames(p.budgets) + '.' : 'You have not been given a budget yet. Ask an admin.'}</p>`}</div></div>`;
-  return name + pwRow + ssoRow + budgets + adminRow;
+  /* Ends every session of this person on the server, this browser included (SPEC 4.1d). */
+  const sessions = `<div class="prow"><span class="lbl">Sessions</span><div>
+      <div class="btnrow">${btn('signout-everywhere', 'Sign out everywhere', 'ghost sm', id)}</div>
+      <small>Signs you out on every device, this one included.</small></div></div>`;
+  return name + pwRow + ssoRow + budgets + adminRow + sessions;
 }
 /* Which budgets someone may use: a tick list for a member; an administrator sees them all. Adding a budget needs a
    fresh sign-in (it gives lasting sight of a budget); taking one away does not. */
@@ -528,6 +532,7 @@ const GO = {
   'sso-disconnect'(id) { needProof('sso-' + id, `Disconnecting ${label()} changes how you sign in.`, () => { P(id).hasOidc = false; toast('Single sign-on disconnected. Your other devices have been signed out.'); }); },
   'admin-make'(id) { needProof('row-' + id, `Making ${P(id).name} an administrator lets them change people and sign-in.`, () => { P(id).admin = true; toast(`${P(id).name} is now an administrator`); }); },
   'admin-remove'(id) { const p = P(id); if (lastAdmin(p)) return; p.admin = false; toast(id === meId() ? 'You are no longer an administrator' : `${p.name} is no longer an administrator`); if (id === meId() && S.section === 'sso') S.section = 'people'; },
+  'signout-everywhere'() { toast('Signed out on every device. In the app this goes to the sign-in page (mock only).'); },
   'turn-off'(id) { const p = P(id); p.off = true; toast(`${p.name} turned off and signed out everywhere`); },
   'turn-on'(id) { needProof('row-' + id, `Turning ${P(id).name} back on lets them sign in again.`, () => { P(id).off = false; toast(`${P(id).name} turned back on`); }); },
   'reset-open'(id) { S.edit[id] = 'reset'; S.focus = 'reset-' + id; },

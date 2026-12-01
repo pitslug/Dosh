@@ -1,5 +1,5 @@
 # Example deployment behind Traefik, with secrets as files.
-# Variables come from the stack's .env: DATADIR, SECRETSDIR, DOMAINNAME, TZ, PUID, PGID, DOSH_PORT.
+# Variables come from the stack's .env: DATADIR, SECRETSDIR, DOMAINNAME, TZ, PUID, PGID, DOSH_PORT, DOSH_TRUSTED_PROXIES.
 # The app has its own sign-in (password and OIDC), so it does not need a forward-auth middleware in front.
 
 services:
@@ -17,13 +17,17 @@ services:
     ports:
       - "$DOSH_PORT:8080"
     volumes:
-      - $DATADIR/dosh/config:/config            # sign-in keys; must be writable by PUID
+      - $DATADIR/dosh/config:/config            # sign-in keys; writable by PUID and by nobody else (chmod 700)
     secrets:
       - dosh_db_password
       - dosh_oidc_client_secret
     environment:
       TZ: $TZ
       APP_NAME: Dosh
+      # The reverse proxy's own fixed address as the app sees it, not the Docker network: traffic to the published
+      # LAN port can arrive from the network's gateway, so a whole-network value would believe anyone on the LAN.
+      # Required: compose stops if it is missing, rather than leaving the app on the wide default.
+      TRUSTED_PROXIES: ${DOSH_TRUSTED_PROXIES:?set this to the reverse proxy's fixed address}
       DB_HOST: dosh-db
       DB_NAME: dosh
       DB_USER: dosh

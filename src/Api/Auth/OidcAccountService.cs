@@ -45,9 +45,10 @@ public enum OidcRefusal
     InviteUsernameTaken,
 }
 
-public sealed record OidcSignInResult(User? User, OidcRefusal? Refusal)
+/// <summary><c>SessionId</c> is the session <see cref="SessionStore.Start"/> began for a signed-in user, for the ticket.</summary>
+public sealed record OidcSignInResult(User? User, OidcRefusal? Refusal, Guid? SessionId = null)
 {
-    public static OidcSignInResult SignIn(User user) => new(user, null);
+    public static OidcSignInResult SignIn(User user, Guid sessionId) => new(user, null, sessionId);
     public static OidcSignInResult Refuse(OidcRefusal refusal) => new(null, refusal);
 }
 
@@ -66,8 +67,9 @@ public sealed record OidcSignInResult(User? User, OidcRefusal? Refusal)
 public sealed class OidcAccountService(AppDbContext db, FirstUserSetup firstUser, SignInSettingsService settings, TimeProvider time, ILogger<OidcAccountService> logger)
 {
     /// <summary>
-    /// Resolves the identity to a user who may sign in. This is the single-sign-on sign-in call site for
-    /// <see cref="User.LastSignedInAt"/>: it is set (and saved) on every successful result and never on a refusal.
+    /// Resolves the identity to a user who may sign in. Every successful result starts a session through
+    /// <see cref="SessionStore.Start"/> (which sets <see cref="User.LastSignedInAt"/>) in its one save; a refusal starts none.
+    /// Where a save is cleared and another user object tried, the session is started again for the one finally saved.
     /// </summary>
     public async Task<OidcSignInResult> ResolveAsync(OidcIdentity identity, CancellationToken ct = default)
     {
@@ -85,11 +87,11 @@ public sealed class OidcAccountService(AppDbContext db, FirstUserSetup firstUser
                 return OidcSignInResult.Refuse(OidcRefusal.SetupRequired);
             }
             var admin = await NewUserAsync(identity, ct);
-            admin.LastSignedInAt = time.GetUtcNow();
+            var adminSession = SessionStore.Start(db, admin, time.GetUtcNow()); // cleared with the user if set-up was lost
             if (await firstUser.TryCreateFirstAdminAsync(admin, ct))
             {
                 logger.LogInformation("The first single sign-on user was created as the administrator.");
-                return OidcSignInResult.SignIn(admin);
+                return OidcSignInResult.SignIn(admin, adminSession);
             }
             // Another attempt completed setup first. Fall through to the normal rules.
         }
@@ -101,8 +103,8 @@ public sealed class OidcAccountService(AppDbContext db, FirstUserSetup firstUser
         }
 
         var user = await NewUserAsync(identity, ct);
-        user.LastSignedInAt = time.GetUtcNow();
         db.Add(user);
+        var sessionId = SessionStore.Start(db, user, time.GetUtcNow());
         try
         {
             await db.SaveChangesAsync(ct);
@@ -116,15 +118,15 @@ public sealed class OidcAccountService(AppDbContext db, FirstUserSetup firstUser
             return await SignInExistingAsync(raced, ct);
         }
         logger.LogInformation("A single sign-on account was created automatically.");
-        return OidcSignInResult.SignIn(user);
+        return OidcSignInResult.SignIn(user, sessionId);
     }
 
     private async Task<OidcSignInResult> SignInExistingAsync(User user, CancellationToken ct)
     {
         if (user.IsDisabled) return OidcSignInResult.Refuse(OidcRefusal.Disabled);
-        user.LastSignedInAt = time.GetUtcNow();
+        var sessionId = SessionStore.Start(db, user, time.GetUtcNow());
         await db.SaveChangesAsync(ct);
-        return OidcSignInResult.SignIn(user);
+        return OidcSignInResult.SignIn(user, sessionId);
     }
 
     private Task<User?> FindAsync(OidcIdentity identity, CancellationToken ct) =>

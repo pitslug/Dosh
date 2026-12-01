@@ -194,6 +194,27 @@ namespace Budgeting.Api.Data.Migrations
                     b.ToTable("Valuations", (string)null);
                 });
 
+            modelBuilder.Entity("Budgeting.Api.Auth.AdminRoster", b =>
+                {
+                    b.Property<int>("Id")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("Revision")
+                        .IsConcurrencyToken()
+                        .HasColumnType("integer");
+
+                    b.HasKey("Id");
+
+                    b.ToTable("AdminRoster", (string)null);
+
+                    b.HasData(
+                        new
+                        {
+                            Id = 1,
+                            Revision = 0
+                        });
+                });
+
             modelBuilder.Entity("Budgeting.Api.Auth.Invite", b =>
                 {
                     b.Property<Guid>("Id")
@@ -232,6 +253,25 @@ namespace Budgeting.Api.Data.Migrations
                         .IsUnique();
 
                     b.ToTable("Invites", (string)null);
+                });
+
+            modelBuilder.Entity("Budgeting.Api.Auth.Session", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid>("UserId")
+                        .HasColumnType("uuid");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("UserId");
+
+                    b.ToTable("Sessions", (string)null);
                 });
 
             modelBuilder.Entity("Budgeting.Api.Auth.StoredImage", b =>
@@ -980,6 +1020,15 @@ namespace Budgeting.Api.Data.Migrations
                     b.HasOne("Budgeting.Api.Auth.User", null)
                         .WithMany()
                         .HasForeignKey("CreatedByUserId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("Budgeting.Api.Auth.Session", b =>
+                {
+                    b.HasOne("Budgeting.Api.Auth.User", null)
+                        .WithMany()
+                        .HasForeignKey("UserId")
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
                 });

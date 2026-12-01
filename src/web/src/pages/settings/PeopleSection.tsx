@@ -8,7 +8,7 @@ import { inviteStatusText, lastSignedInText } from '../../settings/logic';
 import { AddPanel, InvitePanel, OtherPanel, SelfPanel } from './PersonPanels';
 import { SectionHead, type SectionProps } from './SectionHead';
 
-const LAST_HINT = 'when they last signed in, not when they last used it';
+const LAST_HINT = 'when they last signed in, not when they last used it; a session lasts at most 90 days';
 
 type Sel = { kind: 'user' | 'invite'; id: string } | { kind: 'add' };
 

@@ -24,7 +24,7 @@ FROM mcr.microsoft.com/dotnet/aspnet:8.0
 RUN apt-get update \
     && apt-get install -y --no-install-recommends curl \
     && rm -rf /var/lib/apt/lists/* \
-    && mkdir -p /config && chown "$APP_UID" /config
+    && mkdir -p /config && chown "$APP_UID" /config && chmod 700 /config
 WORKDIR /app
 COPY --from=build /app ./
 ENV ASPNETCORE_HTTP_PORTS=8080 \

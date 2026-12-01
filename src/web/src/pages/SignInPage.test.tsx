@@ -84,6 +84,7 @@ describe('sign-in page', () => {
       ['oidc_no_account', /has no account here/], ['oidc_disabled', /turned off/], ['oidc_failed', /did not complete/], ['oidc_setup_required', /no account yet/],
       ['oidc_settings_changed', /settings changed/], ['oidc_link_in_use', /already connected to another account/],
       ['oidc_session_mismatch', /signed in as someone else/], ['oidc_reauth_mismatch', /different identity/], ['oidc_reauth_not_fresh', /did not ask you to sign in again/],
+      ['oidc_needs_https', /^Single sign-on needs HTTPS\. Open this site at its https address; if it is behind a reverse proxy, add the proxy to TRUSTED_PROXIES\.$/],
     ];
     for (const [code, text] of codes) {
       show({ oidcEnabled: true }, `/login?error=${code}`);

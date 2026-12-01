@@ -276,13 +276,14 @@ public class OidcLinkTests
         await using var app = AuthApp.Start(settings: AuthApp.EnvOidc());
         var admin = app.Client();
         await AuthApp.SetUpAdminAsync(admin);
-        // A user with no password, signed in with a session issued the way the server issues them (no reauth_at).
+        // A user with no password, signed in with a session issued the way the server issues them (a session row, no reauth_at).
         var id = (await (await PostJson(admin, "/api/users", new { username = "no.password", displayName = "No Password", isAdmin = false, currentPassword = AdminPassword }))
             .Content.ReadFromJsonAsync<UserEndpoints.UserResponse>())!.Id;
         var user = await app.Db(db => db.Set<User>().SingleAsync(u => u.Id == id));
         var ticketFormat = app.Service<IOptionsMonitor<Microsoft.AspNetCore.Authentication.Cookies.CookieAuthenticationOptions>>()
             .Get(AuthNames.CookieScheme).TicketDataFormat;
-        var ticket = new Microsoft.AspNetCore.Authentication.AuthenticationTicket(AuthPrincipal.Create(user), AuthNames.CookieScheme);
+        var sessionId = (await SessionKit.AddSessionsAsync(app, id, [DateTimeOffset.UtcNow])).Single();
+        var ticket = new Microsoft.AspNetCore.Authentication.AuthenticationTicket(AuthPrincipal.Create(user, sessionId), AuthNames.CookieScheme);
         var session = CookieSetup.CookieName + "=" + ticketFormat.Protect(ticket);
         var client = app.Factory.CreateClient(new WebApplicationFactoryClientOptions { HandleCookies = false, BaseAddress = new Uri("https://localhost") });
 
