@@ -96,18 +96,18 @@ describe('a loan\'s register', () => {
     expect(saved).toMatchObject({ categoryId: null, needsCategory: false, needsAttention: false, amountCents: 2500000 });
   });
 
-  it('still refuses an emptied Category box on a transfer, so the transfer is never turned into a plain row', async () => {
+  it('still refuses an emptied Payee box on a transfer, so the transfer is never turned into a plain row', async () => {
     const budget = server.api.forBudget(FIXTURE_BUDGET_ID);
     await budget.createTransaction({ accountId: 'bills', date: '2026-12-02', amountCents: -150000, transferAccountId: 'mortgage', categoryId: 'homeloan' });
     open(`/b/${FIXTURE_BUDGET_ID}/accounts/mortgage`);
 
     fireEvent.click(await screen.findByRole('button', { name: /^Edit .*Bills account, \$1,500\.00$/ }));
-    const category = await screen.findByRole('combobox', { name: /^Category, / });
-    expect((category as HTMLInputElement).value).toBe('Transfer: Bills account');
-    type(category, '');
+    const payee = await screen.findByRole('combobox', { name: /^Payee, / });
+    expect((payee as HTMLInputElement).value).toBe('Transfer: Bills account');
+    type(payee, '');
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
 
-    expect((await screen.findByRole('alert')).textContent).toBe('Choose a category. Use Unallocated for income, or a transfer.');
+    expect((await screen.findByRole('alert')).textContent).toBe('Enter a payee.');
     const leg = (await budget.getRegister('mortgage', {})).transactions.find((t) => t.amountCents === 150000);
     expect(leg?.transferAccountId).toBe('bills');
   });
@@ -118,6 +118,6 @@ describe('a loan\'s register', () => {
     type(screen.getByRole('textbox', { name: /^Amount out, new transaction/ }), '12');
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
 
-    expect((await screen.findByRole('alert')).textContent).toBe('Choose a category. Use Unallocated for income, or a transfer.');
+    expect((await screen.findByRole('alert')).textContent).toBe('Choose a category. Use Unallocated for income. For a transfer, choose the account in Payee.');
   });
 });

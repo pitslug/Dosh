@@ -4,19 +4,30 @@ import type { Account, CreateTransactionRequest, EditTransactionRequest, IsoDate
 import { L } from '../labels';
 import { centsToEntry, formatMoney, parseAmountEntry } from '../money';
 
-/** Where a transaction's money goes. A split's money goes to its lines. */
+/** Where a transaction's money goes, as the Category box says. A split's money goes to its lines. */
 export type Choice =
   | { kind: 'category'; id: string }
   | { kind: 'income' }
-  | { kind: 'transfer'; accountId: string }
   | { kind: 'split' }
   | { kind: 'none' };
 
-/** `carriesEffect` is set on a transfer: whether it has a budget effect (cash with a loan or tracking account, SPEC 2.4). */
-export interface EntryOption { label: string; choice: Choice; carriesEffect?: boolean }
+/** An answer in the Category box. */
+export interface EntryOption { label: string; choice: Choice }
 
 /** A category as the Category box is given it; `group` names it when its own name is taken. */
 export interface CategoryChoiceSource { value: string; label: string; unallocated?: boolean; group?: string }
+
+/**
+ * The account a transfer goes to. `carriesEffect`: it has a budget effect (cash with a loan or tracking account,
+ * SPEC 2.4), so it takes a category. `repayment`: one side is a loan, so the refusal calls it a repayment.
+ */
+export interface TransferTarget { accountId: string; carriesEffect: boolean; repayment: boolean }
+
+/** An answer in the Payee box: a transfer to another account, or a saved payee (by its own name). */
+export interface PayeeOption { label: string; transfer?: TransferTarget; payee?: { name: string; lastCategoryId: string | null } }
+
+/** A saved payee as the Payee box is given it. */
+export interface PayeeSource { name: string; lastCategoryId?: string | null }
 
 const lower = (s: string) => s.toLowerCase();
 
@@ -37,37 +48,40 @@ function claimLabel(used: Set<string>, name: string, group: string | undefined, 
 /**
  * Whether a transfer between these groups has a budget effect. Mirrors the server's rule
  * (`TransactionRules.LegCarriesBudgetEffect` / `IsTransferWithoutBudgetEffect` in src/Api/Transactions/TransactionRules.cs)
- * only to choose which fields an edit clears; the server remains the judge. An unknown group may carry an effect,
- * so nothing is cleared on a guess.
+ * only to choose which fields an edit clears and whether the Category box is shown; the server remains the judge. An
+ * unknown group may carry an effect, so nothing is cleared on a guess.
  */
 export const transferCarriesEffect = (a?: Account['group'], b?: Account['group']): boolean =>
   a === undefined || b === undefined
   || (a === 'cash' && (b === 'loan' || b === 'tracking')) || (b === 'cash' && (a === 'loan' || a === 'tracking'));
 
 /**
- * Whether the add or edit row on an account of this group may be saved with an empty Category box: only for a plain
- * row on a loan, which has no budget effect (SPEC 2.4). `editing` is the stored row being edited, if any: when it is
- * a transfer, an empty box is unanswered, never "make it a plain row". Mirrors the server's
- * `TransactionRules.TakesNoCategory` and `TransactionShape` only so the row does not refuse what the server accepts;
- * the server remains the judge.
+ * Whether, on a stored transfer seen from an account of group `here` to one of group `other`, the category or income
+ * sits on the other leg: the transfer carries an effect and this side is not cash (SPEC 2.4). The register shows each
+ * leg's own fields, so this side cannot show it; an empty Category box then keeps it as it is.
  */
-export const plainRowTakesNoCategory = (group?: Account['group'], editing?: Pick<Transaction, 'transferAccountId'>): boolean =>
-  group === 'loan' && !editing?.transferAccountId;
+export const otherLegHoldsCategory = (here?: Account['group'], other?: Account['group']): boolean =>
+  here !== 'cash' && transferCarriesEffect(here, other);
 
 /**
- * Every leaf category, Unallocated (income), Split, and a transfer to each other open account. Every answer has its
- * own label, case ignored, so the box's text can never mean two things: Unallocated, Split and the transfers keep
- * their words, and a category whose name matches one of them or another category's is shown with its group.
+ * Whether the add or edit row on an account of this group may be saved with an empty Category box: only for a plain
+ * row on a loan, which has no budget effect (SPEC 2.4). A transfer chosen in Payee follows its own rule in
+ * `readEntry` (a transfer with cash asks for a category from either side), and a stored transfer is never made a
+ * plain row by an emptied box: an emptied Payee box is refused. Mirrors the server's `TransactionRules.TakesNoCategory`
+ * and `TransactionShape` only so the row does not refuse what the server accepts; the server remains the judge.
  */
-export function entryOptions(categories: CategoryChoiceSource[], accounts: Account[], accountId: string): EntryOption[] {
-  const here = accounts.find((a) => a.id === accountId);
+export const plainRowTakesNoCategory = (group?: Account['group']): boolean => group === 'loan';
+
+/**
+ * Every leaf category, Unallocated (income) and Split. A transfer is chosen in the Payee box (`payeeOptions`), never
+ * here. Every answer has its own label, case ignored, so the box's text can never mean two things: Unallocated and
+ * Split keep their words, and a category whose name matches one of them or another category's is shown with its group.
+ */
+export function entryOptions(categories: CategoryChoiceSource[]): EntryOption[] {
   const used = new Set<string>();
   const labels = new Map<CategoryChoiceSource, string>();
   for (const c of categories) if (c.unallocated) labels.set(c, claimLabel(used, c.label, undefined, false));
   const split: EntryOption = { label: claimLabel(used, L.split, undefined, false), choice: { kind: 'split' } };
-  const transfers = accounts.filter((a) => a.id !== accountId && !a.isClosed).map((a): EntryOption => ({
-    label: claimLabel(used, transferLabel(a.name), undefined, false), choice: { kind: 'transfer', accountId: a.id }, carriesEffect: transferCarriesEffect(here?.group, a.group),
-  }));
   const leaves = categories.filter((c) => !c.unallocated);
   const named = new Map<string, number>();
   for (const c of leaves) named.set(lower(c.label), (named.get(lower(c.label)) ?? 0) + 1);
@@ -75,16 +89,49 @@ export function entryOptions(categories: CategoryChoiceSource[], accounts: Accou
   return [
     ...categories.map((c): EntryOption => ({ label: labels.get(c) ?? c.label, choice: c.unallocated ? { kind: 'income' } : { kind: 'category', id: c.value } })),
     split,
-    ...transfers,
   ];
 }
 
+/**
+ * The Payee box's answers: a transfer to each other open account first, "Transfer: Bills account", then the saved
+ * payees. Every label is unique, case ignored: a saved payee named like a transfer is "Name (payee)". `include` is the
+ * account of the transfer being edited, offered even when closed; `offerTransfers` is false on a starting balance.
+ */
+export function payeeOptions(
+  accounts: Account[], accountId: string, payees: PayeeSource[], { include, offerTransfers = true }: { include?: string | null; offerTransfers?: boolean } = {},
+): PayeeOption[] {
+  const here = accounts.find((a) => a.id === accountId);
+  const used = new Set<string>();
+  const transfers = !offerTransfers ? [] : accounts.filter((a) => a.id !== accountId && (!a.isClosed || a.id === include)).map((a): PayeeOption => ({
+    label: claimLabel(used, transferLabel(a.name), undefined, false),
+    transfer: { accountId: a.id, carriesEffect: transferCarriesEffect(here?.group, a.group), repayment: here?.group === 'loan' || a.group === 'loan' },
+  }));
+  const transferLabels = new Set(used);
+  const saved = payees.map((p): PayeeOption => ({
+    label: claimLabel(used, p.name, 'payee', transferLabels.has(lower(p.name))), payee: { name: p.name, lastCategoryId: p.lastCategoryId ?? null },
+  }));
+  return [...transfers, ...saved];
+}
+
 /** The answer the box's text names, case ignored. Labels are unique, so there is at most one. */
-export const findOption = (options: EntryOption[], text: string): EntryOption | undefined => {
+export const findOption = <T extends { label: string }>(options: T[], text: string): T | undefined => {
   const t = lower(text.trim());
   return t ? options.find((o) => lower(o.label) === t) : undefined;
 };
 
+/**
+ * Whether Payee text that names no answer begins like a transfer ("Transfer:", case ignored). It is refused rather
+ * than saved as a new payee of that name: the person meant an account and mistyped it.
+ */
+export const looksLikeTransfer = (text: string): boolean => lower(text.trim()).startsWith(lower(`${L.transfer}:`));
+
+/** The Payee box's text for a stored transaction: its transfer's label, or its payee's (qualified if it must be). */
+export function payeeTextFor(options: PayeeOption[], t: Pick<Transaction, 'payeeName' | 'transferAccountId'>): string {
+  const found = t.transferAccountId
+    ? options.find((o) => o.transfer?.accountId === t.transferAccountId)
+    : options.find((o) => o.payee !== undefined && o.payee.name === t.payeeName);
+  return found?.label ?? t.payeeName ?? '';
+}
 /** What a split line can be given: leaf categories only (income cannot be split, and a transfer is not a line). */
 export const lineOptions = (options: EntryOption[]): EntryOption[] => options.filter((o) => o.choice.kind === 'category');
 
@@ -128,12 +175,14 @@ export interface EntryForm { date: IsoDate; payee: string; category: string; mem
 export interface LineEntry { categoryId: string; amountCents: number; memo: string }
 
 /**
- * `lines` is empty unless the choice is a split whose lines are to be sent; `keepLines` says a stored split's lines
- * and amount were left as they were, so none are sent. `transferCarriesEffect` is the chosen transfer's.
+ * `transfer` is the account chosen in the Payee box, or null for an ordinary row. `choice` is the Category box's
+ * answer ('none' on a transfer with no budget effect, whose box is not shown). `lines` is empty unless the choice is a
+ * split whose lines are to be sent; `keepLines` says a stored split's lines and amount were left as they were, so
+ * none are sent.
  */
 export interface Entry {
-  date: IsoDate; payeeName: string | null; choice: Choice; memo: string; amountCents: number; lines: LineEntry[];
-  keepLines: boolean; transferCarriesEffect: boolean;
+  date: IsoDate; payeeName: string | null; transfer: TransferTarget | null; choice: Choice; memo: string; amountCents: number; lines: LineEntry[];
+  keepLines: boolean;
 }
 
 /** The Out and In figures an existing row had, as positive cents (one of them is 0). */
@@ -174,10 +223,22 @@ function readAmount(outText: string, inText: string, existing: Columns | null, w
   return inn - out;
 }
 
-/** A refusal, naming the field to mark when it is about one: the row's Category box, or (with `line`, its index) a line's. */
-export interface EntryError { error: string; field?: 'category'; line?: number }
+/**
+ * A refusal, naming the field to mark when it is about one: the row's Payee or Category box, or (with `line`, its
+ * index) a line's Category box.
+ */
+export interface EntryError { error: string; field?: 'category' | 'payee'; line?: number }
 
-export const MISSING_CATEGORY = 'Choose a category. Use Unallocated for income, or a transfer.';
+export const MISSING_CATEGORY = 'Choose a category. Use Unallocated for income. For a transfer, choose the account in Payee.';
+export const CHOOSE_TRANSFER_ACCOUNT = 'Choose the account from the list.';
+export const TRANSFER_NOT_SPLIT = 'A transfer cannot be split.';
+const missingTransferCategory = (t: TransferTarget) => `Choose a category for this ${t.repayment ? 'repayment' : 'transfer'}.`;
+
+/**
+ * What the row knows beyond the Category box: the Payee box's answers (`payeeOptions`), and whether the stored
+ * transfer being edited holds its category on its other leg (`otherLegHoldsCategory`), so an empty box keeps it.
+ */
+export interface RowContext { payees?: PayeeOption[]; otherLegHoldsCategory?: boolean }
 
 const lineIsBlank = (l: LineForm): boolean => !l.category.trim() && !l.memo.trim() && !l.out.trim() && !l.in.trim();
 
@@ -206,33 +267,46 @@ function readLines(lines: LineForm[], allowed: EntryOption[]): LineEntry[] | Ent
 /**
  * Reads the typed row. Amounts go through parseAmountEntry, so "12.50+3" works
  * and nothing is floating point. `existing` is the row's figures when editing
- * (a leading operator applies to them) and null for a new row. A new row needs
- * a payee unless it is a transfer; an existing one may have none (a starting
- * or balancing row). Everything needs a category (SPEC 3): Unallocated counts
- * for income, a transfer counts as one, and a split's lines carry theirs;
- * `requireCategory` is false only for rows the server lets stand without one
- * (a starting balance, a plain row on a loan). Nothing is saved when this returns an error.
+ * (a leading operator applies to them) and null for a new row. The Payee box's
+ * text is read only through `row.payees`: a transfer to another account, a saved
+ * payee, or a new payee's name (refused when it begins like a transfer). A new
+ * row, or a stored transfer (`requirePayee`), needs a payee unless it is a
+ * transfer; an existing one may have none (a starting or balancing row).
+ * Everything needs a category (SPEC 3): Unallocated counts for income, and a
+ * split's lines carry theirs; `requireCategory` is false only for rows the server
+ * lets stand without one (a starting balance, a plain row on a loan). A transfer
+ * with no budget effect takes none and its box is ignored; one that carries an
+ * effect needs one from either side (the server puts it on the cash leg), unless
+ * a stored one keeps it on its other leg, and is never a split.
+ * Nothing is saved when this returns an error.
  * `lineExtras` are answers only a line may take (a stored line's hidden category). A stored split whose lines and
  * amount were left as they were sends no lines, so its lines are not read at all.
  */
 export function readEntry(
   f: EntryForm, options: EntryOption[], requirePayee = true, existing: Columns | null = null, requireCategory = true,
-  lineExtras: EntryOption[] = [],
+  lineExtras: EntryOption[] = [], row: RowContext = {},
 ): Entry | EntryError {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(f.date)) return { error: 'Enter a date.' };
   const outText = f.out.trim(), inText = f.in.trim();
   if (!outText && !inText) return { error: 'Enter an amount out or in.' };
   const amountCents = readAmount(outText, inText, existing, 'row');
   if (typeof amountCents !== 'number') return amountCents;
+  const payeeText = f.payee.trim();
+  const named = findOption(row.payees ?? [], payeeText);
+  if (payeeText && !named && looksLikeTransfer(payeeText)) return { error: CHOOSE_TRANSFER_ACCOUNT, field: 'payee' };
+  const transfer = named?.transfer ?? null;
   let found: EntryOption | undefined;
-  if (f.category.trim()) {
+  if ((!transfer || transfer.carriesEffect) && f.category.trim()) {
     found = findOption(options, f.category);
     if (!found) return { error: 'Choose a category from the list.' };
   }
   const choice: Choice = found?.choice ?? { kind: 'none' };
-  if (requireCategory && choice.kind === 'none') return { error: MISSING_CATEGORY, field: 'category' };
-  const payee = f.payee.trim();
-  if (requirePayee && choice.kind !== 'transfer' && !payee) return { error: 'Enter a payee.' };
+  if (transfer && choice.kind === 'split') return { error: TRANSFER_NOT_SPLIT, field: 'category' };
+  if (transfer ? transfer.carriesEffect && !row.otherLegHoldsCategory && choice.kind === 'none' : requireCategory && choice.kind === 'none') {
+    return { error: transfer ? missingTransferCategory(transfer) : MISSING_CATEGORY, field: 'category' };
+  }
+  const payee = named?.payee?.name ?? payeeText;
+  if (requirePayee && !transfer && !payee) return { error: 'Enter a payee.', field: 'payee' };
   let lines: LineEntry[] = [];
   let keepLines = false;
   if (choice.kind === 'split') {
@@ -243,10 +317,7 @@ export function readEntry(
       lines = read;
     }
   }
-  return {
-    date: f.date, payeeName: choice.kind === 'transfer' || !payee ? null : payee, choice, memo: f.memo.trim(), amountCents, lines,
-    keepLines, transferCarriesEffect: found?.carriesEffect ?? false,
-  };
+  return { date: f.date, payeeName: transfer || !payee ? null : payee, transfer, choice, memo: f.memo.trim(), amountCents, lines, keepLines };
 }
 
 /** Whether a stored split's lines are all there and as they were when the row opened. */
@@ -289,16 +360,16 @@ export function createBody(accountId: string, e: Entry): CreateTransactionReques
   if (e.memo) body.memo = e.memo;
   if (e.choice.kind === 'category') body.categoryId = e.choice.id;
   if (e.choice.kind === 'income') body.isIncome = true;
-  if (e.choice.kind === 'transfer') body.transferAccountId = e.choice.accountId;
+  if (e.transfer) body.transferAccountId = e.transfer.accountId;
   if (e.choice.kind === 'split') body.splits = splitRequests(e.lines);
   return body;
 }
 
+/** What the row's own leg says: a transfer's category or income may sit on its other leg instead (SPEC 2.4). */
 const choiceOf = (t: Transaction): Choice =>
-  t.transferAccountId ? { kind: 'transfer', accountId: t.transferAccountId }
-    : t.splits.length ? { kind: 'split' }
-      : t.categoryId ? { kind: 'category', id: t.categoryId }
-        : t.isIncome ? { kind: 'income' } : { kind: 'none' };
+  t.splits.length ? { kind: 'split' }
+    : t.categoryId ? { kind: 'category', id: t.categoryId }
+      : t.isIncome ? { kind: 'income' } : { kind: 'none' };
 
 const sameChoice = (a: Choice, b: Choice): boolean => JSON.stringify(a) === JSON.stringify(b);
 
@@ -311,48 +382,61 @@ const sameLines = (t: Transaction, lines: LineEntry[]): boolean =>
   });
 
 /**
- * PATCH /transactions/{id}: only what changed. A split sends its lines only when they or the amount changed, so
- * an edit to its date, payee or note keeps the stored lines. Becoming a split clears the category, income or
- * transfer it had (a transfer's category and income may sit on either leg, so both are cleared); leaving one sends
- * an empty list of lines. Becoming a transfer with no budget effect clears the category or income the row had.
+ * PATCH /transactions/{id}: only what changed. The Payee box decides whether the row is a transfer: a change of
+ * account sends `transferAccountId` (null when it becomes an ordinary row, which then sends its payee); becoming a
+ * transfer sends no payee, since the server takes a transfer's away. A split sends its lines only when they or the
+ * amount changed, so an edit to its date, payee or note keeps the stored lines. Becoming a split clears the
+ * category, income or transfer it had; leaving one sends an empty list of lines. A transfer's category and income
+ * may sit on either leg, so leaving a transfer (for a split, a transfer with no budget effect, or an ordinary row with
+ * an empty box) clears both. Becoming a transfer with no budget effect clears the category or income the row had. A
+ * transfer that carries an effect with an empty box (allowed only while its other leg holds the category) sends none.
  */
 export function editBody(t: Transaction, e: Entry): EditTransactionRequest {
   const body: EditTransactionRequest = {};
   if (e.date !== t.date) body.date = e.date;
   if (e.amountCents !== t.amountCents) body.amountCents = e.amountCents;
   if (e.memo !== t.memo) body.memo = e.memo;
-  if (e.choice.kind !== 'transfer' && (e.payeeName ?? '') !== (t.payeeName ?? '')) body.payeeName = e.payeeName;
+  if (!e.transfer && (e.payeeName ?? '') !== (t.payeeName ?? '')) body.payeeName = e.payeeName;
   const before = choiceOf(t);
+  const wasTransfer = t.transferAccountId !== null;
+  const to = e.transfer?.accountId ?? null;
+  if (to !== t.transferAccountId) body.transferAccountId = to;
   if (e.choice.kind === 'split') {
     if (before.kind === 'split' && body.amountCents === undefined && (e.keepLines || sameLines(t, e.lines))) return body;
     body.splits = splitRequests(e.lines);
-    if (before.kind === 'category') body.categoryId = null;
-    if (before.kind === 'income') body.isIncome = false;
-    if (before.kind === 'transfer') { body.transferAccountId = null; body.categoryId = null; body.isIncome = false; }
+    if (before.kind === 'category' || wasTransfer) body.categoryId = null;
+    if (before.kind === 'income' || wasTransfer) body.isIncome = false;
+    return body;
+  }
+  if (before.kind === 'split') body.splits = [];
+  if (e.transfer && !e.transfer.carriesEffect) {
+    // A transfer with no budget effect takes no category or income: clear what the row had when it becomes one.
+    if (to !== t.transferAccountId && (before.kind === 'category' || wasTransfer)) body.categoryId = null;
+    if (to !== t.transferAccountId && (before.kind === 'income' || wasTransfer)) body.isIncome = false;
+    return body;
+  }
+  if (e.choice.kind === 'none') {
+    if (e.transfer) return body;
+    if (!sameChoice(before, e.choice) || wasTransfer) {
+      body.categoryId = null;
+      if (before.kind === 'income' || wasTransfer) body.isIncome = false;
+    }
     return body;
   }
   if (!sameChoice(before, e.choice)) {
-    if (before.kind === 'split') body.splits = [];
-    if (e.choice.kind === 'transfer') {
-      body.transferAccountId = e.choice.accountId;
-      // A transfer with no budget effect takes no category or income: clear what the row had. A transfer's may sit
-      // on either leg, so leaving one clears both.
-      if (!e.transferCarriesEffect && (before.kind === 'category' || before.kind === 'transfer')) body.categoryId = null;
-      if (!e.transferCarriesEffect && (before.kind === 'income' || before.kind === 'transfer')) body.isIncome = false;
-    } else {
-      if (before.kind === 'transfer') body.transferAccountId = null;
-      if (e.choice.kind === 'category') body.categoryId = e.choice.id;
-      if (e.choice.kind === 'income') body.isIncome = true;
-      if (e.choice.kind === 'none') { body.categoryId = null; if (before.kind === 'income') body.isIncome = false; }
-    }
+    if (e.choice.kind === 'category') body.categoryId = e.choice.id;
+    if (e.choice.kind === 'income') body.isIncome = true;
   }
   return body;
 }
 
-/** The edit row's starting text for a transaction. A split's lines are labelled as its Category box would label them. */
-export function formFromTransaction(t: Transaction, labelOf: (c: Choice) => string): EntryForm {
+/**
+ * The edit row's starting text for a transaction. `payee` is the Payee box's text for it (`payeeTextFor`: a
+ * transfer's label, or the payee's). A split's lines are labelled as its Category box would label them.
+ */
+export function formFromTransaction(t: Transaction, labelOf: (c: Choice) => string, payee: string = t.payeeName ?? ''): EntryForm {
   return {
-    date: t.date, payee: t.payeeName ?? '', category: labelOf(choiceOf(t)), memo: t.memo,
+    date: t.date, payee, category: labelOf(choiceOf(t)), memo: t.memo,
     out: t.amountCents < 0 ? centsToEntry(-t.amountCents) : '', in: t.amountCents > 0 ? centsToEntry(t.amountCents) : '',
     lines: t.splits.map((s, at) => {
       const text: LineText = {

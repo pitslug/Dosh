@@ -71,6 +71,10 @@ describe('row text', () => {
     expect(payeeText(tx({ payeeName: null, transferAccountId: 'bills', amountCents: -60000 }), names)).toBe('Transfer to Bills account');
     expect(payeeText(tx({ payeeName: null, transferAccountId: 'bills', amountCents: 60000 }), names)).toBe('Transfer from Bills account');
   });
+  it('shows the category of a transfer that carries one, such as a loan repayment, and Unallocated for its income', () => {
+    expect(categoryText(tx({ transferAccountId: 'loan', categoryId: 'rp', categoryName: 'Home loan repayment' }))).toBe('Home loan repayment');
+    expect(categoryText(tx({ transferAccountId: 'loan', categoryId: null, categoryName: null, isIncome: true }))).toBe('Unallocated');
+  });
   it('searches payee and category, ignoring case', () => {
     expect(matchesSearch(tx({ payeeName: 'Harvest Lane Grocer' }), 'harvest', names)).toBe(true);
     expect(matchesSearch(tx({ payeeName: 'Harvest Lane Grocer' }), 'groceries', names)).toBe(true);

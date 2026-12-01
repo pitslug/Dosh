@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import {
-  columnsOf, transferCarriesEffect, createBody, editBody, entryOptions, formFromTransaction, hiddenLineOptions, labelFor, MISSING_CATEGORY, newLine, plainRowTakesNoCategory, readEntry, leftToSplit, leftToSplitText,
-  type Entry, type EntryForm, type LineForm,
+  columnsOf, transferCarriesEffect, createBody, editBody, entryOptions, findOption, formFromTransaction, hiddenLineOptions, labelFor, MISSING_CATEGORY, newLine, otherLegHoldsCategory,
+  payeeOptions, payeeTextFor, plainRowTakesNoCategory, readEntry, leftToSplit, leftToSplitText,
+  type Entry, type EntryForm, type LineForm, type RowContext,
 } from './entry';
 import type { Account, Transaction } from '../api/types';
 
@@ -11,16 +12,18 @@ const acct = (id: string, name: string, over: Partial<Account> = {}): Account =>
 });
 const options = entryOptions(
   [{ value: '__u', label: 'Unallocated', unallocated: true }, { value: 'g', label: 'Groceries' }, { value: 'f', label: 'Fuel' }],
-  [acct('e', 'Everyday'), acct('s', 'Savings'), acct('old', 'Old', { isClosed: true })], 'e',
 );
+const everydayAccounts = [acct('e', 'Everyday'), acct('s', 'Savings'), acct('old', 'Old', { isClosed: true })];
+const payees = payeeOptions(everydayAccounts, 'e', [{ name: 'Corner shop', lastCategoryId: 'g' }]);
+const row: RowContext = { payees };
 const form = (over: Partial<EntryForm>): EntryForm => ({ date: '2026-12-10', payee: 'Corner shop', category: 'Groceries', memo: '', out: '12.50', in: '', lines: [], ...over });
 const read = (f: EntryForm): Entry => {
-  const r = readEntry(f, options);
+  const r = readEntry(f, options, true, null, true, [], row);
   if ('error' in r) throw new Error(r.error);
   return r;
 };
 const read2 = (f: EntryForm, existing: { outCents: number; inCents: number }): Entry => {
-  const r = readEntry(f, options, false, existing);
+  const r = readEntry(f, options, false, existing, true, [], row);
   if ('error' in r) throw new Error(r.error);
   return r;
 };
@@ -31,8 +34,36 @@ const tx = (over: Partial<Transaction>): Transaction => ({
 });
 
 describe('entryOptions', () => {
-  it('offers categories, Unallocated and a transfer to each other open account', () => {
-    expect(options.map((o) => o.label)).toEqual(['Unallocated', 'Groceries', 'Fuel', 'Split', 'Transfer: Savings']);
+  it('offers categories, Unallocated and Split, and never a transfer', () => {
+    expect(options.map((o) => o.label)).toEqual(['Unallocated', 'Groceries', 'Fuel', 'Split']);
+  });
+});
+
+describe('payeeOptions', () => {
+  it('offers a transfer to each other open account first, then the saved payees', () => {
+    expect(payees.map((o) => o.label)).toEqual(['Transfer: Savings', 'Corner shop']);
+    expect(findOption(payees, 'transfer: savings')?.transfer).toEqual({ accountId: 's', carriesEffect: false, repayment: false });
+    expect(findOption(payees, 'CORNER SHOP')?.payee).toEqual({ name: 'Corner shop', lastCategoryId: 'g' });
+  });
+  it('offers a closed account only for the transfer being edited, and no transfer at all when asked not to', () => {
+    expect(payeeOptions(everydayAccounts, 'e', [], { include: 'old' }).map((o) => o.label)).toEqual(['Transfer: Savings', 'Transfer: Old']);
+    expect(payeeOptions(everydayAccounts, 'e', [{ name: 'Corner shop' }], { offerTransfers: false }).map((o) => o.label)).toEqual(['Corner shop']);
+  });
+  it('lists a saved payee named like a transfer as "(payee)", so no two answers read alike, case ignored', () => {
+    const clash = payeeOptions(everydayAccounts, 'e', [{ name: 'transfer: savings', lastCategoryId: 'g' }, { name: 'Market' }]);
+    expect(clash.map((o) => o.label)).toEqual(['Transfer: Savings', 'transfer: savings (payee)', 'Market']);
+    expect(findOption(clash, 'Transfer: Savings')?.transfer?.accountId).toBe('s');
+    expect(findOption(clash, 'transfer: savings (payee)')?.payee?.name).toBe('transfer: savings');
+    const labels = clash.map((o) => o.label.toLowerCase());
+    expect(new Set(labels).size).toBe(labels.length);
+  });
+  it('sends a "(payee)" answer as the payee\'s own name, and shows it that way when editing', () => {
+    const clash = payeeOptions(everydayAccounts, 'e', [{ name: 'Transfer: Savings' }]);
+    const e = readEntry(form({ payee: 'Transfer: Savings (payee)' }), options, true, null, true, [], { payees: clash });
+    expect(e).toMatchObject({ payeeName: 'Transfer: Savings', transfer: null, choice: { kind: 'category', id: 'g' } });
+    expect(payeeTextFor(clash, tx({ payeeName: 'Transfer: Savings' }))).toBe('Transfer: Savings (payee)');
+    expect(payeeTextFor(clash, tx({ payeeName: null, transferAccountId: 's', categoryId: null }))).toBe('Transfer: Savings');
+    expect(payeeTextFor(clash, tx({ payeeName: 'Someone new' }))).toBe('Someone new');
   });
 });
 
@@ -46,23 +77,35 @@ describe('readEntry and createBody', () => {
   it('makes Unallocated an income row', () => {
     expect(createBody('e', read(form({ category: 'unallocated', out: '', in: '100' })))).toMatchObject({ amountCents: 10000, isIncome: true });
   });
-  it('makes a transfer with no payee', () => {
-    expect(createBody('e', read(form({ category: 'Transfer: Savings', payee: '' })))).toEqual({ accountId: 'e', date: '2026-12-10', amountCents: -1250, transferAccountId: 's' });
+  it('makes a transfer chosen in Payee, with no payee and no category when it has no budget effect', () => {
+    expect(createBody('e', read(form({ payee: 'Transfer: Savings', category: '' })))).toEqual({ accountId: 'e', date: '2026-12-10', amountCents: -1250, transferAccountId: 's' });
+    // Whatever the hidden Category box still holds is not sent.
+    expect(createBody('e', read(form({ payee: 'transfer: savings', category: 'Groceries' })))).toEqual({ accountId: 'e', date: '2026-12-10', amountCents: -1250, transferAccountId: 's' });
+  });
+  it('refuses text that starts like a transfer but names no account in the list, rather than making a payee of it', () => {
+    for (const payee of ['Transfer: Savngs', 'transfer:', '  TRANSFER: Old ']) {
+      expect(readEntry(form({ payee }), options, true, null, true, [], row), payee).toEqual({ error: 'Choose the account from the list.', field: 'payee' });
+    }
+    expect(read(form({ payee: 'Transferwise' })).payeeName).toBe('Transferwise');
   });
   it('refuses a row with no category before saving, and names the field to mark', () => {
     expect(readEntry(form({ category: '' }), options)).toEqual({ error: MISSING_CATEGORY, field: 'category' });
     expect(readEntry(form({ category: '  ' }), options, false, { outCents: 1250, inCents: 0 })).toEqual({ error: MISSING_CATEGORY, field: 'category' });
   });
-  it('counts Unallocated (income) and a transfer as a category', () => {
+  it('counts Unallocated (income) as a category, and asks for none on a transfer with no budget effect', () => {
     expect('error' in readEntry(form({ category: 'Unallocated', out: '', in: '5' }), options)).toBe(false);
-    expect('error' in readEntry(form({ category: 'Transfer: Savings', payee: '' }), options)).toBe(false);
+    expect('error' in readEntry(form({ payee: 'Transfer: Savings', category: '' }), options, true, null, true, [], row)).toBe(false);
+  });
+  it('says where a transfer is chosen when the category is missing', () => {
+    expect(MISSING_CATEGORY).toBe('Choose a category. Use Unallocated for income. For a transfer, choose the account in Payee.');
   });
   it('lets a plain row on a loan go without a category, and no other kind of account', () => {
     expect(plainRowTakesNoCategory('loan')).toBe(true);
     for (const group of ['cash', 'credit', 'tracking', undefined] as const) expect(plainRowTakesNoCategory(group), String(group)).toBe(false);
-    expect(plainRowTakesNoCategory('loan', { transferAccountId: null })).toBe(true);
-    // A transfer being edited: an empty box is unanswered, so it is refused rather than sent as "no longer a transfer".
-    expect(plainRowTakesNoCategory('loan', { transferAccountId: 'bills' })).toBe(false);
+  });
+  it('never turns a stored transfer into a plain row through an emptied Payee box', () => {
+    // A stored transfer is edited with a payee required (the register passes requirePayee for it).
+    expect(readEntry(form({ payee: '', category: '' }), options, true, { outCents: 1250, inCents: 0 }, false, [], row)).toEqual({ error: 'Enter a payee.', field: 'payee' });
   });
   it('lets a row the server allows without one, such as a starting balance, keep none', () => {
     expect(readEntry(form({ category: '' }), options, false, { outCents: 1250, inCents: 0 }, false)).toMatchObject({ choice: { kind: 'none' } });
@@ -71,7 +114,8 @@ describe('readEntry and createBody', () => {
     expect(readEntry(form({ out: '' }), options)).toEqual({ error: 'Enter an amount out or in.' });
     expect(readEntry(form({ out: 'abc' }), options)).toEqual({ error: 'Could not read that amount.' });
     expect(readEntry(form({ category: 'Nope' }), options)).toEqual({ error: 'Choose a category from the list.' });
-    expect(readEntry(form({ payee: ' ' }), options)).toEqual({ error: 'Enter a payee.' });
+    expect(readEntry(form({ category: 'Transfer: Savings' }), options, true, null, true, [], row)).toEqual({ error: 'Choose a category from the list.' });
+    expect(readEntry(form({ payee: ' ' }), options)).toEqual({ error: 'Enter a payee.', field: 'payee' });
   });
   it('lets an existing row keep no payee, such as a starting balance', () => {
     expect(readEntry(form({ payee: '' }), options, false)).toMatchObject({ payeeName: null });
@@ -112,16 +156,24 @@ describe('editBody', () => {
     if ('error' in none) throw new Error(none.error);
     expect(editBody(tx({}), none)).toEqual({ categoryId: null });
   });
-  it('turns a transfer back into a categorised row', () => {
+  it('turns a transfer back into a categorised row when Payee changes to an ordinary payee', () => {
     expect(editBody(tx({ transferAccountId: 's', categoryId: null, payeeName: null }), read(form({ category: 'Fuel' }))))
       .toEqual({ transferAccountId: null, categoryId: 'f', payeeName: 'Corner shop' });
+  });
+  it('turns an ordinary row into a transfer when Payee changes to one, leaving the payee to go with it', () => {
+    expect(editBody(tx({}), read(form({ payee: 'Transfer: Savings' })))).toEqual({ transferAccountId: 's', categoryId: null });
+  });
+  it('sends nothing about the transfer when only its note changes', () => {
+    const t = tx({ transferAccountId: 's', categoryId: null, categoryName: null, payeeName: null });
+    expect(editBody(t, read(form({ payee: 'Transfer: Savings', category: '', memo: 'top up' })))).toEqual({ memo: 'top up' });
   });
 });
 
 describe('formFromTransaction', () => {
-  it('fills the edit row from a transaction', () => {
+  it('fills the edit row from a transaction, a transfer showing in Payee', () => {
     const t = tx({ transferAccountId: 's', categoryId: null, payeeName: null, amountCents: 5000 });
-    expect(formFromTransaction(t, (c) => labelFor(options, c))).toEqual({ date: '2026-12-10', payee: '', category: 'Transfer: Savings', memo: '', out: '', in: '50.00', lines: [], storedLines: 0 });
+    expect(formFromTransaction(t, (c) => labelFor(options, c), payeeTextFor(payees, t)))
+      .toEqual({ date: '2026-12-10', payee: 'Transfer: Savings', category: '', memo: '', out: '', in: '50.00', lines: [], storedLines: 0 });
   });
 });
 
@@ -173,7 +225,7 @@ describe('split lines', () => {
   });
   it('offers a line only leaf categories: Unallocated and transfers are not in the list', () => {
     expect(readEntry(splitForm([{ category: 'Unallocated', out: '30' }]), options)).toEqual({ error: 'Line 1: Choose a category from the list.', field: 'category', line: 0 });
-    expect(readEntry(splitForm([{ category: 'Transfer: Savings', out: '30' }]), options)).toEqual({ error: 'Line 1: Choose a category from the list.', field: 'category', line: 0 });
+    expect(readEntry(splitForm([{ category: 'Transfer: Savings', out: '30' }]), options, true, null, true, [], row)).toEqual({ error: 'Line 1: Choose a category from the list.', field: 'category', line: 0 });
     expect(readEntry(splitForm([{ category: 'Split', out: '30' }]), options)).toEqual({ error: 'Line 1: Choose a category from the list.', field: 'category', line: 0 });
   });
   it('never refuses lines that do not add up: the server decides', () => {
@@ -233,7 +285,7 @@ describe('the body sent for a split', () => {
     const as = (category: string, over: Partial<EntryForm> = {}) => editBody(t, readSplit({ ...f, category, ...over }, was3000));
     expect(as('Fuel')).toEqual({ splits: [], categoryId: 'f' });
     expect(as('Unallocated', { out: '', in: '30' })).toEqual({ amountCents: 3000, splits: [], isIncome: true });
-    expect(as('Transfer: Savings')).toEqual({ splits: [], transferAccountId: 's' });
+    expect(editBody(t, readEntry({ ...f, payee: 'Transfer: Savings' }, options, false, was3000, true, [], row) as Entry)).toEqual({ splits: [], transferAccountId: 's' });
   });
   it('fills the edit row of a split with Split and its lines', () => {
     const f = storedForm(stored());
@@ -282,7 +334,7 @@ describe('every answer in the Category box has its own words', () => {
     { value: 'sp', label: 'Split', group: 'Bills' }, { value: 'sp2', label: 'split', group: 'Home' },
     { value: 'ua', label: 'unallocated', group: 'Odd' }, { value: 'ts', label: 'Transfer: Savings', group: 'Odd' },
     { value: 'g', label: 'Groceries', group: 'Food' }, { value: 'g2', label: 'Groceries', group: 'Food' },
-  ], [acct('e', 'Everyday'), acct('s', 'Savings')], 'e');
+  ]);
   const choiceOfLabel = (label: string) => clash.find((o) => o.label === label)?.choice;
 
   it('never gives two answers the same label, case ignored', () => {
@@ -292,11 +344,11 @@ describe('every answer in the Category box has its own words', () => {
   it('keeps a reserved word for its own answer and shows a category that takes one with its group', () => {
     expect(choiceOfLabel('Split')).toEqual({ kind: 'split' });
     expect(choiceOfLabel('Unallocated')).toEqual({ kind: 'income' });
-    expect(choiceOfLabel('Transfer: Savings')).toEqual({ kind: 'transfer', accountId: 's' });
     expect(choiceOfLabel('Split (Bills)')).toEqual({ kind: 'category', id: 'sp' });
     expect(choiceOfLabel('split (Home)')).toEqual({ kind: 'category', id: 'sp2' });
     expect(choiceOfLabel('unallocated (Odd)')).toEqual({ kind: 'category', id: 'ua' });
-    expect(choiceOfLabel('Transfer: Savings (Odd)')).toEqual({ kind: 'category', id: 'ts' });
+    // Transfers are answers of the Payee box, so a category named like one keeps its own name here.
+    expect(choiceOfLabel('Transfer: Savings')).toEqual({ kind: 'category', id: 'ts' });
     expect(choiceOfLabel('Groceries (Food)')).toEqual({ kind: 'category', id: 'g' });
     expect(choiceOfLabel('Groceries (Food, 2)')).toEqual({ kind: 'category', id: 'g2' });
   });
@@ -338,8 +390,8 @@ describe('which transfers carry a budget effect', () => {
   for (const a of groups) for (const b of groups) {
     it(`${a} to ${b}: ${serverSaysEffect[`${a}-${b}`] ? 'carries one' : 'carries none'}`, () => {
       expect(transferCarriesEffect(a, b)).toBe(serverSaysEffect[`${a}-${b}`]);
-      const opts = entryOptions([], [acct('x', 'This', { group: a }), acct('y', 'That', { group: b })], 'x');
-      expect(opts.find((o) => o.choice.kind === 'transfer')?.carriesEffect).toBe(serverSaysEffect[`${a}-${b}`]);
+      const opts = payeeOptions([acct('x', 'This', { group: a }), acct('y', 'That', { group: b })], 'x', []);
+      expect(opts.find((o) => o.transfer)?.transfer?.carriesEffect).toBe(serverSaysEffect[`${a}-${b}`]);
     });
   }
   it('may carry one when the row\'s own account is not known, so nothing is cleared on a guess', () => {
@@ -347,60 +399,94 @@ describe('which transfers carry a budget effect', () => {
   });
 });
 
-describe('a transfer and its category', () => {
-  const withLoan = entryOptions(
-    [{ value: '__u', label: 'Unallocated', unallocated: true }, { value: 'g', label: 'Groceries' }],
-    [acct('e', 'Everyday'), acct('s', 'Savings'), acct('l', 'Home loan', { group: 'loan' })], 'e',
-  );
-  const loanSide = entryOptions(
-    [{ value: '__u', label: 'Unallocated', unallocated: true }, { value: 'g', label: 'Groceries' }],
-    [acct('e', 'Everyday'), acct('l', 'Home loan', { group: 'loan' })], 'l',
-  );
-  const readWith = (opts: typeof withLoan, over: Partial<EntryForm>, from: Transaction) => {
-    const r = readEntry(form(over), opts, false, columnsOf(from));
+describe('a transfer chosen in Payee and its category', () => {
+  const cats = entryOptions([{ value: '__u', label: 'Unallocated', unallocated: true }, { value: 'g', label: 'Groceries' }, { value: 'rp', label: 'Home loan repayment' }]);
+  const accounts = [acct('e', 'Everyday'), acct('s', 'Savings'), acct('l', 'Home loan', { group: 'loan' }), acct('h', 'Home', { group: 'tracking' })];
+  const cashSide: RowContext = { payees: payeeOptions(accounts, 'e', [{ name: 'Corner shop', lastCategoryId: 'g' }]) };
+  const loanSide: RowContext = { payees: payeeOptions(accounts, 'l', []) };
+  /** Reads a row as the register would: a new row needs a payee; `requireCategory` is false for a plain row on a loan. */
+  const readWith = (ctx: RowContext, over: Partial<EntryForm>, from: Transaction | null, requireCategory = true): Entry => {
+    const r = readEntry(form(over), cats, from === null, from ? columnsOf(from) : null, requireCategory, [], ctx);
     if ('error' in r) throw new Error(r.error);
     return r;
   };
+  const cashLeg = tx({ amountCents: -3000, transferAccountId: 'l', categoryId: 'g', payeeName: null });
+  const loanLeg = tx({ accountId: 'l', amountCents: 3000, transferAccountId: 'e', categoryId: null, categoryName: null, payeeName: null });
+
+  it('marks a transfer between cash and a loan as a repayment, and one with a tracking account as a transfer, both carrying an effect', () => {
+    expect(findOption(cashSide.payees ?? [], 'Transfer: Home loan')?.transfer).toEqual({ accountId: 'l', carriesEffect: true, repayment: true });
+    expect(findOption(cashSide.payees ?? [], 'Transfer: Home')?.transfer).toEqual({ accountId: 'h', carriesEffect: true, repayment: false });
+    expect(findOption(loanSide.payees ?? [], 'Transfer: Everyday')?.transfer).toEqual({ accountId: 'e', carriesEffect: true, repayment: true });
+  });
+  it('refuses a cash-to-loan repayment with no category, and sends the one chosen', () => {
+    expect(readEntry(form({ payee: 'Transfer: Home loan', category: '' }), cats, true, null, true, [], cashSide))
+      .toEqual({ error: 'Choose a category for this repayment.', field: 'category' });
+    expect(readEntry(form({ payee: 'Transfer: Home', category: '' }), cats, true, null, true, [], cashSide))
+      .toEqual({ error: 'Choose a category for this transfer.', field: 'category' });
+    expect(createBody('e', readWith(cashSide, { payee: 'Transfer: Home loan', category: 'Home loan repayment' }, null)))
+      .toEqual({ accountId: 'e', date: '2026-12-10', amountCents: -1250, transferAccountId: 'l', categoryId: 'rp' });
+  });
+  it('accepts Unallocated on a transfer with a loan, as money in from a redraw', () => {
+    expect(createBody('e', readWith(cashSide, { payee: 'Transfer: Home loan', category: 'Unallocated', out: '', in: '500' }, null)))
+      .toEqual({ accountId: 'e', date: '2026-12-10', amountCents: 50000, transferAccountId: 'l', isIncome: true });
+  });
+  it('refuses Split on a transfer', () => {
+    expect(readEntry(form({ payee: 'Transfer: Home loan', category: 'Split', lines: [line({ category: 'Groceries', out: '12.50' })] }), cats, true, null, true, [], cashSide))
+      .toEqual({ error: 'A transfer cannot be split.', field: 'category' });
+  });
+  it('still asks for the category of a stored repayment edited on the cash side, which holds it', () => {
+    expect(readEntry(form({ payee: 'Transfer: Home loan', category: '', out: '30' }), cats, false, columnsOf(cashLeg), true, [], cashSide))
+      .toEqual({ error: 'Choose a category for this repayment.', field: 'category' });
+  });
+  it('asks for the category on the loan\'s own register too, where a plain row needs none: the server puts it on the cash side', () => {
+    expect(readEntry(form({ payee: 'Transfer: Everyday', category: '' }), cats, true, null, false, [], loanSide))
+      .toEqual({ error: 'Choose a category for this repayment.', field: 'category' });
+    expect(createBody('l', readWith(loanSide, { payee: 'Transfer: Everyday', category: 'Home loan repayment', out: '', in: '500' }, null, false)))
+      .toEqual({ accountId: 'l', date: '2026-12-10', amountCents: 50000, transferAccountId: 'e', categoryId: 'rp' });
+    expect(readWith(loanSide, { payee: 'Interest added', category: '' }, null, false).choice).toEqual({ kind: 'none' });
+  });
+  it('lets the loan side of a stored repayment keep the category the cash side holds, or change it', () => {
+    expect(otherLegHoldsCategory('loan', 'cash')).toBe(true);
+    expect(otherLegHoldsCategory('tracking', 'cash')).toBe(true);
+    expect(otherLegHoldsCategory('cash', 'loan')).toBe(false);
+    expect(otherLegHoldsCategory('loan', 'loan')).toBe(false);
+    const ctx: RowContext = { ...loanSide, otherLegHoldsCategory: true };
+    expect(editBody(loanLeg, readWith(ctx, { payee: 'Transfer: Everyday', category: '', out: '', in: '30', memo: 'extra' }, loanLeg, false))).toEqual({ memo: 'extra' });
+    expect(editBody(loanLeg, readWith(ctx, { payee: 'Transfer: Everyday', category: 'Groceries', out: '', in: '30' }, loanLeg, false))).toEqual({ categoryId: 'g' });
+  });
+  it('turns the loan side of a repayment into a plain loan row, clearing the category or income the cash side held', () => {
+    expect(editBody(loanLeg, readWith(loanSide, { payee: 'Interest added', category: '', out: '', in: '30' }, loanLeg, false)))
+      .toEqual({ transferAccountId: null, payeeName: 'Interest added', categoryId: null, isIncome: false });
+  });
   it('clears the category and income a transfer carried when it becomes a split, from either leg', () => {
     const lines = [line({ category: 'Groceries', out: '30' })];
-    const cashLeg = tx({ amountCents: -3000, transferAccountId: 'l', categoryId: 'g', payeeName: null });
-    expect(editBody(cashLeg, readWith(withLoan, { category: 'Split', out: '30', lines }, cashLeg)))
+    expect(editBody(cashLeg, readWith(cashSide, { category: 'Split', out: '30', lines }, cashLeg)))
       .toMatchObject({ splits: [{ categoryId: 'g', amountCents: -3000 }], transferAccountId: null, categoryId: null, isIncome: false });
-    const loanLeg = tx({ accountId: 'l', amountCents: 3000, transferAccountId: 'e', categoryId: null, payeeName: null });
     expect(editBody(loanLeg, readWith(loanSide, { category: 'Split', out: '', in: '30', lines: [line({ category: 'Groceries', in: '30' })] }, loanLeg)))
       .toMatchObject({ transferAccountId: null, categoryId: null, isIncome: false });
   });
   it('clears a category or income when a row becomes a transfer with no budget effect', () => {
     const row = tx({ amountCents: -3000 });
-    expect(editBody(row, readWith(withLoan, { category: 'Transfer: Savings', payee: '', out: '30' }, row)))
-      .toEqual({ transferAccountId: 's', categoryId: null });
+    expect(editBody(row, readWith(cashSide, { payee: 'Transfer: Savings', out: '30' }, row))).toEqual({ transferAccountId: 's', categoryId: null });
     const income = tx({ amountCents: 3000, categoryId: null, isIncome: true });
-    expect(editBody(income, readWith(withLoan, { category: 'Transfer: Savings', payee: '', out: '', in: '30' }, income)))
+    expect(editBody(income, readWith(cashSide, { payee: 'Transfer: Savings', category: 'Unallocated', out: '', in: '30' }, income)))
       .toEqual({ transferAccountId: 's', isIncome: false });
   });
   it('clears what a transfer that carried an effect had when it becomes one with none, from either leg', () => {
-    const withCash = entryOptions(
-      [{ value: 'g', label: 'Groceries' }],
-      [acct('e', 'Everyday'), acct('s', 'Savings'), acct('l', 'Home loan', { group: 'loan' }), acct('h', 'Home', { group: 'tracking' })], 'e',
-    );
-    const cashLeg = tx({ amountCents: -3000, transferAccountId: 'l', categoryId: 'g', payeeName: null });
-    expect(editBody(cashLeg, readWith(withCash, { category: 'Transfer: Savings', payee: '', out: '30' }, cashLeg)))
+    expect(editBody(cashLeg, readWith(cashSide, { payee: 'Transfer: Savings', out: '30' }, cashLeg)))
       .toEqual({ transferAccountId: 's', categoryId: null, isIncome: false });
-    const fromLoan = entryOptions([{ value: 'g', label: 'Groceries' }],
-      [acct('e', 'Everyday'), acct('l', 'Home loan', { group: 'loan' }), acct('h', 'Home', { group: 'tracking' })], 'l');
-    const loanLeg = tx({ accountId: 'l', amountCents: 3000, transferAccountId: 'e', categoryId: null, payeeName: null });
-    expect(editBody(loanLeg, readWith(fromLoan, { category: 'Transfer: Home', payee: '', out: '', in: '30' }, loanLeg)))
+    expect(editBody(loanLeg, readWith(loanSide, { payee: 'Transfer: Home', category: '', out: '', in: '30' }, loanLeg)))
       .toEqual({ transferAccountId: 'h', categoryId: null, isIncome: false });
   });
   it('clears nothing on a guess when the row\'s own account is not known', () => {
-    const unknown = entryOptions([{ value: 'g', label: 'Groceries' }], [acct('s', 'Savings')], 'gone');
-    expect(unknown.find((o) => o.choice.kind === 'transfer')?.carriesEffect).toBe(true);
+    const unknown: RowContext = { payees: payeeOptions([acct('s', 'Savings')], 'gone', []) };
+    expect(unknown.payees?.[0]?.transfer?.carriesEffect).toBe(true);
     const row = tx({ accountId: 'gone', amountCents: -3000 });
-    expect(editBody(row, readWith(unknown, { category: 'Transfer: Savings', payee: '', out: '30' }, row))).toEqual({ transferAccountId: 's' });
+    expect(editBody(row, readWith(unknown, { payee: 'Transfer: Savings', out: '30' }, row))).toEqual({ transferAccountId: 's' });
   });
   it('keeps the category of a row that becomes a transfer to a loan, which carries it', () => {
     const row = tx({ amountCents: -3000 });
-    expect(editBody(row, readWith(withLoan, { category: 'Transfer: Home loan', payee: '', out: '30' }, row))).toEqual({ transferAccountId: 'l' });
+    expect(editBody(row, readWith(cashSide, { payee: 'Transfer: Home loan', out: '30' }, row))).toEqual({ transferAccountId: 'l' });
   });
 });
 

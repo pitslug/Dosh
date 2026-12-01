@@ -21,9 +21,9 @@ export function rangeBetween(ids: string[], anchor: string, target: string): str
   return ids.slice(Math.min(a, b), Math.max(a, b) + 1);
 }
 
-/** The category column's text for a row. */
+/** The category column's text for a row. A transfer shows its category or income when this leg carries one (SPEC 2.4). */
 export function categoryText(t: Transaction): string {
-  if (t.transferAccountId) return L.transfer;
+  if (t.transferAccountId) return t.categoryName ?? (t.isIncome ? L.unallocated : L.transfer);
   if (t.splits.length) return L.split;
   if (t.categoryName) return t.categoryName;
   if (t.isIncome || t.isStartingBalance) return L.unallocated;
