@@ -92,15 +92,88 @@ describe('a column handle', () => {
     expect(document.querySelector('.reg tbody tr.cur')).toBeNull();
   });
 
-  it('leaves the register\'s own keys alone while it has focus', async () => {
+  it('leaves the register\'s own keys alone while it has focus, Ctrl+Z included while there is a step to undo', async () => {
     open();
+    // A step to undo, so Ctrl+Z reaching the page would undo it.
+    const tick = await screen.findByRole('button', { name: /^[^.]+\. Corner Fruit Shop$/ });
+    fireEvent.click(tick);
+    const undo = () => screen.getByRole('button', { name: 'Undo' });
+    await waitFor(() => expect(undo().title).toBe('Undo marked Corner Fruit Shop, $34.60 cleared (Ctrl+Z)'));
+    const fruit = async () => (await screen.findByRole('button', { name: /^[^.]+\. Corner Fruit Shop$/ })).getAttribute('aria-label')?.split('.')[0];
+    await waitFor(async () => expect(await fruit()).toBe('Cleared by the bank'));
+
+    // The tick made its row the current one; the handle's keys must not move it.
+    const current = document.querySelector('.reg tbody tr.cur');
+    expect(current?.textContent).toContain('Corner Fruit Shop');
+
     const payee = await handle('Payee');
     payee.focus();
     for (const k of ['n', 'e', 'a', 'c', ' ', 'ArrowDown', '/']) key(payee, k);
     fireEvent.keyDown(payee, { key: 'z', ctrlKey: true });
+    await new Promise((r) => setTimeout(r, 150));
+    expect(await fruit()).toBe('Cleared by the bank');
+    expect(undo().getAttribute('aria-disabled')).not.toBe('true');
     expect(screen.queryByRole('combobox', { name: /^Payee, new transaction/ })).toBeNull();
-    expect(document.querySelector('.reg tbody tr.cur')).toBeNull();
+    expect(document.querySelector('.reg tbody tr.cur')?.textContent).toBe(current?.textContent);
     expect(document.activeElement).toBe(payee);
+  });
+
+  it('ends a drag when the pointer capture is lost, so a later move without a press resizes nothing', async () => {
+    open();
+    const out = await handle('Out');
+    const pointer = (type: string, clientX: number) => fireEvent(out, new MouseEvent(type, { bubbles: true, cancelable: true, clientX, button: 0 }));
+    pointer('pointerdown', 500);
+    pointer('pointermove', 540);
+    pointer('lostpointercapture', 540);
+    expect(stored()).toEqual({ out: 152 });
+    pointer('pointermove', 600);
+    expect(width('out')).toBe('152px');
+    expect(stored()).toEqual({ out: 152 });
+  });
+
+  it('starts from the width on screen, not the stored one, when the two differ (Note hidden), and says so', async () => {
+    // With Note hidden the other columns share its room, so a column is shown wider than its stored width.
+    localStorage.setItem(KEY, JSON.stringify({ payee: 300 }));
+    const real = HTMLElement.prototype.getBoundingClientRect;
+    const spy = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+      return this.tagName === 'TH' && this.querySelector('[aria-label="Resize Payee column"]') ? new DOMRect(0, 0, 360, 30) : real.call(this);
+    });
+    try {
+      open();
+      const payee = await handle('Payee');
+      expect(payee.getAttribute('aria-valuenow')).toBe('360');
+      const pointer = (type: string, clientX: number) => fireEvent(payee, new MouseEvent(type, { bubbles: true, cancelable: true, clientX, button: 0 }));
+      pointer('pointerdown', 500);
+      pointer('pointermove', 510);
+      expect(width('payee')).toBe('370px');
+      pointer('pointerup', 510);
+      key(payee, 'ArrowRight');
+      expect(stored()).toEqual({ payee: 368 });
+    } finally {
+      spy.mockRestore();
+    }
+  });
+});
+
+describe('a handle watching its column', () => {
+  it('keeps one observer of its cell through a drag, rather than a new one on every move', async () => {
+    let made = 0;
+    class CountingObserver { constructor() { made++; } observe() {} unobserve() {} disconnect() {} }
+    vi.stubGlobal('ResizeObserver', CountingObserver);
+    try {
+      open();
+      const out = await handle('Out');
+      const before = made;
+      expect(before).toBeGreaterThan(0);
+      const pointer = (type: string, clientX: number) => fireEvent(out, new MouseEvent(type, { bubbles: true, cancelable: true, clientX, button: 0 }));
+      pointer('pointerdown', 500);
+      for (const x of [510, 520, 530, 540, 550]) pointer('pointermove', x);
+      pointer('pointerup', 550);
+      expect(width('out')).toBe('162px');
+      expect(made).toBe(before);
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });
 
