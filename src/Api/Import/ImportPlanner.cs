@@ -1003,7 +1003,10 @@ public static class ImportPlanner
             _ => TransactionState.Uncleared,
         };
 
-        /// <summary>Not approved: Uncleared and waiting. Approved: the state of the same name, if it has a category.</summary>
+        /// <summary>
+        /// Not approved: Uncleared and waiting. Approved: the state of the same name, if it has a category or takes none
+        /// (<see cref="TransactionRules.TakesNoCategory"/>, which the caller folds into <paramref name="hasCategory"/>).
+        /// </summary>
         private (TransactionState State, bool NeedsApproval, ReportItem? Note) StateFor(YnabTransaction t, bool hasCategory)
         {
             if (t.Approved != true) return (TransactionState.Uncleared, true, null);
@@ -1124,7 +1127,9 @@ public static class ImportPlanner
                 return;
             }
             var (cat, income) = MapCategory(t.CategoryId);
-            var (state, needsApproval, note) = StateFor(t, TransactionRules.HasCategory(CatId(cat), income, false, false));
+            // A plain row on a loan takes no category (TakesNoCategory), so it lands as the source has it, with no note.
+            var hasCategory = TransactionRules.TakesNoCategory(a.Group, null) || TransactionRules.HasCategory(CatId(cat), income, false, false);
+            var (state, needsApproval, note) = StateFor(t, hasCategory);
             var amount = t.Amount!.Value / 10;
             var refusal = Check(new ShapeDraft(a.Mem, null, amount, cat is null ? null : MemOf(cat), income, state, null));
             if (refusal is not null)
