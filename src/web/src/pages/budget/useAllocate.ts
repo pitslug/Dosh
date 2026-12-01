@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { api, errorText } from '../../api';
 import type { BudgetCategory } from '../../api/types';
+import { canAllocate } from '../../budget/logic';
 import type { WriteTarget } from '../../budget/target';
 import { monthName } from '../../dates';
 import { UNDO_TEXT } from '../../labels';
@@ -20,10 +21,12 @@ export interface Allocate {
   commit: (category: BudgetCategory, text: string) => void;
   /** Sets the allocation to an exact figure (a quick funding choice). */
   setTo: (category: BudgetCategory, cents: number) => void;
+  /** Whether money may be allocated to a category, judged from the budget as the server sent it, hidden rows included. */
+  mayAllocate: (category: BudgetCategory) => boolean;
 }
 
 /** Saves a typed allocation ("+23.15", "-10", "450") to the month on screen. */
-export function useAllocate(target: WriteTarget | null): Allocate {
+export function useAllocate(target: WriteTarget | null, mayAllocate: (category: BudgetCategory) => boolean = canAllocate): Allocate {
   const [editing, setEditing] = useState<string | null>(null);
   const toast = useToast();
   const qc = useQueryClient();
@@ -58,5 +61,5 @@ export function useAllocate(target: WriteTarget | null): Allocate {
       .catch((e: unknown) => toast(errorText(e)));
   }
 
-  return { target, editing, setEditing, commit, setTo };
+  return { target, editing, setEditing, commit, setTo, mayAllocate };
 }

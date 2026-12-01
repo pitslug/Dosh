@@ -428,6 +428,10 @@ document.addEventListener('click', e => {
   save(); render();
 });
 document.addEventListener('keydown', e => {
+  /* A held Enter or Space never opens, advances or sends: on a figure or anywhere in the move box, a repeat is dropped
+     (stopping its default also stops the click a button would make of it). */
+  if (e.repeat && (e.key === 'Enter' || e.key === ' ') && (e.target.closest('.move-box') || e.target.closest('[data-move]'))
+      && (e.key === 'Enter' || e.target.matches('button'))) { e.preventDefault(); return; }
   if (state.move && e.target.closest('.move-box')) {
     const m = state.move;
     if (e.key === 'Escape') { closeMove(); return render(); }

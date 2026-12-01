@@ -51,4 +51,15 @@ describe('moves in the fixtures', () => {
     await expect(h.moveMoney(FIXTURE_MONTH, { fromCategoryId: 'fuel', toCategoryId: null, amountCents: 0 }))
       .rejects.toMatchObject({ status: 400, message: 'amountCents must be more than zero.' });
   });
+
+  it('bound a move and a typed allocation as the server does, the bound itself accepted', async () => {
+    const h = home();
+    const beyond = 'amountCents is beyond the largest amount the app can hold.';
+    await expect(h.moveMoney(FIXTURE_MONTH, { fromCategoryId: null, toCategoryId: 'fuel', amountCents: 1_000_000_000_001 }))
+      .rejects.toMatchObject({ status: 400, message: beyond });
+    await expect(h.moveMoney(FIXTURE_MONTH, { fromCategoryId: null, toCategoryId: 'fuel', amountCents: 1_000_000_000_000 })).resolves.toBeTruthy();
+    await expect(h.setAllocation(FIXTURE_MONTH, 'gifts', 1_000_000_000_001)).rejects.toMatchObject({ status: 400, message: beyond });
+    await expect(h.setAllocation(FIXTURE_MONTH, 'gifts', -1_000_000_000_001)).rejects.toMatchObject({ status: 400, message: beyond });
+    await expect(h.setAllocation(FIXTURE_MONTH, 'gifts', -1_000_000_000_000)).resolves.toBeTruthy();
+  });
 });

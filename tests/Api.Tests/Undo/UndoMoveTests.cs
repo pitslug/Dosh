@@ -1,5 +1,6 @@
 using System.Net;
 using Budgeting.Api.Tests.Budget;
+using Budgeting.Api.Tests.Budgets;
 
 namespace Budgeting.Api.Tests.Undo;
 
@@ -47,17 +48,49 @@ public class UndoMoveTests
         await app.RoundTripAsync(() => Move(app, "2026-11", food, null, 2_500));
     }
 
-    [Fact]
-    public async Task A_later_change_to_either_side_makes_the_move_stale()
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_later_change_to_either_side_makes_the_move_stale(bool changeTheFromSide)
     {
         using var app = new UndoApp();
         var (food, fun) = await FundedAsync(app);
         var step = UndoApp.StepOf(await Move(app, "2026-11", food, fun, 15_000));
-        await app.Api.Ok(app.Api.Put($"/api/budget/2026-11/categories/{fun}", new { allocatedCents = 16_000 }));
+        await app.Api.Ok(app.Api.Put($"/api/budget/2026-11/categories/{(changeTheFromSide ? food : fun)}", new { allocatedCents = 16_000 }));
         var before = await app.StateAsync();
 
         Assert.Equal("This was changed afterwards, so it cannot be undone.",
             await UndoApp.Refused(await app.UndoResponse(step), HttpStatusCode.Conflict, "undo_stale"));
         Assert.Equal(before, await app.StateAsync());
+    }
+
+    [Fact]
+    public async Task A_move_that_removed_an_allocation_row_undoes_and_redoes_exactly()
+    {
+        using var app = new UndoApp();
+        var (food, _) = await FundedAsync(app);
+
+        await app.RoundTripAsync(() => Move(app, "2026-11", food, null, 40_000));
+    }
+
+    [PostgresFact]
+    public async Task Two_moves_out_of_the_same_category_at_once_save_one_and_answer_the_other_409()
+    {
+        // A move reads both allocations and writes them back; only the serialisable transaction stops a move that read
+        // Groceries before the other saved from writing over it.
+        using var app = new UndoApp();
+        var (food, fun) = await FundedAsync(app);
+        HttpStatusCode? raced = null;
+        app.Race.When = db => db.ChangeTracker.Entries<Budgeting.Api.Categories.Allocation>().Any(e => e.Entity.CategoryId == food);
+        app.Race.Race = async () => raced = (await app.Api.Post("/api/budget/2026-11/moves", new { fromCategoryId = food, toCategoryId = fun, amountCents = 10_000 })).StatusCode;
+
+        var first = await app.Api.Post("/api/budget/2026-11/moves", new { fromCategoryId = food, toCategoryId = fun, amountCents = 15_000 });
+
+        Assert.True(app.Race.Ran);
+        Assert.Equal(HttpStatusCode.OK, raced);
+        Assert.Equal(HttpStatusCode.Conflict, first.StatusCode);
+        var november = await app.Api.Get("/api/budget/2026-11");
+        Assert.Equal(30_000, november.Figures(food).Cents("allocatedCents"));
+        Assert.Equal(10_000, november.Figures(fun).Cents("allocatedCents"));
     }
 }

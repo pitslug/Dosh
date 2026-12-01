@@ -26,6 +26,9 @@ public sealed class BudgetService(AppDbContext db, BudgetSnapshotLoader loader, 
     /// </summary>
     public async Task SetAllocationAsync(YearMonth month, Guid categoryId, AllocationInput input)
     {
+        // Bounded as a move is, so one absurd figure cannot make the engine's checked arithmetic throw on every read.
+        if (input.AllocatedCents is long cents && (cents > MaxMoveCents || cents < -MaxMoveCents))
+            throw ApiProblem.BadInput(BeyondLargest);
         await SerialisableAsync(async () =>
         {
             await SetAllocationInTransactionAsync(month, categoryId, input);
@@ -43,7 +46,7 @@ public sealed class BudgetService(AppDbContext db, BudgetSnapshotLoader loader, 
     public async Task MoveAsync(YearMonth month, MoveInput input)
     {
         var amount = input.AmountCents is > 0 ? input.AmountCents.Value : throw ApiProblem.BadInput("amountCents must be more than zero.");
-        if (amount > MaxMoveCents) throw ApiProblem.BadInput("amountCents is beyond the largest amount the app can hold.");
+        if (amount > MaxMoveCents) throw ApiProblem.BadInput(BeyondLargest);
         if (input.FromCategoryId is null && input.ToCategoryId is null) throw ApiProblem.BadInput("Choose a category to move money from or to.");
         if (input.FromCategoryId == input.ToCategoryId) throw ApiProblem.BadInput("Money cannot be moved from a category to itself.");
 
@@ -65,8 +68,13 @@ public sealed class BudgetService(AppDbContext db, BudgetSnapshotLoader loader, 
         await journal.PruneAsync();
     }
 
-    /// <summary>The largest single move, as the importer bounds an amount from outside (10,000,000,000.00).</summary>
+    /// <summary>
+    /// The largest single move, and the largest allocation either way, as the importer bounds an amount from outside
+    /// (10,000,000,000.00). Undo and redo restore stored figures and are not checked against it.
+    /// </summary>
     public const long MaxMoveCents = Import.ImportPlanner.MaxCents;
+
+    private const string BeyondLargest = "amountCents is beyond the largest amount the app can hold.";
 
     /// <summary>A category in this budget that may be allocated to: it exists and holds no line items.</summary>
     private async Task<Category> LeafForAllocationAsync(Guid categoryId)

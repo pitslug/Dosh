@@ -1,7 +1,7 @@
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import { createPortal } from 'react-dom';
 import type { BudgetCategory, BudgetMonth } from '../../api/types';
-import { canAllocate } from '../../budget/logic';
+import { findCategory } from '../../budget/logic';
 import { monthName } from '../../dates';
 import { centsToEntry, formatMoney, parseAmountEntry } from '../../money';
 import { UNALLOCATED_SIDE, type MoveSide, type Mover } from './useMove';
@@ -17,21 +17,37 @@ function moveFigureName(c: BudgetCategory): string {
  * to, it is a button that opens the move box; drawn exactly as the plain figure, so no column or row changes size.
  */
 export function MoveFigure({ category: c, mover, className, children }: { category: BudgetCategory; mover: Mover; className?: string; children: React.ReactNode }) {
-  if (!canAllocate(c) || !mover.target) return <span className={className}>{children}</span>;
-  const open = mover.open?.category.id === c.id;
+  if (!mover.mayMove(c) || !mover.target) return <span className={className}>{children}</span>;
+  const open = mover.open?.categoryId === c.id;
   return (
     <button type="button" className={className} aria-label={moveFigureName(c)} aria-haspopup="dialog" aria-expanded={open}
+      onKeyDown={holdRepeat}
       onClick={(e) => { e.stopPropagation(); mover.toggle(c, e.currentTarget); }}>
       {children}
     </button>
   );
 }
 
+/**
+ * A held Enter or Space repeats. A repeat never opens, advances or sends anything: holding Enter on a figure would
+ * otherwise open the box, go to the list and move the whole Available to the first choice. Stopping the key's default
+ * also stops the click a button would make of it.
+ */
+function isRepeat(e: KeyboardEvent<HTMLElement>): boolean {
+  return e.repeat && (e.key === 'Enter' || e.key === ' ');
+}
+function holdRepeat(e: KeyboardEvent<HTMLElement>) {
+  if (isRepeat(e)) { e.preventDefault(); e.stopPropagation(); }
+}
+
 interface Choice extends MoveSide { key: string; availableCents: number; item: boolean }
 type Line = { kind: 'head'; key: string; name: string; item: boolean } | { kind: 'choice'; choice: Choice };
 
-/** Unallocated, then each group's categories under its heading, line items under their category. Never `self`. */
-function linesOf(data: BudgetMonth, selfId: string): Line[] {
+/**
+ * Unallocated, then each group's categories under its heading, line items under their category. Never `self`, and never
+ * a category that may not be allocated to (one whose line items are all hidden looks like a leaf in `data`).
+ */
+function linesOf(data: BudgetMonth, selfId: string, mayMove: (c: BudgetCategory) => boolean): Line[] {
   const lines: Line[] = [{ kind: 'choice', choice: { ...UNALLOCATED_SIDE, key: 'unallocated', availableCents: data.unallocatedCents, item: false } }];
   for (const g of data.groups) {
     if (!g.categories.length) continue;
@@ -40,7 +56,7 @@ function linesOf(data: BudgetMonth, selfId: string): Line[] {
       if (c.items.length) {
         lines.push({ kind: 'head', key: 'p-' + c.id, name: c.name, item: true });
         for (const i of c.items) if (i.id !== selfId) lines.push({ kind: 'choice', choice: { id: i.id, name: i.name, key: i.id, availableCents: i.figures.availableCents, item: true } });
-      } else if (c.id !== selfId) lines.push({ kind: 'choice', choice: { id: c.id, name: c.name, key: c.id, availableCents: c.figures.availableCents, item: false } });
+      } else if (c.id !== selfId && mayMove(c)) lines.push({ kind: 'choice', choice: { id: c.id, name: c.name, key: c.id, availableCents: c.figures.availableCents, item: false } });
     }
   }
   return lines;
@@ -73,9 +89,13 @@ const FOCUSABLE = 'input, button:not(:disabled), [tabindex="0"]';
  */
 export function MoveBox({ data, mover }: { data: BudgetMonth; mover: Mover }) {
   const { open } = mover;
-  if (!open || !mover.target) return null;
+  // Read from the figures on screen each render, so the box always shows the category as it now stands.
+  const c = open ? findCategory(data.groups, open.categoryId) : undefined;
+  const gone = !!open && (!c || !mover.mayMove(c));
+  useEffect(() => { if (gone) mover.close(true); }, [gone, mover]);
+  if (!open || !c || gone || !mover.target) return null;
   // Keyed by category, so another figure starts a fresh box.
-  return <Box key={open.category.id} data={data} mover={mover} category={open.category} anchor={open.anchor} />;
+  return <Box key={open.categoryId} data={data} mover={mover} category={c} anchor={open.anchor} />;
 }
 
 function Box({ data, mover, category: c, anchor }: { data: BudgetMonth; mover: Mover; category: BudgetCategory; anchor: HTMLElement }) {
@@ -86,13 +106,17 @@ function Box({ data, mover, category: c, anchor }: { data: BudgetMonth; mover: M
   const box = useRef<HTMLDivElement>(null);
   const amountRef = useRef<HTMLInputElement>(null);
   const chooserRef = useRef<HTMLInputElement>(null);
-  const [amount, setAmount] = useState(centsToEntry(prefill));
+  // Follows the prefill until the person types, so an allocation that lands just after the box opens shows in it.
+  const [typed, setTyped] = useState<string | null>(null);
+  const amount = typed ?? centsToEntry(prefill);
   const [query, setQuery] = useState('');
   const [active, setActive] = useState(0);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  // Two clicks before a render both see busy false; this ref sees the first.
+  const sending = useRef(false);
 
-  const all = useMemo(() => linesOf(data, c.id), [data, c.id]);
+  const all = useMemo(() => linesOf(data, c.id, mover.mayMove), [data, c.id, mover.mayMove]);
   const lines = useMemo(() => filtered(all, query), [all, query]);
   const choices = lines.flatMap((l) => (l.kind === 'choice' ? [l.choice] : []));
   const chosen = choices[Math.min(active, choices.length - 1)];
@@ -125,15 +149,16 @@ function Box({ data, mover, category: c, anchor }: { data: BudgetMonth; mover: M
   }, [anchor, mover]);
 
   async function submit(choice: Choice | undefined) {
-    if (busy) return;
+    if (sending.current) return;
     const cents = parseAmountEntry(amount, prefill);
     if (cents === null || cents <= 0) return setError('Enter an amount more than zero.');
     if (!choice) return setError(`Choose where the money ${cover ? 'comes from' : 'goes'}.`);
     const self = { id: c.id, name: c.name };
+    sending.current = true;
     setBusy(true);
     const refused = cover ? await mover.send(choice, self, cents) : await mover.send(self, choice, cents);
     // On success the box is gone; on a refusal it stays with the server's words.
-    if (refused !== null) { setBusy(false); setError(refused); }
+    if (refused !== null) { sending.current = false; setBusy(false); setError(refused); }
   }
 
   function onKeyDown(e: KeyboardEvent<HTMLDivElement>) {
@@ -156,12 +181,13 @@ function Box({ data, mover, category: c, anchor }: { data: BudgetMonth; mover: M
   const side = cover ? 'From' : 'To';
   return createPortal(
     <div ref={box} className="move-box" role="dialog" aria-modal="true" aria-labelledby={`${id}-t`} onKeyDown={onKeyDown}
+      onKeyDownCapture={(e) => { if (isRepeat(e) && (e.key === 'Enter' || e.target instanceof HTMLButtonElement)) { e.preventDefault(); e.stopPropagation(); } }}
       style={{ visibility: 'hidden' }}>
       <h2 id={`${id}-t`}>{title}</h2>
       <p className="sub">{c.name}, {monthName(data.month)}</p>
       <label htmlFor={`${id}-a`}>Amount</label>
       <input id={`${id}-a`} ref={amountRef} className="move-amt" inputMode="decimal" value={amount}
-        onChange={(e) => { setAmount(e.target.value); setError(null); }}
+        onChange={(e) => { setTyped(e.target.value); setError(null); }}
         onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); chooserRef.current?.focus(); } }} />
       <label htmlFor={`${id}-c`}>{side}</label>
       <input id={`${id}-c`} ref={chooserRef} role="combobox" aria-expanded="true" aria-controls={`${id}-l`} aria-autocomplete="list"

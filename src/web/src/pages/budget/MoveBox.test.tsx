@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { ApiError, type Api } from '../../api/api';
@@ -51,8 +51,11 @@ describe('the move box', () => {
     expect(document.activeElement).toBe(amount);
     expect([amount.selectionStart, amount.selectionEnd]).toEqual([0, amount.value.length]);
     expect(within(d).getByText('To')).toBeTruthy();
+    fireEvent.click(within(d).getByRole('button', { name: 'Cancel' }));
     // Clicking Allocated still types an allocation; it never opens the box.
-    expect(screen.getAllByRole('dialog')).toHaveLength(1);
+    fireEvent.click(screen.getAllByRole('button', { name: /^Allocated for Groceries, / })[0] as HTMLElement);
+    expect(await screen.findByRole('textbox', { name: /^Allocated for Groceries/ })).toBeTruthy();
+    expect(screen.queryByRole('dialog')).toBeNull();
   });
 
   it('lists Unallocated first, then categories under their groups, line items indented, without itself, parents or hidden ones', async () => {
@@ -159,6 +162,73 @@ describe('the move box', () => {
     await dialog();
     fireEvent.mouseDown(document.body);
     expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
+  it('ignores a held Enter: repeats neither advance, send nor reopen, and a fresh press then sends', async () => {
+    open();
+    const spy = vi.spyOn(home(), 'moveMoney');
+    const fig = await figure(/^Move money out of Groceries/);
+    fireEvent.click(fig);
+    const d = await dialog();
+    fireEvent.keyDown(amountBox(d), { key: 'Enter', repeat: true });
+    expect(document.activeElement).toBe(amountBox(d));
+    chooser(d).focus();
+    fireEvent.keyDown(chooser(d), { key: 'Enter', repeat: true });
+    // A repeat on a button is held back before it can click.
+    expect(fireEvent.keyDown(within(d).getByRole('button', { name: 'Move' }), { key: 'Enter', repeat: true })).toBe(false);
+    expect(fireEvent.keyDown(within(d).getByRole('button', { name: 'Move' }), { key: ' ', repeat: true })).toBe(false);
+    expect(spy).not.toHaveBeenCalled();
+    expect(screen.getByRole('dialog')).toBe(d);
+    // Nor may a repeat on the figure itself open or close the box.
+    expect(fireEvent.keyDown(fig, { key: 'Enter', repeat: true })).toBe(false);
+    fireEvent.keyDown(chooser(d), { key: 'Enter' });
+    await waitFor(() => expect(spy).toHaveBeenCalledTimes(1));
+  });
+
+  it('sends one move for two clicks on Move made at once', async () => {
+    open();
+    const spy = vi.spyOn(home(), 'moveMoney');
+    fireEvent.click(await figure(/^Move money out of Groceries/));
+    const d = await dialog();
+    const move = within(d).getByRole('button', { name: 'Move' });
+    act(() => { fireEvent.click(move); fireEvent.click(move); });
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(spy).toHaveBeenCalledTimes(1);
+  });
+
+  it('closes when the month on screen changes', async () => {
+    open();
+    fireEvent.click(await figure(/^Move money out of Groceries/));
+    await dialog();
+    fireEvent.click(screen.getByRole('button', { name: 'Previous month' }));
+    // Once November has loaded and can be written to, the box from December must not come back.
+    await screen.findByText('November 2026');
+    await figure(/^Move money out of Groceries/);
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
+  it('reads the category from the figures on screen, so an allocation saved by the same click shows in the amount', async () => {
+    open();
+    fireEvent.click((await screen.findAllByRole('button', { name: /^Allocated for Groceries, / }))[0] as HTMLElement);
+    const editor = await screen.findByRole('textbox', { name: /^Allocated for Groceries/ });
+    fireEvent.change(editor, { target: { value: '1000' } });
+    // The click on Available first takes focus from the allocation box, which saves it.
+    fireEvent.blur(editor);
+    fireEvent.click(await figure(/^Move money out of Groceries/));
+    const d = await dialog();
+    // 1,167.20 available less the 600.00 taken back.
+    await waitFor(() => expect(amountBox(d).value).toBe('567.20'));
+    expect(within(d).getByRole('heading').textContent).toBe('Move');
+  });
+
+  it('treats a category whose line items are all hidden as a parent: no move from it, none to it, no allocation box', async () => {
+    for (const id of ['power', 'gas', 'water', 'internet']) await home().updateCategory(id, { isHidden: true });
+    open();
+    fireEvent.click(await figure(/^Move money out of Groceries/));
+    const d = await dialog();
+    expect(optionNames(d)).not.toContain('Utilities');
+    expect(screen.queryAllByRole('button', { name: /^(Move money out of|Cover) Utilities/ })).toHaveLength(0);
+    expect(screen.queryAllByRole('button', { name: /^Allocated for Utilities/ })).toHaveLength(0);
   });
 
   it('keeps Tab inside the box', async () => {

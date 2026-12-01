@@ -29,6 +29,10 @@ const wait = <T>(v: T): Promise<T> => new Promise((resolve) => setTimeout(() => 
 const fail = (status: number, detail: string, freshSignIn: FreshSignIn | null = null, code: string | null = null, problem: ProblemDetails | null = null): Promise<never> =>
   new Promise((_, reject) => setTimeout(() => reject(new ApiError(status, detail, freshSignIn, code, problem)), 60));
 
+
+/** The server's bound on a move and on an allocation either way (SPEC 4.6), and its words. */
+const MAX_CENTS = 1_000_000_000_000;
+const BEYOND_LARGEST = 'amountCents is beyond the largest amount the app can hold.';
 export type SignInCase = 'both' | 'password' | 'sso' | 'setup';
 export const SIGN_IN_CASES: [SignInCase, string][] = [
   ['both', 'Password and single sign-on'], ['password', 'Password only'], ['sso', 'Single sign-on only'], ['setup', 'First run'],
@@ -1441,6 +1445,8 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
       // ---------- 4.6 ----------
       getBudget: (month, scale, mode) => requireSignIn(() => budget(month, scale, mode)),
       setAllocation: (month, id, allocatedCents, scale = 'month', mode = 'now') => requireSignIn(() => {
+        // Like the server: bounded either way, before anything else is looked at.
+        if (allocatedCents > MAX_CENTS || allocatedCents < -MAX_CENTS) throw new ApiError(400, BEYOND_LARGEST);
         const leaf = leafById(id);
         if (!leaf) throw new ApiError(404, 'There is no such category.');
         let undoStepId: string | null = null;
@@ -1456,6 +1462,7 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
         // Like the server: the same checks in the same order and words; never refused for want of money.
         const amount = body.amountCents;
         if (!(amount > 0)) throw new ApiError(400, 'amountCents must be more than zero.');
+        if (amount > MAX_CENTS) throw new ApiError(400, BEYOND_LARGEST);
         if (body.fromCategoryId === null && body.toCategoryId === null) throw new ApiError(400, 'Choose a category to move money from or to.');
         if (body.fromCategoryId === body.toCategoryId) throw new ApiError(400, 'Money cannot be moved from a category to itself.');
         const sides = [[body.fromCategoryId, -amount], [body.toCategoryId, amount]] as const;

@@ -1,5 +1,6 @@
 using System.Net;
 using System.Text.Json;
+using Microsoft.EntityFrameworkCore;
 
 namespace Budgeting.Api.Tests.Budget;
 
@@ -103,9 +104,9 @@ public class MoveTests
 
         await app.Api.Ok(Move(app, "2026-11", fuel, null, 50_000));
 
-        var rows = 0;
-        await app.WithDbAsync(async db => rows = await Microsoft.EntityFrameworkCore.EntityFrameworkQueryableExtensions.CountAsync(
-            db.Set<Budgeting.Api.Categories.Allocation>(), r => r.CategoryId == fuel));
+        // Read past the budget filter, so the check cannot pass on an unset budget.
+        var rows = -1;
+        await app.WithDbAsync(async db => rows = await db.Set<Budgeting.Api.Categories.Allocation>().IgnoreQueryFilters().CountAsync(r => r.CategoryId == fuel));
         Assert.Equal(0, rows);
     }
 
@@ -173,6 +174,17 @@ public class MoveTests
         Assert.Contains("beyond the largest amount",
             await TestApi.Problem(await Move(app, "2026-11", null, groceries, 1_000_000_000_001), HttpStatusCode.BadRequest));
         Assert.Equal(before, (await app.Month("2026-11")).GetRawText());
+    }
+
+    [Fact]
+    public async Task A_move_of_exactly_the_largest_amount_is_saved()
+    {
+        var (app, groceries, _) = await NovemberOverspentAsync();
+        using var a = app;
+
+        var month = await app.Api.Ok(Move(app, "2026-11", null, groceries, 1_000_000_000_000));
+
+        Assert.Equal(1_000_000_000_000, month.Figures(groceries).Cents("allocatedCents"));
     }
 
     [Fact]

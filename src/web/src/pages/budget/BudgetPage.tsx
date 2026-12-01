@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import type { IsoMonth } from '../../api/types';
+import type { BudgetCategory, IsoMonth } from '../../api/types';
 import { today } from '../../clock';
 import { parseMonthParam, toIsoMonth } from '../../dates';
 import { effectiveLayout } from '../../budget/layouts';
@@ -54,8 +54,14 @@ export function BudgetPage() {
   const data = budget.data;
   // Every write goes to the month on screen, and none while another month is loading behind it.
   const target = writeTarget(data, budget.isPlaceholderData);
-  const allocate = useAllocate(target);
-  const mover = useMove(target);
+  // Whether a category may be allocated to is judged from the budget as sent: hiding every line item of a category
+  // empties its items in the shown data, but it is still a parent and the server refuses an allocation to it.
+  const mayAllocate = useMemo(() => {
+    const ids = new Set(data ? leaves(data.groups).map((c) => c.id) : []);
+    return (c: BudgetCategory) => ids.has(c.id);
+  }, [data]);
+  const allocate = useAllocate(target, mayAllocate);
+  const mover = useMove(target, mayAllocate);
   // Undo and redo for this budget's allocations (SPEC 4.14), on the budget whose figures are shown.
   const undo = useUndoControls(data ? budgetUndoPage(data.budgetId) : null, allocate.editing || mover.open ? UNDO_TEXT.amountOpen : null);
   // Why nothing shows, if nothing does: from every group and category, hidden ones included.

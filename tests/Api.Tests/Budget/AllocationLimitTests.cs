@@ -41,6 +41,33 @@ public class AllocationLimitTests
         Assert.Equal(-1, (await app.Month("2026-12")).Cents("unallocatedCents"));
     }
 
+    [Theory]
+    [InlineData(1_000_000_000_001)]
+    [InlineData(-1_000_000_000_001)]
+    public async Task An_allocation_beyond_the_largest_amount_either_way_is_refused_and_nothing_changes(long cents)
+    {
+        var (app, groceries) = await WithIncome(50000);
+        using var _ = app;
+        await app.Allocate("2026-12", groceries, 20000);
+
+        Assert.Equal("amountCents is beyond the largest amount the app can hold.",
+            await TestApi.Problem(await app.Api.Put($"/api/budget/2026-12/categories/{groceries}", new { allocatedCents = cents }), System.Net.HttpStatusCode.BadRequest));
+        Assert.Equal(20000, (await app.Month("2026-12")).Figures(groceries).Cents("allocatedCents"));
+    }
+
+    [Theory]
+    [InlineData(1_000_000_000_000)]
+    [InlineData(-1_000_000_000_000)]
+    public async Task An_allocation_of_exactly_the_largest_amount_either_way_is_saved(long cents)
+    {
+        var (app, groceries) = await WithIncome(50000);
+        using var _ = app;
+
+        var month = await app.Api.Ok(app.Api.Put($"/api/budget/2026-12/categories/{groceries}", new { allocatedCents = cents }));
+
+        Assert.Equal(cents, month.Figures(groceries).Cents("allocatedCents"));
+    }
+
     [Fact]
     public async Task Allocating_exactly_what_is_unallocated_succeeds()
     {

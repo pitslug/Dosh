@@ -1,6 +1,5 @@
 import { Link } from 'react-router-dom';
 import type { BudgetCategory, BudgetMonth } from '../../api/types';
-import { canAllocate } from '../../budget/logic';
 import { cadenceText, dueText, whyText, type TextContext } from '../../budget/text';
 import { monthName, shortDate } from '../../dates';
 import { L, PRIORITY_LINE, STATUS_TEXT } from '../../labels';
@@ -42,7 +41,8 @@ export function ExplainPanel({ category: c, data, view, ctx, allocate, mover, on
   const due = dueText(c);
   const toPay = data.weeksToPay;
   const weekly = c.need?.kind === 'weekly' && f.availableCents > 0 && toPay && toPay.weeks > 0;
-  const leaf = c.items.length === 0;
+  // From the budget as sent: a category whose line items are all hidden shows none here but is still a parent.
+  const leaf = allocate.mayAllocate(c);
 
   return (
     <aside className="pane pad detail" aria-live="polite" aria-label={`About ${c.name}`}>
@@ -57,7 +57,7 @@ export function ExplainPanel({ category: c, data, view, ctx, allocate, mover, on
       <p className="why">{whyText(c, ctx, f.monthNeededCents)}</p>
       {leaf && <p className="sub prioline">{PRIORITY_LINE[c.priority]}</p>}
       <dl>
-        <dt>{L.allocated} in {month}{canAllocate(c) && <small className="hint" style={{ marginTop: 0 }}>Click it and type +23.15 to add</small>}</dt>
+        <dt>{L.allocated} in {month}{leaf && <small className="hint" style={{ marginTop: 0 }}>Click it and type +23.15 to add</small>}</dt>
         <dd><AllocCell category={c} where="detail" allocate={allocate} /></dd>
         <dt>{L.needed} in {month}</dt><dd>{formatMoney(f.monthNeededCents)}</dd>
         <dt>{L.spent} in {month}</dt><dd>{formatMoney(-f.activityCents)}</dd>

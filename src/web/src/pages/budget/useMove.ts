@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { api, errorText } from '../../api';
 import type { BudgetCategory, Id } from '../../api/types';
@@ -11,8 +11,11 @@ import { budgetUndoPage } from '../../register/undo';
 import { useUndoHistory } from '../../shell/UndoProvider';
 import { useToast } from '../../ui/Toast';
 
-/** The open move box: the category whose Available figure opened it, and the control focus goes back to. */
-export interface MoveOpen { category: BudgetCategory; anchor: HTMLElement }
+/**
+ * The open move box: which category's figure opened it, and that control (focus goes back to it). The category itself
+ * is read from the figures on screen each render, never held here, so its name, prefill and direction stay current.
+ */
+export interface MoveOpen { categoryId: Id; anchor: HTMLElement }
 
 /** One side of a move as the box chose it: a category, or Unallocated (null). */
 export interface MoveSide { id: Id | null; name: string }
@@ -20,7 +23,10 @@ export interface MoveSide { id: Id | null; name: string }
 export interface Mover {
   /** Where writes go: the month on screen, or null while another month loads (the figures are then not buttons). */
   target: WriteTarget | null;
+  /** The open box, only while the write target is the one it was opened on. */
   open: MoveOpen | null;
+  /** Whether money may be allocated to a category, judged from the budget as the server sent it, hidden rows included. */
+  mayMove: (category: BudgetCategory) => boolean;
   /** Opens the box for a category; the same control again closes it. One box at a time. */
   toggle: (category: BudgetCategory, anchor: HTMLElement) => void;
   /** Closes the box; focus goes back to the figure unless `keepFocus` (a click elsewhere put it there). */
@@ -31,25 +37,33 @@ export interface Mover {
 
 export const UNALLOCATED_SIDE: MoveSide = { id: null, name: L.unallocated };
 
+const targetKey = (t: WriteTarget | null) => (t ? `${t.budgetId}|${t.month}|${t.scale}|${t.mode}` : null);
+
 /**
  * Moves money between categories in the month on screen (SPEC 4.6, "Move"): one request, one undo step. Every figure
- * comes from the server; the month, scale and mode from the figures on screen, never the address.
+ * comes from the server; the month, scale and mode from the figures on screen, never the address. The box closes when
+ * the write target changes (another budget, month, scale or mode).
  */
-export function useMove(target: WriteTarget | null): Mover {
-  const [open, setOpen] = useState<MoveOpen | null>(null);
+export function useMove(target: WriteTarget | null, mayMove: (category: BudgetCategory) => boolean): Mover {
+  const [state, setState] = useState<(MoveOpen & { key: string | null }) | null>(null);
   const toast = useToast();
   const qc = useQueryClient();
   const invalidate = useInvalidateMoney();
   const history = useUndoHistory();
+  const key = targetKey(target);
+  const open = state && state.key === key ? state : null;
+
+  // A box opened on another target is gone for good, so it never comes back with the month it was opened on.
+  useEffect(() => { if (state && state.key !== key) setState(null); }, [state, key]);
 
   function close(keepFocus = false) {
     if (!keepFocus) open?.anchor.focus();
-    setOpen(null);
+    setState(null);
   }
 
   function toggle(category: BudgetCategory, anchor: HTMLElement) {
     if (open?.anchor === anchor) return close();
-    setOpen({ category, anchor });
+    setState({ categoryId: category.id, anchor, key });
   }
 
   async function send(from: MoveSide, to: MoveSide, amountCents: number): Promise<string | null> {
@@ -71,5 +85,5 @@ export function useMove(target: WriteTarget | null): Mover {
     }
   }
 
-  return { target, open, toggle, close, send };
+  return { target, open, mayMove, toggle, close, send };
 }

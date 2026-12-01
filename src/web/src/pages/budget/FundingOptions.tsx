@@ -1,5 +1,5 @@
 import type { BudgetCategory } from '../../api/types';
-import { canAllocate, fundingChoices } from '../../budget/logic';
+import { fundingChoices } from '../../budget/logic';
 import { L } from '../../labels';
 import { formatMoney } from '../../money';
 import type { Allocate } from './useAllocate';
@@ -9,7 +9,7 @@ import type { Allocate } from './useAllocate';
  * collapsed menu. Every figure is the server's, and each choice is an ordinary allocation (`Allocate.setTo`).
  */
 export function FundingOptions({ category: c, allocate }: { category: BudgetCategory; allocate: Allocate }) {
-  if (!c.funding || !canAllocate(c)) return null;
+  if (!c.funding || !allocate.mayAllocate(c)) return null;
   const { toNeeded, shortfall, earlier, takeBack } = fundingChoices(c);
   const ready = allocate.target !== null;
   const row = (o: { key: string; label: string; showCents: number; setTo: number; enabled: boolean }) => (
