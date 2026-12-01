@@ -7,8 +7,12 @@ using Microsoft.EntityFrameworkCore;
 
 namespace Budgeting.Api.Scheduled;
 
-/// <summary>An item's schedule and start date as they were before an edit, which a re-fit maps old links from.</summary>
-public readonly record struct ItemBefore(Schedule Schedule, DateOnly StartDate)
+/// <summary>
+/// An item's schedule and start date as they were before an edit, which a re-fit maps old links from.
+/// <see cref="StartFollows"/> is true when a pure move carried the start date with the schedule
+/// (<see cref="OccurrenceMatcher.StartAfterPureMove"/>): links on or after the old start are then paired, not history.
+/// </summary>
+public readonly record struct ItemBefore(Schedule Schedule, DateOnly StartDate, bool StartFollows = false)
 {
     /// <summary>Captures the item as it stands now; call before the edit is applied.</summary>
     public static ItemBefore Of(ScheduledItem item) => new(ScheduleMapping.ToEngine(item), item.StartDate);
@@ -148,6 +152,9 @@ public sealed class OccurrenceMatcher(AppDbContext db, TimeProvider clock)
             .Distinct()
             .ToList();
         var schedule = ScheduleMapping.ToEngine(item);
+        // A link before this is history. When a pure move carried the start date, links from the old start on are paired
+        // with new occurrences, so only those before both starts are history.
+        var historyBefore = before.StartFollows && before.StartDate < item.StartDate ? before.StartDate : item.StartDate;
 
         // 1 and 2: decide every row before changing any, so a refusal leaves the unit of work as it was.
         var released = new List<(Transaction Row, DateOnly OldDate, AccountGroup Group)>();
@@ -158,11 +165,11 @@ public sealed class OccurrenceMatcher(AppDbContext db, TimeProvider clock)
             var fits = Fits(row, item, group);
             var stays = fits && ScheduledRules.IsOccurrence(item, old)
                 && !(unpaidFrom is { } u && row.Date < u && old >= u);
-            var history = fits && old < item.StartDate && schedule.Occurrences(old, old).Any();
+            var history = fits && old < historyBefore && schedule.Occurrences(old, old).Any();
             if (stays || history) continue;
             if (row.State == TransactionState.Reconciled)
             {
-                if (old < item.StartDate) continue;
+                if (old < historyBefore) continue;
                 throw ApiProblem.Conflict($"This change would unlink a reconciled transaction dated {row.Date:yyyy-MM-dd} from {item.Name}. Unlock it first.");
             }
             released.Add((row, old, group));
@@ -198,7 +205,7 @@ public sealed class OccurrenceMatcher(AppDbContext db, TimeProvider clock)
         foreach (var (row, old, group) in released)
         {
             if (row.ScheduledItemId is not null) continue;
-            if (old < item.StartDate && Fits(row, item, group))
+            if (old < historyBefore && Fits(row, item, group))
             {
                 row.ScheduledItemId = item.Id;
                 row.ScheduledDate = old;
@@ -217,10 +224,23 @@ public sealed class OccurrenceMatcher(AppDbContext db, TimeProvider clock)
     {
         if (!item.IsActive || !Fits(row, item, group)) return null;
         var linked = await LinkedDatesAsync(item.Id, row);
-        if (old >= item.StartDate && before.Schedule.Occurrences(old, old).Any()
+        var pairedFrom = before.StartFollows ? before.StartDate : item.StartDate;
+        if (old >= pairedFrom && before.Schedule.Occurrences(old, old).Any()
             && map(old) is { } mapped && mapped >= item.StartDate && !linked.Contains(mapped))
             return mapped;
         return Occurrence(row, item, linked);
+    }
+
+    /// <summary>
+    /// The start date a pure move carries with it (SPEC 4.15 R5 step 4): the counterpart, by the edit's one shift, of the
+    /// first old occurrence on or after the old start date, so old and new occurrences pair off exactly and nothing is
+    /// owed or forgiven by the move. Null for a change of frequency. Only <see cref="ScheduledItemService"/> uses it, and
+    /// only when the same edit left the start date alone.
+    /// </summary>
+    public DateOnly? StartAfterPureMove(ItemBefore before, ScheduledItem item)
+    {
+        if (before.Schedule.OccurrencesPerYear != ScheduleMapping.ToEngine(item).OccurrencesPerYear) return null;
+        return before.Schedule.NextOnOrAfter(before.StartDate) is { } first ? MapperFor(before, item)(first) : null;
     }
 
     /// <summary>

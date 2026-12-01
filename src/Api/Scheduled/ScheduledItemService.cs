@@ -87,6 +87,7 @@ public sealed class ScheduledItemService(AppDbContext db, TimeProvider clock, Oc
         var item = await FindAsync(id);
         var before = (item.Kind, item.CategoryId, item.AccountId, item.StartDate, ScheduleMapping.ToDto(item));
         var scheduleBefore = ItemBefore.Of(item);
+        var startUnchanged = !patch.Has("startDate") || patch.Value.StartDate == item.StartDate;
         var input = patch.Value;
         if (patch.Has("kind")) item.Kind = input.Kind ?? throw ApiProblem.BadInput("kind cannot be empty.");
         if (patch.Has("name")) item.Name = RequireName(input.Name);
@@ -96,6 +97,13 @@ public sealed class ScheduledItemService(AppDbContext db, TimeProvider clock, Oc
         if (patch.Has("startDate")) item.StartDate = input.StartDate ?? throw ApiProblem.BadInput("startDate cannot be empty.");
         if (patch.Has("isActive")) item.IsActive = input.IsActive ?? throw ApiProblem.BadInput("isActive cannot be empty.");
         if (patch.Has("schedule")) ScheduleMapping.Apply(item, input.Schedule);
+        // A pure move the owner made without touching the start date carries the start date with it, so old and new
+        // occurrences pair off exactly: no new occurrence is owed and no old payment loses its occurrence (SPEC 4.15 R5).
+        if (startUnchanged && before.Item5 != ScheduleMapping.ToDto(item) && matcher.StartAfterPureMove(scheduleBefore, item) is { } carried)
+        {
+            item.StartDate = carried;
+            scheduleBefore = scheduleBefore with { StartFollows = true };
+        }
         await CheckAsync(item);
         // Links are re-fitted only when something that decides them changed (SPEC 4.15 R5): a name, an amount or
         // isActive moves no link.
