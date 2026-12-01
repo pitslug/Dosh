@@ -215,8 +215,11 @@ public sealed class ImportApp : IDisposable
     private readonly WebApplicationFactory<Program> _factory;
 
     /// <param name="clock">Another clock than a fixed midday on <paramref name="today"/>, for tests of stored timestamps.</param>
-    public ImportApp(string today = "2026-11-20", TimeProvider? clock = null)
+    /// <param name="extra">More interceptors on every context the app makes (a command or change-detection counter).</param>
+    /// <param name="quietLogs">Log at Warning and capture nothing, for measurements where capturing every line at Trace would dominate.</param>
+    public ImportApp(string today = "2026-11-20", TimeProvider? clock = null, IEnumerable<IInterceptor>? extra = null, bool quietLogs = false)
     {
+        foreach (var e in extra ?? []) _host.Interceptors.Add(e);
         _host.Interceptors.Add(BeforeLoad);
         _host.Interceptors.Add(BeforeTransaction);
         _host.Interceptors.Add(Thrower);
@@ -226,6 +229,12 @@ public sealed class ImportApp : IDisposable
         {
             b.ConfigureLogging(l =>
             {
+                if (quietLogs)
+                {
+                    l.ClearProviders();
+                    l.SetMinimumLevel(LogLevel.Warning);
+                    return;
+                }
                 l.SetMinimumLevel(LogLevel.Trace);
                 l.AddProvider(Logs);
                 l.AddFilter<LogCapture>(null, LogLevel.Trace);
