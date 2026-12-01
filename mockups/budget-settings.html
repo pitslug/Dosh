@@ -346,9 +346,14 @@ function impAnswer(kind, token) {
   if (I.replace) { r.counts.allocations = k(612, 0, 4); r.planHash += '-r'; }
   if (token === 'fake-token-unbalanced') {
     r.planHash += '-u';
+    /* The applied report speaks of what was done; a closed account at zero is closed by the import, so nothing is asked of it. */
+    const done = kind === 'apply';
     r.unbalanced = [
-      { accountId: 'a-home-loan', account: 'Bayview Home Loan', text: "Bayview Home Loan's transactions add up to -$412,380.55, but YNAB shows -$413,291.20: $910.65 apart. It will be brought across as its transactions stand, so its balance here will be -$412,380.55. Reconcile it after the import to correct the difference." },
-      { accountId: 'a-ute-loan', account: 'Old Ute Loan', text: "Old Ute Loan's transactions add up to $0.00, but YNAB shows -$84.10: $84.10 apart. It will be brought across as its transactions stand, so its balance here will be $0.00. Reconcile it after the import to correct the difference." },
+      { accountId: 'a-home-loan', account: 'Bayview Home Loan', text: "Bayview Home Loan's transactions add up to -$412,380.55, but YNAB shows -$413,291.20: $910.65 apart. "
+        + (done ? 'It was brought across as its transactions stand, so its balance here is -$412,380.55. Reconcile it to correct the difference.'
+          : 'It will be brought across as its transactions stand, so its balance here will be -$412,380.55. Reconcile it after the import to correct the difference.') },
+      { accountId: 'a-ute-loan', account: 'Old Ute Loan', text: "Old Ute Loan's transactions add up to $0.00, but YNAB shows -$84.10: $84.10 apart. "
+        + `It ${done ? 'was' : 'will be'} brought across as its transactions stand, at $0.00, and closed; nothing needs correcting.` },
     ];
     r.balances.push(
       { account: 'Bayview Home Loan', hereCents: -41238055, sourceCents: -41329120, causes: ['its transactions in YNAB add up to -$412,380.55, not its balance there'] },

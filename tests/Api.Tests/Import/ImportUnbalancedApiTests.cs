@@ -1,7 +1,10 @@
 using System.Net;
 using System.Text.Json;
 using Budgeting.Api.Accounts;
+using Budgeting.Api.Data;
+using Budgeting.Api.Import;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace Budgeting.Api.Tests.Import;
 
@@ -19,6 +22,109 @@ public class ImportUnbalancedApiTests
     }
 
     private static List<JsonElement> Unbalanced(JsonElement report) => report.GetProperty("unbalanced").EnumerateArray().ToList();
+
+    /// <summary>The budget as the importer reads it, for a planner test of a re-run against real rows.</summary>
+    private static async Task<ImportSnapshot> SnapshotAsync(ImportApp app)
+    {
+        await using var scope = app.Services.CreateAsyncScope();
+        scope.ServiceProvider.GetRequiredService<CurrentBudget>().Set(app.Budget);
+        return await scope.ServiceProvider.GetRequiredService<ImportSnapshotLoader>().LoadAsync(default);
+    }
+
+    private static readonly string[] LostRows = ["tx-pay", "tx-bakery", "tx-removed-category"];
+
+    /// <summary>The household imported, then an export that has lost three of the everyday account's rows (fewer than half)
+    /// while the source's balance for it is unchanged: that account no longer adds up in the export.</summary>
+    private static async Task<ImportApp> HouseholdThenRowsLostAsync()
+    {
+        var app = new ImportApp { X = ExportBuilder.Household() };
+        await app.ImportOk();
+        var balance = app.X.Build().Accounts!.Single(a => a.Id == "acct-everyday").Balance!.Value / 10;
+        app.X.Transactions.RemoveAll(t => LostRows.Contains(t.Id));
+        app.X.Balance("acct-everyday", balance);
+        return app;
+    }
+
+    [Fact]
+    public async Task The_planner_never_deletes_a_row_on_the_strength_of_an_export_in_which_its_account_does_not_add_up()
+    {
+        using var app = await HouseholdThenRowsLostAsync();
+
+        var plan = ImportPlanner.Plan(app.X.Build(), await SnapshotAsync(app), new ImportOptions(false));
+
+        Assert.Empty(plan.Deletes);
+        Assert.Equal(LostRows.Order(StringComparer.Ordinal), plan.Items.Where(i => i.Code == "gone-account-does-not-add-up").Select(i => i.SourceId!).Order(StringComparer.Ordinal));
+        Assert.Equal(
+            "The transaction of $3,000.00 on 2026-11-01 in Everyday is no longer in YNAB. It was kept because Everyday's transactions in YNAB do not add up to its balance there.",
+            plan.Items.Single(i => i.SourceId == "tx-pay").Text);
+        Assert.True(plan.RowsLeftAlone >= 3);
+        // The rows kept, its balance here is YNAB's: nothing to warn of.
+        Assert.Empty(plan.Unbalanced);
+    }
+
+    [Fact]
+    public async Task A_rerun_against_an_export_that_lost_rows_keeps_them_and_the_balance_and_a_rerun_after_that_plans_no_writes()
+    {
+        using var app = await HouseholdThenRowsLostAsync();
+        var everyday = await AccountAsync(app, "acct-everyday");
+        var before = (await app.Api.Account(everyday)).Cents("balanceCents");
+
+        var preview = await app.PreviewOk();
+        Assert.Equal(0, preview.Count("transactions", "deleted"));
+        Assert.Equal(3, preview.Items("gone-account-does-not-add-up").Count());
+        await app.Api.Ok(app.Apply(preview.Str("planHash")!));
+
+        Assert.Equal(before, (await app.Api.Account(everyday)).Cents("balanceCents"));
+        Assert.Equal(9, (await app.Api.Transactions(everyday)).GetArrayLength());
+        var again = await app.PreviewOk();
+        foreach (var kind in new[] { "accounts", "categoryGroups", "categories", "transactions", "allocations" })
+            foreach (var what in new[] { "created", "updated", "deleted" })
+                Assert.True(again.Count(kind, what) == 0, $"{kind} {what}");
+    }
+
+    [Fact]
+    public async Task For_an_account_already_here_the_warning_gives_its_balance_as_it_stands_not_after_the_plans_own_changes()
+    {
+        using var app = new ImportApp();
+        var (x, _, loan) = ImportUnbalancedTests.LoanWithGap();
+        app.X = x;
+        await app.ImportOk();
+        x.Tx(loan, 10_000, "2026-11-19", payee: "Extra repayment");
+
+        var line = Assert.Single(Unbalanced(await app.PreviewOk()));
+
+        Assert.Equal(-1_940_000L, line.Cents("hereCents"));
+        Assert.Contains("Its balance here is -$19,400.00, worked out from its transactions.", line.Str("text"));
+    }
+
+    [Fact]
+    public async Task A_tracking_account_that_does_not_add_up_is_listed_on_the_run_that_creates_it_and_not_on_a_rerun()
+    {
+        using var app = new ImportApp();
+        var x = ExportBuilder.Household();
+        x.Balance("acct-house", 62_000_000);
+        app.X = x;
+
+        var first = await app.ImportOk();
+        Assert.Equal(["acct-house"], Unbalanced(first).Select(u => u.Str("accountId")));
+
+        Assert.Empty(Unbalanced(await app.PreviewOk()));
+    }
+
+    [Fact]
+    public async Task The_applied_report_words_the_warning_in_the_past_tense()
+    {
+        using var app = new ImportApp();
+        (app.X, _, _) = ImportUnbalancedTests.LoanWithGap();
+
+        var applied = await app.ImportOk();
+
+        Assert.Equal(
+            "Home Loan's transactions add up to -$19,400.00, but YNAB shows -$19,495.00: $95.00 apart. It was brought across as its "
+            + "transactions stand, so its balance here is -$19,400.00. Reconcile it to correct the difference.",
+            Assert.Single(Unbalanced(applied)).Str("text"));
+        Assert.False(Assert.Single(Unbalanced(applied)).TryGetProperty("appliedText", out _));
+    }
 
     [Fact]
     public async Task A_loan_that_does_not_add_up_previews_with_the_warning_and_applies_with_the_balance_its_transactions_give()
@@ -66,6 +172,9 @@ public class ImportUnbalancedApiTests
         Assert.Equal((false, -1_240L), (open.GetProperty("isClosed").GetBoolean(), open.Cents("balanceCents")));
         var closed = await app.Api.Account(await AccountAsync(app, paidOff));
         Assert.Equal((true, 0L), (closed.GetProperty("isClosed").GetBoolean(), closed.Cents("balanceCents")));
+
+        // On a re-run the one closed here at zero is not told to reconcile (which a closed account refuses); the open one still is.
+        Assert.Equal([withMoney], Unbalanced(await app.PreviewOk()).Select(u => u.Str("accountId")));
     }
 
     [Fact]
@@ -133,7 +242,7 @@ public class ImportUnbalancedApiTests
         var applied = Assert.Single(app.Records.Where("Import applied"));
         Assert.Equal((2, 2), (previewed["Unbalanced"], applied["Unbalanced"]));
         foreach (var text in new[] { app.Records.Everything, app.Logs.All })
-            foreach (var secret in new[] { "Home Loan", "Everyday", "19,495", "19,400", "95.00", "4,401.23", loan })
+            foreach (var secret in new[] { "Home Loan", "Everyday", "19,495", "19,400", "95.00", "4,401.23", loan, cash })
                 Assert.DoesNotContain(secret, text, StringComparison.Ordinal);
     }
 }

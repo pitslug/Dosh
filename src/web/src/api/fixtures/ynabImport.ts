@@ -130,21 +130,32 @@ function centsText(c: number): string {
   return `${c < 0 ? '-' : ''}$${String(Math.floor(abs / 100)).replace(/\B(?=(\d{3})+(?!\d))/g, ',')}.${String(abs % 100).padStart(2, '0')}`;
 }
 
-/** The server's words for an account whose transactions do not add up to YNAB's balance, on the run that creates it. */
-function unbalancedLine(accountId: string, account: string, transactionsCents: number, sourceCents: number): ImportUnbalancedLine {
-  const text = `${account}'s transactions add up to ${centsText(transactionsCents)}, but YNAB shows ${centsText(sourceCents)}: `
-    + `${centsText(Math.abs(sourceCents - transactionsCents))} apart. It will be brought across as its transactions stand, so its balance here will be `
-    + `${centsText(transactionsCents)}. Reconcile it after the import to correct the difference.`;
+/**
+ * The server's words for an account whose transactions do not add up to YNAB's balance, on the run that creates it: in
+ * the preview's tense or the applied report's, and for a closed account at zero (which the import closes) without asking
+ * for a reconcile.
+ */
+function unbalancedLine(accountId: string, account: string, transactionsCents: number, sourceCents: number, closing: boolean, applied: boolean): ImportUnbalancedLine {
+  const money = centsText(transactionsCents);
+  const middle = closing
+    ? `It ${applied ? 'was' : 'will be'} brought across as its transactions stand, at ${money}, and closed; nothing needs correcting.`
+    : applied
+      ? `It was brought across as its transactions stand, so its balance here is ${money}. Reconcile it to correct the difference.`
+      : `It will be brought across as its transactions stand, so its balance here will be ${money}. Reconcile it after the import to correct the difference.`;
+  const text = `${account}'s transactions add up to ${money}, but YNAB shows ${centsText(sourceCents)}: `
+    + `${centsText(Math.abs(sourceCents - transactionsCents))} apart. ${middle}`;
   return { accountId, account, transactionsCents, sourceCents, differenceCents: sourceCents - transactionsCents, unapproved: 0, matchesPart: null, hereCents: transactionsCents, text };
 }
+
+const unbalancedLines = (applied: boolean): ImportUnbalancedLine[] => [
+  unbalancedLine('fx-acct-home-loan', 'Bayview Home Loan', -41238055, -41329120, false, applied),
+  unbalancedLine('fx-acct-old-ute-loan', 'Old Ute Loan', 0, -8410, true, applied),
+];
 
 /** A first import where an open home loan and a closed loan do not add up: YNAB's loan balance holds interest its transactions do not. */
 function unbalancedReport(): ImportReport {
   const report = firstReport();
-  report.unbalanced = [
-    unbalancedLine('fx-acct-home-loan', 'Bayview Home Loan', -41238055, -41329120),
-    unbalancedLine('fx-acct-old-ute-loan', 'Old Ute Loan', 0, -8410),
-  ];
+  report.unbalanced = unbalancedLines(false);
   report.balances.push(
     { account: 'Bayview Home Loan', hereCents: -41238055, sourceCents: -41329120, causes: ['its transactions in YNAB add up to -$412,380.55, not its balance there'] },
     { account: 'Old Ute Loan', hereCents: 0, sourceCents: -8410, causes: ['its transactions in YNAB add up to $0.00, not its balance there'] },
@@ -257,7 +268,7 @@ export function fixtureYnabImport(isAdmin: () => boolean, source: { get: () => s
       for (const c of body.paymentCategories ?? []) applied.add(`${c.accountId}=${c.categoryId}`);
       // Applied, but the answer never arrives: the client hears only that the request failed.
       if (token === FIXTURE_YNAB_TOKENS.noAnswer) throw new TypeError('Failed to fetch');
-      return { ...now, applied: true };
+      return { ...now, applied: true, unbalanced: now.unbalanced.length > 0 ? unbalancedLines(true) : [] };
     },
   };
 }

@@ -127,11 +127,13 @@ public sealed record AvailableLine(string Category, long HereCents, long SourceC
 /// source's balance, <see cref="DifferenceCents"/> the second less the first. <see cref="Unapproved"/> counts its
 /// transactions not yet approved there; <see cref="MatchesPart"/> is <c>cleared</c> or <c>uncleared</c> when the
 /// transactions add up to that part of the balance instead, else null. <see cref="HereCents"/>: its balance here after the
-/// plan (for a tracking account, its valuation). Shown to the owner and never logged.
+/// plan for an account the plan creates, and as it stands for one already here (for a tracking account, its valuation).
+/// <see cref="Text"/> is worded for a preview; <see cref="AppliedText"/>, for the report of an import that was applied, is
+/// what <see cref="ImportReport.From"/> sends then as <c>text</c>. Shown to the owner and never logged.
 /// </summary>
 public sealed record UnbalancedLine(
     string AccountId, string Account, long TransactionsCents, long SourceCents, long DifferenceCents, int Unapproved, string? MatchesPart,
-    long HereCents, string Text);
+    long HereCents, string Text, [property: System.Text.Json.Serialization.JsonIgnore] string AppliedText);
 
 public sealed record KindCounts(int Created, int Updated, int Deleted, int LeftAlone);
 

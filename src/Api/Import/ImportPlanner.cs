@@ -504,7 +504,9 @@ public static class ImportPlanner
                     // the source's figure, so an account is never closed with money in it.
                     var here = a.IsTracking ? a.BalanceCents : PlannedSumOn(a);
                     if (here == 0) closeAfter = true;
-                    else Item("account-left-open", $"{a.Name} is closed in YNAB but its balance {(a.AddsUp ? "is" : "here will be")} {CentsText.Format(here)}, so it was left open.", a.Src);
+                    else Item("account-left-open", here == a.BalanceCents
+                        ? $"{a.Name} is closed in YNAB but its balance is {CentsText.Format(here)}, so it was left open."
+                        : $"{a.Name} is closed in YNAB but its balance here is {CentsText.Format(here)}, where YNAB shows {CentsText.Format(a.BalanceCents)}, so it was left open.", a.Src);
                 }
                 if (a.Group == AccountGroup.Loan)
                     Item("loan-without-terms", $"{a.Name} was brought across as a loan with no terms. Enter its rate and repayment. "
@@ -1535,8 +1537,10 @@ public static class ImportPlanner
         }
 
         /// <summary>
-        /// Rows here the source no longer has: deleted only if untouched and not reconciled, their account is in the export
-        /// and not closed here, and the export has at least one transaction. No tombstone.
+        /// Rows here the source no longer has: deleted only if untouched and not reconciled, their account is in the export,
+        /// not closed here and adds up in the export (and so does a transfer's other account), and the export has at least one
+        /// transaction. No tombstone. An export in which an account does not add up may have lost rows, so nothing in that
+        /// account is deleted on its strength.
         /// </summary>
         private void PlanGone()
         {
@@ -1572,6 +1576,17 @@ public static class ImportPlanner
                     _plan.RowsLeftAlone++;
                     Item("gone-account-closed-here",
                         $"The transaction of {CentsText.Format(row.AmountCents)} on {row.Date:yyyy-MM-dd} in {a.Name} is no longer in YNAB. It was kept because the account is closed here.",
+                        row.ImportId[ImportIdPrefix.Length..]);
+                    continue;
+                }
+                // An export in which the account does not add up may simply have lost rows: nothing is deleted on its strength.
+                if (!a.AddsUp || pairAcct?.AddsUp == false)
+                {
+                    _plan.RowsLeftAlone++;
+                    var uneven = !a.AddsUp ? a : pairAcct!;
+                    Item("gone-account-does-not-add-up",
+                        $"The transaction of {CentsText.Format(row.AmountCents)} on {row.Date:yyyy-MM-dd} in {a.Name} is no longer in YNAB. "
+                        + $"It was kept because {uneven.Name}'s transactions in YNAB do not add up to its balance there.",
                         row.ImportId[ImportIdPrefix.Length..]);
                     continue;
                 }
@@ -1866,27 +1881,42 @@ public static class ImportPlanner
         /// that is not tracking, while its balance here after the plan is not the source's (a reconcile here to the source's
         /// figure settles it); a tracking account, only on the run that creates it, as its valuation is the source's figure.
         /// Listed on every such preview, since it describes the source, and kept out of the items, so an unchanged re-run
-        /// still lists nothing there. Nothing is written to close a gap.
+        /// still lists nothing there. Nothing is written to close a gap. An account already here is described by its balance as
+        /// it stands; one closed here at zero is not listed. Each line has a preview and an applied wording.
         /// </summary>
         private void ListUnbalanced(Dictionary<string, long> heres)
         {
             foreach (var a in _accts.Values.Where(a => !a.AddsUp).OrderBy(a => a.Name, StringComparer.Ordinal).ThenBy(a => a.Src, StringComparer.Ordinal))
             {
-                var here = a.IsTracking ? a.BalanceCents : heres[a.Src];
+                // An account already here is described as it stands, never as the plan's own changes would leave it.
+                var here = a.IsTracking ? a.BalanceCents
+                    : a.Here is null ? heres[a.Src]
+                    : _b.Transactions.Where(t => t.AccountId == a.Here.Id && t.SplitParentId is null).Sum(t => t.AmountCents);
                 if (a.IsTracking ? a.Here is not null : here == a.BalanceCents) continue;
+                // Closed here at zero: nothing to correct, and a reconcile would be refused on a closed account.
+                if (!a.IsTracking && a.ClosedHere && here == 0) continue;
+                var closing = a.Here is null && _plan.Accounts.Single(p => p.SourceId == a.Src).CloseAfter;
                 var part = a.Y.ClearedBalance is long cleared && cleared / 10 == a.SumCents ? "cleared"
                     : a.Y.UnclearedBalance is long uncleared && uncleared / 10 == a.SumCents ? "uncleared"
                     : null;
-                var text = new StringBuilder($"{a.Name}'s transactions add up to {CentsText.Format(a.SumCents)}, but YNAB shows {CentsText.Format(a.BalanceCents)}: "
-                    + $"{CentsText.Format(Math.Abs(a.BalanceCents - a.SumCents))} apart. ");
-                text.Append(a.IsTracking
-                    ? $"It is a tracking account, so its balance here is a valuation of {CentsText.Format(here)}, YNAB's figure, and nothing needs correcting."
+                var head = $"{a.Name}'s transactions add up to {CentsText.Format(a.SumCents)}, but YNAB shows {CentsText.Format(a.BalanceCents)}: "
+                    + $"{CentsText.Format(Math.Abs(a.BalanceCents - a.SumCents))} apart. ";
+                var money = CentsText.Format(here);
+                var (preview, applied) = a.IsTracking
+                    ? ($"It is a tracking account, so its balance here is a valuation of {money}, YNAB's figure, and nothing needs correcting.",
+                        $"It is a tracking account, so its balance here is a valuation of {money}, YNAB's figure, and nothing needs correcting.")
+                    : closing
+                        ? ($"It will be brought across as its transactions stand, at {money}, and closed; nothing needs correcting.",
+                            $"It was brought across as its transactions stand, at {money}, and closed; nothing needs correcting.")
                     : a.Here is null
-                        ? $"It will be brought across as its transactions stand, so its balance here will be {CentsText.Format(here)}. Reconcile it after the import to correct the difference."
-                        : $"Its balance here is {CentsText.Format(here)}, worked out from its transactions. Reconcile it to correct the difference.");
-                if (a.Unapproved > 0) text.Append($" {a.Unapproved} of its transactions {(a.Unapproved == 1 ? "is" : "are")} not yet approved.");
-                if (part is not null) text.Append($" They add up to its {part} balance instead.");
-                _plan.Unbalanced.Add(new UnbalancedLine(a.Src, a.Name, a.SumCents, a.BalanceCents, a.BalanceCents - a.SumCents, a.Unapproved, part, here, text.ToString()));
+                        ? ($"It will be brought across as its transactions stand, so its balance here will be {money}. Reconcile it after the import to correct the difference.",
+                            $"It was brought across as its transactions stand, so its balance here is {money}. Reconcile it to correct the difference.")
+                        : ($"Its balance here is {money}, worked out from its transactions. Reconcile it to correct the difference.",
+                            $"Its balance here is {money}, worked out from its transactions. Reconcile it to correct the difference.");
+                var tail = (a.Unapproved > 0 ? $" {a.Unapproved} of its transactions {(a.Unapproved == 1 ? "is" : "are")} not yet approved." : "")
+                    + (part is not null ? $" They add up to its {part} balance instead." : "");
+                _plan.Unbalanced.Add(new UnbalancedLine(a.Src, a.Name, a.SumCents, a.BalanceCents, a.BalanceCents - a.SumCents, a.Unapproved, part, here,
+                    head + preview + tail, head + applied + tail));
             }
         }
 

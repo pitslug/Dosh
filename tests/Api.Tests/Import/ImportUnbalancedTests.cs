@@ -93,7 +93,7 @@ public class ImportUnbalancedTests
         var plan = Plan(x);
 
         Assert.False(plan.Accounts.Single(a => a.SourceId == old).CloseAfter);
-        Assert.Equal("Old Loan is closed in YNAB but its balance here will be -$12.40, so it was left open.",
+        Assert.Equal("Old Loan is closed in YNAB but its balance here is -$12.40, where YNAB shows $0.00, so it was left open.",
             plan.Items.Single(i => i.Code == "account-left-open" && i.SourceId == old).Text);
         Assert.Equal(-1_240L, Assert.Single(plan.Unbalanced).TransactionsCents);
     }
@@ -111,7 +111,43 @@ public class ImportUnbalancedTests
 
         Assert.True(plan.Accounts.Single(a => a.SourceId == old).CloseAfter);
         Assert.DoesNotContain("account-left-open", Codes(plan, old));
-        Assert.Equal((0L, -310L), Assert.Single(plan.Unbalanced) is var l ? (l.TransactionsCents, l.SourceCents) : default);
+        var line = Assert.Single(plan.Unbalanced);
+        Assert.Equal((0L, -310L), (line.TransactionsCents, line.SourceCents));
+        // It is closed by the import, which a reconcile would then refuse: nothing to correct.
+        Assert.Equal(
+            "Old Loan's transactions add up to $0.00, but YNAB shows -$3.10: $3.10 apart. It will be brought across as its transactions stand, "
+            + "at $0.00, and closed; nothing needs correcting.",
+            line.Text);
+        Assert.Equal(
+            "Old Loan's transactions add up to $0.00, but YNAB shows -$3.10: $3.10 apart. It was brought across as its transactions stand, "
+            + "at $0.00, and closed; nothing needs correcting.",
+            line.AppliedText);
+    }
+
+    [Fact]
+    public void An_open_account_that_does_not_add_up_says_so_in_the_past_tense_once_applied()
+    {
+        var (x, _, _) = LoanWithGap();
+        var plan = Plan(x);
+
+        Assert.Equal(
+            "Home Loan's transactions add up to -$19,400.00, but YNAB shows -$19,495.00: $95.00 apart. It was brought across as its "
+            + "transactions stand, so its balance here is -$19,400.00. Reconcile it to correct the difference.",
+            Assert.Single(ImportReport.From(plan, applied: true).Unbalanced).Text);
+        Assert.StartsWith("Home Loan's", Assert.Single(ImportReport.From(plan, applied: false).Unbalanced).Text);
+        Assert.Contains("It will be brought across", Assert.Single(ImportReport.From(plan, applied: false).Unbalanced).Text);
+    }
+
+    [Fact]
+    public void A_closed_account_left_open_whose_balance_here_is_the_source_balance_says_only_its_balance()
+    {
+        var x = new ExportBuilder();
+        var old = x.Account("Old Savings", "savings", closed: true, id: "acct-old-savings");
+        var (inflow, _) = x.Internals();
+        x.Tx(old, 1_240, "2026-02-01", payee: ExportBuilder.StartingBalancePayeeName, categoryId: inflow);
+
+        Assert.Equal("Old Savings is closed in YNAB but its balance is $12.40, so it was left open.",
+            Plan(x).Items.Single(i => i.Code == "account-left-open").Text);
     }
 
     [Fact]

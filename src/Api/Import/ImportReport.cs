@@ -33,7 +33,7 @@ public sealed record ImportReport(
             new KindCounts(plan.AllocationSets.Count, 0, plan.AllocationRemovals.Count, 0)),
         plan.Items,
         plan.Balances,
-        plan.Unbalanced,
+        applied ? plan.Unbalanced.Select(u => u with { Text = u.AppliedText }).ToList() : plan.Unbalanced,
         plan.Available,
         plan.PaymentChoices,
         plan.PaymentCandidates);
