@@ -168,7 +168,7 @@ public sealed class ImportWriter(AppDbContext db, IngestService ingest, Transact
         foreach (var a in plan.Accounts)
             if (a.Reconciliation is { } r) db.Add(new Reconciliation { AccountId = _accounts[a.SourceId].Id, At = Timestamps.ToMicroseconds(r.At), BalanceCents = r.BalanceCents });
 
-        // Allocations are history: written as the source has them, without the "only money you have" check. Every allocation
+        // Allocations are history: written as the source has them. Every allocation
         // of the budget is read once, inside the transaction, and found by month and category (at most one each, by the
         // unique index); none is added or removed in this unit of work before this point. The planner never removes and sets
         // the same month and category.

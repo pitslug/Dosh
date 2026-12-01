@@ -35,14 +35,14 @@ afterEach(() => { cleanup(); setAllocation.mockReset(); forBudget.mockReset(); }
 
 describe('a refused allocation', () => {
   it('shows the server message, closes the box on the old figure and leaves the cache unchanged', async () => {
-    setAllocation.mockRejectedValue(new ApiError(409, 'Only $342.00 is unallocated, so $500.00 more cannot be allocated.'));
+    setAllocation.mockRejectedValue(new ApiError(409, 'Groceries holds line items. Allocate to its line items instead.'));
     const { qc, result } = setup();
     act(() => result.current.setEditing('row:groceries'));
     act(() => result.current.commit(groceries, '+500'));
     expect(forBudget).toHaveBeenCalledWith('b-home');
     expect(setAllocation).toHaveBeenCalledWith('2026-12', 'groceries', 210000, 'month', 'now');
     expect(result.current.editing).toBeNull();
-    await waitFor(() => expect(document.getElementById('toast')?.textContent).toBe('Only $342.00 is unallocated, so $500.00 more cannot be allocated.'));
+    await waitFor(() => expect(document.getElementById('toast')?.textContent).toBe('Groceries holds line items. Allocate to its line items instead.'));
     expect(qc.getQueryData(keys.budget('b-home', '2026-12', 'month', 'now'))).toBe(december);
   });
 

@@ -1,4 +1,5 @@
 using System.Net;
+using Budgeting.Api.Tests.Budget;
 
 namespace Budgeting.Api.Tests.Undo;
 
@@ -71,19 +72,38 @@ public class UndoAllocationTests
     }
 
     [Fact]
-    public async Task Undoing_a_decrease_after_the_money_was_allocated_elsewhere_is_refused_with_the_allocation_words()
+    public async Task Undoing_a_decrease_after_the_money_was_allocated_elsewhere_is_saved_and_Unallocated_reads_below_zero()
     {
         using var app = new UndoApp();
         var (_, food, fun) = await FundedHouseholdAsync(app, incomeCents: 100_000);
         await Put(app, "2026-11", food, 100_000);
         var decrease = UndoApp.StepOf(await Put(app, "2026-11", food, 0));
         await Put(app, "2026-11", fun, 100_000);
-        var before = await app.StateAsync();
 
-        var detail = await UndoApp.Refused(await app.UndoResponse(decrease), HttpStatusCode.Conflict, "undo_refused");
+        await app.Undo(decrease);
 
-        Assert.Equal("This cannot be undone: Nothing is unallocated in 2026-11, so this allocation would spend money you do not have. Allocate less, or add income first.", detail);
-        Assert.Equal(before, await app.StateAsync());
+        var november = await app.Api.Get("/api/budget/2026-11");
+        Assert.Equal(100_000, november.Figures(food).Cents("allocatedCents"));
+        Assert.Equal(-100_000, november.Cents("unallocatedCents"));
+        await app.Redo(decrease);
+        Assert.Equal(0, (await app.Api.Get("/api/budget/2026-11")).Cents("unallocatedCents"));
+    }
+
+    [Fact]
+    public async Task Redoing_an_increase_while_Unallocated_is_already_below_zero_is_saved()
+    {
+        using var app = new UndoApp();
+        var (_, food, fun) = await FundedHouseholdAsync(app, incomeCents: 100_000);
+        var increase = UndoApp.StepOf(await Put(app, "2026-11", food, 40_000));
+        await app.Undo(increase);
+        await Put(app, "2026-11", fun, 150_000);
+        Assert.Equal(-50_000, (await app.Api.Get("/api/budget/2026-11")).Cents("unallocatedCents"));
+
+        await app.Redo(increase);
+
+        var november = await app.Api.Get("/api/budget/2026-11");
+        Assert.Equal(40_000, november.Figures(food).Cents("allocatedCents"));
+        Assert.Equal(-90_000, november.Cents("unallocatedCents"));
     }
 
     [Fact]

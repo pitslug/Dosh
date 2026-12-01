@@ -64,6 +64,22 @@ public class UnallocatedTests
     }
 
     [Fact]
+    public void Allocating_more_than_is_held_takes_unallocated_below_zero_in_that_month_and_an_earlier_one()
+    {
+        // 1,000.00 held; 1,200.00 allocated in November and 300.00 more in December, with no December income.
+        var result = new Scenario()
+            .StartingBalance(Cash, Nov1, 1000)
+            .Allocate(Nov, Groceries, 1200)
+            .Allocate(Dec, Groceries, 300)
+            .Run(Nov, Dec);
+
+        Assert.Equal(D(300), result.Month(Nov).FutureDraw);
+        Assert.Equal(D(-500), result.Month(Nov).Unallocated);
+        Assert.Equal(D(-500), result.Month(Dec).Unallocated);
+        Assert.Equal(D(1500), result.Month(Dec).Category(Groceries).Available);
+    }
+
+    [Fact]
     public void Allocating_to_a_future_month_does_not_reduce_todays_unallocated_when_that_months_income_covers_it()
     {
         var result = new Scenario()

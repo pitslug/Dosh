@@ -154,7 +154,6 @@ function fundBox(it) {
 }
 function fundSet(id, to) {
   const it = find(id), delta = to - it.allocated; if (!delta) return;
-  if (delta > state.unallocated) return toast(`Only ${fmt(Math.max(0, state.unallocated))} is unallocated`);
   remember(setToLabel(it, to));
   it.allocated = to; it.available += delta; state.unallocated -= delta;
   toast(`${it.name}: ${delta > 0 ? 'added ' + fmt(delta) : 'took back ' + fmt(-delta)}, now ${fmt(to)}`);

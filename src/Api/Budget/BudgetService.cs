@@ -50,7 +50,8 @@ public sealed class BudgetService(AppDbContext db, BudgetSnapshotLoader loader, 
 
     /// <summary>
     /// Runs a check-then-save in one serialisable database transaction, so two requests at once cannot both pass a
-    /// check that only one of them should (two allocations that each fit alone but not together). A clash the
+    /// check that only one of them should (two fund underfunded runs handing out the same Unallocated, or an undo
+    /// writing over an allocation changed since its staleness check). A clash the
     /// database detects is a 409 asking to try again; nothing was saved.
     /// </summary>
     private async Task<T> SerialisableAsync<T>(Func<Task<T>> work)
@@ -87,35 +88,12 @@ public sealed class BudgetService(AppDbContext db, BudgetSnapshotLoader loader, 
         if (await CategoryRules.HasItemsAsync(db, categoryId))
             throw ApiProblem.Conflict($"{category.Name} holds line items. Allocate to its line items instead.");
 
+        // SPEC 4.6 (owner, 1 December 2026): never refused for want of money. Unallocated may go below zero; that
+        // figure is the warning.
         var row = await db.Set<Allocation>().FirstOrDefaultAsync(a => a.Month == month.Key && a.CategoryId == categoryId);
-        if (amount > (row?.AmountCents ?? 0) && await MoneyInHandRefusalAsync([(month, categoryId, amount)]) is string refusal)
-            throw ApiProblem.Conflict(refusal);
         Put(row, month, categoryId, amount);
         await journal.RecordAsync(UndoKind.Allocation);
         await db.SaveChangesAsync();
-    }
-
-    /// <summary>
-    /// SPEC 4.6, only allocate money you have: with these allocations set, the words refusing them if Unallocated would be
-    /// below zero in any of their months or in today's month, or null. Only a change that raises what is allocated is
-    /// checked; a decrease is always allowed. Undo checks a whole step at once with the same rule and words.
-    /// </summary>
-    internal async Task<string?> MoneyInHandRefusalAsync(IReadOnlyList<(YearMonth Month, Guid CategoryId, long AmountCents)> allocations)
-    {
-        var snapshot = await loader.LoadAsync();
-        var changed = snapshot;
-        foreach (var (month, categoryId, amount) in allocations) changed = changed.WithAllocation(month, categoryId, amount);
-        foreach (var month in allocations.Select(a => a.Month).Distinct().Order())
-        {
-            var after = BudgetComputation.Unallocated(changed, month);
-            if (!after.InMonth.IsNegative && !after.InCurrentMonth.IsNegative) continue;
-
-            var before = BudgetComputation.Unallocated(snapshot, month);
-            var (binding, held) = after.InMonth.IsNegative ? (month, before.InMonth) : (snapshot.CurrentMonth, before.InCurrentMonth);
-            var inHand = held.IsPositive ? $"Only {CentsText.Format(held.Cents)} is unallocated in {binding}" : $"Nothing is unallocated in {binding}";
-            return $"{inHand}, so this allocation would spend money you do not have. Allocate less, or add income first.";
-        }
-        return null;
     }
 
     /// <summary>
@@ -135,7 +113,8 @@ public sealed class BudgetService(AppDbContext db, BudgetSnapshotLoader loader, 
         var filter = input?.CategoryIds?.ToHashSet();
         // Allocating in the month also comes off today's Unallocated, which already counts the viewed month's own
         // cash overspending (a month's overspending reduces Unallocated from the next month). So the money in hand
-        // is the smaller of the two, never below zero, as for a single allocation.
+        // is the smaller of the two, never below zero. Unlike a hand allocation (SPEC 4.6), this button never takes
+        // Unallocated below zero.
         var remaining = Math.Max(0, Math.Min(computation.MonthResult.Unallocated.Cents, computation.CurrentResult.Unallocated.Cents));
         var funded = new List<FundedCategory>();
         var leftShort = new List<FundedCategory>();

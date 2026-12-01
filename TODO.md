@@ -17,7 +17,11 @@ Open items found during the build that were not fixed in the slice that found th
 - Database atomicity of an ingest batch relies on a single `SaveChanges` and has no failure-injection test. `tests/Api.Tests/Ingest`.
 - Deployment note: if the app ever listens on a Unix socket, the forwarded-headers middleware trusts the first hop; only safe behind a proxy that appends the client address. `src/Api/Auth/ForwardedHeadersSetup.cs`.
 - Payment category groups are found by name; renaming "Credit card payments" makes the next card create a duplicate group. Mark them with a system kind. `src/Api/Categories/CategoryRules.cs:72`.
-- Fund underfunded on a past month uses that month's Unallocated, which can push later months negative; two requests at once can both spend the same Unallocated. `src/Api/Budget/BudgetService.cs:49`.
+- Fund underfunded checks only the viewed month and today's month, so funding a past month can still push a month strictly between them below zero (`BudgetService.FundUnderfundedInTransactionAsync`).
+- The Fund underfunded button's figure is worked out in the client from the viewed month's Unallocated alone (`src/web/src/budget/logic.ts`, `Headline.tsx`); the server gives the smaller of that and today's. With today's month negative the button offers money the click then does not give. The server should supply the figure.
+- No test races two fund underfunded runs against each other; it is now the only money rule that rests on the serialisable transaction (a Postgres test).
+- `AllocationLimitTests`: the fund underfunded test with a negative Unallocated posts only to today's month; add the viewed-month-positive, today-negative case. The rewritten undo race test in `UndoPostgresTests` should also assert the code is not `undo_stale`.
+- The import writes allocations in its own transaction at default isolation, so it is the one allocation writer that can race fund underfunded.
 - An empty budget reports "Funded ahead 104 weeks" (the cap); show a dash when no category has a need. `src/web`, `src/Engine/Needs/FundedAhead.cs`.
 - No endpoint deletes a category group, and none lists transactions needing a category across accounts (the client reads every register). `src/Api/Categories`, `src/Api/Transactions`.
 - Switching a category between a plain need and a need by a date is two calls from the client; if the second fails the first has already removed the old one. Add one server call that replaces a category's need atomically. `src/web/src/pages/budget/NeedDialog.tsx:58`, `src/Api/Categories`.

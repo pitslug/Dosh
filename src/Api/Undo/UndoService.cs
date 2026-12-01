@@ -259,8 +259,7 @@ public sealed class UndoService(AppDbContext db, UndoJournal journal, BudgetServ
 
     /// <summary>
     /// Inside the serialisable transaction: each present amount (a missing row is zero) must be what the step expects; each
-    /// category must still exist and be a leaf; and a step that as a whole raises what is allocated is held to 4.6's rule
-    /// in every month of the step and today's month. A step that lowers what is allocated is always allowed.
+    /// category must still exist and be a leaf. Like a hand allocation (4.6), it is never refused for want of money.
     /// </summary>
     private async Task<UndoAnswer> AllocationAsync(UndoStep step, bool undo)
     {
@@ -281,10 +280,6 @@ public sealed class UndoService(AppDbContext db, UndoJournal journal, BudgetServ
         }
 
         var targets = rows.Allocations.Select(e => (Month: YearMonth.FromKey(e.Month), e.CategoryId, AmountCents: undo ? e.Before : e.After)).ToList();
-        if (targets.Sum(t => t.AmountCents) > stored.Sum(s => s.Row?.AmountCents ?? 0)
-            && await budget.MoneyInHandRefusalAsync(targets) is string refusal)
-            throw Refused(undo, refusal);
-
         foreach (var ((_, row), t) in stored.Zip(targets))
             budget.Put(row, t.Month, t.CategoryId, t.AmountCents);
         step.IsUndone = undo;
