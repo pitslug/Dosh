@@ -45,11 +45,14 @@ export const transferCarriesEffect = (a?: Account['group'], b?: Account['group']
   || (a === 'cash' && (b === 'loan' || b === 'tracking')) || (b === 'cash' && (a === 'loan' || a === 'tracking'));
 
 /**
- * Whether a plain row (not a transfer) on an account of this group may be saved with no category: one on a loan, which
- * has no budget effect (SPEC 2.4). Mirrors the server's `TransactionRules.TakesNoCategory` and `TransactionShape`
- * only so the add and edit row does not refuse what the server accepts; the server remains the judge.
+ * Whether the add or edit row on an account of this group may be saved with an empty Category box: only for a plain
+ * row on a loan, which has no budget effect (SPEC 2.4). `editing` is the stored row being edited, if any: when it is
+ * a transfer, an empty box is unanswered, never "make it a plain row". Mirrors the server's
+ * `TransactionRules.TakesNoCategory` and `TransactionShape` only so the row does not refuse what the server accepts;
+ * the server remains the judge.
  */
-export const plainRowTakesNoCategory = (group?: Account['group']): boolean => group === 'loan';
+export const plainRowTakesNoCategory = (group?: Account['group'], editing?: Pick<Transaction, 'transferAccountId'>): boolean =>
+  group === 'loan' && !editing?.transferAccountId;
 
 /**
  * Every leaf category, Unallocated (income), Split, and a transfer to each other open account. Every answer has its

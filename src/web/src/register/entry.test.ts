@@ -60,6 +60,9 @@ describe('readEntry and createBody', () => {
   it('lets a plain row on a loan go without a category, and no other kind of account', () => {
     expect(plainRowTakesNoCategory('loan')).toBe(true);
     for (const group of ['cash', 'credit', 'tracking', undefined] as const) expect(plainRowTakesNoCategory(group), String(group)).toBe(false);
+    expect(plainRowTakesNoCategory('loan', { transferAccountId: null })).toBe(true);
+    // A transfer being edited: an empty box is unanswered, so it is refused rather than sent as "no longer a transfer".
+    expect(plainRowTakesNoCategory('loan', { transferAccountId: 'bills' })).toBe(false);
   });
   it('lets a row the server allows without one, such as a starting balance, keep none', () => {
     expect(readEntry(form({ category: '' }), options, false, { outCents: 1250, inCents: 0 }, false)).toMatchObject({ choice: { kind: 'none' } });

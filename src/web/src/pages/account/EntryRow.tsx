@@ -97,8 +97,8 @@ export function EntryRow({ accountId, accountGroup, options: allOptions, transac
   async function save() {
     if (saving.current) return;
     // Everything needs a category, except what the server lets stand without one: a starting balance, and a plain row
-    // on a loan (a transfer is a choice of its own, so "none" is never one).
-    const entry = readEntry(f, options, !transaction, existing, !transaction?.isStartingBalance && !plainRowTakesNoCategory(accountGroup), extras);
+    // on a loan. A transfer being edited keeps needing an answer: an empty box would otherwise turn it into a plain row.
+    const entry = readEntry(f, options, !transaction, existing, !transaction?.isStartingBalance && !plainRowTakesNoCategory(accountGroup, transaction), extras);
     if ('error' in entry) return setProblem({ text: entry.error, field: entry.field, line: entry.line });
     setProblem(null);
     saving.current = true;

@@ -9,18 +9,18 @@ public enum ShapeMode
     /// <summary>A new row typed in by hand: it needs a category to be saved at all, unless it is a plain row on a loan.</summary>
     HandNew,
 
-    /// <summary>A stored row edited by hand: it may lose its category only while uncleared, unless it is a system row.</summary>
+    /// <summary>A stored row edited by hand: it may lose its category only while uncleared, unless it is a system row or a plain row on a loan.</summary>
     HandEdit,
 
-    /// <summary>A row from the ingest endpoint: always uncleared and waiting for approval, so it may have no category.</summary>
+    /// <summary>A row from the ingest endpoint: always uncleared and waiting for approval, so it may have no category (as may a plain row on a loan from any caller).</summary>
     Ingest,
 
-    /// <summary>A row written by an import: it may have no category only while uncleared, or as a starting balance.</summary>
+    /// <summary>A row written by an import: it may have no category only while uncleared, as a starting balance, or as a plain row on a loan.</summary>
     Import,
 
     /// <summary>
     /// A stored row put back by undo or redo (docs/SPEC.md 4.14): as for an import, it may have no category only while
-    /// uncleared, or as a starting balance or a balancing row; every other rule is as for a hand edit.
+    /// uncleared, as a starting balance or a balancing row, or as a plain row on a loan; every other rule is as for a hand edit.
     /// </summary>
     Restore,
 }

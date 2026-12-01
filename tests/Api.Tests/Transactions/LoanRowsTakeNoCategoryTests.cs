@@ -1,6 +1,8 @@
+using System.Data.Common;
 using System.Net;
 using System.Text.Json;
 using Budgeting.Api.Transactions;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using static Budgeting.Api.Tests.Ingest.ImportKit;
 
 namespace Budgeting.Api.Tests.Transactions;
@@ -136,5 +138,46 @@ public class LoanRowsTakeNoCategoryTests(TestHost host) : IClassFixture<TestHost
         Assert.Equal(JsonValueKind.Null, removed.GetProperty("categoryId").ValueKind);
         Assert.Equal("cleared", removed.Str("state"));
         Assert.False(removed.GetProperty("needsCategory").GetBoolean());
+    }
+    /// <summary>Counts the SELECTs a request issues while switched on.</summary>
+    private sealed class SelectCounter : DbCommandInterceptor
+    {
+        public bool Counting { get; set; }
+        public int Count { get; set; }
+
+        public override ValueTask<InterceptionResult<DbDataReader>> ReaderExecutingAsync(DbCommand command, CommandEventData eventData,
+            InterceptionResult<DbDataReader> result, CancellationToken cancellationToken = default)
+        {
+            if (Counting && command.CommandText.TrimStart().StartsWith("SELECT", StringComparison.OrdinalIgnoreCase)) Count++;
+            return ValueTask.FromResult(result);
+        }
+    }
+
+    [Fact]
+    public async Task Bulk_clearing_more_uncategorised_loan_rows_reads_no_more_than_clearing_one()
+    {
+        var counter = new SelectCounter();
+        using var fresh = new TestHost();
+        fresh.Interceptors.Add(counter);
+        var api = new TestApi(fresh.CreateClient());
+        var loan = await api.CreateAccount("Bulk Read Loan", group: "loan", openingCents: -40000000, loan: Terms);
+
+        async Task<int> SelectsToClear(int rows)
+        {
+            var ids = new List<Guid>();
+            for (var i = 0; i < rows; i++)
+                ids.Add((await api.CreateTransaction(new { accountId = loan, date = "2026-11-20", amountCents = -100 - i, payeeName = "Interest" })).Id());
+            counter.Count = 0;
+            counter.Counting = true;
+            var bulk = await api.Ok(api.Post("/api/transactions/bulk", new { ids, action = "clear" }));
+            counter.Counting = false;
+            Assert.Equal((rows, 0), (bulk.GetProperty("changed").GetInt32(), bulk.GetProperty("skippedNoCategory").GetInt32()));
+            return counter.Count;
+        }
+
+        var forOne = await SelectsToClear(1);
+        var forFive = await SelectsToClear(5);
+
+        Assert.Equal(forOne, forFive);
     }
 }

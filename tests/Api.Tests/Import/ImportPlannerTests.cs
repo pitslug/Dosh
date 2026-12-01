@@ -219,6 +219,28 @@ public class ImportPlannerTests
     }
 
     [Fact]
+    public void A_plain_loan_row_with_no_category_lands_as_the_source_has_it_and_is_not_listed_but_a_card_row_still_waits()
+    {
+        var x = new ExportBuilder();
+        var loan = x.Account("Home Loan", "mortgage");
+        var card = x.Account("Visa", "creditCard");
+        var (_, uncategorised) = x.Internals();
+        var interest = x.Tx(loan, -180_000, "2026-11-01", payee: "Interest", categoryId: uncategorised, cleared: "cleared", approved: true);
+        var gift = x.Tx(loan, 2_500_000, "2026-11-02", payee: "Family gift", cleared: "uncleared", approved: true);
+        var unapproved = x.Tx(loan, -1_500, "2026-11-03", payee: "Fee", cleared: "cleared", approved: false);
+        var cafe = x.Tx(card, -4_500, "2026-11-04", payee: "Cafe", categoryId: uncategorised, cleared: "cleared", approved: true);
+        var plan = Plan(x);
+
+        Assert.Equal((TransactionState.Cleared, false, (CategoryRef?)null), (Created(plan, interest).State, Created(plan, interest).NeedsApproval, Created(plan, interest).Category));
+        Assert.Equal((TransactionState.Uncleared, false), (Created(plan, gift).State, Created(plan, gift).NeedsApproval));
+        Assert.Equal((TransactionState.Uncleared, true), (Created(plan, unapproved).State, Created(plan, unapproved).NeedsApproval));
+        foreach (var id in new[] { interest, gift, unapproved }) Assert.DoesNotContain("approved-without-category", Codes(plan, id));
+        Assert.Equal((TransactionState.Uncleared, true), (Created(plan, cafe).State, Created(plan, cafe).NeedsApproval));
+        Assert.Contains("approved-without-category", Codes(plan, cafe));
+        AssertEveryRowPassesTheShapeRules(plan);
+    }
+
+    [Fact]
     public void Approved_cleared_and_uncategorised_lands_uncleared_and_is_listed()
     {
         var x = new ExportBuilder();
