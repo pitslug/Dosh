@@ -6,7 +6,7 @@ One image, `ghcr.io/pitslug/dosh`, plus Postgres. The image is built and publish
 
 | Setting | Meaning |
 |---|---|
-| `DB_HOST`, `DB_PORT`, `DB_NAME`, `DB_USER`, `DB_PASSWORD` | Postgres connection. Migrations run at start-up. |
+| `DB_HOST`, `DB_PORT`, `DB_NAME`, `DB_USER`, `DB_PASSWORD` | Postgres connection. Migrations run at start-up. Postgres 13 or later (the migrations use `gen_random_uuid()`, built in from 13); CI tests on 17 and the compose file pins 17. |
 | `APP_NAME` | Display name, default "Dosh". |
 | `AUTH_PASSWORD_ENABLED` | `true` (default) or `false`. |
 | `OIDC_ISSUER`, `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET` | Single sign-on. On when the issuer and client id are both set. |
@@ -70,6 +70,7 @@ Create a file containing two lines, a username and a new password, somewhere onl
 - **Backups.** Everything is in the Postgres volume (`$DATADIR/dosh/db`). `$DATADIR/dosh/config` holds the keys that sign session cookies and encrypt a client secret saved in the app; losing it signs everyone out and means entering that secret again, and nothing more. A file-level copy of a running Postgres data directory is not a reliable backup: use `pg_dump` (`docker exec dosh-db pg_dump -U dosh dosh > dosh.sql`) or stop the container first.
 - **The config folder is a secret.** Anyone with a copy of `$DATADIR/dosh/config` and a database dump has full access to the instance: together they are enough to make a working session for anyone. Keep it out of backups that others can read, or keep those backups as carefully as the database itself. On Linux the app makes its key files readable by its own user only; the start-up "Data directory" line says whether they are, and a warning follows if they are not.
 - **Updating.** `docker compose pull dosh && docker compose up -d dosh`. Migrations apply on start. Take a `pg_dump` first.
+- **Building the image yourself.** The web client is built with `npm run build` in `src/web` (the Dockerfile does this). The build refuses to include the invented development data: `vite build` stops with an error when `VITE_USE_FIXTURES` is `true` (which `--mode fixtures` sets), and `scripts/check-no-fixtures.mjs` then fails the build if any fixture text reached `dist`. `npm run dev:fixtures` is for trying the client without the API and is never deployed.
 - **The update that adds server-side sessions** signs everyone out once: sessions made before it are not recorded on the server, so their cookies stop working. Sign in again.
 - **Signing out** ends that session on the server, so a copied cookie stops working too. "Sign out everywhere", in your own account under Settings, People, ends every session you have, on every device. A session lasts 30 days from its last use and never more than 90 days from sign-in.
 
