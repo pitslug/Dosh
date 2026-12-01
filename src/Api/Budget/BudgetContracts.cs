@@ -115,6 +115,9 @@ public sealed record AllocationInput(long? AllocatedCents);
 
 public sealed record FundUnderfundedInput(List<Guid>? CategoryIds);
 
+/// <summary>A move in one month (SPEC 4.6): a null side is Unallocated; never both, never the same category twice.</summary>
+public sealed record MoveInput(Guid? FromCategoryId, Guid? ToCategoryId, long? AmountCents);
+
 public sealed record FundedCategory(Guid CategoryId, long AmountCents);
 
 /// <summary>What fund underfunded did. <c>LeftShort</c> lists every category it could not fund in full, with the amount still missing.</summary>
