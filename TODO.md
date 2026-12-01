@@ -95,6 +95,12 @@ Open items found during the build that were not fixed in the slice that found th
 - An in-app "update available" notice for admins. Build just before the image goes public: a private image cannot be checked without a stored token. No update button inside the app: replacing its own container would need Docker access.
 - A bulk action still runs payee memory one row at a time; setting a category on thousands of rows is slow. `src/Api/Transactions/TransactionWriter.cs`.
 
+## Register entry (owner, 1 December 2026), left after the build
+- Enter on a payee pressed before the payee search answers fills nothing (the suggestions arrive with the search). Locally the search answers in a few milliseconds; on a slow link the fill could follow the answer while the category is still empty and untouched.
+- The row menu has no touch gesture at phone width (no long press); there Delete and Duplicate are reached through the selection bar and the D key only.
+- Approve in the row menu is offered on any waiting row and the server says when one still needs a category; the mock-up greyed it out. Decide which.
+- The keys line no longer says how the mouse selects and edits ("Click a row to select it; click it again to edit."), following the mock-up.
+
 ## Ideas from the owner (1 December 2026)
 - **Hidden categories, kept out of the way.** For something no longer needed (a cancelled subscription) that cannot be deleted because transactions use it. A category can already be hidden in Budget settings and keeps its transactions; what is wanted is a "Hidden" group that collects them and sits at the bottom of the budget page, collapsed by default, so they can be found and brought back. Decide what a hidden category with money still in it shows. The owner wants hiding offered as a button in the category's editing panel (1 December 2026): clicking a category's name opens a small panel with the name to edit and Hide, Delete, Cancel and OK; hidden categories then collect in the Hidden group at the bottom of the budget page. Dosh's own buttons and wording. Needs a mock-up.
 - A need due on the 1st of a month is asked for only in that same month (its cycle begins the month after the previous date), so the money has to be assigned on the first day. Decide whether a need due in the first days of a month should be asked for in the month before. **owner**

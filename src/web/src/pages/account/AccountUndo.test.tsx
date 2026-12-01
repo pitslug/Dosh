@@ -64,7 +64,7 @@ describe('the register holds only real transactions (SPEC 4.15)', () => {
     expect(screen.queryByText(/Expected (pay|from bill)/)).toBeNull();
     expect(screen.queryByText(/^Matches /)).toBeNull();
     expect(screen.queryByText(/Grey italic rows/)).toBeNull();
-    expect(screen.getByText('Shift-click a box to select a range.')).toBeTruthy();
+    expect(screen.getByText('Bold rows came from the bank: tick or save one to approve it.')).toBeTruthy();
   });
 });
 

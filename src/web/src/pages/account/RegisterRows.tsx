@@ -1,4 +1,4 @@
-import { useId, type MouseEvent } from 'react';
+import { useId, type MouseEvent, type ReactNode } from 'react';
 import type { Account, Transaction } from '../../api/types';
 import { STATE_TEXT, UNDO_TEXT } from '../../labels';
 import { isMac, modKeyName } from '../../register/undo';
@@ -115,22 +115,43 @@ export function UnlockRow({ onUnlock, onKeep, showNote }: { onUnlock: () => void
   );
 }
 
-export function KeysLegend() {
+/** Key caps: "Ctrl Z" as two keys. */
+const caps = (...keys: string[]) => keys.map((k, i) => <kbd key={i}>{k}</kbd>);
+
+/** One set of tips. The set not in use keeps its place, hidden, so the line never changes height (mockups/register.html). */
+function TipSet({ tips, on, label }: { tips: [ReactNode, string][]; on: boolean; label: string }) {
+  return (
+    <div className={on ? 'tipset' : 'tipset off'} role={on ? 'note' : undefined} aria-label={on ? label : undefined} aria-hidden={on ? undefined : true}>
+      {tips.map(([keys, words]) => <span key={words}>{keys} {words}</span>)}
+    </div>
+  );
+}
+
+/**
+ * The legend and the keyboard tips (owner, 1 December 2026): one line of tips, the register's keys or, while a row is
+ * open (`editing`), the edit row's, never both. Both sets share one grid cell (`.keys.tips`).
+ */
+export function KeysLegend({ editing = false }: { editing?: boolean }) {
+  const mod = modKeyName(isMac());
+  const register: [ReactNode, string][] = [
+    [caps('↑', '↓'), 'move'], [caps('Space'), 'select'], [caps('E'), 'edit'], [caps('N'), 'new'], [caps('A'), 'approve'], [caps('C'), 'clear'],
+    [caps('D'), 'duplicate'], [caps('Del'), 'delete'], [caps('R'), 'reconcile'], [caps(mod, 'Z'), UNDO_TEXT.keyLegend], [caps('/'), 'search'], ['Right-click', 'menu'],
+  ];
+  const row: [ReactNode, string][] = [
+    [<>{caps('Enter')} {caps('Tab')}</>, 'next'], [caps('Shift', 'Tab'), 'back'], [caps('Enter'), 'on an amount saves'], [caps(mod, 'Enter'), 'save'],
+    [caps('Esc'), 'cancel'], [caps('+', '−'), 'day'],
+  ];
   return (
     <>
       <div className="keys">
         <span><span className="st u"></span>{STATE_TEXT.uncleared}</span>
         <span><span className="st c">✓</span>{STATE_TEXT.cleared}</span>
         <span><span className="st r"><PadlockIcon /></span>{STATE_TEXT.reconciled}</span>
-        <span>Every transaction needs a category. Bold rows came from the bank: tick one, or edit it and save, to approve it, which clears it.</span>
+        <span>Bold rows came from the bank: tick or save one to approve it.</span>
       </div>
-      <div className="keys">
-        <span><kbd>↑</kbd> <kbd>↓</kbd> move</span><span><kbd>Space</kbd> select</span><span><kbd>C</kbd> tick or untick</span>
-        <span><kbd>A</kbd> approve</span><span><kbd>E</kbd> edit</span><span><kbd>N</kbd> new transaction, payees are remembered</span><span><kbd>R</kbd> reconcile</span>
-        <span><kbd>{modKeyName(isMac())}</kbd> <kbd>Z</kbd> {UNDO_TEXT.keyLegend}</span>
-        <span><kbd>/</kbd> search</span><span><kbd>Esc</kbd> cancel</span>
-        <span>Shift-click a box to select a range.</span>
-        <span>Click a row to select it; click it again to edit.</span>
+      <div className="keys tips">
+        <TipSet tips={register} on={!editing} label="Register keys" />
+        <TipSet tips={row} on={editing} label="Keys in the row being edited" />
       </div>
     </>
   );

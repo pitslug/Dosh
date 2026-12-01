@@ -344,7 +344,7 @@ function Register({ account, accounts }: { account: Account; accounts: Account[]
           {register.isPending && <p className="pane pad" aria-busy="true">Loading transactions</p>}
           {register.error && <p className="pane pad" role="alert">{register.error.message}</p>}
         </div>
-        <KeysLegend />
+        <KeysLegend editing={adding || editing !== null} />
       </section>
       {menu && (
         <RowMenu list={menu.list} label={menu.list[0] ? actions.about(menu.list[0]) : ''} x={menu.x} y={menu.y}

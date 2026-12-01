@@ -236,7 +236,8 @@ body.plan .runway tr.payrow td { background: var(--plan-bg); color: var(--plan);
 .reg tr.cur td { background: var(--now-bg); } .reg tr.cur td:first-child { box-shadow: inset 4px 0 0 var(--now); }
 .reg tr.fresh td { font-weight: 600; }
 .reg tr.picked td { background: #e9eef6; }
-.reg input[type=checkbox] { width: 16px; height: 16px; accent-color: var(--ink); vertical-align: middle; }
+/* no margin: with the browser's own (4 px + 3 px) the box overflowed its 40 px cell and the one-line rule drew an ellipsis after it */
+.reg input[type=checkbox] { width: 16px; height: 16px; margin: 0; accent-color: var(--ink); vertical-align: middle; }
 .approve { border: 1px solid var(--ok); background: var(--ok); color: #fff; border-radius: 6px; padding: 1px 9px; font-weight: 600; font-size: 13px; }
 .selbar { display: flex; flex-wrap: wrap; gap: 8px 10px; align-items: center; padding: 10px 14px; background: var(--ink); color: #fff; border-radius: 9px 9px 0 0; position: sticky; top: 0; z-index: 2; }
 .selbar span { color: #c9d6d4; margin-right: 6px; }
@@ -263,7 +264,14 @@ body.plan .runway tr.payrow td { background: var(--plan-bg); color: var(--plan);
 .st { display: inline-flex; align-items: center; justify-content: center; vertical-align: middle; width: 18px; height: 18px; line-height: 1; text-align: center; border-radius: 50%; border: 1.5px solid #b9c5c2; font-size: 10px; font-weight: 700; color: transparent; background: none; padding: 0; }
 .st.c { border-color: var(--ok); color: var(--ok); } .st.r { border: 1.5px solid var(--ok); color: var(--ok); line-height: 13px; }
 .reg .st svg { width: 12px; height: 12px; }
-.keys > span { display: inline-flex; align-items: center; gap: 5px; }
+.keys > span, .tipset > span { display: inline-flex; align-items: center; gap: 4px; }
+/* The register's keyboard tips (owner, 1 December 2026): one line, for the register or for the row being edited, never both.
+   Both sets sit in the same grid cell and the one not in use is hidden but keeps its place, so opening a row never changes the
+   height, whichever set wraps first on a narrow screen. */
+.keys.tips { display: grid; }
+.tipset { grid-area: 1 / 1; display: flex; flex-wrap: wrap; gap: 6px 14px; }
+.tipset.off { visibility: hidden; }
+.tipset kbd { padding: 1px 5px; }
 .keys .st { width: 16px; height: 16px; font-size: 9px; cursor: default; flex: none; }
 .reg .keys .st svg { width: 10px; height: 10px; }
 .st svg { vertical-align: middle; }
