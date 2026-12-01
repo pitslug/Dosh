@@ -2,7 +2,8 @@
 
 /* Sign out is a button that looks like the nav links. */
 .nav nav .navlink { border: 0; background: none; padding: 6px 12px; border-radius: 6px; color: #c9d6d4; font: inherit; }
-.nav nav .navlink:hover, .nav nav a:hover { color: #fff; }
+/* Not the link for the page you are on: that one is dark text on white, and white on hover would hide its word. */
+.nav nav .navlink:hover, .nav nav a:not([aria-current]):hover { color: #fff; }
 .nav .brand { color: #fff; }
 
 /* The sign-in card is a form. */
