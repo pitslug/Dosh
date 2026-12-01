@@ -139,7 +139,7 @@ export function loanNeedWarnings(
   const out: string[] = [];
   if (choice.kind === 'none') out.push(`Nothing will be set aside for this loan. Its repayment is ${repayment}.`);
   else if (choice.kind !== 'bill') out.push(`A weekly or monthly amount replaces the loan's repayment of ${repayment}, so its due dates are no longer tracked.`);
-  else if (!choice.active) out.push(`An inactive bill asks for nothing. The loan's repayment is ${repayment}.`);
+  else if (!choice.active) out.push(`An inactive need asks for nothing. The loan's repayment is ${repayment}.`);
   else if (choice.scheduleChanged) out.push(`This schedule is not the loan's own. Check it still covers the repayment of ${repayment}.`);
   else if (choice.amountCents < repaymentCents) out.push(`${formatMoney(choice.amountCents)} is less than the loan's repayment of ${repayment}.`);
   if (choice.kind !== 'none' && choice.priority !== 'critical')

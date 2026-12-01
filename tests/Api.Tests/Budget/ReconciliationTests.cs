@@ -42,7 +42,7 @@ public class ReconciliationTests
         var fun = await app.Category("Fun");
         var rent = await app.Category("Rent");
         await app.SetNeed(groceries, "weekly", 20000);
-        await app.MonthlyBill("Rent", rent, 150000, 1, "2026-10-01", everyday);
+        await app.MonthlyBill("Rent", rent, 150000, 1, "2026-10-01");
 
         await app.Allocate("2026-10", groceries, 80000);
         await app.Allocate("2026-10", fun, 1000);

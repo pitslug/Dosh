@@ -34,9 +34,11 @@ public static class ScheduledRules
     /// <summary>
     /// The item's first occurrence on or after the later of today and its start date, or null when it is inactive or
     /// has none. The same for a bill and a pay: a date rolls on by itself once it passes, and nothing is ever overdue.
+    /// It is the engine's own search (<c>Schedule.NextOnOrAfter</c>, as <c>BillNeed.NextDue</c> uses), so the item list
+    /// and the budget can never give two answers.
     /// </summary>
     public static DateOnly? NextDue(ScheduledItem item, DateOnly today) =>
-        item.IsActive ? StillToCome(item, today, DateBounds.Max).Cast<DateOnly?>().FirstOrDefault() : null;
+        item.IsActive ? ScheduleMapping.ToEngine(item).NextOnOrAfter(ClipToStart(item, today)) : null;
 
     /// <summary>
     /// The one rule for which occurrences are still to come (the strip, <c>nextDate</c>, <c>nextDue</c>, the Runway's

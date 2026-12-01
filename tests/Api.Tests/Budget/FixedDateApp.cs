@@ -48,10 +48,10 @@ public sealed class FixedDateApp : IDisposable
 
     public async Task<JsonElement> CreateScheduled(object body) => await Api.Ok(Api.Post("/api/scheduled-items", body));
 
-    public async Task<Guid> MonthlyBill(string name, Guid categoryId, long amountCents, int day, string startDate, Guid? accountId = null) =>
+    public async Task<Guid> MonthlyBill(string name, Guid categoryId, long amountCents, int day, string startDate) =>
         (await CreateScheduled(new
         {
-            kind = "bill", name, amountCents, categoryId, accountId, startDate,
+            kind = "bill", name, amountCents, categoryId, startDate,
             schedule = new { pattern = "monthlyOnDay", dayOfMonth = day },
         })).Id();
 

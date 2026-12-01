@@ -591,6 +591,28 @@ describe('fixture runway', () => {
     expect(fortnight.groups.flatMap((g) => g.categories).flatMap((c) => [c, ...c.items]).find((c) => c.id === 'water')?.figures.neededCents).toBe(2890);
   });
 
+  it('gives a new item the first date on or after today as its next due, like the server', async () => {
+    const api = home();
+    const monthly = { pattern: 'monthlyOnDay' as const, anchor: null, everyN: 1, dayOfMonth: 3, secondDayOfMonth: null, nth: null, weekday: null, offsetDays: 0, weekendRule: 'none' as const };
+    // Started in November; today is 10 December, so the 3rd has passed and January's is next.
+    const pay = await api.createScheduledItem({ kind: 'pay', name: 'Pay, Sam', amountCents: 100, categoryId: null, startDate: '2026-11-01', schedule: monthly, isActive: true, mode: null });
+    expect(pay.nextDue).toBe('2027-01-03');
+    const fortnightly = { ...monthly, pattern: 'everyNWeeks' as const, anchor: '2026-11-06', everyN: 2, dayOfMonth: null };
+    const other = await api.createScheduledItem({ kind: 'pay', name: 'Pay, Lee', amountCents: 100, categoryId: null, startDate: '2026-11-06', schedule: fortnightly, isActive: true, mode: null });
+    expect(other.nextDue).toBe('2026-12-18');
+  });
+
+  it('stores top up when a need by a date becomes a pay and back, like the server', async () => {
+    const api = home();
+    const rates = (await api.listScheduledItems()).find((s) => s.categoryId === 'rates');
+    if (!rates) throw new Error('missing');
+    await api.updateScheduledItem(rates.id, { mode: 'setAside' });
+    expect((await api.updateScheduledItem(rates.id, { kind: 'pay', categoryId: null })).mode).toBeNull();
+    expect((await api.updateScheduledItem(rates.id, { kind: 'bill', categoryId: 'rates' })).mode).toBe('topUp');
+    expect((await api.updateScheduledItem(rates.id, { kind: 'pay', categoryId: null })).mode).toBeNull();
+    expect((await api.updateScheduledItem(rates.id, { kind: 'bill', categoryId: 'rates', mode: 'setAside' })).mode).toBe('setAside');
+  });
+
   it('refuses a mode on a pay and an empty mode on a need by a date with the server’s words', async () => {
     const api = home();
     const schedule = { pattern: 'monthlyOnDay' as const, anchor: null, everyN: 1, dayOfMonth: 3, secondDayOfMonth: null, nth: null, weekday: null, offsetDays: 0, weekendRule: 'none' as const };

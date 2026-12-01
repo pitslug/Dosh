@@ -112,7 +112,7 @@ public class CrossBudgetBodyTests(TestHost host) : IClassFixture<TestHost>
         var aHousing = await a.CreateCategory(aGroup, "Alpha Housing");
         var aBill = (await a.Ok(a.Post("/api/scheduled-items", new
         {
-            kind = "bill", name = "Alpha Rent", amountCents = 700, categoryId = aHousing, accountId = aCash, startDate = "2026-11-01",
+            kind = "bill", name = "Alpha Rent", amountCents = 700, categoryId = aHousing, startDate = "2026-11-01",
             schedule = new { pattern = "monthlyOnDay", dayOfMonth = 20 },
         }))).Id();
         var aTransaction = (await a.CreateTransaction(new { accountId = aCash, date = "2026-11-05", amountCents = -700, categoryId = aCategory })).Id();
@@ -130,7 +130,7 @@ public class CrossBudgetBodyTests(TestHost host) : IClassFixture<TestHost>
         var bTransaction = (await b.CreateTransaction(new { accountId = bCash, date = "2026-11-20", amountCents = -700, categoryId = bCategory })).Id();
         var bBill = (await b.Ok(b.Post("/api/scheduled-items", new
         {
-            kind = "bill", name = "Beta Rent", amountCents = 700, categoryId = bHousing, accountId = bCash, startDate = "2026-11-01",
+            kind = "bill", name = "Beta Rent", amountCents = 700, categoryId = bHousing, startDate = "2026-11-01",
             schedule = new { pattern = "monthlyOnDay", dayOfMonth = 20 },
         }))).Id();
         await b.CreateTransaction(new { accountId = bCash, date = "2026-11-21", amountCents = -100, categoryId = bCategory, payeeName = "Beta Payee" });

@@ -266,6 +266,20 @@ public class NeedsByDateTests
         Assert.Equal((2800L, false), (cell.Cents("neededCents"), cell.GetProperty("funded").GetBoolean()));
     }
 
+    [Fact]
+    public async Task Each_strip_date_of_a_need_due_twice_a_month_is_judged_on_its_own_so_next_months_date_counts_next_months_allocation()
+    {
+        using var app = new FixedDateApp("2026-12-12");
+        await app.Api.CreateAccount("Everyday", openingCents: 1000000, asAt: "2026-11-01");
+        var rent = await app.Category("Rent");
+        await Need(app, rent, 150000, "2026-12-04", new { pattern = "everyNWeeks", anchor = "2026-12-04", everyN = 2 });
+        await app.Allocate("2026-12", rent, 300000);
+        await app.Allocate("2027-01", rent, 300000);
+
+        var strip = (await app.Month("2026-12")).GetProperty("comingUp").EnumerateArray().Where(e => e.Str("name") == "Rent").ToList();
+        Assert.Equal([("2026-12-18", true), ("2027-01-01", true)], strip.Select(e => (e.Str("date")!, e.GetProperty("covered").GetBoolean())));
+    }
+
     // ---- Pay is an estimate ----
 
     [Fact]

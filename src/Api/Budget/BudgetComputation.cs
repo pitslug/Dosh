@@ -138,11 +138,11 @@ public sealed class BudgetComputation
     }
 
     /// <summary>
-    /// Covering money plus the strip's extra (SPEC 2.2): allocations already made to the months of the coming cycle.
-    /// Only for the coming-up strip's <c>covered</c>, and only for a need with a date inside the strip.
+    /// The money that judges one strip date (SPEC 2.2): covering money plus the allocations already made from the month
+    /// after today's up to that date's month. Only for the coming-up strip's <c>covered</c>, for a date inside the strip.
     /// </summary>
-    public Money StripCovering(Guid categoryId, BillNeed bill) =>
-        bill.CoveringMoney(History(categoryId), CurrentRow(categoryId).Available, withComingCycle: true);
+    public Money StripCovering(Guid categoryId, BillNeed bill, DateOnly date) =>
+        bill.CoveringMoney(History(categoryId), CurrentRow(categoryId).Available, date);
 
     /// <summary>The month of the earliest transaction or allocation, or null for an empty budget.</summary>
     private static YearMonth? FirstMonth(BudgetSnapshot snapshot)
