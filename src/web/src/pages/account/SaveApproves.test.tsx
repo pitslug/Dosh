@@ -57,7 +57,12 @@ afterEach(() => { cleanup(); localStorage.clear(); });
 
 const budget = () => unrecorded.forBudget(FIXTURE_BUDGET_ID);
 const type = (el: HTMLElement, value: string) => fireEvent.change(el, { target: { value } });
-const listOf = (input: HTMLElement) => [...(document.getElementById(input.getAttribute('list') ?? '')?.querySelectorAll('option') ?? [])].map((o) => o.value);
+/** Every answer the box's list offers (its labels, in order), opening the list if it is closed. */
+const listOf = (input: HTMLElement) => {
+  if (input.getAttribute('aria-expanded') !== 'true') fireEvent.focus(input);
+  const list = document.getElementById(input.getAttribute('aria-controls') ?? '');
+  return [...new Set([...(list?.querySelectorAll('[role="option"]') ?? [])].map((o) => o.getAttribute('data-label') ?? ''))];
+};
 const at = <T,>(xs: readonly T[], i: number): T => { const v = xs[i]; if (v === undefined) throw new Error(`nothing at ${i}`); return v; };
 const save = () => fireEvent.click(screen.getByRole('button', { name: 'Save' }));
 const rowOf = async (name: RegExp) => (await screen.findByRole('checkbox', { name })).closest('tr') as HTMLElement;
@@ -73,8 +78,8 @@ describe('Save in the edit row', () => {
     open();
     await clickTwice(/^Select Harvest Lane Grocer, −\$167\.30/);
     const category = await screen.findByRole('combobox', { name: /^Category, Harvest Lane Grocer/ });
-    await waitFor(() => expect(listOf(category)).toContain('Groceries'));
-    type(category, 'Groceries');
+    await waitFor(() => expect(listOf(category)).toContain('Living: Groceries'));
+    type(category, 'Living: Groceries');
     save();
 
     await waitFor(() => expect(writes).toHaveLength(1));

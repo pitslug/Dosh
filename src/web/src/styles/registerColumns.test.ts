@@ -29,6 +29,10 @@ const read = async () => {
 const columnsBlock = (css: string): string | undefined =>
   css.match(/\/\* the register keeps its column widths in edit mode[^\n]*\n@media \(min-width: 761px\) \{\n(?: {2}[^\n]*\n)+\}/)?.[0];
 
+/** The block that keeps every idle register row to one line, from its comment to the end of its media query. */
+const thinRowsBlock = (css: string): string | undefined =>
+  css.match(/\/\* every idle register row is one line[^\n]*\n@media \(min-width: 761px\) \{\n(?: {2}[^\n]*\n)+\}/)?.[0];
+
 /** Every rule (selector and body) in a stylesheet, media queries flattened. */
 const rules = (css: string) =>
   [...css.replace(/\/\*[\s\S]*?\*\//g, '').matchAll(/([^{}]+)\{([^{}]*)\}/g)].map((m) => ({ selector: (m[1] ?? '').trim(), body: m[2] ?? '' }));
@@ -78,7 +82,7 @@ describe('the register\'s columns', () => {
   it('take a stored width from the table\'s custom property, each with the default it had, and have handles only above phone width', async () => {
     const { client, mockup } = await read();
     const block = columnsBlock(client) ?? '';
-    for (const [nth, prop, fallback] of [[2, 'date', '132px'], [3, 'payee', '22%'], [4, 'category', 'auto'], [6, 'out', '112px'], [7, 'in', '112px'], [8, 'run', '120px']] as const) {
+    for (const [nth, prop, fallback] of [[2, 'date', '100px'], [3, 'payee', '22%'], [4, 'category', 'auto'], [6, 'out', '112px'], [7, 'in', '112px'], [8, 'run', '120px']] as const) {
       expect(block, prop).toContain(`.reg thead th:nth-child(${nth}) { width: var(--col-${prop}, ${fallback}); }`);
     }
     // Note (the fifth) never gets a width: it takes what is left.
@@ -90,6 +94,20 @@ describe('the register\'s columns', () => {
       expect(rules(outside).find(({ selector }) => selector === '.colgrip')?.body).toMatch(/display: none;/);
       expect(outside).not.toMatch(/var\(--col-/);
     }
+  });
+
+  it('hold every idle row to one line of the same height above phone width, the same lines in the client and the mock-up', async () => {
+    // Owner, 1 December 2026: thin rows. Text that does not fit ends in an ellipsis and never wraps; the edit row and
+    // the unlock prompt are left out, so their editors, buttons and words keep their own height.
+    const { client, mockup } = await read();
+    const block = thinRowsBlock(client);
+    expect(block).toBeTruthy();
+    expect(thinRowsBlock(mockup)).toBe(block);
+    const idle = rules(block ?? '').find(({ selector }) => selector === '.reg tbody tr:not(.editing):not(.unlock) td');
+    expect(idle?.body).toMatch(/white-space: nowrap;/);
+    expect(idle?.body).toMatch(/overflow: hidden;/);
+    expect(idle?.body).toMatch(/text-overflow: ellipsis;/);
+    expect(rules(block ?? '').find(({ selector }) => selector === '.reg tbody tr:not(.editing):not(.unlock)')?.body).toMatch(/height: \d+px;/);
   });
 
   it('cut a money figure short with an ellipsis rather than paint it over the next cell', async () => {

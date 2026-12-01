@@ -87,6 +87,8 @@ export function useRegisterActions(budgetId: Id, accountId: Id, accountName: (id
         stepNamed(() => (income ? UNDO_TEXT.markedIncome : UNDO_TEXT.gaveCategory)(about(t))));
     },
     run,
+    /** Shows a message in the page's toast. */
+    toast,
     /** Names a transaction for an undo step, as the page shows it. */
     about,
     stepNamed,

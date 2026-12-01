@@ -1,5 +1,7 @@
 import type { KeyboardEvent, ReactNode } from 'react';
-import { leftToSplitText, type EntryOption, type LineForm } from '../../register/entry';
+import { leftToSplitText, type LineForm } from '../../register/entry';
+import type { ListSection } from '../../register/lists';
+import { EntryCombo } from './EntryCombo';
 
 export type LineField = 'category' | 'memo' | 'out' | 'in';
 
@@ -10,9 +12,9 @@ export type LineField = 'category' | 'memo' | 'out' | 'in';
  * leaves whole. Each line's Category box carries `data-line` (its key) so the row can move the focus to it; the
  * line a refusal is about (`invalidLine`) is marked and pointed at the alert (`problemId`).
  */
-export function SplitLines({ lines, lineOptions, listId, left, invalidLine, problemId, onLine, onAdd, onRemove, onKeyDown, actions }: {
-  lines: LineForm[]; lineOptions: EntryOption[]; listId: string; left: number | null; invalidLine?: number; problemId?: string;
-  onLine: (index: number, field: LineField, value: string) => void; onAdd: () => void; onRemove: (index: number) => void;
+export function SplitLines({ lines, sections, left, invalidLine, problemId, onLine, onChooseLine, onTakeLine, onAdd, onRemove, onKeyDown, actions }: {
+  lines: LineForm[]; sections: (q: string | null) => ListSection[]; left: number | null; invalidLine?: number; problemId?: string;
+  onLine: (index: number, field: LineField, value: string) => void; onChooseLine: (index: number, value: string) => void; onTakeLine?: (index: number, value: string) => void; onAdd: () => void; onRemove: (index: number) => void;
   onKeyDown: (e: KeyboardEvent) => void; actions: ReactNode;
 }) {
   return (
@@ -22,25 +24,25 @@ export function SplitLines({ lines, lineOptions, listId, left, invalidLine, prob
         const field = (k: LineField) => ({ value: l[k], onChange: (e: { target: { value: string } }) => onLine(i, k, e.target.value) });
         const invalid = invalidLine === i;
         return (
-          <tr key={l.key} className="editing split" onKeyDown={onKeyDown}>
+          <tr key={l.key} className="editing split cur" onKeyDown={onKeyDown}>
             <td></td><td></td>
             <td>
-              <input type="text" list={listId} autoComplete="off" placeholder="Category" aria-label={`Category, line ${n}`} data-line={l.key} {...field('category')}
+              <EntryCombo placeholder="Category" aria-label={`Category, line ${n}`} data-line={l.key} listLabel="Categories" minWidth={300}
+                value={l.category} onType={(v) => onLine(i, 'category', v)} onChoose={(v) => onChooseLine(i, v)} onTake={onTakeLine && ((v) => onTakeLine(i, v))} sections={sections}
                 aria-invalid={invalid ? true : undefined} aria-describedby={invalid ? problemId : undefined} />
             </td>
             <td></td>
-            <td className="hide-s"><input type="text" placeholder="Note" aria-label={`Note, line ${n}`} {...field('memo')} /></td>
-            <td><input type="text" placeholder="0.00" aria-label={`Amount out, line ${n}`} inputMode="decimal" {...field('out')} /></td>
-            <td><input type="text" placeholder="0.00" aria-label={`Amount in, line ${n}`} inputMode="decimal" {...field('in')} /></td>
+            <td className="hide-s"><input type="text" className="ring" placeholder="Note" aria-label={`Note, line ${n}`} data-line-memo={l.key} {...field('memo')} /></td>
+            <td><input type="text" className="ring" placeholder="0.00" aria-label={`Amount out, line ${n}`} inputMode="decimal" {...field('out')} /></td>
+            <td><input type="text" className="ring" placeholder="0.00" aria-label={`Amount in, line ${n}`} inputMode="decimal" {...field('in')} /></td>
             <td colSpan={2}><button type="button" className="btn ghost" aria-label={`Remove line ${n}`} onClick={() => onRemove(i)}>Remove</button></td>
           </tr>
         );
       })}
-      <tr className="editing split" onKeyDown={onKeyDown}>
+      <tr className="editing split cur" onKeyDown={onKeyDown}>
         <td></td><td></td>
         <td>
           <button type="button" className="btn ghost" data-add-line onClick={onAdd}>Add line</button>
-          <datalist id={listId}>{lineOptions.map((o) => <option key={o.label} value={o.label} />)}</datalist>
         </td>
         <td><small>{leftToSplitText(left)}</small></td>
         <td className="hide-s"></td><td></td><td></td>

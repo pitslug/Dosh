@@ -41,13 +41,64 @@ function recPanel() {
   return `<section class="pane ask" aria-live="polite">${h}</section>`;
 }
 const STATE_NAME = { u: 'Entered, not at the bank yet', c: 'Cleared by the bank', r: 'Reconciled' };
+/* What a row waiting for approval still needs: the description of its state control and its hover text, never in the Note column,
+   which shows the row's own note only (owner, 1 December 2026). The bold row, the circle, the legend and the banner say the rest. */
+const approvalHint = t => t.cat ? 'From the bank. Tick to approve.' : 'From the bank. Choose a category, then tick to approve.';
+/* The register's dates are dd/mm/yyyy, as the date box shows them, so a row keeps its shape on entering edit (owner, 1 December 2026). */
+const numDate = d => d.split('-').reverse().join('/');
+/* An idle row is one line: a cell's text that does not fit ends in an ellipsis, and the cell keeps the whole text as its title. */
+const titled = text => (text ? ` title="${esc(text)}"` : '');
+/* The edit row's box under each column, by cell index; a click on the current row opens it with that box's text selected.
+   The select box, running total and state open on Payee. */
+const BOX_AT = [null, '#nd', '#np', '#nc', '[data-e="memo"]', '#na', '[data-e="inn"]'];
+/* Dates in the Date box: dd/mm/yyyy, or dd/mm for this year, with /, - or . between the parts (the same one throughout).
+   A two-digit year is refused, not guessed. A plain text box, with its own calendar (owner, 1 December 2026). */
+const TODAY_ISO = '2026-12-10';
+const DATE_HELP = 'Enter the date as dd/mm/yyyy, for example 28/11/2026.';
+const isoOf = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+const dmy = d => numDate(isoOf(d));
+function parseDate(text) {
+  const m = String(text).trim().match(/^(\d{1,2})([/.-])(\d{1,2})(?:\2(\d{4}))?$/); if (!m) return null;
+  const y = m[4] ? +m[4] : TODAY.getFullYear(), d = new Date(y, +m[3] - 1, +m[1]);
+  return d.getDate() === +m[1] && d.getMonth() === +m[3] - 1 && y >= 1900 && y <= 2999 ? d : null;
+}
+/* + and - step the day only while the box is empty or holds a whole date, its year included; otherwise they are typed. */
+const steps = text => !String(text).trim() || (!!parseDate(text) && /\d{4}/.test(text));
+const sameDay = (a, b) => !!a && !!b && isoOf(a) === isoOf(b);
+/* A month on, or back, keeping the day where the month has it (31 January and a month on is 28 February). */
+const shiftMonth = (d, n) => { const last = new Date(d.getFullYear(), d.getMonth() + n + 1, 0).getDate(); return new Date(d.getFullYear(), d.getMonth() + n, Math.min(d.getDate(), last)); };
+const lc = s => s.trim().toLowerCase();
+/* Categories in full (owner, 1 December 2026): a category reads "Group: Category" and a line item "Group: Category: Line item",
+   in the register's Category column and in the Category box. Unallocated, Split, Transfer and the payment categories keep their
+   own names. Rows store the category's name; the boxes hold its full words. A hidden category is listed only for a row that has it,
+   as "Name (hidden)". Daycare is the mock-up's hidden category. */
+const UNALLOC = 'Unallocated';
+const CAT_ROWS = GROUPS.flatMap(g => g.items.flatMap(it => it.children
+  ? it.children.map(c => ({ name: c.name, group: g.name, parent: it.name, avail: c.available }))
+  : [{ name: it.name, group: g.name, avail: it.available, system: it.kind === 'system' }]))
+  .concat([{ name: 'Daycare', group: 'Bills', avail: 0, hidden: true }]);
+const catRow = name => CAT_ROWS.find(c => c.name === name);
+const fullCat = name => { const c = catRow(name); return !c || c.system ? name : `${c.group}: ${c.parent ? c.parent + ': ' : ''}${name}`; };
+const boxCat = name => fullCat(name) + (catRow(name)?.hidden ? ' (hidden)' : '');
+const availOf = name => name === UNALLOC ? state.unallocated : catRow(name)?.avail;
+/* The category a box's words stand for, or null. own: the stored row's hidden category, which that row may keep. */
+const catNamed = (label, own) => { if (lc(label) === lc(UNALLOC)) return UNALLOC;
+  const c = CAT_ROWS.find(c => (!c.hidden || c.name === own) && lc(boxCat(c.name)) === lc(label)); return c ? c.name : null; };
+/* Suggested for a payee: every category used with it before, its rows and split lines counted, most used first, then the most recent. */
+function suggestions(payee) {
+  const n = new Map(), last = new Map();
+  TXNS.forEach(t => { if (t.transfer || t.payee !== payee) return;
+    (t.splits ? t.splits.map(s => s[0]) : t.cat ? [t.cat] : []).forEach(c => { n.set(c, (n.get(c) || 0) + 1); if (!last.has(c) || t.d > last.get(c)) last.set(c, t.d); }); });
+  return [...n.keys()].filter(c => c === UNALLOC || (catRow(c) && !catRow(c).hidden))
+    .sort((a, b) => n.get(b) - n.get(a) || last.get(b).localeCompare(last.get(a)) || a.localeCompare(b));
+}
 
 /* Undo and redo: a snapshot before every change to the transactions. */
 /* Each step carries the words for what it did; only the last 5 are kept. */
 const undoStack = [], redoStack = [], KEEP = 5;
 const snap = () => JSON.stringify({ tx: TXNS, lastRec });
 const money = c => fmt(Math.abs(c));
-const about = t => `${t.payee || 'a transaction'}, ${moneyCell(t.amt)}`;
+const about = t => `${t.payee || 'a transaction'}, ${money(t.amt)}`;
 function remember(label) { undoStack.push({ label, st: snap() }); if (undoStack.length > KEEP) undoStack.shift(); redoStack.length = 0; }
 function restore(from, to, word) {
   if (!from.length) return toast('Nothing to ' + word.toLowerCase());
@@ -57,13 +108,16 @@ function restore(from, to, word) {
 const stepTitle = (word, stack, keys) => entry ? 'Save or cancel the row first' : stack.length ? `${word} ${esc(stack[stack.length - 1].label)} (${keys})` : `Nothing to ${word.toLowerCase()}`;
 const picked = new Set();   /* multi-select holds transaction objects, any state */
 let lastPick = null, onlyTodo = false;
-const CATS = ['Unallocated'].concat(allItems().flatMap(leaves).map(l => l.name));
+/* The box words of every category that can be chosen, and their names (the quick category pick in a row). */
+const CAT_NAMES = [UNALLOC].concat(CAT_ROWS.filter(c => !c.hidden).map(c => c.name));
+const CATS = CAT_NAMES.map(fullCat);
 /* The add and edit row (owner, 1 December 2026: a transfer is chosen in Payee, not Category).
    Its Payee box offers a payment to each card and loan first, as "Payment: Home loan" (owner, 1 December 2026: paying a card or a
    loan is a payment, not a transfer; seen from the card or loan it is "Payment: Everyday"), then a transfer to each other account,
    as "Transfer: Bills account", then the remembered payees.
    A remembered payee whose name matches a payment's or transfer's words (case ignored) is listed as "Name (payee)", so no two answers read alike.
-   Its Category box offers the categories (Unallocated first), then Split (a starting balance is not offered Split). It never offers a transfer.
+   Both boxes open the page's own list (owner, 1 December 2026), never the browser's: see "The lists and the calendar" below.
+   Its Category box offers Suggested, Income (Unallocated), each group, then Split (a starting balance is not offered Split). It never offers a transfer.
    With a payment or transfer in Payee:
    - a card payment shows the card's payment category in Category, as words: the card decides it, and nothing is chosen;
    - a transfer with no budget effect (cash to cash) shows "No category on a transfer";
@@ -89,7 +143,6 @@ const pairLabel = a => (isPayment(a) ? 'Payment: ' : 'Transfer: ') + a.name;
 const accountIn = payee => TRANSFER_TO.find(a => a.name === payee.replace(/^(Transfer|Payment) (to|from) /, ''));
 /* A loan payment's category while the person has not chosen one: the loan's, or Unallocated for money in from the loan (a redraw). */
 const loanDefault = e => { const to = transferOf(e); return to && to.group === 'loan' ? (e.inn.trim() && !e.out.trim() ? 'Unallocated' : to.payCat) : null; };
-const lc = s => s.trim().toLowerCase();
 const isSplitText = s => lc(s) === 'split';
 /* The Payee box's answers: payments, then transfers, then remembered payees, every label unique (case ignored). */
 function payeeOptions() {
@@ -108,22 +161,26 @@ const entryText = c => (c ? (Math.abs(c) / 100).toFixed(2) : '');
 const moneyCell = (text, cls = 'num') => `<td class="${cls}"${text ? ` title="${esc(text)}"` : ''}>${text}</td>`;
 const serverMoney = c => (c < 0 ? '-' : '') + fmt(Math.abs(c));
 let focusAfter = null;   /* what takes the focus after the next render */
+let selectAfter = false;  /* select its text too: a row opening for editing, so typing replaces what the box holds */
 const focusKey = el => el.id ? '#' + el.id : el.dataset.l !== undefined ? `[data-l="${el.dataset.l}"][data-f="${el.dataset.f}"]` : el.dataset.e ? `[data-e="${el.dataset.e}"]` : null;
 /* One row's or line's Out and In, as signed cents; null when it cannot be read or both are filled in. */
 function amt(out, inn) {
   const o = out.trim() ? applyEntry(out, 0) : 0, i = inn.trim() ? applyEntry(inn, 0) : 0;
   return o === null || i === null || (out.trim() && inn.trim()) ? null : i - o;
 }
-/* autoCat: the category a loan payment filled in, while the person has not changed it. */
-function newEntry() { return { at: -1, payee: '', cat: '', memo: '', out: '', inn: '', lines: [], lastCat: '', problem: '', autoCat: null }; }
+/* autoCat: the category a loan payment filled in, while the person has not changed it.
+   sugCat: the Suggested category choosing the payee filled in. chosen: the person chose the category themselves (picked another
+   one, typed, or the row was stored with one); a chosen category is never replaced by a suggestion. own: a stored hidden category. */
+function newEntry() { return { at: -1, date: numDate(TODAY_ISO), payee: '', cat: '', memo: '', out: '', inn: '', lines: [], lastCat: '', problem: '', autoCat: null, sugCat: null, chosen: false, own: null }; }
 function editEntry(i) {
-  const t = TXNS[i];
+  const t = TXNS[i], words = t.transfer && (t.cat === 'Transfer' || accountIn(t.payee).group === 'credit');
   return {
-    at: i, payee: t.transfer ? pairLabel(accountIn(t.payee)) : payeeLabel(t.payee),
-    cat: t.transfer && (t.cat === 'Transfer' || accountIn(t.payee).group === 'credit') ? '' : t.cat, memo: t.memo || '',
+    at: i, date: numDate(t.d), payee: t.transfer ? pairLabel(accountIn(t.payee)) : payeeLabel(t.payee),
+    cat: words ? '' : boxCat(t.cat), memo: t.memo || '',
     out: t.amt < 0 ? entryText(t.amt) : '', inn: t.amt > 0 ? entryText(t.amt) : '',
-    lines: (t.splits || []).map(s => ({ cat: s[0], memo: s[2] || '', out: s[1] < 0 ? entryText(s[1]) : '', inn: s[1] > 0 ? entryText(s[1]) : '' })),
-    lastCat: LEAF_CATS.includes(t.cat) ? t.cat : '', problem: '', autoCat: null,
+    lines: (t.splits || []).map(s => ({ cat: boxCat(s[0]), memo: s[2] || '', out: s[1] < 0 ? entryText(s[1]) : '', inn: s[1] > 0 ? entryText(s[1]) : '' })),
+    lastCat: LEAF_CATS.includes(boxCat(t.cat)) ? boxCat(t.cat) : '', problem: '', autoCat: null,
+    sugCat: null, chosen: !!t.cat && !words, own: catRow(t.cat)?.hidden ? t.cat : null,
   };
 }
 /* Display arithmetic only: the row's amount less the lines'. Saving never waits on it; the server decides. */
@@ -136,43 +193,51 @@ function stillText(e) {
 }
 function entryHtml(e) {
   const shape = shapeOf(e), split = shape === 'split', editing = e.at >= 0, t = editing ? TXNS[e.at] : null;
-  const list = (id, items) => `<datalist id="${id}">${items.map(c => `<option value="${esc(c)}">`).join('')}</datalist>`;
   const inp = (attrs, v, ph, label) => `<input type="text" ${attrs} value="${esc(v)}" placeholder="${ph}" aria-label="${label}" autocomplete="off">`;
-  const acts = `${e.problem ? `<span class="neg" role="alert" id="entry-problem">${esc(e.problem)}</span> ` : ''}<button class="btn" data-go="save">Save</button>
-    <button class="btn ghost" data-go="cancel">Cancel</button>${editing ? ' <button class="btn ghost" data-go="delete">Delete</button>' : ''}`;
-  let h = `<tr class="editing cur"><td></td><td>${day(iso(editing ? t.d : '2026-12-10'), { day: 'numeric', month: 'short' })}</td>
-    <td>${inp('id="np" data-e="payee" list="payees"', e.payee, 'Payee or transfer', 'Payee')}${list('payees', payeeOptions().map(o => o.label))}</td>
-    <td>${shape === 'transfer' ? '<small>No category on a transfer</small>' : shape === 'card-payment' ? esc(transferOf(e).payCat)
-      : inp('id="nc" data-e="cat" list="cats"', e.cat, 'Category', 'Category') + list('cats', shape === 'transfer-cat' ? CATS : CATS.concat(['Split']))}</td>
-    <td class="hide-s">${inp('data-e="memo"', e.memo, 'Note', 'Note')}</td>
-    <td>${inp('id="na" data-e="out" inputmode="decimal"', e.out, '0.00', 'Amount out')}</td>
-    <td>${inp('data-e="inn" inputmode="decimal"', e.inn, '0.00', 'Amount in')}</td>
+  /* Payee and Category (and a split line's Category) open the page's own list; Date opens the calendar. Note, Out and In show a thin teal line when focused (.ring). */
+  const LIST = 'role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="pop"';
+  /* One line (owner, 1 December 2026): Save and Cancel side by side; Delete is in the row menu. A refusal is a thin row beneath, so the row keeps its height. */
+  const acts = `<span class="acts"><button class="btn" data-go="save">Save</button><button class="btn ghost" data-go="cancel">Cancel</button></span>`;
+  const problem = e.problem ? `<tr class="editing problem cur"><td></td><td colspan="8"><span class="neg" role="alert" id="entry-problem">${esc(e.problem)}</span></td></tr>` : '';
+  const words = (html, text) => `<span class="words"${titled(text)}>${html}</span>`;
+  let h = `<tr class="editing cur"><td></td><td>${inp('id="nd" data-e="date" role="combobox" aria-haspopup="dialog" aria-expanded="false" aria-controls="pop"', e.date, 'dd/mm/yyyy', 'Date')}</td>
+    <td>${inp(`id="np" data-e="payee" ${LIST}`, e.payee, 'Payee or transfer', 'Payee')}</td>
+    <td>${shape === 'transfer' ? words('<small>No category on a transfer</small>', 'No category on a transfer') : shape === 'card-payment' ? words(esc(transferOf(e).payCat), transferOf(e).payCat)
+      : inp(`id="nc" data-e="cat" ${LIST}`, e.cat, 'Category', 'Category')}</td>
+    <td class="hide-s">${inp('class="ring" data-e="memo"', e.memo, 'Note', 'Note')}</td>
+    <td>${inp('class="ring" id="na" data-e="out" inputmode="decimal"', e.out, '0.00', 'Amount out')}</td>
+    <td>${inp('class="ring" data-e="inn" inputmode="decimal"', e.inn, '0.00', 'Amount in')}</td>
     <td colspan="2">${split ? '' : acts}</td></tr>`;
-  if (!split) return h;
+  if (!split) return h + problem;
   /* A split: its lines beneath it, each with Remove, then a closing row with Add line, what is left to split, and the row's buttons.
      Every row of the add or edit row is tr.editing, so hiding the running total never hides its buttons or its alert. */
   h += e.lines.map((l, k) => `<tr class="editing split cur"><td></td><td></td>
-    <td>${inp(`data-l="${k}" data-f="cat" list="leafcats"${e.problemLine === k ? ' aria-invalid="true" aria-describedby="entry-problem"' : ''}`, l.cat, 'Category', `Category, line ${k + 1}`)}</td><td></td>
-    <td class="hide-s">${inp(`data-l="${k}" data-f="memo"`, l.memo, 'Note', `Note, line ${k + 1}`)}</td>
-    <td>${inp(`data-l="${k}" data-f="out" inputmode="decimal"`, l.out, '0.00', `Amount out, line ${k + 1}`)}</td>
-    <td>${inp(`data-l="${k}" data-f="inn" inputmode="decimal"`, l.inn, '0.00', `Amount in, line ${k + 1}`)}</td>
+    <td>${inp(`data-l="${k}" data-f="cat" ${LIST}${e.problemLine === k ? ' aria-invalid="true" aria-describedby="entry-problem"' : ''}`, l.cat, 'Category', `Category, line ${k + 1}`)}</td><td></td>
+    <td class="hide-s">${inp(`class="ring" data-l="${k}" data-f="memo"`, l.memo, 'Note', `Note, line ${k + 1}`)}</td>
+    <td>${inp(`class="ring" data-l="${k}" data-f="out" inputmode="decimal"`, l.out, '0.00', `Amount out, line ${k + 1}`)}</td>
+    <td>${inp(`class="ring" data-l="${k}" data-f="inn" inputmode="decimal"`, l.inn, '0.00', `Amount in, line ${k + 1}`)}</td>
     <td colspan="2"><button class="btn ghost" data-remove="${k}" aria-label="Remove line ${k + 1}">Remove</button></td></tr>`).join('');
-  return h + `<tr class="editing split cur"><td></td><td></td><td><button class="btn ghost" data-go="addline">Add line</button>${list('leafcats', LEAF_CATS)}</td>
-    <td><small id="still">${stillText(e)}</small></td><td class="hide-s"></td><td></td><td></td><td colspan="2">${acts}</td></tr>`;
+  return h + `<tr class="editing split cur"><td></td><td></td><td><button class="btn ghost" data-go="addline">Add line</button></td>
+    <td><small id="still">${stillText(e)}</small></td><td class="hide-s"></td><td></td><td></td><td colspan="2">${acts}</td></tr>` + problem;
 }
 /* Saving: what the client refuses before the round trip, then what the server would say. */
 function saveEntry() {
   const e = entry, shape = shapeOf(e), split = shape === 'split', to = transferOf(e), transfer = !!to, wantsCat = shape !== 'transfer' && shape !== 'card-payment';
   e.problem = ''; e.problemLine = null;
+  const day = parseDate(e.date);
+  if (!day) return (e.problem = 'Enter the date as dd/mm/yyyy, for example 28/11/2026.');
   if (!e.out.trim() && !e.inn.trim()) return (e.problem = 'Enter an amount out or in.');
   const total = amt(e.out, e.inn);
   if (total === null) return (e.problem = 'Could not read that amount.');
   if (e.at < 0 && !transfer && !e.payee.trim()) return (e.problem = 'Enter a payee.');
+  /* Words that read like a payment or transfer but name no account are refused, and a stored transfer cannot become a payee. */
+  if (!transfer && (/^(payment|transfer):/i.test(e.payee.trim()) || (e.at >= 0 && TXNS[e.at].transfer))) return (e.problem = 'Choose a payment or transfer from the list.');
   if (wantsCat && !e.cat.trim()) return (e.problem = transfer
     ? `Choose a category for this ${to.group === 'loan' ? 'repayment' : 'transfer'}.`
     : 'Choose a category. Use Unallocated for income. For a transfer, choose the account in Payee.');
   if (transfer && wantsCat && isSplitText(e.cat)) return (e.problem = 'A transfer cannot be split.');
-  if (wantsCat && !split && !CATS.includes(e.cat)) return (e.problem = 'Choose a category from the list.');
+  const catName = wantsCat && !split ? catNamed(e.cat, e.own) : null;
+  if (wantsCat && !split && !catName) return (e.problem = 'Choose a category from the list.');
   const lines = [];
   if (split) {
     for (const [k, l] of e.lines.entries()) {
@@ -180,8 +245,9 @@ function saveEntry() {
       const a = amt(l.out, l.inn);
       if (a === null) return (e.problem = `Line ${k + 1}: Could not read that amount.`);
       if (!l.cat.trim()) { e.problemLine = k; return (e.problem = `Choose a category for line ${k + 1}.`); }
-      if (!LEAF_CATS.includes(l.cat)) { e.problemLine = k; return (e.problem = `Line ${k + 1}: Choose a category from the list.`); }
-      lines.push([l.cat, a, l.memo.trim()]);
+      const ln = catNamed(l.cat);
+      if (!ln || ln === UNALLOC) { e.problemLine = k; return (e.problem = `Line ${k + 1}: Choose a category from the list.`); }
+      lines.push([ln, a, l.memo.trim()]);
     }
     if (!lines.length) return (e.problem = 'A split needs at least one line.');
     const sum = lines.reduce((s, l) => s + l[1], 0);
@@ -190,21 +256,24 @@ function saveEntry() {
   const known = findPayee(e.payee);
   /* Money into a card or loan is a payment; money out of one (a redraw, a refund) is still a transfer. */
   const pairWords = !to ? '' : isPayment(to) && total < 0 ? `Payment to ${to.name}` : `Transfer ${total < 0 ? 'to' : 'from'} ${to.name}`;
+  /* Saving a row from the bank approves it, which clears it. */
+  const was = e.at >= 0 ? TXNS[e.at] : null, approving = !!(was && was.fresh);
   const t = {
-    d: e.at >= 0 ? TXNS[e.at].d : '2026-12-10', payee: transfer ? pairWords : known ? known.name : e.payee.trim(),
-    cat: split ? 'Split' : shape === 'card-payment' ? to.payCat : transfer && !wantsCat ? 'Transfer' : e.cat, amt: total, memo: e.memo.trim(), state: e.at >= 0 ? TXNS[e.at].state : 'u',
+    d: isoOf(day), payee: transfer ? pairWords : known ? known.name : e.payee.trim(),
+    cat: split ? 'Split' : shape === 'card-payment' ? to.payCat : transfer && !wantsCat ? 'Transfer' : catName, amt: total, memo: e.memo.trim(),
+    state: approving ? 'c' : was ? was.state : 'u',
   };
   if (transfer) t.transfer = true;
   if (split) t.splits = lines;
-  remember((e.at >= 0 ? 'changed ' : 'added ') + about(t));
-  if (e.at >= 0) { TXNS[e.at] = t; cur = e.at; }
+  remember((was ? 'changed ' : 'added ') + about(t));
+  if (was) { TXNS[e.at] = t; cur = e.at; }
   else { TXNS.push(t); cur = TXNS.length - 1; }
-  entry = null; toast('Saved');
+  entry = null; toast(approving ? 'Saved and approved' : 'Saved'); afterChange();
 }
-function openEdit(i) {
+function openEdit(i, box) {
   const t = TXNS[i]; if (!t) return;
   if (t.state === 'r') return toast('Reconciled. Unlock it first to change it.');
-  entry = editEntry(i); cur = i; focusAfter = '#np';
+  entry = editEntry(i); cur = i; focusAfter = box || '#np'; selectAfter = true;
 }
 /* Filter: which dates and columns the register shows. A floating window; changes apply straight away. */
 const RANGES = [['month', 'This month'], ['lastmonth', 'Last month'], ['3months', 'Last 3 months'], ['year', 'This year'], ['lastyear', 'Last year'], ['all', 'All dates']];
@@ -212,7 +281,7 @@ const view = { range: 'all', from: '2026-11', to: '2026-12', showRec: true, show
 let viewOpen = false;
 /* Column widths the person set by dragging a header handle (owner, 1 December 2026): one set for all of a budget's registers,
    remembered in this browser. Note has no handle; it takes what the others leave. A width outside its floor and 640 px is not read. */
-const COLS = [['date', 'Date', 132], ['payee', 'Payee', 80], ['category', 'Category', 80], ['out', 'Out', 80], ['in', 'In', 80], ['run', 'Running total', 80]];
+const COLS = [['date', 'Date', 96],['payee', 'Payee', 80], ['category', 'Category', 80], ['out', 'Out', 80], ['in', 'In', 80], ['run', 'Running total', 80]];
 const COL_MAX = 640;
 const colW = (() => { try { const s = JSON.parse(localStorage.getItem('mock-register-columns') || '{}') || {};
   return Object.fromEntries(COLS.filter(([id, , min]) => typeof s[id] === 'number' && s[id] >= min && s[id] <= COL_MAX).map(([id]) => [id, Math.round(s[id])])); } catch { return {}; } })();
@@ -220,7 +289,7 @@ const saveCols = () => { try { localStorage.setItem('mock-register-columns', JSO
 /* The table grows (and scrolls) before Note goes below 80 px: Payee left as it was is 22% of the table. */
 function colStyle() {
   if (!Object.keys(colW).length) return '';
-  const usual = { date: 132, category: 80, out: 112, in: 112, run: 120 };
+  const usual = { date: 100, category: 80, out: 112, in: 112, run: 120 };
   let fixed = 40 + 80 + (view.showRun ? 40 : 152);
   for (const [id] of COLS) if (!(id === 'run' && !view.showRun) && !(id === 'payee' && colW.payee === undefined)) fixed += colW[id] ?? usual[id];
   const least = Math.max(960, Math.ceil(colW.payee === undefined ? fixed / 0.78 : fixed));
@@ -228,7 +297,7 @@ function colStyle() {
 }
 const colNow = id => colW[id] ?? Math.round($(`[data-grip="${id}"]`)?.parentElement.getBoundingClientRect().width || 0);
 /* Set back to its usual fixed width, a column is no longer stored. */
-const COL_USUAL = { date: 132, out: 112, in: 112, run: 120 };
+const COL_USUAL = { date: 100,out: 112, in: 112, run: 120 };
 const colSet = (id, px) => { const min = COLS.find(c => c[0] === id)[2]; colW[id] = Math.min(COL_MAX, Math.max(min, Math.round(px)));
   $('.reg table').style.setProperty(`--col-${id}`, colW[id] + 'px'); if (colW[id] === COL_USUAL[id]) delete colW[id]; };
 function grip(id) {
@@ -288,9 +357,37 @@ function rows() {
   return TXNS.map((t, i) => ({ t, i }))
     .sort((a, b) => rank(a.t) - rank(b.t) || a.t.d.localeCompare(b.t.d) || a.i - b.i)
     .map(r => { bal += r.t.amt; return { ...r, bal }; }).reverse()
-    .filter(r => inView(r.t) && (!onlyTodo || todo(r.t)) && (!query || (r.t.payee + ' ' + r.t.cat).toLowerCase().includes(query.toLowerCase())));
+    .filter(r => inView(r.t) && (!onlyTodo || todo(r.t)) && (!query || (r.t.payee + ' ' + fullCat(r.t.cat)).toLowerCase().includes(query.toLowerCase())));
+}
+/* Deleting asks first, in the bar above the list (the selection bar's question), whether it came from the bar, the row menu or
+   the Delete key. Reconciled rows are left alone. delAsk: null | { list: transactions, skipped: reconciled ones left alone } */
+let delAsk = null;
+function askDelete(ts) {
+  const open = ts.filter(t => t.state !== 'r');
+  if (!open.length) return toast('Reconciled. Unlock it first to delete it.');
+  delAsk = { list: open, skipped: ts.length - open.length }; focusAfter = '#del-yes';
+}
+/* The question names what goes: one row by its payee (or "this transaction") and amount, a transfer adding its other side;
+   several by count, adding how many transfers take their other side with them. Focus starts on "Yes, delete". While it asks,
+   only Enter (yes), Escape (keep) and Tab act. */
+function delBar() {
+  const n = delAsk.list.length, t = delAsk.list[0], k = delAsk.list.filter(x => x.transfer).length;
+  const q = n === 1 ? `Delete ${esc(t.payee || 'this transaction')}, ${money(t.amt)}${t.transfer ? ' and the other side of the transfer' : ''}?`
+    : `Delete these ${n} transactions${k ? `, and the other side of ${k} transfer${k === 1 ? '' : 's'}` : ''}?`;
+  return `<div class="selbar" role="alertdialog" aria-labelledby="del-q"><b id="del-q">${q}</b>${delAsk.skipped ? `<span>${delAsk.skipped} reconciled left alone</span>` : ''}
+    <button class="btn" id="del-yes" data-del="yes">Yes, delete</button><button class="btn ghost" data-del="no">Keep</button></div>`;
+}
+function doDelete() {
+  const gone = delAsk.list, order = rows().map(r => r.t), at = Math.max(0, order.indexOf(TXNS[cur]));
+  /* The current row moves to the next one still listed. */
+  const next = order.slice(at).find(t => !gone.includes(t)) || order.slice(0, at).reverse().find(t => !gone.includes(t));
+  remember(gone.length === 1 ? 'deleted ' + about(gone[0]) : `deleted ${gone.length} transactions`);
+  gone.forEach(t => { TXNS.splice(TXNS.indexOf(t), 1); picked.delete(t); });
+  cur = next ? TXNS.indexOf(next) : 0; delAsk = null;
+  toast(gone.length === 1 ? 'Deleted' : `Deleted ${gone.length}`); afterChange();
 }
 function selBar() {
+  if (delAsk) return delBar();
   if (!picked.size) return '';
   const list = [...picked], net = list.reduce((s, t) => s + t.amt, 0), fresh = list.filter(t => t.fresh).length;
   return `<div class="selbar" role="toolbar" aria-label="Actions for selected transactions"><b>${picked.size} selected</b><span>adds up to ${fmt(net)}</span>
@@ -299,6 +396,15 @@ function selBar() {
     <button class="btn ghost" data-bulk="category">Change category</button><button class="btn ghost" data-bulk="delete">Delete</button>
     <button class="btn ghost" data-bulk="none">Clear selection</button></div>`;
 }
+/* The keyboard tips: one line, for the register or for the row being edited (owner, 1 December 2026). Both are drawn in one
+   grid cell and the one not in use is hidden but keeps its place, so the list never changes height when a row opens. */
+const caps = (...keys) => keys.map(c => `<kbd>${c}</kbd>`).join('');
+const TIPS_REGISTER = [[caps('&uarr;', '&darr;'), 'move'], [caps('Space'), 'select'], [caps('E'), 'edit'], [caps('N'), 'new'], [caps('A'), 'approve'], [caps('C'), 'clear'],
+  [caps('D'), 'duplicate'], [caps('Del'), 'delete'], [caps('R'), 'reconcile'], [caps('Ctrl', 'Z'), 'undo'], [caps('/'), 'search'], ['Right-click', 'menu']];
+const TIPS_EDITING = [[caps('Enter') + ' ' + caps('Tab'), 'next'], [caps('Shift', 'Tab'), 'back'], [caps('Enter'), 'on an amount saves'], [caps('Ctrl', 'Enter'), 'save'],
+  [caps('Esc'), 'cancel'], [caps('+', '&minus;'), 'day']];
+const tipSet = (list, on, label) => `<div class="tipset${on ? '' : ' off'}"${on ? ` role="note" aria-label="${label}"` : ' aria-hidden="true"'}>${list.map(([keys, words]) => `<span>${keys} ${words}</span>`).join('')}</div>`;
+const tips = editing => tipSet(TIPS_REGISTER, !editing, 'Register keys') + tipSet(TIPS_EDITING, editing, 'Keys in the row being edited');
 function render() {
   const keep = $('.reg .scroll') ? $('.reg .scroll').scrollTop : 0;
   const rs = rows(), real = TXNS;
@@ -308,15 +414,15 @@ function render() {
   const body = rs.map(({ t, i, bal }) => {
     if (entry && entry.at === i) return entryHtml(entry);
     const pick = `<input type="checkbox" data-pick="${i}" ${picked.has(t) ? 'checked' : ''} aria-label="Select ${esc(t.payee)}, ${fmt(t.amt)}">`;
-    const st = `<button class="st ${t.state}" data-st="${i}" title="${STATE_NAME[t.state]}" aria-label="${STATE_NAME[t.state]}">${t.state === 'r' ? PADLOCK : '&#10003;'}</button>`;
-    let memo = esc(t.memo || '');
-    if (t.fresh) memo = `<small>${t.cat ? 'From the bank, tick to approve' : 'From the bank, choose a category first'}</small> ${memo}`;
-    const cat = needsCat(t) ? `<select class="catpick" data-cat="${i}" aria-label="Category for ${esc(t.payee)}"><option value="">Choose a category</option>${CATS.map(c => `<option>${esc(c)}</option>`).join('')}</select>` : esc(t.cat);
+    const hint = t.fresh ? approvalHint(t) : '';
+    const st = `<button class="st ${t.state}" data-st="${i}" title="${STATE_NAME[t.state]}${hint ? '. ' + hint : ''}" aria-label="${STATE_NAME[t.state]}. ${esc(t.payee)}"${hint ? ` aria-describedby="hint-${i}"` : ''}>${t.state === 'r' ? PADLOCK : '&#10003;'}</button>${hint ? `<span id="hint-${i}" hidden>${hint}</span>` : ''}`;
+    const memo = esc(t.memo || '');
+    const cat = needsCat(t) ? `<select class="catpick" data-cat="${i}" aria-label="Category for ${esc(t.payee)}"><option value="">Choose a category</option>${CAT_NAMES.map(c => `<option value="${esc(c)}">${esc(fullCat(c))}</option>`).join('')}</select>` : esc(fullCat(t.cat));
     let h = `<tr class="${t.fresh ? 'fresh' : ''}${picked.has(t) ? ' picked' : ''}${i === cur ? ' cur' : ''}" data-row="${i}">
-      <td>${pick}</td><td>${day(iso(t.d), { day: 'numeric', month: 'short' })}</td><td>${esc(t.payee)}</td><td>${cat}</td><td class="hide-s">${memo}</td>
+      <td>${pick}</td><td>${numDate(t.d)}</td><td${titled(t.payee)}>${esc(t.payee)}</td><td${needsCat(t) ? '' : titled(fullCat(t.cat))}>${cat}</td><td class="hide-s"${titled(t.memo)}>${memo}</td>
       ${moneyCell(t.amt < 0 ? fmt(-t.amt) : '')}${moneyCell(t.amt > 0 ? fmt(t.amt) : '')}${moneyCell(fmt(bal), 'num hide-s')}<td>${st}</td></tr>`;
     /* A split's lines always show beneath it: category in the Payee column, its own note and amount, no running total. They act on the parent. */
-    if (t.splits) h += t.splits.map(s => `<tr class="split" data-row="${i}"><td></td><td></td><td>${esc(s[0])}</td><td></td><td class="hide-s">${esc(s[2] || '')}</td>${moneyCell(s[1] < 0 ? fmt(-s[1]) : '')}${moneyCell(s[1] > 0 ? fmt(s[1]) : '')}<td class="hide-s"></td><td></td></tr>`).join('');
+    if (t.splits) h += t.splits.map(s => `<tr class="split" data-row="${i}"><td></td><td></td><td${titled(fullCat(s[0]))}>${esc(fullCat(s[0]))}</td><td></td><td class="hide-s"${titled(s[2])}>${esc(s[2] || '')}</td>${moneyCell(s[1] < 0 ? fmt(-s[1]) : '')}${moneyCell(s[1] > 0 ? fmt(s[1]) : '')}<td class="hide-s"></td><td></td></tr>`).join('');
     return h;
   }).join('');
   const addRow = entry && entry.at < 0 ? entryHtml(entry) : '';
@@ -340,11 +446,13 @@ function render() {
       ${recPanel()}<section class="pane reg">${todoBanner()}${selBar()}<div class="scroll"><table class="${view.showRun ? '' : 'no-run'} ${view.showNote ? '' : 'no-note'}" style="${colStyle()}">
         <thead><tr><th><input type="checkbox" data-pick="all" ${allPicked ? 'checked' : ''} aria-label="Select all"></th><th>Date${grip('date')}</th><th>Payee${grip('payee')}</th><th>Category${grip('category')}</th><th class="hide-s">Note</th><th class="num">Out${grip('out')}</th><th class="num">In${grip('in')}</th><th class="num hide-s">Running total${grip('run')}</th><th></th></tr></thead>
         <tbody>${addRow}${body}</tbody></table></div>
-        <div class="keys"><span><span class="st u"></span>Entered, not at the bank yet</span><span><span class="st c">&#10003;</span>Cleared by the bank</span><span><span class="st r">${PADLOCK}</span>Reconciled</span><span>Bold rows came from the bank. Tick one, or edit it and save, to approve it; that clears it.</span></div>
-        <div class="keys"><span><kbd>&uarr;</kbd> <kbd>&darr;</kbd> move</span><span><kbd>Space</kbd> select</span><span><kbd>C</kbd> tick or untick</span><span><kbd>E</kbd> edit</span><span><kbd>N</kbd> new transaction, payees are remembered</span><span><kbd>R</kbd> reconcile</span><span><kbd>Ctrl</kbd> <kbd>Z</kbd> undo</span>
-          <span><kbd>/</kbd> search</span><span><kbd>Esc</kbd> cancel</span><span>Shift-click a box to select a range.</span><span>Click a row to select it; click it again to edit.</span></div></section></div></main>`;
+        <div class="keys"><span><span class="st u"></span>Entered, not at the bank yet</span><span><span class="st c">&#10003;</span>Cleared by the bank</span><span><span class="st r">${PADLOCK}</span>Reconciled</span><span>Bold rows came from the bank: tick or save one to approve it.</span></div>
+        <div class="keys tips">${tips(!!entry)}</div></section></div></main>`;
   $('.reg .scroll').scrollTop = entry && entry.at < 0 ? 0 : keep;
-  if (focusAfter) { const f = $(focusAfter); focusAfter = null; if (f) f.focus(); }
+  /* A box that is not drawn (a payment's or transfer's Category, which is words) falls back to Payee when a row opens. */
+  if (focusAfter) { const f = $(focusAfter) || (selectAfter ? $('#np') : null); focusAfter = null; if (f) { f.focus(); if (selectAfter && f.select) f.select(); } selectAfter = false; }
+  /* A list whose box was drawn again and not focused again closes. */
+  if (pop && !pop.el.isConnected) closePop();
   if (rec === 'enter') $('#sb').focus();
 }
 function afterChange() { if (rec === 'dig' && bank === clearedBal()) { lockAll(); toast('Everyday is reconciled'); } }
@@ -357,7 +465,10 @@ function toggle(i) {
   afterChange();
 }
 function approve(list) {
-  const todo = list.filter(t => t && t.fresh); if (!todo.length) return toast('Nothing here needs approving');
+  const fresh = list.filter(t => t && t.fresh); if (!fresh.length) return toast('Nothing here needs approving');
+  /* A row needs a category before it can be approved. */
+  const todo = fresh.filter(t => t.cat); if (!todo.length) return toast('Choose a category first. It cannot be approved without one.');
+  remember(todo.length === 1 ? 'approved ' + about(todo[0]) : `approved ${todo.length} transactions`);
   todo.forEach(t => { t.fresh = false; t.state = 'c'; });
   toast(todo.length === 1 ? 'Approved and cleared' : `Approved and cleared ${todo.length}`); afterChange();
 }
@@ -367,10 +478,10 @@ function pick(i, shift) {
   else picked.has(t) ? picked.delete(t) : picked.add(t);
   lastPick = i;
 }
-function bulk(what) {
-  const list = [...picked];
+function bulk(what, list = [...picked]) {
   if (what === 'none') picked.clear();
   else if (what === 'approve') approve(list);
+  else if (what === 'delete') askDelete(list);
   else if (what === 'clear' || what === 'unclear') {
     const nocat = what === 'clear' ? list.filter(t => t.state === 'u' && !t.cat).length : 0;
     const unlocked = list.filter(t => t.state !== 'r' && !(what === 'clear' && !t.cat)), skipped = list.length - unlocked.length - nocat;
@@ -378,6 +489,324 @@ function bulk(what) {
     toast(`${unlocked.length} marked ${what === 'clear' ? 'cleared' : 'not cleared'}${skipped ? `, ${skipped} reconciled left alone` : ''}${nocat ? `, ${nocat} still need a category` : ''}`); afterChange();
   } else toast('Not built in the mock-up');
 }
+
+/* ---------- The lists and the calendar (owner, 1 December 2026) ----------
+   Payee, Category and a split line's Category open the page's own list, never the browser's: compact rows, normal weight whatever
+   the row behind, section headings that cannot be chosen. Typing filters (case ignored, anywhere in the words); Up and Down move the
+   highlight; Enter, Tab after typing, or a click chooses; Escape closes the list and stays in the box. Date opens a calendar the same
+   way. The box keeps the focus throughout (aria-activedescendant), so typing always reaches it.
+   pop: null | { kind: 'payee' | 'cat' | 'line' | 'date', el: the box, q: what was typed since it opened (null: nothing yet),
+   hi: the highlighted option, opts: the options in order, act: the calendar's day under the keyboard, view: the calendar's month } */
+let pop = null;
+const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+const WEEK = [['Mo', 'Monday'], ['Tu', 'Tuesday'], ['We', 'Wednesday'], ['Th', 'Thursday'], ['Fr', 'Friday'], ['Sa', 'Saturday'], ['Su', 'Sunday']];
+const listKind = el => !el.matches || !el.matches('tr.editing input[type=text]') ? null : el.id === 'np' ? 'payee' : el.id === 'nc' ? 'cat' : el.id === 'nd' ? 'date'
+  : el.dataset.l !== undefined && el.dataset.f === 'cat' ? 'line' : null;
+const matches = (label, q) => q === null || label.toLowerCase().includes(q.trim().toLowerCase());
+/* Payee: payments and transfers, then payees. A typed name that matches no answer is offered last as a new payee, except words
+   that read like a payment or transfer, and on a stored transfer, which keeps an account as its payee. */
+function payeeSections(q) {
+  const opts = payeeOptions(), item = o => ({ label: o.label, text: o.label });
+  const secs = [{ head: 'Payments and transfers', items: opts.filter(o => o.to && matches(o.label, q)).map(item) },
+    { head: 'Payees', items: opts.filter(o => !o.to && matches(o.label, q)).map(item) }];
+  const typed = (q || '').trim();
+  if (typed && !findPayee(typed)) secs.push({ head: null, items: [/^(payment|transfer):/i.test(typed) ? { note: 'No account by that name' }
+    : entry.at >= 0 && TXNS[entry.at].transfer ? { note: 'A transfer keeps an account as its payee' }
+    : { label: typed, text: `Add "${typed}"`, add: true }] });
+  return secs;
+}
+/* Category: Suggested (every category used with this payee before, most used first), Income, then each group with its categories,
+   a category's line items indented beneath it, then Split where a split is allowed. Each shows what is Available in it this month.
+   In Suggested the row has no group heading over it, so it shows the category in full. A split line is offered categories only. */
+function catSections(line, q) {
+  const secs = [], opt = (name, text, indent) => ({ label: boxCat(name), text, avail: availOf(name), indent });
+  if (!line) {
+    const p = findPayee(entry.payee), sug = p && p.name && !transferOf(entry) ? suggestions(p.name) : [];
+    secs.push({ head: 'Suggested', items: sug.filter(n => matches(boxCat(n), q)).map(n => opt(n, boxCat(n))) });
+    secs.push({ head: 'Income', items: matches(UNALLOC, q) ? [opt(UNALLOC, UNALLOC)] : [] });
+  }
+  for (const g of GROUPS) {
+    const items = []; let parent = null;
+    for (const c of CAT_ROWS.filter(c => c.group === g.name && (!c.hidden || (!line && c.name === entry.own)) && matches(boxCat(c.name), q))) {
+      if (c.parent && c.parent !== parent) items.push({ sub: c.parent });
+      parent = c.parent || null;
+      items.push(opt(c.name, c.name + (c.hidden ? ' (hidden)' : ''), !!c.parent));
+    }
+    secs.push({ head: g.name, items });
+  }
+  if (!line && shapeOf(entry) !== 'transfer-cat' && matches('Split', q)) secs.push({ head: null, items: [{ label: 'Split', text: 'Split' }] });
+  return secs;
+}
+function popEl() {
+  let p = $('#pop'); if (p) return p;
+  p = document.createElement('div'); p.id = 'pop'; p.hidden = true; document.body.appendChild(p);
+  p.addEventListener('mousedown', ev => ev.preventDefault());   /* the box keeps the focus */
+  p.addEventListener('click', ev => {
+    if (!pop) return;
+    const o = ev.target.closest('[data-k]'), nav = ev.target.closest('[data-cal]'), d = ev.target.closest('[data-day]');
+    if (o) choose(pop.opts[+o.dataset.k]);
+    else if (nav) { pop.pointed = true; pop.act = shiftMonth(pop.act, +nav.dataset.cal); pop.view = new Date(pop.act.getFullYear(), pop.act.getMonth(), 1); drawPop(); }
+    else if (d) pickDay(iso(d.dataset.day));
+  });
+  return p;
+}
+function openPop(kind, el, q = null) {
+  pop = { kind, el, q, hi: -1, opts: [] };
+  if (kind === 'date') { pop.act = parseDate(el.value) || TODAY; pop.view = new Date(pop.act.getFullYear(), pop.act.getMonth(), 1); }
+  el.setAttribute('aria-expanded', 'true'); drawPop();
+}
+function closePop() {
+  if (!pop) return; const el = pop.el; pop = null;
+  const p = $('#pop'); if (p) { p.hidden = true; p.innerHTML = ''; }
+  el.setAttribute('aria-expanded', 'false'); el.removeAttribute('aria-activedescendant');
+}
+function drawPop() {
+  const p = popEl(), el = pop.el;
+  if (pop.kind === 'date') {
+    p.className = 'pop cal'; p.setAttribute('role', 'dialog'); p.setAttribute('aria-label', 'Choose a date'); p.innerHTML = calHtml(); p.hidden = false;
+    el.setAttribute('aria-activedescendant', 'cal-' + isoOf(pop.act)); return placePop();
+  }
+  const secs = pop.kind === 'payee' ? payeeSections(pop.q) : catSections(pop.kind === 'line', pop.q);
+  pop.opts = []; let h = '';
+  secs.forEach((s, n) => {
+    if (!s.items.length) return;
+    h += s.head ? `<div role="group" aria-labelledby="pop-h${n}"><div class="phead" id="pop-h${n}" role="presentation">${esc(s.head)}</div>`
+      : `<div role="presentation">${h ? '<div class="psep"></div>' : ''}`;
+    for (const it of s.items) {
+      if (it.sub) { h += `<div class="psub" role="presentation">${esc(it.sub)}</div>`; continue; }
+      if (it.note) { h += `<div class="pnote" role="presentation">${esc(it.note)}</div>`; continue; }
+      const k = pop.opts.push(it) - 1, av = it.avail;
+      h += `<div class="opt${it.indent ? ' in1' : ''}${it.add ? ' add' : ''}" role="option" id="pop-o${k}" data-k="${k}" aria-selected="false"><span>${esc(it.text)}</span>${av === undefined ? '' : `<span class="pav${av < 0 ? ' neg' : av === 0 ? ' zero' : ''}">${fmt(av)}</span>`}</div>`;
+    }
+    h += '</div>';
+  });
+  p.className = 'pop list'; p.setAttribute('role', 'listbox'); p.setAttribute('aria-label', pop.kind === 'payee' ? 'Payees' : 'Categories');
+  p.innerHTML = h || '<div class="pnote" role="presentation">Nothing matches</div>'; p.hidden = false;
+  placePop();
+  /* What was typed highlights an exact match, then one starting with it, then the first answer; otherwise the answer the box holds. */
+  setHi(pop.q !== null ? defaultHi(pop.opts, pop.q) : pop.opts.findIndex(o => lc(o.label) === lc(el.value)), true);
+}
+/* Once something is typed: an answer whose words (its label, or its own name as the row shows it) are exactly what was typed,
+   case ignored; then one starting with it; then the first. Add "…" is never an exact or starting match. */
+function defaultHi(opts, q) {
+  const t = lc(q), words = o => o.add ? [] : [lc(o.label), lc(o.text)];
+  let k = t ? opts.findIndex(o => words(o).includes(t)) : -1; if (k >= 0) return k;
+  k = t ? opts.findIndex(o => words(o).some(w => w.startsWith(t))) : -1; if (k >= 0) return k;
+  return opts.length ? 0 : -1;
+}
+function setHi(k, opening) {
+  const p = $('#pop'); pop.hi = k;
+  p.querySelectorAll('[aria-selected="true"]').forEach(o => o.setAttribute('aria-selected', 'false'));
+  const o = k >= 0 ? $('#pop-o' + k) : null;
+  if (!o) { pop.el.removeAttribute('aria-activedescendant'); return; }
+  o.setAttribute('aria-selected', 'true'); pop.el.setAttribute('aria-activedescendant', o.id);
+  /* In view, with its section heading when it is the first under one. */
+  const head = o.previousElementSibling && o.previousElementSibling.matches('.phead, .psub') ? o.previousElementSibling : null;
+  const top = (head || o).offsetTop, bottom = o.offsetTop + o.offsetHeight;
+  if (opening) p.scrollTop = Math.max(0, top - (p.clientHeight - o.offsetHeight) / 2);
+  else if (top < p.scrollTop) p.scrollTop = top;
+  else if (bottom > p.scrollTop + p.clientHeight) p.scrollTop = bottom - p.clientHeight;
+}
+/* Under the box, the box's width or wider; above it when there is more room there. */
+function placePop() {
+  if (!pop) return; const p = $('#pop'), r = pop.el.getBoundingClientRect();
+  const below = innerHeight - r.bottom - 12, above = r.top - 12;
+  if (pop.kind !== 'date') { p.style.width = Math.max(r.width, pop.kind === 'payee' ? 240 : 300) + 'px'; p.style.maxHeight = Math.min(320, Math.max(below, above)) + 'px'; }
+  else { p.style.width = ''; p.style.maxHeight = ''; }
+  const w = p.offsetWidth, h = p.offsetHeight;
+  p.style.left = Math.max(8, Math.min(r.left, innerWidth - w - 8)) + 'px';
+  p.style.top = (h <= below || below >= above ? r.bottom + 2 : r.top - 2 - h) + 'px';
+}
+function calHtml() {
+  const v = pop.view, y = v.getFullYear(), m = v.getMonth(), chosen = parseDate(pop.el.value);
+  const lead = (v.getDay() + 6) % 7, weeks = Math.ceil((lead + new Date(y, m + 1, 0).getDate()) / 7), start = addDays(v, -lead);
+  let body = '';
+  for (let w = 0; w < weeks; w++) {
+    body += '<tr>';
+    for (let k = 0; k < 7; k++) {
+      const d = addDays(start, w * 7 + k), id = isoOf(d), cls = [d.getMonth() !== m && 'out', sameDay(d, pop.act) && 'act'].filter(Boolean).join(' ');
+      body += `<td role="gridcell" id="cal-${id}" data-day="${id}"${cls ? ` class="${cls}"` : ''} aria-selected="${sameDay(d, chosen)}"${sameDay(d, TODAY) ? ' aria-current="date"' : ''}>${d.getDate()}</td>`;
+    }
+    body += '</tr>';
+  }
+  return `<div class="calhead"><button type="button" tabindex="-1" data-cal="-1" aria-label="Previous month">&lsaquo;</button><b id="cal-title">${MONTHS[m]} ${y}</b><button type="button" tabindex="-1" data-cal="1" aria-label="Next month">&rsaquo;</button></div>
+    <table role="grid" aria-labelledby="cal-title"><thead><tr>${WEEK.map(([s, l]) => `<th scope="col" abbr="${l}">${s}</th>`).join('')}</tr></thead><tbody>${body}</tbody></table>`;
+}
+function moveDay(d) { pop.act = d; pop.view = new Date(d.getFullYear(), d.getMonth(), 1); drawPop(); }
+/* Choosing a day writes it and moves on to Payee. */
+function pickDay(d) { const el = pop.el; entry.date = el.value = dmy(d); closePop(); const p = $('#np'); p.focus(); p.select(); }
+function stepDate(el, n) { const d = addDays(parseDate(el.value) || TODAY, n); entry.date = el.value = dmy(d); if (pop && pop.kind === 'date') { pop.pointed = false; moveDay(d); } }
+/* Enter in Date takes the calendar's day only when it reflects the box (empty, or its whole text reads as that day) or an
+   arrow, Page key or click moved it since the text was last edited. Text the box cannot read is refused in the row and
+   kept as typed; the focus stays in Date. */
+function dateEnter() {
+  const el = pop.el, d = parseDate(el.value);
+  if (pop.pointed || !el.value.trim() || (d && sameDay(d, pop.act))) return pickDay(pop.act);
+  if (d) return pickDay(d);
+  refuseDate();
+}
+function refuseDate() { entry.problem = DATE_HELP; focusAfter = '#nd'; render(); }
+function choose(o) { if (o) (pop.kind === 'payee' ? choosePayee : chooseCat)(o); }
+/* Choosing a payee fills Category with its top Suggested category (a loan payment: the loan's repayment category) unless the person
+   chose a category themselves, then moves to Category with its text selected and its list open on that suggestion. A payment whose
+   category is fixed (a card) or a transfer with none moves straight to Note. */
+function choosePayee(o) {
+  closePop(); entry.payee = o.label;
+  const to = transferOf(entry);
+  let fill = null;
+  if (!to) { const p = findPayee(entry.payee), s = p && p.name ? suggestions(p.name) : []; fill = s.length ? boxCat(s[0]) : ''; }
+  else if (to.effect) fill = loanDefault(entry) || '';
+  if (fill !== null && !entry.chosen) { entry.cat = fill; entry.sugCat = fill || null; entry.autoCat = to && fill ? fill : null; if (LEAF_CATS.includes(fill)) entry.lastCat = fill; }
+  const shape = shapeOf(entry);
+  if (shape === 'split' && !entry.lines.length) entry.lines = [blankLine(entry.lastCat), blankLine()];
+  focusAfter = shape === 'transfer' || shape === 'card-payment' ? '[data-e="memo"]' : '#nc'; selectAfter = true; render();
+}
+function chooseCat(o) {
+  const line = pop.kind === 'line' ? +pop.el.dataset.l : null; closePop();
+  if (line !== null) { entry.lines[line].cat = o.label; focusAfter = `[data-l="${line}"][data-f="memo"]`; selectAfter = true; return render(); }
+  /* Accepting the suggestion as it stands leaves it a suggestion; any other answer is the person's own choice. */
+  if (o.label !== entry.sugCat && o.label !== entry.autoCat) entry.chosen = true;
+  if (o.label !== entry.autoCat) entry.autoCat = null;
+  entry.cat = o.label; if (LEAF_CATS.includes(o.label)) entry.lastCat = o.label;
+  const split = isSplitText(o.label);
+  if (split && !entry.lines.length) entry.lines = [blankLine(entry.lastCat), blankLine()];
+  focusAfter = split ? '[data-l="0"][data-f="cat"]' : '[data-e="memo"]'; selectAfter = true; render();
+}
+/* Keys on a box whose list or calendar is open. true: handled. */
+function popKey(e) {
+  if (e.key === 'Escape') { e.preventDefault(); closePop(); return true; }
+  if (pop.kind === 'date') {
+    const step = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -7, ArrowDown: 7 }[e.key];
+    if (step) { pop.pointed = true; moveDay(addDays(pop.act, step)); }
+    else if (e.key === 'PageUp' || e.key === 'PageDown') { pop.pointed = true; moveDay(shiftMonth(pop.act, e.key === 'PageUp' ? -1 : 1)); }
+    else if (e.key === 'Enter' && !e.ctrlKey && !e.metaKey) dateEnter();
+    else { if (e.key === 'Tab') closePop(); return false; }
+    e.preventDefault(); return true;
+  }
+  if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+    e.preventDefault(); const n = pop.opts.length, down = e.key === 'ArrowDown';
+    if (n) setHi(pop.hi < 0 ? (down ? 0 : n - 1) : Math.max(0, Math.min(n - 1, pop.hi + (down ? 1 : -1))));
+    return true;
+  }
+  if (e.key === 'Enter' && !e.ctrlKey && !e.metaKey) { if (pop.hi >= 0) { e.preventDefault(); choose(pop.opts[pop.hi]); return true; } closePop(); return false; }
+  if (e.key === 'Tab') { if (!e.shiftKey && pop.q !== null && pop.hi >= 0) { e.preventDefault(); choose(pop.opts[pop.hi]); return true; } closePop(); return false; }
+  return false;
+}
+/* The edit row's boxes in order: Date, Payee, Category, Note, Out, In, then a split's lines. */
+const entryBoxes = () => [...document.querySelectorAll('.reg tr.editing input[type=text]')];
+function advance(from) { const b = entryBoxes(), to = b[b.indexOf(from) + 1]; if (to) { to.focus(); to.select(); } else $('[data-go="save"]').focus(); }
+/* Keys on the edit row. Enter or Tab moves on (Tab is the browser's own); Enter in Out or In saves, as does Enter in a split's last
+   box; Ctrl+Enter saves from anywhere. In Date, + and - step a day and Down opens the calendar. true: handled. */
+function entryKey(e) {
+  const t = e.target;
+  /* Ctrl+Enter with a list open takes its highlighted answer as Enter would, without moving on, then saves. */
+  if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
+    e.preventDefault();
+    if (pop && pop.kind !== 'date' && pop.hi >= 0) choose(pop.opts[pop.hi]);
+    closePop(); focusAfter = focusKey(t); saveEntry(); render(); return true;
+  }
+  if (!t.matches('input[type=text]')) return false;
+  if (t.id === 'nd' && (e.key === '+' || e.key === '-')) { if (!steps(t.value)) return true; e.preventDefault(); stepDate(t, e.key === '+' ? 1 : -1); return true; }
+  if (t.id === 'nd' && e.key === 'Enter' && !parseDate(t.value)) { e.preventDefault(); refuseDate(); return true; }
+  if (e.key === 'ArrowDown' && !pop && listKind(t)) { e.preventDefault(); openPop(listKind(t), t); return true; }
+  if (e.key !== 'Enter') return false;
+  e.preventDefault();
+  const b = entryBoxes(), amount = t.dataset.e === 'out' || t.dataset.e === 'inn';
+  if (shapeOf(entry) === 'split' ? t === b[b.length - 1] : amount) { focusAfter = focusKey(t); saveEntry(); render(); }
+  else advance(t);
+  return true;
+}
+/* A focused box opens its list or calendar; a box drawn again (the row changed shape while typing) keeps what was typed. */
+document.addEventListener('focusin', e => {
+  const el = e.target, kind = entry ? listKind(el) : null;
+  if (pop && pop.el === el) return;
+  const q = pop && kind === pop.kind && !pop.el.isConnected ? pop.q : null;
+  closePop();
+  if (kind) openPop(kind, el, q);
+});
+document.addEventListener('focusout', () => setTimeout(() => { if (pop && document.activeElement !== pop.el) closePop(); }));
+
+/* ---------- The row menu (owner, 1 December 2026) ----------
+   Right-click a row, or press the Menu key or Shift+F10 on the current row. On one of several ticked rows it acts on all of them and
+   says so; otherwise on that row alone, which becomes the current row. Arrow keys move, Enter chooses, a shortcut letter chooses,
+   Escape closes; a click outside or a scroll closes it. ctx: null | { list: transactions, x, y, back: where the focus was } */
+let ctx = null, ctxByKey = 0;
+const LOCKED = 'Reconciled. Unlock it first.';
+/* The one rule for the menu and the A, C and Delete keys: the ticked rows when the row is one of them, otherwise the row alone. */
+const targetsFor = i => picked.has(TXNS[i]) ? [...picked] : [TXNS[i]];
+function ctxItems() {
+  const ts = ctx.list, one = ts.length === 1, open = ts.filter(t => t.state !== 'r'), items = [];
+  items.push({ go: 'edit', label: 'Edit', key: 'E', off: one ? '' : 'Edit one transaction at a time' });
+  if (ts.some(t => t.fresh)) items.push({ go: 'approve', label: 'Approve', key: 'A', off: ts.some(t => t.fresh && t.cat) ? '' : 'Choose a category first' });
+  const toClear = open.some(t => t.state === 'u'), toUnclear = open.some(t => t.state === 'c');
+  /* C does what the register's C key does for these rows: cleared while any is left to clear, else not cleared. */
+  if (toClear) items.push({ go: 'clear', label: 'Mark cleared', key: 'C' });
+  if (toUnclear || !toClear) items.push({ go: 'unclear', label: 'Mark not cleared', key: toClear ? '' : 'C', off: toUnclear ? '' : LOCKED });
+  items.push({ go: 'dup', label: 'Duplicate', key: 'D', off: one ? '' : 'Duplicate one transaction at a time' });
+  items.push({ sep: true });
+  items.push({ go: 'delete', label: 'Delete', key: 'Delete', off: open.length ? '' : LOCKED });
+  return items;
+}
+function drawCtx() {
+  let m = $('#ctx');
+  if (!m) {
+    m = document.createElement('div'); m.id = 'ctx'; m.className = 'ctx'; m.setAttribute('role', 'menu'); m.hidden = true; document.body.appendChild(m);
+    m.addEventListener('click', ev => { const b = ev.target.closest('[data-ctx]'); if (b) ctxGo(b); });
+    m.addEventListener('contextmenu', ev => ev.preventDefault());
+  }
+  if (!ctx) { m.hidden = true; m.innerHTML = ''; return; }
+  const many = ctx.list.length > 1;
+  m.setAttribute('aria-label', many ? `Actions for ${ctx.list.length} selected transactions` : `Actions for ${about(ctx.list[0])}`);
+  m.innerHTML = (many ? `<div class="ctxhead" role="presentation">${ctx.list.length} selected</div>` : '') + ctxItems().map(it => it.sep ? '<div class="ctxsep" role="separator"></div>'
+    : `<button type="button" role="menuitem" tabindex="-1" data-ctx="${it.go}"${it.key ? ` aria-keyshortcuts="${it.key}"` : ''}${it.off ? ` aria-disabled="true" title="${esc(it.off)}"` : ''}><span>${it.label}</span>${it.key ? `<span class="ctxkey" aria-hidden="true">${it.key}</span>` : ''}</button>`).join('');
+  m.hidden = false;
+  const w = m.offsetWidth, h = m.offsetHeight;
+  m.style.left = Math.max(8, Math.min(ctx.x, innerWidth - w - 8)) + 'px';
+  m.style.top = Math.max(8, ctx.y + h > innerHeight - 8 ? ctx.y - h : ctx.y) + 'px';
+  (m.querySelector('[role=menuitem]:not([aria-disabled])') || m.querySelector('[role=menuitem]')).focus();
+}
+/* top: where the list was scrolled at opening. Drawing the page again puts the list back there, which fires a scroll that is not a move. */
+function openCtx(i, x, y) { closePop(); ctx = { list: targetsFor(i), x, y, back: document.activeElement, top: $('.reg .scroll').scrollTop }; drawCtx(); }
+function closeCtx(refocus) { if (!ctx) return; const back = ctx.back; ctx = null; drawCtx(); if (refocus && back && back.isConnected) back.focus(); }
+function ctxGo(b) {
+  if (b.getAttribute('aria-disabled')) return toast(b.title);
+  const go = b.dataset.ctx, list = ctx.list, i = TXNS.indexOf(list[0]); closeCtx(false);
+  if (go === 'edit') openEdit(i);
+  else if (go === 'approve') approve(list);
+  else if (go === 'clear' || go === 'unclear') { if (list.length === 1) toggle(i); else bulk(go, list); }
+  else if (go === 'dup') duplicate(i);
+  else if (go === 'delete') askDelete(list);
+  render();
+}
+function ctxKey(e) {
+  const items = [...$('#ctx').querySelectorAll('[role=menuitem]')], at = items.indexOf(document.activeElement), n = items.length;
+  if (e.key === 'ArrowDown' || e.key === 'ArrowUp') items[at < 0 ? 0 : (at + (e.key === 'ArrowDown' ? 1 : n - 1)) % n].focus();
+  else if (e.key === 'Home' || e.key === 'End') items[e.key === 'Home' ? 0 : n - 1].focus();
+  else if (e.key === 'Enter' || e.key === ' ') { if (at >= 0) ctxGo(items[at]); }
+  else if (e.key === 'Escape' || e.key === 'Tab') closeCtx(true);
+  else { const b = items.find(x => x.getAttribute('aria-keyshortcuts') === (e.key.length === 1 ? e.key.toUpperCase() : e.key)); if (b) ctxGo(b); else if (e.key === 'Shift') return; }
+  e.preventDefault();
+}
+/* Duplicate opens a new row filled in from this one and dated today, on its Date with the calendar open. Nothing is saved until Save. */
+function duplicate(i) { if (entry || !TXNS[i]) return; entry = { ...editEntry(i), at: -1, date: numDate(TODAY_ISO) }; focusAfter = '#nd'; selectAfter = true; }
+document.addEventListener('contextmenu', e => {
+  if (e.target.closest('#ctx') || Date.now() - ctxByKey < 800) return e.preventDefault();   /* the Menu key or Shift+F10 opened it already */
+  const r = e.target.closest('.reg tbody tr[data-row]');
+  if (!r || entry || delAsk || e.target.closest('input[type=text], select')) return;   /* anywhere else: the browser's own menu */
+  e.preventDefault();
+  const i = +r.dataset.row;
+  if (!(picked.has(TXNS[i]) && picked.size > 1)) { cur = i; render(); }
+  openCtx(i, e.clientX, e.clientY);
+});
+document.addEventListener('mousedown', e => { if (ctx && !e.target.closest('#ctx')) closeCtx(false); }, true);
+document.addEventListener('scroll', e => {
+  const t = e.target, list = t.matches && t.matches('.reg .scroll');
+  if (ctx && !(t.closest && t.closest('#ctx')) && !(list && t.scrollTop === ctx.top)) closeCtx(false);
+  if (pop && t !== $('#pop')) placePop();
+}, true);
+addEventListener('resize', () => { closeCtx(false); placePop(); });
+addEventListener('blur', () => closeCtx(false));
+
 /* Dragging a column handle: pointer capture, no text selection, widths live, stored on release. A double click sets the column back. */
 document.addEventListener('pointerdown', e => { const g = e.target.closest('[data-grip]'); if (!g || e.button > 0) return;
   e.preventDefault(); g.setPointerCapture(e.pointerId); colDrag = { id: g.dataset.grip, x: e.clientX, w: colNow(g.dataset.grip) }; });
@@ -385,10 +814,12 @@ document.addEventListener('pointermove', e => { if (colDrag) colSet(colDrag.id, 
 document.addEventListener('pointerup', () => { if (!colDrag) return; colDrag = null; saveCols(); render(); });
 document.addEventListener('dblclick', e => { const g = e.target.closest('[data-grip]'); if (!g) return; delete colW[g.dataset.grip]; saveCols(); render(); });
 document.addEventListener('click', e => {
-  if (e.target.closest('[data-grip]')) return;
+  if (e.target.closest('[data-grip], #pop, #ctx')) return;
   if (viewOpen && !e.target.closest('.anchor')) { viewOpen = false; render(); return; }
   const s = e.target.closest('[data-st]'), r = e.target.closest('[data-row]'), a = e.target.closest('[data-act]'), g = e.target.closest('[data-go]');
   const p = e.target.closest('[data-pick]'), ap = e.target.closest('[data-approve]'), bk = e.target.closest('[data-bulk]'), rm = e.target.closest('[data-remove]');
+  const dl = e.target.closest('[data-del]');
+  if (dl) { if (dl.dataset.del === 'yes') doDelete(); else delAsk = null; return render(); }
   if (rm) {
     /* The focus goes to the line that takes its place, or Add line after the last. */
     const k = +rm.dataset.remove; entry.lines.splice(k, 1);
@@ -401,11 +832,10 @@ document.addEventListener('click', e => {
     else if (go === 'todo') onlyTodo = !onlyTodo;
     else if (go === 'view') viewOpen = !viewOpen;
     else if (go === 'resetcols') { for (const id of Object.keys(colW)) delete colW[id]; saveCols(); }
-    else if (go === 'add') { entry = newEntry(); focusAfter = '#np'; }
+    else if (go === 'add') { if (!entry) { entry = newEntry(); focusAfter = '#np'; } }
     else if (go === 'addline') { entry.lines.push(blankLine()); focusAfter = `[data-l="${entry.lines.length - 1}"][data-f="cat"]`; }
     else if (go === 'save') { focusAfter = '[data-go="save"]'; saveEntry(); }
     else if (go === 'cancel') entry = null;
-    else if (go === 'delete') { remember('deleted ' + about(TXNS[entry.at])); TXNS.splice(entry.at, 1); entry = null; toast('Deleted'); }
     else if (go === 'undo') restore(undoStack, redoStack, 'Undo');
     else if (go === 'redo') restore(redoStack, undoStack, 'Redo');
     else if (go.startsWith('range:')) view.range = go.slice(6);
@@ -420,9 +850,9 @@ document.addEventListener('click', e => {
   if (a) return toast('Not built in the mock-up');
   if (p && p.dataset.pick === 'all') { const vis = rows(); const all = vis.every(x => picked.has(x.t)); vis.forEach(x => all ? picked.delete(x.t) : picked.add(x.t)); return render(); }
   if (e.target.closest('select,[data-view]')) return;
-  /* Click a row to make it the current row; click the current row again to edit it (owner, 1 December 2026).
-     Its box, tick and category chooser never count as either click. A double click is those two clicks. */
-  if (r) { const i = +r.dataset.row; if (!p && !ap && !s && i === cur && !entry) openEdit(i); else cur = i; }
+  /* Click a row to make it the current row; click the current row again to edit it, with the box under the clicked cell ready
+     to type in (owner, 1 December 2026). Its box, tick and category chooser never count as either click. A double click is those two clicks. */
+  if (r) { const i = +r.dataset.row, td = e.target.closest('td'); if (!p && !ap && !s && i === cur && !entry) openEdit(i, td ? BOX_AT[td.cellIndex] : null); else cur = i; }
   if (p) pick(+p.dataset.pick, e.shiftKey);
   else if (ap) approve([TXNS[+ap.dataset.approve]]);
   else if (s) toggle(+s.dataset.st);
@@ -431,21 +861,29 @@ document.addEventListener('click', e => {
 document.addEventListener('change', e => { const v = e.target.closest('[data-view]'); if (!v) return;
   const k = v.dataset.view; if (v.type === 'checkbox') view[k] = v.checked; else if (v.value) { view[k] = v.value; view.range = 'custom'; if (view.from > view.to) view[k === 'from' ? 'to' : 'from'] = v.value; }
   render(); });
-document.addEventListener('change', e => { const c = e.target.closest('[data-cat]'); if (c && c.value) { const t = TXNS[+c.dataset.cat]; remember(`gave ${about(t)} a category`); t.cat = c.value; toast(t.payee + ' is now ' + c.value); render(); } });
+document.addEventListener('change', e => { const c = e.target.closest('[data-cat]'); if (c && c.value) { const t = TXNS[+c.dataset.cat]; remember(`gave ${about(t)} a category`); t.cat = c.value; toast(t.payee + ' is now ' + fullCat(c.value)); render(); } });
 /* Typing in the add or edit row. The page is drawn again only when the row changes shape (split, a transfer with or without a category). */
 document.addEventListener('input', e => {
   if (!entry) return;
+  if (pop && e.target === pop.el && pop.kind !== 'date') { pop.q = e.target.value; drawPop(); }
   const f = e.target.dataset.e, k = e.target.dataset.l;
   if (k !== undefined) entry.lines[+k][e.target.dataset.f] = e.target.value;
+  else if (f === 'date') {
+    /* + or - that reached the box as text (an on-screen keyboard sends no key) steps the day, as the keys do. */
+    if (e.inputType === 'insertText' && (e.data === '+' || e.data === '-')) {
+      const el = e.target, at = el.selectionStart - 1, without = el.value.slice(0, at) + el.value.slice(at + 1);
+      if (steps(without)) { el.value = without; return stepDate(el, e.data === '+' ? 1 : -1); }
+    }
+    entry.date = e.target.value; const d = parseDate(entry.date);
+    if (pop && pop.kind === 'date') { pop.pointed = false; if (d) moveDay(d); else if (!entry.date.trim()) moveDay(TODAY); }
+  }
   else if (f) {
     const was = shapeOf(entry);
     entry[f] = e.target.value;
-    if (f === 'cat' && LEAF_CATS.includes(entry.cat)) entry.lastCat = entry.cat;
-    /* A remembered payee fills in its category, but never on a split and never for a transfer. */
-    if (f === 'cat') entry.autoCat = null;
-    if (f === 'payee') { const p = findPayee(entry.payee), c = p && p.name ? payees().get(p.name) : ''; if (c && !entry.cat.trim()) { entry.cat = c; if (LEAF_CATS.includes(c)) entry.lastCat = c; focusAfter = '#na'; return render(); } }
-    /* A loan payment fills in the loan's category while the box is empty or still holds what was filled in, and follows the direction until changed. */
-    const auto = f === 'payee' || f === 'out' || f === 'inn' ? loanDefault(entry) : null;
+    /* Typing in Category is the person's own choice: no suggestion replaces it. */
+    if (f === 'cat') { entry.chosen = true; entry.autoCat = null; entry.sugCat = null; if (LEAF_CATS.includes(entry.cat)) entry.lastCat = entry.cat; }
+    /* A loan payment's category follows the direction (a redraw is Unallocated) while it still holds what was filled in. */
+    const auto = f === 'out' || f === 'inn' ? loanDefault(entry) : null;
     if (auto && auto !== entry.cat && (!entry.cat.trim() || entry.cat === entry.autoCat)) { entry.cat = auto; entry.autoCat = auto; focusAfter = focusKey(e.target); return render(); }
     if (shapeOf(entry) !== was) {
       /* Becoming a split opens two lines, the first with the row's category; lines hidden by a change back come back. */
@@ -457,6 +895,7 @@ document.addEventListener('input', e => {
 });
 document.addEventListener('input', e => { if (e.target.id === 'q') { query = e.target.value; render(); const q = $('#q'); q.focus(); q.setSelectionRange(query.length, query.length); } });
 document.addEventListener('keydown', e => {
+  if (ctx) return ctxKey(e);
   /* A column handle takes Left and Right (8 px, 32 with Shift) and Home (its floor); no key on it reaches the register's shortcuts. */
   const g = e.target.closest('[data-grip]');
   if (g && e.key !== 'Tab') {
@@ -464,12 +903,18 @@ document.addEventListener('keydown', e => {
     if (step !== undefined || e.key === 'Home') { e.preventDefault(); colSet(id, e.key === 'Home' ? 0 : colNow(id) + step * (e.shiftKey ? 4 : 1)); saveCols(); focusAfter = `[data-grip="${id}"]`; render(); }
     return;
   }
+  if (pop && e.target === pop.el && popKey(e)) return;
+  if (entry && e.target.closest('tr.editing') && entryKey(e)) return;
   const typing = e.target.matches('input[type=text],input[type=search],input[type=month],#sb,select');
+  if (delAsk) {
+    if (e.key === 'Escape') { delAsk = null; render(); }
+    else if (e.key === 'Enter' && !e.target.matches('button')) { e.preventDefault(); doDelete(); render(); }
+    return;
+  }
   if (e.key === 'Escape' && viewOpen) { viewOpen = false; render(); return; }
   if (e.key === 'Escape') { entry = null; query = ''; picked.clear(); render(); return; }
-  /* Enter or Space on a button presses it (Add line, Remove); they never save. */
+  /* Enter or Space on a button presses it (Add line, Remove, Save); they never save by themselves. */
   if (e.target.matches('button') && (e.key === 'Enter' || e.key === ' ')) return;
-  if (entry && e.key === 'Enter') { e.preventDefault(); focusAfter = focusKey(e.target); saveEntry(); render(); return; }
   if (entry) return;
   if (e.key === 'Enter' && e.target.id === 'sb') { compare(); render(); return; }
   if (typing) return;
@@ -478,14 +923,23 @@ document.addEventListener('keydown', e => {
     if (z === 'z' && !e.shiftKey) restore(undoStack, redoStack, 'Undo'); else if (z === 'y' || (z === 'z' && e.shiftKey)) restore(redoStack, undoStack, 'Redo'); else return;
     e.preventDefault(); return render();
   }
+  /* The Menu key or Shift+F10 opens the row menu on the current row, under its date. */
+  if (e.key === 'ContextMenu' || (e.key === 'F10' && e.shiftKey)) {
+    const r = $(`.reg tbody tr[data-row="${cur}"]:not(.split)`); if (!r) return;
+    e.preventDefault(); ctxByKey = Date.now(); const b = r.getBoundingClientRect(); openCtx(cur, b.left + 48, b.bottom); return;
+  }
   const ids = rows().map(r => r.i), at = ids.indexOf(cur), k = e.key.toLowerCase();
   if (e.key === 'ArrowDown') cur = ids[Math.min(ids.length - 1, at + 1)];
   else if (e.key === 'ArrowUp') cur = ids[Math.max(0, at - 1)];
   else if (e.key === ' ') pick(cur, e.shiftKey);
-  else if (k === 'a') approve(picked.size ? [...picked] : [TXNS[cur]]);
-  else if (k === 'c') toggle(cur);
+  /* A, C, D and Delete act on rows, never with Shift. */
+  else if (e.shiftKey && (k === 'a' || k === 'c' || k === 'd' || e.key === 'Delete')) return;
+  else if (k === 'a') approve(targetsFor(cur));
+  else if (k === 'c') { const ts = targetsFor(cur); if (ts.length === 1) toggle(cur); else bulk(ts.some(t => t.state === 'u') ? 'clear' : 'unclear', ts); }
+  else if (k === 'd') duplicate(cur);
+  else if (e.key === 'Delete') askDelete(targetsFor(cur));
   else if (k === 'n') { entry = newEntry(); focusAfter = '#np'; }
-  else if (k === 'e' || e.key === 'Enter') openEdit(cur);
+  else if (k === 'e' || e.key === 'Enter') openEdit(cur);   /* from the keyboard: Payee, its text selected */
   else if (k === 'r') rec = rec || 'ask';
   else if (e.key === '/') { e.preventDefault(); $('#q').focus(); return; }
   else return;

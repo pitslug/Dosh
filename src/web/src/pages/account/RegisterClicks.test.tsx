@@ -206,9 +206,10 @@ describe('the Edit control on each row', () => {
 });
 
 describe('the keys legend', () => {
-  it('says how the mouse selects and edits, and keeps E for edit', async () => {
+  it('keeps E for edit and names the row menu', async () => {
     open();
-    expect(await screen.findByText('Click a row to select it; click it again to edit.')).toBeTruthy();
+    expect(await screen.findByText(/edit$/, { selector: '.keys span' })).toBeTruthy();
     expect(screen.getByText(/edit$/, { selector: '.keys span' }).textContent).toContain('E');
+    expect(screen.getByText('Right-click menu', { selector: '.keys span' })).toBeTruthy();
   });
 });

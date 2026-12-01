@@ -35,6 +35,11 @@ export function shortDate(d: Date | IsoDate): string {
   const x = asDate(d);
   return `${x.getDate()} ${MONTH_SHORT[x.getMonth()]}`;
 }
+/** "30/11/2026": the register's dates, the shape its date box shows (en-AU), so a row keeps it on entering edit. */
+export function numericDate(d: Date | IsoDate): string {
+  const x = asDate(d);
+  return `${String(x.getDate()).padStart(2, '0')}/${String(x.getMonth() + 1).padStart(2, '0')}/${x.getFullYear()}`;
+}
 /** "19 January" */
 export function dayMonth(d: Date | IsoDate): string {
   const x = asDate(d);
@@ -133,3 +138,67 @@ export function rangeDates(range: DateRange, today: Date, custom: { from: IsoMon
     case 'all': return {};
   }
 }
+
+// ---------- the register's Date box ----------
+
+/** The dates the server accepts (`DateBounds`): 1900-01-01 to 2999-12-31. */
+export const FIRST_DATE: IsoDate = '1900-01-01';
+export const LAST_DATE: IsoDate = '2999-12-31';
+/** What the register says when the Date box holds something it cannot read. */
+export const DATE_ENTRY_HELP = 'Enter the date as dd/mm/yyyy, for example 28/11/2026.';
+
+/** The day if it is a real one (no 31 November, 29 February only in a leap year) within the server's bounds, else null. */
+function realDay(y: number, m: number, d: number): IsoDate | null {
+  const x = new Date(y, m - 1, d);
+  x.setFullYear(y);
+  if (x.getFullYear() !== y || x.getMonth() !== m - 1 || x.getDate() !== d) return null;
+  const iso = `${String(y).padStart(4, '0')}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+  return iso >= FIRST_DATE && iso <= LAST_DATE ? iso : null;
+}
+
+/**
+ * A date typed in the register's Date box (owner, 1 December 2026; mockups/register.html): dd/mm/yyyy (d/m/yyyy too),
+ * or dd/mm for a day in today's year, with /, - or . between the parts (the same one throughout); also yyyy-mm-dd, as
+ * the server writes it. A two-digit year is refused, not guessed. Null for anything else, a day the month does not have,
+ * or a date outside the server's bounds. Only for the Date box: no budget figure is worked out here.
+ */
+export function parseDateEntry(text: string, today: Date): IsoDate | null {
+  const t = text.trim();
+  const iso = /^(\d{4})-(\d{2})-(\d{2})$/.exec(t);
+  if (iso) return realDay(Number(iso[1]), Number(iso[2]), Number(iso[3]));
+  const dmy = /^(\d{1,2})([/.-])(\d{1,2})(?:\2(\d{4}))?$/.exec(t);
+  if (!dmy) return null;
+  return realDay(dmy[4] ? Number(dmy[4]) : today.getFullYear(), Number(dmy[3]), Number(dmy[1]));
+}
+
+/**
+ * Whether the Date box holds a whole date, its year included, that it can read: only then do + and - step it. Anything
+ * shorter ("28", "28-", "28-11") is still being typed, so + and - go in as characters.
+ */
+export function isCompleteDateEntry(text: string, today: Date): boolean {
+  return parseDateEntry(text, today) !== null && /\d{4}/.test(text);
+}
+
+/** A day n days on (or back), kept within the server's bounds: the Date box's + and -, and its calendar's arrows. */
+export function stepDay(iso: IsoDate, n: number): IsoDate {
+  const out = toIso(addDays(parseIso(iso), n));
+  return out < FIRST_DATE ? FIRST_DATE : out > LAST_DATE ? LAST_DATE : out;
+}
+
+/** A month on (or back), keeping the day where the month has it: 31 January and a month on is 28 February. */
+export function shiftMonthKeepingDay(d: Date, n: number): Date {
+  const last = new Date(d.getFullYear(), d.getMonth() + n + 1, 0).getDate();
+  return new Date(d.getFullYear(), d.getMonth() + n, Math.min(d.getDate(), last));
+}
+
+/** The calendar's weeks for the month holding `month`, each Monday to Sunday, with the days of the months either side. */
+export function calendarWeeks(month: Date): Date[][] {
+  const first = new Date(month.getFullYear(), month.getMonth(), 1);
+  const lead = (first.getDay() + 6) % 7;
+  const days = new Date(month.getFullYear(), month.getMonth() + 1, 0).getDate();
+  const start = addDays(first, -lead);
+  return Array.from({ length: Math.ceil((lead + days) / 7) }, (_, w) => Array.from({ length: 7 }, (_, k) => addDays(start, w * 7 + k)));
+}
+
+/** "December 2026": the calendar's heading. */
+export const monthYear = (d: Date): string => `${MONTH_LONG[d.getMonth()]} ${d.getFullYear()}`;

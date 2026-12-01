@@ -79,6 +79,10 @@ Open items found during the build that were not fixed in the slice that found th
 - After a payment category is hidden, an allocation, an undo, or an edit on its closed account can still put money into it, out of sight; the money check runs only at hide time. `src/Api/Budget/BudgetService.cs`, `src/Api/Undo`, `src/Api/Transactions`.
 - **owner** Instead of guarding at hide time, the budget page could show any hidden category whose row in the viewed month is not zero. That would cover the item above, let the guard go, and remove the upgrade caveat. `src/web/src/budget/logic.ts` (`visibleGroups`).
 
+- The register's unlock prompt never wraps: `.reg td:nth-child(2) { white-space: nowrap; }` (the Date column rule) also reaches the prompt's spanning cell, so at 1000 px its words and buttons run past the cell (measured 1087 px of content in 920). Before this change too. `mockups/assets/dosh.css`.
+- A click on a split's line opens the parent with Payee focused, whatever the column; focusing the matching line's own box in the edit row would be closer to "where you click". `src/web/src/register/logic.ts` (`fieldAtColumn`).
+- The register's "Last reconciled 30 Nov" in the account header is not a transaction's date and keeps its short form; say if it should carry the year too. `src/web/src/pages/account/AccountHeader.tsx`.
+
 ## Undo and redo (4.14), left after review
 - A bulk delete of one row is labelled "deleted 1"; it could name the row.
 - `IsUndone` cannot see an undo and a redo that both finish inside another undo of the same allocation step; Postgres's serialisable transaction catches that, sqlite cannot interleave it.
@@ -90,6 +94,15 @@ Open items found during the build that were not fixed in the slice that found th
 - Show the running version at the bottom of the side panel. The build already carries its version for the start-up log line.
 - An in-app "update available" notice for admins. Build just before the image goes public: a private image cannot be checked without a stored token. No update button inside the app: replacing its own container would need Docker access.
 - A bulk action still runs payee memory one row at a time; setting a category on thousands of rows is slow. `src/Api/Transactions/TransactionWriter.cs`.
+
+## Register entry (owner, 1 December 2026), left after the build
+- After the Delete question closes, focus lands on the current row's keyboard-only Edit control, so Space there opens the row for editing instead of ticking it.
+- An empty Date box takes today on Enter while the calendar is open and is refused while it is closed; pick one.
+- Ctrl+Z and Ctrl+Y still act while the Delete question is open (their own listener); harmless, the server refuses a delete of a row that is gone.
+- The Payee list knows no saved payee until the first payee search answers, which happens once, just after the row opens (later keystrokes keep the payees already known). Only Enter pressed within those first milliseconds, before that first answer, meets `Add "…"` for a name a saved payee has, and fills no category; it is not a race on every keystroke. Locally the first answer takes a few milliseconds; on a slow link the window is the link's round trip.
+- The row menu has no touch gesture at phone width (no long press); there Delete and Duplicate are reached through the selection bar and the D key only.
+- Approve in the row menu is offered on any waiting row and the server says when one still needs a category; the mock-up greyed it out. Decide which.
+- The keys line no longer says how the mouse selects and edits ("Click a row to select it; click it again to edit."), following the mock-up.
 
 ## Ideas from the owner (1 December 2026)
 - **Hidden categories, kept out of the way.** For something no longer needed (a cancelled subscription) that cannot be deleted because transactions use it. A category can already be hidden in Budget settings and keeps its transactions; what is wanted is a "Hidden" group that collects them and sits at the bottom of the budget page, collapsed by default, so they can be found and brought back. Decide what a hidden category with money still in it shows. The owner wants hiding offered as a button in the category's editing panel (1 December 2026): clicking a category's name opens a small panel with the name to edit and Hide, Delete, Cancel and OK; hidden categories then collect in the Hidden group at the bottom of the budget page. Dosh's own buttons and wording. Needs a mock-up.

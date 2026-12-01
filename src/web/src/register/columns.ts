@@ -5,11 +5,11 @@ export type ColumnId = 'date' | 'payee' | 'category' | 'out' | 'in' | 'run';
 
 /**
  * The columns with a handle, by their place in the header (`nth`). Note (the fifth) has none: it takes whatever the
- * others leave. `floor` is the narrowest a column may be, so the edit row always fits (the date box needs 122 px of
- * a 132 px cell); `fallback` is its usual width, used before it has been measured on screen.
+ * others leave. `floor` is the narrowest a column may be, so the edit row always fits (the Date box shows dd/mm/yyyy in
+ * 96 px, as the mock-up has it); `fallback` is its usual width, used before it has been measured on screen.
  */
 export const RESIZABLE: readonly { id: ColumnId; nth: number; label: string; floor: number; fallback: number; usual?: number }[] = [
-  { id: 'date', nth: 2, label: 'Date', floor: 132, fallback: 132, usual: 132 },
+  { id: 'date', nth: 2, label: 'Date', floor: 96, fallback: 100, usual: 100 },
   { id: 'payee', nth: 3, label: 'Payee', floor: 80, fallback: 240 },
   { id: 'category', nth: 4, label: 'Category', floor: 80, fallback: 170 },
   { id: 'out', nth: 6, label: 'Out', floor: 80, fallback: 112, usual: 112 },

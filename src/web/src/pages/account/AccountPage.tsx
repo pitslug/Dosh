@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent as ReactMouseEvent, type ReactNode } from 'react';
 import { Navigate, useParams, useSearchParams } from 'react-router-dom';
 import { useQueries } from '@tanstack/react-query';
 import { api } from '../../api';
@@ -10,7 +10,8 @@ import { registerUndoPage } from '../../register/undo';
 import { useUndoControls } from '../../shell/useUndoControls';
 import { entryOptions } from '../../register/entry';
 import { columnStyle } from '../../register/columns';
-import { isTodo, matchesSearch, rangeBetween } from '../../register/logic';
+import { categoryNames } from '../../register/lists';
+import { isTodo, matchesSearch, payeeText, rangeBetween, type EntryField } from '../../register/logic';
 import { keys, useAccounts, useCategories, useRegister } from '../../queries';
 import { accountPath } from '../../budgets/paths';
 import { useBudgetId } from '../../budgets/scope';
@@ -21,7 +22,8 @@ import { EntryRow } from './EntryRow';
 import { categoryOptions } from './categoryOptions';
 import { ReconcilePanel, type ReconcileStep } from './ReconcilePanel';
 import { KeysLegend, TransactionRow, UnlockRow } from './RegisterRows';
-import { SelectionBar } from './SelectionBar';
+import { RowMenu, type MenuAction } from './RowMenu';
+import { DeleteBar, SelectionBar } from './SelectionBar';
 import { TrackingAccount } from './TrackingAccount';
 import { useRegisterActions } from './useRegisterActions';
 import { useRegisterView } from './useRegisterView';
@@ -89,20 +91,31 @@ function Register({ account, accounts }: { account: Account; accounts: Account[]
   const [onlyTodo, setOnlyTodo] = useState(params.get('todo') === '1');
   const [adding, setAdding] = useState(false);
   const [editing, setEditing] = useState<string | null>(null);
+  // The box the edit row opens with ready to type in: the clicked cell's, or Payee (null) from the keyboard or the Edit control.
+  const [editField, setEditField] = useState<EntryField | null>(null);
   const [unlocking, setUnlocking] = useState<string | null>(null);
   const [filterOpen, setFilterOpen] = useState(false);
   const [rec, setRec] = useState<ReconcileStep | null>(null);
   const [cur, setCur] = useState<string | null>(null);
   const [picked, setPicked] = useState<Set<string>>(new Set());
   const [lastPick, setLastPick] = useState<string | null>(null);
+  // The row menu (owner, 1 December 2026): the rows it acts on, where it opened, and where the focus was.
+  const [menu, setMenu] = useState<{ list: Transaction[]; x: number; y: number; back: HTMLElement | null } | null>(null);
+  // Delete's one question, in the bar above the list: the rows to delete and how many reconciled ones were left alone.
+  const [deleting, setDeleting] = useState<{ list: Transaction[]; skipped: number } | null>(null);
+  // The row Duplicate copies into the add row, while it is open.
+  const [template, setTemplate] = useState<Transaction | null>(null);
   const searchRef = useRef<HTMLInputElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
 
   const categories = useMemo(() => categoryOptions(categoryGroups), [categoryGroups]);
   const options = useMemo(() => entryOptions(categories), [categories]);
+  // Every category's full name, hidden ones included: the Category column names a row's category in full.
+  const names = useMemo(() => categoryNames(categoryGroups), [categoryGroups]);
+  const nameOf = (id: string) => names.get(id);
 
   const all = register.data?.transactions ?? [];
-  const rows = all.filter((t) => (!onlyTodo || isTodo(t)) && matchesSearch(t, search, accountName, accountGroup));
+  const rows = all.filter((t) => (!onlyTodo || isTodo(t)) && matchesSearch(t, search, accountName, accountGroup, nameOf));
   const order = rows.map((t) => t.id);
   // Only rows the user can see are acted on: a selection never reaches rows hidden by the search or filter.
   const pickedRows = rows.filter((t) => picked.has(t.id));
@@ -123,9 +136,10 @@ function Register({ account, accounts }: { account: Account; accounts: Account[]
     setLastPick(id);
   }
 
-  /** Editing a reconciled row asks first; anything else opens straight away. */
-  function edit(t: Transaction) {
+  /** Editing a reconciled row asks first; anything else opens straight away, with `field`'s box (or Payee) ready to type in. */
+  function edit(t: Transaction, field: EntryField | null = null) {
     setAdding(false);
+    setEditField(field);
     if (t.state === 'reconciled') { setEditing(null); setUnlocking(t.id); }
     else { setUnlocking(null); setEditing(t.id); }
   }
@@ -134,11 +148,99 @@ function Register({ account, accounts }: { account: Account; accounts: Account[]
   const clickedCur = useRef<string | null>(null);
   clickedCur.current = cur;
   function select(id: string) { clickedCur.current = id; setCur(id); }
-  /** A click on a row: the first makes it current, a click on the current row opens it, as E does (owner, 1 December 2026). */
-  function rowClick(t: Transaction) {
-    if (clickedCur.current === t.id) edit(t);
+  /**
+   * A click on a row: the first makes it current, a click on the current row opens it, as E does, with the box under
+   * the clicked cell ready to type in (owner, 1 December 2026).
+   */
+  function rowClick(t: Transaction, field: EntryField | null) {
+    if (clickedCur.current === t.id) edit(t, field);
     else select(t.id);
   }
+  /**
+   * The one rule for what the row menu and the A, C and Delete keys act on (owner review, 2 December 2026): the ticked rows
+   * when the row is one of them, otherwise that row alone. A tick elsewhere never pulls in a row that is not ticked, and a
+   * current row that is not ticked never reaches the ticked ones.
+   */
+  const targetsFor = (t: Transaction): Transaction[] => (picked.has(t.id) ? pickedRows : [t]);
+  /** Delete asks first, in the bar above the list; reconciled rows are left alone. */
+  function askDelete(list: Transaction[]) {
+    const open = list.filter((t) => t.state !== 'reconciled');
+    if (!open.length) return actions.toast('Reconciled. Unlock it first to delete it.');
+    setDeleting({ list: open, skipped: list.length - open.length });
+  }
+  // When the Delete bar closes, the focus goes back to the current row (its Edit control), where the register's keys act.
+  const [backToRow, setBackToRow] = useState(0);
+  useEffect(() => {
+    if (backToRow) scrollRef.current?.querySelector<HTMLElement>('tr.cur .rowedit')?.focus();
+  }, [backToRow]);
+  function keepDelete() {
+    setDeleting(null);
+    setBackToRow((n) => n + 1);
+  }
+  async function confirmDelete() {
+    if (!deleting) return;
+    const { list } = deleting;
+    setDeleting(null);
+    setBackToRow((n) => n + 1);
+    // The current row moves to the next row still listed.
+    const gone = new Set(list.map((t) => t.id));
+    const at = cur ? order.indexOf(cur) : -1;
+    const next = order.slice(Math.max(0, at)).find((id) => !gone.has(id)) ?? order.slice(0, Math.max(0, at)).reverse().find((id) => !gone.has(id)) ?? null;
+    const one = list.length === 1 ? list[0] : undefined;
+    const done = one
+      ? await actions.run(() => actions.api.deleteTransaction(one.id), () => 'Deleted', undefined, actions.stepNamed(() => UNDO_TEXT.deleted(actions.about(one))))
+      : await actions.bulk(list.map((t) => t.id), 'delete');
+    if (!done) return;
+    setPicked((prev) => new Set([...prev].filter((id) => !gone.has(id))));
+    if (cur && gone.has(cur)) setCur(next);
+    setBackToRow((n) => n + 1);
+  }
+  /** C on the rows `targetsFor` gives: one row's tick, or several marked cleared (not cleared when none is left to clear). */
+  function toggleRows(list: Transaction[]) {
+    const one = list.length === 1 ? list[0] : undefined;
+    if (one) return actions.toggle(one);
+    if (!list.length) return;
+    const toClear = list.some((t) => t.state === 'uncleared');
+    void actions.bulk(list.map((t) => t.id), toClear ? 'clear' : 'unclear');
+  }
+  /** Duplicate opens an unsaved copy of the row in the add row, on its Date with the calendar open. */
+  function duplicate(t: Transaction) {
+    if (adding || editing) return;
+    setUnlocking(null);
+    setTemplate(t);
+    setAdding(true);
+  }
+  /** Opens the row menu for a row at a point; a row that is not one of several ticked becomes the current row. */
+  function openMenu(t: Transaction, x: number, y: number) {
+    const list = targetsFor(t);
+    if (list.length === 1) select(t.id);
+    setMenu({ list, x, y, back: document.activeElement instanceof HTMLElement ? document.activeElement : null });
+  }
+  function rowMenu(t: Transaction, e: ReactMouseEvent) {
+    // No menu while a row is being edited or Delete is asking: the browser's own menu.
+    if (adding || editing || deleting) return;
+    e.preventDefault();
+    openMenu(t, e.clientX, e.clientY);
+  }
+  function menuAction(go: MenuAction) {
+    const list = menu?.list ?? [];
+    setMenu(null);
+    const one = list[0];
+    if (!one) return;
+    if (go === 'edit') edit(one);
+    else if (go === 'approve') actions.approve(list);
+    else if (go === 'clear' || go === 'unclear') {
+      if (list.length === 1) actions.toggle(one);
+      else void actions.bulk(list.map((t) => t.id), go);
+    } else if (go === 'duplicate') duplicate(one);
+    else askDelete(list);
+  }
+  function closeMenu(refocus: boolean) {
+    const back = menu?.back;
+    setMenu(null);
+    if (refocus && back?.isConnected) back.focus();
+  }
+
   async function unlockAndEdit(t: Transaction) {
     const r = await actions.run(() => actions.api.updateTransaction(t.id, { unlock: true }), () => 'Unlocked. It is cleared again.', undefined,
       actions.stepNamed(() => UNDO_TEXT.unlocked(actions.about(t))));
@@ -164,11 +266,21 @@ function Register({ account, accounts }: { account: Account; accounts: Account[]
   }, [currentAfterUndo, rowIds]);
 
   // Keyboard shortcuts from the mock-up. Keys typed into a box are left alone.
-  const latest = useRef({ order, cur, picked, pickedRows, byId, pick, rec, edit });
-  latest.current = { order, cur, picked, pickedRows, byId, pick, rec, edit };
+  const latest = useRef({ order, cur, picked, pickedRows, byId, pick, rec, edit, targetsFor, askDelete, keepDelete, confirmDelete, toggleRows, duplicate, openMenu, menu, deleting, adding, editing });
+  latest.current = { order, cur, picked, pickedRows, byId, pick, rec, edit, targetsFor, askDelete, keepDelete, confirmDelete, toggleRows, duplicate, openMenu, menu, deleting, adding, editing };
   useEffect(() => {
     function onKey(e: KeyboardEvent) {
       const s = latest.current;
+      // The row menu has its own keys.
+      if (s.menu) return;
+      // While Delete asks, only Enter (yes), Escape (keep) and Tab act; Enter or Space on one of its buttons presses it.
+      if (s.deleting) {
+        // A key still held from whatever opened the question must not answer it: a repeating Enter or Space does nothing.
+        if (e.repeat && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); return; }
+        if (e.key === 'Escape') { e.preventDefault(); s.keepDelete(); }
+        else if (e.key === 'Enter' && !(e.target instanceof HTMLButtonElement) && !e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey) { e.preventDefault(); void s.confirmDelete(); }
+        return;
+      }
       if (e.key === 'Escape') {
         if (isTyping(e.target) && e.target !== searchRef.current) return;
         setAdding(false); setEditing(null); setUnlocking(null); setSearch(''); setPicked(new Set());
@@ -176,17 +288,33 @@ function Register({ account, accounts }: { account: Account; accounts: Account[]
       }
       if (isTyping(e.target) || document.querySelector('.veil')) return;
       if (e.target instanceof HTMLButtonElement && (e.key === 'Enter' || e.key === ' ')) return;
+      // The Menu key or Shift+F10 opens the row menu on the current row, under its date.
+      if ((e.key === 'ContextMenu' || (e.key === 'F10' && e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey)) && !s.adding && !s.editing && !s.deleting) {
+        const t = s.byId(s.cur);
+        const row = t ? scrollRef.current?.querySelector('tr.cur') : null;
+        if (!t || !row) return;
+        e.preventDefault();
+        const r = row.getBoundingClientRect();
+        s.openMenu(t, r.left + 48, r.bottom);
+        return;
+      }
       // Ctrl+Z and Ctrl+Y belong to useUndoControls, which has its own rule for where focus may be.
       if (e.ctrlKey || e.metaKey || e.altKey) return;
       const at = s.cur ? s.order.indexOf(s.cur) : -1;
       const k = e.key.toLowerCase();
+      // A, C, D and Delete act on rows: never with Shift, and never while a row is open. A, C and Delete act on what
+      // `targetsFor` gives for the current row.
+      const rowKey = !e.shiftKey && !s.adding && !s.editing;
+      const targets = () => { const t = s.byId(s.cur); return t ? s.targetsFor(t) : []; };
       if (e.key === 'ArrowDown') setCur(s.order[Math.min(s.order.length - 1, at + 1)] ?? null);
       else if (e.key === 'ArrowUp') setCur(s.order[Math.max(0, at - 1)] ?? null);
       else if (e.key === ' ') { const t = s.byId(s.cur); if (t) s.pick(t.id, e.shiftKey); }
-      else if (k === 'a') { const list = s.pickedRows.length ? s.pickedRows : [s.byId(s.cur)].filter((t): t is Transaction => !!t); actions.approve(list); }
-      else if (k === 'c') { const t = s.byId(s.cur); if (t) actions.toggle(t); }
+      else if (k === 'a' && rowKey) actions.approve(targets());
+      else if (k === 'c' && rowKey) s.toggleRows(targets());
+      else if (k === 'd' && rowKey) { const t = s.byId(s.cur); if (t) s.duplicate(t); else return; }
+      else if (e.key === 'Delete' && rowKey) { const list = targets(); if (list.length) s.askDelete(list); else return; }
       else if (k === 'e' || e.key === 'Enter') { const t = s.byId(s.cur); if (t) s.edit(t); else return; }
-      else if (k === 'n') { setEditing(null); setAdding(true); }
+      else if (k === 'n') { setEditing(null); setTemplate(null); setAdding(true); }
       else if (k === 'r') setRec((r) => r ?? 'ask');
       else if (e.key === '/') searchRef.current?.focus();
       else return;
@@ -208,12 +336,15 @@ function Register({ account, accounts }: { account: Account; accounts: Account[]
   return (
     <div className="col">
       <AccountHeader account={account} view={view} onView={setView} query={search} onQuery={setSearch} searchRef={searchRef}
-        onAdd={() => { setEditing(null); setAdding(true); }} onReconcile={() => setRec('ask')} filterOpen={filterOpen} setFilterOpen={setFilterOpen} undo={undo}
+        onAdd={() => { setEditing(null); setTemplate(null); setAdding(true); }} onReconcile={() => setRec('ask')} filterOpen={filterOpen} setFilterOpen={setFilterOpen} undo={undo}
         columnsChanged={columns.changed} onResetColumns={() => columns.reset()} />
       <ReconcilePanel account={account} step={rec} setStep={setRec} unclearedCount={all.filter((t) => t.state === 'uncleared').length} />
       <section className="pane reg" aria-label="Transactions">
         <TodoBanner toApprove={toApprove} toCategorise={toCategorise} onlyTodo={onlyTodo} onToggle={() => setOnlyTodo(!onlyTodo)} />
-        <SelectionBar picked={pickedRows} onClear={() => setPicked(new Set())} actions={actions} categories={categories} />
+        {deleting
+          ? <DeleteBar list={deleting.list} skipped={deleting.skipped} payeeOf={(t) => payeeText(t, accountName, accountGroup)}
+            onYes={() => void confirmDelete()} onKeep={keepDelete} />
+          : <SelectionBar picked={pickedRows} onClear={() => setPicked(new Set())} onDelete={askDelete} actions={actions} categories={categories} />}
         <div className="scroll" ref={scrollRef}>
           <table className={[!view.showRun && 'no-run', !view.showNote && 'no-note'].filter(Boolean).join(' ')} style={columnStyle(columns.widths, view.showRun) as CSSProperties}>
             <thead>
@@ -227,17 +358,18 @@ function Register({ account, accounts }: { account: Account; accounts: Account[]
             </thead>
             <tbody>
               {adding && (
-                <EntryRow accountId={account.id} accountGroup={account.group} accounts={accounts} options={options} actions={actions}
-                  onDone={(created) => { setAdding(false); if (created) setCur(created.id); }} />
+                <EntryRow accountId={account.id} accountGroup={account.group} accounts={accounts} groups={categoryGroups} options={options} actions={actions} showNote={view.showNote}
+                  template={template ?? undefined} focusField={template ? 'date' : null}
+                  onDone={(created) => { setAdding(false); setTemplate(null); if (created) setCur(created.id); }} />
               )}
               {rows.map((t) => editing === t.id ? (
-                <EntryRow key={t.id} accountId={account.id} accountGroup={account.group} accounts={accounts} options={options} actions={actions} transaction={t}
-                  onDone={() => { setEditing(null); setCur(t.id); }} />
+                <EntryRow key={t.id} accountId={account.id} accountGroup={account.group} accounts={accounts} groups={categoryGroups} options={options} actions={actions} transaction={t} showNote={view.showNote}
+                  focusField={editField} onDone={() => { setEditing(null); setCur(t.id); }} />
               ) : (
                 <RowWithUnlock key={t.id} unlocking={unlocking === t.id} onUnlock={() => void unlockAndEdit(t)} onKeep={() => setUnlocking(null)} showNote={view.showNote}>
-                  <TransactionRow t={t} current={cur === t.id} picked={picked.has(t.id)} accountName={accountName} accountGroup={accountGroup} categories={categories}
-                    onRow={() => select(t.id)} onRowClick={() => rowClick(t)} onPick={(shift) => pick(t.id, shift)} onTick={() => actions.toggle(t)}
-                    onCategory={(value, label) => actions.setCategory(t, value, label)} onEdit={() => edit(t)} />
+                  <TransactionRow t={t} current={cur === t.id} picked={picked.has(t.id)} accountName={accountName} accountGroup={accountGroup} categories={categories} nameOf={nameOf}
+                    onRow={() => select(t.id)} onRowClick={(field) => rowClick(t, field)} onPick={(shift) => pick(t.id, shift)} onTick={() => actions.toggle(t)}
+                    onCategory={(value, label) => actions.setCategory(t, value, label)} onEdit={() => edit(t)} onMenu={(e) => rowMenu(t, e)} />
                 </RowWithUnlock>
               ))}
             </tbody>
@@ -245,8 +377,12 @@ function Register({ account, accounts }: { account: Account; accounts: Account[]
           {register.isPending && <p className="pane pad" aria-busy="true">Loading transactions</p>}
           {register.error && <p className="pane pad" role="alert">{register.error.message}</p>}
         </div>
-        <KeysLegend />
+        <KeysLegend editing={adding || editing !== null} />
       </section>
+      {menu && (
+        <RowMenu list={menu.list} label={menu.list[0] ? actions.about(menu.list[0]) : ''} x={menu.x} y={menu.y}
+          onAction={menuAction} onRefused={(why) => actions.toast(why)} onClose={closeMenu} />
+      )}
     </div>
   );
 }

@@ -62,7 +62,14 @@ afterEach(() => { cleanup(); localStorage.clear(); });
 const box = (name: string | RegExp) => screen.getByRole('textbox', { name });
 const type = (el: HTMLElement, value: string) => fireEvent.change(el, { target: { value } });
 const enter = (el: HTMLElement) => fireEvent.keyDown(el, { key: 'Enter' });
-const listOf = (input: HTMLElement) => [...(document.getElementById(input.getAttribute('list') ?? '')?.querySelectorAll('option') ?? [])].map((o) => o.value);
+// Enter moves to the next box and saves only from Out or In (or a split's last box); Ctrl+Enter saves from any box.
+const ctrlEnter = (el: HTMLElement) => fireEvent.keyDown(el, { key: 'Enter', ctrlKey: true });
+/** Every answer the box's list offers (its labels, in order), opening the list if it is closed. */
+const listOf = (input: HTMLElement) => {
+  if (input.getAttribute('aria-expanded') !== 'true') fireEvent.focus(input);
+  const list = document.getElementById(input.getAttribute('aria-controls') ?? '');
+  return [...new Set([...(list?.querySelectorAll('[role="option"]') ?? [])].map((o) => o.getAttribute('data-label') ?? ''))];
+};
 const lineBoxes = () => screen.queryAllByRole('combobox', { name: /^Category, line \d+$/ });
 const savedWrites = () => writes.filter((w) => w.method !== 'deleteTransaction');
 const at = <T,>(xs: readonly T[], i: number): T => { const v = xs[i]; if (v === undefined) throw new Error(`nothing at ${i}`); return v; };
@@ -76,7 +83,7 @@ async function startAdding() {
   const payee = await screen.findByRole('combobox', { name: /^Payee, new transaction/ });
   const category = screen.getByRole('combobox', { name: /^Category, new transaction/ });
   // The categories arrive from the server after the row opens.
-  await waitFor(() => expect(listOf(category)).toContain('Groceries'));
+  await waitFor(() => expect(listOf(category)).toContain('Living: Groceries'));
   return { payee, category, out: box(/^Amount out, new transaction/), inn: box(/^Amount in, new transaction/) };
 }
 
@@ -91,12 +98,12 @@ describe('making a split in the add row', () => {
   it('opens two lines when Split is typed, the first taking the category the row had', async () => {
     const { category } = await startAdding();
     expect(lineBoxes()).toHaveLength(0);
-    type(category, 'Groceries');
+    type(category, 'Living: Groceries');
     type(category, 'Spli');
     type(category, 'Split');
     const lines = lineBoxes();
     expect(lines).toHaveLength(2);
-    expect((at(lines, 0) as HTMLInputElement).value).toBe('Groceries');
+    expect((at(lines, 0) as HTMLInputElement).value).toBe('Living: Groceries');
     expect((at(lines, 1) as HTMLInputElement).value).toBe('');
     expect((category as HTMLInputElement).value).toBe('Split');
     expect(screen.getByRole('textbox', { name: 'Amount out, line 1' })).toBeTruthy();
@@ -110,7 +117,7 @@ describe('making a split in the add row', () => {
     expect(offered.indexOf('Split')).toBe(offered.length - 1);
     type(category, 'Split');
     const lineList = listOf(at(lineBoxes(), 0));
-    expect(lineList).toContain('Groceries');
+    expect(lineList).toContain('Living: Groceries');
     expect(lineList).not.toContain('Unallocated');
     expect(lineList).not.toContain('Split');
     expect(lineList.some((o) => o.startsWith('Transfer'))).toBe(false);
@@ -122,10 +129,10 @@ describe('making a split in the add row', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Add line' }));
     expect(lineBoxes()).toHaveLength(3);
     expect(document.activeElement).toBe(at(lineBoxes(), 2));
-    type(at(lineBoxes(), 1), 'Fuel');
+    type(at(lineBoxes(), 1), 'Living: Fuel');
     fireEvent.click(screen.getByRole('button', { name: 'Remove line 1' }));
     expect(lineBoxes()).toHaveLength(2);
-    expect((at(lineBoxes(), 0) as HTMLInputElement).value).toBe('Fuel');
+    expect((at(lineBoxes(), 0) as HTMLInputElement).value).toBe('Living: Fuel');
     expect(document.activeElement).toBe(at(lineBoxes(), 0));
     expect(screen.queryByRole('button', { name: 'Remove line 3' })).toBeNull();
   });
@@ -156,18 +163,18 @@ describe('making a split in the add row', () => {
     expect(screen.getByText('Check the amounts')).toBeTruthy();
   });
 
-  it('saves the whole split with Enter from a line, as lines in the order shown, to the budget on screen', async () => {
+  it('saves the whole split with Ctrl+Enter from a line, as lines in the order shown, to the budget on screen', async () => {
     const { payee, category, out } = await startAdding();
     type(payee, 'Market Hall');
     type(category, 'Split');
     type(out, '30');
-    type(at(lineBoxes(), 0), 'Groceries');
+    type(at(lineBoxes(), 0), 'Living: Groceries');
     type(screen.getByRole('textbox', { name: 'Amount out, line 1' }), '20');
-    type(at(lineBoxes(), 1), 'Household');
+    type(at(lineBoxes(), 1), 'Living: Household');
     type(screen.getByRole('textbox', { name: 'Note, line 2' }), 'bin bags');
     const last = screen.getByRole('textbox', { name: 'Amount out, line 2' });
     type(last, '10');
-    enter(last);
+    ctrlEnter(last);
     await waitFor(() => expect(lineBoxes()).toHaveLength(0));
     expect(savedWrites()).toEqual([{
       budgetId: FIXTURE_BUDGET_ID, method: 'createTransaction',
@@ -177,9 +184,9 @@ describe('making a split in the add row', () => {
     const parent = (await screen.findByText('Market Hall')).closest('tr') as HTMLElement;
     expect(parent.textContent).toContain('Split');
     const lines = [parent.nextElementSibling, parent.nextElementSibling?.nextElementSibling].map((r) => r?.textContent ?? '');
-    expect(at(lines, 0)).toContain('Groceries');
+    expect(at(lines, 0)).toContain('Living: Groceries');
     expect(at(lines, 0)).toContain('$20.00');
-    expect(at(lines, 1)).toContain('Household');
+    expect(at(lines, 1)).toContain('Living: Household');
     expect(at(lines, 1)).toContain('bin bags');
   });
 
@@ -201,11 +208,11 @@ describe('making a split in the add row', () => {
     type(payee, 'Market Hall');
     type(category, 'Split');
     type(out, '30');
-    type(at(lineBoxes(), 0), 'Groceries');
+    type(at(lineBoxes(), 0), 'Living: Groceries');
     type(screen.getByRole('textbox', { name: 'Amount out, line 1' }), '20');
     const second = screen.getByRole('textbox', { name: 'Amount out, line 2' });
     type(second, '10');
-    enter(second);
+    ctrlEnter(second);
     const alert = await screen.findByRole('alert');
     expect(alert.textContent).toBe('Choose a category for line 2.');
     expect(savedWrites()).toEqual([]);
@@ -221,13 +228,13 @@ describe('making a split in the add row', () => {
     type(payee, 'Market Hall');
     type(category, 'Split');
     type(out, '30');
-    type(at(lineBoxes(), 0), 'Groceries');
+    type(at(lineBoxes(), 0), 'Living: Groceries');
     const amount = screen.getByRole('textbox', { name: 'Amount out, line 1' });
     type(amount, '20');
-    enter(amount);
+    ctrlEnter(amount);
     expect((await screen.findByRole('alert')).textContent).toBe('The split lines add up to -$20.00 but the transaction is -$30.00.');
     expect(savedWrites()).toHaveLength(1);
-    expect((at(lineBoxes(), 0) as HTMLInputElement).value).toBe('Groceries');
+    expect((at(lineBoxes(), 0) as HTMLInputElement).value).toBe('Living: Groceries');
     expect((screen.getByRole('textbox', { name: 'Amount out, line 1' }) as HTMLInputElement).value).toBe('20');
     expect((screen.getByRole('combobox', { name: /^Category, new transaction/ }) as HTMLInputElement).value).toBe('Split');
   });
@@ -245,20 +252,20 @@ describe('editing a split', () => {
   it('opens with Split in the Category box and the stored lines beneath', async () => {
     const { category } = await editSeededSplit();
     expect((category as HTMLInputElement).value).toBe('Split');
-    expect(lineBoxes().map((l) => (l as HTMLInputElement).value)).toEqual(['Groceries', 'Household']);
+    expect(lineBoxes().map((l) => (l as HTMLInputElement).value)).toEqual(['Living: Groceries', 'Living: Household']);
     expect((screen.getByRole('textbox', { name: 'Amount out, line 1' }) as HTMLInputElement).value).toBe('218.40');
     expect(screen.getByText('All split')).toBeTruthy();
-    expect(screen.getByRole('button', { name: 'Delete' })).toBeTruthy();
   });
 
   it('hides the lines when the box leaves Split, brings them back if Split is typed again, and sends an empty list of lines', async () => {
     const { category } = await editSeededSplit();
-    type(category, 'Groceries');
+    type(category, 'Living: Groceries');
     expect(lineBoxes()).toHaveLength(0);
     type(category, 'Split');
-    expect(lineBoxes().map((l) => (l as HTMLInputElement).value)).toEqual(['Groceries', 'Household']);
-    type(category, 'Groceries');
-    enter(category);
+    expect(lineBoxes().map((l) => (l as HTMLInputElement).value)).toEqual(['Living: Groceries', 'Living: Household']);
+    type(category, 'Living: Groceries');
+    // Enter in the box's open list chooses the answer; Save saves.
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(savedWrites()).toHaveLength(1));
     expect(at(savedWrites(), 0)).toMatchObject({ budgetId: FIXTURE_BUDGET_ID, method: 'updateTransaction', args: [expect.any(String), { splits: [], categoryId: 'groceries' }] });
     await waitFor(() => expect(screen.queryByRole('combobox', { name: /^Category, Harvest Lane Grocer/ })).toBeNull());
@@ -268,7 +275,7 @@ describe('editing a split', () => {
     await editSeededSplit();
     const note = box(/^Note, Harvest Lane Grocer/);
     type(note, 'weekly shop');
-    enter(note);
+    ctrlEnter(note);
     await waitFor(() => expect(savedWrites()).toHaveLength(1));
     expect(at(savedWrites(), 0).args[1]).toEqual({ memo: 'weekly shop' });
   });
@@ -280,7 +287,7 @@ describe('editing a split', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Unlock and edit' }));
     const category = await screen.findByRole('combobox', { name: /^Category, Starting balance|^Category, transaction/ });
     expect(listOf(category)).not.toContain('Split');
-    expect(listOf(category)).toContain('Groceries');
+    expect(listOf(category)).toContain('Living: Groceries');
   });
 });
 
@@ -291,7 +298,7 @@ describe('a split in the list', () => {
     expect(within(parent).getByText('Split')).toBeTruthy();
     const lines = [parent.nextElementSibling, parent.nextElementSibling?.nextElementSibling] as HTMLElement[];
     expect(lines.map((l) => l.className)).toEqual(['split', 'split']);
-    expect(at(lines, 0).textContent).toContain('Groceries');
+    expect(at(lines, 0).textContent).toContain('Living: Groceries');
     expect(at(lines, 0).textContent).toContain('$218.40');
     expect(at(lines, 1).textContent).toContain('$39.00');
     for (const l of lines) {
@@ -307,20 +314,20 @@ describe('a split in the list', () => {
 });
 
 describe('a category whose name is a word the Category box keeps for itself', () => {
-  it('cannot take a split\'s lines away: Split still means Split, and the category is shown with its group', async () => {
+  it('cannot take a split\'s lines away: Split still means Split, and the category is shown in full', async () => {
     const errors = vi.spyOn(console, 'error').mockImplementation(() => undefined);
     await server.api.forBudget(FIXTURE_BUDGET_ID).createCategory({ groupId: 'living', name: 'Split' });
     await server.api.forBudget(FIXTURE_BUDGET_ID).createCategory({ groupId: 'living', name: 'unallocated' });
     const { category } = await editSeededSplit();
-    await waitFor(() => expect(listOf(category)).toContain('Split (Living)'));
+    await waitFor(() => expect(listOf(category)).toContain('Living: Split'));
     expect(listOf(category).filter((o) => o.toLowerCase() === 'split')).toEqual(['Split']);
-    expect(listOf(category)).toContain('unallocated (Living)');
-    expect(listOf(at(lineBoxes(), 0))).toContain('Split (Living)');
+    expect(listOf(category)).toContain('Living: unallocated');
+    expect(listOf(at(lineBoxes(), 0))).toContain('Living: Split');
     expect((category as HTMLInputElement).value).toBe('Split');
-    expect(lineBoxes().map((l) => (l as HTMLInputElement).value)).toEqual(['Groceries', 'Household']);
+    expect(lineBoxes().map((l) => (l as HTMLInputElement).value)).toEqual(['Living: Groceries', 'Living: Household']);
     const note = box(/^Note, Harvest Lane Grocer/);
     type(note, 'weekly shop');
-    enter(note);
+    ctrlEnter(note);
     await waitFor(() => expect(savedWrites()).toHaveLength(1));
     expect(at(savedWrites(), 0).args[1]).toEqual({ memo: 'weekly shop' });
     expect(errors.mock.calls.some((c) => String(c[0]).includes('same key'))).toBe(false);
@@ -332,11 +339,11 @@ describe('a split line on a hidden category', () => {
   it('opens showing the category, marked hidden, and an edit of the note alone saves without touching the lines', async () => {
     await server.api.forBudget(FIXTURE_BUDGET_ID).updateCategory('household', { isHidden: true });
     await editSeededSplit();
-    await waitFor(() => expect(lineBoxes().map((l) => (l as HTMLInputElement).value)).toEqual(['Groceries', 'Household (hidden)']));
-    expect(listOf(at(lineBoxes(), 1))).toContain('Household (hidden)');
+    await waitFor(() => expect(lineBoxes().map((l) => (l as HTMLInputElement).value)).toEqual(['Living: Groceries', 'Living: Household (hidden)']));
+    expect(listOf(at(lineBoxes(), 1))).toContain('Living: Household (hidden)');
     const note = box(/^Note, Harvest Lane Grocer/);
     type(note, 'weekly shop');
-    enter(note);
+    ctrlEnter(note);
     await waitFor(() => expect(savedWrites()).toHaveLength(1));
     expect(at(savedWrites(), 0).args[1]).toEqual({ memo: 'weekly shop' });
   });
@@ -358,12 +365,12 @@ describe('the row\'s buttons and alert with the running total hidden', () => {
     for (const name of ['Save', 'Cancel']) inEditingRow(screen.getByRole('button', { name }));
     type(category, 'Split');
     for (const name of ['Save', 'Cancel', 'Add line', 'Remove line 1', 'Remove line 2']) inEditingRow(screen.getByRole('button', { name }));
-    enter(category);
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     inEditingRow(await screen.findByRole('alert'));
     fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
 
     await clickTwice(/^Select Corner Fruit Shop/);
-    for (const name of ['Save', 'Cancel', 'Delete']) inEditingRow(await screen.findByRole('button', { name }));
+    for (const name of ['Save', 'Cancel']) inEditingRow(await screen.findByRole('button', { name }));
   });
 });
 
@@ -373,7 +380,7 @@ describe('a refusal from the server on a row that is not a split', () => {
   it('shows in the add row in the server\'s words, keeps the row as typed, and clears when the row is edited', async () => {
     const { payee, category, out } = await startAdding();
     type(payee, 'Market Hall');
-    type(category, 'Groceries');
+    type(category, 'Living: Groceries');
     type(out, '12');
     refuse(409, 'Everyday is closed. Reopen it to add transactions.');
     enter(out);

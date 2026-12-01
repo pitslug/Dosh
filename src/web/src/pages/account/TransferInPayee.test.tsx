@@ -57,7 +57,12 @@ afterEach(() => { cleanup(); localStorage.clear(); });
 
 const budget = () => unrecorded.forBudget(FIXTURE_BUDGET_ID);
 const type = (el: HTMLElement, value: string) => fireEvent.change(el, { target: { value } });
-const listOf = (input: HTMLElement) => [...(document.getElementById(input.getAttribute('list') ?? '')?.querySelectorAll('option') ?? [])].map((o) => o.value);
+/** Every answer the box's list offers (its labels, in order), opening the list if it is closed. */
+const listOf = (input: HTMLElement) => {
+  if (input.getAttribute('aria-expanded') !== 'true') fireEvent.focus(input);
+  const list = document.getElementById(input.getAttribute('aria-controls') ?? '');
+  return [...new Set([...(list?.querySelectorAll('[role="option"]') ?? [])].map((o) => o.getAttribute('data-label') ?? ''))];
+};
 const at = <T,>(xs: readonly T[], i: number): T => { const v = xs[i]; if (v === undefined) throw new Error(`nothing at ${i}`); return v; };
 const registerRows = () => [...document.querySelectorAll('table tbody tr')].map((r) => r.textContent ?? '');
 const save = () => fireEvent.click(screen.getByRole('button', { name: 'Save' }));
@@ -73,7 +78,7 @@ async function startAdding(account = 'everyday') {
   await waitFor(() => expect(listOf(payee).some((o) => !o.startsWith('Transfer: ') && !o.startsWith('Payment: '))).toBe(true));
   const category = categoryBox();
   if (!category) throw new Error('no Category box');
-  await waitFor(() => expect(listOf(category)).toContain('Groceries'));
+  await waitFor(() => expect(listOf(category)).toContain('Living: Groceries'));
   return {
     payee, category,
     out: screen.getByRole('textbox', { name: /^Amount out, new transaction/ }), inn: screen.getByRole('textbox', { name: /^Amount in, new transaction/ }),
@@ -92,7 +97,7 @@ describe('the Payee box offers payments and transfers', () => {
     expect(offered.slice(0, payments.length + transfers.length)).toEqual([...payments, ...transfers]);
     expect(offered).toContain('Corner Fruit Shop');
     expect(listOf(category).some((o) => o.startsWith('Transfer'))).toBe(false);
-    expect(listOf(category)).toEqual(expect.arrayContaining(['Unallocated', 'Groceries', 'Split']));
+    expect(listOf(category)).toEqual(expect.arrayContaining(['Unallocated', 'Living: Groceries', 'Split']));
     expect(payee.getAttribute('placeholder')).toBe('Payee or transfer');
     expect(category.getAttribute('placeholder')).toBe('Category');
   });
@@ -106,7 +111,7 @@ describe('the Payee box offers payments and transfers', () => {
 describe('a card payment', () => {
   it('shows the card\'s payment category as words, sends none, and reads as a payment on both registers', async () => {
     const { payee, category, out } = await startAdding();
-    type(category, 'Groceries');
+    type(category, 'Living: Groceries');
     type(payee, 'Payment: Credit card');
     expect(categoryBox()).toBeNull();
     expect(screen.queryByText('No category on a transfer')).toBeNull();
@@ -140,7 +145,7 @@ describe('a card payment', () => {
 describe('a transfer with no budget effect', () => {
   it('shows the quiet note in place of the Category box and saves with no category', async () => {
     const { payee, category, out } = await startAdding();
-    type(category, 'Groceries');
+    type(category, 'Living: Groceries');
     type(payee, 'Transfer: Bills account');
     expect(categoryBox()).toBeNull();
     expect(screen.getByText('No category on a transfer')).toBeTruthy();
@@ -209,11 +214,11 @@ describe('a loan payment from cash', () => {
   it('never changes a category the person chose', async () => {
     const { payee, inn } = await startAdding();
     type(payee, 'Payment: Home loan');
-    type(categoryBox() as HTMLElement, 'Groceries');
+    type(categoryBox() as HTMLElement, 'Living: Groceries');
     type(inn, '200');
-    expect((categoryBox() as HTMLInputElement).value).toBe('Groceries');
+    expect((categoryBox() as HTMLInputElement).value).toBe('Living: Groceries');
     type(payee, 'Transfer: Super, Alex');
-    expect((categoryBox() as HTMLInputElement).value).toBe('Groceries');
+    expect((categoryBox() as HTMLInputElement).value).toBe('Living: Groceries');
   });
 
   it('accepts Unallocated, as money in from a redraw', async () => {
@@ -254,7 +259,7 @@ describe('editing a transfer', () => {
     await waitFor(() => expect(listOf(payee)).toContain('Corner Fruit Shop'));
     type(payee, 'Corner Fruit Shop');
     const category = await screen.findByRole('combobox', { name: /^Category, / });
-    await waitFor(() => expect((category as HTMLInputElement).value).toBe('Groceries'));
+    await waitFor(() => expect((category as HTMLInputElement).value).toBe('Living: Groceries'));
     save();
     await waitFor(() => expect(writes).toHaveLength(1));
     expect(at(writes, 0).args[1]).toEqual({ transferAccountId: null, payeeName: 'Corner Fruit Shop', categoryId: 'groceries' });
@@ -283,7 +288,7 @@ describe('a saved payee named like a payment', () => {
     expect((categoryBox() as HTMLInputElement).value).toBe('Home loan repayment');
 
     type(payee, 'Payment: Home loan (payee)');
-    await waitFor(() => expect((categoryBox() as HTMLInputElement).value).toBe('Groceries'));
+    await waitFor(() => expect((categoryBox() as HTMLInputElement).value).toBe('Living: Groceries'));
     type(screen.getByRole('textbox', { name: /^Amount out, new transaction/ }), '12');
     save();
     await waitFor(() => expect(writes).toHaveLength(1));
@@ -295,7 +300,7 @@ describe('text that starts like a transfer', () => {
   it('is refused in the row when it names no account in the list, not saved as a new payee', async () => {
     const { payee, category, out } = await startAdding();
     type(payee, 'Transfer: Bils');
-    type(category, 'Groceries');
+    type(category, 'Living: Groceries');
     type(out, '10');
     save();
     expect((await screen.findByRole('alert')).textContent).toBe('Choose the account from the list.');
@@ -306,7 +311,7 @@ describe('text that starts like a transfer', () => {
   it('refuses "Payment: Ho" the same way', async () => {
     const { payee, category, out } = await startAdding();
     type(payee, 'Payment: Ho');
-    type(category, 'Groceries');
+    type(category, 'Living: Groceries');
     type(out, '10');
     save();
     expect((await screen.findByRole('alert')).textContent).toBe('Choose the account from the list.');
@@ -468,7 +473,7 @@ describe('the Category box beside a stored transfer', () => {
     fireEvent.click(await screen.findByRole('button', { name: /^Edit Payment from Everyday, \$1,500\.00$/ }));
     const category = await screen.findByRole('combobox', { name: /^Category, / });
     expect((category as HTMLInputElement).value).toBe('Home loan repayment');
-    type(category, 'Groceries');
+    type(category, 'Living: Groceries');
     save();
     await waitFor(() => expect(writes).toHaveLength(1));
     expect(at(writes, 0).args[1]).toEqual({ categoryId: 'groceries' });
@@ -477,7 +482,7 @@ describe('the Category box beside a stored transfer', () => {
 
     fireEvent.click(await screen.findByRole('button', { name: /^Edit Payment from Everyday, \$1,500\.00$/ }));
     const again = await screen.findByRole('combobox', { name: /^Category, / });
-    await waitFor(() => expect((again as HTMLInputElement).value).toBe('Groceries'));
+    await waitFor(() => expect((again as HTMLInputElement).value).toBe('Living: Groceries'));
     type(again, 'Unallocated');
     save();
     await waitFor(() => expect(writes).toHaveLength(2));
@@ -490,15 +495,15 @@ describe('the Category box beside a stored transfer', () => {
     type(payee, 'Corner');
     await waitFor(() => expect(listOf(payee)).toContain('Corner Fruit Shop'));
     type(payee, 'Corner Fruit Shop');
-    await waitFor(() => expect((category as HTMLInputElement).value).toBe('Groceries'));
+    await waitFor(() => expect((category as HTMLInputElement).value).toBe('Living: Groceries'));
     type(payee, 'Payment: Home loan');
     expect((categoryBox() as HTMLInputElement).value).toBe('Home loan repayment');
     type(payee, 'Transfer: Super, Alex');
     expect((categoryBox() as HTMLInputElement).value).toBe('');
 
-    type(categoryBox() as HTMLElement, 'Groceries');
+    type(categoryBox() as HTMLElement, 'Living: Groceries');
     type(payee, 'Payment: Home loan');
-    expect((categoryBox() as HTMLInputElement).value).toBe('Groceries');
+    expect((categoryBox() as HTMLInputElement).value).toBe('Living: Groceries');
   });
 
   it('takes an untouched fill away when Payee is overtyped with a new payee, and a remembered payee still fills its own', async () => {
@@ -511,7 +516,7 @@ describe('the Category box beside a stored transfer', () => {
     type(payee, 'Corner');
     await waitFor(() => expect(listOf(payee)).toContain('Corner Fruit Shop'));
     type(payee, 'Corner Fruit Shop');
-    await waitFor(() => expect((categoryBox() as HTMLInputElement).value).toBe('Groceries'));
+    await waitFor(() => expect((categoryBox() as HTMLInputElement).value).toBe('Living: Groceries'));
     type(payee, 'Corner Fruit Shop Deli');
     expect((categoryBox() as HTMLInputElement).value).toBe('');
     type(out, '12');
@@ -548,7 +553,7 @@ describe('a stored row on a hidden category', () => {
 
   it('opens a plain row showing its hidden category, and saves a note alone', async () => {
     await budget().updateCategory('groceries', { isHidden: true });
-    await noteOnly('everyday', /^Edit Corner Fruit Shop, −\$34\.60$/, 'Groceries (hidden)');
+    await noteOnly('everyday', /^Edit Corner Fruit Shop, −\$34\.60$/, 'Living: Groceries (hidden)');
   });
 
   it('opens a payment to a closed loan showing its hidden payment category, from the cash register and from the loan\'s', async () => {

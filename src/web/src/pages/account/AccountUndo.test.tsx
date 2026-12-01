@@ -64,7 +64,7 @@ describe('the register holds only real transactions (SPEC 4.15)', () => {
     expect(screen.queryByText(/Expected (pay|from bill)/)).toBeNull();
     expect(screen.queryByText(/^Matches /)).toBeNull();
     expect(screen.queryByText(/Grey italic rows/)).toBeNull();
-    expect(screen.getByText('Shift-click a box to select a range.')).toBeTruthy();
+    expect(screen.getByText('Bold rows came from the bank: tick or save one to approve it.')).toBeTruthy();
   });
 });
 
@@ -233,11 +233,10 @@ describe('undo and redo on the account page', () => {
     await waitFor(() => expect(undoButton().title).toBe('Undo reconciled Everyday (Ctrl+Z)'));
 
     fireEvent.click(screen.getByRole('button', { name: 'Clear selection' }));
-    // Click to make the row current, click again to open it.
+    // Click to make the row current; Delete asks in the bar above the list (the edit row has no Delete since the row menu).
     const fruitRow = screen.getByRole('checkbox', { name: /^Select Corner Fruit Shop/ }).closest('tr') as HTMLElement;
     fireEvent.click(fruitRow);
-    fireEvent.click(fruitRow);
-    fireEvent.click(await screen.findByRole('button', { name: 'Delete' }));
+    fireEvent.keyDown(document.body, { key: 'Delete' });
     fireEvent.click(await screen.findByRole('button', { name: 'Yes, delete' }));
     await waitFor(() => expect(undoButton().title).toBe('Undo deleted Corner Fruit Shop, $34.60 (Ctrl+Z)'));
     fireEvent.click(undoButton());

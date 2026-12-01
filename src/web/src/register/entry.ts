@@ -1,6 +1,7 @@
 // The register's add and edit row: what the user typed, read into a request.
 // Pure, so the rules are tested without a browser.
-import type { Account, CreateTransactionRequest, EditTransactionRequest, IsoDate, SplitRequest, Transaction } from '../api/types';
+import type { Account, CreateTransactionRequest, EditTransactionRequest, IsoDate, SplitRequest, Transaction, UsedCategory } from '../api/types';
+import { DATE_ENTRY_HELP, numericDate, parseDateEntry } from '../dates';
 import { L } from '../labels';
 import { centsToEntry, formatMoney, parseAmountEntry } from '../money';
 
@@ -30,11 +31,14 @@ export interface TransferTarget {
   loanDefault: { categoryId: string; redrawColumn: 'in' | 'out' } | null;
 }
 
-/** An answer in the Payee box: a transfer to another account, or a saved payee (by its own name). */
-export interface PayeeOption { label: string; transfer?: TransferTarget; payee?: { name: string; lastCategoryId: string | null } }
+/**
+ * An answer in the Payee box: a transfer to another account, or a saved payee (by its own name) with the categories used
+ * with it (`usedCategories`, the server's Suggested list, SPEC 4.12) and the category set for it (`lastCategoryId`).
+ */
+export interface PayeeOption { label: string; transfer?: TransferTarget; payee?: { name: string; lastCategoryId: string | null; usedCategories: UsedCategory[] } }
 
 /** A saved payee as the Payee box is given it. */
-export interface PayeeSource { name: string; lastCategoryId?: string | null }
+export interface PayeeSource { name: string; lastCategoryId?: string | null; usedCategories?: UsedCategory[] }
 
 const lower = (s: string) => s.toLowerCase();
 
@@ -124,9 +128,28 @@ export function payeeOptions(
   });
   const transferLabels = new Set(used);
   const saved = payees.map((p): PayeeOption => ({
-    label: claimLabel(used, p.name, 'payee', transferLabels.has(lower(p.name))), payee: { name: p.name, lastCategoryId: p.lastCategoryId ?? null },
+    label: claimLabel(used, p.name, 'payee', transferLabels.has(lower(p.name))),
+    payee: { name: p.name, lastCategoryId: p.lastCategoryId ?? null, usedCategories: p.usedCategories ?? [] },
   }));
   return [...transfers, ...saved];
+}
+
+/**
+ * The Category box's Suggested answers for a saved payee (owner, 1 December 2026): the categories used with it, in the
+ * server's order (most used, then most recent), income as Unallocated; then the category set for it in Budget settings
+ * (`lastCategoryId`) if it is not among them. Only answers the box offers (`options`) are kept, so a hidden category is
+ * never suggested. The first is what choosing the payee fills in.
+ */
+export function suggestedOptions(payee: PayeeOption['payee'] | undefined, options: EntryOption[]): EntryOption[] {
+  if (!payee) return [];
+  const choices: Choice[] = payee.usedCategories.map((u): Choice => (u.categoryId === null ? { kind: 'income' } : { kind: 'category', id: u.categoryId }));
+  if (payee.lastCategoryId) choices.push({ kind: 'category', id: payee.lastCategoryId });
+  const out: EntryOption[] = [];
+  for (const c of choices) {
+    const o = options.find((x) => sameChoice(x.choice, c));
+    if (o && !out.includes(o)) out.push(o);
+  }
+  return out;
 }
 
 /** The answer the box's text names, case ignored. Labels are unique, so there is at most one. */
@@ -152,18 +175,21 @@ export function payeeTextFor(options: PayeeOption[], t: Pick<Transaction, 'payee
 /** What a split line can be given: leaf categories only (income cannot be split, and a transfer is not a line). */
 export const lineOptions = (options: EntryOption[]): EntryOption[] => options.filter((o) => o.choice.kind === 'category');
 
+/** A category's full name by id ("Living: Fuel"), where it is known. */
+export type NameOf = (id: string) => string | undefined;
+
 /**
  * A stored split line's category that the box does not offer (it is hidden), as an extra answer for the lines, so
- * the line opens showing it: "Fuel (hidden)".
+ * the line opens showing it, in full where `nameOf` knows it: "Living: Fuel (hidden)".
  */
-export function hiddenLineOptions(t: Transaction, options: EntryOption[]): EntryOption[] {
+export function hiddenLineOptions(t: Transaction, options: EntryOption[], nameOf: NameOf = () => undefined): EntryOption[] {
   const known = new Set(options.flatMap((o) => (o.choice.kind === 'category' ? [o.choice.id] : [])));
   const used = new Set(options.map((o) => lower(o.label)));
   const extra: EntryOption[] = [];
   for (const s of t.splits) {
     if (!s.categoryId || known.has(s.categoryId)) continue;
     known.add(s.categoryId);
-    extra.push({ label: claimLabel(used, `${s.categoryName ?? 'A hidden category'} (hidden)`, undefined, false), choice: { kind: 'category', id: s.categoryId } });
+    extra.push({ label: claimLabel(used, `${nameOf(s.categoryId) ?? s.categoryName ?? 'A hidden category'} (hidden)`, undefined, false), choice: { kind: 'category', id: s.categoryId } });
   }
   return extra;
 }
@@ -171,14 +197,14 @@ export function hiddenLineOptions(t: Transaction, options: EntryOption[]): Entry
 /**
  * A stored row's own category that the box does not offer (it is hidden: a closed card's or loan's payment category,
  * or any category hidden by hand), as an extra answer for that row only, so the row opens showing it and a save that
- * leaves it alone sends nothing about it: "Car loan (hidden)". A transfer's is read from `transferCategory`, on either
+ * leaves it alone sends nothing about it, in full where `nameOf` knows it: "Living: Fuel (hidden)", "Car loan (hidden)". A transfer's is read from `transferCategory`, on either
  * leg. Empty for anything else: a category the box offers, income, a split (its lines have `hiddenLineOptions`), no
  * category, or a card payment's fixed category.
  */
-export function hiddenRowOptions(t: Transaction, options: EntryOption[]): EntryOption[] {
+export function hiddenRowOptions(t: Transaction, options: EntryOption[], nameOf: NameOf = () => undefined): EntryOption[] {
   const c = choiceOf(t);
   if (c.kind !== 'category' || options.some((o) => sameChoice(o.choice, c))) return [];
-  const name = (t.transferAccountId ? t.transferCategory?.categoryName : t.categoryName) ?? 'A hidden category';
+  const name = nameOf(c.id) ?? (t.transferAccountId ? t.transferCategory?.categoryName : t.categoryName) ?? 'A hidden category';
   return [{ label: claimLabel(new Set(options.map((o) => lower(o.label))), `${name} (hidden)`, undefined, false), choice: c }];
 }
 
@@ -212,10 +238,11 @@ let lastKey = 0;
 export const newLine = (category = ''): LineForm => ({ key: ++lastKey, category, memo: '', out: '', in: '', existing: null, initial: null });
 
 /**
- * `lines` are kept while the box says something other than Split, so they come back if Split is chosen again.
- * `storedLines` is how many lines the stored split had (0 or absent for anything else).
+ * `date` is the Date box's text (dd/mm/yyyy, read with `parseDateEntry`). `lines` are kept while the box says something
+ * other than Split, so they come back if Split is chosen again. `storedLines` is how many lines the stored split had (0 or
+ * absent for anything else).
  */
-export interface EntryForm { date: IsoDate; payee: string; category: string; memo: string; out: string; in: string; lines: LineForm[]; storedLines?: number }
+export interface EntryForm { date: string; payee: string; category: string; memo: string; out: string; in: string; lines: LineForm[]; storedLines?: number }
 
 export interface LineEntry { categoryId: string; amountCents: number; memo: string }
 
@@ -285,7 +312,7 @@ const missingTransferCategory = (t: TransferTarget) => `Choose a category for th
  * stored transfer: Payee text that would make a new payee is refused, so a stray keystroke never unlinks it; choosing
  * an existing payee (or another transfer) still does.
  */
-export interface RowContext { payees?: PayeeOption[]; payeeMustExist?: boolean }
+export interface RowContext { payees?: PayeeOption[]; payeeMustExist?: boolean; today?: Date }
 
 const lineIsBlank = (l: LineForm): boolean => !l.category.trim() && !l.memo.trim() && !l.out.trim() && !l.in.trim();
 
@@ -333,7 +360,9 @@ export function readEntry(
   f: EntryForm, options: EntryOption[], requirePayee = true, existing: Columns | null = null, requireCategory = true,
   lineExtras: EntryOption[] = [], row: RowContext = {},
 ): Entry | EntryError {
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(f.date)) return { error: 'Enter a date.' };
+  // A date the box cannot read is refused in plain words; dd/mm is a day in today's year (mockups/register.html).
+  const date = parseDateEntry(f.date, row.today ?? new Date());
+  if (!date) return { error: DATE_ENTRY_HELP };
   const outText = f.out.trim(), inText = f.in.trim();
   if (!outText && !inText) return { error: 'Enter an amount out or in.' };
   const amountCents = readAmount(outText, inText, existing, 'row');
@@ -365,7 +394,7 @@ export function readEntry(
       lines = read;
     }
   }
-  return { date: f.date, payeeName: transfer || !payee ? null : payee, transfer, choice, memo: f.memo.trim(), amountCents, lines, keepLines };
+  return { date, payeeName: transfer || !payee ? null : payee, transfer, choice, memo: f.memo.trim(), amountCents, lines, keepLines };
 }
 
 /** Whether a stored split's lines are all there and as they were when the row opened. */
@@ -489,7 +518,7 @@ export function editBody(t: Transaction, e: Entry): EditTransactionRequest {
  */
 export function formFromTransaction(t: Transaction, labelOf: (c: Choice) => string, payee: string = t.payeeName ?? ''): EntryForm {
   return {
-    date: t.date, payee, category: labelOf(choiceOf(t)), memo: t.memo,
+    date: numericDate(t.date), payee, category: labelOf(choiceOf(t)), memo: t.memo,
     out: t.amountCents < 0 ? centsToEntry(-t.amountCents) : '', in: t.amountCents > 0 ? centsToEntry(t.amountCents) : '',
     lines: t.splits.map((s, at) => {
       const text: LineText = {

@@ -139,7 +139,7 @@ export function seedTransactions(): SeedTransaction[] {
     t('everyday', '2026-12-09', 'Southern Mobile', -6500, 'uncleared', c('phones', 'Phones')),
     t('everyday', '2026-12-09', 'Harvest Lane Grocer', -16730, 'uncleared', { needsApproval: true }),
     t('everyday', '2026-12-10', 'EFTPOS 4471 Bayside News', -1250, 'uncleared', { needsApproval: true }),
-    t('everyday', '2026-12-10', 'Evergas', -17130, 'uncleared', { ...c('gas', 'Gas'), needsApproval: true }),
+    t('everyday', '2026-12-10', 'Evergas', -17130, 'uncleared', { ...c('gas', 'Gas'), needsApproval: true, memo: 'Quarterly bill to 30 November, invented account 0000 0000, supply and usage charges' }),
   ];
   const openings = SEED_ACCOUNTS.filter((a) => a.opening !== undefined)
     .map((a) => t(a.id, '2026-11-01', 'Starting balance', a.opening ?? 0, 'reconciled', { isStartingBalance: true }));
