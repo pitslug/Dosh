@@ -137,7 +137,10 @@ function commit(input) {
 function fundChoices(it) {
   const short = Math.max(0, it.need - it.allocated), over = it.need > 0 ? Math.max(0, it.allocated - it.need) : 0, left = Math.max(0, it.available);
   const last = it.need || it.spent || 0, spent = Math.round((it.spent || last) * 1.04);
-  return { short,
+  /* Fund shortfall (owner, 2 December 2026): adds the larger of what the need still asks and the overspend, so the need
+     is met and Available is not below zero. The server gives the figure; shown only when it adds something. */
+  const shortfall = Math.max(short, Math.max(0, -it.available));
+  return { short, shortfall,
     earlier: [['Allocated last month', last, last], ['Spent last month', spent, spent], ['Average allocated', Math.round(last * 0.97), Math.round(last * 0.97)], ['Average spent', Math.round(spent * 0.96), Math.round(spent * 0.96)]],
     back: [['Trim back to Needed', over, it.allocated - over], ['Take back what is left', left, it.allocated - left], ["Clear this month's allocation", it.allocated, 0]] };
 }
@@ -147,6 +150,7 @@ function fundBox(it) {
     `<li><button data-fundset="${it.id}:${to}" ${to === it.allocated ? 'disabled' : ''}><span>${label}</span><span>${fmt(show)}</span></button></li>`;
   return `<div class="fund">
     <button class="btn blue" data-fundset="${it.id}:${it.allocated + c.short}" ${c.short ? '' : 'disabled'}>${c.short ? 'Fund to ' + LABELS.needed + ': ' + fmt(c.short) : 'Funded to ' + LABELS.needed}</button>
+    ${c.shortfall ? `<button class="btn blue" data-fundset="${it.id}:${it.allocated + c.shortfall}" title="Meets this month's need and brings Available up to zero">Fund shortfall: ${fmt(c.shortfall)}</button>` : ''}
     <details class="fundmore" ${state.fundOpen ? 'open' : ''}><summary>More funding options</summary>
       <ul aria-label="Set this month's allocation from earlier months">${c.earlier.map(row).join('')}</ul>
       <small class="hint">Averages cover the 3 months before this.</small>

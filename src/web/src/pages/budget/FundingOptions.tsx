@@ -10,7 +10,7 @@ import type { Allocate } from './useAllocate';
  */
 export function FundingOptions({ category: c, allocate }: { category: BudgetCategory; allocate: Allocate }) {
   if (!c.funding || !canAllocate(c)) return null;
-  const { toNeeded, earlier, takeBack } = fundingChoices(c);
+  const { toNeeded, shortfall, earlier, takeBack } = fundingChoices(c);
   const ready = allocate.target !== null;
   const row = (o: { key: string; label: string; showCents: number; setTo: number; enabled: boolean }) => (
     <li key={o.key}>
@@ -25,6 +25,12 @@ export function FundingOptions({ category: c, allocate }: { category: BudgetCate
         <button type="button" className="btn blue" disabled={!ready || !toNeeded.enabled} onClick={() => allocate.setTo(c, toNeeded.setTo)}
           title={`Covers what this needs for the month`}>
           {toNeeded.enabled ? `Fund to ${L.needed}: ${formatMoney(toNeeded.showCents)}` : `Funded to ${L.needed}`}
+        </button>
+      )}
+      {shortfall && (
+        <button type="button" className="btn blue" disabled={!ready} onClick={() => allocate.setTo(c, shortfall.setTo)}
+          title="Meets this month's need and brings Available up to zero">
+          {`${shortfall.label}: ${formatMoney(shortfall.showCents)}`}
         </button>
       )}
       <details className="fundmore">

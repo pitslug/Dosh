@@ -466,6 +466,8 @@ export interface Funding {
   averageAllocatedCents: Cents | null;
   averageSpentCents: Cents | null;
   averageMonths: number;
+  /** Fund shortfall: the allocation that adds the larger of what the need still asks and the overspend. Equals the allocation when there is neither. */
+  toCoverShortfallCents: Cents;
 }
 
 export interface BudgetCategory {

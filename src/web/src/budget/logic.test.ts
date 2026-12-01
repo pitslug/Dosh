@@ -170,7 +170,7 @@ describe('isLoansOwnSchedule', () => {
 
 describe('fundingChoices', () => {
   const need = { kind: 'monthly' as const, amountCents: 40000, mode: 'topUp' as const, scheduledItemId: null };
-  const funding = { toNeededCents: 40000, overfundedCents: 0, lastMonthAllocatedCents: 50000, lastMonthSpentCents: 60000, averageAllocatedCents: 40000, averageSpentCents: 30000, averageMonths: 3 };
+  const funding = { toNeededCents: 40000, overfundedCents: 0, lastMonthAllocatedCents: 50000, lastMonthSpentCents: 60000, averageAllocatedCents: 40000, averageSpentCents: 30000, averageMonths: 3, toCoverShortfallCents: 40000 };
   it('funds to Needed by the amount still short', () => {
     const { toNeeded } = fundingChoices(cat('g', { need, funding, figures: fig({ allocatedCents: 10000, availableCents: 10000 }) }));
     expect(toNeeded).toMatchObject({ showCents: 30000, setTo: 40000, enabled: true });
@@ -187,6 +187,18 @@ describe('fundingChoices', () => {
     const { takeBack } = fundingChoices(cat('g', { need, funding: { ...funding, overfundedCents: 15000 }, figures: fig({ allocatedCents: 55000, availableCents: 20000 }) }));
     expect(takeBack.map((o) => [o.key, o.showCents, o.setTo, o.enabled])).toEqual([['trim', 15000, 40000, true], ['left', 20000, 35000, true], ['clear', 55000, 0, true]]);
   });
+  it('funds the shortfall by what it adds, sending the figure the server gave', () => {
+    // Need 200.00, allocated 100.00, spent 250.00: the server says 250.00, which adds 150.00.
+    const { shortfall } = fundingChoices(cat('g', { need, funding: { ...funding, toCoverShortfallCents: 25000 }, figures: fig({ allocatedCents: 10000, availableCents: -15000 }) }));
+    expect(shortfall).toMatchObject({ key: 'shortfall', label: 'Fund shortfall', showCents: 15000, setTo: 25000, enabled: true });
+  });
+  it('offers no shortfall when it would add nothing, need or not', () => {
+    expect(fundingChoices(cat('g', { need, funding: { ...funding, toCoverShortfallCents: 40000 }, figures: fig({ allocatedCents: 40000 }) })).shortfall).toBeNull();
+    expect(fundingChoices(cat('g', { funding: { ...funding, toCoverShortfallCents: 3000 }, figures: fig({ allocatedCents: 3000 }) })).shortfall).toBeNull();
+  });
+  it('offers the shortfall on a category with no need that is overspent', () =>
+    expect(fundingChoices(cat('g', { funding: { ...funding, toCoverShortfallCents: 500 }, figures: fig({ allocatedCents: 0, availableCents: -500 }) })).shortfall)
+      .toMatchObject({ showCents: 500, setTo: 500 }));
   it('does not offer to take back from an overspent or empty category', () => {
     const { takeBack } = fundingChoices(cat('g', { need, funding, figures: fig({ allocatedCents: 0, availableCents: -500 }) }));
     expect(takeBack.every((o) => !o.enabled)).toBe(true);
@@ -194,7 +206,7 @@ describe('fundingChoices', () => {
 });
 
 describe('fundingChoices without a need or with money carried in', () => {
-  const funding = { toNeededCents: 4000, overfundedCents: 0, lastMonthAllocatedCents: null, lastMonthSpentCents: null, averageAllocatedCents: null, averageSpentCents: null, averageMonths: 0 };
+  const funding = { toNeededCents: 4000, overfundedCents: 0, lastMonthAllocatedCents: null, lastMonthSpentCents: null, averageAllocatedCents: null, averageSpentCents: null, averageMonths: 0, toCoverShortfallCents: 4000 };
   it('offers no Needed choices for a category with no need', () => {
     const { toNeeded, takeBack } = fundingChoices(cat('g', { funding, figures: fig({ allocatedCents: 4000, availableCents: 4000 }) }));
     expect(toNeeded).toBeNull();

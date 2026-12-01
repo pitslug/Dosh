@@ -622,6 +622,8 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
       lastMonthAllocatedCents: m.monthNeededCents, lastMonthSpentCents: Math.max(0, -m.activityCents),
       averageAllocatedCents: roundDiv(m.monthNeededCents * 97, 100), averageSpentCents: roundDiv(Math.max(0, -m.activityCents) * 104, 100),
       averageMonths: 3,
+      // Like the server: the larger of the underfunded figure and the overspend.
+      toCoverShortfallCents: m.allocatedCents + Math.max(m.underfundedCents, Math.max(0, -m.availableCents)),
     });
     /** What the invented server says was assigned towards a need by a date this cycle: its money, payments left out. */
     const assignedOf = (l: SeedLeaf): number => Math.max(0, l.available + l.spent);

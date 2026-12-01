@@ -159,20 +159,22 @@ export interface FundingChoice { key: string; label: string; showCents: Cents; s
 
 /**
  * The quick funding choices of a leaf category, from the server's figures (brief 5.4). `toNeeded` stands on its
- * own; `earlier` copies an earlier month's figure into this month; `takeBack` lowers this month's allocation.
+ * own, with `shortfall` (Fund shortfall: the need met and Available not below zero) under it; `earlier` copies an earlier month's figure into this month; `takeBack` lowers this month's allocation.
  * A choice that would change nothing is not enabled.
  */
-export function fundingChoices(c: BudgetCategory): { toNeeded: FundingChoice | null; earlier: FundingChoice[]; takeBack: FundingChoice[] } {
+export function fundingChoices(c: BudgetCategory): { toNeeded: FundingChoice | null; shortfall: FundingChoice | null; earlier: FundingChoice[]; takeBack: FundingChoice[] } {
   const f = c.funding;
   const { allocatedCents: allocated, availableCents: available } = c.figures;
   const choice = (key: string, label: string, showCents: Cents, setTo: Cents): FundingChoice => ({ key, label, showCents, setTo, enabled: setTo !== allocated });
-  if (!f) return { toNeeded: null, earlier: [], takeBack: [] };
+  if (!f) return { toNeeded: null, shortfall: null, earlier: [], takeBack: [] };
   const copy = (key: string, label: string, cents: Cents | null) => (cents === null ? [] : [choice(key, label, cents, cents)]);
   // Never below zero: money carried in from earlier months stays unless the owner types a lower figure.
   const left = Math.min(Math.max(0, available), Math.max(0, allocated));
   return {
     // With no need there is nothing to fund up to or trim back to.
     toNeeded: c.need ? choice('needed', 'Fund to Needed', f.toNeededCents - allocated, f.toNeededCents) : null,
+    // The server's figure; shown only when it adds something, even when that matches what Fund to Needed adds.
+    shortfall: f.toCoverShortfallCents > allocated ? choice('shortfall', 'Fund shortfall', f.toCoverShortfallCents - allocated, f.toCoverShortfallCents) : null,
     earlier: [
       ...copy('lastAllocated', 'Allocated last month', f.lastMonthAllocatedCents),
       ...copy('lastSpent', 'Spent last month', f.lastMonthSpentCents),
