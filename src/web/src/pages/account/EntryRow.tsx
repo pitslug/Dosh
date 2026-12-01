@@ -2,11 +2,11 @@ import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from 
 import { useQuery } from '@tanstack/react-query';
 import type { Account, CategoryGroup, Payee, Transaction } from '../../api/types';
 import { today } from '../../clock';
-import { toIso } from '../../dates';
+import { toIso, toIsoMonth } from '../../dates';
 import {
   columnsOf, createBody, editBody, findOption, formFromTransaction, hiddenLineOptions, hiddenRowOptions, labelFor, leftToSplit, lineOptions, loanPaymentDefault, newLine, payeeOptions,
-  payeeTextFor, plainRowTakesNoCategory, readEntry,
-  type EntryForm, type EntryOption,
+  payeeTextFor, plainRowTakesNoCategory, readEntry, suggestedOptions,
+  type Choice, type EntryForm, type EntryOption,
 } from '../../register/entry';
 import { categoryNames, categorySections, payeeSections } from '../../register/lists';
 import { keys as queryKeys } from '../../queries';
@@ -45,7 +45,7 @@ export function EntryRow({ accountId, accountGroup, accounts, groups, options: a
   // Every saved payee the box has been given while the row is open, the row's own first, so an answer stays an answer
   // after the search moves on (a "Name (payee)" label searches for nothing).
   const [known, setKnown] = useState<Payee[]>(() =>
-    transaction?.payeeName && transaction.payeeId ? [{ id: transaction.payeeId, name: transaction.payeeName, lastCategoryId: null }] : []);
+    transaction?.payeeName && transaction.payeeId ? [{ id: transaction.payeeId, name: transaction.payeeName, lastCategoryId: null, usedCategories: [] }] : []);
   const payeeOpts = useMemo(() => payeeOptions(accounts, accountId, known, { include: transaction?.transferAccountId, offerTransfers: !transaction?.isStartingBalance }),
     [accounts, accountId, known, transaction?.transferAccountId, transaction?.isStartingBalance]);
   const [f, setF] = useState<EntryForm>(() => transaction
@@ -88,6 +88,22 @@ export function EntryRow({ accountId, accountGroup, accounts, groups, options: a
   const { data: payees } = useQuery({
     queryKey: queryKeys.payees(actions.api.budgetId, f.payee.trim().toLowerCase()), queryFn: () => actions.api.searchPayees(f.payee.trim()), placeholderData: (p) => p, enabled: !transfer,
   });
+  // Suggested in the Category list: every category used with the payee in Payee (none for a transfer), from the server.
+  const suggested = useMemo(() => (transfer ? [] : suggestedOptions(findOption(payeeOpts, f.payee)?.payee, offered)), [transfer, payeeOpts, f.payee, offered]);
+  // What is Available in each category this month, from the budget month read (its own query key, so it is refreshed with
+  // the budget and by every register write). Read only while a row is open; until it arrives the list shows no figures.
+  const month = toIsoMonth(today());
+  const { data: budget } = useQuery({
+    queryKey: queryKeys.budget(actions.api.budgetId, month, 'month', 'now'), queryFn: () => actions.api.getBudget(month, 'month', 'now'),
+  });
+  const available = useMemo(() => {
+    const m = new Map<string, number>();
+    for (const g of budget?.groups ?? []) for (const c of g.categories) for (const leaf of c.items.length ? c.items : [c]) m.set(leaf.id, leaf.figures.availableCents);
+    return m;
+  }, [budget]);
+  const figure = (c: Choice): number | undefined =>
+    !budget ? undefined : c.kind === 'income' ? budget.unallocatedCents : c.kind === 'category' ? available.get(c.id) : undefined;
+
   useEffect(() => {
     if (!payees?.length) return;
     setKnown((prev) => {
@@ -157,8 +173,8 @@ export function EntryRow({ accountId, accountGroup, accounts, groups, options: a
     // a payee's or a loan's category unseen.
     const match = findOption(payeeOpts, value);
     if (auto && match && match.label === filledBy.current) return;
-    const remembered = match?.payee?.lastCategoryId;
-    const fill = !match ? '' : match.transfer ? loanPaymentDefault(match.transfer, f, offered) ?? '' : remembered ? labelFor(offered, { kind: 'category', id: remembered }) : '';
+    // A saved payee fills in its top suggestion (SPEC 4.12), a loan payment the loan's payment category.
+    const fill = !match ? '' : match.transfer ? loanPaymentDefault(match.transfer, f, offered) ?? '' : suggestedOptions(match.payee, offered)[0]?.label ?? '';
     if (match && fill) {
       setCategory(fill);
       autoFilled.current = fill;
@@ -256,7 +272,7 @@ export function EntryRow({ accountId, accountGroup, accounts, groups, options: a
           {fixedCategory !== null ? fixedCategory : !categoryShown ? <small>No category on a transfer</small> : (
             <EntryCombo ref={categoryRef} placeholder="Category" aria-label={`Category, ${label}`} listLabel="Categories" minWidth={300}
               value={f.category} onType={(v) => { autoFilled.current = null; setCategory(v); }} onChoose={chooseCategory}
-              sections={(q) => categorySections({ groups, options: categoryOpts, q })}
+              sections={(q) => categorySections({ groups, options: categoryOpts, suggested, q, figure })}
               aria-invalid={problem?.field === 'category' && problem.line === undefined ? true : undefined} aria-describedby={problem ? `${id}-problem` : undefined} />
           )}
         </td>
@@ -266,7 +282,7 @@ export function EntryRow({ accountId, accountGroup, accounts, groups, options: a
         <td colSpan={2}>{!isSplit && rowActions}</td>
       </tr>
       {isSplit && (
-        <SplitLines lines={f.lines} sections={(q) => categorySections({ groups, options: [...lineOptions(options), ...extras], q, line: true })} left={leftToSplit(f, existing)}
+        <SplitLines lines={f.lines} sections={(q) => categorySections({ groups, options: [...lineOptions(options), ...extras], q, line: true, figure })} left={leftToSplit(f, existing)}
           invalidLine={problem?.line} problemId={`${id}-problem`}
           onLine={setLine} onAdd={addLine} onRemove={removeLine} onKeyDown={keys} actions={rowActions} />
       )}

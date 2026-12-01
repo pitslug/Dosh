@@ -1,10 +1,19 @@
 using Budgeting.Api.Accounts;
+using Budgeting.Api.Categories;
 using Budgeting.Api.Data;
+using Budgeting.Api.Transactions;
 using Microsoft.EntityFrameworkCore;
 
 namespace Budgeting.Api.Payees;
 
-public sealed record PayeeView(Guid Id, string Name, Guid? LastCategoryId);
+/// <summary>A category used with a payee and how many of its rows and split lines use it; a null id is income (Unallocated).</summary>
+public sealed record UsedCategory(Guid? CategoryId, int Count);
+
+/// <summary>
+/// A payee as the register's search returns it. <see cref="UsedCategories"/> is the register's Suggested list
+/// (docs/SPEC.md 4.12): every category used with it in this budget, most used first, then the most recently used, then by id.
+/// </summary>
+public sealed record PayeeView(Guid Id, string Name, Guid? LastCategoryId, IReadOnlyList<UsedCategory> UsedCategories);
 
 /// <summary>
 /// The one place that turns a name into a payee (docs/SPEC.md 4.12): hand entry, HTTP ingest, the importer and reading a
@@ -51,21 +60,51 @@ public sealed class PayeeDirectory(AppDbContext db)
         return Add(shown);
     }
 
-    /// <summary>Payees any of whose names contain the query: those with a name that starts with it first, then the rest, each by name.</summary>
+    /// <summary>
+    /// Payees any of whose names contain the query: those with a name that starts with it first, then the rest, each by name.
+    /// Each carries the categories used with it (<see cref="UsedCategoriesAsync"/>), read in one query for all of them.
+    /// </summary>
     public async Task<List<PayeeView>> SearchAsync(string? query)
     {
         var key = Payee.Normalise(query ?? "");
         var names = await db.Set<PayeeName>().Where(n => n.NormalisedName.Contains(key)).ToListAsync();
         var ids = names.Select(n => n.PayeeId).Distinct().ToList();
         var payees = await db.Set<Payee>().Where(p => ids.Contains(p.Id)).ToListAsync();
+        var used = await UsedCategoriesAsync(ids);
         var rank = names.GroupBy(n => n.PayeeId)
             .ToDictionary(g => g.Key, g => g.Any(n => n.NormalisedName.StartsWith(key, StringComparison.Ordinal)) ? 0 : 1);
         return payees
             .OrderBy(p => rank[p.Id])
             .ThenBy(p => Payee.Normalise(p.Name), StringComparer.Ordinal)
             .ThenBy(p => p.Id)
-            .Select(p => new PayeeView(p.Id, p.Name, p.LastCategoryId))
+            .Select(p => new PayeeView(p.Id, p.Name, p.LastCategoryId, used.GetValueOrDefault(p.Id) ?? []))
             .ToList();
+    }
+
+    /// <summary>
+    /// The Suggested list for each payee (docs/SPEC.md 4.12): every category its rows and split lines use, counted per
+    /// category, income as a null id. A split's parent has no category of its own, so it is not counted; transfers carry no
+    /// payee; starting balances are left out, as are hidden categories. Most used first, then the most recently used,
+    /// then by id (in memory, so every database orders alike). One grouped query for all the payees.
+    /// </summary>
+    private async Task<Dictionary<Guid, List<UsedCategory>>> UsedCategoriesAsync(List<Guid> payeeIds)
+    {
+        if (payeeIds.Count == 0) return [];
+        var hidden = db.Set<Category>().Where(c => c.IsHidden).Select(c => (Guid?)c.Id);
+        var rows = await db.Set<Transaction>()
+            .Where(t => t.PayeeId != null && payeeIds.Contains(t.PayeeId.Value) && !t.IsStartingBalance
+                && (t.CategoryId != null || t.IsIncome) && !hidden.Contains(t.CategoryId))
+            .GroupBy(t => new { PayeeId = t.PayeeId!.Value, t.CategoryId })
+            .Select(g => new { g.Key.PayeeId, g.Key.CategoryId, Count = g.Count(), Last = g.Max(t => t.Date) })
+            .ToListAsync();
+        return rows
+            .GroupBy(r => r.PayeeId)
+            .ToDictionary(g => g.Key, g => g
+                .OrderByDescending(r => r.Count)
+                .ThenByDescending(r => r.Last)
+                .ThenBy(r => r.CategoryId)
+                .Select(r => new UsedCategory(r.CategoryId, r.Count))
+                .ToList());
     }
 
     /// <summary>A name row tracked in this unit of work (added, or loaded and not being removed) with this normalised form.</summary>

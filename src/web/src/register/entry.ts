@@ -1,6 +1,6 @@
 // The register's add and edit row: what the user typed, read into a request.
 // Pure, so the rules are tested without a browser.
-import type { Account, CreateTransactionRequest, EditTransactionRequest, IsoDate, SplitRequest, Transaction } from '../api/types';
+import type { Account, CreateTransactionRequest, EditTransactionRequest, IsoDate, SplitRequest, Transaction, UsedCategory } from '../api/types';
 import { L } from '../labels';
 import { centsToEntry, formatMoney, parseAmountEntry } from '../money';
 
@@ -30,11 +30,14 @@ export interface TransferTarget {
   loanDefault: { categoryId: string; redrawColumn: 'in' | 'out' } | null;
 }
 
-/** An answer in the Payee box: a transfer to another account, or a saved payee (by its own name). */
-export interface PayeeOption { label: string; transfer?: TransferTarget; payee?: { name: string; lastCategoryId: string | null } }
+/**
+ * An answer in the Payee box: a transfer to another account, or a saved payee (by its own name) with the categories used
+ * with it (`usedCategories`, the server's Suggested list, SPEC 4.12) and the category set for it (`lastCategoryId`).
+ */
+export interface PayeeOption { label: string; transfer?: TransferTarget; payee?: { name: string; lastCategoryId: string | null; usedCategories: UsedCategory[] } }
 
 /** A saved payee as the Payee box is given it. */
-export interface PayeeSource { name: string; lastCategoryId?: string | null }
+export interface PayeeSource { name: string; lastCategoryId?: string | null; usedCategories?: UsedCategory[] }
 
 const lower = (s: string) => s.toLowerCase();
 
@@ -124,9 +127,28 @@ export function payeeOptions(
   });
   const transferLabels = new Set(used);
   const saved = payees.map((p): PayeeOption => ({
-    label: claimLabel(used, p.name, 'payee', transferLabels.has(lower(p.name))), payee: { name: p.name, lastCategoryId: p.lastCategoryId ?? null },
+    label: claimLabel(used, p.name, 'payee', transferLabels.has(lower(p.name))),
+    payee: { name: p.name, lastCategoryId: p.lastCategoryId ?? null, usedCategories: p.usedCategories ?? [] },
   }));
   return [...transfers, ...saved];
+}
+
+/**
+ * The Category box's Suggested answers for a saved payee (owner, 1 December 2026): the categories used with it, in the
+ * server's order (most used, then most recent), income as Unallocated; then the category set for it in Budget settings
+ * (`lastCategoryId`) if it is not among them. Only answers the box offers (`options`) are kept, so a hidden category is
+ * never suggested. The first is what choosing the payee fills in.
+ */
+export function suggestedOptions(payee: PayeeOption['payee'] | undefined, options: EntryOption[]): EntryOption[] {
+  if (!payee) return [];
+  const choices: Choice[] = payee.usedCategories.map((u): Choice => (u.categoryId === null ? { kind: 'income' } : { kind: 'category', id: u.categoryId }));
+  if (payee.lastCategoryId) choices.push({ kind: 'category', id: payee.lastCategoryId });
+  const out: EntryOption[] = [];
+  for (const c of choices) {
+    const o = options.find((x) => sameChoice(x.choice, c));
+    if (o && !out.includes(o)) out.push(o);
+  }
+  return out;
 }
 
 /** The answer the box's text names, case ignored. Labels are unique, so there is at most one. */

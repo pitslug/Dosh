@@ -386,7 +386,13 @@ export type UndoStepKind = 'register' | 'allocation';
  */
 export interface UndoResult { id: Id; kind: UndoStepKind; isUndone: boolean; transactionIds: Id[]; months: IsoMonth[] }
 
-export interface Payee { id: Id; name: string; lastCategoryId: Id | null }
+/** A category used with a payee: how many of its rows and split lines use it. A null id is income (Unallocated). */
+export interface UsedCategory { categoryId: Id | null; count: number }
+/**
+ * GET /payees?query=: a payee and its `usedCategories`, the register's Suggested list (SPEC 4.12): every category used with
+ * it in this budget, hidden ones left out, most used first, then the most recently used, then by id.
+ */
+export interface Payee { id: Id; name: string; lastCategoryId: Id | null; usedCategories: UsedCategory[] }
 /** One of a payee's other names: a name it also answers to, besides the one shown (SPEC 4.12). */
 export interface PayeeOtherName { id: Id; name: string }
 /** GET /payees/all: a payee as Budget settings shows it. A split counts once in `transactionCount`. */

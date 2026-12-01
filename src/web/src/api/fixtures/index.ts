@@ -5,7 +5,7 @@
 import { ApiError, BUDGET_NOT_FOUND, type Api, type BudgetApi } from '../api';
 import type {
   Account, AuthConfig, Budget, FreshSignIn, SignInSettings, SignInSettingsUpdate, BudgetBill, BudgetCategory, BudgetGroup, BudgetMonth, CategoryGroup, CategoryItem, CategorySummary, Figures, Funding, Mode,
-  ComingUpEntry, Need, Payee, PayeeDetail, PayeeOtherName, Priority, ProblemDetails, Runway, Scale, Schedule, ScheduledItem, Transaction, UndoResult, UserSummary, Valuation, Invite, Me,
+  ComingUpEntry, Need, Payee, PayeeDetail, PayeeOtherName, UsedCategory, Priority, ProblemDetails, Runway, Scale, Schedule, ScheduledItem, Transaction, UndoResult, UserSummary, Valuation, Invite, Me,
 } from '../types';
 import { fixtureYnabImport } from './ynabImport';
 import { orderRegister } from '../../register/logic';
@@ -511,9 +511,25 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
       }
       if (total !== d.amountCents) throw new ApiError(400, `The split lines add up to ${centsText(total)} but the transaction is ${centsText(d.amountCents)}.`);
     };
-    const payeeView = (p: FixturePayee): Payee => ({ id: p.id, name: p.name, lastCategoryId: p.lastCategoryId });
+    // As the server counts them (SPEC 4.12): a payee's rows and split lines by category, income as null, hidden categories
+    // and starting balances left out; most used first, then the most recently used, then by id.
+    const usedCategories = (p: FixturePayee): UsedCategory[] => {
+      const seen = new Map<string | null, { count: number; last: string }>();
+      for (const t of txns) {
+        if (t.payeeId !== p.id || t.isStartingBalance) continue;
+        const uses = t.splits.length ? t.splits.map((s) => s.categoryId) : t.categoryId ? [t.categoryId] : t.isIncome ? [null] : [];
+        for (const c of uses) {
+          if (c !== null && hidden.has(c)) continue;
+          const u = seen.get(c) ?? { count: 0, last: '' };
+          seen.set(c, { count: u.count + 1, last: t.date > u.last ? t.date : u.last });
+        }
+      }
+      return [...seen].sort(([a, x], [b, y]) => y.count - x.count || y.last.localeCompare(x.last) || (a ?? '').localeCompare(b ?? ''))
+        .map(([categoryId, u]) => ({ categoryId, count: u.count }));
+    };
+    const payeeView = (p: FixturePayee): Payee => ({ id: p.id, name: p.name, lastCategoryId: p.lastCategoryId, usedCategories: usedCategories(p) });
     const payeeDetail = (p: FixturePayee): PayeeDetail => ({
-      ...payeeView(p),
+      id: p.id, name: p.name, lastCategoryId: p.lastCategoryId,
       transactionCount: txns.filter((t) => t.payeeId === p.id).length,
       otherNames: p.names.filter((n) => normName(n.name) !== normName(p.name)).sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' })).map((n) => ({ ...n })),
     });

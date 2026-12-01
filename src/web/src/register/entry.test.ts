@@ -45,7 +45,7 @@ describe('payeeOptions', () => {
   it('offers a transfer to each other open account first, then the saved payees', () => {
     expect(payees.map((o) => o.label)).toEqual(['Transfer: Savings', 'Corner shop']);
     expect(findOption(payees, 'transfer: savings')?.transfer).toEqual(cashTransfer('s'));
-    expect(findOption(payees, 'CORNER SHOP')?.payee).toEqual({ name: 'Corner shop', lastCategoryId: 'g' });
+    expect(findOption(payees, 'CORNER SHOP')?.payee).toEqual({ name: 'Corner shop', lastCategoryId: 'g', usedCategories: [] });
   });
   it('offers a closed account only for the transfer being edited, and no transfer at all when asked not to', () => {
     expect(payeeOptions(everydayAccounts, 'e', [], { include: 'old' }).map((o) => o.label)).toEqual(['Transfer: Savings', 'Transfer: Old']);
