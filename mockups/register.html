@@ -58,14 +58,36 @@ const stepTitle = (word, stack, keys) => entry ? 'Save or cancel the row first' 
 const picked = new Set();   /* multi-select holds transaction objects, any state */
 let lastPick = null, onlyTodo = false;
 const CATS = ['Unallocated'].concat(allItems().flatMap(leaves).map(l => l.name));
-/* The add and edit row. Its Category box offers the categories, then Split, then a transfer to each other account
-   (a starting balance is not offered Split). A split's lines offer leaf categories only: no Unallocated, no transfers.
-   Every answer in the box has its own words: a category named like Unallocated, Split, a transfer or another category
+/* The add and edit row (owner, 1 December 2026: a transfer is chosen in Payee, not Category).
+   Its Payee box offers a transfer to each other account first, as "Transfer: Bills account", then the remembered payees.
+   A remembered payee whose name matches a transfer's words (case ignored) is listed as "Name (payee)", so no two answers read alike.
+   Its Category box offers the categories (Unallocated first), then Split (a starting balance is not offered Split). It never offers a transfer.
+   With a transfer in Payee:
+   - to an account where the transfer has no budget effect (cash to cash, cash to card), Category shows "No category on a transfer";
+   - from cash to a loan or tracking account (the money leaves cash, so it is spending on a category), Category stays and must be filled in. Unallocated is allowed
+     (money in from a loan is a redraw); Split is not. Any split lines are kept hidden and come back if Payee changes back.
+   A remembered payee fills in its category; a transfer never does. A split's lines offer leaf categories only: no Unallocated.
+   Every answer in the Category box has its own words: a category named like Unallocated, Split or another category
    shows its group too, as "Split (Bills)". A line on a hidden category shows it as "Name (hidden)". */
 const LEAF_CATS = CATS.slice(1);
-const TRANSFERS = ['Bills account', 'Offset'].map(a => 'Transfer: ' + a);
-const isSplitText = s => s.trim().toLowerCase() === 'split';
-const isTransferText = s => s.startsWith('Transfer: ');
+/* Where Everyday can transfer to. effect: the transfer takes a category (cash to a loan or tracking account; for a loan, usually its repayment category). */
+const TRANSFER_TO = [
+  { name: 'Bills account', group: 'cash', effect: false },
+  { name: 'Offset', group: 'cash', effect: false },
+  { name: 'Home loan', group: 'loan', effect: true },
+];
+const lc = s => s.trim().toLowerCase();
+const isSplitText = s => lc(s) === 'split';
+/* The Payee box's answers: transfers first, then remembered payees, every label unique (case ignored). */
+function payeeOptions() {
+  const transfers = TRANSFER_TO.map(a => ({ label: 'Transfer: ' + a.name, to: a })), taken = new Set(transfers.map(o => lc(o.label)));
+  return transfers.concat([...payees().keys()].map(n => ({ label: taken.has(lc(n)) ? n + ' (payee)' : n, name: n })));
+}
+const findPayee = s => payeeOptions().find(o => lc(o.label) === lc(s));
+const transferOf = e => (findPayee(e.payee) || {}).to || null;
+const payeeLabel = name => (payeeOptions().find(o => o.name === name) || { label: name }).label;
+/* The row's shape: what the Category cell shows. The page is drawn again only when it changes. */
+const shapeOf = e => { const to = transferOf(e); return to ? (to.effect ? 'transfer-cat' : 'transfer') : isSplitText(e.cat) ? 'split' : 'plain'; };
 const blankLine = (cat = '') => ({ cat, memo: '', out: '', inn: '' });
 const lineBlank = l => !l.cat.trim() && !l.memo.trim() && !l.out.trim() && !l.inn.trim();
 const entryText = c => (c ? (Math.abs(c) / 100).toFixed(2) : '');
@@ -81,7 +103,8 @@ function newEntry() { return { at: -1, payee: '', cat: '', memo: '', out: '', in
 function editEntry(i) {
   const t = TXNS[i];
   return {
-    at: i, payee: t.transfer ? '' : t.payee, cat: t.transfer ? 'Transfer: ' + t.payee.replace(/^Transfer (to|from) /, '') : t.cat, memo: t.memo || '',
+    at: i, payee: t.transfer ? 'Transfer: ' + t.payee.replace(/^Transfer (to|from) /, '') : payeeLabel(t.payee),
+    cat: t.transfer && t.cat === 'Transfer' ? '' : t.cat, memo: t.memo || '',
     out: t.amt < 0 ? entryText(t.amt) : '', inn: t.amt > 0 ? entryText(t.amt) : '',
     lines: (t.splits || []).map(s => ({ cat: s[0], memo: s[2] || '', out: s[1] < 0 ? entryText(s[1]) : '', inn: s[1] > 0 ? entryText(s[1]) : '' })),
     lastCat: LEAF_CATS.includes(t.cat) ? t.cat : '', problem: '',
@@ -96,14 +119,15 @@ function stillText(e) {
   return left > 0 ? 'Left to split ' + fmt(left) : left === 0 ? 'All split' : fmt(-left) + ' over the total';
 }
 function entryHtml(e) {
-  const split = isSplitText(e.cat), editing = e.at >= 0, t = editing ? TXNS[e.at] : null;
+  const shape = shapeOf(e), split = shape === 'split', editing = e.at >= 0, t = editing ? TXNS[e.at] : null;
   const list = (id, items) => `<datalist id="${id}">${items.map(c => `<option value="${esc(c)}">`).join('')}</datalist>`;
   const inp = (attrs, v, ph, label) => `<input type="text" ${attrs} value="${esc(v)}" placeholder="${ph}" aria-label="${label}" autocomplete="off">`;
   const acts = `${e.problem ? `<span class="neg" role="alert" id="entry-problem">${esc(e.problem)}</span> ` : ''}<button class="btn" data-go="save">Save</button>
     <button class="btn ghost" data-go="cancel">Cancel</button>${editing ? ' <button class="btn ghost" data-go="delete">Delete</button>' : ''}`;
   let h = `<tr class="editing cur"><td></td><td>${day(iso(editing ? t.d : '2026-12-10'), { day: 'numeric', month: 'short' })}</td>
-    <td>${isTransferText(e.cat) ? '<small>No payee on a transfer</small>' : inp('id="np" data-e="payee" list="payees"', e.payee, 'Payee, start typing', 'Payee') + list('payees', [...payees().keys()])}</td>
-    <td>${inp('id="nc" data-e="cat" list="cats"', e.cat, 'Category or transfer', 'Category')}${list('cats', CATS.concat(['Split'], TRANSFERS))}</td>
+    <td>${inp('id="np" data-e="payee" list="payees"', e.payee, 'Payee or transfer', 'Payee')}${list('payees', payeeOptions().map(o => o.label))}</td>
+    <td>${shape === 'transfer' ? '<small>No category on a transfer</small>'
+      : inp('id="nc" data-e="cat" list="cats"', e.cat, 'Category', 'Category') + list('cats', shape === 'transfer-cat' ? CATS : CATS.concat(['Split']))}</td>
     <td class="hide-s">${inp('data-e="memo"', e.memo, 'Note', 'Note')}</td>
     <td>${inp('id="na" data-e="out" inputmode="decimal"', e.out, '0.00', 'Amount out')}</td>
     <td>${inp('data-e="inn" inputmode="decimal"', e.inn, '0.00', 'Amount in')}</td>
@@ -122,14 +146,17 @@ function entryHtml(e) {
 }
 /* Saving: what the client refuses before the round trip, then what the server would say. */
 function saveEntry() {
-  const e = entry, split = isSplitText(e.cat), transfer = isTransferText(e.cat);
+  const e = entry, shape = shapeOf(e), split = shape === 'split', to = transferOf(e), transfer = !!to, wantsCat = shape !== 'transfer';
   e.problem = ''; e.problemLine = null;
   if (!e.out.trim() && !e.inn.trim()) return (e.problem = 'Enter an amount out or in.');
   const total = amt(e.out, e.inn);
   if (total === null) return (e.problem = 'Could not read that amount.');
-  if (!e.cat.trim()) return (e.problem = 'Choose a category. Use Unallocated for income, or a transfer.');
-  if (!split && !CATS.concat(TRANSFERS).includes(e.cat)) return (e.problem = 'Choose a category from the list.');
   if (e.at < 0 && !transfer && !e.payee.trim()) return (e.problem = 'Enter a payee.');
+  if (wantsCat && !e.cat.trim()) return (e.problem = transfer
+    ? `Choose a category for this ${to.group === 'loan' ? 'repayment' : 'transfer'}.`
+    : 'Choose a category. Use Unallocated for income. For a transfer, choose the account in Payee.');
+  if (transfer && wantsCat && isSplitText(e.cat)) return (e.problem = 'A transfer cannot be split.');
+  if (wantsCat && !split && !CATS.includes(e.cat)) return (e.problem = 'Choose a category from the list.');
   const lines = [];
   if (split) {
     for (const [k, l] of e.lines.entries()) {
@@ -144,10 +171,10 @@ function saveEntry() {
     const sum = lines.reduce((s, l) => s + l[1], 0);
     if (sum !== total) return (e.problem = `The split lines add up to ${serverMoney(sum)} but the transaction is ${serverMoney(total)}.`);
   }
-  const to = transfer ? e.cat.slice(10) : '';
+  const known = findPayee(e.payee);
   const t = {
-    d: e.at >= 0 ? TXNS[e.at].d : '2026-12-10', payee: transfer ? `Transfer ${total < 0 ? 'to' : 'from'} ${to}` : e.payee.trim(),
-    cat: split ? 'Split' : transfer ? 'Transfer' : e.cat, amt: total, memo: e.memo.trim(), state: e.at >= 0 ? TXNS[e.at].state : 'u',
+    d: e.at >= 0 ? TXNS[e.at].d : '2026-12-10', payee: transfer ? `Transfer ${total < 0 ? 'to' : 'from'} ${to.name}` : known ? known.name : e.payee.trim(),
+    cat: split ? 'Split' : transfer && !wantsCat ? 'Transfer' : e.cat, amt: total, memo: e.memo.trim(), state: e.at >= 0 ? TXNS[e.at].state : 'u',
   };
   if (transfer) t.transfer = true;
   if (split) t.splits = lines;
@@ -159,7 +186,7 @@ function saveEntry() {
 function openEdit(i) {
   const t = TXNS[i]; if (!t) return;
   if (t.state === 'r') return toast('Reconciled. Unlock it first to change it.');
-  entry = editEntry(i); cur = i; focusAfter = t.transfer ? '#nc' : '#np';
+  entry = editEntry(i); cur = i; focusAfter = '#np';
 }
 /* Filter: which dates and columns the register shows. A floating window; changes apply straight away. */
 const RANGES = [['month', 'This month'], ['lastmonth', 'Last month'], ['3months', 'Last 3 months'], ['year', 'This year'], ['lastyear', 'Last year'], ['all', 'All dates']];
@@ -352,21 +379,21 @@ document.addEventListener('change', e => { const v = e.target.closest('[data-vie
   const k = v.dataset.view; if (v.type === 'checkbox') view[k] = v.checked; else if (v.value) { view[k] = v.value; view.range = 'custom'; if (view.from > view.to) view[k === 'from' ? 'to' : 'from'] = v.value; }
   render(); });
 document.addEventListener('change', e => { const c = e.target.closest('[data-cat]'); if (c && c.value) { const t = TXNS[+c.dataset.cat]; remember(`gave ${about(t)} a category`); t.cat = c.value; toast(t.payee + ' is now ' + c.value); render(); } });
-/* Typing in the add or edit row. The page is drawn again only when the row changes shape (split, transfer). */
+/* Typing in the add or edit row. The page is drawn again only when the row changes shape (split, a transfer with or without a category). */
 document.addEventListener('input', e => {
   if (!entry) return;
   const f = e.target.dataset.e, k = e.target.dataset.l;
   if (k !== undefined) entry.lines[+k][e.target.dataset.f] = e.target.value;
   else if (f) {
-    const was = [isSplitText(entry.cat), isTransferText(entry.cat)];
+    const was = shapeOf(entry);
     entry[f] = e.target.value;
     if (f === 'cat' && LEAF_CATS.includes(entry.cat)) entry.lastCat = entry.cat;
-    /* A remembered payee fills in its category, but never on a split. */
-    if (f === 'payee') { const c = payees().get(entry.payee); if (c && !entry.cat.trim()) { entry.cat = c; if (LEAF_CATS.includes(c)) entry.lastCat = c; focusAfter = '#na'; return render(); } }
-    if (f === 'cat' && (isSplitText(entry.cat) !== was[0] || isTransferText(entry.cat) !== was[1])) {
+    /* A remembered payee fills in its category, but never on a split and never for a transfer. */
+    if (f === 'payee') { const p = findPayee(entry.payee), c = p && p.name ? payees().get(p.name) : ''; if (c && !entry.cat.trim()) { entry.cat = c; if (LEAF_CATS.includes(c)) entry.lastCat = c; focusAfter = '#na'; return render(); } }
+    if (shapeOf(entry) !== was) {
       /* Becoming a split opens two lines, the first with the row's category; lines hidden by a change back come back. */
-      if (isSplitText(entry.cat) && !entry.lines.length) entry.lines = [blankLine(entry.lastCat), blankLine()];
-      render(); const c = $('#nc'); c.focus(); c.setSelectionRange(c.value.length, c.value.length); return;
+      if (shapeOf(entry) === 'split' && !entry.lines.length) entry.lines = [blankLine(entry.lastCat), blankLine()];
+      render(); const c = $(f === 'payee' ? '#np' : '#nc'); c.focus(); c.setSelectionRange(c.value.length, c.value.length); return;
     }
   }
   const still = $('#still'); if (still) still.textContent = stillText(entry);
