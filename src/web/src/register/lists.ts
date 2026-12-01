@@ -129,11 +129,16 @@ export const optionsOf = (sections: ListSection[]): ListOption[] => {
  * The option a list highlights once something is typed (owner review, 2 December 2026): an exact match of the typed text,
  * case ignored, to an answer's label or its own name (a payee's name, a category's name without its group); then an
  * answer whose label or own name starts with it; then the first match. `Add "…"` is never an exact or starting match, so
- * an existing payee's exact name is chosen over adding it again. A pinned answer, listed whatever was typed, counts only
- * where the typed text is in its words, so it is never the highlight for text that names nothing. -1 when nothing is.
+ * an existing payee's exact name is chosen over adding it again. A pinned answer, listed whatever was typed, comes first
+ * when its whole label is typed and otherwise counts only where the typed text is in its words, so it is never the
+ * highlight for text that names nothing. -1 when nothing is.
  */
 export function defaultHighlight(options: ListOption[], q: string): number {
   const t = lower(q.trim());
+  // A pinned answer's whole label typed (Split) is that answer, ahead of a category of the same own name, which is still
+  // reached by its full name or the arrows: the box's text "Split" already reads as the split answer (`findOption`).
+  const pinned = t ? options.findIndex((o) => o.pinned && lower(o.label) === t) : -1;
+  if (pinned >= 0) return pinned;
   const words = (o: ListOption) => (o.add || (o.pinned && !matchesQuery(o.label, q)) ? [] : [o.label, o.name].filter((s): s is string => s !== undefined).map(lower));
   const exact = t ? options.findIndex((o) => words(o).includes(t)) : -1;
   if (exact >= 0) return exact;

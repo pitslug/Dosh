@@ -265,7 +265,7 @@ describe('Enter in a split', () => {
       splits: [{ categoryId: 'fuel', amountCents: -8000 }, { categoryId: 'groceries', amountCents: -1000 }, { categoryId: 'household', amountCents: -415 }] }] });
   });
 
-  it('on an empty last line saves, leaving the line out, and approves a row waiting for approval', async () => {
+  it('saves a waiting row once its lines add up, leaving an empty last line out, and approves it', async () => {
     open();
     await ready();
     fireEvent.contextMenu((await rowOf(/^Select Evergas/)).cells[2] as HTMLElement);
@@ -286,6 +286,88 @@ describe('Enter in a split', () => {
     key('Escape');
     key('Enter');
     expect(name()).toBe('Amount out, line 1');
+  });
+
+  // Each of the last line's "save" clauses is tested where only it is true: the lines do not add up and can be read.
+  it('on an empty last line saves though the lines do not add up, so the refusal shows and no line is added', async () => {
+    await splitFuel();
+    type(box('Amount out, line 1'), '80');
+    box('Amount out, line 2').focus();
+    key('Enter');
+    await waitFor(() => expect(writes).toHaveLength(1));
+    expect(writes[0]?.method).toBe('updateTransaction');
+    expect((await screen.findByRole('alert')).textContent).toBe('The split lines add up to -$80.00 but the transaction is -$94.15.');
+    expect(lineBoxes()).toHaveLength(2);
+  });
+
+  it('on the last line saves when an amount above cannot be read, so the refusal shows and no line is added', async () => {
+    await splitFuel();
+    type(box('Amount out, line 1'), 'abc');
+    type(box('Category, line 2'), 'Living: Groceries');
+    type(box('Amount out, line 2'), '10');
+    box('Amount out, line 2').focus();
+    key('Enter');
+    expect((await screen.findByRole('alert')).textContent).toBe('Line 1: Could not read that amount.');
+    expect(lineBoxes()).toHaveLength(2);
+    expect(writes).toEqual([]);
+  });
+
+  it('ignores a held Enter on the last line: no line is added and nothing is saved until a fresh press', async () => {
+    await splitFuel();
+    type(box('Amount out, line 1'), '80');
+    type(box('Category, line 2'), 'Living: Groceries');
+    type(box('Amount out, line 2'), '5');
+    box('Amount out, line 2').focus();
+    key('Enter', { repeat: true });
+    key('Enter', { repeat: true });
+    expect(lineBoxes()).toHaveLength(2);
+    expect(name()).toBe('Amount out, line 2');
+    expect(writes).toEqual([]);
+    key('Enter');
+    await waitFor(() => expect(lineBoxes()).toHaveLength(3));
+    expect(writes).toEqual([]);
+  });
+
+  it('on the row\'s amount in a split with no lines adds the first line and moves into it', async () => {
+    open();
+    await ready();
+    fireEvent.click(await screen.findByRole('button', { name: /Add transaction/ }));
+    const category = await screen.findByRole('combobox', { name: /^Category, new transaction/ });
+    type(category, 'Split');
+    fireEvent.click(screen.getByRole('button', { name: 'Remove line 1' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Remove line 1' }));
+    expect(lineBoxes()).toHaveLength(0);
+    const out = box(/^Amount out, new transaction/);
+    type(out, '10');
+    out.focus();
+    key('Enter');
+    await waitFor(() => expect(lineBoxes()).toHaveLength(1));
+    await waitFor(() => expect(name()).toBe('Category, line 1'));
+    expect(writes).toEqual([]);
+  });
+});
+
+describe('choosing a category with notes hidden', () => {
+  beforeEach(() => { localStorage.setItem(registerViewKey(FIXTURE_BUDGET_ID, 'everyday'), JSON.stringify({ showNote: false, showRun: true })); });
+
+  it('moves from the row\'s Category to Out, as Enter does', async () => {
+    const category = await addRowCategory();
+    typeHere('Living: Groceries');
+    key('Enter');
+    expect(category.value).toBe('Living: Groceries');
+    await waitFor(() => expect(name()).toMatch(/^Amount out, new transaction/));
+  });
+
+  it('moves from a line\'s Category to that line\'s Out', async () => {
+    open();
+    await ready();
+    fireEvent.contextMenu((await rowOf(/^Select Coastline Fuel/)).cells[2] as HTMLElement);
+    key('s');
+    await waitFor(() => expect(name()).toBe('Category, line 2'));
+    await waitFor(() => expect(focused().getAttribute('aria-expanded')).toBe('true'));
+    typeHere('Living: Groceries');
+    key('Enter');
+    await waitFor(() => expect(name()).toBe('Amount out, line 2'));
   });
 });
 

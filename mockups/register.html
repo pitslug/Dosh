@@ -606,7 +606,9 @@ function drawPop() {
    pinned Split, shown whatever was typed, counts only when it matches what was typed. */
 function defaultHi(opts, q) {
   const t = lc(q), words = o => o.add ? [] : [lc(o.label), lc(o.text)], fits = o => !o.pinned || matches(o.label, q);
-  let k = t ? opts.findIndex(o => words(o).includes(t)) : -1; if (k >= 0) return k;
+  /* Split typed whole is the pinned Split, ahead of a category of that own name (still reached by its full name or the arrows). */
+  let k = t ? opts.findIndex(o => o.pinned && lc(o.label) === t) : -1; if (k >= 0) return k;
+  k = t ? opts.findIndex(o => words(o).includes(t)) : -1; if (k >= 0) return k;
   k = t ? opts.findIndex(o => words(o).some(w => w.startsWith(t))) : -1; if (k >= 0) return k;
   return opts.findIndex(fits);
 }
@@ -680,14 +682,15 @@ function choosePayee(o) {
 }
 function chooseCat(o) {
   const line = pop.kind === 'line' ? +pop.el.dataset.l : null; closePop();
-  if (line !== null) { entry.lines[line].cat = o.label; focusAfter = `[data-l="${line}"][data-f="memo"]`; selectAfter = true; return render(); }
+  /* Choosing moves on as Enter does: to the box after this one as drawn (Note, or Out while notes are hidden). */
+  if (line !== null) { entry.lines[line].cat = o.label; render(); return advance($(`[data-l="${line}"][data-f="cat"]`)); }
   /* Accepting the suggestion as it stands leaves it a suggestion; any other answer is the person's own choice. */
   if (o.label !== entry.sugCat && o.label !== entry.autoCat) entry.chosen = true;
   if (o.label !== entry.autoCat) entry.autoCat = null;
   entry.cat = o.label; if (LEAF_CATS.includes(o.label)) entry.lastCat = o.label;
   const split = isSplitText(o.label);
   if (split && !entry.lines.length) entry.lines = [blankLine(entry.lastCat), blankLine()];
-  focusAfter = split ? '[data-l="0"][data-f="cat"]' : '[data-e="memo"]'; selectAfter = true; render();
+  if (split) { focusAfter = '[data-l="0"][data-f="cat"]'; selectAfter = true; render(); } else { render(); advance($('#nc')); }
 }
 /* Keys on a box whose list or calendar is open. true: handled. */
 function popKey(e) {
@@ -733,10 +736,12 @@ function entryKey(e) {
   /* In a split (owner, 2 December 2026): Enter on the row's amount goes to the first line's Category; Enter on a line's amount goes
      to the next line's Category. On the last line it saves when the lines add up to the row's total (or the line is empty, which
      is left out), and otherwise adds a line and moves into it. */
-  if (amount) { const c = $('[data-l="0"][data-f="cat"]'); if (c) { c.focus(); c.select(); } return true; }
+  /* A split with no lines adds the first (they do not add up yet); a held Enter never adds or saves. */
+  if (amount) { const c = $('[data-l="0"][data-f="cat"]'); if (c) { c.focus(); c.select(); } else if (!e.repeat) { entry.lines.push(blankLine()); focusAfter = '[data-l="0"][data-f="cat"]'; render(); } return true; }
   if (!lineAmount) { advance(t); return true; }
   const k = +t.dataset.l, next = $(`[data-l="${k + 1}"][data-f="cat"]`);
   if (next) { next.focus(); next.select(); return true; }
+  if (e.repeat) return true;
   if (stillText(entry) === 'All split' || lineBlank(entry.lines[k]) || stillText(entry) === 'Check the amounts') { focusAfter = focusKey(t); saveEntry(); render(); return true; }
   entry.lines.push(blankLine()); focusAfter = `[data-l="${k + 1}"][data-f="cat"]`; render();
   return true;

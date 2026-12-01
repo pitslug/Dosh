@@ -31,6 +31,15 @@ function entryBoxes(body: Element | null | undefined): HTMLInputElement[] {
     return getComputedStyle(cell).display !== 'none';
   });
 }
+/**
+ * The box after `el` in the edit row, as drawn now: the one rule for where Enter and a choice in a list move on to, so
+ * the two never disagree (a hidden Note is skipped by both). Null after the last box.
+ */
+function nextBoxAfter(el: HTMLElement): HTMLInputElement | null {
+  const boxes = entryBoxes(el.closest('tbody'));
+  const at = boxes.indexOf(el as HTMLInputElement);
+  return at < 0 ? null : boxes[at + 1] ?? null;
+}
 import type { useRegisterActions } from './useRegisterActions';
 
 /**
@@ -90,7 +99,8 @@ export function EntryRow({ accountId, accountGroup, accounts, groups, options: a
   const [problem, setProblem] = useState<{ text: string; field?: 'category' | 'payee' | 'date'; line?: number } | null>(null);
   // Where the focus goes once the row is drawn again, after a choice moved it on: one of the row's boxes, or a selector
   // (a line's Category or Note box, Add line). Set only by a choice the person made, never by a render or an answer.
-  const [focusTo, setFocusTo] = useState<EntryField | string | null>(null);
+  // `{ after }`: the box after that one (a field or a selector), found once the row is drawn again (`nextBoxAfter`).
+  const [focusTo, setFocusTo] = useState<EntryField | string | { after: EntryField | string } | null>(null);
   const payeeRef = useRef<HTMLInputElement>(null);
   const amountRef = useRef<HTMLInputElement>(null);
   const dateRef = useRef<HTMLInputElement>(null);
@@ -185,7 +195,9 @@ export function EntryRow({ accountId, accountGroup, accounts, groups, options: a
   useEffect(() => {
     if (focusTo === null) return;
     const boxes: Record<string, { current: HTMLInputElement | null }> = { date: dateRef, payee: payeeRef, category: categoryRef, memo: memoRef, out: amountRef, in: inRef };
-    const el = boxes[focusTo]?.current ?? (focusTo in boxes ? null : document.querySelector<HTMLElement>(focusTo));
+    const find = (to: string) => boxes[to]?.current ?? (to in boxes ? null : document.querySelector<HTMLElement>(to));
+    const from = typeof focusTo === 'object' ? find(focusTo.after) : null;
+    const el = typeof focusTo === 'object' ? (from ? nextBoxAfter(from) : null) : find(focusTo);
     el?.focus();
     if (el instanceof HTMLInputElement) el.select();
     setFocusTo(null);
@@ -205,7 +217,7 @@ export function EntryRow({ accountId, accountGroup, accounts, groups, options: a
   // The focus moves on to Note, or to the first line's Category when it is Split (mockups/register.html).
   function chooseCategory(label: string) {
     takeCategory(label);
-    setFocusTo(findOption(categoryOpts, label)?.choice.kind === 'split' ? '.reg tr.editing.split input[data-line]' : 'memo');
+    setFocusTo(findOption(categoryOpts, label)?.choice.kind === 'split' ? '.reg tr.editing.split input[data-line]' : { after: 'category' });
   }
 
   // Taking an answer without moving on (Ctrl+Enter with the list open, which then saves).
@@ -219,7 +231,7 @@ export function EntryRow({ accountId, accountGroup, accounts, groups, options: a
   function pickPayee(label: string) {
     choosePayee(label);
     const t = findOption(payeeOpts, label)?.transfer;
-    setFocusTo(t && !t.carriesEffect ? 'memo' : 'category');
+    setFocusTo(t && !t.carriesEffect ? { after: 'payee' } : 'category');
   }
 
   function choosePayee(value: string) {
@@ -248,11 +260,11 @@ export function EntryRow({ accountId, accountGroup, accounts, groups, options: a
 
   const setLine = (i: number, k: LineField, v: string) =>
     edit((prev) => ({ ...prev, lines: prev.lines.map((l, j) => (j === i ? { ...l, [k]: v } : l)) }));
-  // Choosing a line's category moves on to that line's Note.
+  // Choosing a line's category moves on to the box after it, that line's Note (or Out while notes are hidden).
   function chooseLine(i: number, v: string) {
     setLine(i, 'category', v);
     const line = f.lines[i];
-    if (line) setFocusTo(`[data-line-memo="${line.key}"]`);
+    if (line) setFocusTo({ after: lineBox(line.key, 'category') });
   }
   function addLine() {
     const line = newLine();
@@ -303,7 +315,8 @@ export function EntryRow({ accountId, accountGroup, accounts, groups, options: a
    * (choosing, closing its list) is not the row's. In a split (owner, 2 December 2026) Enter on the row's amount moves to
    * the first line's Category, and Enter on a line's Out or In to the next line's Category; on the last line it saves
    * when the lines add up to the row's total (or the line is empty, and is left out, or an amount cannot be read, so the
-   * refusal shows), and otherwise adds a line and moves into it.
+   * refusal shows), and otherwise adds a line and moves into it; with no lines at all it adds the first. A held Enter
+   * (a repeat) never saves or adds a line.
    */
   const keys = (e: KeyboardEvent) => {
     e.stopPropagation();
@@ -315,15 +328,20 @@ export function EntryRow({ accountId, accountGroup, accounts, groups, options: a
     const body = e.currentTarget.parentElement;
     const moveTo = (el: HTMLInputElement | null | undefined) => { if (el) { el.focus(); el.select(); } };
     const amount = e.target === amountRef.current || e.target === inRef.current;
-    if (!isSplit && amount) { void save(); return; }
+    if (!isSplit && amount) { if (!e.repeat) void save(); return; }
     if (isSplit) {
       const lineKey = e.target.dataset.lineOut ?? e.target.dataset.lineIn;
       const first = f.lines[0];
-      if (amount) { if (first) moveTo(body?.querySelector<HTMLInputElement>(lineBox(first.key, 'category'))); return; }
+      if (amount) {
+        if (first) moveTo(body?.querySelector<HTMLInputElement>(lineBox(first.key, 'category')));
+        else if (!e.repeat) addLine();
+        return;
+      }
       if (lineKey !== undefined) {
         const at = f.lines.findIndex((l) => String(l.key) === lineKey);
         const next = f.lines[at + 1];
         if (next) { moveTo(body?.querySelector<HTMLInputElement>(lineBox(next.key, 'category'))); return; }
+        if (e.repeat) return;
         const line = f.lines[at];
         const left = leftToSplit(f, existing);
         if (left === 0 || left === null || !line || lineIsBlank(line)) void save();
@@ -331,8 +349,7 @@ export function EntryRow({ accountId, accountGroup, accounts, groups, options: a
         return;
       }
     }
-    const boxes = entryBoxes(body);
-    const next = boxes[boxes.indexOf(e.target) + 1];
+    const next = nextBoxAfter(e.target);
     if (next) moveTo(next);
     else body?.querySelector<HTMLButtonElement>('tr.editing .acts button')?.focus();
   };

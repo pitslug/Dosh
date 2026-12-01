@@ -67,3 +67,14 @@ describe('Split in the Category list (owner, 2 December 2026)', () => {
     expect(optionsOf(categorySections({ groups, options: noSplit, q: null })).some((o) => o.pinned)).toBe(false);
   });
 });
+
+describe('typed "split" with a category of that name', () => {
+  it('highlights the pinned Split for the whole word, and the category by its full name', () => {
+    const groups = [{ id: 'g1', name: 'Living', categories: [{ id: 'sp', name: 'Split', items: [] }] }] as unknown as CategoryGroup[];
+    const options = entryOptions([{ value: 'sp', label: 'Living: Split', group: 'Living' }] as Parameters<typeof entryOptions>[0]);
+    const hi = (q: string) => { const list = optionsOf(categorySections({ groups, options, q })); return list[defaultHighlight(list, q)]; };
+    expect(hi('split')).toMatchObject({ label: 'Split', pinned: true });
+    expect(hi(' SPLIT ')).toMatchObject({ label: 'Split', pinned: true });
+    expect(hi('living: split')?.label).toBe('Living: Split');
+  });
+});

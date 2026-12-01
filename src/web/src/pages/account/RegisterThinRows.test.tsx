@@ -87,7 +87,8 @@ describe('idle rows are one line', () => {
     open();
     const mobile = await rowOf(/^Select Southern Mobile/);
     expect(mobile.cells[2]?.title).toBe('Southern Mobile');
-    expect(mobile.cells[3]?.title).toBe('Bills: Phones');
+    // Rows draw before the categories arrive; the full name follows them.
+    await waitFor(() => expect(mobile.cells[3]?.title).toBe('Bills: Phones'));
     expect(mobile.cells[4]?.title).toBe('Two phones on one plan, invented account ending 0000, December');
     // The words are whole in the page for screen readers; only the drawing cuts them short.
     expect(mobile.cells[4]?.textContent).toBe('Two phones on one plan, invented account ending 0000, December');
