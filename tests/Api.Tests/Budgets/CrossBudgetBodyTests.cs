@@ -33,8 +33,6 @@ public class CrossBudgetBodyTests(TestHost host) : IClassFixture<TestHost>
         ["transferAccountId on an edited transaction"] = ("PATCH", w => $"/api/transactions/{w.BTransaction}", (_, x) => new { transferAccountId = x }, w => w.ACash),
         ["split-line categoryId on an edited transaction"] = ("PATCH", w => $"/api/transactions/{w.BTransaction}",
             (_, x) => new { categoryId = (Guid?)null, splits = new[] { new { categoryId = x, amountCents = -700 } } }, w => w.ACategory),
-        ["scheduledItemId on a transaction link"] = ("PATCH", w => $"/api/transactions/{w.BTransaction}",
-            (_, x) => new { scheduledItemId = x, scheduledDate = "2026-11-20" }, w => w.ABill),
         ["loan.offsetAccountId on a new account"] = ("POST", _ => "/api/accounts",
             (_, x) => new { name = "Beta Loan Two", group = "loan", openingCents = -100000, asAt = "2026-11-01", loan = Loan(x) }, w => w.ACash),
         ["loan.offsetAccountId on an edited account"] = ("PATCH", w => $"/api/accounts/{w.BLoan}", (_, x) => new { loan = Loan(x) }, w => w.ACash),
@@ -42,10 +40,8 @@ public class CrossBudgetBodyTests(TestHost host) : IClassFixture<TestHost>
         ["parentId on a new category"] = ("POST", _ => "/api/categories", (w, x) => new { groupId = w.BGroup, parentId = x, name = "Beta Item" }, w => w.ACategory),
         ["groupId on an edited category"] = ("PATCH", w => $"/api/categories/{w.BSpare}", (_, x) => new { groupId = x }, w => w.AGroup),
         ["parentId on an edited category"] = ("PATCH", w => $"/api/categories/{w.BSpare}", (_, x) => new { parentId = x }, w => w.ACategory),
-        ["categoryId on a new scheduled item"] = ("POST", _ => "/api/scheduled-items", (_, x) => Bill(x, null), w => w.ACategory),
-        ["accountId on a new scheduled item"] = ("POST", _ => "/api/scheduled-items", (w, x) => Bill(w.BSpare, x), w => w.ACash),
+        ["categoryId on a new scheduled item"] = ("POST", _ => "/api/scheduled-items", (_, x) => Bill(x), w => w.ACategory),
         ["categoryId on an edited scheduled item"] = ("PATCH", w => $"/api/scheduled-items/{w.BBill}", (_, x) => new { categoryId = x }, w => w.ACategory),
-        ["accountId on an edited scheduled item"] = ("PATCH", w => $"/api/scheduled-items/{w.BBill}", (_, x) => new { accountId = x }, w => w.ACash),
         ["bulk categoryId"] = ("POST", _ => "/api/transactions/bulk",
             (w, x) => new { ids = new[] { w.BTransaction }, action = "setCategory", categoryId = x }, w => w.ACategory),
         ["bulk ids"] = ("POST", _ => "/api/transactions/bulk", (_, x) => new { ids = new[] { x }, action = "clear" }, w => w.ATransaction),
@@ -54,9 +50,9 @@ public class CrossBudgetBodyTests(TestHost host) : IClassFixture<TestHost>
         ["lastCategoryId on an edited payee"] = ("PATCH", w => $"/api/payees/{w.BPayee}", (_, x) => new { lastCategoryId = x }, w => w.ACategory),
     };
 
-    private static object Bill(Guid categoryId, Guid? accountId) => new
+    private static object Bill(Guid categoryId) => new
     {
-        kind = "bill", name = "Beta Water", amountCents = 3000, categoryId, accountId, startDate = "2026-11-01",
+        kind = "bill", name = "Beta Water", amountCents = 3000, categoryId, startDate = "2026-11-01",
         schedule = new { pattern = "monthlyOnDay", dayOfMonth = 15 },
     };
 

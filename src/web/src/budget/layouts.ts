@@ -1,7 +1,7 @@
 // Pure logic behind the Board and Runway layouts (brief 9.2). Every figure and
 // date is the server's; this only picks, orders and classes what it sent.
 import type { Cents, ComingUpEntry, Figures, IsoDate, Runway } from '../api/types';
-import { L, overdueText, payFlagText } from '../labels';
+import { L, payFlagText } from '../labels';
 
 export type LayoutId = 'list' | 'runway' | 'board';
 export type RunwayPeriod = Runway['periods'][number];
@@ -10,18 +10,19 @@ export type RunwayCell = Runway['rows'][number]['cells'][number];
 /** A phone always shows the Board (brief 9.2); a wider screen shows the layout chosen. */
 export const effectiveLayout = (chosen: LayoutId, phone: boolean): LayoutId => (phone ? 'board' : chosen);
 
-export interface ComingEvent { key: string; date: IsoDate; title: string; amountCents: Cents; kind: 'in' | 'out' }
+export interface ComingEvent { key: string; date: IsoDate; title: string; amountCents: Cents; kind: 'in' | 'out'; covered: boolean }
 
 /**
- * The Board's strip of pays and bills coming up: exactly the server's list, in its order. The server picks the
- * window and every occurrence in it; this only words each entry.
+ * The Board's strip of pays and needs falling due: exactly the server's list, in its order, one entry per date. The
+ * server picks the window, every date in it and whether a need's date is covered; this only words each entry.
  */
 export const comingEvents = (list: ComingUpEntry[]): ComingEvent[] => list.map((e) => ({
-  key: `${e.kind}:${e.scheduledItemId}:${e.date}${e.overdueCount ? ':overdue' : ''}`,
+  key: `${e.kind}:${e.scheduledItemId}:${e.date}`,
   date: e.date,
-  title: e.kind === 'pay' ? `${L.pay}, ${e.name}` : e.overdueCount ? overdueText(e.name, e.overdueCount) : e.name,
+  title: e.kind === 'pay' ? `${L.pay}, ${e.name}` : e.name,
   amountCents: e.amountCents,
   kind: e.kind === 'pay' ? 'in' : 'out',
+  covered: e.covered === true,
 }));
 
 /** A runway column's pay flag, naming the pays the server says land in it; empty when none do. */

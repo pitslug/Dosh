@@ -2,7 +2,7 @@
 
 Open items found during the build that were not fixed in the slice that found them. One line each. Decisions that need the owner are marked **owner**.
 
-- Funded ahead, week 0 starts on Monday and includes days already gone, so it understates slightly (the safe direction). `src/Engine/Needs/FundedAhead.cs:50`.
+- Funded ahead, week 0 starts on Monday and includes days already gone for weekly and monthly needs, so it understates slightly (the safe direction); needs by a date count from today (`docs/SPEC.md` 4.15). `src/Engine/Needs/FundedAhead.cs:50`.
 - A ledger entry with a default date (0001-01-01) is accepted and stretches the month range to tens of thousands of months; reject it. `src/Engine/BudgetMaths/BudgetModel.cs:96`.
 - The engine trusts that transfer legs arrive in equal and opposite pairs; a single leg silently removes cash from the budget. Check the pairing in the engine or guarantee it in the API with a test. `src/Engine/BudgetMaths/EntryEffects.cs:72`.
 - **owner** A later month "has data" even if its only entries have no budget effect (loan interest), which can change an earlier month's Unallocated after the fact. Follows the spec wording. `src/Engine/BudgetMaths/BudgetCalculator.cs:59`.
@@ -17,31 +17,22 @@ Open items found during the build that were not fixed in the slice that found th
 - Database atomicity of an ingest batch relies on a single `SaveChanges` and has no failure-injection test. `tests/Api.Tests/Ingest`.
 - Deployment note: if the app ever listens on a Unix socket, the forwarded-headers middleware trusts the first hop; only safe behind a proxy that appends the client address. `src/Api/Auth/ForwardedHeadersSetup.cs`.
 - Payment category groups are found by name; renaming "Credit card payments" makes the next card create a duplicate group. Mark them with a system kind. `src/Api/Categories/CategoryRules.cs:72`.
-- Creating a bill does not link transactions that already exist; offer to link recent matching ones. `src/Api/Scheduled`.
-- Occurrence matching ignores amounts, so two bills in one category can be linked the wrong way round. `src/Api/Scheduled/OccurrenceMatcher.cs`.
-- A pay is matched to income by a plain substring of its name, so a pay called "Pay" also matches a "PayPal" refund; a pay with no account matches income on any account. `src/Api/Scheduled/OccurrenceMatcher.cs:85`.
 - Fund underfunded on a past month uses that month's Unallocated, which can push later months negative; two requests at once can both spend the same Unallocated. `src/Api/Budget/BudgetService.cs:49`.
-- Matching issues queries per row, so a large import is slow. Batch them. `src/Api/Scheduled/OccurrenceMatcher.cs`, `src/Api/Ingest/IngestFeature.cs`.
-- Funded ahead uses paid-through as at the end of the current month, not today, so payments dated later this month count as made. `src/Api/Budget/BudgetComputation.cs:57`.
-- No database unique index on (scheduled item, occurrence date), so two concurrent requests could both settle one occurrence. `src/Api/Scheduled`.
 - An empty budget reports "Funded ahead 104 weeks" (the cap); show a dash when no category has a need. `src/web`, `src/Engine/Needs/FundedAhead.cs`.
 - No endpoint deletes a category group, and none lists transactions needing a category across accounts (the client reads every register). `src/Api/Categories`, `src/Api/Transactions`.
-- Switching a category between a plain need and a bill is two calls from the client; if the second fails the first has already removed the old one. Add one server call that replaces a category's need atomically. `src/web/src/pages/budget/NeedDialog.tsx:58`, `src/Api/Categories`.
+- Switching a category between a plain need and a need by a date is two calls from the client; if the second fails the first has already removed the old one. Add one server call that replaces a category's need atomically. `src/web/src/pages/budget/NeedDialog.tsx:58`, `src/Api/Categories`.
 - Balancing rows on card and loan accounts created before `IsBalancing` existed are not marked, and uncategorised cleared rows from before the category rule can still be reconciled. Backfill by memo and account kind. `src/Api/Accounts/Reconciler.cs`.
-- Paid-through is the latest settled occurrence, so once a later occurrence is paid an earlier unpaid one is forgotten. Track settled occurrences individually. `src/Api/Scheduled/Settlements.cs`.
 - A line item funds by its own priority; a parent category has none. Decide whether a parent should set a default for its items. **owner**
 - A sign-in settings form left open while another admin saves will overwrite their change; only two saves at the same instant are refused. Return a version from `GET /auth/settings` and require it on save. `src/Api/Auth/SignInSettingsEndpoints.cs`, `src/web`.
 - Existing loans get their repayment bill only when the loan is next saved (open the account, Save). Add a one-off backfill at start-up if anyone else has loans from before this change. `src/Api/Scheduled/LoanRepaymentBill.cs`.
-- An explicit link (`scheduledItemId`) sent for a transfer entered from the loan's side is refused, because the category is on the cash leg. Apply it to the carrying leg. `src/Api/Transactions/TransactionWriter.cs`.
 - A loan deleted of its bill on purpose, with no other need, gets the bill back the next time the loan is saved. Decide whether "no need at all" should stick. **owner**
 - Reopening a closed loan switches its repayment bill on even if the owner had switched it off before closing. `src/Api/Accounts/AccountService.cs`.
 - Loan payment categories created before 30 November 2026 stay Important; only new ones start Critical.
 - The web fixtures do not create a loan's repayment bill, so `npm run dev:fixtures` differs from the server there. `src/web/src/api/fixtures/index.ts`.
-- When a bill's schedule or start date moves, payments are not matched again to the new occurrences: one that was unlinked, or one whose link is now before the start date and so counts for nothing, leaves the moved occurrence showing unpaid, and editing the payment keeps the old link. Re-run the matcher over both kinds. `src/Api/Scheduled/ScheduledRules.cs`, `src/Api/Scheduled/OccurrenceMatcher.cs`.
-- Switching any bill back on (need window, Active) counts every occurrence since it was last paid as owed. A loan reopened does not, since its start moves to today; give a bill switched back on by hand the same choice. `src/Api/Scheduled/ScheduledItemService.cs`.
 - A loan's `nextDue` is stored once and also sent back by the account window on every save, so the server has to work out whether it was really changed. Send it only when the owner edits it, or keep it only on the bill. `src/Api/Accounts/AccountService.cs`, `src/web/src/shell/AccountDialog.tsx`.
 - The need window's loan warning does not work out whether a different schedule's yearly total still covers the repayments; it asks for a check. `src/web/src/budget/logic.ts`.
-- `ScheduledItem.StartDate` means both where the schedule begins and the date nothing is owed before, and a loan's schedule is held twice (`LoanTerms.NextDue` and its bill). Three reviews each found a path where that bit. Keep an owed-from date apart from the schedule start, and let the bill be the only holder of a loan's schedule. `src/Api/Scheduled`, `src/Api/Accounts/LoanTerms.cs`.
+- `ScheduledItem.StartDate` is both the schedule's anchor (the need window sends it as `schedule.anchor`) and the first occurrence that counts. Every rule that reads it has to be right for both; `docs/SPEC.md` 2.2 keeps it out of where a cycle begins. Keep a counts-from date apart from the anchor if another rule needs them to differ. `src/Api/Scheduled`, `src/web/src/budget/schedule.ts`.
+- A loan's schedule is held twice (`LoanTerms.NextDue` and its repayment need). Let the need be the only holder. `src/Api/Scheduled`, `src/Api/Accounts/LoanTerms.cs`.
 - The funding options' Trim and Take back targets are worked out on the client by subtraction from figures on screen. Send each option's target allocation from the server. `src/web/src/budget/logic.ts`, `src/Api/Budget/BudgetMonthShaper.cs`.
 - Fund to Needed and Trim back to Needed act on the month's Needed even when the panel shows a Week, Fortnight or Plan figure. Word them for the month in those views. `src/web/src/pages/budget/FundingOptions.tsx`.
 - A card's payment category shows "Spent last month" for what was paid to the card. Leave it out or reword it there. `src/Api/Budget/BudgetMonthShaper.cs`.
@@ -59,10 +50,11 @@ Open items found during the build that were not fixed in the slice that found th
 - **owner** A tracking account whose transactions do not add up is listed on the run that creates it, though its balance here is YNAB's figure and nothing needs correcting. Drop it from the list if it is only noise. `src/Api/Import/ImportPlanner.cs` (`ListUnbalanced`).
 - **owner** Payees: Delete is shown only when the cached transaction count is 0, which pre-empts the server; `docs/SPEC.md` 4.12 (Web client) says "Delete when nothing uses it", so showing it always needs the spec changed first. `src/web/src/pages/budgetSettings/Payees.tsx`.
 - `useBudgetGone` keeps its own set of budgets already handled and clears an entry when `GET /budgets` lists it again; deriving "already handled" from the list's contents would leave one source of truth. `src/web/src/shell/useBudgetGone.ts`.
-- The Runway's first cell uses needs as at the month's last day, while the coming-up strip and `nextDue` use paid-through now, so a payment dated after this month and linked to an earlier occurrence shows as overdue in the Runway but not in the strip. `src/Api/Budget/BudgetComputation.cs`.
 - Register: a single-category row on a hidden category opens with an empty Category box and is refused before saving, because hidden categories are not offered (split lines show theirs as "Name (hidden)"). Do the same for the row. `src/web/src/pages/account/EntryRow.tsx`, `src/web/src/register/entry.ts`.
 - Register: with the running total hidden, an edit row's buttons sit in a column of their own past In (the header's eighth cell is hidden, the row's is not). Check the look with the owner. `mockups/assets/dosh.css`.
 - **owner** Register at phone width: the split lines' Category boxes are narrow and the row's buttons sit off to the right, as for any edit row; the whole register table (about 616 px at a 375 px screen) scrolls sideways, editing or not. A clean fix is a phone layout for the register (stacked rows, or editing in a sheet), which needs a design decision first. `mockups/register.html`.
+- **owner** Needs by a date, top up: a payment still outstanding when the next cycle begins leaves its money counted towards the new cycle, so that month asks too little (for a cycle longer than a month, the whole cycle asks nothing and shows covered) and the line goes short when both land; the forward figures do not show it. Cannot be fixed without tying payments to occurrences, which `docs/SPEC.md` 4.15 removed. Watch it in the parallel-run month.
+- **owner** Covering money for a need by a date (funded ahead, Runway) excludes all spending on the line in the cycle, not only the payment, so a line that also pays for other things looks better covered ahead than its cash is. `docs/SPEC.md` 2.2.
 
 ## Undo and redo (4.14), left after review
 - A bulk delete of one row is labelled "deleted 1"; it could name the row.
@@ -74,4 +66,4 @@ Open items found during the build that were not fixed in the slice that found th
 - Take a database snapshot automatically before a new version applies a migration, so a one-click update is safe without a manual backup first.
 - Show the running version at the bottom of the side panel. The build already carries its version for the start-up log line.
 - An in-app "update available" notice for admins. Build just before the image goes public: a private image cannot be checked without a stored token. No update button inside the app: replacing its own container would need Docker access.
-- A bulk action still runs bill matching and payee memory one row at a time; setting a category on thousands of rows is slow. `src/Api/Transactions/TransactionWriter.cs`.
+- A bulk action still runs payee memory one row at a time; setting a category on thousands of rows is slow. `src/Api/Transactions/TransactionWriter.cs`.

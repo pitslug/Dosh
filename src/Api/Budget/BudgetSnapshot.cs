@@ -27,10 +27,10 @@ public sealed class BudgetSnapshot
     public required IReadOnlyList<Transaction> Transactions { get; init; }
     public required IReadOnlyList<NeedRow> NeedRows { get; init; }
     public required IReadOnlyList<ScheduledItem> ScheduledItems { get; init; }
-    public required Settlements Settlements { get; init; }
 
     private ILookup<Guid, Category>? _children;
     private Dictionary<Guid, ScheduledItem>? _billByCategory;
+    private Dictionary<Guid, Engine.Needs.Need>? _needs;
 
     public YearMonth CurrentMonth => YearMonth.From(Today);
 
@@ -49,7 +49,6 @@ public sealed class BudgetSnapshot
         Transactions = Transactions,
         NeedRows = NeedRows,
         ScheduledItems = ScheduledItems,
-        Settlements = Settlements,
     };
 
     /// <summary>Line items under each category.</summary>
@@ -68,20 +67,12 @@ public sealed class BudgetSnapshot
     public IEnumerable<ScheduledItem> ActivePays => ScheduledItems.Where(i => i.IsActive && i.Kind == ScheduledKind.Pay);
 
     /// <summary>
-    /// Each category's engine need for working out <paramref name="month"/>'s own figure (Needed for the month,
-    /// Underfunded): bills are paid through as they stood when the month began (SPEC 2.2).
+    /// Each category's engine need, built once with today as <c>dueFrom</c> (SPEC 2.2). The month's figure never reads
+    /// today; what is still to come (<c>NextDue</c>, <c>DueInPeriod</c>, covering money) counts from it.
     /// </summary>
-    public Dictionary<Guid, Engine.Needs.Need> NeedsForMonthFigure(YearMonth month) =>
-        Needs(bill => Settlements.PaidThroughAtStartOf(bill, month));
+    public IReadOnlyDictionary<Guid, Engine.Needs.Need> Needs => _needs ??= BuildNeeds();
 
-    /// <summary>
-    /// Each category's engine need for what is still to come (Week, Fortnight and Year Now figures, due dates,
-    /// runway, funded ahead): bills are paid through as they stood at the end of <paramref name="asAt"/>.
-    /// </summary>
-    public Dictionary<Guid, Engine.Needs.Need> NeedsAsAt(DateOnly asAt) =>
-        Needs(bill => Settlements.PaidThroughAsAt(bill, asAt));
-
-    private Dictionary<Guid, Engine.Needs.Need> Needs(Func<ScheduledItem, DateOnly> paidThrough)
+    private Dictionary<Guid, Engine.Needs.Need> BuildNeeds()
     {
         var needs = new Dictionary<Guid, Engine.Needs.Need>();
         foreach (var row in NeedRows)
@@ -90,7 +81,7 @@ public sealed class BudgetSnapshot
             needs[row.CategoryId] = row.Kind == NeedKind.Weekly ? new WeeklyNeed(amount, row.Mode) : new MonthlyNeed(amount, row.Mode);
         }
         foreach (var (categoryId, bill) in BillByCategory)
-            needs.TryAdd(categoryId, new BillNeed(Money.FromCents(bill.AmountCents), ScheduleMapping.ToEngine(bill), paidThrough(bill)));
+            needs.TryAdd(categoryId, new BillNeed(Money.FromCents(bill.AmountCents), ScheduleMapping.ToEngine(bill), bill.StartDate, Today, bill.Mode));
         return needs;
     }
 
@@ -127,21 +118,16 @@ public sealed class BudgetSnapshot
 
 public sealed class BudgetSnapshotLoader(AppDbContext db, BudgetSettingsStore settings, TimeProvider clock)
 {
-    public async Task<BudgetSnapshot> LoadAsync()
+    public async Task<BudgetSnapshot> LoadAsync() => new()
     {
-        var transactions = await db.Set<Transaction>().AsNoTracking().ToListAsync();
-        return new BudgetSnapshot
-        {
-            Today = clock.Today(),
-            Weekday = (await settings.GetAsync()).WeekCountWeekday,
-            Accounts = await db.Set<Account>().AsNoTracking().ToListAsync(),
-            Groups = await db.Set<CategoryGroup>().AsNoTracking().ToListAsync(),
-            Categories = await db.Set<Category>().AsNoTracking().ToListAsync(),
-            Allocations = await db.Set<Allocation>().AsNoTracking().ToListAsync(),
-            Transactions = transactions,
-            NeedRows = await db.Set<NeedRow>().AsNoTracking().ToListAsync(),
-            ScheduledItems = await db.Set<ScheduledItem>().AsNoTracking().ToListAsync(),
-            Settlements = Settlements.From(transactions),
-        };
-    }
+        Today = clock.Today(),
+        Weekday = (await settings.GetAsync()).WeekCountWeekday,
+        Accounts = await db.Set<Account>().AsNoTracking().ToListAsync(),
+        Groups = await db.Set<CategoryGroup>().AsNoTracking().ToListAsync(),
+        Categories = await db.Set<Category>().AsNoTracking().ToListAsync(),
+        Allocations = await db.Set<Allocation>().AsNoTracking().ToListAsync(),
+        Transactions = await db.Set<Transaction>().AsNoTracking().ToListAsync(),
+        NeedRows = await db.Set<NeedRow>().AsNoTracking().ToListAsync(),
+        ScheduledItems = await db.Set<ScheduledItem>().AsNoTracking().ToListAsync(),
+    };
 }

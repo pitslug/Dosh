@@ -56,6 +56,18 @@ const hold = (name: keyof BudgetApi) => {
   holds.set(name, new Promise<void>((r) => { release = r; }));
   return () => { holds.delete(name); release(); };
 };
+describe('the register holds only real transactions (SPEC 4.15)', () => {
+  it('shows no expected row, no matched note, and no legend sentence about them', async () => {
+    open();
+    await screen.findByText('Southern Mobile');
+    expect(document.querySelector('tr.expected')).toBeNull();
+    expect(screen.queryByText(/Expected (pay|from bill)/)).toBeNull();
+    expect(screen.queryByText(/^Matches /)).toBeNull();
+    expect(screen.queryByText(/Grey italic rows/)).toBeNull();
+    expect(screen.getByText('Shift-click a box to select a range.')).toBeTruthy();
+  });
+});
+
 const undoButton = () => screen.getByRole('button', { name: 'Undo' });
 const redoButton = () => screen.getByRole('button', { name: 'Redo' });
 const enabled = (b: HTMLElement) => b.getAttribute('aria-disabled') !== 'true';

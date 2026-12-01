@@ -79,7 +79,7 @@ export function BudgetSettingsPage() {
       <section aria-labelledby="pay-title" id={PAY_SECTION_ID}>
         <div className="sechead">
           <h2 id="pay-title" tabIndex={-1} ref={payTitle}>{L.income}</h2>
-          <p>Each pay and when it arrives. Income feeds the {L.now} figures, the weeks until pay and the {L.plan} totals.</p>
+          <p>Each pay and when it arrives. It feeds the weeks until pay, the coming-up strip, the Runway and the {L.plan} totals.</p>
         </div>
         {/* Keyed by budget, so a form left open never carries over to another budget. */}
         <PayManager key={budget.id} budgetId={budget.id} />

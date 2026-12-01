@@ -5,22 +5,22 @@ import { blankScheduleForm, describeSchedule, formFromSchedule, scheduleFromForm
 import { today } from '../../clock';
 import { dayText, toIso } from '../../dates';
 import { centsToEntry, formatMoney, parseAmountEntry } from '../../money';
-import { useAccounts, useInvalidatePlan, useScheduledItems } from '../../queries';
+import { useInvalidatePlan, useScheduledItems } from '../../queries';
 import { useToast } from '../../ui/Toast';
 import { Field, ScheduleFields } from '../budget/ScheduleFields';
 
+/** Under the pay form (docs/SPEC.md 4.15): a pay is an estimate for the cash projection, never a budget figure. */
+export const PAY_NOTE = 'About this much on each date. It shows when money comes in; the real deposit may be more or less, and it never changes what you have to allocate.';
+
 function PayForm({ budgetId, item, onDone }: { budgetId: string; item: ScheduledItem | null; onDone: () => void }) {
-  const { data: accounts = [] } = useAccounts(budgetId);
   const [name, setName] = useState(item?.name ?? '');
   const [amount, setAmount] = useState(item ? centsToEntry(item.amountCents) : '');
-  const [accountId, setAccountId] = useState(item?.accountId ?? '');
   const [active, setActive] = useState(item?.isActive ?? true);
   const [form, setForm] = useState<ScheduleForm>(() => (item ? formFromSchedule(item.schedule, item.startDate) : blankScheduleForm(toIso(today()))));
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const invalidate = useInvalidatePlan();
   const toast = useToast();
-  const cash = accounts.filter((a) => a.group === 'cash' && (!a.isClosed || a.id === accountId));
 
   async function save(e: FormEvent) {
     e.preventDefault();
@@ -32,8 +32,8 @@ function PayForm({ budgetId, item, onDone }: { budgetId: string; item: Scheduled
     const built = scheduleFromForm(form);
     if ('error' in built) return setError(built.error);
     const body: ScheduledItemRequest = {
-      kind: 'pay', name: name.trim(), amountCents: cents, categoryId: null, accountId: accountId || null,
-      startDate: form.startDate, schedule: built.schedule, isActive: active,
+      kind: 'pay', name: name.trim(), amountCents: cents, categoryId: null,
+      startDate: form.startDate, schedule: built.schedule, isActive: active, mode: null,
     };
     setBusy(true);
     try {
@@ -60,14 +60,8 @@ function PayForm({ budgetId, item, onDone }: { budgetId: string; item: Scheduled
           <input id="pf-amount" inputMode="decimal" placeholder="0.00" value={amount} onChange={(e) => setAmount(e.target.value)} />
         </Field>
       </div>
-      <Field id="pf-account" label="Paid into (optional)">
-        <select id="pf-account" value={accountId} onChange={(e) => setAccountId(e.target.value)}>
-          <option value="">Not set</option>
-          {cash.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
-        </select>
-      </Field>
-      <p className="note">A pay is matched to money coming in on that account whose payee or note contains its name.</p>
       <ScheduleFields budgetId={budgetId} idPrefix="pf" form={form} onChange={setForm} nextDue={item?.nextDue} />
+      <p className="note">{PAY_NOTE}</p>
       <label className="check"><input type="checkbox" checked={active} onChange={(e) => setActive(e.target.checked)} /> Active</label>
       {error && <p className="err" role="alert">{error}</p>}
       <div className="btnrow">

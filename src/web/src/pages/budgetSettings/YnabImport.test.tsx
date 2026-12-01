@@ -86,7 +86,7 @@ describe('Import from YNAB', () => {
     expect(dialog().getByRole('heading', { name: 'Balances' })).toBeTruthy();
     expect(dialog().getByRole('heading', { name: 'Available this month' })).toBeTruthy();
     expect(dialog().getByText('Brought across without a category')).toBeTruthy();
-    expect(dialog().getByText('Possible bills and pays')).toBeTruthy();
+    expect(dialog().getByText('Possible needs by a date and pays')).toBeTruthy();
 
     fireEvent.click(applyButton());
     expect(await dialog().findByText(`Imported from ${FIXTURE_YNAB_PLAN_NAME} in YNAB.`)).toBeTruthy();

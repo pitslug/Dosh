@@ -142,7 +142,7 @@ public sealed class UndoApp : IDisposable
             foreach (var t in (await db.Set<Transaction>().AsNoTracking().ToListAsync()).OrderBy(t => t.Id))
                 text.AppendLine(string.Join("|", t.Id, t.AccountId, t.Date, t.AmountCents, t.PayeeId, t.CategoryId, t.Memo, t.State, t.NeedsApproval,
                     t.IsIncome, t.IsStartingBalance, t.IsBalancing, t.ImportId, t.TransferAccountId, t.TransferPairId, t.SplitParentId,
-                    t.ScheduledItemId, t.ScheduledDate, t.CreatedAt.UtcTicks, t.ImportHash));
+                    t.CreatedAt.UtcTicks, t.ImportHash));
             foreach (var t in (await db.Set<ImportTombstone>().AsNoTracking().ToListAsync()).OrderBy(t => t.Id))
                 text.AppendLine(string.Join("|", "tombstone", t.Id, t.AccountId, t.ImportId));
             foreach (var r in (await db.Set<Reconciliation>().AsNoTracking().ToListAsync()).OrderBy(r => r.Id))

@@ -4,14 +4,14 @@ import { comingEvents, meterPercent } from '../../budget/layouts';
 import type { EmptyReason } from '../../budget/logic';
 import { cadenceText, dueText, type TextContext } from '../../budget/text';
 import { dayText } from '../../dates';
-import { COMING_UP_TITLE, L } from '../../labels';
+import { COMING_UP_TITLE, COVERED_MARK, L } from '../../labels';
 import { formatMoney } from '../../money';
 import { EmptyCategories } from './EmptyCategories';
 import { GroupTwist, type GroupFolding } from './GroupTwist';
 import { PILL } from './ListLayout';
 import type { BudgetView } from './useBudgetView';
 
-/** The strip of pays and bills in the next three weeks, above the Board's tiles: the server's list as sent. */
+/** The strip of pays and needs falling due in the next three weeks, above the Board's tiles: the server's list as sent. */
 export function ComingUp({ data }: { data: BudgetMonth }) {
   const events = comingEvents(data.comingUp);
   if (!events.length) return null;
@@ -20,6 +20,7 @@ export function ComingUp({ data }: { data: BudgetMonth }) {
       {events.map((e) => (
         <div key={e.key} className={e.kind}>
           <small>{dayText(e.date)}</small><b>{e.title}</b>{e.amountCents > 0 ? '+' : ''}{formatMoney(e.amountCents, true)}
+          {e.covered && <span className="covered">{COVERED_MARK}</span>}
         </div>
       ))}
     </div>

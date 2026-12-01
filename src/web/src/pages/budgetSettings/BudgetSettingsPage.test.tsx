@@ -213,11 +213,20 @@ describe('the order of Budget settings', () => {
       .toEqual(['Budget settings', 'Categories', 'Income', 'Payees', 'Import from YNAB']);
   });
 
+  it('asks for no account on a pay and says under the form that a pay is an estimate (SPEC 4.15)', async () => {
+    open(`/b/${FIXTURE_BUDGET_ID}/settings`);
+    await page();
+    fireEvent.click(await paySection().findByRole('button', { name: 'Add a pay' }));
+    expect(paySection().queryByText(/Paid into/)).toBeNull();
+    expect(paySection().queryByRole('combobox', { name: /account/i })).toBeNull();
+    expect(paySection().getByText('About this much on each date. It shows when money comes in; the real deposit may be more or less, and it never changes what you have to allocate.')).toBeTruthy();
+  });
+
   it('describes Income as each pay and when it arrives, then what it feeds', async () => {
     open(`/b/${FIXTURE_BUDGET_ID}/settings`);
     await page();
     const intro = within(screen.getByRole('region', { name: 'Income' })).getByText(/^Each pay and when it arrives\./);
-    expect(intro.textContent).toBe('Each pay and when it arrives. Income feeds the Now figures, the weeks until pay and the Plan totals.');
+    expect(intro.textContent).toBe('Each pay and when it arrives. It feeds the weeks until pay, the coming-up strip, the Runway and the Plan totals.');
   });
 
   it('arriving on #pay or #payees waits for the categories above to load before scrolling, so the section is not pushed away', async () => {

@@ -22,6 +22,12 @@ public sealed record ScheduleDto(
 /// </summary>
 public static class ScheduleMapping
 {
+    /// <summary>The largest <c>everyN</c> an edit may send for every n weeks (two years).</summary>
+    public const int MaxEveryNWeeks = 104;
+
+    /// <summary>The largest <c>everyN</c> an edit may send for the monthly patterns (ten years).</summary>
+    public const int MaxEveryNMonths = 120;
+
     /// <summary>The engine schedule for a stored item. Stored items were checked when saved, so this does not throw.</summary>
     public static Schedule ToEngine(ScheduledItem item) => Build(item);
 
@@ -38,6 +44,9 @@ public static class ScheduleMapping
         if (dto.Anchor is { } anchor) DateBounds.Check(anchor, "schedule.anchor");
         var usesAnchor = pattern != SchedulePatternKind.TwiceMonthly;
         var usesEveryN = pattern != SchedulePatternKind.TwiceMonthly;
+        // Bounded for every edit that sends a schedule (SPEC 4.9). A stored value above it is still read as stored.
+        if (usesEveryN && dto.EveryN is { } everyN && (everyN < 1 || everyN > (pattern == SchedulePatternKind.EveryNWeeks ? MaxEveryNWeeks : MaxEveryNMonths)))
+            throw ApiProblem.BadInput("The schedule is not valid: everyN must be from 1 to 104 weeks or 1 to 120 months.");
         item.Pattern = pattern;
         // For the monthly patterns only the anchor's month counts, so it is stored as that month's first day.
         item.Anchor = !usesAnchor ? null

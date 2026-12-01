@@ -3,9 +3,12 @@ using Budgeting.Engine.Scheduling;
 namespace Budgeting.Engine.Needs;
 
 /// <summary>One leaf category's input to <see cref="FundedAhead.Calculate"/>.</summary>
-/// <param name="Available">The category's available balance in the current month. Only a positive balance counts.</param>
+/// <param name="Covering">
+/// The category's covering money (SPEC 2.2): its positive Available in the current month for a weekly or monthly
+/// need, <see cref="BillNeed.CoveringMoney"/> for a need by a date. Only a positive amount counts.
+/// </param>
 /// <param name="Need">The category's need, or null if it has none.</param>
-public sealed record FundedAheadCategory(Money Available, Need? Need);
+public sealed record FundedAheadCategory(Money Covering, Need? Need);
 
 /// <summary>A run of whole weeks covered, counted from the Monday of today's week.</summary>
 /// <param name="Weeks">Whole weeks fully covered, 0 to <see cref="FundedAhead.MaxWeeks"/>.</param>
@@ -22,7 +25,8 @@ public sealed record FundedAheadResult(IReadOnlyList<FundedAheadRun?> PerCategor
 
 /// <summary>
 /// "How many weeks can I budget forward": how many whole weeks, from the Monday of today's week, the money held
-/// covers what falls due each week (<see cref="Need.DueInPeriod"/>). Unpaid bill occurrences dated before this week are charged in the first week.
+/// covers what falls due each week (<see cref="Need.DueInPeriod"/>). Nothing is overdue: a need by a date counts its
+/// occurrences from today (SPEC 2.6).
 /// </summary>
 public static class FundedAhead
 {
@@ -32,7 +36,7 @@ public static class FundedAhead
     /// <summary>Works out funded-ahead weeks per category and overall.</summary>
     /// <param name="today">Today's date.</param>
     /// <param name="nominatedWeekday">The budget-wide weekday used to count weekly needs.</param>
-    /// <param name="categories">Every leaf category with its current-month available balance and need.</param>
+    /// <param name="categories">Every leaf category with its covering money and need.</param>
     /// <param name="unallocatedPlusFutureDraw">
     /// Unallocated plus FutureDraw for the current month: cash in hand that the current and earlier months have not
     /// allocated. Added to the overall pool if positive.
@@ -63,10 +67,8 @@ public static class FundedAhead
             {
                 weekly[k] = need.DueInPeriod(weeks[k], nominatedWeekday);
             }
-            // Overdue bills come first: anything unpaid from before this week is charged in week 0.
-            weekly[0] += need.OverdueBefore(monday);
             for (int k = 0; k < MaxWeeks; k++) overallWeekly[k] += weekly[k];
-            var balance = category.Available.ClampToZero();
+            var balance = category.Covering.ClampToZero();
             pool += balance;
             perCategory[i] = Walk(monday, weekly, balance);
         }

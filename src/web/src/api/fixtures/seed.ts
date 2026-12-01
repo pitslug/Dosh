@@ -13,7 +13,7 @@ export interface SeedLeaf {
   id: string;
   name: string;
   kind: CategoryKind;
-  need: { kind: 'weekly'; perWeek: number; mode?: NeedMode } | { kind: 'monthly'; perMonth: number; mode?: NeedMode } | { kind: 'bill'; amount: number; everyMonths: number; due: string; accountId: string } | null;
+  need: { kind: 'weekly'; perWeek: number; mode?: NeedMode } | { kind: 'monthly'; perMonth: number; mode?: NeedMode } | { kind: 'bill'; amount: number; everyMonths: number; due: string } | null;
   /** December figures, as in the mock-up. */
   monthNeed: number;
   allocated: number;
@@ -25,8 +25,8 @@ export interface SeedLeaf {
 export interface SeedCategory { id: string; name: string; leaf?: SeedLeaf; items?: SeedLeaf[] }
 export interface SeedGroup { id: string; name: string; categories: SeedCategory[] }
 
-const bill = (id: string, name: string, amount: number, everyMonths: number, due: string, monthNeed: number, allocated: number, available: number, cover: number, accountId = 'bills', spent = 0): SeedLeaf =>
-  ({ id, name, kind: 'normal', need: { kind: 'bill', amount, everyMonths, due, accountId }, monthNeed, allocated, spent, available, cover, dueDate: due });
+const bill = (id: string, name: string, amount: number, everyMonths: number, due: string, monthNeed: number, allocated: number, available: number, cover: number, spent = 0): SeedLeaf =>
+  ({ id, name, kind: 'normal', need: { kind: 'bill', amount, everyMonths, due }, monthNeed, allocated, spent, available, cover, dueDate: due });
 const weekly = (id: string, name: string, perWeek: number, allocated: number, spent: number, available: number, cover: number): SeedLeaf =>
   ({ id, name, kind: 'normal', need: { kind: 'weekly', perWeek }, monthNeed: perWeek * FIXTURE_WEEKS_IN_MONTH, allocated, spent, available, cover });
 const monthly = (id: string, name: string, perMonth: number, allocated: number, spent: number, available: number, cover: number): SeedLeaf =>
@@ -39,13 +39,13 @@ export const SEED_GROUPS: SeedGroup[] = [
       bill('power', 'Electricity', 42000, 3, '2027-01-19', 14000, 14000, 28000, 9),
       bill('gas', 'Gas', 16000, 2, '2026-12-22', 8000, 8000, 16000, 10),
       bill('water', 'Water', 31000, 3, '2027-02-08', 10334, 6000, 16332, 5),
-      bill('internet', 'Internet', 8900, 1, '2026-12-18', 8900, 8900, 8900, 5, 'everyday'),
+      bill('internet', 'Internet', 8900, 1, '2026-12-18', 8900, 8900, 8900, 5),
     ] },
     single(bill('rates', 'Council rates', 114000, 6, '2027-02-15', 19000, 19000, 76000, 7)),
     single(bill('insurance', 'Home and car insurance', 18600, 1, '2026-12-28', 18600, 18600, 18600, 6)),
-    single(bill('streaming', 'Streaming', 2299, 1, '2026-12-14', 2299, 2299, 2299, 8, 'everyday')),
+    single(bill('streaming', 'Streaming', 2299, 1, '2026-12-14', 2299, 2299, 2299, 8)),
     // Paid on 9 December, so the next one is due in January.
-    single(bill('phones', 'Phones', 6500, 1, '2027-01-09', 6500, 6500, 0, 4, 'everyday', 6500)),
+    single(bill('phones', 'Phones', 6500, 1, '2027-01-09', 6500, 6500, 0, 4, 6500)),
     single(bill('rego', 'Car registration', 78000, 12, '2027-05-03', 6500, 0, 45500, 3)),
   ] },
   { id: 'living', name: 'Living', categories: [
@@ -78,16 +78,16 @@ export type SeedScheduledItem = Omit<ScheduledItem, 'budgetId'>;
 export function seedScheduledItems(): SeedScheduledItem[] {
   const bills: SeedScheduledItem[] = SEED_GROUPS.flatMap((g) => g.categories.flatMap((c) => c.items ?? (c.leaf ? [c.leaf] : [])))
     .flatMap((l) => l.need?.kind === 'bill' ? [{
-      id: 'si-' + l.id, kind: 'bill' as const, name: BILL_PAYEE[l.id] ?? l.name, amountCents: l.need.amount, categoryId: l.id, accountId: l.need.accountId,
+      id: 'si-' + l.id, kind: 'bill' as const, name: BILL_PAYEE[l.id] ?? l.name, amountCents: l.need.amount, categoryId: l.id,
       startDate: '2026-01-01', schedule: sched({ anchor: l.need.due.slice(0, 8) + '01', everyN: l.need.everyMonths, dayOfMonth: Number(l.need.due.slice(8, 10)) }),
-      isActive: true, nextDue: l.need.due,
+      isActive: true, mode: 'topUp' as const, nextDue: l.need.due,
     }] : []);
   return [
     ...bills,
-    { id: 'si-pay-jordan', kind: 'pay', name: 'Jordan', amountCents: 245000, categoryId: null, accountId: 'everyday', startDate: '2026-01-08',
-      schedule: sched({ pattern: 'everyNWeeks', anchor: '2026-12-17', everyN: 2 }), isActive: true, nextDue: '2026-12-17' },
-    { id: 'si-pay-alex', kind: 'pay', name: 'Alex', amountCents: 790000, categoryId: null, accountId: 'everyday', startDate: '2026-01-01',
-      schedule: sched({ pattern: 'monthlyNthWeekday', anchor: '2026-01-01', nth: 'last', weekday: 'friday', offsetDays: 5 }), isActive: true, nextDue: '2026-12-30' },
+    { id: 'si-pay-jordan', kind: 'pay', name: 'Jordan', amountCents: 245000, categoryId: null, startDate: '2026-01-08',
+      schedule: sched({ pattern: 'everyNWeeks', anchor: '2026-12-17', everyN: 2 }), isActive: true, mode: null, nextDue: '2026-12-17' },
+    { id: 'si-pay-alex', kind: 'pay', name: 'Alex', amountCents: 790000, categoryId: null, startDate: '2026-01-01',
+      schedule: sched({ pattern: 'monthlyNthWeekday', anchor: '2026-01-01', nth: 'last', weekday: 'friday', offsetDays: 5 }), isActive: true, mode: null, nextDue: '2026-12-30' },
   ];
 }
 
@@ -113,7 +113,7 @@ let n = 0;
 const t = (accountId: string, date: string, payeeName: string | null, amountCents: number, state: TransactionState, over: Partial<SeedTransaction> = {}): SeedTransaction => ({
   id: `t${++n}`, accountId, date, amountCents, payeeId: null, payeeName, categoryId: null, categoryName: null, memo: '', state,
   needsApproval: false, isIncome: false, isStartingBalance: false, transferAccountId: null, splits: [],
-  scheduledItemId: null, scheduledDate: null, expectedAmountCents: null, ...over,
+  ...over,
 });
 const c = (id: string, name: string) => ({ categoryId: id, categoryName: name });
 
@@ -123,9 +123,9 @@ export function seedTransactions(): SeedTransaction[] {
     t('everyday', '2026-11-01', 'Starting balance', 124935, 'reconciled', { isStartingBalance: true }),
     t('everyday', '2026-11-27', 'Harvest Lane Grocer', -18420, 'reconciled', c('groceries', 'Groceries')),
     t('everyday', '2026-11-30', null, -60000, 'reconciled', { transferAccountId: 'bills' }),
-    t('everyday', '2026-12-02', 'Pay, Alex', 790000, 'cleared', { isIncome: true, scheduledItemId: 'si-pay-alex', scheduledDate: '2026-12-02', expectedAmountCents: 790000 }),
+    t('everyday', '2026-12-02', 'Pay, Alex', 790000, 'cleared', { isIncome: true }),
     t('everyday', '2026-12-02', null, -500000, 'cleared', { transferAccountId: 'offset' }),
-    t('everyday', '2026-12-03', 'Pay, Jordan', 245000, 'cleared', { isIncome: true, scheduledItemId: 'si-pay-jordan', scheduledDate: '2026-12-03', expectedAmountCents: 245000 }),
+    t('everyday', '2026-12-03', 'Pay, Jordan', 245000, 'cleared', { isIncome: true }),
     t('everyday', '2026-12-04', 'Saltbush Kitchen', -14200, 'cleared', c('eating', 'Eating out')),
     t('everyday', '2026-12-05', 'Harvest Lane Grocer', -25740, 'cleared', {
       splits: [
@@ -136,7 +136,7 @@ export function seedTransactions(): SeedTransaction[] {
     t('everyday', '2026-12-06', 'Pier Fish and Chips', -5850, 'cleared', c('eating', 'Eating out')),
     t('everyday', '2026-12-07', 'Coastline Fuel', -9415, 'cleared', c('fuel', 'Fuel')),
     t('everyday', '2026-12-08', 'Corner Fruit Shop', -3460, 'uncleared', c('groceries', 'Groceries')),
-    t('everyday', '2026-12-09', 'Southern Mobile', -6500, 'uncleared', { ...c('phones', 'Phones'), scheduledItemId: 'si-phones', scheduledDate: '2026-12-09', expectedAmountCents: -6500 }),
+    t('everyday', '2026-12-09', 'Southern Mobile', -6500, 'uncleared', c('phones', 'Phones')),
     t('everyday', '2026-12-09', 'Harvest Lane Grocer', -16730, 'uncleared', { needsApproval: true }),
     t('everyday', '2026-12-10', 'EFTPOS 4471 Bayside News', -1250, 'uncleared', { needsApproval: true }),
     t('everyday', '2026-12-10', 'Evergas', -17130, 'uncleared', { ...c('gas', 'Gas'), needsApproval: true }),
@@ -194,8 +194,8 @@ export function trialSeed(): BudgetSeed {
       ] },
     ],
     scheduled: [
-      { id: 'si-tr-pay', kind: 'pay', name: 'Casual work', amountCents: 180000, categoryId: null, accountId: 'tr-spending', startDate: '2026-11-06',
-        schedule: sched({ pattern: 'everyNWeeks', anchor: '2026-12-18', everyN: 2 }), isActive: true, nextDue: '2026-12-18' },
+      { id: 'si-tr-pay', kind: 'pay', name: 'Casual work', amountCents: 180000, categoryId: null, startDate: '2026-11-06',
+        schedule: sched({ pattern: 'everyNWeeks', anchor: '2026-12-18', everyN: 2 }), isActive: true, mode: null, nextDue: '2026-12-18' },
     ],
     txns: [
       tx('tr-spending', '2026-11-01', 'Starting balance', 120000, 'reconciled', { isStartingBalance: true }),

@@ -135,7 +135,7 @@ function DeleteBudget({ budget: b, onCancel, onDeleted }: { budget: Budget; onCa
     <div className="panel">
       <h3>Delete {b.name}</h3>
       <div className="warnbox" role="note">
-        <p><b>This cannot be undone.</b> Every account, transaction, category, bill and pay in {b.name} is removed, reconciled and imported ones included. Nobody can use it afterwards.</p>
+        <p><b>This cannot be undone.</b> Every account, transaction, category, need and pay in {b.name} is removed, reconciled and imported ones included. Nobody can use it afterwards.</p>
       </div>
       <form onSubmit={(e) => void remove(e)} onKeyDown={(e) => { if (e.key === 'Escape' && !g.fresh.need) cancel(); }}>
         <div className="field sm">

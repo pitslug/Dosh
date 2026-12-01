@@ -136,23 +136,25 @@ describe('the Board layout', () => {
     expect(within(strip).getAllByText('Pay, Jordan')).toHaveLength(2);
   });
 
-  it('shows exactly the server’s coming-up list, in its order, overdue entries included', async () => {
+  it('shows exactly the server’s coming-up list, in its order, with a Covered mark only where the server says so', async () => {
     const original = home().getBudget.bind(home());
     const getBudget = vi.spyOn(home(), 'getBudget').mockImplementation(async (m, s, mode) => ({
       ...(await original(m, s, mode)),
       comingUp: [
-        { kind: 'bill', scheduledItemId: 'si-x', categoryId: 'phones', name: 'Phones', date: '2026-09-09', amountCents: -19500, overdueCount: 3 },
-        { kind: 'pay', scheduledItemId: 'si-y', categoryId: null, name: 'Sam', date: '2026-12-11', amountCents: 10000, overdueCount: 0 },
-        { kind: 'pay', scheduledItemId: 'si-y', categoryId: null, name: 'Sam', date: '2026-12-25', amountCents: 10000, overdueCount: 0 },
+        { kind: 'bill', scheduledItemId: 'si-x', categoryId: 'phones', name: 'Phones', date: '2026-12-09', amountCents: -6500, covered: true },
+        { kind: 'pay', scheduledItemId: 'si-y', categoryId: null, name: 'Sam', date: '2026-12-11', amountCents: 10000, covered: null },
+        { kind: 'bill', scheduledItemId: 'si-z', categoryId: 'gas', name: 'Gas', date: '2026-12-22', amountCents: -16000, covered: false },
       ],
     }));
     try {
       open('board');
       const strip = await screen.findByRole('group', { name: 'Coming up in the next three weeks' });
-      await waitFor(() => expect(Array.from(strip.children).map((e) => e.className)).toEqual(['out', 'in', 'in']));
-      expect(Array.from(strip.querySelectorAll('b')).map((b) => b.textContent)).toEqual(['Phones, 3 overdue', 'Pay, Sam', 'Pay, Sam']);
-      expect(Array.from(strip.querySelectorAll('small')).map((b) => b.textContent)).toEqual(['Wed, 9 Sep', 'Fri, 11 Dec', 'Fri, 25 Dec']);
-      expect(strip.children[0]?.textContent).toContain('−$195');
+      await waitFor(() => expect(Array.from(strip.children).map((e) => e.className)).toEqual(['out', 'in', 'out']));
+      expect(Array.from(strip.querySelectorAll('b')).map((b) => b.textContent)).toEqual(['Phones', 'Pay, Sam', 'Gas']);
+      expect(Array.from(strip.querySelectorAll('small')).map((b) => b.textContent)).toEqual(['Wed, 9 Dec', 'Fri, 11 Dec', 'Tue, 22 Dec']);
+      expect(Array.from(strip.children).map((e) => e.querySelector('.covered')?.textContent ?? '')).toEqual(['Covered', '', '']);
+      expect(strip.textContent).not.toMatch(/overdue/i);
+      expect(strip.children[0]?.textContent).toContain('−$65');
     } finally {
       getBudget.mockRestore();
     }

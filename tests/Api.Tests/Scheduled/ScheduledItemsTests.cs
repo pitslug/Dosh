@@ -1,6 +1,9 @@
 using System.Net;
 using System.Text.Json;
+using Budgeting.Api.Scheduled;
 using Budgeting.Api.Tests.Budget;
+using Budgeting.Api.Transactions;
+using Microsoft.EntityFrameworkCore;
 
 namespace Budgeting.Api.Tests.Scheduled;
 
@@ -21,6 +24,8 @@ public class ScheduledItemsTests
         });
 
         Assert.Equal("bill", bill.Str("kind"));
+        Assert.Equal("topUp", bill.Str("mode"));
+        Assert.False(bill.TryGetProperty("accountId", out _));
         Assert.Equal("2026-12-18", bill.Str("nextDue"));
         var schedule = bill.GetProperty("schedule");
         Assert.Equal("monthlyOnDay", schedule.Str("pattern"));
@@ -40,7 +45,8 @@ public class ScheduledItemsTests
         var need = tree.EnumerateArray().SelectMany(g => g.GetProperty("categories").EnumerateArray()).Single(c => c.Id() == internet).GetProperty("need");
         Assert.Equal("bill", need.Str("kind"));
         Assert.Equal(bill.Id(), need.GetProperty("scheduledItemId").GetGuid());
-        Assert.Equal(JsonValueKind.Null, need.GetProperty("mode").ValueKind);
+        // A need by a date has a mode like any other need (docs/SPEC.md 4.15).
+        Assert.Equal("topUp", need.Str("mode"));
     }
 
     [Fact]
@@ -97,7 +103,7 @@ public class ScheduledItemsTests
     }
 
     [Theory]
-    [InlineData("""{"pattern":"everyNWeeks","anchor":"2026-12-04","everyN":0}""", "at least 1")]
+    [InlineData("""{"pattern":"everyNWeeks","anchor":"2026-12-04","everyN":0}""", "everyN must be from 1 to 104 weeks or 1 to 120 months.")]
     [InlineData("""{"pattern":"monthlyOnDay","dayOfMonth":32}""", "Day must be 1 to 31")]
     [InlineData("""{"pattern":"monthlyOnDay","dayOfMonth":15,"everyN":6}""", "anchor month")]
     [InlineData("""{"pattern":"twiceMonthly","dayOfMonth":15,"secondDayOfMonth":15}""", "must differ")]
@@ -151,7 +157,7 @@ public class ScheduledItemsTests
         await Refused(new { kind = "bill", name = "Parent", amountCents = 100, categoryId = utilities, startDate = "2026-12-01", schedule = Monthly(1) });
         await Refused(new { kind = "bill", name = "Payment", amountCents = 100, categoryId = paymentCategory, startDate = "2026-12-01", schedule = Monthly(1) });
         await Refused(new { kind = "pay", name = "Pay", amountCents = 100, categoryId = plain, startDate = "2026-12-01", schedule = Monthly(1) });
-        await Refused(new { kind = "pay", name = "Pay", amountCents = 100, accountId = card, startDate = "2026-12-01", schedule = Monthly(1) });
+
         await Refused(new { kind = "pay", name = "Pay", amountCents = -100, startDate = "2026-12-01", schedule = Monthly(1) });
         await Refused(new { kind = "pay", name = "Pay", amountCents = 100, schedule = Monthly(1) });
         await Refused(new { kind = "pay", name = new string('n', 201), amountCents = 100, startDate = "2026-12-01", schedule = Monthly(1) });
@@ -173,20 +179,190 @@ public class ScheduledItemsTests
     }
 
     [Fact]
-    public async Task Deleting_an_item_unlinks_the_transactions_that_settled_it()
+    public async Task Deleting_an_item_with_transactions_in_its_category_changes_no_transaction_even_a_reconciled_one()
     {
         using var app = new FixedDateApp("2026-11-30");
         var cash = await app.Api.CreateAccount("Everyday", openingCents: 100000, asAt: "2026-11-01");
         var gym = await app.Category("Gym");
-        var id = await app.MonthlyBill("Gym", gym, 3000, 20, "2026-11-01", cash);
-        var paid = await app.Api.CreateTransaction(new { accountId = cash, date = "2026-11-20", amountCents = -3000, categoryId = gym });
-        Assert.Equal(id, paid.GetProperty("scheduledItemId").GetGuid());
+        var id = await app.MonthlyBill("Gym", gym, 3000, 20, "2026-11-01");
+        var paid = await app.Api.CreateTransaction(new { accountId = cash, date = "2026-11-20", amountCents = -3000, categoryId = gym, cleared = true });
+        await app.Api.Ok(app.Api.Post($"/api/accounts/{cash}/reconcile", new { bankBalanceCents = 97000, addBalancingTransaction = false }));
+        var before = (await app.Api.Get($"/api/accounts/{cash}/transactions")).GetRawText();
+        var revision = 0;
+        await app.WithDbAsync(async db => revision = (await db.Set<Transaction>().SingleAsync(t => t.Id == paid.Id())).Revision);
 
         Assert.Equal(HttpStatusCode.NoContent, (await app.Api.Delete($"/api/scheduled-items/{id}")).StatusCode);
 
-        var row = await app.Api.Transaction(cash, paid.Id());
-        Assert.Equal(JsonValueKind.Null, row.GetProperty("scheduledItemId").ValueKind);
-        Assert.Equal(JsonValueKind.Null, row.GetProperty("expectedAmountCents").ValueKind);
+        Assert.Equal(before, (await app.Api.Get($"/api/accounts/{cash}/transactions")).GetRawText());
+        await app.WithDbAsync(async db => Assert.Equal(revision, (await db.Set<Transaction>().SingleAsync(t => t.Id == paid.Id())).Revision));
         Assert.Empty((await app.Api.Get("/api/scheduled-items")).EnumerateArray());
+    }
+
+    // ---- docs/SPEC.md 4.9 and 4.15: mode, no account, the everyN bound ----
+
+    private static object Item(string kind, Guid? categoryId) => kind == "bill"
+        ? new { kind, name = "Streaming", amountCents = 2800, categoryId, startDate = "2026-12-15", schedule = Monthly(15) }
+        : (object)new { kind, name = "Pay, Alex", amountCents = 250000, startDate = "2026-12-03", schedule = Monthly(3) };
+
+    [Fact]
+    public async Task Mode_defaults_to_top_up_round_trips_and_is_null_on_a_pay()
+    {
+        using var app = new FixedDateApp("2026-11-30");
+        var streaming = await app.Category("Streaming");
+        var created = await app.CreateScheduled(new
+        {
+            kind = "bill", name = "Streaming", amountCents = 2800, categoryId = streaming, startDate = "2026-12-15", schedule = Monthly(15), mode = "setAside",
+        });
+        Assert.Equal("setAside", created.Str("mode"));
+        Assert.Equal("setAside", (await app.Api.Get("/api/scheduled-items")).EnumerateArray().Single().Str("mode"));
+        Assert.Equal("setAside", (await app.Month("2026-12")).CategoryIn(streaming).GetProperty("need").Str("mode"));
+
+        var patched = await app.Api.Ok(app.Api.Patch($"/api/scheduled-items/{created.Id()}", new { mode = "topUp" }));
+        Assert.Equal("topUp", patched.Str("mode"));
+
+        var pay = await app.CreateScheduled(Item("pay", null));
+        Assert.Equal(JsonValueKind.Null, pay.GetProperty("mode").ValueKind);
+        await app.WithDbAsync(async db => Assert.Equal(Engine.Needs.NeedMode.TopUp, (await db.Set<ScheduledItem>().SingleAsync(s => s.Id == pay.Id())).Mode));
+    }
+
+    [Fact]
+    public async Task A_mode_on_a_pay_and_an_empty_mode_on_a_need_by_a_date_are_refused_with_the_servers_words()
+    {
+        using var app = new FixedDateApp("2026-11-30");
+        var streaming = await app.Category("Streaming");
+        var bill = await app.CreateScheduled(Item("bill", streaming));
+        var pay = await app.CreateScheduled(Item("pay", null));
+
+        var onPay = await app.Api.Post("/api/scheduled-items", new { kind = "pay", name = "Pay, Sam", amountCents = 100, startDate = "2026-12-01", schedule = Monthly(1), mode = "setAside" });
+        Assert.Equal("A pay has no mode.", await TestApi.Problem(onPay, HttpStatusCode.BadRequest));
+        Assert.Equal("A pay has no mode.", await TestApi.Problem(await app.Api.Patch($"/api/scheduled-items/{pay.Id()}", new { mode = "topUp" }), HttpStatusCode.BadRequest));
+        // A null mode on a pay changes nothing.
+        Assert.Equal(JsonValueKind.Null, (await app.Api.Ok(app.Api.Patch($"/api/scheduled-items/{pay.Id()}", new { mode = (string?)null }))).GetProperty("mode").ValueKind);
+        Assert.Equal("mode cannot be empty: topUp or setAside.",
+            await TestApi.Problem(await app.Api.Patch($"/api/scheduled-items/{bill.Id()}", new { mode = (string?)null }), HttpStatusCode.BadRequest));
+    }
+
+    [Fact]
+    public async Task Changing_kind_stores_top_up_for_a_pay_and_takes_the_patchs_mode_or_top_up_for_a_need_by_a_date()
+    {
+        using var app = new FixedDateApp("2026-11-30");
+        var streaming = await app.Category("Streaming");
+        var created = await app.CreateScheduled(new
+        {
+            kind = "bill", name = "Streaming", amountCents = 2800, categoryId = streaming, startDate = "2026-12-15", schedule = Monthly(15), mode = "setAside",
+        });
+
+        var asPay = await app.Api.Ok(app.Api.Patch($"/api/scheduled-items/{created.Id()}", new { kind = "pay", categoryId = (Guid?)null }));
+        Assert.Equal(JsonValueKind.Null, asPay.GetProperty("mode").ValueKind);
+        await app.WithDbAsync(async db => Assert.Equal(Engine.Needs.NeedMode.TopUp, (await db.Set<ScheduledItem>().SingleAsync(s => s.Id == created.Id())).Mode));
+
+        var backToNeed = await app.Api.Ok(app.Api.Patch($"/api/scheduled-items/{created.Id()}", new { kind = "bill", categoryId = streaming }));
+        Assert.Equal("topUp", backToNeed.Str("mode"));
+        await app.Api.Ok(app.Api.Patch($"/api/scheduled-items/{created.Id()}", new { kind = "pay", categoryId = (Guid?)null }));
+        var withMode = await app.Api.Ok(app.Api.Patch($"/api/scheduled-items/{created.Id()}", new { kind = "bill", categoryId = streaming, mode = "setAside" }));
+        Assert.Equal("setAside", withMode.Str("mode"));
+        Assert.Equal("A pay has no mode.",
+            await TestApi.Problem(await app.Api.Patch($"/api/scheduled-items/{created.Id()}", new { kind = "pay", categoryId = (Guid?)null, mode = "setAside" }), HttpStatusCode.BadRequest));
+    }
+
+    [Fact]
+    public async Task An_account_sent_on_an_item_is_ignored()
+    {
+        using var app = new FixedDateApp("2026-11-30");
+        var cash = await app.Api.CreateAccount("Everyday", asAt: "2026-11-01");
+        var card = await app.Api.CreateAccount("Rewards card", group: "credit", asAt: "2026-11-01");
+        var pay = await app.CreateScheduled(new { kind = "pay", name = "Pay, Alex", amountCents = 100, accountId = card, startDate = "2026-12-01", schedule = Monthly(1) });
+        Assert.False(pay.TryGetProperty("accountId", out _));
+        var patched = await app.Api.Ok(app.Api.Patch($"/api/scheduled-items/{pay.Id()}", new { accountId = cash, name = "Pay, Sam" }));
+        Assert.Equal("Pay, Sam", patched.Str("name"));
+        Assert.False(patched.TryGetProperty("accountId", out _));
+    }
+
+    [Theory]
+    [InlineData("everyNWeeks", 105)]
+    [InlineData("everyNWeeks", 0)]
+    [InlineData("monthlyOnDay", 121)]
+    [InlineData("monthlyLastDay", 121)]
+    [InlineData("monthlyNthWeekday", 200)]
+    public async Task EveryN_out_of_range_is_a_400_with_the_bounds_in_words(string pattern, int everyN)
+    {
+        using var app = new FixedDateApp("2026-11-30");
+        var body = new
+        {
+            kind = "pay", name = "Pay", amountCents = 100, startDate = "2026-12-01",
+            schedule = new { pattern, everyN, anchor = "2026-12-04", dayOfMonth = 4, nth = "first", weekday = "friday" },
+        };
+        Assert.Equal("The schedule is not valid: everyN must be from 1 to 104 weeks or 1 to 120 months.",
+            await TestApi.Problem(await app.Api.Post("/api/scheduled-items", body), HttpStatusCode.BadRequest));
+        Assert.Equal("The schedule is not valid: everyN must be from 1 to 104 weeks or 1 to 120 months.",
+            await TestApi.Problem(await app.Api.Post("/api/scheduled-items/preview", new { startDate = "2026-12-01", body.schedule }), HttpStatusCode.BadRequest));
+    }
+
+    [Theory]
+    [InlineData("everyNWeeks", 104)]
+    [InlineData("monthlyOnDay", 120)]
+    public async Task EveryN_at_the_bound_is_accepted(string pattern, int everyN)
+    {
+        using var app = new FixedDateApp("2026-11-30");
+        var pay = await app.CreateScheduled(new
+        {
+            kind = "pay", name = "Pay", amountCents = 100, startDate = "2026-12-01",
+            schedule = new { pattern, everyN, anchor = "2026-12-04", dayOfMonth = 4 },
+        });
+        Assert.Equal(everyN, pay.GetProperty("schedule").GetProperty("everyN").GetInt32());
+    }
+
+    [Theory]
+    [InlineData(SchedulePatternKind.MonthlyOnDay)]
+    [InlineData(SchedulePatternKind.EveryNWeeks)]
+    public async Task A_stored_everyN_far_above_the_bound_still_reads_and_a_patch_that_leaves_the_schedule_alone_is_not_refused(SchedulePatternKind pattern)
+    {
+        using var app = new FixedDateApp("2026-11-30");
+        var streaming = await app.Category("Streaming");
+        var id = (await app.CreateScheduled(new
+        {
+            kind = "bill", name = "Streaming", amountCents = 2800, categoryId = streaming, startDate = "2026-12-04",
+            schedule = pattern == SchedulePatternKind.EveryNWeeks
+                ? (object)new { pattern = "everyNWeeks", anchor = "2026-12-04", everyN = 2 }
+                : new { pattern = "monthlyOnDay", dayOfMonth = 4, everyN = 2, anchor = "2026-12-01" },
+        })).Id();
+        // An older row may hold a value the bound would now refuse.
+        await app.WithDbAsync(async db =>
+        {
+            var row = await db.Set<ScheduledItem>().SingleAsync(s => s.Id == id);
+            row.EveryN = 100_000;
+            await db.SaveChangesAsync();
+        });
+
+        Assert.Equal(100_000, (await app.Api.Get("/api/scheduled-items")).EnumerateArray().Single().GetProperty("schedule").GetProperty("everyN").GetInt32());
+        foreach (var month in new[] { "2026-11", "2026-12", "2027-01" })
+        {
+            Assert.Equal(HttpStatusCode.OK, (await app.Api.GetResponse($"/api/budget/{month}")).StatusCode);
+            Assert.Equal(HttpStatusCode.OK, (await app.Api.GetResponse($"/api/budget/{month}/runway")).StatusCode);
+        }
+        Assert.Equal(2800, (await app.Month("2026-12")).Figures(streaming).Cents("monthNeededCents"));
+
+        await app.Api.Ok(app.Api.Patch($"/api/scheduled-items/{id}", new { name = "Streaming plan" }));
+        Assert.False((await app.Api.Ok(app.Api.Patch($"/api/scheduled-items/{id}", new { isActive = false }))).GetProperty("isActive").GetBoolean());
+        var resent = pattern == SchedulePatternKind.EveryNWeeks
+            ? (object)new { pattern = "everyNWeeks", anchor = "2026-12-04", everyN = 100_000 }
+            : new { pattern = "monthlyOnDay", dayOfMonth = 4, everyN = 100_000, anchor = "2026-12-01" };
+        await TestApi.Problem(await app.Api.Patch($"/api/scheduled-items/{id}", new { schedule = resent }), HttpStatusCode.BadRequest);
+    }
+
+    [Fact]
+    public async Task Next_due_rolls_on_by_itself_once_the_clock_passes_the_date()
+    {
+        using (var before = new FixedDateApp("2026-12-15"))
+        {
+            var streaming = await before.Category("Streaming");
+            var bill = await before.CreateScheduled(Item("bill", streaming));
+            Assert.Equal("2026-12-15", bill.Str("nextDue"));
+        }
+        using var after = new FixedDateApp("2026-12-16");
+        var category = await after.Category("Streaming");
+        var item = await after.CreateScheduled(Item("bill", category));
+        Assert.Equal("2027-01-15", item.Str("nextDue"));
+        Assert.Equal("2027-01-15", (await after.Month("2026-12")).CategoryIn(category).GetProperty("bill").Str("nextDue"));
     }
 }

@@ -28,20 +28,20 @@ const PAYS = [
   { who: 'Alex', amount: 790000, rule: 'Wednesday after the last Friday of the month', perYear: 12, next: '2026-12-30', dates: ['2026-12-30', '2027-02-03', '2027-03-03'] },
 ];
 
-/* kind: weekly | monthly | bill | system. need/allocated/spent/available are December figures. cover = weeks funded from today. */
+/* kind: weekly | monthly | bill (a need by a date) | system. assigned and monthsLeft: a need by a date's cycle, from the server. need/allocated/spent/available are December figures. cover = weeks funded from today. */
 const GROUPS = [
   { id: 'bills', name: 'Bills', items: [
     { id: 'utilities', name: 'Utilities', children: [
-      { id: 'power', name: 'Electricity', kind: 'bill', amount: 42000, everyMonths: 3, due: '2027-01-19', need: 14000, allocated: 14000, spent: 0, available: 28000, cover: 9 },
-      { id: 'gas', name: 'Gas', kind: 'bill', amount: 16000, everyMonths: 2, due: '2026-12-22', need: 8000, allocated: 8000, spent: 0, available: 16000, cover: 10 },
-      { id: 'water', name: 'Water', kind: 'bill', amount: 31000, everyMonths: 3, due: '2027-02-08', need: 10334, allocated: 6000, spent: 0, available: 16332, cover: 5 },
-      { id: 'internet', name: 'Internet', kind: 'bill', amount: 8900, everyMonths: 1, due: '2026-12-18', need: 8900, allocated: 8900, spent: 0, available: 8900, cover: 5 },
+      { id: 'power', name: 'Electricity', kind: 'bill', amount: 42000, everyMonths: 3, due: '2027-01-19', need: 14000, allocated: 14000, spent: 0, available: 28000, cover: 9, assigned: 28000, monthsLeft: 2 },
+      { id: 'gas', name: 'Gas', kind: 'bill', amount: 16000, everyMonths: 2, due: '2026-12-22', need: 8000, allocated: 8000, spent: 0, available: 16000, cover: 10, assigned: 16000, monthsLeft: 1 },
+      { id: 'water', name: 'Water', kind: 'bill', amount: 31000, everyMonths: 3, due: '2027-02-08', need: 10334, allocated: 6000, spent: 0, available: 16332, cover: 5, assigned: 16332, monthsLeft: 3 },
+      { id: 'internet', name: 'Internet', kind: 'bill', amount: 8900, everyMonths: 1, due: '2026-12-18', need: 8900, allocated: 8900, spent: 0, available: 8900, cover: 5, assigned: 8900, monthsLeft: 1 },
     ] },
-    { id: 'rates', name: 'Council rates', kind: 'bill', amount: 114000, everyMonths: 6, due: '2027-02-15', need: 19000, allocated: 19000, spent: 0, available: 76000, cover: 7 },
-    { id: 'insurance', name: 'Home and car insurance', kind: 'bill', amount: 18600, everyMonths: 1, due: '2026-12-28', need: 18600, allocated: 18600, spent: 0, available: 18600, cover: 6 },
-    { id: 'streaming', name: 'Streaming', kind: 'bill', amount: 2299, everyMonths: 1, due: '2026-12-14', need: 2299, allocated: 2299, spent: 0, available: 2299, cover: 8 },
-    { id: 'phones', name: 'Phones', kind: 'bill', amount: 6500, everyMonths: 1, due: '2026-12-09', need: 6500, allocated: 6500, spent: 6500, available: 0, cover: 4, paid: true },
-    { id: 'rego', name: 'Car registration', kind: 'bill', amount: 78000, everyMonths: 12, due: '2027-05-03', need: 6500, allocated: 0, spent: 0, available: 45500, cover: 3 },
+    { id: 'rates', name: 'Council rates', kind: 'bill', amount: 114000, everyMonths: 6, due: '2027-02-15', need: 19000, allocated: 19000, spent: 0, available: 76000, cover: 7, assigned: 76000, monthsLeft: 3 },
+    { id: 'insurance', name: 'Home and car insurance', kind: 'bill', amount: 18600, everyMonths: 1, due: '2026-12-28', need: 18600, allocated: 18600, spent: 0, available: 18600, cover: 6, assigned: 18600, monthsLeft: 1 },
+    { id: 'streaming', name: 'Streaming', kind: 'bill', amount: 2299, everyMonths: 1, due: '2026-12-14', need: 2299, allocated: 2299, spent: 0, available: 2299, cover: 8, assigned: 2299, monthsLeft: 1 },
+    { id: 'phones', name: 'Phones', kind: 'bill', amount: 6500, everyMonths: 1, due: '2026-12-09', need: 6500, allocated: 6500, spent: 6500, available: 0, cover: 4, assigned: 6500, monthsLeft: 1 },
+    { id: 'rego', name: 'Car registration', kind: 'bill', amount: 78000, everyMonths: 12, due: '2027-05-03', need: 6500, allocated: 0, spent: 0, available: 45500, cover: 3, assigned: 45500, monthsLeft: 6 },
   ] },
   { id: 'living', name: 'Living', items: [
     { id: 'groceries', name: 'Groceries', kind: 'weekly', perWeek: 40000, need: 160000, allocated: 160000, spent: 43280, available: 116720, cover: 3 },
@@ -120,7 +120,7 @@ function cadence(it) {
   const every = { 1: 'every month', 2: 'every 2 months', 3: 'every 3 months', 6: 'every 6 months', 12: 'every year' }[it.everyMonths];
   return fmt(it.amount) + ' ' + every;
 }
-function dueText(it) { return it.due ? (it.paid ? 'Paid ' : 'Due ') + day(iso(it.due)) : ''; }
+function dueText(it) { return it.due ? 'Due ' + day(iso(it.due)) : ''; }
 function planIncome(scale) { return Math.round(PAYS.reduce((t, p) => t + p.amount * p.perYear, 0) / DIVISOR[scale]); }
 function planCosts(scale) { return GROUPS.flatMap(g => g.items).flatMap(leaves).reduce((t, l) => t + planNeed(l, scale), 0); }
 function fundedUntil() { return addDays(TODAY, FUNDED_WEEKS * 7); }
