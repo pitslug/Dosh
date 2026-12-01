@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import type { IsoMonth } from '../../api/types';
+import type { BudgetCategory, IsoMonth } from '../../api/types';
 import { today } from '../../clock';
 import { parseMonthParam, toIsoMonth } from '../../dates';
 import { effectiveLayout } from '../../budget/layouts';
@@ -22,6 +22,8 @@ import { RunwayLayout } from './RunwayLayout';
 import { ExplainPanel } from './ExplainPanel';
 import { NeedDialog } from './NeedDialog';
 import { useAllocate } from './useAllocate';
+import { MoveBox } from './MoveBox';
+import { useMove } from './useMove';
 import { useBudgetView } from './useBudgetView';
 import { useCollapsedGroups } from './useCollapsedGroups';
 
@@ -52,9 +54,16 @@ export function BudgetPage() {
   const data = budget.data;
   // Every write goes to the month on screen, and none while another month is loading behind it.
   const target = writeTarget(data, budget.isPlaceholderData);
-  const allocate = useAllocate(target);
+  // Whether a category may be allocated to is judged from the budget as sent: hiding every line item of a category
+  // empties its items in the shown data, but it is still a parent and the server refuses an allocation to it.
+  const mayAllocate = useMemo(() => {
+    const ids = new Set(data ? leaves(data.groups).map((c) => c.id) : []);
+    return (c: BudgetCategory) => ids.has(c.id);
+  }, [data]);
+  const allocate = useAllocate(target, mayAllocate);
+  const mover = useMove(target, mayAllocate);
   // Undo and redo for this budget's allocations (SPEC 4.14), on the budget whose figures are shown.
-  const undo = useUndoControls(data ? budgetUndoPage(data.budgetId) : null, allocate.editing ? UNDO_TEXT.amountOpen : null);
+  const undo = useUndoControls(data ? budgetUndoPage(data.budgetId) : null, allocate.editing || mover.open ? UNDO_TEXT.amountOpen : null);
   // Why nothing shows, if nothing does: from every group and category, hidden ones included.
   const empty = useMemo(() => (data ? emptyReason(data.groups) : null), [data]);
   const shown = useMemo(() => (data ? { ...data, groups: visibleGroups(data.groups) } : undefined), [data]);
@@ -80,7 +89,7 @@ export function BudgetPage() {
       <div className="inner">
         {layout === 'list' && (
           <ListLayout data={shown} empty={empty} view={view} ctx={ctx} selectedId={selectedId} onSelect={setSelected}
-            collapsed={collapsed} onToggle={toggle} allocate={allocate} shutGroups={shutGroups} onToggleGroup={onToggleGroup} />
+            collapsed={collapsed} onToggle={toggle} allocate={allocate} mover={mover} shutGroups={shutGroups} onToggleGroup={onToggleGroup} />
         )}
         {layout === 'runway' && (
           <RunwayLayout data={shown} empty={empty} view={view} today={today()} selectedId={selectedId} onSelect={setSelected} collapsed={collapsed} onToggle={toggle}
@@ -91,10 +100,11 @@ export function BudgetPage() {
             shutGroups={shutGroups} onToggleGroup={onToggleGroup} />
         )}
         {selectedCat && (
-          <ExplainPanel category={selectedCat} data={shown} view={view} ctx={ctx} allocate={allocate}
+          <ExplainPanel category={selectedCat} data={shown} view={view} ctx={ctx} allocate={allocate} mover={mover}
             onEditNeed={() => setOpen({ kind: 'need', categoryId: selectedCat.id })} />
         )}
       </div>
+      <MoveBox data={shown} mover={mover} />
       {needCategory && <NeedDialog budgetId={shown.budgetId} category={needCategory} onClose={() => setOpen(null)} />}
     </div>
   );

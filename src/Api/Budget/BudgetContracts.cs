@@ -47,7 +47,9 @@ public sealed record BillView(
 /// <c>ToNeededCents</c> covers the month's Needed. <c>OverfundedCents</c> is how far the allocation is above the
 /// month's Needed (zero for a category with no need). The last-month and average figures look at up to
 /// <c>AverageMonths</c> months before the month viewed, never earlier than the budget's first month; they are null
-/// when there is no earlier month. Spent is money out of the category, never negative.
+/// when there is no earlier month. Spent is money out of the category, never negative. <c>ToCoverShortfallCents</c>
+/// (Fund shortfall) adds the larger of the month's underfunded figure and the overspend, so afterwards the month's
+/// need is met and Available is not below zero; it equals the allocation when there is neither.
 /// </summary>
 public sealed record FundingView(
     long ToNeededCents,
@@ -56,7 +58,8 @@ public sealed record FundingView(
     long? LastMonthSpentCents,
     long? AverageAllocatedCents,
     long? AverageSpentCents,
-    int AverageMonths);
+    int AverageMonths,
+    long ToCoverShortfallCents);
 
 public sealed record BudgetCategoryView(
     Guid Id,
@@ -114,6 +117,9 @@ public sealed record BudgetMonthView(
 public sealed record AllocationInput(long? AllocatedCents);
 
 public sealed record FundUnderfundedInput(List<Guid>? CategoryIds);
+
+/// <summary>A move in one month (SPEC 4.6): a null side is Unallocated; never both, never the same category twice.</summary>
+public sealed record MoveInput(Guid? FromCategoryId, Guid? ToCategoryId, long? AmountCents);
 
 public sealed record FundedCategory(Guid CategoryId, long AmountCents);
 

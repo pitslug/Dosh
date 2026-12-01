@@ -15,7 +15,7 @@ namespace Budgeting.Api.Undo;
 /// Records undo steps and keeps few of them (docs/SPEC.md 4.14). The only code that reads or writes
 /// <see cref="UndoStep.Rows"/>, and with <c>BudgetRemoval</c> the only code that deletes steps.
 /// <para>
-/// The seven write paths call <see cref="RecordAsync"/> immediately before their one <c>SaveChanges</c>, so a step lands
+/// The eight write paths call <see cref="RecordAsync"/> immediately before their one <c>SaveChanges</c>, so a step lands
 /// with its change or not at all, and <see cref="PruneAsync"/> after the change has committed. Nothing here logs a
 /// step's contents or an exception's message.
 /// </para>
