@@ -2,7 +2,7 @@ import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from 
 import { useQuery } from '@tanstack/react-query';
 import type { Account, CategoryGroup, Payee, Transaction } from '../../api/types';
 import { today } from '../../clock';
-import { toIso, toIsoMonth } from '../../dates';
+import { numericDate, toIsoMonth } from '../../dates';
 import {
   columnsOf, createBody, editBody, findOption, formFromTransaction, hiddenLineOptions, hiddenRowOptions, labelFor, leftToSplit, lineOptions, loanPaymentDefault, newLine, payeeOptions,
   payeeTextFor, plainRowTakesNoCategory, readEntry, suggestedOptions,
@@ -12,6 +12,7 @@ import { categoryNames, categorySections, payeeSections } from '../../register/l
 import { keys as queryKeys } from '../../queries';
 import type { EntryField } from '../../register/logic';
 import { UNDO_TEXT } from '../../labels';
+import { DateBox } from './DateBox';
 import { EntryCombo } from './EntryCombo';
 import { SplitLines, type LineField } from './SplitLines';
 import type { useRegisterActions } from './useRegisterActions';
@@ -50,7 +51,7 @@ export function EntryRow({ accountId, accountGroup, accounts, groups, options: a
     [accounts, accountId, known, transaction?.transferAccountId, transaction?.isStartingBalance]);
   const [f, setF] = useState<EntryForm>(() => transaction
     ? formFromTransaction(transaction, (c) => labelFor([...options, ...extras], c), payeeTextFor(payeeOpts, transaction))
-    : { date: toIso(today()), payee: '', category: '', memo: '', out: '', in: '', lines: [] });
+    : { date: numericDate(today()), payee: '', category: '', memo: '', out: '', in: '', lines: [] });
   const [confirmDelete, setConfirmDelete] = useState(false);
   // A refusal, found before the round trip or given by the server, shown in the row (and the box it is about marked) until the row is edited.
   const [problem, setProblem] = useState<{ text: string; field?: 'category' | 'payee'; line?: number } | null>(null);
@@ -226,7 +227,7 @@ export function EntryRow({ accountId, accountGroup, accounts, groups, options: a
     // so an emptied Payee box never turns it into a plain row.
     const entry = readEntry(f, options, !transaction || !!transaction.transferAccountId, existing,
       !transaction?.isStartingBalance && !plainRowTakesNoCategory(accountGroup), extras,
-      { payees: payeeOpts, payeeMustExist: !!transaction?.transferAccountId });
+      { payees: payeeOpts, payeeMustExist: !!transaction?.transferAccountId, today: today() });
     if ('error' in entry) return setProblem({ text: entry.error, field: entry.field, line: entry.line });
     setProblem(null);
     saving.current = true;
@@ -296,7 +297,7 @@ export function EntryRow({ accountId, accountGroup, accounts, groups, options: a
     <>
       <tr className="editing cur" onKeyDown={keys}>
         <td></td>
-        <td><input ref={dateRef} type="date" min="1900-01-01" max="2999-12-31" aria-label={`Date, ${label}`} value={f.date} onChange={(e) => set('date')(e.target.value)} /></td>
+        <td><DateBox ref={dateRef} aria-label={`Date, ${label}`} placeholder="dd/mm/yyyy" value={f.date} today={today()} onType={set('date')} onPicked={() => setFocusTo('payee')} /></td>
         <td>
           <EntryCombo ref={payeeRef} placeholder="Payee or transfer" aria-label={`Payee, ${label}`} listLabel="Payees"
             value={f.payee} onType={choosePayee} onChoose={pickPayee}

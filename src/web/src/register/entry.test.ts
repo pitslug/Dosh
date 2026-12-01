@@ -184,7 +184,7 @@ describe('formFromTransaction', () => {
   it('fills the edit row from a transaction, a transfer showing in Payee', () => {
     const t = tx({ transferAccountId: 's', categoryId: null, payeeName: null, amountCents: 5000 });
     expect(formFromTransaction(t, (c) => labelFor(options, c), payeeTextFor(payees, t)))
-      .toEqual({ date: '2026-12-10', payee: 'Transfer: Savings', category: '', memo: '', out: '', in: '50.00', lines: [], storedLines: 0 });
+      .toEqual({ date: '10/12/2026', payee: 'Transfer: Savings', category: '', memo: '', out: '', in: '50.00', lines: [], storedLines: 0 });
   });
 });
 

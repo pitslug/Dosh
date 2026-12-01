@@ -1,6 +1,7 @@
 // The register's add and edit row: what the user typed, read into a request.
 // Pure, so the rules are tested without a browser.
 import type { Account, CreateTransactionRequest, EditTransactionRequest, IsoDate, SplitRequest, Transaction, UsedCategory } from '../api/types';
+import { DATE_ENTRY_HELP, numericDate, parseDateEntry } from '../dates';
 import { L } from '../labels';
 import { centsToEntry, formatMoney, parseAmountEntry } from '../money';
 
@@ -237,10 +238,11 @@ let lastKey = 0;
 export const newLine = (category = ''): LineForm => ({ key: ++lastKey, category, memo: '', out: '', in: '', existing: null, initial: null });
 
 /**
- * `lines` are kept while the box says something other than Split, so they come back if Split is chosen again.
- * `storedLines` is how many lines the stored split had (0 or absent for anything else).
+ * `date` is the Date box's text (dd/mm/yyyy, read with `parseDateEntry`). `lines` are kept while the box says something
+ * other than Split, so they come back if Split is chosen again. `storedLines` is how many lines the stored split had (0 or
+ * absent for anything else).
  */
-export interface EntryForm { date: IsoDate; payee: string; category: string; memo: string; out: string; in: string; lines: LineForm[]; storedLines?: number }
+export interface EntryForm { date: string; payee: string; category: string; memo: string; out: string; in: string; lines: LineForm[]; storedLines?: number }
 
 export interface LineEntry { categoryId: string; amountCents: number; memo: string }
 
@@ -310,7 +312,7 @@ const missingTransferCategory = (t: TransferTarget) => `Choose a category for th
  * stored transfer: Payee text that would make a new payee is refused, so a stray keystroke never unlinks it; choosing
  * an existing payee (or another transfer) still does.
  */
-export interface RowContext { payees?: PayeeOption[]; payeeMustExist?: boolean }
+export interface RowContext { payees?: PayeeOption[]; payeeMustExist?: boolean; today?: Date }
 
 const lineIsBlank = (l: LineForm): boolean => !l.category.trim() && !l.memo.trim() && !l.out.trim() && !l.in.trim();
 
@@ -358,7 +360,9 @@ export function readEntry(
   f: EntryForm, options: EntryOption[], requirePayee = true, existing: Columns | null = null, requireCategory = true,
   lineExtras: EntryOption[] = [], row: RowContext = {},
 ): Entry | EntryError {
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(f.date)) return { error: 'Enter a date.' };
+  // A date the box cannot read is refused in plain words; dd/mm is a day in today's year (mockups/register.html).
+  const date = parseDateEntry(f.date, row.today ?? new Date());
+  if (!date) return { error: DATE_ENTRY_HELP };
   const outText = f.out.trim(), inText = f.in.trim();
   if (!outText && !inText) return { error: 'Enter an amount out or in.' };
   const amountCents = readAmount(outText, inText, existing, 'row');
@@ -390,7 +394,7 @@ export function readEntry(
       lines = read;
     }
   }
-  return { date: f.date, payeeName: transfer || !payee ? null : payee, transfer, choice, memo: f.memo.trim(), amountCents, lines, keepLines };
+  return { date, payeeName: transfer || !payee ? null : payee, transfer, choice, memo: f.memo.trim(), amountCents, lines, keepLines };
 }
 
 /** Whether a stored split's lines are all there and as they were when the row opened. */
@@ -514,7 +518,7 @@ export function editBody(t: Transaction, e: Entry): EditTransactionRequest {
  */
 export function formFromTransaction(t: Transaction, labelOf: (c: Choice) => string, payee: string = t.payeeName ?? ''): EntryForm {
   return {
-    date: t.date, payee, category: labelOf(choiceOf(t)), memo: t.memo,
+    date: numericDate(t.date), payee, category: labelOf(choiceOf(t)), memo: t.memo,
     out: t.amountCents < 0 ? centsToEntry(-t.amountCents) : '', in: t.amountCents > 0 ? centsToEntry(t.amountCents) : '',
     lines: t.splits.map((s, at) => {
       const text: LineText = {

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { addMonths, countWeekday, dayText, longDate, monthName, monthTitle, numericDate, parseIso, parseMonthParam, periodLabel, rangeDates, startOfWeek, toIso } from './dates';
+import { addMonths, calendarWeeks, countWeekday, dayText, longDate, monthName, monthTitle, numericDate, parseDateEntry, parseIso, parseMonthParam, periodLabel, rangeDates, shiftMonthKeepingDay, startOfWeek, stepDay, toIso } from './dates';
 
 const thu10Dec = parseIso('2026-12-10');
 const custom = { from: '2026-11', to: '2026-12' };
@@ -85,4 +85,52 @@ describe('month navigation', () => {
     for (const bad of [null, '', '2026-13', '2026-1', '1899-12', '3000-01', 'soon']) expect(parseMonthParam(bad), String(bad)).toBeNull();
   });
   it('titles a month', () => expect(monthTitle('2027-01')).toBe('January 2027'));
+});
+
+// The register's Date box (owner, 1 December 2026; mockups/register.html): typed as dd/mm/yyyy or dd/mm, checked as the
+// server checks it (1900-01-01 to 2999-12-31), and stepped by its own calendar. Nothing here works out a budget figure.
+describe('a typed date', () => {
+  it('reads dd/mm/yyyy and d/m/yyyy', () => {
+    expect(parseDateEntry('28/11/2026', thu10Dec)).toBe('2026-11-28');
+    expect(parseDateEntry(' 1/2/2027 ', thu10Dec)).toBe('2027-02-01');
+  });
+  it("reads dd/mm as a day in today's year", () => {
+    expect(parseDateEntry('28/11', thu10Dec)).toBe('2026-11-28');
+    expect(parseDateEntry('3/1', parseIso('2027-06-30'))).toBe('2027-01-03');
+  });
+  it('reads a date as the server writes it, yyyy-mm-dd', () => expect(parseDateEntry('2026-12-10', thu10Dec)).toBe('2026-12-10'));
+  it('refuses a day the month does not have, and takes 29 February only in a leap year', () => {
+    for (const bad of ['31/11/2026', '29/02/2027', '0/12/2026', '12/13/2026', '00/00/2026', '2026-02-30']) expect(parseDateEntry(bad, thu10Dec), bad).toBeNull();
+    expect(parseDateEntry('29/02/2028', thu10Dec)).toBe('2028-02-29');
+    expect(parseDateEntry('29/2', parseIso('2028-01-01'))).toBe('2028-02-29');
+  });
+  it('refuses a date outside 1900-01-01 to 2999-12-31, as the server does', () => {
+    expect(parseDateEntry('01/01/1900', thu10Dec)).toBe('1900-01-01');
+    expect(parseDateEntry('31/12/2999', thu10Dec)).toBe('2999-12-31');
+    for (const bad of ['31/12/1899', '01/01/3000', '1/1/99', '1/1/20260']) expect(parseDateEntry(bad, thu10Dec), bad).toBeNull();
+  });
+  it('refuses anything else', () => {
+    for (const bad of ['', 'today', '28-11-2026', '28.11.2026', '28/11/', '/11/2026', '28 / 11']) expect(parseDateEntry(bad, thu10Dec), bad).toBeNull();
+  });
+});
+
+describe("the Date box's calendar", () => {
+  it('steps a day, across a month and a year, and never past the bounds', () => {
+    expect(stepDay('2026-12-31', 1)).toBe('2027-01-01');
+    expect(stepDay('2028-03-01', -1)).toBe('2028-02-29');
+    expect(stepDay('2999-12-31', 1)).toBe('2999-12-31');
+    expect(stepDay('1900-01-01', -7)).toBe('1900-01-01');
+  });
+  it('moves a month keeping the day where the month has it', () => {
+    expect(toIso(shiftMonthKeepingDay(parseIso('2027-01-31'), 1))).toBe('2027-02-28');
+    expect(toIso(shiftMonthKeepingDay(parseIso('2026-12-10'), -1))).toBe('2026-11-10');
+    expect(toIso(shiftMonthKeepingDay(parseIso('2026-12-10'), 1))).toBe('2027-01-10');
+  });
+  it('lays a month out in weeks from Monday', () => {
+    const weeks = calendarWeeks(parseIso('2026-12-01'));
+    expect(weeks).toHaveLength(5);
+    expect(weeks[0]?.map(toIso)).toEqual(['2026-11-30', '2026-12-01', '2026-12-02', '2026-12-03', '2026-12-04', '2026-12-05', '2026-12-06']);
+    expect(weeks[4]?.map(toIso).at(-1)).toBe('2027-01-03');
+    expect(calendarWeeks(parseIso('2027-02-01'))).toHaveLength(4);
+  });
 });

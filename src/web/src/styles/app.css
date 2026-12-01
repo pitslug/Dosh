@@ -78,10 +78,7 @@ tr.row:focus-visible { outline: 3px solid var(--mode); outline-offset: -3px; }
 .mlist li:last-child { border-bottom: 0; }
 @media (max-width: 760px) { .dialog .two { grid-template-columns: minmax(0, 1fr); } }
 
-/* Register: the unlock confirm. The edit row's look is the mock-up's (tokens-and-layout.css). Until the Date box is a text
-   box with the register's own calendar, the browser's date box takes the same quiet look. */
-.reg tr.editing input[type=date] { width: 100%; height: 26px; padding: 0 5px; border: 1px solid var(--line); border-radius: 4px; background: #fff; }
-.reg tr.editing input[type=date]:focus, .reg tr.editing input[type=date]:focus-visible { outline: none; }
+/* Register: the unlock confirm. The edit row's look is the mock-up's (tokens-and-layout.css). */
 .reg tr.unlock td { background: var(--short-bg); color: #6b4406; }
 /* A row's Edit control, for the keyboard and assistive technology: a click selects a row and a second click edits it
    (owner, 1 December 2026), so it is out of sight and takes no space until it has keyboard focus. Not .sr-only, which

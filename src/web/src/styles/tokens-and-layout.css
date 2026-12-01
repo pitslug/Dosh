@@ -211,7 +211,7 @@ body.plan .runway tr.payrow td { background: var(--plan-bg); color: var(--plan);
 @media (min-width: 761px) {
   .reg table { table-layout: fixed; min-width: var(--reg-min, 960px); }
   .reg thead th:nth-child(1), .reg thead th:nth-child(9) { width: 40px; }
-  .reg thead th:nth-child(2) { width: var(--col-date, 132px); }
+  .reg thead th:nth-child(2) { width: var(--col-date, 100px); }
   .reg thead th:nth-child(3) { width: var(--col-payee, 22%); }
   .reg thead th:nth-child(4) { width: var(--col-category, auto); }
   .reg thead th:nth-child(6) { width: var(--col-out, 112px); }

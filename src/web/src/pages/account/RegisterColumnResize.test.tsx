@@ -66,9 +66,9 @@ describe('a column handle', () => {
     expect(date.getAttribute('aria-orientation')).toBe('vertical');
     expect(date.tabIndex).toBe(0);
     expect(date.closest('th')).toBeTruthy();
-    expect(date.getAttribute('aria-valuemin')).toBe('132');
+    expect(date.getAttribute('aria-valuemin')).toBe('96');
     expect(date.getAttribute('aria-valuemax')).toBe('640');
-    expect(date.getAttribute('aria-valuenow')).toBe('132');
+    expect(date.getAttribute('aria-valuenow')).toBe('100');
     expect(screen.getAllByRole('separator').map((s) => s.getAttribute('aria-label')))
       .toEqual(['Resize Date column', 'Resize Payee column', 'Resize Category column', 'Resize Out column', 'Resize In column', 'Resize Running total column']);
   });
@@ -77,18 +77,21 @@ describe('a column handle', () => {
     open();
     const date = await handle('Date');
     key(date, 'ArrowRight');
-    expect(width('date')).toBe('140px');
-    expect(date.getAttribute('aria-valuenow')).toBe('140');
-    expect(stored()).toEqual({ date: 140 });
+    expect(width('date')).toBe('108px');
+    expect(date.getAttribute('aria-valuenow')).toBe('108');
+    expect(stored()).toEqual({ date: 108 });
     key(date, 'ArrowRight', true);
-    expect(stored()).toEqual({ date: 172 });
-    // Back at its usual width (its floor) it is no longer stored, so Reset columns has nothing to do.
-    key(date, 'ArrowLeft', true); key(date, 'ArrowLeft', true); key(date, 'ArrowLeft', true);
+    expect(stored()).toEqual({ date: 140 });
+    // Back at its usual width (100 px) it is no longer stored, so Reset columns has nothing to do.
+    key(date, 'ArrowLeft', true); key(date, 'ArrowLeft');
     expect(width('date')).toBe('');
-    expect(date.getAttribute('aria-valuenow')).toBe('132');
+    expect(date.getAttribute('aria-valuenow')).toBe('100');
     expect(stored()).toBeNull();
-    key(date, 'ArrowRight'); key(date, 'Home');
-    expect(stored()).toBeNull();
+    // Its floor (96 px, below its usual width) is a width of its own, and nothing goes below it.
+    key(date, 'Home');
+    expect(stored()).toEqual({ date: 96 });
+    key(date, 'ArrowLeft', true);
+    expect(stored()).toEqual({ date: 96 });
   });
 
   it('resets its column to the default on a double-click', async () => {

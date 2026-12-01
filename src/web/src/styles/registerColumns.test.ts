@@ -82,7 +82,7 @@ describe('the register\'s columns', () => {
   it('take a stored width from the table\'s custom property, each with the default it had, and have handles only above phone width', async () => {
     const { client, mockup } = await read();
     const block = columnsBlock(client) ?? '';
-    for (const [nth, prop, fallback] of [[2, 'date', '132px'], [3, 'payee', '22%'], [4, 'category', 'auto'], [6, 'out', '112px'], [7, 'in', '112px'], [8, 'run', '120px']] as const) {
+    for (const [nth, prop, fallback] of [[2, 'date', '100px'], [3, 'payee', '22%'], [4, 'category', 'auto'], [6, 'out', '112px'], [7, 'in', '112px'], [8, 'run', '120px']] as const) {
       expect(block, prop).toContain(`.reg thead th:nth-child(${nth}) { width: var(--col-${prop}, ${fallback}); }`);
     }
     // Note (the fifth) never gets a width: it takes what is left.

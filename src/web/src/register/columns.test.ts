@@ -13,11 +13,11 @@ describe('the register\'s resizable columns', () => {
     ]);
   });
   it('never go below what the edit row needs: the date box, and about 80 px for the rest', () => {
-    expect(floor('date')).toBe(132);
+    expect(floor('date')).toBe(96);
     for (const id of ['payee', 'category', 'out', 'in', 'run']) expect(floor(id), id).toBe(80);
   });
   it('clamp a width to the column\'s floor and the maximum, in whole pixels', () => {
-    expect(clampColumn('date', 20)).toBe(132);
+    expect(clampColumn('date', 20)).toBe(96);
     expect(clampColumn('payee', 200.6)).toBe(201);
     expect(clampColumn('note' as never, 200)).toBe(200);
     expect(clampColumn('out', 99999)).toBe(COLUMN_MAX);
@@ -40,10 +40,10 @@ describe('the register\'s resizable columns', () => {
     expect(columnStyle({ date: 150, payee: 300 })['--reg-min']).toBe('1034px');
     // Payee left as it was is 22% of the table: the rest is 78% of it.
     expect(columnStyle({ category: 102 })['--reg-min']).toBe('960px');
-    expect(columnStyle({ category: 400, out: 300 })['--reg-min']).toBe(`${Math.ceil((40 + 80 + 40 + 132 + 400 + 300 + 112 + 120) / 0.78)}px`);
+    expect(columnStyle({ category: 400, out: 300 })['--reg-min']).toBe(`${Math.ceil((40 + 80 + 40 + 100 + 400 + 300 + 112 + 120) / 0.78)}px`);
     // With the running total hidden it takes nothing and the state column takes 152 px.
-    expect(columnStyle({ payee: 300, run: 80 }, false)['--reg-min']).toBe(`${40 + 80 + 152 + 132 + 300 + 80 + 112 + 112}px`);
-    expect(columnStyle({ payee: 600, category: 300 }, false)['--reg-min']).toBe(`${40 + 80 + 152 + 132 + 600 + 300 + 112 + 112}px`);
+    expect(columnStyle({ payee: 300, run: 80 }, false)['--reg-min']).toBe(`${40 + 80 + 152 + 100 + 300 + 80 + 112 + 112}px`);
+    expect(columnStyle({ payee: 600, category: 300 }, false)['--reg-min']).toBe(`${40 + 80 + 152 + 100 + 600 + 300 + 112 + 112}px`);
   });
   it('leave a column out once it is set back to its usual fixed width, so nothing differs from the defaults', () => {
     expect(withWidth({}, 'date', 140)).toEqual({ date: 140 });
