@@ -81,7 +81,7 @@ describe('Payees', () => {
     open();
     await loaded();
     const buttons = () => table().getAllByRole('row').slice(1).map((r) => within(r).getByRole('button'));
-    const [first, second] = buttons();
+    const [first, second] = buttons() as [HTMLElement, HTMLElement, ...HTMLElement[]];
     first.focus();
     fireEvent.keyDown(first, { key: 'ArrowDown' });
     expect(document.activeElement).toBe(second);
