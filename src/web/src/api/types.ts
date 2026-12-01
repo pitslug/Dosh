@@ -352,6 +352,11 @@ export interface EditTransactionRequest {
   isIncome?: boolean;
   transferAccountId?: Id | null;
   splits?: SplitRequest[];
+  /**
+   * Sent only by the edit row's Save on a row waiting for approval: the server also approves and clears it if it may
+   * then be cleared, and otherwise saves it still waiting. The client never decides which.
+   */
+  approveIfReady?: boolean;
 }
 
 /** PATCH takes field edits, or { state }, or { unlock: true } on its own. */

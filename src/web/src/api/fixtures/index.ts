@@ -1214,6 +1214,9 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
       updateTransaction: (id, body) => requireSignIn(() => {
         const { result, undoStepId } = recordRegister((): Transaction => {
         const t = findTx(id);
+        if ('approveIfReady' in body && body.approveIfReady && 'state' in body) {
+          throw new ApiError(400, 'Send approveIfReady without cleared or state: it decides the state itself.');
+        }
         if ('unlock' in body) {
           if (t.state === 'reconciled') t.state = 'cleared';
         } else if (t.state === 'reconciled') {
@@ -1284,7 +1287,11 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
             t.splits = body.splits.map((s) => ({ id: newId('s'), categoryId: s.categoryId, categoryName: null, amountCents: s.amountCents, memo: s.memo ?? '' }));
             if (t.splits.length) t.categoryId = null;
           }
-
+          // Save on a row waiting for approval approves and clears it if it may then be cleared; otherwise it stays waiting.
+          if ('approveIfReady' in body && body.approveIfReady && t.needsApproval && t.state === 'uncleared' && !needsCategory(t)) {
+            t.state = 'cleared';
+            t.needsApproval = false;
+          }
         }
         return withRunning(t);
         });

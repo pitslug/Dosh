@@ -100,7 +100,7 @@ export function KeysLegend() {
         <span><span className="st u"></span>{STATE_TEXT.uncleared}</span>
         <span><span className="st c">✓</span>{STATE_TEXT.cleared}</span>
         <span><span className="st r"><PadlockIcon /></span>{STATE_TEXT.reconciled}</span>
-        <span>Every transaction needs a category. Bold rows came from the bank: tick one to approve it, which clears it.</span>
+        <span>Every transaction needs a category. Bold rows came from the bank: tick one, or edit it and save, to approve it, which clears it.</span>
       </div>
       <div className="keys">
         <span><kbd>↑</kbd> <kbd>↓</kbd> move</span><span><kbd>Space</kbd> select</span><span><kbd>C</kbd> tick or untick</span>

@@ -142,9 +142,13 @@ export function EntryRow({ accountId, accountGroup, accounts, options: allOption
     setProblem(null);
     saving.current = true;
     const refused = (text: string) => setProblem({ text });
+    // Save on a row waiting for approval also asks the server to approve it if it then has a category (it decides).
+    const waiting = !!transaction?.needsApproval;
+    const approved = (t: Transaction) => waiting && !t.needsApproval;
     const saved = transaction
-      ? await actions.run(() => actions.api.updateTransaction(transaction.id, editBody(transaction, entry)), () => 'Saved', refused,
-        actions.stepNamed((t) => UNDO_TEXT.changed(actions.about(t))))
+      ? await actions.run(() => actions.api.updateTransaction(transaction.id, { ...editBody(transaction, entry), ...(waiting && { approveIfReady: true }) }),
+        (t) => (approved(t) ? 'Saved and approved' : 'Saved'), refused,
+        actions.stepNamed((t) => (approved(t) ? UNDO_TEXT.changedAndApproved : UNDO_TEXT.changed)(actions.about(t))))
       : await actions.run(() => actions.api.createTransaction(createBody(accountId, entry)), () => 'Saved', refused,
         actions.stepNamed((t) => UNDO_TEXT.added(actions.about(t))));
     saving.current = false;

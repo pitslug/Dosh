@@ -14,7 +14,11 @@ public sealed record CreateTransactionInput(
     Guid? TransferAccountId,
     List<SplitInput>? Splits);
 
-/// <summary>Any of the create fields, or <c>state</c>, or <c>unlock: true</c>. Read through a PatchBody.</summary>
+/// <summary>
+/// Any of the create fields, or <c>state</c>, or <c>unlock: true</c>. Read through a PatchBody. <c>approveIfReady: true</c>
+/// (the register's Save on a row waiting for approval) also approves and clears the row if it may then be cleared, and is
+/// ignored on a row that is not waiting.
+/// </summary>
 public sealed record PatchTransactionInput(
     Guid? AccountId,
     DateOnly? Date,
@@ -27,7 +31,8 @@ public sealed record PatchTransactionInput(
     Guid? TransferAccountId,
     List<SplitInput>? Splits,
     TransactionState? State,
-    bool? Unlock);
+    bool? Unlock,
+    bool? ApproveIfReady = null);
 
 public enum BulkAction { Clear, Unclear, SetCategory, Delete }
 
