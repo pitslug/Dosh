@@ -79,6 +79,10 @@ Open items found during the build that were not fixed in the slice that found th
 - After a payment category is hidden, an allocation, an undo, or an edit on its closed account can still put money into it, out of sight; the money check runs only at hide time. `src/Api/Budget/BudgetService.cs`, `src/Api/Undo`, `src/Api/Transactions`.
 - **owner** Instead of guarding at hide time, the budget page could show any hidden category whose row in the viewed month is not zero. That would cover the item above, let the guard go, and remove the upgrade caveat. `src/web/src/budget/logic.ts` (`visibleGroups`).
 
+- The register's unlock prompt never wraps: `.reg td:nth-child(2) { white-space: nowrap; }` (the Date column rule) also reaches the prompt's spanning cell, so at 1000 px its words and buttons run past the cell (measured 1087 px of content in 920). Before this change too. `mockups/assets/dosh.css`.
+- A click on a split's line opens the parent with Payee focused, whatever the column; focusing the matching line's own box in the edit row would be closer to "where you click". `src/web/src/register/logic.ts` (`fieldAtColumn`).
+- The register's "Last reconciled 30 Nov" in the account header is not a transaction's date and keeps its short form; say if it should carry the year too. `src/web/src/pages/account/AccountHeader.tsx`.
+
 ## Undo and redo (4.14), left after review
 - A bulk delete of one row is labelled "deleted 1"; it could name the row.
 - `IsUndone` cannot see an undo and a redo that both finish inside another undo of the same allocation step; Postgres's serialisable transaction catches that, sqlite cannot interleave it.

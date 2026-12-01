@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { addMonths, countWeekday, dayText, longDate, monthName, monthTitle, parseIso, parseMonthParam, periodLabel, rangeDates, startOfWeek, toIso } from './dates';
+import { addMonths, countWeekday, dayText, longDate, monthName, monthTitle, numericDate, parseIso, parseMonthParam, periodLabel, rangeDates, startOfWeek, toIso } from './dates';
 
 const thu10Dec = parseIso('2026-12-10');
 const custom = { from: '2026-11', to: '2026-12' };
@@ -9,6 +9,11 @@ describe('date text', () => {
     expect(dayText('2026-12-17')).toBe('Thu, 17 Dec');
     expect(longDate('2027-02-15')).toBe('15 February 2027');
     expect(monthName('2026-12')).toBe('December');
+  });
+  it('writes a register date as dd/mm/yyyy, as the date box shows it, so it keeps its shape on entering edit', () => {
+    expect(numericDate('2026-11-30')).toBe('30/11/2026');
+    expect(numericDate('2027-01-05')).toBe('05/01/2027');
+    expect(numericDate('1900-01-01')).toBe('01/01/1900');
   });
   it('round-trips ISO dates as local calendar days', () => {
     expect(toIso(parseIso('2027-02-28'))).toBe('2027-02-28');

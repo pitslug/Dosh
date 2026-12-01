@@ -55,6 +55,18 @@ export function payeeText(t: Transaction, accountName: (id: string) => string | 
   return '';
 }
 
+/** A box in the add or edit row. */
+export type EntryField = 'date' | 'payee' | 'category' | 'memo' | 'out' | 'in';
+
+const FIELD_AT: readonly (EntryField | null)[] = [null, 'date', 'payee', 'category', 'memo', 'out', 'in'];
+
+/**
+ * The edit row's box under a register column (by cell index, as the header has them), or null where the edit row has
+ * none (the select box, the running total and the state). A click on a current row opens it with that box ready to
+ * type in (owner, 1 December 2026).
+ */
+export const fieldAtColumn = (index: number): EntryField | null => FIELD_AT[index] ?? null;
+
 export function matchesSearch(t: Transaction, query: string, accountName: (id: string) => string | undefined, groupOf?: GroupOf): boolean {
   if (!query) return true;
   return `${payeeText(t, accountName, groupOf)} ${categoryText(t)}`.toLowerCase().includes(query.toLowerCase());

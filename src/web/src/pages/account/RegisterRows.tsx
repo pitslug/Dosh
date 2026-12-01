@@ -1,10 +1,10 @@
-import type { MouseEvent } from 'react';
+import { useId, type MouseEvent } from 'react';
 import type { Account, Transaction } from '../../api/types';
 import { STATE_TEXT, UNDO_TEXT } from '../../labels';
 import { isMac, modKeyName } from '../../register/undo';
 import { formatMoney } from '../../money';
-import { shortDate } from '../../dates';
-import { categoryText, payeeText } from '../../register/logic';
+import { numericDate } from '../../dates';
+import { categoryText, fieldAtColumn, payeeText, type EntryField } from '../../register/logic';
 import { PadlockIcon } from '../../ui/icons';
 import type { CategoryOption } from './categoryOptions';
 
@@ -12,61 +12,80 @@ import type { CategoryOption } from './categoryOptions';
 const moneyCell = (text: string, className = 'num') => <td className={className} title={text || undefined}>{text}</td>;
 const outCell = (cents: number) => moneyCell(cents < 0 ? formatMoney(-cents) : '');
 const inCell = (cents: number) => moneyCell(cents > 0 ? formatMoney(cents) : '');
+/** A text cell. An idle row is one line, so text wider than its column ends in an ellipsis and keeps the whole text as its title. */
+const titled = (text: string) => text || undefined;
+
+/** The edit row's box under the clicked cell, or null for a cell with none (owner, 1 December 2026). */
+const clickedField = (e: MouseEvent): EntryField | null => {
+  const cell = (e.target as Element).closest('td');
+  return cell ? fieldAtColumn(cell.cellIndex) : null;
+};
+
+/**
+ * What a row waiting for approval still needs, said as the description of its state control (and on hover), never in
+ * the Note column: Note shows the row's own memo only (owner, 1 December 2026). The bold row, the state circle, the
+ * legend and the banner above the table say the rest.
+ */
+const approvalHint = (t: Transaction) => (t.needsCategory ? 'From the bank. Choose a category, then tick to approve.' : 'From the bank. Tick to approve.');
 
 /**
  * A click on the row (or one of a split's lines) goes to onRowClick, which selects it or, on the current row, opens it
- * (owner, 1 December 2026). The row's own controls stop the click: the box and tick make the row current through onRow
- * and never open it. There is no double-click handler; a double click is those two clicks.
+ * with the box under the clicked cell ready to type in (owner, 1 December 2026). The row's own controls stop the
+ * click: the box and tick make the row current through onRow and never open it. There is no double-click handler; a
+ * double click is those two clicks.
  */
 export function TransactionRow({ t, current, picked, accountName, accountGroup, categories, onRow, onRowClick, onPick, onTick, onCategory, onEdit }: {
   t: Transaction; current: boolean; picked: boolean; accountName: (id: string) => string | undefined; accountGroup: (id: string) => Account['group'] | undefined;
-  categories: CategoryOption[]; onRow: () => void; onRowClick: () => void; onPick: (shift: boolean) => void; onTick: () => void; onCategory: (value: string, label: string) => void;
+  categories: CategoryOption[]; onRow: () => void; onRowClick: (field: EntryField | null) => void; onPick: (shift: boolean) => void; onTick: () => void; onCategory: (value: string, label: string) => void;
   onEdit: () => void;
 }) {
   const payee = payeeText(t, accountName, accountGroup);
   const state = STATE_TEXT[t.state];
   const stClass = { uncleared: 'u', cleared: 'c', reconciled: 'r' }[t.state];
   const note = t.memo;
+  const category = t.needsCategory ? '' : categoryText(t);
+  const hintId = useId();
+  const hint = t.needsApproval ? approvalHint(t) : null;
+  const click = (e: MouseEvent) => onRowClick(clickedField(e));
   return (
     <>
-      <tr className={[t.needsApproval && 'fresh', picked && 'picked', current && 'cur'].filter(Boolean).join(' ')} onClick={onRowClick}>
+      <tr className={[t.needsApproval && 'fresh', picked && 'picked', current && 'cur'].filter(Boolean).join(' ')} onClick={click}>
         <td>
           <input type="checkbox" checked={picked} aria-label={`Select ${payee}, ${formatMoney(t.amountCents)}`}
             onClick={(e: MouseEvent<HTMLInputElement>) => { e.stopPropagation(); onRow(); onPick(e.shiftKey); }} onChange={() => undefined} />
         </td>
-        <td>{shortDate(t.date)}</td>
-        <td>
-          {payee}
-          {/* For the keyboard and assistive technology: out of sight and taking no space until it has keyboard focus. */}
+        <td>{numericDate(t.date)}</td>
+        <td title={titled(payee)}>
+          {/* For the keyboard and assistive technology: out of sight and taking no space until it has keyboard focus. Before
+              the payee, so a one-line cell that cuts a long payee short never cuts it off while it is focused. */}
           <button type="button" className="rowedit" aria-label={`Edit ${payee}, ${formatMoney(t.amountCents)}`}
             onClick={(e) => { e.stopPropagation(); onRow(); onEdit(); }}>Edit</button>
+          {payee}
         </td>
-        <td>
+        <td title={titled(category)}>
           {t.needsCategory ? (
             <select className="catpick" aria-label={`Category for ${payee}`} value="" onClick={(e) => e.stopPropagation()}
               onChange={(e) => { const o = categories.find((c) => c.value === e.target.value); if (o) onCategory(o.value, o.label); }}>
               <option value="">Choose a category</option>
               {categories.map((c) => <option key={c.value} value={c.value}>{c.label}</option>)}
             </select>
-          ) : categoryText(t)}
+          ) : category}
         </td>
-        <td className="hide-s">
-          {t.needsApproval && <small>{t.needsCategory ? 'From the bank. Choose a category, then tick to approve.' : 'From the bank. Tick to approve.'}</small>}
-          {t.needsApproval && note ? ' ' : ''}{note}
-        </td>
+        <td className="hide-s" title={titled(note)}>{note}</td>
         {outCell(t.amountCents)}{inCell(t.amountCents)}
         {moneyCell(formatMoney(t.runningBalanceCents), 'num hide-s')}
         <td>
-          <button type="button" className={'st ' + stClass} title={state} aria-label={`${state}. ${payee}`}
-            onClick={(e) => { e.stopPropagation(); onRow(); onTick(); }}>
+          <button type="button" className={'st ' + stClass} title={hint ? `${state}. ${hint}` : state} aria-label={`${state}. ${payee}`}
+            aria-describedby={hint ? hintId : undefined} onClick={(e) => { e.stopPropagation(); onRow(); onTick(); }}>
             {t.state === 'reconciled' ? <PadlockIcon /> : '✓'}
           </button>
+          {hint && <span id={hintId} hidden>{hint}</span>}
         </td>
       </tr>
       {/* A split's lines always show beneath it. They have no box or tick: selecting, ticking and editing act on the parent. */}
       {t.splits.map((s) => (
-        <tr key={s.id} className="split" onClick={onRowClick}>
-          <td></td><td></td><td>{s.categoryName ?? 'No category'}</td><td></td><td className="hide-s">{s.memo}</td>
+        <tr key={s.id} className="split" onClick={click}>
+          <td></td><td></td><td title={s.categoryName ?? 'No category'}>{s.categoryName ?? 'No category'}</td><td></td><td className="hide-s" title={titled(s.memo)}>{s.memo}</td>
           {outCell(s.amountCents)}
           {inCell(s.amountCents)}
           <td className="hide-s"></td><td></td>

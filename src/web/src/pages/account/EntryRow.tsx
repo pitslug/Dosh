@@ -9,6 +9,7 @@ import {
   type EntryForm, type EntryOption,
 } from '../../register/entry';
 import { keys as queryKeys } from '../../queries';
+import type { EntryField } from '../../register/logic';
 import { UNDO_TEXT } from '../../labels';
 import { SplitLines, type LineField } from './SplitLines';
 import type { useRegisterActions } from './useRegisterActions';
@@ -23,11 +24,12 @@ import type { useRegisterActions } from './useRegisterActions';
  * words; a transfer with no budget effect shows a note in place of the Category box;
  * one that carries an effect keeps the box, showing what the server reports on either
  * leg (SPEC 2.4, 4.4). Choosing Split in the Category box opens its lines beneath the
- * row (SplitLines). Enter saves, Escape cancels.
+ * row (SplitLines). Enter saves, Escape cancels. It opens with `focusField`'s box focused and its text selected, or
+ * Payee's where that box is not shown (a payment's or transfer's Category) or none is named.
  */
-export function EntryRow({ accountId, accountGroup, accounts, options: allOptions, transaction, actions, onDone }: {
+export function EntryRow({ accountId, accountGroup, accounts, options: allOptions, transaction, actions, focusField = null, onDone }: {
   accountId: string; accountGroup: Account['group']; accounts: Account[]; options: EntryOption[]; transaction?: Transaction;
-  actions: ReturnType<typeof useRegisterActions>; onDone: (saved?: Transaction) => void;
+  actions: ReturnType<typeof useRegisterActions>; focusField?: EntryField | null; onDone: (saved?: Transaction) => void;
 }) {
   // A starting balance has only a date, an amount and a memo, so it is not offered Split or a transfer.
   const offered = useMemo(
@@ -53,6 +55,12 @@ export function EntryRow({ accountId, accountGroup, accounts, options: allOption
   const [focusTo, setFocusTo] = useState<number | 'add' | null>(null);
   const payeeRef = useRef<HTMLInputElement>(null);
   const amountRef = useRef<HTMLInputElement>(null);
+  const dateRef = useRef<HTMLInputElement>(null);
+  const categoryRef = useRef<HTMLInputElement>(null);
+  const memoRef = useRef<HTMLInputElement>(null);
+  const inRef = useRef<HTMLInputElement>(null);
+  // The box to focus when the row opens, as it was asked for then: read once, so nothing later moves the focus again.
+  const openWith = useRef(focusField);
   const saving = useRef(false);
   // The last category the box held, which the first line takes when the row becomes a split.
   const lastCategory = useRef(transaction?.categoryId ? labelFor(options, { kind: 'category', id: transaction.categoryId }) : '');
@@ -102,8 +110,15 @@ export function EntryRow({ accountId, accountGroup, accounts, options: allOption
     edit((prev) => ({ ...prev, [k]: v, category: fill }));
   };
 
-  // The payee comes first: the date already says today, and a date box swallows typing and Tab.
-  useEffect(() => { payeeRef.current?.focus(); }, []);
+  // Once, when the row opens: the box asked for, else the payee, which comes first (the date already says today, and a
+  // date box swallows typing and Tab). Its text is selected, so typing replaces it. A box not drawn (a payment's or a
+  // transfer's Category, which is words) falls back to Payee.
+  useEffect(() => {
+    const boxes = { date: dateRef, payee: payeeRef, category: categoryRef, memo: memoRef, out: amountRef, in: inRef };
+    const box = (openWith.current ? boxes[openWith.current].current : null) ?? payeeRef.current;
+    box?.focus();
+    box?.select();
+  }, []);
 
   useEffect(() => {
     if (focusTo === null) return;
@@ -219,7 +234,7 @@ export function EntryRow({ accountId, accountGroup, accounts, options: allOption
     <>
       <tr className="editing cur" onKeyDown={keys}>
         <td></td>
-        <td><input type="date" min="1900-01-01" max="2999-12-31" aria-label={`Date, ${label}`} value={f.date} onChange={(e) => set('date')(e.target.value)} /></td>
+        <td><input ref={dateRef} type="date" min="1900-01-01" max="2999-12-31" aria-label={`Date, ${label}`} value={f.date} onChange={(e) => set('date')(e.target.value)} /></td>
         <td>
           <input ref={payeeRef} type="text" list={`${id}-payees`} autoComplete="off" placeholder="Payee or transfer" aria-label={`Payee, ${label}`}
             value={f.payee} onChange={(e) => choosePayee(e.target.value)}
@@ -229,16 +244,16 @@ export function EntryRow({ accountId, accountGroup, accounts, options: allOption
         <td>
           {fixedCategory !== null ? fixedCategory : !categoryShown ? <small>No category on a transfer</small> : (
             <>
-              <input type="text" list={`${id}-cats`} autoComplete="off" placeholder="Category" aria-label={`Category, ${label}`}
+              <input ref={categoryRef} type="text" list={`${id}-cats`} autoComplete="off" placeholder="Category" aria-label={`Category, ${label}`}
                 value={f.category} onChange={(e) => { autoFilled.current = null; setCategory(e.target.value); }}
                 aria-invalid={problem?.field === 'category' && problem.line === undefined ? true : undefined} aria-describedby={problem ? `${id}-problem` : undefined} />
               <datalist id={`${id}-cats`}>{categoryOpts.map((o) => <option key={o.label} value={o.label} />)}</datalist>
             </>
           )}
         </td>
-        <td className="hide-s"><input type="text" placeholder="Note" aria-label={`Note, ${label}`} value={f.memo} onChange={(e) => set('memo')(e.target.value)} /></td>
+        <td className="hide-s"><input ref={memoRef} type="text" placeholder="Note" aria-label={`Note, ${label}`} value={f.memo} onChange={(e) => set('memo')(e.target.value)} /></td>
         <td><input ref={amountRef} type="text" placeholder="0.00" aria-label={`Amount out, ${label}`} inputMode="decimal" value={f.out} onChange={(e) => setAmount('out')(e.target.value)} /></td>
-        <td><input type="text" placeholder="0.00" aria-label={`Amount in, ${label}`} inputMode="decimal" value={f.in} onChange={(e) => setAmount('in')(e.target.value)} /></td>
+        <td><input ref={inRef} type="text" placeholder="0.00" aria-label={`Amount in, ${label}`} inputMode="decimal" value={f.in} onChange={(e) => setAmount('in')(e.target.value)} /></td>
         <td colSpan={2}>{!isSplit && rowActions}</td>
       </tr>
       {isSplit && (

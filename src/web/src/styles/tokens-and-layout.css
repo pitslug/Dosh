@@ -223,6 +223,12 @@ body.plan .runway tr.payrow td { background: var(--plan-bg); color: var(--plan);
   .reg table.no-run tr:not(.editing) td:nth-child(8), .reg table.no-run th:nth-child(8) { display: table-cell; width: 0; padding: 0; overflow: hidden; visibility: hidden; }
   .reg table.no-run thead th:nth-child(9) { width: 152px; }
 }
+/* every idle register row is one line (owner, 1 December 2026): text that does not fit its column ends in an ellipsis, never wraps and keeps the whole text as the cell's title; every idle row, a split's lines and a row with the category chooser included, is the same height. The edit row and the unlock prompt keep their own */
+@media (min-width: 761px) {
+  .reg tbody tr:not(.editing):not(.unlock) { height: 33px; }
+  .reg tbody tr:not(.editing):not(.unlock) td { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding-top: 0; padding-bottom: 0; }
+  .reg tbody tr:not(.editing):not(.unlock) .catpick { height: 22px; padding-top: 0; padding-bottom: 0; }
+}
 .todo { display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center; justify-content: space-between; padding: 10px 14px; background: var(--short-bg); color: #6b4406; border-bottom: 1px solid #ecd9a6; border-radius: 9px 9px 0 0; }
 .todo.done { background: var(--now-bg); color: var(--ok); border-bottom-color: var(--line); }
 .todo .btn { padding: 4px 11px; background: #fff; }

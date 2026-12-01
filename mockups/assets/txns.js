@@ -14,5 +14,5 @@ const TXNS = [
   { d: '2026-12-09', payee: 'Southern Mobile', cat: 'Phones', amt: -6500, state: 'u' },
   { d: '2026-12-09', payee: 'Harvest Lane Grocer', cat: '', amt: -16730, state: 'u', fresh: true },
   { d: '2026-12-10', payee: 'EFTPOS 4471 Bayside News', cat: '', amt: -1250, state: 'u', fresh: true },
-  { d: '2026-12-10', payee: 'Evergas', cat: 'Gas', amt: -17130, state: 'u', fresh: true },
+  { d: '2026-12-10', payee: 'Evergas', cat: 'Gas', amt: -17130, state: 'u', fresh: true, memo: 'Quarterly bill to 30 November, invented account 0000 0000, supply and usage charges' },
 ];

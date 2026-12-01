@@ -41,6 +41,16 @@ function recPanel() {
   return `<section class="pane ask" aria-live="polite">${h}</section>`;
 }
 const STATE_NAME = { u: 'Entered, not at the bank yet', c: 'Cleared by the bank', r: 'Reconciled' };
+/* What a row waiting for approval still needs: the description of its state control and its hover text, never in the Note column,
+   which shows the row's own note only (owner, 1 December 2026). The bold row, the circle, the legend and the banner say the rest. */
+const approvalHint = t => t.cat ? 'From the bank. Tick to approve.' : 'From the bank. Choose a category, then tick to approve.';
+/* The register's dates are dd/mm/yyyy, as the date box shows them, so a row keeps its shape on entering edit (owner, 1 December 2026). */
+const numDate = d => d.split('-').reverse().join('/');
+/* An idle row is one line: a cell's text that does not fit ends in an ellipsis, and the cell keeps the whole text as its title. */
+const titled = text => (text ? ` title="${esc(text)}"` : '');
+/* The edit row's box under each column, by cell index; a click on the current row opens it with that box's text selected.
+   The mock-up's edit row shows the date as text, so Date, like the select box, running total and state, opens on Payee. */
+const BOX_AT = [null, null, '#np', '#nc', '[data-e="memo"]', '#na', '[data-e="inn"]'];
 
 /* Undo and redo: a snapshot before every change to the transactions. */
 /* Each step carries the words for what it did; only the last 5 are kept. */
@@ -108,6 +118,7 @@ const entryText = c => (c ? (Math.abs(c) / 100).toFixed(2) : '');
 const moneyCell = (text, cls = 'num') => `<td class="${cls}"${text ? ` title="${esc(text)}"` : ''}>${text}</td>`;
 const serverMoney = c => (c < 0 ? '-' : '') + fmt(Math.abs(c));
 let focusAfter = null;   /* what takes the focus after the next render */
+let selectAfter = false;  /* select its text too: a row opening for editing, so typing replaces what the box holds */
 const focusKey = el => el.id ? '#' + el.id : el.dataset.l !== undefined ? `[data-l="${el.dataset.l}"][data-f="${el.dataset.f}"]` : el.dataset.e ? `[data-e="${el.dataset.e}"]` : null;
 /* One row's or line's Out and In, as signed cents; null when it cannot be read or both are filled in. */
 function amt(out, inn) {
@@ -140,7 +151,7 @@ function entryHtml(e) {
   const inp = (attrs, v, ph, label) => `<input type="text" ${attrs} value="${esc(v)}" placeholder="${ph}" aria-label="${label}" autocomplete="off">`;
   const acts = `${e.problem ? `<span class="neg" role="alert" id="entry-problem">${esc(e.problem)}</span> ` : ''}<button class="btn" data-go="save">Save</button>
     <button class="btn ghost" data-go="cancel">Cancel</button>${editing ? ' <button class="btn ghost" data-go="delete">Delete</button>' : ''}`;
-  let h = `<tr class="editing cur"><td></td><td>${day(iso(editing ? t.d : '2026-12-10'), { day: 'numeric', month: 'short' })}</td>
+  let h = `<tr class="editing cur"><td></td><td>${numDate(editing ? t.d : '2026-12-10')}</td>
     <td>${inp('id="np" data-e="payee" list="payees"', e.payee, 'Payee or transfer', 'Payee')}${list('payees', payeeOptions().map(o => o.label))}</td>
     <td>${shape === 'transfer' ? '<small>No category on a transfer</small>' : shape === 'card-payment' ? esc(transferOf(e).payCat)
       : inp('id="nc" data-e="cat" list="cats"', e.cat, 'Category', 'Category') + list('cats', shape === 'transfer-cat' ? CATS : CATS.concat(['Split']))}</td>
@@ -201,10 +212,10 @@ function saveEntry() {
   else { TXNS.push(t); cur = TXNS.length - 1; }
   entry = null; toast('Saved');
 }
-function openEdit(i) {
+function openEdit(i, box) {
   const t = TXNS[i]; if (!t) return;
   if (t.state === 'r') return toast('Reconciled. Unlock it first to change it.');
-  entry = editEntry(i); cur = i; focusAfter = '#np';
+  entry = editEntry(i); cur = i; focusAfter = box || '#np'; selectAfter = true;
 }
 /* Filter: which dates and columns the register shows. A floating window; changes apply straight away. */
 const RANGES = [['month', 'This month'], ['lastmonth', 'Last month'], ['3months', 'Last 3 months'], ['year', 'This year'], ['lastyear', 'Last year'], ['all', 'All dates']];
@@ -308,15 +319,15 @@ function render() {
   const body = rs.map(({ t, i, bal }) => {
     if (entry && entry.at === i) return entryHtml(entry);
     const pick = `<input type="checkbox" data-pick="${i}" ${picked.has(t) ? 'checked' : ''} aria-label="Select ${esc(t.payee)}, ${fmt(t.amt)}">`;
-    const st = `<button class="st ${t.state}" data-st="${i}" title="${STATE_NAME[t.state]}" aria-label="${STATE_NAME[t.state]}">${t.state === 'r' ? PADLOCK : '&#10003;'}</button>`;
-    let memo = esc(t.memo || '');
-    if (t.fresh) memo = `<small>${t.cat ? 'From the bank, tick to approve' : 'From the bank, choose a category first'}</small> ${memo}`;
+    const hint = t.fresh ? approvalHint(t) : '';
+    const st = `<button class="st ${t.state}" data-st="${i}" title="${STATE_NAME[t.state]}${hint ? '. ' + hint : ''}" aria-label="${STATE_NAME[t.state]}. ${esc(t.payee)}"${hint ? ` aria-describedby="hint-${i}"` : ''}>${t.state === 'r' ? PADLOCK : '&#10003;'}</button>${hint ? `<span id="hint-${i}" hidden>${hint}</span>` : ''}`;
+    const memo = esc(t.memo || '');
     const cat = needsCat(t) ? `<select class="catpick" data-cat="${i}" aria-label="Category for ${esc(t.payee)}"><option value="">Choose a category</option>${CATS.map(c => `<option>${esc(c)}</option>`).join('')}</select>` : esc(t.cat);
     let h = `<tr class="${t.fresh ? 'fresh' : ''}${picked.has(t) ? ' picked' : ''}${i === cur ? ' cur' : ''}" data-row="${i}">
-      <td>${pick}</td><td>${day(iso(t.d), { day: 'numeric', month: 'short' })}</td><td>${esc(t.payee)}</td><td>${cat}</td><td class="hide-s">${memo}</td>
+      <td>${pick}</td><td>${numDate(t.d)}</td><td${titled(t.payee)}>${esc(t.payee)}</td><td${needsCat(t) ? '' : titled(t.cat)}>${cat}</td><td class="hide-s"${titled(t.memo)}>${memo}</td>
       ${moneyCell(t.amt < 0 ? fmt(-t.amt) : '')}${moneyCell(t.amt > 0 ? fmt(t.amt) : '')}${moneyCell(fmt(bal), 'num hide-s')}<td>${st}</td></tr>`;
     /* A split's lines always show beneath it: category in the Payee column, its own note and amount, no running total. They act on the parent. */
-    if (t.splits) h += t.splits.map(s => `<tr class="split" data-row="${i}"><td></td><td></td><td>${esc(s[0])}</td><td></td><td class="hide-s">${esc(s[2] || '')}</td>${moneyCell(s[1] < 0 ? fmt(-s[1]) : '')}${moneyCell(s[1] > 0 ? fmt(s[1]) : '')}<td class="hide-s"></td><td></td></tr>`).join('');
+    if (t.splits) h += t.splits.map(s => `<tr class="split" data-row="${i}"><td></td><td></td><td${titled(s[0])}>${esc(s[0])}</td><td></td><td class="hide-s"${titled(s[2])}>${esc(s[2] || '')}</td>${moneyCell(s[1] < 0 ? fmt(-s[1]) : '')}${moneyCell(s[1] > 0 ? fmt(s[1]) : '')}<td class="hide-s"></td><td></td></tr>`).join('');
     return h;
   }).join('');
   const addRow = entry && entry.at < 0 ? entryHtml(entry) : '';
@@ -344,7 +355,8 @@ function render() {
         <div class="keys"><span><kbd>&uarr;</kbd> <kbd>&darr;</kbd> move</span><span><kbd>Space</kbd> select</span><span><kbd>C</kbd> tick or untick</span><span><kbd>E</kbd> edit</span><span><kbd>N</kbd> new transaction, payees are remembered</span><span><kbd>R</kbd> reconcile</span><span><kbd>Ctrl</kbd> <kbd>Z</kbd> undo</span>
           <span><kbd>/</kbd> search</span><span><kbd>Esc</kbd> cancel</span><span>Shift-click a box to select a range.</span><span>Click a row to select it; click it again to edit.</span></div></section></div></main>`;
   $('.reg .scroll').scrollTop = entry && entry.at < 0 ? 0 : keep;
-  if (focusAfter) { const f = $(focusAfter); focusAfter = null; if (f) f.focus(); }
+  /* A box that is not drawn (a payment's or transfer's Category, which is words) falls back to Payee when a row opens. */
+  if (focusAfter) { const f = $(focusAfter) || (selectAfter ? $('#np') : null); focusAfter = null; if (f) { f.focus(); if (selectAfter && f.select) f.select(); } selectAfter = false; }
   if (rec === 'enter') $('#sb').focus();
 }
 function afterChange() { if (rec === 'dig' && bank === clearedBal()) { lockAll(); toast('Everyday is reconciled'); } }
@@ -420,9 +432,9 @@ document.addEventListener('click', e => {
   if (a) return toast('Not built in the mock-up');
   if (p && p.dataset.pick === 'all') { const vis = rows(); const all = vis.every(x => picked.has(x.t)); vis.forEach(x => all ? picked.delete(x.t) : picked.add(x.t)); return render(); }
   if (e.target.closest('select,[data-view]')) return;
-  /* Click a row to make it the current row; click the current row again to edit it (owner, 1 December 2026).
-     Its box, tick and category chooser never count as either click. A double click is those two clicks. */
-  if (r) { const i = +r.dataset.row; if (!p && !ap && !s && i === cur && !entry) openEdit(i); else cur = i; }
+  /* Click a row to make it the current row; click the current row again to edit it, with the box under the clicked cell ready
+     to type in (owner, 1 December 2026). Its box, tick and category chooser never count as either click. A double click is those two clicks. */
+  if (r) { const i = +r.dataset.row, td = e.target.closest('td'); if (!p && !ap && !s && i === cur && !entry) openEdit(i, td ? BOX_AT[td.cellIndex] : null); else cur = i; }
   if (p) pick(+p.dataset.pick, e.shiftKey);
   else if (ap) approve([TXNS[+ap.dataset.approve]]);
   else if (s) toggle(+s.dataset.st);
@@ -485,7 +497,7 @@ document.addEventListener('keydown', e => {
   else if (k === 'a') approve(picked.size ? [...picked] : [TXNS[cur]]);
   else if (k === 'c') toggle(cur);
   else if (k === 'n') { entry = newEntry(); focusAfter = '#np'; }
-  else if (k === 'e' || e.key === 'Enter') openEdit(cur);
+  else if (k === 'e' || e.key === 'Enter') openEdit(cur);   /* from the keyboard: Payee, its text selected */
   else if (k === 'r') rec = rec || 'ask';
   else if (e.key === '/') { e.preventDefault(); $('#q').focus(); return; }
   else return;

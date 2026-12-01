@@ -10,7 +10,7 @@ import { registerUndoPage } from '../../register/undo';
 import { useUndoControls } from '../../shell/useUndoControls';
 import { entryOptions } from '../../register/entry';
 import { columnStyle } from '../../register/columns';
-import { isTodo, matchesSearch, rangeBetween } from '../../register/logic';
+import { isTodo, matchesSearch, rangeBetween, type EntryField } from '../../register/logic';
 import { keys, useAccounts, useCategories, useRegister } from '../../queries';
 import { accountPath } from '../../budgets/paths';
 import { useBudgetId } from '../../budgets/scope';
@@ -89,6 +89,8 @@ function Register({ account, accounts }: { account: Account; accounts: Account[]
   const [onlyTodo, setOnlyTodo] = useState(params.get('todo') === '1');
   const [adding, setAdding] = useState(false);
   const [editing, setEditing] = useState<string | null>(null);
+  // The box the edit row opens with ready to type in: the clicked cell's, or Payee (null) from the keyboard or the Edit control.
+  const [editField, setEditField] = useState<EntryField | null>(null);
   const [unlocking, setUnlocking] = useState<string | null>(null);
   const [filterOpen, setFilterOpen] = useState(false);
   const [rec, setRec] = useState<ReconcileStep | null>(null);
@@ -123,9 +125,10 @@ function Register({ account, accounts }: { account: Account; accounts: Account[]
     setLastPick(id);
   }
 
-  /** Editing a reconciled row asks first; anything else opens straight away. */
-  function edit(t: Transaction) {
+  /** Editing a reconciled row asks first; anything else opens straight away, with `field`'s box (or Payee) ready to type in. */
+  function edit(t: Transaction, field: EntryField | null = null) {
     setAdding(false);
+    setEditField(field);
     if (t.state === 'reconciled') { setEditing(null); setUnlocking(t.id); }
     else { setUnlocking(null); setEditing(t.id); }
   }
@@ -134,9 +137,12 @@ function Register({ account, accounts }: { account: Account; accounts: Account[]
   const clickedCur = useRef<string | null>(null);
   clickedCur.current = cur;
   function select(id: string) { clickedCur.current = id; setCur(id); }
-  /** A click on a row: the first makes it current, a click on the current row opens it, as E does (owner, 1 December 2026). */
-  function rowClick(t: Transaction) {
-    if (clickedCur.current === t.id) edit(t);
+  /**
+   * A click on a row: the first makes it current, a click on the current row opens it, as E does, with the box under
+   * the clicked cell ready to type in (owner, 1 December 2026).
+   */
+  function rowClick(t: Transaction, field: EntryField | null) {
+    if (clickedCur.current === t.id) edit(t, field);
     else select(t.id);
   }
   async function unlockAndEdit(t: Transaction) {
@@ -232,11 +238,11 @@ function Register({ account, accounts }: { account: Account; accounts: Account[]
               )}
               {rows.map((t) => editing === t.id ? (
                 <EntryRow key={t.id} accountId={account.id} accountGroup={account.group} accounts={accounts} options={options} actions={actions} transaction={t}
-                  onDone={() => { setEditing(null); setCur(t.id); }} />
+                  focusField={editField} onDone={() => { setEditing(null); setCur(t.id); }} />
               ) : (
                 <RowWithUnlock key={t.id} unlocking={unlocking === t.id} onUnlock={() => void unlockAndEdit(t)} onKeep={() => setUnlocking(null)} showNote={view.showNote}>
                   <TransactionRow t={t} current={cur === t.id} picked={picked.has(t.id)} accountName={accountName} accountGroup={accountGroup} categories={categories}
-                    onRow={() => select(t.id)} onRowClick={() => rowClick(t)} onPick={(shift) => pick(t.id, shift)} onTick={() => actions.toggle(t)}
+                    onRow={() => select(t.id)} onRowClick={(field) => rowClick(t, field)} onPick={(shift) => pick(t.id, shift)} onTick={() => actions.toggle(t)}
                     onCategory={(value, label) => actions.setCategory(t, value, label)} onEdit={() => edit(t)} />
                 </RowWithUnlock>
               ))}

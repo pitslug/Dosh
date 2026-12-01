@@ -35,6 +35,11 @@ export function shortDate(d: Date | IsoDate): string {
   const x = asDate(d);
   return `${x.getDate()} ${MONTH_SHORT[x.getMonth()]}`;
 }
+/** "30/11/2026": the register's dates, the shape its date box shows (en-AU), so a row keeps it on entering edit. */
+export function numericDate(d: Date | IsoDate): string {
+  const x = asDate(d);
+  return `${String(x.getDate()).padStart(2, '0')}/${String(x.getMonth() + 1).padStart(2, '0')}/${x.getFullYear()}`;
+}
 /** "19 January" */
 export function dayMonth(d: Date | IsoDate): string {
   const x = asDate(d);
