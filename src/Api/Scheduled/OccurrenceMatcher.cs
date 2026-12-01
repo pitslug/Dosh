@@ -2,6 +2,7 @@ using Budgeting.Api.Accounts;
 using Budgeting.Api.Data;
 using Budgeting.Api.Payees;
 using Budgeting.Api.Transactions;
+using Budgeting.Engine;
 using Budgeting.Engine.Scheduling;
 using Microsoft.EntityFrameworkCore;
 
@@ -35,7 +36,7 @@ public readonly record struct ItemBefore(Schedule Schedule, DateOnly StartDate, 
 /// </list>
 /// Splits are never matched, and neither is a transfer that carries no category.
 /// </summary>
-public sealed class OccurrenceMatcher(AppDbContext db, TimeProvider clock)
+public sealed class OccurrenceMatcher(AppDbContext db)
 {
     /// <summary>Payees whose stored names this unit of work has already loaded; later changes are seen through the tracker.</summary>
     private readonly HashSet<Guid> _namesLoaded = [];
@@ -165,7 +166,9 @@ public sealed class OccurrenceMatcher(AppDbContext db, TimeProvider clock)
             var fits = Fits(row, item, group);
             var stays = fits && ScheduledRules.IsOccurrence(item, old)
                 && !(unpaidFrom is { } u && row.Date < u && old >= u);
-            var history = fits && old < historyBefore && schedule.Occurrences(old, old).Any();
+            // History: a link before the start that is a date of the new pattern, or a real occurrence of the old one (a
+            // payment that settled an old occurrence is never re-used for a new one once the start has moved past it).
+            var history = fits && old < historyBefore && (schedule.Occurrences(old, old).Any() || before.Schedule.Occurrences(old, old).Any());
             if (stays || history) continue;
             if (row.State == TransactionState.Reconciled)
             {
@@ -232,38 +235,44 @@ public sealed class OccurrenceMatcher(AppDbContext db, TimeProvider clock)
     }
 
     /// <summary>
-    /// The start date a pure move carries with it (SPEC 4.15 R5 step 4): the counterpart, by the edit's one shift, of the
-    /// first old occurrence on or after the old start date, so old and new occurrences pair off exactly and nothing is
-    /// owed or forgiven by the move. Null for a change of frequency. Only <see cref="ScheduledItemService"/> uses it, and
-    /// only when the same edit left the start date alone.
+    /// The start date a pure move carries with it (SPEC 4.15 R5 step 4), so old and new occurrences pair off exactly and
+    /// nothing is owed or forgiven by the move: the old start moved by as many days as the first old occurrence on or after
+    /// it moves to its counterpart. When the old start is that occurrence (the usual case) this is the counterpart itself;
+    /// when it is not, the start keeps its distance before it, so the reverse move returns it exactly. It is never on or
+    /// before the counterpart of the old occurrence before the first, so no new occurrence appears without one. Null when
+    /// the change is not a pure move. Only <see cref="ScheduledItemService"/> uses it, and only when the same edit left the
+    /// start date alone.
     /// </summary>
-    public DateOnly? StartAfterPureMove(ItemBefore before, ScheduledItem item)
+    public static DateOnly? StartAfterPureMove(ItemBefore before, ScheduledItem item)
     {
-        if (before.Schedule.OccurrencesPerYear != ScheduleMapping.ToEngine(item).OccurrencesPerYear) return null;
-        return before.Schedule.NextOnOrAfter(before.StartDate) is { } first ? MapperFor(before, item)(first) : null;
+        if (PureMoveOffset(before.Schedule, ScheduleMapping.ToEngine(item)) is null) return null;
+        if (before.Schedule.NextOnOrAfter(before.StartDate) is not { } first) return null;
+        var map = MapperFor(before, item);
+        if (map(first) is not { } counterpart) return null;
+        var start = before.StartDate.AddDays(counterpart.DayNumber - first.DayNumber);
+        if (PreviousOnOrBefore(before.Schedule, first.AddDays(-1)) is { } prior && map(prior) is { } priorCounterpart && start <= priorCounterpart)
+            start = priorCounterpart.AddDays(1);
+        return start;
     }
 
     /// <summary>
-    /// How an edit maps an old occurrence to a new one (R5 step 4), decided once per edit.
+    /// How an edit maps an old occurrence to a new one (R5 step 4), decided once per edit from the two schedule definitions
+    /// alone, never from today or from real distances between dates.
     /// <list type="bullet">
-    /// <item>A pure move (the same number of occurrences a year; only the day, weekday or anchor moved): one shift for every
-    /// link. The reference R is the latest old occurrence on or before today (on or after the old start date), or the first
-    /// old occurrence on or after the old start date if none is; its counterpart C is the new occurrence nearest R, on a tie
-    /// the one in R's calendar month, and if both or neither are, the later. Each old occurrence maps to the new occurrence
-    /// as many occurrences from C as it is from R, counted in each schedule.</item>
-    /// <item>A change of frequency: an old occurrence maps to the new occurrence nearest it (the earlier on a tie) only when
-    /// it is itself the old occurrence nearest that one.</item>
+    /// <item>A pure move (<see cref="PureMoveOffset"/> is defined): the first old occurrence on or after the old start date
+    /// is paired with the new occurrence at the nominal offset, and every other old occurrence with the new occurrence the
+    /// same number of occurrences away, counted in each schedule.</item>
+    /// <item>Otherwise (a change of frequency, or a kind with no nominal offset): an old occurrence maps to the new occurrence
+    /// nearest it (the earlier on a tie) only when it is itself the old occurrence nearest that one.</item>
     /// </list>
     /// </summary>
-    private Func<DateOnly, DateOnly?> MapperFor(ItemBefore before, ScheduledItem item)
+    private static Func<DateOnly, DateOnly?> MapperFor(ItemBefore before, ScheduledItem item)
     {
         var from = before.Schedule;
         var to = ScheduleMapping.ToEngine(item);
-        if (from.OccurrencesPerYear != to.OccurrencesPerYear)
+        if (PureMoveOffset(from, to) is not { } offset)
             return old => Nearest(to, old) is { } n && Nearest(from, n) == old ? n : null;
-        var today = clock.Today();
-        var reference = PreviousOnOrBefore(from, today) is { } p && p >= before.StartDate ? p : from.NextOnOrAfter(before.StartDate);
-        if (reference is not { } r || Counterpart(to, r) is not { } c) return _ => null;
+        if (from.NextOnOrAfter(before.StartDate) is not { } r || Counterpart(from, to, offset, r) is not { } c) return _ => null;
         return old =>
         {
             if (old >= r) return to.Occurrences(c, DateOnly.MaxValue).Cast<DateOnly?>().ElementAtOrDefault(from.Occurrences(r, old).Count() - 1);
@@ -271,18 +280,84 @@ public sealed class OccurrenceMatcher(AppDbContext db, TimeProvider clock)
         };
     }
 
-    /// <summary>The new occurrence nearest <paramref name="r"/>; on a tie the one in r's calendar month, and if both or neither are, the later.</summary>
-    private static DateOnly? Counterpart(Schedule schedule, DateOnly r)
+    /// <summary>
+    /// The signed nominal offset from one schedule to another when the change is a pure move, worked out from the two
+    /// definitions alone; null when it is not one (the occurrences a year differ) or a kind has no nominal position
+    /// (<see cref="MonthlyNthWeekday"/>, <see cref="TwiceMonthly"/>), which then map as a change of frequency.
+    /// <list type="bullet">
+    /// <item>Every N months on a day (the last day counts as 31): the month difference dm (new month position less old within
+    /// the N-month cycle) brought into a half-open interval of N months around zero, then dm x 31 + (new day less old, each
+    /// with its offset days). Only the months set the direction: monthly (N = 1) always pairs within the same calendar month.</item>
+    /// <item>Every n weeks: the new anchor less the old (each with its offset days), normalised into a half-open period of
+    /// 7n days around zero.</item>
+    /// </list>
+    /// At exactly half a cycle the sign of the raw difference decides. Invariant: PureMoveOffset(a, b) == -PureMoveOffset(b, a)
+    /// for every pair, so a move and its reverse compose to nothing.
+    /// </summary>
+    public static int? PureMoveOffset(Schedule from, Schedule to)
     {
-        var next = schedule.NextOnOrAfter(r);
-        var prev = PreviousOnOrBefore(schedule, r);
-        if (prev is not { } b) return next;
-        if (next is not { } a) return b;
-        int after = a.DayNumber - r.DayNumber, earlier = r.DayNumber - b.DayNumber;
-        if (after != earlier) return after < earlier ? a : b;
-        bool aIn = a.Year == r.Year && a.Month == r.Month, bIn = b.Year == r.Year && b.Month == r.Month;
-        return bIn && !aIn ? b : a;
+        if (from.OccurrencesPerYear != to.OccurrencesPerYear) return null;
+        if (from.Pattern is EveryNWeeks a && to.Pattern is EveryNWeeks b)
+            return Normalise(b.Anchor.DayNumber + to.OffsetDays - (a.Anchor.DayNumber + from.OffsetDays), 7 * a.Weeks);
+        if (MonthPosition(from) is not { } f || MonthPosition(to) is not { } t || f.Months != t.Months) return null;
+        // Months only: the day plays no part in the direction, so a monthly move stays in the same calendar month.
+        return Normalise(t.Position - f.Position, f.Months) * 31 + (t.Day + to.OffsetDays) - (f.Day + from.OffsetDays);
     }
+
+    /// <summary>Into (-cycle/2, cycle/2]; at exactly half a cycle, the sign of the raw value.</summary>
+    private static int Normalise(int raw, int cycle)
+    {
+        var r = ((raw % cycle) + cycle) % cycle;
+        if (2 * r < cycle) return r;
+        if (2 * r > cycle) return r - cycle;
+        return raw > 0 ? r : r - cycle;
+    }
+
+    /// <summary>A month-based schedule's cycle length in months, month position within it, and day (the last day as 31).</summary>
+    private static (int Months, int Position, int Day)? MonthPosition(Schedule s) => s.Pattern switch
+    {
+        MonthlyOnDay m => (m.EveryMonths, Position(m.AnchorMonth, m.EveryMonths), m.Day),
+        MonthlyLastDay m => (m.EveryMonths, Position(m.AnchorMonth, m.EveryMonths), 31),
+        _ => null,
+    };
+
+    private static int Position(YearMonth? anchor, int months) =>
+        anchor is { } a ? (((a.Year * 12 + a.Month - 1) % months) + months) % months : 0;
+
+    /// <summary>
+    /// The new occurrence at the nominal offset from the old occurrence <paramref name="old"/>: its base date (before offset
+    /// days and the weekend rule) is found, moved by the offset (whole months and a day for a month-based schedule, days
+    /// for a weekly one), and the new schedule's occurrence for that base is taken (the weekend rule moves it at most two days).
+    /// </summary>
+    private static DateOnly? Counterpart(Schedule from, Schedule to, int offset, DateOnly old)
+    {
+        DateOnly target;
+        if (from.Pattern is EveryNWeeks a)
+        {
+            var period = 7 * a.Weeks;
+            var near = old.DayNumber - from.OffsetDays;
+            var k = (int)Math.Round((near - a.Anchor.DayNumber) / (double)period, MidpointRounding.AwayFromZero);
+            target = DateOnly.FromDayNumber(a.Anchor.DayNumber + k * period + from.OffsetDays + offset);
+        }
+        else
+        {
+            var f = MonthPosition(from)!.Value;
+            var t = MonthPosition(to)!.Value;
+            var guess = YearMonth.From(old.AddDays(-from.OffsetDays));
+            YearMonth? baseMonth = null;
+            foreach (var m in new[] { guess.AddMonths(-1), guess, guess.AddMonths(1) })
+            {
+                var effective = Clamp(m, f.Day).AddDays(from.OffsetDays);
+                if (from.Occurrences(effective.AddDays(-2), effective.AddDays(2)).Contains(old)) { baseMonth = m; break; }
+            }
+            if (baseMonth is not { } month) return null;
+            var dayShift = (t.Day + to.OffsetDays) - (f.Day + from.OffsetDays);
+            target = Clamp(month.AddMonths((offset - dayShift) / 31), t.Day).AddDays(to.OffsetDays);
+        }
+        return to.Occurrences(target.AddDays(-2), target.AddDays(2)).Cast<DateOnly?>().FirstOrDefault();
+    }
+
+    private static DateOnly Clamp(YearMonth month, int day) => new(month.Year, month.Month, Math.Min(day, DateTime.DaysInMonth(month.Year, month.Month)));
 
     /// <summary>The occurrence <paramref name="steps"/> occurrences before <paramref name="from"/> (itself an occurrence), or null.</summary>
     private static DateOnly? StepBack(Schedule schedule, DateOnly from, int steps)

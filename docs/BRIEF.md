@@ -220,7 +220,7 @@ Each occurrence is paid on its own (owner, 1 December 2026; `docs/SPEC.md` 4.15)
 - A payment with no unpaid occurrence near its date settles the oldest unpaid one due within the 100 days before it (an older gap is linked by hand); a pay does not, because a missed pay is not owed.
 - When a loan's repayment frequency changes and the next-due date shown is sent back unchanged but has passed, the schedule starts again from today and an old gap on that loan is dismissed: a false gap is likelier than a missed loan repayment, and rebuilding from it would invent months of arrears.
 - Gaps the old rule hid are allowed to show as overdue after the upgrade, with no change to stored data. A false one is cleared by linking its payment by hand or moving the bill's start date past it.
-- A payment up to 10 days before a bill's new first date may settle it, except for a loan, whose next-due date the owner types is always unpaid.
+- A payment that settled an old occurrence is never re-used for a new one once the start has moved past it.
 - A pay with no account is matched only on cash accounts.
 - A genuinely skipped occurrence is dismissed by moving the start date past it; there is no skip record.
 

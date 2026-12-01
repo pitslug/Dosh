@@ -25,7 +25,7 @@ public class ImportedAccountTests(TestHost host) : IClassFixture<TestHost>
         Account? account = null;
         await InScopeAsync(host.Services, async (_, db) =>
         {
-            account = await AccountCreation.AddAsync(db, new OccurrenceMatcher(db, TimeProvider.System), spec, Today);
+            account = await AccountCreation.AddAsync(db, new OccurrenceMatcher(db), spec, Today);
             await db.SaveChangesAsync();
         });
         return account!;
@@ -73,7 +73,7 @@ public class ImportedAccountTests(TestHost host) : IClassFixture<TestHost>
         async Task<ApiProblem> Refused(NewAccount spec)
         {
             ApiProblem? problem = null;
-            await InScopeAsync(host.Services, async (_, db) => problem = await Assert.ThrowsAsync<ApiProblem>(() => AccountCreation.AddAsync(db, new OccurrenceMatcher(db, TimeProvider.System), spec, Today)));
+            await InScopeAsync(host.Services, async (_, db) => problem = await Assert.ThrowsAsync<ApiProblem>(() => AccountCreation.AddAsync(db, new OccurrenceMatcher(db), spec, Today)));
             return problem!;
         }
 
@@ -91,8 +91,8 @@ public class ImportedAccountTests(TestHost host) : IClassFixture<TestHost>
         var accounts = new List<Account>();
         await InScopeAsync(host.Services, async (_, db) =>
         {
-            accounts.Add(await AccountCreation.AddAsync(db, new OccurrenceMatcher(db, TimeProvider.System), new NewAccount("Batch Card One", AccountGroup.Credit, null), Today));
-            accounts.Add(await AccountCreation.AddAsync(db, new OccurrenceMatcher(db, TimeProvider.System), new NewAccount("Batch Card Two", AccountGroup.Credit, null), Today));
+            accounts.Add(await AccountCreation.AddAsync(db, new OccurrenceMatcher(db), new NewAccount("Batch Card One", AccountGroup.Credit, null), Today));
+            accounts.Add(await AccountCreation.AddAsync(db, new OccurrenceMatcher(db), new NewAccount("Batch Card Two", AccountGroup.Credit, null), Today));
             await db.SaveChangesAsync();
         });
 
@@ -133,7 +133,7 @@ public class ImportedAccountTests(TestHost host) : IClassFixture<TestHost>
         await AddAsync(new NewAccount("External Original", AccountGroup.Cash, null) { ExternalId = "ext-1" });
         await InScopeAsync(host.Services, async (_, db) =>
             Assert.Equal(409, (await Assert.ThrowsAsync<ApiProblem>(() =>
-                AccountCreation.AddAsync(db, new OccurrenceMatcher(db, TimeProvider.System), new NewAccount("External Copy", AccountGroup.Cash, null) { ExternalId = "ext-1" }, Today))).Status));
+                AccountCreation.AddAsync(db, new OccurrenceMatcher(db), new NewAccount("External Copy", AccountGroup.Cash, null) { ExternalId = "ext-1" }, Today))).Status));
 
         // The database holds the rule too, for accounts, groups and categories alike.
         await host.WithDbAsync(async db =>
@@ -213,7 +213,7 @@ public class LoanWithoutTermsTests
         Account? loan = null;
         await InScopeAsync(app.Services, async (_, db) =>
         {
-            loan = await AccountCreation.AddAsync(db, new OccurrenceMatcher(db, TimeProvider.System), new NewAccount("Termless Loan", AccountGroup.Loan, null), new DateOnly(2026, 11, 15));
+            loan = await AccountCreation.AddAsync(db, new OccurrenceMatcher(db), new NewAccount("Termless Loan", AccountGroup.Loan, null), new DateOnly(2026, 11, 15));
             await db.SaveChangesAsync();
         });
         var id = loan!.Id;

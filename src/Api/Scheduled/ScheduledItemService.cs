@@ -99,7 +99,7 @@ public sealed class ScheduledItemService(AppDbContext db, TimeProvider clock, Oc
         if (patch.Has("schedule")) ScheduleMapping.Apply(item, input.Schedule);
         // A pure move the owner made without touching the start date carries the start date with it, so old and new
         // occurrences pair off exactly: no new occurrence is owed and no old payment loses its occurrence (SPEC 4.15 R5).
-        if (startUnchanged && before.Item5 != ScheduleMapping.ToDto(item) && matcher.StartAfterPureMove(scheduleBefore, item) is { } carried)
+        if (startUnchanged && before.Item5 != ScheduleMapping.ToDto(item) && OccurrenceMatcher.StartAfterPureMove(scheduleBefore, item) is { } carried)
         {
             item.StartDate = carried;
             scheduleBefore = scheduleBefore with { StartFollows = true };
