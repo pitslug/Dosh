@@ -143,7 +143,7 @@ Copied from `docs/BRIEF.md` section 12. If the two differ, the brief wins and th
 - To try a worktree's web changes in the browser, run its own dev server from the worktree's `src/web`; the `.claude/launch.json` entries run from the main checkout.
 - Web: budget-data reads use the budget in the route (`useBudgetId()`); writes use `api.forBudget(x.budgetId)` where `x` is the server data on screen, and a dialog is passed `budgetId` from the data that opened it.
 - Web: every budget-data query key starts `['b', budgetId]`, built by the `keys.*(budgetId, ...)` helpers; placeholder data uses `sameBudgetPlaceholder(budgetId)`. Budget pages are reached only through `budgetPath` and `accountPath`, and `last-budget` only through `lastBudget`, `rememberBudget` and `forgetBudget` (`src/web/src/budgets/paths.ts`).
-- Web: a `budget_not_found` 404 is reported only by the API client and handled only by `useBudgetGone`, once per budget per page address; a page never handles it itself.
+- Web: a `budget_not_found` 404 is reported only by the API client and handled only by `useBudgetGone`, once per budget per page address, until `GET /budgets` lists that budget again; a page never handles it itself.
 - Web: when the signed-in person's own admin rights or own budgets change, call `useOwnBudgetsChanged()`, so nothing they can no longer see stays cached or listed.
 - Web: a test that something was forgotten as `last-budget` must end where nothing opens a budget afterwards, because opening any budget writes the key again.
 - A concurrency token on a shared parent row (such as `Payee.Revision`) is bumped only by the operations it exists to serialise, never by the save override, so routine writes to that row never clash with each other.
@@ -199,4 +199,6 @@ Copied from `docs/BRIEF.md` section 12. If the two differ, the brief wins and th
 - A `DbUpdateConcurrencyException` names the entries of the one command that failed, not every missing row. A batch delete that tolerates rows already gone re-reads which rows still exist and retries with those (`SessionStore.RemoveAsync`).
 - Sign-out writes (the row delete, the stamp save, the removals) never take the request's cancellation token: a tab closed mid-request must not leave a session alive.
 - When a guard is proven by removal and the file is put back by copying, touch it before building: a copy keeps its old timestamp and MSBuild then skips the compile, leaving the mutated binaries in place.
+- In the web fixtures, as on the server, a hand-made transfer's other leg starts uncleared with an empty memo and no payee, and the category or income sits only on the leg that carries the budget effect. A fixture refusal uses the server's status and words.
+- Stopping `npm run dev:fixtures` can leave its `vite` (node) and `esbuild` processes running and holding files in `node_modules`, so `npm ci` fails with EPERM; stop them by PID (find them by a command line containing the worktree path) before `npm ci`.
 - Follow-ups file: `TODO.md`; closed items file: None; history file: None
