@@ -50,6 +50,8 @@ export function EntryRow({ accountId, accountGroup, accounts, options: allOption
   const saving = useRef(false);
   // The last category the box held, which the first line takes when the row becomes a split.
   const lastCategory = useRef(transaction?.categoryId ? labelFor(options, { kind: 'category', id: transaction.categoryId }) : '');
+  // The category a remembered payee filled in, while the person has not touched the box since; null otherwise.
+  const autoFilled = useRef<string | null>(null);
   const id = useId();
   // What each box says is found among its answers, whose labels are unique: no payee name can be read as a transfer
   // and no category name as Split.
@@ -61,6 +63,9 @@ export function EntryRow({ accountId, accountGroup, accounts, options: allOption
   const existing = transaction ? columnsOf(transaction) : null;
   const here = accounts.find((a) => a.id === accountId)?.group;
   const before = transaction?.transferAccountId ? accounts.find((a) => a.id === transaction.transferAccountId)?.group : undefined;
+  const heldByOtherLeg = !!transaction?.transferAccountId && otherLegHoldsCategory(here, before);
+  // On the loan or tracking side of a stored transfer the cash leg holds the category, so an empty box keeps it.
+  const categoryPlaceholder = heldByOtherLeg && transfer?.carriesEffect ? 'Kept from the other side' : 'Category';
   const { data: payees } = useQuery({
     queryKey: queryKeys.payees(actions.api.budgetId, f.payee.trim().toLowerCase()), queryFn: () => actions.api.searchPayees(f.payee.trim()), placeholderData: (p) => p, enabled: !transfer,
   });
@@ -100,10 +105,13 @@ export function EntryRow({ accountId, accountGroup, accounts, options: allOption
 
   function choosePayee(value: string) {
     set('payee')(value);
-    // Only a saved payee remembers a category; a transfer's answer has none.
-    const remembered = findOption(payeeOpts, value)?.payee?.lastCategoryId;
+    // Only a saved payee remembers a category; a transfer's answer has none, and a category filled in from a payee
+    // and not touched since is taken away again, so a transfer is never filed under the payee's category unseen.
+    const match = findOption(payeeOpts, value);
+    if (match?.transfer && autoFilled.current !== null && f.category === autoFilled.current) { autoFilled.current = null; setCategory(''); return; }
+    const remembered = match?.payee?.lastCategoryId;
     const label = remembered ? labelFor(options, { kind: 'category', id: remembered }) : '';
-    if (label && !f.category.trim()) { setCategory(label); amountRef.current?.focus(); }
+    if (label && !f.category.trim()) { setCategory(label); autoFilled.current = label; amountRef.current?.focus(); }
   }
 
   const setLine = (i: number, k: LineField, v: string) =>
@@ -127,7 +135,7 @@ export function EntryRow({ accountId, accountGroup, accounts, options: allOption
     // so an emptied Payee box never turns it into a plain row.
     const entry = readEntry(f, options, !transaction || !!transaction.transferAccountId, existing,
       !transaction?.isStartingBalance && !plainRowTakesNoCategory(accountGroup), extras,
-      { payees: payeeOpts, otherLegHoldsCategory: !!transaction?.transferAccountId && otherLegHoldsCategory(here, before) });
+      { payees: payeeOpts, otherLegHoldsCategory: heldByOtherLeg, payeeMustExist: !!transaction?.transferAccountId });
     if ('error' in entry) return setProblem({ text: entry.error, field: entry.field, line: entry.line });
     setProblem(null);
     saving.current = true;
@@ -184,8 +192,8 @@ export function EntryRow({ accountId, accountGroup, accounts, options: allOption
         <td>
           {!categoryShown ? <small>No category on a transfer</small> : (
             <>
-              <input type="text" list={`${id}-cats`} autoComplete="off" placeholder="Category" aria-label={`Category, ${label}`}
-                value={f.category} onChange={(e) => setCategory(e.target.value)}
+              <input type="text" list={`${id}-cats`} autoComplete="off" placeholder={categoryPlaceholder} aria-label={`Category, ${label}`}
+                value={f.category} onChange={(e) => { autoFilled.current = null; setCategory(e.target.value); }}
                 aria-invalid={problem?.field === 'category' && problem.line === undefined ? true : undefined} aria-describedby={problem ? `${id}-problem` : undefined} />
               <datalist id={`${id}-cats`}>{categoryOpts.map((o) => <option key={o.label} value={o.label} />)}</datalist>
             </>

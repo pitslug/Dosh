@@ -263,6 +263,104 @@ describe('a transfer on a loan\'s own register', () => {
   });
 });
 
+describe('a stored transfer\'s Payee box', () => {
+  it('refuses text that would make a new payee, so a stray keystroke never unlinks the transfer; an existing payee still does', async () => {
+    await budget().createTransaction({ accountId: 'everyday', date: '2026-12-09', amountCents: -150000, transferAccountId: 'mortgage', categoryId: 'homeloan' });
+    open('everyday');
+    await clickTwice(/^Select Transfer to Home loan, −\$1,500\.00/);
+    const payee = await screen.findByRole('combobox', { name: /^Payee, / });
+    type(payee, '5Transfer: Home loan');
+    save();
+    expect((await screen.findByRole('alert')).textContent).toBe('Choose a payee or an account from the list.');
+    expect(payee.getAttribute('aria-invalid')).toBe('true');
+    expect(writes).toHaveLength(0);
+
+    type(payee, 'Corner');
+    await waitFor(() => expect(listOf(payee)).toContain('Corner Fruit Shop'));
+    type(payee, 'Corner Fruit Shop');
+    save();
+    await waitFor(() => expect(writes).toHaveLength(1));
+    expect(at(writes, 0).args[1]).toEqual({ transferAccountId: null, payeeName: 'Corner Fruit Shop' });
+  });
+
+  it('clears the stored category when a repayment becomes a transfer with no budget effect', async () => {
+    await budget().createTransaction({ accountId: 'everyday', date: '2026-12-09', amountCents: -150000, transferAccountId: 'mortgage', categoryId: 'homeloan' });
+    open('everyday');
+    await clickTwice(/^Select Transfer to Home loan, −\$1,500\.00/);
+    type(await screen.findByRole('combobox', { name: /^Payee, / }), 'Transfer: Bills account');
+    save();
+    await waitFor(() => expect(writes).toHaveLength(1));
+    expect(at(writes, 0).args[1]).toEqual({ transferAccountId: 'bills', categoryId: null, isIncome: false });
+  });
+
+  it('moves a transfer from one account to another', async () => {
+    await budget().createTransaction({ accountId: 'everyday', date: '2026-12-09', amountCents: -6000, transferAccountId: 'bills' });
+    open('everyday');
+    await clickTwice(/^Select Transfer to Bills account, −\$60\.00/);
+    type(await screen.findByRole('combobox', { name: /^Payee, / }), 'Transfer: Offset');
+    save();
+    await waitFor(() => expect(writes).toHaveLength(1));
+    expect(at(writes, 0).args[1]).toEqual({ transferAccountId: 'offset', categoryId: null, isIncome: false });
+  });
+
+  it('keeps its own closed account in the list, so the row opens as it is and saves a note alone', async () => {
+    const b = budget();
+    await b.reopenAccount('oldsave');
+    await b.createTransaction({ accountId: 'everyday', date: '2026-12-09', amountCents: -4000, transferAccountId: 'oldsave' });
+    await b.createTransaction({ accountId: 'oldsave', date: '2026-12-09', amountCents: -4000, transferAccountId: 'everyday' });
+    await b.closeAccount('oldsave');
+    open('everyday');
+    await clickTwice(/^Select Transfer to Old savings, −\$40\.00/);
+    const payee = await screen.findByRole('combobox', { name: /^Payee, / });
+    expect((payee as HTMLInputElement).value).toBe('Transfer: Old savings');
+    expect(listOf(payee)).toContain('Transfer: Old savings');
+    type(screen.getByRole('textbox', { name: /^Note, / }), 'tidy up');
+    save();
+    await waitFor(() => expect(writes).toHaveLength(1));
+    expect(at(writes, 0).args[1]).toEqual({ memo: 'tidy up' });
+  });
+});
+
+describe('a starting balance', () => {
+  it('is offered no transfer in its Payee box', async () => {
+    const start = (await budget().getRegister('everyday', {})).transactions.find((t) => t.isStartingBalance);
+    if (!start) throw new Error('no starting balance');
+    await budget().updateTransaction(start.id, { unlock: true });
+    open('everyday');
+    await clickTwice(/^Select Starting balance/);
+    const payee = await screen.findByRole('combobox', { name: /^Payee, / });
+    // The accounts are loaded before the register shows, so the list is complete once the row opens.
+    expect(listOf(payee).some((o) => o.startsWith('Transfer'))).toBe(false);
+  });
+});
+
+describe('the Category box beside a transfer', () => {
+  it('says the category is kept from the other side on the loan side of a stored repayment, and asks for one on a new row', async () => {
+    await budget().createTransaction({ accountId: 'everyday', date: '2026-12-02', amountCents: -150000, transferAccountId: 'mortgage', categoryId: 'homeloan' });
+    open('mortgage');
+    fireEvent.click(await screen.findByRole('button', { name: /^Edit .*Everyday, \$1,500\.00$/ }));
+    expect((await screen.findByRole('combobox', { name: /^Category, / })).getAttribute('placeholder')).toBe('Kept from the other side');
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Add transaction' }));
+    type(await screen.findByRole('combobox', { name: /^Payee, new transaction/ }), 'Transfer: Everyday');
+    expect(categoryBox()?.getAttribute('placeholder')).toBe('Category');
+  });
+
+  it('drops a category filled in from a remembered payee when Payee becomes a transfer, and keeps one the person chose', async () => {
+    const { payee, category } = await startAdding();
+    type(payee, 'Corner');
+    await waitFor(() => expect(listOf(payee)).toContain('Corner Fruit Shop'));
+    type(payee, 'Corner Fruit Shop');
+    await waitFor(() => expect((category as HTMLInputElement).value).toBe('Groceries'));
+    type(payee, 'Transfer: Home loan');
+    expect((categoryBox() as HTMLInputElement).value).toBe('');
+
+    type(categoryBox() as HTMLElement, 'Home loan repayment');
+    type(payee, 'Transfer: Super, Alex');
+    expect((categoryBox() as HTMLInputElement).value).toBe('Home loan repayment');
+  });
+});
+
 describe('the Payee box\'s width', () => {
   it('is wide enough at desktop width for "Transfer: Home loan", the same rule in the mock-up and the client', async () => {
     // Read from disk: the test run turns imported CSS into nothing. Node's types are not in the client's build, hence the casts.

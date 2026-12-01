@@ -231,14 +231,17 @@ export interface EntryError { error: string; field?: 'category' | 'payee'; line?
 
 export const MISSING_CATEGORY = 'Choose a category. Use Unallocated for income. For a transfer, choose the account in Payee.';
 export const CHOOSE_TRANSFER_ACCOUNT = 'Choose the account from the list.';
+export const CHOOSE_EXISTING_PAYEE = 'Choose a payee or an account from the list.';
 export const TRANSFER_NOT_SPLIT = 'A transfer cannot be split.';
 const missingTransferCategory = (t: TransferTarget) => `Choose a category for this ${t.repayment ? 'repayment' : 'transfer'}.`;
 
 /**
  * What the row knows beyond the Category box: the Payee box's answers (`payeeOptions`), and whether the stored
  * transfer being edited holds its category on its other leg (`otherLegHoldsCategory`), so an empty box keeps it.
+ * `payeeMustExist` is set on a stored transfer: Payee text that would make a new payee is refused, so a stray
+ * keystroke never unlinks it; choosing an existing payee (or another transfer) still does.
  */
-export interface RowContext { payees?: PayeeOption[]; otherLegHoldsCategory?: boolean }
+export interface RowContext { payees?: PayeeOption[]; otherLegHoldsCategory?: boolean; payeeMustExist?: boolean }
 
 const lineIsBlank = (l: LineForm): boolean => !l.category.trim() && !l.memo.trim() && !l.out.trim() && !l.in.trim();
 
@@ -294,6 +297,7 @@ export function readEntry(
   const payeeText = f.payee.trim();
   const named = findOption(row.payees ?? [], payeeText);
   if (payeeText && !named && looksLikeTransfer(payeeText)) return { error: CHOOSE_TRANSFER_ACCOUNT, field: 'payee' };
+  if (payeeText && !named && row.payeeMustExist) return { error: CHOOSE_EXISTING_PAYEE, field: 'payee' };
   const transfer = named?.transfer ?? null;
   let found: EntryOption | undefined;
   if ((!transfer || transfer.carriesEffect) && f.category.trim()) {

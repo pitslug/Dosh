@@ -88,6 +88,15 @@ describe('readEntry and createBody', () => {
     }
     expect(read(form({ payee: 'Transferwise' })).payeeName).toBe('Transferwise');
   });
+  it('on a stored transfer, refuses Payee text that would make a new payee, and takes an existing one or a transfer', () => {
+    const stored: RowContext = { ...row, payeeMustExist: true };
+    const was = { outCents: 1250, inCents: 0 };
+    expect(readEntry(form({ payee: '5Transfer: Savings' }), options, true, was, true, [], stored))
+      .toEqual({ error: 'Choose a payee or an account from the list.', field: 'payee' });
+    expect(readEntry(form({ payee: 'corner shop' }), options, true, was, true, [], stored)).toMatchObject({ payeeName: 'Corner shop', transfer: null });
+    expect(readEntry(form({ payee: 'Transfer: Savings', category: '' }), options, true, was, true, [], stored)).toMatchObject({ transfer: { accountId: 's' } });
+    expect(readEntry(form({ payee: '' }), options, true, was, true, [], stored)).toEqual({ error: 'Enter a payee.', field: 'payee' });
+  });
   it('refuses a row with no category before saving, and names the field to mark', () => {
     expect(readEntry(form({ category: '' }), options)).toEqual({ error: MISSING_CATEGORY, field: 'category' });
     expect(readEntry(form({ category: '  ' }), options, false, { outCents: 1250, inCents: 0 })).toEqual({ error: MISSING_CATEGORY, field: 'category' });
