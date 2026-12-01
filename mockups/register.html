@@ -270,7 +270,7 @@ function render() {
         <tbody>${addRow}${body}</tbody></table></div>
         <div class="keys"><span><span class="st u"></span>Entered, not at the bank yet</span><span><span class="st c">&#10003;</span>Cleared by the bank</span><span><span class="st r">${PADLOCK}</span>Reconciled</span><span>Bold rows came from the bank. Tick one to approve it; that clears it.</span></div>
         <div class="keys"><span><kbd>&uarr;</kbd> <kbd>&darr;</kbd> move</span><span><kbd>Space</kbd> select</span><span><kbd>C</kbd> tick or untick</span><span><kbd>E</kbd> edit</span><span><kbd>N</kbd> new transaction, payees are remembered</span><span><kbd>R</kbd> reconcile</span><span><kbd>Ctrl</kbd> <kbd>Z</kbd> undo</span>
-          <span><kbd>/</kbd> search</span><span><kbd>Esc</kbd> cancel</span><span>Shift-click a box to select a range.</span></div></section></div></main>`;
+          <span><kbd>/</kbd> search</span><span><kbd>Esc</kbd> cancel</span><span>Shift-click a box to select a range.</span><span>Click a row to select it; click it again to edit.</span></div></section></div></main>`;
   $('.reg .scroll').scrollTop = entry && entry.at < 0 ? 0 : keep;
   if (focusAfter) { const f = $(focusAfter); focusAfter = null; if (f) f.focus(); }
   if (rec === 'enter') $('#sb').focus();
@@ -340,7 +340,9 @@ document.addEventListener('click', e => {
   if (a) return toast('Not built in the mock-up');
   if (p && p.dataset.pick === 'all') { const vis = rows(); const all = vis.every(x => picked.has(x.t)); vis.forEach(x => all ? picked.delete(x.t) : picked.add(x.t)); return render(); }
   if (e.target.closest('select,[data-view]')) return;
-  if (r) cur = +r.dataset.row;
+  /* Click a row to make it the current row; click the current row again to edit it (owner, 1 December 2026).
+     Its box, tick and category chooser never count as either click. A double click is those two clicks. */
+  if (r) { const i = +r.dataset.row; if (!p && !ap && !s && i === cur && !entry) openEdit(i); else cur = i; }
   if (p) pick(+p.dataset.pick, e.shiftKey);
   else if (ap) approve([TXNS[+ap.dataset.approve]]);
   else if (s) toggle(+s.dataset.st);
@@ -350,7 +352,6 @@ document.addEventListener('change', e => { const v = e.target.closest('[data-vie
   const k = v.dataset.view; if (v.type === 'checkbox') view[k] = v.checked; else if (v.value) { view[k] = v.value; view.range = 'custom'; if (view.from > view.to) view[k === 'from' ? 'to' : 'from'] = v.value; }
   render(); });
 document.addEventListener('change', e => { const c = e.target.closest('[data-cat]'); if (c && c.value) { const t = TXNS[+c.dataset.cat]; remember(`gave ${about(t)} a category`); t.cat = c.value; toast(t.payee + ' is now ' + c.value); render(); } });
-document.addEventListener('dblclick', e => { const r = e.target.closest('[data-row]'); if (r && !entry) { openEdit(+r.dataset.row); render(); } });
 /* Typing in the add or edit row. The page is drawn again only when the row changes shape (split, transfer). */
 document.addEventListener('input', e => {
   if (!entry) return;

@@ -233,7 +233,10 @@ describe('undo and redo on the account page', () => {
     await waitFor(() => expect(undoButton().title).toBe('Undo reconciled Everyday (Ctrl+Z)'));
 
     fireEvent.click(screen.getByRole('button', { name: 'Clear selection' }));
-    fireEvent.click(screen.getByRole('button', { name: /^Edit Corner Fruit Shop/ }));
+    // Click to make the row current, click again to open it.
+    const fruitRow = screen.getByRole('checkbox', { name: /^Select Corner Fruit Shop/ }).closest('tr') as HTMLElement;
+    fireEvent.click(fruitRow);
+    fireEvent.click(fruitRow);
     fireEvent.click(await screen.findByRole('button', { name: 'Delete' }));
     fireEvent.click(await screen.findByRole('button', { name: 'Yes, delete' }));
     await waitFor(() => expect(undoButton().title).toBe('Undo deleted Corner Fruit Shop, $34.60 (Ctrl+Z)'));
