@@ -223,6 +223,84 @@ describe('fixture api', () => {
     expect((await api.updateTransaction(made.id, { splits: lines, categoryId: null })).splits).toHaveLength(1);
   });
 
+  describe('PATCH with transferAccountId, as the server writes it', () => {
+    const legsOn = async (api: ReturnType<typeof home>, accountId: string, from: string) =>
+      (await api.getRegister(accountId, {})).transactions.filter((t) => t.transferAccountId === from);
+
+    it('turns a plain row into a transfer: the payee goes, and a new uncleared leg mirrors it on the other account', async () => {
+      const api = home();
+      const made = await api.createTransaction({ accountId: 'everyday', date: '2026-12-10', amountCents: -2500, payeeName: 'Corner Shop', categoryId: 'groceries', cleared: true });
+      const before = (await legsOn(api, 'bills', 'everyday')).length;
+      const moved = await api.updateTransaction(made.id, { transferAccountId: 'bills', categoryId: null });
+      expect(moved).toMatchObject({ transferAccountId: 'bills', payeeName: null, categoryId: null, isIncome: false });
+      const legs = await legsOn(api, 'bills', 'everyday');
+      expect(legs).toHaveLength(before + 1);
+      expect(legs.find((l) => l.amountCents === 2500 && l.date === '2026-12-10')).toMatchObject({ state: 'uncleared', payeeName: null });
+    });
+
+    it('turns a transfer into a plain row: the other leg is removed', async () => {
+      const api = home();
+      const leg = await api.createTransaction({ accountId: 'everyday', date: '2026-12-12', amountCents: -1700, transferAccountId: 'bills' });
+      const count = (await legsOn(api, 'bills', 'everyday')).length;
+      const plain = await api.updateTransaction(leg.id, { transferAccountId: null, categoryId: 'fuel' });
+      expect(plain).toMatchObject({ transferAccountId: null, categoryId: 'fuel' });
+      expect(await legsOn(api, 'bills', 'everyday')).toHaveLength(count - 1);
+      expect((await api.getRegister('everyday', {})).transactions.find((t) => t.id === leg.id)?.categoryId).toBe('fuel');
+    });
+
+    it('moves a transfer to another account: the old leg goes and a new one is made there', async () => {
+      const api = home();
+      const leg = await api.createTransaction({ accountId: 'everyday', date: '2026-12-13', amountCents: -900, transferAccountId: 'bills' });
+      const onBills = (await legsOn(api, 'bills', 'everyday')).length;
+      const onOffset = (await legsOn(api, 'offset', 'everyday')).length;
+      await api.updateTransaction(leg.id, { transferAccountId: 'offset' });
+      expect(await legsOn(api, 'bills', 'everyday')).toHaveLength(onBills - 1);
+      const offsetLegs = await legsOn(api, 'offset', 'everyday');
+      expect(offsetLegs).toHaveLength(onOffset + 1);
+      expect(offsetLegs.filter((l) => l.amountCents === 900 && l.date === '2026-12-13')).toHaveLength(1);
+    });
+
+    it('keeps the other leg when the transfer stays, and mirrors a new date and amount on it', async () => {
+      const api = home();
+      const leg = await api.createTransaction({ accountId: 'everyday', date: '2026-12-14', amountCents: -1100, transferAccountId: 'bills' });
+      const count = (await legsOn(api, 'bills', 'everyday')).length;
+      await api.updateTransaction(leg.id, { date: '2026-12-15', amountCents: -1200 });
+      const legs = await legsOn(api, 'bills', 'everyday');
+      expect(legs).toHaveLength(count);
+      expect(legs.filter((l) => l.date === '2026-12-15' && l.amountCents === 1200)).toHaveLength(1);
+    });
+
+    it('turns a split into a transfer when its lines are cleared in the same request, and refuses it otherwise', async () => {
+      const api = home();
+      const made = await api.createTransaction({
+        accountId: 'everyday', date: '2026-12-16', amountCents: -3000, payeeName: 'Market Hall',
+        splits: [{ categoryId: 'groceries', amountCents: -2000 }, { categoryId: 'household', amountCents: -1000 }],
+      });
+      await expect(api.updateTransaction(made.id, { transferAccountId: 'bills' }))
+        .rejects.toMatchObject({ status: 400, message: 'A transfer cannot be split.' });
+      const moved = await api.updateTransaction(made.id, { splits: [], transferAccountId: 'bills' });
+      expect(moved).toMatchObject({ transferAccountId: 'bills', splits: [], payeeName: null });
+      expect((await legsOn(api, 'bills', 'everyday')).filter((l) => l.date === '2026-12-16' && l.amountCents === 3000)).toHaveLength(1);
+    });
+
+    it('puts a transfer’s category on its cash leg, so the loan leg carries none', async () => {
+      const api = home();
+      const made = await api.createTransaction({ accountId: 'bills', date: '2026-12-17', amountCents: -40000, categoryId: 'fuel' });
+      const moved = await api.updateTransaction(made.id, { transferAccountId: 'mortgage', categoryId: 'homeloan' });
+      expect(moved).toMatchObject({ transferAccountId: 'mortgage', categoryId: 'homeloan', needsCategory: false });
+      const loanLeg = must((await legsOn(api, 'mortgage', 'bills')).find((l) => l.date === '2026-12-17'));
+      expect(loanLeg).toMatchObject({ categoryId: null, needsCategory: false });
+    });
+
+    it('refuses a transfer to the row’s own account, and changes nothing', async () => {
+      const api = home();
+      const made = await api.createTransaction({ accountId: 'everyday', date: '2026-12-18', amountCents: -500, categoryId: 'fuel' });
+      await expect(api.updateTransaction(made.id, { transferAccountId: 'everyday' }))
+        .rejects.toMatchObject({ status: 400, message: 'A transfer needs two different accounts.' });
+      expect((await api.getRegister('everyday', {})).transactions.find((t) => t.id === made.id)).toMatchObject({ transferAccountId: null, categoryId: 'fuel' });
+    });
+  });
+
   it('gives no funded-ahead figure when no category has a need', async () => {
     const api = home();
     expect((await api.getBudget('2026-12', 'month', 'now')).fundedAhead).not.toBeNull();

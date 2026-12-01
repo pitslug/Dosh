@@ -1108,22 +1108,53 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
           t.state = body.state;
           if (body.state === 'cleared') t.needsApproval = false;
         } else {
-          // What the row would be, worked out as the server's PATCH does, checked before anything changes.
-          let categoryId = body.categoryId !== undefined ? body.categoryId : t.categoryId;
-          let isIncome = t.isIncome;
+          // What the row would be, worked out as the server's PATCH does (TransactionWriter.EditAsync), checked before
+          // anything changes. A stored transfer's category or income may sit on either leg, as the server drafts it.
+          const pair = t.transferAccountId ? otherLeg(t) : undefined;
+          const transferAccountId = body.transferAccountId !== undefined ? body.transferAccountId : t.transferAccountId;
+          let categoryId = body.categoryId !== undefined ? body.categoryId : t.categoryId ?? pair?.categoryId ?? null;
+          let isIncome = t.isIncome || (pair?.isIncome ?? false);
           if (body.categoryId && body.isIncome === undefined) isIncome = false;
           if (body.isIncome !== undefined) { isIncome = body.isIncome; if (isIncome && body.categoryId === undefined) categoryId = null; }
+          if (transferAccountId === t.accountId) throw new ApiError(400, 'A transfer needs two different accounts.');
+          const to = transferAccountId ? seedAccount(transferAccountId) : null;
           checkSplits({
-            accountId: t.accountId, transferAccountId: body.transferAccountId !== undefined ? body.transferAccountId : t.transferAccountId,
-            amountCents: body.amountCents ?? t.amountCents, categoryId, isIncome, splits: body.splits ?? t.splits,
+            accountId: t.accountId, transferAccountId, amountCents: body.amountCents ?? t.amountCents, categoryId, isIncome, splits: body.splits ?? t.splits,
           });
+          // The other leg stays only while the transfer stays with the same account; a leg that goes is deleted as a
+          // person's delete (with its tombstone), and a reconciled one refuses the change (ApplyOtherLegAsync).
+          const keep = to && pair && pair.accountId === to.id ? pair : undefined;
+          const legMoves = keep && ((body.date !== undefined && body.date !== keep.date) || (body.amountCents !== undefined && body.amountCents !== -keep.amountCents));
+          if ((pair && !keep && pair.state === 'reconciled') || (legMoves && keep.state === 'reconciled')) {
+            throw new ApiError(409, 'The other side of this transfer is reconciled. Unlock it before changing the transfer.');
+          }
+          if (pair && !keep) {
+            for (const [importId, txId] of imported) if (txId === pair.id) { tombstones.add(`${pair.accountId}|${importId}`); imported.delete(importId); }
+            txns = txns.filter((x) => x !== pair);
+          }
           if (body.date !== undefined) t.date = body.date;
           if (body.amountCents !== undefined) t.amountCents = body.amountCents;
           if (body.memo !== undefined) t.memo = body.memo;
-          if (body.isIncome !== undefined) { t.isIncome = body.isIncome; if (body.isIncome) t.categoryId = null; }
-          if (body.categoryId !== undefined) { t.categoryId = body.categoryId; if (body.categoryId) t.isIncome = false; }
-          if (body.payeeName !== undefined) {
-            if (body.payeeName) { const p = rememberPayee(body.payeeName, t.categoryId); t.payeeId = p.id; t.payeeName = p.name; } else { t.payeeId = null; t.payeeName = null; }
+          t.categoryId = categoryId;
+          t.isIncome = isIncome;
+          t.transferAccountId = to?.id ?? null;
+          const payeeName = to ? null : body.payeeName;
+          if (to) {
+            // A transfer has no payee. Its category or income sits on the leg that carries the budget effect: this row
+            // unless it is the non-cash side of a cash transfer with a loan or tracking account.
+            const rowCarries = carriesEffect(groupOf(t.accountId), to.group);
+            const leg = keep ?? { ...blankTx(to.id, t.date, -t.amountCents), state: 'uncleared' as const };
+            if (!keep) txns.push(leg);
+            leg.transferAccountId = t.accountId;
+            leg.date = t.date;
+            leg.amountCents = -t.amountCents;
+            leg.categoryId = rowCarries ? null : categoryId;
+            leg.isIncome = !rowCarries && isIncome;
+            leg.payeeId = null; leg.payeeName = null;
+            if (!rowCarries) { t.categoryId = null; t.isIncome = false; }
+          }
+          if (payeeName !== undefined) {
+            if (payeeName) { const p = rememberPayee(payeeName, t.categoryId); t.payeeId = p.id; t.payeeName = p.name; } else { t.payeeId = null; t.payeeName = null; }
           } else if (t.payeeName && t.categoryId) rememberPayee(t.payeeName, t.categoryId);
           if (body.splits !== undefined) {
             t.splits = body.splits.map((s) => ({ id: newId('s'), categoryId: s.categoryId, categoryName: null, amountCents: s.amountCents, memo: s.memo ?? '' }));
