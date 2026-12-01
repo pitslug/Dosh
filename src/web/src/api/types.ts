@@ -548,6 +548,15 @@ export interface ImportReportItem { code: string; text: string; sourceId?: strin
 export interface ImportBalanceLine { account: string; hereCents: number; sourceCents: number; causes: string[] }
 /** A category whose Available this month differs from YNAB's: for information only. */
 export interface ImportAvailableLine { category: string; hereCents: number; sourceCents: number }
+/**
+ * An account whose transactions in YNAB do not add up to YNAB's balance: a warning, not a stop. It comes across as its
+ * transactions stand; `text` is the server's words for the owner. `matchesPart` is 'cleared' or 'uncleared' when the
+ * transactions add up to that part of the balance instead.
+ */
+export interface ImportUnbalancedLine {
+  accountId: string; account: string; transactionsCents: number; sourceCents: number; differenceCents: number;
+  unapproved: number; matchesPart: 'cleared' | 'uncleared' | null; hereCents: number; text: string;
+}
 /** What an import will do (a preview) or did (an apply). Apply sends back `planHash` from the preview on screen. */
 export interface ImportReport {
   planHash: string;
@@ -556,6 +565,8 @@ export interface ImportReport {
   counts: ImportReportCounts;
   items: ImportReportItem[];
   balances: ImportBalanceLine[];
+  /** Accounts whose transactions in YNAB do not add up to YNAB's balance, on every preview where the gap still matters here. */
+  unbalanced: ImportUnbalancedLine[];
   available: ImportAvailableLine[];
   /** Each new card or loan no category matched by name, in YNAB's order, with the choice this report was made with. */
   paymentChoices: ImportPaymentChoice[];

@@ -10,6 +10,8 @@
 //   fake-token-rerun          a run on a budget brought in before: updates, deletions and rows left alone, and the
 //                             "Also replace allocations" tick box
 //   fake-token-stop           an export that cannot be imported: a plain reason and nothing to apply
+//   fake-token-unbalanced     a first import with two loans whose transactions do not add up to YNAB's balance: a
+//                             warning above Apply, which still applies
 //   fake-token-changed        the first Apply finds the plan changed since the preview (409 plan-changed, new report)
 //   fake-token-no-answer      Apply is applied, then no answer comes back
 //   fake-token-other-account  a token whose list leaves out the budget this one was imported from
@@ -27,12 +29,14 @@
 import { ApiError } from '../api';
 import type {
   ImportApplyRequest, ImportKindCounts, ImportPaymentCategoryChoice, ImportPlanChoice, ImportPreviewRequest, ImportReport, ImportReportItem,
+  ImportUnbalancedLine,
 } from '../types';
 
 export const FIXTURE_YNAB_TOKENS = {
   first: 'fake-token-first',
   rerun: 'fake-token-rerun',
   stop: 'fake-token-stop',
+  unbalanced: 'fake-token-unbalanced',
   changed: 'fake-token-changed',
   noAnswer: 'fake-token-no-answer',
   otherAccount: 'fake-token-other-account',
@@ -59,7 +63,7 @@ const NOT_LISTED = 'That budget is not one this token can read in YNAB.';
 const BAD_PLAN = 'Choose one of your budgets in YNAB from the list.';
 const HASH_REQUIRED = 'Preview the import first: planHash is required.';
 const PLAN_CHANGED = 'YNAB or this budget changed since the preview. Nothing was imported; read the new preview and apply again.';
-const STOPPED = 'Everyday: its transactions add up to $1,204.50 but YNAB gives its balance as $1,254.50, so the export looks incomplete.';
+const STOPPED = 'The import was stopped: Everyday has a balance of $1,254.50 in YNAB but the export holds none of its transactions, so the export is incomplete. Nothing was imported.';
 const BUSY = 'Another import is running. Try again when it has finished.';
 const TRY_AGAIN = 'This change clashed with another change saved at the same time. Nothing was saved; try again.';
 const UNREADABLE = "YNAB's answer could not be read.";
@@ -101,6 +105,7 @@ function firstReport(): ImportReport {
       { account: 'Everyday', hereCents: 120450, sourceCents: 120450, causes: [] },
       { account: 'Everyday Visa', hereCents: -41250, sourceCents: -41250, causes: [] },
     ],
+    unbalanced: [],
     available: [
       { category: 'Everyday Visa payment', hereCents: 41250, sourceCents: 39800 },
       { category: 'Car rego', hereCents: -2000, sourceCents: 0 },
@@ -117,6 +122,45 @@ function firstReport(): ImportReport {
       { categoryId: 'fx-cat-store-fund', name: 'Store card fund', groupName: 'Old things', hidden: true },
     ],
   };
+}
+
+/** Cents as the server's report writes them (CentsText): "-$1,234.50". */
+function centsText(c: number): string {
+  const abs = Math.abs(c);
+  return `${c < 0 ? '-' : ''}$${String(Math.floor(abs / 100)).replace(/\B(?=(\d{3})+(?!\d))/g, ',')}.${String(abs % 100).padStart(2, '0')}`;
+}
+
+/**
+ * The server's words for an account whose transactions do not add up to YNAB's balance, on the run that creates it: in
+ * the preview's tense or the applied report's, and for a closed account at zero (which the import closes) without asking
+ * for a reconcile.
+ */
+function unbalancedLine(accountId: string, account: string, transactionsCents: number, sourceCents: number, closing: boolean, applied: boolean): ImportUnbalancedLine {
+  const money = centsText(transactionsCents);
+  const middle = closing
+    ? `It ${applied ? 'was' : 'will be'} brought across as its transactions stand, at ${money}, and closed; nothing needs correcting.`
+    : applied
+      ? `It was brought across as its transactions stand, so its balance here is ${money}. Reconcile it to correct the difference.`
+      : `It will be brought across as its transactions stand, so its balance here will be ${money}. Reconcile it after the import to correct the difference.`;
+  const text = `${account}'s transactions add up to ${money}, but YNAB shows ${centsText(sourceCents)}: `
+    + `${centsText(Math.abs(sourceCents - transactionsCents))} apart. ${middle}`;
+  return { accountId, account, transactionsCents, sourceCents, differenceCents: sourceCents - transactionsCents, unapproved: 0, matchesPart: null, hereCents: transactionsCents, text };
+}
+
+const unbalancedLines = (applied: boolean): ImportUnbalancedLine[] => [
+  unbalancedLine('fx-acct-home-loan', 'Bayview Home Loan', -41238055, -41329120, false, applied),
+  unbalancedLine('fx-acct-old-ute-loan', 'Old Ute Loan', 0, -8410, true, applied),
+];
+
+/** A first import where an open home loan and a closed loan do not add up: YNAB's loan balance holds interest its transactions do not. */
+function unbalancedReport(): ImportReport {
+  const report = firstReport();
+  report.unbalanced = unbalancedLines(false);
+  report.balances.push(
+    { account: 'Bayview Home Loan', hereCents: -41238055, sourceCents: -41329120, causes: ['its transactions in YNAB add up to -$412,380.55, not its balance there'] },
+    { account: 'Old Ute Loan', hereCents: 0, sourceCents: -8410, causes: ['its transactions in YNAB add up to $0.00, not its balance there'] },
+  );
+  return report;
 }
 
 /**
@@ -160,6 +204,7 @@ function rerunReport(): ImportReport {
       { account: 'Everyday', hereCents: 184520, sourceCents: 190520, causes: ['1 transaction changed here', '1 transaction reconciled here'] },
       { account: 'Everyday Visa', hereCents: -38000, sourceCents: -38000, causes: [] },
     ],
+    unbalanced: [],
     available: [{ category: 'Groceries', hereCents: 18400, sourceCents: 24400 }],
     paymentChoices: [],
     paymentCandidates: [],
@@ -200,12 +245,12 @@ export function fixtureYnabImport(isAdmin: () => boolean, source: { get: () => s
     if (imported !== null && imported !== body.planId) throw new ApiError(409, OTHER_PLAN);
     if (token === FIXTURE_YNAB_TOKENS.stop) throw new ApiError(409, STOPPED, null, 'import-stopped');
     const rerun = token === FIXTURE_YNAB_TOKENS.rerun || imported !== null;
-    const report = rerun ? rerunReport() : firstReport();
+    const report = rerun ? rerunReport() : token === FIXTURE_YNAB_TOKENS.unbalanced ? unbalancedReport() : firstReport();
     const replace = body.replaceAllocations === true;
     if (replace && rerun) report.counts.allocations = k(612, 0, 4);
     if (drift > 0) report.counts.transactions.created += 2 * drift;
     const chosen = withChoices(report, body.paymentCategories ?? [], applied);
-    report.planHash = `fx-${rerun ? 'rerun' : 'first'}-${replace ? 'replace' : 'keep'}-${drift}${chosen}`;
+    report.planHash = `fx-${rerun ? 'rerun' : token === FIXTURE_YNAB_TOKENS.unbalanced ? 'unbalanced' : 'first'}-${replace ? 'replace' : 'keep'}-${drift}${chosen}`;
     return report;
   };
 
@@ -223,7 +268,7 @@ export function fixtureYnabImport(isAdmin: () => boolean, source: { get: () => s
       for (const c of body.paymentCategories ?? []) applied.add(`${c.accountId}=${c.categoryId}`);
       // Applied, but the answer never arrives: the client hears only that the request failed.
       if (token === FIXTURE_YNAB_TOKENS.noAnswer) throw new TypeError('Failed to fetch');
-      return { ...now, applied: true };
+      return { ...now, applied: true, unbalanced: now.unbalanced.length > 0 ? unbalancedLines(true) : [] };
     },
   };
 }

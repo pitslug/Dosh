@@ -539,32 +539,8 @@ public class ImportInternalCategoryTests
         Assert.All(plan.Balances, b => Assert.Equal(b.SourceCents, b.HereCents));
     }
 
-    // ---------------------------------------------------------------- the completeness stop and unknown account kinds
-
-    private static ExportBuilder Incomplete(long? cleared, long? uncleared)
-    {
-        var x = new ExportBuilder();
-        var cash = x.Account("Everyday");
-        var (inflow, _) = x.Internals();
-        x.Tx(cash, 2_500, payee: "Employer", categoryId: inflow, approved: false);
-        x.Tx(cash, 1_000, payee: "Employer", categoryId: inflow);
-        x.Balance(cash, 4_000);
-        if (cleared is not null || uncleared is not null) x.BalanceParts(cash, cleared, uncleared);
-        return x;
-    }
-
-    [Theory]
-    [InlineData(3_500L, 500L, "They add up to its cleared balance instead.")]
-    [InlineData(500L, 3_500L, "They add up to its uncleared balance instead.")]
-    [InlineData(null, null, "They match neither its cleared nor its uncleared balance.")]
-    public void An_incomplete_export_stops_with_the_difference_the_rows_waiting_for_approval_and_which_part_of_the_balance_they_match(
-        long? cleared, long? uncleared, string which)
-    {
-        Assert.Equal(
-            "The import was stopped: the transactions of Everyday add up to $35.00 but its balance in YNAB is $40.00, $5.00 apart. "
-            + $"1 of its transactions is not yet approved. {which} So the export looks incomplete. Nothing was imported.",
-            Stopped(Incomplete(cleared, uncleared)));
-    }
+    // ---------------------------------------------------------------- unknown account kinds
+    // (An account whose transactions do not add up to its balance is a warning, not a stop: ImportUnbalancedTests.)
 
     [Fact]
     public void An_account_of_an_unknown_kind_off_the_budget_becomes_a_tracking_account_and_is_listed()

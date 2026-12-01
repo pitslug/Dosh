@@ -194,13 +194,14 @@ public class ImportPlannerTests
     }
 
     [Fact]
-    public void An_export_whose_transactions_do_not_add_up_to_an_accounts_balance_stops_the_plan()
+    public void An_export_whose_transactions_do_not_add_up_to_an_accounts_balance_is_planned_with_a_warning_not_stopped()
     {
         var x = new ExportBuilder();
         var cash = x.Account("Everyday");
         x.Tx(cash, -2500, payee: "Shop");
         x.Balance(cash, -2000);
-        Assert.Contains("incomplete", Stopped(x));
+        var plan = Plan(x);
+        Assert.Equal((cash, -2500L, -2000L), Assert.Single(plan.Unbalanced) is var l ? (l.AccountId, l.TransactionsCents, l.SourceCents) : default);
     }
 
     // ---------------------------------------------------------------- state
@@ -528,7 +529,7 @@ public class ImportPlannerTests
             "goal", "TBD", "MF", "NEED", "DEBT", "cadence", "milliunit", "subtransaction", "Ready to Assign", "To be Budgeted",
             "Inflow", "_", "plan", "Plan", "flag", "server_knowledge", "on_budget", "categoryId", "amountCents",
         ];
-        var texts = plan.Items.Select(i => i.Text).Concat(plan.Balances.SelectMany(b => b.Causes));
+        var texts = plan.Items.Select(i => i.Text).Concat(plan.Balances.SelectMany(b => b.Causes)).Concat(plan.Unbalanced.Select(u => u.Text));
         foreach (var text in texts)
             foreach (var term in forbidden)
                 Assert.False(text.Contains(term, StringComparison.Ordinal), $"\"{term}\" in: {text}");

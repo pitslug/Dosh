@@ -5,8 +5,8 @@ public sealed record ReportCounts(
 
 /// <summary>
 /// What an import will do, or did, in the app's own words (SPEC 4.11, "The report"): counts for each kind, every listed
-/// item with its reason, each account's balance here against the source's, each category's Available that differs, and
-/// the payment categories the owner may choose.
+/// item with its reason, each account's balance here against the source's, the accounts whose source transactions do not
+/// add up to the source's balance, each category's Available that differs, and the payment categories the owner may choose.
 /// </summary>
 public sealed record ImportReport(
     string PlanHash,
@@ -15,6 +15,7 @@ public sealed record ImportReport(
     ReportCounts Counts,
     IReadOnlyList<ReportItem> Items,
     IReadOnlyList<BalanceLine> Balances,
+    IReadOnlyList<UnbalancedLine> Unbalanced,
     IReadOnlyList<AvailableLine> Available,
     IReadOnlyList<PaymentChoiceLine> PaymentChoices,
     IReadOnlyList<PaymentCandidate> PaymentCandidates)
@@ -32,6 +33,7 @@ public sealed record ImportReport(
             new KindCounts(plan.AllocationSets.Count, 0, plan.AllocationRemovals.Count, 0)),
         plan.Items,
         plan.Balances,
+        applied ? plan.Unbalanced.Select(u => u with { Text = u.AppliedText }).ToList() : plan.Unbalanced,
         plan.Available,
         plan.PaymentChoices,
         plan.PaymentCandidates);

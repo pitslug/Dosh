@@ -339,6 +339,7 @@ function ImportDialog({ budget: b, onClose }: { budget: Budget; onClose: () => v
     );
     after = (
       <>
+        <UnbalancedWarning report={shown.report} />
         {error}
         <div className="btnrow">
           {lost
@@ -367,6 +368,7 @@ function ImportDialog({ budget: b, onClose }: { budget: Budget; onClose: () => v
     before = (
       <>
         <p className="okbox" role="status">{`Imported from ${shown?.planName ?? ''} in YNAB.`}</p>
+        {shown && <UnbalancedWarning report={shown.report} />}
         {shown && <ReportView report={shown.report} />}
       </>
     );
@@ -444,6 +446,20 @@ function PaymentChooser({ report: r, disabled, gone, onChoose }: {
   );
 }
 
+/**
+ * Accounts whose transactions in YNAB do not add up to YNAB's balance, in the server's words: a warning, never a stop, so
+ * Apply stays as it is. Shown just above Apply in the preview, and at the top of the result.
+ */
+function UnbalancedWarning({ report: r }: { report: ImportReport }) {
+  if (r.unbalanced.length === 0) return null;
+  return (
+    <div className="warnbox" role="group" aria-label="Accounts that do not add up in YNAB">
+      <p><b>{r.unbalanced.length === 1 ? "One account's transactions do not add up to its balance in YNAB." : `${r.unbalanced.length} accounts' transactions do not add up to their balances in YNAB.`}</b></p>
+      <ul>{r.unbalanced.map((u) => <li key={u.accountId}>{u.text}</li>)}</ul>
+    </div>
+  );
+}
+
 const COUNT_ROWS: [string, keyof ImportReport['counts']][] = [
   ['Accounts', 'accounts'], ['Category groups', 'categoryGroups'], [L.categories, 'categories'], ['Transactions', 'transactions'], ['Allocations', 'allocations'],
 ];
@@ -476,7 +492,7 @@ function ReportView({ report: r }: { report: ImportReport }) {
           ? <p className="okbox">{r.applied ? "Every account's balance here matches YNAB." : "Every account's balance here will match YNAB."}</p>
           : (
             <>
-              <p className="note">These accounts {r.applied ? 'differ' : 'will differ'} from YNAB, because of what was done here.</p>
+              <p className="note">These accounts {r.applied ? 'differ' : 'will differ'} from YNAB, for the reasons given.</p>
               <ul className="ilines">
                 {differing.map((x, i) => (
                   <li key={i}>

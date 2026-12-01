@@ -267,6 +267,8 @@ The owner currently uses YNAB and wants to bring the budget across.
 
 **Unverified:** the current YNAB API fields for targets were not checked. Read the API documentation before relying on them.
 
+**An account that does not add up is a warning, not a stop** (owner, 1 December 2026: "agreed, warn not stop"). The import used to stop when an account's transactions in YNAB did not add up to YNAB's balance for it. The owner's first real import was stopped three times on loan accounts (one open, one closed), each about a month's interest apart: YNAB's balance for a loan appears to include interest its transaction list does not (inferred from that data, not confirmed). The account now comes across as its transactions stand, with nothing invented to close the gap; the preview warns, with both figures, and the owner reconciles it afterwards. Closed accounts still come across and are closed only if their balance here is zero. An account with a balance and no transactions at all in the export still stops the import. `docs/SPEC.md` 4.11.
+
 ### 8.3 Bank file import
 
 CSV and OFX. Test against real export files from **ANZ** and **Great Southern Bank**, the household's banks. Ask the owner for sample files (with sensitive values altered) before writing parsers. Column mapping should be saved per account.

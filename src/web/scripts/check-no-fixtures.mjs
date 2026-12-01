@@ -6,12 +6,13 @@ import { join } from 'node:path';
 
 // Text that exists only in src/api/fixtures: invented payees (one from each fixture budget), the fixture storage keys,
 // a preview label, a fixture invite token, the second fixture budget's id, the import fixture's fake token and plan,
-// the invented payees' other names and unused payee, and the undo journal's stale-reconcile words.
+// the invented payees' other names and unused payee, the undo journal's stale-reconcile words, and the import fixture's
+// unbalanced token and invented loan.
 const MARKERS = ['has been reconciled again since, so this cannot be','Harvest Lane Grocer', 'fixtures-sign-in-case', 'fixtures-sign-in-setup', 'Fixed by the server', 'fixtures-viewer', 'fixture-invite-for-sam',
   'Kingfisher Craft Supplies', 'b-trial', 'fake-token-stop', 'Pinecone Lane household',
   'fake-token-busy', 'fake-token-clash', 'fake-token-unreadable', 'fake-token-too-large', 'fake-token-no-answer', 'fake-token-other-account',
   'HARVEST LANE GROCER 0417', 'Harvest Lane Gr Bayside', 'STHN MOBILE PTY', 'Driftwood Picture Framers', 'Bayside Rewards card',
-  'fx-acct-store-card', 'Harbour Store card'];
+  'fx-acct-store-card', 'Harbour Store card', 'fake-token-unbalanced', 'Bayview Home Loan'];
 const dist = new URL('../dist/', import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1');
 
 function files(dir) {

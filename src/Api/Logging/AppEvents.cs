@@ -88,16 +88,17 @@ public static partial class AppEvents
     [LoggerMessage(Level = LogLevel.Information, Message = "Budget deleted {BudgetId} {By}")]
     public static partial void BudgetDeleted(ILogger logger, Guid budgetId, Guid? by);
 
-    // Import. A stop or refusal is logged by its code only: the stop message names accounts and categories.
+    // Import. A stop or refusal is logged by its code only: the stop message names accounts and categories. Accounts whose
+    // source transactions do not add up to the source's balance are logged as a count, never by name or amount.
 
     [LoggerMessage(Level = LogLevel.Information, Message = "Import plans listed {Plans} {By}")]
     public static partial void ImportPlansListed(ILogger logger, int plans, Guid? by);
 
-    [LoggerMessage(Level = LogLevel.Information, Message = "Import previewed {Accounts} {Categories} {Creates} {Updates} {Deletes} {By}")]
-    public static partial void ImportPreviewed(ILogger logger, int accounts, int categories, int creates, int updates, int deletes, Guid? by);
+    [LoggerMessage(Level = LogLevel.Information, Message = "Import previewed {Accounts} {Categories} {Creates} {Updates} {Deletes} {Unbalanced} {By}")]
+    public static partial void ImportPreviewed(ILogger logger, int accounts, int categories, int creates, int updates, int deletes, int unbalanced, Guid? by);
 
-    [LoggerMessage(Level = LogLevel.Information, Message = "Import applied {Accounts} {Categories} {Creates} {Updates} {Deletes} {By}")]
-    public static partial void ImportApplied(ILogger logger, int accounts, int categories, int creates, int updates, int deletes, Guid? by);
+    [LoggerMessage(Level = LogLevel.Information, Message = "Import applied {Accounts} {Categories} {Creates} {Updates} {Deletes} {Unbalanced} {By}")]
+    public static partial void ImportApplied(ILogger logger, int accounts, int categories, int creates, int updates, int deletes, int unbalanced, Guid? by);
 
     [LoggerMessage(Level = LogLevel.Information, Message = "Import stopped {Code} {By}")]
     public static partial void ImportStopped(ILogger logger, string code, Guid? by);

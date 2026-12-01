@@ -140,9 +140,38 @@ describe('Import from YNAB', () => {
     fireEvent.click(await dialog().findByRole('radio', { name: new RegExp(FIXTURE_YNAB_PLAN_NAME) }));
     fireEvent.click(dialog().getByRole('button', { name: 'Preview' }));
     expect(await dialog().findByText('This budget in YNAB cannot be imported.')).toBeTruthy();
-    expect(dialog().getByText(/its transactions add up to/)).toBeTruthy();
+    expect(dialog().getByText(/the export holds none of its transactions/)).toBeTruthy();
     expect(dialog().queryByRole('button', { name: 'Apply import' })).toBeNull();
     expect(tokenField()).toBeNull();
+  });
+
+  it('shows accounts that do not add up in YNAB as a warning above Apply, which stays enabled, and again once applied', async () => {
+    open();
+    await toPreview(T.unbalanced);
+    const warning = dialog().getByRole('group', { name: 'Accounts that do not add up in YNAB' });
+    expect(warning.className).toBe('warnbox');
+    const lines = within(warning).getAllByRole('listitem').map((li) => li.textContent);
+    expect(lines).toEqual([
+      "Bayview Home Loan's transactions add up to -$412,380.55, but YNAB shows -$413,291.20: $910.65 apart. It will be brought across as its transactions stand, so its balance here will be -$412,380.55. Reconcile it after the import to correct the difference.",
+      "Old Ute Loan's transactions add up to $0.00, but YNAB shows -$84.10: $84.10 apart. It will be brought across as its transactions stand, at $0.00, and closed; nothing needs correcting.",
+    ]);
+    // Above the Apply button, and the Apply button is not held back by it.
+    expect(warning.compareDocumentPosition(applyButton()) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(applyButton()).toHaveProperty('disabled', false);
+
+    fireEvent.click(applyButton());
+    expect(await dialog().findByText(`Imported from ${FIXTURE_YNAB_PLAN_NAME} in YNAB.`)).toBeTruthy();
+    // The result speaks of what was done.
+    expect(within(dialog().getByRole('group', { name: 'Accounts that do not add up in YNAB' })).getAllByRole('listitem').map((li) => li.textContent)).toEqual([
+      "Bayview Home Loan's transactions add up to -$412,380.55, but YNAB shows -$413,291.20: $910.65 apart. It was brought across as its transactions stand, so its balance here is -$412,380.55. Reconcile it to correct the difference.",
+      "Old Ute Loan's transactions add up to $0.00, but YNAB shows -$84.10: $84.10 apart. It was brought across as its transactions stand, at $0.00, and closed; nothing needs correcting.",
+    ]);
+  });
+
+  it('shows no such warning when every account adds up', async () => {
+    open();
+    await toPreview(T.first);
+    expect(dialog().queryByRole('group', { name: 'Accounts that do not add up in YNAB' })).toBeNull();
   });
 
   // [what, status, detail, code, whether the token stays for a retry]
