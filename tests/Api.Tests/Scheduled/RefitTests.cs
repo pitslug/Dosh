@@ -107,18 +107,19 @@ public class RefitTests
     }
 
     [Fact]
-    public async Task A_payment_whose_occurrence_moved_before_the_new_start_date_is_matched_again()
+    public async Task A_payment_whose_old_occurrence_is_now_before_a_typed_start_stays_as_history()
     {
         var (app, cash, phone, bill) = await MonthlyAsync("2026-12-01", "2026-10-14");
         using var _ = app;
         var late = await app.Payment(cash, phone, "2026-11-25", 8000);
         Assert.Equal("2026-11-14", await app.LinkOf(cash, late));
 
-        // Due on the 30th from 20 November: 14 November is no occurrence, and the nearest one (30 October) is before
-        // the start, so the payment is matched again, to 30 November, five days early.
+        // Due on the 30th from 20 November, a start the owner typed: 14 November was a real occurrence and is now before
+        // the start, so the payment stays as history and is never re-used for 30 November.
         await app.Api.Ok(app.Api.Patch($"/api/scheduled-items/{bill}", new { startDate = "2026-11-20", schedule = OccurrenceKit.MonthlyOn(30) }));
 
-        Assert.Equal("2026-11-30", await app.LinkOf(cash, late));
+        Assert.Equal("2026-11-14", await app.LinkOf(cash, late));
+        Assert.Equal("2026-11-30", (await app.Item(bill)).Str("nextDue"));
     }
 
     [Fact]
@@ -331,7 +332,7 @@ public class RefitTests
         DateOnly? linked = null;
         await app.WithDbAsync(async db =>
         {
-            var matcher = new OccurrenceMatcher(db, new FixedClock(new DateOnly(2026, 12, 1)));
+            var matcher = new OccurrenceMatcher(db);
             // Any match loads the matcher's cache of items as they are stored: due on the 14th.
             await matcher.MatchAsync(await db.Set<Transaction>().SingleAsync(t => t.Id == other));
             var item = await db.Set<ScheduledItem>().SingleAsync(i => i.Id == bill);
