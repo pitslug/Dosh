@@ -299,20 +299,21 @@ th { z-index: 3; }
 .acct-list { padding: 12px 8px; }
 .grp { display: flex; justify-content: space-between; align-items: center; width: 100%; border: 0; background: none; padding: 9px 8px 4px; font-size: 12.5px; color: var(--muted); font-weight: 600; }
 .grp b { font-weight: 600; color: var(--ink); } .grp b.neg { color: var(--over); }
-.acct-list .acct { display: flex; align-items: center; gap: 4px; padding: 5px 8px 5px 20px; border-radius: 6px; font-size: 14px; }
+.acct-list .acct { position: relative; display: flex; align-items: center; gap: 4px; padding: 5px 8px 5px 20px; border-radius: 6px; font-size: 14px; }
 .acct-list .acct a { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-decoration: none; }
 .acct-list .acct:hover, .acct-list .acct.on { background: var(--paper); }
 .acct-list .acct b { font-weight: 500; white-space: nowrap; }
 .pen { border: 0; background: none; padding: 2px; color: var(--muted); opacity: 0; border-radius: 4px; display: inline-flex; }
 .acct:hover .pen, .pen:focus-visible { opacity: 1; } .pen:hover { color: var(--ink); background: #fff; }
-.att { display: inline-block; flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--short); vertical-align: middle; }
-/* The dot sits inside the account's link, right after the name, so the link still fills the row's flexible part.
-   The name is its own box so a long one is cut short before the dot is. */
+.att { display: inline-block; flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--now); vertical-align: middle; }
+/* The dot is teal (the Now colour) and sits inside the account's link, before the name, so the link still fills the
+   row's flexible part. The name is its own box so a long one keeps its ellipsis. */
 .grp .att { margin-left: 6px; }
 .acct-list .acct a { display: flex; align-items: center; gap: 6px; }
 .acct-list .acct .nm { display: block; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-/* A row's dot: kept out of `.acct span`'s column layout, so the name beside it keeps its ellipsis. */
-.acct-list .acct .att { display: inline-block; }
+/* A row's dot sits in the row's left gutter, placed against the row and not the link, so every account name stays
+   in line whether or not it has one. */
+.acct-list .acct .att { display: inline-block; position: absolute; left: 8px; top: 50%; margin-top: -3.5px; }
 .addacct { width: calc(100% - 16px); margin: 12px 8px 2px; padding: 6px 10px; }
 @media (hover: none) { .pen { opacity: 1; } }
 

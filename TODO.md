@@ -71,3 +71,7 @@ Open items found during the build that were not fixed in the slice that found th
 - Show the running version at the bottom of the side panel. The build already carries its version for the start-up log line.
 - An in-app "update available" notice for admins. Build just before the image goes public: a private image cannot be checked without a stored token. No update button inside the app: replacing its own container would need Docker access.
 - A bulk action still runs payee memory one row at a time; setting a category on thousands of rows is slow. `src/Api/Transactions/TransactionWriter.cs`.
+
+## Ideas from the owner (1 December 2026)
+- **Hidden categories, kept out of the way.** For something no longer needed (a cancelled subscription) that cannot be deleted because transactions use it. A category can already be hidden in Budget settings and keeps its transactions; what is wanted is a "Hidden" group that collects them and sits at the bottom of the budget page, collapsed by default, so they can be found and brought back. Decide what a hidden category with money still in it shows, and whether hiding is offered from the budget page itself. Needs a mock-up.
+- A need due on the 1st of a month is asked for only in that same month (its cycle begins the month after the previous date), so the money has to be assigned on the first day. Decide whether a need due in the first days of a month should be asked for in the month before. **owner**

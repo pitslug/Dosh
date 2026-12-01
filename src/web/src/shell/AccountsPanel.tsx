@@ -51,8 +51,8 @@ export function AccountsPanel({ activeId, top, onAdd, onEdit }: {
               return (
                 <div key={a.id} className={'acct' + (a.id === activeId ? ' on' : '')}>
                   <Link to={accountPath(a.budgetId, a.id)} aria-current={a.id === activeId ? 'page' : undefined} aria-describedby={waits ? note : undefined}>
-                    <span className="nm">{a.name}</span>
                     {waits && <AttentionDot label={attentionText(a.attentionCount)} />}
+                    <span className="nm">{a.name}</span>
                   </Link>
                   {waits && <Described id={note} text={attentionText(a.attentionCount)} />}
                   <button type="button" className="pen" aria-label={`Edit ${a.name}`} onClick={() => onEdit(a.id)}><PencilIcon /></button>
