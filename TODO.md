@@ -26,7 +26,6 @@ Open items found during the build that were not fixed in the slice that found th
 - No database unique index on (scheduled item, occurrence date), so two concurrent requests could both settle one occurrence. `src/Api/Scheduled`.
 - An empty budget reports "Funded ahead 104 weeks" (the cap); show a dash when no category has a need. `src/web`, `src/Engine/Needs/FundedAhead.cs`.
 - No endpoint deletes a category group, and none lists transactions needing a category across accounts (the client reads every register). `src/Api/Categories`, `src/Api/Transactions`.
-- `docs/SPEC.md` 4.3 table predates the built shapes for settings, groups, categories and `need`; 4.8 and 4.9 are correct. Tidy the table.
 - Switching a category between a plain need and a bill is two calls from the client; if the second fails the first has already removed the old one. Add one server call that replaces a category's need atomically. `src/web/src/pages/budget/NeedDialog.tsx:58`, `src/Api/Categories`.
 - Balancing rows on card and loan accounts created before `IsBalancing` existed are not marked, and uncategorised cleared rows from before the category rule can still be reconciled. Backfill by memo and account kind. `src/Api/Accounts/Reconciler.cs`.
 - Paid-through is the latest settled occurrence, so once a later occurrence is paid an earlier unpaid one is forgotten. Track settled occurrences individually. `src/Api/Scheduled/Settlements.cs`.

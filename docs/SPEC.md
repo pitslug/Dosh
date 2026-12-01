@@ -568,16 +568,30 @@ Written first and watched failing. Races are interleaved by hand, through `TestH
 
 ### 4.3 Categories, needs and scheduled items
 
+As built (`src/Api/Categories`, `src/Api/Scheduled`); 4.8 and 4.9 hold the rules behind these shapes. Every path is under `/api/budgets/{budgetId}` (4.10). Enum values are camelCase strings.
+
 | Method and path | Body | Returns |
 |---|---|---|
-| GET `/categories` | | `[{ id, name, sortOrder, categories: [{ id, name, kind, sortOrder, isHidden, need, items: [same shape, no further nesting] }] }]` where `need` is `{ kind: weekly \| monthly, amountCents }`, `{ kind: bill, scheduledItemId }` or null |
-| POST `/category-groups`, PATCH `/category-groups/{id}` | `{ name, sortOrder? }` | the group |
-| POST `/categories`, PATCH `/categories/{id}`, DELETE `/categories/{id}` | `{ groupId, parentId?, name, sortOrder? }` | the category; delete only when it has no transactions or allocations |
-| PUT `/categories/{id}/need` | `{ kind, amountCents }` or `null` | 204 |
-| GET `/scheduled-items` | | `[{ id, kind, name, amountCents, categoryId, accountId, startDate, schedule, isActive, nextDue }]` |
-| POST `/scheduled-items`, PATCH and DELETE `/scheduled-items/{id}` | the same fields without `nextDue` | the item |
+| GET `/categories` | | `[{ id, name, sortOrder, categories: [C] }]`, groups and categories ordered by `sortOrder`, then name; hidden categories included |
+| POST `/category-groups` | `{ name, sortOrder? }` (`sortOrder` defaults to after the last group) | `{ id, name, sortOrder }` |
+| PATCH `/category-groups/{id}` | `{ name?, sortOrder? }` | `{ id, name, sortOrder }` |
+| POST `/categories` | `{ groupId, parentId?, name, sortOrder? }` | the category as V; it is created `normal` |
+| PATCH `/categories/{id}` | any of `{ name, sortOrder, isHidden, priority, groupId, parentId }`; `parentId: null` makes a line item top level | V |
+| DELETE `/categories/{id}` | | 204; 409 while it is an account's payment category, holds line items, or has transactions, allocations or a bill |
+| PUT `/categories/{id}/need` | `{ kind: weekly \| monthly, amountCents, mode? }`, or an empty or `null` body to remove the need | 204; a bill is set through scheduled items, never here |
+| GET `/categories/{id}/transactions?limit=` | | see 4.9 |
+| GET `/scheduled-items` | | `[S]` |
+| POST `/scheduled-items` | `{ kind, name, amountCents, categoryId?, accountId?, startDate, schedule, isActive? }` (`isActive` defaults to true) | S |
+| PATCH `/scheduled-items/{id}` | any of the POST fields; `categoryId` and `accountId` may be `null` | S |
+| DELETE `/scheduled-items/{id}` | | 204 |
+| POST `/scheduled-items/preview` | `{ startDate, schedule, count? }` | `{ dates }` (4.9) |
 
-`schedule` is `{ pattern, anchor, everyN, dayOfMonth, secondDayOfMonth, nth, weekday, offsetDays, weekendRule }` with unused fields null.
+- **C**, a category in the tree: `{ id, budgetId, name, kind, sortOrder, isHidden, priority, need, items: [C] }`. A line item has the same shape with `items` empty; there is no further nesting.
+- **V**, a category on its own: `{ id, budgetId, groupId, parentId, name, kind, sortOrder, isHidden, priority, need }`.
+- `kind` is `normal`, `cardPayment` or `loanPayment`; `priority` is `critical`, `important` or `flexible`.
+- `need` is `{ kind, amountCents, mode, scheduledItemId }` or null. For a weekly or monthly need, `mode` is `topUp` or `setAside` and `scheduledItemId` is null; for a bill, `kind` is `bill`, `amountCents` is each occurrence's amount, `mode` is null and `scheduledItemId` names the bill (4.9).
+- **S**, a scheduled item: `{ id, budgetId, kind, name, amountCents, categoryId, accountId, startDate, schedule, isActive, nextDue }`. `kind` is `bill` or `pay`.
+- `schedule` is `{ pattern, anchor, everyN, dayOfMonth, secondDayOfMonth, nth, weekday, offsetDays, weekendRule }` with the fields its pattern does not use null; values are in 4.9. `weekday` is a day name (`monday` to `sunday`).
 
 ### 4.4 Transactions
 
