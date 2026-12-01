@@ -1,5 +1,7 @@
-/* Invented transactions for the Everyday account. amount in cents, negative = money out. state: u uncleared, c cleared, r reconciled. */
-const OPENING = 124935;
+/* Invented transactions for the Everyday account. amount in cents, negative = money out. state: u uncleared, c cleared, r reconciled.
+   The rows at the end give two payees a history of two or three categories each (the Category list's Suggested section),
+   and one row a hidden category (Daycare). OPENING carries their amounts, so every balance is as it was. */
+const OPENING = 199880;
 const TXNS = [
   { d: '2026-11-27', payee: 'Harvest Lane Grocer', cat: 'Groceries', amt: -18420, state: 'r' },
   { d: '2026-11-30', payee: 'Transfer to Bills account', cat: 'Transfer', amt: -60000, state: 'r', transfer: true },
@@ -15,4 +17,10 @@ const TXNS = [
   { d: '2026-12-09', payee: 'Harvest Lane Grocer', cat: '', amt: -16730, state: 'u', fresh: true },
   { d: '2026-12-10', payee: 'EFTPOS 4471 Bayside News', cat: '', amt: -1250, state: 'u', fresh: true },
   { d: '2026-12-10', payee: 'Evergas', cat: 'Gas', amt: -17130, state: 'u', fresh: true, memo: 'Quarterly bill to 30 November, invented account 0000 0000, supply and usage charges' },
+  { d: '2026-11-13', payee: 'Harvest Lane Grocer', cat: 'Christmas and gifts', amt: -4680, state: 'r', memo: 'Advent calendars' },
+  { d: '2026-11-14', payee: 'Coastal Variety Store', cat: 'Household', amt: -3215, state: 'r' },
+  { d: '2026-11-20', payee: 'Harvest Lane Grocer', cat: 'Groceries', amt: -15960, state: 'r' },
+  { d: '2026-11-21', payee: 'Coastal Variety Store', cat: 'Christmas and gifts', amt: -6400, state: 'r' },
+  { d: '2026-11-28', payee: 'Coastal Variety Store', cat: 'Household', amt: -2190, state: 'r' },
+  { d: '2026-12-01', payee: 'Little Steps Early Learning', cat: 'Daycare', amt: -42500, state: 'c' },
 ];
