@@ -1,0 +1,191 @@
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
+import { createPortal } from 'react-dom';
+import type { BudgetCategory, BudgetMonth } from '../../api/types';
+import { canAllocate } from '../../budget/logic';
+import { monthName } from '../../dates';
+import { centsToEntry, formatMoney, parseAmountEntry } from '../../money';
+import { UNALLOCATED_SIDE, type MoveSide, type Mover } from './useMove';
+
+/** The words a figure's button is named by: what clicking it does, and the figure. */
+function moveFigureName(c: BudgetCategory): string {
+  const a = c.figures.availableCents;
+  return a < 0 ? `Cover ${c.name}, overspent by ${formatMoney(-a)}` : `Move money out of ${c.name}, ${formatMoney(a)} available`;
+}
+
+/**
+ * A category's Available figure. For a category money can be allocated to, while the month on screen can be written
+ * to, it is a button that opens the move box; drawn exactly as the plain figure, so no column or row changes size.
+ */
+export function MoveFigure({ category: c, mover, className, children }: { category: BudgetCategory; mover: Mover; className?: string; children: React.ReactNode }) {
+  if (!canAllocate(c) || !mover.target) return <span className={className}>{children}</span>;
+  const open = mover.open?.category.id === c.id;
+  return (
+    <button type="button" className={className} aria-label={moveFigureName(c)} aria-haspopup="dialog" aria-expanded={open}
+      onClick={(e) => { e.stopPropagation(); mover.toggle(c, e.currentTarget); }}>
+      {children}
+    </button>
+  );
+}
+
+interface Choice extends MoveSide { key: string; availableCents: number; item: boolean }
+type Line = { kind: 'head'; key: string; name: string; item: boolean } | { kind: 'choice'; choice: Choice };
+
+/** Unallocated, then each group's categories under its heading, line items under their category. Never `self`. */
+function linesOf(data: BudgetMonth, selfId: string): Line[] {
+  const lines: Line[] = [{ kind: 'choice', choice: { ...UNALLOCATED_SIDE, key: 'unallocated', availableCents: data.unallocatedCents, item: false } }];
+  for (const g of data.groups) {
+    if (!g.categories.length) continue;
+    lines.push({ kind: 'head', key: 'g-' + g.id, name: g.name, item: false });
+    for (const c of g.categories) {
+      if (c.items.length) {
+        lines.push({ kind: 'head', key: 'p-' + c.id, name: c.name, item: true });
+        for (const i of c.items) if (i.id !== selfId) lines.push({ kind: 'choice', choice: { id: i.id, name: i.name, key: i.id, availableCents: i.figures.availableCents, item: true } });
+      } else if (c.id !== selfId) lines.push({ kind: 'choice', choice: { id: c.id, name: c.name, key: c.id, availableCents: c.figures.availableCents, item: false } });
+    }
+  }
+  return lines;
+}
+
+/** The lines whose choice matches the filter, with the group and category headings above each match. */
+function filtered(lines: Line[], text: string): Line[] {
+  const q = text.trim().toLocaleLowerCase();
+  if (!q) return lines;
+  const out: Line[] = [];
+  let group: Line | null = null, parent: Line | null = null;
+  for (const line of lines) {
+    if (line.kind === 'head') {
+      if (line.item) parent = line; else { group = line; parent = null; }
+      continue;
+    }
+    if (!line.choice.item) parent = null;
+    if (!line.choice.name.toLocaleLowerCase().includes(q)) continue;
+    for (const head of [group, parent]) if (head && !out.includes(head)) out.push(head);
+    out.push(line);
+  }
+  return out;
+}
+
+const FOCUSABLE = 'input, button:not(:disabled), [tabindex="0"]';
+
+/**
+ * The move box (SPEC 4.6, "Move"): opened from a category's Available figure. Positive or zero: Move, the whole
+ * Available, To. Overspent: Cover, the overspend, From. One request; a refusal shows the server's words here.
+ */
+export function MoveBox({ data, mover }: { data: BudgetMonth; mover: Mover }) {
+  const { open } = mover;
+  if (!open || !mover.target) return null;
+  // Keyed by category, so another figure starts a fresh box.
+  return <Box key={open.category.id} data={data} mover={mover} category={open.category} anchor={open.anchor} />;
+}
+
+function Box({ data, mover, category: c, anchor }: { data: BudgetMonth; mover: Mover; category: BudgetCategory; anchor: HTMLElement }) {
+  const cover = c.figures.availableCents < 0;
+  const prefill = Math.abs(c.figures.availableCents);
+  const title = cover ? 'Cover' : 'Move';
+  const id = useId();
+  const box = useRef<HTMLDivElement>(null);
+  const amountRef = useRef<HTMLInputElement>(null);
+  const chooserRef = useRef<HTMLInputElement>(null);
+  const [amount, setAmount] = useState(centsToEntry(prefill));
+  const [query, setQuery] = useState('');
+  const [active, setActive] = useState(0);
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  const all = useMemo(() => linesOf(data, c.id), [data, c.id]);
+  const lines = useMemo(() => filtered(all, query), [all, query]);
+  const choices = lines.flatMap((l) => (l.kind === 'choice' ? [l.choice] : []));
+  const chosen = choices[Math.min(active, choices.length - 1)];
+
+  // Below the figure, its right edge at the figure's, kept on screen; above it when there is no room below. Placed
+  // before it is shown, then the amount takes focus: a box still hidden cannot be focused.
+  useLayoutEffect(() => {
+    const el = box.current;
+    if (!el) return;
+    const r = anchor.getBoundingClientRect(), b = el.getBoundingClientRect();
+    // Above, it hangs from its bottom edge, so a shorter list after filtering stays against the figure.
+    const below = r.bottom + 6;
+    if (below + b.height > window.innerHeight && r.top - 6 - b.height > 0) el.style.bottom = `${window.innerHeight - r.top + 6}px`;
+    else el.style.top = `${below}px`;
+    el.style.left = `${Math.max(8, Math.min(r.right - b.width, window.innerWidth - b.width - 8))}px`;
+    el.style.visibility = 'visible';
+    amountRef.current?.focus();
+    amountRef.current?.select();
+  }, [anchor]);
+
+  // A click anywhere else closes the box; focus stays where that click put it.
+  useEffect(() => {
+    const down = (e: MouseEvent) => {
+      const t = e.target as Node;
+      if (box.current?.contains(t) || anchor.contains(t)) return;
+      mover.close(true);
+    };
+    document.addEventListener('mousedown', down);
+    return () => document.removeEventListener('mousedown', down);
+  }, [anchor, mover]);
+
+  async function submit(choice: Choice | undefined) {
+    if (busy) return;
+    const cents = parseAmountEntry(amount, prefill);
+    if (cents === null || cents <= 0) return setError('Enter an amount more than zero.');
+    if (!choice) return setError(`Choose where the money ${cover ? 'comes from' : 'goes'}.`);
+    const self = { id: c.id, name: c.name };
+    setBusy(true);
+    const refused = cover ? await mover.send(choice, self, cents) : await mover.send(self, choice, cents);
+    // On success the box is gone; on a refusal it stays with the server's words.
+    if (refused !== null) { setBusy(false); setError(refused); }
+  }
+
+  function onKeyDown(e: KeyboardEvent<HTMLDivElement>) {
+    e.stopPropagation();
+    if (e.key === 'Escape') { e.preventDefault(); mover.close(); return; }
+    if (e.key !== 'Tab') return;
+    const stops = Array.from(box.current?.querySelectorAll<HTMLElement>(FOCUSABLE) ?? []);
+    const first = stops[0], last = stops[stops.length - 1];
+    if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last?.focus(); }
+    else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first?.focus(); }
+  }
+
+  function onChooserKey(e: KeyboardEvent<HTMLInputElement>) {
+    if (e.key === 'ArrowDown') { e.preventDefault(); setActive((i) => Math.min(i + 1, choices.length - 1)); }
+    else if (e.key === 'ArrowUp') { e.preventDefault(); setActive((i) => Math.max(i - 1, 0)); }
+    else if (e.key === 'Enter') { e.preventDefault(); void submit(chosen); }
+  }
+
+  const optionId = (choice: Choice) => `${id}-o-${choice.key}`;
+  const side = cover ? 'From' : 'To';
+  return createPortal(
+    <div ref={box} className="move-box" role="dialog" aria-modal="true" aria-labelledby={`${id}-t`} onKeyDown={onKeyDown}
+      style={{ visibility: 'hidden' }}>
+      <h2 id={`${id}-t`}>{title}</h2>
+      <p className="sub">{c.name}, {monthName(data.month)}</p>
+      <label htmlFor={`${id}-a`}>Amount</label>
+      <input id={`${id}-a`} ref={amountRef} className="move-amt" inputMode="decimal" value={amount}
+        onChange={(e) => { setAmount(e.target.value); setError(null); }}
+        onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); chooserRef.current?.focus(); } }} />
+      <label htmlFor={`${id}-c`}>{side}</label>
+      <input id={`${id}-c`} ref={chooserRef} role="combobox" aria-expanded="true" aria-controls={`${id}-l`} aria-autocomplete="list"
+        aria-activedescendant={chosen ? optionId(chosen) : undefined} placeholder="Type to find a category" value={query}
+        onChange={(e) => { setQuery(e.target.value); setActive(0); setError(null); }} onKeyDown={onChooserKey} />
+      <ul id={`${id}-l`} className="move-list" role="listbox" aria-label={side}>
+        {lines.map((line) => line.kind === 'head'
+          ? <li key={line.key} role="presentation" className={line.item ? 'mhead parent' : 'mhead'}>{line.name}</li>
+          : (
+            <li key={line.choice.key} id={optionId(line.choice)} role="option" data-name={line.choice.name}
+              aria-selected={line.choice === chosen} className={line.choice.item ? 'item' : undefined}
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={() => { setActive(choices.indexOf(line.choice)); chooserRef.current?.focus(); }}>
+              <span>{line.choice.name}</span><span className={line.choice.availableCents < 0 ? 'neg' : undefined}>{formatMoney(line.choice.availableCents)}</span>
+            </li>
+          ))}
+        {!choices.length && <li role="presentation" className="mhead">Nothing matches.</li>}
+      </ul>
+      {error && <p className="move-err" role="alert">{error}</p>}
+      <div className="btnrow">
+        <button type="button" className="btn" disabled={busy} onClick={() => void submit(chosen)}>{title}</button>
+        <button type="button" className="btn ghost" onClick={() => mover.close()}>Cancel</button>
+      </div>
+    </div>,
+    document.body,
+  );
+}

@@ -1450,6 +1450,28 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
         }
         return { ...budget(month, scale, mode), undoStepId };
       }),
+      moveMoney: (month, body, scale = 'month', mode = 'now') => requireSignIn(() => {
+        // Like the server: the same checks in the same order and words; never refused for want of money.
+        const amount = body.amountCents;
+        if (!(amount > 0)) throw new ApiError(400, 'amountCents must be more than zero.');
+        if (body.fromCategoryId === null && body.toCategoryId === null) throw new ApiError(400, 'Choose a category to move money from or to.');
+        if (body.fromCategoryId === body.toCategoryId) throw new ApiError(400, 'Money cannot be moved from a category to itself.');
+        const sides = [[body.fromCategoryId, -amount], [body.toCategoryId, amount]] as const;
+        const leaves = sides.flatMap(([id, change]) => {
+          if (id === null) return [];
+          const leaf = leafById(id);
+          if (leaf) return [{ leaf, change }];
+          const found = findCat(id);
+          throw found ? new ApiError(409, `${found.c.name} holds line items. Allocate to its line items instead.`) : new ApiError(404, `There is no category with id ${id}.`);
+        });
+        let undoStepId: string | null = null;
+        // The invented server keeps one month of allocations, as for a typed allocation.
+        if (month === FIXTURE_MONTH) {
+          undoStepId = recordAllocation(month, leaves.map(({ leaf, change }) => ({ id: leaf.id, before: leaf.allocated, after: leaf.allocated + change })));
+          for (const { leaf, change } of leaves) { leaf.allocated += change; leaf.available += change; unallocated -= change; }
+        }
+        return { ...budget(month, scale, mode), undoStepId };
+      }),
       fundUnderfunded: (month, categoryIds, scale = 'month', mode = 'now') => requireSignIn(() => {
         let left = Math.max(0, unallocated), moved = 0;
         const funded: { categoryId: string; amountCents: number }[] = [];

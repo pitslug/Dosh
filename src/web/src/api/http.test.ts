@@ -114,6 +114,15 @@ describe('http api client', () => {
     expect(onUnauthorised).not.toHaveBeenCalled();
   });
 
+  it('posts a move to the month named, with both sides and the amount, and the page\'s scale and mode', async () => {
+    const f = fakeFetch(200, {});
+    const api = createHttpApi({ fetch: f }).forBudget('b1');
+    await api.moveMoney('2026-11', { fromCategoryId: null, toCategoryId: 'c2', amountCents: 9547 }, 'week', 'plan');
+    expect(f.mock.calls[0]?.[0]).toBe('/api/budgets/b1/budget/2026-11/moves?scale=week&mode=plan');
+    expect(f.mock.calls[0]?.[1]?.method).toBe('POST');
+    expect(f.mock.calls[0]?.[1]?.body).toBe(JSON.stringify({ fromCategoryId: null, toCategoryId: 'c2', amountCents: 9547 }));
+  });
+
   it('passes scale and mode when allocating and funding, so the returned month matches the page', async () => {
     const f = fakeFetch(200, {});
     const api = createHttpApi({ fetch: f }).forBudget('b1');

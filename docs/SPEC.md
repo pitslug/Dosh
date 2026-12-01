@@ -654,6 +654,7 @@ F is `{ neededCents, planCents, allocatedCents, activityCents, availableCents, u
 | Method and path | Body | Returns |
 |---|---|---|
 | PUT `/budget/{month}/categories/{id}` | `{ allocatedCents }` | the month, as GET |
+| POST `/budget/{month}/moves` | `{ fromCategoryId, toCategoryId, amountCents }` | the month, as GET, with `undoStepId` |
 | POST `/budget/{month}/fund-underfunded` | `{ categoryIds? }` | `{ allocatedCents, funded: [{ categoryId, amountCents }], month }` |
 | GET `/budget/{month}/runway?scale=` | | `{ periods: [{ start, end, label, payCents, pays: [{ scheduledItemId, name, amountCents }] }], rows: [{ categoryId, isParent, cells: [{ neededCents, funded, hasBill }] }], fundedUntil }` |
 
@@ -664,6 +665,20 @@ Allocating in a month also comes off today's Unallocated, so fund underfunded ha
 Fund underfunded takes leaf categories by priority, critical first, and within a priority in display order, allocating each one's `underfundedCents` until Unallocated reaches zero; the last one funded may be partial. It never takes Unallocated below zero. The response adds `leftShort: [{ categoryId, amountCents }]` for anything it could not fund in full.
 
 **A hand allocation is never refused for want of money** (owner, 1 December 2026, replacing the 30 November rule that refused one taking Unallocated below zero). `PUT /budget/{month}/categories/{id}` saves any amount that passes the input and bounds checks, an increase included, even when Unallocated is already negative. Unallocated may go below zero, and that figure, shown in the overspent colour at the top of the budget page, is the warning: there is no other refusal, message or response field. Money allocated to a later month still comes off the earlier month's Unallocated until that later month has income of its own. Fund underfunded is the exception: it still never takes Unallocated below zero (above).
+
+**Move** (owner, 2 December 2026: "When I click on a number I want a move box to show up. I also want to be able to move in prior months."). `POST /budget/{month}/moves` with `{ fromCategoryId, toCategoryId, amountCents }`, `scale` and `mode` as on the PUT. In the month named, any month past months included, the `from` category's allocation goes down by `amountCents` and the `to` category's goes up by it. A null side is Unallocated and changes nothing but the other allocation: "to Unallocated" is a plain decrease, "from Unallocated" a plain increase. It is exactly two (or one) ordinary allocation changes, made in one `SaveChanges` inside `BudgetService`'s serialisable transaction and recorded as one undo step (4.14); it has its own endpoint only because two PUTs could be half done. A clash is the PUT's 409. Like the PUT, it is never refused for want of money: an allocation may go below zero and Unallocated may too; a hidden category and a payment category may be either side (the PUT refuses neither). An allocation that becomes zero has its row removed, as on the PUT. Refusals, all before anything is saved:
+
+| Status | When | Words |
+|---|---|---|
+| 400 | `amountCents` missing, zero or negative | "amountCents must be more than zero." |
+| 400 | `amountCents` above 1,000,000,000,000 (the importer's bound) | "amountCents is beyond the largest amount the app can hold." |
+| 400 | both sides null | "Choose a category to move money from or to." |
+| 400 | the same category on both sides | "Money cannot be moved from a category to itself." |
+| 400 | a month outside 1900-01 to 2999-12, or not written yyyy-MM | as GET |
+| 404 | an unknown category, or one in another budget, on either side | "There is no category with id {id}." |
+| 409 | a category holding line items on either side | "{name} holds line items. Allocate to its line items instead." |
+
+None carries a `code`. The web client's move box is in section 5.
 
 ### 4.7 Settings
 
@@ -804,7 +819,7 @@ Owner, 30 November 2026: an instance can hold several budgets (an imported one, 
 **Tests required (API).** Each of these is a named test.
 
 - Isolation sweep, driven by a table of cases keyed by method and route. The test enumerates the budget-data endpoints from the endpoint data source and fails if any has no case. For a route with an id in its path, the case sends another budget's id and an unknown id and compares status and body with `traceId` and the id itself removed. For a list route, the case checks the other budget's rows are absent. For a route with neither, the case says so explicitly.
-- A request body naming another budget's row is refused the same way as an unknown id, on create and on edit, for every such field: `accountId`, `categoryId`, `payeeId`, `transferAccountId`, `loan.offsetAccountId`, `groupId`, `parentId`, split-line `categoryId`, bulk `ids` and `categoryId`, fund-underfunded `categoryIds`, and a scheduled item's `categoryId`. (`scheduledItemId` on a transaction and a scheduled item's `accountId` are gone, 4.15.)
+- A request body naming another budget's row is refused the same way as an unknown id, on create and on edit, for every such field: `accountId`, `categoryId`, `payeeId`, `transferAccountId`, `loan.offsetAccountId`, `groupId`, `parentId`, split-line `categoryId`, bulk `ids` and `categoryId`, fund-underfunded `categoryIds`, a move's `fromCategoryId` and `toCategoryId`, and a scheduled item's `categoryId`. (`scheduledItemId` on a transaction and a scheduled item's `accountId` are gone, 4.15.)
 - Two budgets with the same accounts and transactions give the same budget month figures as one alone; adding a transaction to one changes nothing in the other, including Unallocated, balances, payees, payee suggestions, needs by a date and pays.
 - The same payee name, category name and `importId` can exist in two budgets.
 - A member with no row gets 404 on every budget route and an empty `GET /budgets`; with a row, 200; after the row is removed, 404 on the next request. An admin gets 200 with no row. The 404 body for "no access", "no such budget" and a malformed id are equal, on a route whose handler takes other ids too, with a body that would bind.
@@ -1137,7 +1152,7 @@ Brief 5.2 and 5.1, with the owner's decisions of 1 December 2026: undo is for re
 **Recording.** These call `UndoJournal.RecordAsync(kind)` immediately before their one `SaveChanges`, so the step lands with the change or not at all:
 
 - Register: `TransactionWriter.CreateAsync`, `UpdateAsync`, `DeleteAsync` and `BulkAsync`, and `Reconciler.ReconcileAsync`.
-- Allocation: `BudgetService`'s two writes, `PUT /budget/{month}/categories/{id}` and `POST /budget/{month}/fund-underfunded`.
+- Allocation: `BudgetService`'s three writes, `PUT /budget/{month}/categories/{id}`, `POST /budget/{month}/moves` (one step holding both allocations it changed, or the one when a side is Unallocated) and `POST /budget/{month}/fund-underfunded`.
 
 `RecordAsync` runs `DetectChanges` and reads the change tracker. For a register step it takes the added, changed and deleted `Transaction`, `ImportTombstone` and `Reconciliation` entries (original values before, current values after), widens them to whole transactions as above, and ignores added `Payee` and `PayeeName` rows, a payee's `LastCategoryId`, and an account's `ReconcileRevision`. For an allocation step it takes `Allocation` entries only. Any other budget-data entity changed in that save is a programming error and it throws; the existing test suites exercise that guard on every write. A save that changes nothing of the step's kind records no step. A change whose step would hold more than 2,000 rows, counted after widening to whole transactions, records no step: the write still happens and its `undoStepId` is null.
 
@@ -1156,6 +1171,7 @@ Not recorded, so not undoable: ingest, an import, a payee rename, merge or delet
 | POST `/transactions/bulk` | the result gains `undoStepId`, null when `changed` is 0 |
 | POST `/accounts/{id}/reconcile` | the result gains `undoStepId`, null when nothing was reconciled |
 | PUT `/budget/{month}/categories/{id}` | the month gains `undoStepId`, null when the amount did not change; always null on GET |
+| POST `/budget/{month}/moves` | the month gains `undoStepId` |
 | POST `/budget/{month}/fund-underfunded` | the result gains `undoStepId`, null when nothing was allocated |
 
 **Endpoints.** Under `/api/budgets/{budgetId}`, for any member of the budget; neither takes a body.
@@ -1229,10 +1245,10 @@ Not put back, since neither changes a balance or a budget figure: a payee's sugg
 - Another person's step, an unknown id, a pruned step, a step of another format and a malformed id answer the same 404 body. The isolation sweep has a case for each route.
 - Races: an edit interleaved before the undo's save gives 409 and nothing changes; two undos of one step leave it undone once; a re-added row's revision is above its last.
 - Keeping: beyond 20 and older than 24 hours are removed after the write; two overlapping writes at the limit both succeed; a pruning failure does not fail the write, an allocation write included; a step older than 24 hours that was never pruned is `undo_step_gone`; the keeping tests use an advancing clock; more than 2,000 rows records no step.
-- Allocations: PUT and fund-underfunded each undo and redo exactly, across months; a later PUT or an import makes the step stale; undoing a decrease when the money has since been allocated elsewhere, and redoing an increase while Unallocated is already below zero, are both saved and Unallocated reads below zero; a category deleted or made a parent since is `undo_refused`; on Postgres (CI), an undo racing a PUT to the same category and month is refused and the PUT stands.
+- Allocations: PUT, a move and fund-underfunded each undo and redo exactly, across months (a move as one step restoring both sides; a later change to either side makes it stale); a later PUT or an import makes the step stale; undoing a decrease when the money has since been allocated elsewhere, and redoing an increase while Unallocated is already below zero, are both saved and Unallocated reads below zero; a category deleted or made a parent since is `undo_refused`; on Postgres (CI), an undo racing a PUT to the same category and month is refused and the PUT stands.
 - Conservation: after every undo and redo in the budget tests the month's figures equal those of the state returned to.
 - On Postgres (CI): add, undo, redo, undo of a plain row and of a reconcile, proving the timestamps compare equal.
-- The image test, the shape test for `Restore`, and a source test that only the seven write paths call `RecordAsync` and only `UndoJournal` and `BudgetRemoval` delete steps.
+- The image test, the shape test for `Restore`, and a source test that only the eight write paths call `RecordAsync` and only `UndoJournal` and `BudgetRemoval` delete steps.
 - Web: the stack logic (push, cap of 5, redo cleared, request order); the keys and the text-entry rule; buttons disabled in each listed case; each code drops the step and shows the detail; no answer keeps it; stacks dropped by `useBudgetGone`; nothing written to storage.
 
 ### 4.15 Needs by a date and pay: by date, never matched
@@ -1410,6 +1426,11 @@ Back up the database first: the migration is one-way. Delete any local sqlite da
 
 - `mockups/` is the design. Port its tokens (`mockups/assets/dosh.css`), its layouts and its exact behaviours; do not redesign. UI labels come from one module (`src/web/src/labels.ts`); the app name comes from `/auth/config`.
 - Register rows (owner, 1 December 2026): a click on a row makes it the current row; a click on the current row opens it for editing, the same action as `E` (a reconciled row asks to unlock first). A double click is those two clicks and opens the row once; there is no double-click handler. A split's lines act as their parent. Clicks on the row's select box, category chooser and tick, and inside an open add or edit row, count as neither. A click on another row while a row is open only makes it current; a second click opens it in place of the open one, as `E` does. There is no visible Edit link: each row has an Edit button ("Edit {payee}, {amount}") in the tab order, out of sight and taking no space until it has keyboard focus (`.reg .rowedit` in `app.css`). The keys line follows the mock-up (4.13): it no longer says how the mouse selects and edits.
+- The move box (owner, 2 December 2026; `mockups/budget.html`). On the budget page a category's Available figure, in the List layout's row and in the category panel, is a button that opens a small box anchored to it; the panel's "Move money" button (or "Cover overspending") opens the same box. Allocated keeps its own editor; a parent that only totals its line items, and the Board's tiles (each already a button that selects its category), open none. The figure keeps the look and size of the plain figure and the box floats over the page (`position: fixed`), so no column width or row height changes. One box at a time; Escape, Cancel or a click elsewhere closes it, and focus goes back to the figure except after a click elsewhere.
+  - Available zero or more: titled "Move", the amount prefilled with the whole Available and selected, and "To". Below zero: titled "Cover", the amount the overspend, and "From". The amount is read with `parseAmountEntry`; anything not more than zero is refused in the box ("Enter an amount more than zero.").
+  - The list: Unallocated first, then each visible group's categories under the group's heading, a category's line items indented under its name; the category itself, categories holding line items and hidden categories are not offered. Each shows its Available for the month on screen as the server gave it. Typing filters by name; the arrow keys move the choice; the first is chosen to start with.
+  - Enter in the amount goes to the list; Enter in the list, or the Move or Cover button, sends `POST /budget/{month}/moves` for the month on screen through `forBudget(data.budgetId)`, tracked as one undo step labelled "moved $20.00 from Groceries to Fuel in December" (Unallocated by that name). The answer replaces the month in the cache, as after an allocation, and the budget's figures refresh. A refusal shows the server's `detail` in the box, which stays open. While it is open, Undo and Redo say "Finish the amount first".
+  - The figure is named "Move money out of Groceries, $20.00 available" or "Cover Groceries, overspent by $95.47"; the box is a `dialog` labelled by its title, Tab stays inside it, and the list is a `listbox` driven from a `combobox`.
 - Money is integer cents end to end. One `formatMoney(cents)` (en-AU, real minus sign) and one `parseAmountEntry(text, currentCents)` that implements "type a sum" without floating point.
 - One typed API client module mirrors section 4. Until an endpoint exists the client is developed against fixtures behind the same interface.
 - Australian English in every string. No YNAB wording.

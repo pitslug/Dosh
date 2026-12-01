@@ -3,15 +3,17 @@ import type { BudgetCategory, BudgetMonth } from '../../api/types';
 import { canAllocate } from '../../budget/logic';
 import { cadenceText, dueText, whyText, type TextContext } from '../../budget/text';
 import { monthName, shortDate } from '../../dates';
-import { COMING_LATER, L, PRIORITY_LINE, STATUS_TEXT } from '../../labels';
+import { L, PRIORITY_LINE, STATUS_TEXT } from '../../labels';
 import { formatMoney } from '../../money';
 import { useCategoryTransactions } from '../../queries';
 import { accountPath } from '../../budgets/paths';
 import { AllocCell } from './AllocCell';
 import { FundingOptions } from './FundingOptions';
+import { MoveFigure } from './MoveBox';
 import type { Allocate } from './useAllocate';
 import { PILL } from './ListLayout';
 import type { BudgetView } from './useBudgetView';
+import type { Mover } from './useMove';
 
 function LatestSpending({ budgetId, categoryId, ctx }: { budgetId: string; categoryId: string; ctx: TextContext }) {
   const { data, error } = useCategoryTransactions(budgetId, categoryId);
@@ -32,8 +34,8 @@ function LatestSpending({ budgetId, categoryId, ctx }: { budgetId: string; categ
 }
 
 /** The side panel that explains the selected category (brief 9). Every figure is the server's. */
-export function ExplainPanel({ category: c, data, view, ctx, allocate, onEditNeed }: {
-  category: BudgetCategory; data: BudgetMonth; view: BudgetView; ctx: TextContext; allocate: Allocate; onEditNeed: () => void;
+export function ExplainPanel({ category: c, data, view, ctx, allocate, mover, onEditNeed }: {
+  category: BudgetCategory; data: BudgetMonth; view: BudgetView; ctx: TextContext; allocate: Allocate; mover: Mover; onEditNeed: () => void;
 }) {
   const f = c.figures;
   const month = monthName(data.month);
@@ -59,7 +61,8 @@ export function ExplainPanel({ category: c, data, view, ctx, allocate, onEditNee
         <dd><AllocCell category={c} where="detail" allocate={allocate} /></dd>
         <dt>{L.needed} in {month}</dt><dd>{formatMoney(f.monthNeededCents)}</dd>
         <dt>{L.spent} in {month}</dt><dd>{formatMoney(-f.activityCents)}</dd>
-        <dt>{L.available}</dt><dd className={f.availableCents < 0 ? 'neg' : undefined}>{formatMoney(f.availableCents)}</dd>
+        <dt>{L.available}</dt>
+        <dd className={f.availableCents < 0 ? 'neg' : undefined}><MoveFigure category={c} mover={mover} className="edit move">{formatMoney(f.availableCents)}</MoveFigure></dd>
         {f.cashOverspentCents > 0 && <><dt>Overspent in cash</dt><dd className="neg">{formatMoney(f.cashOverspentCents)}</dd></>}
         {f.creditOverspentCents > 0 && <><dt>Overspent on a card</dt><dd className="neg">{formatMoney(f.creditOverspentCents)}</dd></>}
         {weekly && toPay && (
@@ -74,7 +77,11 @@ export function ExplainPanel({ category: c, data, view, ctx, allocate, onEditNee
         </>
       )}
       <div className="btnrow">
-        <button type="button" className="btn ghost" disabled title={COMING_LATER}>Move money</button>
+        {leaf && mover.target && (
+          <button type="button" className="btn ghost" aria-haspopup="dialog" onClick={(e) => mover.toggle(c, e.currentTarget)}>
+            {f.availableCents < 0 ? 'Cover overspending' : 'Move money'}
+          </button>
+        )}
         {/* A card's payment category fills itself from card spending, so it has no need to set. */}
         {leaf && c.kind !== 'cardPayment' && <button type="button" className="btn ghost" onClick={onEditNeed}>Set what this needs</button>}
       </div>

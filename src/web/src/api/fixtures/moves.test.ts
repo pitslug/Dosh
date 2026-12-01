@@ -1,0 +1,54 @@
+import { describe, expect, it } from 'vitest';
+import { createFixtureApi, FIXTURE_BUDGET_ID } from '.';
+import { FIXTURE_MONTH } from './seed';
+
+function must<T>(v: T | null | undefined): T {
+  if (v === null || v === undefined) throw new Error('missing');
+  return v;
+}
+const home = () => createFixtureApi({ signedIn: true }).forBudget(FIXTURE_BUDGET_ID);
+type Home = ReturnType<typeof home>;
+const figuresOf = async (h: Home, id: string) => {
+  const m = await h.getBudget(FIXTURE_MONTH, 'month', 'now');
+  for (const g of m.groups) for (const c of g.categories) for (const x of [c, ...c.items]) if (x.id === id) return { month: m, f: x.figures };
+  throw new Error('no such category');
+};
+
+// The invented server answers a move as the real one does (SPEC 4.6, "Move"): two allocation changes, one undo step.
+describe('moves in the fixtures', () => {
+  it('lower one allocation and raise the other by the amount, leaving Unallocated as it was', async () => {
+    const h = home();
+    const groceries = await figuresOf(h, 'groceries'), fuel = await figuresOf(h, 'fuel');
+    const m = await h.moveMoney(FIXTURE_MONTH, { fromCategoryId: 'groceries', toCategoryId: 'fuel', amountCents: 2000 });
+    expect((await figuresOf(h, 'groceries')).f.allocatedCents).toBe(groceries.f.allocatedCents - 2000);
+    expect((await figuresOf(h, 'fuel')).f.availableCents).toBe(fuel.f.availableCents + 2000);
+    expect(m.unallocatedCents).toBe(groceries.month.unallocatedCents);
+    expect(m.undoStepId).not.toBeNull();
+  });
+
+  it('cover an overspend from Unallocated, and undo it as one step', async () => {
+    const h = home();
+    const before = await figuresOf(h, 'eating');
+    const m = await h.moveMoney(FIXTURE_MONTH, { fromCategoryId: null, toCategoryId: 'eating', amountCents: 4550 });
+    expect((await figuresOf(h, 'eating')).f.availableCents).toBe(0);
+    expect(m.unallocatedCents).toBe(before.month.unallocatedCents - 4550);
+    await h.undoStep(must(m.undoStepId));
+    const undone = await figuresOf(h, 'eating');
+    expect(undone.f.availableCents).toBe(before.f.availableCents);
+    expect(undone.month.unallocatedCents).toBe(before.month.unallocatedCents);
+  });
+
+  it('refuse in the server\'s words: line items, unknown, both Unallocated, the same twice, nothing to move', async () => {
+    const h = home();
+    await expect(h.moveMoney(FIXTURE_MONTH, { fromCategoryId: 'utilities', toCategoryId: 'fuel', amountCents: 100 }))
+      .rejects.toMatchObject({ status: 409, message: 'Utilities holds line items. Allocate to its line items instead.' });
+    await expect(h.moveMoney(FIXTURE_MONTH, { fromCategoryId: 'fuel', toCategoryId: 'nope', amountCents: 100 }))
+      .rejects.toMatchObject({ status: 404, message: 'There is no category with id nope.' });
+    await expect(h.moveMoney(FIXTURE_MONTH, { fromCategoryId: null, toCategoryId: null, amountCents: 100 }))
+      .rejects.toMatchObject({ status: 400, message: 'Choose a category to move money from or to.' });
+    await expect(h.moveMoney(FIXTURE_MONTH, { fromCategoryId: 'fuel', toCategoryId: 'fuel', amountCents: 100 }))
+      .rejects.toMatchObject({ status: 400, message: 'Money cannot be moved from a category to itself.' });
+    await expect(h.moveMoney(FIXTURE_MONTH, { fromCategoryId: 'fuel', toCategoryId: null, amountCents: 0 }))
+      .rejects.toMatchObject({ status: 400, message: 'amountCents must be more than zero.' });
+  });
+});

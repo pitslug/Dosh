@@ -1,0 +1,213 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { MemoryRouter } from 'react-router-dom';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { ApiError, type Api } from '../../api/api';
+import { budgetViewKey } from '../../budgets/paths';
+
+// The whole app against the invented server, fresh for each test (SPEC 4.6, "Move"; web client: the budget page).
+const server = vi.hoisted(() => ({ api: null as unknown as Api }));
+vi.mock('../../api', async (importOriginal) => {
+  const real = await importOriginal<typeof import('../../api')>();
+  const api = new Proxy({}, { get: (_t, key: string) => (server.api as unknown as Record<string, unknown>)[key] }) as Api;
+  return { ...real, useFixtures: false, api };
+});
+
+const { createFixtureApi, FIXTURE_BUDGET_ID } = await import('../../api/fixtures');
+const { App } = await import('../../App');
+
+beforeEach(() => { sessionStorage.clear(); server.api = createFixtureApi({ signedIn: true }); });
+afterEach(() => { cleanup(); localStorage.clear(); vi.restoreAllMocks(); });
+
+const home = () => server.api.forBudget(FIXTURE_BUDGET_ID);
+
+function open(month = '2026-12', layout: 'list' | 'board' = 'list') {
+  localStorage.setItem(budgetViewKey(FIXTURE_BUDGET_ID), JSON.stringify({ scale: 'month', mode: 'now', layout }));
+  render(
+    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+      <MemoryRouter initialEntries={[`/b/${FIXTURE_BUDGET_ID}/budget?month=${month}`]}>
+        <App />
+      </MemoryRouter>
+    </QueryClientProvider>,
+  );
+}
+const figure = (name: RegExp) => screen.findAllByRole('button', { name }).then((all) => all[0] as HTMLElement);
+const dialog = () => screen.findByRole('dialog');
+const amountBox = (d: HTMLElement) => within(d).getByRole('textbox', { name: 'Amount' }) as HTMLInputElement;
+const chooser = (d: HTMLElement) => within(d).getByRole('combobox') as HTMLInputElement;
+const optionNames = (d: HTMLElement) => within(d).getAllByRole('option').map((o) => o.getAttribute('data-name'));
+const undoButton = () => screen.getByRole('button', { name: 'Undo' });
+
+describe('the move box', () => {
+  it('opens from a positive Available as Move, the amount the whole Available, selected, and a list To', async () => {
+    open();
+    const fig = await figure(/^Move money out of Groceries, \$1,167\.20 available$/);
+    fireEvent.click(fig);
+    const d = await dialog();
+    expect(within(d).getByRole('heading').textContent).toBe('Move');
+    expect(d.getAttribute('aria-labelledby')).toBe(within(d).getByRole('heading').id);
+    const amount = amountBox(d);
+    expect(amount.value).toBe('1167.20');
+    expect(document.activeElement).toBe(amount);
+    expect([amount.selectionStart, amount.selectionEnd]).toEqual([0, amount.value.length]);
+    expect(within(d).getByText('To')).toBeTruthy();
+    // Clicking Allocated still types an allocation; it never opens the box.
+    expect(screen.getAllByRole('dialog')).toHaveLength(1);
+  });
+
+  it('lists Unallocated first, then categories under their groups, line items indented, without itself, parents or hidden ones', async () => {
+    await home().updateCategory('holiday', { isHidden: true });
+    open();
+    fireEvent.click(await figure(/^Move money out of Groceries/));
+    const d = await dialog();
+    const names = optionNames(d);
+    expect(names[0]).toBe('Unallocated');
+    expect(names).toContain('Fuel');
+    expect(names).toContain('Electricity');
+    expect(names).not.toContain('Groceries');
+    expect(names).not.toContain('Utilities');
+    expect(names).not.toContain('Holiday');
+    const list = within(d).getByRole('listbox');
+    expect(within(list).getByText('Bills').closest('[role="presentation"]')).toBeTruthy();
+    expect(within(list).getByRole('option', { name: /^Electricity/ }).className).toContain('item');
+    // Each shows its Available as the server gave it.
+    expect(within(list).getByRole('option', { name: /^Fuel/ }).textContent).toContain('$185.85');
+    // Typing filters.
+    fireEvent.change(chooser(d), { target: { value: 'gas' } });
+    expect(optionNames(d)).toEqual(['Gas']);
+  });
+
+  it('moves to the chosen category with Enter, in the month on screen, as one undo step with plain words', async () => {
+    open();
+    const spy = vi.spyOn(home(), 'moveMoney');
+    fireEvent.click(await figure(/^Move money out of Groceries/));
+    const d = await dialog();
+    fireEvent.change(amountBox(d), { target: { value: '20' } });
+    fireEvent.keyDown(amountBox(d), { key: 'Enter' });
+    expect(document.activeElement).toBe(chooser(d));
+    fireEvent.change(chooser(d), { target: { value: 'fuel' } });
+    fireEvent.keyDown(chooser(d), { key: 'Enter' });
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(spy).toHaveBeenCalledWith('2026-12', { fromCategoryId: 'groceries', toCategoryId: 'fuel', amountCents: 2000 }, 'month', 'now');
+    await waitFor(() => expect(undoButton().title).toBe('Undo moved $20.00 from Groceries to Fuel in December (Ctrl+Z)'));
+    await figure(/^Move money out of Groceries, \$1,147\.20 available$/);
+    fireEvent.click(undoButton());
+    await figure(/^Move money out of Groceries, \$1,167\.20 available$/);
+  });
+
+  it('opens from an overspent Available as Cover, the amount the overspend, and covers it from Unallocated in one choice', async () => {
+    open();
+    const fig = await figure(/^Cover Eating out, overspent by \$45\.50$/);
+    fireEvent.click(fig);
+    const d = await dialog();
+    expect(within(d).getByRole('heading').textContent).toBe('Cover');
+    expect(amountBox(d).value).toBe('45.50');
+    expect(within(d).getByText('From')).toBeTruthy();
+    fireEvent.click(within(d).getByRole('button', { name: 'Cover' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    await waitFor(() => expect(undoButton().title).toBe('Undo moved $45.50 from Unallocated to Eating out in December (Ctrl+Z)'));
+    await figure(/^Move money out of Eating out, \$0\.00 available$/);
+  });
+
+  it('opens from a zero Available as Move, and refuses an amount that is not more than zero in the box', async () => {
+    open();
+    const spy = vi.spyOn(home(), 'moveMoney');
+    fireEvent.click(await figure(/^Move money out of Phones, \$0\.00 available$/));
+    const d = await dialog();
+    expect(amountBox(d).value).toBe('0.00');
+    fireEvent.click(within(d).getByRole('button', { name: 'Move' }));
+    expect(within(d).getByRole('alert').textContent).toBe('Enter an amount more than zero.');
+    fireEvent.change(amountBox(d), { target: { value: 'abc' } });
+    fireEvent.click(within(d).getByRole('button', { name: 'Move' }));
+    expect(within(d).getByRole('alert').textContent).toBe('Enter an amount more than zero.');
+    expect(spy).not.toHaveBeenCalled();
+  });
+
+  it('posts to the month on screen when it is an earlier month', async () => {
+    open('2026-11');
+    const spy = vi.spyOn(home(), 'moveMoney');
+    fireEvent.click(await figure(/^Cover Eating out/));
+    const d = await dialog();
+    fireEvent.keyDown(amountBox(d), { key: 'Enter' });
+    fireEvent.keyDown(chooser(d), { key: 'ArrowDown' });
+    fireEvent.keyDown(chooser(d), { key: 'Enter' });
+    await waitFor(() => expect(spy).toHaveBeenCalled());
+    expect(spy.mock.calls[0]?.[0]).toBe('2026-11');
+    expect(spy.mock.calls[0]?.[1]).toMatchObject({ toCategoryId: 'eating', amountCents: 4550 });
+    expect(spy.mock.calls[0]?.[1].fromCategoryId).not.toBeNull();
+  });
+
+  it('shows a refusal in the box in the server\'s words and stays open', async () => {
+    open();
+    vi.spyOn(home(), 'moveMoney').mockRejectedValue(new ApiError(409, 'This change clashed with another change made at the same time. Nothing was saved; try again.'));
+    fireEvent.click(await figure(/^Move money out of Groceries/));
+    const d = await dialog();
+    fireEvent.keyDown(amountBox(d), { key: 'Enter' });
+    fireEvent.keyDown(chooser(d), { key: 'Enter' });
+    await waitFor(() => expect(within(d).getByRole('alert').textContent).toBe('This change clashed with another change made at the same time. Nothing was saved; try again.'));
+    expect(screen.getByRole('dialog')).toBe(d);
+  });
+
+  it('closes on Escape and on a click outside, putting focus back on the figure', async () => {
+    open();
+    const fig = await figure(/^Move money out of Groceries/);
+    fireEvent.click(fig);
+    fireEvent.keyDown(amountBox(await dialog()), { key: 'Escape' });
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(document.activeElement).toBe(fig);
+    fireEvent.click(fig);
+    await dialog();
+    fireEvent.mouseDown(document.body);
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
+  it('keeps Tab inside the box', async () => {
+    open();
+    fireEvent.click(await figure(/^Move money out of Groceries/));
+    const d = await dialog();
+    const cancel = within(d).getByRole('button', { name: 'Cancel' });
+    cancel.focus();
+    fireEvent.keyDown(cancel, { key: 'Tab' });
+    expect(document.activeElement).toBe(amountBox(d));
+    fireEvent.keyDown(amountBox(d), { key: 'Tab', shiftKey: true });
+    expect(document.activeElement).toBe(cancel);
+  });
+
+  it('opens from the Available figure in the category panel too, and parents that only total their line items offer none', async () => {
+    open();
+    const panel = await screen.findByRole('complementary', { name: /^About / });
+    const inPanel = (await within(panel).findAllByRole('button', { name: /^(Move money out of|Cover) / }))[0] as HTMLElement;
+    fireEvent.click(inPanel);
+    await dialog();
+    expect(screen.queryAllByRole('button', { name: /^(Move money out of|Cover) Utilities/ })).toHaveLength(0);
+  });
+});
+
+describe('the move box styles', () => {
+  it('never change a column width or row height: the figure is a pill drawn as before, the box floats above the page', async () => {
+    const nodeFs = 'node:fs';
+    const fs = (await import(/* @vite-ignore */ nodeFs)) as { readFileSync(path: string, encoding: string): string };
+    const cwd = (globalThis as unknown as { process: { cwd(): string } }).process.cwd();
+    const files = [`${cwd}/src/styles/tokens-and-layout.css`, `${cwd}/../../mockups/assets/dosh.css`];
+    const rules = files.map((file) => {
+      const css = fs.readFileSync(file, 'utf8');
+      const rule = (selector: string) => {
+        const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        const found = css.match(new RegExp(`(?:^|[\\s}])${escaped} \\{([^}]*)\\}`, 'm'));
+        expect(found, `${selector} in ${file}`).not.toBeNull();
+        return (found as RegExpMatchArray)[1];
+      };
+      return { pill: rule('button.pill'), box: rule('.move-box') };
+    });
+    for (const { pill, box } of rules) {
+      // A button drawn exactly as the span it replaces: no border, the cell's own font and line height.
+      expect(pill).toContain('border: 0;');
+      expect(pill).toContain('font: inherit;');
+      expect(pill).toContain('font-weight: 600;');
+      expect(pill).toContain('margin: 0;');
+      // The box takes no space in the table: it floats over the page.
+      expect(box).toContain('position: fixed;');
+    }
+    expect(rules[0]).toEqual(rules[1]);
+  });
+});
