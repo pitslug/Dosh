@@ -3,7 +3,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-li
 import { MemoryRouter } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import type { Api, BudgetApi } from '../../api/api';
-import { numericDate, toIso } from '../../dates';
+import { numericDate } from '../../dates';
 import { today } from '../../clock';
 
 // The Date box (owner, 1 December 2026; mockups/register.html): a text box with the register's own calendar, Monday
@@ -173,6 +173,104 @@ describe('the Date box', () => {
       expect((await screen.findByRole('alert')).textContent).toBe('Enter the date as dd/mm/yyyy, for example 28/11/2026.');
     }
     expect(writes).toHaveLength(0);
-    expect(toIso(today())).toBeTruthy();
+    // The box keeps what was typed: nothing replaced it.
+    expect(date.value).toBe('soon');
+  });
+});
+
+/** Types into the box a character at a time, as a keyboard does: a key the box handles (preventDefault) inserts nothing. */
+function typeIn(box: HTMLInputElement, text: string) {
+  for (const ch of text) {
+    if (!fireEvent.keyDown(box, { key: ch })) continue;
+    fireEvent.input(box, { target: { value: box.value + ch }, inputType: 'insertText', data: ch });
+  }
+}
+
+// Enter takes the calendar's day only when it reflects the box (empty, or its whole text reads as that day), or the day
+// was moved there by an arrow, Page key or click since the text was last edited. Text the box cannot read is refused in
+// the row and stays as typed, the focus stays in Date, and nothing is sent.
+describe('Enter in the Date box', () => {
+  const refused = async (date: HTMLInputElement, text: string) => {
+    expect((await screen.findByRole('alert')).textContent).toBe('Enter the date as dd/mm/yyyy, for example 28/11/2026.');
+    expect(date.value).toBe(text);
+    expect(document.activeElement).toBe(date);
+    expect(writes).toHaveLength(0);
+  };
+
+  it('refuses a two-digit year rather than store a day of this year', async () => {
+    const date = await openOnDate();
+    fireEvent.change(date, { target: { value: '' } });
+    typeIn(date, '5/12/25');
+    key(date, 'Enter');
+    await refused(date, '5/12/25');
+  });
+
+  it('refuses a day the month does not have rather than store the last day it could read', async () => {
+    const date = await openOnDate();
+    fireEvent.change(date, { target: { value: '' } });
+    typeIn(date, '31/11');
+    key(date, 'Enter');
+    await refused(date, '31/11');
+  });
+
+  it('refuses unreadable text with the calendar closed, too', async () => {
+    const date = await openOnDate();
+    key(date, 'Escape');
+    fireEvent.change(date, { target: { value: '5/12/25' } });
+    key(date, 'Enter');
+    await refused(date, '5/12/25');
+  });
+
+  it('reads 28-11-2026 typed with dashes as that day, not as steps back', async () => {
+    const date = await openOnDate();
+    fireEvent.change(date, { target: { value: '' } });
+    typeIn(date, '28-11-2026');
+    expect(date.value).toBe('28-11-2026');
+    expect(active(date)).toBe('2026-11-28');
+    key(date, 'Enter');
+    expect(date.value).toBe('28/11/2026');
+    await waitFor(() => expect(document.activeElement?.getAttribute('aria-label')).toMatch(/^Payee, Corner Fruit Shop/));
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(writes).toHaveLength(1));
+    expect(writes[0]?.args[1]).toEqual({ date: '2026-11-28' });
+  });
+
+  it('reads dots as separators and takes the day typed', async () => {
+    const date = await openOnDate();
+    fireEvent.change(date, { target: { value: '' } });
+    typeIn(date, '3.12.2026');
+    key(date, 'Enter');
+    expect(date.value).toBe('03/12/2026');
+  });
+
+  it('takes the day an arrow moved to after typing', async () => {
+    const date = await openOnDate();
+    fireEvent.change(date, { target: { value: '5/12/25' } });
+    key(date, 'ArrowRight');
+    key(date, 'Enter');
+    expect(date.value).toBe('09/12/2026');
+  });
+
+  it('takes today on an empty box', async () => {
+    const date = await openOnDate();
+    fireEvent.change(date, { target: { value: '' } });
+    key(date, 'Enter');
+    expect(date.value).toBe(numericDate(today()));
+  });
+
+  it('types + and - as characters while the text is not yet a whole date, and steps a whole one', async () => {
+    const date = await openOnDate();
+    fireEvent.change(date, { target: { value: '' } });
+    typeIn(date, '28-');
+    expect(date.value).toBe('28-');
+    fireEvent.change(date, { target: { value: '28/11' } });
+    typeIn(date, '+');
+    expect(date.value).toBe('28/11+');
+    fireEvent.change(date, { target: { value: '28/11/2026' } });
+    typeIn(date, '+');
+    expect(date.value).toBe('29/11/2026');
+    fireEvent.change(date, { target: { value: '' } });
+    typeIn(date, '-');
+    expect(date.value).toBe(numericDate(new Date(today().getFullYear(), today().getMonth(), today().getDate() - 1)));
   });
 });

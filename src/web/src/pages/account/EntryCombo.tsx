@@ -5,7 +5,7 @@ import {
 import { createPortal } from 'react-dom';
 import { placeUnder, useCloseOnScroll } from './floating';
 import { formatMoney } from '../../money';
-import { optionsOf, type ListOption, type ListSection } from '../../register/lists';
+import { defaultHighlight, optionsOf, type ListOption, type ListSection } from '../../register/lists';
 
 const lower = (s: string) => s.toLowerCase();
 
@@ -15,6 +15,11 @@ export interface EntryComboProps extends Omit<InputHTMLAttributes<HTMLInputEleme
   onType: (value: string) => void;
   /** An answer was chosen (Enter, Tab after typing, or a click): its label goes in the box. */
   onChoose: (label: string) => void;
+  /**
+   * Ctrl+Enter with the list open: the highlighted answer is taken as Enter would take it, without moving on, and the key
+   * goes on to the row, which saves. Without it the key goes to the row as it is.
+   */
+  onTake?: (label: string) => void;
   /** What the list shows for what has been typed since it opened (null: nothing yet). */
   sections: (q: string | null) => ListSection[];
   /** The list's accessible name. */
@@ -33,7 +38,7 @@ export interface EntryComboProps extends Omit<InputHTMLAttributes<HTMLInputEleme
  * closed, reaches the row and cancels it. It closes when the focus leaves the box or the page really scrolls.
  */
 export const EntryCombo = forwardRef<HTMLInputElement, EntryComboProps>(function EntryCombo(
-  { value, onType, onChoose, sections, listLabel, minWidth = 240, onFocus, onBlur, onKeyDown, className, ...rest }, ref,
+  { value, onType, onChoose, onTake, sections, listLabel, minWidth = 240, onFocus, onBlur, onKeyDown, className, ...rest }, ref,
 ) {
   const id = useId();
   const listId = `${id}-list`;
@@ -47,7 +52,8 @@ export const EntryCombo = forwardRef<HTMLInputElement, EntryComboProps>(function
   const [moved, setMoved] = useState<number | null>(null);
   const shown = open ? sections(q) : [];
   const options = optionsOf(shown);
-  const usual = q !== null ? (options.length ? 0 : -1) : options.findIndex((o) => lower(o.label) === lower(value.trim()));
+  // Once something is typed: an exact match, then one starting with it, then the first (`defaultHighlight`).
+  const usual = q !== null ? defaultHighlight(options, q) : options.findIndex((o) => lower(o.label) === lower(value.trim()));
   const hi = moved !== null && moved < options.length ? moved : usual;
   const optionId = (k: number) => `${id}-o${k}`;
 
@@ -90,7 +96,12 @@ export const EntryCombo = forwardRef<HTMLInputElement, EntryComboProps>(function
       if (!n) return;
       const down = e.key === 'ArrowDown';
       setMoved(hi < 0 ? (down ? 0 : n - 1) : Math.max(0, Math.min(n - 1, hi + (down ? 1 : -1))));
-    } else if (e.key === 'Enter' && !e.ctrlKey && !e.metaKey) {
+    } else if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
+      // Not marked handled: the row saves, with the answer taken.
+      const o = hi >= 0 ? options[hi] : undefined;
+      close();
+      if (o && onTake) onTake(o.label);
+    } else if (e.key === 'Enter') {
       if (hi >= 0) { e.preventDefault(); choose(options[hi]); } else close();
     } else if (e.key === 'Tab') {
       if (!e.shiftKey && q !== null && hi >= 0) { e.preventDefault(); choose(options[hi]); } else close();

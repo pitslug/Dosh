@@ -145,6 +145,58 @@ describe('the Payee box', () => {
     expect(payee.getAttribute('aria-expanded')).toBe('false');
   });
 
+  it('highlights an exact name, then a name starting with what was typed, before an earlier answer containing it', async () => {
+    for (const name of ['Home Hardware', 'Fruit']) await home().createTransaction({ accountId: 'everyday', date: '2026-12-01', amountCents: -100, payeeName: name, categoryId: 'groceries' });
+    open();
+    await addRow();
+    const payee = await screen.findByRole('combobox', { name: /^Payee, new transaction/ });
+    fireEvent.change(payee, { target: { value: 'home' } });
+    await waitFor(() => expect(shown(payee)).toContain('Home Hardware'));
+    expect(shown(payee)).toContain('Payment: Home loan');
+    expect(highlighted(payee)).toBe('Home Hardware');
+    fireEvent.change(payee, { target: { value: 'fruit' } });
+    await waitFor(() => expect(shown(payee)).toContain('Fruit'));
+    expect(shown(payee)).toContain('Corner Fruit Shop');
+    expect(highlighted(payee)).toBe('Fruit');
+    // An exact category name, typed without its group, is the Category list's highlight.
+    const category = screen.getByRole('combobox', { name: /^Category, new transaction/ });
+    fireEvent.change(category, { target: { value: 'gas' } });
+    expect(highlighted(category)).toBe('Gas');
+  });
+
+  it('Ctrl+Enter with the list open takes the highlighted answer, then saves', async () => {
+    open();
+    await addRow();
+    fireEvent.change(screen.getByRole('textbox', { name: /^Amount out, new transaction/ }), { target: { value: '7.25' } });
+    fireEvent.change(screen.getByRole('combobox', { name: /^Category, new transaction/ }), { target: { value: 'Living: Groceries' } });
+    const payee = screen.getByRole('combobox', { name: /^Payee, new transaction/ });
+    act(() => payee.focus());
+    fireEvent.change(payee, { target: { value: 'cor' } });
+    await waitFor(() => expect(highlighted(payee)).toBe('Corner Fruit Shop'));
+    key(payee, 'Enter', { ctrlKey: true });
+    await waitFor(async () => {
+      const saved = (await home().getRegister('everyday', {})).transactions.filter((t) => t.amountCents === -725);
+      expect(saved.map((t) => t.payeeName)).toEqual(['Corner Fruit Shop']);
+    });
+    expect((await home().searchPayees('cor')).map((p) => p.name)).not.toContain('cor');
+  });
+
+  it('Ctrl+Enter on Add takes the new name, then saves', async () => {
+    open();
+    await addRow();
+    fireEvent.change(screen.getByRole('textbox', { name: /^Amount out, new transaction/ }), { target: { value: '8.40' } });
+    fireEvent.change(screen.getByRole('combobox', { name: /^Category, new transaction/ }), { target: { value: 'Living: Groceries' } });
+    const payee = screen.getByRole('combobox', { name: /^Payee, new transaction/ });
+    act(() => payee.focus());
+    fireEvent.change(payee, { target: { value: 'Brand New Stall' } });
+    await waitFor(() => expect(highlighted(payee)).toBe('Add "Brand New Stall"'));
+    key(payee, 'Enter', { ctrlKey: true });
+    await waitFor(async () => {
+      const saved = (await home().getRegister('everyday', {})).transactions.filter((t) => t.amountCents === -840);
+      expect(saved.map((t) => t.payeeName)).toEqual(['Brand New Stall']);
+    });
+  });
+
   it('on a stored transfer says a new name cannot be added', async () => {
     open();
     await clickTwice(/^Select Transfer to Offset/);

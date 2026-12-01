@@ -29,7 +29,7 @@ export function categoryNames(groups: CategoryGroup[]): Map<Id, string> {
  * beside it when there is one; a sub-heading (a category that has line items) and a note cannot be chosen.
  */
 export type ListItem =
-  | { kind: 'option'; label: string; text: string; figure?: number; indent?: boolean; add?: boolean }
+  | { kind: 'option'; label: string; text: string; figure?: number; indent?: boolean; add?: boolean; name?: string }
   | { kind: 'sub'; text: string }
   | { kind: 'note'; text: string };
 /** A section of a list: its heading, or none (a separator before it). */
@@ -49,7 +49,7 @@ export const TRANSFER_KEEPS_ACCOUNT = 'A transfer keeps an account as its payee'
  * account as its payee: those get a note instead, and the row's own refusal stands.
  */
 export function payeeSections(options: PayeeOption[], q: string | null, { mustExist = false }: { mustExist?: boolean } = {}): ListSection[] {
-  const item = (o: PayeeOption): ListItem => ({ kind: 'option', label: o.label, text: o.label });
+  const item = (o: PayeeOption): ListItem => ({ kind: 'option', label: o.label, text: o.label, ...(o.payee && { name: o.payee.name }) });
   const sections: ListSection[] = [
     { head: 'Payments and transfers', items: options.filter((o) => o.transfer && matchesQuery(o.label, q)).map(item) },
     { head: 'Payees', items: options.filter((o) => !o.transfer && matchesQuery(o.label, q)).map(item) },
@@ -79,9 +79,13 @@ export function categorySections({ groups, options, suggested = [], q, line = fa
 }): ListSection[] {
   const byId = new Map<Id, EntryOption>();
   for (const o of options) if (o.choice.kind === 'category') byId.set(o.choice.id, o);
+  // Each category's own name, without its group's: typed exactly, it is the list's highlight.
+  const ownName = new Map<Id, string>();
+  for (const g of groups) for (const c of g.categories) for (const leaf of c.items.length ? c.items : [c]) ownName.set(leaf.id, leaf.name);
   const option = (o: EntryOption, text: string, indent = false): ListItem => {
     const f = figure(o.choice);
-    return { kind: 'option', label: o.label, text, ...(f !== undefined && { figure: f }), ...(indent && { indent }) };
+    const name = o.choice.kind === 'category' ? ownName.get(o.choice.id) : undefined;
+    return { kind: 'option', label: o.label, text, ...(f !== undefined && { figure: f }), ...(indent && { indent }), ...(name !== undefined && { name }) };
   };
   // Within a group the row shows its words after the group's (and its category's) name; anything else as labelled.
   const own = (o: EntryOption, prefix: string) => (o.label.startsWith(prefix) ? o.label.slice(prefix.length) : o.label);
@@ -116,3 +120,19 @@ export function categorySections({ groups, options, suggested = [], q, line = fa
 /** The options of a list, in the order shown. */
 export const optionsOf = (sections: ListSection[]): ListOption[] =>
   sections.flatMap((s) => s.items.filter((i): i is ListOption => i.kind === 'option'));
+
+/**
+ * The option a list highlights once something is typed (owner review, 2 December 2026): an exact match of the typed text,
+ * case ignored, to an answer's label or its own name (a payee's name, a category's name without its group); then an
+ * answer whose label or own name starts with it; then the first match. `Add "…"` is never an exact or starting match, so
+ * an existing payee's exact name is chosen over adding it again. -1 when nothing is listed.
+ */
+export function defaultHighlight(options: ListOption[], q: string): number {
+  const t = lower(q.trim());
+  const words = (o: ListOption) => (o.add ? [] : [o.label, o.name].filter((s): s is string => s !== undefined).map(lower));
+  const exact = t ? options.findIndex((o) => words(o).includes(t)) : -1;
+  if (exact >= 0) return exact;
+  const starts = t ? options.findIndex((o) => words(o).some((w) => w.startsWith(t))) : -1;
+  if (starts >= 0) return starts;
+  return options.length ? 0 : -1;
+}

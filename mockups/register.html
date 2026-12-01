@@ -51,15 +51,19 @@ const titled = text => (text ? ` title="${esc(text)}"` : '');
 /* The edit row's box under each column, by cell index; a click on the current row opens it with that box's text selected.
    The select box, running total and state open on Payee. */
 const BOX_AT = [null, '#nd', '#np', '#nc', '[data-e="memo"]', '#na', '[data-e="inn"]'];
-/* Dates in the Date box: dd/mm/yyyy, or dd/mm for this year. A plain text box, with its own calendar (owner, 1 December 2026). */
+/* Dates in the Date box: dd/mm/yyyy, or dd/mm for this year, with /, - or . between the parts (the same one throughout).
+   A two-digit year is refused, not guessed. A plain text box, with its own calendar (owner, 1 December 2026). */
 const TODAY_ISO = '2026-12-10';
+const DATE_HELP = 'Enter the date as dd/mm/yyyy, for example 28/11/2026.';
 const isoOf = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 const dmy = d => numDate(isoOf(d));
 function parseDate(text) {
-  const m = String(text).trim().match(/^(\d{1,2})\/(\d{1,2})(?:\/(\d{4}))?$/); if (!m) return null;
-  const y = m[3] ? +m[3] : TODAY.getFullYear(), d = new Date(y, +m[2] - 1, +m[1]);
-  return d.getDate() === +m[1] && d.getMonth() === +m[2] - 1 && y >= 1900 && y <= 2999 ? d : null;
+  const m = String(text).trim().match(/^(\d{1,2})([/.-])(\d{1,2})(?:\2(\d{4}))?$/); if (!m) return null;
+  const y = m[4] ? +m[4] : TODAY.getFullYear(), d = new Date(y, +m[3] - 1, +m[1]);
+  return d.getDate() === +m[1] && d.getMonth() === +m[3] - 1 && y >= 1900 && y <= 2999 ? d : null;
 }
+/* + and - step the day only while the box is empty or holds a whole date, its year included; otherwise they are typed. */
+const steps = text => !String(text).trim() || (!!parseDate(text) && /\d{4}/.test(text));
 const sameDay = (a, b) => !!a && !!b && isoOf(a) === isoOf(b);
 /* A month on, or back, keeping the day where the month has it (31 January and a month on is 28 February). */
 const shiftMonth = (d, n) => { const last = new Date(d.getFullYear(), d.getMonth() + n + 1, 0).getDate(); return new Date(d.getFullYear(), d.getMonth() + n, Math.min(d.getDate(), last)); };
@@ -363,9 +367,13 @@ function askDelete(ts) {
   if (!open.length) return toast('Reconciled. Unlock it first to delete it.');
   delAsk = { list: open, skipped: ts.length - open.length }; focusAfter = '#del-yes';
 }
+/* The question names what goes: one row by its payee (or "this transaction") and amount, a transfer adding its other side;
+   several by count, adding how many transfers take their other side with them. Focus starts on "Yes, delete". While it asks,
+   only Enter (yes), Escape (keep) and Tab act. */
 function delBar() {
-  const n = delAsk.list.length, t = delAsk.list[0];
-  const q = n === 1 ? `Delete ${esc(about(t))}${t.transfer ? ' and the other side of the transfer' : ''}?` : `Delete these ${n} transactions?`;
+  const n = delAsk.list.length, t = delAsk.list[0], k = delAsk.list.filter(x => x.transfer).length;
+  const q = n === 1 ? `Delete ${esc(t.payee || 'this transaction')}, ${money(t.amt)}${t.transfer ? ' and the other side of the transfer' : ''}?`
+    : `Delete these ${n} transactions${k ? `, and the other side of ${k} transfer${k === 1 ? '' : 's'}` : ''}?`;
   return `<div class="selbar" role="alertdialog" aria-labelledby="del-q"><b id="del-q">${q}</b>${delAsk.skipped ? `<span>${delAsk.skipped} reconciled left alone</span>` : ''}
     <button class="btn" id="del-yes" data-del="yes">Yes, delete</button><button class="btn ghost" data-del="no">Keep</button></div>`;
 }
@@ -537,7 +545,7 @@ function popEl() {
     if (!pop) return;
     const o = ev.target.closest('[data-k]'), nav = ev.target.closest('[data-cal]'), d = ev.target.closest('[data-day]');
     if (o) choose(pop.opts[+o.dataset.k]);
-    else if (nav) { pop.act = shiftMonth(pop.act, +nav.dataset.cal); pop.view = new Date(pop.act.getFullYear(), pop.act.getMonth(), 1); drawPop(); }
+    else if (nav) { pop.pointed = true; pop.act = shiftMonth(pop.act, +nav.dataset.cal); pop.view = new Date(pop.act.getFullYear(), pop.act.getMonth(), 1); drawPop(); }
     else if (d) pickDay(iso(d.dataset.day));
   });
   return p;
@@ -575,8 +583,16 @@ function drawPop() {
   p.className = 'pop list'; p.setAttribute('role', 'listbox'); p.setAttribute('aria-label', pop.kind === 'payee' ? 'Payees' : 'Categories');
   p.innerHTML = h || '<div class="pnote" role="presentation">Nothing matches</div>'; p.hidden = false;
   placePop();
-  /* What was typed highlights the first answer; otherwise the answer the box already holds. */
-  setHi(pop.q !== null ? (pop.opts.length ? 0 : -1) : pop.opts.findIndex(o => lc(o.label) === lc(el.value)), true);
+  /* What was typed highlights an exact match, then one starting with it, then the first answer; otherwise the answer the box holds. */
+  setHi(pop.q !== null ? defaultHi(pop.opts, pop.q) : pop.opts.findIndex(o => lc(o.label) === lc(el.value)), true);
+}
+/* Once something is typed: an answer whose words (its label, or its own name as the row shows it) are exactly what was typed,
+   case ignored; then one starting with it; then the first. Add "…" is never an exact or starting match. */
+function defaultHi(opts, q) {
+  const t = lc(q), words = o => o.add ? [] : [lc(o.label), lc(o.text)];
+  let k = t ? opts.findIndex(o => words(o).includes(t)) : -1; if (k >= 0) return k;
+  k = t ? opts.findIndex(o => words(o).some(w => w.startsWith(t))) : -1; if (k >= 0) return k;
+  return opts.length ? 0 : -1;
 }
 function setHi(k, opening) {
   const p = $('#pop'); pop.hi = k;
@@ -619,7 +635,17 @@ function calHtml() {
 function moveDay(d) { pop.act = d; pop.view = new Date(d.getFullYear(), d.getMonth(), 1); drawPop(); }
 /* Choosing a day writes it and moves on to Payee. */
 function pickDay(d) { const el = pop.el; entry.date = el.value = dmy(d); closePop(); const p = $('#np'); p.focus(); p.select(); }
-function stepDate(el, n) { const d = addDays(parseDate(el.value) || TODAY, n); entry.date = el.value = dmy(d); if (pop && pop.kind === 'date') moveDay(d); }
+function stepDate(el, n) { const d = addDays(parseDate(el.value) || TODAY, n); entry.date = el.value = dmy(d); if (pop && pop.kind === 'date') { pop.pointed = false; moveDay(d); } }
+/* Enter in Date takes the calendar's day only when it reflects the box (empty, or its whole text reads as that day) or an
+   arrow, Page key or click moved it since the text was last edited. Text the box cannot read is refused in the row and
+   kept as typed; the focus stays in Date. */
+function dateEnter() {
+  const el = pop.el, d = parseDate(el.value);
+  if (pop.pointed || !el.value.trim() || (d && sameDay(d, pop.act))) return pickDay(pop.act);
+  if (d) return pickDay(d);
+  refuseDate();
+}
+function refuseDate() { entry.problem = DATE_HELP; focusAfter = '#nd'; render(); }
 function choose(o) { if (o) (pop.kind === 'payee' ? choosePayee : chooseCat)(o); }
 /* Choosing a payee fills Category with its top Suggested category (a loan payment: the loan's repayment category) unless the person
    chose a category themselves, then moves to Category with its text selected and its list open on that suggestion. A payment whose
@@ -651,9 +677,9 @@ function popKey(e) {
   if (e.key === 'Escape') { e.preventDefault(); closePop(); return true; }
   if (pop.kind === 'date') {
     const step = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -7, ArrowDown: 7 }[e.key];
-    if (step) moveDay(addDays(pop.act, step));
-    else if (e.key === 'PageUp' || e.key === 'PageDown') moveDay(shiftMonth(pop.act, e.key === 'PageUp' ? -1 : 1));
-    else if (e.key === 'Enter' && !e.ctrlKey && !e.metaKey) pickDay(pop.act);
+    if (step) { pop.pointed = true; moveDay(addDays(pop.act, step)); }
+    else if (e.key === 'PageUp' || e.key === 'PageDown') { pop.pointed = true; moveDay(shiftMonth(pop.act, e.key === 'PageUp' ? -1 : 1)); }
+    else if (e.key === 'Enter' && !e.ctrlKey && !e.metaKey) dateEnter();
     else { if (e.key === 'Tab') closePop(); return false; }
     e.preventDefault(); return true;
   }
@@ -673,9 +699,15 @@ function advance(from) { const b = entryBoxes(), to = b[b.indexOf(from) + 1]; if
    box; Ctrl+Enter saves from anywhere. In Date, + and - step a day and Down opens the calendar. true: handled. */
 function entryKey(e) {
   const t = e.target;
-  if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); closePop(); focusAfter = focusKey(t); saveEntry(); render(); return true; }
+  /* Ctrl+Enter with a list open takes its highlighted answer as Enter would, without moving on, then saves. */
+  if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
+    e.preventDefault();
+    if (pop && pop.kind !== 'date' && pop.hi >= 0) choose(pop.opts[pop.hi]);
+    closePop(); focusAfter = focusKey(t); saveEntry(); render(); return true;
+  }
   if (!t.matches('input[type=text]')) return false;
-  if (t.id === 'nd' && (e.key === '+' || e.key === '-')) { e.preventDefault(); stepDate(t, e.key === '+' ? 1 : -1); return true; }
+  if (t.id === 'nd' && (e.key === '+' || e.key === '-')) { if (!steps(t.value)) return true; e.preventDefault(); stepDate(t, e.key === '+' ? 1 : -1); return true; }
+  if (t.id === 'nd' && e.key === 'Enter' && !parseDate(t.value)) { e.preventDefault(); refuseDate(); return true; }
   if (e.key === 'ArrowDown' && !pop && listKind(t)) { e.preventDefault(); openPop(listKind(t), t); return true; }
   if (e.key !== 'Enter') return false;
   e.preventDefault();
@@ -700,14 +732,16 @@ document.addEventListener('focusout', () => setTimeout(() => { if (pop && docume
    Escape closes; a click outside or a scroll closes it. ctx: null | { list: transactions, x, y, back: where the focus was } */
 let ctx = null, ctxByKey = 0;
 const LOCKED = 'Reconciled. Unlock it first.';
-const targetsFor = i => picked.has(TXNS[i]) && picked.size > 1 ? [...picked] : [TXNS[i]];
+/* The one rule for the menu and the A, C and Delete keys: the ticked rows when the row is one of them, otherwise the row alone. */
+const targetsFor = i => picked.has(TXNS[i]) ? [...picked] : [TXNS[i]];
 function ctxItems() {
   const ts = ctx.list, one = ts.length === 1, open = ts.filter(t => t.state !== 'r'), items = [];
   items.push({ go: 'edit', label: 'Edit', key: 'E', off: one ? '' : 'Edit one transaction at a time' });
   if (ts.some(t => t.fresh)) items.push({ go: 'approve', label: 'Approve', key: 'A', off: ts.some(t => t.fresh && t.cat) ? '' : 'Choose a category first' });
   const toClear = open.some(t => t.state === 'u'), toUnclear = open.some(t => t.state === 'c');
-  if (toClear) items.push({ go: 'clear', label: 'Mark cleared', key: one ? 'C' : '' });
-  if (toUnclear || !toClear) items.push({ go: 'unclear', label: 'Mark not cleared', key: one ? 'C' : '', off: toUnclear ? '' : LOCKED });
+  /* C does what the register's C key does for these rows: cleared while any is left to clear, else not cleared. */
+  if (toClear) items.push({ go: 'clear', label: 'Mark cleared', key: 'C' });
+  if (toUnclear || !toClear) items.push({ go: 'unclear', label: 'Mark not cleared', key: toClear ? '' : 'C', off: toUnclear ? '' : LOCKED });
   items.push({ go: 'dup', label: 'Duplicate', key: 'D', off: one ? '' : 'Duplicate one transaction at a time' });
   items.push({ sep: true });
   items.push({ go: 'delete', label: 'Delete', key: 'Delete', off: open.length ? '' : LOCKED });
@@ -836,8 +870,12 @@ document.addEventListener('input', e => {
   if (k !== undefined) entry.lines[+k][e.target.dataset.f] = e.target.value;
   else if (f === 'date') {
     /* + or - that reached the box as text (an on-screen keyboard sends no key) steps the day, as the keys do. */
-    if (e.inputType === 'insertText' && (e.data === '+' || e.data === '-')) { const el = e.target, at = el.selectionStart - 1; el.value = el.value.slice(0, at) + el.value.slice(at + 1); return stepDate(el, e.data === '+' ? 1 : -1); }
-    entry.date = e.target.value; const d = parseDate(entry.date); if (d && pop && pop.kind === 'date') moveDay(d);
+    if (e.inputType === 'insertText' && (e.data === '+' || e.data === '-')) {
+      const el = e.target, at = el.selectionStart - 1, without = el.value.slice(0, at) + el.value.slice(at + 1);
+      if (steps(without)) { el.value = without; return stepDate(el, e.data === '+' ? 1 : -1); }
+    }
+    entry.date = e.target.value; const d = parseDate(entry.date);
+    if (pop && pop.kind === 'date') { pop.pointed = false; if (d) moveDay(d); else if (!entry.date.trim()) moveDay(TODAY); }
   }
   else if (f) {
     const was = shapeOf(entry);
@@ -868,7 +906,11 @@ document.addEventListener('keydown', e => {
   if (pop && e.target === pop.el && popKey(e)) return;
   if (entry && e.target.closest('tr.editing') && entryKey(e)) return;
   const typing = e.target.matches('input[type=text],input[type=search],input[type=month],#sb,select');
-  if (e.key === 'Escape' && delAsk) { delAsk = null; render(); return; }
+  if (delAsk) {
+    if (e.key === 'Escape') { delAsk = null; render(); }
+    else if (e.key === 'Enter' && !e.target.matches('button')) { e.preventDefault(); doDelete(); render(); }
+    return;
+  }
   if (e.key === 'Escape' && viewOpen) { viewOpen = false; render(); return; }
   if (e.key === 'Escape') { entry = null; query = ''; picked.clear(); render(); return; }
   /* Enter or Space on a button presses it (Add line, Remove, Save); they never save by themselves. */
@@ -890,8 +932,10 @@ document.addEventListener('keydown', e => {
   if (e.key === 'ArrowDown') cur = ids[Math.min(ids.length - 1, at + 1)];
   else if (e.key === 'ArrowUp') cur = ids[Math.max(0, at - 1)];
   else if (e.key === ' ') pick(cur, e.shiftKey);
-  else if (k === 'a') approve(picked.size ? [...picked] : [TXNS[cur]]);
-  else if (k === 'c') toggle(cur);
+  /* A, C, D and Delete act on rows, never with Shift. */
+  else if (e.shiftKey && (k === 'a' || k === 'c' || k === 'd' || e.key === 'Delete')) return;
+  else if (k === 'a') approve(targetsFor(cur));
+  else if (k === 'c') { const ts = targetsFor(cur); if (ts.length === 1) toggle(cur); else bulk(ts.some(t => t.state === 'u') ? 'clear' : 'unclear', ts); }
   else if (k === 'd') duplicate(cur);
   else if (e.key === 'Delete') askDelete(targetsFor(cur));
   else if (k === 'n') { entry = newEntry(); focusAfter = '#np'; }

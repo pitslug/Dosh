@@ -2,7 +2,7 @@ import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from 
 import { useQuery } from '@tanstack/react-query';
 import type { Account, CategoryGroup, Payee, Transaction } from '../../api/types';
 import { today } from '../../clock';
-import { numericDate, toIsoMonth } from '../../dates';
+import { DATE_ENTRY_HELP, numericDate, toIsoMonth } from '../../dates';
 import {
   columnsOf, createBody, editBody, findOption, formFromTransaction, hiddenLineOptions, hiddenRowOptions, labelFor, leftToSplit, lineOptions, loanPaymentDefault, newLine, payeeOptions,
   payeeTextFor, plainRowTakesNoCategory, readEntry, suggestedOptions,
@@ -59,7 +59,7 @@ export function EntryRow({ accountId, accountGroup, accounts, groups, options: a
     return transaction ? form : { ...form, date: numericDate(today()), lines: form.lines.map((l) => ({ ...l, existing: null, initial: null })), storedLines: 0 };
   });
   // A refusal, found before the round trip or given by the server, shown in the row (and the box it is about marked) until the row is edited.
-  const [problem, setProblem] = useState<{ text: string; field?: 'category' | 'payee'; line?: number } | null>(null);
+  const [problem, setProblem] = useState<{ text: string; field?: 'category' | 'payee' | 'date'; line?: number } | null>(null);
   // Where the focus goes once the row is drawn again, after a choice moved it on: one of the row's boxes, or a selector
   // (a line's Category or Note box, Add line). Set only by a choice the person made, never by a render or an answer.
   const [focusTo, setFocusTo] = useState<EntryField | string | null>(null);
@@ -168,9 +168,14 @@ export function EntryRow({ accountId, accountGroup, accounts, groups, options: a
   // Choosing an answer in the Category list: an untouched fill chosen again stays untouched; anything else is the person's.
   // The focus moves on to Note, or to the first line's Category when it is Split (mockups/register.html).
   function chooseCategory(label: string) {
+    takeCategory(label);
+    setFocusTo(findOption(categoryOpts, label)?.choice.kind === 'split' ? '.reg tr.editing.split input[data-line]' : 'memo');
+  }
+
+  // Taking an answer without moving on (Ctrl+Enter with the list open, which then saves).
+  function takeCategory(label: string) {
     if (label !== autoFilled.current) autoFilled.current = null;
     setCategory(label);
-    setFocusTo(findOption(categoryOpts, label)?.choice.kind === 'split' ? '.reg tr.editing.split input[data-line]' : 'memo');
   }
 
   // Choosing an answer in the Payee list fills in as typing it would, then moves on (owner, 1 December 2026): to Category,
@@ -225,6 +230,11 @@ export function EntryRow({ accountId, accountGroup, accounts, groups, options: a
     setFocusTo(next ? `[data-line="${next.key}"]` : '[data-add-line]');
   }
 
+  // Ctrl+Enter saves once the row is drawn again, so a list answer it took first (`onTake`) is in the form it saves.
+  const [saveSoon, setSaveSoon] = useState(0);
+  const saveRef = useRef<() => Promise<void>>(async () => undefined);
+  useEffect(() => { if (saveSoon) void saveRef.current(); }, [saveSoon]);
+
   async function save() {
     if (saving.current) return;
     // Everything needs a category, except what the server lets stand without one: a starting balance, and a plain row
@@ -249,6 +259,7 @@ export function EntryRow({ accountId, accountGroup, accounts, groups, options: a
     saving.current = false;
     if (saved) onDone(saved);
   }
+  saveRef.current = save;
 
   /**
    * The row's keys (owner, 1 December 2026): Enter moves to the next box, as Tab does; Enter in Out or In saves, and in
@@ -258,7 +269,7 @@ export function EntryRow({ accountId, accountGroup, accounts, groups, options: a
   const keys = (e: KeyboardEvent) => {
     e.stopPropagation();
     if (e.defaultPrevented) return;
-    if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); void save(); return; }
+    if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); setSaveSoon((n) => n + 1); return; }
     if (e.key === 'Escape') { e.preventDefault(); onDone(); return; }
     if (e.key !== 'Enter' || !(e.target instanceof HTMLInputElement)) return;
     e.preventDefault();
@@ -292,17 +303,19 @@ export function EntryRow({ accountId, accountGroup, accounts, groups, options: a
     <>
       <tr className="editing cur" onKeyDown={keys}>
         <td></td>
-        <td><DateBox ref={dateRef} aria-label={`Date, ${label}`} placeholder="dd/mm/yyyy" value={f.date} today={today()} onType={set('date')} onPicked={() => setFocusTo('payee')} /></td>
+        <td><DateBox ref={dateRef} aria-label={`Date, ${label}`} placeholder="dd/mm/yyyy" value={f.date} today={today()} onType={set('date')} onPicked={() => setFocusTo('payee')}
+          onUnreadable={() => setProblem({ text: DATE_ENTRY_HELP, field: 'date' })}
+          aria-invalid={problem?.field === 'date' ? true : undefined} aria-describedby={problem ? `${id}-problem` : undefined} /></td>
         <td>
           <EntryCombo ref={payeeRef} placeholder="Payee or transfer" aria-label={`Payee, ${label}`} listLabel="Payees"
-            value={f.payee} onType={choosePayee} onChoose={pickPayee}
+            value={f.payee} onType={choosePayee} onChoose={pickPayee} onTake={choosePayee}
             sections={(q) => payeeSections(payeeOpts, q, { mustExist: !!transaction?.transferAccountId })}
             aria-invalid={problem?.field === 'payee' ? true : undefined} aria-describedby={problem ? `${id}-problem` : undefined} />
         </td>
         <td>
           {fixedCategory !== null ? words(fixedCategory) : !categoryShown ? words('No category on a transfer', true) : (
             <EntryCombo ref={categoryRef} placeholder="Category" aria-label={`Category, ${label}`} listLabel="Categories" minWidth={300}
-              value={f.category} onType={(v) => { autoFilled.current = null; setCategory(v); }} onChoose={chooseCategory}
+              value={f.category} onType={(v) => { autoFilled.current = null; setCategory(v); }} onChoose={chooseCategory} onTake={takeCategory}
               sections={(q) => categorySections({ groups, options: categoryOpts, suggested, q, figure })}
               aria-invalid={problem?.field === 'category' && problem.line === undefined ? true : undefined} aria-describedby={problem ? `${id}-problem` : undefined} />
           )}
@@ -315,7 +328,7 @@ export function EntryRow({ accountId, accountGroup, accounts, groups, options: a
       {isSplit && (
         <SplitLines lines={f.lines} sections={(q) => categorySections({ groups, options: [...lineOptions(options), ...extras], q, line: true, figure })} left={leftToSplit(f, existing)}
           invalidLine={problem?.line} problemId={`${id}-problem`}
-          onLine={setLine} onChooseLine={chooseLine} onAdd={addLine} onRemove={removeLine} onKeyDown={keys} actions={rowActions} />
+          onLine={setLine} onChooseLine={chooseLine} onTakeLine={(i, v) => setLine(i, 'category', v)} onAdd={addLine} onRemove={removeLine} onKeyDown={keys} actions={rowActions} />
       )}
       {problemRow}
     </>

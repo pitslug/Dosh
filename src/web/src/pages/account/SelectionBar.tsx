@@ -46,13 +46,27 @@ export function SelectionBar({ picked, onClear, onDelete, actions, categories }:
 }
 
 /**
- * Delete asks once, in the bar above the list, wherever it came from (the row menu, the Delete key, the selection bar):
- * "Delete this transaction?", "Delete these 3 transactions?"; a transfer says the other side goes too. Reconciled rows are
- * left alone and counted.
+ * What Delete asks (owner review, 2 December 2026), naming what it will delete: one row by its Payee column's words (or
+ * "this transaction") and its amount as the row shows it, "Delete Woolworths, $45.20?", a transfer or payment adding
+ * " and the other side of the transfer"; several by count, "Delete these 3 transactions?", adding ", and the other side
+ * of 2 transfers" when some are transfers.
  */
-export function DeleteBar({ list, skipped, onYes, onKeep }: { list: Transaction[]; skipped: number; onYes: () => void; onKeep: () => void }) {
+function deleteQuestion(list: Transaction[], payeeOf: (t: Transaction) => string): string {
   const one = list.length === 1 ? list[0] : undefined;
-  const question = one ? `Delete this transaction${one.transferAccountId ? ' and the other side of the transfer' : ''}?` : `Delete these ${list.length} transactions?`;
+  if (one) return `Delete ${payeeOf(one) || 'this transaction'}, ${formatMoney(Math.abs(one.amountCents))}${one.transferAccountId ? ' and the other side of the transfer' : ''}?`;
+  const transfers = list.filter((t) => t.transferAccountId).length;
+  return `Delete these ${list.length} transactions${transfers ? `, and the other side of ${transfers} transfer${transfers === 1 ? '' : 's'}` : ''}?`;
+}
+
+/**
+ * Delete asks once, in the bar above the list, wherever it came from (the row menu, the Delete key, the selection bar), in
+ * the words of `deleteQuestion`. Reconciled rows are left alone and counted. The focus starts on "Yes, delete", as in the
+ * mock-up; while it asks only Enter, Escape and Tab act (the account page's keys).
+ */
+export function DeleteBar({ list, skipped, payeeOf, onYes, onKeep }: {
+  list: Transaction[]; skipped: number; payeeOf: (t: Transaction) => string; onYes: () => void; onKeep: () => void;
+}) {
+  const question = deleteQuestion(list, payeeOf);
   return (
     <div className="selbar" role="alertdialog" aria-labelledby="delete-question">
       <b id="delete-question">{question}</b>

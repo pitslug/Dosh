@@ -142,7 +142,9 @@ describe('Delete', () => {
     fireEvent.contextMenu((await rowOf(/^Select Coastline Fuel/)).cells[2] as HTMLElement);
     fireEvent.click(within(menu()).getByRole('menuitem', { name: /Delete/ }));
     const bar = screen.getByRole('alertdialog');
-    expect(bar.textContent).toContain('Delete this transaction?');
+    expect(bar.querySelector('b')?.textContent).toBe('Delete Coastline Fuel, $94.15?');
+    // The safe choice is not where the focus starts: "Yes, delete" is, as in the mock-up.
+    expect(document.activeElement?.textContent).toBe('Yes, delete');
     expect(writes).toHaveLength(0);
     fireEvent.click(within(bar).getByRole('button', { name: 'Yes, delete' }));
     await waitFor(() => expect(writes).toEqual([{ method: 'deleteTransaction', args: [expect.any(String)] }]));
@@ -157,7 +159,9 @@ describe('Delete', () => {
     fireEvent.click(await rowOf(/^Select Transfer to Offset/));
     fireEvent.keyDown(document.body, { key: 'Delete' });
     const bar = screen.getByRole('alertdialog');
-    expect(bar.textContent).toContain('Delete this transaction and the other side of the transfer?');
+    const question = bar.querySelector('b')?.textContent ?? '';
+    expect(question.startsWith('Delete Transfer to Offset, $')).toBe(true);
+    expect(question.endsWith(' and the other side of the transfer?')).toBe(true);
     fireEvent.click(within(bar).getByRole('button', { name: 'Keep' }));
     expect(screen.queryByRole('alertdialog')).toBeNull();
     expect(writes).toHaveLength(0);
@@ -179,6 +183,46 @@ describe('Delete', () => {
     fireEvent.click(within(bar).getByRole('button', { name: 'Yes, delete' }));
     await waitFor(() => expect(writes).toHaveLength(1));
     expect(writes[0]).toMatchObject({ method: 'bulkTransactions', args: [{ action: 'delete' }] });
+  });
+
+  it('with one row ticked and the current row elsewhere, names and deletes the current row', async () => {
+    const fuel = (await plain.forBudget(FIXTURE_BUDGET_ID).getRegister('everyday', {})).transactions.find((t) => t.payeeName === 'Coastline Fuel' && t.amountCents === -9415);
+    open();
+    fireEvent.click(await screen.findByRole('checkbox', { name: /^Select Corner Fruit Shop/ }));
+    fireEvent.click(await rowOf(/^Select Coastline Fuel, −\$94\.15/));
+    fireEvent.keyDown(document.body, { key: 'Delete' });
+    expect(screen.getByRole('alertdialog').querySelector('b')?.textContent).toBe('Delete Coastline Fuel, $94.15?');
+    fireEvent.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Yes, delete' }));
+    await waitFor(() => expect(writes).toEqual([{ method: 'deleteTransaction', args: [fuel?.id] }]));
+  });
+
+  it('on a group with a transfer says how many other sides go too', async () => {
+    open();
+    fireEvent.click(await screen.findByRole('checkbox', { name: /^Select Coastline Fuel/ }));
+    fireEvent.click(await screen.findByRole('checkbox', { name: /^Select Transfer to Offset/ }));
+    fireEvent.keyDown(document.body, { key: 'Delete' });
+    expect(screen.getByRole('alertdialog').querySelector('b')?.textContent).toBe('Delete these 2 transactions, and the other side of 1 transfer?');
+  });
+
+  it('while asking, leaves every other register key alone; Escape keeps, Enter deletes, and the focus goes back to the row', async () => {
+    open();
+    fireEvent.click(await rowOf(/^Select Coastline Fuel/));
+    fireEvent.keyDown(document.body, { key: 'Delete' });
+    expect(screen.getByRole('alertdialog')).toBeTruthy();
+    for (const k of ['e', 'n', 'c', 'a', 'd', 'r', 'ArrowDown', ' ']) fireEvent.keyDown(document.body, { key: k });
+    expect(screen.queryByRole('button', { name: 'Save' })).toBeNull();
+    expect(screen.queryByRole('combobox', { name: /^Date, new transaction/ })).toBeNull();
+    expect(screen.queryByRole('region', { name: 'Reconcile' })).toBeNull();
+    expect((await rowOf(/^Select Coastline Fuel/)).className).toContain('cur');
+    expect(screen.queryByRole('checkbox', { name: /^Select Coastline Fuel/, checked: true })).toBeNull();
+    expect(writes).toHaveLength(0);
+    fireEvent.keyDown(document.body, { key: 'Escape' });
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+    await waitFor(() => expect(document.activeElement?.getAttribute('aria-label')).toMatch(/^Edit Coastline Fuel/));
+    fireEvent.keyDown(document.body, { key: 'Delete' });
+    fireEvent.keyDown(document.body, { key: 'Enter' });
+    await waitFor(() => expect(writes).toEqual([{ method: 'deleteTransaction', args: [expect.any(String)] }]));
+    await waitFor(() => expect(document.activeElement?.closest('tr')?.className).toContain('cur'));
   });
 
   it('is gone from the edit row', async () => {
@@ -229,13 +273,32 @@ describe('Duplicate', () => {
 });
 
 describe('the shortcut letters', () => {
+  it('A and C act on the ticked rows when the current row is one of them, otherwise on the current row alone', async () => {
+    open();
+    fireEvent.click(await screen.findByRole('checkbox', { name: /^Select Evergas/ }));
+    fireEvent.click(await rowOf(/^Select Coastline Fuel/));
+    // Coastline Fuel is current and not ticked: A acts on it alone, and it waits for nothing.
+    fireEvent.keyDown(document.body, { key: 'a' });
+    expect(await screen.findByText('Nothing here needs approving')).toBeTruthy();
+    expect(writes).toHaveLength(0);
+    // With Evergas and Corner Fruit Shop ticked and Evergas current, C marks both cleared.
+    fireEvent.click(await screen.findByRole('checkbox', { name: /^Select Corner Fruit Shop/ }));
+    fireEvent.click(await rowOf(/^Select Evergas/));
+    fireEvent.keyDown(document.body, { key: 'c' });
+    await waitFor(() => expect(writes).toHaveLength(1));
+    expect(writes[0]).toMatchObject({ method: 'bulkTransactions', args: [{ action: 'clear' }] });
+    expect((writes[0]?.args[0] as { ids: string[] }).ids).toHaveLength(2);
+  });
+
   it('do nothing while typing or with a modifier', async () => {
     open();
-    fireEvent.click(await rowOf(/^Select Coastline Fuel/));
+    // Evergas waits for approval and is not cleared, so A or C reaching it would write.
+    fireEvent.click(await rowOf(/^Select Evergas/));
     for (const init of [{ ctrlKey: true }, { altKey: true }, { metaKey: true }, { shiftKey: true }]) {
       fireEvent.keyDown(document.body, { key: 'd', ...init });
       fireEvent.keyDown(document.body, { key: 'Delete', ...init });
       fireEvent.keyDown(document.body, { key: 'a', ...init });
+      fireEvent.keyDown(document.body, { key: 'c', ...init });
     }
     expect(screen.queryByRole('combobox', { name: /^Date, new transaction/ })).toBeNull();
     expect(screen.queryByRole('alertdialog')).toBeNull();

@@ -96,7 +96,7 @@ Open items found during the build that were not fixed in the slice that found th
 - A bulk action still runs payee memory one row at a time; setting a category on thousands of rows is slow. `src/Api/Transactions/TransactionWriter.cs`.
 
 ## Register entry (owner, 1 December 2026), left after the build
-- Enter on a payee pressed before the payee search answers fills nothing (the suggestions arrive with the search). Locally the search answers in a few milliseconds; on a slow link the fill could follow the answer while the category is still empty and untouched.
+- The Payee list knows no saved payee until the first payee search answers, which happens once, just after the row opens (later keystrokes keep the payees already known). Only Enter pressed within those first milliseconds, before that first answer, meets `Add "…"` for a name a saved payee has, and fills no category; it is not a race on every keystroke. Locally the first answer takes a few milliseconds; on a slow link the window is the link's round trip.
 - The row menu has no touch gesture at phone width (no long press); there Delete and Duplicate are reached through the selection bar and the D key only.
 - Approve in the row menu is offered on any waiting row and the server says when one still needs a category; the mock-up greyed it out. Decide which.
 - The keys line no longer says how the mouse selects and edits ("Click a row to select it; click it again to edit."), following the mock-up.

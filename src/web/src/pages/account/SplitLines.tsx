@@ -12,9 +12,9 @@ export type LineField = 'category' | 'memo' | 'out' | 'in';
  * leaves whole. Each line's Category box carries `data-line` (its key) so the row can move the focus to it; the
  * line a refusal is about (`invalidLine`) is marked and pointed at the alert (`problemId`).
  */
-export function SplitLines({ lines, sections, left, invalidLine, problemId, onLine, onChooseLine, onAdd, onRemove, onKeyDown, actions }: {
+export function SplitLines({ lines, sections, left, invalidLine, problemId, onLine, onChooseLine, onTakeLine, onAdd, onRemove, onKeyDown, actions }: {
   lines: LineForm[]; sections: (q: string | null) => ListSection[]; left: number | null; invalidLine?: number; problemId?: string;
-  onLine: (index: number, field: LineField, value: string) => void; onChooseLine: (index: number, value: string) => void; onAdd: () => void; onRemove: (index: number) => void;
+  onLine: (index: number, field: LineField, value: string) => void; onChooseLine: (index: number, value: string) => void; onTakeLine?: (index: number, value: string) => void; onAdd: () => void; onRemove: (index: number) => void;
   onKeyDown: (e: KeyboardEvent) => void; actions: ReactNode;
 }) {
   return (
@@ -28,7 +28,7 @@ export function SplitLines({ lines, sections, left, invalidLine, problemId, onLi
             <td></td><td></td>
             <td>
               <EntryCombo placeholder="Category" aria-label={`Category, line ${n}`} data-line={l.key} listLabel="Categories" minWidth={300}
-                value={l.category} onType={(v) => onLine(i, 'category', v)} onChoose={(v) => onChooseLine(i, v)} sections={sections}
+                value={l.category} onType={(v) => onLine(i, 'category', v)} onChoose={(v) => onChooseLine(i, v)} onTake={onTakeLine && ((v) => onTakeLine(i, v))} sections={sections}
                 aria-invalid={invalid ? true : undefined} aria-describedby={invalid ? problemId : undefined} />
             </td>
             <td></td>

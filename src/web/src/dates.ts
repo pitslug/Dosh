@@ -158,16 +158,25 @@ function realDay(y: number, m: number, d: number): IsoDate | null {
 
 /**
  * A date typed in the register's Date box (owner, 1 December 2026; mockups/register.html): dd/mm/yyyy (d/m/yyyy too),
- * or dd/mm for a day in today's year; also yyyy-mm-dd, as the server writes it. Null for anything else, a day the month
- * does not have, or a date outside the server's bounds. Only for the Date box: no budget figure is worked out here.
+ * or dd/mm for a day in today's year, with /, - or . between the parts (the same one throughout); also yyyy-mm-dd, as
+ * the server writes it. A two-digit year is refused, not guessed. Null for anything else, a day the month does not have,
+ * or a date outside the server's bounds. Only for the Date box: no budget figure is worked out here.
  */
 export function parseDateEntry(text: string, today: Date): IsoDate | null {
   const t = text.trim();
   const iso = /^(\d{4})-(\d{2})-(\d{2})$/.exec(t);
   if (iso) return realDay(Number(iso[1]), Number(iso[2]), Number(iso[3]));
-  const dmy = /^(\d{1,2})\/(\d{1,2})(?:\/(\d{4}))?$/.exec(t);
+  const dmy = /^(\d{1,2})([/.-])(\d{1,2})(?:\2(\d{4}))?$/.exec(t);
   if (!dmy) return null;
-  return realDay(dmy[3] ? Number(dmy[3]) : today.getFullYear(), Number(dmy[2]), Number(dmy[1]));
+  return realDay(dmy[4] ? Number(dmy[4]) : today.getFullYear(), Number(dmy[3]), Number(dmy[1]));
+}
+
+/**
+ * Whether the Date box holds a whole date, its year included, that it can read: only then do + and - step it. Anything
+ * shorter ("28", "28-", "28-11") is still being typed, so + and - go in as characters.
+ */
+export function isCompleteDateEntry(text: string, today: Date): boolean {
+  return parseDateEntry(text, today) !== null && /\d{4}/.test(text);
 }
 
 /** A day n days on (or back), kept within the server's bounds: the Date box's + and -, and its calendar's arrows. */

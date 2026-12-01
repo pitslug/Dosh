@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { addMonths, calendarWeeks, countWeekday, dayText, longDate, monthName, monthTitle, numericDate, parseDateEntry, parseIso, parseMonthParam, periodLabel, rangeDates, shiftMonthKeepingDay, startOfWeek, stepDay, toIso } from './dates';
+import { addMonths, calendarWeeks, countWeekday, dayText, isCompleteDateEntry, longDate, monthName, monthTitle, numericDate, parseDateEntry, parseIso, parseMonthParam, periodLabel, rangeDates, shiftMonthKeepingDay, startOfWeek, stepDay, toIso } from './dates';
 
 const thu10Dec = parseIso('2026-12-10');
 const custom = { from: '2026-11', to: '2026-12' };
@@ -109,8 +109,22 @@ describe('a typed date', () => {
     expect(parseDateEntry('31/12/2999', thu10Dec)).toBe('2999-12-31');
     for (const bad of ['31/12/1899', '01/01/3000', '1/1/99', '1/1/20260']) expect(parseDateEntry(bad, thu10Dec), bad).toBeNull();
   });
+  it('takes - and . as separators as well as /, the same one throughout', () => {
+    expect(parseDateEntry('28-11-2026', thu10Dec)).toBe('2026-11-28');
+    expect(parseDateEntry('28.11.2026', thu10Dec)).toBe('2026-11-28');
+    expect(parseDateEntry('28-11', thu10Dec)).toBe('2026-11-28');
+    expect(parseDateEntry('1.2', thu10Dec)).toBe('2026-02-01');
+    for (const bad of ['28-11/2026', '28.11-2026', '31-11-2026']) expect(parseDateEntry(bad, thu10Dec), bad).toBeNull();
+  });
+  it('refuses a two-digit year rather than guess its century', () => {
+    for (const bad of ['5/12/25', '5-12-25', '5.12.25', '05/12/026']) expect(parseDateEntry(bad, thu10Dec), bad).toBeNull();
+  });
   it('refuses anything else', () => {
-    for (const bad of ['', 'today', '28-11-2026', '28.11.2026', '28/11/', '/11/2026', '28 / 11']) expect(parseDateEntry(bad, thu10Dec), bad).toBeNull();
+    for (const bad of ['', 'today', '28/11/', '28-11-', '/11/2026', '28 / 11', '28', '28-']) expect(parseDateEntry(bad, thu10Dec), bad).toBeNull();
+  });
+  it('is complete, so + and - may step it, only when it reads as a date with its year', () => {
+    for (const whole of ['28/11/2026', '28-11-2026', '28.11.2026', '2026-11-28']) expect(isCompleteDateEntry(whole, thu10Dec), whole).toBe(true);
+    for (const part of ['', '28', '28-', '28-11', '28/11', '28-11-20', '31/11/2026', 'soon']) expect(isCompleteDateEntry(part, thu10Dec), part).toBe(false);
   });
 });
 

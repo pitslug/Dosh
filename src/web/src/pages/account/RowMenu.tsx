@@ -19,8 +19,9 @@ function menuItems(list: Transaction[]): MenuItem[] {
   const items: MenuItem[] = [{ go: 'edit', label: 'Edit', key: 'E', off: one ? '' : 'Edit one transaction at a time' }];
   if (list.some((t) => t.needsApproval)) items.push({ go: 'approve', label: 'Approve', key: 'A', off: '' });
   const toClear = open.some((t) => t.state === 'uncleared'), toUnclear = open.some((t) => t.state === 'cleared');
-  if (toClear) items.push({ go: 'clear', label: 'Mark cleared', key: one ? 'C' : '', off: '' });
-  if (toUnclear || !toClear) items.push({ go: 'unclear', label: 'Mark not cleared', key: one ? 'C' : '', off: toUnclear ? '' : LOCKED });
+  // C does what the register's C key does for these rows: marks them cleared while any is left to clear, else not cleared.
+  if (toClear) items.push({ go: 'clear', label: 'Mark cleared', key: 'C', off: '' });
+  if (toUnclear || !toClear) items.push({ go: 'unclear', label: 'Mark not cleared', key: toClear ? '' : 'C', off: toUnclear ? '' : LOCKED });
   items.push({ go: 'duplicate', label: 'Duplicate', key: 'D', off: one ? '' : 'Duplicate one transaction at a time' });
   items.push({ go: 'delete', label: 'Delete', key: 'Delete', off: open.length ? '' : LOCKED });
   return items;

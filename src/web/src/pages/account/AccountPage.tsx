@@ -11,7 +11,7 @@ import { useUndoControls } from '../../shell/useUndoControls';
 import { entryOptions } from '../../register/entry';
 import { columnStyle } from '../../register/columns';
 import { categoryNames } from '../../register/lists';
-import { isTodo, matchesSearch, rangeBetween, type EntryField } from '../../register/logic';
+import { isTodo, matchesSearch, payeeText, rangeBetween, type EntryField } from '../../register/logic';
 import { keys, useAccounts, useCategories, useRegister } from '../../queries';
 import { accountPath } from '../../budgets/paths';
 import { useBudgetId } from '../../budgets/scope';
@@ -156,18 +156,32 @@ function Register({ account, accounts }: { account: Account; accounts: Account[]
     if (clickedCur.current === t.id) edit(t, field);
     else select(t.id);
   }
-  /** What the menu, Delete and the like act on for a row: every ticked row when it is one of several ticked, else the row. */
-  const targetsFor = (t: Transaction): Transaction[] => (picked.has(t.id) && pickedRows.length > 1 ? pickedRows : [t]);
+  /**
+   * The one rule for what the row menu and the A, C and Delete keys act on (owner review, 2 December 2026): the ticked rows
+   * when the row is one of them, otherwise that row alone. A tick elsewhere never pulls in a row that is not ticked, and a
+   * current row that is not ticked never reaches the ticked ones.
+   */
+  const targetsFor = (t: Transaction): Transaction[] => (picked.has(t.id) ? pickedRows : [t]);
   /** Delete asks first, in the bar above the list; reconciled rows are left alone. */
   function askDelete(list: Transaction[]) {
     const open = list.filter((t) => t.state !== 'reconciled');
     if (!open.length) return actions.toast('Reconciled. Unlock it first to delete it.');
     setDeleting({ list: open, skipped: list.length - open.length });
   }
+  // When the Delete bar closes, the focus goes back to the current row (its Edit control), where the register's keys act.
+  const [backToRow, setBackToRow] = useState(0);
+  useEffect(() => {
+    if (backToRow) scrollRef.current?.querySelector<HTMLElement>('tr.cur .rowedit')?.focus();
+  }, [backToRow]);
+  function keepDelete() {
+    setDeleting(null);
+    setBackToRow((n) => n + 1);
+  }
   async function confirmDelete() {
     if (!deleting) return;
     const { list } = deleting;
     setDeleting(null);
+    setBackToRow((n) => n + 1);
     // The current row moves to the next row still listed.
     const gone = new Set(list.map((t) => t.id));
     const at = cur ? order.indexOf(cur) : -1;
@@ -179,6 +193,15 @@ function Register({ account, accounts }: { account: Account; accounts: Account[]
     if (!done) return;
     setPicked((prev) => new Set([...prev].filter((id) => !gone.has(id))));
     if (cur && gone.has(cur)) setCur(next);
+    setBackToRow((n) => n + 1);
+  }
+  /** C on the rows `targetsFor` gives: one row's tick, or several marked cleared (not cleared when none is left to clear). */
+  function toggleRows(list: Transaction[]) {
+    const one = list.length === 1 ? list[0] : undefined;
+    if (one) return actions.toggle(one);
+    if (!list.length) return;
+    const toClear = list.some((t) => t.state === 'uncleared');
+    void actions.bulk(list.map((t) => t.id), toClear ? 'clear' : 'unclear');
   }
   /** Duplicate opens an unsaved copy of the row in the add row, on its Date with the calendar open. */
   function duplicate(t: Transaction) {
@@ -243,16 +266,21 @@ function Register({ account, accounts }: { account: Account; accounts: Account[]
   }, [currentAfterUndo, rowIds]);
 
   // Keyboard shortcuts from the mock-up. Keys typed into a box are left alone.
-  const latest = useRef({ order, cur, picked, pickedRows, byId, pick, rec, edit, targetsFor, askDelete, duplicate, openMenu, menu, deleting, adding, editing });
-  latest.current = { order, cur, picked, pickedRows, byId, pick, rec, edit, targetsFor, askDelete, duplicate, openMenu, menu, deleting, adding, editing };
+  const latest = useRef({ order, cur, picked, pickedRows, byId, pick, rec, edit, targetsFor, askDelete, keepDelete, confirmDelete, toggleRows, duplicate, openMenu, menu, deleting, adding, editing });
+  latest.current = { order, cur, picked, pickedRows, byId, pick, rec, edit, targetsFor, askDelete, keepDelete, confirmDelete, toggleRows, duplicate, openMenu, menu, deleting, adding, editing };
   useEffect(() => {
     function onKey(e: KeyboardEvent) {
       const s = latest.current;
       // The row menu has its own keys.
       if (s.menu) return;
+      // While Delete asks, only Enter (yes), Escape (keep) and Tab act; Enter or Space on one of its buttons presses it.
+      if (s.deleting) {
+        if (e.key === 'Escape') { e.preventDefault(); s.keepDelete(); }
+        else if (e.key === 'Enter' && !(e.target instanceof HTMLButtonElement) && !e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey) { e.preventDefault(); void s.confirmDelete(); }
+        return;
+      }
       if (e.key === 'Escape') {
         if (isTyping(e.target) && e.target !== searchRef.current) return;
-        if (s.deleting) { setDeleting(null); return; }
         setAdding(false); setEditing(null); setUnlocking(null); setSearch(''); setPicked(new Set());
         return;
       }
@@ -272,15 +300,17 @@ function Register({ account, accounts }: { account: Account; accounts: Account[]
       if (e.ctrlKey || e.metaKey || e.altKey) return;
       const at = s.cur ? s.order.indexOf(s.cur) : -1;
       const k = e.key.toLowerCase();
-      // A, D and Delete act on rows: never with Shift, and never while a row is open or Delete is asking.
-      const rowKey = !e.shiftKey && !s.adding && !s.editing && !s.deleting;
+      // A, C, D and Delete act on rows: never with Shift, and never while a row is open. A, C and Delete act on what
+      // `targetsFor` gives for the current row.
+      const rowKey = !e.shiftKey && !s.adding && !s.editing;
+      const targets = () => { const t = s.byId(s.cur); return t ? s.targetsFor(t) : []; };
       if (e.key === 'ArrowDown') setCur(s.order[Math.min(s.order.length - 1, at + 1)] ?? null);
       else if (e.key === 'ArrowUp') setCur(s.order[Math.max(0, at - 1)] ?? null);
       else if (e.key === ' ') { const t = s.byId(s.cur); if (t) s.pick(t.id, e.shiftKey); }
-      else if (k === 'a' && rowKey) { const list = s.pickedRows.length ? s.pickedRows : [s.byId(s.cur)].filter((t): t is Transaction => !!t); actions.approve(list); }
-      else if (k === 'c') { const t = s.byId(s.cur); if (t) actions.toggle(t); }
+      else if (k === 'a' && rowKey) actions.approve(targets());
+      else if (k === 'c' && rowKey) s.toggleRows(targets());
       else if (k === 'd' && rowKey) { const t = s.byId(s.cur); if (t) s.duplicate(t); else return; }
-      else if (e.key === 'Delete' && rowKey) { const t = s.byId(s.cur); if (t) s.askDelete(s.targetsFor(t)); else return; }
+      else if (e.key === 'Delete' && rowKey) { const list = targets(); if (list.length) s.askDelete(list); else return; }
       else if (k === 'e' || e.key === 'Enter') { const t = s.byId(s.cur); if (t) s.edit(t); else return; }
       else if (k === 'n') { setEditing(null); setTemplate(null); setAdding(true); }
       else if (k === 'r') setRec((r) => r ?? 'ask');
@@ -310,7 +340,8 @@ function Register({ account, accounts }: { account: Account; accounts: Account[]
       <section className="pane reg" aria-label="Transactions">
         <TodoBanner toApprove={toApprove} toCategorise={toCategorise} onlyTodo={onlyTodo} onToggle={() => setOnlyTodo(!onlyTodo)} />
         {deleting
-          ? <DeleteBar list={deleting.list} skipped={deleting.skipped} onYes={() => void confirmDelete()} onKeep={() => setDeleting(null)} />
+          ? <DeleteBar list={deleting.list} skipped={deleting.skipped} payeeOf={(t) => payeeText(t, accountName, accountGroup)}
+            onYes={() => void confirmDelete()} onKeep={keepDelete} />
           : <SelectionBar picked={pickedRows} onClear={() => setPicked(new Set())} onDelete={askDelete} actions={actions} categories={categories} />}
         <div className="scroll" ref={scrollRef}>
           <table className={[!view.showRun && 'no-run', !view.showNote && 'no-note'].filter(Boolean).join(' ')} style={columnStyle(columns.widths, view.showRun) as CSSProperties}>
