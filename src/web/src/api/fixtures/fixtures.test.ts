@@ -171,6 +171,22 @@ describe('fixture api', () => {
     expect(fuel?.need).toEqual({ kind: 'weekly', amountCents: 7000, mode: 'setAside', scheduledItemId: null });
   });
 
+  it('lets a plain row on a loan go without a category, as the server does, but never a card row', async () => {
+    const api = home();
+    const gift = await api.createTransaction({ accountId: 'mortgage', date: '2026-12-02', amountCents: 2500000, payeeName: 'Family gift', cleared: true });
+    expect(gift).toMatchObject({ categoryId: null, state: 'cleared', needsCategory: false, needsAttention: false });
+    const interest = await api.createTransaction({ accountId: 'mortgage', date: '2026-12-03', amountCents: -181000, payeeName: 'Interest added' });
+    expect((await api.updateTransaction(interest.id, { state: 'cleared' })).state).toBe('cleared');
+    const fee = await api.createTransaction({ accountId: 'mortgage', date: '2026-12-04', amountCents: -1500, payeeName: 'Fee' });
+    expect(await api.bulkTransactions({ ids: [fee.id], action: 'clear' })).toMatchObject({ changed: 1, skippedNoCategory: 0 });
+    const categorised = await api.createTransaction({ accountId: 'mortgage', date: '2026-12-05', amountCents: -900, payeeName: 'Bank fee', categoryId: 'groceries', cleared: true });
+    expect(await api.updateTransaction(categorised.id, { categoryId: null })).toMatchObject({ categoryId: null, state: 'cleared', needsCategory: false });
+    expect(must((await api.listAccounts()).find((a) => a.id === 'mortgage')).attentionCount).toBe(0);
+
+    await expect(api.createTransaction({ accountId: 'card', date: '2026-12-02', amountCents: -500, payeeName: 'Corner Cafe' }))
+      .rejects.toMatchObject({ status: 400, message: 'Choose a category for this transaction.' });
+  });
+
   it('refuses a hand-entered transaction with no category', async () => {
     await expect(home().createTransaction({ accountId: 'everyday', date: '2026-12-10', amountCents: -500, payeeName: 'Corner Fruit Shop' }))
       .rejects.toMatchObject({ status: 400, message: 'Choose a category for this transaction.' });

@@ -476,13 +476,17 @@ public sealed class TransactionWriter(AppDbContext db, PayeeDirectory payees, Un
 
     /// <summary>
     /// Whether a stored row may be cleared: it has a category (for a transfer leg, counting the category or income
-    /// its other leg carries), or it is a system row that may be uncategorised.
+    /// its other leg carries), it is a system row that may be uncategorised, or it is a plain row on a loan, which
+    /// takes none (as <see cref="TransactionShape"/> judges a hand edit).
     /// </summary>
     private async Task<bool> CanClearAsync(Transaction row, bool isSplit)
     {
         var mayBe = TransactionRules.MayBeUncategorised(row);
         if (mayBe || row.TransferAccountId is not Guid otherId)
-            return TransactionRules.StoredRowHasCategory(new(row.CategoryId, row.IsIncome, isSplit, mayBe, default, null, null, false));
+        {
+            if (TransactionRules.StoredRowHasCategory(new(row.CategoryId, row.IsIncome, isSplit, mayBe, default, null, null, false))) return true;
+            return await db.Set<Account>().Where(a => a.Id == row.AccountId).Select(a => a.Group).SingleAsync() == AccountGroup.Loan;
+        }
 
         var groups = await db.Set<Account>().Where(a => a.Id == row.AccountId || a.Id == otherId).ToDictionaryAsync(a => a.Id, a => a.Group);
         var pair = await OtherLegAsync(row);

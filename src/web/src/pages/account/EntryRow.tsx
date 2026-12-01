@@ -1,10 +1,10 @@
 import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import type { Transaction } from '../../api/types';
+import type { Account, Transaction } from '../../api/types';
 import { today } from '../../clock';
 import { toIso } from '../../dates';
 import {
-  columnsOf, createBody, editBody, findOption, formFromTransaction, hiddenLineOptions, labelFor, leftToSplit, lineOptions, newLine, readEntry,
+  columnsOf, createBody, editBody, findOption, formFromTransaction, hiddenLineOptions, labelFor, leftToSplit, lineOptions, newLine, plainRowTakesNoCategory, readEntry,
   type EntryForm, type EntryOption,
 } from '../../register/entry';
 import { keys as queryKeys } from '../../queries';
@@ -18,8 +18,8 @@ import type { useRegisterActions } from './useRegisterActions';
  * (brief 5.2), except on a split. Choosing Split in the Category box opens its
  * lines beneath the row (SplitLines). Enter saves, Escape cancels.
  */
-export function EntryRow({ accountId, options: allOptions, transaction, actions, onDone }: {
-  accountId: string; options: EntryOption[]; transaction?: Transaction;
+export function EntryRow({ accountId, accountGroup, options: allOptions, transaction, actions, onDone }: {
+  accountId: string; accountGroup: Account['group']; options: EntryOption[]; transaction?: Transaction;
   actions: ReturnType<typeof useRegisterActions>; onDone: (saved?: Transaction) => void;
 }) {
   // A starting balance has only a date, an amount and a memo, so it is not offered Split.
@@ -96,8 +96,9 @@ export function EntryRow({ accountId, options: allOptions, transaction, actions,
 
   async function save() {
     if (saving.current) return;
-    // Everything needs a category, except a starting balance, which the server lets stand without one.
-    const entry = readEntry(f, options, !transaction, existing, !transaction?.isStartingBalance, extras);
+    // Everything needs a category, except what the server lets stand without one: a starting balance, and a plain row
+    // on a loan (a transfer is a choice of its own, so "none" is never one).
+    const entry = readEntry(f, options, !transaction, existing, !transaction?.isStartingBalance && !plainRowTakesNoCategory(accountGroup), extras);
     if ('error' in entry) return setProblem({ text: entry.error, field: entry.field, line: entry.line });
     setProblem(null);
     saving.current = true;

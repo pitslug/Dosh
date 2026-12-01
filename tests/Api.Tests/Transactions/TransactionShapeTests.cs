@@ -147,6 +147,27 @@ public class TransactionShapeTests
         Assert.Equal(ShapeRule.CategoryRequired, Rule(Row(Cash, transfer: Loan), ShapeMode.HandNew));
     }
 
+    [Fact]
+    public void A_plain_row_on_a_loan_needs_no_category_from_any_caller_in_any_state_but_a_transfer_with_cash_still_does()
+    {
+        var clearedLoanRow = new ShapeExisting(Loan.Id, null, TransactionState.Cleared, false);
+        var unclearedLoanRow = new ShapeExisting(Loan.Id, null, TransactionState.Uncleared, false);
+        Assert.Null(Rule(Row(Loan, amount: 2500000), ShapeMode.HandNew));
+        Assert.Null(Rule(Row(Loan, state: TransactionState.Uncleared), ShapeMode.HandNew));
+        Assert.Null(Rule(Row(Loan), ShapeMode.HandEdit, clearedLoanRow));
+        Assert.Null(Rule(Row(Loan), ShapeMode.HandEdit, unclearedLoanRow));
+        Assert.Null(Rule(Row(Loan, state: TransactionState.Uncleared), ShapeMode.Ingest));
+        Assert.Null(Rule(Row(Loan), ShapeMode.Import));
+        Assert.Null(Rule(Row(Loan, state: TransactionState.Reconciled), ShapeMode.Restore));
+        // A category already on a loan row stays allowed.
+        Assert.Null(Rule(Row(Loan, Groceries.Id), ShapeMode.HandNew));
+
+        Assert.Equal(ShapeRule.CategoryRequired, Rule(Row(Loan, transfer: Cash, amount: 100000), ShapeMode.HandNew));
+        Assert.Equal(ShapeRule.ClearedNeedsCategory, Rule(Row(Loan, transfer: Cash, amount: 100000), ShapeMode.Import));
+        Assert.Equal(ShapeRule.CategoryRequired, Rule(Row(Card), ShapeMode.HandNew));
+        Assert.Equal(ShapeRule.ClearedNeedsCategory, Rule(Row(Card), ShapeMode.Import));
+    }
+
     [Theory]
     [InlineData(ShapeMode.HandNew)]
     [InlineData(ShapeMode.Import)]

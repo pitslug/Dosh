@@ -6,7 +6,7 @@ namespace Budgeting.Api.Transactions;
 /// <summary>Which caller is asking: they differ on when a row may be without a category (SPEC 3).</summary>
 public enum ShapeMode
 {
-    /// <summary>A new row typed in by hand: it needs a category to be saved at all.</summary>
+    /// <summary>A new row typed in by hand: it needs a category to be saved at all, unless it is a plain row on a loan.</summary>
     HandNew,
 
     /// <summary>A stored row edited by hand: it may lose its category only while uncleared, unless it is a system row.</summary>
@@ -154,7 +154,10 @@ public static class TransactionShape
         if (draft.IsStartingBalance && StartingBalanceField(draft) is string field)
             return Conflict(ShapeRule.StartingBalanceShape, string.Format(StartingBalanceRefusal, field));
 
-        return CheckCategoryPresent(draft, mode, existing, transferWithoutEffect);
+        // A plain row on a loan has no budget effect, so it takes no category (owner, 1 December 2026). A draft for a
+        // transfer is the whole transfer, so one between a loan or tracking account and cash still needs one.
+        var plainLoanRow = account.Group == AccountGroup.Loan && other is null;
+        return CheckCategoryPresent(draft, mode, existing, transferWithoutEffect, plainLoanRow);
     }
 
     /// <summary>The first thing a starting balance cannot have that the draft gives it, or null.</summary>
@@ -200,12 +203,14 @@ public static class TransactionShape
     /// <summary>
     /// Everything needs a category (SPEC 3). By hand, a new row needs one to be saved at all, and no row becomes or
     /// stays cleared without one except the system rows. From ingest a row is always uncleared and may wait for one.
-    /// From an import a row may be without one only while uncleared, or as a starting balance.
+    /// From an import a row may be without one only while uncleared, or as a starting balance. A row outside the
+    /// budget (a plain row on a loan) never needs one, from any caller.
     /// </summary>
-    private static ShapeRefusal? CheckCategoryPresent(ShapeDraft draft, ShapeMode mode, ShapeExisting? existing, bool transferWithoutEffect)
+    private static ShapeRefusal? CheckCategoryPresent(ShapeDraft draft, ShapeMode mode, ShapeExisting? existing, bool transferWithoutEffect, bool takesNoCategory)
     {
         if (mode == ShapeMode.Ingest && draft.State != TransactionState.Uncleared)
             return Bad(ShapeRule.IngestNotUncleared, "A row from ingest arrives uncleared and waits for approval.");
+        if (takesNoCategory) return null;
         if (TransactionRules.HasCategory(draft.CategoryId, draft.IsIncome, draft.Splits is not null, transferWithoutEffect)) return null;
 
         switch (mode)

@@ -415,14 +415,16 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
       return a;
     };
     // Like the server's TransactionRules (SPEC 3): a transfer needs a category only between cash and a loan or tracking
-    // account, and then either leg's category or income will do. Nothing on a tracking account needs one.
+    // account, and then either leg's category or income will do. Nothing on a tracking account needs one, and nor does
+    // a plain row on a loan (TakesNoCategory: it has no budget effect).
     const groupOf = (id: string) => accounts.find((a) => a.id === id)?.group;
     const carriesEffect = (leg: string | undefined, other: string | undefined) => leg === 'cash' && (other === 'loan' || other === 'tracking');
     const otherLeg = (t: SeedTransaction) => txns.find((o) => o !== t && o.accountId === t.transferAccountId && o.transferAccountId === t.accountId
       && o.date === t.date && o.amountCents === -t.amountCents);
+    const plainLoanRow = (accountId: string, transferAccountId: string | null | undefined) => groupOf(accountId) === 'loan' && !transferAccountId;
     const needsCategory = (t: SeedTransaction): boolean => {
       const group = groupOf(t.accountId);
-      if (group === 'tracking' || t.isStartingBalance || t.isBalancing) return false;
+      if (group === 'tracking' || plainLoanRow(t.accountId, t.transferAccountId) || t.isStartingBalance || t.isBalancing) return false;
       if (t.transferAccountId) {
         const other = groupOf(t.transferAccountId);
         if (!carriesEffect(group, other) && !carriesEffect(other, group)) return false;
@@ -1180,8 +1182,9 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
           });
           return withRunning(leg);
         }
-        // Everything needs a category (SPEC 3): income, a category, or a split whose lines each have one.
-        if (!body.categoryId && !body.isIncome && !(body.splits?.length && body.splits.every((x) => x.categoryId))) {
+        // Everything needs a category (SPEC 3): income, a category, or a split whose lines each have one. A plain row on
+        // a loan takes none.
+        if (!plainLoanRow(body.accountId, null) && !body.categoryId && !body.isIncome && !(body.splits?.length && body.splits.every((x) => x.categoryId))) {
           throw new ApiError(400, 'Choose a category for this transaction.');
         }
         const payee = body.payeeName ? rememberPayee(body.payeeName, body.categoryId ?? null) : null;
@@ -1220,8 +1223,10 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
           const splits = body.splits ?? t.splits;
           checkSplits({ accountId: t.accountId, transferAccountId, amountCents: body.amountCents ?? t.amountCents, categoryId, isIncome, splits });
           refuseCategoryWithoutEffect(t.accountId, to, categoryId, isIncome);
-          // A hand edit never leaves a cleared row without a category, unless it is a system row (TransactionShape).
-          const hasCategory = !!categoryId || isIncome || splits.length > 0 || (!!to && withoutEffect(groupOf(t.accountId), to.group));
+          // A hand edit never leaves a cleared row without a category, unless it is a system row or a plain row on a
+          // loan (TransactionShape).
+          const hasCategory = !!categoryId || isIncome || splits.length > 0 || (!!to && withoutEffect(groupOf(t.accountId), to.group))
+            || plainLoanRow(t.accountId, to?.id);
           if (!hasCategory && t.state === 'cleared' && !t.isStartingBalance && !t.isBalancing) {
             throw new ApiError(409, 'This transaction is cleared, so it needs a category. Un-clear it before removing its category.');
           }

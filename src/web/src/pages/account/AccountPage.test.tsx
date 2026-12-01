@@ -70,3 +70,38 @@ describe('the register\'s to-do banner and filter', () => {
     expect(await screen.findByRole('link', { name: 'Home loan', description: '1 transaction to approve or categorise' })).toBeTruthy();
   });
 });
+
+describe('a loan\'s register', () => {
+  const type = (el: HTMLElement, value: string) => fireEvent.change(el, { target: { value } });
+  const startAdding = async (payee: string) => {
+    fireEvent.click(await screen.findByRole('button', { name: 'Add transaction' }));
+    type(await screen.findByRole('combobox', { name: /^Payee, new transaction/ }), payee);
+  };
+
+  it('asks for no category on a plain row with none, as the server says, and saves a typed row without one', async () => {
+    await server.api.forBudget(FIXTURE_BUDGET_ID).createTransaction({ accountId: 'mortgage', date: '2026-12-02', amountCents: -181000, payeeName: 'Interest added' });
+    open(`/b/${FIXTURE_BUDGET_ID}/accounts/mortgage`);
+
+    await waitFor(() => expect(registerRows().some((r) => r.includes('Interest added'))).toBe(true));
+    expect(screen.queryByRole('combobox', { name: /^Category for Interest added/ })).toBeNull();
+    expect(document.querySelector('.todo')?.textContent ?? '').not.toContain('to categorise');
+
+    await startAdding('Family gift');
+    type(screen.getByRole('textbox', { name: /^Amount in, new transaction/ }), '25000');
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+
+    await waitFor(() => expect(registerRows().some((r) => r.includes('Family gift'))).toBe(true));
+    expect(screen.queryByRole('alert')).toBeNull();
+    const saved = (await server.api.forBudget(FIXTURE_BUDGET_ID).getRegister('mortgage', {})).transactions.find((t) => t.payeeName === 'Family gift');
+    expect(saved).toMatchObject({ categoryId: null, needsCategory: false, needsAttention: false, amountCents: 2500000 });
+  });
+
+  it('is unlike a card\'s, whose add row still refuses a row with no category', async () => {
+    open(`/b/${FIXTURE_BUDGET_ID}/accounts/card`);
+    await startAdding('Corner Cafe');
+    type(screen.getByRole('textbox', { name: /^Amount out, new transaction/ }), '12');
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+
+    expect((await screen.findByRole('alert')).textContent).toBe('Choose a category. Use Unallocated for income, or a transfer.');
+  });
+});

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  columnsOf, transferCarriesEffect, createBody, editBody, entryOptions, formFromTransaction, hiddenLineOptions, labelFor, MISSING_CATEGORY, newLine, readEntry, leftToSplit, leftToSplitText,
+  columnsOf, transferCarriesEffect, createBody, editBody, entryOptions, formFromTransaction, hiddenLineOptions, labelFor, MISSING_CATEGORY, newLine, plainRowTakesNoCategory, readEntry, leftToSplit, leftToSplitText,
   type Entry, type EntryForm, type LineForm,
 } from './entry';
 import type { Account, Transaction } from '../api/types';
@@ -56,6 +56,10 @@ describe('readEntry and createBody', () => {
   it('counts Unallocated (income) and a transfer as a category', () => {
     expect('error' in readEntry(form({ category: 'Unallocated', out: '', in: '5' }), options)).toBe(false);
     expect('error' in readEntry(form({ category: 'Transfer: Savings', payee: '' }), options)).toBe(false);
+  });
+  it('lets a plain row on a loan go without a category, and no other kind of account', () => {
+    expect(plainRowTakesNoCategory('loan')).toBe(true);
+    for (const group of ['cash', 'credit', 'tracking', undefined] as const) expect(plainRowTakesNoCategory(group), String(group)).toBe(false);
   });
   it('lets a row the server allows without one, such as a starting balance, keep none', () => {
     expect(readEntry(form({ category: '' }), options, false, { outCents: 1250, inCents: 0 }, false)).toMatchObject({ choice: { kind: 'none' } });

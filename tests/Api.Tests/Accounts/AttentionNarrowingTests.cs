@@ -51,8 +51,8 @@ public class AttentionNarrowingTests
         var n = 0;
         string Id() => $"kind:{++n}";
 
-        // Plain rows on cash and card: categorised or not, approved or waiting; income and splits, approved or waiting.
-        foreach (var account in new[] { cashA, cardC })
+        // Plain rows on cash, card and loan: categorised or not, approved or waiting; income and splits, approved or waiting.
+        foreach (var account in new[] { cashA, cardC, loan })
         {
             foreach (var waiting in new[] { false, true })
             {
@@ -133,6 +133,25 @@ public class AttentionNarrowingTests
         Assert.Equal(1, narrowed.GetValueOrDefault(cash));
         Assert.True(allRows > 70, $"the budget should hold many rows, not {allRows}");
         Assert.Equal(1, narrowedRows);
+    }
+
+    [Fact]
+    public async Task On_a_loan_only_rows_waiting_for_approval_or_transfer_legs_with_cash_are_read_never_an_approved_plain_row()
+    {
+        using var host = new TestHost();
+        var api = new TestApi(host.CreateClient());
+        var cash = await api.CreateAccount("Narrow Loan Cash", openingCents: 100000);
+        var loan = await api.CreateAccount("Narrow Loan", group: "loan", openingCents: -1000000, loan: Loan);
+        for (var i = 1; i <= 5; i++)
+            await AddAsync(host.Services, Plain(loan, $"narrow-loan:{i}", -100 - i, needsApproval: false, state: TransactionState.Cleared));
+        await AddAsync(host.Services, Plain(loan, "narrow-loan:waiting", needsApproval: true));
+        await AddAsync(host.Services, Transfer(cash, "narrow-loan:repay", loan, "narrow-loan:repay-loan", state: TransactionState.Uncleared, otherNeedsApproval: false));
+
+        var (narrowed, unnarrowed, narrowedRows, _) = await CompareAsync(host, [loan]);
+
+        Assert.Equal(Sorted(unnarrowed), Sorted(narrowed));
+        Assert.Equal(2, narrowed.GetValueOrDefault(loan));
+        Assert.Equal(2, narrowedRows);
     }
 
     [Fact]

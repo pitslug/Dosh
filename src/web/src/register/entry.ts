@@ -45,6 +45,13 @@ export const transferCarriesEffect = (a?: Account['group'], b?: Account['group']
   || (a === 'cash' && (b === 'loan' || b === 'tracking')) || (b === 'cash' && (a === 'loan' || a === 'tracking'));
 
 /**
+ * Whether a plain row (not a transfer) on an account of this group may be saved with no category: one on a loan, which
+ * has no budget effect (SPEC 2.4). Mirrors the server's `TransactionRules.TakesNoCategory` and `TransactionShape`
+ * only so the add and edit row does not refuse what the server accepts; the server remains the judge.
+ */
+export const plainRowTakesNoCategory = (group?: Account['group']): boolean => group === 'loan';
+
+/**
  * Every leaf category, Unallocated (income), Split, and a transfer to each other open account. Every answer has its
  * own label, case ignored, so the box's text can never mean two things: Unallocated, Split and the transfers keep
  * their words, and a category whose name matches one of them or another category's is shown with its group.
@@ -201,7 +208,7 @@ function readLines(lines: LineForm[], allowed: EntryOption[]): LineEntry[] | Ent
  * or balancing row). Everything needs a category (SPEC 3): Unallocated counts
  * for income, a transfer counts as one, and a split's lines carry theirs;
  * `requireCategory` is false only for rows the server lets stand without one
- * (a starting balance). Nothing is saved when this returns an error.
+ * (a starting balance, a plain row on a loan). Nothing is saved when this returns an error.
  * `lineExtras` are answers only a line may take (a stored line's hidden category). A stored split whose lines and
  * amount were left as they were sends no lines, so its lines are not read at all.
  */

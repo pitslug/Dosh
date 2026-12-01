@@ -8,7 +8,8 @@ public static class TransactionRules
     /// <summary>
     /// SPEC 3, "everything needs a category": a category, the income flag, a split (whose lines each carry one),
     /// or a transfer with no budget effect. A transfer between cash and a loan or tracking account has a budget
-    /// effect, so it needs a category or the income flag like anything else.
+    /// effect, so it needs a category or the income flag like anything else. A row outside the budget needs none
+    /// at all (<see cref="TakesNoCategory"/>); callers check that first.
     /// </summary>
     public static bool HasCategory(Guid? categoryId, bool isIncome, bool isSplit, bool isTransferWithoutBudgetEffect) =>
         categoryId is not null || isIncome || isSplit || isTransferWithoutBudgetEffect;
@@ -36,15 +37,25 @@ public static class TransactionRules
     }
 
     /// <summary>
-    /// Whether a stored top-level row waits for a category (<see cref="StoredRowHasCategory"/>). Nothing on a
-    /// tracking account does, since a tracking account has no budget.
+    /// A row that never needs a category because its account is outside the budget (SPEC 2.4: a row on a loan or
+    /// tracking account has no budget effect): anything on a tracking account, and a row on a loan that is not a
+    /// transfer. A transfer between a loan and cash still needs one, on its cash leg (owner, 1 December 2026).
     /// </summary>
-    public static bool NeedsCategory(StoredCategoryFacts f) => f.Group != AccountGroup.Tracking && !StoredRowHasCategory(f);
+    public static bool TakesNoCategory(AccountGroup group, AccountGroup? otherGroup) =>
+        group == AccountGroup.Tracking || (group == AccountGroup.Loan && otherGroup is null);
+
+    /// <summary>
+    /// Whether a stored top-level row waits for a category (<see cref="StoredRowHasCategory"/>). Nothing on a
+    /// tracking account does, since a tracking account has no budget, and nor does a plain row on a loan
+    /// (<see cref="TakesNoCategory"/>).
+    /// </summary>
+    public static bool NeedsCategory(StoredCategoryFacts f) => !TakesNoCategory(f.Group, f.OtherGroup) && !StoredRowHasCategory(f);
 
     /// <summary>
     /// Whether a stored top-level row waits for the person: it needs approval, or it needs a category
-    /// (<see cref="NeedsCategory"/>). Nothing on a tracking account does. The register's flags and each account's
-    /// <c>attentionCount</c> both come from here (SPEC 4.2, 4.4).
+    /// (<see cref="NeedsCategory"/>). Nothing on a tracking account does; a row on a loan does only while it waits
+    /// for approval or is the loan leg of a transfer with cash that has no category. The register's flags and each
+    /// account's <c>attentionCount</c> both come from here (SPEC 4.2, 4.4).
     /// </summary>
     public static bool NeedsAttention(bool needsApproval, StoredCategoryFacts f) =>
         f.Group != AccountGroup.Tracking && (needsApproval || NeedsCategory(f));
