@@ -118,11 +118,14 @@ public sealed class BudgetSnapshot
 
 public sealed class BudgetSnapshotLoader(AppDbContext db, BudgetSettingsStore settings, TimeProvider clock)
 {
+    /// <summary>Tags the first query of each whole-budget load, so a test can count the loads.</summary>
+    public const string LoadTag = "budget snapshot: load the whole budget";
+
     public async Task<BudgetSnapshot> LoadAsync() => new()
     {
         Today = clock.Today(),
         Weekday = (await settings.GetAsync()).WeekCountWeekday,
-        Accounts = await db.Set<Account>().AsNoTracking().ToListAsync(),
+        Accounts = await db.Set<Account>().TagWith(LoadTag).AsNoTracking().ToListAsync(),
         Groups = await db.Set<CategoryGroup>().AsNoTracking().ToListAsync(),
         Categories = await db.Set<Category>().AsNoTracking().ToListAsync(),
         Allocations = await db.Set<Allocation>().AsNoTracking().ToListAsync(),
@@ -132,13 +135,31 @@ public sealed class BudgetSnapshotLoader(AppDbContext db, BudgetSettingsStore se
     };
 
     /// <summary>
-    /// A category's Available in today's month, from what is saved (rows and allocations added but not yet saved are not
-    /// seen). Zero for a category the engine has no row for.
+    /// What every category holds from today's month on, from what is saved (rows and allocations added but not yet saved
+    /// are not seen). One whole-budget read and one engine run.
     /// </summary>
-    public async Task<long> AvailableNowAsync(Guid categoryId)
-    {
-        var snapshot = await LoadAsync();
-        var run = BudgetComputation.Run(snapshot, snapshot.CurrentMonth);
-        return run.CurrentRows.TryGetValue(categoryId, out var row) ? row.Available.Cents : 0;
-    }
+    public async Task<MoneyAhead> MoneyAheadAsync() => BudgetComputation.CalculateMoneyAhead(await LoadAsync());
+}
+
+/// <summary>
+/// For each category, the first month from today's month to the last month with data (transactions or allocations) whose
+/// Available is not zero, with that Available. A category that holds nothing in every one of those months is absent; after
+/// the last month with data nothing changes, so nothing later can hold money either.
+/// </summary>
+public sealed class MoneyAhead(IReadOnlyDictionary<Guid, (YearMonth Month, long Cents)> firstHeld, YearMonth currentMonth)
+{
+    public YearMonth CurrentMonth { get; } = currentMonth;
+
+    public (YearMonth Month, long Cents)? FirstHeld(Guid categoryId) => firstHeld.TryGetValue(categoryId, out var held) ? held : null;
+}
+
+/// <summary>
+/// Reads <see cref="MoneyAhead"/> at most once, on first use, so code closing several accounts (an import) reads the whole
+/// budget once: closing changes no Available.
+/// </summary>
+public sealed class MoneyAheadOnce(BudgetSnapshotLoader loader)
+{
+    private MoneyAhead? _money;
+
+    public async Task<MoneyAhead> GetAsync() => _money ??= await loader.MoneyAheadAsync();
 }

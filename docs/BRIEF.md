@@ -147,7 +147,7 @@ Added by the owner, 29 November 2026:
 
 Keep the YNAB model, confirmed by the owner:
 
-- Each card account has a system-owned payment category. It cannot be deleted while the card exists, but it may be hidden while the card is closed: closing the card hides it (unless it still holds money that month) and reopening shows it (owner, 1 December 2026; `docs/SPEC.md` 4.8)
+- Each card account has a system-owned payment category. It cannot be deleted while the card exists, but it may be hidden while the card is closed: closing the card hides it (unless it still holds money this month or a later one) and reopening shows it (owner, 1 December 2026; `docs/SPEC.md` 4.8)
 - Spending on the card from a funded category moves that amount of available money into the card's payment category
 - Paying the card is a transfer, funded from the payment category
 - Refunds and returns reverse the movement

@@ -161,6 +161,21 @@ public sealed class BudgetComputation
         return (result.Month(month).Unallocated, result.Month(current).Unallocated);
     }
 
+    /// <summary>Each category's first non-zero Available from today's month to the last month with data (see <see cref="MoneyAhead"/>).</summary>
+    public static MoneyAhead CalculateMoneyAhead(BudgetSnapshot snapshot)
+    {
+        var current = snapshot.CurrentMonth;
+        var last = current;
+        foreach (var month in snapshot.Transactions.Select(t => YearMonth.From(t.Date)).Concat(snapshot.Allocations.Select(a => YearMonth.FromKey(a.Month))))
+            if (month > last) last = month;
+        var result = Calculate(snapshot, current, last);
+        var firstHeld = new Dictionary<Guid, (YearMonth, long)>();
+        for (var m = current; m <= last; m = m.AddMonths(1))
+            foreach (var row in result.Month(m).Categories)
+                if (row.Available.Cents != 0) firstHeld.TryAdd(row.CategoryId, (m, row.Available.Cents));
+        return new MoneyAhead(firstHeld, current);
+    }
+
     /// <summary>Runs the engine over the months from <paramref name="from"/> to <paramref name="to"/>.</summary>
     private static E.BudgetResult Calculate(BudgetSnapshot snapshot, YearMonth from, YearMonth to)
     {

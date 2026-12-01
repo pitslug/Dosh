@@ -148,6 +148,41 @@ public class PaymentCategoryHidingTests
     }
 
     [Fact]
+    public async Task Money_allocated_to_a_later_month_keeps_the_payment_category_shown_on_close_and_refuses_a_hide_naming_that_month()
+    {
+        using var app = new FixedDateApp("2026-12-05");
+        await app.Api.CreateAccount("Everyday", openingCents: 500000, asAt: "2026-11-01");
+        var (account, category) = await NewDebt(app, "Quandong card", "credit");
+        await app.Allocate("2027-01", category, 5000);
+        Assert.Equal(0, (await app.Month("2026-12")).Figures(category).Cents("availableCents"));
+
+        await Close(app, account);
+
+        Assert.False(await IsHidden(app, category));
+        var detail = await TestApi.Problem(await SetHidden(app, category, true), HttpStatusCode.Conflict);
+        Assert.Equal("Quandong card has $50.00 available in January 2027. Move it to another category before hiding it.", detail);
+        Assert.False(await IsHidden(app, category));
+    }
+
+    [Fact]
+    public async Task A_payment_category_overspent_this_month_cannot_be_hidden_by_hand()
+    {
+        using var app = new FixedDateApp("2026-12-05");
+        var cash = await app.Api.CreateAccount("Everyday", openingCents: 500000, asAt: "2026-11-01");
+        var (card, category) = await NewDebt(app, "Lilly pilly card", "credit");
+        // Unfunded spending on the card moves no money; paying the card from cash then overspends its payment category.
+        await app.Api.CreateTransaction(new { accountId = card, date = "2026-12-02", amountCents = -3000L, categoryId = await app.Api.Spending() });
+        await app.Api.CreateTransaction(new { accountId = cash, date = "2026-12-03", amountCents = -3000L, transferAccountId = card });
+        Assert.Equal(-3000, (await app.Month("2026-12")).Figures(category).Cents("availableCents"));
+
+        await Close(app, card);
+
+        Assert.False(await IsHidden(app, category));
+        var detail = await TestApi.Problem(await SetHidden(app, category, true), HttpStatusCode.Conflict);
+        Assert.Equal("Lilly pilly card is overspent by $30.00 this month. Cover it before hiding it.", detail);
+    }
+
+    [Fact]
     public async Task Hiding_a_paid_off_loans_category_changes_no_budget_total()
     {
         using var app = new FixedDateApp("2026-12-05");

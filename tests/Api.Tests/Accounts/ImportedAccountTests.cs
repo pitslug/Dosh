@@ -119,7 +119,7 @@ public class ImportedAccountTests(TestHost host) : IClassFixture<TestHost>
 
         await InScopeAsync(host.Services, async (services, db) =>
         {
-            var budget = services.GetRequiredService<BudgetSnapshotLoader>();
+            var budget = new MoneyAheadOnce(services.GetRequiredService<BudgetSnapshotLoader>());
             await AccountCreation.CloseAsync(db, await db.Set<Account>().SingleAsync(a => a.Id == settled.Id), Today, budget);
             var refused = await Assert.ThrowsAsync<ApiProblem>(async () =>
                 await AccountCreation.CloseAsync(db, await db.Set<Account>().SingleAsync(a => a.Id == owing.Id), Today, budget));

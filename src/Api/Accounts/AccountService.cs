@@ -86,7 +86,7 @@ public sealed class AccountService(AppDbContext db, TimeProvider time, Budget.Bu
     public async Task CloseAsync(Guid id)
     {
         var account = await FindAsync(id);
-        await AccountCreation.CloseAsync(db, account, Today(), budget);
+        await AccountCreation.CloseAsync(db, account, Today(), new Budget.MoneyAheadOnce(budget));
         await db.SaveChangesAsync();
     }
 

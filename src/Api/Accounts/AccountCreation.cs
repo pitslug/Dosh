@@ -89,10 +89,10 @@ public static class AccountCreation
     /// <summary>
     /// An account closes only at a zero balance; a tracking account's balance is a valuation, not money held, so it may
     /// close at any value (SPEC 4.8). A loan's bill goes inactive, and a card's or loan's payment category is hidden
-    /// unless it holds money this month. Closing a closed account does nothing. The balance and Available are read from
+    /// unless it holds money in any month from today's on. Closing a closed account does nothing. The balance and Available are read from
     /// the database, so the account's rows and the budget's allocations must be saved first.
     /// </summary>
-    public static async Task CloseAsync(AppDbContext db, Account account, DateOnly today, BudgetSnapshotLoader budget)
+    public static async Task CloseAsync(AppDbContext db, Account account, DateOnly today, MoneyAheadOnce money)
     {
         if (account.IsClosed) return;
         var totals = await AccountBalances.ForAccountAsync(db, account);
@@ -100,7 +100,7 @@ public static class AccountCreation
             throw ApiProblem.Conflict($"{account.Name} has a balance of {CentsText.Format(totals.BalanceCents)}. An account can only be closed at zero.");
         account.IsClosed = true;
         await LoanRepaymentBill.SetActiveAsync(db, account, false, today);
-        await PaymentCategories.HideOnCloseAsync(db, account, budget);
+        await PaymentCategories.HideOnCloseAsync(db, account, money);
     }
 
     internal static async Task ApplyLoanTermsAsync(AppDbContext db, Account account, LoanTerms terms, LoanInput loan)

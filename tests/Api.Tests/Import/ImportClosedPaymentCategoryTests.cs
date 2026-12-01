@@ -38,6 +38,62 @@ public class ImportClosedPaymentCategoryTests
         Assert.True(payment.IsHidden);
     }
 
+    /// <summary>Three cards and a loan closed in the source at zero: one card's payment category holds money this month, one card's holds money in a later month.</summary>
+    private static ExportBuilder SeveralClosed()
+    {
+        var x = new ExportBuilder();
+        var cash = x.Account("Everyday");
+        x.Account("Old Waratah", "creditCard", closed: true, id: "acct-old-waratah");
+        x.Account("Old Banksia", "creditCard", closed: true, id: "acct-old-banksia");
+        x.Account("Old Wattle", "creditCard", closed: true, id: "acct-old-wattle");
+        var loan = x.Account("Old Scooter Loan", "personalLoan", closed: true, id: "acct-old-scooter");
+        var payments = x.Group("Credit Card Payments", isInternal: true);
+        var waratah = x.Category(payments, "Old Waratah");
+        x.Category(payments, "Old Banksia");
+        var wattle = x.Category(payments, "Old Wattle");
+        var repayments = x.Category(x.Group("Living"), "Scooter repayments");
+        var (inflow, _) = x.Internals();
+        x.Tx(cash, 50_000, "2026-11-01", payee: "Employer", categoryId: inflow);
+        x.Tx(loan, -20_000, "2026-01-01", payee: ExportBuilder.StartingBalancePayeeName);
+        x.Transfer(loan, cash, 20_000, "2026-06-01", toCategoryId: repayments);
+        x.Month("2026-11-01", (waratah, 700));
+        x.Month("2026-12-01", (wattle, 400));
+        return x;
+    }
+
+    [Fact]
+    public async Task Of_several_accounts_the_import_closes_only_the_payment_categories_holding_nothing_from_this_month_on_are_hidden()
+    {
+        using var app = new ImportApp();
+        app.X = SeveralClosed();
+
+        await app.ImportOk();
+
+        foreach (var (id, hidden) in new[] { ("acct-old-waratah", false), ("acct-old-banksia", true), ("acct-old-wattle", false), ("acct-old-scooter", true) })
+        {
+            var (account, payment) = await ImportedAsync(app, id);
+            Assert.True(account.IsClosed, id);
+            Assert.True(hidden == payment.IsHidden, $"{id}: expected hidden {hidden}");
+        }
+    }
+
+    [Fact]
+    public async Task An_import_closing_several_cards_and_loans_reads_the_whole_budget_once()
+    {
+        var counter = new ApplyCostCounter();
+        using var app = new ImportApp(extra: [counter], quietLogs: true);
+        app.X = SeveralClosed();
+        var preview = await app.PreviewOk();
+        counter.Reset();
+        counter.Armed = true;
+        await app.Api.Ok(app.Apply(preview.Str("planHash")!));
+        counter.Armed = false;
+
+        var loads = counter.Shapes.Where(s => s.Key.StartsWith("-- " + Budgeting.Api.Budget.BudgetSnapshotLoader.LoadTag, StringComparison.Ordinal)).Sum(s => s.Value);
+        // One for the plan the apply re-makes before writing, one for the four closes together (closes change no Available).
+        Assert.Equal(2, loads);
+    }
+
     [Fact]
     public async Task A_card_closed_in_the_source_whose_payment_category_holds_money_this_month_lands_closed_with_it_visible()
     {

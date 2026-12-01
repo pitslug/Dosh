@@ -200,13 +200,15 @@ public sealed class ImportWriter(AppDbContext db, IngestService ingest, Transact
 
         // Closing reads balances and this month's Available (whether a payment category is hidden) from the database, so it
         // comes after the rows and allocations are saved.
+        // The whole budget is read at most once for all of them (closes change no Available), not once per account.
         var closing = plan.Accounts.Where(a => a.CloseAfter).ToList();
         if (closing.Count == 0) return;
+        var money = new Budget.MoneyAheadOnce(budget);
         foreach (var a in closing)
         {
             try
             {
-                await AccountCreation.CloseAsync(db, _accounts[a.SourceId], today, budget);
+                await AccountCreation.CloseAsync(db, _accounts[a.SourceId], today, money);
             }
             catch (ApiProblem problem)
             {
