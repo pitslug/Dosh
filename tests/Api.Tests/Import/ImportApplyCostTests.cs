@@ -1,0 +1,103 @@
+using System.Net;
+using Budgeting.Api.Import.Ynab;
+using Budgeting.Api.Transactions;
+using Microsoft.EntityFrameworkCore;
+
+namespace Budgeting.Api.Tests.Import;
+
+/// <summary>
+/// An import's apply costs time in proportion to what it writes (SPEC 4.11, "Cost"): change detection inside the import is
+/// manual, so it scans the tracked rows a fixed number of times, not once or more per row; and the lookups known before the
+/// rows are written are made once. Checked by counting, never by timing. Also: with detection manual, revisions and held
+/// rows behave exactly as before.
+/// </summary>
+public class ImportApplyCostTests
+{
+    private static async Task<(int Created, int Commands, int Detects)> FirstImportCostAsync(int size)
+    {
+        var counter = new ApplyCostCounter();
+        using var app = new ImportApp(extra: [counter], quietLogs: true);
+        app.X = ImportScaleKit.Household(size);
+        var preview = await app.PreviewOk();
+        counter.Reset();
+        counter.Armed = true;
+        var applied = await app.Api.Ok(app.Apply(preview.Str("planHash")!));
+        counter.Armed = false;
+        Assert.True(applied.GetProperty("applied").GetBoolean());
+        return (applied.Count("transactions", "created"), counter.Commands, counter.Detects);
+    }
+
+    [Fact]
+    public async Task A_first_import_twice_the_size_scans_the_tracked_rows_no_more_often_and_asks_the_database_little_more_per_row()
+    {
+        var small = await FirstImportCostAsync(150);
+        var large = await FirstImportCostAsync(300);
+        var extraRows = large.Created - small.Created;
+        Assert.True(extraRows > 100, $"The larger export plans only {extraRows} more rows.");
+
+        // Each full DetectChanges scans every tracked row, so a count that grows with the rows makes the apply quadratic.
+        Assert.True(large.Detects <= small.Detects + 10,
+            $"Full change detections: {small.Detects} for {small.Created} rows, {large.Detects} for {large.Created} rows.");
+        // Inserts may each be a command on a provider that does not batch them; per-row lookups on top of that may not.
+        var perRow = (double)(large.Commands - small.Commands) / extraRows;
+        Assert.True(perRow <= 1.5, $"Commands: {small.Commands} for {small.Created} rows, {large.Commands} for {large.Created} rows ({perRow:F2} per extra row).");
+    }
+
+    private static async Task<Transaction> RowAsync(ImportApp app, string sourceId)
+    {
+        Transaction? row = null;
+        await app.WithDbAsync(async db => row = await db.Set<Transaction>().AsNoTracking().SingleAsync(t => t.ImportId == "ynab:" + sourceId));
+        return row!;
+    }
+
+    /// <summary>
+    /// A held row is written at the apply's first save (the hold is checked there, before any row is written) and again with
+    /// its change at the next, so its revision rises by two, as it did before change detection became manual.
+    /// </summary>
+    [Fact]
+    public async Task An_import_update_raises_the_rows_revision_by_one_per_save_that_writes_it_and_leaves_rows_it_does_not_change_alone()
+    {
+        using var app = new ImportApp();
+        app.X = ExportBuilder.Household();
+        await app.ImportOk();
+        var bakery = await RowAsync(app, "tx-bakery");
+        var pay = await RowAsync(app, "tx-pay");
+
+        app.X.Set("tx-bakery", nameof(YnabTransaction.Memo), "from the source");
+        app.X.Tx("acct-savings", 1_000, "2026-11-16", payee: "Interest", categoryId: "cat-fun", id: "tx-new-after");
+        var report = await app.ImportOk();
+
+        Assert.Equal((1, 1), (report.Count("transactions", "updated"), report.Count("transactions", "created")));
+        var after = await RowAsync(app, "tx-bakery");
+        Assert.Equal(("from the source", bakery.Revision + 2), (after.Memo, after.Revision));
+        Assert.Equal(pay.Revision, (await RowAsync(app, "tx-pay")).Revision);
+        Assert.Equal(0, (await RowAsync(app, "tx-new-after")).Revision);
+    }
+
+    [Fact]
+    public async Task A_held_row_changed_by_another_request_after_the_writer_loaded_it_fails_the_apply_and_nothing_is_saved()
+    {
+        using var app = new ImportApp();
+        app.X = ExportBuilder.Household();
+        await app.ImportOk();
+        var bakery = await RowAsync(app, "tx-bakery");
+
+        app.X.Set("tx-bakery", nameof(YnabTransaction.Memo), "from the source");
+        app.X.Tx("acct-savings", 1_000, "2026-11-16", payee: "Interest", categoryId: "cat-fun", id: "tx-new-during-race");
+        app.X.Month("2026-10-01", ("cat-groceries", 12_000));
+        var preview = await app.PreviewOk(replaceAllocations: true);
+        string? afterRace = null;
+        app.BeforeTransaction.Race = async () =>
+        {
+            await app.Api.Ok(app.Api.Patch($"/api/transactions/{bakery.Id}", new { memo = "the other writer" }));
+            afterRace = await app.DumpAsync();
+        };
+
+        await TestApi.Problem(await app.Apply(preview.Str("planHash")!, replaceAllocations: true), HttpStatusCode.Conflict);
+
+        Assert.True(app.BeforeTransaction.Ran);
+        Assert.Equal(afterRace, await app.DumpAsync());
+        var row = await RowAsync(app, "tx-bakery");
+        Assert.Equal(("the other writer", bakery.Revision + 1), (row.Memo, row.Revision));
+    }
+}
