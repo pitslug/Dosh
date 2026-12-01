@@ -24,8 +24,7 @@ public sealed record ImportHashFields(
 
 /// <summary>
 /// The one function that hashes a row's own fields for <see cref="Transaction.ImportHash"/>. A row is "untouched
-/// here" while its current fields hash to the stored value. Left out on purpose: the bill or pay link
-/// (<c>OccurrenceMatcher</c> adds and moves it whenever anything is saved), the concurrency revision, approval,
+/// here" while its current fields hash to the stored value. Left out on purpose: the concurrency revision, approval,
 /// ids the app generates (the row's, its split lines', the transfer pair's) and the creation time.
 /// </summary>
 public static class ImportHashing

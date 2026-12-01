@@ -1725,7 +1725,7 @@ public static class ImportPlanner
                 var payee = payeeName ?? (string.IsNullOrWhiteSpace(t.Memo) ? "A repeating transaction" : Shorten(t.Memo!, FieldLimits.Memo));
                 var amount = t.Amount is long a ? CentsText.Format(a / 10) : "an amount";
                 var next = t.DateNext is string d ? $", next on {d}" : "";
-                Item("possible-bill-or-pay", $"{payee}: {amount} {FrequencyWords(t.Frequency)}{next}. It was not brought across; add it as a bill or pay if you want.", t.Id);
+                Item("possible-bill-or-pay", $"{payee}: {amount} {FrequencyWords(t.Frequency)}{next}. It was not brought across; add it as a need by a date or a pay if you want.", t.Id);
             }
         }
 
@@ -1787,7 +1787,6 @@ public static class ImportPlanner
                 Transactions = rows,
                 NeedRows = _b.NeedRows,
                 ScheduledItems = _b.ScheduledItems,
-                Settlements = _b.Settlements,
             };
 
             // Balances: every account that is not tracking, here after the plan against the source's balance.

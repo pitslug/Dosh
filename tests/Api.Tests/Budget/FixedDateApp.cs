@@ -60,9 +60,6 @@ public sealed class FixedDateApp : IDisposable
 
     public async Task<JsonElement> Month(string month, string query = "") => await Api.Get($"/api/budget/{month}{query}");
 
-    public async Task<JsonElement> Expected(Guid accountId) =>
-        (await Api.Get($"/api/accounts/{accountId}/transactions")).GetProperty("expected");
-
     public void Dispose()
     {
         _factory.Dispose();

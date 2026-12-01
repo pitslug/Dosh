@@ -153,13 +153,13 @@ public sealed class AccountService(AppDbContext db, TimeProvider time)
         var terms = await db.Set<LoanTerms>().ToDictionaryAsync(t => t.AccountId);
         var rates = (await db.Set<LoanRate>().ToListAsync()).ToLookup(r => r.AccountId);
         var today = Today();
-        // A loan's next repayment is its bill's next unpaid occurrence, so it moves on as repayments are recorded.
+        // A loan's next repayment is its repayment need's next due date (its first occurrence on or after today and its
+        // start date) while that need is active, otherwise the stored date (docs/SPEC.md 4.2). A repayment moves neither.
         var bills = (await db.Set<ScheduledItem>().AsNoTracking().Where(s => s.Kind == ScheduledKind.Bill && s.IsActive).ToListAsync())
             .GroupBy(s => s.CategoryId!.Value).ToDictionary(g => g.Key, g => g.First());
-        var settlements = bills.Count == 0 ? null : await Settlements.LoadAsync(db);
         DateOnly NextDue(Account a, LoanTerms t) =>
-            a.PaymentCategoryId is Guid categoryId && bills.GetValueOrDefault(categoryId) is { } bill && settlements is not null
-                ? ScheduledRules.NextDue(bill, settlements, today) ?? t.NextDue
+            a.PaymentCategoryId is Guid categoryId && bills.GetValueOrDefault(categoryId) is { } bill
+                ? ScheduledRules.NextDue(bill, today) ?? t.NextDue
                 : t.NextDue;
 
         return accounts.ToDictionary(a => a.Id, a =>

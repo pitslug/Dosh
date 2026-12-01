@@ -3,7 +3,6 @@ using Budgeting.Api.Budget;
 using Budgeting.Api.Categories;
 using Budgeting.Api.Data;
 using Budgeting.Api.Payees;
-using Budgeting.Api.Scheduled;
 using Budgeting.Api.Transactions;
 using Budgeting.Engine;
 using Microsoft.EntityFrameworkCore;
@@ -16,7 +15,7 @@ namespace Budgeting.Api.Undo;
 /// expects is ever overwritten: staleness is judged on content, never on revisions. A register step is one save; an
 /// allocation step runs inside <see cref="BudgetService"/>'s serialisable transaction. An undo or redo records no new step.
 /// </summary>
-public sealed class UndoService(AppDbContext db, UndoJournal journal, BudgetService budget, OccurrenceMatcher matcher)
+public sealed class UndoService(AppDbContext db, UndoJournal journal, BudgetService budget)
 {
     public const string GoneCode = "undo_step_gone";
     public const string StaleCode = "undo_stale";
@@ -115,7 +114,6 @@ public sealed class UndoService(AppDbContext db, UndoJournal journal, BudgetServ
 
         // 7. Every field but the link. Rows the step changes, or relies on, are written with the revision just read.
         var removedRevisions = new Dictionary<Guid, int>();
-        var added = new Dictionary<Guid, Transaction>();
         foreach (var e in written)
         {
             var image = Target(e);
@@ -132,7 +130,6 @@ public sealed class UndoService(AppDbContext db, UndoJournal journal, BudgetServ
                 image.WriteFieldsTo(row);
                 db.Add(row);
                 db.RestoredRevisions[row.Id] = (undo ? e.BeforeRevision : e.AfterRevision) ?? -1;
-                added[row.Id] = row;
                 continue;
             }
             image.WriteFieldsTo(row);
@@ -154,26 +151,7 @@ public sealed class UndoService(AppDbContext db, UndoJournal journal, BudgetServ
                 db.Add(new Reconciliation { Id = image.Id, AccountId = image.AccountId, At = image.At, BalanceCents = image.BalanceCents });
         }
 
-        // 8. Links, once every row stands as the target has it.
-        var relink = new List<(Transaction Row, TransactionImage Image)>();
-        foreach (var e in written)
-        {
-            if (Target(e) is not { SplitParentId: null } image) continue;
-            if (added.TryGetValue(e.Id, out var addedRow))
-            {
-                relink.Add((addedRow, image));
-                continue;
-            }
-            var row = present[e.Id];
-            if ((row.ScheduledItemId, row.ScheduledDate) == (image.ScheduledItemId, image.ScheduledDate)) continue;
-            row.ScheduledItemId = null;
-            row.ScheduledDate = null;
-            relink.Add((row, image));
-        }
-        foreach (var (row, image) in relink.OrderBy(r => r.Row.Id))
-            await matcher.RestoreAsync(row, image.ScheduledItemId, image.ScheduledDate, isSplit: linesByParent.Contains(row.Id));
-
-        // 9. Flip, keep beside each removed row's image the revision it had, and save once.
+        // 8. Flip, keep beside each removed row's image the revision it had, and save once.
         foreach (var e in written.Where(e => removedRevisions.ContainsKey(e.Id)))
         {
             if (undo) e.AfterRevision = removedRevisions[e.Id];

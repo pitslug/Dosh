@@ -699,9 +699,6 @@ namespace Budgeting.Api.Data.Migrations
                         .ValueGeneratedOnAdd()
                         .HasColumnType("uuid");
 
-                    b.Property<Guid?>("AccountId")
-                        .HasColumnType("uuid");
-
                     b.Property<long>("AmountCents")
                         .HasColumnType("bigint");
 
@@ -724,6 +721,11 @@ namespace Budgeting.Api.Data.Migrations
                         .HasColumnType("boolean");
 
                     b.Property<string>("Kind")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)");
+
+                    b.Property<string>("Mode")
                         .IsRequired()
                         .HasMaxLength(20)
                         .HasColumnType("character varying(20)");
@@ -761,8 +763,6 @@ namespace Budgeting.Api.Data.Migrations
                         .HasColumnType("character varying(30)");
 
                     b.HasKey("Id");
-
-                    b.HasIndex("AccountId");
 
                     b.HasIndex("BudgetId");
 
@@ -854,12 +854,6 @@ namespace Budgeting.Api.Data.Migrations
                         .IsConcurrencyToken()
                         .HasColumnType("integer");
 
-                    b.Property<DateOnly?>("ScheduledDate")
-                        .HasColumnType("date");
-
-                    b.Property<Guid?>("ScheduledItemId")
-                        .HasColumnType("uuid");
-
                     b.Property<Guid?>("SplitParentId")
                         .HasColumnType("uuid");
 
@@ -881,8 +875,6 @@ namespace Budgeting.Api.Data.Migrations
                     b.HasIndex("CategoryId");
 
                     b.HasIndex("PayeeId");
-
-                    b.HasIndex("ScheduledItemId");
 
                     b.HasIndex("SplitParentId");
 
@@ -1153,11 +1145,6 @@ namespace Budgeting.Api.Data.Migrations
 
             modelBuilder.Entity("Budgeting.Api.Scheduled.ScheduledItem", b =>
                 {
-                    b.HasOne("Budgeting.Api.Accounts.Account", null)
-                        .WithMany()
-                        .HasForeignKey("AccountId")
-                        .OnDelete(DeleteBehavior.Restrict);
-
                     b.HasOne("Budgeting.Api.Budgets.Budget", null)
                         .WithMany()
                         .HasForeignKey("BudgetId")
@@ -1207,11 +1194,6 @@ namespace Budgeting.Api.Data.Migrations
                     b.HasOne("Budgeting.Api.Payees.Payee", null)
                         .WithMany()
                         .HasForeignKey("PayeeId")
-                        .OnDelete(DeleteBehavior.Restrict);
-
-                    b.HasOne("Budgeting.Api.Scheduled.ScheduledItem", null)
-                        .WithMany()
-                        .HasForeignKey("ScheduledItemId")
                         .OnDelete(DeleteBehavior.Restrict);
 
                     b.HasOne("Budgeting.Api.Transactions.Transaction", null)

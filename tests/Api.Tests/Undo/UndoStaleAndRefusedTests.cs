@@ -71,26 +71,6 @@ public partial class UndoStaleAndRefusedTests
     }
 
     [Fact]
-    public async Task A_link_pruned_by_a_bill_edit_between_the_step_and_its_undo_makes_it_stale()
-    {
-        using var app = new UndoApp();
-        var (cash, food) = await app.HouseholdAsync();
-        var bill = await MonthlyBillAsync(app, food, 12);
-        var add = await app.Api.CreateTransaction(Purchase(cash, food));
-        Assert.Equal(bill, (await app.RowAsync(add.Id()))!.ScheduledItemId);
-        await app.Api.Ok(app.Api.Patch($"/api/scheduled-items/{bill}", new { startDate = "2026-10-01", schedule = new { pattern = "monthlyOnDay", dayOfMonth = 15 } }));
-        Assert.Null((await app.RowAsync(add.Id()))!.ScheduledItemId);
-        await AssertStaleAsync(app, UndoApp.StepOf(add));
-    }
-
-    private static async Task<Guid> MonthlyBillAsync(UndoApp app, Guid category, int day) =>
-        (await app.Api.Ok(app.Api.Post("/api/scheduled-items", new
-        {
-            kind = "bill", name = "Food bill", amountCents = 4520, categoryId = category, startDate = "2026-10-01",
-            schedule = new { pattern = "monthlyOnDay", dayOfMonth = day },
-        }))).Id();
-
-    [Fact]
     public async Task Redoing_after_a_later_change_is_stale_with_redo_words()
     {
         using var app = new UndoApp();
@@ -180,58 +160,6 @@ public partial class UndoStaleAndRefusedTests
         await app.Api.Ok(app.Api.Delete($"/api/categories/{shortLived}"));
 
         Assert.Equal(Gone, await AssertRefusedAsync(app, delete));
-    }
-
-    // ---- Links ----
-
-    [Fact]
-    public async Task Undoing_an_unlink_after_another_row_took_the_occurrence_does_not_link_both()
-    {
-        using var app = new UndoApp();
-        var (cash, food) = await app.HouseholdAsync();
-        var bill = await MonthlyBillAsync(app, food, 12);
-        var first = (await app.Api.CreateTransaction(Purchase(cash, food))).Id();
-        Assert.Equal(new DateOnly(2026, 11, 12), (await app.RowAsync(first))!.ScheduledDate);
-        var unlink = UndoApp.StepOf(await app.Api.Ok(app.Api.Patch($"/api/transactions/{first}", new { scheduledItemId = (Guid?)null })));
-        var second = (await app.Api.CreateTransaction(Purchase(cash, food, date: "2026-11-13"))).Id();
-        Assert.Equal((bill, new DateOnly(2026, 11, 12)), ((await app.RowAsync(second))!.ScheduledItemId, (await app.RowAsync(second))!.ScheduledDate));
-
-        await app.Undo(unlink);
-
-        Assert.Equal(new DateOnly(2026, 11, 12), (await app.RowAsync(second))!.ScheduledDate);
-        Assert.NotEqual(new DateOnly(2026, 11, 12), (await app.RowAsync(first))!.ScheduledDate);
-    }
-
-    [Fact]
-    public async Task A_restored_link_the_schedule_no_longer_allows_is_matched_again()
-    {
-        using var app = new UndoApp();
-        var (cash, food) = await app.HouseholdAsync();
-        var bill = await MonthlyBillAsync(app, food, 12);
-        var row = (await app.Api.CreateTransaction(Purchase(cash, food))).Id();
-        var delete = UndoApp.StepOf(await app.Api.Ok(app.Api.Delete($"/api/transactions/{row}")));
-        await app.Api.Ok(app.Api.Patch($"/api/scheduled-items/{bill}", new { startDate = "2026-10-01", schedule = new { pattern = "monthlyOnDay", dayOfMonth = 15 } }));
-
-        await app.Undo(delete);
-
-        var back = (await app.RowAsync(row))!;
-        Assert.Equal((bill, new DateOnly(2026, 11, 15)), (back.ScheduledItemId, back.ScheduledDate));
-    }
-
-    [Fact]
-    public async Task A_restored_link_that_still_fits_comes_back_as_it_was()
-    {
-        using var app = new UndoApp();
-        var (cash, food) = await app.HouseholdAsync();
-        var bill = await MonthlyBillAsync(app, food, 12);
-        var row = (await app.Api.CreateTransaction(Purchase(cash, food, date: "2026-11-30"))).Id();
-        // Linked by hand outside the matching window: automatic matching would never choose it, so only a restore keeps it.
-        await app.Api.Ok(app.Api.Patch($"/api/transactions/{row}", new { scheduledItemId = bill, scheduledDate = "2026-10-12" }));
-        var delete = UndoApp.StepOf(await app.Api.Ok(app.Api.Delete($"/api/transactions/{row}")));
-
-        await app.Undo(delete);
-
-        Assert.Equal(new DateOnly(2026, 10, 12), (await app.RowAsync(row))!.ScheduledDate);
     }
 
     // ---- Tombstones ----

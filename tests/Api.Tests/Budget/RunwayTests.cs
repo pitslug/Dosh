@@ -15,10 +15,9 @@ public class RunwayTests
             schedule = new { pattern = "monthlyNthWeekday", nth = "last", weekday = "friday", offsetDays = 5 },
         });
 
-        var expected = await app.Expected(cash);
-        Assert.Equal(["2026-12-02", "2026-12-30"], expected.EnumerateArray().Select(e => e.Str("date")));
-        Assert.All(expected.EnumerateArray(), e => Assert.Equal(520000, e.Cents("amountCents")));
-        Assert.All(expected.EnumerateArray(), e => Assert.Equal("pay", e.Str("kind")));
+        // The strip reaches 21 December, so it holds 2 December only.
+        var strip = (await app.Month("2026-11")).GetProperty("comingUp").EnumerateArray().ToList();
+        Assert.Equal([("pay", "2026-12-02", 520000L)], strip.Select(e => (e.Str("kind")!, e.Str("date")!, e.Cents("amountCents"))));
 
         var weeks = await app.Api.Get("/api/budget/2026-11/runway?scale=week");
         var periods = weeks.GetProperty("periods").EnumerateArray().ToList();
@@ -139,35 +138,31 @@ public class RunwayTests
     }
 
     [Fact]
-    public async Task A_pay_received_early_is_not_counted_again_in_the_period_holding_today()
+    public async Task A_pay_is_an_estimate_so_a_deposit_that_came_early_is_not_matched_and_its_date_still_counts_from_today()
     {
         using var app = new FixedDateApp("2026-11-30");
         var cash = await app.Api.CreateAccount("Everyday", asAt: "2026-11-01");
-        var jordan = (await app.CreateScheduled(new
+        await app.CreateScheduled(new
         {
             kind = "pay", name = "Jordan", amountCents = 245000, accountId = cash, startDate = "2026-11-01",
             schedule = new { pattern = "everyNWeeks", anchor = "2026-12-03", everyN = 2 },
-        })).Id();
-        // The 3 December pay arrived on 29 November.
-        var early = await app.Api.CreateTransaction(new { accountId = cash, date = "2026-11-29", amountCents = 245000, isIncome = true, payeeName = "Jordan" });
-        await app.Api.Ok(app.Api.Patch($"/api/transactions/{early.Id()}", new { scheduledItemId = jordan, scheduledDate = "2026-12-03" }));
+        });
+        // Money that arrived on 29 November is a deposit like any other; nothing ties it to 3 December.
+        await app.Api.CreateTransaction(new { accountId = cash, date = "2026-11-29", amountCents = 245000, isIncome = true, payeeName = "Jordan" });
 
         var weeks = (await app.Api.Get("/api/budget/2026-11/runway?scale=week")).GetProperty("periods").EnumerateArray().ToList();
-        Assert.Empty(weeks[0].GetProperty("pays").EnumerateArray());
-        Assert.Equal(0, weeks[0].Cents("payCents"));
+        Assert.Equal(245000, weeks[0].Cents("payCents"));
+        Assert.Equal("Jordan", weeks[0].GetProperty("pays")[0].Str("name"));
         Assert.Equal(245000, weeks[2].Cents("payCents"));
-        Assert.Equal("Jordan", weeks[2].GetProperty("pays")[0].Str("name"));
 
-        // By month: November's 5th and 19th fall before the pay received; December's 3rd was received early, so only
-        // the 17th and 31st are still to come; January is untouched.
+        // By month: November's dates are before today; December holds the 3rd, 17th and 31st.
         var months = (await app.Api.Get("/api/budget/2026-11/runway?scale=month")).GetProperty("periods").EnumerateArray().ToList();
         Assert.Equal(0, months[0].Cents("payCents"));
-        Assert.Equal(2 * 245000L, months[1].Cents("payCents"));
-        Assert.Equal(2 * 245000L, months[1].GetProperty("pays")[0].Cents("amountCents"));
-        Assert.Equal(2 * 245000L, months[2].Cents("payCents"));
+        Assert.Equal(3 * 245000L, months[1].Cents("payCents"));
+        Assert.Equal(3 * 245000L, months[1].GetProperty("pays")[0].Cents("amountCents"));
 
         var strip = (await app.Month("2026-11")).GetProperty("comingUp").EnumerateArray().Select(e => e.Str("date")).ToList();
-        Assert.Equal(["2026-12-17"], strip);
+        Assert.Equal(["2026-12-03", "2026-12-17"], strip);
     }
 
     [Fact]

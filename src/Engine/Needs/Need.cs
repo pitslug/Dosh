@@ -4,32 +4,21 @@ namespace Budgeting.Engine.Needs;
 
 /// <summary>
 /// What a leaf category needs (shown as "Needed"). A category has at most one need. The kinds are
-/// <see cref="WeeklyNeed"/>, <see cref="MonthlyNeed"/> and <see cref="BillNeed"/>.
+/// <see cref="WeeklyNeed"/>, <see cref="MonthlyNeed"/> and <see cref="BillNeed"/> (a need by a date).
 /// </summary>
 public abstract record Need
 {
     private protected Need() { }
 
     /// <summary>
-    /// How much the category needs allocated in the month.
+    /// How much the category needs allocated in the month (SPEC 2.2). It reads only the need as set up and figures
+    /// from before the month, so nothing done during the month (a payment, an allocation to the month, a passing
+    /// day) changes it.
     /// </summary>
     /// <param name="month">The budget month.</param>
     /// <param name="nominatedWeekday">The budget-wide weekday used to count weeks in a month.</param>
-    /// <param name="carryIn">
-    /// The category's carry-over into the month. Negative is treated as zero. Bills and top-up needs subtract it;
-    /// set-aside needs ignore it.
-    /// </param>
-    /// <remarks>
-    /// For a bill, both the carry-over and the bill's paid-through date must be as they stood when the month
-    /// began (SPEC 2.2), so nothing done during the month changes the month's figure.
-    /// </remarks>
-    public abstract Money NeededForMonth(YearMonth month, DayOfWeek nominatedWeekday, Money carryIn);
-
-    /// <summary>
-    /// What is owed for occurrences dated before the given date that have not been paid. Zero for every need
-    /// except a bill. Funded ahead charges this in its first week.
-    /// </summary>
-    public virtual Money OverdueBefore(DateOnly date) => Money.Zero;
+    /// <param name="history">The category's carry-over and allocations, from the engine run for the request.</param>
+    public abstract Money NeededForMonth(YearMonth month, DayOfWeek nominatedWeekday, NeedHistory history);
 
     /// <summary>The Plan (averaged) figure at the scale: the annual amount divided by 52, 26, 12 or 1.</summary>
     public abstract Money PlanFigure(Scale scale);
@@ -37,43 +26,15 @@ public abstract record Need
     /// <summary>
     /// <b>What falls due</b> in a period (SPEC 2.3): weekly needs, the amount for each nominated weekday in it;
     /// monthly needs, their weekly shares (<see cref="ScaleMaths.MonthShareInPeriod"/>) from each month it touches;
-    /// bills, the amount for each occurrence in it not yet paid. Funded ahead and the runway use this, because
-    /// for a bill they need the real amount in the real week.
+    /// a need by a date, the amount for each of its occurrences in it on or after today and its start date. Funded
+    /// ahead and the Runway use this. It is never the displayed Week or Fortnight figure
+    /// (<see cref="ScaleMaths.StillToAssignInPeriod"/>).
     /// </summary>
     public abstract Money DueInPeriod(DatePeriod period, DayOfWeek nominatedWeekday);
 
-    /// <summary>
-    /// <b>What to set aside</b> in a week or fortnight of the viewed month, as shown at those scales (SPEC 2.3).
-    /// Weekly and monthly needs show what falls due. A bill shows weekly shares of the viewed month's
-    /// <see cref="NeededForMonth"/> figure, for the nominated weekdays in the period that fall in that month.
-    /// </summary>
-    /// <param name="period">The week or fortnight.</param>
-    /// <param name="nominatedWeekday">The budget-wide weekday that counts weeks.</param>
-    /// <param name="viewedMonth">The month being viewed.</param>
-    /// <param name="carryIn">The carry into the viewed month; for a bill, with its paid-through as at the month's start.</param>
-    public virtual Money SetAsideInPeriod(DatePeriod period, DayOfWeek nominatedWeekday, YearMonth viewedMonth, Money carryIn) =>
-        DueInPeriod(period, nominatedWeekday);
-
-    /// <summary>
-    /// The Now (actual) figure for the scale's period containing the reference date: at the Month scale
-    /// <see cref="NeededForMonth"/>, at the Week and Fortnight scales <see cref="SetAsideInPeriod"/> for the
-    /// reference date's month, and at the Year scale <see cref="DueInPeriod"/> over the year.
-    /// </summary>
-    /// <remarks>
-    /// A bill uses its own paid-through date at every scale. Callers that keep two paid-through dates (the
-    /// month's start for the month's own figure, today for what is to come) call the three methods directly.
-    /// </remarks>
-    public Money NowFigure(Scale scale, DateOnly reference, DayOfWeek nominatedWeekday, Money carryIn) => scale switch
-    {
-        Scale.Month => NeededForMonth(YearMonth.From(reference), nominatedWeekday, carryIn),
-        Scale.Year => DueInPeriod(ScaleMaths.PeriodFor(scale, reference), nominatedWeekday),
-        _ => SetAsideInPeriod(ScaleMaths.PeriodFor(scale, reference), nominatedWeekday, YearMonth.From(reference), carryIn),
-    };
-
     /// <summary>How much more the month needs allocated: needed less allocated, never below zero.</summary>
-    /// <remarks>The month's inputs are as for <see cref="NeededForMonth"/>.</remarks>
-    public Money Underfunded(YearMonth month, DayOfWeek nominatedWeekday, Money carryIn, Money allocatedInMonth) =>
-        Underfunded(NeededForMonth(month, nominatedWeekday, carryIn), allocatedInMonth);
+    public Money Underfunded(YearMonth month, DayOfWeek nominatedWeekday, NeedHistory history, Money allocatedInMonth) =>
+        Underfunded(NeededForMonth(month, nominatedWeekday, history), allocatedInMonth);
 
     /// <summary>Needed less allocated in the month, never below zero.</summary>
     public static Money Underfunded(Money needed, Money allocatedInMonth) => (needed - allocatedInMonth).ClampToZero();
@@ -92,13 +53,13 @@ public abstract record Need
         mode == NeedMode.TopUp ? (monthFigure - carryIn.ClampToZero()).ClampToZero() : monthFigure;
 }
 
-/// <summary>How a weekly or monthly need treats money carried in from last month (SPEC 2.2).</summary>
+/// <summary>How a need treats money carried in (SPEC 2.2).</summary>
 public enum NeedMode
 {
-    /// <summary>Top up to the month's figure: money left over from last month counts towards it. The default.</summary>
+    /// <summary>Top up to the figure: money left over counts towards it. The default.</summary>
     TopUp = 0,
 
-    /// <summary>Set aside the whole figure every month, whatever is carried in, so a balance builds over time.</summary>
+    /// <summary>Set aside the whole figure every time, whatever is carried in, so a balance builds over time.</summary>
     SetAside = 1,
 }
 
@@ -123,8 +84,8 @@ public sealed record WeeklyNeed : Need
     public NeedMode Mode { get; }
 
     /// <inheritdoc />
-    public override Money NeededForMonth(YearMonth month, DayOfWeek nominatedWeekday, Money carryIn) =>
-        ApplyMode(Mode, PerWeek * Weekdays.CountInMonth(month, nominatedWeekday), carryIn);
+    public override Money NeededForMonth(YearMonth month, DayOfWeek nominatedWeekday, NeedHistory history) =>
+        ApplyMode(Mode, PerWeek * Weekdays.CountInMonth(month, nominatedWeekday), Required(history).CarryInto(month));
 
     /// <inheritdoc />
     public override Money PlanFigure(Scale scale) => ScaleMaths.PlanFigure(PerWeek, new Fraction(52, 1), scale);
@@ -132,6 +93,8 @@ public sealed record WeeklyNeed : Need
     /// <summary>The amount for each nominated weekday in the period.</summary>
     public override Money DueInPeriod(DatePeriod period, DayOfWeek nominatedWeekday) =>
         PerWeek * Weekdays.CountInRange(period.Start, period.End, nominatedWeekday);
+
+    internal static NeedHistory Required(NeedHistory history) => history ?? throw new ArgumentNullException(nameof(history));
 }
 
 /// <summary>A set amount each month; <see cref="Mode"/> decides whether the carry-over counts towards it.</summary>
@@ -152,8 +115,8 @@ public sealed record MonthlyNeed : Need
     public NeedMode Mode { get; }
 
     /// <inheritdoc />
-    public override Money NeededForMonth(YearMonth month, DayOfWeek nominatedWeekday, Money carryIn) =>
-        ApplyMode(Mode, Amount, carryIn);
+    public override Money NeededForMonth(YearMonth month, DayOfWeek nominatedWeekday, NeedHistory history) =>
+        ApplyMode(Mode, Amount, WeeklyNeed.Required(history).CarryInto(month));
 
     /// <inheritdoc />
     public override Money PlanFigure(Scale scale) => ScaleMaths.PlanFigure(Amount, new Fraction(12, 1), scale);
@@ -169,97 +132,147 @@ public sealed record MonthlyNeed : Need
 }
 
 /// <summary>
-/// A bill: an amount due on a schedule. <see cref="PaidThrough"/> is the date of the latest occurrence a real
-/// transaction has settled, supplied by the caller; the engine never guesses "paid" from dates or balances.
+/// One cycle of a need by a date, as seen from a month (SPEC 2.2). The months, the due date, the due count, the
+/// target and Past come from the schedule and start date alone; the money comes from the history when one is given.
+/// </summary>
+/// <param name="Start">S: the month after the month of the occurrence before <paramref name="Due"/>, never later than E.</param>
+/// <param name="End">E: the month of <paramref name="Due"/>.</param>
+/// <param name="Due">The first counting occurrence on or after the later of the month's first day and the start date.</param>
+/// <param name="DueCount">The counting occurrences in E.</param>
+/// <param name="Target">T: the amount times <paramref name="DueCount"/>.</param>
+/// <param name="MonthsLeft">E - m + 1, the month viewed included.</param>
+/// <param name="Past">The cycle's counting occurrences dated before today (<c>dueFrom</c>).</param>
+public sealed record BillCycle(YearMonth Start, YearMonth End, DateOnly Due, int DueCount, Money Target, int MonthsLeft, int Past)
+{
+    /// <summary>C: the Available carried into S, floored at zero, whatever the mode. Zero without a history.</summary>
+    public Money CarryIntoStart { get; init; }
+
+    /// <summary>A(m-1): the line's allocations from S to the month before m. Zero without a history.</summary>
+    public Money AllocatedBefore { get; init; }
+
+    /// <summary>The line's allocation in the month viewed. Zero without a history.</summary>
+    public Money AllocatedInMonth { get; init; }
+
+    /// <summary>Counted(m): C where the mode counts it (top up), plus <see cref="AllocatedBefore"/>.</summary>
+    public Money Counted { get; init; }
+
+    /// <summary>
+    /// Assigned(m): <see cref="Counted"/> plus the month's own allocation. A display figure only (the explain panel);
+    /// it never feeds the month's figure, Underfunded, the status or covering money, and it is not capped at the target.
+    /// </summary>
+    public Money Assigned => Counted + AllocatedInMonth;
+}
+
+/// <summary>
+/// A need by a date: an amount a category needs by each date of a schedule ("Netflix needs 28.00 by the 15th").
+/// Judged by what has been assigned towards it, never by spending; it is never linked to a transaction (SPEC 2.2,
+/// 4.15). The owner never sees the word "bill".
 /// </summary>
 public sealed record BillNeed : Need
 {
     /// <summary>Creates the need.</summary>
-    /// <param name="amount">The amount due each occurrence.</param>
-    /// <param name="schedule">When it is due.</param>
-    /// <param name="paidThrough">
-    /// The latest occurrence date settled by a real transaction. It may be any date, not only an occurrence date:
-    /// for a bill never paid the API passes the day before the bill starts, so earlier unpaid occurrences count as
-    /// overdue. Null means nothing before the month in question is owed.
-    /// </param>
-    /// <exception cref="ArgumentException">The amount is negative or the schedule is missing.</exception>
-    public BillNeed(Money amount, Schedule schedule, DateOnly? paidThrough)
+    /// <param name="amount">The amount needed by each date.</param>
+    /// <param name="schedule">The dates.</param>
+    /// <param name="startDate">The first date that counts; nothing before it is ever asked for.</param>
+    /// <param name="dueFrom">Today: what is still to come (<see cref="NextDue"/>, <see cref="DueInPeriod"/>, covering money) counts from it. The month's figure never reads it.</param>
+    /// <param name="mode">Top up (money carried into a cycle counts) or set aside ("add every month").</param>
+    /// <exception cref="ArgumentException">The amount is negative, the schedule is missing or the mode is unknown.</exception>
+    public BillNeed(Money amount, Schedule schedule, DateOnly startDate, DateOnly dueFrom, NeedMode mode = NeedMode.TopUp)
     {
         ArgumentNullException.ThrowIfNull(schedule);
         Amount = RequireNotNegative(amount, nameof(amount));
         Schedule = schedule;
-        PaidThrough = paidThrough;
+        StartDate = startDate;
+        DueFrom = dueFrom;
+        Mode = RequireMode(mode);
     }
 
-    /// <summary>The amount due each occurrence.</summary>
+    /// <summary>The amount needed by each date.</summary>
     public Money Amount { get; }
 
-    /// <summary>When it is due.</summary>
+    /// <summary>The dates.</summary>
     public Schedule Schedule { get; }
 
-    /// <summary>The date up to which occurrences are settled (any date, not only an occurrence date), or null.</summary>
-    public DateOnly? PaidThrough { get; }
+    /// <summary>The first date that counts.</summary>
+    public DateOnly StartDate { get; }
 
-    /// <summary>
-    /// The first unpaid occurrence as seen from the month: the first occurrence after <see cref="PaidThrough"/>,
-    /// or with nothing paid, the first on or after the first of the month. Null if there is none.
-    /// </summary>
-    public DateOnly? NextUnpaid(YearMonth month) =>
-        PaidThrough is { } paid ? Schedule.NextAfter(paid) : Schedule.NextOnOrAfter(month.First);
+    /// <summary>Today, for what is still to come.</summary>
+    public DateOnly DueFrom { get; }
 
-    /// <summary>
-    /// If the next unpaid occurrence is in this month or earlier: the amount times the unpaid occurrences up to
-    /// the end of the month, less carry-over. Otherwise the amount less carry-over, spread over the months up to
-    /// and including the due month and rounded up to the cent. Never below zero.
-    /// </summary>
-    /// <remarks>
-    /// SPEC 2.2: <paramref name="carryIn"/> (floored at zero) and <see cref="PaidThrough"/> must be as they stood
-    /// when the month began, so a payment made during the month, early, late or on the day, never moves the figure.
-    /// </remarks>
-    public override Money NeededForMonth(YearMonth month, DayOfWeek nominatedWeekday, Money carryIn)
+    /// <summary>Top up or set aside.</summary>
+    public NeedMode Mode { get; }
+
+    /// <summary>The month's cycle from the schedule alone (no money), or null when the month is in no cycle.</summary>
+    public BillCycle? CycleFor(YearMonth month)
     {
-        var carry = carryIn.ClampToZero();
-        if (NextUnpaid(month) is not { } next) return Money.Zero;
-        if (next <= month.Last)
-        {
-            int count = Schedule.Occurrences(next, month.Last).Count();
-            return (Amount * count - carry).ClampToZero();
-        }
-        int months = YearMonth.From(next) - month + 1;
-        return (Amount - carry).DivideCeiling(months).ClampToZero();
+        if (month == default) throw new ArgumentException("The month is not a valid month.", nameof(month));
+        if (Schedule.NextOnOrAfter(Later(month.First, StartDate)) is not { } due) return null;
+        var end = YearMonth.From(due);
+        var start = Schedule.PreviousBefore(due) is { } previous && YearMonth.From(previous) < end
+            ? YearMonth.From(previous).Next
+            : end;
+        if (start > month) return null;
+        // Every counting date of the cycle is in E, from due on (nothing falls between the previous date and due).
+        int dueCount = Schedule.Occurrences(due, end.Last).Count();
+        int past = DueFrom > due ? Schedule.Occurrences(due, Earlier(end.Last, DueFrom.AddDays(-1))).Count() : 0;
+        return new BillCycle(start, end, due, dueCount, Amount * dueCount, end - month + 1, past);
     }
+
+    /// <summary>The month's cycle with its money from the history, or null when the month is in no cycle.</summary>
+    public BillCycle? CycleFor(YearMonth month, NeedHistory history)
+    {
+        ArgumentNullException.ThrowIfNull(history);
+        if (CycleFor(month) is not { } cycle) return null;
+        var carry = history.CarryInto(cycle.Start);
+        var before = history.AllocatedFrom(cycle.Start, month.Previous);
+        return cycle with
+        {
+            CarryIntoStart = carry,
+            AllocatedBefore = before,
+            AllocatedInMonth = history.AllocatedIn(month),
+            Counted = (Mode == NeedMode.TopUp ? carry : Money.Zero) + before,
+        };
+    }
+
+    /// <summary>max(0, ceiling((T - Counted(m)) / months left)), or zero when the month is in no cycle.</summary>
+    public override Money NeededForMonth(YearMonth month, DayOfWeek nominatedWeekday, NeedHistory history) =>
+        CycleFor(month, history) is { } c ? (c.Target - c.Counted).ClampToZero().DivideCeiling(c.MonthsLeft) : Money.Zero;
 
     /// <inheritdoc />
     public override Money PlanFigure(Scale scale) => ScaleMaths.PlanFigure(Amount, Schedule.OccurrencesPerYear, scale);
 
-    /// <summary>
-    /// The amount times the unpaid occurrences dated before the given date, counting from the first occurrence
-    /// after <see cref="PaidThrough"/>. Zero when nothing has been paid through (null).
-    /// </summary>
-    public override Money OverdueBefore(DateOnly date)
-    {
-        if (PaidThrough is not { } paid || date == DateOnly.MinValue) return Money.Zero;
-        var end = date.AddDays(-1);
-        if (paid >= end) return Money.Zero;
-        return Amount * Schedule.Occurrences(paid.AddDays(1), end).Count();
-    }
+    /// <summary>The first counting occurrence on or after the later of today and the start date, or null.</summary>
+    public DateOnly? NextDue() => Schedule.NextOnOrAfter(Later(DueFrom, StartDate));
 
-    /// <summary>
-    /// Weekly shares of the viewed month's <see cref="NeededForMonth"/> figure, for the nominated weekdays in the
-    /// period that fall in that month. So 400.00 fully due this month shows 100.00 a week in a four-week month.
-    /// </summary>
-    public override Money SetAsideInPeriod(DatePeriod period, DayOfWeek nominatedWeekday, YearMonth viewedMonth, Money carryIn) =>
-        ScaleMaths.MonthShareInPeriod(NeededForMonth(viewedMonth, nominatedWeekday, carryIn), viewedMonth, period, nominatedWeekday);
-
-    /// <summary>The amount times the occurrences in the period, not counting any on or before <see cref="PaidThrough"/>.</summary>
+    /// <summary>The amount times the counting occurrences in the period on or after today.</summary>
     public override Money DueInPeriod(DatePeriod period, DayOfWeek nominatedWeekday)
     {
-        var start = period.Start;
-        if (PaidThrough is { } paid && paid >= start)
-        {
-            if (paid >= period.End) return Money.Zero;
-            start = paid.AddDays(1);
-        }
-        return Amount * Schedule.Occurrences(start, period.End).Count();
+        var from = Later(Later(period.Start, DueFrom), StartDate);
+        return from > period.End ? Money.Zero : Amount * Schedule.Occurrences(from, period.End).Count();
     }
+
+    /// <summary>
+    /// What has been assigned towards the current cycle, less what fell due in it before today (SPEC 2.2). If today's
+    /// month is in the cycle of <see cref="NextDue"/>: max(0, C + A(today's month) - amount x Past), C counted in both
+    /// modes. Otherwise the line's positive Available now. With <paramref name="withComingCycle"/> (the strip only)
+    /// the line's allocations to the months after today's month up to the E of that cycle are added.
+    /// </summary>
+    /// <param name="history">The category's history; it must cover S of today's cycle to the E of the next.</param>
+    /// <param name="availableNow">The line's Available in today's month.</param>
+    /// <param name="withComingCycle">True only for the coming-up strip's <c>covered</c> flag.</param>
+    public Money CoveringMoney(NeedHistory history, Money availableNow, bool withComingCycle = false)
+    {
+        ArgumentNullException.ThrowIfNull(history);
+        var today = YearMonth.From(DueFrom);
+        var next = NextDue();
+        var money = availableNow.ClampToZero();
+        if (next is { } nextDue && CycleFor(today, history) is { } c && YearMonth.From(nextDue) == c.End)
+            money = (c.CarryIntoStart + c.AllocatedBefore + c.AllocatedInMonth - Amount * c.Past).ClampToZero();
+        if (withComingCycle && next is { } coming && YearMonth.From(coming) > today)
+            money += history.AllocatedFrom(today.Next, YearMonth.From(coming));
+        return money;
+    }
+
+    private static DateOnly Later(DateOnly a, DateOnly b) => a >= b ? a : b;
+    private static DateOnly Earlier(DateOnly a, DateOnly b) => a <= b ? a : b;
 }

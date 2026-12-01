@@ -48,46 +48,35 @@ public class FundedAheadTests
     }
 
     [Fact]
-    public void A_bill_is_charged_its_full_amount_in_the_week_it_falls_due()
+    public void A_need_by_a_date_is_charged_its_full_amount_in_the_week_it_falls_due()
     {
-        // 400.00 due 14 December, paid through 14 November: weeks 0 and 1 owe nothing, week 2 owes 400.00.
-        var bill = new BillNeed(Dollars(400), new Schedule(new MonthlyOnDay(14)), D(2026, 11, 14));
-        var short1 = Run(Money.Zero, new FundedAheadCategory(Dollars(399), bill));
+        // 400.00 due 14 December: weeks 0 and 1 owe nothing, week 2 owes 400.00, January's falls in week 6.
+        var need = new BillNeed(Dollars(400), new Schedule(new MonthlyOnDay(14)), D(2026, 11, 14), Today);
+        var short1 = Run(Money.Zero, new FundedAheadCategory(Dollars(399), need));
         Assert.Equal(new FundedAheadRun(2, D(2026, 12, 13)), short1.PerCategory[0]);
-        var enough = Run(Money.Zero, new FundedAheadCategory(Dollars(400), bill));
+        var enough = Run(Money.Zero, new FundedAheadCategory(Dollars(400), need));
         Assert.Equal(new FundedAheadRun(6, D(2027, 1, 10)), enough.PerCategory[0]);
     }
 
     [Fact]
-    public void A_bill_already_paid_this_week_is_not_counted_again()
+    public void A_date_earlier_in_this_week_than_today_is_not_charged_and_nothing_is_ever_overdue()
     {
-        var bill = new BillNeed(Dollars(50), new Schedule(new MonthlyOnDay(2)), D(2026, 12, 2));
-        var result = Run(Money.Zero, new FundedAheadCategory(Money.Zero, bill));
+        // Due on the 1st; today is Wednesday 2 December, so 1 December (and November, unpaid or not) counts for nothing.
+        var need = new BillNeed(Dollars(50), new Schedule(new MonthlyOnDay(1)), D(2026, 10, 1), Today);
+        var result = Run(Money.Zero, new FundedAheadCategory(Money.Zero, need));
         Assert.Equal(new FundedAheadRun(4, D(2026, 12, 27)), result.PerCategory[0]);
+        Assert.Equal(new FundedAheadRun(4, D(2026, 12, 27)), result.Overall);
     }
 
     [Fact]
-    public void An_overdue_bill_is_charged_in_the_first_week_before_any_future_week()
+    public void Covering_money_is_what_the_walk_spends_for_a_category_and_in_the_pool()
     {
-        // 80.00 monthly on the 14th, paid through 14 October, so 14 November is overdue on 2 December.
-        // Week 0 (30 Nov to 6 Dec): overdue 80.00, cumulative 80.00, covered.
-        // Week 1 (7 to 13 Dec): nothing due, cumulative 80.00, covered.
-        // Week 2 (14 to 20 Dec): 14 December due, cumulative 160.00 > 80.00, not covered.
-        var bill = new BillNeed(Dollars(80), new Schedule(new MonthlyOnDay(14)), D(2026, 10, 14));
-        var result = Run(Money.Zero, new FundedAheadCategory(Dollars(80), bill));
-        Assert.Equal(new FundedAheadRun(2, D(2026, 12, 13)), result.PerCategory[0]);
-        Assert.Equal(new FundedAheadRun(2, D(2026, 12, 13)), result.Overall);
-    }
-
-    [Fact]
-    public void An_overdue_bill_the_money_cannot_cover_leaves_no_weeks()
-    {
-        // Paid through 14 September: October and November are both overdue (160.00) against 100.00 held.
-        var bill = new BillNeed(Dollars(80), new Schedule(new MonthlyOnDay(14)), D(2026, 9, 14));
-        var result = Run(Dollars(50), new FundedAheadCategory(Dollars(100), bill));
-        Assert.Equal(new FundedAheadRun(0, D(2026, 11, 29)), result.PerCategory[0]);
-        // Overall adds 50.00 of unallocated cash: 150.00 still does not cover 160.00.
-        Assert.Equal(new FundedAheadRun(0, D(2026, 11, 29)), result.Overall);
+        // The caller passes covering money (SPEC 2.2); a need by a date paid early keeps what was assigned.
+        var need = new BillNeed(Dollars(80), new Schedule(new MonthlyOnDay(14)), D(2026, 11, 14), Today);
+        var result = Run(Dollars(80), new FundedAheadCategory(Dollars(80), need));
+        Assert.Equal(new FundedAheadRun(6, D(2027, 1, 10)), result.PerCategory[0]);
+        // Pool 160.00 covers 14 December and 14 January, not 14 February (week 10).
+        Assert.Equal(new FundedAheadRun(10, D(2027, 2, 7)), result.Overall);
     }
 
     [Fact]

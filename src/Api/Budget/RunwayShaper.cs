@@ -8,9 +8,10 @@ namespace Budgeting.Api.Budget;
 
 /// <summary>
 /// The runway of SPEC 4.6: periods from the current one forward (8 weeks, 6 fortnights, 6 months, or 12 months
-/// for the year scale), pay per period (each pay named), and per visible leaf category with a need the Now need in
-/// each period, whether a bill falls in it, and whether the category's available balance covers its need up to the
-/// end of that period. A category with line items that have rows gets a row of their sums just before them.
+/// for the year scale), pay per period (each pay named, an estimate only), and per visible leaf category with a need
+/// what falls due in each period from today, whether a need by a date falls in it, and whether the category's covering
+/// money (today's month) or positive Available (any other month) covers what falls due up to the end of that period.
+/// A category with line items that have rows gets a row of their sums just before them.
 /// </summary>
 public static class RunwayShaper
 {
@@ -31,16 +32,16 @@ public static class RunwayShaper
         {
             if (c.Needs.GetValueOrDefault(leaf.Id) is not { } need) return null;
             var available = c.Row(leaf.Id).Available;
-            var bill = s.BillByCategory.GetValueOrDefault(leaf.Id);
+            // Covering money in today's month, so a need paid early stays covered; the month's Available otherwise (SPEC 4.9).
+            var money = c.Month == s.CurrentMonth ? c.Covering(leaf.Id) : available.ClampToZero();
+            var bill = need is BillNeed ? s.BillByCategory.GetValueOrDefault(leaf.Id) : null;
             var cumulative = Money.Zero;
             var cells = new List<RunwayCell>();
-            for (var i = 0; i < periods.Count; i++)
+            foreach (var p in periods)
             {
-                var p = periods[i];
-                // Overdue bills come first: anything unpaid from before the runway starts is owed in its first period.
-                var needed = need.DueInPeriod(p, c.Weekday) + (i == 0 ? need.OverdueBefore(p.Start) : Money.Zero);
+                var needed = need.DueInPeriod(p, c.Weekday);
                 cumulative += needed;
-                cells.Add(new RunwayCell(needed.Cents, cumulative <= available.ClampToZero(), bill is not null && FallsIn(bill, p)));
+                cells.Add(new RunwayCell(needed.Cents, cumulative <= money, bill is not null && StillToCome(s, bill, p).Any()));
             }
             return new RunwayRow(leaf.Id, leaf.Name, available.Cents, cells, false);
         }
@@ -94,21 +95,15 @@ public static class RunwayShaper
         : p.Start.ToString("d MMM", CultureInfo.InvariantCulture);
 
     /// <summary>
-    /// Each active pay landing in the period, with its amount times its occurrences there (none counted before the pay
-    /// starts), ordered by its first date in the period, then name, then id. An occurrence already received is not
-    /// counted, whichever period it falls in: it is already in Unallocated, and the coming-up strip leaves it out too.
+    /// Each active pay landing in the period, with its amount times its occurrences there on or after today and its start
+    /// date (an estimate; no deposit is ever matched), ordered by its first date in the period, then name, then id.
     /// </summary>
     private static List<RunwayPay> PaysIn(BudgetSnapshot s, DatePeriod period)
     {
         var landing = new List<(DateOnly First, RunwayPay Pay)>();
         foreach (var pay in s.ActivePays)
         {
-            var from = ScheduledRules.ClipToStart(pay, period.Start);
-            if (from > period.End) continue;
-            // What is still to come, so the paid-through date as it stands now (SPEC 2.2), as the strip uses.
-            var paidThrough = s.Settlements.PaidThroughNow(pay);
-            var dates = ScheduleMapping.ToEngine(pay).Occurrences(from, period.End)
-                .Where(d => d > paidThrough && !s.Settlements.IsLinked(pay.Id, d)).ToList();
+            var dates = StillToCome(s, pay, period).ToList();
             if (dates.Count == 0) continue;
             landing.Add((dates[0], new RunwayPay(pay.Id, pay.Name, (Money.FromCents(pay.AmountCents) * dates.Count).Cents)));
         }
@@ -116,9 +111,7 @@ public static class RunwayShaper
             .Select(x => x.Pay).ToList();
     }
 
-    private static bool FallsIn(ScheduledItem bill, DatePeriod period)
-    {
-        var from = ScheduledRules.ClipToStart(bill, period.Start);
-        return from <= period.End && ScheduleMapping.ToEngine(bill).Occurrences(from, period.End).Any();
-    }
+    /// <summary>The item's occurrences in the period on or after today and its start date.</summary>
+    private static IEnumerable<DateOnly> StillToCome(BudgetSnapshot s, ScheduledItem item, DatePeriod period) =>
+        ScheduledRules.StillToCome(item, period.Start > s.Today ? period.Start : s.Today, period.End);
 }

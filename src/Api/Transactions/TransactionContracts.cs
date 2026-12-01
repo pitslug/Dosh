@@ -27,9 +27,7 @@ public sealed record PatchTransactionInput(
     Guid? TransferAccountId,
     List<SplitInput>? Splits,
     TransactionState? State,
-    bool? Unlock,
-    Guid? ScheduledItemId,
-    DateOnly? ScheduledDate);
+    bool? Unlock);
 
 public enum BulkAction { Clear, Unclear, SetCategory, Delete }
 
@@ -59,10 +57,7 @@ public sealed record TransactionView(
     bool IsStartingBalance,
     Guid? TransferAccountId,
     IReadOnlyList<SplitView> Splits,
-    long RunningBalanceCents,
-    Guid? ScheduledItemId,
-    DateOnly? ScheduledDate,
-    long? ExpectedAmountCents)
+    long RunningBalanceCents)
 {
     /// <summary>The undo step the write that returned this recorded (docs/SPEC.md 4.14); always null in lists.</summary>
     public Guid? UndoStepId { get; init; }
@@ -71,7 +66,5 @@ public sealed record TransactionView(
 /// <summary>What a delete answers: the undo step it recorded.</summary>
 public sealed record UndoStepAnswer(Guid? UndoStepId);
 
-/// <summary>An expected row from a bill or pay; <see cref="Kind"/> is <c>bill</c> or <c>pay</c>.</summary>
-public sealed record ExpectedView(Guid ScheduledItemId, DateOnly Date, string Name, long AmountCents, Guid? CategoryId, string Kind);
-
-public sealed record TransactionList(IReadOnlyList<TransactionView> Transactions, IReadOnlyList<ExpectedView> Expected);
+/// <summary>An account's register: real transactions only (a need by a date or a pay never appears in it, SPEC 4.15).</summary>
+public sealed record TransactionList(IReadOnlyList<TransactionView> Transactions);
