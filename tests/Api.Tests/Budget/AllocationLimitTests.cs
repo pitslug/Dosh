@@ -1,8 +1,9 @@
-using System.Net;
-
 namespace Budgeting.Api.Tests.Budget;
 
-/// <summary>SPEC 4.6: you can only allocate money you have. Invented figures.</summary>
+/// <summary>
+/// SPEC 4.6: a hand allocation is never refused for want of money (owner, 1 December 2026); Unallocated may go below
+/// zero and that figure is the warning. Fund underfunded still never takes Unallocated below zero. Invented figures.
+/// </summary>
 public class AllocationLimitTests
 {
     private static async Task<(FixedDateApp App, Guid Category)> WithIncome(long cents)
@@ -12,19 +13,32 @@ public class AllocationLimitTests
         return (app, await app.Category("Groceries"));
     }
 
+    /// <summary>
+    /// Today is in December. November: 100.00 opening balance, nothing allocated, 300.00 cash overspent in B, so
+    /// December's Unallocated starts at -200.00 and November's at 100.00.
+    /// </summary>
+    private static async Task<FixedDateApp> WithTodaysUnallocatedNegative()
+    {
+        var app = new FixedDateApp("2026-12-10");
+        var cash = await app.Api.CreateAccount("Everyday", openingCents: 10000, asAt: "2026-11-01");
+        var b = await app.Category("B");
+        await app.Api.CreateTransaction(new { accountId = cash, date = "2026-11-12", amountCents = -30000, categoryId = b });
+        Assert.Equal(-20000, (await app.Month("2026-12")).Cents("unallocatedCents"));
+        return app;
+    }
+
     [Fact]
-    public async Task Allocating_more_than_is_unallocated_is_refused_and_nothing_is_saved()
+    public async Task Allocating_more_than_is_unallocated_is_saved_and_Unallocated_reads_below_zero()
     {
         var (app, groceries) = await WithIncome(50000);
         using var _ = app;
         await app.Allocate("2026-12", groceries, 20000);
 
-        var detail = await TestApi.Problem(await app.Api.Put($"/api/budget/2026-12/categories/{groceries}", new { allocatedCents = 50001 }), HttpStatusCode.Conflict);
+        var month = await app.Api.Ok(app.Api.Put($"/api/budget/2026-12/categories/{groceries}", new { allocatedCents = 50001 }));
 
-        Assert.Contains("$300.00", detail);
-        var month = await app.Month("2026-12");
-        Assert.Equal(20000, month.Figures(groceries).Cents("allocatedCents"));
-        Assert.Equal(30000, month.Cents("unallocatedCents"));
+        Assert.Equal(50001, month.Figures(groceries).Cents("allocatedCents"));
+        Assert.Equal(-1, month.Cents("unallocatedCents"));
+        Assert.Equal(-1, (await app.Month("2026-12")).Cents("unallocatedCents"));
     }
 
     [Fact]
@@ -51,16 +65,31 @@ public class AllocationLimitTests
     }
 
     [Fact]
-    public async Task Allocating_to_next_month_more_than_is_in_hand_is_refused()
+    public async Task Allocating_to_next_month_more_than_is_in_hand_is_saved_and_takes_this_month_below_zero()
     {
         var (app, groceries) = await WithIncome(50000);
         using var _ = app;
         await app.Allocate("2026-12", groceries, 30000);
 
-        var detail = await TestApi.Problem(await app.Api.Put($"/api/budget/2027-01/categories/{groceries}", new { allocatedCents = 30000 }), HttpStatusCode.Conflict);
+        await app.Api.Ok(app.Api.Put($"/api/budget/2027-01/categories/{groceries}", new { allocatedCents = 30000 }));
 
-        Assert.Contains("$200.00", detail);
-        Assert.Equal(0, (await app.Month("2027-01")).Figures(groceries).Cents("allocatedCents"));
+        Assert.Equal(30000, (await app.Month("2027-01")).Figures(groceries).Cents("allocatedCents"));
+        Assert.Equal(-10000, (await app.Month("2026-12")).Cents("unallocatedCents"));
+    }
+
+    [Fact]
+    public async Task An_allocation_is_saved_in_todays_month_and_an_earlier_one_while_todays_Unallocated_is_already_negative()
+    {
+        using var app = await WithTodaysUnallocatedNegative();
+        var groceries = await app.Category("Groceries");
+
+        var december = await app.Api.Ok(app.Api.Put($"/api/budget/2026-12/categories/{groceries}", new { allocatedCents = 200 }));
+        var november = await app.Api.Ok(app.Api.Put($"/api/budget/2026-11/categories/{groceries}", new { allocatedCents = 200 }));
+
+        Assert.Equal(-20200, december.Cents("unallocatedCents"));
+        // November's own 200.00, and December's 200.00 drawn from it because December has no income of its own.
+        Assert.Equal(9600, november.Cents("unallocatedCents"));
+        Assert.Equal(-20400, (await app.Month("2026-12")).Cents("unallocatedCents"));
     }
 
     [Fact]
@@ -95,7 +124,22 @@ public class AllocationLimitTests
     }
 
     [Fact]
-    public async Task A_decrease_is_allowed_even_while_Unallocated_is_negative()
+    public async Task Fund_underfunded_hands_out_nothing_while_Unallocated_is_already_negative_and_reports_all_of_it_left_short()
+    {
+        using var app = await WithTodaysUnallocatedNegative();
+        var groceries = await app.Category("Groceries");
+        await app.SetNeed(groceries, "monthly", 5000);
+
+        var result = await app.Api.Ok(app.Api.Post("/api/budget/2026-12/fund-underfunded", new { }));
+
+        Assert.Equal(0, result.Cents("allocatedCents"));
+        var shortfall = result.GetProperty("leftShort").EnumerateArray().Single(s => s.GetProperty("categoryId").GetGuid() == groceries);
+        Assert.Equal(5000, shortfall.Cents("amountCents"));
+        Assert.Equal(-20000, (await app.Month("2026-12")).Cents("unallocatedCents"));
+    }
+
+    [Fact]
+    public async Task Raising_and_lowering_are_both_saved_while_Unallocated_is_negative()
     {
         var (app, groceries) = await WithIncome(50000);
         using var _ = app;
@@ -106,7 +150,8 @@ public class AllocationLimitTests
         await app.Api.Ok(app.Api.Patch($"/api/transactions/{opening.Id()}", new { amountCents = 30000 }));
         Assert.Equal(-20000, (await app.Month("2026-12")).Cents("unallocatedCents"));
 
-        await TestApi.Problem(await app.Api.Put($"/api/budget/2026-12/categories/{groceries}", new { allocatedCents = 50001 }), HttpStatusCode.Conflict);
+        var raised = await app.Api.Ok(app.Api.Put($"/api/budget/2026-12/categories/{groceries}", new { allocatedCents = 50001 }));
+        Assert.Equal(-20001, raised.Cents("unallocatedCents"));
         var lowered = await app.Api.Ok(app.Api.Put($"/api/budget/2026-12/categories/{groceries}", new { allocatedCents = 45000 }));
 
         Assert.Equal(-15000, lowered.Cents("unallocatedCents"));

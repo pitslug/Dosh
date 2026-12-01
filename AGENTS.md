@@ -119,7 +119,7 @@ Copied from `docs/BRIEF.md` section 12. If the two differ, the brief wins and th
 - A local sqlite database is never altered: sqlite builds its schema from the model only when it creates the file, so after a schema change delete it (for example `.devdata/dev.db`). Postgres migrations can be one-way; their upgrade notes say to back up first.
 - Funded ahead and the Runway use `Need.DueInPeriod` (what falls due) against covering money (what was allocated, excluding payments). The displayed Week and Fortnight figure uses `ScaleMaths.StillToAssignInPeriod` (what is still to allocate this month, spread over the weeks left). They are never swapped.
 - A hand-entered transaction always has a category, income, a split or a no-effect transfer. Only starting balances, `IsBalancing` rows and uncleared imports may lack one.
-- Tests that only need some category use `TestApi.Spending()`. Budget tests give income before allocating, since an allocation beyond Unallocated is refused.
+- Tests that only need some category use `TestApi.Spending()`. An allocation is never refused for want of money (Unallocated may go below zero); only fund underfunded stops at zero, so a test of what it funds gives income first.
 - Sign-in settings the app can change are read only through `SignInSettingsService.Current`. After writing their rows, call `Reload()` then `OidcSchemeManager.Apply(...)`.
 - The OIDC client secret is stored only through `SignInSettingsService.SecretProtector` and is never returned.
 - Every outbound request to an identity provider uses `OidcHttpHandlerFactory`; tests swap in `StubProvider` through it.

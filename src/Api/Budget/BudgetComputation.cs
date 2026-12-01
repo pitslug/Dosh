@@ -153,14 +153,6 @@ public sealed class BudgetComputation
         return first;
     }
 
-    /// <summary>The engine's Unallocated for the month and for today's month, from the budget calculation alone.</summary>
-    public static (Money InMonth, Money InCurrentMonth) Unallocated(BudgetSnapshot snapshot, YearMonth month)
-    {
-        var current = snapshot.CurrentMonth;
-        var result = Calculate(snapshot, Earliest(month, current), Latest(month, current));
-        return (result.Month(month).Unallocated, result.Month(current).Unallocated);
-    }
-
     /// <summary>Runs the engine over the months from <paramref name="from"/> to <paramref name="to"/>.</summary>
     private static E.BudgetResult Calculate(BudgetSnapshot snapshot, YearMonth from, YearMonth to)
     {

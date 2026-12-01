@@ -6,8 +6,7 @@ import type { Allocate } from './useAllocate';
 
 /**
  * Quick ways to fund the selected category (brief 5.4). Funding up to Needed is always in view; the rest sit in a
- * collapsed menu. Every figure is the server's, and each choice is an ordinary allocation, so the server's rule
- * that only money you have can be allocated still applies.
+ * collapsed menu. Every figure is the server's, and each choice is an ordinary allocation (`Allocate.setTo`).
  */
 export function FundingOptions({ category: c, allocate }: { category: BudgetCategory; allocate: Allocate }) {
   if (!c.funding || !canAllocate(c)) return null;

@@ -10,7 +10,6 @@ import type {
 import { fixtureYnabImport } from './ynabImport';
 import { orderRegister } from '../../register/logic';
 import { addDays, countWeekday, parseIso, shortDate, startOfWeek, toIso } from '../../dates';
-import { formatMoney } from '../../money';
 import {
   emptySeed, FIXTURE_FUNDED_WEEKS, FIXTURE_MONTH, FIXTURE_TODAY, FIXTURE_WEEKS_IN_MONTH, householdSeed, trialSeed,
   type BudgetSeed, type SeedCategory, type SeedGroup, type SeedLeaf, type SeedTransaction,
@@ -888,15 +887,10 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
       const toUndone = d === 'undo';
       if (s.isUndone === toUndone) return stepView(id, s);
       if (s.kind === 'allocation') {
-        let raise = 0;
         for (const c of s.changes) {
           const leaf = leafById(c.id);
           if (!leaf) throw undoRefused(d, GONE_REASON);
           if (leaf.allocated !== (toUndone ? c.after : c.before)) throw undoStale(d);
-          raise += toUndone ? c.before - c.after : c.after - c.before;
-        }
-        if (raise > 0 && unallocated - raise < 0) {
-          throw undoRefused(d, `Only ${formatMoney(Math.max(0, unallocated))} is unallocated, so ${formatMoney(raise)} more cannot be allocated.`);
         }
         for (const c of s.changes) {
           const leaf = leafById(c.id);
@@ -1388,10 +1382,7 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
         let undoStepId: string | null = null;
         if (month === FIXTURE_MONTH) {
           const delta = allocatedCents - leaf.allocated;
-          // Like the server: an increase that would take Unallocated below zero is refused; a decrease always goes through.
-          if (delta > 0 && unallocated - delta < 0) {
-            throw new ApiError(409, `Only ${formatMoney(Math.max(0, unallocated))} is unallocated, so ${formatMoney(delta)} more cannot be allocated.`);
-          }
+          // Like the server: never refused for want of money; Unallocated may go below zero.
           undoStepId = recordAllocation(month, [{ id, before: leaf.allocated, after: allocatedCents }]);
           leaf.allocated = allocatedCents; leaf.available += delta; unallocated -= delta;
         }

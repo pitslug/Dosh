@@ -419,13 +419,36 @@ describe('fixture api', () => {
     expect(r.month.unallocatedCents).toBe(0);
   });
 
-  it('refuses to allocate more than is unallocated, and changes nothing', async () => {
+  it('allocates more than is unallocated, like the server, and Unallocated reads below zero', async () => {
     const api = home();
-    const before = await api.getBudget('2026-12', 'month', 'now');
-    await expect(api.setAllocation('2026-12', 'household', 10000 + 34201)).rejects.toMatchObject({ status: 409, message: expect.stringMatching(/Only \$342\.00 is unallocated/) });
-    expect(await api.getBudget('2026-12', 'month', 'now')).toEqual(before);
-    // Taking money back is always allowed.
+    await expect(api.setAllocation('2026-12', 'household', 10000 + 34201)).resolves.toMatchObject({ unallocatedCents: -1 });
+    // Raising again while below zero is saved too, and taking money back works as before.
+    await expect(api.setAllocation('2026-12', 'household', 10000 + 34300)).resolves.toMatchObject({ unallocatedCents: -100 });
     await expect(api.setAllocation('2026-12', 'household', 5000)).resolves.toMatchObject({ unallocatedCents: 39200 });
+  });
+
+  it('funds nothing from an Unallocated already below zero and reports everything left short', async () => {
+    const api = home();
+    await api.setAllocation('2026-12', 'household', 10000 + 44200);
+    const r = await api.fundUnderfunded('2026-12');
+    expect(r.allocatedCents).toBe(0);
+    expect(r.funded).toEqual([]);
+    expect(r.leftShort.length).toBeGreaterThan(0);
+    expect(r.month.unallocatedCents).toBe(-10000);
+  });
+
+  it('undoes a decrease after the money went elsewhere, taking Unallocated below zero', async () => {
+    const api = home();
+    const down = await api.setAllocation('2026-12', 'household', 0);
+    expect(down.unallocatedCents).toBe(44200);
+    const step = down.undoStepId ?? '';
+    const gifts = down.groups.flatMap((g) => g.categories.flatMap((c) => (c.items.length ? c.items : [c]))).find((c) => c.id === 'gifts');
+    expect(gifts).toBeDefined();
+    await expect(api.setAllocation('2026-12', 'gifts', (gifts?.figures.allocatedCents ?? 0) + 44200)).resolves.toMatchObject({ unallocatedCents: 0 });
+    await api.undoStep(step);
+    expect((await api.getBudget('2026-12', 'month', 'now')).unallocatedCents).toBe(-10000);
+    await api.redoStep(step);
+    expect((await api.getBudget('2026-12', 'month', 'now')).unallocatedCents).toBe(0);
   });
 
   it('asks for the current password before a sign-in change, and keeps the secret write-only', async () => {
