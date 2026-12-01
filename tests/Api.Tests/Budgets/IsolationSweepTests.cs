@@ -182,7 +182,7 @@ public class IsolationSweepTests
         var undoStep = created.GetProperty("undoStepId").GetGuid();
         var bill = (await a.Ok(a.Post("/api/scheduled-items", new
         {
-            kind = "bill", name = "Alpha Rent", amountCents = 40000, categoryId = billCategory, accountId = cash, startDate = "2026-11-01",
+            kind = "bill", name = "Alpha Rent", amountCents = 40000, categoryId = billCategory, startDate = "2026-11-01",
             schedule = new { pattern = "monthlyOnDay", dayOfMonth = 20 },
         }))).Id();
         var payee = (await a.Get("/api/payees?query=alpha")).EnumerateArray().Single().Id();

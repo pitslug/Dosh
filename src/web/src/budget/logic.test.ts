@@ -149,7 +149,7 @@ describe('loanNeedWarnings', () => {
   it('warns once when the need is removed, whatever the priority', () =>
     expect(loanNeedWarnings({ ...bill, kind: 'none', priority: 'flexible' }, 320000)).toEqual(['Nothing will be set aside for this loan. Its repayment is $3,200.00.']));
   it('warns when the bill is inactive or swapped for a plain amount', () => {
-    expect(loanNeedWarnings({ ...bill, active: false }, 320000)).toHaveLength(1);
+    expect(loanNeedWarnings({ ...bill, active: false }, 320000)).toEqual(["An inactive need asks for nothing. The loan's repayment is $3,200.00."]);
     expect(loanNeedWarnings({ ...bill, kind: 'monthly' }, 320000)).toHaveLength(1);
   });
 });

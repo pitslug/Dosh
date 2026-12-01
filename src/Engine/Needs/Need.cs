@@ -254,13 +254,14 @@ public sealed record BillNeed : Need
     /// <summary>
     /// What has been assigned towards the current cycle, less what fell due in it before today (SPEC 2.2). If today's
     /// month is in the cycle of <see cref="NextDue"/>: max(0, C + A(today's month) - amount x Past), C counted in both
-    /// modes. Otherwise the line's positive Available now. With <paramref name="withComingCycle"/> (the strip only)
-    /// the line's allocations to the months after today's month up to the E of that cycle are added.
+    /// modes. Otherwise the line's positive Available now. With <paramref name="stripDate"/> (the coming-up strip only)
+    /// the money for that one date: the line's allocations already made to the months after today's month up to the
+    /// date's month are added; a date in today's month gets no extra.
     /// </summary>
-    /// <param name="history">The category's history; it must cover S of today's cycle to the E of the next.</param>
+    /// <param name="history">The category's history; it must cover S of today's cycle to the strip date's month.</param>
     /// <param name="availableNow">The line's Available in today's month.</param>
-    /// <param name="withComingCycle">True only for the coming-up strip's <c>covered</c> flag.</param>
-    public Money CoveringMoney(NeedHistory history, Money availableNow, bool withComingCycle = false)
+    /// <param name="stripDate">Only for the strip's <c>covered</c> flag: the date being judged. Funded ahead and the Runway pass none.</param>
+    public Money CoveringMoney(NeedHistory history, Money availableNow, DateOnly? stripDate = null)
     {
         ArgumentNullException.ThrowIfNull(history);
         var today = YearMonth.From(DueFrom);
@@ -268,8 +269,8 @@ public sealed record BillNeed : Need
         var money = availableNow.ClampToZero();
         if (next is { } nextDue && CycleFor(today, history) is { } c && YearMonth.From(nextDue) == c.End)
             money = (c.CarryIntoStart + c.AllocatedBefore + c.AllocatedInMonth - Amount * c.Past).ClampToZero();
-        if (withComingCycle && next is { } coming && YearMonth.From(coming) > today)
-            money += history.AllocatedFrom(today.Next, YearMonth.From(coming));
+        if (stripDate is { } date && YearMonth.From(date) > today)
+            money += history.AllocatedFrom(today.Next, YearMonth.From(date));
         return money;
     }
 

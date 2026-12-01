@@ -20,7 +20,7 @@ public class TwoBudgetsTests
         await api.Ok(api.Put($"/api/categories/{food}/need", new { kind = "weekly", amountCents = 15000 }));
         var rent = (await api.Ok(api.Post("/api/scheduled-items", new
         {
-            kind = "bill", name = "Rent", amountCents = 180000, categoryId = rentCategory, accountId = everyday, startDate = "2026-11-01",
+            kind = "bill", name = "Rent", amountCents = 180000, categoryId = rentCategory, startDate = "2026-11-01",
             schedule = new { pattern = "monthlyOnDay", dayOfMonth = 20 },
         }))).Id();
         await api.CreateTransaction(new { accountId = everyday, date = "2026-11-02", amountCents = 320000, isIncome = true });

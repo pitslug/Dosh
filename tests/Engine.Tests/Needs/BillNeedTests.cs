@@ -363,7 +363,7 @@ public class BillNeedTests
         var need = new BillNeed(Dollars(28), Monthly(1), D(2026, 12, 1), D(2026, 12, 30));
         var history = History(s, Jan);
         Assert.Equal(Money.Zero, need.CoveringMoney(history, AvailableAt(s, Dec)));
-        Assert.Equal(Dollars(28), need.CoveringMoney(history, AvailableAt(s, Dec), withComingCycle: true));
+        Assert.Equal(Dollars(28), need.CoveringMoney(history, AvailableAt(s, Dec), stripDate: D(2027, 1, 1)));
     }
 
     [Fact]
@@ -373,7 +373,23 @@ public class BillNeedTests
         var need = QuarterlyNeed(D(2026, 12, 10));
         var history = History(s, Jan);
         Assert.Equal(Dollars(140), need.CoveringMoney(history, AvailableAt(s, Dec)));
-        Assert.Equal(Dollars(420), need.CoveringMoney(history, AvailableAt(s, Dec), withComingCycle: true));
+        Assert.Equal(Dollars(420), need.CoveringMoney(history, AvailableAt(s, Dec), stripDate: D(2027, 1, 19)));
+    }
+
+    [Fact]
+    public void The_strip_judges_each_date_on_its_own_so_next_months_date_of_a_fortnightly_need_counts_next_months_allocation()
+    {
+        // 1,500.00 every fortnight from 4 December; 3,000.00 allocated to December and to January; today 12 December.
+        var s = Funded(Scenario.Nov1, 20_000).Allocate(Dec, Line, 3000).Allocate(Jan, Line, 3000);
+        var need = new BillNeed(Dollars(1500), new Schedule(new EveryNWeeks(D(2026, 12, 4), 2)), D(2026, 12, 4), D(2026, 12, 12));
+        var history = History(s, Jan);
+        var available = AvailableAt(s, Dec);
+        // 18 December is in today's month: covering money alone (3,000.00 less the 4 December date).
+        Assert.Equal(Dollars(1500), need.CoveringMoney(history, available, stripDate: D(2026, 12, 18)));
+        // 1 January adds what is already allocated to January.
+        Assert.Equal(Dollars(4500), need.CoveringMoney(history, available, stripDate: D(2027, 1, 1)));
+        // Funded ahead and the Runway count only money held now.
+        Assert.Equal(Dollars(1500), need.CoveringMoney(history, available));
     }
 
     [Fact]

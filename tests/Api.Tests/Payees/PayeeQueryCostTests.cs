@@ -34,7 +34,7 @@ public class PayeeQueryCostTests
         // A pay every row fits but whose name none holds, so matching reads the payee's names for each row it tries.
         await api.Ok(api.Post("/api/scheduled-items", new
         {
-            kind = "pay", name = "Wages", amountCents = 100, accountId = cash, startDate = "2026-11-01",
+            kind = "pay", name = "Wages", amountCents = 100, startDate = "2026-11-01",
             schedule = new { pattern = "monthlyOnDay", dayOfMonth = 14 },
         }));
         await api.CreateTransaction(new { accountId = cash, date = "2026-11-02", amountCents = 100, payeeName = "Counted Shop", isIncome = true });

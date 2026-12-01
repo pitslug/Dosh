@@ -111,13 +111,13 @@ public static class BudgetMonthShaper
             // A need by a date is its category's need, so the strip names the category.
             var categoryId = item.CategoryId!.Value;
             var name = categoryNames.TryGetValue(categoryId, out var categoryName) ? categoryName : item.Name;
-            var money = s.BillByCategory.GetValueOrDefault(categoryId)?.Id == item.Id && c.Needs.GetValueOrDefault(categoryId) is BillNeed need
-                ? c.StripCovering(categoryId, need)
-                : Money.Zero;
+            var need = s.BillByCategory.GetValueOrDefault(categoryId)?.Id == item.Id ? c.Needs.GetValueOrDefault(categoryId) as BillNeed : null;
             var due = Money.Zero;
             foreach (var date in dates)
             {
+                // Each date is judged on its own money: what was assigned towards it by its month (SPEC 2.2).
                 due += Money.FromCents(item.AmountCents);
+                var money = need is null ? Money.Zero : c.StripCovering(categoryId, need, date);
                 list.Add(new ComingUpView(item.Kind, item.Id, categoryId, name, date, -item.AmountCents, due <= money));
             }
         }

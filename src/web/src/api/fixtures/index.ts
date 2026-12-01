@@ -5,7 +5,7 @@
 import { ApiError, BUDGET_NOT_FOUND, type Api, type BudgetApi } from '../api';
 import type {
   Account, AuthConfig, Budget, FreshSignIn, SignInSettings, SignInSettingsUpdate, BudgetBill, BudgetCategory, BudgetGroup, BudgetMonth, CategoryGroup, CategoryItem, CategorySummary, Figures, Funding, Mode,
-  ComingUpEntry, Need, Payee, PayeeDetail, PayeeOtherName, Priority, ProblemDetails, Runway, Scale, ScheduledItem, Transaction, UndoResult, UserSummary, Valuation, Invite, Me,
+  ComingUpEntry, Need, Payee, PayeeDetail, PayeeOtherName, Priority, ProblemDetails, Runway, Scale, Schedule, ScheduledItem, Transaction, UndoResult, UserSummary, Valuation, Invite, Me,
 } from '../types';
 import { fixtureYnabImport } from './ynabImport';
 import { orderRegister } from '../../register/logic';
@@ -645,6 +645,31 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
 
     // ---------- runway (invented the simple way: the server's engine works these out properly) ----------
     /** The next two years of a scheduled item's dates from its next due date. Handles the patterns the seed uses. */
+    /**
+     * Like the server's `nextDue` for a new item: the first date of its schedule on or after the later of today and its
+     * start date. Worked out for the patterns the fixtures use (every n weeks, monthly on a day); any other pattern
+     * falls back to that later date, since the fixtures have no recurrence engine.
+     */
+    const firstDue = (startDate: string, schedule: Schedule): string => {
+      const from = startDate > FIXTURE_TODAY ? startDate : FIXTURE_TODAY;
+      const f = parseIso(from), every = schedule.everyN ?? 1;
+      if (schedule.pattern === 'everyNWeeks' && schedule.anchor) {
+        const anchor = parseIso(schedule.anchor), step = 7 * every;
+        const days = Math.round((f.getTime() - anchor.getTime()) / 86400000);
+        return toIso(addDays(anchor, Math.ceil(days / step) * step));
+      }
+      if (schedule.pattern === 'monthlyOnDay' && schedule.dayOfMonth) {
+        const anchor = schedule.anchor ? parseIso(schedule.anchor) : f;
+        for (let i = 0; i <= 12 * every; i++) {
+          const m = new Date(f.getFullYear(), f.getMonth() + i, 1);
+          const apart = (m.getFullYear() - anchor.getFullYear()) * 12 + m.getMonth() - anchor.getMonth();
+          if (((apart % every) + every) % every !== 0) continue;
+          const day = toIso(new Date(m.getFullYear(), m.getMonth(), Math.min(schedule.dayOfMonth, new Date(m.getFullYear(), m.getMonth() + 1, 0).getDate())));
+          if (day >= from) return day;
+        }
+      }
+      return from;
+    };
     const occurrences = (s: ScheduledItem): Date[] => {
       if (!s.nextDue) return [];
       const first = parseIso(s.nextDue), every = s.schedule.everyN ?? 1, out: Date[] = [];
@@ -1091,7 +1116,7 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
         }
         const created: ScheduledItem = {
           ...body, budgetId, id: newId('si'), mode: body.kind === 'bill' ? body.mode ?? 'topUp' : null,
-          nextDue: body.isActive ? (body.startDate > FIXTURE_TODAY ? body.startDate : FIXTURE_TODAY) : null,
+          nextDue: body.isActive ? firstDue(body.startDate, body.schedule) : null,
         };
         scheduled.push(created);
         if (body.categoryId) { const leaf = leafById(body.categoryId); if (leaf) leaf.need = null; }
@@ -1100,14 +1125,15 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
       updateScheduledItem: (id, body) => requireSignIn(() => {
         const found = scheduled.find((s) => s.id === id);
         if (!found) throw new ApiError(404, 'There is no such scheduled item.');
-        const kind = body.kind ?? found.kind;
+        const was = found.kind, before = found.mode;
+        const kind = body.kind ?? was;
         if ('mode' in body) {
           if (kind === 'pay' && body.mode !== null) throw new ApiError(400, 'A pay has no mode.');
           if (kind === 'bill' && body.mode === null) throw new ApiError(400, 'mode cannot be empty: topUp or setAside.');
         }
         Object.assign(found, body);
-        // A pay shows no mode; a need by a date made from a pay starts top up unless the request says otherwise.
-        found.mode = kind === 'pay' ? null : body.mode ?? (body.kind && body.kind !== kind ? 'topUp' : found.mode ?? 'topUp');
+        // Like the server: a pay shows no mode, and a change of kind starts top up unless the request names a mode.
+        found.mode = kind === 'pay' ? null : body.mode ?? (kind !== was ? 'topUp' : before ?? 'topUp');
         return found;
       }),
       deleteScheduledItem: (id) => requireSignIn(() => {

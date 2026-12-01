@@ -351,6 +351,28 @@ public class ScheduledItemsTests
     }
 
     [Fact]
+    public async Task Next_due_is_the_same_in_the_item_list_and_the_budget_even_for_a_stored_everyN_far_above_the_bound()
+    {
+        using var app = new FixedDateApp("2026-12-10");
+        var rent = await app.Category("Rent");
+        var id = (await app.CreateScheduled(new
+        {
+            kind = "bill", name = "Rent", amountCents = 150000, categoryId = rent, startDate = "2026-12-04",
+            schedule = new { pattern = "everyNWeeks", anchor = "2026-12-04", everyN = 2 },
+        })).Id();
+        await app.WithDbAsync(async db =>
+        {
+            (await db.Set<ScheduledItem>().SingleAsync(s => s.Id == id)).EveryN = 100_000;
+            await db.SaveChangesAsync();
+        });
+
+        var listed = (await app.Api.Get("/api/scheduled-items")).EnumerateArray().Single().GetProperty("nextDue");
+        var budget = (await app.Month("2026-12")).CategoryIn(rent).GetProperty("bill").GetProperty("nextDue");
+        Assert.Equal(JsonValueKind.String, listed.ValueKind);
+        Assert.Equal(budget.GetString(), listed.GetString());
+    }
+
+    [Fact]
     public async Task Next_due_rolls_on_by_itself_once_the_clock_passes_the_date()
     {
         using (var before = new FixedDateApp("2026-12-15"))

@@ -101,7 +101,7 @@ public class BudgetTests
         var rates = await app.Category("Council rates");
         await app.CreateScheduled(new
         {
-            kind = "bill", name = "Council rates", amountCents = 114000, categoryId = rates, accountId = cash, startDate = "2026-09-01",
+            kind = "bill", name = "Council rates", amountCents = 114000, categoryId = rates, startDate = "2026-09-01",
             schedule = new { pattern = "monthlyOnDay", dayOfMonth = 15, everyN = 6, anchor = "2027-02-01" },
         });
         foreach (var month in new[] { "2026-09", "2026-10", "2026-11", "2026-12", "2027-01" }) await app.Allocate(month, rates, 19000);
@@ -143,7 +143,7 @@ public class BudgetTests
         using var app = new FixedDateApp("2026-11-20");
         var cash = await app.Api.CreateAccount("Everyday", openingCents: 100000, asAt: "2026-09-01");
         var phone = await app.Category("Phone");
-        await app.MonthlyBill("Phone plan", phone, 8000, 14, "2026-09-14", cash);
+        await app.MonthlyBill("Phone plan", phone, 8000, 14, "2026-09-14");
 
         Assert.Equal(8000, await MonthNeed(app, "2026-11", phone));
         await app.Api.CreateTransaction(new { accountId = cash, date = "2026-11-18", amountCents = -8000, categoryId = phone });
@@ -159,7 +159,7 @@ public class BudgetTests
         var cleaner = await app.Category("Cleaner");
         await app.CreateScheduled(new
         {
-            kind = "bill", name = "Cleaner", amountCents = 10000, categoryId = cleaner, accountId = cash, startDate = "2026-10-01",
+            kind = "bill", name = "Cleaner", amountCents = 10000, categoryId = cleaner, startDate = "2026-10-01",
             schedule = new { pattern = "everyNWeeks", anchor = "2026-10-01", everyN = 2 },
         });
 
@@ -178,7 +178,7 @@ public class BudgetTests
         var phone = await app.Category("Phone");
         var power = await app.Category("Power");
         await app.SetNeed(phone, "monthly", 40000);
-        await app.MonthlyBill("Power", power, 40000, 14, "2026-12-14", cash);
+        await app.MonthlyBill("Power", power, 40000, 14, "2026-12-14");
 
         var week = await app.Month("2026-12", "?scale=week");
         var fortnight = await app.Month("2026-12", "?scale=fortnight");
@@ -317,7 +317,7 @@ public class BudgetTests
         using var app = new FixedDateApp("2026-11-20");
         var cash = await app.Api.CreateAccount("Everyday", openingCents: 100000, asAt: "2026-10-01");
         var phone = await app.Category("Phone");
-        await app.MonthlyBill("Phone plan", phone, 8000, 14, "2026-10-14", cash);
+        await app.MonthlyBill("Phone plan", phone, 8000, 14, "2026-10-14");
         await app.Allocate("2026-10", phone, 8000);
         // November began with October's 80.00 carried in, so it asks nothing; asserted as it behaves.
         Assert.Equal(0, await MonthNeed(app, "2026-11", phone));
@@ -448,12 +448,12 @@ public class BudgetTests
         var cash = await app.Api.CreateAccount("Everyday", asAt: "2026-11-01");
         await app.CreateScheduled(new
         {
-            kind = "pay", name = "Main pay", amountCents = 520000, accountId = cash, startDate = "2026-12-01",
+            kind = "pay", name = "Main pay", amountCents = 520000, startDate = "2026-12-01",
             schedule = new { pattern = "monthlyNthWeekday", nth = "last", weekday = "friday", offsetDays = 5 },
         });
         await app.CreateScheduled(new
         {
-            kind = "pay", name = "Second pay", amountCents = 260000, accountId = cash, startDate = "2026-12-04",
+            kind = "pay", name = "Second pay", amountCents = 260000, startDate = "2026-12-04",
             schedule = new { pattern = "everyNWeeks", anchor = "2026-12-04", everyN = 2 },
         });
 

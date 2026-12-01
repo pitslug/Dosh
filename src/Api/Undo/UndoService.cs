@@ -112,7 +112,7 @@ public sealed class UndoService(AppDbContext db, UndoJournal journal, BudgetServ
         var linesByParent = target.Values.Where(t => t.SplitParentId is not null).ToLookup(t => t.SplitParentId!.Value);
         await RequireValidTargetAsync(written, target, linesByParent, present, undo);
 
-        // 7. Every field but the link. Rows the step changes, or relies on, are written with the revision just read.
+        // 7. Every field. Rows the step changes, or relies on, are written with the revision just read.
         var removedRevisions = new Dictionary<Guid, int>();
         foreach (var e in written)
         {
