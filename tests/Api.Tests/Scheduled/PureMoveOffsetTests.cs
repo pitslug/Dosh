@@ -48,15 +48,24 @@ public class PureMoveOffsetTests
     }
 
     [Fact]
-    public void Monthly_thresholds_are_the_same_month_to_15_days_either_way_then_the_next_or_previous_month()
+    public void A_monthly_move_stays_in_the_same_calendar_month_whatever_the_days()
     {
-        Assert.Equal(15, OccurrenceMatcher.PureMoveOffset(Day(1), Day(16)));
-        Assert.Equal(-15, OccurrenceMatcher.PureMoveOffset(Day(1), Day(17)));
-        Assert.Equal(-15, OccurrenceMatcher.PureMoveOffset(Day(16), Day(1)));
-        Assert.Equal(15, OccurrenceMatcher.PureMoveOffset(Day(17), Day(1)));
-        // The last day counts as 31: to the 1st is one day later in the next month.
-        Assert.Equal(1, OccurrenceMatcher.PureMoveOffset(Day(0), Day(1)));
-        Assert.Equal(-1, OccurrenceMatcher.PureMoveOffset(Day(1), Day(0)));
+        Assert.Equal(16, OccurrenceMatcher.PureMoveOffset(Day(15), Day(31)));
+        Assert.Equal(-16, OccurrenceMatcher.PureMoveOffset(Day(31), Day(15)));
+        Assert.Equal(27, OccurrenceMatcher.PureMoveOffset(Day(1), Day(28)));
+        // The last day counts as 31: to the 1st is 30 days earlier in the same month.
+        Assert.Equal(-30, OccurrenceMatcher.PureMoveOffset(Day(0), Day(1)));
+        Assert.Equal(30, OccurrenceMatcher.PureMoveOffset(Day(1), Day(0)));
+    }
+
+    [Fact]
+    public void An_every_n_months_move_brings_the_month_difference_within_half_a_cycle()
+    {
+        // Quarterly from January to March: two months later is one month earlier.
+        Assert.Equal(-31, OccurrenceMatcher.PureMoveOffset(Day(15, 3, 1), Day(15, 3, 3)));
+        Assert.Equal(31, OccurrenceMatcher.PureMoveOffset(Day(15, 3, 3), Day(15, 3, 1)));
+        // Six-monthly, the day plays no part in the direction: January the 1st to February the 28th is one month later.
+        Assert.Equal(31 + 27, OccurrenceMatcher.PureMoveOffset(Day(1, 6, 1), Day(28, 6, 2)));
     }
 
     [Fact]
@@ -65,9 +74,11 @@ public class PureMoveOffsetTests
         // Fortnightly anchors a week apart.
         Assert.Equal(7, OccurrenceMatcher.PureMoveOffset(Weeks(0, 2), Weeks(7, 2)));
         Assert.Equal(-7, OccurrenceMatcher.PureMoveOffset(Weeks(7, 2), Weeks(0, 2)));
-        // Six-monthly, same day, three months apart: half of 186.
+        // Six-monthly, three months apart: half the cycle, the raw month difference decides, whatever the days.
         Assert.Equal(93, OccurrenceMatcher.PureMoveOffset(Day(15, 6, 1), Day(15, 6, 4)));
         Assert.Equal(-93, OccurrenceMatcher.PureMoveOffset(Day(15, 6, 4), Day(15, 6, 1)));
+        Assert.Equal(93 - 30, OccurrenceMatcher.PureMoveOffset(Day(31, 6, 1), Day(1, 6, 4)));
+        Assert.Equal(-93 + 30, OccurrenceMatcher.PureMoveOffset(Day(1, 6, 4), Day(31, 6, 1)));
     }
 
     [Fact]

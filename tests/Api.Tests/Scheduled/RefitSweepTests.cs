@@ -40,18 +40,15 @@ public class RefitSweepTests
     }
 
     /// <summary>
-    /// The second implementation: an old occurrence's counterpart from the two definitions. Monthly: with dd the new day less
-    /// the old (last = 31), the same month for |dd| up to 15, the next month for dd of -16 or less, the previous for 16 or
-    /// more. Weekly: the anchor difference brought into (-P/2, P/2], a tie going the way of the raw difference.
+    /// The second implementation: an old occurrence's counterpart from the two definitions. Monthly: the new day in the same
+    /// calendar month. Weekly: the anchor difference brought into (-P/2, P/2], a tie going the way of the raw difference.
     /// </summary>
     private static DateOnly Expected(Def from, Def to, DateOnly old)
     {
         if (from.Day is { } a && to.Day is { } b)
         {
-            int dd = (b == 0 ? 31 : b) - (a == 0 ? 31 : a);
-            var month = new YearMonth(old.Year, old.Month).AddMonths(dd >= 16 ? -1 : dd <= -16 ? 1 : 0);
             var day = b == 0 ? 31 : b;
-            return new DateOnly(month.Year, month.Month, Math.Min(day, DateTime.DaysInMonth(month.Year, month.Month)));
+            return new DateOnly(old.Year, old.Month, Math.Min(day, DateTime.DaysInMonth(old.Year, old.Month)));
         }
         int period = 7 * from.Weeks, raw = to.Anchor!.Value.DayNumber - from.Anchor!.Value.DayNumber, s = ((raw % period) + period) % period;
         if (2 * s > period || (2 * s == period && raw < 0)) s -= period;
@@ -120,6 +117,8 @@ public class RefitSweepTests
         var prior = o.From.Occurrences(old[0].AddDays(-70), old[0].AddDays(-1)).Last();
         if (expectedStart <= Expected(from, to, prior)) expectedStart = Expected(from, to, prior).AddDays(1);
         if (o.NewStart != expectedStart) yield return $"{name}: start carried to {o.NewStart:yyyy-MM-dd}, expected {expectedStart:yyyy-MM-dd}";
+        if (from.Day is not null && Enumerable.Range(0, o.Paid.Count).Any(i => o.Links[i] is not { } l || l.Year != o.Paid[i].Year || l.Month != o.Paid[i].Month))
+            yield return $"{name}: a payment left its calendar month";
         for (var i = 0; i < o.Paid.Count; i++)
             if (o.Links[i] != Expected(from, to, o.Paid[i]))
             {

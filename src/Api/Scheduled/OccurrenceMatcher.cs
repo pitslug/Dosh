@@ -285,8 +285,9 @@ public sealed class OccurrenceMatcher(AppDbContext db)
     /// definitions alone; null when it is not one (the occurrences a year differ) or a kind has no nominal position
     /// (<see cref="MonthlyNthWeekday"/>, <see cref="TwiceMonthly"/>), which then map as a change of frequency.
     /// <list type="bullet">
-    /// <item>Every N months on a day (the last day counts as 31): (new month position less old within the N-month cycle) x 31
-    /// + (new day less old), each day with its offset days, normalised into a half-open cycle of N x 31 around zero.</item>
+    /// <item>Every N months on a day (the last day counts as 31): the month difference dm (new month position less old within
+    /// the N-month cycle) brought into a half-open interval of N months around zero, then dm x 31 + (new day less old, each
+    /// with its offset days). Only the months set the direction: monthly (N = 1) always pairs within the same calendar month.</item>
     /// <item>Every n weeks: the new anchor less the old (each with its offset days), normalised into a half-open period of
     /// 7n days around zero.</item>
     /// </list>
@@ -299,7 +300,8 @@ public sealed class OccurrenceMatcher(AppDbContext db)
         if (from.Pattern is EveryNWeeks a && to.Pattern is EveryNWeeks b)
             return Normalise(b.Anchor.DayNumber + to.OffsetDays - (a.Anchor.DayNumber + from.OffsetDays), 7 * a.Weeks);
         if (MonthPosition(from) is not { } f || MonthPosition(to) is not { } t || f.Months != t.Months) return null;
-        return Normalise((t.Position - f.Position) * 31 + (t.Day + to.OffsetDays) - (f.Day + from.OffsetDays), f.Months * 31);
+        // Months only: the day plays no part in the direction, so a monthly move stays in the same calendar month.
+        return Normalise(t.Position - f.Position, f.Months) * 31 + (t.Day + to.OffsetDays) - (f.Day + from.OffsetDays);
     }
 
     /// <summary>Into (-cycle/2, cycle/2]; at exactly half a cycle, the sign of the raw value.</summary>
