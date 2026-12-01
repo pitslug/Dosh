@@ -4,7 +4,7 @@ import { STATE_TEXT, UNDO_TEXT } from '../../labels';
 import { isMac, modKeyName } from '../../register/undo';
 import { formatMoney } from '../../money';
 import { numericDate } from '../../dates';
-import { categoryText, fieldAtColumn, payeeText, type EntryField } from '../../register/logic';
+import { categoryText, fieldAtColumn, payeeText, type CategoryNameOf, type EntryField } from '../../register/logic';
 import { PadlockIcon } from '../../ui/icons';
 import type { CategoryOption } from './categoryOptions';
 
@@ -34,16 +34,16 @@ const approvalHint = (t: Transaction) => (t.needsCategory ? 'From the bank. Choo
  * click: the box and tick make the row current through onRow and never open it. There is no double-click handler; a
  * double click is those two clicks.
  */
-export function TransactionRow({ t, current, picked, accountName, accountGroup, categories, onRow, onRowClick, onPick, onTick, onCategory, onEdit }: {
+export function TransactionRow({ t, current, picked, accountName, accountGroup, categories, nameOf, onRow, onRowClick, onPick, onTick, onCategory, onEdit }: {
   t: Transaction; current: boolean; picked: boolean; accountName: (id: string) => string | undefined; accountGroup: (id: string) => Account['group'] | undefined;
-  categories: CategoryOption[]; onRow: () => void; onRowClick: (field: EntryField | null) => void; onPick: (shift: boolean) => void; onTick: () => void; onCategory: (value: string, label: string) => void;
+  categories: CategoryOption[]; nameOf: CategoryNameOf; onRow: () => void; onRowClick: (field: EntryField | null) => void; onPick: (shift: boolean) => void; onTick: () => void; onCategory: (value: string, label: string) => void;
   onEdit: () => void;
 }) {
   const payee = payeeText(t, accountName, accountGroup);
   const state = STATE_TEXT[t.state];
   const stClass = { uncleared: 'u', cleared: 'c', reconciled: 'r' }[t.state];
   const note = t.memo;
-  const category = t.needsCategory ? '' : categoryText(t);
+  const category = t.needsCategory ? '' : categoryText(t, nameOf);
   const hintId = useId();
   const hint = t.needsApproval ? approvalHint(t) : null;
   const click = (e: MouseEvent) => onRowClick(clickedField(e));
@@ -83,14 +83,17 @@ export function TransactionRow({ t, current, picked, accountName, accountGroup, 
         </td>
       </tr>
       {/* A split's lines always show beneath it. They have no box or tick: selecting, ticking and editing act on the parent. */}
-      {t.splits.map((s) => (
+      {t.splits.map((s) => {
+        const name = (s.categoryId ? nameOf(s.categoryId) : undefined) ?? s.categoryName ?? 'No category';
+        return (
         <tr key={s.id} className="split" onClick={click}>
-          <td></td><td></td><td title={s.categoryName ?? 'No category'}>{s.categoryName ?? 'No category'}</td><td></td><td className="hide-s" title={titled(s.memo)}>{s.memo}</td>
+          <td></td><td></td><td title={name}>{name}</td><td></td><td className="hide-s" title={titled(s.memo)}>{s.memo}</td>
           {outCell(s.amountCents)}
           {inCell(s.amountCents)}
           <td className="hide-s"></td><td></td>
         </tr>
-      ))}
+        );
+      })}
     </>
   );
 }

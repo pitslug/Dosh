@@ -1,6 +1,6 @@
 import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import type { Account, Payee, Transaction } from '../../api/types';
+import type { Account, CategoryGroup, Payee, Transaction } from '../../api/types';
 import { today } from '../../clock';
 import { toIso } from '../../dates';
 import {
@@ -8,9 +8,11 @@ import {
   payeeTextFor, plainRowTakesNoCategory, readEntry,
   type EntryForm, type EntryOption,
 } from '../../register/entry';
+import { categoryNames, categorySections, payeeSections } from '../../register/lists';
 import { keys as queryKeys } from '../../queries';
 import type { EntryField } from '../../register/logic';
 import { UNDO_TEXT } from '../../labels';
+import { EntryCombo } from './EntryCombo';
 import { SplitLines, type LineField } from './SplitLines';
 import type { useRegisterActions } from './useRegisterActions';
 
@@ -27,8 +29,8 @@ import type { useRegisterActions } from './useRegisterActions';
  * row (SplitLines). Enter saves, Escape cancels. It opens with `focusField`'s box focused and its text selected, or
  * Payee's where that box is not shown (a payment's or transfer's Category) or none is named.
  */
-export function EntryRow({ accountId, accountGroup, accounts, options: allOptions, transaction, actions, focusField = null, onDone }: {
-  accountId: string; accountGroup: Account['group']; accounts: Account[]; options: EntryOption[]; transaction?: Transaction;
+export function EntryRow({ accountId, accountGroup, accounts, groups, options: allOptions, transaction, actions, focusField = null, onDone }: {
+  accountId: string; accountGroup: Account['group']; accounts: Account[]; groups: CategoryGroup[]; options: EntryOption[]; transaction?: Transaction;
   actions: ReturnType<typeof useRegisterActions>; focusField?: EntryField | null; onDone: (saved?: Transaction) => void;
 }) {
   // A starting balance has only a date, an amount and a memo, so it is not offered Split or a transfer.
@@ -36,9 +38,10 @@ export function EntryRow({ accountId, accountGroup, accounts, options: allOption
     () => (transaction?.isStartingBalance ? allOptions.filter((o) => o.choice.kind !== 'split') : allOptions), [allOptions, transaction?.isStartingBalance]);
   // A stored row on a hidden category opens showing it, as an extra answer on this row only, so a save that leaves the
   // box alone never meets an empty, required box. Auto-fills read `offered`, so they never fill a hidden category.
-  const options = useMemo(() => (transaction ? [...offered, ...hiddenRowOptions(transaction, offered)] : offered), [transaction, offered]);
+  const names = useMemo(() => categoryNames(groups), [groups]);
+  const options = useMemo(() => (transaction ? [...offered, ...hiddenRowOptions(transaction, offered, (c) => names.get(c))] : offered), [transaction, offered, names]);
   // A stored split line on a hidden category opens showing it, as an extra answer for the lines only.
-  const extras = useMemo(() => (transaction ? hiddenLineOptions(transaction, options) : []), [transaction, options]);
+  const extras = useMemo(() => (transaction ? hiddenLineOptions(transaction, options, (c) => names.get(c)) : []), [transaction, options, names]);
   // Every saved payee the box has been given while the row is open, the row's own first, so an answer stays an answer
   // after the search moves on (a "Name (payee)" label searches for nothing).
   const [known, setKnown] = useState<Payee[]>(() =>
@@ -137,6 +140,12 @@ export function EntryRow({ accountId, accountGroup, accounts, options: allOption
     }));
   }
 
+  // Choosing an answer in the Category list: an untouched fill chosen again stays untouched; anything else is the person's.
+  function chooseCategory(label: string) {
+    if (label !== autoFilled.current) autoFilled.current = null;
+    setCategory(label);
+  }
+
   function choosePayee(value: string) {
     set('payee')(value);
     // A category the person typed or chose stays, whatever Payee says.
@@ -210,6 +219,8 @@ export function EntryRow({ accountId, accountGroup, accounts, options: allOption
 
   const keys = (e: KeyboardEvent) => {
     e.stopPropagation();
+    // A key a list box handled (choosing, closing its list) is not the row's.
+    if (e.defaultPrevented) return;
     if (e.key === 'Enter' && !(e.target instanceof HTMLButtonElement)) { e.preventDefault(); void save(); }
     else if (e.key === 'Escape') { e.preventDefault(); onDone(); }
   };
@@ -236,19 +247,17 @@ export function EntryRow({ accountId, accountGroup, accounts, options: allOption
         <td></td>
         <td><input ref={dateRef} type="date" min="1900-01-01" max="2999-12-31" aria-label={`Date, ${label}`} value={f.date} onChange={(e) => set('date')(e.target.value)} /></td>
         <td>
-          <input ref={payeeRef} type="text" list={`${id}-payees`} autoComplete="off" placeholder="Payee or transfer" aria-label={`Payee, ${label}`}
-            value={f.payee} onChange={(e) => choosePayee(e.target.value)}
+          <EntryCombo ref={payeeRef} placeholder="Payee or transfer" aria-label={`Payee, ${label}`} listLabel="Payees"
+            value={f.payee} onType={choosePayee} onChoose={choosePayee}
+            sections={(q) => payeeSections(payeeOpts, q, { mustExist: !!transaction?.transferAccountId })}
             aria-invalid={problem?.field === 'payee' ? true : undefined} aria-describedby={problem ? `${id}-problem` : undefined} />
-          <datalist id={`${id}-payees`}>{payeeOpts.map((o) => <option key={o.label} value={o.label} />)}</datalist>
         </td>
         <td>
           {fixedCategory !== null ? fixedCategory : !categoryShown ? <small>No category on a transfer</small> : (
-            <>
-              <input ref={categoryRef} type="text" list={`${id}-cats`} autoComplete="off" placeholder="Category" aria-label={`Category, ${label}`}
-                value={f.category} onChange={(e) => { autoFilled.current = null; setCategory(e.target.value); }}
-                aria-invalid={problem?.field === 'category' && problem.line === undefined ? true : undefined} aria-describedby={problem ? `${id}-problem` : undefined} />
-              <datalist id={`${id}-cats`}>{categoryOpts.map((o) => <option key={o.label} value={o.label} />)}</datalist>
-            </>
+            <EntryCombo ref={categoryRef} placeholder="Category" aria-label={`Category, ${label}`} listLabel="Categories" minWidth={300}
+              value={f.category} onType={(v) => { autoFilled.current = null; setCategory(v); }} onChoose={chooseCategory}
+              sections={(q) => categorySections({ groups, options: categoryOpts, q })}
+              aria-invalid={problem?.field === 'category' && problem.line === undefined ? true : undefined} aria-describedby={problem ? `${id}-problem` : undefined} />
           )}
         </td>
         <td className="hide-s"><input ref={memoRef} type="text" placeholder="Note" aria-label={`Note, ${label}`} value={f.memo} onChange={(e) => set('memo')(e.target.value)} /></td>
@@ -257,7 +266,7 @@ export function EntryRow({ accountId, accountGroup, accounts, options: allOption
         <td colSpan={2}>{!isSplit && rowActions}</td>
       </tr>
       {isSplit && (
-        <SplitLines lines={f.lines} lineOptions={[...lineOptions(options), ...extras]} listId={`${id}-linecats`} left={leftToSplit(f, existing)}
+        <SplitLines lines={f.lines} sections={(q) => categorySections({ groups, options: [...lineOptions(options), ...extras], q, line: true })} left={leftToSplit(f, existing)}
           invalidLine={problem?.line} problemId={`${id}-problem`}
           onLine={setLine} onAdd={addLine} onRemove={removeLine} onKeyDown={keys} actions={rowActions} />
       )}

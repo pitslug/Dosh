@@ -640,3 +640,46 @@ details.igroup ul { margin: 0; padding: 8px 12px 10px 30px; display: grid; gap: 
 }
 /* Undo and redo on the budget page: a pair that stays together when the controls wrap. */
 .undo-pair { display: inline-flex; gap: 6px; }
+
+/* The register's own lists, calendar and row menu (owner, 1 December 2026): one small floating surface in the page's own type,
+   normal weight whatever the row behind it, compact rows, a quiet shadow. Section headings are small, muted and cannot be chosen. */
+.pop, .ctx { position: fixed; z-index: 40; background: var(--surface); color: var(--ink); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 6px 18px rgba(20, 38, 45, .14); font: 400 13.5px/1.25 var(--body); font-variant-numeric: tabular-nums; text-align: left; }
+.pop[hidden], .ctx[hidden] { display: none; }
+.pop.list { overflow-y: auto; overscroll-behavior: contain; padding: 4px 0; }
+.pop .phead { padding: 7px 10px 3px; font-size: 11.5px; color: var(--muted); cursor: default; user-select: none; }
+.pop .psub { height: 27px; line-height: 27px; padding: 0 10px; color: var(--muted); cursor: default; user-select: none; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pop .psep { margin: 4px 0; border-top: 1px solid var(--line); }
+.pop .pnote { padding: 6px 10px; color: var(--muted); }
+.pop .opt { display: flex; align-items: center; gap: 12px; height: 27px; padding: 0 10px; cursor: pointer; white-space: nowrap; }
+.pop .opt > span:first-child { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.pop .opt.in1 { padding-left: 24px; }
+.pop .opt:hover { background: var(--paper); }
+.pop .opt[aria-selected="true"] { background: var(--now-bg); }
+.pop .opt.add > span { color: var(--now); }
+/* Available, right-aligned: positive in the budget page's covered colour, negative in its overspent colour, zero muted. */
+.pop .pav { flex: none; color: var(--ok); }
+.pop .pav.neg { color: var(--over); }
+.pop .pav.zero { color: var(--muted); }
+.pop.cal { padding: 8px; width: 236px; }
+.calhead { display: flex; align-items: center; justify-content: space-between; margin-bottom: 2px; }
+.calhead b { font-weight: 600; }
+.calhead button { border: 0; background: none; width: 27px; height: 27px; border-radius: 5px; color: var(--muted); font-size: 18px; line-height: 1; padding: 0; }
+.calhead button:hover { background: var(--paper); color: var(--ink); }
+.pop.cal table { width: 100%; table-layout: fixed; }
+.pop.cal th, .pop.cal td { position: static; z-index: auto; padding: 0; border: 0; background: none; text-align: center; height: 27px; }
+.pop.cal th { height: 22px; font-size: 11.5px; font-weight: 400; color: var(--muted); }
+.pop.cal td { cursor: pointer; border-radius: 5px; }
+.pop.cal td:hover { background: var(--paper); }
+.pop.cal td.out { color: #98a8ad; }
+.pop.cal td[aria-current="date"] { color: var(--now); font-weight: 600; }
+.pop.cal td.act { box-shadow: inset 0 0 0 1px var(--now); }
+.pop.cal td[aria-selected="true"] { background: var(--now); color: #fff; }
+.ctx { min-width: 210px; padding: 4px 0; }
+.ctx .ctxhead { padding: 5px 12px 4px; font-size: 11.5px; color: var(--muted); }
+.ctx [role="menuitem"] { display: flex; width: 100%; align-items: center; justify-content: space-between; gap: 18px; height: 28px; padding: 0 12px; border: 0; border-radius: 0; background: none; font: inherit; color: var(--ink); text-align: left; }
+.ctx [role="menuitem"]:hover, .ctx [role="menuitem"]:focus { background: var(--now-bg); outline: none; }
+.ctx [role="menuitem"][aria-disabled="true"] { color: #98a8ad; cursor: default; }
+.ctx [role="menuitem"][aria-disabled="true"]:hover, .ctx [role="menuitem"][aria-disabled="true"]:focus { background: var(--paper); }
+.ctx [data-ctx="delete"]:not([aria-disabled]) > span:first-child { color: var(--over); }
+.ctx .ctxkey { color: var(--muted); font-size: 12px; }
+.ctx .ctxsep { margin: 4px 0; border-top: 1px solid var(--line); }

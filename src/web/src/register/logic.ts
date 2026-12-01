@@ -22,14 +22,21 @@ export function rangeBetween(ids: string[], anchor: string, target: string): str
   return ids.slice(Math.min(a, b), Math.max(a, b) + 1);
 }
 
+/** A category's full name by id ("Group: Category"), or undefined where it is not known; then the server's name is shown. */
+export type CategoryNameOf = (id: string) => string | undefined;
+
 /**
- * The category column's text for a row. A transfer shows its budget effect as the server reports it on either leg
- * (`transferCategory`: a category, Unallocated for income, a card payment's payment category), "Transfer" where none.
+ * The category column's text for a row, the category in full (`nameOf`, owner 1 December 2026). A transfer shows its
+ * budget effect as the server reports it on either leg (`transferCategory`: a category, Unallocated for income, a card
+ * payment's payment category), "Transfer" where none.
  */
-export function categoryText(t: Transaction): string {
-  if (t.transferAccountId) return t.transferCategory?.categoryName ?? (t.transferCategory?.isIncome ? L.unallocated : L.transfer);
+export function categoryText(t: Transaction, nameOf: CategoryNameOf = () => undefined): string {
+  if (t.transferAccountId) {
+    const c = t.transferCategory;
+    return (c?.categoryId ? nameOf(c.categoryId) : undefined) ?? c?.categoryName ?? (c?.isIncome ? L.unallocated : L.transfer);
+  }
   if (t.splits.length) return L.split;
-  if (t.categoryName) return t.categoryName;
+  if (t.categoryName) return (t.categoryId ? nameOf(t.categoryId) : undefined) ?? t.categoryName;
   if (t.isIncome || t.isStartingBalance) return L.unallocated;
   return '';
 }
@@ -67,9 +74,9 @@ const FIELD_AT: readonly (EntryField | null)[] = [null, 'date', 'payee', 'catego
  */
 export const fieldAtColumn = (index: number): EntryField | null => FIELD_AT[index] ?? null;
 
-export function matchesSearch(t: Transaction, query: string, accountName: (id: string) => string | undefined, groupOf?: GroupOf): boolean {
+export function matchesSearch(t: Transaction, query: string, accountName: (id: string) => string | undefined, groupOf?: GroupOf, nameOf?: CategoryNameOf): boolean {
   if (!query) return true;
-  return `${payeeText(t, accountName, groupOf)} ${categoryText(t)}`.toLowerCase().includes(query.toLowerCase());
+  return `${payeeText(t, accountName, groupOf)} ${categoryText(t, nameOf)}`.toLowerCase().includes(query.toLowerCase());
 }
 
 const rank = (t: Pick<Transaction, 'state'>) => (t.state === 'uncleared' ? 1 : 0);

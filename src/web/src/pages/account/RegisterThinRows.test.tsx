@@ -87,7 +87,7 @@ describe('idle rows are one line', () => {
     open();
     const mobile = await rowOf(/^Select Southern Mobile/);
     expect(mobile.cells[2]?.title).toBe('Southern Mobile');
-    expect(mobile.cells[3]?.title).toBe('Phones');
+    expect(mobile.cells[3]?.title).toBe('Bills: Phones');
     expect(mobile.cells[4]?.title).toBe('Two phones on one plan, invented account ending 0000, December');
     // The words are whole in the page for screen readers; only the drawing cuts them short.
     expect(mobile.cells[4]?.textContent).toBe('Two phones on one plan, invented account ending 0000, December');
@@ -106,7 +106,7 @@ describe('the second click on a row opens it with the clicked cell\'s box ready 
   };
   for (const [cell, name, value] of [
     [2, /^Payee, Corner Fruit Shop/, 'Corner Fruit Shop'],
-    [3, /^Category, Corner Fruit Shop/, 'Groceries'],
+    [3, /^Category, Corner Fruit Shop/, 'Living: Groceries'],
     [4, /^Note, Corner Fruit Shop/, ''],
     [5, /^Amount out, Corner Fruit Shop/, '34.60'],
     [6, /^Amount in, Corner Fruit Shop/, ''],

@@ -10,6 +10,7 @@ import { registerUndoPage } from '../../register/undo';
 import { useUndoControls } from '../../shell/useUndoControls';
 import { entryOptions } from '../../register/entry';
 import { columnStyle } from '../../register/columns';
+import { categoryNames } from '../../register/lists';
 import { isTodo, matchesSearch, rangeBetween, type EntryField } from '../../register/logic';
 import { keys, useAccounts, useCategories, useRegister } from '../../queries';
 import { accountPath } from '../../budgets/paths';
@@ -102,9 +103,12 @@ function Register({ account, accounts }: { account: Account; accounts: Account[]
 
   const categories = useMemo(() => categoryOptions(categoryGroups), [categoryGroups]);
   const options = useMemo(() => entryOptions(categories), [categories]);
+  // Every category's full name, hidden ones included: the Category column names a row's category in full.
+  const names = useMemo(() => categoryNames(categoryGroups), [categoryGroups]);
+  const nameOf = (id: string) => names.get(id);
 
   const all = register.data?.transactions ?? [];
-  const rows = all.filter((t) => (!onlyTodo || isTodo(t)) && matchesSearch(t, search, accountName, accountGroup));
+  const rows = all.filter((t) => (!onlyTodo || isTodo(t)) && matchesSearch(t, search, accountName, accountGroup, nameOf));
   const order = rows.map((t) => t.id);
   // Only rows the user can see are acted on: a selection never reaches rows hidden by the search or filter.
   const pickedRows = rows.filter((t) => picked.has(t.id));
@@ -233,15 +237,15 @@ function Register({ account, accounts }: { account: Account; accounts: Account[]
             </thead>
             <tbody>
               {adding && (
-                <EntryRow accountId={account.id} accountGroup={account.group} accounts={accounts} options={options} actions={actions}
+                <EntryRow accountId={account.id} accountGroup={account.group} accounts={accounts} groups={categoryGroups} options={options} actions={actions}
                   onDone={(created) => { setAdding(false); if (created) setCur(created.id); }} />
               )}
               {rows.map((t) => editing === t.id ? (
-                <EntryRow key={t.id} accountId={account.id} accountGroup={account.group} accounts={accounts} options={options} actions={actions} transaction={t}
+                <EntryRow key={t.id} accountId={account.id} accountGroup={account.group} accounts={accounts} groups={categoryGroups} options={options} actions={actions} transaction={t}
                   focusField={editField} onDone={() => { setEditing(null); setCur(t.id); }} />
               ) : (
                 <RowWithUnlock key={t.id} unlocking={unlocking === t.id} onUnlock={() => void unlockAndEdit(t)} onKeep={() => setUnlocking(null)} showNote={view.showNote}>
-                  <TransactionRow t={t} current={cur === t.id} picked={picked.has(t.id)} accountName={accountName} accountGroup={accountGroup} categories={categories}
+                  <TransactionRow t={t} current={cur === t.id} picked={picked.has(t.id)} accountName={accountName} accountGroup={accountGroup} categories={categories} nameOf={nameOf}
                     onRow={() => select(t.id)} onRowClick={(field) => rowClick(t, field)} onPick={(shift) => pick(t.id, shift)} onTick={() => actions.toggle(t)}
                     onCategory={(value, label) => actions.setCategory(t, value, label)} onEdit={() => edit(t)} />
                 </RowWithUnlock>

@@ -152,18 +152,21 @@ export function payeeTextFor(options: PayeeOption[], t: Pick<Transaction, 'payee
 /** What a split line can be given: leaf categories only (income cannot be split, and a transfer is not a line). */
 export const lineOptions = (options: EntryOption[]): EntryOption[] => options.filter((o) => o.choice.kind === 'category');
 
+/** A category's full name by id ("Living: Fuel"), where it is known. */
+export type NameOf = (id: string) => string | undefined;
+
 /**
  * A stored split line's category that the box does not offer (it is hidden), as an extra answer for the lines, so
- * the line opens showing it: "Fuel (hidden)".
+ * the line opens showing it, in full where `nameOf` knows it: "Living: Fuel (hidden)".
  */
-export function hiddenLineOptions(t: Transaction, options: EntryOption[]): EntryOption[] {
+export function hiddenLineOptions(t: Transaction, options: EntryOption[], nameOf: NameOf = () => undefined): EntryOption[] {
   const known = new Set(options.flatMap((o) => (o.choice.kind === 'category' ? [o.choice.id] : [])));
   const used = new Set(options.map((o) => lower(o.label)));
   const extra: EntryOption[] = [];
   for (const s of t.splits) {
     if (!s.categoryId || known.has(s.categoryId)) continue;
     known.add(s.categoryId);
-    extra.push({ label: claimLabel(used, `${s.categoryName ?? 'A hidden category'} (hidden)`, undefined, false), choice: { kind: 'category', id: s.categoryId } });
+    extra.push({ label: claimLabel(used, `${nameOf(s.categoryId) ?? s.categoryName ?? 'A hidden category'} (hidden)`, undefined, false), choice: { kind: 'category', id: s.categoryId } });
   }
   return extra;
 }
@@ -171,14 +174,14 @@ export function hiddenLineOptions(t: Transaction, options: EntryOption[]): Entry
 /**
  * A stored row's own category that the box does not offer (it is hidden: a closed card's or loan's payment category,
  * or any category hidden by hand), as an extra answer for that row only, so the row opens showing it and a save that
- * leaves it alone sends nothing about it: "Car loan (hidden)". A transfer's is read from `transferCategory`, on either
+ * leaves it alone sends nothing about it, in full where `nameOf` knows it: "Living: Fuel (hidden)", "Car loan (hidden)". A transfer's is read from `transferCategory`, on either
  * leg. Empty for anything else: a category the box offers, income, a split (its lines have `hiddenLineOptions`), no
  * category, or a card payment's fixed category.
  */
-export function hiddenRowOptions(t: Transaction, options: EntryOption[]): EntryOption[] {
+export function hiddenRowOptions(t: Transaction, options: EntryOption[], nameOf: NameOf = () => undefined): EntryOption[] {
   const c = choiceOf(t);
   if (c.kind !== 'category' || options.some((o) => sameChoice(o.choice, c))) return [];
-  const name = (t.transferAccountId ? t.transferCategory?.categoryName : t.categoryName) ?? 'A hidden category';
+  const name = nameOf(c.id) ?? (t.transferAccountId ? t.transferCategory?.categoryName : t.categoryName) ?? 'A hidden category';
   return [{ label: claimLabel(new Set(options.map((o) => lower(o.label))), `${name} (hidden)`, undefined, false), choice: c }];
 }
 
