@@ -60,6 +60,24 @@ describe('the attention dot in the accounts panel', () => {
     expect(described?.closest('a')).toBeNull();
   });
 
+  it('puts the dot before the account name, in teal, placed in the row gutter so names stay in line', async () => {
+    show([account('a1', 'Everyday', 3), account('a2', 'Bills', 0)]);
+    const everyday = link('Everyday');
+    const dot = dotIn(row('Everyday'));
+    // Before the name in the link, so what is seen and the order in the page agree.
+    expect(dot?.nextElementSibling).toBe(everyday.querySelector('.nm'));
+    expect(everyday.firstElementChild).toBe(dot);
+    // A CSS rule is checked from the file on disk.
+    // Node's types are not in the client's build, hence the casts.
+    const nodeFs = 'node:fs';
+    const fs = (await import(/* @vite-ignore */ nodeFs)) as { readFileSync(path: string, encoding: string): string };
+    const cwd = (globalThis as unknown as { process: { cwd(): string } }).process.cwd();
+    const css = fs.readFileSync(`${cwd}/src/styles/tokens-and-layout.css`, 'utf8');
+    expect(css).toMatch(/^\.att \{[^}]*background: var\(--now\)/m);
+    expect(css).toMatch(/^\.acct-list \.acct \.att \{[^}]*position: absolute/m);
+    expect(css).toMatch(/^\.acct-list \.acct \{[^}]*position: relative/m);
+  });
+
   it('keeps one link per account that wraps the name and the dot, so the row is clickable across the same width', () => {
     show([account('a1', 'Everyday', 3), account('a2', 'Bills', 0)]);
     const everyday = link('Everyday');
@@ -68,9 +86,9 @@ describe('the attention dot in the accounts panel', () => {
     expect(dotIn(row('Everyday'))?.closest('a')).toBe(everyday);
     expect(within(row('Everyday')).getAllByRole('link')).toHaveLength(1);
     // The same structure with or without a dot: the name sits in the link, the link fills the row's flexible part.
-    expect(everyday.firstElementChild?.textContent).toBe('Everyday');
+    expect(everyday.querySelector('.nm')?.textContent).toBe('Everyday');
     expect(link('Bills').firstElementChild?.textContent).toBe('Bills');
-    expect(everyday.firstElementChild?.className).toBe(link('Bills').firstElementChild?.className);
+    expect(everyday.querySelector('.nm')?.className).toBe(link('Bills').firstElementChild?.className);
   });
 
   it('on a collapsed group heading, describes the group as holding transactions that wait, outside its name; not when open', () => {

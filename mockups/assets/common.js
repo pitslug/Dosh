@@ -239,7 +239,7 @@ function accountsHtml(activeId) {
     const total = list.reduce((t, a) => t + a.balance, 0), open = acctOpen[g];
     const waits = !open && list.some(a => a.attention);
     return `<button class="grp" data-grp="${g}" aria-expanded="${open}"${waits ? ` aria-describedby="att-g-${g}"` : ''}><span>${open ? '▾' : '▸'} ${label}${waits ? attDot(GROUP_ATT) : ''}</span>${g === 'closed' ? '' : `<b class="${total < 0 ? 'neg' : ''}">${fmt(total)}</b>`}</button>${waits ? attNote(`att-g-${g}`, GROUP_ATT) : ''}` +
-      (open ? list.map(a => `<div class="acct${a.id === activeId ? ' on' : ''}"><a href="register.html"${a.attention ? ` aria-describedby="att-a-${a.id}"` : ''}><span class="nm">${esc(a.name)}</span>${a.attention ? attDot(attText(a.attention)) : ''}</a>${a.attention ? attNote(`att-a-${a.id}`, attText(a.attention)) : ''}
+      (open ? list.map(a => `<div class="acct${a.id === activeId ? ' on' : ''}"><a href="register.html"${a.attention ? ` aria-describedby="att-a-${a.id}"` : ''}>${a.attention ? attDot(attText(a.attention)) : ''}<span class="nm">${esc(a.name)}</span></a>${a.attention ? attNote(`att-a-${a.id}`, attText(a.attention)) : ''}
         <button class="pen" data-acct-edit="${a.id}" aria-label="Edit ${esc(a.name)}">${PENCIL}</button><b class="${a.balance < 0 ? 'neg' : ''}">${fmt(a.balance)}</b></div>`).join('') : '');
   }).join('');
   return `<div class="acct-list">${budgetMenuHtml('side')}<h2>Accounts</h2>${groups}<button class="btn ghost addacct" data-acct-add="1">+ Add account</button></div>`;
