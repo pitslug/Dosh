@@ -7,15 +7,14 @@ namespace Budgeting.Api.Tests.Import;
 
 /// <summary>
 /// Measures a first import's apply on the invented household (<see cref="ImportScaleKit"/>): wall time, database commands and
-/// full change detections. Does nothing unless IMPORT_APPLY_MEASURE=1; asserts no timing. IMPORT_APPLY_SIZES (default
+/// full change detections. Skipped unless IMPORT_APPLY_MEASURE=1; asserts no timing. IMPORT_APPLY_SIZES (default
 /// "2000,9000") sets the sizes, IMPORT_APPLY_OUT a file to append the results to.
 /// </summary>
 public sealed class ImportApplyMeasurement(ITestOutputHelper output)
 {
-    [Fact]
+    [MeasurementFact("IMPORT_APPLY_MEASURE")]
     public async Task Measure_a_first_import_apply_at_several_sizes()
     {
-        if (Environment.GetEnvironmentVariable("IMPORT_APPLY_MEASURE") != "1") return;
         var sizes = (Environment.GetEnvironmentVariable("IMPORT_APPLY_SIZES") ?? "2000,9000")
             .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Select(int.Parse);
         foreach (var size in sizes)
@@ -38,5 +37,14 @@ public sealed class ImportApplyMeasurement(ITestOutputHelper output)
             output.WriteLine(line);
             if (Environment.GetEnvironmentVariable("IMPORT_APPLY_OUT") is { Length: > 0 } path) await File.AppendAllTextAsync(path, line + "\n");
         }
+    }
+}
+
+/// <summary>A measurement: skipped, and reported as skipped, unless its environment variable is "1".</summary>
+public sealed class MeasurementFactAttribute : FactAttribute
+{
+    public MeasurementFactAttribute(string variable)
+    {
+        if (Environment.GetEnvironmentVariable(variable) != "1") Skip = $"A measurement; set {variable}=1 to run it.";
     }
 }
