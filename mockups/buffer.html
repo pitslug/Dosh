@@ -1,0 +1,421 @@
+<!doctype html>
+<html lang="en-AU">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Monthly buffer mock-up</title>
+<link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="assets/dosh.css">
+<link rel="stylesheet" href="assets/app-rules.css">
+<style>
+/* ---------- Monthly buffer (proposal, not built) ----------
+   Kept in this page rather than dosh.css: dosh.css is ported rule for rule into the app's tokens-and-layout.css, and
+   nothing here is agreed yet. Once approved, these lines move to the end of dosh.css and are ported from there. */
+.statebar { display: flex; flex-wrap: wrap; gap: 6px 14px; align-items: center; padding: 8px 20px; background: #fff8e6; border-bottom: 1px solid var(--line); font-size: 13.5px; }
+.statebar b { font-weight: 600; }
+.statebar a { color: var(--ink); padding: 3px 8px; border-radius: 6px; }
+.statebar a[aria-current] { background: var(--ink); color: #fff; text-decoration: none; }
+.statebar .pretend { margin-left: auto; color: var(--muted); }
+/* The quiet mark beside the buffer's name: two small arrows, put in and draw out. */
+.bufmark { display: inline-flex; vertical-align: -2px; margin-left: 6px; color: var(--muted); }
+.detail h2 .bufmark { vertical-align: 0; }
+/* The Now and Plan boxes are the funding buttons: pressing one funds the category to that figure. */
+.pair button { display: block; width: 100%; padding: 10px; border: 0; border-radius: 8px; font: inherit; color: inherit; text-align: left; cursor: pointer; }
+.pair button small { display: block; }
+.pair button.n:hover:not([aria-disabled]) { box-shadow: inset 0 0 0 2px var(--now); }
+.pair button.p:hover:not([aria-disabled]) { box-shadow: inset 0 0 0 2px var(--plan); }
+.pair button:focus-visible { outline: 3px solid var(--ink); outline-offset: 2px; }
+.pair button[aria-disabled] { cursor: default; }
+.pair .act { display: block; margin-top: 4px; font-size: 12.5px; font-weight: 600; }
+.pair .n .act { color: var(--now); } .pair .p .act { color: var(--plan); }
+.pair button[aria-disabled] .act { color: var(--muted); font-weight: 500; }
+.pair + .hint { margin: -4px 0 12px; }
+/* This month's figure for the buffer: one box in place of the Now and Plan pair. */
+.buffig { margin: 12px 0; padding: 10px 12px; border-radius: 8px; background: var(--now-bg); }
+.buffig b { display: block; font: 700 20px var(--display); color: var(--now); }
+.buffig.draw { background: var(--short-bg); } .buffig.draw b { color: var(--short); }
+.fund .btn[aria-disabled] { background: var(--paper); border-color: var(--line); color: var(--muted); cursor: default; }
+/* The per-category breakdown, folded: its heading and total on the closed line. */
+.bufmore { border: 1px solid var(--line); border-radius: 10px; margin: 12px 0 0; }
+.bufmore summary { display: flex; justify-content: space-between; gap: 8px; padding: 8px 12px; cursor: pointer; font-weight: 600; font-size: 14px; }
+.bufmore summary span:first-child::before { content: '▸ '; color: var(--muted); }
+.bufmore[open] summary span:first-child::before { content: '▾ '; }
+.bufmore summary::-webkit-details-marker { display: none; }
+.bufmore summary { list-style: none; }
+.bufmore[open] summary { border-bottom: 1px solid var(--line); }
+.bufmore > div { padding: 4px 8px 8px; }
+.bufmore .buftab { font-size: 12.5px; }
+.bufmore .buftab th, .bufmore .buftab td { padding-left: 5px; }
+/* Small tables in the side panel. */
+.buftab { width: 100%; margin: 6px 0 4px; font-size: 13.5px; }
+.buftab th, .buftab td { padding: 4px 0 4px 8px; position: static; }
+.buftab th:first-child, .buftab td:first-child { padding-left: 0; }
+.buftab th { font-size: 12px; }
+.buftab tfoot td { font-weight: 700; border-bottom: 0; }
+.buftab td.num, .buftab th.num { white-space: nowrap; }
+.buftab td small { display: block; }
+.buftab tr.long td { font-weight: 600; }
+.buftab tr.put td { color: var(--muted); }
+.buftab tr.put td:last-child { color: var(--ink); }
+.buftab tr.done td:nth-child(2) { text-decoration: line-through; }
+.buftab.run td { padding-top: 3px; padding-bottom: 3px; }
+.detail h3.bufh { font-size: 14px; margin: 16px 0 0; }
+.verdict { margin: 8px 0 0; padding: 8px 10px; border-radius: 8px; font-weight: 600; }
+.verdict.ok { background: var(--now-bg); color: var(--ok); }
+.verdict.short { background: var(--short-bg); color: var(--short); }
+.fund .hint { margin-top: -4px; }
+/* Budget settings: the name box and group chooser that Create a new category reveals. */
+.newcat { display: grid; gap: 10px; margin-top: 10px; padding-top: 10px; border-top: 1px dashed var(--line); }
+</style>
+</head>
+<body class="app">
+<div id="app"></div>
+<script src="assets/common.js"></script>
+<script>
+/* The monthly buffer (proposal). For someone paid monthly, weekly and fortnightly Needs keep the round month figure
+   (4 or 5 weeks of money) and one category of the owner's choosing, the budget's monthly buffer, takes the difference:
+   for each weekly and fortnightly Need, Plan for the month minus Needed for the month, added up. Positive in a
+   four-week month (put in: the buffer's Needed), negative in a five-week month (released back to Unallocated, then
+   the categories are funded as usual).
+   Weeks are counted by Friday, as in the other mock-ups. December 2026 has 4 Fridays; January 2027 has 5.
+   The long months of 2027: January, April, July, October and December. 2027 has 53 Fridays.
+   States: buffer.html?state=short | long | long-short-of-money | weekly | settings | settings-refused | settings-new. */
+const STATES = [['short', '1. Short month, buffer'], ['long', '2. Long month, buffer'], ['long-short-of-money', '2b. Long month, buffer short of money'],
+  ['weekly', '3. Weekly category'], ['settings', '4. Budget settings'], ['settings-refused', '4b. Settings, refused'], ['settings-new', '4c. Settings, new category']];
+let S = new URLSearchParams(location.search).get('state') || 'short';
+if (!STATES.some(s => s[0] === S)) S = 'short';
+const LOW_MONEY = S === 'long-short-of-money';
+const LONG = S === 'long' || LOW_MONEY;
+
+/* ---------- arithmetic: integer cents, as the engine does it ---------- */
+const fridays = (y, m) => { let n = 0; for (let d = new Date(y, m, 1); d.getMonth() === m; d.setDate(d.getDate() + 1)) if (d.getDay() === 5) n++; return n; };
+const fridaysInYear = y => Array.from({ length: 12 }, (_, m) => fridays(y, m)).reduce((a, b) => a + b, 0);
+/* Money.MulDiv: rounds half away from zero. All amounts here are positive. */
+const mulDiv = (c, num, den) => Math.floor((c * num * 2 + den) / (den * 2));
+function neededFor(it, w) {
+  if (it.kind === 'weekly') return it.per * w;
+  if (it.kind === 'fortnightly') return mulDiv(it.per, w, 2);   /* half the amount for each Friday, a half cent rounded up */
+  return it.need || 0;
+}
+function planFor(it) {
+  if (it.kind === 'weekly') return mulDiv(it.per, 52, 12);
+  if (it.kind === 'fortnightly') return mulDiv(it.per, 26, 12);
+  return it.plan ?? it.need ?? 0;
+}
+const weekish = it => it.kind === 'weekly' || it.kind === 'fortnightly';
+/* The buffer's figure for a month with w Fridays: Plan minus Needed, added over every weekly and fortnightly Need. */
+function bufferLines(w) { return leavesAll().filter(weekish).map(it => ({ it, plan: planFor(it), need: neededFor(it, w), diff: planFor(it) - neededFor(it, w) })); }
+const bufferFigure = w => bufferLines(w).reduce((t, x) => t + x.diff, 0);
+
+/* ---------- invented data ---------- */
+/* The month on screen: December 2026 (today Thursday 10 December) or January 2027 (today Monday 4 January). */
+const VIEW = LONG ? { y: 2027, m: 0, name: 'January', full: 'January 2027' } : { y: 2026, m: 11, name: 'December', full: 'December 2026' };
+const W = fridays(VIEW.y, VIEW.m);
+/* alloc, spent and avail are the viewed month's figures; what was carried in is avail - alloc + spent. */
+const DATA = [
+  { id: 'bills', name: 'Bills', items: [
+    { id: 'power', name: 'Electricity', kind: 'bill', cad: '$420.00 every 3 months', due: 'Due Tue 19 Jan', need: 14000, plan: 14000,
+      dec: { alloc: 14000, spent: 0, avail: 28000 }, jan: { alloc: 0, spent: 0, avail: 28000 } },
+    { id: 'rego', name: 'Car registration', kind: 'bill', cad: '$780.00 every year', due: 'Due Mon 3 May', need: 6500, plan: 6500,
+      dec: { alloc: 6500, spent: 0, avail: 45500 }, jan: { alloc: 0, spent: 0, avail: 45500 } },
+  ] },
+  { id: 'living', name: 'Living', items: [
+    { id: 'groceries', name: 'Groceries', kind: 'weekly', per: 40000, dec: { alloc: 160000, spent: 43280, avail: 116720 }, jan: { alloc: 0, spent: 6815, avail: -2595 } },
+    { id: 'fuel', name: 'Fuel', kind: 'weekly', per: 7000, dec: { alloc: 28000, spent: 9415, avail: 18585 }, jan: { alloc: 0, spent: 0, avail: 1850 } },
+    { id: 'eating', name: 'Eating out', kind: 'weekly', per: 8000, dec: { alloc: 32000, spent: 14550, avail: 17450 }, jan: { alloc: 0, spent: 0, avail: 0 } },
+    { id: 'lunches', name: 'School lunches', kind: 'weekly', per: 2500, dec: { alloc: 0, spent: 0, avail: 0 }, jan: { alloc: 0, spent: 0, avail: 1200 } },
+    { id: 'cleaner', name: 'Cleaner', kind: 'fortnightly', per: 12000, dec: { alloc: 24000, spent: 12000, avail: 12000 }, jan: { alloc: 0, spent: 0, avail: 0 } },
+    { id: 'sport', name: 'Kids’ sport', kind: 'fortnightly', per: 4500, dec: { alloc: 9000, spent: 4500, avail: 4500 }, jan: { alloc: 0, spent: 0, avail: 0 } },
+    { id: 'household', name: 'Household', kind: 'monthly', per: 15000, need: 15000, dec: { alloc: 15000, spent: 3900, avail: 11100 }, jan: { alloc: 0, spent: 0, avail: 2400 } },
+  ] },
+  { id: 'later', name: 'Later', items: [
+    { id: 'holiday', name: 'Holiday', kind: 'monthly', per: 30000, need: 30000, dec: { alloc: 30000, spent: 0, avail: 184000 }, jan: { alloc: 0, spent: 0, avail: 214000 } },
+    { id: 'gifts', name: 'Christmas and gifts', kind: 'monthly', per: 10000, need: 10000, dec: { alloc: 10000, spent: 21480, avail: 38520 }, jan: { alloc: 0, spent: 0, avail: 7400 } },
+    /* No Need: one of the categories that could be the buffer. */
+    { id: 'rainy', name: 'Rainy day', kind: 'none', dec: { alloc: 0, spent: 0, avail: 310000 }, jan: { alloc: 0, spent: 0, avail: 310000 } },
+    /* The buffer. December: holds $1,700.00, not yet funded. January: December's $219.16 was funded and $400.00 of a
+       bonus was allocated by hand on 2 January, so it holds $2,319.16. 2b: it was started late and holds $120.00. */
+    { id: 'buffer', name: 'Monthly buffer', kind: 'buffer', dec: { alloc: 0, spent: 0, avail: 170000 }, jan: { alloc: 40000, spent: 0, avail: 231916 },
+      janlow: { alloc: 0, spent: 0, avail: 12000 } },
+  ] },
+];
+function leavesAll() { return DATA.flatMap(g => g.items); }
+const findIt = id => leavesAll().find(i => i.id === id);
+const KEY = LOW_MONEY ? 'janlow' : LONG ? 'jan' : 'dec';
+const fig = it => it[KEY] || it.jan;
+const carryOf = it => fig(it).avail - fig(it).alloc + fig(it).spent;
+const cadenceOf = it => it.kind === 'weekly' ? fmt(it.per, true) + ' a week' : it.kind === 'fortnightly' ? fmt(it.per, true) + ' a fortnight'
+  : it.kind === 'monthly' ? fmt(it.per, true) + ' a month' : it.kind === 'buffer' ? 'Buffer for weekly and fortnightly Needs' : it.kind === 'none' ? 'No Need' : it.cad;
+const BUFMARK = '<span class="bufmark" title="This budget’s monthly buffer" role="img" aria-label="Monthly buffer"><svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true"><path d="M5 13V3M2.5 5.5 5 3l2.5 2.5M11 3v10m-2.5-2.5L11 13l2.5-2.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></span>';
+
+/* What the buttons do: each is one ordinary allocation change, one step to undo. The mock-up applies it to the figures. */
+let fundedHere = {};   /* id -> cents added by a funding button on this page (Fund buffer included) */
+let released = 0;      /* cents the buffer released to Unallocated this month */
+let sel = S === 'weekly' ? 'lunches' : 'buffer';
+
+const allocOf = it => fig(it).alloc + (fundedHere[it.id] || 0) - (it.kind === 'buffer' ? released : 0);
+const availOf = it => fig(it).avail + (fundedHere[it.id] || 0) - (it.kind === 'buffer' ? released : 0);
+/* The buffer's Needed: the put-in in a short month; nothing in a long month, so it is never underfunded then. */
+const needOf = it => it.kind === 'buffer' ? Math.max(0, bufferFigure(W)) : neededFor(it, W);
+/* What a category holds towards this month: allocated plus carried in. The buffer's carry is its savings, so only
+   this month's allocation counts towards its put-in. */
+const holdsOf = it => allocOf(it) + (it.kind === 'buffer' ? 0 : Math.max(0, carryOf(it)));
+/* Nothing Needed asks for nothing: a released buffer's negative allocation never reads as underfunded. */
+const shortOf = it => needOf(it) > 0 ? Math.max(0, needOf(it) - holdsOf(it)) : 0;
+const statusOf = it => availOf(it) < 0 ? 'over' : shortOf(it) > 0 ? 'short' : 'ok';
+function unallocated() {
+  /* December: $342.00 before anything here is pressed. January: Alex's pay of $7,900.00 on 30 December, less January's
+     allocations so far. Funding takes from it; the release puts back. */
+  const base = LONG ? 790000 - leavesAll().reduce((t, it) => t + fig(it).alloc, 0) : 34200;
+  return base - Object.values(fundedHere).reduce((t, c) => t + c, 0) + released;
+}
+const underfunded = () => leavesAll().reduce((t, it) => t + shortOf(it), 0);
+
+/* The release: the month's figure, never more than the buffer can spare: what it holds now, which is the lowest it
+   holds from this month on before the month's own draw (later months only put in before the next draw). */
+const releaseWanted = () => Math.max(0, -bufferFigure(W));
+const releaseCap = () => Math.max(0, availOf(findIt('buffer')) + released);
+const releaseOffer = () => Math.min(releaseWanted(), releaseCap());
+
+/* ---------- outlook: a running balance over the next 12 months ----------
+   From what the buffer holds now. Month 0 shows what is still to happen this month (struck through once done); later
+   short months put in their figure and later long months draw theirs, in full. */
+function outlook() {
+  const bufNow = availOf(findIt('buffer'));
+  let bal = bufNow, low = null;
+  const rows = [];
+  for (let i = 0; i < 12; i++) {
+    const d = new Date(VIEW.y, VIEW.m + i, 1), w = fridays(d.getFullYear(), d.getMonth());
+    const name = 'Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec'.split(' ')[d.getMonth()] + ' ' + d.getFullYear();
+    let change = bufferFigure(w), isDone = false;
+    if (i === 0) {
+      const b = findIt('buffer');
+      if (w === 5) { isDone = released > 0; change = isDone ? -released : -releaseOffer(); }
+      else { isDone = needOf(b) - allocOf(b) <= 0; change = isDone ? needOf(b) : needOf(b) - allocOf(b); }
+    }
+    if (!isDone) bal += change;
+    rows.push({ name, long: w === 5, change, bal, done: isDone });
+    if (!low || bal < low.bal) low = { bal, name: d.toLocaleDateString('en-AU', { month: 'long', year: 'numeric' }) };
+  }
+  const years = [...new Set(Array.from({ length: 12 }, (_, i) => new Date(VIEW.y, VIEW.m + i, 1).getFullYear()))].filter(y => fridaysInYear(y) === 53);
+  return { rows, low, bufNow, years };
+}
+const signedFmt = c => (c < 0 ? '−' : '+') + fmt(Math.abs(c));
+
+/* ---------- page parts ---------- */
+const UICON_UNDO = '<svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true"><path d="M5.5 3 2.5 6l3 3M2.5 6h6.5a3.5 3.5 0 0 1 0 7H6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+const UICON_REDO = '<svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true"><path d="M10.5 3l3 3-3 3M13.5 6H7a3.5 3.5 0 0 0 0 7h3" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+let lastStep = null;
+function headline() {
+  const u = unallocated(), uf = underfunded(), can = Math.min(uf, Math.max(0, u));
+  return `<section class="headline">
+    <div class="unalloc ${u === 0 ? 'zero' : u < 0 ? 'negv' : 'pos'}"><span>${LABELS.unallocated}</span><b>${fmt(u)}</b></div>
+    ${uf ? `<div class="fact"><span>Underfunded</span><b>${fmt(uf)}</b><button class="btn blue fund" data-act="fundall" ${can ? '' : 'disabled'} title="Tops up every underfunded category from Unallocated, in list order">${can < uf ? 'Fund ' + fmt(can) + ' of it' : 'Fund it all'}</button></div>`
+      : `<div class="fact"><span>Underfunded</span><b style="color:var(--ok)">Nothing</b><span>every need is met</span></div>`}
+    <div class="fact"><span>Funded ahead</span><b>${LONG ? '2 weeks' : '6 weeks'}</b><span>to ${LONG ? 'Mon 18 Jan' : 'Thu 21 Jan'}</span></div>
+    <div class="fact hide-s"><span>Next pay</span><b>$2,450</b><span>Jordan, ${LONG ? 'Thu 14 Jan' : 'Thu 17 Dec'}</span></div>
+    <div class="controls">
+      <span class="undo-pair"><button class="btn ghost ic" data-act="undo" ${lastStep ? '' : 'disabled'} title="${lastStep ? 'Undo ' + esc(lastStep) + ' (Ctrl+Z)' : 'Nothing to undo'}">${UICON_UNDO}Undo</button>
+      <button class="btn ghost ic" disabled title="Nothing to redo">${UICON_REDO}Redo</button></span>
+      ${segHtml('dir', [['a', 'List'], ['b', 'Runway'], ['c', 'Board']], 'a')}
+      ${segHtml('scale', [['week', 'Week'], ['fortnight', 'Fortnight'], ['month', 'Month'], ['year', 'Year']], 'month')}
+      <span class="seg mode" role="group" aria-label="mode"><button data-mode="now" aria-pressed="true">Now</button><button data-mode="plan" aria-pressed="false">Plan</button></span>
+    </div></section>`;
+}
+function modebar() {
+  return `<p class="modebar"><b>Now: actual figures.</b> ${VIEW.full}. ${VIEW.name} has ${W} Fridays, so weekly and fortnightly categories need ${W} weeks of money.
+    ${LONG ? 'Monthly buffer releases the fifth week to Unallocated.' : 'Monthly buffer keeps what a four-week month leaves over for the long months.'}</p>`;
+}
+function rowHtml(it) {
+  const st = statusOf(it), mark = it.kind === 'buffer' ? BUFMARK : '';
+  const sub = it.kind === 'buffer' && LONG ? (released ? `Released ${fmt(released)} in ${VIEW.name}` : `Releases ${fmt(releaseOffer())} in ${VIEW.name}`)
+    : cadenceOf(it) + (it.due ? ', ' + it.due.replace(/^./, c => c.toLowerCase()) : '');
+  return `<tr class="row${sel === it.id ? ' sel' : ''}" data-sel="${it.id}" tabindex="0">
+    <td class="name">${esc(it.name)}${mark}<small>${esc(sub)}</small></td>
+    <td class="num">${fmt(needOf(it))}</td><td class="num hide-s"><button class="edit" data-act="alloc" title="Click, then type +23.15 to add to it">${fmt(allocOf(it))}</button></td>
+    <td class="num hide-s">${fmt(fig(it).spent)}</td>
+    <td class="num"><button class="pill ${st}" data-act="move" aria-label="Move money out of ${esc(it.name)}">${fmt(availOf(it))}</button></td></tr>`;
+}
+function tableHtml() {
+  const body = DATA.map(g => {
+    const sum = f => g.items.reduce((t, it) => t + f(it), 0);
+    return `<tr class="group"><td><button class="twist" aria-expanded="true" aria-label="Hide categories in ${esc(g.name)}">▾</button>${esc(g.name)}</td>
+      <td class="num">${fmt(sum(needOf))}</td><td class="num hide-s">${fmt(sum(allocOf))}</td><td class="num hide-s">${fmt(sum(it => fig(it).spent))}</td><td class="num">${fmt(sum(availOf))}</td></tr>`
+      + g.items.map(rowHtml).join('');
+  }).join('');
+  return `<section class="pane" style="overflow:auto"><table><thead><tr><th>Category</th><th class="num">${LABELS.needed}</th><th class="num hide-s">${LABELS.allocated}</th><th class="num hide-s">${LABELS.spent}</th><th class="num">${LABELS.available}</th></tr></thead><tbody>${body}</tbody></table></section>`;
+}
+
+/* ---------- side panel: the buffer ---------- */
+const fold = (title, total, inner) => `<details class="bufmore"><summary><span>${title}</span><span>${total}</span></summary><div>${inner}</div></details>`;
+function bufferPanel(it) {
+  const f = bufferFigure(W), lines = bufferLines(W), hold = availOf(it);
+  let top;
+  if (f >= 0) {
+    const left = Math.max(0, needOf(it) - allocOf(it));
+    top = `<div class="buffig"><small>${VIEW.name} puts in</small><b>${fmt(f)}</b><small>Plan less ${LABELS.needed} for ${lines.length} weekly and fortnightly categories</small></div>
+      <div class="fund"><button class="btn blue" ${left ? `data-fund="buffer:${left}"` : 'aria-disabled="true"'}>${left ? 'Fund buffer: ' + fmt(left) : '✓ Buffer funded'}</button></div>`;
+  } else {
+    const offer = releaseOffer(), want = releaseWanted();
+    top = `<div class="buffig draw"><small>${VIEW.name} draws</small><b>${fmt(want)}</b><small>5 Fridays: weekly and fortnightly categories need a fifth week</small></div>
+      <div class="fund"><button class="btn blue" ${released || !offer ? 'aria-disabled="true"' : 'data-act="release"'}>${released ? '✓ Released' : 'Release for the long month: ' + fmt(offer)}</button>
+      ${!released && offer < want ? `<small class="hint">The buffer holds ${fmt(offer)} of the ${fmt(want)} this month needs.</small>` : ''}
+      <small class="hint">Puts it back in ${LABELS.unallocated}, then fund as usual. One step to undo.</small></div>`;
+  }
+  /* Same shape in both months: Plan, this month's Needed and the difference, folded. */
+  const table = fold(f >= 0 ? "Where it comes from" : "Where it goes", fmt(Math.abs(f)),
+    `<table class="buftab"><thead><tr><th>Category</th><th class="num">Plan</th><th class="num">This month</th><th class="num">Difference</th></tr></thead>
+      <tbody>${lines.map(x => `<tr><td>${esc(x.it.name)}</td><td class="num">${fmt(x.plan)}</td><td class="num">${fmt(x.need)}</td><td class="num">${fmt(x.diff)}</td></tr>`).join('')}</tbody>
+      <tfoot><tr><td colspan="3">${f >= 0 ? 'Puts in' : 'Draws'}</td><td class="num">${fmt(f)}</td></tr></tfoot></table>`);
+  const { rows, low, bufNow, years } = outlook();
+  const last = new Date(VIEW.y, VIEW.m + 11, 1).toLocaleDateString('en-AU', { month: 'long', year: 'numeric' });
+  const verdict = low.bal >= 0 ? `<p class="verdict ok">Never below ${fmt(low.bal)} (${low.name}).</p>` : `<p class="verdict short">Short by ${fmt(-low.bal)} in ${low.name}.</p>`;
+  const outlookHtml = `<h3 class="bufh">The months ahead</h3>
+    <small class="hint" style="margin-top:2px">${VIEW.full} to ${last}, if each short month is funded and each long month released.</small>
+    <table class="buftab run"><thead><tr><th>Month</th><th class="num">In or out</th><th class="num">Holds after</th></tr></thead><tbody>
+      <tr class="put"><td>Now</td><td></td><td class="num">${fmt(bufNow)}</td></tr>
+      ${rows.map(r => `<tr class="${r.long ? 'long' : 'put'}${r.done ? ' done' : ''}"><td>${r.name}</td><td class="num">${signedFmt(r.change)}</td><td class="num${r.bal < 0 ? ' neg' : ''}">${fmt(r.bal)}</td></tr>`).join('')}
+    </tbody></table>${verdict}
+    ${years.map(y => `<small class="hint" style="margin-top:6px">${y} has 53 Fridays, so it draws a week more than it puts in.</small>`).join('')}`;
+  return `<aside class="pane pad detail" aria-live="polite">
+    <h2>${esc(it.name)}${BUFMARK}</h2>
+    <p class="sub">This budget’s monthly buffer. It takes the difference between Plan and ${LABELS.needed} for weekly and fortnightly categories, so they keep round figures.</p>
+    ${top}${table}${outlookHtml}
+    <dl><dt>${LABELS.allocated} in ${VIEW.name}<small class="hint" style="margin-top:0">Click it and type +23.15 to add</small></dt><dd><button class="edit" data-act="alloc">${fmt(allocOf(it))}</button></dd>
+      <dt>${LABELS.available} now</dt><dd><button class="edit move" data-act="move">${fmt(hold)}</button></dd></dl>
+    <div class="btnrow"><button class="btn ghost" data-act="move">Move money</button></div>
+  </aside>`;
+}
+
+/* ---------- side panel: an ordinary category ---------- */
+/* The Now and Plan boxes fund the category to their figure. The Now box's words follow the view: Fund this week,
+   Fund this fortnight, Fund this month. A box already met is aria-disabled and shows a tick. */
+function pairBox(cls, label, figure, it, what, adds) {
+  const met = adds <= 0;
+  const name = `${what}: ${fmt(figure)}` + (met ? ', funded' : adds !== figure ? `, adds ${fmt(adds)}` : '');
+  return `<button class="${cls}" ${met ? 'aria-disabled="true"' : `data-fund="${it.id}:${adds}"`} aria-label="${name}" title="${name}">
+    <small>${label}</small><b>${fmt(figure)}</b><span class="act" aria-hidden="true">${met ? '✓ Funded' : 'Fund →'}</span></button>`;
+}
+function categoryPanel(it) {
+  const st = statusOf(it), need = needOf(it), plan = planFor(it), alloc = allocOf(it), avail = availOf(it);
+  const short = Math.max(0, need - alloc), toPlan = Math.max(0, plan - alloc), shortfall = Math.max(short, Math.max(0, -avail));
+  const wk = weekish(it);
+  const why = it.kind === 'weekly'
+    ? `${fmt(it.per, true)} a week × ${W} Fridays in ${VIEW.name} = ${fmt(need, true)}. January has 5 Fridays, so it will need ${fmt(it.per * 5, true)}. In January Monthly buffer releases the fifth week to ${LABELS.unallocated}, and you fund this as usual.`
+    : it.kind === 'fortnightly' ? `${fmt(it.per, true)} a fortnight is half that for each of the ${W} Fridays in ${VIEW.name} = ${fmt(need)}.`
+    : `A flat ${fmt(need, true)} every month.`;
+  return `<aside class="pane pad detail" aria-live="polite">
+    <h2>${esc(it.name)}</h2>
+    <p class="sub">${esc(cadenceOf(it))}</p>
+    <span class="pill ${st}" style="text-align:left">${STATUS_TEXT[st]}</span>
+    <div class="pair">
+      ${pairBox('n', 'Now, this month', need, it, 'Fund this month', short)}
+      ${pairBox('p', 'Plan, a month', plan, it, 'Fund to Plan', toPlan)}
+    </div>
+    ${wk ? `<small class="hint">Plan’s extra ${fmt(plan - need)} carries over in ${esc(it.name)} for the long months.</small>` : ''}
+    <div class="fund">
+      ${shortfall ? `<button class="btn blue" data-fund="${it.id}:${shortfall}" title="Meets this month's need and brings Available up to zero">Fund shortfall: ${fmt(shortfall)}</button>` : ''}
+      <details class="fundmore"><summary>More funding options</summary>
+        <ul aria-label="Set this month's allocation from earlier months"><li><button data-act="nb"><span>Allocated last month</span><span>${fmt(it.per ? it.per * 4 : need)}</span></button></li><li><button data-act="nb"><span>Average allocated</span><span>${fmt(it.per ? it.per * 4 : need)}</span></button></li></ul>
+        <small class="hint">Averages cover the 3 months before this.</small></details></div>
+    <p class="why">${why}</p>
+    <dl><dt>${LABELS.allocated} in ${VIEW.name}<small class="hint" style="margin-top:0">Click it and type +23.15 to add</small></dt><dd><button class="edit" data-act="alloc">${fmt(alloc)}</button></dd>
+      <dt>${LABELS.needed} in ${VIEW.name}</dt><dd>${fmt(need)}</dd>
+      <dt>${LABELS.available} now</dt><dd class="${avail < 0 ? 'neg' : ''}"><button class="edit move" data-act="move">${fmt(avail)}</button></dd></dl>
+    <div class="btnrow"><button class="btn ghost" data-act="move">Move money</button><button class="btn ghost" data-act="nb">Edit schedule</button></div>
+  </aside>`;
+}
+
+/* ---------- budget settings ---------- */
+/* Nominating is a tick on the category (in the Categories window); this chooser is the other way to set it.
+   It lists only categories that can be the buffer: shown, no Need of any kind (a need by a date included), no line
+   items, not a payment category. 4c: the budget has no buffer yet, so Monthly buffer does not exist and the new one
+   may take that name. 4b: the list was loaded before someone gave Holiday a Needed amount; the server refuses the pick. */
+const S_NEW = S === 'settings-new', S_REFUSED = S === 'settings-refused';
+let chosen = S_NEW ? 'new' : S_REFUSED ? 'holiday' : 'buffer';
+function bufferSetting() {
+  const offer = it => (it.kind === 'none' || it.kind === 'buffer') && !it.hidden && !it.children && !(S_NEW && it.kind === 'buffer') || (S_REFUSED && it.id === 'holiday');
+  const opts = DATA.filter(g => g.items.some(offer)).map(g => `<optgroup label="${esc(g.name)}">${g.items.filter(offer).map(it =>
+    `<option value="${it.id}" ${chosen === it.id ? 'selected' : ''}>${esc(g.name)}: ${esc(it.name)}</option>`).join('')}</optgroup>`).join('');
+  const reveal = chosen !== 'new' ? '' : `<div class="newcat">
+      <div class="field sm"><label for="bs-bufname">Name</label><input id="bs-bufname" value="Monthly buffer" autocomplete="off"></div>
+      <div class="field sm"><label for="bs-bufgroup">Group</label><select id="bs-bufgroup">${DATA.map(g => `<option ${g.id === 'later' ? 'selected' : ''}>${esc(g.name)}</option>`).join('')}</select></div>
+      <div class="btnrow" style="margin-top:0"><button class="btn blue sm" data-act="create">Create and use it</button></div></div>`;
+  const refusal = S_REFUSED && chosen === 'holiday' ? `<p class="err" id="bs-buffer-err" role="alert" style="margin-top:6px">Holiday has a Needed amount, so it cannot be the monthly buffer.</p>` : '';
+  return `<div class="setting"><div><h2><label for="bs-buffer">Monthly buffer</label></h2>
+      <p class="note">Weekly and fortnightly categories then keep round figures (4 or 5 weeks of money): the buffer is funded in four-week months and releases the fifth week in long months. One per budget.</p></div>
+    <div class="field sm"><select id="bs-buffer" data-bufpick="1"${refusal ? ' aria-invalid="true" aria-describedby="bs-buffer-err"' : ''}><option value="" ${chosen === '' ? 'selected' : ''}>None</option>${opts}<option value="new" ${chosen === 'new' ? 'selected' : ''}>Create a new category…</option></select>
+      ${refusal}
+      <small>Only categories with no Need and no line items can be the buffer.</small>
+      ${chosen && chosen !== 'new' && !refusal ? `<small>December 2026 puts in ${fmt(bufferFigure(4))}; January 2027 draws ${fmt(-bufferFigure(5))}.</small>` : ''}
+      ${reveal}</div></div>`;
+}
+function settingsPage() {
+  const b = currentBudget();
+  return `<div class="pane setpane">
+    <section aria-labelledby="bs-title"><div class="sechead"><h1 id="bs-title" tabindex="-1">Budget settings</h1>
+      <p>Settings for ${esc(b.name)}. They apply to everyone who uses it. Its categories, income and payees open from the budget menu. Who can sign in, and creating budgets, are in Settings.</p></div>
+      <div class="setting"><div><h2><label for="bs-name">Name</label></h2>
+          <p class="note">Shown at the top of the side panel and in the budget menu, for everyone who uses this budget. Up to 60 characters.</p></div>
+        <div class="field sm"><form class="namerow"><input id="bs-name" aria-label="Name of this budget" value="${esc(b.name)}" autocomplete="off"><button class="btn blue sm" type="button" data-act="nb">Save name</button></form></div></div>
+      <div class="setting"><div><h2><label for="bs-weekday">Weekday used to count weeks</label></h2>
+          <p class="note">A weekly amount needs one week of money for each time this weekday falls in the month, so some months need 4 weeks and some 5. Pick the day most of your weekly spending is counted from, usually payday.</p></div>
+        <div class="field sm"><select id="bs-weekday">${['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'].map(w => `<option ${w === 'Friday' ? 'selected' : ''}>${w}</option>`).join('')}</select>
+          <small>December 2026 has 4 of them.</small></div></div>
+      ${bufferSetting()}</section>
+    <section aria-labelledby="import-title"><div class="sechead"><h2 id="import-title">Import from YNAB</h2>
+      <p>Bring this budget's accounts, categories, transactions and allocations across from a budget in YNAB. Nothing is changed in YNAB.
+      Run it again during the changeover month to bring across what changed there since.</p></div>
+      <div class="btnrow" style="margin-top:0"><button type="button" class="btn blue" data-act="nb">Import from YNAB</button></div></section></div>`;
+}
+
+/* ---------- wiring ---------- */
+function stateBar() {
+  const pretend = LONG ? 'Pretend date: Monday 4 January 2027' : 'Pretend date: Thursday 10 December 2026';
+  return `<div class="statebar"><b>Monthly buffer, proposal:</b>${STATES.map(([v, t]) => `<a href="buffer.html?state=${v}"${v === S ? ' aria-current="page"' : ''}>${t}</a>`).join('')}
+    <span class="pretend">${pretend}. Weeks counted by Friday.</span></div>`;
+}
+function render() {
+  const settings = S.startsWith('settings');
+  /* Folded parts stay as the person left them across a redraw. */
+  const open = [...document.querySelectorAll('details.bufmore[open] summary span:first-child, details.fundmore[open] summary')].map(s => s.textContent);
+  const main = settings
+    ? `<main class="shell side top"><aside class="pane accounts">${accountsHtml()}</aside>${budgetBarHtml()}${settingsPage()}</main>`
+    : `<main class="shell side top budget"><aside class="pane accounts">${accountsHtml()}</aside>${budgetBarHtml()}<div class="col">${headline()}${modebar()}
+        <div class="inner">${tableHtml()}${sel === 'buffer' ? bufferPanel(findIt('buffer')) : categoryPanel(findIt(sel))}</div></div></main>`;
+  $('#app').innerHTML = stateBar() + navHtml(settings ? '' : 'Budget') + main;
+  document.querySelectorAll('details.bufmore, details.fundmore').forEach(d => { const s = d.querySelector('summary span:first-child') || d.querySelector('summary'); if (open.includes(s.textContent)) d.open = true; });
+}
+document.addEventListener('click', e => {
+  const t = e.target.closest('[data-act],[data-fund],[data-sel],[data-scale],[data-dir],[data-mode]'); if (!t) return;
+  if (t.getAttribute('aria-disabled')) return;
+  const d = t.dataset;
+  if (d.fund) {
+    const [id, c] = d.fund.split(':'), it = findIt(id), cents = Number(c);
+    fundedHere[id] = (fundedHere[id] || 0) + cents; lastStep = `${it.name} set to ${fmt(allocOf(it))} in ${VIEW.name}`;
+    toast(`${it.name}: added ${fmt(cents)}, now ${fmt(allocOf(it))}`);
+  } else if (d.act === 'fundall') {
+    /* Every underfunded category in list order, the buffer included in a short month, until Unallocated runs out. */
+    let left = Math.max(0, unallocated()), n = 0, moved = 0;
+    for (const it of leavesAll()) { const s = shortOf(it); if (!s || !left) continue; const give = Math.min(s, left); fundedHere[it.id] = (fundedHere[it.id] || 0) + give; left -= give; moved += give; n++; }
+    lastStep = `funded ${n} ${n === 1 ? 'category' : 'categories'} in ${VIEW.name}`;
+    toast(`Allocated ${fmt(moved)} across ${n} ${n === 1 ? 'category' : 'categories'}`);
+  } else if (d.act === 'release') {
+    released = releaseOffer(); lastStep = `Monthly buffer set to ${fmt(allocOf(findIt('buffer')))} in ${VIEW.name}`;
+    toast(`Released ${fmt(released)} from Monthly buffer to ${LABELS.unallocated}`);
+  } else if (d.act === 'undo') {
+    toast('Undone: ' + lastStep); fundedHere = {}; released = 0; lastStep = null;
+  } else if (d.act === 'create') { return toast('Creates Later: Monthly buffer and makes it the buffer. Not built in the mock-up.'); }
+  else if (d.sel) { sel = d.sel; }
+  else if (d.scale || d.dir || d.mode) return toast('Only the List, Month and Now view is drawn in this mock-up. At Week the Now box reads Now, this week and funds this week.');
+  else return toast('Not built in the mock-up');
+  render();
+});
+document.addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.matches('tr[data-sel]')) { sel = e.target.dataset.sel; render(); } });
+document.addEventListener('change', e => {
+  if (e.target.dataset.bufpick) { chosen = e.target.value; render(); const s = $('#bs-buffer'); if (s) s.focus(); }
+});
+render();
+</script>
+</body>
+</html>
