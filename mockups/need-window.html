@@ -41,11 +41,9 @@
 .custom { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; font-size: 14.5px; }
 .custom input { width: 56px; padding: 6px 8px; border: 1px solid var(--line); border-radius: 8px; font: 500 15px var(--body); text-align: center; }
 .quiet { margin: -4px 0 0; font-size: 13px; color: var(--muted); }
-/* More options: a disclosure like the budget page's More funding options. */
-.moreopts { border: 1px solid var(--line); border-radius: 10px; }
-.moreopts summary { padding: 8px 12px; cursor: pointer; font-weight: 600; font-size: 14px; }
-.moreopts[open] summary { border-bottom: 1px solid var(--line); }
-.moreopts > div { display: grid; gap: 12px; padding: 12px; }
+/* If money is short: label and chooser on one line. */
+.field.oneline { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 12px; align-items: center; }
+.field.oneline label { margin: 0; }
 </style>
 </head>
 <body class="app">
@@ -58,12 +56,14 @@
    An amount by a date is now: Amount, Next due, Repeats. The day of the month and the month come from Next due; the
    only place a day or an every-N-months box appears is Repeats: Custom…. Weekly and fortnightly dates are not offered
    for a new one (an amount each week or fortnight covers them); a stored one keeps its choice.
-   Everything else is under More options.
+   Then, for every kind alike: If money is short, Money left over, and for a need by a date Active. Nothing is folded away.
+   Gone: Paid to (the need takes the category's name), If it lands on a weekend and Days after (a stored need keeps
+   either, saved back unchanged), and the last day, the nth weekday and twice a month (a stored one keeps working).
    MOCK ONLY: the dates and the sentence are worked out here so the switches can be tried. The real client works out
    neither: both come from the server's preview (POST /scheduled-items/preview), as the next dates do today.
-   States: need-window.html?state=yearly | monthly | more | custom | once | weekly | stored-weeks. */
-const STATES = [['yearly', '1. Every year'], ['monthly', '2. Every month'], ['more', '3. More options open'], ['custom', '4. Custom'],
-  ['once', '5. Does not repeat'], ['weekly', '6. An amount each week'], ['stored-weeks', '7. Stored every 2 weeks']];
+   States: need-window.html?state=yearly | monthly | custom | once | weekly | stored-weeks | stored-other. */
+const STATES = [['yearly', '1. Every year'], ['monthly', '2. Every month'], ['custom', '3. Custom'], ['once', '4. Does not repeat'],
+  ['weekly', '5. An amount each week'], ['stored-weeks', '6. Stored every 2 weeks'], ['stored-other', '7. Stored last day of the month']];
 let S = new URLSearchParams(location.search).get('state') || 'yearly';
 if (!STATES.some(s => s[0] === S)) S = 'yearly';
 
@@ -80,12 +80,14 @@ function parseDmy(t) {
 const ordinal = n => n + (n % 100 >= 11 && n % 100 <= 13 ? 'th' : ['th', 'st', 'nd', 'rd'][n % 10] || 'th');
 const sameDay = (a, b) => a && b && a.toDateString() === b.toDateString();
 
-/* Repeats: what a new one may choose. 'weeks2' appears only when the stored schedule is every 2 weeks. */
+/* Repeats: what a new one may choose. A stored repeat no longer offered (every 2 weeks, last day of the month) appears
+   only as the current value of the need that has it. */
 const REPEATS = [['m1', 'Every month'], ['m3', 'Every 3 months'], ['m6', 'Every 6 months'], ['m12', 'Every year'], ['once', 'Does not repeat'], ['custom', 'Custom…']];
 const KINDS = [['none', 'Nothing'], ['weekly', 'An amount each week'], ['fortnightly', 'An amount each fortnight'], ['monthly', 'An amount each month'], ['bill', 'An amount by a date']];
 const AMOUNT_LABEL = { weekly: 'Amount a week', fortnightly: 'Amount a fortnight', monthly: 'Amount a month', bill: 'Amount' };
 const PRIORITY = [['critical', 'Critical: fund this first'], ['important', 'Important'], ['flexible', 'Flexible: fund this last']];
-const WEEKEND = [['none', 'Leave it on the weekend'], ['previousWeekday', 'Move it to the Friday before'], ['nextWeekday', 'Move it to the Monday after']];
+const LEGACY = { weeks2: 'Every 2 weeks', lastDay: 'Last day of the month' };
+const LEGACY_NOTE = { weeks2: 'Weekly and fortnightly dates are no longer offered here. Use an amount each week or fortnight.', lastDay: 'This repeat is no longer offered. It keeps working until you change it.' };
 const MODE_LABEL = { topUp: 'Top up to this amount', setAside: 'Set aside this much every time' };
 const MODE_HINT = {
   month: { topUp: 'Money left over from last month counts towards it.', setAside: 'Adds the full amount whatever is left over. Builds a balance.' },
@@ -95,16 +97,17 @@ const MODE_HINT = {
 /* The invented category each state opens on. Pretend today: Thursday 10 December 2026, as in the other mock-ups. */
 const START = {
   yearly: { cat: 'Car registration', kind: 'bill', amount: '780.00', due: '26/10/2027', repeat: 'm12' },
-  more: { cat: 'Car registration', kind: 'bill', amount: '780.00', due: '26/10/2027', repeat: 'm12', open: true },
   monthly: { cat: 'Phones', kind: 'bill', amount: '65.00', due: '26/12/2026', repeat: 'm1' },
   custom: { cat: 'Gas', kind: 'bill', amount: '160.00', due: '22/12/2026', repeat: 'custom', n: '2' },
   once: { cat: 'Holiday flights', kind: 'bill', amount: '1200.00', due: '14/05/2027', repeat: 'once' },
   weekly: { cat: 'Groceries', kind: 'weekly', amount: '400.00', due: '', repeat: 'm1' },
-  'stored-weeks': { cat: 'Personal loan repayment', kind: 'bill', amount: '420.00', due: '18/12/2026', repeat: 'weeks2', stored: true },
+  /* Stored before this change: its weekend rule and days after are kept and saved back as they are. */
+  'stored-weeks': { cat: 'Personal loan repayment', kind: 'bill', amount: '420.00', due: '18/12/2026', repeat: 'weeks2', stored: 'weeks2', weekend: 'nextWeekday' },
+  'stored-other': { cat: 'Storage unit', kind: 'bill', amount: '95.00', due: '31/12/2026', repeat: 'lastDay', stored: 'lastDay', offset: '2' },
 }[S];
 const F = {
-  kind: START.kind, amount: START.amount, due: START.due, repeat: START.repeat, n: START.n || '2', day: '', open: !!START.open,
-  paidTo: START.cat, priority: 'important', mode: 'topUp', weekend: 'none', offset: '0', active: true,
+  kind: START.kind, amount: START.amount, due: START.due, repeat: START.repeat, n: START.n || '2', day: '',
+  priority: 'important', mode: 'topUp', weekend: START.weekend || 'none', offset: START.offset || '0', active: true,
 };
 F.day = String((parseDmy(F.due) || new Date(2026, 11, 10)).getDate());
 
@@ -123,6 +126,7 @@ function preview() {
   if (!due) return { error: 'Enter the next due date as day/month/year, such as 26/10/2027.' };
   if (F.repeat === 'once') return { dates: [adjust(due)] };
   if (F.repeat === 'weeks2') return { dates: [0, 1, 2, 3].map(k => adjust(new Date(due.getFullYear(), due.getMonth(), due.getDate() + 14 * k))) };
+  if (F.repeat === 'lastDay') return { dates: [0, 1, 2, 3].map(k => adjust(new Date(due.getFullYear(), due.getMonth() + k + 1, 0))) };
   const n = stepOf();
   if (!Number.isInteger(n) || n < 1 || n > 120) return { error: 'Every how many months must be from 1 to 120.' };
   const dom = F.repeat === 'custom' ? Number(F.day) : due.getDate();
@@ -139,6 +143,7 @@ function sentence(dates) {
   const due = parseDmy(F.due), n = stepOf(), dom = F.repeat === 'custom' ? Number(F.day) : due.getDate();
   if (F.repeat === 'once') return `${amt} once, on ${first}${tail}.`;
   if (F.repeat === 'weeks2') return `${amt} every 2 weeks${tail}, next on ${first}.`;
+  if (F.repeat === 'lastDay') return `${amt} on the last day of every month${tail}, next on ${first}.`;
   if (n === 1) return `${amt} on the ${ordinal(dom)} of every month${tail}, next on ${first}.`;
   if (n === 12) return `${amt} every year${tail}, next on ${first}.`;
   return `${amt} every ${n} months on the ${ordinal(dom)}${tail}, next on ${first}.`;
@@ -152,40 +157,37 @@ function modes(kind) {
     ${['topUp', 'setAside'].map(m => `<label class="check"><input type="radio" name="nw-mode" value="${m}" ${F.mode === m ? 'checked' : ''} data-f="mode" aria-describedby="nw-mode-${m}">
       <span><b>${MODE_LABEL[m]}</b><small id="nw-mode-${m}">${MODE_HINT[kind === 'bill' ? 'cycle' : 'month'][m]}</small></span></label>`).join('')}</fieldset>`;
 }
+/* If money is short, on one line. */
+const priorityRow = () => `<div class="field sm oneline"><label for="nw-priority">If money is short</label><select id="nw-priority" data-f="priority">${opts(PRIORITY, F.priority)}</select></div>`;
 function windowHtml() {
   const k = F.kind;
   let body = field('nw-kind', 'Needed', `<select id="nw-kind" data-f="kind">${opts(KINDS, k)}</select>`);
   if (k === 'weekly' || k === 'fortnightly' || k === 'monthly') {
-    body += field('nw-amount', AMOUNT_LABEL[k], `<input id="nw-amount" inputmode="decimal" value="${esc(F.amount)}" data-f="amount">`) + modes(k)
-      + `<details class="moreopts" ${F.open ? 'open' : ''}><summary>More options</summary><div>
-        ${field('nw-priority', 'If money is short', `<select id="nw-priority" data-f="priority">${opts(PRIORITY, F.priority)}</select>`)}</div></details>`;
+    /* No Active for these: the real window has it only for a need by a date. */
+    body += field('nw-amount', AMOUNT_LABEL[k], `<input id="nw-amount" inputmode="decimal" value="${esc(F.amount)}" data-f="amount">`) + priorityRow() + modes(k);
   } else if (k === 'bill') {
-    const repeats = (F.repeat === 'weeks2' || START.stored ? [['weeks2', 'Every 2 weeks']] : []).concat(REPEATS);
+    const repeats = (START.stored ? [[START.stored, LEGACY[START.stored]]] : []).concat(REPEATS);
     const p = preview();
     const custom = F.repeat !== 'custom' ? '' : `<div class="custom" role="group" aria-label="Custom repeat">Every
         <input id="nw-n" inputmode="numeric" value="${esc(F.n)}" data-f="n" aria-label="Every how many months"> months on day
         <input id="nw-day" inputmode="numeric" value="${esc(F.day)}" data-f="day" aria-label="Day of the month"></div>`;
     const say = 'error' in p ? `<span class="neg" role="alert">${esc(p.error)}</span>`
       : `<b>${esc(sentence(p.dates))}</b>${p.dates.length > 1 ? `<small>Next dates: ${p.dates.map(dayText).join(' · ')}</small>` : ''}`;
+    /* A stored need's kept settings, said once, quietly; never controls. */
+    const kept = [START.weekend && START.weekend !== 'none' ? 'Keeps its weekend rule.' : '',
+      Number(START.offset) ? `Keeps its ${START.offset} ${Number(START.offset) === 1 ? 'day' : 'days'} after.` : ''].filter(Boolean).join(' ');
+    const legacy = START.stored && F.repeat === START.stored ? [LEGACY_NOTE[START.stored], kept].filter(Boolean).join(' ') : kept;
     body += `<div class="two">
         ${field('nw-amount', 'Amount', `<input id="nw-amount" inputmode="decimal" value="${esc(F.amount)}" data-f="amount">`)}
         ${field('nw-due', 'Next due', `<div class="datebox"><input id="nw-due" value="${esc(F.due)}" placeholder="dd/mm/yyyy" autocomplete="off" data-f="due"><button type="button" class="calbtn" data-cal-open="1" aria-label="Choose the next due date" aria-haspopup="dialog">
           <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><rect x="2" y="3" width="12" height="11" rx="2" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M2 6.5h12M5.5 1.5v3M10.5 1.5v3" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg></button></div>`)}
       </div>
       ${field('nw-repeat', 'Repeats', `<select id="nw-repeat" data-f="repeat">${opts(repeats, F.repeat)}</select>`)}
-      ${START.stored ? `<p class="quiet">Weekly and fortnightly dates are no longer offered here. Use an amount each week or fortnight.</p>` : ''}
+      ${legacy ? `<p class="quiet">${legacy}</p>` : ''}
       ${custom}
       <div class="preview sayback" aria-live="polite">${say}</div>
-      <details class="moreopts" ${F.open ? 'open' : ''}><summary>More options</summary><div>
-        ${field('nw-paid', 'Paid to', `<input id="nw-paid" value="${esc(F.paidTo)}" data-f="paidTo">`)}
-        ${field('nw-priority', 'If money is short', `<select id="nw-priority" data-f="priority">${opts(PRIORITY, F.priority)}</select>`)}
-        ${modes('bill')}
-        <div class="two">
-          ${field('nw-weekend', 'If it lands on a weekend', `<select id="nw-weekend" data-f="weekend">${opts(WEEKEND, F.weekend)}</select>`)}
-          ${field('nw-offset', 'Days after', `<input id="nw-offset" inputmode="numeric" value="${esc(F.offset)}" data-f="offset">`)}
-        </div>
-        <label class="check"><input type="checkbox" data-f="active" ${F.active ? 'checked' : ''}> Active (an inactive need asks for nothing)</label>
-      </div></details>`;
+      ${priorityRow()}${modes('bill')}
+      <label class="check"><input type="checkbox" data-f="active" ${F.active ? 'checked' : ''}> Active (an inactive need asks for nothing)</label>`;
   }
   return `<div class="veil"><div class="dialog" role="dialog" aria-modal="true" aria-labelledby="nw-title">
     <h2 id="nw-title">What ${esc(START.cat)} needs</h2>${body}
@@ -245,7 +247,6 @@ document.addEventListener('change', e => {
   if (f === 'repeat' && F.repeat === 'custom') { const d = parseDmy(F.due); if (d) F.day = String(d.getDate()); }
   render(e.target.id);
 });
-document.addEventListener('toggle', e => { if (e.target.matches && e.target.matches('details.moreopts')) F.open = e.target.open; }, true);
 document.addEventListener('click', e => {
   const t = e.target.closest('[data-cal-open],[data-cal],[data-day],[data-act]');
   if (cal && !e.target.closest('#cal') && !e.target.closest('[data-cal-open]')) { cal = null; drawCal(); }
