@@ -179,11 +179,12 @@ export const BUFFER_TEXT = {
   nothingToRelease: 'Nothing to release',
   nothingToSpare: 'The buffer has nothing to spare for this month.',
   nothingMore: 'Nothing more to release this month.',
+  laterNeedAll: 'Later months need what it holds.',
   /** A month whose Needed for the buffer is zero. */
   nothingToFund: 'Nothing to fund',
   releaseHint: `Puts it back in ${L.unallocated}, then fund as usual. One step to undo.`,
-  /** Only part of the month's figure can be released (eleaseCents of |monthCents|), and why, from holdsCents. */
-  onlyPart: (release: string, month: string) => `Only ${release} of the ${month} can be released.`,
+  /** The release is capped (releaseSetToCents above monthCents): only releaseCents can go, and why, from holdsCents. */
+  onlyNow: (release: string) => `Only ${release} can be released now.`,
   laterNeedRest: 'Later months need the rest.',
   allItHolds: 'That is all the buffer holds.',
   comesFrom: 'Where it comes from',

@@ -98,7 +98,9 @@ describe('the need window', () => {
     open();
     const about = await explain('Electricity');
     fireEvent.click(about.getByRole('button', { name: 'Set Needs' }));
-    const dialog = within(await screen.findByRole('dialog', { name: 'What Electricity needs' }));
+    // A need by a date draws its form once its scheduled item has been read afresh.
+    await screen.findByRole('button', { name: 'Save' });
+    const dialog = within(screen.getByRole('dialog', { name: 'What Electricity needs' }));
     const kind = dialog.getByLabelText('Needed') as HTMLSelectElement;
     expect(Array.from(kind.options).map((o) => o.textContent)).toContain('An amount by a date');
     expect(kind.value).toBe('bill');
@@ -116,7 +118,8 @@ describe('the need window', () => {
     open();
     const about = await explain('Electricity');
     fireEvent.click(about.getByRole('button', { name: 'Set Needs' }));
-    const dialog = within(await screen.findByRole('dialog', { name: 'What Electricity needs' }));
+    await screen.findByRole('button', { name: 'Save' });
+    const dialog = within(screen.getByRole('dialog', { name: 'What Electricity needs' }));
     fireEvent.click(dialog.getByRole('radio', { name: /Set aside this much every time/ }));
     fireEvent.click(dialog.getByRole('button', { name: 'Save' }));
     await vi.waitFor(() => expect(update).toHaveBeenCalled());

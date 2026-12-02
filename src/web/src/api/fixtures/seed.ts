@@ -2,7 +2,9 @@
 // mock-ups' (mockups/assets/common.js and txns.js); none of it is real.
 import type { Account, CategoryKind, NeedMode, Priority, Schedule, ScheduledItem, Transaction, TransactionState, Weekday } from '../types';
 
-export { FIXTURE_MONTH, FIXTURE_TODAY } from './day';
+/** Thursday 10 December 2026, the day the mock-ups show. */
+export const FIXTURE_TODAY = '2026-12-10';
+export const FIXTURE_MONTH = '2026-12';
 export const FIXTURE_UNALLOCATED = 34200;
 export const FIXTURE_FUNDED_WEEKS = 6;
 export const FIXTURE_WEEKS_IN_MONTH = 4;

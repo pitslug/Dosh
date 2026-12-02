@@ -58,6 +58,13 @@ export function BufferPanel({ category: c, buffer: b, data, allocate, mover }: {
   // Fund buffer adds what is still underfunded, by setting the allocation to the server's to-Needed figure.
   const toFund = f.underfundedCents;
   const release = b.releaseCents ?? 0;
+  const holds = b.holdsCents ?? 0;
+  // The cap binds when releasing all that is offered would leave the allocation above its target (BufferFor), SPEC 2.2.
+  const capped = b.releaseSetToCents !== null && b.releaseSetToCents > monthCents;
+  // What still to release cannot be read from the server's fields without a subtraction, so the line names A alone.
+  const releaseLine = release > 0
+    ? (capped ? `${BUFFER_TEXT.onlyNow(formatMoney(release))} ${holds > release ? BUFFER_TEXT.laterNeedRest : BUFFER_TEXT.allItHolds}` : '')
+    : holds <= 0 ? BUFFER_TEXT.nothingToSpare : capped ? BUFFER_TEXT.laterNeedAll : BUFFER_TEXT.nothingMore;
   const top = long ? (
     <>
       <div className="buffig draw">
@@ -70,13 +77,7 @@ export function BufferPanel({ category: c, buffer: b, data, allocate, mover }: {
           {release ? BUFFER_TEXT.release(formatMoney(release)) : BUFFER_TEXT.nothingToRelease}
         </button>
         {/* Words true whether it was released or there was nothing to spare: the read cannot tell the two apart. */}
-        {!release && <small className="hint">{(b.holdsCents ?? 0) <= 0 ? BUFFER_TEXT.nothingToSpare : BUFFER_TEXT.nothingMore}</small>}
-        {release > 0 && release < Math.abs(monthCents) && (
-          <small className="hint">
-            {BUFFER_TEXT.onlyPart(formatMoney(release), formatMoney(Math.abs(monthCents)))}
-            {(b.holdsCents ?? 0) > release ? ` ${BUFFER_TEXT.laterNeedRest}` : (b.holdsCents ?? 0) === release ? ` ${BUFFER_TEXT.allItHolds}` : ''}
-          </small>
-        )}
+        {releaseLine && <small className="hint">{releaseLine}</small>}
         <small className="hint">{BUFFER_TEXT.releaseHint}</small>
       </div>
     </>

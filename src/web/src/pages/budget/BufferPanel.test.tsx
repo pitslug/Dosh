@@ -190,12 +190,21 @@ describe('the buffer’s panel in a long month', () => {
     expect(within(panel).queryByText(/✓/)).toBeNull();
   });
 
-  it('says there is nothing more to release when a later month needs all it holds', async () => {
+  it('says later months need what it holds when a later month caps the release at nothing', async () => {
     await home().setAllocation('2027-04', 'monthly-buffer', -170000);
     open('2027-01');
     const panel = await select(BUFFER);
     expect(await within(panel).findByRole('button', { name: 'Nothing to release' })).toBeTruthy();
-    expect(within(panel).getByText('Nothing more to release this month.')).toBeTruthy();
+    expect(within(panel).getByText('Later months need what it holds.')).toBeTruthy();
+  });
+
+  it('shows the button alone when part was released before and nothing caps the rest', async () => {
+    // 200.00 released by hand earlier: the allocation is already below zero, and the rest, 206.67, can all go now.
+    await home().setAllocation('2027-01', 'monthly-buffer', -20000);
+    open('2027-01');
+    const panel = await select(BUFFER);
+    expect(await within(panel).findByRole('button', { name: 'Release for the long month: $206.67' })).toBeTruthy();
+    expect(within(panel).queryByText(/can be released|Later months|all the buffer holds/)).toBeNull();
   });
 
   it('says only part can be released, and that later months need the rest, when a later month caps it', async () => {
@@ -204,7 +213,7 @@ describe('the buffer’s panel in a long month', () => {
     open('2027-01');
     const panel = await select(BUFFER);
     expect(await within(panel).findByRole('button', { name: 'Release for the long month: $200.00' })).toBeTruthy();
-    expect(within(panel).getByText('Only $200.00 of the $406.67 can be released. Later months need the rest.')).toBeTruthy();
+    expect(within(panel).getByText('Only $200.00 can be released now. Later months need the rest.')).toBeTruthy();
   });
 
   it('says only part can be released, and that it is all the buffer holds, when it is short of money', async () => {
@@ -212,7 +221,7 @@ describe('the buffer’s panel in a long month', () => {
     open('2027-01');
     const panel = await select(BUFFER);
     expect(await within(panel).findByRole('button', { name: 'Release for the long month: $200.00' })).toBeTruthy();
-    expect(within(panel).getByText('Only $200.00 of the $406.67 can be released. That is all the buffer holds.')).toBeTruthy();
+    expect(within(panel).getByText('Only $200.00 can be released now. That is all the buffer holds.')).toBeTruthy();
   });
 
   it('is inert on a month still loading behind it', async () => {

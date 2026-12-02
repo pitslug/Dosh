@@ -21,6 +21,8 @@ export const keys = {
   accounts: (budgetId: string) => ['b', budgetId, 'accounts'] as const,
   categories: (budgetId: string) => ['b', budgetId, 'categories'] as const,
   scheduled: (budgetId: string) => ['b', budgetId, 'scheduled-items'] as const,
+  /** One opening of the need window's own fresh read of the scheduled items, never answered from the shared list. */
+  scheduledFresh: (budgetId: string, openingId: string) => ['b', budgetId, 'scheduled-items', 'fresh', openingId] as const,
   settings: (budgetId: string) => ['b', budgetId, 'settings'] as const,
   budget: (budgetId: string, month: IsoMonth, scale: Scale, mode: Mode) => ['b', budgetId, 'budget', month, scale, mode] as const,
   budgetAll: (budgetId: string) => ['b', budgetId, 'budget'] as const,

@@ -17,6 +17,8 @@ vi.mock('../../api', async (importOriginal) => {
 });
 
 const { NeedDialog } = await import('./NeedDialog');
+const { keys } = await import('../../queries');
+const { ApiError } = await import('../../api/api');
 
 function must<T>(v: T | null | undefined): T {
   if (v === null || v === undefined) throw new Error('missing');
@@ -29,9 +31,9 @@ async function category(id: string): Promise<BudgetCategory> {
   return must(month.groups.flatMap((g) => g.categories).find((c) => c.id === id));
 }
 
-function open(c: BudgetCategory, onClose = () => {}) {
+function open(c: BudgetCategory, onClose = () => {}, qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })) {
   render(
-    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+    <QueryClientProvider client={qc}>
       <ToastProvider>
         <NeedDialog budgetId={FIXTURE_BUDGET_ID} category={c} onClose={onClose} />
       </ToastProvider>
@@ -92,6 +94,50 @@ describe('the need window', () => {
     await waitFor(() => expect(again.value).toBe('weeks'));
     fireEvent.change(again, { target: { value: 'monthDay' } });
     expect(Array.from(again.options).map((o) => o.value)).toEqual(['monthDay', 'lastDay', 'nthWeekday', 'twice']);
+  });
+
+  it('reads the scheduled items afresh, not from a stale cached list, and opens a stored need by a date with its own values', async () => {
+    const stored = must((await home().listScheduledItems()).find((s) => s.categoryId === 'rates'));
+    // The budget page's cached list was read before this need existed.
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    qc.setQueryData(keys.scheduled(FIXTURE_BUDGET_ID), (await home().listScheduledItems()).filter((s) => s.id !== stored.id));
+    let release: () => void = () => undefined;
+    const held = new Promise<void>((r) => { release = r; });
+    const original = home().listScheduledItems.bind(home());
+    vi.spyOn(home(), 'listScheduledItems').mockImplementation(async () => { await held; return original(); });
+    const update = vi.spyOn(home(), 'updateScheduledItem');
+    const closed = vi.fn();
+    void open(await category('rates'), closed, qc);
+    expect(screen.getByText('Loading…')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Save' })).toBeNull();
+    release();
+    fireEvent.click(await screen.findByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(closed).toHaveBeenCalled());
+    // Everything sent is what was stored: nothing it did not change.
+    expect(update).toHaveBeenCalledWith(stored.id, {
+      kind: 'bill', name: stored.name, amountCents: stored.amountCents, categoryId: 'rates', startDate: stored.startDate, schedule: stored.schedule,
+      isActive: stored.isActive, mode: stored.mode,
+    });
+  });
+
+  it('shows the server’s words with Try again and Cancel when the read fails, and the form once it succeeds', async () => {
+    const original = home().listScheduledItems.bind(home());
+    vi.spyOn(home(), 'listScheduledItems').mockRejectedValueOnce(new ApiError(500, 'The server could not read the needs by a date.')).mockImplementation(original);
+    void open(await category('rates'));
+    expect(await screen.findByText('The server could not read the needs by a date.')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Cancel' })).toBeTruthy();
+    expect(screen.queryByText('Loading…')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    expect(await screen.findByRole('button', { name: 'Save' })).toBeTruthy();
+    expect(screen.getByLabelText<HTMLInputElement>('Paid to').value).toBe('Council rates');
+  });
+
+  it('opens an amount kind at once, without waiting for the scheduled items', async () => {
+    vi.spyOn(home(), 'listScheduledItems').mockImplementation(() => new Promise(() => undefined));
+    void open(await category('household'));
+    expect(screen.getByRole('button', { name: 'Save' })).toBeTruthy();
+    // Earlier tests in this file change Household's amount kind; any amount kind opens at once.
+    expect(screen.getByLabelText(/^Amount a (week|fortnight|month)$/)).toBeTruthy();
   });
 
   it('draws nothing that can be saved until the scheduled items arrive, then opens a stored need by a date with its own values', async () => {

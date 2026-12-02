@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react';
+import { useId, useState, type FormEvent } from 'react';
 import { api, errorText } from '../../api';
 import type { BudgetCategory, NeedMode, Priority, ScheduledItem, ScheduledItemRequest } from '../../api/types';
 import { isLoansOwnSchedule, loanNeedWarnings } from '../../budget/logic';
@@ -7,7 +7,8 @@ import { today } from '../../clock';
 import { dayMonth, toIso } from '../../dates';
 import { L, PRIORITY_OPTION } from '../../labels';
 import { centsToEntry, parseAmountEntry } from '../../money';
-import { useAccounts, useInvalidatePlan, useScheduledItems } from '../../queries';
+import { useQuery } from '@tanstack/react-query';
+import { keys, useAccounts, useInvalidatePlan } from '../../queries';
 import { Dialog } from '../../ui/Dialog';
 import { useToast } from '../../ui/Toast';
 import { Field, ScheduleFields } from './ScheduleFields';
@@ -34,10 +35,22 @@ const MODES: readonly NeedMode[] = ['topUp', 'setAside'];
  * switching kinds removes the old one first (the server refuses a second).
  */
 export function NeedDialog({ budgetId, category: c, onClose }: { budgetId: string; category: BudgetCategory; onClose: () => void }) {
-  const { data: items } = useScheduledItems(budgetId);
-  // The form is drawn only once the scheduled items have arrived, so it opens with a stored need's own values and
-  // nothing can be saved from a form filled before they were known.
-  if (!items) {
+  // Only a need by a date reads its scheduled item. Whether the category has one is the budget read's `need.kind`; with
+  // any other need, or none, there is no stored item to show, so the window opens at once.
+  if (c.need?.kind !== 'bill') return <NeedForm budgetId={budgetId} category={c} bill={undefined} onClose={onClose} />;
+  return <StoredBill budgetId={budgetId} category={c} scheduledItemId={c.need.scheduledItemId} onClose={onClose} />;
+}
+
+/**
+ * A need by a date: the scheduled items are read afresh when the window opens, and the form is drawn only from THAT read,
+ * never from a list cached earlier (one read before the need existed would open a blank form, and Save would then overwrite
+ * the stored item). A failed read shows the server's words with Try again.
+ */
+function StoredBill({ budgetId, category: c, scheduledItemId, onClose }: { budgetId: string; category: BudgetCategory; scheduledItemId: string | null; onClose: () => void }) {
+  // A key of this opening's own, so no list cached before it opened can answer it; dropped when the window closes.
+  const opening = useId();
+  const read = useQuery({ queryKey: keys.scheduledFresh(budgetId, opening), queryFn: () => api.forBudget(budgetId).listScheduledItems(), gcTime: 0, staleTime: Infinity });
+  if (read.isPending || (read.isError && read.isFetching)) {
     return (
       <Dialog label={`What ${c.name} needs`} onClose={onClose}>
         <h2>What {c.name} needs</h2>
@@ -46,12 +59,25 @@ export function NeedDialog({ budgetId, category: c, onClose }: { budgetId: strin
       </Dialog>
     );
   }
-  return <NeedForm budgetId={budgetId} category={c} items={items} onClose={onClose} />;
+  if (read.isError) {
+    return (
+      <Dialog label={`What ${c.name} needs`} onClose={onClose}>
+        <h2>What {c.name} needs</h2>
+        <p className="err" role="alert">{errorText(read.error)}</p>
+        <div className="btnrow">
+          <button className="btn blue" type="button" onClick={() => void read.refetch()}>Try again</button>
+          <button className="btn ghost" type="button" onClick={onClose}>Cancel</button>
+        </div>
+      </Dialog>
+    );
+  }
+  const bill = read.data?.find((i) => i.id === scheduledItemId);
+  // Keyed on the stored item, so the form never holds state filled for another item or for none.
+  return <NeedForm key={bill?.id ?? 'none'} budgetId={budgetId} category={c} bill={bill} onClose={onClose} />;
 }
 
-function NeedForm({ budgetId, category: c, items, onClose }: { budgetId: string; category: BudgetCategory; items: ScheduledItem[]; onClose: () => void }) {
+function NeedForm({ budgetId, category: c, bill, onClose }: { budgetId: string; category: BudgetCategory; bill: ScheduledItem | undefined; onClose: () => void }) {
   const { data: accounts = [] } = useAccounts(budgetId);
-  const bill: ScheduledItem | undefined = c.need?.kind === 'bill' ? items.find((i) => i.id === c.need?.scheduledItemId) : undefined;
   const start = toIso(today());
   // The monthly buffer's need is the read's own, never stored (SPEC 4.9): the category has none to edit.
   const stored = c.need?.kind === 'buffer' ? null : c.need;
