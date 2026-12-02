@@ -82,3 +82,51 @@ public sealed record UndoStepAnswer(Guid? UndoStepId);
 
 /// <summary>An account's register: real transactions only (a need by a date or a pay never appears in it, SPEC 4.15).</summary>
 public sealed record TransactionList(IReadOnlyList<TransactionView> Transactions);
+
+/// <summary>
+/// The All accounts filters (docs/SPEC.md 4.4), each read as text by <see cref="TransactionQueries.AllAccountsAsync"/>, so
+/// every refusal is a 400 with code <c>bad_query</c>. <c>category</c> is a category id or one of the words <c>none</c> and <c>income</c>;
+/// <c>attention</c> is <c>true</c> or <c>false</c>; <c>transfers</c> is <c>show</c> or <c>hide</c>.
+/// </summary>
+public sealed record AllAccountsQuery(
+    string? Category, string? PayeeId, string? AccountId, string? From, string? To, string? Search, string? Attention, string? Offset, string? Limit,
+    string? Transfers);
+
+/// <summary>
+/// A row of All accounts: the account register's row (<see cref="TransactionView"/>) without the running total, which
+/// belongs to one account, and with its account's name.
+/// </summary>
+public sealed record AllAccountsRow(
+    Guid Id,
+    Guid BudgetId,
+    Guid AccountId,
+    string AccountName,
+    DateOnly Date,
+    long AmountCents,
+    Guid? PayeeId,
+    string? PayeeName,
+    Guid? CategoryId,
+    string? CategoryName,
+    string Memo,
+    TransactionState State,
+    bool NeedsApproval,
+    bool NeedsAttention,
+    bool NeedsCategory,
+    bool IsIncome,
+    bool IsStartingBalance,
+    Guid? TransferAccountId,
+    TransferCategoryView? TransferCategory,
+    IReadOnlyList<SplitView> Splits)
+{
+    public static AllAccountsRow From(TransactionView v, string accountName) => new(
+        v.Id, v.BudgetId, v.AccountId, accountName, v.Date, v.AmountCents, v.PayeeId, v.PayeeName, v.CategoryId, v.CategoryName, v.Memo, v.State,
+        v.NeedsApproval, v.NeedsAttention, v.NeedsCategory, v.IsIncome, v.IsStartingBalance, v.TransferAccountId, v.TransferCategory, v.Splits);
+}
+
+/// <summary>
+/// One page of All accounts. <c>TotalCount</c>, <c>OutCents</c> and <c>InCents</c> cover every row the filters match, not
+/// the page; <c>ToApproveCount</c> and <c>ToCategoriseCount</c> cover every open account whatever the filters.
+/// <c>NextOffset</c> is the offset of the next page, or null after the last.
+/// </summary>
+public sealed record AllAccountsList(
+    IReadOnlyList<AllAccountsRow> Transactions, int TotalCount, long OutCents, long InCents, int ToApproveCount, int ToCategoriseCount, int? NextOffset);

@@ -75,6 +75,7 @@ public class IsolationSweepTests
         ["DELETE /scheduled-items/{id:guid}"] = new(Shape.IdInPath, "/scheduled-items/{id}", w => w.Bill),
         ["GET /settings"] = new(Shape.Neither, Why: "Reads the current budget's own row; checked below by changing one budget's weekday."),
         ["PUT /settings"] = new(Shape.Neither, Why: "Writes the current budget's own row; checked below by changing one budget's weekday."),
+        ["GET /transactions"] = new(Shape.List, "/transactions"),
         ["POST /transactions"] = new(Shape.Neither, Why: "Creates in the current budget; every id in the body is checked in CrossBudgetBodyTests."),
         ["PATCH /transactions/{id:guid}"] = new(Shape.IdInPath, "/transactions/{id}", w => w.Transaction, new { memo = "changed" }),
         ["DELETE /transactions/{id:guid}"] = new(Shape.IdInPath, "/transactions/{id}", w => w.Transaction),
