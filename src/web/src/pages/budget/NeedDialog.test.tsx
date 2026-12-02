@@ -674,6 +674,19 @@ describe('a loan’s repayment', () => {
     await waitFor(() => expect(put).toHaveBeenCalledTimes(1));
   });
 
+  it('takes no held Enter or Space on the Save button itself, which would confirm a loan warning', async () => {
+    await followsLoan();
+    const put = vi.spyOn(home(), 'setNeed');
+    await open(await category('homeloan'));
+    fireEvent.change(input('Amount'), { target: { value: '3000' } });
+    const save = screen.getByRole('button', { name: 'Save' });
+    // A button's click fires again on key repeat: the repeat is refused on the button's own keydown.
+    expect(fireEvent.keyDown(save, { key: 'Enter', repeat: true })).toBe(false);
+    expect(fireEvent.keyDown(save, { key: ' ', repeat: true })).toBe(false);
+    expect(fireEvent.keyDown(save, { key: 'Enter' })).toBe(true);
+    expect(put).not.toHaveBeenCalled();
+  });
+
   it('warns before lowering the repayment or moving it off the loan’s schedule, then saves on the second press', async () => {
     await followsLoan();
     const put = vi.spyOn(home(), 'setNeed');

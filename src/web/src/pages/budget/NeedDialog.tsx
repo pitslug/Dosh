@@ -267,7 +267,7 @@ function NeedForm({ budgetId, category: c, read, onClose, onReread }: {
       : 'This repeat is no longer offered. It keeps working until you change it.')
     : '';
   const quiet = [legacyNote, storedChosen && rb?.stored.offered ? keptWords(rb) : '', storedChosen ? 'Choose a repeat to change the date.' : ''].filter(Boolean).join(' ');
-  const removeWords = removes && rb ? `Saving this removes the amount by a date (${storedRepeatWords(rb)}, next ${dayYearText(rb.nextDue)}).` : '';
+  const removeWords = removes && rb ? `Saving this removes the amount by a date (${storedRepeatWords(rb)}, ${rb.ended ? 'no more dates' : `next ${dayYearText(rb.nextDue)}`}).` : '';
   const dropWords = [drops.weekendRule ? 'Saving this drops its weekend rule.' : '', drops.daysAfter ? `Saving this drops its ${daysWords(drops.daysAfter)}.` : '']
     .filter(Boolean).join(' ');
 
@@ -386,7 +386,8 @@ function NeedForm({ budgetId, category: c, read, onClose, onReread }: {
           </div>
         )}
         <div className="btnrow">
-          <button className="btn blue" type="button" disabled={busy} onClick={(e) => void save(e.detail)}>{warnings.length > 0 ? 'Save anyway' : 'Save'}</button>
+          <button className="btn blue" type="button" disabled={busy} onClick={(e) => void save(e.detail)}
+            onKeyDown={(e) => { if (e.repeat && (e.key === 'Enter' || e.key === ' ')) e.preventDefault(); }}>{warnings.length > 0 ? 'Save anyway' : 'Save'}</button>
           {stale && <button className="btn" type="button" onClick={() => void readAgain()}>Read it again</button>}
           <button className="btn ghost" type="button" onClick={close}>Cancel</button>
         </div>
