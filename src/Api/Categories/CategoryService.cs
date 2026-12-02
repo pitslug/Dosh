@@ -76,11 +76,14 @@ public sealed class CategoryService(AppDbContext db, BudgetSnapshotLoader budget
         return new CategoryGroupView(group.Id, group.Name, group.SortOrder);
     }
 
-    public async Task<CategoryView> CreateAsync(CreateCategoryInput input)
+    public Task<CategoryView> CreateAsync(CreateCategoryInput input) => SerialisableAsync(() => CreateInTransactionAsync(input));
+
+    private async Task<CategoryView> CreateInTransactionAsync(CreateCategoryInput input)
     {
         var groupId = input.GroupId ?? throw ApiProblem.BadInput("groupId is required.");
         await RequireGroupAsync(groupId);
         var name = RequireName(input.Name);
+        await RequireNameFreeAsync(name, null);
         if (input.ParentId is Guid parentId)
         {
             var parent = await db.Set<Category>().FindAsync(parentId) ?? throw ApiProblem.BadInput($"There is no category with id {parentId}.");
@@ -96,12 +99,25 @@ public sealed class CategoryService(AppDbContext db, BudgetSnapshotLoader budget
         return await ViewAsync(category);
     }
 
-    public async Task<CategoryView> UpdateAsync(Guid id, PatchBody<PatchCategoryInput> patch)
+    /// <summary>
+    /// A patch that renames runs in one serialisable transaction, from the name check to the save; any other patch does not
+    /// read names and runs as before.
+    /// </summary>
+    public Task<CategoryView> UpdateAsync(Guid id, PatchBody<PatchCategoryInput> patch) =>
+        patch.Has("name") ? SerialisableAsync(() => UpdateInTransactionAsync(id, patch)) : UpdateInTransactionAsync(id, patch);
+
+    private async Task<CategoryView> UpdateInTransactionAsync(Guid id, PatchBody<PatchCategoryInput> patch)
     {
         var category = await FindAsync(id);
         var input = patch.Value;
 
-        if (patch.Has("name")) category.Name = RequireName(input.Name);
+        if (patch.Has("name"))
+        {
+            var name = RequireName(input.Name);
+            // Sending the stored name back is no rename, so it is never refused (twins stored before the rule stay as they are).
+            if (!string.Equals(name, category.Name, StringComparison.Ordinal)) await RequireNameFreeAsync(name, category.Id);
+            category.Name = name;
+        }
         if (patch.Has("sortOrder")) category.SortOrder = input.SortOrder ?? throw ApiProblem.BadInput("sortOrder cannot be empty.");
         if (patch.Has("isHidden"))
         {
@@ -204,6 +220,50 @@ public sealed class CategoryService(AppDbContext db, BudgetSnapshotLoader budget
         category.ParentId = parentId;
         category.GroupId = groupId;
         foreach (var item in await db.Set<Category>().Where(c => c.ParentId == category.Id).ToListAsync()) item.GroupId = groupId;
+    }
+
+    /// <summary>
+    /// One name, one category (owner, 2 December 2026; docs/SPEC.md 4.9): a name a person types for a new or renamed category
+    /// or line item must not be any other category's or line item's in the budget, hidden ones and payment categories
+    /// included, compared trimmed with case ignored. Compared here in memory, never by database collation, so sqlite and
+    /// Postgres agree. Group names are not counted. Only a person's add or rename comes here: the importer and a card's or
+    /// loan's payment category (created or renamed with its account) write names without it.
+    /// </summary>
+    private async Task RequireNameFreeAsync(string name, Guid? selfId)
+    {
+        var categories = await db.Set<Category>().AsNoTracking()
+            .Select(c => new { c.Id, c.GroupId, c.ParentId, c.Name, c.IsHidden, c.SortOrder })
+            .ToListAsync();
+        var groups = await db.Set<CategoryGroup>().AsNoTracking().ToDictionaryAsync(g => g.Id, g => (g.Name, g.SortOrder));
+        var taken = categories
+            .Where(c => c.Id != selfId && string.Equals(c.Name.Trim(), name, StringComparison.OrdinalIgnoreCase))
+            .OrderBy(c => groups.TryGetValue(c.GroupId, out var g) ? g.SortOrder : int.MaxValue)
+            .ThenBy(c => c.ParentId is null ? 0 : 1).ThenBy(c => c.SortOrder).ThenBy(c => c.Id)
+            .FirstOrDefault();
+        if (taken is null) return;
+
+        var group = groups.TryGetValue(taken.GroupId, out var found) ? found.Name : "";
+        var where = taken.ParentId is Guid parentId && categories.FirstOrDefault(c => c.Id == parentId) is { } parent ? $"{group}: {parent.Name}" : group;
+        throw ApiProblem.Conflict($"There is already a category called {taken.Name} (in {where}). Names are used once." + (taken.IsHidden ? " It is hidden." : ""));
+    }
+
+    /// <summary>
+    /// Runs a name check and its save in one serialisable database transaction, so two people adding or renaming to one name
+    /// at once cannot both pass the check. A clash the database detects is the allocation writes' 409; nothing was saved.
+    /// </summary>
+    private async Task<T> SerialisableAsync<T>(Func<Task<T>> work)
+    {
+        await using var transaction = await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable);
+        try
+        {
+            var result = await work();
+            await transaction.CommitAsync();
+            return result;
+        }
+        catch (Exception e) when (BudgetService.IsSerialisationClash(e))
+        {
+            throw ApiProblem.Conflict("This change clashed with another change made at the same time. Nothing was saved; try again.");
+        }
     }
 
     private async Task<Category> FindAsync(Guid id) =>
