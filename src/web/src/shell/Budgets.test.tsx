@@ -108,7 +108,8 @@ async function openMenu(budgetName: string) {
   return {
     menu,
     groups: within(menu).queryAllByRole('group').map((g) => g.getAttribute('aria-labelledby') && document.getElementById(g.getAttribute('aria-labelledby') ?? '')?.textContent),
-    links: within(menu).getAllByRole('link').map((a) => a.textContent),
+    /** Its items in order: links to pages, and the buttons that open a window. */
+    links: [...menu.querySelectorAll('a, button')].map((a) => a.textContent),
   };
 }
 function must<T>(v: T | null | undefined): T {
@@ -190,18 +191,18 @@ describe('the budget menu', () => {
     open(`/b/${FIXTURE_BUDGET_ID}/budget`);
     const { menu } = await openMenu('Household');
     fireEvent.blur(must(within(menu).getAllByRole('link')[0]), { relatedTarget: null });
-    expect(screen.getByRole('link', { name: 'Income' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Income' })).toBeTruthy();
   });
 
   it('follows an item pressed with the mouse, even when pressing it takes the focus away first', async () => {
     open(`/b/${FIXTURE_BUDGET_ID}/budget`);
     const { menu } = await openMenu('Household');
-    const income = within(menu).getByRole('link', { name: 'Income' });
+    const income = within(menu).getByRole('button', { name: 'Income' });
     fireEvent.mouseDown(income);
     // Safari moves the focus off the focused first item without giving it to the pressed one.
     fireEvent.blur(must(within(menu).getAllByRole('link')[0]), { relatedTarget: null });
     fireEvent.click(income);
-    await waitFor(() => expect(where()).toBe(`/b/${FIXTURE_BUDGET_ID}/settings`));
+    expect(await screen.findByRole('dialog', { name: 'Income' })).toBeTruthy();
   });
 
   it('stays open while the focus moves between its own items', async () => {
@@ -220,16 +221,19 @@ describe('the budget menu', () => {
     expect(within(nav).getByRole('link', { name: 'Accounts' }).getAttribute('aria-current')).toBeNull();
   });
 
-  it('goes to Budget settings, Income to its Income section, and for New budget to Settings with the create form open', async () => {
+  it('goes to Budget settings, opens Income over the page, and for New budget goes to Settings with the create form open', async () => {
     open(`/b/${FIXTURE_BUDGET_ID}/budget`);
     await openMenu('Household');
     fireEvent.click(screen.getByRole('link', { name: 'Budget settings' }));
     expect(where()).toBe(`/b/${FIXTURE_BUDGET_ID}/settings`);
     expect(await screen.findByRole('heading', { name: 'Budget settings', level: 1 })).toBeTruthy();
     await openMenu('Household');
-    fireEvent.click(screen.getByRole('link', { name: 'Income' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Income' }));
     await waitFor(() => expect(document.activeElement?.textContent).toBe('Income'));
-    expect(document.activeElement?.id).toBe('pay-title');
+    expect(document.activeElement?.id).toBe('win-title');
+    expect(where()).toBe(`/b/${FIXTURE_BUDGET_ID}/settings`);
+    fireEvent.click(screen.getByRole('button', { name: 'Done' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
     await openMenu('Household');
     fireEvent.click(screen.getByRole('link', { name: 'New budget' }));
     await waitFor(() => expect(where()).toBe('/settings?section=budget'));
@@ -237,49 +241,23 @@ describe('the budget menu', () => {
     expect(screen.getByLabelText('Name')).toBeTruthy();
   });
 
-  it('goes to the Categories section of Budget settings, from the budget page and from the Income section', async () => {
-    open(`/b/${FIXTURE_BUDGET_ID}/budget`);
-    await openMenu('Household');
-    const item = screen.getByRole('link', { name: 'Categories' });
-    expect(item.getAttribute('href')).toBe(`/b/${FIXTURE_BUDGET_ID}/settings#categories`);
-    fireEvent.click(item);
-    await waitFor(() => expect(document.activeElement?.id).toBe('categories-title'));
-    expect(where()).toBe(`/b/${FIXTURE_BUDGET_ID}/settings`);
-    // From another section of the same page, it goes there again.
-    await openMenu('Household');
-    fireEvent.click(screen.getByRole('link', { name: 'Income' }));
-    await waitFor(() => expect(document.activeElement?.id).toBe('pay-title'));
-    await openMenu('Household');
-    fireEvent.click(screen.getByRole('link', { name: 'Categories' }));
-    await waitFor(() => expect(document.activeElement?.id).toBe('categories-title'));
-  });
-
-  it('goes to the Payees section of Budget settings and gives its heading the focus, for an administrator and a member', async () => {
+  it('opens Categories, Payees and Income as windows over the page it is on, for an administrator and a member, leaving the address alone', async () => {
     for (const viewer of ['admin', 'member'] as const) {
       server.api = fixtures(viewer);
-      open(`/b/${FIXTURE_BUDGET_ID}/budget`);
-      await openMenu('Household');
-      const item = screen.getByRole('link', { name: 'Payees' });
-      expect(item.getAttribute('href')).toBe(`/b/${FIXTURE_BUDGET_ID}/settings#payees`);
-      fireEvent.click(item);
-      await waitFor(() => expect(document.activeElement?.id).toBe('payees-title'));
-      expect(document.activeElement?.textContent).toBe('Payees');
-      expect(where()).toBe(`/b/${FIXTURE_BUDGET_ID}/settings`);
-      cleanup();
+      for (const [url, name] of [[`/b/${FIXTURE_BUDGET_ID}/budget`, 'Categories'], [`/b/${FIXTURE_BUDGET_ID}/settings`, 'Payees'], [`/b/${FIXTURE_BUDGET_ID}/accounts/everyday`, 'Income']] as const) {
+        open(url);
+        await openMenu('Household');
+        const item = screen.getByRole('button', { name });
+        expect(item.getAttribute('aria-haspopup')).toBe('dialog');
+        fireEvent.click(item);
+        const win = await screen.findByRole('dialog', { name });
+        await waitFor(() => expect(document.activeElement?.id).toBe('win-title'));
+        expect(document.activeElement?.textContent).toBe(name);
+        expect(win.contains(document.activeElement)).toBe(true);
+        expect(where()).toBe(url);
+        cleanup();
+      }
     }
-  });
-
-  it('Income goes to the Income section, whose heading has the focus and whose items are still each a pay', async () => {
-    open(`/b/${FIXTURE_BUDGET_ID}/budget`);
-    await openMenu('Household');
-    const item = screen.getByRole('link', { name: 'Income' });
-    expect(item.getAttribute('href')).toBe(`/b/${FIXTURE_BUDGET_ID}/settings#pay`);
-    fireEvent.click(item);
-    await waitFor(() => expect(document.activeElement?.id).toBe('pay-title'));
-    const section = screen.getByRole('region', { name: 'Income' });
-    expect(within(section).getByRole('heading', { name: 'Income', level: 2 })).toBeTruthy();
-    expect(within(section).getByRole('button', { name: 'Add a pay' })).toBeTruthy();
-    expect(screen.queryByRole('region', { name: 'Pay' })).toBeNull();
   });
 });
 
@@ -360,18 +338,18 @@ describe('the headline’s pay', () => {
     expect(within(headline).queryByText(/Income/)).toBeNull();
   });
 
-  it('with no pay, shows Set up pay where the figure would be, going to the Income section of Budget settings', async () => {
+  it('with no pay, shows Set up pay where the figure would be, opening the Income window over the page', async () => {
     const trial = server.api.forBudget(FIXTURE_SECOND_BUDGET_ID);
     for (const p of (await trial.listScheduledItems()).filter((i) => i.kind === 'pay')) await trial.deleteScheduledItem(p.id);
     open(`/b/${FIXTURE_SECOND_BUDGET_ID}/budget`);
     const headline = await screen.findByRole('region', { name: 'Headline figures' });
-    const link = await within(headline).findByRole('link', { name: 'Set up pay' });
+    const opener = await within(headline).findByRole('button', { name: 'Set up pay' });
     expect(within(headline).getByText('None set')).toBeTruthy();
-    expect(within(headline).queryByRole('button', { name: /Pay/ })).toBeNull();
-    expect(link.getAttribute('href')).toBe(`/b/${FIXTURE_SECOND_BUDGET_ID}/settings#pay`);
-    fireEvent.click(link);
-    expect(where()).toBe(`/b/${FIXTURE_SECOND_BUDGET_ID}/settings`);
-    await waitFor(() => expect(document.activeElement?.id).toBe('pay-title'));
+    expect(within(headline).queryByRole('button', { name: /^Pay$/ })).toBeNull();
+    expect(opener.getAttribute('aria-haspopup')).toBe('dialog');
+    fireEvent.click(opener);
+    expect(where()).toBe(`/b/${FIXTURE_SECOND_BUDGET_ID}/budget`);
+    await waitFor(() => expect(document.activeElement?.id).toBe('win-title'));
     expect(document.activeElement?.textContent).toBe('Income');
   });
 });

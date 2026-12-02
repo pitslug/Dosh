@@ -11,17 +11,11 @@ export type BudgetPage = 'budget' | 'accounts' | 'settings';
 export const budgetPath = (budgetId: string, page: BudgetPage = 'budget'): string => `/b/${encodeURIComponent(budgetId)}/${page}`;
 export const accountPath = (budgetId: string, accountId: string): string =>
   `${budgetPath(budgetId, 'accounts')}/${encodeURIComponent(accountId)}`;
-/** The id of the Pay section on a budget's settings page, headed Income. */
-export const PAY_SECTION_ID = 'pay';
-/** The id of the Categories section on a budget's settings page. */
-export const CATEGORIES_SECTION_ID = 'categories';
-/** The id of the Payees section on a budget's settings page. */
-export const PAYEES_SECTION_ID = 'payees';
-/** A section of a budget's settings page that a link can go straight to. */
-export type BudgetSettingsSection = typeof PAY_SECTION_ID | typeof CATEGORIES_SECTION_ID | typeof PAYEES_SECTION_ID;
-/** A budget's own settings page; a section, `'pay'`, `'categories'` or `'payees'`, goes straight to it. */
-export const budgetSettingsPath = (budgetId: string, section?: BudgetSettingsSection): string =>
-  budgetPath(budgetId, 'settings') + (section ? `#${section}` : '');
+/**
+ * A budget's own settings page. Its categories, income and payees are windows over any page (owner, 2 December 2026),
+ * opened in place, with no address of their own.
+ */
+export const budgetSettingsPath = (budgetId: string): string => budgetPath(budgetId, 'settings');
 
 /** Where the last-opened budget's id is kept in this browser. */
 export const LAST_BUDGET_KEY = 'last-budget';

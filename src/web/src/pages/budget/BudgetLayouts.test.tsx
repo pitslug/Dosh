@@ -500,14 +500,14 @@ describe('editing categories', () => {
       </QueryClientProvider>,
     );
   };
-  /** In each layout, and on a phone: the note says `note`, and `link` goes to the Categories section of Budget settings. */
+  /** In each layout, and on a phone: the note says `note`, and `link` opens the Categories window over the page (no address). */
   const inEveryLayout = async (budgetId: string, note: RegExp, link: string, notSaid: RegExp[]) => {
     const check = async () => {
-      const a = await screen.findByRole('link', { name: link });
-      expect(a.getAttribute('href')).toBe(`/b/${budgetId}/settings#categories`);
+      const opener = await screen.findByRole('button', { name: link });
+      expect(opener.getAttribute('aria-haspopup')).toBe('dialog');
       expect(screen.getByText(note)).toBeTruthy();
       for (const words of notSaid) expect(screen.queryByText(words)).toBeNull();
-      expect(screen.queryByRole('button', { name: link })).toBeNull();
+      expect(screen.queryByRole('link', { name: link })).toBeNull();
       cleanup();
     };
     for (const layout of ['list', 'runway', 'board'] as const) { show(budgetId, layout); await check(); }
@@ -520,24 +520,24 @@ describe('editing categories', () => {
   const NO_CATEGORIES = /^Nothing to budget yet\. Add the categories money goes to/;
   const ALL_HIDDEN = /^Every category is hidden\./;
 
-  it('with no groups at all, says nothing is set up and links Add groups and categories, in every layout and on a phone', async () => {
+  it('with no groups at all, says nothing is set up and offers Add groups and categories, in every layout and on a phone', async () => {
     const fresh = await must(holder.api).createBudget('Nothing in it yet');
     await inEveryLayout(fresh.id, NOTHING, 'Add groups and categories', [NO_CATEGORIES, ALL_HIDDEN]);
   });
 
-  it('with groups but no categories, says to add categories and links Add categories, in every layout and on a phone', async () => {
+  it('with groups but no categories, says to add categories and offers Add categories, in every layout and on a phone', async () => {
     const fresh = await must(holder.api).createBudget('Groups only');
     await must(holder.api).forBudget(fresh.id).createCategoryGroup({ name: 'Bills' });
     await inEveryLayout(fresh.id, NO_CATEGORIES, 'Add categories', [NOTHING, ALL_HIDDEN]);
   });
 
-  it('with categories that are all hidden, says so and links Show them in Budget settings, in every layout and on a phone', async () => {
+  it('with categories that are all hidden, says so and offers Show them in Categories, in every layout and on a phone', async () => {
     const fresh = await must(holder.api).createBudget('All hidden');
     const b = must(holder.api).forBudget(fresh.id);
     const g = await b.createCategoryGroup({ name: 'Living' });
     const c = await b.createCategory({ groupId: g.id, name: 'Groceries' });
     await b.updateCategory(c.id, { isHidden: true });
-    await inEveryLayout(fresh.id, ALL_HIDDEN, 'Show them in Budget settings', [NOTHING, NO_CATEGORIES]);
+    await inEveryLayout(fresh.id, ALL_HIDDEN, 'Show them in Categories', [NOTHING, NO_CATEGORIES]);
   });
 });
 

@@ -1,15 +1,17 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import { Link, useLocation } from 'react-router-dom';
-import { budgetSettingsPath, CATEGORIES_SECTION_ID, PAY_SECTION_ID, PAYEES_SECTION_ID, switchPath } from '../budgets/paths';
+import { budgetSettingsPath, switchPath } from '../budgets/paths';
 import { useBudgetId } from '../budgets/scope';
 import { L } from '../labels';
 import { useBudgets, useMe } from '../queries';
 import { newBudgetPath } from '../settings/logic';
+import { useOpenWindow, type WindowKind } from '../windows/BudgetWindows';
 
 /**
  * The budget menu (SPEC 4.10): the open budget's name at the top of the side panel, opening a menu of this budget's
- * own settings, categories, income and payees, the other budgets the person can see (to switch to the same page of another), and for an
- * administrator New budget. It is on every page of a budget and on no other page.
+ * own settings, then its Categories, Income and Payees (each a window over the page, owner 2 December 2026), the other
+ * budgets the person can see (to switch to the same page of another), and for an administrator New budget. It is on
+ * every page of a budget and on no other page.
  */
 export function BudgetMenu() {
   const budgetId = useBudgetId();
@@ -38,6 +40,11 @@ export function BudgetMenu() {
   const others = (budgets ?? []).filter((b) => b.id !== budgetId);
   const menuId = `${id}-menu`;
   const close = () => setOpen(false);
+  const openWindow = useOpenWindow();
+  // The menu closes and the window opens over the page; closing the window puts the focus back on the menu's button.
+  const windowEntry = (kind: WindowKind, label: string) => (
+    <button type="button" className="bmwin" aria-haspopup="dialog" onClick={() => { close(); openWindow({ kind, back: button.current }); }}>{label}</button>
+  );
 
   return (
     <div className="budgetpick" ref={box}
@@ -55,9 +62,9 @@ export function BudgetMenu() {
           <div role="group" aria-labelledby={`${id}-this`}>
             <h3 id={`${id}-this`}>This budget</h3>
             <Link to={budgetSettingsPath(budgetId)} onClick={close}>{L.budgetSettings}</Link>
-            <Link to={budgetSettingsPath(budgetId, CATEGORIES_SECTION_ID)} onClick={close}>{L.categories}</Link>
-            <Link to={budgetSettingsPath(budgetId, PAY_SECTION_ID)} onClick={close}>{L.income}</Link>
-            <Link to={budgetSettingsPath(budgetId, PAYEES_SECTION_ID)} onClick={close}>{L.payees}</Link>
+            {windowEntry('categories', L.categories)}
+            {windowEntry('income', L.income)}
+            {windowEntry('payees', L.payees)}
           </div>
           {others.length > 0 && (
             <div role="group" aria-labelledby={`${id}-switch`}>

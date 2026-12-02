@@ -136,6 +136,16 @@ Open items found during the build that were not fixed in the slice that found th
 - A category add or rename now runs in a serialisable transaction, so on Postgres it can answer the clash 409 against a concurrent allocation write. Names differing only by runs of inner spaces are not twins.
 - **Name what is there.** (owner, 2 December 2026) When a line item is added or moved under a category that has transactions or allocations, ask for a name for a line item to hold them, and move the category's history, allocations and Needs into it in one undoable step, in place of today's refusal.
 - **Funding button that follows the view.** (owner, 2 December 2026) At Week and Fortnight, the funding buttons still offer the month's figure. Proposed: a first button that funds through the end of the period on screen; awaiting the owner's choice of figure. **owner**
+- Reconciled category (owner, 2 December 2026): the server now takes a category change on a reconciled row without an unlock (`ReconciledLock`, SPEC 4.4), but the web client still asks to unlock before any edit (`AccountPage.edit` opens `UnlockRow` for every reconciled row), the row menu and bulk bar leave reconciled rows out of every action (`RowMenu.menuItems`, `askDelete`), and the fixtures refuse any change to a reconciled row (`api/fixtures/index.ts`, PATCH and bulk). The client needs a category-only edit path for a reconciled row, and the fixtures need the same rule and words.
+- `docs/SPEC.md` (register rows, "a reconciled row asks to unlock first") describes the client as it stands; update it with the client change above.
+- Bulk `clear` decides with `CanClearAsync` (`TransactionRules.StoredRowHasCategory`), not `TransactionShape.Check`, unlike bulk `setCategory` since 2 December 2026; it skips rather than refuses. Bring it under the one shape function, or record why it stays apart.
+
+## Left after the budget windows (2 December 2026)
+- The web fixtures do not have the mock-up's hidden Gym category (`mockups/assets/common.js`), so the "It is hidden." refusal shows in fixtures mode only after hiding a category first.
+- A payee rename the server refused is sent again when the name box is left (the mock-up does the same); a refused category rename in the window does too. Harmless, but a second identical request.
+- The budget page's Hide reports a refusal (an open account's payment category) as a toast, as the mock-up does, not under the row.
+- `src/web/src/ui/ContextMenu.tsx` imports `useCloseOnScroll` from `pages/account/floating.ts`; the floating helpers could move to `ui/`.
+- A category moved with Move to lands last in its new place in the web fixtures, but the server keeps its `sortOrder` (ties broken by name); the two differ until the server puts a moved category last.
 
 ## Left after fund a period (2 December 2026)
 - The server side of the funding button that follows the view is built (`funding.periodAddCents`, `funding.periodParts`, `POST /budget/{month}/fund-period`); the web client still offers the month's figure at Week and Fortnight.

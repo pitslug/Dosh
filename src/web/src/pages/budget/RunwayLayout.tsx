@@ -8,6 +8,7 @@ import { dayText, toIso } from '../../dates';
 import { L, RUNWAY_TEXT } from '../../labels';
 import { formatMoney } from '../../money';
 import { keys, useRunway } from '../../queries';
+import type { RowMenuHooks } from './BudgetRowMenu';
 import { EmptyCategories } from './EmptyCategories';
 import { GroupTwist, type GroupFolding } from './GroupTwist';
 import { PILL } from './ListLayout';
@@ -25,6 +26,7 @@ interface Shared {
   onSelect: (id: string) => void;
   collapsed: Set<string>;
   onToggle: (id: string) => void;
+  rowMenu: RowMenuHooks;
 }
 
 const BLANK = ' ';
@@ -52,20 +54,22 @@ function Cells({ c, view, runway, planMonth, rowsById }: Pick<Shared, 'view' | '
 }
 
 function Row({ c, child, ...shared }: Shared & { c: BudgetCategory; child?: boolean }) {
-  const { selectedId, onSelect, collapsed, onToggle } = shared;
+  const { selectedId, onSelect, collapsed, onToggle, rowMenu } = shared;
+  const menu = rowMenu.props(c);
   const open = !collapsed.has(c.id);
   const f = c.figures;
   return (
     <>
       <tr className={'row' + (child ? ' child' : '') + (selectedId === c.id ? ' sel' : '')} tabIndex={0} aria-selected={selectedId === c.id}
+        data-cat={menu['data-cat']} onContextMenu={menu.onContextMenu}
         onClick={() => onSelect(c.id)}
-        onKeyDown={(e) => { if (e.key === 'Enter' && e.target === e.currentTarget) onSelect(c.id); }}>
+        onKeyDown={(e) => { if (e.key === 'Enter' && e.target === e.currentTarget) onSelect(c.id); else menu.onKeyDown(e); }}>
         <td className="name">
           {c.items.length > 0 && (
             <button type="button" className="twist" aria-expanded={open} aria-label={open ? `Hide line items of ${c.name}` : `Show line items of ${c.name}`}
               onClick={(e) => { e.stopPropagation(); onToggle(c.id); }}>{open ? '▾' : '▸'}</button>
           )}
-          {c.name}
+          {rowMenu.name(c)}
         </td>
         <td className="num"><span className={'pill ' + PILL[f.status]}>{formatMoney(f.availableCents, true)}</span></td>
         <Cells c={c} {...shared} />
@@ -82,9 +86,9 @@ const swatch = (style: CSSProperties) => <i style={style} />;
  * cell is what falls due then and whether the category's money already covers it; in Plan every column is the
  * server's averaged figure. Nothing here works out a date or a figure. `data.groups` has hidden categories taken out.
  */
-export function RunwayLayout({ data, empty, view, today, selectedId, onSelect, collapsed, onToggle, shutGroups, onToggleGroup }: GroupFolding & {
+export function RunwayLayout({ data, empty, view, today, selectedId, onSelect, collapsed, onToggle, shutGroups, onToggleGroup, rowMenu }: GroupFolding & {
   data: BudgetMonth; empty: EmptyReason | null; view: BudgetView; today: Date; selectedId: string | null; onSelect: (id: string) => void;
-  collapsed: Set<string>; onToggle: (id: string) => void;
+  collapsed: Set<string>; onToggle: (id: string) => void; rowMenu: RowMenuHooks;
 }) {
   const runwayQuery = useRunway(data.budgetId, data.month, data.scale);
   // A year's runway has a column a month, so Plan asks for the month figures; other scales match their columns.
@@ -106,7 +110,7 @@ export function RunwayLayout({ data, empty, view, today, selectedId, onSelect, c
   const edge = periodHolding(periods, runway.fundedUntil);
   const planMonth = now ? undefined : plan.data;
   const shared: Shared = {
-    view, runway, planMonth, rowsById: new Map(runway.rows.map((r) => [r.categoryId, r])), selectedId, onSelect, collapsed, onToggle,
+    view, runway, planMonth, rowsById: new Map(runway.rows.map((r) => [r.categoryId, r])), selectedId, onSelect, collapsed, onToggle, rowMenu,
   };
   const groups = data.groups.filter((g) => g.categories.length > 0);
   // While another month or scale loads, the old columns stay on screen: dim them and say so, so week columns are never read as month columns.
@@ -141,7 +145,7 @@ export function RunwayLayout({ data, empty, view, today, selectedId, onSelect, c
           ))}
         </tbody>
       </table>
-      {empty && <EmptyCategories budgetId={data.budgetId} reason={empty} />}
+      {empty && <EmptyCategories reason={empty} />}
       <div className="legend">
         {now ? (
           <>

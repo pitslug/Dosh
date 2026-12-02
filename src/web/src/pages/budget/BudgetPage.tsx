@@ -25,9 +25,10 @@ import { useAllocate } from './useAllocate';
 import { MoveBox } from './MoveBox';
 import { useMove } from './useMove';
 import { useBudgetView } from './useBudgetView';
+import { useBudgetRowMenu } from './BudgetRowMenu';
 import { useCollapsedGroups } from './useCollapsedGroups';
 
-/** The window open over the page. Categories are edited in Budget settings, not here. */
+/** The window open over the page. Categories are edited in the Categories window; the row menu offers Rename and Hide. */
 type Open = { kind: 'need'; categoryId: string } | null;
 
 export function BudgetPage() {
@@ -62,11 +63,14 @@ export function BudgetPage() {
   }, [data]);
   const allocate = useAllocate(target, mayAllocate);
   const mover = useMove(target, mayAllocate);
+  // The row menu (owner, 2 December 2026) acts on the shown categories of the budget on screen.
+  const shownData = useMemo(() => (data ? { ...data, groups: visibleGroups(data.groups) } : undefined), [data]);
+  const rowMenu = useBudgetRowMenu({ data: shownData, mayAllocate, mover, onSelect: setSelected, onNeed: (id) => setOpen({ kind: 'need', categoryId: id }), layout });
   // Undo and redo for this budget's allocations (SPEC 4.14), on the budget whose figures are shown.
   const undo = useUndoControls(data ? budgetUndoPage(data.budgetId) : null, allocate.editing || mover.open ? UNDO_TEXT.amountOpen : null);
   // Why nothing shows, if nothing does: from every group and category, hidden ones included.
   const empty = useMemo(() => (data ? emptyReason(data.groups) : null), [data]);
-  const shown = useMemo(() => (data ? { ...data, groups: visibleGroups(data.groups) } : undefined), [data]);
+  const shown = shownData;
   const ctx: TextContext | null = useMemo(() => data ? {
     month: data.month, weeksInMonth: data.weeksInMonth, weekCountWeekday: data.weekCountWeekday,
     scheduled: new Map(scheduledItems.map((s) => [s.id, s])), accounts,
@@ -89,15 +93,15 @@ export function BudgetPage() {
       <div className="inner">
         {layout === 'list' && (
           <ListLayout data={shown} empty={empty} view={view} ctx={ctx} selectedId={selectedId} onSelect={setSelected}
-            collapsed={collapsed} onToggle={toggle} allocate={allocate} mover={mover} shutGroups={shutGroups} onToggleGroup={onToggleGroup} />
+            collapsed={collapsed} onToggle={toggle} allocate={allocate} mover={mover} shutGroups={shutGroups} onToggleGroup={onToggleGroup} rowMenu={rowMenu.hooks} />
         )}
         {layout === 'runway' && (
           <RunwayLayout data={shown} empty={empty} view={view} today={today()} selectedId={selectedId} onSelect={setSelected} collapsed={collapsed} onToggle={toggle}
-            shutGroups={shutGroups} onToggleGroup={onToggleGroup} />
+            shutGroups={shutGroups} onToggleGroup={onToggleGroup} rowMenu={rowMenu.hooks} />
         )}
         {layout === 'board' && (
           <BoardLayout data={shown} empty={empty} view={view} ctx={ctx} selectedId={selectedId} onSelect={setSelected}
-            shutGroups={shutGroups} onToggleGroup={onToggleGroup} />
+            shutGroups={shutGroups} onToggleGroup={onToggleGroup} rowMenu={rowMenu.hooks} />
         )}
         {selectedCat && (
           <ExplainPanel category={selectedCat} data={shown} view={view} ctx={ctx} allocate={allocate} mover={mover}
@@ -105,6 +109,7 @@ export function BudgetPage() {
         )}
       </div>
       <MoveBox data={shown} mover={mover} />
+      {rowMenu.menu}
       {needCategory && <NeedDialog budgetId={shown.budgetId} category={needCategory} onClose={() => setOpen(null)} />}
     </div>
   );

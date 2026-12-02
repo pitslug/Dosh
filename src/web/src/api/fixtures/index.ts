@@ -866,6 +866,72 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
         isHidden: hidden.has(id), priority: priorityOf(id), need: leaf ? needOf(leaf) : null,
       };
     };
+    const blankLeaf = (id: string, name: string): SeedLeaf => ({ id, name, kind: 'normal', need: null, monthNeed: 0, allocated: 0, spent: 0, available: 0, cover: 0 });
+    /** The server's one rule for names (owner, 2 December 2026): one category or line item per name, case ignored; groups not counted. */
+    const refuseUsedName = (name: string, selfId?: string) => {
+      const want = name.trim().toLowerCase();
+      for (const g of groups) for (const c of g.categories) {
+        for (const k of [{ id: c.id, name: c.name }, ...(c.items ?? [])]) {
+          if (k.id === selfId || k.name.toLowerCase() !== want) continue;
+          const where = k.id === c.id ? g.name : `${g.name}: ${c.name}`;
+          throw new ApiError(409, `There is already a category called ${k.name} (in ${where}). Names are used once.${hidden.has(k.id) ? ' It is hidden.' : ''}`);
+        }
+      }
+    };
+    /** As CategoryRules.RequireCanHoldItemsAsync: a normal, top-level category with no money and no need of its own. */
+    const requireCanHoldItems = (p: { g: SeedGroup; c: SeedCategory; parent?: SeedCategory }) => {
+      const name = p.c.name, leaf = p.c.leaf;
+      if (p.parent) throw new ApiError(400, `${name} is already a line item. Categories nest one level only.`);
+      if (!leaf) return;
+      if (leaf.kind !== 'normal') throw new ApiError(409, `${name} is a payment category, so it cannot hold line items.`);
+      const used = txns.some((t) => t.categoryId === leaf.id || t.splits.some((x) => x.categoryId === leaf.id));
+      if (used || leaf.allocated || leaf.spent || leaf.available) throw new ApiError(409, `${name} already has transactions or allocations, so it cannot hold line items.`);
+      if (leaf.need && leaf.need.kind !== 'bill') throw new ApiError(409, `${name} has a Needed amount. Remove it before adding line items.`);
+      if (leaf.need || scheduled.some((x) => x.kind === 'bill' && x.categoryId === leaf.id)) {
+        throw new ApiError(409, `${name} has a need by a date. Move it to another category before adding line items.`);
+      }
+    };
+    /** Puts a line item under a top-level category, which stops being a leaf if it was one. */
+    const takeItem = (parent: SeedCategory, item: SeedLeaf) => {
+      if (parent.leaf) { delete parent.leaf; parent.items = []; }
+      parent.items = [...(parent.items ?? []), item];
+    };
+    /**
+     * As CategoryService.MoveAsync: checks a move of `f` to the group and parent in `body`, in the server's order and
+     * words, and returns the change to make. A category left with no line items is a category that takes money again.
+     */
+    const planMove = (f: { g: SeedGroup; c: SeedCategory; parent?: SeedCategory }, body: { groupId?: string; parentId?: string | null }) => {
+      const id = f.c.id;
+      const parentId = 'parentId' in body ? body.parentId ?? null : f.parent?.id ?? null;
+      if ('groupId' in body && !body.groupId) throw new ApiError(400, 'groupId cannot be empty.');
+      let groupId = body.groupId ?? f.g.id;
+      let target: SeedCategory | null = null;
+      if (parentId) {
+        if (parentId === id) throw new ApiError(400, 'A category cannot hold itself.');
+        if (f.c.leaf && f.c.leaf.kind !== 'normal') throw new ApiError(409, `${f.c.name} is a payment category, so it cannot be a line item.`);
+        if (f.c.items?.length) throw new ApiError(409, `${f.c.name} holds line items of its own, so it cannot become a line item.`);
+        const p = findCat(parentId);
+        if (!p) throw new ApiError(400, `There is no category with id ${parentId}.`);
+        if (parentId !== f.parent?.id) requireCanHoldItems(p);
+        if ('groupId' in body && groupId !== p.g.id) throw new ApiError(400, 'A line item must be in the same group as the category that holds it.');
+        groupId = p.g.id;
+        target = p.c;
+      }
+      const g = groups.find((x) => x.id === groupId);
+      if (!g) throw new ApiError(400, `There is no category group with id ${groupId}.`);
+      return () => {
+        // Out of where it is now.
+        if (f.parent) {
+          f.parent.items = (f.parent.items ?? []).filter((x) => x.id !== id);
+          if (!f.parent.items.length) { delete f.parent.items; f.parent.leaf = blankLeaf(f.parent.id, f.parent.name); }
+        } else f.g.categories = f.g.categories.filter((x) => x.id !== id);
+        // Into its new place.
+        const leaf = f.c.leaf;
+        if (target && leaf) takeItem(target, leaf);
+        else if (f.parent && leaf) g.categories.push({ id, name: f.c.name, leaf });
+        else g.categories.push(f.c);
+      };
+    };
     const move = <T>(list: T[], from: number, to: number) => { const [x] = list.splice(from, 1); if (x !== undefined) list.splice(Math.max(0, Math.min(list.length, to)), 0, x); };
 
     const reconcileNow = (accountId: string) => {
@@ -1117,29 +1183,27 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
       }),
       createCategory: (body) => requireSignIn(() => {
         const g = groups.find((x) => x.id === body.groupId);
-        if (!g) throw new ApiError(400, 'There is no such group.');
+        if (!g) throw new ApiError(400, `There is no category group with id ${body.groupId}.`);
         if (!body.name.trim()) throw new ApiError(400, 'A name is required.');
-        const leaf: SeedLeaf = { id: newId('cat'), name: body.name.trim(), kind: 'normal', need: null, monthNeed: 0, allocated: 0, spent: 0, available: 0, cover: 0 };
+        refuseUsedName(body.name);
+        const leaf = blankLeaf(newId('cat'), body.name.trim());
         if (body.parentId) {
-          const parent = g.categories.find((c) => c.id === body.parentId);
-          if (!parent) throw new ApiError(400, 'There is no such category in that group.');
-          if (parent.leaf) {
-            if (parent.leaf.kind !== 'normal') throw new ApiError(409, `${parent.name} is a payment category, so it cannot hold line items.`);
-            if (parent.leaf.allocated || parent.leaf.need || txns.some((t) => t.categoryId === parent.id)) {
-              throw new ApiError(409, `${parent.name} has transactions, allocations or a need, so it cannot take line items.`);
-            }
-            delete parent.leaf;
-            parent.items = [];
-          }
-          parent.items = [...(parent.items ?? []), leaf];
+          const found = findCat(body.parentId);
+          if (!found) throw new ApiError(400, `There is no category with id ${body.parentId}.`);
+          requireCanHoldItems(found);
+          if (found.g !== g) throw new ApiError(400, 'A line item must be in the same group as the category that holds it.');
+          takeItem(found.c, leaf);
         } else g.categories.push({ id: leaf.id, name: leaf.name, leaf });
         return summary(leaf.id);
       }),
       updateCategory: (id, body) => requireSignIn(() => {
         const f = findCat(id);
         if (!f) throw new ApiError(404, 'There is no such category.');
+        // A move is judged before anything changes, so a refused one changes nothing (the server saves once).
+        const moving = 'groupId' in body || 'parentId' in body ? planMove(f, body) : null;
         if (body.name !== undefined) {
           if (!body.name.trim()) throw new ApiError(400, 'A name is required.');
+          refuseUsedName(body.name, id);
           f.c.name = body.name.trim();
           if (f.c.leaf) f.c.leaf.name = f.c.name;
           if (f.parent) { const it = f.parent.items?.find((x) => x.id === id); if (it) it.name = f.c.name; }
@@ -1154,6 +1218,7 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
           if (f.parent?.items) move(f.parent.items, f.parent.items.findIndex((x) => x.id === id), body.sortOrder);
           else move(f.g.categories, f.g.categories.findIndex((x) => x.id === id), body.sortOrder);
         }
+        if (moving) moving();
         return summary(id);
       }),
       deleteCategory: (id) => requireSignIn(() => {

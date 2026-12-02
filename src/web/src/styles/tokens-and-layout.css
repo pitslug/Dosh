@@ -732,3 +732,72 @@ details.igroup ul { margin: 0; padding: 8px 12px 10px 30px; display: grid; gap: 
 .ctx [data-ctx="delete"]:not([aria-disabled]) > span:first-child { color: var(--over); }
 .ctx .ctxkey { color: var(--muted); font-size: 12px; }
 .ctx .ctxsep { margin: 4px 0; border-top: 1px solid var(--line); }
+
+/* Category, Income and Payees windows (owner, 2 December 2026). Each opens from the budget menu over whatever page is
+   open: about 90% of the main window's height and half its width, never narrower than 720 px (.wide: 70%). It closes only
+   by Done, the X or Escape; a click on the dimmed page behind does nothing. Everything inside saves as it is changed,
+   so there is no Save button. The header and footer stay put and the body scrolls. */
+.winveil { position: fixed; inset: 0; z-index: 50; background: rgba(20, 38, 45, .38); display: grid; place-items: center; padding: 16px; }
+.win { width: min(max(720px, 50vw), 100%); height: min(90vh, 100%); background: var(--surface); border-radius: 14px; box-shadow: 0 20px 60px rgba(20, 38, 45, .3); display: grid; grid-template-rows: auto minmax(0, 1fr) auto; overflow: hidden; }
+.win.wide { width: min(max(720px, 70vw), 100%); }
+.winhead { display: flex; align-items: flex-start; gap: 12px; padding: 16px 14px 12px 22px; border-bottom: 1px solid var(--line); }
+.winhead > div { flex: 1; min-width: 0; }
+.winhead h2 { font-size: 22px; letter-spacing: -0.02em; }
+.winhead h2:focus { outline: none; }
+.winhead p { margin: 2px 0 0; color: var(--muted); font-size: 13.5px; overflow-wrap: anywhere; }
+.winx { flex: none; width: 34px; height: 34px; padding: 0; display: grid; place-items: center; border: 1px solid transparent; border-radius: 8px; background: none; color: var(--muted); }
+.winx:hover { background: var(--paper); border-color: var(--line); color: var(--ink); }
+.winbody { overflow: auto; padding: 16px 22px 22px; display: grid; gap: 12px; align-content: start; min-width: 0; }
+.winbody > .note { max-width: 64ch; }
+.winfoot { display: flex; align-items: center; gap: 12px; padding: 12px 22px; border-top: 1px solid var(--line); }
+.winfoot .note { flex: 1; min-width: 0; }
+/* The budget menu opens the three windows with buttons drawn as its links. */
+.budgetmenu button.bmwin { display: block; width: 100%; padding: 7px 10px; border: 0; border-radius: 6px; background: none; color: inherit; text-align: left; font-size: 14.5px; overflow-wrap: anywhere; }
+.budgetmenu button.bmwin:hover { background: var(--paper); }
+/* Categories: a refusal sits under the row or box it is about, and the box keeps what was typed. A row reached from the
+   budget page's Edit categories is marked until the next change. */
+.win .mrow > .err, .win .addline > .err { flex-basis: 100%; }
+.win .mrow.child > .err { margin-left: 0; }
+.win input[aria-invalid="true"] { border-color: var(--over); box-shadow: 0 0 0 1px var(--over); }
+.win .mrow.found { background: var(--now-bg); border-radius: 6px; box-shadow: -10px 0 0 var(--now-bg), 10px 0 0 var(--now-bg); }
+.win .mrow.found:focus { outline: none; }
+.win .mname input { width: 168px; max-width: 100%; }
+/* Move to: the register's list surface, opened under the row's Move to button. A filter box, then every group and, under
+   it, every category of it as "Group: Category". */
+.pop.list.moveto { width: 320px; max-height: 360px; }
+.moveto .pfind { flex: none; padding: 6px; border-bottom: 1px solid var(--line); }
+.moveto .pfind input { width: 100%; padding: 5px 8px; border: 1px solid var(--line); border-radius: 6px; background: #fff; font: inherit; }
+.moveto .opt.grp > span:first-child { font-weight: 600; }
+.moveto .opt .pwhat { flex: none; color: var(--muted); font-size: 12px; }
+.moveto .opt[aria-disabled="true"] { color: var(--muted); cursor: default; }
+.moveto .opt[aria-disabled="true"]:hover { background: none; }
+/* Payees: the list with its search on the left, the chosen payee on the right, each scrolling on its own. */
+.winbody.split { padding: 0; gap: 0; overflow: hidden; align-content: stretch; grid-template-columns: minmax(240px, 2fr) minmax(0, 3fr); }
+.pyside { display: grid; grid-template-rows: auto minmax(0, 1fr); min-height: 0; border-right: 1px solid var(--line); }
+.pyside .pyfilter { max-width: none; padding: 14px 16px 10px; border-bottom: 1px solid var(--line); }
+.pylist { list-style: none; margin: 0; padding: 0; overflow: auto; }
+.pylist button { display: block; width: 100%; padding: 8px 16px; border: 0; border-bottom: 1px solid var(--line); background: none; color: inherit; text-align: left; }
+.pylist button:hover { background: #f6f9f8; }
+.pylist button[aria-current="true"] { background: var(--mode-bg); box-shadow: inset 4px 0 0 var(--mode); }
+.pylist b { display: block; font-weight: 600; overflow-wrap: anywhere; }
+.pylist small { display: block; overflow-wrap: anywhere; }
+.pydetail { overflow: auto; min-height: 0; padding: 16px 22px 22px; display: grid; gap: 0; align-content: start; }
+.pydetail .ptitle h3 { font-size: 20px; overflow-wrap: anywhere; }
+.pydetail .ptitle h3:focus { outline: none; }
+.pydetail .prow { grid-template-columns: minmax(0, 1fr); gap: 6px; }
+.pydetail .prow > .lbl { padding-top: 0; font-weight: 600; color: var(--ink); }
+.pydetail .warnbox .btnrow { margin-top: 2px; }
+/* Income: a pay being edited opens under its row; each field saves when it is changed or left. */
+.win .mlist li.editing { border-bottom: 0; }
+.win .payedit { display: grid; gap: 12px; padding: 4px 0 14px; border-bottom: 1px solid var(--line); }
+.win .payedit .field.sm small[role="alert"] { color: var(--over); }
+
+/* The budget page's row menu (owner, 2 December 2026) is the register's .ctx. Rename puts a small box in place of the
+   name: Enter or leaving it saves, Escape puts the name back. A refusal shows under it and the box stays. Neither widens
+   the column: the box takes a percentage width and the refusal no width of its own (width 0, at least the cell's). */
+.rowrename { width: 100%; max-width: 260px; padding: 2px 6px; border: 1px solid var(--mode); border-radius: 6px; background: #fff; font: inherit; font-weight: 500; }
+.name .twist + .rowrename { width: calc(100% - 26px); }
+.rowrename:focus-visible { outline: 2px solid var(--mode); outline-offset: 1px; }
+.rowrename[aria-invalid="true"] { border-color: var(--over); box-shadow: 0 0 0 1px var(--over); }
+.rowrename[aria-invalid="true"]:focus-visible { outline-color: var(--over); }
+.name .renameerr, .tile .renameerr { display: block; width: 0; min-width: 100%; margin-top: 2px; color: var(--over); font-size: 12.5px; white-space: normal; }
