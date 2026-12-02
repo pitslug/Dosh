@@ -113,6 +113,9 @@ public sealed class BudgetComputation
         }
         var stripEnd = YearMonth.From(snapshot.Today.AddDays(ComingUpDays));
         var to = Latest(Latest(month, current), stripEnd);
+        // The monthly buffer's release cap reads every month from the viewed one to the last with data. The calculator
+        // always works over all data months, so returning more of them changes no figure.
+        if (snapshot.Buffer is { InEffect: true } && LastMonth(snapshot) is { } last) to = Latest(to, last);
         return (from, to);
     }
 
@@ -164,6 +167,28 @@ public sealed class BudgetComputation
     /// </summary>
     public Money StripCovering(Guid categoryId, BillNeed bill, DateOnly date) =>
         bill.CoveringMoney(History(categoryId), CurrentRow(categoryId).Available, date);
+
+    /// <summary>
+    /// The lowest Available the category has from the viewed month through the end of the run (which reaches the last
+    /// month with data while a buffer is in effect); after the last data month nothing changes, so no later month is lower.
+    /// </summary>
+    public Money LowestAvailableFromMonth(Guid categoryId)
+    {
+        var lowest = Row(categoryId).Available;
+        foreach (var m in _result.Months.Where(m => m.Month > Month))
+            if ((m.Categories.FirstOrDefault(r => r.CategoryId == categoryId)?.Available ?? Money.Zero) is var available && available < lowest)
+                lowest = available;
+        return lowest;
+    }
+
+    /// <summary>The month of the latest transaction or allocation, or null for an empty budget.</summary>
+    private static YearMonth? LastMonth(BudgetSnapshot snapshot)
+    {
+        YearMonth? last = null;
+        foreach (var month in snapshot.Transactions.Select(t => YearMonth.From(t.Date)).Concat(snapshot.Allocations.Select(a => YearMonth.FromKey(a.Month))))
+            if (last is not { } known || month > known) last = month;
+        return last;
+    }
 
     /// <summary>The month of the earliest transaction or allocation, or null for an empty budget.</summary>
     private static YearMonth? FirstMonth(BudgetSnapshot snapshot)

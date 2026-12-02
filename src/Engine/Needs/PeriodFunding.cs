@@ -26,7 +26,7 @@ public static class PeriodFunding
     public static IReadOnlyList<PeriodPart> Through(Need need, NeedHistory history, YearMonth firstMonth, DateOnly through, DayOfWeek nominatedWeekday) =>
         Run(need, history, firstMonth, through, nominatedWeekday, (month, span, h) =>
         {
-            var needed = need.NeededForMonth(month, nominatedWeekday, h);
+            var needed = need.AllocationTarget(month, nominatedWeekday, h);
             var share = ScaleMaths.MonthShareInPeriod(needed, month, span, nominatedWeekday);
             // Only a need by a date is covered in full in the period holding its date; every other kind spreads, so money
             // carried in is spread over the weeks too (owner, 2 December 2026).
@@ -60,7 +60,11 @@ public static class PeriodFunding
         for (var month = firstMonth; month <= last; month = month.Next)
         {
             var span = new DatePeriod(month.First, through < month.Last ? through : month.Last);
-            var add = (target(month, span, history) - history.AllocatedIn(month)).ClampToZero();
+            // A month whose allocation target is below zero (the monthly buffer in a long month) takes no funding, to
+            // Needed or to Plan: only the owner's own typing raises that allocation.
+            var add = need.AllocationTarget(month, nominatedWeekday, history).IsNegative
+                ? Money.Zero
+                : (target(month, span, history) - history.AllocatedIn(month)).ClampToZero();
             parts.Add(new PeriodPart(month, add));
             // The next month reads the history as it will stand after this add (its carry follows the Available).
             if (!add.IsZero && month < last) history = history.WithAllocationAdded(month, add);

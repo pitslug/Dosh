@@ -71,7 +71,40 @@ public sealed class BudgetSnapshot
         }
         foreach (var (categoryId, bill) in BillByCategory)
             needs.TryAdd(categoryId, new BillNeed(Money.FromCents(bill.AmountCents), ScheduleMapping.ToEngine(bill), bill.StartDate, Today, bill.Mode));
+
+        // The monthly buffer's need, synthesised only while it is in effect (docs/SPEC.md 2.2). In effect means it has no
+        // stored need, so nothing above is replaced.
+        _bufferCounted = [];
+        if (Buffer is { InEffect: true } buffer)
+        {
+            _bufferCounted = MonthlyBufferRule.Counted(this, needs, buffer.Category.Id);
+            needs[buffer.Category.Id] = new BufferNeed(_bufferCounted.Select(x => x.Need));
+        }
         return needs;
+    }
+
+    private BufferState? _buffer;
+    private bool _bufferJudged;
+    private List<(Guid CategoryId, Engine.Needs.Need Need)>? _bufferCounted;
+
+    /// <summary>The nominated monthly buffer and whether it is in effect (<see cref="MonthlyBufferRule.Judge"/>), or null when none is nominated.</summary>
+    public BufferState? Buffer
+    {
+        get
+        {
+            if (!_bufferJudged) (_buffer, _bufferJudged) = (MonthlyBufferRule.Judge(this), true);
+            return _buffer;
+        }
+    }
+
+    /// <summary>The needs the buffer counts, in budget order, with their categories; empty when it is not in effect.</summary>
+    public IReadOnlyList<(Guid CategoryId, Engine.Needs.Need Need)> BufferCounted
+    {
+        get
+        {
+            _ = Needs;
+            return _bufferCounted!;
+        }
     }
 
     /// <summary>

@@ -168,3 +168,15 @@ Open items found during the build that were not fixed in the slice that found th
 - **The year example in `docs/SPEC.md` 2.3** should say its figure is Available at each month's end.
 - **Fund to Plan on a monthly top-up need behaves as set aside**: it adds the amount every month whatever was carried in. Averaging only means something for weekly and fortnightly needs; consider offering the Plan box only for those.
 - **The web fixtures still work the Week figure out the old way** (`stillToAssign` in `src/web/src/api/fixtures/index.ts`, and its test). Fix with the screen side of the funding boxes. `ScaleMaths.StillToAssignInPeriod` is then dead outside engine tests.
+
+## Left after the monthly buffer (server side)
+
+- **A bonus allocated to the buffer in a long month is offered for release again.** Accepted for now (owner, 2 December 2026); the release reads allocation less the month's figure and keeps no record of what was released.
+- **"Takes no funding" lives in two places**: the sign guard in `PeriodFunding.Run` and `BufferNeed.Underfunded`. One predicate on `Need` that both read would be the deeper form.
+- **A month whose buffer figure is exactly zero** (no weekly or fortnightly needs) treats a hand allocation below zero as Underfunded, like any need whose Needed is zero.
+- **`docs/SPEC.md` 2.2 says Fund to Plan adds nothing to the buffer**; in a short month with a hand allocation below zero `planAddCents` is what was taken out. Reword.
+- **No database backstop for one buffer per budget.** The serialisable transaction and the rule's `several` answer cover it; a partial unique index would make it unreachable.
+- **The nomination race test is Postgres-only** and has never run; watch it in CI, and prove it once there by removing the guard.
+- **A year with 53 of the nominated weekday draws a week more than it puts in** (2027 for Friday). The outlook shows it; nothing tops the buffer up for it.
+- **The `RunRange` summary comment in `BudgetComputation.cs`** does not mention the buffer's longer run.
+
