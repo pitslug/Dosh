@@ -1,6 +1,8 @@
+using System.Data.Common;
 using System.Net;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using Budgeting.Api.Tests.Budgets;
 using Budgeting.Api.Tests.Ingest;
 
@@ -235,6 +237,11 @@ public class AllAccountsTests(TestHost host) : IClassFixture<TestHost>
     [InlineData("?to=3000-01-01")]
     [InlineData("?from=2026-11-10&to=2026-11-09")]
     [InlineData("?category=None")]
+    [InlineData("?category=Income")]
+    [InlineData("?category=unallocated")]
+    [InlineData("?transfers=Hide")]
+    [InlineData("?transfers=true")]
+    [InlineData("?transfers=0")]
     [InlineData("?category=0")]
     [InlineData("?accountId=not-an-id")]
     [InlineData("?payeeId=1")]
@@ -316,5 +323,211 @@ public class AllAccountsTests(TestHost host) : IClassFixture<TestHost>
         await api.Ok(api.Post($"/api/undo-steps/{step}/undo", null));
         Assert.Empty(Ids(await List(api, $"?category={kids}")));
         Assert.Equal([onCard, onCash], Ids(await List(api, $"?category={household}")));
+    }
+
+    [Fact]
+    public async Task The_word_income_matches_income_rows_only()
+    {
+        var api = await NewBudget();
+        var cash = await api.CreateAccount("Income Cash");
+        var pay = (await api.CreateTransaction(new { accountId = cash, date = "2026-11-05", amountCents = 300000, payeeName = "Employer Co", isIncome = true })).Id();
+        await Add(api, cash, "2026-11-06", -2000, await api.Spending(), "Corner Shop");
+
+        var list = await List(api, "?category=income");
+
+        Assert.Equal([pay], Ids(list));
+        Assert.Equal((0L, 300000L), (list.Cents("outCents"), list.Cents("inCents")));
+    }
+
+    [Fact]
+    public async Task A_transfer_whose_cash_leg_is_on_a_closed_account_is_found_by_its_open_leg()
+    {
+        var api = await NewBudget();
+        var food = await api.NewCategory("Closed Leg Food");
+        var cash = await api.CreateAccount("Closing Cash");
+        var loan = await api.CreateAccount("Kept Loan", group: "loan", openingCents: -500000, loan: Loan);
+        await api.CreateTransaction(new { accountId = cash, date = "2026-11-03", amountCents = 30000, payeeName = "Top Up", isIncome = true });
+        var cashLeg = (await api.CreateTransaction(new { accountId = cash, date = "2026-11-04", amountCents = -30000, transferAccountId = loan, categoryId = food })).Id();
+        var loanLeg = (await api.Transactions(loan)).EnumerateArray().Single(t => t.GetProperty("transferAccountId").ValueKind != JsonValueKind.Null).Id();
+
+        // Both legs open: the cash leg alone carries the category.
+        Assert.Equal([cashLeg], Ids(await List(api, $"?category={food}")));
+
+        await api.Ok(api.Post($"/api/accounts/{cash}/close", null));
+
+        // The cash leg's account is closed: the loan leg shows the category, so it is the one found.
+        var list = await List(api, $"?category={food}");
+        Assert.Equal([loanLeg], Ids(list));
+        Assert.Equal(1, list.GetProperty("totalCount").GetInt32());
+    }
+
+    [Fact]
+    public async Task The_to_date_includes_its_own_day()
+    {
+        var api = await NewBudget();
+        var cash = await api.CreateAccount("Edge Cash");
+        var spending = await api.Spending();
+        await Add(api, cash, "2026-11-04", -100, spending, "Edge Shop");
+        var onTheDay = await Add(api, cash, "2026-11-05", -200, spending, "Edge Shop");
+        await Add(api, cash, "2026-11-06", -300, spending, "Edge Shop");
+
+        Assert.Equal([onTheDay], Ids(await List(api, "?from=2026-11-05&to=2026-11-05")));
+    }
+
+    [Fact]
+    public async Task A_split_with_lines_of_both_signs_adds_only_its_lines_in_the_category_each_to_its_own_side()
+    {
+        var api = await NewBudget();
+        var shop = await api.NewCategory("Mixed Shop");
+        var refund = await api.NewCategory("Mixed Refund");
+        var cash = await api.CreateAccount("Mixed Cash");
+        var split = (await api.CreateTransaction(new
+        {
+            accountId = cash, date = "2026-11-07", amountCents = -1000, payeeName = "Mixed Store",
+            splits = new[] { new { categoryId = shop, amountCents = -1500 }, new { categoryId = refund, amountCents = 500 } },
+        })).Id();
+
+        var shopped = await List(api, $"?category={shop}");
+        Assert.Equal([split], Ids(shopped));
+        Assert.Equal((1500L, 0L), (shopped.Cents("outCents"), shopped.Cents("inCents")));
+        var refunded = await List(api, $"?category={refund}");
+        Assert.Equal((0L, 500L), (refunded.Cents("outCents"), refunded.Cents("inCents")));
+        var unfiltered = await List(api);
+        Assert.Equal((1000L, 0L), (unfiltered.Cents("outCents"), unfiltered.Cents("inCents")));
+    }
+
+    [Fact]
+    public async Task Search_reads_split_lines_full_names_with_a_parent_and_a_transfers_other_account()
+    {
+        var api = await NewBudget();
+        var group = await api.CreateGroup("Kids");
+        var sport = await api.CreateCategory(group, "Sport");
+        var lessons = await api.CreateCategory(group, "Lessons", parentId: sport);
+        var house = await api.NewCategory("Home bits");
+        var cash = await api.CreateAccount("Plain Cash");
+        var savings = await api.CreateAccount("Rainy Day Pot");
+        var split = (await api.CreateTransaction(new
+        {
+            accountId = cash, date = "2026-11-07", amountCents = -5000, payeeName = "Big Store",
+            splits = new[] { new { categoryId = lessons, amountCents = -1500 }, new { categoryId = house, amountCents = -3500 } },
+        })).Id();
+        var plain = await Add(api, cash, "2026-11-08", -2000, lessons, "Pool");
+        var toSavings = (await api.CreateTransaction(new { accountId = cash, date = "2026-11-09", amountCents = -4000, transferAccountId = savings })).Id();
+
+        Assert.Equal([plain, split], Ids(await List(api, "?search=kids: sport: lessons")));
+        Assert.Equal([toSavings], Ids(await List(api, $"?search=rainy day&accountId={cash}")));
+    }
+
+    [Fact]
+    public async Task The_default_page_is_100_rows_500_may_be_asked_for_and_the_last_page_has_no_next()
+    {
+        var api = await NewBudget();
+        var cash = await api.CreateAccount("Many Cash");
+        await api.Ingest(cash, Enumerable.Range(1, 101).Select(n => (object)new { importId = $"many-{n}", date = "2026-11-10", amountCents = -n, payeeName = "Many Shop" }).ToArray());
+
+        var first = await List(api);
+        Assert.Equal(100, Ids(first).Count);
+        Assert.Equal(100, first.GetProperty("nextOffset").GetInt32());
+        Assert.Equal(101, first.GetProperty("totalCount").GetInt32());
+
+        var exact = await List(api, "?offset=100&limit=1");
+        Assert.Single(Ids(exact));
+        Assert.Equal(JsonValueKind.Null, exact.GetProperty("nextOffset").ValueKind);
+
+        var all = await List(api, "?limit=500");
+        Assert.Equal(101, Ids(all).Count);
+        Assert.Equal(JsonValueKind.Null, all.GetProperty("nextOffset").ValueKind);
+    }
+
+    /// <summary>
+    /// Today's behaviour, pinned: with no filter a transfer between two open accounts is in the totals on both sides, its
+    /// money out of one and into the other. The owner may change this.
+    /// </summary>
+    [Fact]
+    public async Task Unfiltered_totals_count_a_transfer_between_open_accounts_on_both_sides()
+    {
+        var api = await NewBudget();
+        var cash = await api.CreateAccount("Both Cash");
+        var savings = await api.CreateAccount("Both Savings");
+        await api.CreateTransaction(new { accountId = cash, date = "2026-11-09", amountCents = -4000, transferAccountId = savings });
+
+        var list = await List(api);
+
+        Assert.Equal(2, list.GetProperty("totalCount").GetInt32());
+        Assert.Equal((4000L, 4000L), (list.Cents("outCents"), list.Cents("inCents")));
+        Assert.Equal(2, Ids(await List(api, "?transfers=show")).Count);
+    }
+
+    [Fact]
+    public async Task Hiding_transfers_leaves_out_both_legs_and_their_amounts()
+    {
+        var api = await NewBudget();
+        var food = await api.NewCategory("Hide Food");
+        var cash = await api.CreateAccount("Hide Cash");
+        var savings = await api.CreateAccount("Hide Savings");
+        var loan = await api.CreateAccount("Hide Loan", group: "loan", openingCents: -500000, loan: Loan);
+        var shop = await Add(api, cash, "2026-11-08", -1200, food, "Hide Shop");
+        await api.CreateTransaction(new { accountId = cash, date = "2026-11-09", amountCents = -4000, transferAccountId = savings });
+        await api.CreateTransaction(new { accountId = cash, date = "2026-11-10", amountCents = -30000, transferAccountId = loan, categoryId = food });
+        var loanStart = (await api.Transactions(loan)).EnumerateArray().Single(t => t.GetProperty("isStartingBalance").GetBoolean()).Id();
+
+        var hidden = await List(api, "?transfers=hide");
+        Assert.Equal([shop, loanStart], Ids(hidden));
+        Assert.Equal(2, hidden.GetProperty("totalCount").GetInt32());
+        Assert.Equal((501200L, 0L), (hidden.Cents("outCents"), hidden.Cents("inCents")));
+
+        // With a category, the transfer's category match is left out too.
+        var food2 = await List(api, $"?category={food}&transfers=hide");
+        Assert.Equal([shop], Ids(food2));
+        Assert.Equal(1200, food2.Cents("outCents"));
+    }
+
+    [Theory]
+    [InlineData("?from=15/11/2026")]
+    [InlineData("?to=1899-12-31")]
+    [InlineData("?from=3000-01-01")]
+    public async Task The_register_reads_its_dates_as_All_accounts_does(string query)
+    {
+        var api = await NewBudget();
+        var cash = await api.CreateAccount("Register Dates Cash");
+        var register = await api.GetResponse($"/api/accounts/{cash}/transactions{query}");
+        var all = await api.GetResponse("/api/transactions" + query);
+
+        Assert.Equal("bad_query", await RefusalCode(register, HttpStatusCode.BadRequest));
+        var detail = (string?)JsonNode.Parse(await all.Content.ReadAsStringAsync())!["detail"];
+        Assert.Equal(detail, (string?)JsonNode.Parse(await register.Content.ReadAsStringAsync())!["detail"]);
+    }
+}
+
+/// <summary>The account register does not pay for All accounts: its reads and write answers never read category groups.</summary>
+public class RegisterReadsNoGroupsTests
+{
+    private sealed class GroupReads : DbCommandInterceptor
+    {
+        public int Count { get; set; }
+
+        public override ValueTask<InterceptionResult<DbDataReader>> ReaderExecutingAsync(DbCommand command, CommandEventData eventData,
+            InterceptionResult<DbDataReader> result, CancellationToken cancellationToken = default)
+        {
+            if (command.CommandText.Contains("CategoryGroups", StringComparison.Ordinal)) Count++;
+            return ValueTask.FromResult(result);
+        }
+    }
+
+    [Fact]
+    public async Task Reading_a_register_and_a_write_answer_reads_no_category_groups()
+    {
+        var reads = new GroupReads();
+        using var host = new TestHost();
+        host.Interceptors.Add(reads);
+        var api = new TestApi(host.CreateClient());
+        var cash = await api.CreateAccount("Cost Cash");
+        var id = (await api.CreateTransaction(new { accountId = cash, date = "2026-11-05", amountCents = -100, isIncome = true })).Id();
+
+        reads.Count = 0;
+        await api.Transactions(cash);
+        await api.Ok(api.Patch($"/api/transactions/{id}", new { memo = "changed" }));
+
+        Assert.Equal(0, reads.Count);
     }
 }
