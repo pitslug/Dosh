@@ -157,6 +157,27 @@ describe('the fixtures bulk filter form', () => {
     expect(after.transactions.filter((t) => t.accountId !== 'everyday').every((t) => t.categoryId !== 'groceries' || shown.transactions.every((s) => s.id !== t.id))).toBe(true);
   });
 
+  it('counts each kind of row it leaves alone on its own, a row already in the category among them', async () => {
+    const api = home();
+    const shown = await api.listAllTransactions({ accountId: 'everyday', limit: 5000 });
+    const kinds = { transfers: 0, splits: 0, starts: 0, unchanged: 0, changed: 0 };
+    for (const t of shown.transactions) {
+      if (t.transferAccountId) kinds.transfers++;
+      else if (t.isStartingBalance) kinds.starts++;
+      else if (t.splits.length) kinds.splits++;
+      else if (t.categoryId === 'groceries') kinds.unchanged++;
+      else kinds.changed++;
+    }
+    expect(kinds.unchanged).toBeGreaterThan(0);
+    const r = await api.bulkTransactions({ action: 'setCategory', categoryId: 'groceries', filter: { accountId: 'everyday' }, expectedCount: shown.totalCount });
+    expect(r.changed).toBe(kinds.changed);
+    expect(r.unchanged).toBe(kinds.unchanged);
+    expect(r.skippedTransfers).toBe(kinds.transfers);
+    expect(r.skippedSplits).toBe(kinds.splits);
+    expect(r.skippedStartingBalances).toBe(kinds.starts);
+    expect(r.skippedReconciled).toBe(0);
+  });
+
   it('refuses a count that changed, another action, both or neither, and a filter it cannot read, as the server does', async () => {
     const api = home();
     const shown = (await api.listAllTransactions({ accountId: 'everyday' })).totalCount;

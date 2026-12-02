@@ -541,7 +541,8 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
         throw new ApiError(409, `The list has changed since it was shown: ${n(matched.length)} transactions match now, not ${n(expectedCount)}. Check it again before changing them.`, null, 'bulk_count_changed');
       }
       return matched.map((t) => t.id);
-    };    const findTx = (id: string) => {
+    };
+    const findTx = (id: string) => {
       const t = txns.find((x) => x.id === id);
       if (!t) throw new ApiError(404, 'There is no such transaction.');
       return t;

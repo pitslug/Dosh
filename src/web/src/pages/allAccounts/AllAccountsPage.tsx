@@ -131,8 +131,10 @@ function AllAccounts({ budgetId, accounts }: { budgetId: string; accounts: Accou
   // server's count and how many rows were loaded). Only Change category acts on it, after asking once (`confirming`).
   const [everything, setEverything] = useState<{ filterKey: string; total: number; loaded: number } | null>(null);
   const [confirming, setConfirming] = useState<{ categoryId: string; label: string; count: number } | null>(null);
+  const changeMatchingRef = useRef<() => Promise<void>>(async () => {});
   const reg = useRegisterList({
     rows, inert, actions, undoPage, scrollRef, searchRef, heldMany: everything ? HELD_MANY : null,
+    asking: confirming ? { onYes: () => void changeMatchingRef.current(), onKeep: () => setConfirming(null) } : null,
     pageKey: (e, _t, targets, rowKey) => { if (e.key.toLowerCase() !== 'g' || !rowKey || e.repeat) return false; changeCategory(targets()); return true; },
     onEscape: () => setSearchText(''),
   });
@@ -176,6 +178,12 @@ function AllAccounts({ budgetId, accounts }: { budgetId: string; accounts: Accou
     const c = confirming;
     if (!c || !everything || inert || sending.current) return;
     setConfirming(null);
+    // Only for the read on screen: the filters, the server's count and the rows loaded it was chosen on, every row still
+    // ticked. Anything else asks again rather than send (the effect above also drops it, a render later).
+    if (everything.filterKey !== filterKey || everything.total !== total || c.count !== total || everything.loaded !== rows.length || !allPicked) {
+      setEverything(null);
+      return;
+    }
     sending.current = true;
     try {
       // The filters of the read on screen, and the count it showed: the server refuses if that count no longer holds.
@@ -185,6 +193,7 @@ function AllAccounts({ budgetId, accounts }: { budgetId: string; accounts: Accou
       sending.current = false;
     }
   }
+  changeMatchingRef.current = changeMatching;
   const matching = {
     total, offer: allPicked && total > rows.length && !inert, on: !!everything && allPicked,
     onSelectAll: () => { if (!inert) setEverything({ filterKey, total, loaded: rows.length }); },

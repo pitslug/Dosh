@@ -19,7 +19,7 @@ const isCategoryBox = (field: EntryFocus | null) => field === 'category' || (typ
  * All accounts): it is asked about any key the list leaves alone, whatever Shift or an open row, with `rowKey` saying
  * whether a row key may act now (no Shift, no row open), and returns true when it handled the key. `onEscape` clears what the page adds to Escape (its search).
  */
-export function useRegisterList<T extends TransactionBase>({ rows, inert = false, actions, undoPage, scrollRef, searchRef, pageKey, onEscape, onUndone, heldMany = null }: {
+export function useRegisterList<T extends TransactionBase>({ rows, inert = false, actions, undoPage, scrollRef, searchRef, pageKey, onEscape, onUndone, heldMany = null, asking = null }: {
   rows: T[];
   /**
    * The rows are borrowed from the last read while a new one loads (placeholder data): nothing may act on them (no tick,
@@ -35,6 +35,11 @@ export function useRegisterList<T extends TransactionBase>({ rows, inert = false
    * Delete) do nothing but say this: the selection stands for rows not loaded, which only Change category reaches.
    */
   heldMany?: string | null;
+  /**
+   * A question the page asks in the bar above the list (All accounts' change of everything matching): while set, it is
+   * treated exactly as Delete's question is, wherever the focus is: only Enter (yes), Escape (keep) and Tab act.
+   */
+  asking?: { onYes: () => void; onKeep: () => void } | null;
 }) {
   const [adding, setAdding] = useState(false);
   const [editing, setEditing] = useState<string | null>(null);
@@ -258,14 +263,21 @@ export function useRegisterList<T extends TransactionBase>({ rows, inert = false
   }, [currentAfterUndo, rowIds]);
 
   // Keyboard shortcuts from the mock-up. Keys typed into a box are left alone.
-  const latest = useRef({ order, cur, byId, pick, edit, targetsFor, askDelete, keepDelete, confirmDelete, toggleRows, duplicate, openMenu, menu, deleting, adding, editing, pageKey, onEscape });
-  latest.current = { order, cur, byId, pick, edit, targetsFor, askDelete, keepDelete, confirmDelete, toggleRows, duplicate, openMenu, menu, deleting, adding, editing, pageKey, onEscape };
+  const latest = useRef({ order, cur, byId, pick, edit, targetsFor, askDelete, keepDelete, confirmDelete, toggleRows, duplicate, openMenu, menu, deleting, asking, adding, editing, pageKey, onEscape });
+  latest.current = { order, cur, byId, pick, edit, targetsFor, askDelete, keepDelete, confirmDelete, toggleRows, duplicate, openMenu, menu, deleting, asking, adding, editing, pageKey, onEscape };
   useEffect(() => {
     function onKey(e: KeyboardEvent) {
       const s = latest.current;
       // The row menu has its own keys.
       if (s.menu) return;
       // While Delete asks, only Enter (yes), Escape (keep) and Tab act; Enter or Space on one of its buttons presses it.
+      // The page's own question in the bar above the list (All accounts), under the same rule as Delete's.
+      if (s.asking) {
+        if (e.repeat && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); return; }
+        if (e.key === 'Escape') { e.preventDefault(); s.asking.onKeep(); }
+        else if (e.key === 'Enter' && !(e.target instanceof HTMLButtonElement) && !e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey) { e.preventDefault(); s.asking.onYes(); }
+        return;
+      }
       if (s.deleting) {
         // A key still held from whatever opened the question must not answer it: a repeating Enter or Space does nothing.
         if (e.repeat && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); return; }

@@ -79,11 +79,11 @@ public sealed class TransactionQueries(AppDbContext db)
     }
 
     /// <summary>
-    /// The ids of every row the All accounts read matches with these filters, now, in its order: the bulk endpoint's filter form
+    /// The ids, with the revision read, of every row the All accounts read matches with these filters, now, in its order: the bulk endpoint's filter form
     /// (docs/SPEC.md 4.4). The filters are read and refused by the same code as the read; paging is ignored.
     /// </summary>
-    public async Task<IReadOnlyList<Guid>> MatchingIdsAsync(AllAccountsQuery raw) =>
-        (await MatchAsync(raw with { Offset = null, Limit = null })).Matched.Select(t => t.Id).ToList();
+    public async Task<IReadOnlyList<(Guid Id, int Revision)>> MatchingIdsAsync(AllAccountsQuery raw) =>
+        (await MatchAsync(raw with { Offset = null, Limit = null })).Matched.Select(t => (t.Id, t.Revision)).ToList();
 
     private async Task<(ReadQuery Query, List<Transaction> Open, List<Transaction> Matched, RegisterRows RowsOf)> MatchAsync(AllAccountsQuery raw)
     {

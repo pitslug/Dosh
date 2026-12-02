@@ -243,8 +243,10 @@ public sealed class TransactionWriter(AppDbContext db, PayeeDirectory payees, Un
         if (action == BulkAction.SetCategory)
             category = await CategoryRules.RequireLeafAsync(db, input.CategoryId ?? throw ApiProblem.BadInput("categoryId is required for setCategory."));
 
-        var wanted = input.Filter is { } filter ? await MatchingNowAsync(filter, input.ExpectedCount!.Value) : input.Ids!.Distinct().ToList();
+        var matched = input.Filter is { } filter ? await MatchingNowAsync(filter, input.ExpectedCount!.Value) : null;
+        var wanted = matched?.Keys.ToList() ?? input.Ids!.Distinct().ToList();
         var rows = await db.Set<Transaction>().Where(t => t.SplitParentId == null && wanted.Contains(t.Id)).ToListAsync();
+        if (matched is not null) HoldAsMatched(rows, matched);
         if (category is not null) await RequireUsableOnEveryRowAsync(category, rows);
 
         // Every split line of every wanted row in one query: a query per row made an action on thousands of rows
@@ -322,7 +324,15 @@ public sealed class TransactionWriter(AppDbContext db, PayeeDirectory payees, Un
             }
         }
 
-        await SaveRecordedAsync();
+        try
+        {
+            await SaveRecordedAsync();
+        }
+        catch (DbUpdateConcurrencyException) when (matched is not null)
+        {
+            // A matched row changed or went after the filter was read: the list is no longer the one counted.
+            throw ListChanged();
+        }
         return new BulkResult(changed, skippedReconciled, skippedNoCategory, journal.LastStepId)
         {
             Unchanged = unchanged, SkippedTransfers = skippedTransfers, SkippedSplits = skippedSplits, SkippedStartingBalances = skippedStarts,
@@ -338,7 +348,7 @@ public sealed class TransactionWriter(AppDbContext db, PayeeDirectory payees, Un
     /// refused when more than the screen's 5,000 match, or when their number is not the count the person was shown, so a
     /// list that changed since it was shown never changes rows they did not see counted.
     /// </summary>
-    private async Task<List<Guid>> MatchingNowAsync(BulkFilter filter, int expectedCount)
+    private async Task<Dictionary<Guid, int>> MatchingNowAsync(BulkFilter filter, int expectedCount)
     {
         var ids = await queries.MatchingIdsAsync(filter.AsQuery());
         if (ids.Count > TransactionQueries.MaxPageSize)
@@ -349,10 +359,28 @@ public sealed class TransactionWriter(AppDbContext db, PayeeDirectory payees, Un
             throw ApiProblem.Conflict(
                 $"The list has changed since it was shown: {Count(ids.Count)} transactions match now, not {Count(expectedCount)}. Check it again before changing them.",
                 BulkCountChangedCode);
-        return ids.ToList();
+        return ids.ToDictionary(m => m.Id, m => m.Revision);
 
         static string Count(int n) => n.ToString("N0", System.Globalization.CultureInfo.InvariantCulture);
     }
+
+    /// <summary>
+    /// The filter form decides on the filter's read, so it writes with the revisions that read saw (AGENTS.md: never reload a
+    /// row and save it). A matched row gone, or changed since the read, refuses now; one changed after this load fails the
+    /// save, which <see cref="BulkAsync"/> answers the same way. Nothing is saved either way.
+    /// </summary>
+    private void HoldAsMatched(List<Transaction> rows, Dictionary<Guid, int> matched)
+    {
+        if (rows.Count != matched.Count) throw ListChanged();
+        foreach (var row in rows)
+        {
+            if (row.Revision != matched[row.Id]) throw ListChanged();
+            Revisions.Hold(db, row, matched[row.Id]);
+        }
+    }
+
+    private static ApiProblem ListChanged() =>
+        ApiProblem.Conflict("The list has changed since it was shown. Check it again before changing them.", BulkCountChangedCode);
 
     /// <summary>
     /// Writes a row as an import has it (SPEC 4.11, "Imported transfers"); used only by the importer, through

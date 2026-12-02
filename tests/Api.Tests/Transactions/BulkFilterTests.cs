@@ -1,10 +1,13 @@
 using System.Net;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using System.Data.Common;
 using Budgeting.Api.Tests.Budgets;
+using Budgeting.Api.Tests.Ingest;
 using Budgeting.Api.Tests.Undo;
 using Budgeting.Api.Transactions;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using Xunit.Abstractions;
 
 namespace Budgeting.Api.Tests.Transactions;
@@ -157,6 +160,40 @@ public class BulkFilterTests(TestHost host) : IClassFixture<TestHost>
         Assert.All(again.GetProperty("transactions").EnumerateArray(), t =>
             Assert.True(t.GetProperty("splits").GetArrayLength() > 0 || t.GetProperty("transferAccountId").ValueKind == JsonValueKind.String));
         Assert.Equal(3, (await api.Get($"/api/transactions?category={target}")).GetProperty("totalCount").GetInt32());
+    }
+
+    [Fact]
+    public async Task Each_kind_of_row_left_alone_is_counted_on_its_own()
+    {
+        var (api, cash, _, food, _) = await Household();
+        var shown = (await api.Get($"/api/transactions?accountId={cash}")).GetProperty("totalCount").GetInt32();
+
+        var result = await api.Ok(Bulk(api, new { action = "setCategory", categoryId = food, filter = new { accountId = cash.ToString() }, expectedCount = shown }));
+
+        // On the cash account: two Fresh Market rows already Food, the pay and the uncategorised import change, a split, a card
+        // payment and a loan repayment, and the starting balance.
+        Assert.Equal(2, result.GetProperty("changed").GetInt32());
+        Assert.Equal(2, result.GetProperty("unchanged").GetInt32());
+        Assert.Equal(2, result.GetProperty("skippedTransfers").GetInt32());
+        Assert.Equal(1, result.GetProperty("skippedSplits").GetInt32());
+        Assert.Equal(1, result.GetProperty("skippedStartingBalances").GetInt32());
+        Assert.Equal(0, result.GetProperty("skippedReconciled").GetInt32());
+        Assert.Equal(0, result.GetProperty("skippedNoCategory").GetInt32());
+    }
+
+    [Fact]
+    public async Task Rows_on_a_closed_account_are_not_matched_or_changed()
+    {
+        var (api, _, _, food, _) = await Household();
+        var closed = await api.CreateAccount("Bf Old Jar");
+        var gone = await Add(api, closed, "2026-11-07", 0, food, "Gone Shop");
+        await api.Ok(api.Post($"/api/accounts/{closed}/close", null));
+        var target = await api.NewCategory("Bf Not Closed");
+        var shown = (await api.Get($"/api/transactions?category={food}")).GetProperty("totalCount").GetInt32();
+
+        await api.Ok(Bulk(api, new { action = "setCategory", categoryId = target, filter = new { category = food.ToString() }, expectedCount = shown }));
+
+        Assert.Equal(food, (await Rows(api))[gone].CategoryId);
     }
 
     [Fact]
@@ -349,5 +386,108 @@ public class BulkFilterLargeTests(ITestOutputHelper output)
         Assert.Equal(before, await app.StateAsync());
         await app.Redo(step);
         Assert.Equal(TransactionQueries.MaxPageSize, (await app.Api.Get($"/api/transactions?category={target}")).GetProperty("totalCount").GetInt32());
+    }
+}
+
+/// <summary>
+/// The filter form decides on the filter's read, so it writes with the revisions that read saw: a matched row edited or
+/// deleted after the read, before the rows are loaded or before they are saved, refuses the whole change (409
+/// <c>bulk_count_changed</c>) and the other edit stands. Each test has its own host, since it adds an interceptor.
+/// </summary>
+public sealed class BulkFilterRaceTests : IDisposable
+{
+    private readonly TestHost _host = new();
+    private readonly RaceBeforeSave _beforeSave = new();
+    private readonly BeforeLoadNaming _beforeLoad = new();
+    private readonly TestApi _api;
+
+    public BulkFilterRaceTests()
+    {
+        _host.Interceptors.Add(_beforeSave);
+        _host.Interceptors.Add(_beforeLoad);
+        _api = new TestApi(_host.CreateClient());
+    }
+
+    public void Dispose() => _host.Dispose();
+
+    /// <summary>Runs <see cref="Race"/> once, before the first command with a parameter naming <see cref="Id"/>: the bulk's load of its rows.</summary>
+    private sealed class BeforeLoadNaming : DbCommandInterceptor
+    {
+        public Guid Id { get; set; }
+        public Func<Task>? Race { get; set; }
+        public bool Ran { get; private set; }
+
+        public override async ValueTask<InterceptionResult<DbDataReader>> ReaderExecutingAsync(DbCommand command, CommandEventData eventData,
+            InterceptionResult<DbDataReader> result, CancellationToken cancellationToken = default)
+        {
+            if (!Ran && Race is not null && command.Parameters.Cast<DbParameter>().Any(p => p.Value?.ToString()?.Contains(Id.ToString(), StringComparison.OrdinalIgnoreCase) == true))
+            {
+                Ran = true;
+                await Race();
+            }
+            return result;
+        }
+    }
+
+    private async Task<(Guid Food, Guid Fuel, Guid Target, Guid First, Guid Second, int Shown)> Arrange()
+    {
+        var food = await _api.NewCategory("Race Food");
+        var fuel = await _api.NewCategory("Race Fuel");
+        var target = await _api.NewCategory("Race Target");
+        var cash = await _api.CreateAccount("Race Cash", openingCents: 100000);
+        var first = (await _api.CreateTransaction(new { accountId = cash, date = "2026-11-05", amountCents = -1000, categoryId = food, payeeName = "Race Shop" })).Id();
+        var second = (await _api.CreateTransaction(new { accountId = cash, date = "2026-11-06", amountCents = -2000, categoryId = food, payeeName = "Race Shop" })).Id();
+        var shown = (await _api.Get($"/api/transactions?category={food}")).GetProperty("totalCount").GetInt32();
+        return (food, fuel, target, first, second, shown);
+    }
+
+    private async Task<Transaction?> Stored(Guid id)
+    {
+        Transaction? row = null;
+        await _host.WithDbAsync(async db => row = await db.Set<Transaction>().AsNoTracking().SingleOrDefaultAsync(t => t.Id == id));
+        return row;
+    }
+
+    private Task<HttpResponseMessage> ChangeAll(Guid food, Guid target, int shown) => _api.Post("/api/transactions/bulk",
+        new { action = "setCategory", categoryId = target, filter = new { category = food.ToString() }, expectedCount = shown });
+
+    private static async Task Refused409(HttpResponseMessage response)
+    {
+        await TestApi.Problem(response, HttpStatusCode.Conflict);
+        Assert.Equal("bulk_count_changed", JsonNode.Parse(await response.Content.ReadAsStringAsync())!["code"]!.GetValue<string>());
+    }
+
+    [Theory]
+    [InlineData("before the rows are loaded")]
+    [InlineData("before the save")]
+    public async Task A_matched_row_edited_out_of_the_filter_after_the_read_refuses_and_the_edit_stands(string when)
+    {
+        var (food, fuel, target, first, second, shown) = await Arrange();
+        Func<Task> race = async () => await _api.Ok(_api.Patch($"/api/transactions/{second}", new { categoryId = fuel }));
+        if (when == "before the save") { _beforeSave.When = db => db.ChangeTracker.Entries<Transaction>().Any(e => e.State == EntityState.Modified && e.Entity.CategoryId == target); _beforeSave.Race = race; }
+        else { _beforeLoad.Id = first; _beforeLoad.Race = race; }
+
+        await Refused409(await ChangeAll(food, target, shown));
+
+        Assert.True(_beforeSave.Ran || _beforeLoad.Ran);
+        Assert.Equal(food, (await Stored(first))!.CategoryId);
+        Assert.Equal(fuel, (await Stored(second))!.CategoryId);
+    }
+
+    [Theory]
+    [InlineData("before the rows are loaded")]
+    [InlineData("before the save")]
+    public async Task A_matched_row_deleted_after_the_read_refuses_and_nothing_is_saved(string when)
+    {
+        var (food, _, target, first, second, shown) = await Arrange();
+        Func<Task> race = async () => await _api.Ok(_api.Delete($"/api/transactions/{second}"));
+        if (when == "before the save") { _beforeSave.When = db => db.ChangeTracker.Entries<Transaction>().Any(e => e.State == EntityState.Modified && e.Entity.CategoryId == target); _beforeSave.Race = race; }
+        else { _beforeLoad.Id = first; _beforeLoad.Race = race; }
+
+        await Refused409(await ChangeAll(food, target, shown));
+
+        Assert.True(_beforeSave.Ran || _beforeLoad.Ran);
+        Assert.Equal(food, (await Stored(first))!.CategoryId);
+        Assert.Null(await Stored(second));
     }
 }

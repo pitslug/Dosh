@@ -301,10 +301,13 @@ public sealed class UndoJournal(AppDbContext db, TimeProvider time, IHttpContext
     {
         var context = new HashSet<Guid>();
         var legs = step.Where(r => r.Value.Images.Any(i => i.SplitParentId is null && i.TransferPairId is not null)).Select(r => r.Key).ToList();
+        // The lines under each parent, indexed once: a step of thousands of rows is not scanned again for every leg.
+        var linesOf = step.SelectMany(r => r.Value.Images.Where(i => i.SplitParentId is not null).Select(i => (Parent: i.SplitParentId!.Value, Id: r.Key)))
+            .Distinct().ToLookup(x => x.Parent, x => x.Id);
         foreach (var leg in legs)
         {
-            var rows = step.Where(r => r.Key == leg || r.Value.Images.Any(i => i.SplitParentId == leg)).ToList();
-            if (rows.All(r => !r.Value.Changed)) context.UnionWith(rows.Select(r => r.Key));
+            var rows = linesOf[leg].Prepend(leg).Distinct().ToList();
+            if (rows.All(id => !step[id].Changed)) context.UnionWith(rows);
         }
         return context;
     }

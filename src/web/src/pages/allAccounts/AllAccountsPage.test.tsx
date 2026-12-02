@@ -681,7 +681,8 @@ describe('All accounts, everything matching', () => {
     const total = await selectEverything();
     choose(within(bar()).getByRole('combobox', { name: 'Change the category of the selected transactions' }), 'Living: Groceries');
     const ask = await screen.findByRole('alertdialog');
-    expect(ask.textContent).toContain(`Change ${total} transactions to Living: Groceries?`);
+    expect(ask.textContent).toContain(`Change the category of up to ${total} transactions to Living: Groceries?`);
+    expect(ask.textContent).toContain('Transfers, splits and starting balances are left as they are.');
     expect(writes('bulkTransactions')).toHaveLength(0);
     // Keep asks nothing and sends nothing; the selection stays.
     fireEvent.click(within(ask).getByRole('button', { name: 'Keep' }));
@@ -754,6 +755,71 @@ describe('All accounts, everything matching', () => {
     fireEvent.click(within(bar()).getByRole('button', { name: 'Select only the 3 loaded' }));
     expect(within(bar()).getByText('3 selected')).toBeTruthy();
     expect(within(bar()).getByRole('button', { name: 'Mark cleared' }).getAttribute('aria-disabled')).toBeNull();
+  });
+
+  it('while it asks, only Enter, Escape and Tab act, wherever the focus is: n, e and Enter on a row open nothing', async () => {
+    await openLoaded(3);
+    await selectEverything();
+    choose(within(bar()).getByRole('combobox', { name: 'Change the category of the selected transactions' }), 'Living: Groceries');
+    await screen.findByRole('alertdialog');
+    const row = rowsShown()[0] as HTMLElement;
+    (document.activeElement as HTMLElement | null)?.blur();
+    fireEvent.keyDown(document.body, { key: 'n' });
+    fireEvent.keyDown(document.body, { key: 'e' });
+    fireEvent.keyDown(document.body, { key: 'Delete' });
+    expect(document.querySelectorAll('tr.editing')).toHaveLength(0);
+    expect(screen.getByRole('alertdialog')).toBeTruthy();
+    // Escape keeps, as Delete's question does; the selection stands.
+    fireEvent.keyDown(document.body, { key: 'Escape' });
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+    expect(within(bar()).getByText(/^All \d+ matching selected$/)).toBeTruthy();
+    // Asked again, Enter on a row is the yes: it opens no row, and sends the change once.
+    choose(within(bar()).getByRole('combobox', { name: 'Change the category of the selected transactions' }), 'Living: Groceries');
+    await screen.findByRole('alertdialog');
+    fireEvent.keyDown(row, { key: 'Enter', repeat: true });
+    expect(writes('bulkTransactions')).toHaveLength(0);
+    fireEvent.keyDown(row, { key: 'Enter' });
+    expect(document.querySelectorAll('tr.editing')).toHaveLength(0);
+    await waitFor(() => expect(writes('bulkTransactions')).toHaveLength(1));
+  });
+
+  it('A and the row menu act on nothing while everything matching is selected, and say why', async () => {
+    await openLoaded(3);
+    await selectEverything();
+    fireEvent.click(rowsShown()[1]?.cells[1] as HTMLElement);
+    fireEvent.keyDown(window, { key: 'a' });
+    expect(document.getElementById('toast')?.textContent).toBe('Works on ticked rows only');
+    fireEvent.contextMenu(rowsShown()[1]?.cells[3] as HTMLElement);
+    expect(screen.queryByRole('menu')).toBeNull();
+    await new Promise((r) => setTimeout(r, 100));
+    expect(writes('bulkTransactions')).toHaveLength(0);
+    expect(writes('updateTransaction')).toHaveLength(0);
+  });
+
+  it('leaves everything matching when a refresh brings another count, back to the ticked rows', async () => {
+    await openLoaded(3);
+    const total = await selectEverything();
+    // An older row arrives elsewhere: the rows loaded stay the same three, the server's count rises.
+    await unrecorded.forBudget(FIXTURE_BUDGET_ID).createTransaction({ accountId: 'everyday', date: '2026-01-02', amountCents: -100, payeeName: 'Late Kiosk', categoryId: 'groceries' });
+    await act(async () => { await qc.invalidateQueries(); });
+    await waitFor(() => expect(countLine()).toMatch(new RegExp(`^${total + 1} transactions`)));
+    await waitFor(() => expect(within(bar()).queryByText(/matching selected$/)).toBeNull());
+    expect(within(bar()).getByText('3 selected')).toBeTruthy();
+    expect(within(bar()).getByRole('button', { name: `Select all ${total + 1} that match` })).toBeTruthy();
+  });
+
+  it('drops the selection when more rows load', async () => {
+    answer = (q, real) => real({ ...q, limit: (q.limit ?? 100) <= 100 ? 3 : 6 });
+    open(EVERYDAY);
+    await waitFor(() => expect(rowsShown()).toHaveLength(3));
+    await waitFor(() => expect(document.querySelector('.reg .scroll')?.getAttribute('aria-busy')).toBeNull());
+    await selectEverything();
+    const scroll = document.querySelector('.reg .scroll') as HTMLElement;
+    Object.defineProperty(scroll, 'scrollHeight', { configurable: true, value: 1000 });
+    Object.defineProperty(scroll, 'clientHeight', { configurable: true, value: 400 });
+    scroll.scrollTop = 500; fireEvent.scroll(scroll);
+    await waitFor(() => expect(rowsShown()).toHaveLength(6));
+    await waitFor(() => expect(screen.queryByRole('toolbar', { name: 'Actions for selected transactions' })).toBeNull());
   });
 
   it('drops the selection when a filter or the search changes', async () => {

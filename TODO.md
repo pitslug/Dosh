@@ -207,8 +207,11 @@ Open items found during the build that were not fixed in the slice that found th
 
 ## Left after select everything matching (3 December 2026)
 
-- **A row can change between the filter's match and the write's load**: the count is checked against the read made inside the write, then the matched ids are loaded tracked; a row edited in between out of the filter is still recategorised. Narrow window; holding the matched rows' revisions from the read would close it. `src/Api/Transactions/TransactionWriter.cs` (`MatchingNowAsync`).
 - **The undo step's largest size is now 5,000 rows** (was 2,000) so a filter's largest change is one step: measured on sqlite, 5.3 MB of step JSON and 0.8 s to undo 5,000 plain rows. Postgres not measured. `src/Api/Undo/UndoJournal.cs`.
 - **The Select all N offer shows above 5,000 matches too**; the server then refuses with words (`bulk_too_many`). The client does not pre-empt it.
 - **Loading more rows (a scroll) while everything matching is selected drops the selection**, as the brief asked for "loading"; with a short window the list grows on its own until it fills, which could clear a selection just made. Not seen at normal heights.
 - **The bulk payee memory still runs a lookup per row** (above), now on up to 5,000 rows per filter change.
+- **The count is the filter form's only fingerprint of the list shown**: a row leaving and another joining between the read on screen and the press keeps the count and passes. A hash of the matched ids and revisions, sent back with the request, would be stronger. `src/Api/Transactions/TransactionWriter.cs`, `src/web`.
+- **A split matched through one of its lines is skipped whole**: filtering on a category and changing everything leaves the split's line in the old category (counted in `skippedSplits`).
+- **`category=income` then Change category recategorises every income row** matched (pay included), which is what was asked but easy to do by mistake.
+- **The confirm does not say how many matched rows are reconciled**: the page knows that only for the rows loaded, and the client counts nothing. The server could send it with the list.

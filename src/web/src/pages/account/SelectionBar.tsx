@@ -129,21 +129,15 @@ export interface MatchingSelection {
 
 /**
  * What changing the category of everything matching asks, once, in the bar above the list (the page's confirm, as Delete
- * asks): "Change 1,234 transactions to Living: Groceries?" with the server's count. While it asks, Escape keeps, Enter (off
- * a button) changes, and no other key reaches the register.
+ * asks). Its words say only what is known before the press: the server's count of rows matching, and that transfers, splits
+ * and starting balances keep theirs (the answer counts them). How many are reconciled is not said: the page knows it only
+ * for the rows loaded. Its keys are the register's, as Delete's are (`useRegisterList`'s `asking`).
  */
 export function ChangeMatchingBar({ count, label, onYes, onKeep }: { count: number; label: string; onYes: () => void; onKeep: () => void }) {
   return (
-    <div className="selbar" role="alertdialog" aria-labelledby="change-matching-question"
-      onKeyDown={(e) => {
-        if (e.key === 'Tab') return;
-        if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); onKeep(); return; }
-        // A held key from the Category box that opened this question presses nothing.
-        if (e.target instanceof HTMLButtonElement && (e.key === 'Enter' || e.key === ' ')) { if (e.repeat) e.preventDefault(); e.stopPropagation(); return; }
-        if (e.key === 'Enter' && !e.repeat) { e.preventDefault(); e.stopPropagation(); onYes(); return; }
-        e.stopPropagation();
-      }}>
-      <b id="change-matching-question">Change {count.toLocaleString('en-AU')} transaction{count === 1 ? '' : 's'} to {label}?</b>
+    <div className="selbar" role="alertdialog" aria-labelledby="change-matching-question">
+      <b id="change-matching-question">Change the category of up to {count.toLocaleString('en-AU')} transaction{count === 1 ? '' : 's'} to {label}?</b>
+      <span>Transfers, splits and starting balances are left as they are.</span>
       <button type="button" className="btn" autoFocus onClick={onYes}>Yes, change</button>
       <button type="button" className="btn ghost" onClick={onKeep}>Keep</button>
     </div>
