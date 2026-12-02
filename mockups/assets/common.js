@@ -28,7 +28,7 @@ const PAYS = [
   { who: 'Alex', amount: 790000, rule: 'Wednesday after the last Friday of the month', perYear: 12, next: '2026-12-30', dates: ['2026-12-30', '2027-02-03', '2027-03-03'] },
 ];
 
-/* kind: weekly | monthly | bill (a need by a date) | system. assigned and monthsLeft: a need by a date's cycle, from the server. need/allocated/spent/available are December figures. cover = weeks funded from today. */
+/* kind: weekly | fortnightly (half perFortnight for each Friday in the month, rounded up) | monthly | bill (a need by a date) | system. assigned and monthsLeft: a need by a date's cycle, from the server. need/allocated/spent/available are December figures. cover = weeks funded from today. */
 const GROUPS = [
   { id: 'bills', name: 'Bills', items: [
     { id: 'utilities', name: 'Utilities', children: [
@@ -82,6 +82,7 @@ function allItems() { return GROUPS.flatMap(g => g.items); }
 function find(id) { for (const it of allItems()) { if (it.id === id) return it; for (const c of it.children || []) if (c.id === id) return c; } }
 function annual(it) {
   if (it.kind === 'weekly') return it.perWeek * 52;
+  if (it.kind === 'fortnightly') return it.perFortnight * 26;
   if (it.kind === 'bill') return Math.round(it.amount * 12 / it.everyMonths);
   return (it.perMonth || 0) * 12;
 }
@@ -91,6 +92,7 @@ function nowFactor(scale) { return { week: 1 / WEEKS_IN_MONTH, fortnight: 2 / WE
 function nowNeed(it, scale) {
   if (scale === 'year') return annual(it);
   if (it.kind === 'weekly') return it.perWeek * { week: 1, fortnight: 2, month: WEEKS_IN_MONTH }[scale];
+  if (it.kind === 'fortnightly') return Math.ceil(it.perFortnight * { week: 1, fortnight: 2, month: WEEKS_IN_MONTH }[scale] / 2);
   return Math.round(it.need * nowFactor(scale));
 }
 function figures(it) {
@@ -115,6 +117,7 @@ const STATUS_TEXT = { over: 'Overspent', short: 'Short this month', ok: 'Covered
 function cadence(it) {
   if (it.children) return it.children.length + ' line items';
   if (it.kind === 'weekly') return fmt(it.perWeek, true) + ' a week';
+  if (it.kind === 'fortnightly') return fmt(it.perFortnight, true) + ' a fortnight';
   if (it.kind === 'monthly') return fmt(it.perMonth, true) + ' a month';
   if (it.kind === 'system') return it.perMonth ? fmt(it.perMonth, true) + ' a month' : 'Fills from card spending';
   const every = { 1: 'every month', 2: 'every 2 months', 3: 'every 3 months', 6: 'every 6 months', 12: 'every year' }[it.everyMonths];

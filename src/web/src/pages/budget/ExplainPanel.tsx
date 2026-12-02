@@ -40,7 +40,8 @@ export function ExplainPanel({ category: c, data, view, ctx, allocate, mover, on
   const month = monthName(data.month);
   const due = dueText(c);
   const toPay = data.weeksToPay;
-  const weekly = c.need?.kind === 'weekly' && f.availableCents > 0 && toPay && toPay.weeks > 0;
+  // Week-paced needs (an amount each week or each fortnight) show what Available gives each week until pay.
+  const weekly = (c.need?.kind === 'weekly' || c.need?.kind === 'fortnightly') && f.availableCents > 0 && toPay && toPay.weeks > 0;
   // From the budget as sent: a category whose line items are all hidden shows none here but is still a parent.
   const leaf = allocate.mayAllocate(c);
 

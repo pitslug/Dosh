@@ -4,7 +4,7 @@ namespace Budgeting.Engine.Needs;
 
 /// <summary>
 /// What a leaf category needs (shown as "Needed"). A category has at most one need. The kinds are
-/// <see cref="WeeklyNeed"/>, <see cref="MonthlyNeed"/> and <see cref="BillNeed"/> (a need by a date).
+/// <see cref="WeeklyNeed"/>, <see cref="FortnightlyNeed"/>, <see cref="MonthlyNeed"/> and <see cref="BillNeed"/> (a need by a date).
 /// </summary>
 public abstract record Need
 {
@@ -25,7 +25,8 @@ public abstract record Need
 
     /// <summary>
     /// <b>What falls due</b> in a period (SPEC 2.3): weekly needs, the amount for each nominated weekday in it;
-    /// monthly needs, their weekly shares (<see cref="ScaleMaths.MonthShareInPeriod"/>) from each month it touches;
+    /// fortnightly and monthly needs, the weekly shares (<see cref="ScaleMaths.MonthShareInPeriod"/>) of the month's
+    /// figure from each month it touches;
     /// a need by a date, the amount for each of its occurrences in it on or after today and its start date. Funded
     /// ahead and the Runway use this. It is never the displayed Week or Fortnight figure
     /// (<see cref="ScaleMaths.StillToAssignInPeriod"/>).
@@ -95,6 +96,51 @@ public sealed record WeeklyNeed : Need
         PerWeek * Weekdays.CountInRange(period.Start, period.End, nominatedWeekday);
 
     internal static NeedHistory Required(NeedHistory history) => history ?? throw new ArgumentNullException(nameof(history));
+}
+
+/// <summary>
+/// A set amount each fortnight, worth half of it for every week. The month's figure is the amount times the number
+/// of times the nominated weekday falls in the month (4 or 5), halved, a half cent rounded up; <see cref="Mode"/>
+/// decides whether the carry-over counts towards it.
+/// </summary>
+public sealed record FortnightlyNeed : Need
+{
+    /// <summary>Creates the need.</summary>
+    /// <exception cref="ArgumentOutOfRangeException">The amount is negative or the mode is unknown.</exception>
+    public FortnightlyNeed(Money perFortnight, NeedMode mode = NeedMode.TopUp)
+    {
+        PerFortnight = RequireNotNegative(perFortnight, nameof(perFortnight));
+        Mode = RequireMode(mode);
+    }
+
+    /// <summary>The amount per fortnight.</summary>
+    public Money PerFortnight { get; }
+
+    /// <summary>Top up (carry-over counts) or set aside (it does not).</summary>
+    public NeedMode Mode { get; }
+
+    /// <summary>The month's figure before the mode: half the amount for each nominated weekday in the month, rounded up.</summary>
+    public Money MonthFigure(YearMonth month, DayOfWeek nominatedWeekday) =>
+        (PerFortnight * Weekdays.CountInMonth(month, nominatedWeekday)).DivideCeiling(2);
+
+    /// <inheritdoc />
+    public override Money NeededForMonth(YearMonth month, DayOfWeek nominatedWeekday, NeedHistory history) =>
+        ApplyMode(Mode, MonthFigure(month, nominatedWeekday), WeeklyNeed.Required(history).CarryInto(month));
+
+    /// <inheritdoc />
+    public override Money PlanFigure(Scale scale) => ScaleMaths.PlanFigure(PerFortnight, new Fraction(26, 1), scale);
+
+    /// <summary>
+    /// The weekly shares (<see cref="ScaleMaths.MonthShareInPeriod"/>) of each touched month's figure for the nominated
+    /// weekdays in the period, so a month's shares add up to its figure exactly.
+    /// </summary>
+    public override Money DueInPeriod(DatePeriod period, DayOfWeek nominatedWeekday)
+    {
+        var total = Money.Zero;
+        for (var month = YearMonth.From(period.Start); month <= YearMonth.From(period.End); month = month.Next)
+            total += ScaleMaths.MonthShareInPeriod(MonthFigure(month, nominatedWeekday), month, period, nominatedWeekday);
+        return total;
+    }
 }
 
 /// <summary>A set amount each month; <see cref="Mode"/> decides whether the carry-over counts towards it.</summary>

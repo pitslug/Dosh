@@ -149,7 +149,7 @@ public sealed class CategoryService(AppDbContext db, BudgetSnapshotLoader budget
             return;
         }
 
-        var kind = input.Kind ?? throw ApiProblem.BadInput("kind is required: weekly or monthly.");
+        var kind = input.Kind ?? throw ApiProblem.BadInput("kind is required: weekly, fortnightly or monthly.");
         if (kind == NeedKind.Bill) throw ApiProblem.BadInput("A need by a date is set up under scheduled items, not here.");
         if (await ScheduledRules.HasBillAsync(db, id))
             throw ApiProblem.Conflict($"{category.Name} has a need by a date, which is its need. A category has one need.");

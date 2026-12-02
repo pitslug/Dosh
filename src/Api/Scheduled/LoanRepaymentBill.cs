@@ -21,7 +21,7 @@ public static class LoanRepaymentBill
     /// Brings the loan's bill in step with its terms.
     /// <list type="bullet">
     /// <item>No bill and no other need on the category: the bill is created from the terms.</item>
-    /// <item>The owner gave the category a weekly or monthly need instead: nothing is done.</item>
+    /// <item>The owner gave the category a weekly, fortnightly or monthly need instead: nothing is done.</item>
     /// <item>A bill exists: its schedule follows the terms only while it is still the plain schedule of the old
     /// frequency and the terms really changed (the same frequency with a next-due date that is one of the bill's
     /// own occurrences is the same schedule). Its amount follows only while it still equals the old repayment,

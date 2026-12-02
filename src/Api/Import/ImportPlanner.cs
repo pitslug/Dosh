@@ -926,7 +926,13 @@ public static class ImportPlanner
         private static string TargetWords(YnabCategory c)
         {
             var description = MapNeed(c) is { } need
-                ? need.Kind == NeedKind.Weekly ? "a weekly amount" : "a monthly amount"
+                ? need.Kind switch
+                {
+                    NeedKind.Weekly => "a weekly amount",
+                    NeedKind.Fortnightly => "a fortnightly amount",
+                    NeedKind.Monthly => "a monthly amount",
+                    _ => throw new InvalidOperationException($"The importer planned a need of kind {need.Kind}."),
+                }
                 : c.GoalType switch
                 {
                     "TB" => "a balance to reach",

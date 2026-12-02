@@ -13,7 +13,7 @@ export interface SeedLeaf {
   id: string;
   name: string;
   kind: CategoryKind;
-  need: { kind: 'weekly'; perWeek: number; mode?: NeedMode } | { kind: 'monthly'; perMonth: number; mode?: NeedMode } | { kind: 'bill'; amount: number; everyMonths: number; due: string } | null;
+  need: { kind: 'weekly'; perWeek: number; mode?: NeedMode } | { kind: 'fortnightly'; perFortnight: number; mode?: NeedMode } | { kind: 'monthly'; perMonth: number; mode?: NeedMode } | { kind: 'bill'; amount: number; everyMonths: number; due: string } | null;
   /** December figures, as in the mock-up. */
   monthNeed: number;
   allocated: number;

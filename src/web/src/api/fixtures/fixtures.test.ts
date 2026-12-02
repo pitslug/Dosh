@@ -188,6 +188,20 @@ describe('fixture api', () => {
     expect(fuel?.need).toEqual({ kind: 'weekly', amountCents: 7000, mode: 'setAside', scheduledItemId: null });
   });
 
+  it('answers a fortnightly need with the server rule: half the amount for each week of the month, a half cent up', async () => {
+    const api = home();
+    await api.setNeed('fuel', { kind: 'fortnightly', amountCents: 40001, mode: 'topUp' });
+    const fuel = (await api.listCategories()).flatMap((g) => g.categories).find((c) => c.id === 'fuel');
+    expect(fuel?.need).toEqual({ kind: 'fortnightly', amountCents: 40001, mode: 'topUp', scheduledItemId: null });
+    const figures = (m: Awaited<ReturnType<typeof api.getBudget>>) => m.groups.flatMap((g) => g.categories).find((c) => c.id === 'fuel')?.figures;
+    // December 2026 holds four Fridays: 400.01 × 4 / 2 = 800.02. A year is 26 fortnights.
+    expect(figures(await api.getBudget('2026-12', 'month', 'now'))?.monthNeededCents).toBe(80002);
+    expect(figures(await api.getBudget('2026-12', 'year', 'plan'))?.planCents).toBe(40001 * 26);
+    expect(figures(await api.getBudget('2026-12', 'week', 'plan'))?.planCents).toBe(20001);
+    await api.setNeed('fuel', { kind: 'fortnightly', amountCents: 1, mode: 'topUp' });
+    expect(figures(await api.getBudget('2026-12', 'month', 'now'))?.monthNeededCents).toBe(2);
+  });
+
   it('lets a plain row on a loan go without a category, as the server does, but never a card row', async () => {
     const api = home();
     const gift = await api.createTransaction({ accountId: 'mortgage', date: '2026-12-02', amountCents: 2500000, payeeName: 'Family gift', cleared: true });

@@ -61,7 +61,13 @@ public sealed class BudgetSnapshot
         foreach (var row in NeedRows)
         {
             var amount = Money.FromCents(row.AmountCents);
-            needs[row.CategoryId] = row.Kind == NeedKind.Weekly ? new WeeklyNeed(amount, row.Mode) : new MonthlyNeed(amount, row.Mode);
+            needs[row.CategoryId] = row.Kind switch
+            {
+                NeedKind.Weekly => new WeeklyNeed(amount, row.Mode),
+                NeedKind.Fortnightly => new FortnightlyNeed(amount, row.Mode),
+                NeedKind.Monthly => new MonthlyNeed(amount, row.Mode),
+                _ => throw new InvalidOperationException($"A stored need has an unknown kind: {row.Kind}."),
+            };
         }
         foreach (var (categoryId, bill) in BillByCategory)
             needs.TryAdd(categoryId, new BillNeed(Money.FromCents(bill.AmountCents), ScheduleMapping.ToEngine(bill), bill.StartDate, Today, bill.Mode));
