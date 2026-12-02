@@ -43,7 +43,8 @@ public static class PatchBody
         }
         catch (JsonException e)
         {
-            throw ApiProblem.BadInput($"A field in the request body has the wrong type or value ({e.Path ?? "unknown field"}).");
+            // The field's path only, never the reader's message, which can quote the value.
+            throw ApiProblem.BadInput($"{Logging.RequestLog.UnreadableDetail} Field: {e.Path ?? "unknown"}.");
         }
         if (value is null) throw ApiProblem.BadInput("The request body must be a JSON object.");
 
