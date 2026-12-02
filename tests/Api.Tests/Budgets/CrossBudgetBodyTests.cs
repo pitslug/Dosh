@@ -112,8 +112,8 @@ public class CrossBudgetBodyTests(TestHost host) : IClassFixture<TestHost>
         var a = new TestApi(host.CreateClient());
         var aCash = await a.CreateAccount("Alpha Cash", openingCents: 50000);
         var aGroup = await a.CreateGroup("Alpha Group");
-        var aCategory = await a.CreateCategory(aGroup, "Alpha Food");
-        var aHousing = await a.CreateCategory(aGroup, "Alpha Housing");
+        var aCategory = await a.CreateCategory(aGroup, BudgetKit.Name("Alpha Food"));
+        var aHousing = await a.CreateCategory(aGroup, BudgetKit.Name("Alpha Housing"));
         var aBill = (await a.Ok(a.Post("/api/scheduled-items", new
         {
             kind = "bill", name = "Alpha Rent", amountCents = 700, categoryId = aHousing, startDate = "2026-11-01",
