@@ -1,0 +1,31 @@
+/* Rules from src/web/src/styles/app.css (React-only additions), repeated so the mock-ups show them as the app does.
+   Not part of dosh.css and not ported from here: the app already has them. Linked by every page that can open the
+   Categories, Income and Payees windows (assets/windows.js). */
+
+/* The pay list and form. (.acts is scoped to the windows here so the register mock-up's own .acts is untouched.) */
+.mlist { list-style: none; margin: 0; padding: 0; }
+.mlist li { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; padding: 8px 0; border-bottom: 1px solid var(--line); }
+.mlist li small { display: block; }
+.mlist .mmain { flex: 1 1 240px; min-width: 0; }
+.mlist .mamt { font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.mlist li:last-child { border-bottom: 0; }
+.win .acts { display: inline-flex; flex-wrap: wrap; gap: 4px; align-items: center; margin-left: auto; }
+.win .acts [role="alert"] { font-size: 13.5px; margin-right: 4px; }
+.subform { display: grid; gap: 12px; padding-top: 12px; border-top: 1px solid var(--line); }
+.subform h3 { font: 700 16px var(--display); margin: 0; }
+/* The payee row button, the empty note and a refusal. */
+.plist .rowpick { border: 0; background: none; padding: 0; font: inherit; color: inherit; text-align: left; cursor: pointer; border-radius: 3px; }
+.plist .rowpick:focus-visible { outline: 3px solid var(--mode); outline-offset: 2px; }
+.emptynote { padding: 20px 16px; color: var(--muted); }
+.err { margin: 0; background: var(--over-bg); color: var(--over); padding: 8px 10px; border-radius: 8px; font-size: 14px; }
+/* The category editor. */
+.mgroup { border: 1px solid var(--line); border-radius: 10px; padding: 6px 10px 10px; }
+.mgroup ul { list-style: none; margin: 0; padding: 0; }
+.mrow { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; padding: 6px 0; border-bottom: 1px solid var(--line); }
+.mrow.head { font: 700 15px var(--display); }
+.mrow.child { padding-left: 24px; }
+.mrow.hidden .mname { color: var(--muted); text-decoration: line-through; }
+.mname { display: inline-flex; gap: 6px; align-items: center; }
+.mname input, .addline input { font: 500 15px var(--body); padding: 5px 8px; border: 1px solid var(--line); border-radius: 8px; background: #fff; }
+.addline { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 8px; }
+.addline input { flex: 1; min-width: 180px; }
