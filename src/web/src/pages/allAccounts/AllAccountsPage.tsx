@@ -1,17 +1,17 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '../../api';
 import type { Account, AllAccountsRow } from '../../api/types';
 import { L } from '../../labels';
 import { formatMoney } from '../../money';
-import { filterParams, listQuery, readFilters, type AllAccountsFilters } from '../../register/allAccounts';
+import { filterParams, grownCount, listQuery, MAX_ROWS, readFilters, ROWS_STEP, type AllAccountsFilters } from '../../register/allAccounts';
 import { columnStyle } from '../../register/columns';
 import { entryOptions } from '../../register/entry';
 import { categoryNames } from '../../register/lists';
 import { payeeText, takesCategory } from '../../register/logic';
 import { allAccountsUndoPage } from '../../register/undo';
-import { keys, useAccounts, useAllTransactions, useCategories } from '../../queries';
+import { allTransactionsQuery, keys, useAccounts, useAllTransactions, useCategories } from '../../queries';
 import { useBudgetId } from '../../budgets/scope';
 import { AddIcon } from '../../ui/icons';
 import { UndoButtons } from '../../ui/UndoButtons';
@@ -31,7 +31,7 @@ export const SEARCH_PAUSE_MS = 300;
 
 /**
  * All accounts (owner, 2 December 2026; mockups/all-accounts.html; SPEC 4.4): one register of every open account's rows,
- * newest first, with filters kept in the address, the server's count and totals, pages loaded as the list nears its end,
+ * newest first, with filters kept in the address, the server's count and totals, one read that grows as the list nears its end,
  * and the account register's rows, edit row, ticks, selection bar, row menu, Delete and keys (`useRegisterList`). No
  * running total and no reconcile: those belong to one account. It keeps its own undo history (`allAccountsUndoPage`).
  */
@@ -70,15 +70,21 @@ function AllAccounts({ budgetId, accounts }: { budgetId: string; accounts: Accou
     return () => clearTimeout(t);
   }, [searchText, setParams]);
 
-  const base = useMemo(() => { const { offset: _, ...q } = listQuery(filters, 0); void _; return q; }, [filters]);
-  const list = useAllTransactions(budgetId, base);
-  const pages = list.data?.pages ?? [];
-  const head = pages[0];
-  // Pages read again after a write may overlap where rows moved: each row is shown once.
-  const rows = useMemo(() => {
-    const seen = new Set<string>();
-    return (list.data?.pages ?? []).flatMap((p) => p.transactions).filter((t) => (seen.has(t.id) ? false : (seen.add(t.id), true)));
-  }, [list.data]);
+  // One read of the first `count` rows (owner, 2 December 2026): it grows by 100 as the list nears its end, to at most
+  // 5,000, and starts again at 100 with other filters. A write refreshes this one read, as on the account register.
+  const filterKey = JSON.stringify(listQuery(filters, 0));
+  const [grown, setGrown] = useState({ filterKey, count: ROWS_STEP });
+  const count = grown.filterKey === filterKey ? grown.count : ROWS_STEP;
+  const query = useMemo(() => listQuery(filters, count), [filterKey, count]); // eslint-disable-line react-hooks/exhaustive-deps
+  const list = useAllTransactions(budgetId, query);
+  const head = list.data;
+  const rows = useMemo(() => list.data?.transactions ?? [], [list.data]);
+  const more = !!head && head.nextOffset !== null;
+  const capped = count >= MAX_ROWS;
+  // The read on screen now, for a write to wait on: the count may grow while a write's refresh runs.
+  const qc = useQueryClient();
+  const current = useRef({ budgetId, query });
+  current.current = { budgetId, query };
 
   const categoryList = useCategories(budgetId);
   const categoryGroups = useMemo(() => categoryList.data ?? [], [categoryList.data]);
@@ -92,8 +98,16 @@ function AllAccounts({ budgetId, accounts }: { budgetId: string; accounts: Accou
   // never the address: reads use the address (SPEC 4.10).
   const writeBudget = accounts[0]?.budgetId ?? budgetId;
   const undoPage = allAccountsUndoPage(writeBudget);
-  // A write here answers as soon as the server says yes; the list's refresh (every page loaded) follows on its own.
-  const actions = useRegisterActions(writeBudget, undoPage, accountName, { refreshInBackground: true });
+  // Every write waits for the refresh, and then for the read on screen now (a bigger count asked for meanwhile is
+  // another key, read after the write), so a row never closes or reopens on rows from before it.
+  const afterRefresh = async () => {
+    for (let n = 0; n < 5; n++) {
+      const { budgetId: b, query: q } = current.current;
+      try { await qc.fetchQuery({ ...allTransactionsQuery(b, q), staleTime: Infinity }); } catch { return; }
+      if (current.current.query === q) return;
+    }
+  };
+  const actions = useRegisterActions(writeBudget, undoPage, accountName, { afterRefresh });
   const categories = useMemo(() => categoryOptions(categoryGroups), [categoryGroups]);
   const options = useMemo(() => entryOptions(categories), [categories]);
   const names = useMemo(() => categoryNames(categoryGroups), [categoryGroups]);
@@ -121,23 +135,28 @@ function AllAccounts({ budgetId, accounts }: { budgetId: string; accounts: Accou
   });
   const { adding, editing, unlocking, cur, picked, menu, deleting, template } = reg;
 
-  // A new filter starts a new selection.
+  // A new filter starts a new selection, at the top of the list.
   const clearPicks = reg.clearPicks;
-  useEffect(() => { clearPicks(); }, [base]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    clearPicks();
+    if (scrollRef.current) scrollRef.current.scrollTop = 0;
+  }, [filterKey]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // The next page as the list nears its end, or while the rows do not yet fill it (only where there is layout). Never
-  // while the list is being read: asking for a page cancels a refresh under way (`cancelRefetch`), which would leave rows
-  // from before a write on screen as if current. When the read ends, the position is judged again, so a scroll made
-  // meanwhile still loads the next page.
-  const { hasNextPage, isFetching, fetchNextPage } = list;
-  const loadMore = () => {
+  // More rows as the list nears its end (a scroll), or while the rows do not fill it (only where there is layout). Only
+  // after a read that succeeded and is on screen (not placeholder rows while a bigger read runs), so a failed read is
+  // never asked again by itself and one growth is asked for at a time.
+  const canGrow = more && !capped && list.isSuccess && !list.isPlaceholderData;
+  const grow = () => { if (canGrow) setGrown({ filterKey, count: grownCount(count) }); };
+  const onScroll = () => {
     const el = scrollRef.current;
-    if (!el || !hasNextPage || isFetching || el.scrollHeight <= 0) return;
-    if (el.scrollTop + el.clientHeight > el.scrollHeight - 200) void fetchNextPage();
+    if (el && el.scrollHeight > 0 && el.scrollTop + el.clientHeight > el.scrollHeight - 200) grow();
   };
-  const loadMoreRef = useRef(loadMore);
-  loadMoreRef.current = loadMore;
-  useEffect(() => { loadMoreRef.current(); }, [rows.length, hasNextPage, isFetching]);
+  const growRef = useRef(grow);
+  growRef.current = grow;
+  useEffect(() => {
+    const el = scrollRef.current;
+    if (el && el.scrollHeight > 0 && el.scrollHeight <= el.clientHeight + 200) growRef.current();
+  }, [rows.length, canGrow]);
 
   const total = head?.totalCount ?? 0;
   const openAccount = accounts.find((a) => a.id === filters.accountId && !a.isClosed)?.id ?? '';
@@ -174,7 +193,7 @@ function AllAccounts({ budgetId, accounts }: { budgetId: string; accounts: Accou
             onYes={() => void reg.confirmDelete()} onKeep={reg.keepDelete} />
           : <ManySelectionBar ref={bulkRef} picked={reg.pickedRows} onClear={() => reg.setPicked(new Set())} onDelete={reg.askDelete} actions={actions}
             groups={categoryGroups} options={options} />}
-        <div className="scroll" ref={scrollRef} onScroll={loadMore} aria-busy={list.isFetching || undefined}>
+        <div className="scroll" ref={scrollRef} onScroll={onScroll} aria-busy={list.isFetching || undefined}>
           <table className="allacc" style={columnStyle(columns.widths, false, 'all') as CSSProperties}>
             <thead>
               <tr>
@@ -200,8 +219,10 @@ function AllAccounts({ budgetId, accounts }: { budgetId: string; accounts: Accou
                     onCategory={(value, label) => actions.setCategory(t, value, label)} onEdit={() => reg.edit(t)} onMenu={(e) => reg.rowMenu(t, e)} />
                 </RowWithUnlock>
               ))}
-              {head && list.hasNextPage && (
-                <tr className="more"><td></td><td colSpan={8}><small>Showing {rows.length.toLocaleString('en-AU')} of {total.toLocaleString('en-AU')}. More appear as you scroll.</small></td></tr>
+              {more && (
+                <tr className="more"><td></td><td colSpan={8}><small>{capped
+                  ? `Showing the first ${MAX_ROWS.toLocaleString('en-AU')}. Filter to see older ones.`
+                  : `Showing ${rows.length.toLocaleString('en-AU')} of ${total.toLocaleString('en-AU')}. More appear as you scroll.`}</small></td></tr>
               )}
               {head && !rows.length && <tr className="more"><td></td><td colSpan={8}><small>Nothing matches these filters.</small></td></tr>}
             </tbody>

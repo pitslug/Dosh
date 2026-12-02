@@ -248,7 +248,7 @@ public class AllAccountsTests(TestHost host) : IClassFixture<TestHost>
     [InlineData("?attention=1")]
     [InlineData("?attention=yes")]
     [InlineData("?limit=0")]
-    [InlineData("?limit=501")]
+    [InlineData("?limit=5001")]
     [InlineData("?limit=ten")]
     [InlineData("?offset=-1")]
     public async Task A_filter_it_cannot_read_is_refused(string query)
@@ -419,7 +419,7 @@ public class AllAccountsTests(TestHost host) : IClassFixture<TestHost>
     }
 
     [Fact]
-    public async Task The_default_page_is_100_rows_500_may_be_asked_for_and_the_last_page_has_no_next()
+    public async Task The_default_page_is_100_rows_5000_may_be_asked_for_and_the_last_page_has_no_next()
     {
         var api = await NewBudget();
         var cash = await api.CreateAccount("Many Cash");
@@ -434,7 +434,7 @@ public class AllAccountsTests(TestHost host) : IClassFixture<TestHost>
         Assert.Single(Ids(exact));
         Assert.Equal(JsonValueKind.Null, exact.GetProperty("nextOffset").ValueKind);
 
-        var all = await List(api, "?limit=500");
+        var all = await List(api, "?limit=5000");
         Assert.Equal(101, Ids(all).Count);
         Assert.Equal(JsonValueKind.Null, all.GetProperty("nextOffset").ValueKind);
     }

@@ -17,6 +17,7 @@ vi.mock('../../api', async (importOriginal) => {
 const { createFixtureApi, FIXTURE_BUDGET_ID } = await import('../../api/fixtures');
 const { App } = await import('../../App');
 const { SEARCH_PAUSE_MS } = await import('./AllAccountsPage');
+const { ApiError } = await import('../../api');
 
 interface Call { method: string; args: unknown[] }
 let calls: Call[] = [];
@@ -101,7 +102,7 @@ describe('All accounts', () => {
     expect(head).not.toContain('Running total');
     const accounts = new Set(rowsShown().map((r) => r.cells[2]?.textContent));
     expect([...accounts]).toEqual(expect.arrayContaining(['Everyday', 'Credit card']));
-    expect(lastList()).toEqual({ offset: 0 });
+    expect(lastList()).toEqual({ offset: 0, limit: 100 });
   });
 
   it('sends a category chosen in the filter bar and shows the server’s count and totals, adding nothing up', async () => {
@@ -111,19 +112,19 @@ describe('All accounts', () => {
     const category = within(filterBar()).getByRole('combobox', { name: 'Category' });
     expect(listOf(category).slice(0, 4)).toEqual(['No category', 'Needs attention', 'Unallocated', 'Bills: Utilities: Electricity']);
     choose(category, 'Living: Household');
-    await waitFor(() => expect(lastList()).toEqual({ category: 'household', offset: 0 }));
+    await waitFor(() => expect(lastList()).toEqual({ category: 'household', offset: 0, limit: 100 }));
     await waitFor(() => expect(countLine()).toBe('987 transactions · $1,234.56 out · $78.00 in'));
     choose(within(filterBar()).getByRole('combobox', { name: 'Category' }), 'Unallocated');
-    await waitFor(() => expect(lastList()).toEqual({ category: 'income', offset: 0 }));
+    await waitFor(() => expect(lastList()).toEqual({ category: 'income', offset: 0, limit: 100 }));
     choose(within(filterBar()).getByRole('combobox', { name: 'Category' }), 'No category');
-    await waitFor(() => expect(lastList()).toEqual({ category: 'none', offset: 0 }));
+    await waitFor(() => expect(lastList()).toEqual({ category: 'none', offset: 0, limit: 100 }));
   });
 
   it('sends the account, payee and date filters, and Clear filters takes them all away', async () => {
     open();
     await screen.findAllByRole('checkbox', { name: /^Select Bayside Aquatic Centre/ });
     choose(within(filterBar()).getByRole('combobox', { name: 'Account' }), 'Credit card');
-    await waitFor(() => expect(lastList()).toEqual({ accountId: 'card', offset: 0 }));
+    await waitFor(() => expect(lastList()).toEqual({ accountId: 'card', offset: 0, limit: 100 }));
     const payee = within(filterBar()).getByRole('combobox', { name: 'Payee' });
     await waitFor(() => expect(listOf(payee)).toContain('Bayside Aquatic Centre'));
     choose(payee, 'Bayside Aquatic Centre');
@@ -132,7 +133,7 @@ describe('All accounts', () => {
     await waitFor(() => expect(lastList()).toMatchObject({ accountId: 'card', from: '2026-11-01', to: '2026-11-30' }));
     expect(within(filterBar()).getByRole('button', { name: 'Last month' }).getAttribute('aria-pressed')).toBe('true');
     fireEvent.click(within(filterBar()).getByRole('button', { name: 'Clear filters' }));
-    await waitFor(() => expect(lastList()).toEqual({ offset: 0 }));
+    await waitFor(() => expect(lastList()).toEqual({ offset: 0, limit: 100 }));
   });
 
   it('sends the search once typing pauses', async () => {
@@ -142,13 +143,13 @@ describe('All accounts', () => {
     const search = screen.getByRole('searchbox', { name: 'Search' });
     type(search, 'aq');
     type(search, 'aquatic');
-    await waitFor(() => expect(lastList()).toEqual({ search: 'aquatic', offset: 0 }));
+    await waitFor(() => expect(lastList()).toEqual({ search: 'aquatic', offset: 0, limit: 100 }));
     expect(lists().slice(before).filter((q) => q.search === 'aq')).toEqual([]);
   });
 
   it('keeps its filters in the address, so a reload opens with them', async () => {
     open('?category=none&accountId=card');
-    await waitFor(() => expect(lastList()).toEqual({ category: 'none', accountId: 'card', offset: 0 }));
+    await waitFor(() => expect(lastList()).toEqual({ category: 'none', accountId: 'card', offset: 0, limit: 100 }));
     await waitFor(() => expect((within(filterBar()).getByRole('combobox', { name: 'Account' }) as HTMLInputElement).value).toBe('Credit card'));
     expect((within(filterBar()).getByRole('combobox', { name: 'Category' }) as HTMLInputElement).value).toBe('No category');
     choose(within(filterBar()).getByRole('combobox', { name: 'Account' }), 'Everyday');
@@ -162,7 +163,7 @@ describe('All accounts', () => {
     const tick = within(filterBar()).getByRole('checkbox', { name: 'Hide transfers between accounts' });
     expect((tick as HTMLInputElement).checked).toBe(false);
     fireEvent.click(tick);
-    await waitFor(() => expect(lastList()).toEqual({ transfers: 'hide', offset: 0 }));
+    await waitFor(() => expect(lastList()).toEqual({ transfers: 'hide', offset: 0, limit: 100 }));
     await waitFor(() => expect(countLine()).toBe('41 transactions · $5.00 out · $0.00 in'));
     expect(location).toContain('transfers=hide');
     fireEvent.click(within(filterBar()).getByRole('button', { name: 'Clear filters' }));
@@ -171,38 +172,11 @@ describe('All accounts', () => {
 
   it('Show only these asks for attention=true and unticks Hide transfers, since the banner counts ignore every filter', async () => {
     open('?transfers=hide&category=household');
-    await waitFor(() => expect(lastList()).toEqual({ category: 'household', transfers: 'hide', offset: 0 }));
+    await waitFor(() => expect(lastList()).toEqual({ category: 'household', transfers: 'hide', offset: 0, limit: 100 }));
     fireEvent.click(await screen.findByRole('button', { name: 'Show only these' }));
-    await waitFor(() => expect(lastList()).toEqual({ attention: true, offset: 0 }));
+    await waitFor(() => expect(lastList()).toEqual({ attention: true, offset: 0, limit: 100 }));
     expect((within(filterBar()).getByRole('checkbox', { name: 'Hide transfers between accounts' }) as HTMLInputElement).checked).toBe(false);
     expect(location).toBe(`/b/${FIXTURE_BUDGET_ID}/accounts/all?attention=true`);
-  });
-
-  it('never asks for the next page while a write’s refresh is running, and asks once it ends', async () => {
-    let held: Promise<void> | null = null, release = () => {};
-    answer = async (q, real) => { if (held && q.offset === 0) { const h = held; held = null; await h; } return real({ ...q, limit: 4 }); };
-    open();
-    await waitFor(() => expect(rowsShown()).toHaveLength(4));
-    const scroll = document.querySelector('.reg .scroll') as HTMLElement;
-    Object.defineProperty(scroll, 'scrollHeight', { configurable: true, value: 1000 });
-    Object.defineProperty(scroll, 'clientHeight', { configurable: true, value: 400 });
-    scroll.scrollTop = 500;
-    fireEvent.scroll(scroll);
-    await waitFor(() => expect(rowsShown()).toHaveLength(8));
-    // The scroll stays near the end; the next page loads only once the list is no longer being read.
-    held = new Promise<void>((r) => { release = r; });
-    const before = lists().length;
-    fireEvent.click(screen.getByRole('checkbox', { name: /^Select Southern Mobile/ }));
-    choose(screen.getByRole('combobox', { name: 'Change the category of the selected transactions' }), 'Living: Groceries');
-    await waitFor(() => expect(lists().slice(before).some((q) => q.offset === 0)).toBe(true));
-    fireEvent.scroll(scroll);
-    await new Promise((r) => setTimeout(r, 100));
-    expect(lists().slice(before).some((q) => q.offset === 8)).toBe(false);
-    await act(async () => { release(); });
-    await waitFor(() => expect(rowOf(/^Select Southern Mobile/).cells[4]?.textContent).toBe('Living: Groceries'));
-    await waitFor(() => expect(lists().some((q) => q.offset === 8)).toBe(true));
-    await waitFor(() => expect(rowsShown()).toHaveLength(12));
-    expect(rowOf(/^Select Southern Mobile/).cells[4]?.textContent).toBe('Living: Groceries');
   });
 
   it('keeps every key typed in the search, even one typed while its own last search is still reaching the address', async () => {
@@ -219,7 +193,7 @@ describe('All accounts', () => {
     try {
       type(search, 'ab');
       await waitFor(() => expect(once).toBe(false));
-      await waitFor(() => expect(lastList()).toEqual({ search: 'abc', offset: 0 }));
+      await waitFor(() => expect(lastList()).toEqual({ search: 'abc', offset: 0, limit: 100 }));
       expect(search.value).toBe('abc');
     } finally { spy.mockRestore(); }
   });
@@ -252,23 +226,137 @@ describe('All accounts', () => {
     const box = within(filterBar()).getByRole('combobox', { name: 'Account' }) as HTMLInputElement;
     await waitFor(() => expect(box.value).toBe('Not in this budget'));
     fireEvent.click(within(filterBar()).getByRole('button', { name: 'Clear the account filter' }));
-    await waitFor(() => expect(lastList()).toEqual({ offset: 0 }));
+    await waitFor(() => expect(lastList()).toEqual({ offset: 0, limit: 100 }));
     await waitFor(() => expect(screen.queryByRole('alert')).toBeNull());
   });
 
-  it('loads the next page as the list nears its end, keeping the rows already shown', async () => {
-    answer = (q, real) => real({ ...q, limit: 4 });
-    open();
-    await waitFor(() => expect(rowsShown()).toHaveLength(4));
-    const first = rowsShown().map((r) => r.textContent);
-    const scroll = document.querySelector('.reg .scroll') as HTMLElement;
+  /** The list's scroll box, given a layout jsdom lacks: 1000 px of rows in a 400 px box. */
+  function layoutOf(scroll: HTMLElement) {
     Object.defineProperty(scroll, 'scrollHeight', { configurable: true, value: 1000 });
     Object.defineProperty(scroll, 'clientHeight', { configurable: true, value: 400 });
-    scroll.scrollTop = 500;
-    fireEvent.scroll(scroll);
-    await waitFor(() => expect(lastList()).toEqual({ offset: 4 }));
+  }
+  /** Scrolls near the end of the list. */
+  const nearEnd = (scroll: HTMLElement) => { scroll.scrollTop = 500; fireEvent.scroll(scroll); };
+  /** Settled: the list is not being read and nothing is held. */
+  const settled = () => waitFor(() => expect(document.querySelector('.reg .scroll')?.getAttribute('aria-busy')).toBeNull());
+  // The server pages 1 in 25 of what is asked for, so a short invented budget behaves like a long one: 100 asks for 4.
+  const scaled = (q: AllAccountsQuery, real: (q: AllAccountsQuery) => Promise<AllAccountsList>) => real({ ...q, limit: Math.max(1, (q.limit ?? 100) / 25) });
+
+  it('grows the one list by 100 as it nears its end, keeping the rows already shown', async () => {
+    answer = scaled;
+    open();
+    await waitFor(() => expect(rowsShown()).toHaveLength(4));
+    await settled();
+    const first = rowsShown().map((r) => r.textContent);
+    const scroll = document.querySelector('.reg .scroll') as HTMLElement;
+    layoutOf(scroll);
+    const before = lists().length;
+    nearEnd(scroll);
     await waitFor(() => expect(rowsShown()).toHaveLength(8));
+    await settled();
+    expect(lists().slice(before)).toEqual([{ offset: 0, limit: 200 }]);
     expect(rowsShown().slice(0, 4).map((r) => r.textContent)).toEqual(first);
+  });
+
+  it('ends a write made while a bigger read is in flight with the written value on screen', async () => {
+    let release = () => {};
+    const held = new Promise<void>((r) => { release = r; });
+    answer = async (q, real) => { if (q.limit === 200 && held) await held; return scaled(q, real); };
+    open();
+    await waitFor(() => expect(rowsShown()).toHaveLength(4));
+    await settled();
+    const scroll = document.querySelector('.reg .scroll') as HTMLElement;
+    layoutOf(scroll);
+    const before = lists().length;
+    nearEnd(scroll);
+    await waitFor(() => expect(lists().slice(before)).toEqual([{ offset: 0, limit: 200 }]));
+    // The rows already shown stay while the bigger read is held; a write is made on one of them.
+    fireEvent.click(screen.getByRole('checkbox', { name: /^Select Southern Mobile/ }));
+    choose(screen.getByRole('combobox', { name: 'Change the category of the selected transactions' }), 'Living: Groceries');
+    await waitFor(() => expect(writes('bulkTransactions')).toHaveLength(1));
+    await act(async () => { release(); });
+    await settled();
+    await waitFor(() => expect(rowOf(/^Select Southern Mobile/).cells[4]?.textContent).toBe('Living: Groceries'));
+    expect(rowsShown()).toHaveLength(8);
+  });
+
+  it('never asks again by itself after a read fails', async () => {
+    answer = async (q, real) => { if (q.limit === 200) throw new ApiError(500, 'The server could not answer.'); return scaled(q, real); };
+    open();
+    await waitFor(() => expect(rowsShown()).toHaveLength(4));
+    await settled();
+    const scroll = document.querySelector('.reg .scroll') as HTMLElement;
+    layoutOf(scroll);
+    const before = lists().length;
+    nearEnd(scroll);
+    expect(await screen.findByRole('alert')).toBeTruthy();
+    await new Promise((r) => setTimeout(r, 400));
+    nearEnd(scroll);
+    await new Promise((r) => setTimeout(r, 200));
+    expect(lists().slice(before)).toEqual([{ offset: 0, limit: 200 }]);
+  });
+
+  it('stops growing at 5,000 rows and says so', async () => {
+    const page = await unrecorded.forBudget(FIXTURE_BUDGET_ID).listAllTransactions({ limit: 4 });
+    answer = async () => ({ ...page, nextOffset: 4, totalCount: 9000 });
+    open();
+    await waitFor(() => expect(rowsShown()).toHaveLength(4));
+    await settled();
+    const scroll = document.querySelector('.reg .scroll') as HTMLElement;
+    layoutOf(scroll);
+    for (let n = 200; n <= 5000; n += 100) {
+      nearEnd(scroll);
+      await waitFor(() => expect(lastList()?.limit).toBe(n));
+      await settled();
+    }
+    const before = lists().length;
+    nearEnd(scroll);
+    await new Promise((r) => setTimeout(r, 100));
+    expect(lists().slice(before)).toEqual([]);
+    expect(screen.getByText('Showing the first 5,000. Filter to see older ones.')).toBeTruthy();
+  });
+
+  it('opens a row fully editable after Unlock and edit, and saving it says the ordinary thing', async () => {
+    open();
+    await screen.findAllByRole('checkbox', { name: /^Select Bayside Aquatic Centre/ });
+    const recRow = () => rowsShown().find((r) => r.querySelector('.st.r') && r.textContent?.includes('Bayside Aquatic Centre')) as HTMLTableRowElement;
+    const payee = recRow().cells[3] as HTMLElement;
+    act(() => { fireEvent.click(payee); fireEvent.click(payee); });
+    fireEvent.click(await screen.findByRole('button', { name: 'Unlock and edit' }));
+    const box = await screen.findByRole('combobox', { name: /^Payee, Bayside Aquatic Centre/ });
+    expect(screen.getByRole('textbox', { name: /^Amount out, Bayside Aquatic Centre/ })).toBeTruthy();
+    expect(screen.queryByText(/only the category can change/)).toBeNull();
+    fireEvent.change(screen.getByRole('textbox', { name: /^Note, Bayside Aquatic Centre/ }), { target: { value: 'Term 4, changed' } });
+    void box;
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    expect(await screen.findByText('Saved')).toBeTruthy();
+  });
+
+  it('opens a row again only once its saved change is on screen, so a second change keeps the first', async () => {
+    open();
+    await screen.findAllByRole('checkbox', { name: /^Select Pier Fish and Chips/ });
+    await settled();
+    const pier = () => rowOf(/^Select Pier Fish and Chips/);
+    act(() => { fireEvent.click(pier().cells[4] as HTMLElement); fireEvent.click(pier().cells[4] as HTMLElement); });
+    fireEvent.change(await screen.findByRole('combobox', { name: /^Category, Pier Fish and Chips/ }), { target: { value: 'Living: Groceries' } });
+    let release = () => {};
+    let held: Promise<void> | null = new Promise<void>((r) => { release = r; });
+    answer = async (q, real) => { if (held) { const h = held; held = null; await h; } return real(q); };
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(writes('updateTransaction')).toHaveLength(1));
+    // The refresh is held: the row stays open, so nothing can be opened on rows from before the save.
+    await new Promise((r) => setTimeout(r, 150));
+    expect(screen.getByRole('combobox', { name: /^Category, Pier Fish and Chips/ })).toBeTruthy();
+    await act(async () => { release(); });
+    await waitFor(() => expect(screen.queryByRole('combobox', { name: /^Category, Pier Fish and Chips/ })).toBeNull());
+    expect(pier().cells[4]?.textContent).toBe('Living: Groceries');
+    act(() => { fireEvent.click(pier().cells[5] as HTMLElement); fireEvent.click(pier().cells[5] as HTMLElement); });
+    fireEvent.change(await screen.findByRole('textbox', { name: /^Note, Pier Fish and Chips/ }), { target: { value: 'Friday tea' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(writes('updateTransaction')).toHaveLength(2));
+    expect(writes('updateTransaction')[1]?.args[1]).toEqual({ memo: 'Friday tea' });
+    await waitFor(() => expect(pier().cells[5]?.textContent).toBe('Friday tea'));
+    expect(pier().cells[4]?.textContent).toBe('Living: Groceries');
   });
 
   it('adds a row on the account chosen in its Account box', async () => {

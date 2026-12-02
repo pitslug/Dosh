@@ -1352,7 +1352,7 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
         const search = q.search?.trim() ? q.search.trim() : null;
         if (search && search.length > 200) throw bad('search must be at most 200 characters.');
         const payeeId = idOf(q.payeeId, 'payeeId'), accountId = idOf(q.accountId, 'accountId');
-        const offset = whole(q.offset, 'offset', 0, 0, 2147483647 - 500), limit = whole(q.limit, 'limit', 100, 1, 500);
+        const offset = whole(q.offset, 'offset', 0, 0, 2147483647 - 5000), limit = whole(q.limit, 'limit', 100, 1, 5000);
         if (categoryId && !findCat(categoryId)) throw missing('category', categoryId);
         if (payeeId && !payees.some((p) => p.id === payeeId)) throw missing('payee', payeeId);
         if (accountId && !accounts.some((a) => a.id === accountId)) throw missing('account', accountId);

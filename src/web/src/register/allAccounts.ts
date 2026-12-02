@@ -35,8 +35,18 @@ export function filterParams(f: AllAccountsFilters): URLSearchParams {
 
 export const filtersOn = (f: AllAccountsFilters): boolean => filterParams(f).toString() !== '';
 
-/** One page's request: the filters as the server names them, the search trimmed, and the page's offset. */
-export function listQuery(f: AllAccountsFilters, offset: number): AllAccountsQuery {
+/** How many rows the list asks for first, and how many more each time it nears its end. */
+export const ROWS_STEP = 100;
+/** The most it asks for: the server's own limit (SPEC 4.4). Past it the page says to filter. */
+export const MAX_ROWS = 5000;
+/** The next row count as the list nears its end, never past `MAX_ROWS`. */
+export const grownCount = (count: number): number => Math.min(MAX_ROWS, count + ROWS_STEP);
+
+/**
+ * The list's one read (owner, 2 December 2026): the filters as the server names them, the search trimmed, and the first
+ * `count` rows. There are no pages: the list grows by asking for more rows from the start, so a write refreshes one read.
+ */
+export function listQuery(f: AllAccountsFilters, count: number): AllAccountsQuery {
   const q: AllAccountsQuery = {};
   if (f.category) q.category = f.category;
   if (f.payeeId) q.payeeId = f.payeeId;
@@ -47,7 +57,8 @@ export function listQuery(f: AllAccountsFilters, offset: number): AllAccountsQue
   if (search) q.search = search;
   if (f.attention) q.attention = true;
   if (f.hideTransfers) q.transfers = 'hide';
-  q.offset = offset;
+  q.offset = 0;
+  q.limit = count;
   return q;
 }
 

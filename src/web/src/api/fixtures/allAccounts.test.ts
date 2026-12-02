@@ -83,6 +83,8 @@ describe('the fixtures All accounts list', () => {
     await expect(home().listAllTransactions({ search: 'x'.repeat(201) })).rejects.toMatchObject({ status: 400, code: 'bad_query' });
     await expect(home().listAllTransactions({ accountId: 'nowhere' })).rejects.toMatchObject({ status: 404, code: 'filter_not_found' });
     await expect(home().listAllTransactions({ category: 'nowhere' })).rejects.toMatchObject({ status: 404, code: 'filter_not_found' });
+    await expect(home().listAllTransactions({ limit: 5001 })).rejects.toMatchObject({ status: 400, code: 'bad_query', message: 'limit must be a whole number from 1 to 5000.' });
+    await expect(home().listAllTransactions({ limit: 5000 })).resolves.toMatchObject({ nextOffset: null });
     await expect(home().listAllTransactions({ transfers: 'all' as 'show' }))
       .rejects.toMatchObject({ status: 400, code: 'bad_query', message: 'transfers must be show or hide.' });
   });

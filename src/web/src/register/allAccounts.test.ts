@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { filterParams, filtersOn, listQuery, quickRange, rangeOf, readFilters, NO_FILTERS } from './allAccounts';
+import { filterParams, filtersOn, grownCount, listQuery, MAX_ROWS, quickRange, rangeOf, readFilters, NO_FILTERS, ROWS_STEP } from './allAccounts';
 
 const today = new Date(2026, 11, 10);
 
@@ -55,9 +55,18 @@ describe('the quick date ranges', () => {
 });
 
 describe('the list query', () => {
-  it('sends the filters as the server names them, with the page offset, and leaves out what is not set', () => {
-    expect(listQuery({ ...NO_FILTERS, category: 'none', attention: true, search: '  swim ' }, 100)).toEqual({ category: 'none', attention: true, search: 'swim', offset: 100 });
-    expect(listQuery(NO_FILTERS, 0)).toEqual({ offset: 0 });
-    expect(listQuery({ ...NO_FILTERS, hideTransfers: true }, 0)).toEqual({ transfers: 'hide', offset: 0 });
+  it('sends the filters as the server names them and reads the first `count` rows as one list, leaving out what is not set', () => {
+    expect(listQuery({ ...NO_FILTERS, category: 'none', attention: true, search: '  swim ' }, 200)).toEqual({ category: 'none', attention: true, search: 'swim', offset: 0, limit: 200 });
+    expect(listQuery(NO_FILTERS, 100)).toEqual({ offset: 0, limit: 100 });
+    expect(listQuery({ ...NO_FILTERS, hideTransfers: true }, 100)).toEqual({ transfers: 'hide', offset: 0, limit: 100 });
+  });
+});
+
+describe('how many rows the list asks for', () => {
+  it('starts at 100 and grows by 100 to at most 5,000, the server’s limit', () => {
+    expect([ROWS_STEP, MAX_ROWS]).toEqual([100, 5000]);
+    expect(grownCount(100)).toBe(200);
+    expect(grownCount(4950)).toBe(5000);
+    expect(grownCount(5000)).toBe(5000);
   });
 });
