@@ -6,6 +6,7 @@ import { ApiError, BUDGET_NOT_FOUND, type Api, type BudgetApi } from '../api';
 import type {
   Account, AuthConfig, Budget, FreshSignIn, SignInSettings, SignInSettingsUpdate, BudgetBill, BudgetCategory, BudgetGroup, BudgetMonth, CategoryGroup, CategoryItem, CategorySummary, Figures, Funding, Mode,
   BudgetBuffer, BufferNotInEffect, ComingUpEntry, Need, Payee, PayeeDetail, PayeeOtherName, UsedCategory, Priority, ProblemDetails, Runway, Scale, Schedule, ScheduledItem, Transaction, UndoResult, UpdateTransactionRequest, UserSummary, Valuation, Invite, Me, Weekday,
+  AllAccountsList, AllAccountsQuery, BulkFilter, BulkResult,
 } from '../types';
 import { fixtureYnabImport } from './ynabImport';
 import { needEndpoints } from './needs';
@@ -60,6 +61,8 @@ const BUFFER_NOT_ALLOWED = 'buffer_not_allowed';
 const BUFFER_TAKES_NO_NEED = 'buffer_takes_no_need';
 const BUFFER_TAKES_NO_ITEMS = 'buffer_takes_no_items';
 const BUFFER_STAYS_SHOWN = 'buffer_stays_shown';
+const HAS_HISTORY = 'category_has_history';
+const NO_HISTORY = 'category_has_no_history';
 export type SignInCase = 'both' | 'password' | 'sso' | 'setup';
 export const SIGN_IN_CASES: [SignInCase, string][] = [
   ['both', 'Password and single sign-on'], ['password', 'Password only'], ['sso', 'Single sign-on only'], ['setup', 'First run'],
@@ -466,6 +469,81 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
       if (!d || toIso(d) !== v) throw bad(`${name} must be a date written yyyy-MM-dd.`);
       if (v < '1900-01-01' || v > '2999-12-31') throw bad(`${name} must be between 1900-01-01 and 2999-12-31.`);
       return v;
+    };
+    /** The All accounts read (SPEC 4.4), as the server's TransactionQueries.AllAccountsAsync: its filters, refusals, order and totals. */
+    const allAccountsRead = (q: AllAccountsQuery) => {
+      const bad = (detail: string) => new ApiError(400, detail, null, 'bad_query');
+      const missing = (what: string, id: string) => new ApiError(404, `There is no ${what} with id ${id}.`, null, 'filter_not_found');
+      const idShape = /^[A-Za-z0-9-]+$/;
+      const idOf = (v: string | undefined, name: string) => { if (!v) return null; if (!idShape.test(v)) throw bad(`${name} must be an id.`); return v; };
+      const whole = (v: number | undefined, name: string, fallback: number, min: number, max: number) => {
+        if (v === undefined) return fallback;
+        if (!Number.isInteger(v) || v < min || v > max) throw bad(`${name} must be a whole number from ${min} to ${max}.`);
+        return v;
+      };
+      const cat = q.category ?? '';
+      const noCategory = cat === 'none', income = cat === 'income';
+      const categoryId = !cat || noCategory || income ? null : idShape.test(cat) ? cat : null;
+      if (cat && !noCategory && !income && !categoryId) throw bad('category must be a category id, none or income.');
+      if (q.transfers !== undefined && q.transfers !== 'hide' && q.transfers !== 'show') throw bad('transfers must be show or hide.');
+      const from = queryDate(q.from, 'from'), to = queryDate(q.to, 'to');
+      if (from && to && from > to) throw bad('from must be on or before to.');
+      const search = q.search?.trim() ? q.search.trim() : null;
+      if (search && search.length > 200) throw bad('search must be at most 200 characters.');
+      const payeeId = idOf(q.payeeId, 'payeeId'), accountId = idOf(q.accountId, 'accountId');
+      const offset = whole(q.offset, 'offset', 0, 0, 2147483647 - 5000), limit = whole(q.limit, 'limit', 100, 1, 5000);
+      if (categoryId && !findCat(categoryId)) throw missing('category', categoryId);
+      if (payeeId && !payees.some((p) => p.id === payeeId)) throw missing('payee', payeeId);
+      if (accountId && !accounts.some((a) => a.id === accountId)) throw missing('account', accountId);
+
+      const fullName = (id: string | null | undefined): string | null => {
+        const f = id ? findCat(id) : undefined;
+        if (!f || !id) return null;
+        return leafById(id)?.kind !== 'normal' ? f.c.name : [f.g.name, f.parent?.name, f.c.name].filter(Boolean).join(': ');
+      };
+      const nameOfAccount = (id: string | null) => accounts.find((a) => a.id === id)?.name ?? '';
+      const onCash = (t: SeedTransaction) => groupOf(t.accountId) === 'cash';
+      const inCategory = (t: SeedTransaction, id: string) =>
+        t.categoryId === id || t.splits.some((l) => l.categoryId === id) || (onCash(t) && transferCategory(t)?.categoryId === id);
+      const isIncomeRow = (t: SeedTransaction) => (t.transferAccountId ? onCash(t) && !!transferCategory(t)?.isIncome : t.isIncome);
+      const searchText = (t: SeedTransaction) => [t.payeeName, t.transferAccountId ? nameOfAccount(t.transferAccountId) : null, nameOfAccount(t.accountId), t.memo,
+        fullName(t.categoryId), fullName(transferCategory(t)?.categoryId), ...t.splits.map((l) => fullName(l.categoryId))].filter((x): x is string => !!x);
+      const order = new Map(txns.map((t, i) => [t, i]));
+      const open = txns.filter((t) => accounts.some((a) => a.id === t.accountId && !a.isClosed))
+        .sort((a, b) => b.date.localeCompare(a.date) || (order.get(b) ?? 0) - (order.get(a) ?? 0) || b.id.localeCompare(a.id));
+      const matched = open.filter((t) => (!accountId || t.accountId === accountId) && (!payeeId || t.payeeId === payeeId)
+        && (!from || t.date >= from) && (!to || t.date <= to) && (!noCategory || needsCategory(t)) && (!income || isIncomeRow(t))
+        && (!categoryId || inCategory(t, categoryId)) && (!q.attention || needsAttention(t)) && (q.transfers !== 'hide' || !t.transferAccountId)
+        && (!search || searchText(t).some((x) => x.toLowerCase().includes(search.toLowerCase()))));
+      let outCents = 0, inCents = 0;
+      for (const t of matched) {
+        const amounts = categoryId && t.splits.length ? t.splits.filter((l) => l.categoryId === categoryId).map((l) => l.amountCents) : [t.amountCents];
+        for (const a of amounts) { if (a < 0) outCents -= a; else inCents += a; }
+      }
+      const list: AllAccountsList = {
+        transactions: matched.slice(offset, offset + limit).map((t) => ({ ...txView(t), accountName: nameOfAccount(t.accountId) })),
+        totalCount: matched.length, outCents, inCents,
+        toApproveCount: open.filter((t) => t.needsApproval && needsAttention(t)).length,
+        toCategoriseCount: open.filter(needsCategory).length,
+        nextOffset: offset + limit < matched.length ? offset + limit : null,
+      };
+      return { list, matched };
+    };
+    /**
+     * The rows a bulk filter names (SPEC 4.4), as the server's TransactionWriter.MatchingNowAsync: the filter read as the
+     * list reads it (its words as text, as in a query), refused above 5,000 rows or when the count shown has changed.
+     */
+    const matchingNow = (f: BulkFilter, expectedCount: number): string[] => {
+      if (f.attention !== undefined && f.attention !== 'true' && f.attention !== 'false') throw new ApiError(400, 'attention must be true or false.', null, 'bad_query');
+      const { matched } = allAccountsRead({ ...f, attention: f.attention === 'true' ? true : undefined } as AllAccountsQuery);
+      const n = (x: number) => x.toLocaleString('en-AU');
+      if (matched.length > 5000) {
+        throw new ApiError(400, `${n(matched.length)} transactions match, more than the 5,000 that can be changed at once. Narrow the filters first.`, null, 'bulk_too_many');
+      }
+      if (matched.length !== expectedCount) {
+        throw new ApiError(409, `The list has changed since it was shown: ${n(matched.length)} transactions match now, not ${n(expectedCount)}. Check it again before changing them.`, null, 'bulk_count_changed');
+      }
+      return matched.map((t) => t.id);
     };
     const findTx = (id: string) => {
       const t = txns.find((x) => x.id === id);
@@ -1032,18 +1110,50 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
         }
       }
     };
-    /** As CategoryRules.RequireCanHoldItemsAsync: a normal, top-level category with no money and no need of its own. */
-    const requireCanHoldItems = (p: { g: SeedGroup; c: SeedCategory; parent?: SeedCategory }) => {
+    /**
+     * As CategoryRules.RequireCanHoldItemsAsync: a normal, top-level category with no money and no need of its own. With
+     * `hold` (a name for what is there was sent, SPEC 4.9 "Name what is there") the history is what makes it possible.
+     */
+    const requireCanHoldItems = (p: { g: SeedGroup; c: SeedCategory; parent?: SeedCategory }, hold = false) => {
       const name = p.c.name, leaf = p.c.leaf;
       if (p.parent) throw new ApiError(400, `${name} is already a line item. Categories nest one level only.`);
-      if (!leaf) return;
-      if (leaf.kind !== 'normal') throw new ApiError(409, `${name} is a payment category, so it cannot hold line items.`);
-      const used = txns.some((t) => t.categoryId === leaf.id || t.splits.some((x) => x.categoryId === leaf.id));
-      if (used || leaf.allocated || leaf.spent || leaf.available) throw new ApiError(409, `${name} already has transactions or allocations, so it cannot hold line items.`);
-      if (leaf.need && leaf.need.kind !== 'bill') throw new ApiError(409, `${name} has a Needed amount. Remove it before adding line items.`);
-      if (leaf.need || scheduled.some((x) => x.kind === 'bill' && x.categoryId === leaf.id)) {
-        throw new ApiError(409, `${name} has a need by a date. Move it to another category before adding line items.`);
+      if (leaf && leaf.kind !== 'normal') throw new ApiError(409, `${name} is a payment category, so it cannot hold line items.`);
+      let history: string | null = null;
+      if (leaf) {
+        const used = txns.some((t) => t.categoryId === leaf.id || t.splits.some((x) => x.categoryId === leaf.id));
+        if (used || leaf.allocated || leaf.spent || leaf.available) history = `${name} already has transactions or allocations, so it cannot hold line items.`;
+        else if (leaf.need && leaf.need.kind !== 'bill') history = `${name} has a Needed amount. Remove it before adding line items.`;
+        else if (leaf.need || scheduled.some((x) => x.kind === 'bill' && x.categoryId === leaf.id)) {
+          history = `${name} has a need by a date. Move it to another category before adding line items.`;
+        }
       }
+      if (!hold) {
+        if (history) throw new ApiError(409, history, null, HAS_HISTORY);
+        return;
+      }
+      if (!history) throw new ApiError(400, `${name} has no transactions, allocations or need to hold. Send it without holdExistingAs.`, null, NO_HISTORY);
+      if (hidden.has(p.c.id)) throw new ApiError(409, `${name} is hidden. Show it before naming a line item to hold what is there.`);
+    };
+    /** As CategoryService.HoldExistingAsync's checks: the name for what is there, judged after every other rule. */
+    const refuseHoldName = (hold: string, arriving: string) => {
+      const name = hold.trim();
+      if (!name) throw new ApiError(400, 'A name is required.');
+      refuseUsedName(name);
+      if (name.toLowerCase() === arriving.trim().toLowerCase()) throw new ApiError(409, `${arriving.trim()} is the new line item's name too. Names are used once.`);
+      return name;
+    };
+    /**
+     * As CategoryService.HoldExistingAsync: the category with the history becomes the first line item, renamed, under a new
+     * category that takes its name, its place and its priority. Its id, and so everything keyed by it, stays. Returns the
+     * new category.
+     */
+    const holdExisting = (p: { g: SeedGroup; c: SeedCategory }, name: string): SeedCategory => {
+      const leaf = p.c.leaf as SeedLeaf;
+      const parent: SeedCategory = { id: newId('cat'), name: p.c.name, items: [leaf] };
+      if (priorities.has(p.c.id)) priorities.set(parent.id, priorityOf(p.c.id));
+      leaf.name = name;
+      p.g.categories.splice(p.g.categories.indexOf(p.c), 1, parent);
+      return parent;
     };
     /** As CategoryService.SetMonthlyBufferAsync: a nomination the rule refuses, in the server's words. */
     const refuseBuffer = (id: string, hiding: boolean) => {
@@ -1075,9 +1185,10 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
      * As CategoryService.MoveAsync: checks a move of `f` to the group and parent in `body`, in the server's order and
      * words, and returns the change to make. A category left with no line items is a category that takes money again.
      */
-    const planMove = (f: { g: SeedGroup; c: SeedCategory; parent?: SeedCategory }, body: { groupId?: string; parentId?: string | null }) => {
+    const planMove = (f: { g: SeedGroup; c: SeedCategory; parent?: SeedCategory }, body: { groupId?: string; parentId?: string | null; holdExistingAs?: string }) => {
       const id = f.c.id;
       const parentId = 'parentId' in body ? body.parentId ?? null : f.parent?.id ?? null;
+      let held: { p: { g: SeedGroup; c: SeedCategory }; name: string } | null = null;
       if ('groupId' in body && !body.groupId) throw new ApiError(400, 'groupId cannot be empty.');
       let groupId = body.groupId ?? f.g.id;
       let target: SeedCategory | null = null;
@@ -1087,14 +1198,17 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
         if (f.c.items?.length) throw new ApiError(409, `${f.c.name} holds line items of its own, so it cannot become a line item.`);
         const p = findCat(parentId);
         if (!p) throw new ApiError(400, `There is no category with id ${parentId}.`);
-        if (parentId !== f.parent?.id) { refuseItemsUnderBuffer(p.c); requireCanHoldItems(p); }
+        const hold = body.holdExistingAs;
+        if (parentId !== f.parent?.id || hold != null) { refuseItemsUnderBuffer(p.c); requireCanHoldItems(p, hold != null); }
         if ('groupId' in body && groupId !== p.g.id) throw new ApiError(400, 'A line item must be in the same group as the category that holds it.');
         groupId = p.g.id;
         target = p.c;
+        if (hold != null) held = { p, name: refuseHoldName(hold, f.c.name) };
       }
       const g = groups.find((x) => x.id === groupId);
       if (!g) throw new ApiError(400, `There is no category group with id ${groupId}.`);
       return () => {
+        if (held) target = holdExisting(held.p, held.name);
         // Out of where it is now.
         if (f.parent) {
           f.parent.items = (f.parent.items ?? []).filter((x) => x.id !== id);
@@ -1400,20 +1514,23 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
         if (!g) throw new ApiError(400, `There is no category group with id ${body.groupId}.`);
         if (!body.name.trim()) throw new ApiError(400, 'A name is required.');
         refuseUsedName(body.name);
+        const hold = body.holdExistingAs;
+        if (hold != null && !body.parentId) throw new ApiError(400, 'holdExistingAs goes with parentId: the category whose history it holds.');
         const leaf = blankLeaf(newId('cat'), body.name.trim());
         if (body.parentId) {
           const found = findCat(body.parentId);
           if (!found) throw new ApiError(400, `There is no category with id ${body.parentId}.`);
           refuseItemsUnderBuffer(found.c);
-          requireCanHoldItems(found);
+          requireCanHoldItems(found, hold != null);
           if (found.g !== g) throw new ApiError(400, 'A line item must be in the same group as the category that holds it.');
-          takeItem(found.c, leaf);
+          takeItem(hold != null ? holdExisting(found, refuseHoldName(hold, body.name)) : found.c, leaf);
         } else g.categories.push({ id: leaf.id, name: leaf.name, leaf });
         return summary(leaf.id);
       }),
       updateCategory: (id, body) => requireSignIn(() => {
         const f = findCat(id);
         if (!f) throw new ApiError(404, 'There is no such category.');
+        if (body.holdExistingAs != null && !body.parentId) throw new ApiError(400, 'holdExistingAs goes with parentId: the category whose history it holds.');
         // A move is judged before anything changes, so a refused one changes nothing (the server saves once).
         const moving = 'groupId' in body || 'parentId' in body ? planMove(f, body) : null;
         // The monthly buffer (SPEC 4.9): judged before anything changes, in the server's words and codes.
@@ -1528,63 +1645,7 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
       }),
       // All accounts (SPEC 4.4): as the server's TransactionQueries.AllAccountsAsync, in its order, words and codes. The
       // server reads ids as GUIDs; the fixtures' ids are words, so an id here is letters, digits and hyphens.
-      listAllTransactions: (q) => requireSignIn(() => {
-        const bad = (detail: string) => new ApiError(400, detail, null, 'bad_query');
-        const missing = (what: string, id: string) => new ApiError(404, `There is no ${what} with id ${id}.`, null, 'filter_not_found');
-        const idShape = /^[A-Za-z0-9-]+$/;
-        const idOf = (v: string | undefined, name: string) => { if (!v) return null; if (!idShape.test(v)) throw bad(`${name} must be an id.`); return v; };
-        const whole = (v: number | undefined, name: string, fallback: number, min: number, max: number) => {
-          if (v === undefined) return fallback;
-          if (!Number.isInteger(v) || v < min || v > max) throw bad(`${name} must be a whole number from ${min} to ${max}.`);
-          return v;
-        };
-        const cat = q.category ?? '';
-        const noCategory = cat === 'none', income = cat === 'income';
-        const categoryId = !cat || noCategory || income ? null : idShape.test(cat) ? cat : null;
-        if (cat && !noCategory && !income && !categoryId) throw bad('category must be a category id, none or income.');
-        if (q.transfers !== undefined && q.transfers !== 'hide' && q.transfers !== 'show') throw bad('transfers must be show or hide.');
-        const from = queryDate(q.from, 'from'), to = queryDate(q.to, 'to');
-        if (from && to && from > to) throw bad('from must be on or before to.');
-        const search = q.search?.trim() ? q.search.trim() : null;
-        if (search && search.length > 200) throw bad('search must be at most 200 characters.');
-        const payeeId = idOf(q.payeeId, 'payeeId'), accountId = idOf(q.accountId, 'accountId');
-        const offset = whole(q.offset, 'offset', 0, 0, 2147483647 - 5000), limit = whole(q.limit, 'limit', 100, 1, 5000);
-        if (categoryId && !findCat(categoryId)) throw missing('category', categoryId);
-        if (payeeId && !payees.some((p) => p.id === payeeId)) throw missing('payee', payeeId);
-        if (accountId && !accounts.some((a) => a.id === accountId)) throw missing('account', accountId);
-
-        const fullName = (id: string | null | undefined): string | null => {
-          const f = id ? findCat(id) : undefined;
-          if (!f || !id) return null;
-          return leafById(id)?.kind !== 'normal' ? f.c.name : [f.g.name, f.parent?.name, f.c.name].filter(Boolean).join(': ');
-        };
-        const nameOfAccount = (id: string | null) => accounts.find((a) => a.id === id)?.name ?? '';
-        const onCash = (t: SeedTransaction) => groupOf(t.accountId) === 'cash';
-        const inCategory = (t: SeedTransaction, id: string) =>
-          t.categoryId === id || t.splits.some((l) => l.categoryId === id) || (onCash(t) && transferCategory(t)?.categoryId === id);
-        const isIncomeRow = (t: SeedTransaction) => (t.transferAccountId ? onCash(t) && !!transferCategory(t)?.isIncome : t.isIncome);
-        const searchText = (t: SeedTransaction) => [t.payeeName, t.transferAccountId ? nameOfAccount(t.transferAccountId) : null, nameOfAccount(t.accountId), t.memo,
-          fullName(t.categoryId), fullName(transferCategory(t)?.categoryId), ...t.splits.map((l) => fullName(l.categoryId))].filter((x): x is string => !!x);
-        const order = new Map(txns.map((t, i) => [t, i]));
-        const open = txns.filter((t) => accounts.some((a) => a.id === t.accountId && !a.isClosed))
-          .sort((a, b) => b.date.localeCompare(a.date) || (order.get(b) ?? 0) - (order.get(a) ?? 0) || b.id.localeCompare(a.id));
-        const matched = open.filter((t) => (!accountId || t.accountId === accountId) && (!payeeId || t.payeeId === payeeId)
-          && (!from || t.date >= from) && (!to || t.date <= to) && (!noCategory || needsCategory(t)) && (!income || isIncomeRow(t))
-          && (!categoryId || inCategory(t, categoryId)) && (!q.attention || needsAttention(t)) && (q.transfers !== 'hide' || !t.transferAccountId)
-          && (!search || searchText(t).some((x) => x.toLowerCase().includes(search.toLowerCase()))));
-        let outCents = 0, inCents = 0;
-        for (const t of matched) {
-          const amounts = categoryId && t.splits.length ? t.splits.filter((l) => l.categoryId === categoryId).map((l) => l.amountCents) : [t.amountCents];
-          for (const a of amounts) { if (a < 0) outCents -= a; else inCents += a; }
-        }
-        return {
-          transactions: matched.slice(offset, offset + limit).map((t) => ({ ...txView(t), accountName: nameOfAccount(t.accountId) })),
-          totalCount: matched.length, outCents, inCents,
-          toApproveCount: open.filter((t) => t.needsApproval && needsAttention(t)).length,
-          toCategoriseCount: open.filter(needsCategory).length,
-          nextOffset: offset + limit < matched.length ? offset + limit : null,
-        };
-      }),
+      listAllTransactions: (q) => requireSignIn(() => allAccountsRead(q).list),
       createTransaction: (body) => requireSignIn(() => {
         const { result, undoStepId } = recordRegister((): Transaction => {
         const from = seedAccount(body.accountId);
@@ -1722,10 +1783,20 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
         }).undoStepId;
       }).then((undoStepId) => ({ undoStepId })),
       bulkTransactions: (body) => requireSignIn(() => {
-        const { result, undoStepId } = recordRegister(() => {
-        let changed = 0, skippedReconciled = 0, skippedNoCategory = 0;
+        // The rows by ids, or for setCategory by a filter (SPEC 4.4): checked in the server's order, with its codes and words.
+        const named = body as { ids?: string[]; filter?: BulkFilter; expectedCount?: number; action: string; categoryId?: string };
+        if (named.ids && named.filter) throw new ApiError(400, 'Send ids or filter, not both.');
+        if (!named.ids && !named.filter) throw new ApiError(400, 'ids is required, or for setCategory a filter.');
+        if (named.filter && named.action !== 'setCategory') {
+          throw new ApiError(400, 'Only setCategory can act on everything a filter matches. Tick the rows instead.', null, 'bulk_filter_action');
+        }
+        if (named.filter && named.expectedCount === undefined) throw new ApiError(400, 'expectedCount is required with filter: the number of transactions the list showed.');
+        if (named.action === 'setCategory' && !named.categoryId) throw new ApiError(400, 'categoryId is required for setCategory.');
+        const ids = named.filter ? matchingNow(named.filter, named.expectedCount ?? 0) : (named.ids ?? []);
+        const { result, undoStepId } = recordRegister((): Omit<BulkResult, 'undoStepId'> => {
+        let changed = 0, skippedReconciled = 0, skippedNoCategory = 0, unchanged = 0, skippedTransfers = 0, skippedSplits = 0, skippedStartingBalances = 0;
         const remove = new Set<string>();
-        for (const id of body.ids) {
+        for (const id of ids) {
           const t = txns.find((x) => x.id === id);
           if (!t) continue;
           // setCategory reaches a reconciled row: it changes only the category (ReconciledLock).
@@ -1737,14 +1808,17 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
               t.state = 'cleared'; t.needsApproval = false; break;
             case 'unclear': if (t.state === 'uncleared') continue; t.state = 'uncleared'; break;
             case 'setCategory':
-              if (t.transferAccountId || t.splits.length || t.isStartingBalance || t.categoryId === body.categoryId) continue;
+              if (t.transferAccountId) { skippedTransfers++; continue; }
+              if (t.isStartingBalance) { skippedStartingBalances++; continue; }
+              if (t.splits.length) { skippedSplits++; continue; }
+              if (t.categoryId === body.categoryId) { unchanged++; continue; }
               t.categoryId = body.categoryId ?? null; t.isIncome = false; break;
             case 'delete': remove.add(id); break;
           }
           changed++;
         }
         txns = txns.filter((x) => !remove.has(x.id));
-        return { changed, skippedReconciled, skippedNoCategory };
+        return { changed, skippedReconciled, skippedNoCategory, unchanged, skippedTransfers, skippedSplits, skippedStartingBalances };
         });
         return { ...result, undoStepId: result.changed ? undoStepId : null };
       }),

@@ -50,7 +50,10 @@ describe('fixture api', () => {
     const reconciled = must(transactions.find((t) => t.state === 'reconciled'));
     const evergas = must(transactions.find((t) => t.payeeName === 'Evergas'));
     const result = await api.bulkTransactions({ ids: [nocat.id, reconciled.id, evergas.id], action: 'clear' });
-    expect(result).toEqual({ changed: 1, skippedReconciled: 1, skippedNoCategory: 1, undoStepId: expect.any(String) });
+    expect(result).toEqual({
+      changed: 1, skippedReconciled: 1, skippedNoCategory: 1, undoStepId: expect.any(String),
+      unchanged: 0, skippedTransfers: 0, skippedSplits: 0, skippedStartingBalances: 0,
+    });
   });
 
   it('counts each account\'s rows to approve or categorise, and the count falls as they are categorised and approved', async () => {

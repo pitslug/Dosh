@@ -264,7 +264,7 @@ public class MonthlyBufferTests
     {
         using var app = new FixedDateApp(Today);
         var s = await ArrangeAsync(app);
-        Assert.Equal("kind is required: none, weekly, fortnightly, monthly or byDate.",
+        Assert.Equal("Choose what this category needs: nothing, an amount each week, fortnight or month, or an amount by a date.",
             await UndoApp.Refused(await app.Api.Put($"/api/categories/{s.Buffer}/need", new { amountCents = 100 }), HttpStatusCode.BadRequest, "need_invalid"));
     }
 

@@ -11,6 +11,7 @@
      &at=<category id>                       Categories scrolled to that category, marked (the row menu's Edit categories)
      &move=<category id>                     Categories with Move to open for that category or line item
      &refused=items | money | name | hidden  Categories showing a refusal (see refusedState below)
+     &ask=add | move | refused               Categories asking for a name for what is there (see askState below)
      &payee=<payee id>                       Payees with that payee chosen (p1 to p8)
    Every refusal's words are the invented server's; the client does not judge them first. Invented data only. */
 (() => {
@@ -22,8 +23,10 @@
   /* ================= Categories ================= */
   /* rename: the id being renamed (group or category), draft its text. err: { at, text } a refusal under row `at` (an id,
      or 'add:<group id>', 'additem:<category id>', 'grp-add'). adds: what is typed in each add box. found: the row the
-     budget page's Edit categories came to. move: Move to, open for a category: { id, q, active }. */
-  const C = { rename: null, draft: '', confirm: null, addingTo: null, err: null, adds: {}, found: null, move: null };
+     budget page's Edit categories came to. move: Move to, open for a category: { id, q, active }. ask: Name what is there,
+     asked in place of a refusal: { at, parent, draft, item } (at: the add box's key or the moved row's id; item: the
+     category being moved, or null when a line item is being added). */
+  const C = { rename: null, draft: '', confirm: null, addingTo: null, err: null, adds: {}, found: null, move: null, ask: null };
   const groupOf = id => GROUPS.find(g => g.items.some(c => c.id === id || (c.children || []).some(k => k.id === id)));
   const parentOf = id => { for (const g of GROUPS) for (const c of g.items) if ((c.children || []).some(k => k.id === id)) return c; return null; };
   function place(id) {
@@ -50,7 +53,16 @@
          ${!child && !payment ? `<button type="button" class="btn ghost sm" aria-label="Add a line item to ${esc(it.name)}" data-w="cat-additem" data-id="${it.id}">+ Line item</button>` : ''}
          <button type="button" class="btn ghost sm" aria-label="Move ${esc(it.name)} to another group or category" aria-haspopup="dialog" aria-expanded="${C.move?.id === it.id}" data-w="moveto" data-id="${it.id}">Move to…</button>
          <button type="button" class="btn ghost sm" aria-label="Delete ${esc(it.name)}" data-w="cat-ask" data-id="${it.id}">Delete</button>`;
-    return `<li class="mrow${child ? ' child' : ''}${it.hidden ? ' hidden' : ''}${C.found === it.id ? ' found' : ''}" id="cw-row-${it.id}" tabindex="-1">${name}${it.hidden ? '<small>hidden</small>' : ''}${payment ? '<small>payment category</small>' : ''}<span class="acts">${acts}</span>${errHtml(it.id)}</li>`;
+    return `<li class="mrow${child ? ' child' : ''}${it.hidden ? ' hidden' : ''}${C.found === it.id ? ' found' : ''}" id="cw-row-${it.id}" tabindex="-1">${name}${it.hidden ? '<small>hidden</small>' : ''}${payment ? '<small>payment category</small>' : ''}<span class="acts">${acts}</span>${C.ask && C.ask.at === it.id ? askLine() : errHtml(it.id)}</li>`;
+  }
+  /* Name what is there (owner, 2 December 2026): the server refused a line item under a category with history, with the
+     code category_has_history, so the window asks for a name for a line item to hold it, in the refusal's place, and sends
+     the same request again with holdExistingAs. Enter or Name it sends; Escape or Cancel puts back what was there. */
+  function askLine() {
+    const a = C.ask;
+    return `<form class="addline" data-cw-form="ask"><p class="ask" id="cw-ask-q">${esc(a.parent.name)} already has transactions, allocations or a need. Name a line item to hold them.</p>
+      <input id="cw-hold" aria-label="Name for what is in ${esc(a.parent.name)}" aria-describedby="cw-ask-q" value="${esc(a.draft)}" autocomplete="off"${invalid('ask')}>
+      <button type="submit" class="btn ghost">Name it</button><button type="button" class="btn ghost" data-w="ask-cancel">Cancel</button>${errHtml('ask')}</form>`;
   }
   function addLine(key, label, form, id, focus) {
     return `<form class="addline" data-cw-form="${form}" data-id="${id || ''}"><input aria-label="${esc(label)}" placeholder="${esc(label)}" data-cw-add="${key}" value="${esc(C.adds[key] || '')}" autocomplete="off"${invalid(key)}${focus ? ' data-autofocus="1"' : ''}>
@@ -63,7 +75,7 @@
           <button type="button" class="btn ghost sm" aria-label="Move group ${esc(g.name)} down" data-w="grp-down" data-id="${g.id}" ${gi === GROUPS.length - 1 ? 'disabled' : ''}>↓</button>
           <button type="button" class="btn ghost sm" aria-label="Rename group ${esc(g.name)}" data-w="rename" data-id="${g.id}">Rename</button></span>${errHtml(g.id)}</div>
       <ul>${g.items.map((c, ci) => `<li class="mcat"><ul>${catLine(c, g.items, ci)}${(c.children || []).map((k, ki) => catLine(k, c.children, ki, true)).join('')}</ul>
-        ${C.addingTo === c.id ? addLine('additem:' + c.id, `New line item in ${c.name}`, 'cat-additem', c.id, true) : ''}</li>`).join('')}</ul>
+        ${C.ask && C.ask.at === 'additem:' + c.id ? askLine() : C.addingTo === c.id ? addLine('additem:' + c.id, `New line item in ${c.name}`, 'cat-additem', c.id, true) : ''}</li>`).join('')}</ul>
       ${addLine('add:' + g.id, `New category in ${g.name}`, 'cat-add', g.id)}</div>`).join('');
     return `<p class="note">The groups and categories money is allocated to. Money goes to a category, or to its line items when it has some. Hidden categories stay in the totals but leave the budget page. Each name is used once, by one category or line item.</p>
       ${groups}${addLine('grp-add', 'New group, such as Bills or Living', 'grp-add')}`;
@@ -114,10 +126,15 @@
     if (d.need) return `${d.name} has a Needed amount. Remove it before adding line items.`;
     return '';
   }
+  /* The refusals that carry category_has_history: the window asks for a name instead of showing them. */
+  const hasHistory = d => d.kind !== 'system' && !(d.children && d.children.length) && (hasMoney(d) || !!d.need);
   function doMove(i) {
     const it = find(C.move.id), x = moveChoices(it.id)[i]; if (!x || x.here) return '#mt-q';
     const id = it.id; C.move = null;
     const why = moveRefusal(it, x);
+    if (why && x.kind === 'cat' && hasHistory(x.c) && it.kind !== 'system' && !(it.children && it.children.length)) {
+      C.err = null; C.ask = { at: id, parent: x.c, draft: '', item: it }; return '#cw-hold';
+    }
     if (why) { C.err = { at: id, text: why }; return `[data-w="moveto"][data-id="${id}"]`; }
     C.err = null;
     const from = place(id), oldParent = parentOf(id);
@@ -154,12 +171,42 @@
     const kind = form.dataset.cwForm;
     const why = kind === 'grp-add' ? '' : nameRefusal(v);
     if (why) { C.err = { at: key, text: why }; return; }
+    if (kind === 'cat-additem' && hasHistory(find(id))) { C.err = null; C.ask = { at: key, parent: find(id), draft: '', item: null }; return; }
     C.err = null; C.adds[key] = '';
     const nid = 'c' + Date.now();
     if (kind === 'grp-add') GROUPS.push({ id: nid, name: v, items: [] });
     else if (kind === 'cat-add') GROUPS.find(g => g.id === id).items.push(blank(nid, v));
     else { const c = find(id); (c.children = c.children || []).push(blank(nid, v)); C.addingTo = null; }
     toast(`${v} added`); pageRefresh();
+  }
+  /* The same request again with holdExistingAs: the category with the history becomes the first line item, renamed, under
+     a new category that takes its name and place; its money, transactions and need stay with it. */
+  function submitAsk() {
+    const a = C.ask, v = a.draft.trim(), d = a.parent;
+    if (d.hidden) { C.err = { at: 'ask', text: `${d.name} is hidden. Show it before naming a line item to hold what is there.` }; return '#cw-hold'; }
+    if (!v) { C.err = { at: 'ask', text: 'A name is required.' }; return '#cw-hold'; }
+    const arriving = a.item ? a.item.name : (C.adds[a.at] || '').trim().replace(/\s+/g, ' ');
+    const why = nameRefusal(v) || (v.toLowerCase() === arriving.toLowerCase() ? `${arriving} is the new line item's name too. Names are used once.` : '');
+    if (why) { C.err = { at: 'ask', text: why }; return '#cw-hold'; }
+    const g = groupOf(d.id), held = { ...d, name: v }, parent = { id: 'c' + Date.now(), name: d.name, children: [held] };
+    g.items.splice(g.items.indexOf(d), 1, parent);
+    if (a.item) {
+      const from = place(a.item.id), oldParent = parentOf(a.item.id);
+      from.list.splice(from.i, 1);
+      if (oldParent && !oldParent.children.length) delete oldParent.children;
+      parent.children.push(a.item); C.found = a.item.id;
+      toast(`${a.item.name} is now a line item under ${g.name}: ${parent.name}`);
+    } else {
+      parent.children.push(blank('c' + Date.now() + 'n', arriving)); C.adds[a.at] = ''; C.addingTo = null;
+      toast(`${arriving} added to ${parent.name}`);
+    }
+    C.ask = null; C.err = null; pageRefresh();
+    return a.item ? `[data-w="moveto"][data-id="${a.item.id}"]` : `[data-w="cat-additem"][data-id="${parent.id}"]`;
+  }
+  /* Escape or Cancel: the add box comes back with what was typed, or the focus goes back to the row's Move to. */
+  function cancelAsk() {
+    const a = C.ask; C.ask = null; C.err = null;
+    return a.item ? `[data-w="moveto"][data-id="${a.item.id}"]` : `[data-cw-add="${a.at}"]`;
   }
   function catAct(what, id) {
     C.err = null; C.found = null;
@@ -357,7 +404,7 @@
   }
   function openWin(name, opts = {}) {
     W.open = name; W.back = opts.back || document.activeElement;
-    if (name === 'categories') { Object.assign(C, { rename: null, confirm: null, addingTo: null, err: null, move: null, found: opts.at || null }); }
+    if (name === 'categories') { Object.assign(C, { rename: null, confirm: null, addingTo: null, err: null, move: null, ask: null, found: opts.at || null }); }
     draw(opts.at ? `#cw-row-${opts.at}` : '#win-title');
     if (opts.at) { const r = $(`#cw-row-${opts.at}`); if (r) r.scrollIntoView({ block: 'center' }); }
   }
@@ -383,6 +430,7 @@
       case 'cat-keep': C.confirm = null; focus = `[data-w="cat-ask"][data-id="${id}"]`; break;
       case 'cat-additem': C.addingTo = id; C.err = null; focus = `[data-cw-add="additem:${id}"]`; break;
       case 'additem-cancel': { const was = C.addingTo; C.addingTo = null; C.err = null; focus = `[data-w="cat-additem"][data-id="${was}"]`; break; }
+      case 'ask-cancel': focus = cancelAsk(); break;
       case 'moveto': C.move = C.move?.id === id ? null : { id, q: '', active: 0 }; if (C.move) C.move.active = firstFree(); C.err = null; focus = C.move ? '#mt-q' : `[data-w="moveto"][data-id="${id}"]`; break;
       case 'grp-up': case 'grp-down': case 'cat-up': case 'cat-down': case 'cat-hide': case 'cat-delete':
         catAct(d.w, id); if (d.w === 'cat-delete' && !find(id)) focus = '#win-title'; break;
@@ -435,6 +483,8 @@
         if (e.key === 'Escape') { e.preventDefault(); const id = C.move.id; C.move = null; return draw(`[data-w="moveto"][data-id="${id}"]`); }
         if (e.key === 'Tab') { e.preventDefault(); const id = C.move.id; C.move = null; return draw(`[data-w="moveto"][data-id="${id}"]`); }
       }
+      if (t.id === 'cw-hold' && e.key === 'Escape') { e.preventDefault(); return draw(cancelAsk()); }
+      if (t.id === 'cw-hold' && e.key === 'Enter' && e.repeat) { e.preventDefault(); return; }
       if (t.id === 'cw-rename') {
         if (e.key === 'Enter') { e.preventDefault(); if (e.repeat) return; const id = C.rename; saveRename(); return draw(C.rename ? '#cw-rename' : `[data-w="rename"][data-id="${id}"]`); }
         if (e.key === 'Escape') { e.preventDefault(); const id = C.rename; C.rename = null; C.err = null; return draw(`[data-w="rename"][data-id="${id}"]`); }
@@ -464,6 +514,7 @@
     m.addEventListener('input', e => {
       const t = e.target;
       if (t.id === 'cw-rename') { C.draft = t.value; if (C.err && C.err.at === C.rename) { C.err = null; draw('#cw-rename'); } }
+      else if (t.id === 'cw-hold') { C.ask.draft = t.value; if (C.err && C.err.at === 'ask') { C.err = null; draw('#cw-hold'); } }
       else if (t.dataset.cwAdd) { C.adds[t.dataset.cwAdd] = t.value; if (C.err && C.err.at === t.dataset.cwAdd) { C.err = null; draw(`[data-cw-add="${t.dataset.cwAdd}"]`); } }
       else if (t.id === 'mt-q') { C.move.q = t.value; C.move.active = firstFree(); draw('#mt-q'); }
       else if (t.dataset.pyFilter) { Y.filter = t.value; $('#py-listwrap').innerHTML = pyListHtml(); }
@@ -489,7 +540,8 @@
     m.addEventListener('submit', e => {
       e.preventDefault();
       const f = e.target;
-      if (f.dataset.cwForm) { const key = f.querySelector('input').dataset.cwAdd; submitAdd(f); return draw(f.dataset.cwForm === 'cat-additem' && !C.addingTo ? `[data-w="cat-additem"][data-id="${f.dataset.id}"]` : `[data-cw-add="${key}"]`); }
+      if (f.dataset.cwForm === 'ask') return draw(submitAsk());
+      if (f.dataset.cwForm) { const key = f.querySelector('input').dataset.cwAdd; submitAdd(f); return draw(C.ask ? '#cw-hold' : f.dataset.cwForm === 'cat-additem' && !C.addingTo ? `[data-w="cat-additem"][data-id="${f.dataset.id}"]` : `[data-cw-add="${key}"]`); }
       if (f.dataset.pwForm === 'add') {
         const who = (P.draft.who || '').trim(), cents = applyEntry(P.draft.amount || '', 0), rule = P.draft.rule || HOW_OFTEN[0][0];
         if (!who) { P.err = { field: 'who', text: 'Say who or what pays it, such as a name or an employer.' }; return draw('#pf-name'); }
@@ -519,6 +571,17 @@
     if (kind === 'hidden') { C.rename = 'holiday'; C.draft = 'gym'; C.err = { at: 'holiday', text: nameRefusal('gym', 'holiday') }; return '#cw-rename'; }
     return null;
   }
+  /* ask=add: a line item Fuel card was being added to Living: Groceries, which has transactions, allocations and a need.
+     ask=move: Eating out was moved to Living: Groceries. ask=refused: as add, with Eating out typed as the name. */
+  function askState(kind) {
+    const groceries = find('groceries');
+    if (!groceries || !['add', 'move', 'refused'].includes(kind)) return null;
+    if (kind === 'move') { C.ask = { at: 'eating', parent: groceries, draft: '', item: find('eating') }; C.found = 'eating'; return '#cw-hold'; }
+    C.addingTo = 'groceries'; C.adds['additem:groceries'] = 'Fuel card';
+    C.ask = { at: 'additem:groceries', parent: groceries, draft: kind === 'refused' ? 'Eating out' : '', item: null };
+    if (kind === 'refused') C.err = { at: 'ask', text: nameRefusal('Eating out') };
+    return '#cw-hold';
+  }
   document.addEventListener('DOMContentLoaded', () => {
     const q = new URLSearchParams(location.search), name = q.get('window');
     if (!TITLES[name]) return;
@@ -527,11 +590,11 @@
     const at = q.get('at');
     openWin(name, { at });
     if (name !== 'categories') return;
-    const focus = refusedState(q.get('refused')), mv = q.get('move');
+    const focus = refusedState(q.get('refused')) || askState(q.get('ask')), mv = q.get('move');
     if (mv && find(mv)) { C.move = { id: mv, q: '', active: 0 }; C.move.active = firstFree(); C.found = null; }
     if (focus || mv) {
       draw(mv ? '#mt-q' : focus);
-      const row = $(focus && focus.startsWith('#cw-row') ? focus : mv ? `#cw-row-${mv}` : `#cw-grp-later`);
+      const row = $(focus && focus.startsWith('#cw-row') ? focus : mv ? `#cw-row-${mv}` : focus === '#cw-hold' ? '#cw-hold' : `#cw-grp-later`);
       if (row) { row.scrollIntoView({ block: 'center' }); placeMoveTo($('#win')); }
       if (q.get('refused') === 'hidden') $('#cw-row-holiday')?.scrollIntoView({ block: 'center' });
     }

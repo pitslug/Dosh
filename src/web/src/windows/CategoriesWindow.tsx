@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
-import { api, errorText } from '../api';
+import { api, ApiError, errorText } from '../api';
 import type { Category, CategoryGroup, CategoryItem } from '../api/types';
 import { reorderChanges } from '../budget/reorder';
 import { L } from '../labels';
@@ -12,6 +12,22 @@ import { moveRequest, type Destination } from './moveTo';
 /** A refusal shown under the row or box it is about: a group or category id, or an add box's key. */
 interface Refusal { at: string; text: string }
 interface Rename { id: string; draft: string; group: boolean; name: string }
+/**
+ * Name what is there (SPEC 4.9): asked in place of a refusal with the code `category_has_history`. `at` is where it shows
+ * (the add box's key, or the moved row's id), `parentId` the category with the history (its name is read from the data on
+ * screen), `send` the same request again with the name, `back` where Escape or Cancel puts the focus.
+ */
+interface Ask {
+  at: string; parentId: string; draft: string; back: string; done: string;
+  /** The request again with the name; with none (the history went meanwhile), the request as first sent. */
+  send: (hold: string | undefined) => Promise<{ parentId: string | null }>;
+  /** Runs as soon as the server says yes; returns where the focus goes once the categories have been read again. */
+  saved: (answer: { parentId: string | null }) => string;
+}
+const HAS_HISTORY = 'category_has_history';
+const NO_HISTORY = 'category_has_no_history';
+const withHold = (hold: string | undefined) => (hold === undefined ? {} : { holdExistingAs: hold });
+const ASK_ERR = 'cw-ask';
 
 const addKey = { group: 'grp-add', category: (groupId: string) => `add:${groupId}`, item: (categoryId: string) => `additem:${categoryId}` };
 const sel = (w: string, id: string) => `[data-w="${w}"][data-id="${id}"]`;
@@ -43,6 +59,12 @@ export function CategoriesWindow({ budgetId, at }: { budgetId: string; at: strin
   const [adds, setAdds] = useState<Record<string, string>>({});
   const [found, setFound] = useState<string | null>(at);
   const [moving, setMoving] = useState<string | null>(null);
+  const [ask, setAsk] = useState<Ask | null>(null);
+  const askRef = useRef<Ask | null>(null);
+  askRef.current = ask;
+  const askSending = useRef(false);
+  // Draws again after a refresh, so a focus asked for then is placed on what the refresh drew.
+  const [, redraw] = useState(0);
 
   // Where the focus goes once the next render has drawn it: set by the person's own actions only.
   const focusNext = useRef<{ q: string; select?: boolean } | null>(null);
@@ -77,7 +99,7 @@ export function CategoriesWindow({ budgetId, at }: { budgetId: string; at: strin
    * then, so nothing typed while the views refresh is lost). A refusal shows under `where`. Either way the budget's
    * views refresh.
    */
-  async function run(work: () => Promise<unknown>, done: string, where: string, saved?: () => void): Promise<boolean> {
+  async function run(work: () => Promise<unknown>, done: string, where: string, saved?: () => void, history?: () => void): Promise<boolean> {
     setErr(null);
     setFound(null);
     try {
@@ -86,7 +108,9 @@ export function CategoriesWindow({ budgetId, at }: { budgetId: string; at: strin
       toast(done);
       return true;
     } catch (e) {
-      setErr({ at: where, text: errorText(e) });
+      // A line item under a category with history: ask for a name for what is there instead of showing the refusal.
+      if (history && e instanceof ApiError && e.code === HAS_HISTORY) history();
+      else setErr({ at: where, text: errorText(e) });
       return false;
     } finally {
       await invalidate(budgetId);
@@ -150,19 +174,20 @@ export function CategoriesWindow({ budgetId, at }: { budgetId: string; at: strin
   const errLine = (where: string) => (err?.at === where ? <p className="err" role="alert" id="cw-err">{err.text}</p> : null);
 
   // ---------- add ----------
-  async function submitAdd(e: FormEvent, key: string, create: (name: string) => Promise<unknown>, done: (name: string) => string, after?: () => void) {
+  async function submitAdd(e: FormEvent, key: string, create: (name: string) => Promise<unknown>, done: (name: string) => string, after?: () => void, history?: (name: string) => void) {
     e.preventDefault();
     const name = tidy(adds[key] ?? '');
     if (!name) return;
     // The focus stays in the box, saved or refused, as the mock-up has it.
     focusLater(`[data-cw-add="${key}"]`);
     // The box empties as soon as the server says yes, before the categories are read again.
-    await run(() => create(name), done(name), key, () => { setAdds((a) => ({ ...a, [key]: '' })); after?.(); });
+    await run(() => create(name), done(name), key, () => { setAdds((a) => ({ ...a, [key]: '' })); after?.(); }, history && (() => history(name)));
   }
-  function addLine(key: string, label: string, create: (name: string) => Promise<unknown>, done: (name: string) => string, opts: { cancel?: () => void; autoFocus?: boolean; after?: () => void } = {}) {
+  function addLine(key: string, label: string, create: (name: string) => Promise<unknown>, done: (name: string) => string,
+    opts: { cancel?: () => void; autoFocus?: boolean; after?: () => void; history?: (name: string) => void } = {}) {
     const bad = err?.at === key;
     return (
-      <form className="addline" onSubmit={(e) => void submitAdd(e, key, create, done, opts.after)}>
+      <form className="addline" onSubmit={(e) => void submitAdd(e, key, create, done, opts.after, opts.history)}>
         <input aria-label={label} placeholder={label} data-cw-add={key} value={adds[key] ?? ''} autoComplete="off" autoFocus={opts.autoFocus}
           aria-invalid={bad || undefined} aria-describedby={bad ? 'cw-err' : undefined}
           onChange={(e) => { const v = e.target.value; setAdds((a) => ({ ...a, [key]: v })); if (bad) setErr(null); }}
@@ -181,12 +206,89 @@ export function CategoriesWindow({ budgetId, at }: { budgetId: string; at: strin
     );
   }
 
+  // ---------- name what is there ----------
+  /** Opens the ask in place of the refusal, its box empty and focused. */
+  function askFor(a: Omit<Ask, 'draft'>) {
+    setErr(null);
+    setAsk({ ...a, draft: '' });
+    focusLater('#cw-hold');
+  }
+  function closeAsk() {
+    const a = askRef.current;
+    if (!a) return;
+    askRef.current = null;
+    setAsk(null);
+    setErr(null);
+    focusLater(a.back);
+  }
+  /**
+   * Sends the refused request again with the name, once: a second press while it is on its way sends nothing. A refusal
+   * of the name shows in the same place and keeps the box. Saved, the ask closes as soon as the server says yes, and the
+   * focus goes where `saved` says once the categories have been read again (the row it was on may have been redrawn).
+   */
+  async function submitAsk(e: FormEvent) {
+    e.preventDefault();
+    const a = askRef.current;
+    if (!a || askSending.current) return;
+    askSending.current = true;
+    setErr(null);
+    setFound(null);
+    let answer: { parentId: string | null };
+    try {
+      try {
+        answer = await a.send(tidy(a.draft));
+      } catch (first) {
+        // The history went between the ask and the send: there is nothing to name, so the request goes as first sent.
+        if (!(first instanceof ApiError && first.code === NO_HISTORY)) throw first;
+        answer = await a.send(undefined);
+      }
+    } catch (failure) {
+      askSending.current = false;
+      setErr({ at: ASK_ERR, text: errorText(failure) });
+      focusLater('#cw-hold');
+      await invalidate(budgetId);
+      return;
+    }
+    askSending.current = false;
+    if (askRef.current === a) { askRef.current = null; setAsk(null); }
+    const target = a.saved(answer);
+    toast(a.done);
+    await invalidate(budgetId);
+    focusLater(target);
+    redraw((n) => n + 1);
+  }
+  function askLine(a: Ask) {
+    const parent = groups ? findItem(groups, a.parentId) : undefined;
+    if (!parent) return null;
+    const bad = err?.at === ASK_ERR;
+    return (
+      <form className="addline" onSubmit={(e) => void submitAsk(e)}>
+        <p className="ask" id="cw-ask-q">{parent.name} already has transactions, allocations or a need. Name a line item to hold them.</p>
+        <input id="cw-hold" aria-label={`Name for what is in ${parent.name}`} aria-describedby={bad ? 'cw-ask-q cw-err' : 'cw-ask-q'} value={a.draft} autoComplete="off"
+          aria-invalid={bad || undefined}
+          onChange={(e) => { const draft = e.target.value; setAsk((cur) => (cur ? { ...cur, draft } : cur)); if (bad) setErr(null); }}
+          onKeyDown={(e) => {
+            // Escape puts back what was there (the add box with its text, or the focus on Move to); a held Enter sends nothing.
+            if (e.key === 'Escape') { e.preventDefault(); closeAsk(); } else if (e.key === 'Enter' && e.repeat) e.preventDefault();
+          }} />
+        <button type="submit" className="btn ghost">Name it</button>
+        <button type="button" className="btn ghost" onClick={closeAsk}>Cancel</button>
+        {errLine(ASK_ERR)}
+      </form>
+    );
+  }
+
   // ---------- move ----------
   async function moveTo(item: CategoryItem, d: Destination) {
     setMoving(null);
     focusLater(sel('moveto', item.id));
     const where = d.kind === 'group' ? `${item.name} is now a category in ${d.label}` : `${item.name} is now a line item under ${d.label}`;
-    if (await run(() => b.updateCategory(item.id, moveRequest(d)), where, item.id)) setFound(item.id);
+    const history = d.categoryId === null ? undefined : () => askFor({
+      at: item.id, parentId: d.categoryId as string, back: sel('moveto', item.id), done: where,
+      send: (hold) => b.updateCategory(item.id, { ...moveRequest(d), ...withHold(hold) }),
+      saved: () => { setFound(item.id); return sel('moveto', item.id); },
+    });
+    if (await run(() => b.updateCategory(item.id, moveRequest(d)), where, item.id, undefined, history)) setFound(item.id);
   }
 
   // ---------- rows ----------
@@ -223,17 +325,18 @@ export function CategoriesWindow({ budgetId, at }: { budgetId: string; at: strin
               </button>
               {!child && !payment && (
                 <button type="button" className="btn ghost sm" aria-label={`Add a line item to ${item.name}`} data-w="cat-additem" data-id={item.id}
-                  onClick={() => { setAddingTo(item.id); setErr(null); focusLater(`[data-cw-add="${addKey.item(item.id)}"]`); }}>+ Line item</button>
+                  onClick={() => { setAddingTo(item.id); setAsk(null); setErr(null); focusLater(`[data-cw-add="${addKey.item(item.id)}"]`); }}>+ Line item</button>
               )}
               <button type="button" className="btn ghost sm" aria-label={`Move ${item.name} to another group or category`} aria-haspopup="dialog"
                 aria-expanded={moving === item.id} data-w="moveto" data-id={item.id}
-                onClick={() => { setErr(null); setMoving(moving === item.id ? null : item.id); }}>Move to…</button>
+                onClick={() => { setErr(null); setAsk(null); setMoving(moving === item.id ? null : item.id); }}>Move to…</button>
               <button type="button" className="btn ghost sm" aria-label={`Delete ${item.name}`} data-w="cat-ask" data-id={item.id}
                 onClick={() => { setConfirm(item.id); setErr(null); focusLater(sel('cat-keep', item.id)); }}>Delete</button>
             </>
           )}
         </span>
         {errLine(item.id)}
+        {ask?.at === item.id && askLine(ask)}
       </li>
     );
   }
@@ -261,12 +364,22 @@ export function CategoriesWindow({ budgetId, at }: { budgetId: string; at: strin
                 {line(c, g.categories, ci, false)}
                 {c.items.map((it, ii) => line(it, c.items, ii, true))}
               </ul>
-              {addingTo === c.id && addLine(addKey.item(c.id), `New line item in ${c.name}`,
+              {ask?.at === addKey.item(c.id) ? askLine(ask) : addingTo === c.id && addLine(addKey.item(c.id), `New line item in ${c.name}`,
                 (name) => b.createCategory({ groupId: g.id, parentId: c.id, name }), (name) => `${name} added to ${c.name}`,
                 {
                   autoFocus: true,
                   cancel: () => { setAddingTo(null); setErr(null); focusLater(sel('cat-additem', c.id)); },
                   after: () => { setAddingTo(null); focusLater(sel('cat-additem', c.id)); },
+                  history: (name) => askFor({
+                    at: addKey.item(c.id), parentId: c.id, back: `[data-cw-add="${addKey.item(c.id)}"]`, done: `${name} added to ${c.name}`,
+                    send: (hold) => b.createCategory({ groupId: g.id, parentId: c.id, name, ...withHold(hold) }),
+                    // The new category holding both takes the old name and place; its own + Line item takes the focus.
+                    saved: (answer) => {
+                      setAdds((x) => ({ ...x, [addKey.item(c.id)]: '' }));
+                      setAddingTo(null);
+                      return answer.parentId ? sel('cat-additem', answer.parentId) : '#win-title';
+                    },
+                  }),
                 })}
             </li>
           ))}

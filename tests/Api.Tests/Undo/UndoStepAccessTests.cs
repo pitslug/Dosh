@@ -188,7 +188,7 @@ public class UndoStepAccessTests
     }
 
     [Fact]
-    public async Task A_change_of_more_than_two_thousand_rows_records_no_step_but_is_made()
+    public async Task A_change_of_more_than_the_largest_step_records_no_step_but_is_made()
     {
         using var app = new UndoApp();
         var (cash, food) = await app.HouseholdAsync();

@@ -25,8 +25,12 @@ public sealed class UndoJournal(AppDbContext db, TimeProvider time, IHttpContext
     /// <summary>How many of a person's newest steps in a budget are kept.</summary>
     public const int KeptPerPerson = 20;
 
-    /// <summary>A change whose step would hold more rows than this, after widening to whole transactions, records none.</summary>
-    public const int MaxRows = 2000;
+    /// <summary>
+    /// A change whose step would hold more rows than this, after widening to whole transactions, records none. As many as
+    /// All accounts shows and a bulk filter may change (raised from 2,000 on 3 December 2026), so recategorising everything a
+    /// filter matches is one undo step.
+    /// </summary>
+    public const int MaxRows = TransactionQueries.MaxPageSize;
 
     /// <summary>Steps older than this are removed, and answer as gone even before they are.</summary>
     public static readonly TimeSpan KeptFor = TimeSpan.FromHours(24);
@@ -297,10 +301,13 @@ public sealed class UndoJournal(AppDbContext db, TimeProvider time, IHttpContext
     {
         var context = new HashSet<Guid>();
         var legs = step.Where(r => r.Value.Images.Any(i => i.SplitParentId is null && i.TransferPairId is not null)).Select(r => r.Key).ToList();
+        // The lines under each parent, indexed once: a step of thousands of rows is not scanned again for every leg.
+        var linesOf = step.SelectMany(r => r.Value.Images.Where(i => i.SplitParentId is not null).Select(i => (Parent: i.SplitParentId!.Value, Id: r.Key)))
+            .Distinct().ToLookup(x => x.Parent, x => x.Id);
         foreach (var leg in legs)
         {
-            var rows = step.Where(r => r.Key == leg || r.Value.Images.Any(i => i.SplitParentId == leg)).ToList();
-            if (rows.All(r => !r.Value.Changed)) context.UnionWith(rows.Select(r => r.Key));
+            var rows = linesOf[leg].Prepend(leg).Distinct().ToList();
+            if (rows.All(id => !step[id].Changed)) context.UnionWith(rows);
         }
         return context;
     }

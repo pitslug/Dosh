@@ -1,6 +1,6 @@
 // All accounts (owner, 2 December 2026; mockups/all-accounts.html): its filters, kept in the page's address so a reload
 // or Back keeps them, and read into the list query. Ids and the server's words only, and the search as typed. Pure.
-import type { AllAccountsQuery, IsoDate } from '../api/types';
+import type { AllAccountsQuery, BulkFilter, IsoDate } from '../api/types';
 import { toIso } from '../dates';
 
 /**
@@ -60,6 +60,23 @@ export function listQuery(f: AllAccountsFilters, count: number): AllAccountsQuer
   q.offset = 0;
   q.limit = count;
   return q;
+}
+
+/**
+ * The bulk endpoint's filter (SPEC 4.4) for the list read on screen: its filters in the read's own words, without paging,
+ * so the server matches exactly the rows that read counted.
+ */
+export function bulkFilter(q: AllAccountsQuery): BulkFilter {
+  const f: BulkFilter = {};
+  if (q.category) f.category = q.category;
+  if (q.payeeId) f.payeeId = q.payeeId;
+  if (q.accountId) f.accountId = q.accountId;
+  if (q.from) f.from = q.from;
+  if (q.to) f.to = q.to;
+  if (q.search) f.search = q.search;
+  if (q.attention) f.attention = 'true';
+  if (q.transfers) f.transfers = q.transfers;
+  return f;
 }
 
 export type QuickRange = 'month' | 'lastmonth' | 'year' | 'all';

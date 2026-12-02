@@ -134,7 +134,7 @@ Open items found during the build that were not fixed in the slice that found th
 - Untested SPEC claims: which twin a refusal names when several exist, and five rows of the Moving a category table (unknown parent, parent is a line item, group mismatch, `groupId: null`, unknown group).
 - A moved category keeps its `sortOrder` number, so it may not land where expected in its new place; the tree breaks ties by name. Put it last in its new place.
 - A category add or rename now runs in a serialisable transaction, so on Postgres it can answer the clash 409 against a concurrent allocation write. Names differing only by runs of inner spaces are not twins.
-- **Name what is there.** (owner, 2 December 2026) When a line item is added or moved under a category that has transactions or allocations, ask for a name for a line item to hold them, and move the category's history, allocations and Needs into it in one undoable step, in place of today's refusal.
+- Name what is there (built 3 December 2026, SPEC 4.9) is not an undo step, like every category change; it is put back by hand (SPEC 4.9 says how). The ask's words say "transactions, allocations or a need" rather than the proposed "transactions", because a need alone also triggers it: confirm the words. A hidden category with history is refused rather than asked about. **owner**
 - **Funding button that follows the view.** (owner, 2 December 2026) At Week and Fortnight, the funding buttons still offer the month's figure. Proposed: a first button that funds through the end of the period on screen; awaiting the owner's choice of figure. **owner**
 - Reconciled category (owner, 2 December 2026): the server now takes a category change on a reconciled row without an unlock (`ReconciledLock`, SPEC 4.4), but the web client still asks to unlock before any edit (`AccountPage.edit` opens `UnlockRow` for every reconciled row), the row menu and bulk bar leave reconciled rows out of every action (`RowMenu.menuItems`, `askDelete`), and the fixtures refuse any change to a reconciled row (`api/fixtures/index.ts`, PATCH and bulk). The client needs a category-only edit path for a reconciled row, and the fixtures need the same rule and words.
 - `docs/SPEC.md` (register rows, "a reconciled row asks to unlock first") describes the client as it stands; update it with the client change above.
@@ -183,7 +183,6 @@ Open items found during the build that were not fixed in the slice that found th
 ## Left after All accounts (screen side)
 
 - **The budget page has the same read-before-write join the registers had.** Allocate in month M, switch to M+1 while the write is in flight: the M+1 read began before the commit, invalidation joins it, and it lands as fresh. `refreshAfterWrite` cannot simply cancel budget keys, because `useAllocate` and `useMove` write the answer into the cache with `setQueryData` before refreshing and a reverting cancel would wipe it. Cancel before the `setQueryData`, or do not revert there.
-- **Select everything matching the filter** (the mock-up's last state) is not built: the header tick covers the rows loaded. This is the planned second step.
 - **Bulk recategorise skips transfers**, so a ticked loan repayment is not changed from the bar (the mock-up drew that it would). The bulk bar offers no Unallocated.
 - **The side-panel dot on All accounts has no number**, because the client adds up no counts; the server could send one.
 - **At 5,000 rows every write re-reads and re-renders 5,000 unvirtualised rows.** Fine at household size; virtualise if it is ever felt.
@@ -205,4 +204,24 @@ Open items found during the build that were not fixed in the slice that found th
 - **The need window saves in two or three separate requests** (remove the old need, set or create the new one, set the priority) and keeps its own copy of server state to explain a half-done save. Three reviews in a row found a fault in that bookkeeping. Stop patching it. Add ONE server write, "set this category's need" (any kind, a need by a date and its priority included), in one `SaveChanges`, as the move endpoint exists because two PUTs could be half done. The window then has no partial state: `held`, `removed` and the appended sentence all go.
 - **Rebuild the window on that write from `mockups/need-window.html`** (branch `need-window-mockup`, 46e09ed; owner's approval pending): Amount, Next due, Repeats (every month, 3 months, 6 months, year, does not repeat, custom), a sentence that says it back, dates with years, everything else under More options. "Does not repeat" needs a one-off pattern on the server. Dates and the sentence come from the server's preview. Owner, 3 December 2026: "last day of the month", "the nth weekday" and "twice a month" are dropped from what a new need by a date offers (pays keep every pattern); a stored need on one of them, or on a weeks schedule, opens showing its current value and saves unchanged.
 - **Until then**: switching a weekly need to a need by a date where the create is refused leaves the category with no need and only the server's words (the mirror case has "The need by a date was removed.").
+
+## Left after select everything matching (3 December 2026)
+
+- **The undo step's largest size is now 5,000 rows** (was 2,000) so a filter's largest change is one step: measured on sqlite, 5.3 MB of step JSON and 0.8 s to undo 5,000 plain rows. Postgres not measured. `src/Api/Undo/UndoJournal.cs`.
+- **The Select all N offer shows above 5,000 matches too**; the server then refuses with words (`bulk_too_many`). The client does not pre-empt it.
+- **Loading more rows (a scroll) while everything matching is selected drops the selection**, as the brief asked for "loading"; with a short window the list grows on its own until it fills, which could clear a selection just made. Not seen at normal heights.
+- **The bulk payee memory still runs a lookup per row** (above), now on up to 5,000 rows per filter change.
+- **The count is the filter form's only fingerprint of the list shown**: a row leaving and another joining between the read on screen and the press keeps the count and passes. A hash of the matched ids and revisions, sent back with the request, would be stronger. `src/Api/Transactions/TransactionWriter.cs`, `src/web`.
+- **A split matched through one of its lines is skipped whole**: filtering on a category and changing everything leaves the split's line in the old category (counted in `skippedSplits`).
+- **`category=income` then Change category recategorises every income row** matched (pay included), which is what was asked but easy to do by mistake.
+- **The confirm does not say how many matched rows are reconciled**: the page knows that only for the rows loaded, and the client counts nothing. The server could send it with the list.
+
+## Left after the need aggregate (server side)
+
+- **The need write carries no revision.** An unedited Save from a window opened before another tab changed the schedule is safe (`keep`), but an edited one writes over the other tab's change. `scheduledItemId` only catches a replaced item. A stamp of the stored schedule echoed by the write would close it (no ids in the hash).
+- **"Does not repeat"** (a one-off need by a date) is not built: its saving period is undefined in the engine (with today's rules it asks nothing until the due month, then everything). Its own engine package, with worked examples through `Scenario.Run`; then the window's Repeats gains the choice.
+- **A deliberate `none` on a loan's payment category is undone by the next account save that sends `loan`.** Documented; check the web client does not send `loan` on a plain rename.
+- **A past clamped date echoes**: stored on the 31st, the owner picks 28 February just gone meaning "move it to the 28th": it is an occurrence no later than the read's date, so nothing changes. The answer says so; rare.
+- **Rebuilding on `baseDue` when today is between the base date and the moved date** starts the schedule on a date already past, so the next date is next month's.
+- **The Postgres need races were written blind** (`NeedPostgresTests`): watch their first CI run.
 

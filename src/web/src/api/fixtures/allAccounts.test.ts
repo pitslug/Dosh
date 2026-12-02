@@ -133,3 +133,64 @@ describe('a reconciled row’s category in the fixtures', () => {
     expect(cleared.skippedReconciled).toBe(rec.length);
   });
 });
+
+// POST /transactions/bulk naming its rows by a filter (SPEC 4.4): as the server, the same matching as the list, the same
+// refusals, and the count the person was shown.
+describe('the fixtures bulk filter form', () => {
+  const problem = async (p: Promise<unknown>) => {
+    try { await p; } catch (e) { const err = e as { status: number; code: string | null; message: string }; return { status: err.status, code: err.code, detail: err.message }; }
+    throw new Error('not refused');
+  };
+
+  it('changes exactly the rows the list matches, counting what it leaves alone', async () => {
+    const api = home();
+    const shown = await api.listAllTransactions({ accountId: 'everyday', limit: 5000 });
+    const r = await api.bulkTransactions({ action: 'setCategory', categoryId: 'groceries', filter: { accountId: 'everyday' }, expectedCount: shown.totalCount });
+    expect(r.changed + r.unchanged + r.skippedTransfers + r.skippedSplits + r.skippedStartingBalances).toBe(shown.totalCount);
+    expect(r.undoStepId).not.toBeNull();
+    const after = await api.listAllTransactions({ limit: 5000 });
+    for (const t of after.transactions) {
+      const was = shown.transactions.find((s) => s.id === t.id);
+      const takes = !!was && !was.transferAccountId && !was.splits.length && !was.isStartingBalance;
+      if (takes) expect(t.categoryId).toBe('groceries');
+    }
+    expect(after.transactions.filter((t) => t.accountId !== 'everyday').every((t) => t.categoryId !== 'groceries' || shown.transactions.every((s) => s.id !== t.id))).toBe(true);
+  });
+
+  it('counts each kind of row it leaves alone on its own, a row already in the category among them', async () => {
+    const api = home();
+    const shown = await api.listAllTransactions({ accountId: 'everyday', limit: 5000 });
+    const kinds = { transfers: 0, splits: 0, starts: 0, unchanged: 0, changed: 0 };
+    for (const t of shown.transactions) {
+      if (t.transferAccountId) kinds.transfers++;
+      else if (t.isStartingBalance) kinds.starts++;
+      else if (t.splits.length) kinds.splits++;
+      else if (t.categoryId === 'groceries') kinds.unchanged++;
+      else kinds.changed++;
+    }
+    expect(kinds.unchanged).toBeGreaterThan(0);
+    const r = await api.bulkTransactions({ action: 'setCategory', categoryId: 'groceries', filter: { accountId: 'everyday' }, expectedCount: shown.totalCount });
+    expect(r.changed).toBe(kinds.changed);
+    expect(r.unchanged).toBe(kinds.unchanged);
+    expect(r.skippedTransfers).toBe(kinds.transfers);
+    expect(r.skippedSplits).toBe(kinds.splits);
+    expect(r.skippedStartingBalances).toBe(kinds.starts);
+    expect(r.skippedReconciled).toBe(0);
+  });
+
+  it('refuses a count that changed, another action, both or neither, and a filter it cannot read, as the server does', async () => {
+    const api = home();
+    const shown = (await api.listAllTransactions({ accountId: 'everyday' })).totalCount;
+    expect(await problem(api.bulkTransactions({ action: 'setCategory', categoryId: 'groceries', filter: { accountId: 'everyday' }, expectedCount: shown + 1 })))
+      .toEqual({ status: 409, code: 'bulk_count_changed', detail: `The list has changed since it was shown: ${shown} transactions match now, not ${shown + 1}. Check it again before changing them.` });
+    expect(await problem(api.bulkTransactions({ action: 'clear', filter: { accountId: 'everyday' }, expectedCount: shown } as never)))
+      .toEqual({ status: 400, code: 'bulk_filter_action', detail: 'Only setCategory can act on everything a filter matches. Tick the rows instead.' });
+    expect((await problem(api.bulkTransactions({ action: 'setCategory', categoryId: 'groceries', ids: [], filter: {}, expectedCount: 0 } as never))).status).toBe(400);
+    expect((await problem(api.bulkTransactions({ action: 'setCategory', categoryId: 'groceries' } as never))).status).toBe(400);
+    expect(await problem(api.bulkTransactions({ action: 'setCategory', categoryId: 'groceries', filter: { category: 'Income' }, expectedCount: 0 })))
+      .toEqual(await problem(api.listAllTransactions({ category: 'Income' })));
+    expect(await problem(api.bulkTransactions({ action: 'setCategory', categoryId: 'groceries', filter: { accountId: 'nowhere' }, expectedCount: 0 })))
+      .toEqual(await problem(api.listAllTransactions({ accountId: 'nowhere' })));
+    expect((await api.listAllTransactions({ accountId: 'everyday', category: 'groceries' })).totalCount).toBeLessThan(shown);
+  });
+});

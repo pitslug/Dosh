@@ -5,7 +5,7 @@ import { api } from '../../api';
 import type { Account, AllAccountsRow } from '../../api/types';
 import { L } from '../../labels';
 import { formatMoney } from '../../money';
-import { filterParams, grownCount, listQuery, MAX_ROWS, readFilters, ROWS_STEP, type AllAccountsFilters } from '../../register/allAccounts';
+import { bulkFilter, filterParams, grownCount, listQuery, MAX_ROWS, readFilters, ROWS_STEP, type AllAccountsFilters } from '../../register/allAccounts';
 import { columnStyle } from '../../register/columns';
 import { entryOptions } from '../../register/entry';
 import { categoryNames } from '../../register/lists';
@@ -20,7 +20,7 @@ import { ColumnGrip } from '../account/ColumnGrip';
 import { EntryRow } from '../account/EntryRow';
 import { KeysLegend, TransactionRow, UnlockRow } from '../account/RegisterRows';
 import { RowMenu } from '../account/RowMenu';
-import { DeleteBar, ManySelectionBar } from '../account/SelectionBar';
+import { ChangeMatchingBar, DeleteBar, HELD_MANY, ManySelectionBar } from '../account/SelectionBar';
 import { useColumnWidths } from '../account/useColumnWidths';
 import { useRegisterActions } from '../account/useRegisterActions';
 import { useRegisterList } from '../account/useRegisterList';
@@ -127,8 +127,14 @@ function AllAccounts({ budgetId, accounts }: { budgetId: string; accounts: Accou
     if (!takesCategory(t)) { actions.toast(t.splits.length ? 'Edit the split to change its lines.' : 'This row takes no category.'); return; }
     reg.edit(t, 'category');
   }
+  // Everything matching the filters selected (owner, 3 December 2026; SPEC 4.4): the read it was chosen on (its filters, the
+  // server's count and how many rows were loaded). Only Change category acts on it, after asking once (`confirming`).
+  const [everything, setEverything] = useState<{ filterKey: string; total: number; loaded: number } | null>(null);
+  const [confirming, setConfirming] = useState<{ categoryId: string; label: string; count: number } | null>(null);
+  const changeMatchingRef = useRef<() => Promise<void>>(async () => {});
   const reg = useRegisterList({
-    rows, inert, actions, undoPage, scrollRef, searchRef,
+    rows, inert, actions, undoPage, scrollRef, searchRef, heldMany: everything ? HELD_MANY : null,
+    asking: confirming ? { onYes: () => void changeMatchingRef.current(), onKeep: () => setConfirming(null) } : null,
     pageKey: (e, _t, targets, rowKey) => { if (e.key.toLowerCase() !== 'g' || !rowKey || e.repeat) return false; changeCategory(targets()); return true; },
     onEscape: () => setSearchText(''),
   });
@@ -159,6 +165,41 @@ function AllAccounts({ budgetId, accounts }: { budgetId: string; accounts: Accou
   useEffect(() => { if (canGrow && nearEndRef.current()) growRef.current(); }, [rows.length, canGrow]);
 
   const total = head?.totalCount ?? 0;
+  const allPicked = reg.allPicked;
+  // Another filter or search, borrowed rows while a read loads, or more rows loaded: no selection at all. The server's count
+  // changing (a refresh after a refusal) or a row unticked: back to the ticked rows, which may be offered all again.
+  useEffect(() => {
+    if (!everything) return;
+    if (everything.filterKey !== filterKey || inert || rows.length !== everything.loaded) { setEverything(null); setConfirming(null); clearPicks(); }
+    else if (total !== everything.total || !allPicked) { setEverything(null); setConfirming(null); }
+  }, [everything, filterKey, inert, rows.length, total, allPicked]); // eslint-disable-line react-hooks/exhaustive-deps
+  const sending = useRef(false);
+  async function changeMatching() {
+    const c = confirming;
+    if (!c || !everything || inert || sending.current) return;
+    setConfirming(null);
+    // Only for the read on screen: the filters, the server's count and the rows loaded it was chosen on, every row still
+    // ticked. Anything else asks again rather than send (the effect above also drops it, a render later).
+    if (everything.filterKey !== filterKey || everything.total !== total || c.count !== total || everything.loaded !== rows.length || !allPicked) {
+      setEverything(null);
+      return;
+    }
+    sending.current = true;
+    try {
+      // The filters of the read on screen, and the count it showed: the server refuses if that count no longer holds.
+      const done = await actions.bulkMatching(bulkFilter(query), c.count, c.categoryId);
+      if (done) { setEverything(null); clearPicks(); }
+    } finally {
+      sending.current = false;
+    }
+  }
+  changeMatchingRef.current = changeMatching;
+  const matching = {
+    total, offer: allPicked && total > rows.length && !inert, on: !!everything && allPicked,
+    onSelectAll: () => { if (!inert) setEverything({ filterKey, total, loaded: rows.length }); },
+    onLoadedOnly: () => { setEverything(null); setConfirming(null); },
+    onChooseMatching: (categoryId: string, label: string) => { if (everything) setConfirming({ categoryId, label, count: everything.total }); },
+  };
   const openAccount = accounts.find((a) => a.id === filters.accountId && !a.isClosed)?.id ?? '';
 
   return (
@@ -195,8 +236,10 @@ function AllAccounts({ budgetId, accounts }: { budgetId: string; accounts: Accou
         {deleting
           ? <DeleteBar list={deleting.list} skipped={deleting.skipped} payeeOf={(t) => payeeText(t, accountName, accountGroup)}
             onYes={() => void reg.confirmDelete()} onKeep={reg.keepDelete} />
-          : <ManySelectionBar ref={bulkRef} picked={reg.pickedRows} onClear={() => reg.setPicked(new Set())} onDelete={reg.askDelete} actions={actions}
-            groups={categoryGroups} options={options} inert={inert} />}
+          : confirming
+            ? <ChangeMatchingBar count={confirming.count} label={confirming.label} onYes={() => void changeMatching()} onKeep={() => setConfirming(null)} />
+            : <ManySelectionBar ref={bulkRef} picked={reg.pickedRows} onClear={() => reg.setPicked(new Set())} onDelete={reg.askDelete} actions={actions}
+              groups={categoryGroups} options={options} inert={inert} matching={matching} />}
         <div className="scroll" ref={scrollRef} onScroll={onScroll} aria-busy={list.isFetching || undefined}>
           <table className={inert ? 'allacc inert' : 'allacc'} style={columnStyle(columns.widths, false, 'all') as CSSProperties}>
             <thead>
