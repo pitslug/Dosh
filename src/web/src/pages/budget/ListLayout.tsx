@@ -1,5 +1,6 @@
 import { useId, type ReactNode } from 'react';
 import type { BudgetCategory, BudgetMonth, Figures } from '../../api/types';
+import { availableClass } from './pill';
 import { shareOfPay, type EmptyReason } from '../../budget/logic';
 import { cadenceText, dueText, type TextContext } from '../../budget/text';
 import { BUFFER_TEXT, L, PRIORITY_MARK } from '../../labels';
@@ -13,8 +14,6 @@ import { MoveFigure } from './MoveBox';
 import type { Allocate } from './useAllocate';
 import type { BudgetView } from './useBudgetView';
 import type { Mover } from './useMove';
-
-export const PILL = { covered: 'ok', short: 'short', overspent: 'over' } as const;
 
 interface RowProps {
   c: BudgetCategory;
@@ -72,7 +71,7 @@ function Row({ c, child, view, ctx, payCents, selectedId, onSelect, collapsed, o
         <FigureCells f={f} view={view} payCents={payCents}
           allocCell={<AllocCell category={c} where="row" allocate={allocate} onOpen={() => onSelect(c.id)} />} />
         {/* Clicking Available opens the move box; a parent that only totals its line items keeps a plain figure. */}
-        <td className="num"><MoveFigure category={c} mover={mover} className={'pill ' + PILL[f.status]}>{formatMoney(f.availableCents)}</MoveFigure></td>
+        <td className="num"><MoveFigure category={c} mover={mover} className={'pill ' + availableClass(f)}>{formatMoney(f.availableCents)}</MoveFigure></td>
       </tr>
       {open && c.items.map((item) => (
         <Row key={item.id} c={item} child view={view} ctx={ctx} payCents={payCents} selectedId={selectedId} onSelect={onSelect}
