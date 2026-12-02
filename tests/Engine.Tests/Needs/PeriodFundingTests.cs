@@ -207,7 +207,7 @@ public class PeriodFundingTests
     {
         var data = new TheoryData<int, int>();
         for (var kind = 0; kind < 6; kind++)
-            for (var budget = 0; budget < 4; budget++) data.Add(kind, budget);
+            for (var budget = 0; budget < 6; budget++) data.Add(kind, budget);
         return data;
     }
 
@@ -226,6 +226,9 @@ public class PeriodFundingTests
         0 => Budget(),
         1 => Budget().Allocate(Nov, Line, 100).Spend(Scenario.Cash, D(2026, 11, 20), 30, Line),
         2 => Budget().Allocate(Dec, Line, 17),
+        // Money carried in far above the month and some moved out: within the surplus, then beyond it (SPEC 2.2).
+        4 => Budget().Allocate(Nov, Line, 700).Allocate(Dec, Line, -580),
+        5 => Budget().Allocate(Nov, Line, 700).Allocate(Dec, Line, -690),
         _ => Budget().Allocate(Nov, Line, 140).Allocate(Dec, Line, 9_000).Spend(Scenario.Cash, D(2026, 12, 3), 200, Line),
     };
 
@@ -314,7 +317,7 @@ public class PeriodFundingTests
         AssertPlan(new WeeklyNeed(Cents(2_500)), History(Budget().Allocate(Dec, Line, 100)), D(2026, 12, 2), 0, 0, 833);
     }
 
-    public static TheoryData<int> BudgetsForDates() => new() { 0, 1, 2, 3 };
+    public static TheoryData<int> BudgetsForDates() => new() { 0, 1, 2, 3, 4, 5 };
 
     [Theory]
     [MemberData(nameof(BudgetsForDates))]
