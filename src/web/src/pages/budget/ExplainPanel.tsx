@@ -75,7 +75,7 @@ function CategoryPanel({ category: c, data, ctx, allocate, mover, onEditNeed }: 
       <p className="why">{whyText(c, ctx, f.monthNeededCents)}</p>
       {leaf && <p className="sub prioline">{PRIORITY_LINE[c.priority]}</p>}
       <dl>
-        <dt>{L.allocated} in {month}{leaf && <small className="hint" style={{ marginTop: 0 }}>Click it and type +23.15 to add</small>}</dt>
+        <dt>{L.allocated} in {month}</dt>
         <dd><AllocCell category={c} where="detail" allocate={allocate} /></dd>
         <dt>{L.needed} in {month}</dt><dd>{formatMoney(f.monthNeededCents)}</dd>
         <dt>{L.spent} in {month}</dt><dd>{formatMoney(-f.activityCents)}</dd>

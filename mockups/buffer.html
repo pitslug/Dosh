@@ -236,7 +236,7 @@ function bufferPanel(it) {
     <h2>${esc(it.name)}${BUFMARK}</h2>
     <p class="sub">This budget’s monthly buffer. It takes the difference between Plan and ${LABELS.needed} for weekly and fortnightly categories, so they keep round figures.</p>
     ${top}${table}${outlookHtml}
-    <dl><dt>${LABELS.allocated} in ${VIEW.name}<small class="hint" style="margin-top:0">Click it and type +23.15 to add</small></dt><dd><button class="edit" data-act="alloc">${fmt(allocOf(it))}</button></dd>
+    <dl><dt>${LABELS.allocated} in ${VIEW.name}</dt><dd><button class="edit" data-act="alloc">${fmt(allocOf(it))}</button></dd>
       <dt>${LABELS.available} now</dt><dd><button class="edit move" data-act="move">${fmt(hold)}</button></dd></dl>
   </aside>`;
 }
@@ -255,8 +255,8 @@ function categoryPanel(it) {
   const short = Math.max(0, need - alloc), toPlan = Math.max(0, plan - alloc), shortfall = Math.max(short, Math.max(0, -avail));
   const wk = weekish(it);
   const why = it.kind === 'weekly'
-    ? `${fmt(it.per, true)} a week × ${W} Fridays in ${VIEW.name} = ${fmt(need, true)}. January has 5 Fridays, so it will need ${fmt(it.per * 5, true)}. In January Monthly buffer releases the fifth week to ${LABELS.unallocated}, and you fund this as usual.`
-    : it.kind === 'fortnightly' ? `${fmt(it.per, true)} a fortnight is half that for each of the ${W} Fridays in ${VIEW.name} = ${fmt(need)}.`
+    ? `${fmt(it.per, true)} a week × ${W} Fridays = ${fmt(need, true)}.`
+    : it.kind === 'fortnightly' ? `Half of ${fmt(it.per, true)} a fortnight × ${W} Fridays = ${fmt(need)}.`
     : `A flat ${fmt(need, true)} every month.`;
   return `<aside class="pane pad detail" aria-live="polite">
     <h2>${esc(it.name)}</h2>
@@ -273,7 +273,7 @@ function categoryPanel(it) {
         <ul aria-label="Set this month's allocation from earlier months"><li><button data-act="nb"><span>Allocated last month</span><span>${fmt(it.per ? it.per * 4 : need)}</span></button></li><li><button data-act="nb"><span>Average allocated</span><span>${fmt(it.per ? it.per * 4 : need)}</span></button></li></ul>
         <small class="hint">Averages cover the 3 months before this.</small></details></div>
     <p class="why">${why}</p>
-    <dl><dt>${LABELS.allocated} in ${VIEW.name}<small class="hint" style="margin-top:0">Click it and type +23.15 to add</small></dt><dd><button class="edit" data-act="alloc">${fmt(alloc)}</button></dd>
+    <dl><dt>${LABELS.allocated} in ${VIEW.name}</dt><dd><button class="edit" data-act="alloc">${fmt(alloc)}</button></dd>
       <dt>${LABELS.needed} in ${VIEW.name}</dt><dd>${fmt(need)}</dd>
       <dt>${LABELS.available} now</dt><dd class="${avail < 0 ? 'neg' : ''}"><button class="edit move" data-act="move">${fmt(avail)}</button></dd></dl>
     <div class="btnrow"><button class="btn ghost" data-act="nb">Edit schedule</button></div>
