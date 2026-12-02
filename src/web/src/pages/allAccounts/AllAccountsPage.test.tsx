@@ -630,3 +630,145 @@ describe('All accounts', () => {
     await waitFor(() => expect(rowOf(/^Select Pier Fish and Chips/).cells[4]?.textContent).toBe('Living: Eating out'));
   });
 });
+
+// Select everything matching the filter (owner, 3 December 2026; SPEC 4.4): the header tick covers the rows loaded; the bar
+// then offers every row the server counts, for one change of category sent as the filter with the count shown.
+describe('All accounts, everything matching', () => {
+  const EVERYDAY = '?accountId=everyday';
+  /** The list loads only `n` rows, as if the rest were still to come; the count and totals stay the server's. */
+  const loadOnly = (n: number) => { answer = (q, real) => real({ ...q, limit: Math.min(q.limit ?? 100, n) }); };
+  const matching = async () => (await unrecorded.forBudget(FIXTURE_BUDGET_ID).listAllTransactions({ accountId: 'everyday' })).totalCount;
+  const bar = () => screen.getByRole('toolbar', { name: 'Actions for selected transactions' });
+  const headerTick = () => screen.getByRole('checkbox', { name: /^(Select all|Clear the selection)/ });
+  async function openLoaded(n = 3) {
+    loadOnly(n);
+    open(EVERYDAY);
+    await waitFor(() => expect(rowsShown()).toHaveLength(n));
+    await waitFor(() => expect(countLine()).toMatch(/^\d+ transactions/));
+  }
+  async function selectEverything() {
+    fireEvent.click(headerTick());
+    const total = await matching();
+    fireEvent.click(within(bar()).getByRole('button', { name: `Select all ${total} that match` }));
+    await waitFor(() => expect(within(bar()).getByText(`All ${total} matching selected`)).toBeTruthy());
+    return total;
+  }
+
+  it('offers every row that matches only when the server has more than is loaded', async () => {
+    await openLoaded(3);
+    expect(screen.queryByRole('toolbar', { name: 'Actions for selected transactions' })).toBeNull();
+    fireEvent.click(headerTick());
+    const total = await matching();
+    expect(total).toBeGreaterThan(3);
+    expect(within(bar()).getByText('3 selected')).toBeTruthy();
+    expect(within(bar()).getByRole('button', { name: `Select all ${total} that match` })).toBeTruthy();
+    // One row unticked: the loaded rows are no longer all ticked, so nothing more is offered.
+    fireEvent.click(screen.getAllByRole('checkbox', { name: /^Select (?!all)/ })[0] as HTMLElement);
+    expect(within(bar()).queryByRole('button', { name: /that match$/ })).toBeNull();
+  });
+
+  it('offers nothing more when every matching row is loaded', async () => {
+    open(EVERYDAY);
+    const total = await matching();
+    await waitFor(() => expect(rowsShown()).toHaveLength(total));
+    fireEvent.click(headerTick());
+    expect(within(bar()).getByText(`${total} selected`)).toBeTruthy();
+    expect(within(bar()).queryByRole('button', { name: /that match$/ })).toBeNull();
+  });
+
+  it('asks once with the server’s count, then sends the page’s filter and that count, and clears the selection', async () => {
+    await openLoaded(3);
+    const total = await selectEverything();
+    choose(within(bar()).getByRole('combobox', { name: 'Change the category of the selected transactions' }), 'Living: Groceries');
+    const ask = await screen.findByRole('alertdialog');
+    expect(ask.textContent).toContain(`Change ${total} transactions to Living: Groceries?`);
+    expect(writes('bulkTransactions')).toHaveLength(0);
+    // Keep asks nothing and sends nothing; the selection stays.
+    fireEvent.click(within(ask).getByRole('button', { name: 'Keep' }));
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+    expect(within(bar()).getByText(`All ${total} matching selected`)).toBeTruthy();
+    expect(writes('bulkTransactions')).toHaveLength(0);
+
+    choose(within(bar()).getByRole('combobox', { name: 'Change the category of the selected transactions' }), 'Living: Groceries');
+    fireEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Yes, change' }));
+    await waitFor(() => expect(writes('bulkTransactions')).toHaveLength(1));
+    expect(writes('bulkTransactions')[0]?.args[0]).toEqual({ action: 'setCategory', categoryId: 'groceries', filter: { accountId: 'everyday' }, expectedCount: total });
+    await waitFor(() => expect(document.getElementById('toast')?.textContent).toMatch(/given the category/));
+    await waitFor(() => expect(screen.queryByRole('toolbar', { name: 'Actions for selected transactions' })).toBeNull());
+    const after = await unrecorded.forBudget(FIXTURE_BUDGET_ID).listAllTransactions({ accountId: 'everyday', category: 'groceries' });
+    expect(after.totalCount).toBeGreaterThan(3);
+  });
+
+  it('shows the server’s words when the list changed since it was shown, and reads the list and count again', async () => {
+    // The screen shows one more than the server now matches.
+    answer = async (q, real) => { const r = await real({ ...q, limit: Math.min(q.limit ?? 100, 3) }); return { ...r, totalCount: r.totalCount + 1 }; };
+    open(EVERYDAY);
+    await waitFor(() => expect(rowsShown()).toHaveLength(3));
+    fireEvent.click(headerTick());
+    const shown = (await matching()) + 1;
+    fireEvent.click(within(bar()).getByRole('button', { name: `Select all ${shown} that match` }));
+    choose(within(bar()).getByRole('combobox', { name: 'Change the category of the selected transactions' }), 'Living: Groceries');
+    const readsBefore = lists().length;
+    fireEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Yes, change' }));
+    await waitFor(() => expect(document.getElementById('toast')?.textContent).toContain('The list has changed since it was shown'));
+    await waitFor(() => expect(lists().length).toBeGreaterThan(readsBefore));
+    const unchanged = await unrecorded.forBudget(FIXTURE_BUDGET_ID).listAllTransactions({ accountId: 'everyday', category: 'groceries' });
+    expect(unchanged.totalCount).toBeLessThan(shown - 1);
+  });
+
+  it('undoes the whole change as one step of the page’s history', async () => {
+    await openLoaded(3);
+    const before = (await unrecorded.forBudget(FIXTURE_BUDGET_ID).listAllTransactions({ accountId: 'everyday', limit: 5000 })).transactions
+      .map((t) => `${t.id}:${t.categoryId}`);
+    await selectEverything();
+    choose(within(bar()).getByRole('combobox', { name: 'Change the category of the selected transactions' }), 'Living: Groceries');
+    fireEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Yes, change' }));
+    const undo = screen.getByRole('button', { name: 'Undo' });
+    await waitFor(() => expect(undo.getAttribute('aria-disabled')).not.toBe('true'));
+    expect(undo.getAttribute('title')).toMatch(/^Undo gave \d+ a category/);
+    await act(async () => { fireEvent.click(undo); });
+    await waitFor(() => expect(document.getElementById('toast')?.textContent).toMatch(/^Undone/));
+    const now = (await unrecorded.forBudget(FIXTURE_BUDGET_ID).listAllTransactions({ accountId: 'everyday', limit: 5000 })).transactions
+      .map((t) => `${t.id}:${t.categoryId}`);
+    expect(now).toEqual(before);
+  });
+
+  it('leaves the other actions inert while everything matching is selected, and Select only the loaded gives them back', async () => {
+    await openLoaded(3);
+    await selectEverything();
+    for (const name of ['Approve', 'Mark cleared', 'Mark not cleared', 'Delete']) {
+      const button = within(bar()).getByRole('button', { name });
+      expect(button.getAttribute('aria-disabled')).toBe('true');
+      expect(button.getAttribute('title')).toBe('Works on ticked rows only');
+      fireEvent.click(button);
+    }
+    // The register's keys that act on ticked rows do nothing either.
+    fireEvent.click(rowsShown()[0]?.cells[1] as HTMLElement);
+    fireEvent.keyDown(window, { key: 'c' });
+    fireEvent.keyDown(window, { key: 'Delete' });
+    await new Promise((r) => setTimeout(r, 100));
+    expect(writes('bulkTransactions')).toHaveLength(0);
+    expect(writes('updateTransaction')).toHaveLength(0);
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+
+    fireEvent.click(within(bar()).getByRole('button', { name: 'Select only the 3 loaded' }));
+    expect(within(bar()).getByText('3 selected')).toBeTruthy();
+    expect(within(bar()).getByRole('button', { name: 'Mark cleared' }).getAttribute('aria-disabled')).toBeNull();
+  });
+
+  it('drops the selection when a filter or the search changes', async () => {
+    await openLoaded(3);
+    await selectEverything();
+    fireEvent.change(screen.getByRole('searchbox', { name: 'Search' }), { target: { value: 'a' } });
+    await waitFor(() => expect(lastList()?.search).toBe('a'));
+    await waitFor(() => expect(screen.queryByRole('toolbar', { name: 'Actions for selected transactions' })).toBeNull());
+
+    fireEvent.change(screen.getByRole('searchbox', { name: 'Search' }), { target: { value: '' } });
+    await waitFor(() => expect(lastList()?.search).toBeUndefined());
+    await waitFor(() => expect(rowsShown()).toHaveLength(3));
+    await selectEverything();
+    fireEvent.click(within(filterBar()).getByRole('button', { name: 'Last month' }));
+    await waitFor(() => expect(lastList()?.from).toBe('2026-11-01'));
+    await waitFor(() => expect(screen.queryByRole('toolbar', { name: 'Actions for selected transactions' })).toBeNull());
+  });
+});

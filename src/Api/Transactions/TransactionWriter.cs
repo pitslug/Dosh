@@ -16,7 +16,7 @@ namespace Budgeting.Api.Transactions;
 /// <see cref="RemoveImportedAsync"/>) do not save: the importer composes them into its own transaction. Nor does
 /// <see cref="MovePayeeAsync"/>, which a payee merge saves with the rest of the merge.
 /// </summary>
-public sealed class TransactionWriter(AppDbContext db, PayeeDirectory payees, UndoJournal journal)
+public sealed class TransactionWriter(AppDbContext db, PayeeDirectory payees, UndoJournal journal, TransactionQueries queries)
 {
     /// <summary>What a transaction should look like once the request is applied, before it is checked.</summary>
     private sealed class Draft
@@ -226,17 +226,24 @@ public sealed class TransactionWriter(AppDbContext db, PayeeDirectory payees, Un
     /// Applies one action to many transactions. Reconciled rows are counted as skipped and left alone, except by
     /// setCategory, which changes only what <see cref="ReconciledLock"/> leaves open; rows waiting for approval that have
     /// no category are skipped when the action is clear. Transfers and split parents take no category, so setCategory
-    /// leaves them alone, as it does starting balances.
+    /// leaves them alone, as it does starting balances, and counts each. The rows are named by ids, or for setCategory by a
+    /// filter (<see cref="MatchingNowAsync"/>); either way they are loaded through the budget filter, saved once and recorded
+    /// as one undo step.
     /// </summary>
     public async Task<BulkResult> BulkAsync(BulkInput input)
     {
-        var ids = input.Ids ?? throw ApiProblem.BadInput("ids is required.");
         var action = input.Action ?? throw ApiProblem.BadInput("action is required: clear, unclear, setCategory or delete.");
+        if (input.Ids is not null && input.Filter is not null) throw ApiProblem.BadInput("Send ids or filter, not both.");
+        if (input.Ids is null && input.Filter is null) throw ApiProblem.BadInput("ids is required, or for setCategory a filter.");
+        if (input.Filter is not null && action != BulkAction.SetCategory)
+            throw ApiProblem.BadInput("Only setCategory can act on everything a filter matches. Tick the rows instead.", BulkFilterActionCode);
+        if (input.Filter is not null && input.ExpectedCount is null)
+            throw ApiProblem.BadInput("expectedCount is required with filter: the number of transactions the list showed.");
         Category? category = null;
         if (action == BulkAction.SetCategory)
             category = await CategoryRules.RequireLeafAsync(db, input.CategoryId ?? throw ApiProblem.BadInput("categoryId is required for setCategory."));
 
-        var wanted = ids.Distinct().ToList();
+        var wanted = input.Filter is { } filter ? await MatchingNowAsync(filter, input.ExpectedCount!.Value) : input.Ids!.Distinct().ToList();
         var rows = await db.Set<Transaction>().Where(t => t.SplitParentId == null && wanted.Contains(t.Id)).ToListAsync();
         if (category is not null) await RequireUsableOnEveryRowAsync(category, rows);
 
@@ -251,7 +258,7 @@ public sealed class TransactionWriter(AppDbContext db, PayeeDirectory payees, Un
         var groups = action == BulkAction.Clear
             ? await db.Set<Account>().Where(a => accountIds.Contains(a.Id)).ToDictionaryAsync(a => a.Id, a => a.Group)
             : [];
-        int changed = 0, skippedReconciled = 0, skippedNoCategory = 0;
+        int changed = 0, skippedReconciled = 0, skippedNoCategory = 0, unchanged = 0, skippedTransfers = 0, skippedSplits = 0, skippedStarts = 0;
         var removed = new HashSet<Guid>();
 
         foreach (var row in rows)
@@ -284,7 +291,10 @@ public sealed class TransactionWriter(AppDbContext db, PayeeDirectory payees, Un
                     break;
 
                 case BulkAction.SetCategory:
-                    if (row.IsTransfer || row.IsStartingBalance || children.Count > 0 || row.CategoryId == category!.Id) continue;
+                    if (row.IsTransfer) { skippedTransfers++; continue; }
+                    if (row.IsStartingBalance) { skippedStarts++; continue; }
+                    if (children.Count > 0) { skippedSplits++; continue; }
+                    if (row.CategoryId == category!.Id) { unchanged++; continue; }
                     // Only the category and income flag change, which ReconciledLock leaves open. The shape rules are covered by
                     // RequireLeafAsync (a leaf), RequireUsableOnEveryRowAsync (no payment category on a card) and the skips above.
                     row.CategoryId = category.Id;
@@ -313,7 +323,35 @@ public sealed class TransactionWriter(AppDbContext db, PayeeDirectory payees, Un
         }
 
         await SaveRecordedAsync();
-        return new BulkResult(changed, skippedReconciled, skippedNoCategory, journal.LastStepId);
+        return new BulkResult(changed, skippedReconciled, skippedNoCategory, journal.LastStepId)
+        {
+            Unchanged = unchanged, SkippedTransfers = skippedTransfers, SkippedSplits = skippedSplits, SkippedStartingBalances = skippedStarts,
+        };
+    }
+
+    public const string BulkFilterActionCode = "bulk_filter_action";
+    public const string BulkTooManyCode = "bulk_too_many";
+    public const string BulkCountChangedCode = "bulk_count_changed";
+
+    /// <summary>
+    /// The rows a bulk filter names: every row the All accounts read matches now (the same code reads and refuses the filter),
+    /// refused when more than the screen's 5,000 match, or when their number is not the count the person was shown, so a
+    /// list that changed since it was shown never changes rows they did not see counted.
+    /// </summary>
+    private async Task<List<Guid>> MatchingNowAsync(BulkFilter filter, int expectedCount)
+    {
+        var ids = await queries.MatchingIdsAsync(filter.AsQuery());
+        if (ids.Count > TransactionQueries.MaxPageSize)
+            throw ApiProblem.BadInput(
+                $"{Count(ids.Count)} transactions match, more than the {Count(TransactionQueries.MaxPageSize)} that can be changed at once. Narrow the filters first.",
+                BulkTooManyCode);
+        if (ids.Count != expectedCount)
+            throw ApiProblem.Conflict(
+                $"The list has changed since it was shown: {Count(ids.Count)} transactions match now, not {Count(expectedCount)}. Check it again before changing them.",
+                BulkCountChangedCode);
+        return ids.ToList();
+
+        static string Count(int n) => n.ToString("N0", System.Globalization.CultureInfo.InvariantCulture);
     }
 
     /// <summary>

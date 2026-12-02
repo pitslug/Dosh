@@ -36,10 +36,35 @@ public sealed record PatchTransactionInput(
 
 public enum BulkAction { Clear, Unclear, SetCategory, Delete }
 
-public sealed record BulkInput(List<Guid>? Ids, BulkAction? Action, Guid? CategoryId);
+/// <summary>
+/// The rows are named by <c>ids</c>, or, for setCategory only, by <c>filter</c>: every row <c>GET /transactions</c> matches with
+/// those filters at the moment of the write, provided their number is still <c>expectedCount</c>, the count the person was
+/// shown (docs/SPEC.md 4.4). Exactly one of the two.
+/// </summary>
+public sealed record BulkInput(List<Guid>? Ids, BulkAction? Action, Guid? CategoryId, BulkFilter? Filter = null, int? ExpectedCount = null);
 
-/// <summary><c>UndoStepId</c>: the undo step the action recorded (docs/SPEC.md 4.14), null when it changed nothing.</summary>
-public sealed record BulkResult(int Changed, int SkippedReconciled, int SkippedNoCategory, Guid? UndoStepId = null);
+/// <summary>
+/// The All accounts filters in a bulk body: the same fields and words as the read's query (<see cref="AllAccountsQuery"/>,
+/// text throughout, so <c>attention</c> is <c>"true"</c>), read by the same code. Paging has no place here.
+/// </summary>
+public sealed record BulkFilter(string? Category, string? PayeeId, string? AccountId, string? From, string? To, string? Search, string? Attention, string? Transfers)
+{
+    public AllAccountsQuery AsQuery() => new(Category, PayeeId, AccountId, From, To, Search, Attention, Offset: null, Limit: null, Transfers);
+}
+
+/// <summary>
+/// What a bulk action did. <c>Unchanged</c>: rows setCategory found already in that category. setCategory leaves alone, and
+/// counts, transfers (<c>SkippedTransfers</c>), split parents (<c>SkippedSplits</c>) and starting balances
+/// (<c>SkippedStartingBalances</c>). <c>UndoStepId</c>: the undo step the action recorded (docs/SPEC.md 4.14), null when it
+/// changed nothing.
+/// </summary>
+public sealed record BulkResult(int Changed, int SkippedReconciled, int SkippedNoCategory, Guid? UndoStepId = null)
+{
+    public int Unchanged { get; init; }
+    public int SkippedTransfers { get; init; }
+    public int SkippedSplits { get; init; }
+    public int SkippedStartingBalances { get; init; }
+}
 
 public sealed record SplitView(Guid Id, Guid? CategoryId, string? CategoryName, long AmountCents, string Memo);
 

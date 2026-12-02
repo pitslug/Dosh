@@ -25,8 +25,12 @@ public sealed class UndoJournal(AppDbContext db, TimeProvider time, IHttpContext
     /// <summary>How many of a person's newest steps in a budget are kept.</summary>
     public const int KeptPerPerson = 20;
 
-    /// <summary>A change whose step would hold more rows than this, after widening to whole transactions, records none.</summary>
-    public const int MaxRows = 2000;
+    /// <summary>
+    /// A change whose step would hold more rows than this, after widening to whole transactions, records none. As many as
+    /// All accounts shows and a bulk filter may change (raised from 2,000 on 3 December 2026), so recategorising everything a
+    /// filter matches is one undo step.
+    /// </summary>
+    public const int MaxRows = TransactionQueries.MaxPageSize;
 
     /// <summary>Steps older than this are removed, and answer as gone even before they are.</summary>
     public static readonly TimeSpan KeptFor = TimeSpan.FromHours(24);

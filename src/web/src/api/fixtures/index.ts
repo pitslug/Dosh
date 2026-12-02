@@ -6,6 +6,7 @@ import { ApiError, BUDGET_NOT_FOUND, type Api, type BudgetApi } from '../api';
 import type {
   Account, AuthConfig, Budget, FreshSignIn, SignInSettings, SignInSettingsUpdate, BudgetBill, BudgetCategory, BudgetGroup, BudgetMonth, CategoryGroup, CategoryItem, CategorySummary, Figures, Funding, Mode,
   BudgetBuffer, BufferNotInEffect, ComingUpEntry, Need, Payee, PayeeDetail, PayeeOtherName, UsedCategory, Priority, ProblemDetails, Runway, Scale, Schedule, ScheduledItem, Transaction, UndoResult, UpdateTransactionRequest, UserSummary, Valuation, Invite, Me, Weekday,
+  AllAccountsList, AllAccountsQuery, BulkFilter, BulkResult,
 } from '../types';
 import { fixtureYnabImport } from './ynabImport';
 import { orderRegister } from '../../register/logic';
@@ -466,7 +467,81 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
       if (v < '1900-01-01' || v > '2999-12-31') throw bad(`${name} must be between 1900-01-01 and 2999-12-31.`);
       return v;
     };
-    const findTx = (id: string) => {
+    /** The All accounts read (SPEC 4.4), as the server's TransactionQueries.AllAccountsAsync: its filters, refusals, order and totals. */
+    const allAccountsRead = (q: AllAccountsQuery) => {
+      const bad = (detail: string) => new ApiError(400, detail, null, 'bad_query');
+      const missing = (what: string, id: string) => new ApiError(404, `There is no ${what} with id ${id}.`, null, 'filter_not_found');
+      const idShape = /^[A-Za-z0-9-]+$/;
+      const idOf = (v: string | undefined, name: string) => { if (!v) return null; if (!idShape.test(v)) throw bad(`${name} must be an id.`); return v; };
+      const whole = (v: number | undefined, name: string, fallback: number, min: number, max: number) => {
+        if (v === undefined) return fallback;
+        if (!Number.isInteger(v) || v < min || v > max) throw bad(`${name} must be a whole number from ${min} to ${max}.`);
+        return v;
+      };
+      const cat = q.category ?? '';
+      const noCategory = cat === 'none', income = cat === 'income';
+      const categoryId = !cat || noCategory || income ? null : idShape.test(cat) ? cat : null;
+      if (cat && !noCategory && !income && !categoryId) throw bad('category must be a category id, none or income.');
+      if (q.transfers !== undefined && q.transfers !== 'hide' && q.transfers !== 'show') throw bad('transfers must be show or hide.');
+      const from = queryDate(q.from, 'from'), to = queryDate(q.to, 'to');
+      if (from && to && from > to) throw bad('from must be on or before to.');
+      const search = q.search?.trim() ? q.search.trim() : null;
+      if (search && search.length > 200) throw bad('search must be at most 200 characters.');
+      const payeeId = idOf(q.payeeId, 'payeeId'), accountId = idOf(q.accountId, 'accountId');
+      const offset = whole(q.offset, 'offset', 0, 0, 2147483647 - 5000), limit = whole(q.limit, 'limit', 100, 1, 5000);
+      if (categoryId && !findCat(categoryId)) throw missing('category', categoryId);
+      if (payeeId && !payees.some((p) => p.id === payeeId)) throw missing('payee', payeeId);
+      if (accountId && !accounts.some((a) => a.id === accountId)) throw missing('account', accountId);
+
+      const fullName = (id: string | null | undefined): string | null => {
+        const f = id ? findCat(id) : undefined;
+        if (!f || !id) return null;
+        return leafById(id)?.kind !== 'normal' ? f.c.name : [f.g.name, f.parent?.name, f.c.name].filter(Boolean).join(': ');
+      };
+      const nameOfAccount = (id: string | null) => accounts.find((a) => a.id === id)?.name ?? '';
+      const onCash = (t: SeedTransaction) => groupOf(t.accountId) === 'cash';
+      const inCategory = (t: SeedTransaction, id: string) =>
+        t.categoryId === id || t.splits.some((l) => l.categoryId === id) || (onCash(t) && transferCategory(t)?.categoryId === id);
+      const isIncomeRow = (t: SeedTransaction) => (t.transferAccountId ? onCash(t) && !!transferCategory(t)?.isIncome : t.isIncome);
+      const searchText = (t: SeedTransaction) => [t.payeeName, t.transferAccountId ? nameOfAccount(t.transferAccountId) : null, nameOfAccount(t.accountId), t.memo,
+        fullName(t.categoryId), fullName(transferCategory(t)?.categoryId), ...t.splits.map((l) => fullName(l.categoryId))].filter((x): x is string => !!x);
+      const order = new Map(txns.map((t, i) => [t, i]));
+      const open = txns.filter((t) => accounts.some((a) => a.id === t.accountId && !a.isClosed))
+        .sort((a, b) => b.date.localeCompare(a.date) || (order.get(b) ?? 0) - (order.get(a) ?? 0) || b.id.localeCompare(a.id));
+      const matched = open.filter((t) => (!accountId || t.accountId === accountId) && (!payeeId || t.payeeId === payeeId)
+        && (!from || t.date >= from) && (!to || t.date <= to) && (!noCategory || needsCategory(t)) && (!income || isIncomeRow(t))
+        && (!categoryId || inCategory(t, categoryId)) && (!q.attention || needsAttention(t)) && (q.transfers !== 'hide' || !t.transferAccountId)
+        && (!search || searchText(t).some((x) => x.toLowerCase().includes(search.toLowerCase()))));
+      let outCents = 0, inCents = 0;
+      for (const t of matched) {
+        const amounts = categoryId && t.splits.length ? t.splits.filter((l) => l.categoryId === categoryId).map((l) => l.amountCents) : [t.amountCents];
+        for (const a of amounts) { if (a < 0) outCents -= a; else inCents += a; }
+      }
+      const list: AllAccountsList = {
+        transactions: matched.slice(offset, offset + limit).map((t) => ({ ...txView(t), accountName: nameOfAccount(t.accountId) })),
+        totalCount: matched.length, outCents, inCents,
+        toApproveCount: open.filter((t) => t.needsApproval && needsAttention(t)).length,
+        toCategoriseCount: open.filter(needsCategory).length,
+        nextOffset: offset + limit < matched.length ? offset + limit : null,
+      };
+      return { list, matched };
+    };
+    /**
+     * The rows a bulk filter names (SPEC 4.4), as the server's TransactionWriter.MatchingNowAsync: the filter read as the
+     * list reads it (its words as text, as in a query), refused above 5,000 rows or when the count shown has changed.
+     */
+    const matchingNow = (f: BulkFilter, expectedCount: number): string[] => {
+      if (f.attention !== undefined && f.attention !== 'true' && f.attention !== 'false') throw new ApiError(400, 'attention must be true or false.', null, 'bad_query');
+      const { matched } = allAccountsRead({ ...f, attention: f.attention === 'true' ? true : undefined } as AllAccountsQuery);
+      const n = (x: number) => x.toLocaleString('en-AU');
+      if (matched.length > 5000) {
+        throw new ApiError(400, `${n(matched.length)} transactions match, more than the 5,000 that can be changed at once. Narrow the filters first.`, null, 'bulk_too_many');
+      }
+      if (matched.length !== expectedCount) {
+        throw new ApiError(409, `The list has changed since it was shown: ${n(matched.length)} transactions match now, not ${n(expectedCount)}. Check it again before changing them.`, null, 'bulk_count_changed');
+      }
+      return matched.map((t) => t.id);
+    };    const findTx = (id: string) => {
       const t = txns.find((x) => x.id === id);
       if (!t) throw new ApiError(404, 'There is no such transaction.');
       return t;
@@ -1496,63 +1571,7 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
       }),
       // All accounts (SPEC 4.4): as the server's TransactionQueries.AllAccountsAsync, in its order, words and codes. The
       // server reads ids as GUIDs; the fixtures' ids are words, so an id here is letters, digits and hyphens.
-      listAllTransactions: (q) => requireSignIn(() => {
-        const bad = (detail: string) => new ApiError(400, detail, null, 'bad_query');
-        const missing = (what: string, id: string) => new ApiError(404, `There is no ${what} with id ${id}.`, null, 'filter_not_found');
-        const idShape = /^[A-Za-z0-9-]+$/;
-        const idOf = (v: string | undefined, name: string) => { if (!v) return null; if (!idShape.test(v)) throw bad(`${name} must be an id.`); return v; };
-        const whole = (v: number | undefined, name: string, fallback: number, min: number, max: number) => {
-          if (v === undefined) return fallback;
-          if (!Number.isInteger(v) || v < min || v > max) throw bad(`${name} must be a whole number from ${min} to ${max}.`);
-          return v;
-        };
-        const cat = q.category ?? '';
-        const noCategory = cat === 'none', income = cat === 'income';
-        const categoryId = !cat || noCategory || income ? null : idShape.test(cat) ? cat : null;
-        if (cat && !noCategory && !income && !categoryId) throw bad('category must be a category id, none or income.');
-        if (q.transfers !== undefined && q.transfers !== 'hide' && q.transfers !== 'show') throw bad('transfers must be show or hide.');
-        const from = queryDate(q.from, 'from'), to = queryDate(q.to, 'to');
-        if (from && to && from > to) throw bad('from must be on or before to.');
-        const search = q.search?.trim() ? q.search.trim() : null;
-        if (search && search.length > 200) throw bad('search must be at most 200 characters.');
-        const payeeId = idOf(q.payeeId, 'payeeId'), accountId = idOf(q.accountId, 'accountId');
-        const offset = whole(q.offset, 'offset', 0, 0, 2147483647 - 5000), limit = whole(q.limit, 'limit', 100, 1, 5000);
-        if (categoryId && !findCat(categoryId)) throw missing('category', categoryId);
-        if (payeeId && !payees.some((p) => p.id === payeeId)) throw missing('payee', payeeId);
-        if (accountId && !accounts.some((a) => a.id === accountId)) throw missing('account', accountId);
-
-        const fullName = (id: string | null | undefined): string | null => {
-          const f = id ? findCat(id) : undefined;
-          if (!f || !id) return null;
-          return leafById(id)?.kind !== 'normal' ? f.c.name : [f.g.name, f.parent?.name, f.c.name].filter(Boolean).join(': ');
-        };
-        const nameOfAccount = (id: string | null) => accounts.find((a) => a.id === id)?.name ?? '';
-        const onCash = (t: SeedTransaction) => groupOf(t.accountId) === 'cash';
-        const inCategory = (t: SeedTransaction, id: string) =>
-          t.categoryId === id || t.splits.some((l) => l.categoryId === id) || (onCash(t) && transferCategory(t)?.categoryId === id);
-        const isIncomeRow = (t: SeedTransaction) => (t.transferAccountId ? onCash(t) && !!transferCategory(t)?.isIncome : t.isIncome);
-        const searchText = (t: SeedTransaction) => [t.payeeName, t.transferAccountId ? nameOfAccount(t.transferAccountId) : null, nameOfAccount(t.accountId), t.memo,
-          fullName(t.categoryId), fullName(transferCategory(t)?.categoryId), ...t.splits.map((l) => fullName(l.categoryId))].filter((x): x is string => !!x);
-        const order = new Map(txns.map((t, i) => [t, i]));
-        const open = txns.filter((t) => accounts.some((a) => a.id === t.accountId && !a.isClosed))
-          .sort((a, b) => b.date.localeCompare(a.date) || (order.get(b) ?? 0) - (order.get(a) ?? 0) || b.id.localeCompare(a.id));
-        const matched = open.filter((t) => (!accountId || t.accountId === accountId) && (!payeeId || t.payeeId === payeeId)
-          && (!from || t.date >= from) && (!to || t.date <= to) && (!noCategory || needsCategory(t)) && (!income || isIncomeRow(t))
-          && (!categoryId || inCategory(t, categoryId)) && (!q.attention || needsAttention(t)) && (q.transfers !== 'hide' || !t.transferAccountId)
-          && (!search || searchText(t).some((x) => x.toLowerCase().includes(search.toLowerCase()))));
-        let outCents = 0, inCents = 0;
-        for (const t of matched) {
-          const amounts = categoryId && t.splits.length ? t.splits.filter((l) => l.categoryId === categoryId).map((l) => l.amountCents) : [t.amountCents];
-          for (const a of amounts) { if (a < 0) outCents -= a; else inCents += a; }
-        }
-        return {
-          transactions: matched.slice(offset, offset + limit).map((t) => ({ ...txView(t), accountName: nameOfAccount(t.accountId) })),
-          totalCount: matched.length, outCents, inCents,
-          toApproveCount: open.filter((t) => t.needsApproval && needsAttention(t)).length,
-          toCategoriseCount: open.filter(needsCategory).length,
-          nextOffset: offset + limit < matched.length ? offset + limit : null,
-        };
-      }),
+      listAllTransactions: (q) => requireSignIn(() => allAccountsRead(q).list),
       createTransaction: (body) => requireSignIn(() => {
         const { result, undoStepId } = recordRegister((): Transaction => {
         const from = seedAccount(body.accountId);
@@ -1690,10 +1709,20 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
         }).undoStepId;
       }).then((undoStepId) => ({ undoStepId })),
       bulkTransactions: (body) => requireSignIn(() => {
-        const { result, undoStepId } = recordRegister(() => {
-        let changed = 0, skippedReconciled = 0, skippedNoCategory = 0;
+        // The rows by ids, or for setCategory by a filter (SPEC 4.4): checked in the server's order, with its codes and words.
+        const named = body as { ids?: string[]; filter?: BulkFilter; expectedCount?: number; action: string; categoryId?: string };
+        if (named.ids && named.filter) throw new ApiError(400, 'Send ids or filter, not both.');
+        if (!named.ids && !named.filter) throw new ApiError(400, 'ids is required, or for setCategory a filter.');
+        if (named.filter && named.action !== 'setCategory') {
+          throw new ApiError(400, 'Only setCategory can act on everything a filter matches. Tick the rows instead.', null, 'bulk_filter_action');
+        }
+        if (named.filter && named.expectedCount === undefined) throw new ApiError(400, 'expectedCount is required with filter: the number of transactions the list showed.');
+        if (named.action === 'setCategory' && !named.categoryId) throw new ApiError(400, 'categoryId is required for setCategory.');
+        const ids = named.filter ? matchingNow(named.filter, named.expectedCount ?? 0) : (named.ids ?? []);
+        const { result, undoStepId } = recordRegister((): Omit<BulkResult, 'undoStepId'> => {
+        let changed = 0, skippedReconciled = 0, skippedNoCategory = 0, unchanged = 0, skippedTransfers = 0, skippedSplits = 0, skippedStartingBalances = 0;
         const remove = new Set<string>();
-        for (const id of body.ids) {
+        for (const id of ids) {
           const t = txns.find((x) => x.id === id);
           if (!t) continue;
           // setCategory reaches a reconciled row: it changes only the category (ReconciledLock).
@@ -1705,14 +1734,17 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
               t.state = 'cleared'; t.needsApproval = false; break;
             case 'unclear': if (t.state === 'uncleared') continue; t.state = 'uncleared'; break;
             case 'setCategory':
-              if (t.transferAccountId || t.splits.length || t.isStartingBalance || t.categoryId === body.categoryId) continue;
+              if (t.transferAccountId) { skippedTransfers++; continue; }
+              if (t.isStartingBalance) { skippedStartingBalances++; continue; }
+              if (t.splits.length) { skippedSplits++; continue; }
+              if (t.categoryId === body.categoryId) { unchanged++; continue; }
               t.categoryId = body.categoryId ?? null; t.isIncome = false; break;
             case 'delete': remove.add(id); break;
           }
           changed++;
         }
         txns = txns.filter((x) => !remove.has(x.id));
-        return { changed, skippedReconciled, skippedNoCategory };
+        return { changed, skippedReconciled, skippedNoCategory, unchanged, skippedTransfers, skippedSplits, skippedStartingBalances };
         });
         return { ...result, undoStepId: result.changed ? undoStepId : null };
       }),

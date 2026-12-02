@@ -62,20 +62,7 @@ public sealed class TransactionQueries(AppDbContext db)
     /// </summary>
     public async Task<AllAccountsList> AllAccountsAsync(AllAccountsQuery raw)
     {
-        var query = await ReadQueryAsync(raw);
-
-        var all = await db.Set<Transaction>().AsNoTracking().ToListAsync();
-        var legsByPair = all.Where(t => t.TransferPairId is not null && t.SplitParentId is null).ToLookup(t => t.TransferPairId!.Value);
-        var rowsOf = await RegisterRows.LoadAsync(db, all,
-            t => t.TransferPairId is Guid pairId ? legsByPair[pairId].FirstOrDefault(l => l.Id != t.Id) : null, forSearch: query.Search is not null);
-
-        // Rows of open accounts only. Newest first; on one day the one entered later first; a final tie on id. Sorted in
-        // memory: sqlite cannot sort DateTimeOffset in SQL.
-        var open = all.Where(t => t.SplitParentId is null && rowsOf.IsOpen(t.AccountId))
-            .OrderByDescending(t => t.Date).ThenByDescending(t => t.CreatedAt).ThenByDescending(t => t.Id)
-            .ToList();
-
-        var matched = open.Where(t => Matches(t, query, rowsOf)).ToList();
+        var (query, open, matched, rowsOf) = await MatchAsync(raw);
         long outCents = 0, inCents = 0;
         foreach (var t in matched)
             foreach (var amount in CountedAmounts(t, query, rowsOf))
@@ -89,6 +76,31 @@ public sealed class TransactionQueries(AppDbContext db)
             open.Count(t => t.NeedsApproval && rowsOf.NeedsAttention(t)),
             open.Count(rowsOf.NeedsCategory),
             next);
+    }
+
+    /// <summary>
+    /// The ids of every row the All accounts read matches with these filters, now, in its order: the bulk endpoint's filter form
+    /// (docs/SPEC.md 4.4). The filters are read and refused by the same code as the read; paging is ignored.
+    /// </summary>
+    public async Task<IReadOnlyList<Guid>> MatchingIdsAsync(AllAccountsQuery raw) =>
+        (await MatchAsync(raw with { Offset = null, Limit = null })).Matched.Select(t => t.Id).ToList();
+
+    private async Task<(ReadQuery Query, List<Transaction> Open, List<Transaction> Matched, RegisterRows RowsOf)> MatchAsync(AllAccountsQuery raw)
+    {
+        var query = await ReadQueryAsync(raw);
+
+        var all = await db.Set<Transaction>().AsNoTracking().ToListAsync();
+        var legsByPair = all.Where(t => t.TransferPairId is not null && t.SplitParentId is null).ToLookup(t => t.TransferPairId!.Value);
+        var rowsOf = await RegisterRows.LoadAsync(db, all,
+            t => t.TransferPairId is Guid pairId ? legsByPair[pairId].FirstOrDefault(l => l.Id != t.Id) : null, forSearch: query.Search is not null);
+
+        // Rows of open accounts only. Newest first; on one day the one entered later first; a final tie on id. Sorted in
+        // memory: sqlite cannot sort DateTimeOffset in SQL.
+        var open = all.Where(t => t.SplitParentId is null && rowsOf.IsOpen(t.AccountId))
+            .OrderByDescending(t => t.Date).ThenByDescending(t => t.CreatedAt).ThenByDescending(t => t.Id)
+            .ToList();
+
+        return (query, open, open.Where(t => Matches(t, query, rowsOf)).ToList(), rowsOf);
     }
 
     private static bool Matches(Transaction t, ReadQuery q, RegisterRows rowsOf)

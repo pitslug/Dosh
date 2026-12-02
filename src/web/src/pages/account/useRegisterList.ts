@@ -19,7 +19,7 @@ const isCategoryBox = (field: EntryFocus | null) => field === 'category' || (typ
  * All accounts): it is asked about any key the list leaves alone, whatever Shift or an open row, with `rowKey` saying
  * whether a row key may act now (no Shift, no row open), and returns true when it handled the key. `onEscape` clears what the page adds to Escape (its search).
  */
-export function useRegisterList<T extends TransactionBase>({ rows, inert = false, actions, undoPage, scrollRef, searchRef, pageKey, onEscape, onUndone }: {
+export function useRegisterList<T extends TransactionBase>({ rows, inert = false, actions, undoPage, scrollRef, searchRef, pageKey, onEscape, onUndone, heldMany = null }: {
   rows: T[];
   /**
    * The rows are borrowed from the last read while a new one loads (placeholder data): nothing may act on them (no tick,
@@ -30,6 +30,11 @@ export function useRegisterList<T extends TransactionBase>({ rows, inert = false
   scrollRef: RefObject<HTMLDivElement>; searchRef: RefObject<HTMLInputElement>;
   pageKey?: (e: KeyboardEvent, current: T | undefined, targets: () => T[], rowKey: boolean) => boolean;
   onEscape?: () => void; onUndone?: () => void;
+  /**
+   * While set (All accounts with everything matching selected), the keys and the row menu that act on the ticked rows (A, C,
+   * Delete) do nothing but say this: the selection stands for rows not loaded, which only Change category reaches.
+   */
+  heldMany?: string | null;
 }) {
   const [adding, setAdding] = useState(false);
   const [editing, setEditing] = useState<string | null>(null);
@@ -51,6 +56,8 @@ export function useRegisterList<T extends TransactionBase>({ rows, inert = false
 
   const inertRef = useRef(inert);
   inertRef.current = inert;
+  const heldRef = useRef(heldMany);
+  heldRef.current = heldMany;
   const order = rows.map((t) => t.id);
   // Only rows the user can see are acted on: a selection never reaches rows hidden by the search or filter.
   const pickedRows = rows.filter((t) => picked.has(t.id));
@@ -160,6 +167,7 @@ export function useRegisterList<T extends TransactionBase>({ rows, inert = false
   /** Opens the row menu for a row at a point; a row that is not one of several ticked becomes the current row. */
   function openMenu(t: T, x: number, y: number) {
     if (inertRef.current) return;
+    if (heldRef.current && picked.has(t.id)) { actions.toast(heldRef.current); return; }
     const list = targetsFor(t);
     if (list.length === 1) select(t.id);
     setMenu({ list, x, y, back: document.activeElement instanceof HTMLElement ? document.activeElement : null });
@@ -291,6 +299,12 @@ export function useRegisterList<T extends TransactionBase>({ rows, inert = false
       // `targetsFor` gives for the current row.
       const rowKey = !e.shiftKey && !s.adding && !s.editing;
       const targets = () => { const t = s.byId(s.cur); return t ? s.targetsFor(t) : []; };
+      // The ticked rows stand for more than is loaded: only Change category (the page's G) reaches them.
+      if (rowKey && heldRef.current && (k === 'a' || k === 'c' || e.key === 'Delete')) {
+        if (!e.repeat) actions.toast(heldRef.current);
+        e.preventDefault();
+        return;
+      }
       if (e.key === 'ArrowDown') setCur(s.order[Math.min(s.order.length - 1, at + 1)] ?? null);
       else if (e.key === 'ArrowUp') setCur(s.order[Math.max(0, at - 1)] ?? null);
       else if (e.key === ' ') { const t = s.byId(s.cur); if (t) s.pick(t.id, e.shiftKey); }

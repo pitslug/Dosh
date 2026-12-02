@@ -56,13 +56,19 @@ export function SelectionBar<T extends TransactionBase>({ picked, onClear, onDel
  * button, the Category box (the register's list: choosing an answer sets it on every ticked row in one bulk call, reconciled
  * rows included, since only their category changes; the server leaves alone what takes none), Approve, Mark cleared, Mark
  * not cleared and Delete, and a note of how many are reconciled. Income is not offered: bulk setCategory takes a category.
+ *
+ * `matching` (owner, 3 December 2026; SPEC 4.4): when every loaded row is ticked and the server counts more, the bar offers
+ * them all ("Select all N that match"). With everything matching selected it says so, offers the way back to the loaded
+ * rows, and only its Category box acts, through `onChooseMatching` (the page asks first); the other actions work on ticked
+ * rows only and are `aria-disabled`. Every count is the server's.
  */
-export const ManySelectionBar = forwardRef(function ManySelectionBar<T extends TransactionBase>({ picked, onClear, onDelete, actions, groups, options, inert = false }: {
+export const ManySelectionBar = forwardRef(function ManySelectionBar<T extends TransactionBase>({ picked, onClear, onDelete, actions, groups, options, inert = false, matching }: {
   picked: T[]; onClear: () => void; onDelete: (list: T[]) => void; actions: ReturnType<typeof useRegisterActions>;
-  groups: CategoryGroup[]; options: EntryOption[]; inert?: boolean;
+  groups: CategoryGroup[]; options: EntryOption[]; inert?: boolean; matching?: MatchingSelection;
 }, ref: ForwardedRef<HTMLInputElement>) {
   const [text, setText] = useState('');
   if (!picked.length) return null;
+  const all = matching?.on ? matching : undefined;
   const net = picked.reduce((s, t) => s + t.amountCents, 0);
   const rec = picked.filter((t) => t.state === 'reconciled').length;
   const waiting = picked.some((t) => t.needsApproval);
@@ -73,30 +79,76 @@ export const ManySelectionBar = forwardRef(function ManySelectionBar<T extends T
     setText(label);
     const o = findOption(categories, label);
     if (o?.choice.kind !== 'category') return;
+    if (all) { all.onChooseMatching(o.choice.id, label); setText(''); return; }
     await actions.bulk(picked.map((t) => t.id), 'setCategory', o.choice.id);
     setText('');
   }
+  // With everything matching selected, the actions below work on ticked rows only.
+  const held = all ? HELD_MANY : undefined;
   return (
     <div className="selbar many" role="toolbar" aria-label="Actions for selected transactions">
-      <b>{picked.length} selected</b>
+      {all
+        ? <b title="Every transaction the filters match, loaded or not">All {all.total.toLocaleString('en-AU')} matching selected</b>
+        : <b>{picked.length} selected</b>}
       <button type="button" className="btn ghost ic xsel" aria-label="Clear selection" title="Clear selection (Esc)" onClick={onClear}><CloseIcon /></button>
-      <span>adds up to {formatMoney(net)}</span>
+      {all
+        ? <button type="button" className="btn ghost" onClick={all.onLoadedOnly}>Select only the {picked.length.toLocaleString('en-AU')} loaded</button>
+        : <span>adds up to {formatMoney(net)}</span>}
+      {matching && !matching.on && matching.offer && (
+        <button type="button" className="btn ghost" aria-disabled={inert || undefined}
+          onClick={() => { if (!inert) matching.onSelectAll(); }}>Select all {matching.total.toLocaleString('en-AU')} that match</button>
+      )}
       <span className="bcat">
         <EntryCombo ref={ref} placeholder="Change category to…" aria-label="Change the category of the selected transactions" listLabel="Categories" minWidth={300}
           value={text} onType={setText} onChoose={(label) => void choose(label)} sections={(q) => categorySections({ groups, options: categories, q, line: true })} />
       </span>
-      <button type="button" className="btn ghost" aria-disabled={waiting && !inert ? undefined : true} title={waiting ? undefined : 'Nothing selected needs approving'}
-        onClick={() => { if (inert) return; if (waiting) actions.approve(picked); else actions.toast('Nothing selected needs approving'); }}>Approve</button>
-      <button type="button" className="btn ghost" title={leave} aria-disabled={inert || undefined} onClick={() => { if (!inert) void actions.bulk(picked.map((t) => t.id), 'clear'); }}>Mark cleared</button>
-      <button type="button" className="btn ghost" title={leave} aria-disabled={inert || undefined} onClick={() => { if (!inert) void actions.bulk(picked.map((t) => t.id), 'unclear'); }}>Mark not cleared</button>
-      <button type="button" className="btn ghost" title={leave} aria-disabled={inert || undefined} onClick={() => { if (!inert) onDelete(picked); }}>Delete</button>
-      {rec > 0 && <span className="recnote" title="A reconciled row's category can change; nothing else on it does"><PadlockIcon /><span>{rec} reconciled: category only</span></span>}
+      <button type="button" className="btn ghost" aria-disabled={waiting && !inert && !held ? undefined : true} title={held ?? (waiting ? undefined : 'Nothing selected needs approving')}
+        onClick={() => { if (inert || held) return; if (waiting) actions.approve(picked); else actions.toast('Nothing selected needs approving'); }}>Approve</button>
+      <button type="button" className="btn ghost" title={held ?? leave} aria-disabled={inert || !!held || undefined} onClick={() => { if (!inert && !held) void actions.bulk(picked.map((t) => t.id), 'clear'); }}>Mark cleared</button>
+      <button type="button" className="btn ghost" title={held ?? leave} aria-disabled={inert || !!held || undefined} onClick={() => { if (!inert && !held) void actions.bulk(picked.map((t) => t.id), 'unclear'); }}>Mark not cleared</button>
+      <button type="button" className="btn ghost" title={held ?? leave} aria-disabled={inert || !!held || undefined} onClick={() => { if (!inert && !held) onDelete(picked); }}>Delete</button>
+      {rec > 0 && !all && <span className="recnote" title="A reconciled row's category can change; nothing else on it does"><PadlockIcon /><span>{rec} reconciled: category only</span></span>}
     </div>
   );
 }) as <T extends TransactionBase>(props: {
   picked: T[]; onClear: () => void; onDelete: (list: T[]) => void; actions: ReturnType<typeof useRegisterActions>;
-  groups: CategoryGroup[]; options: EntryOption[]; inert?: boolean; ref?: Ref<HTMLInputElement>;
+  groups: CategoryGroup[]; options: EntryOption[]; inert?: boolean; matching?: MatchingSelection; ref?: Ref<HTMLInputElement>;
 }) => ReactElement | null;
+
+/** Why an action other than Change category does nothing while everything matching is selected. */
+export const HELD_MANY = 'Works on ticked rows only';
+
+/**
+ * All accounts' "everything matching" (SPEC 4.4). `total`: the server's count. `offer`: every loaded row is ticked and the
+ * server counts more. `on`: everything matching is selected.
+ */
+export interface MatchingSelection {
+  total: number; offer: boolean; on: boolean;
+  onSelectAll: () => void; onLoadedOnly: () => void; onChooseMatching: (categoryId: string, label: string) => void;
+}
+
+/**
+ * What changing the category of everything matching asks, once, in the bar above the list (the page's confirm, as Delete
+ * asks): "Change 1,234 transactions to Living: Groceries?" with the server's count. While it asks, Escape keeps, Enter (off
+ * a button) changes, and no other key reaches the register.
+ */
+export function ChangeMatchingBar({ count, label, onYes, onKeep }: { count: number; label: string; onYes: () => void; onKeep: () => void }) {
+  return (
+    <div className="selbar" role="alertdialog" aria-labelledby="change-matching-question"
+      onKeyDown={(e) => {
+        if (e.key === 'Tab') return;
+        if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); onKeep(); return; }
+        // A held key from the Category box that opened this question presses nothing.
+        if (e.target instanceof HTMLButtonElement && (e.key === 'Enter' || e.key === ' ')) { if (e.repeat) e.preventDefault(); e.stopPropagation(); return; }
+        if (e.key === 'Enter' && !e.repeat) { e.preventDefault(); e.stopPropagation(); onYes(); return; }
+        e.stopPropagation();
+      }}>
+      <b id="change-matching-question">Change {count.toLocaleString('en-AU')} transaction{count === 1 ? '' : 's'} to {label}?</b>
+      <button type="button" className="btn" autoFocus onClick={onYes}>Yes, change</button>
+      <button type="button" className="btn ghost" onClick={onKeep}>Keep</button>
+    </div>
+  );
+}
 
 /**
  * What Delete asks (owner review, 2 December 2026), naming what it will delete: one row by its Payee column's words (or
