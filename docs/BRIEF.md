@@ -386,7 +386,7 @@ Things that must never be broken. Carry these into AGENTS.md.
 - Ids the app generates never enter a hash that is compared across requests.
 - A token for another service that is pasted in for one job (the YNAB import) is never stored, logged, returned or put in a URL. (`docs/SPEC.md` 4.11.)
 - Credit card and loan payment categories are system-owned and cannot be deleted while the account exists (it may be hidden while its account is closed; closing hides it and reopening shows it).
-- A need's Needed for a month depends only on the need as set up, the month, and figures from before the month; no transaction dated in the month or later, no allocation to the month itself and no passing day changes it. (`docs/SPEC.md` 2.2.)
+- A need's Needed for a month depends only on the need as set up, the month, and figures from before the month. The monthly buffer's Needed depends only on the weekly and fortnightly needs of shown categories as set up, the budget's weekday and the month, and reads no money figure at all. No transaction dated in the month or later, no allocation to the month itself and no passing day changes either. (`docs/SPEC.md` 2.2.)
 - A need by a date is never linked to, matched to or changed by a transaction; whether it is funded is judged by what was allocated towards it. Pay is an estimate for the cash projection only and never changes a budget figure. (Owner, 1 December 2026, `docs/SPEC.md` 4.15.)
 - A need by a date or a pay has a stored start date; nothing before it is due or expected.
 - The budget engine is a pure, separately testable library with no database or HTTP dependencies.
