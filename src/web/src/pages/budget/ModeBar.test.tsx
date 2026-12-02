@@ -9,7 +9,7 @@ afterEach(cleanup);
 describe('the Now mode bar', () => {
   it('says weekly and fortnightly categories follow the week count', () => {
     const data = { month: '2026-12', weeksInMonth: 4, weekCountWeekday: 'friday', weeksToPay: null } as unknown as BudgetMonth;
-    const view = { scale: 'month', mode: 'now' } as unknown as BudgetView;
+    const view: BudgetView = { mode: 'now', layout: 'list' };
     render(<ModeBar data={data} view={view} />);
     expect(screen.getByText(/December has 4 Fridays, so weekly and fortnightly categories need 4 weeks of money\./)).toBeTruthy();
   });

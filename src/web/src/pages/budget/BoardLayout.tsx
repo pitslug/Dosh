@@ -39,7 +39,7 @@ function Tile({ c, view, ctx, selected, onSelect, rowMenu }: {
   // The meter and the Now line are month figures, so the two always agree whatever the scale.
   const line = view.mode === 'now'
     ? `${formatMoney(f.allocatedCents, true)} of ${formatMoney(f.monthNeededCents, true)} ${L.needed.toLowerCase()}`
-    : `Averages ${formatMoney(f.planCents, true)} a ${view.scale}`;
+    : `Averages ${formatMoney(f.planCents, true)} a month`;
   return (
     <Tag type={Tag === 'button' ? 'button' : undefined} className={'tile ' + PILL[f.status] + (c.items.length ? ' wide' : '') + (selected ? ' sel' : '')}
       aria-current={selected ? 'true' : undefined} onClick={() => onSelect(c.id)} {...menu}>

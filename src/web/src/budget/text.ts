@@ -1,5 +1,6 @@
 // The words the budget page puts beside the figures.
-import type { Account, BudgetBill, BudgetCategory, Cents, IsoMonth, NeedMode, ScheduledItem, Weekday } from '../api/types';
+import type { Account, BudgetBill, BudgetBuffer, BudgetCategory, Cents, IsoMonth, NeedMode, ScheduledItem, Weekday } from '../api/types';
+import { BUFFER_TEXT } from '../labels';
 import { countWeekday, dayMonth, monthName, parseIso, weekdayPlural } from '../dates';
 import { formatMoney } from '../money';
 import { aboutDollars, scheduleText, splitRepayment } from './logic';
@@ -10,6 +11,8 @@ export interface TextContext {
   weekCountWeekday: Weekday;
   scheduled: Map<string, ScheduledItem>;
   accounts: Account[];
+  /** The month read's monthly buffer (SPEC 4.9), if any. */
+  buffer?: BudgetBuffer | null;
 }
 
 const billOf = (c: BudgetCategory, ctx: TextContext): ScheduledItem | undefined =>
@@ -22,6 +25,11 @@ export function cadenceText(c: BudgetCategory, ctx: TextContext): string {
   if (c.items.length) return c.items.length === 1 ? '1 line item' : `${c.items.length} line items`;
   const need = c.need;
   if (!need) return c.kind === 'cardPayment' ? 'Fills from card spending' : 'No need set';
+  if (need.kind === 'buffer') {
+    // In a long month, what Release would take back; otherwise what the buffer is for.
+    const release = ctx.buffer?.categoryId === c.id ? ctx.buffer.releaseCents ?? 0 : 0;
+    return release > 0 ? BUFFER_TEXT.releasesSub(formatMoney(release), monthName(ctx.month)) : BUFFER_TEXT.shortSub;
+  }
   if (need.kind === 'weekly') return `${formatMoney(need.amountCents, true)} a week`;
   if (need.kind === 'fortnightly') return `${formatMoney(need.amountCents, true)} a fortnight`;
   if (need.kind === 'monthly') return `${formatMoney(need.amountCents, true)} a month`;
@@ -93,6 +101,7 @@ export function whyText(c: BudgetCategory, ctx: TextContext, monthNeededCents: C
 
   const need = c.need;
   if (!need) return 'No need is set for this category, so it asks for nothing.';
+  if (need.kind === 'buffer') return BUFFER_TEXT.about;
   if (need.kind === 'weekly') {
     const next = nextMonth(ctx.month);
     const nextWeeks = countWeekday(next.first, next.after, ctx.weekCountWeekday);

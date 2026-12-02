@@ -1,16 +1,16 @@
 import type { BudgetCategory } from '../../api/types';
 import { fundingChoices } from '../../budget/logic';
-import { L } from '../../labels';
 import { formatMoney } from '../../money';
 import type { Allocate } from './useAllocate';
 
 /**
- * Quick ways to fund the selected category (brief 5.4). Funding up to Needed is always in view; the rest sit in a
- * collapsed menu. Every figure is the server's, and each choice is an ordinary allocation (`Allocate.setTo`).
+ * Quick ways to fund the selected category (brief 5.4), under the Now and Plan boxes (which fund the period on screen):
+ * Fund shortfall when it adds something, and the rest in a collapsed menu. Every figure is the server's, and each choice
+ * is an ordinary allocation (`Allocate.setTo`).
  */
 export function FundingOptions({ category: c, allocate }: { category: BudgetCategory; allocate: Allocate }) {
   if (!c.funding || !allocate.mayAllocate(c)) return null;
-  const { toNeeded, shortfall, earlier, takeBack } = fundingChoices(c);
+  const { shortfall, earlier, takeBack } = fundingChoices(c);
   const ready = allocate.target !== null;
   const row = (o: { key: string; label: string; showCents: number; setTo: number; enabled: boolean }) => (
     <li key={o.key}>
@@ -21,12 +21,6 @@ export function FundingOptions({ category: c, allocate }: { category: BudgetCate
   );
   return (
     <div className="fund">
-      {toNeeded && (
-        <button type="button" className="btn blue" disabled={!ready || !toNeeded.enabled} onClick={() => allocate.setTo(c, toNeeded.setTo)}
-          title={`Covers what this needs for the month`}>
-          {toNeeded.enabled ? `Fund to ${L.needed}: ${formatMoney(toNeeded.showCents)}` : `Funded to ${L.needed}`}
-        </button>
-      )}
       {shortfall && (
         <button type="button" className="btn blue" disabled={!ready} onClick={() => allocate.setTo(c, shortfall.setTo)}
           title="Meets this month's need and brings Available up to zero">

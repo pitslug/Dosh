@@ -43,7 +43,8 @@ export function BudgetPage() {
   const currentMonth = toIsoMonth(today());
   const month = parseMonthParam(params.get('month')) ?? currentMonth;
   const setMonth = (m: IsoMonth) => setParams(m === currentMonth ? {} : { month: m }, { replace: true });
-  const budget = useBudget(budgetId, month, view.scale, view.mode);
+  // The table is the month only (owner, 3 December 2026): every read from this page is at the month scale.
+  const budget = useBudget(budgetId, month, 'month', view.mode);
   const { data: scheduledItems = [] } = useScheduledItems(budgetId);
   const { data: accounts = [] } = useAccounts(budgetId);
   const [selected, setSelected] = useState<string | null>(null);
@@ -73,10 +74,11 @@ export function BudgetPage() {
   const shown = shownData;
   const ctx: TextContext | null = useMemo(() => data ? {
     month: data.month, weeksInMonth: data.weeksInMonth, weekCountWeekday: data.weekCountWeekday,
-    scheduled: new Map(scheduledItems.map((s) => [s.id, s])), accounts,
+    scheduled: new Map(scheduledItems.map((s) => [s.id, s])), accounts, buffer: data.buffer,
   } : null, [data, scheduledItems, accounts]);
 
-  if (budget.error) return <div className="col"><p className="pane pad" role="alert">{budget.error.message}</p></div>;
+  // The error pane only when there is nothing to show: a failed refresh never unmounts the page or an open window.
+  if (budget.error && !data) return <div className="col"><p className="pane pad" role="alert">{budget.error.message}</p></div>;
   if (!shown || !ctx) return <div className="col" aria-busy="true" />;
 
   const all = leaves(shown.groups);
@@ -89,6 +91,9 @@ export function BudgetPage() {
     <div className="col">
       <Headline data={shown} target={target} month={month} view={view} onView={setView} currentMonth={currentMonth} onMonth={setMonth} undo={undo} layoutSwitch={!phone} />
       <ModeBar data={shown} view={view} />
+      {budget.error && (
+        <p className="pane pad" role="alert">{budget.error.message}{' '}<button type="button" className="btn sm" onClick={() => void budget.refetch()}>Try again</button></p>
+      )}
       {layout === 'board' && <ComingUp data={shown} />}
       <div className="inner">
         {layout === 'list' && (
@@ -110,7 +115,7 @@ export function BudgetPage() {
       </div>
       <MoveBox data={shown} mover={mover} />
       {rowMenu.menu}
-      {needCategory && <NeedDialog budgetId={shown.budgetId} category={needCategory} onClose={() => setOpen(null)} />}
+      {needCategory && open?.kind === 'need' && <NeedDialog key={open.categoryId} budgetId={shown.budgetId} category={needCategory} onClose={() => setOpen(null)} />}
     </div>
   );
 }

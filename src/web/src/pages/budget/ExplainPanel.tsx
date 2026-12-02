@@ -1,18 +1,22 @@
 import { Link } from 'react-router-dom';
 import type { BudgetCategory, BudgetMonth } from '../../api/types';
+import { bufferInEffect } from '../../budget/logic';
 import { cadenceText, dueText, whyText, type TextContext } from '../../budget/text';
 import { monthName, shortDate } from '../../dates';
-import { L, PRIORITY_LINE, STATUS_TEXT } from '../../labels';
+import { BUFFER_TEXT, L, PRIORITY_LINE, STATUS_TEXT } from '../../labels';
 import { formatMoney } from '../../money';
 import { useCategoryTransactions } from '../../queries';
 import { accountPath } from '../../budgets/paths';
 import { AllocCell } from './AllocCell';
+import { BufferPanel } from './BufferPanel';
 import { FundingOptions } from './FundingOptions';
+import { FundingPair } from './FundingPair';
 import { MoveFigure } from './MoveBox';
 import type { Allocate } from './useAllocate';
 import { PILL } from './ListLayout';
 import type { BudgetView } from './useBudgetView';
 import type { Mover } from './useMove';
+import { useFundPeriod } from './useFundPeriod';
 
 function LatestSpending({ budgetId, categoryId, ctx }: { budgetId: string; categoryId: string; ctx: TextContext }) {
   const { data, error } = useCategoryTransactions(budgetId, categoryId);
@@ -32,10 +36,22 @@ function LatestSpending({ budgetId, categoryId, ctx }: { budgetId: string; categ
   );
 }
 
-/** The side panel that explains the selected category (brief 9). Every figure is the server's. */
-export function ExplainPanel({ category: c, data, view, ctx, allocate, mover, onEditNeed }: {
+/**
+ * The side panel that explains the selected category (brief 9). Every figure is the server's. The monthly buffer, while in
+ * effect, has its own panel. Money is moved from the Available figure or the row menu, not from a button here.
+ */
+export function ExplainPanel(props: {
   category: BudgetCategory; data: BudgetMonth; view: BudgetView; ctx: TextContext; allocate: Allocate; mover: Mover; onEditNeed: () => void;
 }) {
+  const buffer = bufferInEffect(props.data, props.category);
+  if (buffer) return <BufferPanel category={props.category} buffer={buffer} data={props.data} allocate={props.allocate} mover={props.mover} />;
+  return <CategoryPanel {...props} />;
+}
+
+function CategoryPanel({ category: c, data, ctx, allocate, mover, onEditNeed }: {
+  category: BudgetCategory; data: BudgetMonth; view: BudgetView; ctx: TextContext; allocate: Allocate; mover: Mover; onEditNeed: () => void;
+}) {
+  const fund = useFundPeriod(allocate.target);
   const f = c.figures;
   const month = monthName(data.month);
   const due = dueText(c);
@@ -50,11 +66,12 @@ export function ExplainPanel({ category: c, data, view, ctx, allocate, mover, on
       <h2>{c.name}</h2>
       <p className="sub">{cadenceText(c, ctx)}{due ? '. ' + due : ''}</p>
       <span className={'pill ' + PILL[f.status]} style={{ textAlign: 'left' }}>{STATUS_TEXT[f.status]}</span>
-      <div className="pair">
-        <div className="n"><small>{L.now}, this {view.scale}</small><b>{formatMoney(f.neededCents, true)}</b><small>{L.actual}</small></div>
-        <div className="p"><small>{L.plan}, a {view.scale}</small><b>{formatMoney(f.planCents, true)}</b><small>{L.averaged}</small></div>
-      </div>
+      <FundingPair category={c} ready={allocate.target !== null} onFund={leaf ? (to) => fund(c, to) : null} />
       {leaf && <FundingOptions category={c} allocate={allocate} />}
+      {/* The nominated buffer when it is not in effect: why, in plain words, with no figures and no buttons. */}
+      {data.buffer && !data.buffer.inEffect && data.buffer.notInEffect && data.buffer.categoryId === c.id && (
+        <p className="why" role="note">{BUFFER_TEXT.notInEffect(data.buffer.notInEffect, c.name)}</p>
+      )}
       <p className="why">{whyText(c, ctx, f.monthNeededCents)}</p>
       {leaf && <p className="sub prioline">{PRIORITY_LINE[c.priority]}</p>}
       <dl>
@@ -78,11 +95,6 @@ export function ExplainPanel({ category: c, data, view, ctx, allocate, mover, on
         </>
       )}
       <div className="btnrow">
-        {leaf && mover.target && (
-          <button type="button" className="btn ghost" aria-haspopup="dialog" onClick={(e) => mover.toggle(c, e.currentTarget)}>
-            {f.availableCents < 0 ? 'Cover overspending' : 'Move money'}
-          </button>
-        )}
         {/* A card's payment category fills itself from card spending, so it has no need to set. */}
         {leaf && c.kind !== 'cardPayment' && <button type="button" className="btn ghost" onClick={onEditNeed}>Set Needs</button>}
       </div>

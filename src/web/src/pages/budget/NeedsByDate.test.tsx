@@ -21,6 +21,7 @@ vi.mock('../../api', async (importOriginal) => {
 });
 
 const { BudgetPage } = await import('./BudgetPage');
+const { ApiError } = await import('../../api/api');
 
 function must<T>(v: T | null | undefined): T {
   if (v === null || v === undefined) throw new Error('missing');
@@ -98,7 +99,9 @@ describe('the need window', () => {
     open();
     const about = await explain('Electricity');
     fireEvent.click(about.getByRole('button', { name: 'Set Needs' }));
-    const dialog = within(await screen.findByRole('dialog', { name: 'What Electricity needs' }));
+    // A need by a date draws its form once its scheduled item has been read afresh.
+    await screen.findByRole('button', { name: 'Save' });
+    const dialog = within(screen.getByRole('dialog', { name: 'What Electricity needs' }));
     const kind = dialog.getByLabelText('Needed') as HTMLSelectElement;
     expect(Array.from(kind.options).map((o) => o.textContent)).toContain('An amount by a date');
     expect(kind.value).toBe('bill');
@@ -116,12 +119,41 @@ describe('the need window', () => {
     open();
     const about = await explain('Electricity');
     fireEvent.click(about.getByRole('button', { name: 'Set Needs' }));
-    const dialog = within(await screen.findByRole('dialog', { name: 'What Electricity needs' }));
+    await screen.findByRole('button', { name: 'Save' });
+    const dialog = within(screen.getByRole('dialog', { name: 'What Electricity needs' }));
     fireEvent.click(dialog.getByRole('radio', { name: /Set aside this much every time/ }));
     fireEvent.click(dialog.getByRole('button', { name: 'Save' }));
     await vi.waitFor(() => expect(update).toHaveBeenCalled());
     const body = must(update.mock.calls[0])[1];
     expect(body.mode).toBe('setAside');
     expect('accountId' in body).toBe(false);
+  });
+});
+
+describe('the page around an open need window', () => {
+  it('keeps the window, its typed values and the refusal when Save is refused and the budget refresh then fails', async () => {
+    const original = home().getBudget.bind(home());
+    let failReads = false;
+    vi.spyOn(home(), 'getBudget').mockImplementation((m, s, mode) => (failReads ? Promise.reject(new Error('The server could not read the budget.')) : original(m, s, mode)));
+    vi.spyOn(home(), 'updateScheduledItem').mockImplementation(() => {
+      failReads = true;
+      return Promise.reject(new ApiError(409, 'This change clashed with another change made at the same time. Nothing was saved; try again.'));
+    });
+    open();
+    const about = await explain('Electricity');
+    fireEvent.click(about.getByRole('button', { name: 'Set Needs' }));
+    await screen.findByRole('button', { name: 'Save' });
+    fireEvent.change(screen.getByLabelText('Paid to'), { target: { value: 'Bayside Power' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    expect(await screen.findByText('This change clashed with another change made at the same time. Nothing was saved; try again.')).toBeTruthy();
+    // The refresh after the refusal failed: the page says so above the table and keeps everything on screen.
+    expect(await screen.findByText('The server could not read the budget.')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Try again' })).toBeTruthy();
+    expect(screen.getByRole('dialog', { name: 'What Electricity needs' })).toBeTruthy();
+    expect(screen.getByLabelText<HTMLInputElement>('Paid to').value).toBe('Bayside Power');
+    expect(screen.getByText('This change clashed with another change made at the same time. Nothing was saved; try again.')).toBeTruthy();
+    failReads = false;
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    await vi.waitFor(() => expect(screen.queryByText('The server could not read the budget.')).toBeNull());
   });
 });

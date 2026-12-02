@@ -123,7 +123,7 @@ describe('the Board layout', () => {
     const board = await screen.findByRole('region', { name: 'Categories' });
     fireEvent.click(within(board).getByText('Household'));
     const about = await panel('Household');
-    expect(within(about).getByRole('button', { name: 'Fund to Needed: $50.00' })).toBeTruthy();
+    expect(within(about).getByRole('button', { name: 'Fund this month: $150.00, adds $50.00' })).toBeTruthy();
     // The selected tile is marked current, not pressed: it is not a toggle.
     expect(within(board).getByText('Household').closest('button')?.getAttribute('aria-current')).toBe('true');
     expect(tilesOf(board).filter((t) => t.hasAttribute('aria-current'))).toHaveLength(1);
@@ -168,21 +168,23 @@ describe('the Board layout', () => {
     const original = home().getBudget.bind(home());
     vi.spyOn(home(), 'getBudget').mockImplementation(async (m, s, mode) => { if (m === '2027-01') await held; return original(m, s, mode); });
     open('board');
-    const spy = vi.spyOn(home(), 'setAllocation');
+    const spy = vi.spyOn(home(), 'fundPeriod');
     const board = await screen.findByRole('region', { name: 'Categories' });
     fireEvent.click(within(board).getByText('Household'));
     await panel('Household');
     fireEvent.click(screen.getByRole('button', { name: 'Next month' }));
     // The URL says January but December is still on screen, so the funding button is held back.
-    const waiting = within(await panel('Household')).getByRole('button', { name: 'Fund to Needed: $50.00' });
-    expect(waiting.hasAttribute('disabled')).toBe(true);
+    const waiting = within(await panel('Household')).getByRole('button', { name: 'Fund this month: $150.00, adds $50.00' });
+    expect(waiting.getAttribute('aria-disabled')).toBe('true');
+    fireEvent.click(waiting);
+    expect(spy).not.toHaveBeenCalled();
     expect(within(await panel('Household')).getAllByText(/in December/, { selector: 'dt' }).length).toBeGreaterThan(0);
     release();
     await waitFor(() => expect(within(screen.getByRole('complementary', { name: 'About Household' })).getAllByText(/in January/, { selector: 'dt' }).length).toBeGreaterThan(0));
-    const fund = within(await panel('Household')).getByRole('button', { name: 'Fund to Needed: $50.00' });
-    expect(fund.hasAttribute('disabled')).toBe(false);
+    const fund = within(await panel('Household')).getByRole('button', { name: 'Fund this month: $150.00, adds $50.00' });
+    await waitFor(() => expect(fund.getAttribute('aria-disabled')).toBeNull());
     fireEvent.click(fund);
-    expect(spy).toHaveBeenCalledWith('2027-01', 'household', 15000, 'month', 'now');
+    expect(spy).toHaveBeenCalledWith('2027-01', { categoryId: 'household', scale: 'month', to: 'needed' }, 'now');
   });
 
   it('sends a write to the budget named in the figures on screen, not the one in the address', async () => {
@@ -196,7 +198,9 @@ describe('the Board layout', () => {
       open('board');
       const board = await screen.findByRole('region', { name: 'Categories' });
       fireEvent.click(within(board).getByText('Household'));
-      fireEvent.click(within(await panel('Household')).getByRole('button', { name: 'Fund to Needed: $50.00' }));
+      const about = await panel('Household');
+      fireEvent.click(within(about).getByText('More funding options'));
+      fireEvent.click(within(about).getByRole('button', { name: 'Allocated last month $150.00' }));
       await waitFor(() => expect(toTrial).toHaveBeenCalledWith('2026-12', 'household', 15000, 'month', 'now'));
       expect(toHome).not.toHaveBeenCalled();
     } finally {
@@ -235,19 +239,26 @@ describe('the Board layout', () => {
 });
 
 describe('the Runway layout', () => {
-  it('shows the server periods across the page, pay coming in, and a row per category', async () => {
+  it('always shows weeks (owner, 3 December 2026): eight from this week’s Monday, pay coming in, and a row per category', async () => {
+    const getRunway = vi.spyOn(home(), 'getRunway');
+    const getBudget = vi.spyOn(home(), 'getBudget');
     open('runway');
     const runway = await screen.findByRole('region', { name: 'Runway' });
     await waitFor(() => expect(within(runway).getByText('Pay coming in')).toBeTruthy());
+    // The Runway asks for weeks itself; the table beside it stays the month.
+    expect(getRunway.mock.calls.every(([, scale]) => scale === 'week')).toBe(true);
+    expect(getBudget.mock.calls.every(([, scale]) => scale === 'month')).toBe(true);
     const heads = within(runway).getAllByRole('columnheader').map((h) => h.textContent);
-    expect(heads.slice(2, 5)).toEqual(['Dec 2026Pay: Jordan, Alex', 'Jan 2027Pay: Jordan', 'Feb 2027Pay: Alex, Jordan']);
-    const groceries = must(within(runway).getByText('Groceries').closest('tr'));
-    // December 2026 has four Fridays: $1,600 falls due, and Groceries holds $1,167, so it is not yet covered.
-    expect(groceries.querySelectorAll('td.cell')[0]?.textContent).toBe('$1,600');
-    expect(groceries.querySelectorAll('td.cell')[0]?.className).toBe('cell');
-    const gas = must(within(runway).getByText('Gas').closest('tr'));
-    expect(gas.querySelectorAll('td.cell')[0]?.className).toBe('cell full due');
+    expect(heads.slice(2)).toEqual(['7 Dec', '14 DecPay: Jordan', '21 Dec', '28 DecPay: Alex, Jordan', '4 Jan', '11 JanPay: Jordan', '18 Jan', '25 JanPay: Jordan']);
+    const pays = Array.from(must(within(runway).getByText('Pay coming in').closest('tr')).querySelectorAll('td.cell')).map((c) => c.textContent);
+    expect(pays.slice(0, 4)).toEqual(['', '$2,450', '', '$10,350']);
+    // $400 a week, one Friday a week; Groceries holds $1,167, which covers two weeks and not the third.
+    const groceries = Array.from(must(within(runway).getByText('Groceries').closest('tr')).querySelectorAll('td.cell'));
+    expect(groceries.map((c) => c.textContent).slice(0, 3)).toEqual(['$400', '$400', '$400']);
+    expect(groceries.map((c) => c.className).slice(0, 3)).toEqual(['cell full', 'cell full', 'cell']);
     expect(within(runway).getByText(/Funded-ahead line, Thu, 21 Jan/)).toBeTruthy();
+    getRunway.mockRestore();
+    getBudget.mockRestore();
   });
 
   it('shows the server’s cells for a category with line items in Now, and adds nothing up itself', async () => {
@@ -266,7 +277,7 @@ describe('the Runway layout', () => {
       const cells = must(within(runway).getByText('Utilities').closest('tr')).querySelectorAll('td.cell');
       expect(cells[0]?.className).toBe('cell full due');
       // The other columns are the server's parent cells as sent.
-      const parent = must((await original('2026-12', 'month')).rows.find((r) => r.categoryId === 'utilities'));
+      const parent = must((await original('2026-12', 'week')).rows.find((r) => r.categoryId === 'utilities'));
       expect(parent.isParent).toBe(true);
       const second = must(parent.cells[1]);
       expect(cells[1]?.textContent).toBe(second.neededCents ? formatMoney(second.neededCents, true) : ' ');
@@ -278,7 +289,8 @@ describe('the Runway layout', () => {
   it('shows the server’s Plan figure for a category with line items', async () => {
     open('runway', { mode: 'plan' });
     const runway = await screen.findByRole('region', { name: 'Runway' });
-    const utilities = must((await home().getBudget('2026-12', 'month', 'plan')).groups.flatMap((g) => g.categories).find((c) => c.id === 'utilities'));
+    // The week's Plan figure, which is what each week column shows.
+    const utilities = must((await home().getBudget('2026-12', 'week', 'plan')).groups.flatMap((g) => g.categories).find((c) => c.id === 'utilities'));
     await waitFor(() => expect(must(within(runway).getByText('Utilities').closest('tr')).querySelector('td.cell')?.textContent).toBe(formatMoney(utilities.figures.planCents, true)));
   });
 
@@ -293,58 +305,39 @@ describe('the Runway layout', () => {
   it('fills every column with the server’s averaged figure in Plan', async () => {
     open('runway', { mode: 'plan' });
     const runway = await screen.findByRole('region', { name: 'Runway' });
-    await waitFor(() => expect(must(within(runway).getByText('Groceries').closest('tr')).querySelector('td.cell')?.textContent).toBe('$1,733'));
-    expect(within(runway).getByText(/Every column is the same averaged amount/)).toBeTruthy();
+    // $400 a week averages $400 a week; the pays row is a week of the year's pay.
+    await waitFor(() => expect(must(within(runway).getByText('Groceries').closest('tr')).querySelector('td.cell')?.textContent).toBe('$400'));
+    expect(within(runway).getByText('Every column is the same averaged amount a week. Switch to Now to see when money is really needed.')).toBeTruthy();
+    expect(must(within(runway).getByText('Pay coming in').closest('tr')).querySelector('td.cell')?.textContent).toBe('$3,048');
   });
 
-  it('at Year scale in Plan, asks for the month figures and fills each monthly column with them', async () => {
-    const api = home();
-    const getBudget = vi.spyOn(api, 'getBudget');
-    open('runway', { scale: 'year', mode: 'plan' });
-    const runway = await screen.findByRole('region', { name: 'Runway' });
-    // $400 a week averages $1,733 a month; the year's figure would be $20,800.
-    await waitFor(() => expect(must(within(runway).getByText('Groceries').closest('tr')).querySelector('td.cell')?.textContent).toBe('$1,733'));
-    const cells = must(within(runway).getByText('Groceries').closest('tr')).querySelectorAll('td.cell');
-    expect(cells).toHaveLength(12);
-    expect(Array.from(cells).every((c) => c.textContent === '$1,733')).toBe(true);
-    expect(getBudget).toHaveBeenCalledWith('2026-12', 'month', 'plan');
-  });
-
-  it('says why when the Plan figures cannot be loaded, instead of leaving the columns blank', async () => {
-    const api = home();
-    const original = api.getBudget.bind(api);
-    vi.spyOn(api, 'getBudget').mockImplementation((month, scale, mode) =>
-      scale === 'month' && mode === 'plan' ? Promise.reject(new Error('The averaged figures could not be loaded.')) : original(month, scale, mode));
-    open('runway', { scale: 'year', mode: 'plan' });
-    expect((await screen.findByRole('alert')).textContent).toBe('The averaged figures could not be loaded.');
-  });
-
-  it('dims the old columns and marks the runway busy while another scale loads', async () => {
+  it('dims the old columns and marks the runway busy while another month loads', async () => {
     const api = home();
     const original = api.getRunway.bind(api);
-    vi.spyOn(api, 'getRunway').mockImplementation((month, scale) => (scale === 'week' ? new Promise(() => undefined) : original(month, scale)));
+    vi.spyOn(api, 'getRunway').mockImplementation((month, scale) => (month === '2027-01' ? new Promise(() => undefined) : original(month, scale)));
     open('runway');
     const runway = await screen.findByRole('region', { name: 'Runway' });
     await waitFor(() => expect(within(runway).getByText('Pay coming in')).toBeTruthy());
     expect(runway.getAttribute('aria-busy')).toBeNull();
-    fireEvent.click(within(screen.getByRole('group', { name: 'Scale' })).getByRole('button', { name: 'Week' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Next month' }));
     await waitFor(() => expect(screen.getByRole('region', { name: 'Runway' }).getAttribute('aria-busy')).toBe('true'));
     const stale = screen.getByRole('region', { name: 'Runway' });
     expect(stale.className).toContain('stale');
-    // The month columns are still the ones on screen, and they are marked as such.
-    expect(within(stale).getAllByRole('columnheader')[2]?.textContent).toBe('Dec 2026Pay: Jordan, Alex');
+    // The week columns are still the ones on screen, and they are marked as such.
+    expect(within(stale).getAllByRole('columnheader')[2]?.textContent).toBe('7 Dec');
   });
 
   it('draws an uncovered bill before the funded-ahead line as a gap and one after it as later', async () => {
     open('runway');
     const runway = await screen.findByRole('region', { name: 'Runway' });
     await waitFor(() => expect(within(runway).getByText('Pay coming in')).toBeTruthy());
-    // Funded ahead to 21 January. Electricity's $420 on 19 January is more than its $280: a gap.
+    // Funded ahead to 21 January. Electricity's $420 on 19 January is more than its $280, in the week of 18 January: a gap.
     const power = must(within(runway).getByText('Electricity').closest('tr')).querySelectorAll('td.cell');
-    expect(power[1]?.className).toBe('cell due gap');
-    // Water's $310 on 8 February is more than its $163, in a month that starts after the line: later.
-    const water = must(within(runway).getByText('Water').closest('tr')).querySelectorAll('td.cell');
-    expect(water[2]?.className).toBe('cell due later');
+    expect(power[6]?.className).toBe('cell due gap');
+    // Insurance's second $186, on 28 January, is more than it holds after the first, in a week that starts after the line: later.
+    const insurance = must(within(runway).getByText('Home and car insurance').closest('tr')).querySelectorAll('td.cell');
+    expect(insurance[3]?.className).toBe('cell full due');
+    expect(insurance[7]?.className).toBe('cell due later');
   });
 });
 
@@ -431,7 +424,7 @@ describe('collapsing a category group', () => {
     const fundAll = vi.spyOn(home(), 'fundUnderfunded').mockImplementation(() => new Promise(() => undefined));
     open('list');
     fireEvent.click(await fold('Living'));
-    fireEvent.click(await screen.findByRole('button', { name: /^Fund / }));
+    fireEvent.click(within(await screen.findByRole('region', { name: 'Headline figures' })).getByRole('button', { name: /^Fund / }));
     await waitFor(() => expect(fundAll).toHaveBeenCalledWith('2026-12', undefined, 'month', 'now'));
   });
 

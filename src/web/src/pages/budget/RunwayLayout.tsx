@@ -14,6 +14,9 @@ import { GroupTwist, type GroupFolding } from './GroupTwist';
 import { PILL } from './ListLayout';
 import type { BudgetView } from './useBudgetView';
 
+/** The Runway's own columns: it always shows weeks (owner, 3 December 2026), whatever the budget table shows. */
+const RUNWAY_SCALE: Scale = 'week';
+
 type RunwayRow = Runway['rows'][number];
 
 interface Shared {
@@ -34,7 +37,7 @@ const BLANK = ' ';
 function Cells({ c, view, runway, planMonth, rowsById }: Pick<Shared, 'view' | 'runway' | 'planMonth' | 'rowsById'> & { c: BudgetCategory }) {
   const periods = runway.periods;
   if (view.mode === 'plan') {
-    // The server's averaged figure at the column's scale; a parent's is the server's sum of its line items.
+    // The server's averaged figure for a week; a parent's is the server's sum of its line items.
     const plan = planMonth ? findCategory(planMonth.groups, c.id)?.figures.planCents : undefined;
     return <>{periods.map((p) => <td key={p.start} className="cell full"><i>{plan === undefined ? BLANK : formatMoney(plan, true)}</i></td>)}</>;
   }
@@ -90,12 +93,11 @@ export function RunwayLayout({ data, empty, view, today, selectedId, onSelect, c
   data: BudgetMonth; empty: EmptyReason | null; view: BudgetView; today: Date; selectedId: string | null; onSelect: (id: string) => void;
   collapsed: Set<string>; onToggle: (id: string) => void; rowMenu: RowMenuHooks;
 }) {
-  const runwayQuery = useRunway(data.budgetId, data.month, data.scale);
-  // A year's runway has a column a month, so Plan asks for the month figures; other scales match their columns.
-  const colScale: Scale = data.scale === 'year' ? 'month' : data.scale;
+  // Its own reads at its own scale, under keys of their own: the table's month read is never its placeholder.
+  const runwayQuery = useRunway(data.budgetId, data.month, RUNWAY_SCALE);
   const plan = useQuery({
-    queryKey: keys.budget(data.budgetId, data.month, colScale, 'plan'),
-    queryFn: () => api.forBudget(data.budgetId).getBudget(data.month, colScale, 'plan'),
+    queryKey: keys.budget(data.budgetId, data.month, RUNWAY_SCALE, 'plan'),
+    queryFn: () => api.forBudget(data.budgetId).getBudget(data.month, RUNWAY_SCALE, 'plan'),
     enabled: view.mode === 'plan',
   });
   const runway = runwayQuery.data;
@@ -113,7 +115,7 @@ export function RunwayLayout({ data, empty, view, today, selectedId, onSelect, c
     view, runway, planMonth, rowsById: new Map(runway.rows.map((r) => [r.categoryId, r])), selectedId, onSelect, collapsed, onToggle, rowMenu,
   };
   const groups = data.groups.filter((g) => g.categories.length > 0);
-  // While another month or scale loads, the old columns stay on screen: dim them and say so, so week columns are never read as month columns.
+  // While another month loads, the old columns stay on screen: dim them and say so, so they are never read as the new month's.
   const stale = runwayQuery.isPlaceholderData;
 
   return (
