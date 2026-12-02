@@ -29,12 +29,19 @@ public static partial class RequestLog
     /// </summary>
     public static void NoteProblems(ProblemDetailsOptions options) => options.CustomizeProblemDetails = context =>
     {
+        // A bare 400 is the framework refusing a value that will not bind (a number for a choice, the wrong type). Fixed
+        // words, never the reader's own, which can quote the value.
+        if (context.ProblemDetails.Status == StatusCodes.Status400BadRequest && context.ProblemDetails.Detail is null)
+            context.ProblemDetails.Detail = UnreadableDetail;
         var extensions = context.ProblemDetails.Extensions;
         if (!extensions.TryGetValue("traceId", out var trace) || trace is null)
             extensions["traceId"] = trace = TraceId(context.HttpContext);
         context.HttpContext.Items[TraceItem] = trace.ToString();
         if (extensions.TryGetValue("code", out var code) && code is not null) context.HttpContext.Items[CodeItem] = code.ToString();
     };
+
+    /// <summary>The words of a 400 the framework raised because a value would not bind.</summary>
+    public const string UnreadableDetail = "A value in the request has the wrong type, or is not one of the choices its field takes.";
 
     public static IApplicationBuilder UseRequestLog(this IApplicationBuilder app) => app.UseMiddleware<Middleware>();
 

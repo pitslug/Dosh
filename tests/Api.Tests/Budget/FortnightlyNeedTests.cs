@@ -1,5 +1,10 @@
 using System.Net;
+using Budgeting.Api.Accounts;
+using Budgeting.Api.Categories;
+using Budgeting.Api.Data;
 using Budgeting.Api.Import;
+using Budgeting.Engine.Needs;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.EntityFrameworkCore;
 using NeedRow = Budgeting.Api.Categories.Need;
 
@@ -118,33 +123,30 @@ public class FortnightlyNeedTests
     }
 
     [Fact]
-    public async Task An_integer_kind_outside_the_kinds_is_refused_and_nothing_is_stored()
+    public async Task The_need_write_itself_refuses_a_kind_or_mode_outside_the_enum_and_stores_nothing()
     {
+        // The JSON options already refuse a number for a choice (EnumWordsTests); the write checks again because the
+        // engine's constructors throw on an unknown kind or mode, which would break every budget read.
         using var app = new FixedDateApp("2026-11-30");
         var rent = await app.Category("Rent");
-        foreach (var kind in new[] { 7, -1, 99 })
+        async Task<string> Refusal(NeedInput input)
         {
-            var detail = await TestApi.Problem(await app.Api.Put($"/api/categories/{rent}/need", new { kind, amountCents = 100 }), HttpStatusCode.BadRequest);
-            Assert.Equal("kind must be weekly, fortnightly or monthly.", detail);
+            await using var scope = app.Services.CreateAsyncScope();
+            scope.ServiceProvider.GetRequiredService<CurrentBudget>().Set(TestHost.DefaultBudgetId);
+            var service = scope.ServiceProvider.GetRequiredService<CategoryService>();
+            var problem = await Assert.ThrowsAsync<ApiProblem>(() => service.SetNeedAsync(rent, input));
+            Assert.Equal(400, problem.Status);
+            return problem.Message;
         }
+
+        Assert.Equal("kind must be weekly, fortnightly or monthly.", await Refusal(new NeedInput((NeedKind)7, 100, null)));
+        Assert.Equal("kind must be weekly, fortnightly or monthly.", await Refusal(new NeedInput((NeedKind)(-1), 100, NeedMode.TopUp)));
+        Assert.Equal("A need by a date is set up under scheduled items, not here.", await Refusal(new NeedInput(NeedKind.Bill, 100, null)));
+        Assert.Equal("mode must be topUp or setAside.", await Refusal(new NeedInput(NeedKind.Weekly, 100, (NeedMode)7)));
+        Assert.Equal("mode must be topUp or setAside.", await Refusal(new NeedInput(NeedKind.Fortnightly, 100, (NeedMode)(-1))));
+
         await app.WithDbAsync(async db => Assert.Empty(await db.Set<NeedRow>().IgnoreQueryFilters().Where(n => n.CategoryId == rent).ToListAsync()));
         Assert.Equal(0, (await app.Month("2026-12")).Figures(rent).Cents("monthNeededCents"));
-    }
-
-    [Fact]
-    public async Task An_integer_that_names_a_kind_is_read_as_that_kind_and_bill_keeps_its_own_words()
-    {
-        // The JSON converter reads enum numbers everywhere; a number naming an allowed kind is accepted as that kind.
-        using var app = new FixedDateApp("2026-11-30");
-        await app.Api.Ok(app.Api.Put("/api/settings", new { weekCountWeekday = "friday" }));
-        var rent = await app.Category("Rent");
-        await app.Api.Ok(app.Api.Put($"/api/categories/{rent}/need", new { kind = 3, amountCents = 40000 }));
-        var december = await app.Month("2026-12");
-        Assert.Equal("fortnightly", december.CategoryIn(rent).GetProperty("need").Str("kind"));
-        Assert.Equal(80000, december.Figures(rent).Cents("monthNeededCents"));
-
-        var detail = await TestApi.Problem(await app.Api.Put($"/api/categories/{rent}/need", new { kind = 2, amountCents = 100 }), HttpStatusCode.BadRequest);
-        Assert.Equal("A need by a date is set up under scheduled items, not here.", detail);
     }
 
     [Theory]

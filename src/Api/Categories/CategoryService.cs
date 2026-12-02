@@ -154,6 +154,9 @@ public sealed class CategoryService(AppDbContext db, BudgetSnapshotLoader budget
         // The JSON converter reads any integer as an enum value, and a stored kind outside these breaks every budget read.
         if (kind is not (NeedKind.Weekly or NeedKind.Fortnightly or NeedKind.Monthly))
             throw ApiProblem.BadInput("kind must be weekly, fortnightly or monthly.");
+        // Checked again here, though the JSON options refuse a number: the engine's constructors throw on any other mode.
+        var mode = input.Mode ?? NeedMode.TopUp;
+        if (mode is not (NeedMode.TopUp or NeedMode.SetAside)) throw ApiProblem.BadInput("mode must be topUp or setAside.");
         var amount = input.AmountCents ?? throw ApiProblem.BadInput("amountCents is required.");
         if (amount < 0) throw ApiProblem.BadInput("A Needed amount cannot be negative.");
         // Bounded as allocations and moves are, so one absurd figure cannot make the engine's checked arithmetic throw on every read.
@@ -173,7 +176,7 @@ public sealed class CategoryService(AppDbContext db, BudgetSnapshotLoader budget
         }
         need.Kind = kind;
         need.AmountCents = amount;
-        need.Mode = input.Mode ?? NeedMode.TopUp;
+        need.Mode = mode;
         await db.SaveChangesAsync();
     }
 
