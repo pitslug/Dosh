@@ -111,10 +111,75 @@ describe('the Income window', () => {
     expect(update).not.toHaveBeenCalled();
     fireEvent.change(name, { target: { value: 'Shifts' } });
     fireEvent.keyDown(name, { key: 'Enter', repeat: true });
+    // A repeat on its own sends nothing.
+    expect(update).not.toHaveBeenCalled();
     fireEvent.keyDown(name, { key: 'Enter' });
     fireEvent.keyDown(name, { key: 'Enter', repeat: true });
     await waitFor(() => expect(update).toHaveBeenCalledTimes(1));
   });
+
+  it('the first Escape in a changed pay field puts the saved value back and keeps the window open; the next closes it; nothing is sent', async () => {
+    const update = vi.spyOn(trial(), 'updateScheduledItem');
+    await income();
+    fireEvent.click(win().getByRole('button', { name: 'Edit Casual work' }));
+    const amount = editor('Casual work').getByLabelText('Amount each time') as HTMLInputElement;
+    amount.focus();
+    fireEvent.change(amount, { target: { value: '12' } });
+    fireEvent.keyDown(amount, { key: 'Escape' });
+    expect(amount.value).toBe('1800.00');
+    expect(screen.getByRole('dialog', { name: 'Income' })).toBeTruthy();
+    expect(document.activeElement).toBe(amount);
+    fireEvent.keyDown(amount, { key: 'Escape' });
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Income' })).toBeNull());
+    await new Promise((r) => setTimeout(r, 100));
+    expect(update).not.toHaveBeenCalled();
+    expect((await trial().listScheduledItems()).find((i) => i.id === 'si-tr-pay')?.amountCents).toBe(180000);
+  });
+
+  it('Escape in an unchanged pay field closes the window at once, sending nothing', async () => {
+    const update = vi.spyOn(trial(), 'updateScheduledItem');
+    await income();
+    fireEvent.click(win().getByRole('button', { name: 'Edit Casual work' }));
+    const name = editor('Casual work').getByLabelText('Who or what pays it');
+    name.focus();
+    fireEvent.keyDown(name, { key: 'Escape' });
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Income' })).toBeNull());
+    expect(update).not.toHaveBeenCalled();
+  });
+
+  it('a window closed by Escape saves no box it holds, even one that left Escape alone', async () => {
+    const update = vi.spyOn(trial(), 'updateScheduledItem');
+    await income();
+    fireEvent.click(win().getByRole('button', { name: 'Edit Casual work' }));
+    const amount = editor('Casual work').getByLabelText('Amount each time');
+    amount.focus();
+    fireEvent.change(amount, { target: { value: '12' } });
+    // The key reaches the window itself (as from a box that does not handle Escape) while the changed field has the focus.
+    fireEvent.keyDown(screen.getByRole('dialog', { name: 'Income' }), { key: 'Escape' });
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Income' })).toBeNull());
+    await new Promise((r) => setTimeout(r, 100));
+    expect(update).not.toHaveBeenCalled();
+  });
+
+  for (const how of ['Done', 'Close Income'] as const) {
+    it(`${how === 'Done' ? 'Done' : 'The X'} with a changed field saves it once, as leaving the box does`, async () => {
+      const update = vi.spyOn(trial(), 'updateScheduledItem');
+      await income();
+      fireEvent.click(win().getByRole('button', { name: 'Edit Casual work' }));
+      const amount = editor('Casual work').getByLabelText('Amount each time');
+      amount.focus();
+      fireEvent.change(amount, { target: { value: '1900' } });
+      // Pressing the button takes the focus from the box first, then clicks.
+      const button = win().getByRole('button', { name: how });
+      button.focus();
+      fireEvent.click(button);
+      await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Income' })).toBeNull());
+      await waitFor(() => expect(update).toHaveBeenCalledTimes(1));
+      expect(update).toHaveBeenCalledWith('si-tr-pay', expect.objectContaining({ amountCents: 190000 }));
+      await new Promise((r) => setTimeout(r, 100));
+      expect(update).toHaveBeenCalledTimes(1);
+    });
+  }
 
   it('shows a field the client cannot read under that field, and saves nothing', async () => {
     const update = vi.spyOn(trial(), 'updateScheduledItem');

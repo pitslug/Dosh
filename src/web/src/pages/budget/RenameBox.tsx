@@ -9,7 +9,8 @@ export interface Renaming { id: string; draft: string; err: string; select: bool
  * A refusal shows under it in the server's words and the box stays. Neither widens the column: the box has a percentage
  * width and the refusal none of its own (tokens-and-layout.css, `.rowrename`).
  */
-export function RenameBox({ c, r, onDraft, onSave, onCancel }: { c: BudgetCategory; r: Renaming; onDraft: (v: string) => void; onSave: () => void; onCancel: () => void }) {
+export function RenameBox({ c, r, onDraft, onSave, onCancel }: { c: BudgetCategory; r: Renaming; onDraft: (v: string) => void; /** Saves; `byEnter` is false when the box was left, so the focus stays where the person put it. */
+  onSave: (byEnter: boolean) => void; onCancel: () => void }) {
   const box = useRef<HTMLInputElement>(null);
   useLayoutEffect(() => {
     const el = box.current;
@@ -26,11 +27,11 @@ export function RenameBox({ c, r, onDraft, onSave, onCancel }: { c: BudgetCatego
         onChange={(e) => onDraft(e.target.value)}
         onClick={(e) => e.stopPropagation()}
         onKeyDown={(e) => {
-          if (e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); if (!e.repeat) onSave(); }
+          if (e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); if (!e.repeat) onSave(true); }
           else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); onCancel(); }
           else if (e.key === ' ') e.stopPropagation();
         }}
-        onBlur={onSave} />
+        onBlur={() => onSave(false)} />
       {r.err && <span className="renameerr" id="rn-err" role="alert">{r.err}</span>}
     </>
   );

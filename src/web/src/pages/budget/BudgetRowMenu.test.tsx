@@ -237,11 +237,39 @@ describe('Rename from the row menu', () => {
     const b = await startRename('Fuel');
     fireEvent.change(b, { target: { value: 'Petrol' } });
     fireEvent.keyDown(b, { key: 'Enter', repeat: true });
+    // A repeat on its own sends nothing.
+    expect(update).not.toHaveBeenCalled();
     fireEvent.keyDown(b, { key: 'Enter' });
     fireEvent.keyDown(b, { key: 'Enter', repeat: true });
     expect(await rowOf('Petrol')).toBeTruthy();
     expect(update).toHaveBeenCalledTimes(1);
   });
+
+  for (const layout of ['list', 'runway', 'board'] as const) {
+    it(`in the ${layout === 'list' ? 'List' : layout === 'runway' ? 'Runway' : 'Board'}, the focus goes back to the row after a save and after Escape`, async () => {
+      open(layout);
+      const target = async (name: string) => {
+        const region = await categories();
+        const el = layout === 'board'
+          ? must((await within(region).findByText(name)).closest('.tile'))
+          : await rowOf(name);
+        return el as HTMLElement;
+      };
+      const begin = async (name: string) => {
+        fireEvent.contextMenu(await target(name), { clientX: 10, clientY: 10 });
+        fireEvent.keyDown(document.activeElement as Element, { key: 'r' });
+        return box();
+      };
+      let b = await begin('Fuel');
+      fireEvent.change(b, { target: { value: 'Petrol' } });
+      fireEvent.keyDown(b, { key: 'Enter' });
+      await waitFor(async () => expect(document.activeElement).toBe(await target('Petrol')));
+      b = await begin('Petrol');
+      fireEvent.keyDown(b, { key: 'Escape' });
+      await waitFor(async () => expect(document.activeElement).toBe(await target('Petrol')));
+      expect(document.activeElement?.tagName).toBe(layout === 'board' ? 'BUTTON' : 'TR');
+    });
+  }
 
   it('on a Board tile, the tile holds the box in place of its name', async () => {
     open('board');

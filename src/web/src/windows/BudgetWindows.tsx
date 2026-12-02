@@ -17,10 +17,19 @@ export interface WindowRequest {
 }
 
 const OpenContext = createContext<(r: WindowRequest) => void>(() => undefined);
+const ClosingContext = createContext<() => boolean>(() => false);
 
 /** Opens one of the budget's windows over the page. Outside a budget's pages it does nothing. */
 // eslint-disable-next-line react-refresh/only-export-components
 export const useOpenWindow = () => useContext(OpenContext);
+
+/**
+ * Whether the window is closing by Escape. Closing moves the focus while the window's contents are still mounted, so a
+ * box that saves when it is left asks this first and saves nothing then: a key pressed to back out never stores
+ * anything. Done and the X are pressed, which leaves the box first, so it saves as it does on any other leaving.
+ */
+// eslint-disable-next-line react-refresh/only-export-components
+export const useWindowClosing = () => useContext(ClosingContext);
 
 const TITLES: Record<WindowKind, string> = { categories: L.categories, income: L.income, payees: L.payees };
 
@@ -75,17 +84,24 @@ function WindowFrame({ title, sub, split, onClose, focusTitle, children }: {
 }) {
   const veil = useRef<HTMLDivElement>(null);
   const titleRef = useRef<HTMLHeadingElement>(null);
-  const closeRef = useRef(onClose);
-  closeRef.current = onClose;
+  // Set before the focus moves on a close by Escape (`useWindowClosing`).
+  const closing = useRef(false);
+  const isClosing = useCallback(() => closing.current, []);
+  const escape = () => { closing.current = true; onClose(); };
+  const escapeRef = useRef(escape);
+  escapeRef.current = escape;
 
   useEffect(() => {
     if (focusTitle) titleRef.current?.focus();
-    // Should the focus be outside the window anyway, Escape still closes it and no key reaches the page behind.
+    // Should the focus be outside the window anyway, Escape still closes it and no key reaches the page behind. The
+    // browser's own keys (F5, Ctrl+R and the like) keep their meaning, and the focus goes back into the window.
     const outside = (e: globalThis.KeyboardEvent) => {
       if (e.target instanceof Node && veil.current?.contains(e.target)) return;
       e.stopPropagation();
-      e.preventDefault();
-      if (e.key === 'Escape') closeRef.current(); else titleRef.current?.focus();
+      if (e.key === 'Escape') { e.preventDefault(); escapeRef.current(); return; }
+      const browsers = /^F\d+$/.test(e.key) || e.ctrlKey || e.metaKey || e.altKey;
+      if (!browsers) e.preventDefault();
+      titleRef.current?.focus();
     };
     document.addEventListener('keydown', outside, true);
     return () => document.removeEventListener('keydown', outside, true);
@@ -97,7 +113,7 @@ function WindowFrame({ title, sub, split, onClose, focusTitle, children }: {
     // Keys inside the window never reach the page's own shortcuts.
     e.stopPropagation();
     if (e.defaultPrevented) return;
-    if (e.key === 'Escape') { e.preventDefault(); onClose(); return; }
+    if (e.key === 'Escape') { e.preventDefault(); escape(); return; }
     if (e.key !== 'Tab' || !veil.current) return;
     const stops = [...veil.current.querySelectorAll<HTMLElement>(STOPS)];
     const at = stops.indexOf(e.target as HTMLElement);
@@ -106,6 +122,7 @@ function WindowFrame({ title, sub, split, onClose, focusTitle, children }: {
   }
 
   return (
+    <ClosingContext.Provider value={isClosing}>
     <div className="winveil" ref={veil} onKeyDown={keys}
       onMouseDown={(e) => { if (!(e.target instanceof Element && e.target.closest('.win'))) e.preventDefault(); }}>
       <div className="win" role="dialog" aria-modal="true" aria-labelledby="win-title" aria-describedby="win-sub">
@@ -120,5 +137,6 @@ function WindowFrame({ title, sub, split, onClose, focusTitle, children }: {
         </footer>
       </div>
     </div>
+    </ClosingContext.Provider>
   );
 }

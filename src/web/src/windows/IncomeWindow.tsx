@@ -9,6 +9,7 @@ import { centsToEntry, formatMoney, parseAmountEntry } from '../money';
 import { useInvalidatePlan, useScheduledItems } from '../queries';
 import { useToast } from '../ui/Toast';
 import { Field, ScheduleFields } from '../pages/budget/ScheduleFields';
+import { useWindowClosing } from './BudgetWindows';
 
 /** Under the pay form (docs/SPEC.md 4.15): a pay is an estimate for the cash projection, never a budget figure. */
 export const PAY_NOTE = 'About this much on each date. It shows when money comes in; the real deposit may be more or less, and it never changes what you have to allocate.';
@@ -100,7 +101,9 @@ function PayFields({ budgetId, d, onChange, problem, nextDue, autoFocus }: {
 /**
  * A pay being edited, open under its row: each field saves on its own, when a list or tick box changes, or when a box is
  * left or Enter is pressed in it. Nothing is sent while the fields say what is already saved. A field the client cannot
- * read shows under that field; a refusal shows the server's words under the fields.
+ * read shows under that field; a refusal shows the server's words under the fields. Escape in a field that differs
+ * from what is saved puts the saved fields back and keeps the window open; in an unchanged one it closes the window, and
+ * a window closing by Escape saves nothing (`useWindowClosing`).
  */
 function EditPay({ budgetId, pay }: { budgetId: string; pay: ScheduledItem }) {
   const [d, setD] = useState<Draft>(() => draftOf(pay));
@@ -108,6 +111,9 @@ function EditPay({ budgetId, pay }: { budgetId: string; pay: ScheduledItem }) {
   draft.current = d;
   // What the server last had, as a request: a field left unchanged sends nothing.
   const saved = useRef(JSON.stringify(build(draftOf(pay))));
+  // The fields as last saved, which Escape puts back.
+  const savedDraft = useRef<Draft>(draftOf(pay));
+  const closing = useWindowClosing();
   const sending = useRef(false);
   const [problem, setProblem] = useState<{ field: string; text: string } | null>(null);
   const invalidate = useInvalidatePlan();
@@ -123,9 +129,11 @@ function EditPay({ budgetId, pay }: { budgetId: string; pay: ScheduledItem }) {
     if (key === saved.current) { setProblem(null); return; }
     setProblem(null);
     sending.current = true;
+    const sent = draft.current;
     try {
       await api.forBudget(budgetId).updateScheduledItem(pay.id, built.body);
       saved.current = key;
+      savedDraft.current = sent;
       toast(built.body.name !== pay.name ? `Saved: ${built.body.name}` : `${built.body.name} saved`);
     } catch (e) {
       setProblem({ field: 'server', text: errorText(e) });
@@ -143,9 +151,18 @@ function EditPay({ budgetId, pay }: { budgetId: string; pay: ScheduledItem }) {
   };
   const onBlur = (e: FocusEvent<HTMLLIElement>) => {
     const t = e.target;
-    if (t instanceof HTMLInputElement && t.type !== 'checkbox') void commit();
+    // Left because the window is closing by Escape: nothing is saved.
+    if (t instanceof HTMLInputElement && t.type !== 'checkbox' && !closing()) void commit();
   };
   const onKeyDown = (e: KeyboardEvent<HTMLLIElement>) => {
+    if (e.key === 'Escape') {
+      // The first Escape puts back what is saved; with nothing to put back, the key goes on and closes the window.
+      if (JSON.stringify(draft.current) === JSON.stringify(savedDraft.current)) return;
+      e.preventDefault();
+      change(savedDraft.current);
+      setProblem(null);
+      return;
+    }
     if (e.key !== 'Enter' || !(e.target instanceof HTMLInputElement) || e.target.type === 'checkbox') return;
     e.preventDefault();
     if (!e.repeat) void commit();
