@@ -132,6 +132,10 @@ export function createHttpApi(options: HttpOptions = {}): Api {
 
       getRegister: (accountId, q) =>
         get(`/accounts/${enc(accountId)}/transactions` + qs({ from: q.from, to: q.to, includeReconciled: q.includeReconciled })),
+      listAllTransactions: (q) => get('/transactions' + qs({
+        category: q.category, payeeId: q.payeeId, accountId: q.accountId, from: q.from, to: q.to, search: q.search, attention: q.attention,
+        transfers: q.transfers, offset: q.offset, limit: q.limit,
+      })),
       createTransaction: (body) => post('/transactions', body),
       updateTransaction: (id, body) => patch(`/transactions/${enc(id)}`, body),
       deleteTransaction: (id) => r('DELETE', `/transactions/${enc(id)}`),

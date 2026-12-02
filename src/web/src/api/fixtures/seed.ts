@@ -150,7 +150,15 @@ export function seedTransactions(): SeedTransaction[] {
   ];
   const openings = SEED_ACCOUNTS.filter((a) => a.opening !== undefined)
     .map((a) => t(a.id, '2026-11-01', 'Starting balance', a.opening ?? 0, 'reconciled', { isStartingBalance: true }));
-  return [...everyday, ...openings];
+  // The card's own spending, for All accounts (owner, 2 December 2026): swimming lessons filed under Household, two of them
+  // reconciled. After the openings, so the rows above keep their ids.
+  const card: SeedTransaction[] = [
+    t('card', '2026-11-14', 'Bayside Aquatic Centre', -2450, 'reconciled', { ...c('household', 'Household'), memo: 'Swimming lessons, term 4' }),
+    t('card', '2026-11-28', 'Bayside Aquatic Centre', -2450, 'reconciled', { ...c('household', 'Household'), memo: 'Swimming lessons, term 4' }),
+    t('card', '2026-12-04', 'Saltbush Kitchen', -4870, 'cleared', c('eating', 'Eating out')),
+    t('card', '2026-12-05', 'Bayside Aquatic Centre', -2450, 'cleared', { ...c('household', 'Household'), memo: 'Swimming lessons, term 4' }),
+  ];
+  return [...everyday, ...openings, ...card];
 }
 
 /** Everything one invented budget starts with (SPEC 4.10: each budget is a complete, separate set of data). */

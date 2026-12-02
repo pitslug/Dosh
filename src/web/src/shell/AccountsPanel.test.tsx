@@ -112,3 +112,32 @@ describe('the attention dot in the accounts panel', () => {
     expect(screen.getByRole('link', { name: 'Old savings', description: '1 transaction to approve or categorise' })).toBeTruthy();
   });
 });
+
+describe('the All accounts row', () => {
+  it('is the first row under the Accounts heading, before every group, and marks itself current on its page', () => {
+    served.accounts = [account('a1', 'Everyday', 0)];
+    render(
+      <MemoryRouter>
+        <BudgetScope.Provider value="b1">
+          <AccountsPanel activeId={undefined} allActive onAdd={null} onEdit={() => {}} />
+        </BudgetScope.Provider>
+      </MemoryRouter>,
+    );
+    const all = screen.getByRole('link', { name: 'All accounts' });
+    expect(all.getAttribute('href')).toBe('/b/b1/accounts/all');
+    expect(all.getAttribute('aria-current')).toBe('page');
+    const heading = screen.getByRole('heading', { name: 'Accounts' });
+    expect(heading.nextElementSibling).toBe(all.closest('.acct'));
+    expect(all.closest('.acct')?.classList.contains('all')).toBe(true);
+    expect(link('Everyday').getAttribute('aria-current')).toBeNull();
+  });
+
+  it('is not current on another page, and carries a dot without a number while any open account has something waiting', () => {
+    show([account('a1', 'Everyday', 2), account('a2', 'Old', 3, { isClosed: true })]);
+    const all = screen.getByRole('link', { name: 'All accounts', description: ATTENTION });
+    expect(all.getAttribute('aria-current')).toBeNull();
+    cleanup();
+    show([account('a1', 'Everyday', 0), account('a2', 'Old', 3, { isClosed: true })]);
+    expect(screen.getByRole('link', { name: 'All accounts' }).hasAttribute('aria-describedby')).toBe(false);
+  });
+});

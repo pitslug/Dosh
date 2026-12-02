@@ -410,16 +410,19 @@ describe('fixture api', () => {
       expect((await legsOn(api, 'bills', 'everyday')).some((l) => l.id === other.id)).toBe(true);
     });
 
-    it('refuses a change to a kept reconciled leg’s date, amount, category or income, and allows one that leaves it alone', async () => {
+    it('refuses a change to a kept reconciled leg’s date or amount, and allows its category or income (ReconciledLock) or one that leaves it alone', async () => {
       const api = home();
       // Entered from the loan's side: the category sits on the cash leg, on Bills.
       const row = await api.createTransaction({ accountId: 'mortgage', date: '2026-12-22', amountCents: 40000, transferAccountId: 'bills', categoryId: 'homeloan' });
       const cashLeg = must((await legsOn(api, 'bills', 'mortgage')).find((l) => l.date === '2026-12-22'));
       expect(cashLeg.categoryId).toBe('homeloan');
       await reconcileWith(api, 'bills', cashLeg.id);
-      for (const change of [{ date: '2026-12-23' }, { amountCents: 41000 }, { categoryId: 'fuel' }, { isIncome: true }]) {
+      for (const change of [{ date: '2026-12-23' }, { amountCents: 41000 }]) {
         await expect(api.updateTransaction(row.id, change)).rejects.toMatchObject({ status: 409, message: OTHER_LEG_RECONCILED });
       }
+      // A transfer's category or income on a reconciled leg changes without an unlock (owner, 2 December 2026).
+      await api.updateTransaction(row.id, { categoryId: 'fuel' });
+      expect(must((await legsOn(api, 'bills', 'mortgage')).find((l) => l.id === cashLeg.id))).toMatchObject({ categoryId: 'fuel', state: 'reconciled' });
       expect(await api.updateTransaction(row.id, { memo: 'June repayment' })).toMatchObject({ memo: 'June repayment' });
     });
   });

@@ -2,6 +2,7 @@ import type { KeyboardEvent, ReactNode } from 'react';
 import { leftToSplitText, type LineForm } from '../../register/entry';
 import type { ListSection } from '../../register/lists';
 import type { LineField } from '../../register/logic';
+import type { RegisterLayout } from '../../register/columns';
 import { EntryCombo } from './EntryCombo';
 
 export type { LineField };
@@ -15,11 +16,15 @@ export type { LineField };
  * `data-line-in`) so the row can move the focus to them; the line a refusal is about (`invalidLine`) is marked and
  * pointed at the alert (`problemId`).
  */
-export function SplitLines({ lines, sections, left, invalidLine, problemId, onLine, onChooseLine, onTakeLine, onAdd, onRemove, onKeyDown, actions }: {
+export function SplitLines({ lines, sections, left, invalidLine, problemId, onLine, onChooseLine, onTakeLine, onAdd, onRemove, onKeyDown, actions, layout = 'account' }: {
   lines: LineForm[]; sections: (q: string | null) => ListSection[]; left: number | null; invalidLine?: number; problemId?: string;
   onLine: (index: number, field: LineField, value: string) => void; onChooseLine: (index: number, value: string) => void; onTakeLine?: (index: number, value: string) => void; onAdd: () => void; onRemove: (index: number) => void;
   onKeyDown: (e: KeyboardEvent) => void; actions: ReactNode;
+  /** All accounts: an Account column after Date, and no running total. */
+  layout?: RegisterLayout;
 }) {
+  const all = layout === 'all';
+  const last = all ? 1 : 2;
   return (
     <>
       {lines.map((l, i) => {
@@ -28,7 +33,7 @@ export function SplitLines({ lines, sections, left, invalidLine, problemId, onLi
         const invalid = invalidLine === i;
         return (
           <tr key={l.key} className="editing split cur" onKeyDown={onKeyDown}>
-            <td></td><td></td><td></td>
+            <td></td><td></td><td></td>{all && <td></td>}
             <td>
               <EntryCombo placeholder="Category" aria-label={`Category, line ${n}`} data-line={l.key} listLabel="Categories" minWidth={300}
                 value={l.category} onType={(v) => onLine(i, 'category', v)} onChoose={(v) => onChooseLine(i, v)} onTake={onTakeLine && ((v) => onTakeLine(i, v))} sections={sections}
@@ -37,18 +42,18 @@ export function SplitLines({ lines, sections, left, invalidLine, problemId, onLi
             <td className="hide-s"><input type="text" className="ring" placeholder="Note" aria-label={`Note, line ${n}`} data-line-memo={l.key} {...field('memo')} /></td>
             <td><input type="text" className="ring" placeholder="0.00" aria-label={`Amount out, line ${n}`} inputMode="decimal" data-line-out={l.key} {...field('out')} /></td>
             <td><input type="text" className="ring" placeholder="0.00" aria-label={`Amount in, line ${n}`} inputMode="decimal" data-line-in={l.key} {...field('in')} /></td>
-            <td colSpan={2}><button type="button" className="btn ghost" aria-label={`Remove line ${n}`} onClick={() => onRemove(i)}>Remove</button></td>
+            <td colSpan={last}><button type="button" className="btn ghost" aria-label={`Remove line ${n}`} onClick={() => onRemove(i)}>Remove</button></td>
           </tr>
         );
       })}
       <tr className="editing split cur" onKeyDown={onKeyDown}>
-        <td></td><td></td><td></td>
+        <td></td><td></td><td></td>{all && <td></td>}
         <td>
           <button type="button" className="btn ghost" data-add-line onClick={onAdd}>Add line</button>
         </td>
         <td className="hide-s"></td>
         <td colSpan={2} className="still"><small>{leftToSplitText(left)}</small></td>
-        <td colSpan={2}>{actions}</td>
+        <td colSpan={last}>{actions}</td>
       </tr>
     </>
   );

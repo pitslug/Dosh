@@ -20,4 +20,10 @@ export const FilterIcon = () => <svg {...svg}><path d="M2 3.5h12M4.5 8h7M7 12.5h
 export const ImportIcon = () => <svg {...svg}><path d="M8 2v8M4.8 7 8 10.2 11.2 7M2.5 13.5h11" {...stroke} /></svg>;
 export const UndoIcon = () => <svg {...svg}><path d="M5.5 3 2.5 6l3 3M2.5 6h6.5a3.5 3.5 0 0 1 0 7H6" {...stroke} /></svg>;
 export const RedoIcon = () => <svg {...svg}><path d="M10.5 3l3 3-3 3M13.5 6H7a3.5 3.5 0 0 0 0 7h3" {...stroke} /></svg>;
-export const AddIcon = () => <svg {...svg}><path d="M8 3v10M3 8h10" {...stroke} strokeWidth={2} /></svg>;
+/** The small cross on a clear button (a filter's, the selection's). */
+export const CloseIcon = () => (
+  <svg viewBox="0 0 12 12" width="10" height="10" aria-hidden="true">
+    <path d="M3 3l6 6M9 3l-6 6" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
+  </svg>
+);
+export const AddIcon =() => <svg {...svg}><path d="M8 3v10M3 8h10" {...stroke} strokeWidth={2} /></svg>;

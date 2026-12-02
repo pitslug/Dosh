@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { categoryText, fieldAtColumn, isTodo, lineFieldAtColumn, matchesSearch, orderRegister, payeeText, rangeBetween, tickCheck } from './logic';
+import { categoryOnly, categoryText, fieldAtColumn, isTodo, lineFieldAtColumn, matchesSearch, orderRegister, payeeText, rangeBetween, tickCheck } from './logic';
 import type { Transaction } from '../api/types';
 
 const tx = (over: Partial<Transaction>): Transaction => ({
@@ -113,12 +113,40 @@ describe('row text', () => {
 
 describe('fieldAtColumn', () => {
   it('names the edit row box under each register column, and none for a column with no box', () => {
-    expect([0, 1, 2, 3, 4, 5, 6, 7, 8, -1, 9].map(fieldAtColumn)).toEqual([null, 'date', 'payee', 'category', 'memo', 'out', 'in', null, null, null, null]);
+    expect([0, 1, 2, 3, 4, 5, 6, 7, 8, -1, 9].map((i) => fieldAtColumn(i))).toEqual([null, 'date', 'payee', 'category', 'memo', 'out', 'in', null, null, null, null]);
   });
+});
+
+describe('fieldAtColumn on All accounts', () => {
+  it('reads an Account column after Date, and no running total', () => {
+    expect([0, 1, 2, 3, 4, 5, 6, 7, 8].map((i) => fieldAtColumn(i, 'all'))).toEqual([null, 'date', 'account', 'payee', 'category', 'memo', 'out', 'in', null]);
+    expect([0, 1, 2, 3, 4, 5, 6, 7, 8].map((i) => lineFieldAtColumn(i, 'all'))).toEqual([null, null, null, null, 'category', 'memo', 'out', 'in', null]);
+  });
+});
+
+/**
+ * Which reconciled rows open with only their category to change. This mirrors the server's ReconciledLock (SPEC 4.4,
+ * src/Api/Transactions/ReconciledLock.cs): a row's category or income, its existing split lines' categories, and a
+ * transfer's category where the transfer carries one (cash with a loan or tracking account), change without an unlock;
+ * a card payment's category is the card's, a transfer with no budget effect has none, and a starting balance takes none.
+ */
+describe('categoryOnly', () => {
+  const rec = (over: Partial<Transaction>) => tx({ state: 'reconciled', ...over });
+  const cases: [string, Transaction, boolean][] = [
+    ['a plain row', rec({}), true],
+    ['a split', rec({ categoryId: null, splits: [{ id: 's1', categoryId: 'groceries', categoryName: 'Groceries', amountCents: -100, memo: '' }] }), true],
+    ['a loan transfer with a category', rec({ transferAccountId: 'loan', categoryId: 'homeloan', transferCategory: { categoryId: 'homeloan', categoryName: 'Home loan repayment', isIncome: false, fixed: false } }), true],
+    ['a tracking transfer with a category', rec({ transferAccountId: 'home', categoryId: 'holiday', transferCategory: { categoryId: 'holiday', categoryName: 'Holiday', isIncome: false, fixed: false } }), true],
+    ['a card payment', rec({ transferAccountId: 'card', categoryId: null, transferCategory: { categoryId: 'cardpay', categoryName: 'Credit card payment', isIncome: false, fixed: true } }), false],
+    ['a transfer with no budget effect', rec({ transferAccountId: 'bills', categoryId: null, transferCategory: null }), false],
+    ['a starting balance', rec({ isStartingBalance: true, categoryId: null }), false],
+    ['a row that is not reconciled', tx({}), false],
+  ];
+  for (const [name, t, want] of cases) it(`${want ? 'opens' : 'does not open'} ${name} on its category alone`, () => expect(categoryOnly(t)).toBe(want));
 });
 
 describe('lineFieldAtColumn', () => {
   it("maps a split line's Category, Note, Out and In cells to that line's boxes, and nothing else", () => {
-    expect([0, 1, 2, 3, 4, 5, 6, 7, 8, -1].map(lineFieldAtColumn)).toEqual([null, null, null, 'category', 'memo', 'out', 'in', null, null, null]);
+    expect([0, 1, 2, 3, 4, 5, 6, 7, 8, -1].map((i) => lineFieldAtColumn(i))).toEqual([null, null, null, 'category', 'memo', 'out', 'in', null, null, null]);
   });
 });

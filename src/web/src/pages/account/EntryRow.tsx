@@ -1,6 +1,10 @@
 import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import type { Account, CategoryGroup, Payee, Transaction } from '../../api/types';
+import type { Account, CategoryGroup, Payee, TransactionBase } from '../../api/types';
+import type { RegisterLayout } from '../../register/columns';
+import { ACCOUNT_GROUP_LABEL, L } from '../../labels';
+import { formatMoney } from '../../money';
+import { PadlockIcon } from '../../ui/icons';
 import { today } from '../../clock';
 import { DATE_ENTRY_HELP, numericDate, toIsoMonth } from '../../dates';
 import {
@@ -8,9 +12,9 @@ import {
   payeeTextFor, plainRowTakesNoCategory, readEntry, suggestedOptions,
   type Choice, type EntryForm, type EntryOption,
 } from '../../register/entry';
-import { categoryNames, categorySections, payeeSections } from '../../register/lists';
+import { categoryNames, categorySections, matchesQuery, payeeSections, type ListSection } from '../../register/lists';
 import { keys as queryKeys } from '../../queries';
-import type { EntryField, EntryFocus } from '../../register/logic';
+import { categoryOnly, type EntryField, type EntryFocus } from '../../register/logic';
 import { UNDO_TEXT } from '../../labels';
 import { DateBox } from './DateBox';
 import { EntryCombo } from './EntryCombo';
@@ -42,6 +46,9 @@ function nextBoxAfter(el: HTMLElement): HTMLInputElement | null {
 }
 import type { useRegisterActions } from './useRegisterActions';
 
+/** Words in the edit row's place of a box, cut short like an idle row's text, with the whole text as their title. */
+const wordsOf = (text: string) => <span className="words" title={text || undefined}>{text}</span>;
+
 /**
  * The row for adding a transaction, or editing one in place. The Payee box offers a
  * payment to each card and loan, then a transfer to each other account, then payees
@@ -58,11 +65,34 @@ import type { useRegisterActions } from './useRegisterActions';
  * only what a new row sends is sent. `startSplit` (the row menu's Split, owner 2 December 2026) opens a stored row already
  * a split: its category, if it has one, on the first line with the whole amount, a second line empty, the focus in the
  * second line's Category box.
+ *
+ * On All accounts (`layout` 'all', owner 2 December 2026; mockups/all-accounts.html) an Account cell follows Date: a new
+ * row's is an Account box (`accountId` is where it starts, '' for none, and the focus starts there while it is empty), a
+ * stored row's names its account in words. A reconciled row whose category may change (`categoryOnly`) opens with only
+ * its Category box, or its lines' Category boxes, to type in; the rest is words, and `onUnlock` asks to unlock it.
  */
-export function EntryRow({ accountId, accountGroup, accounts, groups, options: allOptions, transaction, template, actions, focusField = null, startSplit = false, showNote = true, onDone }: {
-  accountId: string; accountGroup: Account['group']; accounts: Account[]; groups: CategoryGroup[]; options: EntryOption[]; transaction?: Transaction; template?: Transaction;
-  actions: ReturnType<typeof useRegisterActions>; focusField?: EntryFocus | null; startSplit?: boolean; showNote?: boolean; onDone: (saved?: Transaction) => void;
+export function EntryRow({ accountId: givenAccountId, accounts, groups, options: allOptions, transaction: openedFrom, template, actions, focusField = null, startSplit = false, showNote = true, onDone, layout = 'account', onUnlock, inert = false, inertNote }: {
+  accountId: string; accounts: Account[]; groups: CategoryGroup[]; options: EntryOption[]; transaction?: TransactionBase; template?: TransactionBase;
+  actions: ReturnType<typeof useRegisterActions>; focusField?: EntryFocus | null; startSplit?: boolean; showNote?: boolean; onDone: (saved?: TransactionBase) => void;
+  layout?: RegisterLayout; onUnlock?: () => void;
+  /** The list's rows are borrowed while a new read loads: Save waits until they land (`aria-disabled`). */
+  inert?: boolean;
+  /** Why Save waits, said beside it once Save is pressed while inert; without it Save does nothing silently. */
+  inertNote?: string;
 }) {
+  // The row as it was when it opened (owner, 3 December 2026): the form is filled from it and Save diffs against it, never
+  // against whatever a later read lands underneath, so a field the person did not touch is never sent.
+  const [transaction] = useState(openedFrom);
+  const all = layout === 'all';
+  // The account a new row on All accounts goes to, chosen in its Account box; elsewhere the row's own or the register's.
+  const choosesAccount = all && !transaction;
+  const [accountText, setAccountText] = useState(() => accounts.find((a) => a.id === givenAccountId)?.name ?? '');
+  const [chosenAccount, setChosenAccount] = useState(givenAccountId);
+  const accountId = choosesAccount ? chosenAccount : givenAccountId;
+  const accountGroup = accounts.find((a) => a.id === accountId)?.group;
+  // Decided once, when the row opens: a row reconciled elsewhere meanwhile keeps the boxes that were typed in, and the
+  // server refuses the save in its own words.
+  const [locked] = useState(() => !!transaction && categoryOnly(transaction));
   // A starting balance has only a date, an amount and a memo, so it is not offered Split or a transfer.
   const offered = useMemo(
     () => (transaction?.isStartingBalance ? allOptions.filter((o) => o.choice.kind !== 'split') : allOptions), [allOptions, transaction?.isStartingBalance]);
@@ -78,7 +108,7 @@ export function EntryRow({ accountId, accountGroup, accounts, groups, options: a
   // after the search moves on (a "Name (payee)" label searches for nothing).
   const [known, setKnown] = useState<Payee[]>(() =>
     source?.payeeName && source.payeeId ? [{ id: source.payeeId, name: source.payeeName, lastCategoryId: null, usedCategories: [] }] : []);
-  const payeeOpts = useMemo(() => payeeOptions(accounts, accountId, known, { include: source?.transferAccountId, offerTransfers: !source?.isStartingBalance }),
+  const payeeOpts = useMemo(() => payeeOptions(accounts, accountId, known, { include: source?.transferAccountId, offerTransfers: !!accountId && !source?.isStartingBalance }),
     [accounts, accountId, known, source?.transferAccountId, source?.isStartingBalance]);
   // Opened as a split from the row menu: only where Split is an answer (the menu does not offer it on a transfer, a
   // starting balance or a split).
@@ -96,7 +126,7 @@ export function EntryRow({ accountId, accountGroup, accounts, groups, options: a
     return transaction ? form : { ...form, date: numericDate(today()), lines: form.lines.map((l) => ({ ...l, existing: null, initial: null })), storedLines: 0 };
   });
   // A refusal, found before the round trip or given by the server, shown in the row (and the box it is about marked) until the row is edited.
-  const [problem, setProblem] = useState<{ text: string; field?: 'category' | 'payee' | 'date'; line?: number } | null>(null);
+  const [problem, setProblem] = useState<{ text: string; field?: 'category' | 'payee' | 'date' | 'account'; line?: number } | null>(null);
   // Where the focus goes once the row is drawn again, after a choice moved it on: one of the row's boxes, or a selector
   // (a line's Category or Note box, Add line). Set only by a choice the person made, never by a render or an answer.
   // `{ after }`: the box after that one (a field or a selector), found once the row is drawn again (`nextBoxAfter`).
@@ -107,9 +137,14 @@ export function EntryRow({ accountId, accountGroup, accounts, groups, options: a
   const categoryRef = useRef<HTMLInputElement>(null);
   const memoRef = useRef<HTMLInputElement>(null);
   const inRef = useRef<HTMLInputElement>(null);
+  const accountRef = useRef<HTMLInputElement>(null);
   // The box to focus when the row opens, as it was asked for then: read once, so nothing later moves the focus again.
-  // Opened as a split, that is the second line's Category box.
-  const openWith = useRef<EntryFocus | null>(openAsSplit ? { line: 1, field: 'category' } : focusField);
+  // Opened as a split, that is the second line's Category box; a reconciled row's, its Category (its first line's on a
+  // split); a new row on All accounts with no account yet, its Account box.
+  const openWith = useRef<EntryFocus | null>(
+    openAsSplit ? { line: 1, field: 'category' }
+      : locked ? (transaction?.splits.length ? { line: 0, field: 'category' } : 'category')
+        : choosesAccount && !givenAccountId ? 'account' : focusField);
   const saving = useRef(false);
   // The last category the box held, which the first line takes when the row becomes a split.
   const lastCategory = useRef(source?.categoryId ? labelFor(options, { kind: 'category', id: source.categoryId }) : '');
@@ -125,7 +160,8 @@ export function EntryRow({ accountId, accountGroup, accounts, groups, options: a
   const categoryShown = !transfer || transfer.carriesEffect;
   const isSplit = !transfer && findOption(options, f.category)?.choice.kind === 'split';
   // A transfer is never a split, so its Category box does not offer Split.
-  const categoryOpts = useMemo(() => (transfer ? options.filter((o) => o.choice.kind !== 'split') : options), [transfer, options]);
+  // A reconciled row keeps its shape, so it is not offered Split either (mockups/all-accounts.html).
+  const categoryOpts = useMemo(() => (transfer || locked ? options.filter((o) => o.choice.kind !== 'split') : options), [transfer, locked, options]);
   const existing = transaction ? columnsOf(transaction) : null;
   // A card payment's category is the card's payment category: shown as words, never chosen or sent. The server's name for
   // it on a stored payment to the same card, otherwise the Category box's own label for it.
@@ -180,7 +216,7 @@ export function EntryRow({ accountId, accountGroup, accounts, groups, options: a
   // transfer's Category, which is words) falls back to Payee.
   // A split line's box asked for (a click on a line of an idle split) is that line's, found by its key.
   useEffect(() => {
-    const boxes = { date: dateRef, payee: payeeRef, category: categoryRef, memo: memoRef, out: amountRef, in: inRef };
+    const boxes = { date: dateRef, account: accountRef, payee: payeeRef, category: categoryRef, memo: memoRef, out: amountRef, in: inRef };
     const want = openWith.current;
     const line = want !== null && typeof want === 'object' ? f.lines[want.line] : undefined;
     const box = (want === null ? null
@@ -194,7 +230,7 @@ export function EntryRow({ accountId, accountGroup, accounts, groups, options: a
 
   useEffect(() => {
     if (focusTo === null) return;
-    const boxes: Record<string, { current: HTMLInputElement | null }> = { date: dateRef, payee: payeeRef, category: categoryRef, memo: memoRef, out: amountRef, in: inRef };
+    const boxes: Record<string, { current: HTMLInputElement | null }> = { date: dateRef, account: accountRef, payee: payeeRef, category: categoryRef, memo: memoRef, out: amountRef, in: inRef };
     const find = (to: string) => boxes[to]?.current ?? (to in boxes ? null : document.querySelector<HTMLElement>(to));
     const from = typeof focusTo === 'object' ? find(focusTo.after) : null;
     const el = typeof focusTo === 'object' ? (from ? nextBoxAfter(from) : null) : find(focusTo);
@@ -283,8 +319,12 @@ export function EntryRow({ accountId, accountGroup, accounts, groups, options: a
   const saveRef = useRef<() => Promise<void>>(async () => undefined);
   useEffect(() => { if (saveSoon) void saveRef.current(); }, [saveSoon]);
 
+  // Save pressed while it must wait, so the note beside it says why.
+  const [waited, setWaited] = useState(false);
   async function save() {
+    if (inert) { setWaited(true); return; }
     if (saving.current) return;
+    if (!accountId) return setProblem({ text: 'Choose an account from the list.', field: 'account' });
     // Everything needs a category, except what the server lets stand without one: a starting balance, and a plain row
     // on a loan. A transfer chosen in Payee follows its own rule (readEntry). A stored transfer keeps needing a payee,
     // so an emptied Payee box never turns it into a plain row.
@@ -297,10 +337,10 @@ export function EntryRow({ accountId, accountGroup, accounts, groups, options: a
     const refused = (text: string) => setProblem({ text });
     // Save on a row waiting for approval also asks the server to approve it if it then has a category (it decides).
     const waiting = !!transaction?.needsApproval;
-    const approved = (t: Transaction) => waiting && !t.needsApproval;
+    const approved = (t: TransactionBase) => waiting && !t.needsApproval;
     const saved = transaction
       ? await actions.run(() => actions.api.updateTransaction(transaction.id, { ...editBody(transaction, entry), ...(waiting && { approveIfReady: true }) }),
-        (t) => (approved(t) ? 'Saved and approved' : 'Saved'), refused,
+        (t) => (locked ? 'Category changed. The row stays reconciled.' : approved(t) ? 'Saved and approved' : 'Saved'), refused,
         actions.stepNamed((t) => (approved(t) ? UNDO_TEXT.changedAndApproved : UNDO_TEXT.changed)(actions.about(t))))
       : await actions.run(() => actions.api.createTransaction(createBody(accountId, entry)), () => 'Saved', refused,
         actions.stepNamed((t) => UNDO_TEXT.added(actions.about(t))));
@@ -328,6 +368,8 @@ export function EntryRow({ accountId, accountGroup, accounts, groups, options: a
     const body = e.currentTarget.parentElement;
     const moveTo = (el: HTMLInputElement | null | undefined) => { if (el) { el.focus(); el.select(); } };
     const amount = e.target === amountRef.current || e.target === inRef.current;
+    // A reconciled row has only its category boxes: Enter there saves (mockups/all-accounts.html).
+    if (locked) { if (!e.repeat) void save(); return; }
     if (!isSplit && amount) { if (!e.repeat) void save(); return; }
     if (isSplit) {
       const lineKey = e.target.dataset.lineOut ?? e.target.dataset.lineIn;
@@ -355,21 +397,110 @@ export function EntryRow({ accountId, accountGroup, accounts, groups, options: a
   };
   const label = transaction ? `${transaction.payeeName ?? 'transaction'}, ` : 'new transaction, ';
 
+  // The Account box (All accounts' new row): every open account by group, as the side panel lists them.
+  const openAccounts = accounts.filter((a) => !a.isClosed);
+  const accountSections = (q: string | null): ListSection[] => (['cash', 'credit', 'loan', 'tracking'] as const).map((g) => ({
+    head: ACCOUNT_GROUP_LABEL[g],
+    items: openAccounts.filter((a) => a.group === g && matchesQuery(a.name, q)).map((a) => ({ kind: 'option' as const, label: a.name, text: a.name })),
+  }));
+  const accountNamed = (text: string) => findOption(openAccounts.map((a) => ({ label: a.name, id: a.id })), text)?.id ?? '';
+  const typeAccount = (text: string) => {
+    setProblem(null);
+    setAccountText(text);
+    setChosenAccount(accountNamed(text));
+  };
+  // Choosing an account moves on to Payee; a payment or transfer the new account cannot make is no longer an answer, so
+  // Payee is emptied.
+  function chooseAccount(text: string) {
+    typeAccount(text);
+    const next = accountNamed(text);
+    const still = findOption(payeeOptions(accounts, next, known, { offerTransfers: !!next }), f.payee);
+    if (findOption(payeeOpts, f.payee)?.transfer && !still?.transfer) set('payee')('');
+    setFocusTo('payee');
+  }
+  const accountCell = !all ? null : choosesAccount ? (
+    <td>
+      <EntryCombo ref={accountRef} placeholder="Account" aria-label={`Account, ${label}`} listLabel="Accounts" minWidth={200}
+        value={accountText} onType={typeAccount} onChoose={chooseAccount} onTake={typeAccount} sections={accountSections}
+        aria-invalid={problem?.field === 'account' ? true : undefined} aria-describedby={problem ? `${id}-problem` : undefined} />
+    </td>
+  ) : <td>{wordsOf(accounts.find((a) => a.id === accountId)?.name ?? '')}</td>;
+
   // One line (owner, 1 December 2026): Save and Cancel side by side; a refusal is a thin row beneath, so the row keeps its height.
   const rowActions = (
     <span className="acts">
-      <button type="button" className="btn" onClick={() => void save()}>Save</button>
+      <button type="button" className="btn" aria-disabled={inert || undefined} onClick={() => void save()}>Save</button>
       <button type="button" className="btn ghost" onClick={() => onDone()}>Cancel</button>
+      {inert && waited && inertNote && <small className="waitnote">{inertNote}</small>}
     </span>
   );
+  const wide = all || showNote ? 8 : 7;
   const problemRow = problem && (
     <tr className="editing problem cur">
       <td></td>
-      <td colSpan={showNote ? 8 : 7}><span id={`${id}-problem`} className="neg" role="alert">{problem.text}</span></td>
+      <td colSpan={wide}><span id={`${id}-problem`} className="neg" role="alert">{problem.text}</span></td>
     </tr>
   );
+  // The last column: Save and Cancel; on the account register it spans the running total's column too.
+  const lastSpan = all ? 1 : 2;
   // Card payments and transfers with no category show words in place of the Category box, cut short like an idle row's.
   const words = (text: string, small = false) => <span className="words" title={text}>{small ? <small>{text}</small> : text}</span>;
+  const categoryBox = (
+    <EntryCombo ref={categoryRef} placeholder="Category" aria-label={`Category, ${label}`} listLabel="Categories" minWidth={300}
+      value={f.category} onType={(v) => { autoFilled.current = null; setCategory(v); }} onChoose={chooseCategory} onTake={takeCategory}
+      sections={(q) => categorySections({ groups, options: categoryOpts, suggested, q, figure })}
+      aria-invalid={problem?.field === 'category' && problem.line === undefined ? true : undefined} aria-describedby={problem ? `${id}-problem` : undefined} />
+  );
+
+  if (locked && transaction) {
+    // A reconciled row (owner, 2 December 2026; mockups/all-accounts.html): only its category, or its lines' categories,
+    // can change; everything else is words. The line beneath says why, or gives the server's refusal.
+    const money = (c: number, side: 'out' | 'in') => (side === 'out' ? (c < 0 ? formatMoney(-c) : '') : c > 0 ? formatMoney(c) : '');
+    const split = transaction.splits.length > 0;
+    return (
+      <>
+        <tr className="editing cur locked" onKeyDown={keys}>
+          <td></td><td>{wordsOf(numericDate(transaction.date))}</td>{accountCell}<td>{wordsOf(f.payee)}</td>
+          <td>{split ? wordsOf(L.split) : categoryBox}</td>
+          <td className="hide-s">{wordsOf(transaction.memo)}</td>
+          <td className="num">{wordsOf(money(transaction.amountCents, 'out'))}</td><td className="num">{wordsOf(money(transaction.amountCents, 'in'))}</td>
+          <td colSpan={lastSpan}>{!split && rowActions}</td>
+        </tr>
+        {split && f.lines.map((l, i) => {
+          const s = transaction.splits[i];
+          return (
+            <tr key={l.key} className="editing split cur locked" onKeyDown={keys}>
+              <td></td><td></td><td></td>{all && <td></td>}
+              <td>
+                <EntryCombo placeholder="Category" aria-label={`Category, line ${i + 1}`} data-line={l.key} listLabel="Categories" minWidth={300}
+                  value={l.category} onType={(v) => setLine(i, 'category', v)} onChoose={(v) => {
+                    setLine(i, 'category', v);
+                    // On to the next line's Category; from the last, to Save.
+                    const next = f.lines[i + 1];
+                    setFocusTo(next ? lineBox(next.key, 'category') : '.reg tr.editing .acts button');
+                  }}
+                  onTake={(v) => setLine(i, 'category', v)}
+                  sections={(q) => categorySections({ groups, options: [...lineOptions(options), ...extras], q, line: true, figure })}
+                  aria-invalid={problem?.line === i ? true : undefined} aria-describedby={problem?.line === i ? `${id}-problem` : undefined} />
+              </td>
+              <td className="hide-s">{wordsOf(l.memo)}</td>
+              <td className="num">{wordsOf(s ? money(s.amountCents, 'out') : '')}</td><td className="num">{wordsOf(s ? money(s.amountCents, 'in') : '')}</td>
+              <td colSpan={lastSpan}>{i === f.lines.length - 1 && rowActions}</td>
+            </tr>
+          );
+        })}
+        <tr className="editing problem cur">
+          <td></td>
+          <td colSpan={wide}>
+            {problem ? <span id={`${id}-problem`} className="neg" role="alert">{problem.text}</span> : (
+              <small className="lockline"><PadlockIcon /> Reconciled: only the category can change. Unlock it to change the rest.
+                {onUnlock && <> <button type="button" className="btn ghost" onClick={onUnlock}>Unlock</button></>}</small>
+            )}
+          </td>
+        </tr>
+      </>
+    );
+  }
 
   return (
     <>
@@ -378,6 +509,7 @@ export function EntryRow({ accountId, accountGroup, accounts, groups, options: a
         <td><DateBox ref={dateRef} aria-label={`Date, ${label}`} placeholder="dd/mm/yyyy" value={f.date} today={today()} onType={set('date')} onPicked={() => setFocusTo('payee')}
           onUnreadable={() => setProblem({ text: DATE_ENTRY_HELP, field: 'date' })}
           aria-invalid={problem?.field === 'date' ? true : undefined} aria-describedby={problem ? `${id}-problem` : undefined} /></td>
+        {accountCell}
         <td>
           <EntryCombo ref={payeeRef} placeholder="Payee or transfer" aria-label={`Payee, ${label}`} listLabel="Payees"
             value={f.payee} onType={choosePayee} onChoose={pickPayee} onTake={choosePayee}
@@ -385,20 +517,15 @@ export function EntryRow({ accountId, accountGroup, accounts, groups, options: a
             aria-invalid={problem?.field === 'payee' ? true : undefined} aria-describedby={problem ? `${id}-problem` : undefined} />
         </td>
         <td>
-          {fixedCategory !== null ? words(fixedCategory) : !categoryShown ? words('No category on a transfer', true) : (
-            <EntryCombo ref={categoryRef} placeholder="Category" aria-label={`Category, ${label}`} listLabel="Categories" minWidth={300}
-              value={f.category} onType={(v) => { autoFilled.current = null; setCategory(v); }} onChoose={chooseCategory} onTake={takeCategory}
-              sections={(q) => categorySections({ groups, options: categoryOpts, suggested, q, figure })}
-              aria-invalid={problem?.field === 'category' && problem.line === undefined ? true : undefined} aria-describedby={problem ? `${id}-problem` : undefined} />
-          )}
+          {fixedCategory !== null ? words(fixedCategory) : !categoryShown ? words('No category on a transfer', true) : categoryBox}
         </td>
         <td className="hide-s"><input ref={memoRef} type="text" className="ring" placeholder="Note" aria-label={`Note, ${label}`} value={f.memo} onChange={(e) => set('memo')(e.target.value)} /></td>
         <td><input ref={amountRef} type="text" className="ring" placeholder="0.00" aria-label={`Amount out, ${label}`} inputMode="decimal" value={f.out} onChange={(e) => setAmount('out')(e.target.value)} /></td>
         <td><input ref={inRef} type="text" className="ring" placeholder="0.00" aria-label={`Amount in, ${label}`} inputMode="decimal" value={f.in} onChange={(e) => setAmount('in')(e.target.value)} /></td>
-        <td colSpan={2}>{!isSplit && rowActions}</td>
+        <td colSpan={lastSpan}>{!isSplit && rowActions}</td>
       </tr>
       {isSplit && (
-        <SplitLines lines={f.lines} sections={(q) => categorySections({ groups, options: [...lineOptions(options), ...extras], q, line: true, figure })} left={leftToSplit(f, existing)}
+        <SplitLines layout={layout} lines={f.lines} sections={(q) => categorySections({ groups, options: [...lineOptions(options), ...extras], q, line: true, figure })} left={leftToSplit(f, existing)}
           invalidLine={problem?.line} problemId={`${id}-problem`}
           onLine={setLine} onChooseLine={chooseLine} onTakeLine={(i, v) => setLine(i, 'category', v)} onAdd={addLine} onRemove={removeLine} onKeyDown={keys} actions={rowActions} />
       )}

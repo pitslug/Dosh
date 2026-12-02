@@ -7,6 +7,7 @@ import { OpenBudget } from './shell/OpenBudget';
 import { SignInPage } from './pages/SignInPage';
 import { BudgetPage } from './pages/budget/BudgetPage';
 import { AccountPage, FirstAccountRedirect } from './pages/account/AccountPage';
+import { AllAccountsPage } from './pages/allAccounts/AllAccountsPage';
 import { SIGN_IN_PATH } from './api/http';
 import { useDocumentTitle } from './queries';
 import { JoinPage } from './pages/JoinPage';
@@ -42,6 +43,7 @@ export function App() {
               <Route index element={<Navigate to="budget" replace />} />
               <Route path="budget" element={<BudgetPage />} />
               <Route path="accounts" element={<FirstAccountRedirect />} />
+              <Route path="accounts/all" element={<AllAccountsPage />} />
               <Route path="accounts/:accountId" element={<AccountPage />} />
               <Route path="settings" element={<BudgetSettingsPage />} />
             </Route>

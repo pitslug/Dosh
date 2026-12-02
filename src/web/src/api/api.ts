@@ -3,7 +3,7 @@
 // budget-data endpoints (under /api/budgets/{budgetId}, SPEC 4.10) are on the
 // `BudgetApi` that `forBudget(id)` returns.
 import type {
-  Account, AuthConfig, Budget, BudgetMonth, BulkRequest, BulkResult, CategoryGroup, CategoryGroupRequest, CategoryGroupSummary,
+  Account, AllAccountsList, AllAccountsQuery, AuthConfig, Budget, BudgetMonth, BulkRequest, BulkResult, CategoryGroup, CategoryGroupRequest, CategoryGroupSummary,
   CategorySummary, CategoryTransaction, CreateAccountRequest, CreateCategoryRequest, CreateTransactionRequest,
   CreateUserRequest, DeleteResult, FundUnderfundedResult, MoveRequest, UndoResult, Id, IngestRequest, IngestResult, IsoMonth, LoginRequest, Me, Mode, NeedRequest,
   Payee, PayeeDetail, UpdatePayeeRequest, ProviderTest, ReconcileRequest, SchedulePreview, SchedulePreviewRequest, SignInSettings, SignInSettingsUpdate, ReconcileResult, Register, RegisterQuery, Runway, Scale, ScheduledItem, ScheduledItemRequest,
@@ -102,6 +102,8 @@ export interface BudgetApi {
 
   // 4.4 Transactions
   getRegister(accountId: Id, query: RegisterQuery): Promise<Register>;
+  /** All accounts: every open account's rows, filtered and paged, with totals (bad_query 400, filter_not_found 404). */
+  listAllTransactions(query: AllAccountsQuery): Promise<AllAccountsList>;
   createTransaction(body: CreateTransactionRequest): Promise<Transaction>;
   updateTransaction(id: Id, body: UpdateTransactionRequest): Promise<Transaction>;
   deleteTransaction(id: Id): Promise<DeleteResult>;

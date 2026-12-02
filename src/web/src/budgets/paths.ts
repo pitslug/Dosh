@@ -11,6 +11,9 @@ export type BudgetPage = 'budget' | 'accounts' | 'settings';
 export const budgetPath = (budgetId: string, page: BudgetPage = 'budget'): string => `/b/${encodeURIComponent(budgetId)}/${page}`;
 export const accountPath = (budgetId: string, accountId: string): string =>
   `${budgetPath(budgetId, 'accounts')}/${encodeURIComponent(accountId)}`;
+/** All accounts (owner, 2 December 2026): one register across every open account. Account ids are never `all`. */
+export const ALL_ACCOUNTS_SEGMENT = 'all';
+export const allAccountsPath = (budgetId: string): string => `${budgetPath(budgetId, 'accounts')}/${ALL_ACCOUNTS_SEGMENT}`;
 /**
  * A budget's own settings page. Its categories, income and payees are windows over any page (owner, 2 December 2026),
  * opened in place, with no address of their own.
@@ -44,13 +47,15 @@ export function budgetToOpen(visible: readonly Budget[], last: string | null): B
 
 /**
  * Switching budgets goes to the same page of the other budget: its Budget page from the Budget page (keeping the
- * month and any other query), its first account from the accounts list, its Budget settings from Budget settings, and
+ * month and any other query), its first account from the accounts list, its All accounts from All accounts, its Budget settings from Budget settings, and
  * its Budget page from an account (the account belongs to the old budget) or from anywhere else.
  */
 export function switchPath(pathname: string, search: string, toBudgetId: string): string {
   const m = /^\/b\/[^/]+\/(budget|accounts|settings)(\/[^/]+)?\/?$/.exec(pathname);
   if (m?.[1] === 'budget') return budgetPath(toBudgetId) + search;
   if (m?.[1] === 'accounts' && !m[2]) return budgetPath(toBudgetId, 'accounts');
+  // All accounts of the other budget, without the filters: their ids belong to the old budget.
+  if (m?.[1] === 'accounts' && m[2] === `/${ALL_ACCOUNTS_SEGMENT}`) return allAccountsPath(toBudgetId);
   if (m?.[1] === 'settings' && !m[2]) return budgetSettingsPath(toBudgetId);
   return budgetPath(toBudgetId);
 }

@@ -1,21 +1,29 @@
 // The register's resizable columns (owner, 1 December 2026): display only, remembered per browser and per budget.
 import { registerColumnsKey } from '../budgets/paths';
 
-export type ColumnId = 'date' | 'payee' | 'category' | 'out' | 'in' | 'run';
+export type ColumnId = 'date' | 'account' | 'payee' | 'category' | 'out' | 'in' | 'run';
+
+/** Which register a table is: an account's, or All accounts (an Account column after Date, no running total). */
+export type RegisterLayout = 'account' | 'all';
 
 /**
- * The columns with a handle, by their place in the header (`nth`). Note (the fifth) has none: it takes whatever the
- * others leave. `floor` is the narrowest a column may be, so the edit row always fits (the Date box shows dd/mm/yyyy in
+ * The columns with a handle, in header order, and the registers that draw each (`in`). Note has none: it takes whatever
+ * the others leave. `floor` is the narrowest a column may be, so the edit row always fits (the Date box shows dd/mm/yyyy in
  * 96 px, as the mock-up has it); `fallback` is its usual width, used before it has been measured on screen.
  */
-export const RESIZABLE: readonly { id: ColumnId; nth: number; label: string; floor: number; fallback: number; usual?: number }[] = [
-  { id: 'date', nth: 2, label: 'Date', floor: 96, fallback: 100, usual: 100 },
-  { id: 'payee', nth: 3, label: 'Payee', floor: 80, fallback: 240 },
-  { id: 'category', nth: 4, label: 'Category', floor: 80, fallback: 170 },
-  { id: 'out', nth: 6, label: 'Out', floor: 80, fallback: 112, usual: 112 },
-  { id: 'in', nth: 7, label: 'In', floor: 80, fallback: 112, usual: 112 },
-  { id: 'run', nth: 8, label: 'Running total', floor: 80, fallback: 120, usual: 120 },
+const BOTH: readonly RegisterLayout[] = ['account', 'all'];
+export const RESIZABLE: readonly { id: ColumnId; in: readonly RegisterLayout[]; label: string; floor: number; fallback: number; usual?: number }[] = [
+  { id: 'date', in: BOTH, label: 'Date', floor: 96, fallback: 100, usual: 100 },
+  { id: 'account', in: ['all'], label: 'Account', floor: 80, fallback: 116, usual: 116 },
+  { id: 'payee', in: BOTH, label: 'Payee', floor: 80, fallback: 240 },
+  { id: 'category', in: BOTH, label: 'Category', floor: 80, fallback: 170 },
+  { id: 'out', in: BOTH, label: 'Out', floor: 80, fallback: 112, usual: 112 },
+  { id: 'in', in: BOTH, label: 'In', floor: 80, fallback: 112, usual: 112 },
+  { id: 'run', in: ['account'], label: 'Running total', floor: 80, fallback: 120, usual: 120 },
 ];
+
+/** The columns a register draws, so its Reset columns and its "changed" state count only those. */
+export const columnsIn = (layout: RegisterLayout): ColumnId[] => RESIZABLE.filter((c) => c.in.includes(layout)).map((c) => c.id);
 
 /** Note's floor: it has no handle and takes what is left, but the table grows (and scrolls) before Note goes below this. */
 export const NOTE_FLOOR = 80;
@@ -61,12 +69,14 @@ export function keyStep(key: string, shift: boolean): number | 'floor' | null {
  * (`--reg-min`), so that with the columns as set Note keeps its floor and the table scrolls sideways instead. Payee
  * left as it was is 22% of the table; a hidden running total takes no width but the state column then takes 152 px.
  */
-export function columnStyle(widths: ColumnWidths, showRun = true): Record<string, string> {
+export function columnStyle(widths: ColumnWidths, showRun = true, layout: RegisterLayout = 'account'): Record<string, string> {
   const style: Record<string, string> = {};
   if (!Object.keys(widths).length) return style;
+  if (layout === 'all') return allAccountsStyle(widths);
   let fixed = 40 + NOTE_FLOOR + (showRun ? 40 : 152);
   for (const c of RESIZABLE) {
     const w = widths[c.id];
+    if (c.id === 'account') continue;
     if (w !== undefined) style[`--col-${c.id}`] = `${w}px`;
     if (c.id === 'run' && !showRun) continue;
     if (c.id === 'payee' && w === undefined) continue;
@@ -74,6 +84,27 @@ export function columnStyle(widths: ColumnWidths, showRun = true): Record<string
   }
   const least = Math.ceil(widths.payee === undefined ? fixed / 0.78 : fixed);
   style['--reg-min'] = `${Math.max(TABLE_MIN, least)}px`;
+  return style;
+}
+
+/** All accounts' usual widths (mockups/all-accounts.html): Out and In are narrower than the account register's. */
+const ALL_USUAL: Partial<Record<ColumnId, number>> = { date: 100, account: 116, out: 104, in: 104 };
+
+/**
+ * All accounts' custom properties: as the account register's, with Account and without a running total; the state
+ * column is 132 px, and Payee left as it was is 17% of the table (mockups/all-accounts.html).
+ */
+function allAccountsStyle(widths: ColumnWidths): Record<string, string> {
+  const style: Record<string, string> = {};
+  let fixed = 40 + 132 + NOTE_FLOOR;
+  for (const c of RESIZABLE) {
+    if (c.id === 'run') continue;
+    const w = widths[c.id];
+    if (w !== undefined) style[`--col-${c.id}`] = `${w}px`;
+    if (c.id === 'payee' && w === undefined) continue;
+    fixed += w ?? ALL_USUAL[c.id] ?? NOTE_FLOOR;
+  }
+  style['--reg-min'] = `${Math.max(TABLE_MIN, Math.ceil(widths.payee === undefined ? fixed / 0.82 : fixed))}px`;
   return style;
 }
 
