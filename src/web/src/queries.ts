@@ -1,5 +1,5 @@
-import { useEffect } from 'react';
-import { useQuery, useQueryClient, type Query, type QueryKey } from '@tanstack/react-query';
+import { useEffect, useRef } from 'react';
+import { useQuery, useQueryClient, type Query, type QueryClient, type QueryKey } from '@tanstack/react-query';
 import { api } from './api';
 import { useUndoHistory } from './shell/UndoProvider';
 import type { AllAccountsQuery, IsoMonth, Mode, RegisterQuery, Scale } from './api/types';
@@ -77,37 +77,53 @@ export const useCategoryTransactions = (b: string, id: string) =>
 export const useValuations = (b: string, accountId: string) =>
   useQuery({ queryKey: keys.valuations(b, accountId), queryFn: () => api.forBudget(b).listValuations(accountId) });
 
+/** Each budget's latest refresh after a write, by query client: its number and the promise that ends when it lands. */
+const refreshes = new WeakMap<QueryClient, Map<string, { generation: number; done: Promise<unknown> }>>();
+
 /**
- * Before refreshing register lists after a write: cancels every register read still running for the budget (both
- * registers' lists), so a read begun before the write can neither be joined by the refresh nor land afterwards as if
- * current. A cancelled read goes back to its state before it began (`revert`: its data, or none, never an error), and
- * the refresh that follows reads an active list again from the start.
+ * The one way register data is refreshed after a write (owner, 3 December 2026). First every register read still running
+ * for the budget is cancelled (both registers' lists), so a read begun before the write can neither be joined by the
+ * refresh nor land afterwards as if current: a cancelled read goes back to its state before it began (`revert`: its data,
+ * or none, never an error), and the invalidation that follows reads an active list again from the start. Then `stale`
+ * is invalidated and its active reads awaited.
+ *
+ * The wait ends only when the LATEST refresh for the budget has landed: a later write's refresh cancels this one's reads
+ * part way, so this one then waits for that one (a per-budget refresh generation), and a row never opens on rows from
+ * before a write. Only register reads are cancelled: the budget page writes its answer into the cache before it refreshes
+ * (`useAllocate`, `useMove`), and a cancel's revert there would put back figures from before that write.
  */
-export const cancelRegisterReads = (qc: ReturnType<typeof useQueryClient>, budgetId: string) => qc.cancelQueries({ queryKey: keys.registerAll(budgetId) });
+export async function refreshAfterWrite(qc: QueryClient, budgetId: string, stale: readonly QueryKey[]): Promise<void> {
+  const byBudget = refreshes.get(qc) ?? new Map<string, { generation: number; done: Promise<unknown> }>();
+  refreshes.set(qc, byBudget);
+  const generation = (byBudget.get(budgetId)?.generation ?? 0) + 1;
+  const done = (async () => {
+    await qc.cancelQueries({ queryKey: keys.registerAll(budgetId) });
+    await Promise.all(stale.map((queryKey) => qc.invalidateQueries({ queryKey })));
+  })();
+  byBudget.set(budgetId, { generation, done });
+  await done;
+  for (let seen = generation; ;) {
+    const latest = byBudget.get(budgetId);
+    if (!latest || latest.generation === seen) return;
+    seen = latest.generation;
+    await latest.done;
+  }
+}
 
 /** After a change to money in a budget: balances, the register, the budget and category spending may all move. */
 export function useInvalidateMoney() {
   const qc = useQueryClient();
-  return async (budgetId: string) => { await cancelRegisterReads(qc, budgetId); return Promise.all([
-    qc.invalidateQueries({ queryKey: keys.accounts(budgetId) }),
-    qc.invalidateQueries({ queryKey: keys.registerAll(budgetId) }),
-    qc.invalidateQueries({ queryKey: keys.budgetAll(budgetId) }),
-    qc.invalidateQueries({ queryKey: keys.categoryTransactionsAll(budgetId) }),
+  return (budgetId: string) => refreshAfterWrite(qc, budgetId, [
+    keys.accounts(budgetId), keys.registerAll(budgetId), keys.budgetAll(budgetId), keys.categoryTransactionsAll(budgetId),
     // A transaction may have used, made or stopped using a payee: its count and suggestion change.
-    qc.invalidateQueries({ queryKey: keys.payeeList(budgetId) }),
-    qc.invalidateQueries({ queryKey: keys.payeesAll(budgetId) }),
-  ]); };
+    keys.payeeList(budgetId), keys.payeesAll(budgetId),
+  ]);
 }
 
 /** After a change to categories, needs, bills or pay in a budget: the tree, the items and every budget figure. */
 export function useInvalidatePlan() {
   const qc = useQueryClient();
-  return async (budgetId: string) => { await cancelRegisterReads(qc, budgetId); return Promise.all([
-    qc.invalidateQueries({ queryKey: keys.categories(budgetId) }),
-    qc.invalidateQueries({ queryKey: keys.scheduled(budgetId) }),
-    qc.invalidateQueries({ queryKey: keys.budgetAll(budgetId) }),
-    qc.invalidateQueries({ queryKey: keys.registerAll(budgetId) }),
-  ]); };
+  return (budgetId: string) => refreshAfterWrite(qc, budgetId, [keys.categories(budgetId), keys.scheduled(budgetId), keys.budgetAll(budgetId), keys.registerAll(budgetId)]);
 }
 
 /**
@@ -116,13 +132,23 @@ export function useInvalidatePlan() {
  */
 export function useInvalidatePayees() {
   const qc = useQueryClient();
-  return async (budgetId: string) => { await cancelRegisterReads(qc, budgetId); return Promise.all([
-    qc.invalidateQueries({ queryKey: keys.payeeList(budgetId) }),
-    qc.invalidateQueries({ queryKey: keys.payeesAll(budgetId) }),
-    qc.invalidateQueries({ queryKey: keys.registerAll(budgetId) }),
-    qc.invalidateQueries({ queryKey: keys.categoryTransactionsAll(budgetId) }),
-    qc.invalidateQueries({ queryKey: keys.budgetAll(budgetId) }),
-  ]); };
+  return (budgetId: string) => refreshAfterWrite(qc, budgetId, [
+    keys.payeeList(budgetId), keys.payeesAll(budgetId), keys.registerAll(budgetId), keys.categoryTransactionsAll(budgetId), keys.budgetAll(budgetId),
+  ]);
+}
+
+/**
+ * Whether a register's rows are inert (owner, 3 December 2026): borrowed from another read while this one loads
+ * (placeholder data), or rows of this key cached from before it was put on screen that are being read again. Rows read
+ * since the key went on screen stay live while they are refreshed (a page's own awaited write does not dim them), and
+ * a read that ends, whether it lands, fails or is cancelled, stops `isFetching`, so rows never stay inert: an error
+ * leaves them live with Try again.
+ */
+export function useRowsInert(r: { isPlaceholderData: boolean; isFetching: boolean; dataUpdatedAt: number }, keyHash: string): boolean {
+  const shown = useRef({ keyHash, at: Date.now() });
+  if (shown.current.keyHash !== keyHash) shown.current = { keyHash, at: Date.now() };
+  // A first read has no rows to act on (`dataUpdatedAt` is 0): the add row stays usable while it runs.
+  return r.isPlaceholderData || (r.isFetching && r.dataUpdatedAt > 0 && r.dataUpdatedAt < shown.current.at);
 }
 
 /**

@@ -68,7 +68,7 @@ export function useRegisterList<T extends TransactionBase>({ rows, inert = false
     });
     setLastPick(id);
   }
-  const pickAll = () => setPicked(allPicked ? new Set() : new Set(rows.map((t) => t.id)));
+  const pickAll = () => { if (!inertRef.current) setPicked(allPicked ? new Set() : new Set(rows.map((t) => t.id))); };
   const clearPicks = () => { setPicked(new Set()); setLastPick(null); };
 
   /**
@@ -192,13 +192,34 @@ export function useRegisterList<T extends TransactionBase>({ rows, inert = false
     if (refocus && back?.isConnected) back.focus();
   }
 
+  // A row to open once the unlock's refresh has landed: opened as edit() opens a row, from the row as it is then, on live
+  // rows only (never from rows borrowed while another read loads).
+  const [openWhenLive, setOpenWhenLive] = useState<string | null>(null);
   async function unlockAndEdit(t: T) {
     if (inertRef.current) return;
     const r = await actions.run(() => actions.api.updateTransaction(t.id, { unlock: true }), () => 'Unlocked. It is cleared again.', undefined,
       actions.stepNamed(() => UNDO_TEXT.unlocked(actions.about(t))));
     setUnlocking(null);
-    if (r) setEditing(t.id);
+    if (r) setOpenWhenLive(t.id);
   }
+  const editRef = useRef(edit);
+  editRef.current = edit;
+  useEffect(() => {
+    if (!openWhenLive || inert) return;
+    setOpenWhenLive(null);
+    const now = rows.find((x) => x.id === openWhenLive);
+    if (now) editRef.current(now);
+  }, [openWhenLive, inert, rows]);
+
+  // A row being edited, or asking to unlock, that has left the list (another filter or range) is closed, so the list's
+  // keys, its menu and Undo act again. Judged on live rows only: borrowed rows are not the list.
+  const rowIds = order.join(' ');
+  useEffect(() => {
+    if (inert) return;
+    const shown = new Set(rowIds.split(' '));
+    if (editing && !shown.has(editing)) setEditing(null);
+    if (unlocking && !shown.has(unlocking)) setUnlocking(null);
+  }, [rowIds, inert, editing, unlocking]);
 
   // Undo and redo (SPEC 4.14). After one, the first of its rows on screen becomes the current row once the list has been
   // read again; the selection clears. Focus is left where it was.
@@ -208,7 +229,6 @@ export function useRegisterList<T extends TransactionBase>({ rows, inert = false
     onUndone?.();
     setCurrentAfterUndo(r.transactionIds);
   });
-  const rowIds = order.join(' ');
   useEffect(() => {
     if (!currentAfterUndo) return;
     const shown = new Set(rowIds.split(' '));

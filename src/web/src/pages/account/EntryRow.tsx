@@ -71,13 +71,16 @@ const wordsOf = (text: string) => <span className="words" title={text || undefin
  * stored row's names its account in words. A reconciled row whose category may change (`categoryOnly`) opens with only
  * its Category box, or its lines' Category boxes, to type in; the rest is words, and `onUnlock` asks to unlock it.
  */
-export function EntryRow({ accountId: givenAccountId, accounts, groups, options: allOptions, transaction, template, actions, focusField = null, startSplit = false, showNote = true, onDone, layout = 'account', onUnlock, inert = false }: {
+export function EntryRow({ accountId: givenAccountId, accounts, groups, options: allOptions, transaction: openedFrom, template, actions, focusField = null, startSplit = false, showNote = true, onDone, layout = 'account', onUnlock, inert = false }: {
   accountId: string; accounts: Account[]; groups: CategoryGroup[]; options: EntryOption[]; transaction?: TransactionBase; template?: TransactionBase;
   actions: ReturnType<typeof useRegisterActions>; focusField?: EntryFocus | null; startSplit?: boolean; showNote?: boolean; onDone: (saved?: TransactionBase) => void;
   layout?: RegisterLayout; onUnlock?: () => void;
   /** The list's rows are borrowed while a new read loads: Save waits until they land (`aria-disabled`). */
   inert?: boolean;
 }) {
+  // The row as it was when it opened (owner, 3 December 2026): the form is filled from it and Save diffs against it, never
+  // against whatever a later read lands underneath, so a field the person did not touch is never sent.
+  const [transaction] = useState(openedFrom);
   const all = layout === 'all';
   // The account a new row on All accounts goes to, chosen in its Account box; elsewhere the row's own or the register's.
   const choosesAccount = all && !transaction;

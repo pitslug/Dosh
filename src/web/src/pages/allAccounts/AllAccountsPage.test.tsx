@@ -54,8 +54,9 @@ function recording(api: Api): Api {
 let location = '';
 function Probe() { const l = useLocation(); location = l.pathname + l.search; return null; }
 
+let qc: QueryClient;
 function open(search = '') {
-  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(
     <QueryClientProvider client={qc}>
       <MemoryRouter initialEntries={[`/b/${FIXTURE_BUDGET_ID}/accounts/all${search}`]}>
@@ -361,6 +362,8 @@ describe('All accounts', () => {
     expect(scroll.getAttribute('aria-busy')).toBe('true');
     const tick = () => within(rowOf(/^Select Southern Mobile/)).getByRole('button', { name: /^Entered, not at the bank yet/ });
     fireEvent.click(tick());
+    fireEvent.click(screen.getByRole('checkbox', { name: /^Select all/ }));
+    expect(screen.getByRole('toolbar', { name: 'Actions for selected transactions' }).textContent).toContain('1 selected');
     fireEvent.click(rowOf(/^Select Southern Mobile/).cells[1] as HTMLElement);
     fireEvent.keyDown(window, { key: 'c' });
     fireEvent.click(screen.getByRole('button', { name: 'Mark cleared' }));
@@ -409,6 +412,63 @@ describe('All accounts', () => {
     expect((await screen.findByRole('alert')).textContent).toBe('The server could not answer.');
     expect(screen.getByRole('button', { name: 'Try again' })).toBeTruthy();
     expect(rowsShown().length).toBeGreaterThan(0);
+  });
+
+  it('sends only what was changed in an open row, whatever a refresh lands underneath it', async () => {
+    open();
+    await screen.findAllByRole('checkbox', { name: /^Select Pier Fish and Chips/ });
+    await settled();
+    const pier = rowOf(/^Select Pier Fish and Chips/);
+    act(() => { fireEvent.click(pier.cells[5] as HTMLElement); fireEvent.click(pier.cells[5] as HTMLElement); });
+    const note = await screen.findByRole('textbox', { name: /^Note, Pier Fish and Chips/ });
+    // Elsewhere the amount changes from $58.50 to $45.00, and a refresh brings it under the open row.
+    const id = (await unrecorded.forBudget(FIXTURE_BUDGET_ID).listAllTransactions({ search: 'Pier Fish' })).transactions[0]?.id ?? '';
+    await unrecorded.forBudget(FIXTURE_BUDGET_ID).updateTransaction(id, { amountCents: -4500 });
+    await act(async () => { await qc.invalidateQueries(); });
+    await settled();
+    fireEvent.change(note, { target: { value: 'Friday tea' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(writes('updateTransaction')).toHaveLength(1));
+    expect(writes('updateTransaction')[0]?.args[1]).toEqual({ memo: 'Friday tea' });
+  });
+
+  it('opens Unlock and edit’s row from the rows after it, though a second write cut its refresh short', async () => {
+    const read = gate();
+    open();
+    await screen.findAllByRole('checkbox', { name: /^Select Bayside Aquatic Centre/ });
+    await settled();
+    const recRow = () => rowsShown().find((r) => r.querySelector('.st.r') && r.textContent?.includes('Bayside Aquatic Centre')) as HTMLTableRowElement;
+    const payee = recRow().cells[3] as HTMLElement;
+    act(() => { fireEvent.click(payee); fireEvent.click(payee); });
+    const unlock = await screen.findByRole('button', { name: 'Unlock and edit' });
+    // The unlock's refresh is held; a tick on another row is a second write, whose refresh cuts the first one short.
+    answer = heldAnswer(() => true, read, (q, real) => real(q));
+    const before = lists().length;
+    fireEvent.click(unlock);
+    await waitFor(() => expect(writes('updateTransaction')).toHaveLength(1));
+    // The unlock's refresh has begun, and is held.
+    await waitFor(() => expect(lists().length).toBeGreaterThan(before));
+    fireEvent.click(within(rowOf(/^Select Southern Mobile/)).getByRole('button', { name: /^Entered, not at the bank yet/ }));
+    await waitFor(() => expect(writes('updateTransaction')).toHaveLength(2));
+    expect(await screen.findByRole('combobox', { name: /^Payee, Bayside Aquatic Centre/ })).toBeTruthy();
+    expect(screen.queryByText(/only the category can change/)).toBeNull();
+    await act(async () => { read.open(); });
+  });
+
+  it('closes an open row whose row leaves the list, so the list’s keys act again', async () => {
+    open();
+    await screen.findAllByRole('checkbox', { name: /^Select Pier Fish and Chips/ });
+    await settled();
+    const pier = rowOf(/^Select Pier Fish and Chips/);
+    act(() => { fireEvent.click(pier.cells[5] as HTMLElement); fireEvent.click(pier.cells[5] as HTMLElement); });
+    await screen.findByRole('textbox', { name: /^Note, Pier Fish and Chips/ });
+    choose(within(filterBar()).getByRole('combobox', { name: 'Account' }), 'Credit card');
+    await waitFor(() => expect(rowsShown().every((r) => r.cells[2]?.textContent === 'Credit card')).toBe(true));
+    await settled();
+    await waitFor(() => expect(screen.queryByRole('textbox', { name: /^Note, Pier Fish and Chips/ })).toBeNull());
+    fireEvent.click(rowOf(/^Select Saltbush Kitchen/).cells[1] as HTMLElement);
+    fireEvent.keyDown(window, { key: 'c' });
+    await waitFor(() => expect(writes('updateTransaction')).toHaveLength(1));
   });
 
   it('judges the position again when a read lands, so a list still at its end keeps growing', async () => {

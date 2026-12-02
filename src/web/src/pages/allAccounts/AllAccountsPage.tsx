@@ -11,7 +11,7 @@ import { entryOptions } from '../../register/entry';
 import { categoryNames } from '../../register/lists';
 import { payeeText, takesCategory } from '../../register/logic';
 import { allAccountsUndoPage } from '../../register/undo';
-import { keys, useAccounts, useAllTransactions, useCategories } from '../../queries';
+import { keys, useAccounts, useAllTransactions, useCategories, useRowsInert } from '../../queries';
 import { useBudgetId } from '../../budgets/scope';
 import { AddIcon } from '../../ui/icons';
 import { UndoButtons } from '../../ui/UndoButtons';
@@ -81,12 +81,15 @@ function AllAccounts({ budgetId, accounts }: { budgetId: string; accounts: Accou
   // screen stay (and an edit row open on one of them with them) while the page says why and offers Try again.
   const lastGood = useRef<{ filterKey: string; data: NonNullable<typeof list.data> } | null>(null);
   if (list.data && !list.isPlaceholderData) lastGood.current = { filterKey, data: list.data };
-  const head = list.data ?? (lastGood.current?.filterKey === filterKey ? lastGood.current.data : undefined);
+  // Rows from the last read are shown only beside the error that says the new one failed, and stay inert: they are not
+  // this read's rows, and may be from before a write.
+  const fallback = !list.data && list.isError && lastGood.current?.filterKey === filterKey;
+  const head = list.data ?? (fallback ? lastGood.current?.data : undefined);
   const rows = useMemo(() => head?.transactions ?? [], [head]);
   const more = !!head && head.nextOffset !== null;
   const capped = count >= MAX_ROWS;
   // Rows borrowed from another read while this one loads (placeholder data) cannot be acted on until the real rows land.
-  const inert = list.isPlaceholderData;
+  const inert = useRowsInert(list, JSON.stringify(query)) || fallback;
 
   const categoryList = useCategories(budgetId);
   const categoryGroups = useMemo(() => categoryList.data ?? [], [categoryList.data]);

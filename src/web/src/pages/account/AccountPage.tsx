@@ -11,7 +11,7 @@ import { entryOptions } from '../../register/entry';
 import { columnStyle } from '../../register/columns';
 import { categoryNames } from '../../register/lists';
 import { isTodo, matchesSearch, payeeText } from '../../register/logic';
-import { keys, useAccounts, useCategories, useRegister } from '../../queries';
+import { keys, useAccounts, useCategories, useRegister, useRowsInert } from '../../queries';
 import { accountPath } from '../../budgets/paths';
 import { useBudgetId } from '../../budgets/scope';
 import { AccountHeader } from './AccountHeader';
@@ -105,7 +105,7 @@ function Register({ account, accounts }: { account: Account; accounts: Account[]
 
   // The rows, ticks, menu, Delete, edit and add rows, undo and keys both registers share; R opens Reconcile here.
   // Rows borrowed from the last read while a new range loads cannot be acted on until the real rows land.
-  const inert = register.isPlaceholderData;
+  const inert = useRowsInert(register, JSON.stringify(query));
   const list = useRegisterList({
     rows, inert, actions, undoPage: registerUndoPage(budgetId, account.id), scrollRef, searchRef,
     // R as it always was: with Shift too, and while a row is open with the focus outside its boxes.
@@ -125,6 +125,11 @@ function Register({ account, accounts }: { account: Account; accounts: Account[]
         columnsChanged={columns.changed} onResetColumns={() => columns.reset()} />
       <ReconcilePanel account={account} step={rec} setStep={setRec} unclearedCount={all.filter((t) => t.state === 'uncleared').length} />
       <section className="pane reg" aria-label="Transactions">
+        {/* A read that failed (the refresh after a write, or a new range) in the server's words, with Try again. */}
+        {register.error && (
+          <p className="pane pad"><span role="alert">{register.error.message}</span>{' '}
+            <button type="button" className="btn ghost" onClick={() => void register.refetch()}>Try again</button></p>
+        )}
         <TodoBanner toApprove={toApprove} toCategorise={toCategorise} onlyTodo={onlyTodo} onToggle={() => setOnlyTodo(!onlyTodo)} />
         {deleting
           ? <DeleteBar list={deleting.list} skipped={deleting.skipped} payeeOf={(t) => payeeText(t, accountName, accountGroup)}
@@ -159,7 +164,6 @@ function Register({ account, accounts }: { account: Account; accounts: Account[]
             </tbody>
           </table>
           {register.isPending && <p className="pane pad" aria-busy="true">Loading transactions</p>}
-          {register.error && <p className="pane pad" role="alert">{register.error.message}</p>}
         </div>
         <KeysLegend editing={adding || editing !== null} />
       </section>

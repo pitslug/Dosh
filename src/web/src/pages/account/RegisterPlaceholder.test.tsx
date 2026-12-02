@@ -4,6 +4,7 @@ import { MemoryRouter } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import type { Api, BudgetApi } from '../../api/api';
 import type { Register, RegisterQuery } from '../../api/types';
+import { ApiError } from '../../api/api';
 
 // The account register's own list after a write (owner, 3 December 2026): a read begun before a write never lands as
 // current, and rows borrowed from the last read while a new one loads cannot be acted on.
@@ -46,8 +47,9 @@ function recording(api: Api): Api {
   });
 }
 
+let qc: QueryClient;
 function open() {
-  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(
     <QueryClientProvider client={qc}>
       <MemoryRouter initialEntries={[`/b/${FIXTURE_BUDGET_ID}/accounts/everyday`]}><App /></MemoryRouter>
@@ -72,9 +74,22 @@ const holdRangedRead = (g: { p: Promise<void> }) => {
 };
 const rowOf = (name: RegExp) => (screen.getByRole('checkbox', { name }).closest('tr') as HTMLTableRowElement);
 const settled = () => waitFor(() => expect(document.querySelector('.reg .scroll')?.getAttribute('aria-busy')).toBeNull());
-const thisMonth = async () => {
-  fireEvent.click(screen.getByRole('button', { name: /^Filter/ }));
-  fireEvent.click(within(await screen.findByRole('dialog', { name: 'Filter transactions' })).getByRole('button', { name: 'This month' }));
+const range = async (name: string) => {
+  if (!screen.queryByRole('dialog', { name: 'Filter transactions' })) fireEvent.click(screen.getByRole('button', { name: /^Filter/ }));
+  fireEvent.click(within(await screen.findByRole('dialog', { name: 'Filter transactions' })).getByRole('button', { name }));
+};
+const thisMonth = () => range('This month');
+/** Changes Pier Fish and Chips' amount from $58.50 to $45.00 elsewhere, without a write from the page. */
+const elsewhere = async () => {
+  const b = server.api.forBudget(FIXTURE_BUDGET_ID);
+  const id = (await b.getRegister('everyday', {})).transactions.find((t) => t.payeeName === 'Pier Fish and Chips')?.id ?? '';
+  await b.updateTransaction(id, { amountCents: -4500 });
+  writes = [];
+};
+const openNote = async () => {
+  const cell = rowOf(/^Select Pier Fish and Chips/).cells[4] as HTMLElement;
+  act(() => { fireEvent.click(cell); fireEvent.click(cell); });
+  return screen.findByRole('textbox', { name: /^Note, Pier Fish and Chips/ });
 };
 
 describe('the account register after a write', () => {
@@ -118,5 +133,77 @@ describe('the account register after a write', () => {
     await settled();
     fireEvent.click(tick());
     await waitFor(() => expect(writes).toHaveLength(1));
+  });
+});
+
+describe('an open row in the account register', () => {
+  it('sends only what was changed, whatever a refresh lands underneath it', async () => {
+    open();
+    await screen.findByRole('checkbox', { name: /^Select Pier Fish and Chips/ });
+    await settled();
+    const note = await openNote();
+    await elsewhere();
+    await act(async () => { await qc.invalidateQueries(); });
+    await settled();
+    fireEvent.change(note, { target: { value: 'Friday tea' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(writes).toHaveLength(1));
+    expect(writes[0]?.args[1]).toEqual({ memo: 'Friday tea' });
+  });
+
+  it('sends only what was changed when a new date range lands underneath it', async () => {
+    open();
+    await screen.findByRole('checkbox', { name: /^Select Pier Fish and Chips/ });
+    await settled();
+    const note = await openNote();
+    await elsewhere();
+    await thisMonth();
+    await settled();
+    fireEvent.change(note, { target: { value: 'Friday tea' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(writes).toHaveLength(1));
+    expect(writes[0]?.args[1]).toEqual({ memo: 'Friday tea' });
+  });
+});
+
+describe('rows from a cached range being read again', () => {
+  it('are inert until the new read lands', async () => {
+    const read = gate();
+    open();
+    await screen.findByRole('checkbox', { name: /^Select Corner Fruit Shop/ });
+    await settled();
+    await thisMonth();
+    await settled();
+    // Back to every date: its rows are in the cache from before, and are read again.
+    let armed = true;
+    register = async (_a, q, real) => { if (!armed || q.from) return real(); armed = false; const early = await real(); await read.p; return early; };
+    await range('All dates');
+    await waitFor(() => expect(document.querySelector('.reg .scroll')?.getAttribute('aria-busy')).toBe('true'));
+    const tick = () => within(rowOf(/^Select Corner Fruit Shop/)).getByRole('button', { name: /^Entered, not at the bank yet/ });
+    fireEvent.click(tick());
+    await new Promise((r) => setTimeout(r, 150));
+    expect(writes).toHaveLength(0);
+    await act(async () => { read.open(); });
+    await settled();
+    fireEvent.click(tick());
+    await waitFor(() => expect(writes).toHaveLength(1));
+  });
+});
+
+describe('a refresh after a write that fails', () => {
+  it('closes the saved row and says the list could not be refreshed, with Try again', async () => {
+    open();
+    await screen.findByRole('checkbox', { name: /^Select Pier Fish and Chips/ });
+    await settled();
+    const note = await openNote();
+    fireEvent.change(note, { target: { value: 'Friday tea' } });
+    register = async () => { throw new ApiError(500, 'The server could not answer.'); };
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(screen.queryByRole('textbox', { name: /^Note, Pier Fish and Chips/ })).toBeNull());
+    expect((await screen.findByRole('alert')).textContent).toBe('The server could not answer.');
+    register = (_a, _q, real) => real();
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    await waitFor(() => expect(screen.queryByRole('alert')).toBeNull());
+    expect(rowOf(/^Select Pier Fish and Chips/).cells[4]?.textContent).toBe('Friday tea');
   });
 });
