@@ -71,10 +71,12 @@ const wordsOf = (text: string) => <span className="words" title={text || undefin
  * stored row's names its account in words. A reconciled row whose category may change (`categoryOnly`) opens with only
  * its Category box, or its lines' Category boxes, to type in; the rest is words, and `onUnlock` asks to unlock it.
  */
-export function EntryRow({ accountId: givenAccountId, accounts, groups, options: allOptions, transaction, template, actions, focusField = null, startSplit = false, showNote = true, onDone, layout = 'account', onUnlock }: {
+export function EntryRow({ accountId: givenAccountId, accounts, groups, options: allOptions, transaction, template, actions, focusField = null, startSplit = false, showNote = true, onDone, layout = 'account', onUnlock, inert = false }: {
   accountId: string; accounts: Account[]; groups: CategoryGroup[]; options: EntryOption[]; transaction?: TransactionBase; template?: TransactionBase;
   actions: ReturnType<typeof useRegisterActions>; focusField?: EntryFocus | null; startSplit?: boolean; showNote?: boolean; onDone: (saved?: TransactionBase) => void;
   layout?: RegisterLayout; onUnlock?: () => void;
+  /** The list's rows are borrowed while a new read loads: Save waits until they land (`aria-disabled`). */
+  inert?: boolean;
 }) {
   const all = layout === 'all';
   // The account a new row on All accounts goes to, chosen in its Account box; elsewhere the row's own or the register's.
@@ -313,7 +315,7 @@ export function EntryRow({ accountId: givenAccountId, accounts, groups, options:
   useEffect(() => { if (saveSoon) void saveRef.current(); }, [saveSoon]);
 
   async function save() {
-    if (saving.current) return;
+    if (saving.current || inert) return;
     if (!accountId) return setProblem({ text: 'Choose an account from the list.', field: 'account' });
     // Everything needs a category, except what the server lets stand without one: a starting balance, and a plain row
     // on a loan. A transfer chosen in Payee follows its own rule (readEntry). A stored transfer keeps needing a payee,
@@ -419,7 +421,7 @@ export function EntryRow({ accountId: givenAccountId, accounts, groups, options:
   // One line (owner, 1 December 2026): Save and Cancel side by side; a refusal is a thin row beneath, so the row keeps its height.
   const rowActions = (
     <span className="acts">
-      <button type="button" className="btn" onClick={() => void save()}>Save</button>
+      <button type="button" className="btn" aria-disabled={inert || undefined} onClick={() => void save()}>Save</button>
       <button type="button" className="btn ghost" onClick={() => onDone()}>Cancel</button>
     </span>
   );

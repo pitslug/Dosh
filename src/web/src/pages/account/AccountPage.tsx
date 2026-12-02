@@ -104,8 +104,10 @@ function Register({ account, accounts }: { account: Account; accounts: Account[]
   const toCategorise = all.filter((t) => t.needsCategory).length;
 
   // The rows, ticks, menu, Delete, edit and add rows, undo and keys both registers share; R opens Reconcile here.
+  // Rows borrowed from the last read while a new range loads cannot be acted on until the real rows land.
+  const inert = register.isPlaceholderData;
   const list = useRegisterList({
-    rows, actions, undoPage: registerUndoPage(budgetId, account.id), scrollRef, searchRef,
+    rows, inert, actions, undoPage: registerUndoPage(budgetId, account.id), scrollRef, searchRef,
     // R as it always was: with Shift too, and while a row is open with the focus outside its boxes.
     pageKey: (e) => { if (e.key.toLowerCase() !== 'r') return false; setRec((r) => r ?? 'ask'); return true; },
     onEscape: () => setSearch(''), onUndone: () => setRec(null),
@@ -127,9 +129,9 @@ function Register({ account, accounts }: { account: Account; accounts: Account[]
         {deleting
           ? <DeleteBar list={deleting.list} skipped={deleting.skipped} payeeOf={(t) => payeeText(t, accountName, accountGroup)}
             onYes={() => void list.confirmDelete()} onKeep={list.keepDelete} />
-          : <SelectionBar picked={list.pickedRows} onClear={() => list.setPicked(new Set())} onDelete={list.askDelete} actions={actions} categories={categories} />}
-        <div className="scroll" ref={scrollRef}>
-          <table className={[!view.showRun && 'no-run', !view.showNote && 'no-note'].filter(Boolean).join(' ')} style={columnStyle(columns.widths, view.showRun) as CSSProperties}>
+          : <SelectionBar picked={list.pickedRows} onClear={() => list.setPicked(new Set())} onDelete={list.askDelete} actions={actions} categories={categories} inert={inert} />}
+        <div className="scroll" ref={scrollRef} aria-busy={register.isFetching || undefined}>
+          <table className={[!view.showRun && 'no-run', !view.showNote && 'no-note', inert && 'inert'].filter(Boolean).join(' ')} style={columnStyle(columns.widths, view.showRun) as CSSProperties}>
             <thead>
               <tr>
                 <th><input type="checkbox" checked={list.allPicked} aria-label="Select all" onChange={list.pickAll} /></th>
@@ -140,16 +142,16 @@ function Register({ account, accounts }: { account: Account; accounts: Account[]
             </thead>
             <tbody>
               {adding && (
-                <EntryRow accountId={account.id} accounts={accounts} groups={categoryGroups} options={options} actions={actions} showNote={view.showNote}
+                <EntryRow accountId={account.id} accounts={accounts} groups={categoryGroups} options={options} actions={actions} showNote={view.showNote} inert={inert}
                   template={template ?? undefined} focusField={template ? 'date' : null}
                   onDone={(created) => { list.setAdding(false); list.setTemplate(null); if (created) list.setCur(created.id); }} />
               )}
               {rows.map((t) => editing === t.id ? (
-                <EntryRow key={t.id} accountId={account.id} accounts={accounts} groups={categoryGroups} options={options} actions={actions} transaction={t} showNote={view.showNote}
+                <EntryRow key={t.id} accountId={account.id} accounts={accounts} groups={categoryGroups} options={options} actions={actions} transaction={t} showNote={view.showNote} inert={inert}
                   focusField={list.editField} startSplit={list.editSplit} onDone={() => { list.setEditing(null); list.setCur(t.id); }} onUnlock={() => list.askUnlock(t)} />
               ) : (
                 <RowWithUnlock key={t.id} unlocking={unlocking === t.id} onUnlock={() => void list.unlockAndEdit(t)} onKeep={() => list.setUnlocking(null)} showNote={view.showNote}>
-                  <TransactionRow t={t} current={cur === t.id} picked={picked.has(t.id)} accountName={accountName} accountGroup={accountGroup} categories={categories} nameOf={nameOf}
+                  <TransactionRow inert={inert} t={t} current={cur === t.id} picked={picked.has(t.id)} accountName={accountName} accountGroup={accountGroup} categories={categories} nameOf={nameOf}
                     onRow={() => list.select(t.id)} onRowClick={(field) => list.rowClick(t, field)} onPick={(shift) => list.pick(t.id, shift)} onTick={() => actions.toggle(t)}
                     onCategory={(value, label) => actions.setCategory(t, value, label)} onEdit={() => list.edit(t)} onMenu={(e) => list.rowMenu(t, e)} />
                 </RowWithUnlock>

@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQuery } from '@tanstack/react-query';
 import { api } from '../../api';
 import type { Account, AllAccountsRow } from '../../api/types';
 import { L } from '../../labels';
@@ -11,7 +11,7 @@ import { entryOptions } from '../../register/entry';
 import { categoryNames } from '../../register/lists';
 import { payeeText, takesCategory } from '../../register/logic';
 import { allAccountsUndoPage } from '../../register/undo';
-import { allTransactionsQuery, keys, useAccounts, useAllTransactions, useCategories } from '../../queries';
+import { keys, useAccounts, useAllTransactions, useCategories } from '../../queries';
 import { useBudgetId } from '../../budgets/scope';
 import { AddIcon } from '../../ui/icons';
 import { UndoButtons } from '../../ui/UndoButtons';
@@ -77,14 +77,16 @@ function AllAccounts({ budgetId, accounts }: { budgetId: string; accounts: Accou
   const count = grown.filterKey === filterKey ? grown.count : ROWS_STEP;
   const query = useMemo(() => listQuery(filters, count), [filterKey, count]); // eslint-disable-line react-hooks/exhaustive-deps
   const list = useAllTransactions(budgetId, query);
-  const head = list.data;
-  const rows = useMemo(() => list.data?.transactions ?? [], [list.data]);
+  // The last read that landed for these filters. A bigger read that fails has no rows of its own: the rows already on
+  // screen stay (and an edit row open on one of them with them) while the page says why and offers Try again.
+  const lastGood = useRef<{ filterKey: string; data: NonNullable<typeof list.data> } | null>(null);
+  if (list.data && !list.isPlaceholderData) lastGood.current = { filterKey, data: list.data };
+  const head = list.data ?? (lastGood.current?.filterKey === filterKey ? lastGood.current.data : undefined);
+  const rows = useMemo(() => head?.transactions ?? [], [head]);
   const more = !!head && head.nextOffset !== null;
   const capped = count >= MAX_ROWS;
-  // The read on screen now, for a write to wait on: the count may grow while a write's refresh runs.
-  const qc = useQueryClient();
-  const current = useRef({ budgetId, query });
-  current.current = { budgetId, query };
+  // Rows borrowed from another read while this one loads (placeholder data) cannot be acted on until the real rows land.
+  const inert = list.isPlaceholderData;
 
   const categoryList = useCategories(budgetId);
   const categoryGroups = useMemo(() => categoryList.data ?? [], [categoryList.data]);
@@ -98,16 +100,8 @@ function AllAccounts({ budgetId, accounts }: { budgetId: string; accounts: Accou
   // never the address: reads use the address (SPEC 4.10).
   const writeBudget = accounts[0]?.budgetId ?? budgetId;
   const undoPage = allAccountsUndoPage(writeBudget);
-  // Every write waits for the refresh, and then for the read on screen now (a bigger count asked for meanwhile is
-  // another key, read after the write), so a row never closes or reopens on rows from before it.
-  const afterRefresh = async () => {
-    for (let n = 0; n < 5; n++) {
-      const { budgetId: b, query: q } = current.current;
-      try { await qc.fetchQuery({ ...allTransactionsQuery(b, q), staleTime: Infinity }); } catch { return; }
-      if (current.current.query === q) return;
-    }
-  };
-  const actions = useRegisterActions(writeBudget, undoPage, accountName, { afterRefresh });
+  // Every write waits for its refresh, which first cancels any register read begun before it (`useInvalidateMoney`).
+  const actions = useRegisterActions(writeBudget, undoPage, accountName);
   const categories = useMemo(() => categoryOptions(categoryGroups), [categoryGroups]);
   const options = useMemo(() => entryOptions(categories), [categories]);
   const names = useMemo(() => categoryNames(categoryGroups), [categoryGroups]);
@@ -129,7 +123,7 @@ function AllAccounts({ budgetId, accounts }: { budgetId: string; accounts: Accou
     reg.edit(t, 'category');
   }
   const reg = useRegisterList({
-    rows, actions, undoPage, scrollRef, searchRef,
+    rows, inert, actions, undoPage, scrollRef, searchRef,
     pageKey: (e, _t, targets, rowKey) => { if (e.key.toLowerCase() !== 'g' || !rowKey || e.repeat) return false; changeCategory(targets()); return true; },
     onEscape: () => setSearchText(''),
   });
@@ -144,19 +138,20 @@ function AllAccounts({ budgetId, accounts }: { budgetId: string; accounts: Accou
 
   // More rows as the list nears its end (a scroll), or while the rows do not fill it (only where there is layout). Only
   // after a read that succeeded and is on screen (not placeholder rows while a bigger read runs), so a failed read is
-  // never asked again by itself and one growth is asked for at a time.
+  // never asked again by itself and one growth is asked for at a time. Whenever growing becomes possible again (a read
+  // lands, an error clears) the position is judged again, so a list already at its end goes on growing.
   const canGrow = more && !capped && list.isSuccess && !list.isPlaceholderData;
   const grow = () => { if (canGrow) setGrown({ filterKey, count: grownCount(count) }); };
-  const onScroll = () => {
+  const nearEnd = () => {
     const el = scrollRef.current;
-    if (el && el.scrollHeight > 0 && el.scrollTop + el.clientHeight > el.scrollHeight - 200) grow();
+    return !!el && el.scrollHeight > 0 && el.scrollTop + el.clientHeight > el.scrollHeight - 200;
   };
+  const onScroll = () => { if (nearEnd()) grow(); };
   const growRef = useRef(grow);
   growRef.current = grow;
-  useEffect(() => {
-    const el = scrollRef.current;
-    if (el && el.scrollHeight > 0 && el.scrollHeight <= el.clientHeight + 200) growRef.current();
-  }, [rows.length, canGrow]);
+  const nearEndRef = useRef(nearEnd);
+  nearEndRef.current = nearEnd;
+  useEffect(() => { if (canGrow && nearEndRef.current()) growRef.current(); }, [rows.length, canGrow]);
 
   const total = head?.totalCount ?? 0;
   const openAccount = accounts.find((a) => a.id === filters.accountId && !a.isClosed)?.id ?? '';
@@ -184,17 +179,21 @@ function AllAccounts({ budgetId, accounts }: { budgetId: string; accounts: Accou
         </div>
       </header>
       <section className="pane reg" aria-label="Transactions">
-        {/* A refusal (a filter it cannot read or does not know) in the server's words, above the list where it is seen. */}
-        {list.error && <p className="pane pad" role="alert">{list.error.message}</p>}
+        {/* A refusal (a filter it cannot read or does not know) or a read that failed (a bigger one, or the refresh after a
+            write), in the server's words, above the list where it is seen; Try again asks for the same read again. */}
+        {list.error && (
+          <p className="pane pad"><span role="alert">{list.error.message}</span>{' '}
+            <button type="button" className="btn ghost" onClick={() => void list.refetch()}>Try again</button></p>
+        )}
         {head && <TodoBanner toApprove={head.toApproveCount} toCategorise={head.toCategoriseCount} onlyTodo={filters.attention}
           onToggle={() => setFilters(filters.attention ? { attention: false } : { attention: true, category: '', hideTransfers: false })} />}
         {deleting
           ? <DeleteBar list={deleting.list} skipped={deleting.skipped} payeeOf={(t) => payeeText(t, accountName, accountGroup)}
             onYes={() => void reg.confirmDelete()} onKeep={reg.keepDelete} />
           : <ManySelectionBar ref={bulkRef} picked={reg.pickedRows} onClear={() => reg.setPicked(new Set())} onDelete={reg.askDelete} actions={actions}
-            groups={categoryGroups} options={options} />}
+            groups={categoryGroups} options={options} inert={inert} />}
         <div className="scroll" ref={scrollRef} onScroll={onScroll} aria-busy={list.isFetching || undefined}>
-          <table className="allacc" style={columnStyle(columns.widths, false, 'all') as CSSProperties}>
+          <table className={inert ? 'allacc inert' : 'allacc'} style={columnStyle(columns.widths, false, 'all') as CSSProperties}>
             <thead>
               <tr>
                 <th><input type="checkbox" checked={reg.allPicked} aria-label={reg.allPicked ? 'Clear the selection' : `Select all ${rows.length} shown`} onChange={reg.pickAll} /></th>
@@ -205,16 +204,16 @@ function AllAccounts({ budgetId, accounts }: { budgetId: string; accounts: Accou
             </thead>
             <tbody>
               {adding && (
-                <EntryRow layout="all" accountId={template?.accountId ?? openAccount} accounts={accounts} groups={categoryGroups} options={options} actions={actions}
+                <EntryRow layout="all" inert={inert} accountId={template?.accountId ?? openAccount} accounts={accounts} groups={categoryGroups} options={options} actions={actions}
                   template={template ?? undefined} focusField={template ? 'date' : null}
                   onDone={(created) => { reg.setAdding(false); reg.setTemplate(null); if (created) reg.setCur(created.id); }} />
               )}
               {rows.map((t) => editing === t.id ? (
-                <EntryRow key={t.id} layout="all" accountId={t.accountId} accounts={accounts} groups={categoryGroups} options={options} actions={actions} transaction={t}
+                <EntryRow key={t.id} layout="all" inert={inert} accountId={t.accountId} accounts={accounts} groups={categoryGroups} options={options} actions={actions} transaction={t}
                   focusField={reg.editField} startSplit={reg.editSplit} onDone={() => { reg.setEditing(null); reg.setCur(t.id); }} onUnlock={() => reg.askUnlock(t)} />
               ) : (
                 <RowWithUnlock key={t.id} unlocking={unlocking === t.id} onUnlock={() => void reg.unlockAndEdit(t)} onKeep={() => reg.setUnlocking(null)}>
-                  <TransactionRow layout="all" t={t} current={cur === t.id} picked={picked.has(t.id)} accountName={accountName} accountGroup={accountGroup} categories={categories} nameOf={nameOf}
+                  <TransactionRow layout="all" inert={inert} t={t} current={cur === t.id} picked={picked.has(t.id)} accountName={accountName} accountGroup={accountGroup} categories={categories} nameOf={nameOf}
                     onRow={() => reg.select(t.id)} onRowClick={(field) => reg.rowClick(t, field)} onPick={(shift) => reg.pick(t.id, shift)} onTick={() => actions.toggle(t)}
                     onCategory={(value, label) => actions.setCategory(t, value, label)} onEdit={() => reg.edit(t)} onMenu={(e) => reg.rowMenu(t, e)} />
                 </RowWithUnlock>

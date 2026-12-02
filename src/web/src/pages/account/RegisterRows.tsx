@@ -42,8 +42,10 @@ const approvalHint = (t: TransactionBase) => (t.needsCategory ? 'From the bank. 
  * double click is those two clicks. On All accounts (`layout` 'all') an Account cell follows Date and there is no running total,
  * so the row keeps the header's nine columns.
  */
-export function TransactionRow({ t, current, picked, accountName, accountGroup, categories, nameOf, onRow, onRowClick, onPick, onTick, onCategory, onEdit, onMenu, layout = 'account' }: {
-  t: TransactionBase & { runningBalanceCents?: number; accountName?: string }; layout?: RegisterLayout; current: boolean; picked: boolean; accountName: (id: string) => string | undefined; accountGroup: (id: string) => Account['group'] | undefined;
+export function TransactionRow({ t, current, picked, accountName, accountGroup, categories, nameOf, onRow, onRowClick, onPick, onTick, onCategory, onEdit, onMenu, layout = 'account', inert = false }: {
+  t: TransactionBase & { runningBalanceCents?: number; accountName?: string }; layout?: RegisterLayout;
+  /** Borrowed from the last read while a new one loads: its tick, box and category pick do nothing (`aria-disabled`). */
+  inert?: boolean; current: boolean; picked: boolean; accountName: (id: string) => string | undefined; accountGroup: (id: string) => Account['group'] | undefined;
   categories: CategoryOption[]; nameOf: CategoryNameOf; onRow: () => void; onRowClick: (field: EntryFocus | null) => void; onPick: (shift: boolean) => void; onTick: () => void; onCategory: (value: string, label: string) => void;
   onEdit: () => void; onMenu: (e: MouseEvent) => void;
 }) {
@@ -62,7 +64,8 @@ export function TransactionRow({ t, current, picked, accountName, accountGroup, 
       <tr className={[t.needsApproval && 'fresh', picked && 'picked', current && 'cur'].filter(Boolean).join(' ')} onClick={click} onContextMenu={onMenu}>
         <td>
           <input type="checkbox" checked={picked} aria-label={`Select ${payee}, ${formatMoney(t.amountCents)}`}
-            onClick={(e: MouseEvent<HTMLInputElement>) => { e.stopPropagation(); onRow(); onPick(e.shiftKey); }} onChange={() => undefined} />
+            aria-disabled={inert || undefined}
+            onClick={(e: MouseEvent<HTMLInputElement>) => { e.stopPropagation(); if (inert) { e.preventDefault(); return; } onRow(); onPick(e.shiftKey); }} onChange={() => undefined} />
         </td>
         <td>{numericDate(t.date)}</td>
         {all && <td title={titled(account)}>{account}</td>}
@@ -75,8 +78,8 @@ export function TransactionRow({ t, current, picked, accountName, accountGroup, 
         </td>
         <td title={titled(category)}>
           {t.needsCategory ? (
-            <select className="catpick" aria-label={`Category for ${payee}`} value="" onClick={(e) => e.stopPropagation()}
-              onChange={(e) => { const o = categories.find((c) => c.value === e.target.value); if (o) onCategory(o.value, o.label); }}>
+            <select className="catpick" aria-label={`Category for ${payee}`} value="" onClick={(e) => e.stopPropagation()} aria-disabled={inert || undefined}
+              onChange={(e) => { if (inert) return; const o = categories.find((c) => c.value === e.target.value); if (o) onCategory(o.value, o.label); }}>
               <option value="">Choose a category</option>
               {categories.map((c) => <option key={c.value} value={c.value}>{c.label}</option>)}
             </select>
@@ -87,7 +90,7 @@ export function TransactionRow({ t, current, picked, accountName, accountGroup, 
         {!all && moneyCell(formatMoney(t.runningBalanceCents ?? 0), 'num hide-s')}
         <td>
           <button type="button" className={'st ' + stClass} title={hint ? `${state}. ${hint}` : state} aria-label={`${state}. ${payee}`}
-            aria-describedby={hint ? hintId : undefined} onClick={(e) => { e.stopPropagation(); onRow(); onTick(); }}>
+            aria-describedby={hint ? hintId : undefined} aria-disabled={inert || undefined} onClick={(e) => { e.stopPropagation(); onRow(); if (!inert) onTick(); }}>
             {t.state === 'reconciled' ? <PadlockIcon /> : '✓'}
           </button>
           {hint && <span id={hintId} hidden>{hint}</span>}

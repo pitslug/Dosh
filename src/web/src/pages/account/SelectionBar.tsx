@@ -11,8 +11,10 @@ import type { useRegisterActions } from './useRegisterActions';
 type Mode = 'idle' | 'category';
 
 /** Actions for the selected transactions, whatever their state (brief 5.2). Delete asks in the bar above the list (`DeleteBar`). */
-export function SelectionBar<T extends TransactionBase>({ picked, onClear, onDelete, actions, categories }: {
+export function SelectionBar<T extends TransactionBase>({ picked, onClear, onDelete, actions, categories, inert = false }: {
   picked: T[]; onClear: () => void; onDelete: (list: T[]) => void; actions: ReturnType<typeof useRegisterActions>; categories: CategoryOption[];
+  /** The rows on screen are borrowed while a new read loads: its actions do nothing until they land (`aria-disabled`). */
+  inert?: boolean;
 }) {
   const [mode, setMode] = useState<Mode>('idle');
   const [categoryId, setCategoryId] = useState('');
@@ -26,10 +28,10 @@ export function SelectionBar<T extends TransactionBase>({ picked, onClear, onDel
       <b>{picked.length} selected</b><span>adds up to {formatMoney(net)}</span>
       {mode === 'idle' && (
         <>
-          <button type="button" className="btn ghost" onClick={() => void actions.bulk(ids, 'clear')}>Mark cleared</button>
-          <button type="button" className="btn ghost" onClick={() => void actions.bulk(ids, 'unclear')}>Mark not cleared</button>
+          <button type="button" className="btn ghost" aria-disabled={inert || undefined} onClick={() => { if (!inert) void actions.bulk(ids, 'clear'); }}>Mark cleared</button>
+          <button type="button" className="btn ghost" aria-disabled={inert || undefined} onClick={() => { if (!inert) void actions.bulk(ids, 'unclear'); }}>Mark not cleared</button>
           <button type="button" className="btn ghost" onClick={() => setMode('category')}>Change category</button>
-          <button type="button" className="btn ghost" onClick={() => onDelete(picked)}>Delete</button>
+          <button type="button" className="btn ghost" aria-disabled={inert || undefined} onClick={() => { if (!inert) onDelete(picked); }}>Delete</button>
           <button type="button" className="btn ghost" onClick={onClear}>Clear selection</button>
         </>
       )}
@@ -41,7 +43,7 @@ export function SelectionBar<T extends TransactionBase>({ picked, onClear, onDel
             {categories.filter((c) => !c.unallocated).map((c) => <option key={c.value} value={c.value}>{c.label}</option>)}
           </select>
           <button type="button" className="btn" disabled={!categoryId}
-            onClick={() => void actions.bulk(ids, 'setCategory', categoryId).then(done)}>Apply</button>
+            aria-disabled={inert || undefined} onClick={() => { if (!inert) void actions.bulk(ids, 'setCategory', categoryId).then(done); }}>Apply</button>
           <button type="button" className="btn ghost" onClick={() => setMode('idle')}>Cancel</button>
         </>
       )}
@@ -55,9 +57,9 @@ export function SelectionBar<T extends TransactionBase>({ picked, onClear, onDel
  * rows included, since only their category changes; the server leaves alone what takes none), Approve, Mark cleared, Mark
  * not cleared and Delete, and a note of how many are reconciled. Income is not offered: bulk setCategory takes a category.
  */
-export const ManySelectionBar = forwardRef(function ManySelectionBar<T extends TransactionBase>({ picked, onClear, onDelete, actions, groups, options }: {
+export const ManySelectionBar = forwardRef(function ManySelectionBar<T extends TransactionBase>({ picked, onClear, onDelete, actions, groups, options, inert = false }: {
   picked: T[]; onClear: () => void; onDelete: (list: T[]) => void; actions: ReturnType<typeof useRegisterActions>;
-  groups: CategoryGroup[]; options: EntryOption[];
+  groups: CategoryGroup[]; options: EntryOption[]; inert?: boolean;
 }, ref: ForwardedRef<HTMLInputElement>) {
   const [text, setText] = useState('');
   if (!picked.length) return null;
@@ -67,6 +69,7 @@ export const ManySelectionBar = forwardRef(function ManySelectionBar<T extends T
   const leave = rec ? `Leaves the ${rec} reconciled alone` : undefined;
   const categories = lineOptions(options);
   async function choose(label: string) {
+    if (inert) return;
     setText(label);
     const o = findOption(categories, label);
     if (o?.choice.kind !== 'category') return;
@@ -82,17 +85,17 @@ export const ManySelectionBar = forwardRef(function ManySelectionBar<T extends T
         <EntryCombo ref={ref} placeholder="Change category to…" aria-label="Change the category of the selected transactions" listLabel="Categories" minWidth={300}
           value={text} onType={setText} onChoose={(label) => void choose(label)} sections={(q) => categorySections({ groups, options: categories, q, line: true })} />
       </span>
-      <button type="button" className="btn ghost" aria-disabled={waiting ? undefined : true} title={waiting ? undefined : 'Nothing selected needs approving'}
-        onClick={() => (waiting ? actions.approve(picked) : actions.toast('Nothing selected needs approving'))}>Approve</button>
-      <button type="button" className="btn ghost" title={leave} onClick={() => void actions.bulk(picked.map((t) => t.id), 'clear')}>Mark cleared</button>
-      <button type="button" className="btn ghost" title={leave} onClick={() => void actions.bulk(picked.map((t) => t.id), 'unclear')}>Mark not cleared</button>
-      <button type="button" className="btn ghost" title={leave} onClick={() => onDelete(picked)}>Delete</button>
+      <button type="button" className="btn ghost" aria-disabled={waiting && !inert ? undefined : true} title={waiting ? undefined : 'Nothing selected needs approving'}
+        onClick={() => { if (inert) return; if (waiting) actions.approve(picked); else actions.toast('Nothing selected needs approving'); }}>Approve</button>
+      <button type="button" className="btn ghost" title={leave} aria-disabled={inert || undefined} onClick={() => { if (!inert) void actions.bulk(picked.map((t) => t.id), 'clear'); }}>Mark cleared</button>
+      <button type="button" className="btn ghost" title={leave} aria-disabled={inert || undefined} onClick={() => { if (!inert) void actions.bulk(picked.map((t) => t.id), 'unclear'); }}>Mark not cleared</button>
+      <button type="button" className="btn ghost" title={leave} aria-disabled={inert || undefined} onClick={() => { if (!inert) onDelete(picked); }}>Delete</button>
       {rec > 0 && <span className="recnote" title="A reconciled row's category can change; nothing else on it does"><PadlockIcon /><span>{rec} reconciled: category only</span></span>}
     </div>
   );
 }) as <T extends TransactionBase>(props: {
   picked: T[]; onClear: () => void; onDelete: (list: T[]) => void; actions: ReturnType<typeof useRegisterActions>;
-  groups: CategoryGroup[]; options: EntryOption[]; ref?: Ref<HTMLInputElement>;
+  groups: CategoryGroup[]; options: EntryOption[]; inert?: boolean; ref?: Ref<HTMLInputElement>;
 }) => ReactElement | null;
 
 /**

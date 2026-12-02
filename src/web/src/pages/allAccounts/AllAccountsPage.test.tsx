@@ -22,6 +22,8 @@ const { ApiError } = await import('../../api');
 interface Call { method: string; args: unknown[] }
 let calls: Call[] = [];
 const RECORDED = new Set(['listAllTransactions', 'createTransaction', 'updateTransaction', 'bulkTransactions']);
+/** While set, every write waits for it before it reaches the server: the write is sent, but not yet made. */
+let writeHold: Promise<void> | null = null;
 let answer: (q: AllAccountsQuery, real: (q: AllAccountsQuery) => Promise<AllAccountsList>) => Promise<AllAccountsList> = (q, real) => real(q);
 
 function recording(api: Api): Api {
@@ -38,6 +40,8 @@ function recording(api: Api): Api {
             return (...args: unknown[]) => {
               calls.push({ method: k, args });
               if (k === 'listAllTransactions') return answer(args[0] as AllAccountsQuery, (q) => (fn as (q: AllAccountsQuery) => Promise<AllAccountsList>).call(t, q));
+              const hold = writeHold;
+              if (hold) return hold.then(() => (fn as (...a: unknown[]) => unknown).apply(t, args));
               return (fn as (...a: unknown[]) => unknown).apply(t, args);
             };
           },
@@ -64,7 +68,7 @@ function open(search = '') {
 
 let unrecorded: Api;
 beforeEach(() => {
-  sessionStorage.clear(); calls = []; answer = (q, real) => real(q);
+  sessionStorage.clear(); calls = []; answer = (q, real) => real(q); writeHold = null;
   unrecorded = createFixtureApi({ signedIn: true }); server.api = recording(unrecorded);
 });
 afterEach(() => { cleanup(); localStorage.clear(); });
@@ -236,7 +240,22 @@ describe('All accounts', () => {
     Object.defineProperty(scroll, 'clientHeight', { configurable: true, value: 400 });
   }
   /** Scrolls near the end of the list. */
-  const nearEnd = (scroll: HTMLElement) => { scroll.scrollTop = 500; fireEvent.scroll(scroll); };
+  const nearEnd = (scroll: HTMLElement) => { scroll.scrollTop = 500; fireEvent.scroll(scroll); scroll.scrollTop = 0; };
+  /** Scrolls to the end and stays there. */
+  const atEnd = (scroll: HTMLElement) => { scroll.scrollTop = 600; fireEvent.scroll(scroll); };
+  /** A promise and the function that settles it. */
+  const gate = () => { let open = () => {}; const p = new Promise<void>((r) => { open = r; }); return { p, open }; };
+  /** A read held after it has taken the server's answer: it lands later, with what the server held when it was asked. */
+  const heldAnswer = (when: (q: AllAccountsQuery) => boolean, g: { p: Promise<void> }, base = scaled) => {
+    let armed = true;
+    return async (q: AllAccountsQuery, real: (q: AllAccountsQuery) => Promise<AllAccountsList>) => {
+      if (!armed || !when(q)) return base(q, real);
+      armed = false;
+      const early = await base(q, real);
+      await g.p;
+      return early;
+    };
+  };
   /** Settled: the list is not being read and nothing is held. */
   const settled = () => waitFor(() => expect(document.querySelector('.reg .scroll')?.getAttribute('aria-busy')).toBeNull());
   // The server pages 1 in 25 of what is asked for, so a short invented budget behaves like a long one: 100 asks for 4.
@@ -258,42 +277,150 @@ describe('All accounts', () => {
     expect(rowsShown().slice(0, 4).map((r) => r.textContent)).toEqual(first);
   });
 
-  it('ends a write made while a bigger read is in flight with the written value on screen', async () => {
-    let release = () => {};
-    const held = new Promise<void>((r) => { release = r; });
-    answer = async (q, real) => { if (q.limit === 200 && held) await held; return scaled(q, real); };
+  it('ends a write made as the list grows with the written value on screen, though the bigger read began before it', async () => {
+    const read = gate(), write = gate();
+    answer = heldAnswer((q) => q.limit === 200, read);
     open();
     await waitFor(() => expect(rowsShown()).toHaveLength(4));
     await settled();
     const scroll = document.querySelector('.reg .scroll') as HTMLElement;
     layoutOf(scroll);
+    fireEvent.click(screen.getByRole('checkbox', { name: /^Select Southern Mobile/ }));
+    writeHold = write.p;
+    choose(screen.getByRole('combobox', { name: 'Change the category of the selected transactions' }), 'Living: Groceries');
+    await waitFor(() => expect(writes('bulkTransactions')).toHaveLength(1));
     const before = lists().length;
     nearEnd(scroll);
     await waitFor(() => expect(lists().slice(before)).toEqual([{ offset: 0, limit: 200 }]));
-    // The rows already shown stay while the bigger read is held; a write is made on one of them.
-    fireEvent.click(screen.getByRole('checkbox', { name: /^Select Southern Mobile/ }));
-    choose(screen.getByRole('combobox', { name: 'Change the category of the selected transactions' }), 'Living: Groceries');
-    await waitFor(() => expect(writes('bulkTransactions')).toHaveLength(1));
-    await act(async () => { release(); });
+    writeHold = null;
+    await act(async () => { write.open(); });
+    await new Promise((r) => setTimeout(r, 150));
+    await act(async () => { read.open(); });
     await settled();
-    await waitFor(() => expect(rowOf(/^Select Southern Mobile/).cells[4]?.textContent).toBe('Living: Groceries'));
-    expect(rowsShown()).toHaveLength(8);
+    await waitFor(() => expect(rowsShown()).toHaveLength(8));
+    expect(rowOf(/^Select Southern Mobile/).cells[4]?.textContent).toBe('Living: Groceries');
   });
 
-  it('never asks again by itself after a read fails', async () => {
-    answer = async (q, real) => { if (q.limit === 200) throw new ApiError(500, 'The server could not answer.'); return scaled(q, real); };
+  it('ends a write made as a filter changes with the written value on screen, though the new read began before it', async () => {
+    const read = gate(), write = gate();
+    answer = heldAnswer((q) => q.accountId === 'everyday', read, (q, real) => real(q));
+    open();
+    await screen.findAllByRole('checkbox', { name: /^Select Southern Mobile/ });
+    await settled();
+    fireEvent.click(screen.getByRole('checkbox', { name: /^Select Southern Mobile/ }));
+    writeHold = write.p;
+    choose(screen.getByRole('combobox', { name: 'Change the category of the selected transactions' }), 'Living: Groceries');
+    await waitFor(() => expect(writes('bulkTransactions')).toHaveLength(1));
+    choose(within(filterBar()).getByRole('combobox', { name: 'Account' }), 'Everyday');
+    await waitFor(() => expect(lastList()).toEqual({ accountId: 'everyday', offset: 0, limit: 100 }));
+    writeHold = null;
+    await act(async () => { write.open(); });
+    await new Promise((r) => setTimeout(r, 150));
+    await act(async () => { read.open(); });
+    await settled();
+    await waitFor(() => expect(rowsShown().every((r) => r.cells[2]?.textContent === 'Everyday')).toBe(true));
+    expect(rowOf(/^Select Southern Mobile/).cells[4]?.textContent).toBe('Living: Groceries');
+  });
+
+  it('opens a row fully editable after Unlock and edit, though a bigger read began before the unlock', async () => {
+    const read = gate(), write = gate();
+    answer = heldAnswer((q) => q.limit === 200, read, (q, real) => real({ ...q, limit: q.limit === 200 ? 40 : 22 }));
+    open();
+    await screen.findAllByRole('checkbox', { name: /^Select Bayside Aquatic Centre/ });
+    await settled();
+    const scroll = document.querySelector('.reg .scroll') as HTMLElement;
+    layoutOf(scroll);
+    const recRow = () => rowsShown().find((r) => r.querySelector('.st.r') && r.textContent?.includes('Bayside Aquatic Centre')) as HTMLTableRowElement;
+    const payee = recRow().cells[3] as HTMLElement;
+    act(() => { fireEvent.click(payee); fireEvent.click(payee); });
+    writeHold = write.p;
+    fireEvent.click(await screen.findByRole('button', { name: 'Unlock and edit' }));
+    await waitFor(() => expect(writes('updateTransaction')).toHaveLength(1));
+    const before = lists().length;
+    nearEnd(scroll);
+    await waitFor(() => expect(lists().slice(before)).toEqual([{ offset: 0, limit: 200 }]));
+    writeHold = null;
+    await act(async () => { write.open(); });
+    await new Promise((r) => setTimeout(r, 150));
+    await act(async () => { read.open(); });
+    expect(await screen.findByRole('combobox', { name: /^Payee, Bayside Aquatic Centre/ })).toBeTruthy();
+    expect(screen.queryByText(/only the category can change/)).toBeNull();
+  });
+
+  it('keeps borrowed rows inert while a new read loads: a click, a key and the bulk bar do nothing until the real rows land', async () => {
+    const read = gate();
+    answer = heldAnswer((q) => q.limit === 200, read);
     open();
     await waitFor(() => expect(rowsShown()).toHaveLength(4));
     await settled();
     const scroll = document.querySelector('.reg .scroll') as HTMLElement;
     layoutOf(scroll);
+    fireEvent.click(screen.getByRole('checkbox', { name: /^Select Evergas/ }));
+    nearEnd(scroll);
+    await waitFor(() => expect(lastList()).toEqual({ offset: 0, limit: 200 }));
+    expect(scroll.getAttribute('aria-busy')).toBe('true');
+    const tick = () => within(rowOf(/^Select Southern Mobile/)).getByRole('button', { name: /^Entered, not at the bank yet/ });
+    fireEvent.click(tick());
+    fireEvent.click(rowOf(/^Select Southern Mobile/).cells[1] as HTMLElement);
+    fireEvent.keyDown(window, { key: 'c' });
+    fireEvent.click(screen.getByRole('button', { name: 'Mark cleared' }));
+    await new Promise((r) => setTimeout(r, 150));
+    expect(writes('updateTransaction')).toHaveLength(0);
+    expect(writes('bulkTransactions')).toHaveLength(0);
+    await act(async () => { read.open(); });
+    await settled();
+    fireEvent.click(tick());
+    await waitFor(() => expect(writes('updateTransaction')).toHaveLength(1));
+  });
+
+  it('keeps the rows on screen when a bigger read fails, says why with Try again, and asks again only when told to', async () => {
+    let fail = true;
+    answer = async (q, real) => { if (q.limit === 200 && fail) throw new ApiError(500, 'The server could not answer.'); return scaled(q, real); };
+    open();
+    await waitFor(() => expect(rowsShown()).toHaveLength(4));
+    await settled();
+    const shown = rowsShown().map((r) => r.textContent);
+    const scroll = document.querySelector('.reg .scroll') as HTMLElement;
+    layoutOf(scroll);
     const before = lists().length;
     nearEnd(scroll);
-    expect(await screen.findByRole('alert')).toBeTruthy();
+    expect((await screen.findByRole('alert')).textContent).toBe('The server could not answer.');
+    expect(rowsShown().map((r) => r.textContent)).toEqual(shown);
     await new Promise((r) => setTimeout(r, 400));
     nearEnd(scroll);
     await new Promise((r) => setTimeout(r, 200));
     expect(lists().slice(before)).toEqual([{ offset: 0, limit: 200 }]);
+    fail = false;
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    await waitFor(() => expect(rowsShown()).toHaveLength(8));
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  it('closes a saved row when the refresh after it fails, and says the list could not be refreshed', async () => {
+    open();
+    await screen.findAllByRole('checkbox', { name: /^Select Pier Fish and Chips/ });
+    await settled();
+    const pier = rowOf(/^Select Pier Fish and Chips/);
+    act(() => { fireEvent.click(pier.cells[4] as HTMLElement); fireEvent.click(pier.cells[4] as HTMLElement); });
+    fireEvent.change(await screen.findByRole('combobox', { name: /^Category, Pier Fish and Chips/ }), { target: { value: 'Living: Groceries' } });
+    answer = async () => { throw new ApiError(500, 'The server could not answer.'); };
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(screen.queryByRole('combobox', { name: /^Category, Pier Fish and Chips/ })).toBeNull());
+    expect((await screen.findByRole('alert')).textContent).toBe('The server could not answer.');
+    expect(screen.getByRole('button', { name: 'Try again' })).toBeTruthy();
+    expect(rowsShown().length).toBeGreaterThan(0);
+  });
+
+  it('judges the position again when a read lands, so a list still at its end keeps growing', async () => {
+    answer = scaled;
+    open();
+    await waitFor(() => expect(rowsShown()).toHaveLength(4));
+    await settled();
+    const scroll = document.querySelector('.reg .scroll') as HTMLElement;
+    layoutOf(scroll);
+    const before = lists().length;
+    atEnd(scroll);
+    await waitFor(() => expect(lists().slice(before).map((q) => q.limit)).toContain(300));
   });
 
   it('stops growing at 5,000 rows and says so', async () => {

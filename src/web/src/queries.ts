@@ -77,10 +77,18 @@ export const useCategoryTransactions = (b: string, id: string) =>
 export const useValuations = (b: string, accountId: string) =>
   useQuery({ queryKey: keys.valuations(b, accountId), queryFn: () => api.forBudget(b).listValuations(accountId) });
 
+/**
+ * Before refreshing register lists after a write: cancels every register read still running for the budget (both
+ * registers' lists), so a read begun before the write can neither be joined by the refresh nor land afterwards as if
+ * current. A cancelled read goes back to its state before it began (`revert`: its data, or none, never an error), and
+ * the refresh that follows reads an active list again from the start.
+ */
+export const cancelRegisterReads = (qc: ReturnType<typeof useQueryClient>, budgetId: string) => qc.cancelQueries({ queryKey: keys.registerAll(budgetId) });
+
 /** After a change to money in a budget: balances, the register, the budget and category spending may all move. */
 export function useInvalidateMoney() {
   const qc = useQueryClient();
-  return (budgetId: string) => Promise.all([
+  return async (budgetId: string) => { await cancelRegisterReads(qc, budgetId); return Promise.all([
     qc.invalidateQueries({ queryKey: keys.accounts(budgetId) }),
     qc.invalidateQueries({ queryKey: keys.registerAll(budgetId) }),
     qc.invalidateQueries({ queryKey: keys.budgetAll(budgetId) }),
@@ -88,18 +96,18 @@ export function useInvalidateMoney() {
     // A transaction may have used, made or stopped using a payee: its count and suggestion change.
     qc.invalidateQueries({ queryKey: keys.payeeList(budgetId) }),
     qc.invalidateQueries({ queryKey: keys.payeesAll(budgetId) }),
-  ]);
+  ]); };
 }
 
 /** After a change to categories, needs, bills or pay in a budget: the tree, the items and every budget figure. */
 export function useInvalidatePlan() {
   const qc = useQueryClient();
-  return (budgetId: string) => Promise.all([
+  return async (budgetId: string) => { await cancelRegisterReads(qc, budgetId); return Promise.all([
     qc.invalidateQueries({ queryKey: keys.categories(budgetId) }),
     qc.invalidateQueries({ queryKey: keys.scheduled(budgetId) }),
     qc.invalidateQueries({ queryKey: keys.budgetAll(budgetId) }),
     qc.invalidateQueries({ queryKey: keys.registerAll(budgetId) }),
-  ]);
+  ]); };
 }
 
 /**
@@ -108,13 +116,13 @@ export function useInvalidatePlan() {
  */
 export function useInvalidatePayees() {
   const qc = useQueryClient();
-  return (budgetId: string) => Promise.all([
+  return async (budgetId: string) => { await cancelRegisterReads(qc, budgetId); return Promise.all([
     qc.invalidateQueries({ queryKey: keys.payeeList(budgetId) }),
     qc.invalidateQueries({ queryKey: keys.payeesAll(budgetId) }),
     qc.invalidateQueries({ queryKey: keys.registerAll(budgetId) }),
     qc.invalidateQueries({ queryKey: keys.categoryTransactionsAll(budgetId) }),
     qc.invalidateQueries({ queryKey: keys.budgetAll(budgetId) }),
-  ]);
+  ]); };
 }
 
 /**

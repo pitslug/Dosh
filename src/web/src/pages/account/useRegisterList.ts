@@ -19,8 +19,14 @@ const isCategoryBox = (field: EntryFocus | null) => field === 'category' || (typ
  * All accounts): it is asked about any key the list leaves alone, whatever Shift or an open row, with `rowKey` saying
  * whether a row key may act now (no Shift, no row open), and returns true when it handled the key. `onEscape` clears what the page adds to Escape (its search).
  */
-export function useRegisterList<T extends TransactionBase>({ rows, actions, undoPage, scrollRef, searchRef, pageKey, onEscape, onUndone }: {
-  rows: T[]; actions: ReturnType<typeof useRegisterActions>; undoPage: UndoPage;
+export function useRegisterList<T extends TransactionBase>({ rows, inert = false, actions, undoPage, scrollRef, searchRef, pageKey, onEscape, onUndone }: {
+  rows: T[];
+  /**
+   * The rows are borrowed from the last read while a new one loads (placeholder data): nothing may act on them (no tick,
+   * edit, unlock, menu, delete, duplicate or row key) until the real rows land. Selecting a current row still moves.
+   */
+  inert?: boolean;
+  actions: ReturnType<typeof useRegisterActions>; undoPage: UndoPage;
   scrollRef: RefObject<HTMLDivElement>; searchRef: RefObject<HTMLInputElement>;
   pageKey?: (e: KeyboardEvent, current: T | undefined, targets: () => T[], rowKey: boolean) => boolean;
   onEscape?: () => void; onUndone?: () => void;
@@ -43,6 +49,8 @@ export function useRegisterList<T extends TransactionBase>({ rows, actions, undo
   // The row Duplicate copies into the add row, while it is open.
   const [template, setTemplate] = useState<T | null>(null);
 
+  const inertRef = useRef(inert);
+  inertRef.current = inert;
   const order = rows.map((t) => t.id);
   // Only rows the user can see are acted on: a selection never reaches rows hidden by the search or filter.
   const pickedRows = rows.filter((t) => picked.has(t.id));
@@ -50,6 +58,7 @@ export function useRegisterList<T extends TransactionBase>({ rows, actions, undo
   const byId = (id: string | null): T | undefined => (id ? rows.find((t) => t.id === id) : undefined);
 
   function pick(id: string, shift: boolean) {
+    if (inertRef.current) return;
     setPicked((prev) => {
       const next = new Set(prev);
       if (shift && lastPick) rangeBetween(rows.map((t) => t.id), lastPick, id).forEach((x) => next.add(x));
@@ -69,6 +78,7 @@ export function useRegisterList<T extends TransactionBase>({ rows, actions, undo
    * other cell, and any reconciled row whose category cannot change, it asks to unlock first.
    */
   function edit(t: T, field: EntryFocus | null = null, split = false) {
+    if (inertRef.current) return;
     setAdding(false);
     setEditField(field);
     setEditSplit(split);
@@ -98,6 +108,7 @@ export function useRegisterList<T extends TransactionBase>({ rows, actions, undo
   const targetsFor = (t: T): T[] => (picked.has(t.id) ? pickedRows : [t]);
   /** Delete asks first, in the bar above the list; reconciled rows are left alone. */
   function askDelete(list: T[]) {
+    if (inertRef.current) return;
     const open = list.filter((t) => t.state !== 'reconciled');
     if (!open.length) return actions.toast('Reconciled. Unlock it first to delete it.');
     setDeleting({ list: open, skipped: list.length - open.length });
@@ -112,7 +123,7 @@ export function useRegisterList<T extends TransactionBase>({ rows, actions, undo
     setBackToRow((n) => n + 1);
   }
   async function confirmDelete() {
-    if (!deleting) return;
+    if (!deleting || inertRef.current) return;
     const { list } = deleting;
     setDeleting(null);
     setBackToRow((n) => n + 1);
@@ -131,6 +142,7 @@ export function useRegisterList<T extends TransactionBase>({ rows, actions, undo
   }
   /** C on the rows `targetsFor` gives: one row's tick, or several marked cleared (not cleared when none is left to clear). */
   function toggleRows(list: T[]) {
+    if (inertRef.current) return;
     const one = list.length === 1 ? list[0] : undefined;
     if (one) return actions.toggle(one);
     if (!list.length) return;
@@ -139,7 +151,7 @@ export function useRegisterList<T extends TransactionBase>({ rows, actions, undo
   }
   /** Duplicate opens an unsaved copy of the row in the add row, on its Date with the calendar open. */
   function duplicate(t: T) {
-    if (adding || editing) return;
+    if (adding || editing || inertRef.current) return;
     setUnlocking(null);
     setTemplate(t);
     setAdding(true);
@@ -147,13 +159,14 @@ export function useRegisterList<T extends TransactionBase>({ rows, actions, undo
   function startAdding() { setEditing(null); setTemplate(null); setAdding(true); }
   /** Opens the row menu for a row at a point; a row that is not one of several ticked becomes the current row. */
   function openMenu(t: T, x: number, y: number) {
+    if (inertRef.current) return;
     const list = targetsFor(t);
     if (list.length === 1) select(t.id);
     setMenu({ list, x, y, back: document.activeElement instanceof HTMLElement ? document.activeElement : null });
   }
   function rowMenu(t: T, e: ReactMouseEvent) {
     // No menu while a row is being edited or Delete is asking: the browser's own menu.
-    if (adding || editing || deleting) return;
+    if (adding || editing || deleting || inertRef.current) return;
     e.preventDefault();
     openMenu(t, e.clientX, e.clientY);
   }
@@ -162,7 +175,7 @@ export function useRegisterList<T extends TransactionBase>({ rows, actions, undo
     const list = menu?.list ?? [];
     setMenu(null);
     const one = list[0];
-    if (!one) return;
+    if (!one || inertRef.current) return;
     if (go === 'edit') edit(one, categoryOnly(one) ? 'category' : null);
     else if (go === 'category') onCategory?.(list);
     else if (go === 'split') edit(one, null, true);
@@ -180,6 +193,7 @@ export function useRegisterList<T extends TransactionBase>({ rows, actions, undo
   }
 
   async function unlockAndEdit(t: T) {
+    if (inertRef.current) return;
     const r = await actions.run(() => actions.api.updateTransaction(t.id, { unlock: true }), () => 'Unlocked. It is cleared again.', undefined,
       actions.stepNamed(() => UNDO_TEXT.unlocked(actions.about(t))));
     setUnlocking(null);
@@ -248,14 +262,14 @@ export function useRegisterList<T extends TransactionBase>({ rows, actions, undo
       if (e.key === 'ArrowDown') setCur(s.order[Math.min(s.order.length - 1, at + 1)] ?? null);
       else if (e.key === 'ArrowUp') setCur(s.order[Math.max(0, at - 1)] ?? null);
       else if (e.key === ' ') { const t = s.byId(s.cur); if (t) s.pick(t.id, e.shiftKey); }
-      else if (k === 'a' && rowKey) { if (e.repeat) return; actions.approve(targets()); }
+      else if (k === 'a' && rowKey) { if (e.repeat || inertRef.current) return; actions.approve(targets()); }
       else if (k === 'c' && rowKey) { if (e.repeat) return; s.toggleRows(targets()); }
       else if (k === 'd' && rowKey) { const t = s.byId(s.cur); if (t && !e.repeat) s.duplicate(t); else return; }
       else if (e.key === 'Delete' && rowKey) { const list = targets(); if (list.length && !e.repeat) s.askDelete(list); else return; }
       else if (k === 'e' || e.key === 'Enter') { const t = s.byId(s.cur); if (t) s.edit(t); else return; }
       else if (k === 'n') { setEditing(null); setTemplate(null); setAdding(true); }
       else if (e.key === '/') searchRef.current?.focus();
-      else if (!s.pageKey?.(e, s.byId(s.cur), targets, rowKey)) return;
+      else if (!s.pageKey?.(e, s.byId(s.cur), targets, rowKey && !inertRef.current)) return;
       e.preventDefault();
     }
     window.addEventListener('keydown', onKey);
