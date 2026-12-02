@@ -102,7 +102,7 @@ function headline() {
 function modebar() {
   if (state.mode === 'now') {
     const extra = state.scale === 'year' ? 'The whole year at each item’s real cadence.'
-      : `December has ${WEEKS_IN_MONTH} Fridays, so weekly categories need ${WEEKS_IN_MONTH} weeks of money. ${WEEKS_TO_PAY} weeks until Alex is paid.`;
+      : `December has ${WEEKS_IN_MONTH} Fridays, so weekly and fortnightly categories need ${WEEKS_IN_MONTH} weeks of money. ${WEEKS_TO_PAY} weeks until Alex is paid.`;
     return `<p class="modebar"><b>Now: actual figures.</b> ${PERIOD_LABEL[state.scale]}. ${extra}</p>`;
   }
   const inc = planIncome(state.scale), cost = planCosts(state.scale);

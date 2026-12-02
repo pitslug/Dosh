@@ -1,4 +1,7 @@
 using System.Net;
+using Budgeting.Api.Import;
+using Microsoft.EntityFrameworkCore;
+using NeedRow = Budgeting.Api.Categories.Need;
 
 namespace Budgeting.Api.Tests.Budget;
 
@@ -72,5 +75,94 @@ public class FortnightlyNeedTests
         var rent = await app.Category("Rent");
         var detail = await TestApi.Problem(await app.Api.Put($"/api/categories/{rent}/need", new { amountCents = 100 }), HttpStatusCode.BadRequest);
         Assert.Equal("kind is required: weekly, fortnightly or monthly.", detail);
+    }
+
+    [Fact]
+    public async Task An_odd_cent_fortnightly_amount_in_a_five_week_month_rounds_the_half_cent_up()
+    {
+        // 400.01 a fortnight x 5 Fridays in January 2027 / 2 = 1,000.025, so 1,000.03; 0.01 a fortnight is 0.03.
+        using var app = new FixedDateApp("2026-12-02");
+        await app.Api.Ok(app.Api.Put("/api/settings", new { weekCountWeekday = "friday" }));
+        var rent = await app.Category("Rent");
+        var tiny = await app.Category("Tiny");
+        await app.SetNeed(rent, "fortnightly", 40001);
+        await app.SetNeed(tiny, "fortnightly", 1);
+
+        var january = await app.Month("2027-01");
+        Assert.Equal(100003, january.Figures(rent).Cents("monthNeededCents"));
+        Assert.Equal(3, january.Figures(tiny).Cents("monthNeededCents"));
+        Assert.Equal(2, (await app.Month("2026-12")).Figures(tiny).Cents("monthNeededCents"));
+    }
+
+    [Fact]
+    public async Task Runway_and_funded_ahead_count_half_a_fortnightly_amount_each_week()
+    {
+        // Monday 30 November 2026, Friday weeks. 200.00 a fortnight falls due as 100.00 a week (December 400.00 over four
+        // Fridays, January 500.00 over five); 250.00 set aside covers two whole weeks.
+        using var app = new FixedDateApp("2026-11-30");
+        await app.Api.Ok(app.Api.Put("/api/settings", new { weekCountWeekday = "friday" }));
+        await app.Api.CreateAccount("Everyday", openingCents: 25000, asAt: "2026-11-01");
+        var rent = await app.Category("Rent");
+        await app.SetNeed(rent, "fortnightly", 20000);
+        await app.Allocate("2026-11", rent, 25000);
+
+        var runway = await app.Api.Get("/api/budget/2026-11/runway?scale=week");
+        var cells = runway.GetProperty("rows").EnumerateArray().Single(r => r.GetProperty("categoryId").GetGuid() == rent)
+            .GetProperty("cells").EnumerateArray().ToList();
+        Assert.Equal([10000L, 10000, 10000, 10000, 10000, 10000, 10000, 10000], cells.Select(c => c.Cents("neededCents")));
+        Assert.Equal([true, true, false, false, false, false, false, false], cells.Select(c => c.GetProperty("funded").GetBoolean()));
+
+        var month = await app.Month("2026-11");
+        Assert.Equal(2, month.Figures(rent).GetProperty("fundedWeeks").GetInt32());
+        Assert.Equal(2, month.GetProperty("fundedAhead").GetProperty("weeks").GetInt32());
+    }
+
+    [Fact]
+    public async Task An_integer_kind_outside_the_kinds_is_refused_and_nothing_is_stored()
+    {
+        using var app = new FixedDateApp("2026-11-30");
+        var rent = await app.Category("Rent");
+        foreach (var kind in new[] { 7, -1, 99 })
+        {
+            var detail = await TestApi.Problem(await app.Api.Put($"/api/categories/{rent}/need", new { kind, amountCents = 100 }), HttpStatusCode.BadRequest);
+            Assert.Equal("kind must be weekly, fortnightly or monthly.", detail);
+        }
+        await app.WithDbAsync(async db => Assert.Empty(await db.Set<NeedRow>().IgnoreQueryFilters().Where(n => n.CategoryId == rent).ToListAsync()));
+        Assert.Equal(0, (await app.Month("2026-12")).Figures(rent).Cents("monthNeededCents"));
+    }
+
+    [Fact]
+    public async Task An_integer_that_names_a_kind_is_read_as_that_kind_and_bill_keeps_its_own_words()
+    {
+        // The JSON converter reads enum numbers everywhere; a number naming an allowed kind is accepted as that kind.
+        using var app = new FixedDateApp("2026-11-30");
+        await app.Api.Ok(app.Api.Put("/api/settings", new { weekCountWeekday = "friday" }));
+        var rent = await app.Category("Rent");
+        await app.Api.Ok(app.Api.Put($"/api/categories/{rent}/need", new { kind = 3, amountCents = 40000 }));
+        var december = await app.Month("2026-12");
+        Assert.Equal("fortnightly", december.CategoryIn(rent).GetProperty("need").Str("kind"));
+        Assert.Equal(80000, december.Figures(rent).Cents("monthNeededCents"));
+
+        var detail = await TestApi.Problem(await app.Api.Put($"/api/categories/{rent}/need", new { kind = 2, amountCents = 100 }), HttpStatusCode.BadRequest);
+        Assert.Equal("A need by a date is set up under scheduled items, not here.", detail);
+    }
+
+    [Theory]
+    [InlineData("weekly")]
+    [InlineData("fortnightly")]
+    [InlineData("monthly")]
+    public async Task A_need_amount_beyond_the_largest_the_app_holds_is_refused_and_the_largest_reads_at_every_scale(string kind)
+    {
+        using var app = new FixedDateApp("2026-11-30");
+        var rent = await app.Category("Rent");
+        var detail = await TestApi.Problem(await app.Api.Put($"/api/categories/{rent}/need", new { kind, amountCents = ImportPlanner.MaxCents + 1 }), HttpStatusCode.BadRequest);
+        Assert.Equal("amountCents is beyond the largest amount the app can hold.", detail);
+        await app.WithDbAsync(async db => Assert.Empty(await db.Set<NeedRow>().IgnoreQueryFilters().Where(n => n.CategoryId == rent).ToListAsync()));
+
+        // The largest amount is kept and every scale still reads: the engine's checked sums do not overflow.
+        await app.SetNeed(rent, kind, ImportPlanner.MaxCents);
+        foreach (var query in new[] { "?scale=week", "?scale=fortnight", "?scale=month", "?scale=year", "?scale=year&mode=plan" })
+            Assert.True((await app.Month("2027-01", query)).Figures(rent).Cents("planCents") > 0);
+        await app.Api.Get("/api/budget/2026-11/runway?scale=year");
     }
 }
