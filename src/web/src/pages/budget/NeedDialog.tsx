@@ -82,7 +82,7 @@ function NeedForm({ budgetId, category: c, bill, onClose }: { budgetId: string; 
   const [mode, setMode] = useState<NeedMode>(c.need?.mode ?? 'topUp');
   const [priority, setPriority] = useState<Priority>(c.priority);
   // The stored need by a date as this window's own writes last confirmed it: gone once its save removed it, the server's
-  // answer once its save wrote it. What the form says about stored state reads this, never the opening's ill.
+  // answer once its save wrote it. What the form says about stored state reads this, never the opening's `bill`.
   const [held, setHeld] = useState(bill);
   const [name, setName] = useState(bill?.name ?? c.name);
   const [active, setActive] = useState(bill?.isActive ?? true);
