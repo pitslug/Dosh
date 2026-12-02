@@ -193,3 +193,10 @@ Open items found during the build that were not fixed in the slice that found th
 - **Show what Unallocated is made of** (idea, owner's own confusion on 3 December 2026): a deposit that fills a negative Unallocated looks as if it never arrived, because nothing shows the figure from before. A line or hover under the headline, from the server: cash held, less allocated to date, less allocated in later months, less overspending. Not wanted (owner, 3 December 2026); kept here only as a record.
 - **The fixture-leak check relies on a hand-kept list of words** (`MARKERS`), so invented category names reached production builds from 30 November 2026 until the seed became a function. Make the check independent of the list: for example fail the build if the fixtures module, or any chunk only it imports, is in the production graph at all.
 
+## Left after the budget table became month only (owner, 3 December 2026)
+
+- **The Week, Fortnight and Year views of the budget table are removed from the screen.** Three definitions of the Week column in three days showed the table should not re-derive monthly figures per period. The server still reads those scales and `POST /budget/{month}/fund-period` still takes week and fortnight; nothing on screen uses them. Remove them from the API, or revive them for the idea below.
+- **Branch `period-needed`** (commits 3177dd0, 7be4fc3: the Week and Fortnight Needed column as what the period needs) is reviewed clear and NOT merged. Delete it unless those views come back.
+- **Fund by pay period** (idea, owner): someone paid weekly or fortnightly wants "how much do I put in from this pay". Not a table view and not a separate cadence setting: tie one funding button to the pays already set up in Income ("Fund until next pay"), which have real dates, so "which fortnight" is known. A 4-weekly cadence would need an anchor date of its own. Not built.
+- **A loan that repays weekly or fortnightly** still has a dated Need on a weeks schedule; its Month figure counts the real dates, which is right for a month-only table.
+
