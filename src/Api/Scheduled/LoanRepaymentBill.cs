@@ -1,4 +1,5 @@
 using Budgeting.Api.Accounts;
+using Budgeting.Api.Categories;
 using Budgeting.Api.Data;
 using Budgeting.Engine.Scheduling;
 using Microsoft.EntityFrameworkCore;
@@ -37,14 +38,17 @@ public static class LoanRepaymentBill
     public static async Task SyncAsync(AppDbContext db, Account account, Terms? before, LoanTerms now, DateOnly today)
     {
         if (account.PaymentCategoryId is not Guid categoryId) return;
+        // The owner gave the category a weekly, fortnightly or monthly need: it wins over any need by a date left beside it
+        // (OneNeed.ShownByCategory), so nothing is created or followed.
+        if (await db.Set<Budgeting.Api.Categories.Need>().AnyAsync(n => n.CategoryId == categoryId)) return;
         var bill = await FindAsync(db, categoryId);
         var stale = before is { } was && was.NextDue == now.NextDue && bill is not { IsActive: true };
         if (bill is null)
         {
-            if (await db.Set<Budgeting.Api.Categories.Need>().AnyAsync(n => n.CategoryId == categoryId)) return;
             bill = new ScheduledItem
             {
                 Kind = ScheduledKind.Bill,
+                // Stored only because the column needs a value: a need by a date is named after its category when read.
                 Name = account.Name,
                 CategoryId = categoryId,
                 AmountCents = now.RepaymentCents,
@@ -59,7 +63,7 @@ public static class LoanRepaymentBill
         // The same frequency and date as before is never a schedule change, whatever the owner did to the bill since.
         var sameSchedule = now.Frequency == old.Frequency && (now.NextDue == old.NextDue || ScheduledRules.IsOccurrence(bill, now.NextDue));
         var scheduleFollows = !sameSchedule && IsPlainScheduleOf(bill, old.Frequency);
-        if (bill.AmountCents == old.RepaymentCents && (scheduleFollows || now.Frequency == old.Frequency))
+        if (AmountFollows(bill, old.RepaymentCents) && (scheduleFollows || now.Frequency == old.Frequency))
             bill.AmountCents = now.RepaymentCents;
         if (!scheduleFollows) return;
         ApplySchedule(bill, now, stale, today);
@@ -85,9 +89,11 @@ public static class LoanRepaymentBill
         bill.StartDate = ScheduleMapping.ToEngine(bill).Occurrences(today, DateBounds.Max).Cast<DateOnly?>().FirstOrDefault() ?? bill.StartDate;
     }
 
-    /// <summary>The loan's bill, or null if the owner removed it or replaced it with another need.</summary>
-    public static Task<ScheduledItem?> FindAsync(AppDbContext db, Guid categoryId) =>
-        db.Set<ScheduledItem>().FirstOrDefaultAsync(s => s.Kind == ScheduledKind.Bill && s.CategoryId == categoryId);
+    /// <summary>
+    /// The loan's bill, tracked, or null if the owner removed it or replaced it with another need. Should several be stored,
+    /// the one <see cref="OneNeed.Keep"/> chooses is returned and the rest are removed in the unit of work.
+    /// </summary>
+    public static Task<ScheduledItem?> FindAsync(AppDbContext db, Guid categoryId) => OneNeed.BillForWriteAsync(db, categoryId);
 
     /// <summary>
     /// The schedule the terms give: weekly, fortnightly, or monthly on the next-due date's day, starting on that
@@ -111,7 +117,10 @@ public static class LoanRepaymentBill
     /// True while the bill still has the plain schedule of the frequency: every one or two weeks, or monthly on
     /// one day, with no offset or weekend rule, and counted so that its own start date is one of its occurrences.
     /// </summary>
-    private static bool IsPlainScheduleOf(ScheduledItem bill, LoanFrequency frequency)
+    /// <summary>True while the bill's amount is still the loan's repayment, so a new repayment carries it along.</summary>
+    internal static bool AmountFollows(ScheduledItem bill, long repaymentCents) => bill.AmountCents == repaymentCents;
+
+    internal static bool IsPlainScheduleOf(ScheduledItem bill, LoanFrequency frequency)
     {
         if (bill.OffsetDays != 0 || bill.WeekendRule != WeekendRule.None || !ScheduledRules.IsOccurrence(bill, bill.StartDate)) return false;
         return frequency == LoanFrequency.Monthly

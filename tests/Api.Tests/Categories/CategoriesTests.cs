@@ -181,7 +181,7 @@ public class CategoriesTests(TestHost host) : IClassFixture<TestHost>
         var category = await _api.NewCategory("Groceries");
 
         var set = await _api.Put($"/api/categories/{category}/need", new { kind = "weekly", amountCents = 25000 });
-        Assert.Equal(HttpStatusCode.NoContent, set.StatusCode);
+        Assert.Equal(HttpStatusCode.OK, set.StatusCode);
         await _api.Put($"/api/categories/{category}/need", new { kind = "monthly", amountCents = 110000 });
         var need = (await Category(category)).GetProperty("need");
         Assert.Equal("monthly", need.Str("kind"));
@@ -191,7 +191,7 @@ public class CategoriesTests(TestHost host) : IClassFixture<TestHost>
         await host.WithDbAsync(db => Task.FromResult(Assert.Single(db.Set<Need>().Where(n => n.CategoryId == category))));
 
         var cleared = await _api.Send(HttpMethod.Put, $"/api/categories/{category}/need", "null");
-        Assert.Equal(HttpStatusCode.NoContent, cleared.StatusCode);
+        Assert.Equal(HttpStatusCode.OK, cleared.StatusCode);
         Assert.Equal(JsonValueKind.Null, (await Category(category)).GetProperty("need").ValueKind);
     }
 

@@ -185,7 +185,7 @@ public class LoanRepaymentBillTests
     }
 
     [Fact]
-    public async Task Renaming_a_loan_renames_its_bill_and_changing_its_kind_removes_the_bill()
+    public async Task Renaming_a_loan_renames_what_its_bill_is_called_and_changing_its_kind_removes_the_bill()
     {
         using var app = new FixedDateApp("2026-11-30");
         var (loan, repayment) = await NewLoan(app, openingCents: 0);
@@ -212,7 +212,7 @@ public class LoanRepaymentBillTests
         {
             kind = "bill", name = "Card", amountCents = 1000, categoryId = cardPayment, startDate = "2026-12-01",
             schedule = new { pattern = "monthlyOnDay", dayOfMonth = 1 },
-        }), HttpStatusCode.BadRequest);
+        }), HttpStatusCode.Conflict);
     }
 
     [Fact]

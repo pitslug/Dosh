@@ -132,7 +132,7 @@ public class ScheduledItemsTests
         await TestApi.Problem(await app.Api.Post("/api/scheduled-items", onNeed), HttpStatusCode.Conflict);
         var secondBill = new { kind = "bill", name = "Second", amountCents = 100, categoryId = billed, startDate = "2026-12-01", schedule = Monthly(1) };
         await TestApi.Problem(await app.Api.Post("/api/scheduled-items", secondBill), HttpStatusCode.Conflict);
-        await TestApi.Problem(await app.Api.Put($"/api/categories/{billed}/need", new { kind = "monthly", amountCents = 100 }), HttpStatusCode.Conflict);
+        // The need window's write replaces a need by a date rather than refusing (CategoryNeedTests); "bill" is not one of its words.
         await TestApi.Problem(await app.Api.Put($"/api/categories/{weekly}/need", new { kind = "bill", amountCents = 100 }), HttpStatusCode.BadRequest);
         // A category with a bill cannot take line items or be deleted.
         var group = (await app.Api.Get("/api/categories")).EnumerateArray()
@@ -154,8 +154,11 @@ public class ScheduledItemsTests
 
         async Task Refused(object body) => await TestApi.Problem(await app.Api.Post("/api/scheduled-items", body), HttpStatusCode.BadRequest);
         await Refused(new { kind = "bill", name = "No category", amountCents = 100, startDate = "2026-12-01", schedule = Monthly(1) });
-        await Refused(new { kind = "bill", name = "Parent", amountCents = 100, categoryId = utilities, startDate = "2026-12-01", schedule = Monthly(1) });
-        await Refused(new { kind = "bill", name = "Payment", amountCents = 100, categoryId = paymentCategory, startDate = "2026-12-01", schedule = Monthly(1) });
+        // A category that cannot take a need is the need window's 409, whichever door is used (docs/SPEC.md 4.9).
+        await TestApi.Problem(await app.Api.Post("/api/scheduled-items",
+            new { kind = "bill", name = "Parent", amountCents = 100, categoryId = utilities, startDate = "2026-12-01", schedule = Monthly(1) }), HttpStatusCode.Conflict);
+        await TestApi.Problem(await app.Api.Post("/api/scheduled-items",
+            new { kind = "bill", name = "Payment", amountCents = 100, categoryId = paymentCategory, startDate = "2026-12-01", schedule = Monthly(1) }), HttpStatusCode.Conflict);
         await Refused(new { kind = "pay", name = "Pay", amountCents = 100, categoryId = plain, startDate = "2026-12-01", schedule = Monthly(1) });
 
         await Refused(new { kind = "pay", name = "Pay", amountCents = -100, startDate = "2026-12-01", schedule = Monthly(1) });

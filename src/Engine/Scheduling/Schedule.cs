@@ -67,6 +67,21 @@ public sealed record Schedule
         return latest;
     }
 
+    /// <summary>
+    /// The pattern's own date of an occurrence, before the offset and the weekend rule moved it (a month-end clamp is part
+    /// of the pattern), or null when the schedule does not fall on the date. Where the weekend rule merged two base dates
+    /// into one occurrence, the earlier. Worked out in 64-bit and cut off at the calendar's ends, so it never throws.
+    /// </summary>
+    public DateOnly? BaseOf(DateOnly occurrence)
+    {
+        long low = Math.Max(DateOnly.MinValue.DayNumber, (long)occurrence.DayNumber - OffsetDays - MaxWeekendShift);
+        long high = Math.Min(DateOnly.MaxValue.DayNumber, (long)occurrence.DayNumber - OffsetDays + MaxWeekendShift);
+        if (low > high) return null;
+        foreach (var baseDate in Pattern.BaseDates(DateOnly.FromDayNumber((int)low), DateOnly.FromDayNumber((int)high)))
+            if (Adjust(baseDate.DayNumber + (long)OffsetDays) == occurrence.DayNumber) return baseDate;
+        return null;
+    }
+
     // The weekend rule can stretch a gap by up to two days; three is the margin SPEC 2.1 states.
     private const long WeekendAllowance = 3;
 

@@ -215,3 +215,13 @@ Open items found during the build that were not fixed in the slice that found th
 - **A split matched through one of its lines is skipped whole**: filtering on a category and changing everything leaves the split's line in the old category (counted in `skippedSplits`).
 - **`category=income` then Change category recategorises every income row** matched (pay included), which is what was asked but easy to do by mistake.
 - **The confirm does not say how many matched rows are reconciled**: the page knows that only for the rows loaded, and the client counts nothing. The server could send it with the list.
+
+## Left after the need aggregate (server side)
+
+- **The need write carries no revision.** An unedited Save from a window opened before another tab changed the schedule is safe (`keep`), but an edited one writes over the other tab's change. `scheduledItemId` only catches a replaced item. A stamp of the stored schedule echoed by the write would close it (no ids in the hash).
+- **"Does not repeat"** (a one-off need by a date) is not built: its saving period is undefined in the engine (with today's rules it asks nothing until the due month, then everything). Its own engine package, with worked examples through `Scenario.Run`; then the window's Repeats gains the choice.
+- **A deliberate `none` on a loan's payment category is undone by the next account save that sends `loan`.** Documented; check the web client does not send `loan` on a plain rename.
+- **A past clamped date echoes**: stored on the 31st, the owner picks 28 February just gone meaning "move it to the 28th": it is an occurrence no later than the read's date, so nothing changes. The answer says so; rare.
+- **Rebuilding on `baseDue` when today is between the base date and the moved date** starts the schedule on a date already past, so the next date is next month's.
+- **The Postgres need races were written blind** (`NeedPostgresTests`): watch their first CI run.
+

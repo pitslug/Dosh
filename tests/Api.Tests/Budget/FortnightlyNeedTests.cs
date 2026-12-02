@@ -79,7 +79,7 @@ public class FortnightlyNeedTests
         using var app = new FixedDateApp("2026-11-30");
         var rent = await app.Category("Rent");
         var detail = await TestApi.Problem(await app.Api.Put($"/api/categories/{rent}/need", new { amountCents = 100 }), HttpStatusCode.BadRequest);
-        Assert.Equal("kind is required: weekly, fortnightly or monthly.", detail);
+        Assert.Equal("Choose what this category needs: nothing, an amount each week, fortnight or month, or an amount by a date.", detail);
     }
 
     [Fact]
@@ -133,17 +133,19 @@ public class FortnightlyNeedTests
         {
             await using var scope = app.Services.CreateAsyncScope();
             scope.ServiceProvider.GetRequiredService<CurrentBudget>().Set(TestHost.DefaultBudgetId);
-            var service = scope.ServiceProvider.GetRequiredService<CategoryService>();
-            var problem = await Assert.ThrowsAsync<ApiProblem>(() => service.SetNeedAsync(rent, input));
-            Assert.Equal(400, problem.Status);
+            var service = scope.ServiceProvider.GetRequiredService<CategoryNeedService>();
+            var problem = await Assert.ThrowsAsync<ApiProblem>(() => service.PutAsync(rent, input));
+            Assert.Equal((400, "need_invalid"), (problem.Status, problem.Code));
             return problem.Message;
         }
 
-        Assert.Equal("kind must be weekly, fortnightly or monthly.", await Refusal(new NeedInput((NeedKind)7, 100, null)));
-        Assert.Equal("kind must be weekly, fortnightly or monthly.", await Refusal(new NeedInput((NeedKind)(-1), 100, NeedMode.TopUp)));
-        Assert.Equal("A need by a date is set up under scheduled items, not here.", await Refusal(new NeedInput(NeedKind.Bill, 100, null)));
-        Assert.Equal("mode must be topUp or setAside.", await Refusal(new NeedInput(NeedKind.Weekly, 100, (NeedMode)7)));
-        Assert.Equal("mode must be topUp or setAside.", await Refusal(new NeedInput(NeedKind.Fortnightly, 100, (NeedMode)(-1))));
+        Assert.Equal("Choose what this category needs: nothing, an amount each week, fortnight or month, or an amount by a date.", await Refusal(new NeedInput((NeedChoice)7, 100, null, null, null)));
+        Assert.Equal("Choose what this category needs: nothing, an amount each week, fortnight or month, or an amount by a date.", await Refusal(new NeedInput((NeedChoice)(-1), 100, NeedMode.TopUp, null, null)));
+        Assert.Equal("Choose whether to top up to the amount or set it aside every time.", await Refusal(new NeedInput(NeedChoice.Weekly, 100, (NeedMode)7, null, null)));
+        Assert.Equal("Choose whether to top up to the amount or set it aside every time.", await Refusal(new NeedInput(NeedChoice.Fortnightly, 100, (NeedMode)(-1), null, null)));
+        Assert.Equal("Choose a priority: critical, important or flexible.", await Refusal(new NeedInput(NeedChoice.Weekly, 100, null, (CategoryPriority)9, null)));
+        Assert.Equal("Choose how often it repeats.",
+            await Refusal(new NeedInput(NeedChoice.ByDate, 100, null, null, new NeedByDateInput(null, null, (NeedRepeat)5, null, null, null))));
 
         await app.WithDbAsync(async db => Assert.Empty(await db.Set<NeedRow>().IgnoreQueryFilters().Where(n => n.CategoryId == rent).ToListAsync()));
         Assert.Equal(0, (await app.Month("2026-12")).Figures(rent).Cents("monthNeededCents"));
@@ -158,7 +160,7 @@ public class FortnightlyNeedTests
         using var app = new FixedDateApp("2026-11-30");
         var rent = await app.Category("Rent");
         var detail = await TestApi.Problem(await app.Api.Put($"/api/categories/{rent}/need", new { kind, amountCents = ImportPlanner.MaxCents + 1 }), HttpStatusCode.BadRequest);
-        Assert.Equal("amountCents is beyond the largest amount the app can hold.", detail);
+        Assert.Equal("The amount is larger than the app can hold.", detail);
         await app.WithDbAsync(async db => Assert.Empty(await db.Set<NeedRow>().IgnoreQueryFilters().Where(n => n.CategoryId == rent).ToListAsync()));
 
         // The largest amount is kept and every scale still reads: the engine's checked sums do not overflow.

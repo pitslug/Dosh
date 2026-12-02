@@ -1,4 +1,5 @@
 using Budgeting.Api.Accounts;
+using Budgeting.Api.Categories;
 using Budgeting.Api.Data;
 using Budgeting.Engine.Needs;
 using Microsoft.EntityFrameworkCore;
@@ -49,20 +50,28 @@ public static class SchedulePreviewer
     }
 }
 
-/// <summary>Adds, edits, lists and deletes needs by a date (bills) and pays (SPEC 4.3). None of it touches a transaction.</summary>
+/// <summary>
+/// Adds, edits, lists and deletes needs by a date (bills) and pays (SPEC 4.3). None of it touches a transaction. A write runs
+/// in the need write's serialisable transaction and under its rules (<see cref="OneNeed"/>), so this door and
+/// <c>PUT /categories/{id}/need</c> cannot leave a category with two needs. A need by a date is named after its category
+/// when read; its stored name is never shown.
+/// </summary>
 public sealed class ScheduledItemService(AppDbContext db, TimeProvider clock)
 {
     public async Task<List<ScheduledItemView>> ListAsync()
     {
         var items = await db.Set<ScheduledItem>().AsNoTracking().ToListAsync();
+        var names = await CategoryNamesAsync();
         var today = clock.Today();
         return items
+            .Select(i => View(i, today, names))
             .OrderBy(i => i.Kind).ThenBy(i => i.Name, StringComparer.OrdinalIgnoreCase).ThenBy(i => i.Id)
-            .Select(i => View(i, today))
             .ToList();
     }
 
-    public async Task<ScheduledItemView> CreateAsync(ScheduledItemInput input)
+    public Task<ScheduledItemView> CreateAsync(ScheduledItemInput input) => OneNeed.SerialisableAsync(db, () => CreateInTransactionAsync(input));
+
+    private async Task<ScheduledItemView> CreateInTransactionAsync(ScheduledItemInput input)
     {
         var item = new ScheduledItem
         {
@@ -82,7 +91,9 @@ public sealed class ScheduledItemService(AppDbContext db, TimeProvider clock)
         return await GetAsync(item.Id);
     }
 
-    public async Task<ScheduledItemView> UpdateAsync(Guid id, PatchBody<ScheduledItemInput> patch)
+    public Task<ScheduledItemView> UpdateAsync(Guid id, PatchBody<ScheduledItemInput> patch) => OneNeed.SerialisableAsync(db, () => UpdateInTransactionAsync(id, patch));
+
+    private async Task<ScheduledItemView> UpdateInTransactionAsync(Guid id, PatchBody<ScheduledItemInput> patch)
     {
         var item = await FindAsync(id);
         var input = patch.Value;
@@ -116,14 +127,22 @@ public sealed class ScheduledItemService(AppDbContext db, TimeProvider clock)
     }
 
     /// <summary>Deletes the item. No transaction is touched: none is ever linked to it.</summary>
-    public async Task DeleteAsync(Guid id)
+    /// <remarks>
+    /// In the need write's serialisable transaction too, so a delete and a need write on the same row cannot interleave: the
+    /// later one is a 409 rather than a write over a row the other has removed or changed.
+    /// </remarks>
+    public Task DeleteAsync(Guid id) => OneNeed.SerialisableAsync(db, async () =>
     {
         db.Remove(await FindAsync(id));
         await db.SaveChangesAsync();
-    }
+        return true;
+    });
 
     private async Task<ScheduledItemView> GetAsync(Guid id) =>
-        View(await db.Set<ScheduledItem>().AsNoTracking().SingleAsync(i => i.Id == id), clock.Today());
+        View(await db.Set<ScheduledItem>().AsNoTracking().SingleAsync(i => i.Id == id), clock.Today(), await CategoryNamesAsync());
+
+    private Task<Dictionary<Guid, string>> CategoryNamesAsync() =>
+        db.Set<Category>().AsNoTracking().ToDictionaryAsync(c => c.Id, c => c.Name);
 
     private async Task CheckAsync(ScheduledItem item)
     {
@@ -141,8 +160,11 @@ public sealed class ScheduledItemService(AppDbContext db, TimeProvider clock)
         }
     }
 
-    private static ScheduledItemView View(ScheduledItem i, DateOnly today) => new(
-        i.Id, i.BudgetId, i.Kind, i.Name, i.AmountCents, i.CategoryId, i.StartDate, ScheduleMapping.ToDto(i), i.IsActive,
+    /// <summary>A need by a date is named after its category; a pay by its own name.</summary>
+    private static ScheduledItemView View(ScheduledItem i, DateOnly today, IReadOnlyDictionary<Guid, string> categoryNames) => new(
+        i.Id, i.BudgetId, i.Kind,
+        i.Kind == ScheduledKind.Bill && i.CategoryId is Guid categoryId && categoryNames.TryGetValue(categoryId, out var name) ? name : i.Name,
+        i.AmountCents, i.CategoryId, i.StartDate, ScheduleMapping.ToDto(i), i.IsActive,
         i.Kind == ScheduledKind.Pay ? null : i.Mode, ScheduledRules.NextDue(i, today));
 
     private static ApiProblem NoModeOnPay() => ApiProblem.BadInput("A pay has no mode.");

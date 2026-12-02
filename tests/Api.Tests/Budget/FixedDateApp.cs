@@ -21,9 +21,18 @@ public sealed class FixedDateApp : IDisposable
     private readonly TestHost _host = new();
     private readonly WebApplicationFactory<Program> _factory;
 
-    public FixedDateApp(string today)
+    /// <param name="today">The fixed date, yyyy-MM-dd.</param>
+    /// <param name="interceptors">Interceptors on every context the app makes, added before the first client.</param>
+    public FixedDateApp(string today, params Microsoft.EntityFrameworkCore.Diagnostics.IInterceptor[] interceptors)
+        : this(new FixedClock(DateOnly.Parse(today, System.Globalization.CultureInfo.InvariantCulture)), interceptors)
     {
-        var clock = new FixedClock(DateOnly.Parse(today, System.Globalization.CultureInfo.InvariantCulture));
+    }
+
+    /// <param name="clock">The app's clock, for a test that moves today itself.</param>
+    /// <param name="interceptors">Interceptors on every context the app makes, added before the first client.</param>
+    public FixedDateApp(TimeProvider clock, params Microsoft.EntityFrameworkCore.Diagnostics.IInterceptor[] interceptors)
+    {
+        _host.Interceptors.AddRange(interceptors);
         _factory = _host.WithWebHostBuilder(b => b.ConfigureServices(s => s.AddSingleton<TimeProvider>(clock)));
         Api = new TestApi(_factory.CreateClient());
     }
