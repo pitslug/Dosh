@@ -61,6 +61,37 @@ describe('the need window', () => {
     expect(setNeed).toHaveBeenCalledWith('household', { kind: 'fortnightly', amountCents: 40000, mode: 'topUp' });
   });
 
+  it('offers no every-N-weeks repeat for a new need by a date, and says what to use instead', async () => {
+    open(await category('household'));
+    fireEvent.change(screen.getByLabelText('Needed'), { target: { value: 'bill' } });
+    const often = screen.getByLabelText<HTMLSelectElement>('How often');
+    expect(Array.from(often.options).map((o) => o.value)).toEqual(['monthDay', 'lastDay', 'nthWeekday', 'twice']);
+    expect(screen.getByText('For something every week or fortnight, use an amount each week or fortnight.')).toBeTruthy();
+  });
+
+  it('opens a stored need by a date on a weeks schedule as it is, saves it unchanged, and drops the weeks choice once changed away', async () => {
+    await home().setNeed('fuel', null);
+    const schedule = { pattern: 'everyNWeeks' as const, anchor: '2026-11-27', everyN: 2, dayOfMonth: null, secondDayOfMonth: null, nth: null, weekday: null, offsetDays: 0, weekendRule: 'none' as const };
+    const item = await home().createScheduledItem({ kind: 'bill', name: 'Fuel card', amountCents: 9000, categoryId: 'fuel', startDate: '2026-12-11', schedule, isActive: true, mode: 'topUp' });
+    const update = vi.spyOn(home(), 'updateScheduledItem');
+    const closed = vi.fn();
+    open(await category('fuel'), closed);
+    const often = screen.getByLabelText<HTMLSelectElement>('How often');
+    await waitFor(() => expect(often.value).toBe('weeks'));
+    expect(Array.from(often.options).map((o) => o.value)).toContain('weeks');
+    expect(screen.getByLabelText<HTMLInputElement>('Every how many weeks').value).toBe('2');
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(closed).toHaveBeenCalled());
+    // The stored schedule and start date go back exactly as they were (its anchor is not its start date).
+    expect(update).toHaveBeenCalledWith(item.id, expect.objectContaining({ schedule, startDate: '2026-12-11' }));
+    cleanup();
+    open(await category('fuel'));
+    const again = screen.getByLabelText<HTMLSelectElement>('How often');
+    await waitFor(() => expect(again.value).toBe('weeks'));
+    fireEvent.change(again, { target: { value: 'monthDay' } });
+    expect(Array.from(again.options).map((o) => o.value)).toEqual(['monthDay', 'lastDay', 'nthWeekday', 'twice']);
+  });
+
   it('opens a stored fortnightly need on its own kind and amount', async () => {
     await home().setNeed('household', { kind: 'fortnightly', amountCents: 12345, mode: 'setAside' });
     open(await category('household'));

@@ -38,13 +38,15 @@ async function select(name: string) {
 }
 
 describe('Fund shortfall', () => {
-  it('sits under Fund to Needed on an overspent category, shows what it adds, and sends the server\'s figure', async () => {
+  it('sits under the Now and Plan boxes on an overspent category, shows what it adds, and sends the server\'s figure', async () => {
     open();
     const spy = vi.spyOn(home(), 'setAllocation');
     const panel = await select('Eating out');
     const button = await within(panel).findByRole('button', { name: 'Fund shortfall: $45.50' });
-    const needed = within(panel).getByRole('button', { name: /^Funded to Needed|^Fund to Needed/ });
-    expect(needed.compareDocumentPosition(button) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    const pair = panel.querySelector('.pair') as HTMLElement;
+    expect(pair.compareDocumentPosition(button) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    // The old Fund to Needed button is gone: the Now box is that button now.
+    expect(within(panel).queryByRole('button', { name: /Fund to Needed|Funded to Needed/ })).toBeNull();
     fireEvent.click(button);
     // Allocated 320.00 plus the 45.50 overspend: the figure the server gave.
     await waitFor(() => expect(spy).toHaveBeenCalledWith('2026-12', 'eating', 36550, 'month', 'now'));
@@ -53,7 +55,7 @@ describe('Fund shortfall', () => {
   it('is absent when it would add nothing', async () => {
     open();
     const panel = await select('Groceries');
-    await within(panel).findByRole('button', { name: /Fund to Needed|Funded to Needed/ });
+    await within(panel).findByRole('button', { name: /^Fund this month/ });
     expect(within(panel).queryByRole('button', { name: /^Fund shortfall/ })).toBeNull();
   });
 });

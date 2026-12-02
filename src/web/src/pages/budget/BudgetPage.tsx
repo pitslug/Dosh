@@ -73,7 +73,7 @@ export function BudgetPage() {
   const shown = shownData;
   const ctx: TextContext | null = useMemo(() => data ? {
     month: data.month, weeksInMonth: data.weeksInMonth, weekCountWeekday: data.weekCountWeekday,
-    scheduled: new Map(scheduledItems.map((s) => [s.id, s])), accounts,
+    scheduled: new Map(scheduledItems.map((s) => [s.id, s])), accounts, buffer: data.buffer,
   } : null, [data, scheduledItems, accounts]);
 
   if (budget.error) return <div className="col"><p className="pane pad" role="alert">{budget.error.message}</p></div>;

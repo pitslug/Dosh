@@ -66,6 +66,14 @@ describe('the Income window', () => {
     expect(await win().findByText('Tutoring')).toBeTruthy();
   });
 
+  it('offers every repeat choice for a pay, every N weeks included, with no line sending it to an amount each week', async () => {
+    await income();
+    fireEvent.click(win().getByRole('button', { name: 'Add a pay' }));
+    const often = win().getByLabelText<HTMLSelectElement>('How often');
+    expect(Array.from(often.options).map((o) => o.value)).toEqual(['weeks', 'monthDay', 'lastDay', 'nthWeekday', 'twice']);
+    expect(win().queryByText('For something every week or fortnight, use an amount each week or fortnight.')).toBeNull();
+  });
+
   it('asks for no account on a pay and says under the form that a pay is an estimate (SPEC 4.15)', async () => {
     await income();
     fireEvent.click(win().getByRole('button', { name: 'Add a pay' }));

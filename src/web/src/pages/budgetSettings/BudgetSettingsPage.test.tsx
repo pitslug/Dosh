@@ -146,11 +146,11 @@ describe('the order of Budget settings', () => {
   /** The page's section headings, top to bottom, with the first section's two settings in their place. */
   const order = () => Array.from(document.querySelectorAll('.setpane h1, .setpane h2')).map((h) => h.textContent?.trim());
 
-  it('is name, weekday, then Import from YNAB for an administrator, and nothing else: categories, income and payees are windows now', async () => {
+  it('is name, weekday, monthly buffer, then Import from YNAB for an administrator, and nothing else: categories, income and payees are windows now', async () => {
     open(`/b/${FIXTURE_BUDGET_ID}/settings`);
     await page();
     await waitFor(() => expect(order()).toContain('Import from YNAB'));
-    expect(order()).toEqual(['Budget settings', 'Name', 'Weekday used to count weeks', 'Import from YNAB']);
+    expect(order()).toEqual(['Budget settings', 'Name', 'Weekday used to count weeks', 'Monthly buffer', 'Import from YNAB']);
     expect(screen.getByText(/Its categories, income and payees open from the budget menu\./)).toBeTruthy();
     // Deleting a budget stays in Settings.
     expect(screen.queryByRole('button', { name: /Delete/ })).toBeNull();
@@ -161,7 +161,7 @@ describe('the order of Budget settings', () => {
     open(`/b/${FIXTURE_BUDGET_ID}/settings`);
     await page();
     await screen.findByLabelText('Weekday used to count weeks');
-    expect(order()).toEqual(['Budget settings', 'Name', 'Weekday used to count weeks']);
+    expect(order()).toEqual(['Budget settings', 'Name', 'Weekday used to count weeks', 'Monthly buffer']);
   });
 
   it('has a landmark for each of its top-level sections only', async () => {
@@ -182,6 +182,96 @@ describe('the order of Budget settings', () => {
       expect(document.getElementById(hash)).toBeNull();
       cleanup();
     }
+  });
+});
+
+describe('the Monthly buffer chooser', () => {
+  const chooser = () => screen.findByRole('combobox', { name: 'Monthly buffer' }) as Promise<HTMLSelectElement>;
+  const optionTexts = (s: HTMLSelectElement) => Array.from(s.options).map((o) => o.textContent);
+  const home = () => server.api.forBudget(FIXTURE_BUDGET_ID);
+
+  it('lists None, the categories that can be the buffer by full name, and Create a new category, with the current one chosen', async () => {
+    const spare = await home().createCategory({ groupId: 'living', name: 'Spare money' });
+    open(`/b/${FIXTURE_BUDGET_ID}/settings`);
+    await page();
+    const s = await chooser();
+    await waitFor(() => expect(optionTexts(s)).toEqual(['None', 'Living: Spare money', 'Later: Monthly buffer', 'Create a new category…']));
+    expect(s.value).toBe('monthly-buffer');
+    expect(Array.from(s.options).find((o) => o.textContent === 'Living: Spare money')?.value).toBe(spare.id);
+    expect(screen.getByText('Only categories with no Need and no line items can be the buffer.')).toBeTruthy();
+  });
+
+  it('nominates a category with the category PATCH, and the budget page then shows it as the buffer', async () => {
+    const spare = await home().createCategory({ groupId: 'living', name: 'Spare money' });
+    const update = vi.spyOn(home(), 'updateCategory');
+    const qc = open(`/b/${FIXTURE_BUDGET_ID}/settings`);
+    await page();
+    const s = await chooser();
+    await waitFor(() => expect(optionTexts(s)).toContain('Living: Spare money'));
+    const refreshed = vi.spyOn(qc, 'invalidateQueries');
+    fireEvent.change(s, { target: { value: spare.id } });
+    await waitFor(() => expect(update).toHaveBeenCalledWith(spare.id, { isMonthlyBuffer: true }));
+    await waitFor(() => expect(s.value).toBe(spare.id));
+    await waitFor(() => expect(refreshed).toHaveBeenCalledWith({ queryKey: keys.budgetAll(FIXTURE_BUDGET_ID) }));
+    expect(refreshed).toHaveBeenCalledWith({ queryKey: keys.categories(FIXTURE_BUDGET_ID) });
+    expect((await home().getBudget('2026-12', 'month', 'now')).buffer?.categoryId).toBe(spare.id);
+  });
+
+  it('None clears the current one', async () => {
+    const update = vi.spyOn(home(), 'updateCategory');
+    open(`/b/${FIXTURE_BUDGET_ID}/settings`);
+    await page();
+    const s = await chooser();
+    await waitFor(() => expect(s.value).toBe('monthly-buffer'));
+    fireEvent.change(s, { target: { value: '' } });
+    await waitFor(() => expect(update).toHaveBeenCalledWith('monthly-buffer', { isMonthlyBuffer: false }));
+    await waitFor(() => expect(s.value).toBe(''));
+  });
+
+  it('shows the server’s refusal under the chooser, marked invalid', async () => {
+    const spare = await home().createCategory({ groupId: 'living', name: 'Spare money' });
+    vi.spyOn(home(), 'updateCategory').mockRejectedValue(new ApiError(409, 'Spare money has a Needed amount. Remove it before making it the monthly buffer: the buffer works out its own.', null, 'buffer_not_allowed'));
+    open(`/b/${FIXTURE_BUDGET_ID}/settings`);
+    await page();
+    const s = await chooser();
+    await waitFor(() => expect(optionTexts(s)).toContain('Living: Spare money'));
+    fireEvent.change(s, { target: { value: spare.id } });
+    const alert = await screen.findByRole('alert');
+    expect(alert.textContent).toBe('Spare money has a Needed amount. Remove it before making it the monthly buffer: the buffer works out its own.');
+    expect(s.getAttribute('aria-invalid')).toBe('true');
+    expect(s.getAttribute('aria-describedby')).toBe(alert.id);
+  });
+
+  it('creates a new category, then nominates it: two calls', async () => {
+    const create = vi.spyOn(home(), 'createCategory');
+    const update = vi.spyOn(home(), 'updateCategory');
+    open(`/b/${FIXTURE_BUDGET_ID}/settings`);
+    await page();
+    const s = await chooser();
+    await waitFor(() => expect(s.value).toBe('monthly-buffer'));
+    fireEvent.change(s, { target: { value: 'new' } });
+    const name = await screen.findByRole('textbox', { name: 'Name of the new category' });
+    fireEvent.change(name, { target: { value: 'Long months' } });
+    fireEvent.change(screen.getByRole('combobox', { name: 'Group' }), { target: { value: 'living' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Create and use it' }));
+    await waitFor(() => expect(create).toHaveBeenCalledWith({ groupId: 'living', name: 'Long months' }));
+    const made = await create.mock.results[0]?.value as { id: string };
+    await waitFor(() => expect(update).toHaveBeenCalledWith(made.id, { isMonthlyBuffer: true }));
+    await waitFor(() => expect(s.value).toBe(made.id));
+  });
+
+  it('keeps the new category and shows the server’s words when nominating it is refused', async () => {
+    vi.spyOn(home(), 'updateCategory').mockRejectedValue(new ApiError(409, 'This change clashed with another change made at the same time. Nothing was saved; try again.'));
+    open(`/b/${FIXTURE_BUDGET_ID}/settings`);
+    await page();
+    const s = await chooser();
+    await waitFor(() => expect(s.value).toBe('monthly-buffer'));
+    fireEvent.change(s, { target: { value: 'new' } });
+    fireEvent.change(await screen.findByRole('textbox', { name: 'Name of the new category' }), { target: { value: 'Long months' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Create and use it' }));
+    expect((await screen.findByRole('alert')).textContent).toBe('This change clashed with another change made at the same time. Nothing was saved; try again.');
+    expect((await home().listCategories()).flatMap((g) => g.categories).some((c) => c.name === 'Long months')).toBe(true);
+    await waitFor(() => expect(optionTexts(s)).toContain('Later: Long months'));
   });
 });
 

@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type KeyboardEvent, type MouseEvent, type 
 import { api, errorText } from '../../api';
 import type { BudgetCategory, BudgetMonth } from '../../api/types';
 import { findCategory } from '../../budget/logic';
+import { BUFFER_TEXT } from '../../labels';
 import { useInvalidatePlan } from '../../queries';
 import { ContextMenu, type MenuEntry } from '../../ui/ContextMenu';
 import { useToast } from '../../ui/Toast';
@@ -14,15 +15,17 @@ type Go = 'needs' | 'move' | 'rename' | 'hide' | 'cats';
 /**
  * What the menu offers for a category (mockups/budget.html, rmenuItems). A choice that cannot act says why, in the
  * server's words: Set Needs and Move money on a category holding line items (judged from the budget as sent, hidden line
- * items included), Set Needs on a card's payment category. There is no Delete: that stays in the Categories window.
+ * items included), Set Needs on a card's payment category and on the monthly buffer while it is in effect. There is no Delete: that stays in the Categories window.
  */
-function menuItems(c: BudgetCategory, holdsItems: boolean): MenuEntry<Go>[] {
+function menuItems(c: BudgetCategory, holdsItems: boolean, isBuffer: boolean): MenuEntry<Go>[] {
   const card = c.kind === 'cardPayment';
   return [
     {
       go: 'needs', label: 'Set Needs', key: 'N',
       off: holdsItems ? `${c.name} holds line items. Set Needed amounts on its line items instead.`
-        : card ? `${c.name} is a card's payment category; it fills itself as you spend on the card, so it takes no Needed amount.` : '',
+        : card ? `${c.name} is a card's payment category; it fills itself as you spend on the card, so it takes no Needed amount.`
+        // The server's words for a Needed amount on the buffer in effect (SPEC 4.9, buffer_takes_no_need).
+        : isBuffer ? BUFFER_TEXT.takesNoNeed(c.name) : '',
     },
     { go: 'move', label: c.figures.availableCents < 0 ? 'Cover overspending' : 'Move money', key: 'M', off: holdsItems ? `${c.name} holds line items. Move money from one of its line items.` : '' },
     { go: 'rename', label: 'Rename', key: 'R', off: '' },
@@ -183,7 +186,7 @@ export function useBudgetRowMenu({ data, mayAllocate, mover, onSelect, onNeed, l
 
   const shown = open && category(open.id);
   const menu = shown && open ? (
-    <ContextMenu items={menuItems(shown, !mayAllocate(shown))} label={`Actions for ${shown.name}`} x={open.x} y={open.y}
+    <ContextMenu items={menuItems(shown, !mayAllocate(shown), !!data?.buffer?.inEffect && data.buffer.categoryId === shown.id)} label={`Actions for ${shown.name}`} x={open.x} y={open.y}
       onAction={act} onRefused={(why) => toast(why)} onClose={close} />
   ) : null;
   return { hooks, menu };

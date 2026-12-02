@@ -1,6 +1,7 @@
 // Every user-facing term the app uses for its own concepts lives here, so a
 // name can change in one place (brief 9.1). The app's display name is not here:
 // it comes from GET /api/auth/config.
+import type { BufferNotInEffect, Scale } from './api/types';
 
 export const L = {
   unallocated: 'Unallocated',
@@ -153,6 +154,61 @@ export const UNDO_TEXT = {
   setTo: (category: string, money: string, month: string) => `${category} set to ${money} in ${month}`,
   funded: (n: number, month: string) => `funded ${n} ${n === 1 ? 'category' : 'categories'} in ${month}`,
   moved: (money: string, from: string, to: string, month: string) => `moved ${money} from ${from} to ${to} in ${month}`,
+  /** Funding a period (the Now or Plan box): what it added, to which months. */
+  fundedPeriod: (money: string, category: string, months: string) => `added ${money} to ${category} in ${months}`,
+} as const;
+
+/**
+ * The monthly buffer (SPEC 2.2, 4.9; mockups/buffer.html): the words around the server's figures. The mark beside its name
+ * is `aria-hidden`; `mark` is read as the row's description instead.
+ */
+export const BUFFER_TEXT = {
+  mark: 'This budget’s monthly buffer',
+  about: `This budget’s monthly buffer. It takes the difference between ${L.plan} and ${L.needed} for weekly and fortnightly categories, so they keep round figures.`,
+  shortSub: 'Buffer for weekly and fortnightly Needs',
+  releasesSub: (money: string, month: string) => `Releases ${money} in ${month}`,
+  putsIn: (month: string) => `${month} puts in`,
+  draws: (month: string) => `${month} draws`,
+  putsInWhy: (n: number) => `${L.plan} less ${L.needed} for ${n} weekly and fortnightly ${n === 1 ? 'category' : 'categories'}`,
+  drawsWhy: (weeks: number, days: string) => `${weeks} ${days}: weekly and fortnightly categories need a fifth week`,
+  fund: (money: string) => `Fund buffer: ${money}`,
+  funded: '✓ Buffer funded',
+  release: (money: string) => `Release for the long month: ${money}`,
+  released: '✓ Released',
+  releaseHint: `Puts it back in ${L.unallocated}, then fund as usual. One step to undo.`,
+  holdsOnly: (holds: string, needs: string) => `The buffer holds ${holds} of the ${needs} this month needs.`,
+  comesFrom: 'Where it comes from',
+  goesTo: 'Where it goes',
+  monthsAhead: 'The months ahead',
+  assumption: (from: string, to: string) => `${from} to ${to}, if each short month is funded and each long month released.`,
+  neverBelow: (money: string, month: string) => `Never below ${money} (${month}).`,
+  shortBy: (money: string, month: string) => `Short by ${money} in ${month}.`,
+  /** Why the nominated category is not in effect, by the server's word. No figures. */
+  notInEffect: (word: BufferNotInEffect, name: string): string => {
+    const settings = 'choose another category as the buffer in Budget settings.';
+    switch (word) {
+      case 'hidden': return `${name} is nominated as the monthly buffer, but it is hidden, so it is not in effect. Show it, or ${settings}`;
+      case 'hasItems': return `${name} is nominated as the monthly buffer, but it holds line items, so it is not in effect. Choose another category as the buffer in Budget settings.`;
+      case 'notNormal': return `${name} is nominated as the monthly buffer, but it is a payment category, so it is not in effect. Choose another category as the buffer in Budget settings.`;
+      case 'hasNeed': return `${name} is nominated as the monthly buffer, but it has a ${L.needed} amount or a need by a date, so it is not in effect. Remove it, or ${settings}`;
+      case 'several': return 'More than one category is nominated as the monthly buffer, so none is in effect. Choose one in Budget settings.';
+    }
+  },
+  /** The server's words for a Needed amount on the buffer (`buffer_takes_no_need`), shown where Set Needs would be. */
+  takesNoNeed: (name: string) => `${name} is nominated as the monthly buffer, so it takes no ${L.needed} amount.`,
+  chooserNote: 'Weekly and fortnightly categories then keep round figures (4 or 5 weeks of money): the buffer is funded in four-week months and releases the fifth week in long months. One per budget.',
+  chooserRule: 'Only categories with no Need and no line items can be the buffer.',
+} as const;
+
+/** The Now and Plan boxes as funding buttons (owner, 2 December 2026): the Now box follows the view; Year funds the month. */
+export const FUND_BOX = {
+  nowLabel: (scale: Scale) => `${L.now}, this ${scale === 'week' || scale === 'fortnight' ? scale : 'month'}`,
+  nowWhat: (scale: Scale) => `Fund this ${scale === 'week' || scale === 'fortnight' ? scale : 'month'}`,
+  planLabel: (scale: Scale) => `${L.plan}, a ${scale}`,
+  planWhat: `Fund to ${L.plan}`,
+  cue: 'Fund →',
+  done: '✓ Funded',
+  planHint: (name: string) => `${L.plan}’s extra carries over in ${name} for the long months.`,
 } as const;
 
 /**

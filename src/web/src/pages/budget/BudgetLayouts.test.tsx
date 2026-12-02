@@ -123,7 +123,7 @@ describe('the Board layout', () => {
     const board = await screen.findByRole('region', { name: 'Categories' });
     fireEvent.click(within(board).getByText('Household'));
     const about = await panel('Household');
-    expect(within(about).getByRole('button', { name: 'Fund to Needed: $50.00' })).toBeTruthy();
+    expect(within(about).getByRole('button', { name: 'Fund this month: $150.00, adds $50.00' })).toBeTruthy();
     // The selected tile is marked current, not pressed: it is not a toggle.
     expect(within(board).getByText('Household').closest('button')?.getAttribute('aria-current')).toBe('true');
     expect(tilesOf(board).filter((t) => t.hasAttribute('aria-current'))).toHaveLength(1);
@@ -168,21 +168,23 @@ describe('the Board layout', () => {
     const original = home().getBudget.bind(home());
     vi.spyOn(home(), 'getBudget').mockImplementation(async (m, s, mode) => { if (m === '2027-01') await held; return original(m, s, mode); });
     open('board');
-    const spy = vi.spyOn(home(), 'setAllocation');
+    const spy = vi.spyOn(home(), 'fundPeriod');
     const board = await screen.findByRole('region', { name: 'Categories' });
     fireEvent.click(within(board).getByText('Household'));
     await panel('Household');
     fireEvent.click(screen.getByRole('button', { name: 'Next month' }));
     // The URL says January but December is still on screen, so the funding button is held back.
-    const waiting = within(await panel('Household')).getByRole('button', { name: 'Fund to Needed: $50.00' });
-    expect(waiting.hasAttribute('disabled')).toBe(true);
+    const waiting = within(await panel('Household')).getByRole('button', { name: 'Fund this month: $150.00, adds $50.00' });
+    expect(waiting.getAttribute('aria-disabled')).toBe('true');
+    fireEvent.click(waiting);
+    expect(spy).not.toHaveBeenCalled();
     expect(within(await panel('Household')).getAllByText(/in December/, { selector: 'dt' }).length).toBeGreaterThan(0);
     release();
     await waitFor(() => expect(within(screen.getByRole('complementary', { name: 'About Household' })).getAllByText(/in January/, { selector: 'dt' }).length).toBeGreaterThan(0));
-    const fund = within(await panel('Household')).getByRole('button', { name: 'Fund to Needed: $50.00' });
-    expect(fund.hasAttribute('disabled')).toBe(false);
+    const fund = within(await panel('Household')).getByRole('button', { name: 'Fund this month: $150.00, adds $50.00' });
+    await waitFor(() => expect(fund.getAttribute('aria-disabled')).toBeNull());
     fireEvent.click(fund);
-    expect(spy).toHaveBeenCalledWith('2027-01', 'household', 15000, 'month', 'now');
+    expect(spy).toHaveBeenCalledWith('2027-01', { categoryId: 'household', scale: 'month', to: 'needed' }, 'now');
   });
 
   it('sends a write to the budget named in the figures on screen, not the one in the address', async () => {
@@ -196,7 +198,9 @@ describe('the Board layout', () => {
       open('board');
       const board = await screen.findByRole('region', { name: 'Categories' });
       fireEvent.click(within(board).getByText('Household'));
-      fireEvent.click(within(await panel('Household')).getByRole('button', { name: 'Fund to Needed: $50.00' }));
+      const about = await panel('Household');
+      fireEvent.click(within(about).getByText('More funding options'));
+      fireEvent.click(within(about).getByRole('button', { name: 'Allocated last month $150.00' }));
       await waitFor(() => expect(toTrial).toHaveBeenCalledWith('2026-12', 'household', 15000, 'month', 'now'));
       expect(toHome).not.toHaveBeenCalled();
     } finally {
@@ -431,7 +435,7 @@ describe('collapsing a category group', () => {
     const fundAll = vi.spyOn(home(), 'fundUnderfunded').mockImplementation(() => new Promise(() => undefined));
     open('list');
     fireEvent.click(await fold('Living'));
-    fireEvent.click(await screen.findByRole('button', { name: /^Fund / }));
+    fireEvent.click(within(await screen.findByRole('region', { name: 'Headline figures' })).getByRole('button', { name: /^Fund / }));
     await waitFor(() => expect(fundAll).toHaveBeenCalledWith('2026-12', undefined, 'month', 'now'));
   });
 

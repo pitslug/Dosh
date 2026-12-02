@@ -53,6 +53,8 @@ export const SEED_GROUPS: SeedGroup[] = [
     single(weekly('fuel', 'Fuel', 7000, 28000, 9415, 18585, 3)),
     single(weekly('eating', 'Eating out', 8000, 32000, 36550, -4550, 0)),
     single(monthly('household', 'Household', 15000, 10000, 3900, 6100, 2)),
+    // A fortnightly need, so the monthly buffer counts both kinds (SPEC 2.2): 120.00 a fortnight is 240.00 in December.
+    single({ id: 'cleaner', name: 'Cleaner', kind: 'normal', need: { kind: 'fortnightly', perFortnight: 12000 }, monthNeed: 24000, allocated: 24000, spent: 12000, available: 12000, cover: 3 }),
   ] },
   { id: 'debt', name: 'Loans and cards', categories: [
     single({ id: 'homeloan', name: 'Home loan repayment', kind: 'loanPayment', need: { kind: 'monthly', perMonth: 320000 }, monthNeed: 320000, allocated: 320000, spent: 0, available: 320000, cover: 6, dueDate: '2026-12-21' }),
@@ -62,8 +64,13 @@ export const SEED_GROUPS: SeedGroup[] = [
     single(monthly('holiday', 'Holiday', 30000, 30000, 0, 184000, 6)),
     single({ ...monthly('buffer', 'Rainy day', 20000, 20000, 0, 310000, 6), need: { kind: 'monthly', perMonth: 20000, mode: 'setAside' } }),
     single(monthly('gifts', 'Christmas and gifts', 10000, 10000, 21480, 38520, 6)),
+    // The budget's monthly buffer (FIXTURE_BUFFER_ID): no need of its own, holding 1,700.00, nothing allocated in December.
+    single({ id: 'monthly-buffer', name: 'Monthly buffer', kind: 'normal', need: null, monthNeed: 0, allocated: 0, spent: 0, available: 170000, cover: 0 }),
   ] },
 ];
+
+/** The household's nominated monthly buffer (SPEC 4.9). */
+export const FIXTURE_BUFFER_ID = 'monthly-buffer';
 
 const sched = (over: Partial<Schedule>): Schedule => ({
   pattern: 'monthlyOnDay', anchor: null, everyN: 1, dayOfMonth: null, secondDayOfMonth: null, nth: null, weekday: null, offsetDays: 0, weekendRule: 'none', ...over,
@@ -161,13 +168,15 @@ export interface BudgetSeed {
   otherPayeeNames?: [string, string][];
   /** Payees no transaction uses, with the category each suggests: something Budget settings can delete. */
   unusedPayees?: [string, string | null][];
+  /** Categories flagged as the monthly buffer (SPEC 4.9); more than one puts none in effect. */
+  bufferIds?: string[];
 }
 
 /** The household from the mock-ups. */
 export function householdSeed(): BudgetSeed {
   return {
     groups: structuredClone(SEED_GROUPS), scheduled: seedScheduledItems(), txns: seedTransactions(), accounts: structuredClone(SEED_ACCOUNTS),
-    unallocated: FIXTURE_UNALLOCATED, weekCountWeekday: 'friday', debtGroupId: 'debt',
+    unallocated: FIXTURE_UNALLOCATED, weekCountWeekday: 'friday', debtGroupId: 'debt', bufferIds: [FIXTURE_BUFFER_ID],
     otherPayeeNames: [['Harvest Lane Grocer', 'HARVEST LANE GROCER 0417'], ['Harvest Lane Grocer', 'Harvest Lane Gr Bayside'], ['Southern Mobile', 'STHN MOBILE PTY']],
     unusedPayees: [['Driftwood Picture Framers', 'household']],
     priorities: [['homeloan', 'critical'], ['insurance', 'critical'], ['streaming', 'flexible'], ['holiday', 'flexible']],

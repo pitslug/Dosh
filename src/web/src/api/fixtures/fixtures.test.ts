@@ -129,11 +129,13 @@ describe('fixture api', () => {
   it('funds underfunded categories in list order until Unallocated runs out', async () => {
     const api = home();
     const result = await api.fundUnderfunded('2026-12');
-    // Water needs 43.34 more, car registration 65.00, household 50.00: 158.34 against 342.00 unallocated.
+    // Water needs 43.34 more, car registration 65.00, household 50.00 and the monthly buffer 203.33 (SPEC 2.2): 361.67
+    // against 342.00 unallocated, so the buffer, last in the list, gets what is left.
     expect(result.funded).toEqual([
       { categoryId: 'water', amountCents: 4334 }, { categoryId: 'rego', amountCents: 6500 }, { categoryId: 'household', amountCents: 5000 },
+      { categoryId: 'monthly-buffer', amountCents: 34200 - 15834 },
     ]);
-    expect(result.month.unallocatedCents).toBe(34200 - 15834);
+    expect(result.month.unallocatedCents).toBe(0);
   });
 
   it('offers remembered payees, prefix matches first', async () => {
@@ -155,7 +157,7 @@ describe('fixture api', () => {
   it('returns the server figures the budget page shows, with no second fetch needed', async () => {
     const month = await home().getBudget('2026-12', 'week', 'now');
     const groceries = month.groups.flatMap((g) => g.categories).find((c) => c.id === 'groceries');
-    // Fully allocated for December, so nothing is left to spread over the weeks (SPEC 2.3).
+    // Fully allocated for December, so funding the week adds nothing (SPEC 2.3).
     expect(groceries?.figures.neededCents).toBe(0);
     expect(groceries?.figures.monthNeededCents).toBe(160000);
     expect(month.planPayCents).toBeGreaterThan(0);
@@ -461,7 +463,7 @@ describe('fixture api', () => {
     expect(r.funded).toEqual([{ categoryId: 'gifts', amountCents: 34200 }]);
     expect(r.leftShort).toEqual([
       { categoryId: 'gifts', amountCents: 55800 }, { categoryId: 'water', amountCents: 4334 },
-      { categoryId: 'rego', amountCents: 6500 }, { categoryId: 'household', amountCents: 5000 },
+      { categoryId: 'rego', amountCents: 6500 }, { categoryId: 'household', amountCents: 5000 }, { categoryId: 'monthly-buffer', amountCents: 20333 },
     ]);
     expect(r.month.unallocatedCents).toBe(0);
   });
@@ -652,13 +654,14 @@ describe('fixture runway', () => {
     expect(rates && 'dueDate' in rates).toBe(false);
   });
 
-  it('shows the Week figure as what is still to allocate spread over the weeks left, like the server', async () => {
-    // Today is Thursday 10 December: Fridays 11, 18 and 25 are left. Water needs 103.34 with 60.00 allocated: 43.34 left.
+  it('shows the Week figure as what funding the period would add, like the server', async () => {
+    // Today is Thursday 10 December: the week runs to the 13th (Fridays 4 and 11), the fortnight to the 20th. Water needs
+    // 103.34 in shares of 25.84, 25.84, 25.83 and 25.83 with 60.00 allocated: the week adds nothing, the fortnight 17.51.
     const week = await home().getBudget('2026-12', 'week', 'now');
     const water = week.groups.flatMap((g) => g.categories).flatMap((c) => [c, ...c.items]).find((c) => c.id === 'water');
-    expect(water?.figures.neededCents).toBe(1445);
+    expect(water?.figures.neededCents).toBe(0);
     const fortnight = await home().getBudget('2026-12', 'fortnight', 'now');
-    expect(fortnight.groups.flatMap((g) => g.categories).flatMap((c) => [c, ...c.items]).find((c) => c.id === 'water')?.figures.neededCents).toBe(2890);
+    expect(fortnight.groups.flatMap((g) => g.categories).flatMap((c) => [c, ...c.items]).find((c) => c.id === 'water')?.figures.neededCents).toBe(1751);
   });
 
   it('gives a new item the first date on or after today as its next due, like the server', async () => {

@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
 import { api, errorText } from '../../api';
 import type { BudgetCategory, NeedMode, Priority, ScheduledItem, ScheduledItemRequest } from '../../api/types';
 import { isLoansOwnSchedule, loanNeedWarnings } from '../../budget/logic';
@@ -38,13 +38,31 @@ export function NeedDialog({ budgetId, category: c, onClose }: { budgetId: strin
   const { data: accounts = [] } = useAccounts(budgetId);
   const bill: ScheduledItem | undefined = c.need?.kind === 'bill' ? items.find((i) => i.id === c.need?.scheduledItemId) : undefined;
   const start = toIso(today());
-  const [kind, setKind] = useState<Kind>(c.need?.kind ?? 'none');
-  const [amount, setAmount] = useState(c.need ? centsToEntry(c.need.amountCents) : '');
+  // The monthly buffer's need is the read's own, never stored (SPEC 4.9): the category has none to edit.
+  const stored = c.need?.kind === 'buffer' ? null : c.need;
+  const [kind, setKind] = useState<Kind>(stored && stored.kind !== 'buffer' ? stored.kind : 'none');
+  const [amount, setAmount] = useState(stored ? centsToEntry(stored.amountCents) : '');
   const [mode, setMode] = useState<NeedMode>(c.need?.mode ?? 'topUp');
   const [priority, setPriority] = useState<Priority>(c.priority);
   const [name, setName] = useState(bill?.name ?? c.name);
   const [active, setActive] = useState(bill?.isActive ?? true);
   const [form, setForm] = useState<ScheduleForm>(() => (bill ? formFromSchedule(bill.schedule, bill.startDate) : blankScheduleForm(start)));
+  // The stored need by a date the form was filled from, and that form: when the schedule is left as it was, the stored
+  // schedule and start date are sent back exactly, never rebuilt from the form.
+  const [seed, setSeed] = useState<{ id: string; form: ScheduleForm } | null>(() => (bill ? { id: bill.id, form: formFromSchedule(bill.schedule, bill.startDate) } : null));
+  const [touched, setTouched] = useState(false);
+  // Every N weeks is offered only to a need by a date stored that way, until the person chooses another repeat.
+  const [leftWeeks, setLeftWeeks] = useState(false);
+  const offerWeeks = bill?.schedule.pattern === 'everyNWeeks' && !leftWeeks;
+  // The scheduled items may arrive after the window opens: fill the form from the stored need then, unless it was edited.
+  useEffect(() => {
+    if (!bill || seed?.id === bill.id || touched) return;
+    const filled = formFromSchedule(bill.schedule, bill.startDate);
+    setSeed({ id: bill.id, form: filled });
+    setForm(filled);
+    setName(bill.name);
+    setActive(bill.isActive);
+  }, [bill, seed, touched]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   // The warnings the owner has already been shown for exactly this choice; saving again goes ahead.
@@ -66,9 +84,10 @@ export function NeedDialog({ budgetId, category: c, onClose }: { budgetId: strin
       const built = scheduleFromForm(form);
       if ('error' in built) return setError(built.error);
       if (!name.trim()) return setError('Give it a name, such as who it is paid to.');
+      const unchanged = bill && seed?.id === bill.id && JSON.stringify(seed.form) === JSON.stringify(form);
       request = {
         kind: 'bill', name: name.trim(), amountCents: cents ?? 0, categoryId: c.id,
-        startDate: form.startDate, schedule: built.schedule, isActive: active, mode,
+        startDate: unchanged ? bill.startDate : form.startDate, schedule: unchanged ? bill.schedule : built.schedule, isActive: active, mode,
       };
     }
     // A loan's repayment can be lowered or removed, but only after a warning (brief 5.6).
@@ -148,7 +167,9 @@ export function NeedDialog({ budgetId, category: c, onClose }: { budgetId: strin
         )}
         {kind === 'bill' && (
           <>
-            <ScheduleFields budgetId={budgetId} idPrefix="nd" form={form} onChange={setForm} nextDue={bill?.nextDue} />
+            <ScheduleFields budgetId={budgetId} idPrefix="nd" form={form} nextDue={bill?.nextDue} offerWeeks={offerWeeks}
+              patternNote="For something every week or fortnight, use an amount each week or fortnight."
+              onChange={(next) => { if (form.choice === 'weeks' && next.choice !== 'weeks') setLeftWeeks(true); setTouched(true); setForm(next); }} />
             {bill && (
               <p className="note">
                 Saved: {describeSchedule(bill.schedule)}.{bill.nextDue ? ` Next due ${dayMonth(bill.nextDue)}.` : ''}

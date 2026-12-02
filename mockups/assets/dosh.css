@@ -847,3 +847,57 @@ details.igroup ul { margin: 0; padding: 8px 12px 10px 30px; display: grid; gap: 
 .rowrename[aria-invalid="true"] { border-color: var(--over); box-shadow: 0 0 0 1px var(--over); }
 .rowrename[aria-invalid="true"]:focus-visible { outline-color: var(--over); }
 .name .renameerr, .tile .renameerr { display: block; width: 0; min-width: 100%; margin-top: 2px; color: var(--over); font-size: 12.5px; white-space: normal; }
+
+/* Monthly buffer and the funding boxes (owner, 2 December 2026; mockups/buffer.html). The Now and Plan boxes in the side
+   panel are the funding buttons. The buffer's row carries a quiet mark; its panel shows the month's figure, Fund buffer or
+   Release, the folded breakdown and the months ahead. Budget settings has the buffer chooser. */
+/* The quiet mark beside the buffer's name: two small arrows, put in and draw out. */
+.bufmark { display: inline-flex; vertical-align: -2px; margin-left: 6px; color: var(--muted); }
+.detail h2 .bufmark { vertical-align: 0; }
+/* The Now and Plan boxes are the funding buttons: pressing one funds the category to that figure. */
+.pair button { display: block; width: 100%; padding: 10px; border: 0; border-radius: 8px; font: inherit; color: inherit; text-align: left; cursor: pointer; }
+.pair button small { display: block; }
+.pair button.n:hover:not([aria-disabled]) { box-shadow: inset 0 0 0 2px var(--now); }
+.pair button.p:hover:not([aria-disabled]) { box-shadow: inset 0 0 0 2px var(--plan); }
+.pair button:focus-visible { outline: 3px solid var(--ink); outline-offset: 2px; }
+.pair button[aria-disabled] { cursor: default; }
+.pair .act { display: block; margin-top: 4px; font-size: 12.5px; font-weight: 600; }
+.pair .n .act { color: var(--now); } .pair .p .act { color: var(--plan); }
+.pair button[aria-disabled] .act { color: var(--muted); font-weight: 500; }
+.pair + .hint { margin: -4px 0 12px; }
+/* This month's figure for the buffer: one box in place of the Now and Plan pair. */
+.buffig { margin: 12px 0; padding: 10px 12px; border-radius: 8px; background: var(--now-bg); }
+.buffig b { display: block; font: 700 20px var(--display); color: var(--now); }
+.buffig.draw { background: var(--short-bg); } .buffig.draw b { color: var(--short); }
+.fund .btn[aria-disabled] { background: var(--paper); border-color: var(--line); color: var(--muted); cursor: default; }
+/* The per-category breakdown, folded: its heading and total on the closed line. */
+.bufmore { border: 1px solid var(--line); border-radius: 10px; margin: 12px 0 0; }
+.bufmore summary { display: flex; justify-content: space-between; gap: 8px; padding: 8px 12px; cursor: pointer; font-weight: 600; font-size: 14px; }
+.bufmore summary span:first-child::before { content: '▸ '; color: var(--muted); }
+.bufmore[open] summary span:first-child::before { content: '▾ '; }
+.bufmore summary::-webkit-details-marker { display: none; }
+.bufmore summary { list-style: none; }
+.bufmore[open] summary { border-bottom: 1px solid var(--line); }
+.bufmore > div { padding: 4px 8px 8px; }
+.bufmore .buftab { font-size: 12.5px; }
+.bufmore .buftab th, .bufmore .buftab td { padding-left: 5px; }
+/* Small tables in the side panel. */
+.buftab { width: 100%; margin: 6px 0 4px; font-size: 13.5px; }
+.buftab th, .buftab td { padding: 4px 0 4px 8px; position: static; }
+.buftab th:first-child, .buftab td:first-child { padding-left: 0; }
+.buftab th { font-size: 12px; }
+.buftab tfoot td { font-weight: 700; border-bottom: 0; }
+.buftab td.num, .buftab th.num { white-space: nowrap; }
+.buftab td small { display: block; }
+.buftab tr.long td { font-weight: 600; }
+.buftab tr.put td { color: var(--muted); }
+.buftab tr.put td:last-child { color: var(--ink); }
+.buftab tr.done td:nth-child(2) { text-decoration: line-through; }
+.buftab.run td { padding-top: 3px; padding-bottom: 3px; }
+.detail h3.bufh { font-size: 14px; margin: 16px 0 0; }
+.verdict { margin: 8px 0 0; padding: 8px 10px; border-radius: 8px; font-weight: 600; }
+.verdict.ok { background: var(--now-bg); color: var(--ok); }
+.verdict.short { background: var(--short-bg); color: var(--short); }
+.fund .hint { margin-top: -4px; }
+/* Budget settings: the name box and group chooser that Create a new category reveals. */
+.newcat { display: grid; gap: 10px; margin-top: 10px; padding-top: 10px; border-top: 1px dashed var(--line); }

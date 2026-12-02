@@ -273,7 +273,6 @@ function detail() {
       <dt>Funded for</dt><dd>${Math.min(...leaves(it).map(l => l.cover))} weeks</dd></dl>
     ${txns.length ? `<h3 style="font-size:14px">Latest spending</h3><ul class="mini">${txns.map(t => `<li><span>${t[0]}, ${t[1]}</span><span>${fmt(t[2])}</span></li>`).join('')}</ul>` : ''}
     <div class="btnrow">
-      ${canMove(it) ? `<button class="btn ghost" data-move="${it.id}" data-where="button" aria-haspopup="dialog">${f.available < 0 ? 'Cover overspending' : 'Move money'}</button>` : ''}
       <button class="btn ghost" data-act="edit">Edit schedule</button></div>
   </aside>`;
 }

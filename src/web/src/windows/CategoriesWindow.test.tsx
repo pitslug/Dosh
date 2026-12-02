@@ -291,9 +291,9 @@ describe('Move to', () => {
     expect(screen.getByRole('dialog', { name: 'Move Fuel to' })).toBeTruthy();
     expect(labels()).toEqual([
       'Bills', 'Bills: Utilities', 'Bills: Council rates', 'Bills: Home and car insurance', 'Bills: Streaming', 'Bills: Phones', 'Bills: Car registration',
-      'Living', 'Living: Groceries', 'Living: Eating out', 'Living: Household',
+      'Living', 'Living: Groceries', 'Living: Eating out', 'Living: Household', 'Living: Cleaner',
       'Loans and cards', 'Loans and cards: Home loan repayment', 'Loans and cards: Credit card payment',
-      'Later', 'Later: Holiday', 'Later: Rainy day', 'Later: Christmas and gifts',
+      'Later', 'Later: Holiday', 'Later: Rainy day', 'Later: Christmas and gifts', 'Later: Monthly buffer',
     ]);
     expect(option('Living').getAttribute('aria-disabled')).toBe('true');
     expect(option('Living').textContent).toContain('here now');
@@ -323,7 +323,7 @@ describe('Move to', () => {
     await categories();
     const q = openMove('Fuel');
     fireEvent.change(q, { target: { value: 'later' } });
-    expect(labels()).toEqual(['Later', 'Later: Holiday', 'Later: Rainy day', 'Later: Christmas and gifts']);
+    expect(labels()).toEqual(['Later', 'Later: Holiday', 'Later: Rainy day', 'Later: Christmas and gifts', 'Later: Monthly buffer']);
     expect(q.getAttribute('aria-activedescendant')).toBe(option('Later').id);
     fireEvent.change(q, { target: { value: 'gifts' } });
     expect(labels()).toEqual(['Later: Christmas and gifts']);

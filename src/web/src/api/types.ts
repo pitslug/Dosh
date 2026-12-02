@@ -205,7 +205,8 @@ export type CategoryKind = 'normal' | 'cardPayment' | 'loanPayment';
 
 /** What is funded first when money is short (SPEC 4.6). `important` is the default. */
 export type Priority = 'critical' | 'important' | 'flexible';
-export type NeedKind = 'weekly' | 'fortnightly' | 'monthly' | 'bill';
+/** `buffer` is a word of the budget read only (SPEC 4.9): the monthly buffer's synthesised need, never stored. */
+export type NeedKind = 'weekly' | 'fortnightly' | 'monthly' | 'bill' | 'buffer';
 
 /**
  * How a need treats money left over (SPEC 2.2): `topUp` (the default) counts it towards the amount; `setAside` adds
@@ -229,6 +230,8 @@ export interface CategoryItem {
   isHidden: boolean;
   priority: Priority;
   need: Need;
+  /** The stored nomination as the budget's monthly buffer (SPEC 4.9); whether it is in effect is the budget read's `buffer`. */
+  isMonthlyBuffer: boolean;
 }
 export interface Category extends CategoryItem { items: CategoryItem[] }
 export interface CategoryGroup { id: Id; name: string; sortOrder: number; categories: Category[] }
@@ -241,7 +244,7 @@ export interface CategorySummary extends CategoryItem { groupId: Id; parentId: I
 export interface CategoryGroupRequest { name?: string; sortOrder?: number }
 export interface CreateCategoryRequest { groupId: Id; parentId?: Id; name: string; sortOrder?: number }
 /** PATCH /categories/{id}: any of these; `parentId: null` moves a line item back to the top level. */
-export interface UpdateCategoryRequest { groupId?: Id; parentId?: Id | null; name?: string; sortOrder?: number; isHidden?: boolean; priority?: Priority }
+export interface UpdateCategoryRequest { groupId?: Id; parentId?: Id | null; name?: string; sortOrder?: number; isHidden?: boolean; priority?: Priority; isMonthlyBuffer?: boolean }
 export type NeedRequest = { kind: 'weekly' | 'fortnightly' | 'monthly'; amountCents: Cents; mode: NeedMode } | null;
 
 /** GET /categories/{id}/transactions: recent rows and split lines in a category, newest first. */
@@ -468,7 +471,19 @@ export interface Funding {
   averageMonths: number;
   /** Fund shortfall: the allocation that adds the larger of what the need still asks and the overspend. Equals the allocation when there is neither. */
   toCoverShortfallCents: Cents;
+  /**
+   * What "Fund this week / fortnight / month" would add at the read's scale (SPEC 2.3, "Funding a period"), and the
+   * months it adds to (at most two, the viewed month first; empty when it adds nothing). Applied only with fund-period.
+   */
+  periodAddCents: Cents;
+  periodParts: PeriodPart[];
+  /** The same for Fund to Plan (`to: plan`). */
+  planAddCents: Cents;
+  planParts: PeriodPart[];
 }
+
+/** What funding a period adds to one month. */
+export interface PeriodPart { month: IsoMonth; addCents: Cents }
 
 export interface BudgetCategory {
   id: Id;
@@ -525,7 +540,38 @@ export interface BudgetMonth {
   groups: BudgetGroup[];
   /** On the answer to PUT /budget/{month}/categories/{id} and POST /budget/{month}/moves: the undo step it recorded, null when the amount did not change. Always null on GET. */
   undoStepId: Id | null;
+  /** The monthly buffer for the viewed month (SPEC 4.9), or null when no category is nominated. */
+  buffer: BudgetBuffer | null;
 }
+
+// ---------- 4.9 The monthly buffer ----------
+
+/** Why the nominated category is not in effect as the buffer (SPEC 4.9), checked in this order. */
+export type BufferNotInEffect = 'hidden' | 'hasItems' | 'notNormal' | 'hasNeed' | 'several';
+
+/**
+ * The monthly buffer in the budget read (SPEC 2.2, 4.9). `monthCents` is signed: positive in a short month (what it puts
+ * in), negative in a long one (what it draws). Release is the ordinary PUT of `releaseSetToCents`. When it is not in
+ * effect every figure is null and both lists are empty. All the server's figures; the client works nothing out.
+ */
+export interface BudgetBuffer {
+  categoryId: Id;
+  inEffect: boolean;
+  notInEffect: BufferNotInEffect | null;
+  monthCents: Cents | null;
+  parts: { categoryId: Id; planCents: Cents; baseCents: Cents; differenceCents: Cents }[];
+  releaseCents: Cents | null;
+  releaseSetToCents: Cents | null;
+  holdsCents: Cents | null;
+  outlook: { month: IsoMonth; changeCents: Cents; holdsAfterCents: Cents; isLong: boolean }[];
+  lowestCents: Cents | null;
+  lowestMonth: IsoMonth | null;
+}
+
+/** POST /budget/{month}/fund-period (SPEC 4.6): fund the period on screen to Needed (the default) or to Plan. */
+export interface FundPeriodRequest { categoryId: Id; scale: Scale; to: 'needed' | 'plan' }
+/** `undoStepId` is null and `parts` empty when there was nothing to add. */
+export interface FundPeriodResult { allocatedCents: Cents; parts: PeriodPart[]; month: BudgetMonth; undoStepId: Id | null }
 
 /** POST /budget/{month}/moves (SPEC 4.6): a null side is Unallocated. */
 export interface MoveRequest { fromCategoryId: Id | null; toCategoryId: Id | null; amountCents: Cents }
