@@ -155,7 +155,7 @@ public class TransferCategoryTests(TestHost host) : IClassFixture<TestHost>
     }
 
     [Fact]
-    public async Task The_loan_leg_shows_the_category_of_a_reconciled_cash_leg_and_cannot_change_it()
+    public async Task The_loan_leg_shows_the_category_of_a_reconciled_cash_leg_and_can_change_it_but_not_the_amount()
     {
         var cash = await _api.CreateAccount("Tc Locked Cash", openingCents: 100000);
         var loan = await _api.CreateAccount("Tc Locked Loan", group: "loan", openingCents: -1000000, loan: Loan);
@@ -166,9 +166,13 @@ public class TransferCategoryTests(TestHost host) : IClassFixture<TestHost>
         await _api.Ok(_api.Post($"/api/accounts/{cash}/reconcile", new { bankBalanceCents = 95000, addBalancingTransaction = false }));
 
         Assert.Equal(new Effect(food, "Tc Locked Food", false, false), await EffectOn(loan, loanLeg));
-        var refused = await _api.Patch($"/api/transactions/{loanLeg}", new { categoryId = fuel });
+        // A category changes no balance, so it changes on the reconciled cash leg without an unlock (owner, 2 December 2026).
+        await _api.Ok(_api.Patch($"/api/transactions/{loanLeg}", new { categoryId = fuel }));
+        var stored = await _api.Transaction(cash, cashLeg);
+        Assert.Equal((fuel, "reconciled"), (stored.GetProperty("categoryId").GetGuid(), stored.Str("state")));
+        var refused = await _api.Patch($"/api/transactions/{loanLeg}", new { categoryId = food, amountCents = 6000 });
         Assert.Equal(TransactionRules.OtherLegReconciled, await TestApi.Problem(refused, HttpStatusCode.Conflict));
-        Assert.Equal(food, (await _api.Transaction(cash, cashLeg)).GetProperty("categoryId").GetGuid());
+        Assert.Equal(fuel, (await _api.Transaction(cash, cashLeg)).GetProperty("categoryId").GetGuid());
     }
 
     /// <summary>A transfer between cash and an account of this group with no category, as an import brings it, and both its legs.</summary>
