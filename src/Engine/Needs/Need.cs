@@ -33,9 +33,21 @@ public abstract record Need
     /// </summary>
     public abstract Money DueInPeriod(DatePeriod period, DayOfWeek nominatedWeekday);
 
-    /// <summary>How much more the month needs allocated: needed less allocated, never below zero.</summary>
-    public Money Underfunded(YearMonth month, DayOfWeek nominatedWeekday, NeedHistory history, Money allocatedInMonth) =>
-        Underfunded(NeededForMonth(month, nominatedWeekday, history), allocatedInMonth);
+    /// <summary>
+    /// What funding aims the month's allocation at (fund underfunded, the to-Needed figures, funding a period, Fund to Plan):
+    /// for every need but the monthly buffer, the month's Needed. The buffer's is <c>BufferFor(m)</c>, signed, so in a long
+    /// month it is below zero and a released allocation already meets it. A month whose target is below zero takes no
+    /// funding at all (<see cref="PeriodFunding"/>).
+    /// </summary>
+    public virtual Money AllocationTarget(YearMonth month, DayOfWeek nominatedWeekday, NeedHistory history) =>
+        NeededForMonth(month, nominatedWeekday, history);
+
+    /// <summary>
+    /// How much more the month needs allocated: the allocation target less allocated, never below zero. The figure behind
+    /// Underfunded, the status, the totals, fund underfunded and the to-Needed funding figures.
+    /// </summary>
+    public virtual Money Underfunded(YearMonth month, DayOfWeek nominatedWeekday, NeedHistory history, Money allocatedInMonth) =>
+        Underfunded(AllocationTarget(month, nominatedWeekday, history), allocatedInMonth);
 
     /// <summary>Needed less allocated in the month, never below zero.</summary>
     public static Money Underfunded(Money needed, Money allocatedInMonth) => (needed - allocatedInMonth).ClampToZero();

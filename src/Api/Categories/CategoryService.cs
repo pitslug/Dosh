@@ -127,7 +127,7 @@ public sealed class CategoryService(AppDbContext db, BudgetSnapshotLoader budget
             var hide = input.IsHidden ?? throw ApiProblem.BadInput("isHidden cannot be empty.");
             // The buffer stays shown while it is the buffer; clearing the flag in the same patch allows the hide.
             if (hide && !category.IsHidden && (buffer ?? category.IsMonthlyBuffer))
-                throw ApiProblem.Conflict($"{category.Name} is the monthly buffer. Choose another category as the buffer, or none, before hiding it.", MonthlyBufferRule.StaysShownCode);
+                throw ApiProblem.Conflict($"{category.Name} is nominated as the monthly buffer. Choose another category as the buffer, or none, before hiding it.", MonthlyBufferRule.StaysShownCode);
             if (hide && !category.IsHidden && category.Kind != CategoryKind.Normal) await PaymentCategories.RequireCanHideAsync(db, category, budget);
             category.IsHidden = hide;
         }
@@ -172,9 +172,6 @@ public sealed class CategoryService(AppDbContext db, BudgetSnapshotLoader budget
             return;
         }
 
-        // The monthly buffer works out its own Needed (docs/SPEC.md 2.2); removing a need (above) is still allowed.
-        if (category.IsMonthlyBuffer)
-            throw ApiProblem.Conflict($"{category.Name} is the monthly buffer, which works out its own Needed. It takes no Needed amount.", MonthlyBufferRule.TakesNoNeedCode);
         var kind = input.Kind ?? throw ApiProblem.BadInput("kind is required: weekly, fortnightly or monthly.");
         if (kind == NeedKind.Bill) throw ApiProblem.BadInput("A need by a date is set up under scheduled items, not here.");
         // Kind and mode are checked again here, though the JSON options read only words (EnumWordsConverter): a caller
@@ -188,6 +185,10 @@ public sealed class CategoryService(AppDbContext db, BudgetSnapshotLoader budget
         if (amount < 0) throw ApiProblem.BadInput("A Needed amount cannot be negative.");
         // Bounded as allocations and moves are, so one absurd figure cannot make the engine's checked arithmetic throw on every read.
         if (amount > Import.ImportPlanner.MaxCents) throw ApiProblem.BadInput("amountCents is beyond the largest amount the app can hold.");
+        // The body is read first, then the rules. The category nominated as the monthly buffer works out its own Needed
+        // (docs/SPEC.md 2.2), in effect or not; removing a need (an empty body, above) is still allowed.
+        if (category.IsMonthlyBuffer)
+            throw ApiProblem.Conflict($"{category.Name} is nominated as the monthly buffer, so it takes no Needed amount.", MonthlyBufferRule.TakesNoNeedCode);
         if (await ScheduledRules.HasBillAsync(db, id))
             throw ApiProblem.Conflict($"{category.Name} has a need by a date, which is its need. A category has one need.");
         // A loan's repayment can carry a need (and so a priority); a card's payment category fills itself from spending.

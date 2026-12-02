@@ -170,6 +170,115 @@ public class MonthlyBufferTests
         Assert.Empty((await app.Api.Get("/api/budget/2026-12/runway?scale=week")).GetProperty("rows").EnumerateArray());
     }
 
+    // ---- After a release, nothing puts the money back ----
+
+    [Fact]
+    public async Task After_the_worked_example_release_no_funding_figure_or_button_puts_the_money_back()
+    {
+        // docs/SPEC.md 2.2: 100.00 allocated to the buffer in December, nothing spent; January released to -56.67.
+        using var app = new FixedDateApp(Today);
+        var s = await ArrangeAsync(app);
+        await app.Allocate("2026-12", s.Buffer, 10000);
+        var before = await app.Month("2027-01");
+        await app.Allocate("2027-01", s.Buffer, BufferOf(before).Cents("releaseSetToCents"));
+
+        foreach (var scale in new[] { "week", "fortnight", "month", "year" })
+        {
+            var month = await app.Month("2027-01", $"?scale={scale}");
+            var figures = month.Figures(s.Buffer);
+            var funding = month.CategoryIn(s.Buffer).GetProperty("funding");
+            Assert.Equal((-5667L, 0L, "covered"), (figures.Cents("allocatedCents"), figures.Cents("underfundedCents"), figures.Str("status")));
+            Assert.Equal((-5667L, -5667L, 0L, 0L), (funding.Cents("toNeededCents"), funding.Cents("toCoverShortfallCents"), funding.Cents("periodAddCents"), funding.Cents("planAddCents")));
+            Assert.Equal(0, BufferOf(month).Cents("releaseCents"));
+            if (scale is "week" or "fortnight") Assert.Equal(0, figures.Cents("neededCents"));
+        }
+
+        // Underfunded totals are the same as before the release.
+        var after = await app.Month("2027-01");
+        long Total(JsonElement m) => m.GetProperty("groups").EnumerateArray().Sum(g => g.GetProperty("totals").Cents("underfundedCents"));
+        Assert.Equal(Total(before), Total(after));
+        Assert.Equal(before.Figures(s.Buffer).Cents("underfundedCents"), after.Figures(s.Buffer).Cents("underfundedCents"));
+
+        // Fund underfunded with Unallocated above zero, then fund-period to Needed and to Plan: the buffer is left alone.
+        Assert.True(after.Cents("unallocatedCents") > 0);
+        var funded = await app.Api.Ok(app.Api.Post("/api/budget/2027-01/fund-underfunded", new { }));
+        Assert.DoesNotContain(funded.GetProperty("funded").EnumerateArray(), f => f.GetProperty("categoryId").GetGuid() == s.Buffer);
+        foreach (var scale in new[] { "week", "fortnight", "month" })
+            foreach (var to in new[] { "needed", "plan" })
+                Assert.Equal(0, (await app.Api.Ok(app.Api.Post("/api/budget/2027-01/fund-period", new { categoryId = s.Buffer, scale, to }))).Cents("allocatedCents"));
+
+        var last = await app.Month("2027-01");
+        Assert.Equal(-5667, last.Figures(s.Buffer).Cents("allocatedCents"));
+        Assert.Equal(0, BufferOf(last).Cents("releaseCents"));
+    }
+
+    // ---- The release cap looks at later months ----
+
+    [Fact]
+    public async Task Releasing_April_then_January_never_takes_April_below_zero()
+    {
+        // 100.00 held from December. April 2027 has five Fridays: releasing it first leaves 43.33 from April on, so
+        // January may then release only 43.33, not 56.67.
+        using var app = new FixedDateApp(Today);
+        var s = await ArrangeAsync(app);
+        await app.Allocate("2026-12", s.Buffer, 10000);
+        var april = BufferOf(await app.Month("2027-04"));
+        Assert.Equal((5667L, -5667L), (april.Cents("releaseCents"), april.Cents("releaseSetToCents")));
+        await app.Allocate("2027-04", s.Buffer, -5667);
+
+        var january = BufferOf(await app.Month("2027-01"));
+        Assert.Equal((4333L, -4333L, 10000L), (january.Cents("releaseCents"), january.Cents("releaseSetToCents"), january.Cents("holdsCents")));
+        await app.Allocate("2027-01", s.Buffer, -4333);
+        var afterApril = await app.Month("2027-04");
+        Assert.Equal(0, afterApril.Figures(s.Buffer).Cents("availableCents"));
+        Assert.Equal(0, afterApril.Cents("cashOverspentCents"));
+    }
+
+    [Fact]
+    public async Task A_past_long_month_released_after_the_money_was_moved_out_later_releases_only_what_stayed()
+    {
+        // Today 10 March 2027. 100.00 held from December; 80.00 moved out of the buffer in February. January may
+        // release only the 20.00 that is still there in February.
+        using var app = new FixedDateApp("2027-03-10");
+        var s = await ArrangeAsync(app);
+        await app.Allocate("2026-12", s.Buffer, 10000);
+        await app.Allocate("2027-02", s.Buffer, -8000);
+
+        var january = BufferOf(await app.Month("2027-01"));
+        Assert.Equal((2000L, -2000L, 10000L), (january.Cents("releaseCents"), january.Cents("releaseSetToCents"), january.Cents("holdsCents")));
+    }
+
+    [Fact]
+    public async Task Money_added_in_a_later_month_does_not_change_the_release()
+    {
+        using var app = new FixedDateApp(Today);
+        var s = await ArrangeAsync(app);
+        await app.Allocate("2026-12", s.Buffer, 2833);
+        await app.Allocate("2027-02", s.Buffer, 5000);
+        var january = BufferOf(await app.Month("2027-01"));
+        Assert.Equal((2833L, -2833L), (january.Cents("releaseCents"), january.Cents("releaseSetToCents")));
+    }
+
+    [Fact]
+    public async Task On_the_buffer_a_malformed_need_is_refused_for_its_body_first()
+    {
+        using var app = new FixedDateApp(Today);
+        var s = await ArrangeAsync(app);
+        Assert.Equal("kind is required: weekly, fortnightly or monthly.",
+            await UndoApp.Refused(await app.Api.Put($"/api/categories/{s.Buffer}/need", new { amountCents = 100 }), HttpStatusCode.BadRequest, null));
+    }
+
+    [Fact]
+    public async Task The_refusals_say_nominated_when_the_buffer_is_not_in_effect()
+    {
+        using var app = new FixedDateApp(Today);
+        var s = await ArrangeAsync(app);
+        var second = await app.Category("Second");
+        await SetFlagDirectly(app, second);
+        Assert.Equal("Buffer is nominated as the monthly buffer, so it takes no Needed amount.",
+            await UndoApp.Refused(await app.Api.Put($"/api/categories/{s.Buffer}/need", new { kind = "monthly", amountCents = 100 }), HttpStatusCode.Conflict, "buffer_takes_no_need"));
+    }
+
     // ---- Funding ----
 
     [Fact]
@@ -310,9 +419,9 @@ public class MonthlyBufferTests
     {
         using var app = new FixedDateApp(Today);
         var s = await ArrangeAsync(app);
-        Assert.Equal("Buffer is the monthly buffer, which works out its own Needed. It takes no Needed amount.",
+        Assert.Equal("Buffer is nominated as the monthly buffer, so it takes no Needed amount.",
             await UndoApp.Refused(await app.Api.Put($"/api/categories/{s.Buffer}/need", new { kind = "monthly", amountCents = 100 }), HttpStatusCode.Conflict, "buffer_takes_no_need"));
-        Assert.Equal("Buffer is the monthly buffer, which works out its own Needed. It takes no need by a date.",
+        Assert.Equal("Buffer is nominated as the monthly buffer, so it takes no need by a date.",
             await UndoApp.Refused(await app.Api.Post("/api/scheduled-items", new
             {
                 kind = "bill", name = "Netflix", amountCents = 2800, categoryId = s.Buffer, startDate = "2026-12-15",
@@ -322,7 +431,7 @@ public class MonthlyBufferTests
         // Moving an existing need by a date onto it is refused the same way.
         var dated = await app.Category("Dated");
         var bill = await app.MonthlyBill("Netflix", dated, 2800, 15, "2026-12-15");
-        Assert.Equal("Buffer is the monthly buffer, which works out its own Needed. It takes no need by a date.",
+        Assert.Equal("Buffer is nominated as the monthly buffer, so it takes no need by a date.",
             await UndoApp.Refused(await app.Api.Patch($"/api/scheduled-items/{bill}", new { categoryId = s.Buffer }), HttpStatusCode.Conflict, "buffer_takes_no_need"));
 
         // Removing a need (an empty body) is not a need.
@@ -337,10 +446,10 @@ public class MonthlyBufferTests
         var s = await ArrangeAsync(app);
         var group = (await app.Api.Get("/api/categories")).EnumerateArray()
             .Single(g => g.GetProperty("categories").EnumerateArray().Any(c => c.Id() == s.Buffer)).Id();
-        Assert.Equal("Buffer is the monthly buffer, so it cannot hold line items.",
+        Assert.Equal("Buffer is nominated as the monthly buffer, so it cannot hold line items.",
             await UndoApp.Refused(await app.Api.Post("/api/categories", new { groupId = group, parentId = s.Buffer, name = "Inside" }), HttpStatusCode.Conflict, "buffer_takes_no_items"));
         var spare = await app.Category("Spare");
-        Assert.Equal("Buffer is the monthly buffer, so it cannot hold line items.",
+        Assert.Equal("Buffer is nominated as the monthly buffer, so it cannot hold line items.",
             await UndoApp.Refused(await app.Api.Patch($"/api/categories/{spare}", new { parentId = s.Buffer }), HttpStatusCode.Conflict, "buffer_takes_no_items"));
     }
 
@@ -349,7 +458,7 @@ public class MonthlyBufferTests
     {
         using var app = new FixedDateApp(Today);
         var s = await ArrangeAsync(app);
-        Assert.Equal("Buffer is the monthly buffer. Choose another category as the buffer, or none, before hiding it.",
+        Assert.Equal("Buffer is nominated as the monthly buffer. Choose another category as the buffer, or none, before hiding it.",
             await UndoApp.Refused(await app.Api.Patch($"/api/categories/{s.Buffer}", new { isHidden = true }), HttpStatusCode.Conflict, "buffer_stays_shown"));
 
         // Clearing the flag and hiding in one patch is allowed.

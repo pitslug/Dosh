@@ -134,7 +134,69 @@ public class MonthlyBufferTests
         Assert.Equal([new PeriodPart(Dec, Money.Zero)], PeriodFunding.PlanThrough(TheBuffer, history, Dec, ScaleMaths.FundedThrough(Scale.Month, today), Friday));
     }
 
+    // ---- The allocation target: what funding aims at ----
+
+    [Fact]
+    public void Its_allocation_target_is_BufferFor_signed_while_every_other_needs_is_its_Needed()
+    {
+        var history = NeedHistory.From(new Scenario().StartingBalance(Scenario.Cash, Scenario.Nov1, 1_000).Run(Nov, Jan), Buffer, Nov);
+        Assert.Equal(Cents(2_833), TheBuffer.AllocationTarget(Dec, Friday, history));
+        Assert.Equal(Cents(-5_667), TheBuffer.AllocationTarget(Jan, Friday, history));
+        Assert.Equal(Money.Zero, TheBuffer.NeededForMonth(Jan, Friday, history));
+        Assert.Equal(Weekly25.NeededForMonth(Jan, Friday, history), Weekly25.AllocationTarget(Jan, Friday, history));
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(-5_667)]
+    [InlineData(-10_000)]
+    [InlineData(500)]
+    public void In_a_long_month_the_buffer_is_never_underfunded_whatever_is_allocated(long allocated)
+    {
+        var history = NeedHistory.From(new Scenario().StartingBalance(Scenario.Cash, Scenario.Nov1, 1_000).Run(Nov, Jan), Buffer, Nov);
+        Assert.Equal(Money.Zero, TheBuffer.Underfunded(Jan, Friday, history, Cents(allocated)));
+    }
+
+    [Fact]
+    public void In_a_short_month_the_buffer_is_underfunded_by_what_its_Needed_still_lacks()
+    {
+        var history = NeedHistory.From(new Scenario().StartingBalance(Scenario.Cash, Scenario.Nov1, 1_000).Run(Nov, Jan), Buffer, Nov);
+        Assert.Equal(Cents(1_833), TheBuffer.Underfunded(Dec, Friday, history, Cents(1_000)));
+    }
+
+    [Theory]
+    [InlineData(Scale.Week)]
+    [InlineData(Scale.Fortnight)]
+    [InlineData(Scale.Month)]
+    public void After_a_release_funding_a_period_to_Needed_or_to_Plan_adds_nothing(Scale scale)
+    {
+        // 100.00 held from December, January released to -56.67; viewed in January (reference 1 January).
+        var s = new Scenario().StartingBalance(Scenario.Cash, Scenario.Nov1, 1_000);
+        s.Allocations.Add(new EngineAllocation(Dec, Buffer, Cents(10_000)));
+        s.Allocations.Add(new EngineAllocation(Jan, Buffer, Cents(-5_667)));
+        var history = NeedHistory.From(s.Run(Nov, new YearMonth(2027, 2)), Buffer, Nov);
+        var through = ScaleMaths.FundedThrough(scale, Jan.First);
+        Assert.All(PeriodFunding.Through(TheBuffer, history, Jan, through, Friday), p => Assert.Equal(Money.Zero, p.Add));
+        Assert.All(PeriodFunding.PlanThrough(TheBuffer, history, Jan, through, Friday), p => Assert.Equal(Money.Zero, p.Add));
+    }
+
+    [Fact]
+    public void Two_buffers_counting_equal_needs_are_equal_and_others_are_not()
+    {
+        Assert.Equal(new BufferNeed([Weekly25, Fortnightly120]), new BufferNeed([Weekly25, Fortnightly120]));
+        Assert.Equal(new BufferNeed([Weekly25]).GetHashCode(), new BufferNeed([Weekly25]).GetHashCode());
+        Assert.NotEqual(new BufferNeed([Weekly25]), new BufferNeed([Fortnightly120]));
+        Assert.NotEqual(new BufferNeed([Weekly25]), new BufferNeed([Weekly25, Weekly25]));
+    }
+
     // ---- Release in a long month ----
+
+    [Fact]
+    public void Release_is_capped_by_the_lowest_Available_from_the_month_on_not_only_the_months_own()
+    {
+        // January holds 100.00, but a later month holds only 43.33 (April already released): January may release 43.33.
+        Assert.Equal(new BufferRelease(Cents(4_333), Cents(-4_333)), TheBuffer.Release(Jan, Friday, Money.Zero, Cents(4_333)));
+    }
 
     /// <summary>November's money, December's 28.33 funded and nothing spent, so January starts holding 28.33.</summary>
     private static Scenario FundedInDecember()

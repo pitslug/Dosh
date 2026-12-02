@@ -87,6 +87,31 @@ public sealed record BufferNeed : Need
     public override Money NeededForMonth(YearMonth month, DayOfWeek nominatedWeekday, NeedHistory history) =>
         BufferFor(month, nominatedWeekday).ClampToZero();
 
+    /// <summary>BufferFor(m), signed: in a long month below zero, so a release (an allocation down to it) meets it.</summary>
+    public override Money AllocationTarget(YearMonth month, DayOfWeek nominatedWeekday, NeedHistory history) =>
+        BufferFor(month, nominatedWeekday);
+
+    /// <summary>
+    /// In a long month never underfunded, whatever is allocated: only the owner's own typing raises the buffer's
+    /// allocation there. In a short month, BufferFor less allocated, never below zero.
+    /// </summary>
+    public override Money Underfunded(YearMonth month, DayOfWeek nominatedWeekday, NeedHistory history, Money allocatedInMonth)
+    {
+        var target = BufferFor(month, nominatedWeekday);
+        return target.IsNegative ? Money.Zero : Underfunded(target, allocatedInMonth);
+    }
+
+    /// <summary>Equal when it counts equal needs in the same order (the record would otherwise compare the array by reference).</summary>
+    public bool Equals(BufferNeed? other) => other is not null && _counted.SequenceEqual(other._counted);
+
+    /// <inheritdoc />
+    public override int GetHashCode()
+    {
+        var hash = new HashCode();
+        foreach (var need in _counted) hash.Add(need);
+        return hash.ToHashCode();
+    }
+
     /// <summary>Zero: the buffer is the difference between Plan and the month, so it has no Plan of its own.</summary>
     public override Money PlanFigure(Scale scale) => Money.Zero;
 
@@ -95,13 +120,14 @@ public sealed record BufferNeed : Need
 
     /// <summary>
     /// What Release would take back now (SPEC 2.2): in a long month, max(0, allocated - BufferFor(m)), capped so the
-    /// month's Available does not go below zero; nothing in any other month. Pressing it twice releases nothing the second
+    /// buffer's Available does not go below zero in the month or any later month; nothing in any other month. Pressing it twice releases nothing the second
     /// time. Money allocated to the buffer by hand in a long month is on offer again (accepted, not solved).
     /// </summary>
     /// <param name="month">The month.</param>
     /// <param name="nominatedWeekday">The budget-wide weekday that counts weeks.</param>
     /// <param name="allocated">The buffer's allocation in the month.</param>
-    /// <param name="available">The buffer's Available in the month.</param>
+    /// <param name="available">The lowest Available the buffer has from the month through the last month with data (the
+    /// month's own when nothing later is known), so a release never takes a later month below zero.</param>
     public BufferRelease Release(YearMonth month, DayOfWeek nominatedWeekday, Money allocated, Money available)
     {
         var target = BufferFor(month, nominatedWeekday);
@@ -120,13 +146,14 @@ public sealed record BufferNeed : Need
     /// <param name="allocated">The buffer's allocation in the first month.</param>
     /// <param name="available">The buffer's Available in the first month: what it holds now.</param>
     /// <param name="months">How many months, the first included.</param>
-    public BufferOutlook Outlook(YearMonth month, DayOfWeek nominatedWeekday, Money allocated, Money available, int months = 12)
+    /// <param name="lowestAvailable">The release cap (<see cref="Release"/>); the first month's Available when null.</param>
+    public BufferOutlook Outlook(YearMonth month, DayOfWeek nominatedWeekday, Money allocated, Money available, int months = 12, Money? lowestAvailable = null)
     {
         ArgumentOutOfRangeException.ThrowIfLessThan(months, 1);
         var list = new List<BufferOutlookMonth>(months);
         var first = BufferFor(month, nominatedWeekday);
         var change = first.IsNegative
-            ? -Release(month, nominatedWeekday, allocated, available).Release
+            ? -Release(month, nominatedWeekday, allocated, lowestAvailable ?? available).Release
             : Underfunded(first.ClampToZero(), allocated);
         var holds = available + change;
         list.Add(new BufferOutlookMonth(month, change, holds, first.IsNegative));

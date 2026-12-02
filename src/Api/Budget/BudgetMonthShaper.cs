@@ -4,7 +4,6 @@ using Budgeting.Engine;
 using Budgeting.Engine.BudgetMaths;
 using Budgeting.Engine.Needs;
 using Budgeting.Engine.Scheduling;
-using EngineNeed = Budgeting.Engine.Needs.Need;
 using Category = Budgeting.Api.Categories.Category;
 using CategoryKind = Budgeting.Api.Categories.CategoryKind;
 
@@ -101,8 +100,10 @@ public static class BudgetMonthShaper
             .Select(x => (x.CategoryId, Part: MonthlyBuffer.PartFor(x.Need, c.Month, c.Weekday)!.Value))
             .Select(x => new BufferPartView(x.CategoryId, x.Part.Plan.Cents, x.Part.Base.Cents, x.Part.Difference.Cents))
             .ToList();
-        var release = need.Release(c.Month, c.Weekday, row.Allocated, row.Available);
-        var outlook = need.Outlook(c.Month, c.Weekday, row.Allocated, row.Available);
+        // Capped by the lowest Available from the viewed month on, so a release never overdraws a later month.
+        var lowest = c.LowestAvailableFromMonth(id);
+        var release = need.Release(c.Month, c.Weekday, row.Allocated, lowest);
+        var outlook = need.Outlook(c.Month, c.Weekday, row.Allocated, row.Available, lowestAvailable: lowest);
         return new BufferView(
             id, true, null,
             need.BufferFor(c.Month, c.Weekday).Cents,
@@ -176,7 +177,8 @@ public static class BudgetMonthShaper
                 _ => need.DueInPeriod(period, c.Weekday),
             }).Cents;
             plan = need.PlanFigure(scale).Cents;
-            underfunded = EngineNeed.Underfunded(month, row.Allocated).Cents;
+            // Against the need's allocation target, so a released buffer is never underfunded (docs/SPEC.md 2.2).
+            underfunded = need.Underfunded(c.Month, c.Weekday, c.History(id), row.Allocated).Cents;
         }
         var status = row.Available.IsNegative ? BudgetStatus.Overspent
             : underfunded > 0 ? BudgetStatus.Short
