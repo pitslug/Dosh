@@ -66,7 +66,7 @@ export const RUNWAY_TEXT = {
   billFalls: 'Falls due here',
   billNotCovered: 'Due, not covered',
   fundedLine: 'Funded-ahead line',
-  planNote: `Every column is the same averaged amount. Switch to ${L.now} to see when money is really needed.`,
+  planNote: `Every column is the same averaged amount a week. Switch to ${L.now} to see when money is really needed.`,
 } as const;
 export const payFlagText = (names: string[]): string => `${L.pay}: ${names.join(', ')}`;
 

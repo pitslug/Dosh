@@ -114,10 +114,11 @@ function NeedForm({ budgetId, category: c, bill, onClose }: { budgetId: string; 
       const built = scheduleFromForm(form);
       if ('error' in built) return setError(built.error);
       if (!name.trim()) return setError('Give it a name, such as who it is paid to.');
+      // Left as it opened: the opening item's own schedule and start date, exactly (what opened was built from).
       const unchanged = held && bill && held.id === bill.id && JSON.stringify(opened) === JSON.stringify(form);
       request = {
         kind: 'bill', name: name.trim(), amountCents: cents ?? 0, categoryId: c.id,
-        startDate: unchanged ? held.startDate : form.startDate, schedule: unchanged ? held.schedule : built.schedule, isActive: active, mode,
+        startDate: unchanged ? bill.startDate : form.startDate, schedule: unchanged ? bill.schedule : built.schedule, isActive: active, mode,
       };
     }
     // A loan's repayment can be lowered or removed, but only after a warning (brief 5.6).

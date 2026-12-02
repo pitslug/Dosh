@@ -2,9 +2,6 @@ import type { CSSProperties } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { api } from '../../api';
 import type { BudgetCategory, BudgetMonth, Runway, Scale } from '../../api/types';
-
-/** The Runway's own columns: it always shows weeks (owner, 3 December 2026), whatever the budget table shows. */
-const RUNWAY_SCALE: Scale = 'week';
 import { payFlag, periodHolding, runwayCellClass } from '../../budget/layouts';
 import { findCategory, type EmptyReason } from '../../budget/logic';
 import { dayText, toIso } from '../../dates';
@@ -16,6 +13,9 @@ import { EmptyCategories } from './EmptyCategories';
 import { GroupTwist, type GroupFolding } from './GroupTwist';
 import { PILL } from './ListLayout';
 import type { BudgetView } from './useBudgetView';
+
+/** The Runway's own columns: it always shows weeks (owner, 3 December 2026), whatever the budget table shows. */
+const RUNWAY_SCALE: Scale = 'week';
 
 type RunwayRow = Runway['rows'][number];
 

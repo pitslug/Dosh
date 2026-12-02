@@ -307,7 +307,7 @@ describe('the Runway layout', () => {
     const runway = await screen.findByRole('region', { name: 'Runway' });
     // $400 a week averages $400 a week; the pays row is a week of the year's pay.
     await waitFor(() => expect(must(within(runway).getByText('Groceries').closest('tr')).querySelector('td.cell')?.textContent).toBe('$400'));
-    expect(within(runway).getByText(/Every column is the same averaged amount/)).toBeTruthy();
+    expect(within(runway).getByText('Every column is the same averaged amount a week. Switch to Now to see when money is really needed.')).toBeTruthy();
     expect(must(within(runway).getByText('Pay coming in').closest('tr')).querySelector('td.cell')?.textContent).toBe('$3,048');
   });
 

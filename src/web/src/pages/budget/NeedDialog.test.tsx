@@ -228,6 +228,22 @@ describe('the need window', () => {
     await waitFor(() => expect(update).toHaveBeenCalledWith(made.id, expect.objectContaining({ name: 'Gift shop' })));
     expect(create).toHaveBeenCalledTimes(1);
   });
+  it('sends the opening item’s schedule when the form is put back as it opened, after an earlier save changed it', async () => {
+    const stored = must((await home().listScheduledItems()).find((s) => s.categoryId === 'internet'));
+    const update = vi.spyOn(home(), 'updateScheduledItem');
+    vi.spyOn(home(), 'updateCategory').mockRejectedValueOnce(new ApiError(409, 'This change clashed with another change made at the same time. Nothing was saved; try again.'));
+    const closed = vi.fn();
+    await open(await category('utilities').then((u) => must(u.items.find((i) => i.id === 'internet'))), closed);
+    fireEvent.change(screen.getByLabelText('Every how many months'), { target: { value: '3' } });
+    fireEvent.change(screen.getByLabelText('If money is short'), { target: { value: 'critical' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await screen.findByRole('alert');
+    expect(must(update.mock.calls[0])[1].schedule?.everyN).toBe(3);
+    fireEvent.change(screen.getByLabelText('Every how many months'), { target: { value: '1' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(closed).toHaveBeenCalled());
+    expect(must(update.mock.calls[1])[1]).toMatchObject({ schedule: stored.schedule, startDate: stored.startDate });
+  });
   it('opens on the item stored now when the need by a date was replaced elsewhere', async () => {
     const before = await category('household');
     await home().setNeed('household', null);
