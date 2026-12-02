@@ -11,7 +11,7 @@ import { entryOptions } from '../../register/entry';
 import { categoryNames } from '../../register/lists';
 import { payeeText, takesCategory } from '../../register/logic';
 import { allAccountsUndoPage } from '../../register/undo';
-import { keys, useAccounts, useAllTransactions, useCategories, useRowsInert } from '../../queries';
+import { keys, rowsInert, useAccounts, useAllTransactions, useCategories } from '../../queries';
 import { useBudgetId } from '../../budgets/scope';
 import { AddIcon } from '../../ui/icons';
 import { UndoButtons } from '../../ui/UndoButtons';
@@ -28,6 +28,8 @@ import { FilterBar } from './FilterBar';
 
 /** How long the search waits after the last key before it asks the server, which reads the whole budget each time. */
 export const SEARCH_PAUSE_MS = 300;
+/** Beside Save while the rows are kept from the last read beside its error: the save waits for the list. */
+export const WAITING_NOTE = 'Waiting for the list. Try again above.';
 
 /**
  * All accounts (owner, 2 December 2026; mockups/all-accounts.html; SPEC 4.4): one register of every open account's rows,
@@ -89,7 +91,7 @@ function AllAccounts({ budgetId, accounts }: { budgetId: string; accounts: Accou
   const more = !!head && head.nextOffset !== null;
   const capped = count >= MAX_ROWS;
   // Rows borrowed from another read while this one loads (placeholder data) cannot be acted on until the real rows land.
-  const inert = useRowsInert(list, JSON.stringify(query)) || fallback;
+  const inert = rowsInert(list) || fallback;
 
   const categoryList = useCategories(budgetId);
   const categoryGroups = useMemo(() => categoryList.data ?? [], [categoryList.data]);
@@ -207,12 +209,12 @@ function AllAccounts({ budgetId, accounts }: { budgetId: string; accounts: Accou
             </thead>
             <tbody>
               {adding && (
-                <EntryRow layout="all" inert={inert} accountId={template?.accountId ?? openAccount} accounts={accounts} groups={categoryGroups} options={options} actions={actions}
+                <EntryRow layout="all" inert={inert} inertNote={fallback ? WAITING_NOTE : undefined} accountId={template?.accountId ?? openAccount} accounts={accounts} groups={categoryGroups} options={options} actions={actions}
                   template={template ?? undefined} focusField={template ? 'date' : null}
                   onDone={(created) => { reg.setAdding(false); reg.setTemplate(null); if (created) reg.setCur(created.id); }} />
               )}
               {rows.map((t) => editing === t.id ? (
-                <EntryRow key={t.id} layout="all" inert={inert} accountId={t.accountId} accounts={accounts} groups={categoryGroups} options={options} actions={actions} transaction={t}
+                <EntryRow key={t.id} layout="all" inert={inert} inertNote={fallback ? WAITING_NOTE : undefined} accountId={t.accountId} accounts={accounts} groups={categoryGroups} options={options} actions={actions} transaction={reg.openedRow(t)}
                   focusField={reg.editField} startSplit={reg.editSplit} onDone={() => { reg.setEditing(null); reg.setCur(t.id); }} onUnlock={() => reg.askUnlock(t)} />
               ) : (
                 <RowWithUnlock key={t.id} unlocking={unlocking === t.id} onUnlock={() => void reg.unlockAndEdit(t)} onKeep={() => reg.setUnlocking(null)}>

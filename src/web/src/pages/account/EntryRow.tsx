@@ -71,12 +71,14 @@ const wordsOf = (text: string) => <span className="words" title={text || undefin
  * stored row's names its account in words. A reconciled row whose category may change (`categoryOnly`) opens with only
  * its Category box, or its lines' Category boxes, to type in; the rest is words, and `onUnlock` asks to unlock it.
  */
-export function EntryRow({ accountId: givenAccountId, accounts, groups, options: allOptions, transaction: openedFrom, template, actions, focusField = null, startSplit = false, showNote = true, onDone, layout = 'account', onUnlock, inert = false }: {
+export function EntryRow({ accountId: givenAccountId, accounts, groups, options: allOptions, transaction: openedFrom, template, actions, focusField = null, startSplit = false, showNote = true, onDone, layout = 'account', onUnlock, inert = false, inertNote }: {
   accountId: string; accounts: Account[]; groups: CategoryGroup[]; options: EntryOption[]; transaction?: TransactionBase; template?: TransactionBase;
   actions: ReturnType<typeof useRegisterActions>; focusField?: EntryFocus | null; startSplit?: boolean; showNote?: boolean; onDone: (saved?: TransactionBase) => void;
   layout?: RegisterLayout; onUnlock?: () => void;
   /** The list's rows are borrowed while a new read loads: Save waits until they land (`aria-disabled`). */
   inert?: boolean;
+  /** Why Save waits, said beside it once Save is pressed while inert; without it Save does nothing silently. */
+  inertNote?: string;
 }) {
   // The row as it was when it opened (owner, 3 December 2026): the form is filled from it and Save diffs against it, never
   // against whatever a later read lands underneath, so a field the person did not touch is never sent.
@@ -317,8 +319,11 @@ export function EntryRow({ accountId: givenAccountId, accounts, groups, options:
   const saveRef = useRef<() => Promise<void>>(async () => undefined);
   useEffect(() => { if (saveSoon) void saveRef.current(); }, [saveSoon]);
 
+  // Save pressed while it must wait, so the note beside it says why.
+  const [waited, setWaited] = useState(false);
   async function save() {
-    if (saving.current || inert) return;
+    if (inert) { setWaited(true); return; }
+    if (saving.current) return;
     if (!accountId) return setProblem({ text: 'Choose an account from the list.', field: 'account' });
     // Everything needs a category, except what the server lets stand without one: a starting balance, and a plain row
     // on a loan. A transfer chosen in Payee follows its own rule (readEntry). A stored transfer keeps needing a payee,
@@ -426,6 +431,7 @@ export function EntryRow({ accountId: givenAccountId, accounts, groups, options:
     <span className="acts">
       <button type="button" className="btn" aria-disabled={inert || undefined} onClick={() => void save()}>Save</button>
       <button type="button" className="btn ghost" onClick={() => onDone()}>Cancel</button>
+      {inert && waited && inertNote && <small className="waitnote">{inertNote}</small>}
     </span>
   );
   const wide = all || showNote ? 8 : 7;

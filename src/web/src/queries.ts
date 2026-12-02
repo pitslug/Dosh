@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { useEffect } from 'react';
 import { useQuery, useQueryClient, type Query, type QueryClient, type QueryKey } from '@tanstack/react-query';
 import { api } from './api';
 import { useUndoHistory } from './shell/UndoProvider';
@@ -138,18 +138,11 @@ export function useInvalidatePayees() {
 }
 
 /**
- * Whether a register's rows are inert (owner, 3 December 2026): borrowed from another read while this one loads
- * (placeholder data), or rows of this key cached from before it was put on screen that are being read again. Rows read
- * since the key went on screen stay live while they are refreshed (a page's own awaited write does not dim them), and
- * a read that ends, whether it lands, fails or is cancelled, stops `isFetching`, so rows never stay inert: an error
- * leaves them live with Try again.
+ * Whether a register's rows are inert (owner, 3 December 2026): only while they are borrowed from another read as this
+ * one loads (placeholder data). A key's own rows, cached or being read again, stay live: an open row diffs against the
+ * row it opened from, so rows from a cache can show old figures for a moment but never revert a change.
  */
-export function useRowsInert(r: { isPlaceholderData: boolean; isFetching: boolean; dataUpdatedAt: number }, keyHash: string): boolean {
-  const shown = useRef({ keyHash, at: Date.now() });
-  if (shown.current.keyHash !== keyHash) shown.current = { keyHash, at: Date.now() };
-  // A first read has no rows to act on (`dataUpdatedAt` is 0): the add row stays usable while it runs.
-  return r.isPlaceholderData || (r.isFetching && r.dataUpdatedAt > 0 && r.dataUpdatedAt < shown.current.at);
-}
+export const rowsInert = (r: { isPlaceholderData: boolean }): boolean => r.isPlaceholderData;
 
 /**
  * After the signed-in person's own rights or own budgets change: the budget list is read again and every budget's cached

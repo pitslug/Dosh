@@ -48,8 +48,8 @@ function recording(api: Api): Api {
 }
 
 let qc: QueryClient;
-function open() {
-  qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+function open(staleTime = 0) {
+  qc = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime } } });
   render(
     <QueryClientProvider client={qc}>
       <MemoryRouter initialEntries={[`/b/${FIXTURE_BUDGET_ID}/accounts/everyday`]}><App /></MemoryRouter>
@@ -166,27 +166,53 @@ describe('an open row in the account register', () => {
   });
 });
 
-describe('rows from a cached range being read again', () => {
-  it('are inert until the new read lands', async () => {
+describe('rows of a cached, fresh account', () => {
+  it('stay live during the refresh after a write, so a second tick is sent too (production stale time)', async () => {
     const read = gate();
-    open();
+    open(30_000);
     await screen.findByRole('checkbox', { name: /^Select Corner Fruit Shop/ });
     await settled();
-    await thisMonth();
+    // To another account and back within the stale time: the register comes from the cache, fresh, and is not read again.
+    fireEvent.click(screen.getByRole('link', { name: 'Bills account' }));
+    await screen.findByRole('heading', { name: 'Bills account' });
+    fireEvent.click(screen.getByRole('link', { name: 'Everyday' }));
+    await screen.findByRole('checkbox', { name: /^Select Corner Fruit Shop/ });
     await settled();
-    // Back to every date: its rows are in the cache from before, and are read again.
     let armed = true;
-    register = async (_a, q, real) => { if (!armed || q.from) return real(); armed = false; const early = await real(); await read.p; return early; };
-    await range('All dates');
-    await waitFor(() => expect(document.querySelector('.reg .scroll')?.getAttribute('aria-busy')).toBe('true'));
-    const tick = () => within(rowOf(/^Select Corner Fruit Shop/)).getByRole('button', { name: /^Entered, not at the bank yet/ });
-    fireEvent.click(tick());
-    await new Promise((r) => setTimeout(r, 150));
-    expect(writes).toHaveLength(0);
-    await act(async () => { read.open(); });
-    await settled();
-    fireEvent.click(tick());
+    register = async (_a, _q, real) => { if (!armed) return real(); armed = false; const early = await real(); await read.p; return early; };
+    const tick = (name: RegExp) => within(rowOf(name)).getByRole('button', { name: /^Entered, not at the bank yet/ });
+    fireEvent.click(tick(/^Select Corner Fruit Shop/));
     await waitFor(() => expect(writes).toHaveLength(1));
+    // The first tick's refresh is running (held): the rows on screen are this account's own, and a second tick is sent.
+    await waitFor(() => expect(document.querySelector('.reg .scroll')?.getAttribute('aria-busy')).toBe('true'));
+    fireEvent.click(tick(/^Select Southern Mobile/));
+    await waitFor(() => expect(writes).toHaveLength(2));
+    await act(async () => { read.open(); });
+  });
+});
+
+describe('Unlock and edit', () => {
+  it('opens the row on the box that was asked for', async () => {
+    open();
+    const grocer = (await screen.findByRole('checkbox', { name: /^Select Harvest Lane Grocer, −\$184\.20/ })).closest('tr') as HTMLTableRowElement;
+    await settled();
+    act(() => { fireEvent.click(grocer.cells[5] as HTMLElement); fireEvent.click(grocer.cells[5] as HTMLElement); });
+    fireEvent.click(await screen.findByRole('button', { name: 'Unlock and edit' }));
+    const out = await screen.findByRole('textbox', { name: /^Amount out, Harvest Lane Grocer/ });
+    await waitFor(() => expect(document.activeElement).toBe(out));
+  });
+
+  it('opens the row fully editable from the unlock’s answer when the refresh after it fails', async () => {
+    open();
+    const grocer = (await screen.findByRole('checkbox', { name: /^Select Harvest Lane Grocer, −\$184\.20/ })).closest('tr') as HTMLTableRowElement;
+    await settled();
+    act(() => { fireEvent.click(grocer.cells[2] as HTMLElement); fireEvent.click(grocer.cells[2] as HTMLElement); });
+    const unlock = await screen.findByRole('button', { name: 'Unlock and edit' });
+    register = async () => { throw new ApiError(500, 'The server could not answer.'); };
+    fireEvent.click(unlock);
+    expect(await screen.findByRole('combobox', { name: /^Payee, Harvest Lane Grocer/ })).toBeTruthy();
+    expect(screen.queryByText(/only the category can change/)).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Unlock and edit' })).toBeNull();
   });
 });
 

@@ -87,6 +87,8 @@ tr.row:focus-visible { outline: 3px solid var(--mode); outline-offset: -3px; }
 /* A row's Edit control, for the keyboard and assistive technology: a click selects a row and a second click edits it
    (owner, 1 December 2026), so it is out of sight and takes no space until it has keyboard focus. Not .sr-only, which
    would keep it hidden while focused. */
+/* Beside Save while it waits for the list (All accounts' rows kept beside a failed read). */
+.reg tr.editing .acts .waitnote { color: var(--muted); margin-left: 6px; white-space: nowrap; }
 /* Rows borrowed from the last read while a new one loads cannot be acted on: slightly dimmed until the real rows land. */
 .reg table.inert tbody tr:not(.editing) { opacity: .6; }
 /* The rows' Edit controls are placed absolutely while out of sight: the list holds them, so a long list never makes the page itself scroll. */

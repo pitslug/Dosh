@@ -11,7 +11,7 @@ import { entryOptions } from '../../register/entry';
 import { columnStyle } from '../../register/columns';
 import { categoryNames } from '../../register/lists';
 import { isTodo, matchesSearch, payeeText } from '../../register/logic';
-import { keys, useAccounts, useCategories, useRegister, useRowsInert } from '../../queries';
+import { keys, rowsInert, useAccounts, useCategories, useRegister } from '../../queries';
 import { accountPath } from '../../budgets/paths';
 import { useBudgetId } from '../../budgets/scope';
 import { AccountHeader } from './AccountHeader';
@@ -105,7 +105,7 @@ function Register({ account, accounts }: { account: Account; accounts: Account[]
 
   // The rows, ticks, menu, Delete, edit and add rows, undo and keys both registers share; R opens Reconcile here.
   // Rows borrowed from the last read while a new range loads cannot be acted on until the real rows land.
-  const inert = useRowsInert(register, JSON.stringify(query));
+  const inert = rowsInert(register);
   const list = useRegisterList({
     rows, inert, actions, undoPage: registerUndoPage(budgetId, account.id), scrollRef, searchRef,
     // R as it always was: with Shift too, and while a row is open with the focus outside its boxes.
@@ -152,7 +152,7 @@ function Register({ account, accounts }: { account: Account; accounts: Account[]
                   onDone={(created) => { list.setAdding(false); list.setTemplate(null); if (created) list.setCur(created.id); }} />
               )}
               {rows.map((t) => editing === t.id ? (
-                <EntryRow key={t.id} accountId={account.id} accounts={accounts} groups={categoryGroups} options={options} actions={actions} transaction={t} showNote={view.showNote} inert={inert}
+                <EntryRow key={t.id} accountId={account.id} accounts={accounts} groups={categoryGroups} options={options} actions={actions} transaction={list.openedRow(t)} showNote={view.showNote} inert={inert}
                   focusField={list.editField} startSplit={list.editSplit} onDone={() => { list.setEditing(null); list.setCur(t.id); }} onUnlock={() => list.askUnlock(t)} />
               ) : (
                 <RowWithUnlock key={t.id} unlocking={unlocking === t.id} onUnlock={() => void list.unlockAndEdit(t)} onKeep={() => list.setUnlocking(null)} showNote={view.showNote}>

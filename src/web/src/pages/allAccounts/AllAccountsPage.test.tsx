@@ -399,6 +399,25 @@ describe('All accounts', () => {
     expect(screen.queryByRole('alert')).toBeNull();
   });
 
+  it('says why Save waits on rows kept from the last read beside the error, and sends nothing', async () => {
+    answer = async (q, real) => { if (q.limit === 200) throw new ApiError(500, 'The server could not answer.'); return scaled(q, real); };
+    open();
+    await waitFor(() => expect(rowsShown()).toHaveLength(4));
+    await settled();
+    const mobile = rowOf(/^Select Southern Mobile/);
+    act(() => { fireEvent.click(mobile.cells[5] as HTMLElement); fireEvent.click(mobile.cells[5] as HTMLElement); });
+    const note = await screen.findByRole('textbox', { name: /^Note, Southern Mobile/ });
+    fireEvent.change(note, { target: { value: 'Two phones' } });
+    const scroll = document.querySelector('.reg .scroll') as HTMLElement;
+    layoutOf(scroll);
+    nearEnd(scroll);
+    await screen.findByRole('alert');
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    expect(await screen.findByText('Waiting for the list. Try again above.')).toBeTruthy();
+    expect(writes('updateTransaction')).toHaveLength(0);
+    expect((screen.getByRole('textbox', { name: /^Note, Southern Mobile/ }) as HTMLInputElement).value).toBe('Two phones');
+  });
+
   it('closes a saved row when the refresh after it fails, and says the list could not be refreshed', async () => {
     open();
     await screen.findAllByRole('checkbox', { name: /^Select Pier Fish and Chips/ });

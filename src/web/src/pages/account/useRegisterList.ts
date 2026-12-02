@@ -192,27 +192,39 @@ export function useRegisterList<T extends TransactionBase>({ rows, inert = false
     if (refocus && back?.isConnected) back.focus();
   }
 
-  // A row to open once the unlock's refresh has landed: opened as edit() opens a row, from the row as it is then, on live
-  // rows only (never from rows borrowed while another read loads).
-  const [openWhenLive, setOpenWhenLive] = useState<string | null>(null);
+  // A row to open once the unlock's refresh has landed: opened as edit() opens a row, on the box that was asked for (and
+  // as a split if it was), on live rows only. It opens from the server's answer to the unlock laid over the row, so it is
+  // fully editable even when the refresh after the unlock failed and the list still shows the row reconciled.
+  const [openWhenLive, setOpenWhenLive] = useState<{ answer: TransactionBase; field: EntryFocus | null; split: boolean } | null>(null);
+  // The answer a row was opened from, laid over the list's row while it is being edited (`openedRow`).
+  const [openedFrom, setOpenedFrom] = useState<TransactionBase | null>(null);
   async function unlockAndEdit(t: T) {
     if (inertRef.current) return;
+    const asked = { field: editField, split: editSplit };
     const r = await actions.run(() => actions.api.updateTransaction(t.id, { unlock: true }), () => 'Unlocked. It is cleared again.', undefined,
       actions.stepNamed(() => UNDO_TEXT.unlocked(actions.about(t))));
     setUnlocking(null);
-    if (r) setOpenWhenLive(t.id);
+    if (r) setOpenWhenLive({ answer: r, ...asked });
   }
   const editRef = useRef(edit);
   editRef.current = edit;
   useEffect(() => {
     if (!openWhenLive || inert) return;
     setOpenWhenLive(null);
-    const now = rows.find((x) => x.id === openWhenLive);
-    if (now) editRef.current(now);
+    const now = rows.find((x) => x.id === openWhenLive.answer.id);
+    if (!now) return;
+    const { runningBalanceCents: _, undoStepId: __, ...answer } = openWhenLive.answer as TransactionBase & { runningBalanceCents?: number };
+    void _; void __;
+    setOpenedFrom(answer as TransactionBase);
+    editRef.current({ ...now, ...answer } as T, openWhenLive.field, openWhenLive.split);
   }, [openWhenLive, inert, rows]);
+  useEffect(() => { if (!editing) setOpenedFrom(null); }, [editing]);
+  /** The row an edit row opens from: the list's row, with the unlock's answer laid over it when it was opened by one. */
+  const openedRow = (t: T): T => (openedFrom && openedFrom.id === t.id ? ({ ...t, ...openedFrom } as T) : t);
 
   // A row being edited, or asking to unlock, that has left the list (another filter or range) is closed, so the list's
-  // keys, its menu and Undo act again. Judged on live rows only: borrowed rows are not the list.
+  // keys, its menu and Undo act again; anything typed in that row is lost. Judged on live rows only: borrowed rows are
+  // not the list.
   const rowIds = order.join(' ');
   useEffect(() => {
     if (inert) return;
@@ -305,6 +317,6 @@ export function useRegisterList<T extends TransactionBase>({ rows, inert = false
   return {
     adding, setAdding, editing, setEditing, editField, editSplit, unlocking, setUnlocking, cur, setCur, select, picked, setPicked, pickedRows, allPicked,
     pick, pickAll, clearPicks, edit, askUnlock, rowClick, targetsFor, askDelete, keepDelete, confirmDelete, deleting, toggleRows, duplicate, template, setTemplate,
-    startAdding, menu, openMenu, rowMenu, menuAction, closeMenu, unlockAndEdit, undo,
+    startAdding, menu, openMenu, rowMenu, menuAction, closeMenu, unlockAndEdit, openedRow, undo,
   };
 }
