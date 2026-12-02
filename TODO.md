@@ -200,3 +200,9 @@ Open items found during the build that were not fixed in the slice that found th
 - **Fund by pay period** (idea, owner): someone paid weekly or fortnightly wants "how much do I put in from this pay". Not a table view and not a separate cadence setting: tie one funding button to the pays already set up in Income ("Fund until next pay"), which have real dates, so "which fortnight" is known. A 4-weekly cadence would need an anchor date of its own. Not built.
 - **A loan that repays weekly or fortnightly** still has a dated Need on a weeks schedule; its Month figure counts the real dates, which is right for a month-only table.
 
+## The need window: one write, then a simpler window (decided 3 December 2026)
+
+- **The need window saves in two or three separate requests** (remove the old need, set or create the new one, set the priority) and keeps its own copy of server state to explain a half-done save. Three reviews in a row found a fault in that bookkeeping. Stop patching it. Add ONE server write, "set this category's need" (any kind, a need by a date and its priority included), in one `SaveChanges`, as the move endpoint exists because two PUTs could be half done. The window then has no partial state: `held`, `removed` and the appended sentence all go.
+- **Rebuild the window on that write from `mockups/need-window.html`** (branch `need-window-mockup`, 46e09ed; owner's approval pending): Amount, Next due, Repeats (every month, 3 months, 6 months, year, does not repeat, custom), a sentence that says it back, dates with years, everything else under More options. "Does not repeat" needs a one-off pattern on the server. Dates and the sentence come from the server's preview.
+- **Until then**: switching a weekly need to a need by a date where the create is refused leaves the category with no need and only the server's words (the mirror case has "The need by a date was removed.").
+
