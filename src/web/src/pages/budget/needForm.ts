@@ -1,7 +1,7 @@
 // The need window's form and the one PUT it sends (SPEC 4.9, "A category's need"). The body is a pure function of the
 // read and the form's values: no handler writes one field as a side effect of another, and nothing remembers the path the
 // person took, so putting a value back puts the body back.
-import type { CategoryNeed, IsoDate, NeedByDate, NeedChoice, NeedMode, NeedWrite, Priority } from '../../api/types';
+import type { CategoryNeed, NeedByDate, NeedChoice, NeedMode, NeedWrite, Priority } from '../../api/types';
 import { DATE_ENTRY_HELP, numericDate, parseDateEntry } from '../../dates';
 import { centsToEntry, parseAmountEntry } from '../../money';
 
@@ -26,9 +26,6 @@ export interface NeedFormValues {
   months: string;
 }
 
-/** The date a changed repeat starts from: the schedule's own date for the next one, before any weekend rule or offset. */
-export const baseDueOf = (b: NeedByDate): IsoDate => b.baseDue ?? b.nextDue;
-
 /** The Repeats choice the read opens on. */
 function openingRepeat(b: NeedByDate | null): Repeat {
   if (!b) return 'm1';
@@ -47,7 +44,8 @@ export function initialValues(read: CategoryNeed, today: Date): NeedFormValues {
     mode: read.mode,
     priority: read.priority,
     active: b?.isActive ?? true,
-    due: numericDate(b ? (b.repeat === 'keep' ? baseDueOf(b) : b.nextDue) : today),
+    // A kept read's date box starts from the schedule's own date (`baseDue`), the date a changed repeat starts from.
+    due: numericDate(b ? (b.repeat === 'keep' ? b.baseDue : b.nextDue) : today),
     repeat,
     months: repeat === 'custom' && b?.everyMonths ? String(b.everyMonths) : '2',
   };
@@ -88,10 +86,9 @@ export function needBody(read: CategoryNeed, v: NeedFormValues, today: Date, amo
   if (!date) return { error: DATE_ENTRY_HELP };
   const everyMonths = everyMonthsOf(v);
   if (everyMonths === null) return { error: 'Enter how many months apart, such as 2.' };
-  // The stored day goes with the date the form started from (a stored 31st reads as the 28th in February); a date the
-  // person typed brings its own day. A kept read from a server that sends no base date starts from its next date, which a
-  // weekend rule or offset may have moved off the stored day, so no day goes with it.
-  const started = b ? (b.repeat === 'keep' ? b.baseDue ?? null : b.nextDue) : null;
+  // The stored day goes with the date the form started from (a stored 31st reads as the 28th in February, its `baseDue`
+  // the same); a date the person typed brings its own day.
+  const started = b ? (b.repeat === 'keep' ? b.baseDue : b.nextDue) : null;
   const day = b && date === started && b.dayOfMonth !== null ? { dayOfMonth: b.dayOfMonth } : {};
   return {
     kind: 'byDate', amountCents: cents, mode: v.mode, priority: v.priority,

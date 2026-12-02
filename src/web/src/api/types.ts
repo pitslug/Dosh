@@ -257,12 +257,12 @@ export interface NeedStoredRepeat { offered: boolean; words: string | null; week
 export interface NeedByDate {
   scheduledItemId: Id; nextDue: IsoDate; repeat: NeedRepeat; everyMonths: number | null; dayOfMonth: number | null; isActive: boolean; stored: NeedStoredRepeat;
   /** Read only: the stored schedule has no date left (`nextDue` is then its start date). */
-  ended?: boolean;
+  ended: boolean;
   /**
    * Read only: the schedule's own date of the occurrence `nextDue` is, before a weekend rule or offset moved it (the date a
    * changed repeat starts from). The same as `nextDue` when nothing moves it, and when `ended`.
    */
-  baseDue?: IsoDate;
+  baseDue: IsoDate;
 }
 /**
  * Read only. The loan's terms (null when it is not a repayment or has no terms yet), and which of the two things that make

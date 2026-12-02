@@ -9,7 +9,7 @@ function readOf(byDate: Partial<NeedByDate>): CategoryNeed {
   return {
     kind: 'byDate', amountCents: 6500, mode: 'topUp', priority: 'important', loan, mayHold: true, mayHoldCode: null, mayHoldDetail: null,
     byDate: {
-      scheduledItemId: 'si-1', nextDue: '2027-01-09', repeat: 'months', everyMonths: 1, dayOfMonth: 9, isActive: true,
+      scheduledItemId: 'si-1', nextDue: '2027-01-09', baseDue: '2027-01-09', ended: false, repeat: 'months', everyMonths: 1, dayOfMonth: 9, isActive: true,
       stored: { offered: true, words: null, weekendRule: null, daysAfter: 0 }, ...byDate,
     },
   };
@@ -31,13 +31,6 @@ describe('the need window’s body', () => {
     expect(needBody(read, v, today)).toMatchObject({ byDate: { nextDue: '2026-12-19', repeat: 'months', everyMonths: 3, dayOfMonth: 19 } });
     expect(dropsStored(read, needBody(read, v, today))).toEqual({ weekendRule: true, daysAfter: 0 });
     expect(dropsStored(read, needBody(read, initialValues(read, today), today))).toEqual({ weekendRule: false, daysAfter: 0 });
-  });
-
-  it('starts from the read’s next date when the server sends no base date', () => {
-    const read = ruled({ baseDue: undefined });
-    const v = { ...initialValues(read, today), repeat: 'm1' as const };
-    expect(needBody(read, v, today)).toMatchObject({ byDate: { nextDue: '2026-12-21', repeat: 'months', everyMonths: 1 } });
-    expect(needBody(read, v, today)).not.toHaveProperty('byDate.dayOfMonth');
   });
 
   it('leaves out the day once the date is typed', () => {

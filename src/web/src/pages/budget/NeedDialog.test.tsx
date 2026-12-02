@@ -302,6 +302,23 @@ describe('a stored repeat with a weekend rule', () => {
     expect(input('Next due').readOnly).toBe(true);
   });
 
+  it('sends a moved 18th changed to every 3 months on its own date and day, saying first that the rule goes', async () => {
+    // 18 September 2027 is a Saturday: the need reads Monday the 20th, its own date the 18th.
+    await home().setNeed('insurance', { kind: 'byDate', amountCents: 18600, mode: 'topUp', byDate: { repeat: 'months', nextDue: '2027-09-18', everyMonths: 1 } });
+    const stored = must((await home().listScheduledItems()).find((s) => s.categoryId === 'insurance'));
+    await home().updateScheduledItem(stored.id, { schedule: { ...stored.schedule, weekendRule: 'nextWeekday' } });
+    const read = await home().getNeed('insurance');
+    expect(read.byDate).toMatchObject({ repeat: 'keep', nextDue: '2027-09-20', baseDue: '2027-09-18', dayOfMonth: 18 });
+    const put = refuseSave();
+    await open(await category('insurance'));
+    vi.spyOn(home(), 'previewNeed').mockImplementation(() => new Promise(() => undefined));
+    fireEvent.change(select('Repeats'), { target: { value: 'm3' } });
+    expect(input('Next due').value).toBe('18/09/2027');
+    expect(screen.getByText('Saving this drops its weekend rule.')).toBeTruthy();
+    await saveRefused();
+    expect(sent(put).byDate).toEqual({ scheduledItemId: read.byDate?.scheduledItemId, nextDue: '2027-09-18', repeat: 'months', everyMonths: 3, dayOfMonth: 18, isActive: true });
+  });
+
   it('says Save drops the weekend rule as soon as the repeat changes, before any preview answers', async () => {
     await storedWithWeekendRule();
     await open(await category('insurance'));
