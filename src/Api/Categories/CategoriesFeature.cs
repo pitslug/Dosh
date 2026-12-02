@@ -6,8 +6,11 @@ namespace Budgeting.Api.Categories;
 
 public sealed class CategoriesFeature : IFeature
 {
-    public void AddServices(IServiceCollection services, IConfiguration configuration) =>
+    public void AddServices(IServiceCollection services, IConfiguration configuration)
+    {
         services.AddScoped<CategoryService>();
+        services.AddScoped<CategoryNeedService>();
+    }
 
     public void MapEndpoints(IEndpointRouteBuilder api)
     {
@@ -31,10 +34,11 @@ public sealed class CategoriesFeature : IFeature
             return Results.NoContent();
         });
 
-        group.MapPut("/categories/{id:guid}/need", async (Guid id, [FromBody(EmptyBodyBehavior = Microsoft.AspNetCore.Mvc.ModelBinding.EmptyBodyBehavior.Allow)] NeedInput? input, CategoryService categories) =>
-        {
-            await categories.SetNeedAsync(id, input);
-            return Results.NoContent();
-        });
+        // A category's need, one read and one write in the need window's words (docs/SPEC.md 4.9, "A category's need").
+        group.MapGet("/categories/{id:guid}/need", (Guid id, CategoryNeedService needs) => needs.GetAsync(id));
+        group.MapPut("/categories/{id:guid}/need", ([FromBody(EmptyBodyBehavior = Microsoft.AspNetCore.Mvc.ModelBinding.EmptyBodyBehavior.Allow)] NeedInput? input,
+            Guid id, CategoryNeedService needs) => needs.PutAsync(id, input));
+        group.MapPost("/categories/{id:guid}/need/preview", ([FromBody(EmptyBodyBehavior = Microsoft.AspNetCore.Mvc.ModelBinding.EmptyBodyBehavior.Allow)] NeedInput? input,
+            Guid id, CategoryNeedService needs) => needs.PreviewAsync(id, input));
     }
 }

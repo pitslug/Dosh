@@ -1,4 +1,5 @@
 using Budgeting.Api.Accounts;
+using Budgeting.Api.Categories;
 using Budgeting.Api.Data;
 using Budgeting.Engine.Scheduling;
 using Microsoft.EntityFrameworkCore;
@@ -45,6 +46,7 @@ public static class LoanRepaymentBill
             bill = new ScheduledItem
             {
                 Kind = ScheduledKind.Bill,
+                // Stored only because the column needs a value: a need by a date is named after its category when read.
                 Name = account.Name,
                 CategoryId = categoryId,
                 AmountCents = now.RepaymentCents,
@@ -85,9 +87,11 @@ public static class LoanRepaymentBill
         bill.StartDate = ScheduleMapping.ToEngine(bill).Occurrences(today, DateBounds.Max).Cast<DateOnly?>().FirstOrDefault() ?? bill.StartDate;
     }
 
-    /// <summary>The loan's bill, or null if the owner removed it or replaced it with another need.</summary>
-    public static Task<ScheduledItem?> FindAsync(AppDbContext db, Guid categoryId) =>
-        db.Set<ScheduledItem>().FirstOrDefaultAsync(s => s.Kind == ScheduledKind.Bill && s.CategoryId == categoryId);
+    /// <summary>
+    /// The loan's bill, tracked, or null if the owner removed it or replaced it with another need. Should several be stored,
+    /// the one <see cref="OneNeed.Keep"/> chooses is returned and the rest are removed in the unit of work.
+    /// </summary>
+    public static Task<ScheduledItem?> FindAsync(AppDbContext db, Guid categoryId) => OneNeed.BillForWriteAsync(db, categoryId);
 
     /// <summary>
     /// The schedule the terms give: weekly, fortnightly, or monthly on the next-due date's day, starting on that
@@ -111,7 +115,7 @@ public static class LoanRepaymentBill
     /// True while the bill still has the plain schedule of the frequency: every one or two weeks, or monthly on
     /// one day, with no offset or weekend rule, and counted so that its own start date is one of its occurrences.
     /// </summary>
-    private static bool IsPlainScheduleOf(ScheduledItem bill, LoanFrequency frequency)
+    internal static bool IsPlainScheduleOf(ScheduledItem bill, LoanFrequency frequency)
     {
         if (bill.OffsetDays != 0 || bill.WeekendRule != WeekendRule.None || !ScheduledRules.IsOccurrence(bill, bill.StartDate)) return false;
         return frequency == LoanFrequency.Monthly

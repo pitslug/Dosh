@@ -67,7 +67,9 @@ public sealed class ScheduledItemConfiguration : IEntityTypeConfiguration<Schedu
         builder.Property(s => s.Weekday).HasConversion<string>().HasMaxLength(20);
         builder.Property(s => s.WeekendRule).HasConversion<string>().HasMaxLength(30);
         builder.Property(s => s.Mode).HasConversion<string>().HasMaxLength(20);
-        builder.HasIndex(s => s.CategoryId);
+        // One need by a date per category, backing OneNeed in the database. A pay has no category, and the filter leaves
+        // pays out whatever they hold.
+        builder.HasIndex(s => s.CategoryId).IsUnique().HasFilter(@"""Kind"" = 'Bill'");
         builder.HasOne<Category>().WithMany().HasForeignKey(s => s.CategoryId).OnDelete(DeleteBehavior.Restrict);
     }
 }

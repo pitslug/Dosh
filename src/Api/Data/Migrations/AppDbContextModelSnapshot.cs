@@ -769,7 +769,9 @@ namespace Budgeting.Api.Data.Migrations
 
                     b.HasIndex("BudgetId");
 
-                    b.HasIndex("CategoryId");
+                    b.HasIndex("CategoryId")
+                        .IsUnique()
+                        .HasFilter("\"Kind\" = 'Bill'");
 
                     b.ToTable("ScheduledItems", (string)null);
                 });

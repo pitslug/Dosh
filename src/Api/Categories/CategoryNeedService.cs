@@ -1,0 +1,298 @@
+using System.Globalization;
+using Budgeting.Api.Accounts;
+using Budgeting.Api.Data;
+using Budgeting.Api.Scheduled;
+using Budgeting.Engine.Needs;
+using Budgeting.Engine.Scheduling;
+using Microsoft.EntityFrameworkCore;
+
+namespace Budgeting.Api.Categories;
+
+/// <summary>What a category's need is, in the need window's words. <c>byDate</c> is a need by a date (a bill in code).</summary>
+public enum NeedChoice { None, Weekly, Fortnightly, Monthly, ByDate }
+
+/// <summary>
+/// How a need by a date repeats in a write: <c>months</c> (monthly on a day, every N months, the only pattern the window
+/// builds) or <c>keep</c> (whatever is stored, kept exactly).
+/// </summary>
+public enum NeedRepeat { Months, Keep }
+
+/// <summary>The need by a date in a write. Only <see cref="Repeat"/> <c>months</c> reads the date and the months.</summary>
+public sealed record NeedByDateInput(Guid? ScheduledItemId, DateOnly? NextDue, NeedRepeat? Repeat, int? EveryMonths, int? DayOfMonth, bool? IsActive);
+
+/// <summary>
+/// The body of <c>PUT /categories/{id}/need</c> and its preview: the same shape as the read, whose read-only fields
+/// (<c>byDate.stored</c>, <c>loan</c>) are ignored. A null body means <c>none</c>.
+/// </summary>
+public sealed record NeedInput(NeedChoice? Kind, long? AmountCents, NeedMode? Mode, CategoryPriority? Priority, NeedByDateInput? ByDate);
+
+/// <summary>The stored repeat, read only: whether the window offers it, and its rule and offset.</summary>
+/// <param name="Offered">False when the window cannot show the pattern (weeks, last day, an nth weekday, twice monthly, or a
+/// number of months beyond 120); <see cref="Words"/> then describes it.</param>
+/// <param name="WeekendRule">The stored weekend rule, or null when there is none.</param>
+/// <param name="DaysAfter">The stored offset in days (before when negative).</param>
+public sealed record NeedStoredRepeat(bool Offered, string? Words, WeekendRule? WeekendRule, int DaysAfter);
+
+public sealed record NeedByDateView(Guid ScheduledItemId, DateOnly NextDue, NeedRepeat Repeat, int? EveryMonths, int? DayOfMonth, bool IsActive, NeedStoredRepeat Stored);
+
+/// <summary>What the window's loan warnings need: whether the category is a loan's repayment, and whether its need by a date still follows the loan's terms.</summary>
+public sealed record NeedLoanView(bool IsRepayment, bool FollowsLoan);
+
+/// <summary>A category's need, read and written as one (docs/SPEC.md 4.9).</summary>
+public sealed record CategoryNeedView(NeedChoice Kind, long AmountCents, NeedMode Mode, CategoryPriority Priority, NeedByDateView? ByDate, NeedLoanView Loan);
+
+public sealed record NeedPreviewSchedule(int EveryMonths, int DayOfMonth);
+
+/// <summary>What a write would store, worked out by the write's own code without saving.</summary>
+public sealed record NeedPreview(IReadOnlyList<DateOnly> NextDates, NeedPreviewSchedule? Schedule, bool Rebuilds, bool DropsWeekendRule, bool DropsDaysAfter);
+
+/// <summary>
+/// The one read and the one write of a category's need (docs/SPEC.md 4.9, "A category's need"). The write sets the need to
+/// exactly what the body says, in one serialisable transaction and one save: a <see cref="Need"/> row for an amount, a need
+/// by a date updated in place, or nothing, and the priority when sent. A date the read sent that comes back unchanged is
+/// never a schedule change (the echo rule).
+/// </summary>
+public sealed class CategoryNeedService(AppDbContext db, TimeProvider clock)
+{
+    /// <summary>How many dates the preview lists.</summary>
+    public const int PreviewDates = 4;
+
+    public async Task<CategoryNeedView> GetAsync(Guid id)
+    {
+        var category = await FindAsync(id);
+        var row = await db.Set<Need>().AsNoTracking().FirstOrDefaultAsync(n => n.CategoryId == id);
+        var bill = row is null ? await OneNeed.BillAsync(db, id) : null;
+        return await ViewAsync(category, row, bill);
+    }
+
+    public async Task<CategoryNeedView> PutAsync(Guid id, NeedInput? input)
+    {
+        await OneNeed.SerialisableAsync(db, async () =>
+        {
+            await ApplyAsync(id, input);
+            await db.SaveChangesAsync();
+            return true;
+        });
+        return await GetAsync(id);
+    }
+
+    /// <summary>Runs the write's own code and saves nothing: every change it made to the unit of work is dropped.</summary>
+    public async Task<NeedPreview> PreviewAsync(Guid id, NeedInput? input)
+    {
+        try
+        {
+            var applied = await ApplyAsync(id, input);
+            if (applied.Bill is not { } bill) return new NeedPreview([], null, false, false, false);
+            var dates = ScheduledRules.StillToCome(bill, clock.Today(), DateBounds.Max).Take(PreviewDates).ToList();
+            var schedule = IsMonths(bill) ? new NeedPreviewSchedule(bill.EveryN!.Value, bill.DayOfMonth!.Value) : null;
+            return new NeedPreview(dates, schedule, applied.Rebuilt, applied.DropsWeekendRule, applied.DropsDaysAfter);
+        }
+        finally
+        {
+            db.ChangeTracker.Clear();
+        }
+    }
+
+    private sealed record Applied(ScheduledItem? Bill, bool Rebuilt, bool DropsWeekendRule, bool DropsDaysAfter);
+
+    /// <summary>The body as read and bounded; the rules about the category come after it.</summary>
+    private sealed record Wanted(NeedChoice Kind, long AmountCents, NeedMode Mode, CategoryPriority? Priority, NeedByDateInput? ByDate,
+        NeedRepeat Repeat = NeedRepeat.Keep, DateOnly NextDue = default, int EveryMonths = 0, int DayOfMonth = 0, bool IsActive = true);
+
+    /// <summary>
+    /// Sets the category's need to what the body says, in the unit of work only. The body is read and bounded first (400s),
+    /// then the category's rules (409s), so nothing is changed by a refusal.
+    /// </summary>
+    private async Task<Applied> ApplyAsync(Guid id, NeedInput? input)
+    {
+        var category = await FindAsync(id);
+        var wanted = Read(input);
+        var row = await db.Set<Need>().FirstOrDefaultAsync(n => n.CategoryId == id);
+        var bill = await OneNeed.BillForWriteAsync(db, id);
+        if (wanted.Kind != NeedChoice.None) await OneNeed.RequireCanTakeAsync(db, category, wanted.Kind == NeedChoice.ByDate);
+
+        var applied = new Applied(null, false, false, false);
+        switch (wanted.Kind)
+        {
+            case NeedChoice.None:
+                if (row is not null) db.Remove(row);
+                if (bill is not null) db.Remove(bill);
+                break;
+            case NeedChoice.ByDate:
+                applied = SetByDate(category, bill, wanted);
+                if (row is not null) db.Remove(row);
+                break;
+            default:
+                if (bill is not null) db.Remove(bill);
+                if (row is null)
+                {
+                    row = new Need { CategoryId = id };
+                    db.Add(row);
+                }
+                row.Kind = wanted.Kind switch
+                {
+                    NeedChoice.Weekly => NeedKind.Weekly,
+                    NeedChoice.Fortnightly => NeedKind.Fortnightly,
+                    _ => NeedKind.Monthly,
+                };
+                row.AmountCents = wanted.AmountCents;
+                row.Mode = wanted.Mode;
+                break;
+        }
+        if (wanted.Priority is { } priority) category.Priority = priority;
+        return applied;
+    }
+
+    /// <summary>
+    /// Creates or updates in place the category's need by a date. <c>keep</c> keeps the whole stored schedule, start date,
+    /// weekend rule and offset. <c>months</c> keeps them too when the months and day are the stored schedule's and the date is
+    /// one of its dates on or after its start (the echo rule); otherwise the schedule is rebuilt from the date: monthly on the
+    /// day, every N months from the date's month, starting on the date, with no weekend rule and no offset.
+    /// </summary>
+    private Applied SetByDate(Category category, ScheduledItem? bill, Wanted wanted)
+    {
+        var sent = wanted.ByDate!.ScheduledItemId;
+        if (sent is Guid named && named != bill?.Id) throw Stale($"There is no need by a date with id {named} on {category.Name}.");
+        if (wanted.Repeat == NeedRepeat.Keep && bill is null) throw Stale($"{category.Name} has no need by a date to keep.");
+        if (wanted.Repeat == NeedRepeat.Keep && sent is null)
+            throw Stale($"Keeping {category.Name}'s need by a date needs the id it was read with.");
+
+        if (bill is null)
+        {
+            bill = new ScheduledItem { Kind = ScheduledKind.Bill, Name = category.Name, CategoryId = category.Id };
+            db.Add(bill);
+        }
+        bill.AmountCents = wanted.AmountCents;
+        bill.Mode = wanted.Mode;
+        bill.IsActive = wanted.IsActive;
+        if (wanted.Repeat == NeedRepeat.Keep || IsEcho(bill, wanted)) return new Applied(bill, false, false, false);
+
+        var dropsRule = bill.WeekendRule != WeekendRule.None;
+        var dropsOffset = bill.OffsetDays != 0;
+        ScheduleMapping.Apply(bill, new ScheduleDto(SchedulePatternKind.MonthlyOnDay, wanted.NextDue, wanted.EveryMonths, wanted.DayOfMonth, null, null, null, 0, WeekendRule.None));
+        bill.StartDate = wanted.NextDue;
+        // The schedule is built from the date, so its first date is the date; anything else is refused, never stored.
+        if (ScheduleMapping.ToEngine(bill).NextOnOrAfter(wanted.NextDue) != wanted.NextDue)
+            throw Invalid($"byDate.nextDue {wanted.NextDue:yyyy-MM-dd} is not a date of a schedule on day {wanted.DayOfMonth} every {wanted.EveryMonths} months.");
+        return new Applied(bill, true, dropsRule, dropsOffset);
+    }
+
+    /// <summary>The echo rule: the stored schedule is what the read reported as months, with the same months and day, and the date is one of its dates.</summary>
+    private static bool IsEcho(ScheduledItem bill, Wanted wanted) =>
+        bill.Kind == ScheduledKind.Bill && IsMonths(bill) && bill.EveryN == wanted.EveryMonths && bill.DayOfMonth == wanted.DayOfMonth
+        && ScheduledRules.IsOccurrence(bill, wanted.NextDue);
+
+    /// <summary>True for the only pattern the window builds: monthly on a day, every 1 to 120 months, no weekend rule, no offset.</summary>
+    private static bool IsMonths(ScheduledItem bill) =>
+        bill.Pattern == SchedulePatternKind.MonthlyOnDay && bill.DayOfMonth is not null && bill.EveryN is >= 1 and <= ScheduleMapping.MaxEveryNMonths
+        && bill.WeekendRule == WeekendRule.None && bill.OffsetDays == 0;
+
+    private static Wanted Read(NeedInput? input)
+    {
+        if (input is null) return new Wanted(NeedChoice.None, 0, NeedMode.TopUp, null, null);
+        // Words are read by the JSON options (EnumWordsConverter); these checks guard a caller that is not an HTTP body.
+        if (input.Priority is { } priority && !Enum.IsDefined(priority)) throw Invalid("priority must be critical, important or flexible.");
+        var kind = input.Kind ?? throw Invalid("kind is required: none, weekly, fortnightly, monthly or byDate.");
+        if (!Enum.IsDefined(kind)) throw Invalid("kind must be none, weekly, fortnightly, monthly or byDate.");
+        if (kind == NeedChoice.None) return new Wanted(kind, 0, NeedMode.TopUp, input.Priority, null);
+
+        var mode = input.Mode ?? NeedMode.TopUp;
+        if (mode is not (NeedMode.TopUp or NeedMode.SetAside)) throw Invalid("mode must be topUp or setAside.");
+        var amount = input.AmountCents ?? throw Invalid("amountCents is required.");
+        if (amount < 0) throw Invalid("A Needed amount cannot be negative.");
+        // Bounded as allocations and moves are, so one absurd figure cannot make the engine's checked arithmetic throw on every read.
+        if (amount > Import.ImportPlanner.MaxCents) throw Invalid("amountCents is beyond the largest amount the app can hold.");
+        if (kind != NeedChoice.ByDate) return new Wanted(kind, amount, mode, input.Priority, null);
+
+        var byDate = input.ByDate ?? throw Invalid("byDate is required for a need by a date: its next date and how it repeats.");
+        var repeat = byDate.Repeat ?? throw Invalid("byDate.repeat is required: months or keep.");
+        if (!Enum.IsDefined(repeat)) throw Invalid("byDate.repeat must be months or keep.");
+        var active = byDate.IsActive ?? true;
+        // Keep reads nothing about the schedule and runs no bounds on what is stored.
+        if (repeat == NeedRepeat.Keep) return new Wanted(kind, amount, mode, input.Priority, byDate, repeat, IsActive: active);
+
+        var nextDue = byDate.NextDue ?? throw Invalid("byDate.nextDue is required: the next date it is needed by.");
+        if (nextDue < DateBounds.Min || nextDue > DateBounds.Max)
+            throw Invalid($"byDate.nextDue must be between {DateBounds.Min:yyyy-MM-dd} and {DateBounds.Max:yyyy-MM-dd}.");
+        var everyMonths = byDate.EveryMonths ?? throw Invalid("byDate.everyMonths is required: how many months apart the dates are.");
+        if (everyMonths < 1 || everyMonths > ScheduleMapping.MaxEveryNMonths) throw Invalid("byDate.everyMonths must be from 1 to 120.");
+        var day = byDate.DayOfMonth ?? nextDue.Day;
+        // The day is the date's own, or a later day the date's month cuts short (the 31st on 30 April).
+        var monthEnd = nextDue.Day == DateTime.DaysInMonth(nextDue.Year, nextDue.Month);
+        if (day != nextDue.Day && !(monthEnd && day > nextDue.Day && day <= 31))
+            throw Invalid($"byDate.dayOfMonth must be the day of byDate.nextDue ({nextDue.Day}), or a later day its month does not have.");
+        return new Wanted(kind, amount, mode, input.Priority, byDate, repeat, nextDue, everyMonths, day, active);
+    }
+
+    private async Task<CategoryNeedView> ViewAsync(Category category, Need? row, ScheduledItem? bill)
+    {
+        var loan = await LoanViewAsync(category, row is null ? bill : null);
+        if (row is not null)
+        {
+            var kind = row.Kind switch
+            {
+                NeedKind.Weekly => NeedChoice.Weekly,
+                NeedKind.Fortnightly => NeedChoice.Fortnightly,
+                _ => NeedChoice.Monthly,
+            };
+            return new CategoryNeedView(kind, row.AmountCents, row.Mode, category.Priority, null, loan);
+        }
+        if (bill is null) return new CategoryNeedView(NeedChoice.None, 0, NeedMode.TopUp, category.Priority, null, loan);
+        return new CategoryNeedView(NeedChoice.ByDate, bill.AmountCents, bill.Mode, category.Priority, ByDateView(bill, clock.Today()), loan);
+    }
+
+    private static NeedByDateView ByDateView(ScheduledItem bill, DateOnly today)
+    {
+        // Never null: an inactive need reads its next date from today too, and a schedule with no date left reads its start.
+        var nextDue = ScheduleMapping.ToEngine(bill).NextOnOrAfter(ScheduledRules.ClipToStart(bill, today)) ?? bill.StartDate;
+        var rule = bill.WeekendRule == WeekendRule.None ? (WeekendRule?)null : bill.WeekendRule;
+        if (IsMonths(bill))
+            return new NeedByDateView(bill.Id, nextDue, NeedRepeat.Months, bill.EveryN, bill.DayOfMonth, bill.IsActive, new NeedStoredRepeat(true, null, null, 0));
+        // Monthly on a day with a rule or an offset: the window offers the pattern, and says what else is stored.
+        var offered = bill.Pattern == SchedulePatternKind.MonthlyOnDay && bill.DayOfMonth is not null && bill.EveryN is >= 1 and <= ScheduleMapping.MaxEveryNMonths;
+        return new NeedByDateView(bill.Id, nextDue, NeedRepeat.Keep, offered ? bill.EveryN : null, offered ? bill.DayOfMonth : null, bill.IsActive,
+            new NeedStoredRepeat(offered, offered ? null : Words(bill), rule, bill.OffsetDays));
+    }
+
+    /// <summary>A short description of a stored repeat the window no longer offers. The rule and offset are reported apart.</summary>
+    internal static string Words(ScheduledItem bill)
+    {
+        var n = bill.EveryN ?? 1;
+        string Months(string what) => n == 1 ? $"{what} of the month" : $"{what} of every {n} months";
+        return bill.Pattern switch
+        {
+            SchedulePatternKind.EveryNWeeks => n == 1 ? "Every week" : $"Every {n} weeks",
+            SchedulePatternKind.MonthlyOnDay => n == 1 ? $"Every month on the {Ordinal(bill.DayOfMonth ?? 1)}" : $"Every {n} months on the {Ordinal(bill.DayOfMonth ?? 1)}",
+            SchedulePatternKind.MonthlyLastDay => Months("Last day"),
+            SchedulePatternKind.MonthlyNthWeekday => Months($"{bill.Nth?.ToString() ?? "First"} {bill.Weekday?.ToString() ?? "Monday"}"),
+            SchedulePatternKind.TwiceMonthly => $"The {Ordinal(bill.DayOfMonth ?? 1)} and {Ordinal(bill.SecondDayOfMonth ?? 15)} of each month",
+            _ => "A schedule this window does not show",
+        };
+    }
+
+    private static string Ordinal(int day) => day.ToString(CultureInfo.InvariantCulture) + (day % 100 is 11 or 12 or 13 ? "th" : (day % 10) switch
+    {
+        1 => "st",
+        2 => "nd",
+        3 => "rd",
+        _ => "th",
+    });
+
+    private async Task<NeedLoanView> LoanViewAsync(Category category, ScheduledItem? bill)
+    {
+        if (category.Kind != CategoryKind.LoanPayment) return new NeedLoanView(false, false);
+        var account = await db.Set<Account>().AsNoTracking().Where(a => a.PaymentCategoryId == category.Id).OrderBy(a => a.Id).FirstOrDefaultAsync();
+        if (account is null || account.Group != AccountGroup.Loan) return new NeedLoanView(false, false);
+        var terms = await db.Set<LoanTerms>().AsNoTracking().FirstOrDefaultAsync(t => t.AccountId == account.Id);
+        var follows = bill is not null && terms is not null && bill.AmountCents == terms.RepaymentCents && LoanRepaymentBill.IsPlainScheduleOf(bill, terms.Frequency);
+        return new NeedLoanView(true, follows);
+    }
+
+    private async Task<Category> FindAsync(Guid id) =>
+        await db.Set<Category>().FindAsync(id) ?? throw ApiProblem.NotFound($"There is no category with id {id}.");
+
+    private static ApiProblem Invalid(string detail) => ApiProblem.BadInput(detail, OneNeed.InvalidCode);
+
+    private static ApiProblem Stale(string detail) =>
+        ApiProblem.Conflict(detail + " Read the need again before saving.", OneNeed.StaleCode);
+}

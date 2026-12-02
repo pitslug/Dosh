@@ -12,7 +12,7 @@ public class CrossBudgetBodyTests(TestHost host) : IClassFixture<TestHost>
     /// <summary>Budget A's rows (the ids aimed at) and budget B's (the rows the requests act on).</summary>
     private sealed record World(TestApi B,
         Guid ACash, Guid AGroup, Guid ACategory, Guid ABill, Guid ATransaction, Guid APayee,
-        Guid BCash, Guid BLoan, Guid BGroup, Guid BCategory, Guid BSpare, Guid BTransaction, Guid BBill, Guid BPayee);
+        Guid BCash, Guid BLoan, Guid BGroup, Guid BCategory, Guid BSpare, Guid BTransaction, Guid BBill, Guid BPayee, Guid BHousing);
 
     private static object Loan(Guid? offset) =>
         new { rateBasisPoints = 500, repaymentCents = 1000, frequency = "monthly", nextDue = "2026-12-01", offsetAccountId = offset };
@@ -42,6 +42,12 @@ public class CrossBudgetBodyTests(TestHost host) : IClassFixture<TestHost>
         ["parentId on an edited category"] = ("PATCH", w => $"/api/categories/{w.BSpare}", (_, x) => new { parentId = x }, w => w.ACategory),
         ["categoryId on a new scheduled item"] = ("POST", _ => "/api/scheduled-items", (_, x) => Bill(x), w => w.ACategory),
         ["categoryId on an edited scheduled item"] = ("PATCH", w => $"/api/scheduled-items/{w.BBill}", (_, x) => new { categoryId = x }, w => w.ACategory),
+        ["scheduledItemId on a need by a date kept as stored"] = ("PUT", w => $"/api/categories/{w.BHousing}/need",
+            (_, x) => new { kind = "byDate", amountCents = 700, byDate = new { repeat = "keep", scheduledItemId = x } }, w => w.ABill),
+        ["scheduledItemId on a need by a date given months"] = ("PUT", w => $"/api/categories/{w.BHousing}/need",
+            (_, x) => new { kind = "byDate", amountCents = 700, byDate = new { repeat = "months", nextDue = "2026-12-20", everyMonths = 1, scheduledItemId = x } }, w => w.ABill),
+        ["scheduledItemId on a need preview"] = ("POST", w => $"/api/categories/{w.BHousing}/need/preview",
+            (_, x) => new { kind = "byDate", amountCents = 700, byDate = new { repeat = "keep", scheduledItemId = x } }, w => w.ABill),
         ["bulk categoryId"] = ("POST", _ => "/api/transactions/bulk",
             (w, x) => new { ids = new[] { w.BTransaction }, action = "setCategory", categoryId = x }, w => w.ACategory),
         ["bulk ids"] = ("POST", _ => "/api/transactions/bulk", (_, x) => new { ids = new[] { x }, action = "clear" }, w => w.ATransaction),
@@ -140,6 +146,6 @@ public class CrossBudgetBodyTests(TestHost host) : IClassFixture<TestHost>
         }))).Id();
         await b.CreateTransaction(new { accountId = bCash, date = "2026-11-21", amountCents = -100, categoryId = bCategory, payeeName = "Beta Payee" });
         var bPayee = (await b.Get("/api/payees?query=beta payee")).EnumerateArray().Single().Id();
-        return new World(b, aCash, aGroup, aCategory, aBill, aTransaction, aPayee, bCash, bLoan, bGroup, bCategory, bSpare, bTransaction, bBill, bPayee);
+        return new World(b, aCash, aGroup, aCategory, aBill, aTransaction, aPayee, bCash, bLoan, bGroup, bCategory, bSpare, bTransaction, bBill, bPayee, bHousing);
     }
 }

@@ -37,8 +37,6 @@ public sealed record CreateCategoryInput(Guid? GroupId, Guid? ParentId, string? 
 
 public sealed record PatchCategoryInput(Guid? GroupId, Guid? ParentId, string? Name, int? SortOrder, bool? IsHidden, CategoryPriority? Priority, bool? IsMonthlyBuffer = null);
 
-public sealed record NeedInput(NeedKind? Kind, long? AmountCents, NeedMode? Mode);
-
 public sealed class CategoryService(AppDbContext db, BudgetSnapshotLoader budget)
 {
     public async Task<List<CategoryGroupTree>> TreeAsync()
@@ -157,54 +155,6 @@ public sealed class CategoryService(AppDbContext db, BudgetSnapshotLoader budget
         var need = await db.Set<Need>().FirstOrDefaultAsync(n => n.CategoryId == id);
         if (need is not null) db.Remove(need);
         db.Remove(category);
-        await db.SaveChangesAsync();
-    }
-
-    /// <summary>Sets or (with a null body) removes the category's Needed amount. A category has at most one.</summary>
-    public async Task SetNeedAsync(Guid id, NeedInput? input)
-    {
-        var category = await FindAsync(id);
-        var need = await db.Set<Need>().FirstOrDefaultAsync(n => n.CategoryId == id);
-        if (input is null)
-        {
-            if (need is not null) db.Remove(need);
-            await db.SaveChangesAsync();
-            return;
-        }
-
-        var kind = input.Kind ?? throw ApiProblem.BadInput("kind is required: weekly, fortnightly or monthly.");
-        if (kind == NeedKind.Bill) throw ApiProblem.BadInput("A need by a date is set up under scheduled items, not here.");
-        // Kind and mode are checked again here, though the JSON options read only words (EnumWordsConverter): a caller
-        // that is not an HTTP body could still pass any value, and a stored kind or mode outside these makes the engine's
-        // constructors throw on every budget read.
-        if (kind is not (NeedKind.Weekly or NeedKind.Fortnightly or NeedKind.Monthly))
-            throw ApiProblem.BadInput("kind must be weekly, fortnightly or monthly.");
-        var mode = input.Mode ?? NeedMode.TopUp;
-        if (mode is not (NeedMode.TopUp or NeedMode.SetAside)) throw ApiProblem.BadInput("mode must be topUp or setAside.");
-        var amount = input.AmountCents ?? throw ApiProblem.BadInput("amountCents is required.");
-        if (amount < 0) throw ApiProblem.BadInput("A Needed amount cannot be negative.");
-        // Bounded as allocations and moves are, so one absurd figure cannot make the engine's checked arithmetic throw on every read.
-        if (amount > Import.ImportPlanner.MaxCents) throw ApiProblem.BadInput("amountCents is beyond the largest amount the app can hold.");
-        // The body is read first, then the rules. The category nominated as the monthly buffer works out its own Needed
-        // (docs/SPEC.md 2.2), in effect or not; removing a need (an empty body, above) is still allowed.
-        if (category.IsMonthlyBuffer)
-            throw ApiProblem.Conflict($"{category.Name} is nominated as the monthly buffer, so it takes no Needed amount.", MonthlyBufferRule.TakesNoNeedCode);
-        if (await ScheduledRules.HasBillAsync(db, id))
-            throw ApiProblem.Conflict($"{category.Name} has a need by a date, which is its need. A category has one need.");
-        // A loan's repayment can carry a need (and so a priority); a card's payment category fills itself from spending.
-        if (category.Kind == CategoryKind.CardPayment)
-            throw ApiProblem.Conflict($"{category.Name} is a card's payment category; it fills itself as you spend on the card, so it takes no Needed amount.");
-        if (await CategoryRules.HasItemsAsync(db, id))
-            throw ApiProblem.Conflict($"{category.Name} holds line items. Set Needed amounts on its line items instead.");
-
-        if (need is null)
-        {
-            need = new Need { CategoryId = id };
-            db.Add(need);
-        }
-        need.Kind = kind;
-        need.AmountCents = amount;
-        need.Mode = mode;
         await db.SaveChangesAsync();
     }
 
@@ -334,7 +284,12 @@ public sealed class CategoryService(AppDbContext db, BudgetSnapshotLoader budget
         var bills = await db.Set<ScheduledItem>()
             .Where(s => s.Kind == ScheduledKind.Bill && s.CategoryId != null && (categoryId == null || s.CategoryId == categoryId))
             .ToListAsync();
-        foreach (var bill in bills) needs.TryAdd(bill.CategoryId!.Value, NeedView.ForBill(bill.AmountCents, bill.Mode, bill.Id));
+        // One need per category (OneNeed); should several needs by a date be stored for one, the kept one is reported.
+        foreach (var group in bills.GroupBy(b => b.CategoryId!.Value))
+        {
+            var bill = OneNeed.Keep(group)!;
+            needs.TryAdd(group.Key, NeedView.ForBill(bill.AmountCents, bill.Mode, bill.Id));
+        }
         return needs;
     }
 

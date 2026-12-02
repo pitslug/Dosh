@@ -44,21 +44,28 @@ public sealed class AccountService(AppDbContext db, TimeProvider time, Budget.Bu
         return account.Id;
     }
 
-    public async Task UpdateAsync(Guid id, UpdateAccountInput input)
+    /// <summary>
+    /// An edit that sends loan terms or a kind may create, change or remove the loan's repayment need by a date, so it runs
+    /// in the need write's serialisable transaction (<see cref="OneNeed"/>). Any other edit runs as before.
+    /// </summary>
+    public Task UpdateAsync(Guid id, UpdateAccountInput input) => input.Loan is not null || input.Group is not null
+        ? OneNeed.SerialisableAsync(db, async () =>
+        {
+            await UpdateInTransactionAsync(id, input);
+            return true;
+        })
+        : UpdateInTransactionAsync(id, input);
+
+    private async Task UpdateInTransactionAsync(Guid id, UpdateAccountInput input)
     {
         var account = await FindAsync(id);
 
         if (input.Name is not null)
         {
-            var oldName = account.Name;
             account.Name = RequireName(input.Name);
+            // The loan's repayment need is named after this category when read, so nothing else is renamed.
             if (account.PaymentCategoryId is Guid paymentId && await db.Set<Category>().FindAsync(paymentId) is Category payment)
-            {
                 payment.Name = account.Name;
-                // The loan's repayment bill keeps the account's name unless the owner renamed it.
-                if (account.Group == AccountGroup.Loan && await LoanRepaymentBill.FindAsync(db, paymentId) is { } named && named.Name == oldName)
-                    named.Name = account.Name;
-            }
         }
 
         var group = input.Group ?? account.Group;
@@ -157,8 +164,8 @@ public sealed class AccountService(AppDbContext db, TimeProvider time, Budget.Bu
         var today = Today();
         // A loan's next repayment is its repayment need's next due date (its first occurrence on or after today and its
         // start date) while that need is active, otherwise the stored date (docs/SPEC.md 4.2). A repayment moves neither.
-        var bills = (await db.Set<ScheduledItem>().AsNoTracking().Where(s => s.Kind == ScheduledKind.Bill && s.IsActive).ToListAsync())
-            .GroupBy(s => s.CategoryId!.Value).ToDictionary(g => g.Key, g => g.First());
+        var bills = (await db.Set<ScheduledItem>().AsNoTracking().Where(s => s.Kind == ScheduledKind.Bill && s.IsActive && s.CategoryId != null).ToListAsync())
+            .GroupBy(s => s.CategoryId!.Value).ToDictionary(g => g.Key, g => OneNeed.Keep(g)!);
         DateOnly NextDue(Account a, LoanTerms t) =>
             a.PaymentCategoryId is Guid categoryId && bills.GetValueOrDefault(categoryId) is { } bill
                 ? ScheduledRules.NextDue(bill, today) ?? t.NextDue

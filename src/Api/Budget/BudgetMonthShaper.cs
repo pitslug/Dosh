@@ -140,8 +140,9 @@ public static class BudgetMonthShaper
                 list.AddRange(dates.Select(d => new ComingUpView(item.Kind, item.Id, null, item.Name, d, item.AmountCents, null)));
                 continue;
             }
-            // A need by a date is its category's need, so the strip names the category.
+            // A need by a date is its category's need, so the strip names the category; only the kept one is listed.
             var categoryId = item.CategoryId!.Value;
+            if (s.BillByCategory.GetValueOrDefault(categoryId)?.Id != item.Id) continue;
             var name = categoryNames.TryGetValue(categoryId, out var categoryName) ? categoryName : item.Name;
             var need = s.BillByCategory.GetValueOrDefault(categoryId)?.Id == item.Id ? c.Needs.GetValueOrDefault(categoryId) as BillNeed : null;
             var due = Money.Zero;

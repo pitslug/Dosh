@@ -57,7 +57,11 @@ public class IsolationSweepTests
         ["POST /categories"] = new(Shape.Neither, Why: "Creates in the current budget; groupId and parentId are checked in CrossBudgetBodyTests."),
         ["PATCH /categories/{id:guid}"] = new(Shape.IdInPath, "/categories/{id}", w => w.Category, new { name = "Renamed" }),
         ["DELETE /categories/{id:guid}"] = new(Shape.IdInPath, "/categories/{id}", w => w.Category),
-        ["PUT /categories/{id:guid}/need"] = new(Shape.IdInPath, "/categories/{id}/need", w => w.Category, new { kind = "monthly", amountCents = 100 }),
+        ["GET /categories/{id:guid}/need"] = new(Shape.IdInPath, "/categories/{id}/need", w => w.BillCategory),
+        ["PUT /categories/{id:guid}/need"] = new(Shape.IdInPath, "/categories/{id}/need", w => w.BillCategory,
+            new { kind = "byDate", amountCents = 100, byDate = new { repeat = "months", nextDue = "2026-12-20", everyMonths = 1 } }),
+        ["POST /categories/{id:guid}/need/preview"] = new(Shape.IdInPath, "/categories/{id}/need/preview", w => w.BillCategory,
+            new { kind = "byDate", amountCents = 100, byDate = new { repeat = "months", nextDue = "2026-12-20", everyMonths = 1 } }),
         ["POST /import/ynab/plans"] = new(Shape.Neither, Why: "Reads the token's list from the source; reads and writes no budget data."),
         ["POST /import/ynab/preview"] = new(Shape.Neither, Why: "Plans from the current budget's own snapshot and writes nothing; the body carries no ids of budget data."),
         ["POST /import/ynab/apply"] = new(Shape.Neither, Why: "Writes only to the current budget; the body carries no ids of budget data. Another budget untouched: ImportApiTests."),
@@ -146,7 +150,7 @@ public class IsolationSweepTests
         Assert.Contains((await a.Transactions(world.Cash)).EnumerateArray(), t => t.Id() == world.Transaction && t.Str("memo") == "alpha memo");
         Assert.Equal(2, (await a.Transactions(world.Cash)).GetArrayLength()); // the starting balance and the one row: nothing ingested
         Assert.Contains((await a.Get($"/api/accounts/{world.Tracking}/valuations")).EnumerateArray(), v => v.Id() == world.Valuation);
-        Assert.Contains((await a.Get("/api/scheduled-items")).EnumerateArray(), s => s.Id() == world.Bill && s.Str("name") == "Alpha Rent");
+        Assert.Contains((await a.Get("/api/scheduled-items")).EnumerateArray(), s => s.Id() == world.Bill && s.Str("name") == "Alpha Housing" && s.Cents("amountCents") == 40000);
         var tree = (await a.Get("/api/categories")).EnumerateArray().Single(g => g.Id() == world.Group);
         Assert.Equal("Alpha Group", tree.Str("name"));
         Assert.Contains(tree.GetProperty("categories").EnumerateArray(), x => x.Id() == world.Category && x.Str("name") == "Alpha Food");
