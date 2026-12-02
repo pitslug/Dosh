@@ -189,4 +189,5 @@ Open items found during the build that were not fixed in the slice that found th
 - **At 5,000 rows every write re-reads and re-renders 5,000 unvirtualised rows.** Fine at household size; virtualise if it is ever felt.
 - **A write's wait is per budget, not per key**, so writes coming quickly can wait on each other's refreshes.
 - **A dated Need on a weekly or fortnightly schedule** shows the month's dates spread over the periods left at Week and Fortnight view (300.00 for 200.00 every 2 weeks when December holds three dates). Owner, 3 December 2026: it should show what falls due in the period. Decision pending.
+- **Four web tests failed once in a full run while another build was running on the machine, then passed in five further runs** (3 December 2026): `BudgetUndo.test.tsx` ("push a typed allocation as set to", "push Fund it all as one step") and `SaveApproves.test.tsx` ("on a row entered by hand does not send the flag", "give a waiting row a category without approving it"). Treated as sensitive to load, not proven. If they fail in CI, find which wait they depend on before raising any timeout.
 
