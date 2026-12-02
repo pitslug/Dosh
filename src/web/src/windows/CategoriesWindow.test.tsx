@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import type { Api } from '../api/api';
@@ -367,9 +367,9 @@ describe('Move to', () => {
   it('still offers a destination the server will refuse, and shows its refusal under the row', async () => {
     await categories();
     const q = openMove('Fuel');
-    fireEvent.change(q, { target: { value: 'Living: Groceries' } });
+    fireEvent.change(q, { target: { value: 'Loans and cards: Credit card payment' } });
     fireEvent.keyDown(q, { key: 'Enter' });
-    expect((await row('Fuel').findByRole('alert')).textContent).toBe('Groceries already has transactions or allocations, so it cannot hold line items.');
+    expect((await row('Fuel').findByRole('alert')).textContent).toBe('Credit card payment is a payment category, so it cannot hold line items.');
     expect(document.activeElement).toBe(win().getByRole('button', { name: 'Move Fuel to another group or category' }));
   });
 
@@ -427,6 +427,142 @@ describe('Move to', () => {
     fireEvent.mouseDown(win().getByRole('heading', { name: 'Categories' }));
     await waitFor(() => expect(screen.queryByRole('listbox', { name: 'Destinations' })).toBeNull());
     expect(q.isConnected).toBe(false);
+  });
+});
+
+describe('Name what is there (a line item under a category with history)', () => {
+  const ASK = 'Groceries already has transactions, allocations or a need. Name a line item to hold them.';
+  const holdBox = () => win().getByLabelText('Name for what is in Groceries') as HTMLInputElement;
+  const living = () => group('Living');
+  /** The names under a category in the window, in order. */
+  const itemsOf = (name: string) => [...must(must(living().getByText(name).closest('li.mcat')).querySelector('ul')).querySelectorAll('li.mrow.child .mname')]
+    .map((x) => x.textContent);
+  async function askOnAdd() {
+    await categories();
+    fireEvent.click(win().getByRole('button', { name: 'Add a line item to Groceries' }));
+    add(win().getByLabelText('New line item in Groceries'), 'Fuel card');
+    expect(await win().findByText(ASK)).toBeTruthy();
+  }
+  async function askOnMove() {
+    await categories();
+    fireEvent.click(win().getByRole('button', { name: 'Move Fuel to another group or category' }));
+    const q = screen.getByRole('combobox', { name: 'Move Fuel to' });
+    fireEvent.change(q, { target: { value: 'Living: Groceries' } });
+    fireEvent.keyDown(q, { key: 'Enter' });
+    expect(await row('Fuel').findByText(ASK)).toBeTruthy();
+  }
+
+  it('adding: on the server’s code, asks in place of the add box, then sends the add again with the name', async () => {
+    const create = vi.spyOn(home(), 'createCategory');
+    await askOnAdd();
+    expect(create).toHaveBeenCalledWith({ groupId: 'living', parentId: 'groceries', name: 'Fuel card' });
+    expect(win().queryByRole('alert')).toBeNull();
+    expect(win().queryByLabelText('New line item in Groceries')).toBeNull();
+    expect(document.activeElement).toBe(holdBox());
+    expect(holdBox().value).toBe('');
+
+    fireEvent.change(holdBox(), { target: { value: 'Weekly shop' } });
+    fireEvent.click(win().getByRole('button', { name: 'Name it' }));
+    await waitFor(() => expect(create).toHaveBeenLastCalledWith({ groupId: 'living', parentId: 'groceries', name: 'Fuel card', holdExistingAs: 'Weekly shop' }));
+    await waitFor(() => expect(itemsOf('Groceries')).toEqual(['Weekly shop', 'Fuel card']));
+    expect(win().queryByText(ASK)).toBeNull();
+    expect(await screen.findByText('Fuel card added to Groceries')).toBeTruthy();
+    // The new category has the old name and its place; it takes line items, so its button is where the focus goes.
+    expect(document.activeElement).toBe(win().getByRole('button', { name: 'Add a line item to Groceries' }));
+  });
+
+  it('moving: on the server’s code, asks under the row, then sends the move again with the name', async () => {
+    const update = vi.spyOn(home(), 'updateCategory');
+    await askOnMove();
+    expect(update).toHaveBeenCalledWith('fuel', { groupId: 'living', parentId: 'groceries' });
+    expect(document.activeElement).toBe(holdBox());
+
+    fireEvent.change(holdBox(), { target: { value: 'Weekly shop' } });
+    fireEvent.submit(must(holdBox().closest('form')));
+    await waitFor(() => expect(update).toHaveBeenLastCalledWith('fuel', { groupId: 'living', parentId: 'groceries', holdExistingAs: 'Weekly shop' }));
+    await waitFor(() => expect(itemsOf('Groceries')).toEqual(['Weekly shop', 'Fuel']));
+    expect(await screen.findByText('Fuel is now a line item under Living: Groceries')).toBeTruthy();
+    expect(document.activeElement).toBe(win().getByRole('button', { name: 'Move Fuel to another group or category' }));
+  });
+
+  it('a refused name shows the server’s words in the same place and keeps the box and what was typed', async () => {
+    const create = vi.spyOn(home(), 'createCategory');
+    await askOnAdd();
+    fireEvent.change(holdBox(), { target: { value: 'Eating out' } });
+    fireEvent.submit(must(holdBox().closest('form')));
+    const alert = await win().findByRole('alert');
+    expect(alert.textContent).toBe('There is already a category called Eating out (in Living). Names are used once.');
+    expect(holdBox().value).toBe('Eating out');
+    expect(holdBox().getAttribute('aria-invalid')).toBe('true');
+    expect(win().getByText(ASK)).toBeTruthy();
+
+    // An empty name goes to the server too, which says so.
+    fireEvent.change(holdBox(), { target: { value: '  ' } });
+    expect(win().queryByRole('alert')).toBeNull();
+    fireEvent.submit(must(holdBox().closest('form')));
+    expect((await win().findByRole('alert')).textContent).toBe('A name is required.');
+    expect(create).toHaveBeenLastCalledWith(expect.objectContaining({ holdExistingAs: '' }));
+    expect(itemsOf('Groceries')).toEqual([]);
+  });
+
+  it('Escape puts the add box back with what was typed, sending nothing; the next Escape closes the add box, not the window', async () => {
+    const create = vi.spyOn(home(), 'createCategory');
+    await askOnAdd();
+    fireEvent.change(holdBox(), { target: { value: 'Half typed' } });
+    fireEvent.keyDown(holdBox(), { key: 'Escape' });
+    expect(win().queryByText(ASK)).toBeNull();
+    const box = win().getByLabelText('New line item in Groceries') as HTMLInputElement;
+    expect(box.value).toBe('Fuel card');
+    expect(document.activeElement).toBe(box);
+    expect(create).toHaveBeenCalledTimes(1);
+    fireEvent.keyDown(box, { key: 'Escape' });
+    expect(win().queryByLabelText('New line item in Groceries')).toBeNull();
+    expect(screen.getByRole('dialog', { name: 'Categories' })).toBeTruthy();
+  });
+
+  it('Escape or Cancel after Move to gives Move to the focus back and sends nothing more', async () => {
+    const update = vi.spyOn(home(), 'updateCategory');
+    await askOnMove();
+    fireEvent.keyDown(holdBox(), { key: 'Escape' });
+    expect(win().queryByText(ASK)).toBeNull();
+    expect(document.activeElement).toBe(win().getByRole('button', { name: 'Move Fuel to another group or category' }));
+    await askOnMoveAgain();
+    fireEvent.click(win().getByRole('button', { name: 'Cancel' }));
+    expect(win().queryByText(ASK)).toBeNull();
+    expect(document.activeElement).toBe(win().getByRole('button', { name: 'Move Fuel to another group or category' }));
+    expect(update).toHaveBeenCalledTimes(2);
+    expect(update).not.toHaveBeenCalledWith('fuel', expect.objectContaining({ holdExistingAs: expect.anything() }));
+
+    async function askOnMoveAgain() {
+      fireEvent.click(win().getByRole('button', { name: 'Move Fuel to another group or category' }));
+      const q = screen.getByRole('combobox', { name: 'Move Fuel to' });
+      fireEvent.change(q, { target: { value: 'Living: Groceries' } });
+      fireEvent.keyDown(q, { key: 'Enter' });
+      expect(await row('Fuel').findByText(ASK)).toBeTruthy();
+    }
+  });
+
+  it('a held Enter sends nothing, and leaving the box sends nothing', async () => {
+    const create = vi.spyOn(home(), 'createCategory');
+    await askOnAdd();
+    fireEvent.change(holdBox(), { target: { value: 'Weekly shop' } });
+    fireEvent.keyDown(holdBox(), { key: 'Enter', repeat: true });
+    fireEvent.blur(holdBox());
+    await new Promise((r) => setTimeout(r, 20));
+    expect(create).toHaveBeenCalledTimes(1);
+    expect(win().getByText(ASK)).toBeTruthy();
+  });
+
+  it('pressing Name it twice in one go sends the name once', async () => {
+    const create = vi.spyOn(home(), 'createCategory');
+    await askOnAdd();
+    fireEvent.change(holdBox(), { target: { value: 'Weekly shop' } });
+    await act(async () => {
+      fireEvent.click(win().getByRole('button', { name: 'Name it' }));
+      fireEvent.click(win().getByRole('button', { name: 'Name it' }));
+    });
+    await waitFor(() => expect(itemsOf('Groceries')).toEqual(['Weekly shop', 'Fuel card']));
+    expect(create.mock.calls.filter(([body]) => body.holdExistingAs !== undefined)).toHaveLength(1);
   });
 });
 

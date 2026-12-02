@@ -808,6 +808,7 @@ details.igroup ul { margin: 0; padding: 8px 12px 10px 30px; display: grid; gap: 
 /* Categories: a refusal sits under the row or box it is about, and the box keeps what was typed. A row reached from the
    budget page's Edit categories is marked until the next change. */
 .win .mrow > .err, .win .addline > .err { flex-basis: 100%; }
+.win .addline > .ask { flex-basis: 100%; margin: 0; }
 .win .mrow.child > .err { margin-left: 0; }
 .win input[aria-invalid="true"] { border-color: var(--over); box-shadow: 0 0 0 1px var(--over); }
 .win .mrow.found { background: var(--now-bg); border-radius: 6px; box-shadow: -10px 0 0 var(--now-bg), 10px 0 0 var(--now-bg); }

@@ -33,9 +33,11 @@ public sealed record CategoryView(
 
 public sealed record CategoryGroupInput(string? Name, int? SortOrder);
 
-public sealed record CreateCategoryInput(Guid? GroupId, Guid? ParentId, string? Name, int? SortOrder);
+/// <summary><see cref="HoldExistingAs"/>: "Name what is there" (docs/SPEC.md 4.9), the name for the parent's history.</summary>
+public sealed record CreateCategoryInput(Guid? GroupId, Guid? ParentId, string? Name, int? SortOrder, string? HoldExistingAs = null);
 
-public sealed record PatchCategoryInput(Guid? GroupId, Guid? ParentId, string? Name, int? SortOrder, bool? IsHidden, CategoryPriority? Priority, bool? IsMonthlyBuffer = null);
+public sealed record PatchCategoryInput(Guid? GroupId, Guid? ParentId, string? Name, int? SortOrder, bool? IsHidden, CategoryPriority? Priority, bool? IsMonthlyBuffer = null,
+    string? HoldExistingAs = null);
 
 public sealed record NeedInput(NeedKind? Kind, long? AmountCents, NeedMode? Mode);
 
@@ -86,16 +88,24 @@ public sealed class CategoryService(AppDbContext db, BudgetSnapshotLoader budget
         await RequireGroupAsync(groupId);
         var name = RequireName(input.Name);
         await RequireNameFreeAsync(name, null);
+        if (input.HoldExistingAs is not null && input.ParentId is null) throw HoldNeedsParent();
+        var parentIdToUse = input.ParentId;
+        int? holdingOrder = null;
         if (input.ParentId is Guid parentId)
         {
             var parent = await db.Set<Category>().FindAsync(parentId) ?? throw ApiProblem.BadInput($"There is no category with id {parentId}.");
-            await CategoryRules.RequireCanHoldItemsAsync(db, parent);
+            await CategoryRules.RequireCanHoldItemsAsync(db, parent, input.HoldExistingAs is not null);
             if (parent.GroupId != groupId) throw ApiProblem.BadInput("A line item must be in the same group as the category that holds it.");
+            if (input.HoldExistingAs is not null)
+            {
+                parentIdToUse = (await HoldExistingAsync(parent, input.HoldExistingAs, name)).Id;
+                holdingOrder = HeldItemOrder + 1;
+            }
         }
 
-        var sortOrder = input.SortOrder
+        var sortOrder = input.SortOrder ?? holdingOrder
             ?? (await db.Set<Category>().Where(c => c.GroupId == groupId && c.ParentId == input.ParentId).MaxAsync(c => (int?)c.SortOrder) ?? -1) + 1;
-        var category = new Category { GroupId = groupId, ParentId = input.ParentId, Name = name, Kind = CategoryKind.Normal, SortOrder = sortOrder };
+        var category = new Category { GroupId = groupId, ParentId = parentIdToUse, Name = name, Kind = CategoryKind.Normal, SortOrder = sortOrder };
         db.Add(category);
         await db.SaveChangesAsync();
         return await ViewAsync(category);
@@ -106,12 +116,14 @@ public sealed class CategoryService(AppDbContext db, BudgetSnapshotLoader budget
     /// (two names, or two buffers, cannot both pass); any other patch runs as before.
     /// </summary>
     public Task<CategoryView> UpdateAsync(Guid id, PatchBody<PatchCategoryInput> patch) =>
-        patch.Has("name") || patch.Has("isMonthlyBuffer") ? SerialisableAsync(() => UpdateInTransactionAsync(id, patch)) : UpdateInTransactionAsync(id, patch);
+        patch.Has("name") || patch.Has("isMonthlyBuffer") || patch.Value.HoldExistingAs is not null
+            ? SerialisableAsync(() => UpdateInTransactionAsync(id, patch)) : UpdateInTransactionAsync(id, patch);
 
     private async Task<CategoryView> UpdateInTransactionAsync(Guid id, PatchBody<PatchCategoryInput> patch)
     {
         var category = await FindAsync(id);
         var input = patch.Value;
+        if (input.HoldExistingAs is not null && input.ParentId is null) throw HoldNeedsParent();
 
         if (patch.Has("name"))
         {
@@ -255,16 +267,51 @@ public sealed class CategoryService(AppDbContext db, BudgetSnapshotLoader budget
             if (await CategoryRules.HasItemsAsync(db, category.Id))
                 throw ApiProblem.Conflict($"{category.Name} holds line items of its own, so it cannot become a line item.");
             var parent = await db.Set<Category>().FindAsync(newParentId) ?? throw ApiProblem.BadInput($"There is no category with id {newParentId}.");
-            if (parent.Id != category.ParentId) await CategoryRules.RequireCanHoldItemsAsync(db, parent);
+            var hold = patch.Value.HoldExistingAs;
+            if (parent.Id != category.ParentId || hold is not null) await CategoryRules.RequireCanHoldItemsAsync(db, parent, hold is not null);
             if (patch.Has("groupId") && groupId != parent.GroupId)
                 throw ApiProblem.BadInput("A line item must be in the same group as the category that holds it.");
             groupId = parent.GroupId;
+            if (hold is not null) parentId = (await HoldExistingAsync(parent, hold, category.Name)).Id;
         }
 
         await RequireGroupAsync(groupId);
         category.ParentId = parentId;
         category.GroupId = groupId;
         foreach (var item in await db.Set<Category>().Where(c => c.ParentId == category.Id).ToListAsync()) item.GroupId = groupId;
+    }
+
+    /// <summary>The sort order of the line item that holds what was there: first under its new parent.</summary>
+    private const int HeldItemOrder = 0;
+
+    private static ApiProblem HoldNeedsParent() => ApiProblem.BadInput("holdExistingAs goes with parentId: the category whose history it holds.");
+
+    /// <summary>
+    /// "Name what is there" (owner, 2 December 2026; docs/SPEC.md 4.9). <paramref name="existing"/> has history and has
+    /// passed <see cref="CategoryRules.RequireCanHoldItemsAsync"/> with a name for it. Nothing is moved row by row: the
+    /// category itself, with its id and everything keyed by it (transactions, split lines, allocations, its need or need by
+    /// a date, its import id, payees that remember it, its priority), becomes the first line item, renamed to
+    /// <paramref name="holdName"/>, under a new parent that takes its name and its place in the group. Changes the unit of
+    /// work only; the caller's one save writes it. <paramref name="arrivingName"/> is the name of the line item added or
+    /// moved under the new parent beside it, which the held item may not share. Returns the new parent.
+    /// </summary>
+    private async Task<Category> HoldExistingAsync(Category existing, string holdName, string arrivingName)
+    {
+        var name = RequireName(holdName);
+        // Counted against every stored name, the existing category's own included: the new parent keeps that name.
+        await RequireNameFreeAsync(name, null);
+        if (string.Equals(name, arrivingName.Trim(), StringComparison.OrdinalIgnoreCase))
+            throw ApiProblem.Conflict($"{arrivingName} is the new line item's name too. Names are used once.");
+
+        var parent = new Category
+        {
+            GroupId = existing.GroupId, Name = existing.Name, Kind = CategoryKind.Normal, Priority = existing.Priority, SortOrder = existing.SortOrder,
+        };
+        db.Add(parent);
+        existing.Name = name;
+        existing.ParentId = parent.Id;
+        existing.SortOrder = HeldItemOrder;
+        return parent;
     }
 
     /// <summary>
