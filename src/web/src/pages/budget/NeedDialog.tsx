@@ -26,7 +26,7 @@ const MODE_HINT: Record<'month' | 'cycle', Record<NeedMode, string>> = {
 const MODES: readonly NeedMode[] = ['topUp', 'setAside'];
 
 /**
- * "Set what this needs" for a leaf category: nothing, a weekly or monthly
+ * "Set needs" for a leaf category: nothing, a weekly or monthly
  * amount, or an amount by a date with its schedule. A category has one need, so
  * switching kinds removes the old one first (the server refuses a second).
  */

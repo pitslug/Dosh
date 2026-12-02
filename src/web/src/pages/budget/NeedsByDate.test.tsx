@@ -97,7 +97,7 @@ describe('the need window', () => {
   it('offers an amount by a date with both modes and no account', async () => {
     open();
     const about = await explain('Electricity');
-    fireEvent.click(about.getByRole('button', { name: 'Set what this needs' }));
+    fireEvent.click(about.getByRole('button', { name: 'Set needs' }));
     const dialog = within(await screen.findByRole('dialog', { name: 'What Electricity needs' }));
     const kind = dialog.getByLabelText('Needed') as HTMLSelectElement;
     expect(Array.from(kind.options).map((o) => o.textContent)).toContain('An amount by a date');
@@ -115,7 +115,7 @@ describe('the need window', () => {
     const update = vi.spyOn(home(), 'updateScheduledItem');
     open();
     const about = await explain('Electricity');
-    fireEvent.click(about.getByRole('button', { name: 'Set what this needs' }));
+    fireEvent.click(about.getByRole('button', { name: 'Set needs' }));
     const dialog = within(await screen.findByRole('dialog', { name: 'What Electricity needs' }));
     fireEvent.click(dialog.getByRole('radio', { name: /Set aside this much every time/ }));
     fireEvent.click(dialog.getByRole('button', { name: 'Save' }));
