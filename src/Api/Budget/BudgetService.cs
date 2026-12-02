@@ -69,6 +69,41 @@ public sealed class BudgetService(AppDbContext db, BudgetSnapshotLoader loader, 
     }
 
     /// <summary>
+    /// Fund a period (SPEC 4.6): adds to the category's allocation in each month the period touches what the read at the
+    /// scale shows, worked out again from its own read inside the serialisable transaction, so a figure from the client is
+    /// never trusted and two presses at once fund the period once. One save and one undo step for both months. Nothing to
+    /// add saves and records nothing. Never refused for want of money; an allocation it would raise beyond
+    /// <see cref="MaxMoveCents"/> is refused before anything is saved.
+    /// </summary>
+    public async Task<(long Total, List<PeriodPartView> Parts, Scale Scale)> FundPeriodAsync(YearMonth month, FundPeriodInput input)
+    {
+        var categoryId = input.CategoryId ?? throw ApiProblem.BadInput("categoryId is required.");
+        var scale = string.IsNullOrEmpty(input.Scale)
+            ? throw ApiProblem.BadInput("scale is required: week, fortnight, month or year.")
+            : BudgetQuery.Scale(input.Scale);
+
+        var parts = await SerialisableAsync(async () =>
+        {
+            await LeafForAllocationAsync(categoryId);
+            var computation = BudgetComputation.Run(await loader.LoadAsync(), month);
+            var added = computation.PeriodParts(categoryId, scale, input.To ?? FundTarget.Needed);
+            if (added.Count == 0) return added;
+            foreach (var part in added)
+            {
+                var row = await db.Set<Allocation>().FirstOrDefaultAsync(a => a.Month == part.Month.Key && a.CategoryId == categoryId);
+                var amount = checked((row?.AmountCents ?? 0) + part.Add.Cents);
+                if (amount > MaxMoveCents) throw ApiProblem.BadInput("This would take an allocation beyond the largest amount the app can hold.");
+                Put(row, part.Month, categoryId, amount);
+            }
+            await journal.RecordAsync(UndoKind.Allocation);
+            await db.SaveChangesAsync();
+            return added;
+        });
+        await journal.PruneAsync();
+        return (parts.Sum(p => p.Add.Cents), parts.Select(p => new PeriodPartView(p.Month.ToString(), p.Add.Cents)).ToList(), scale);
+    }
+
+    /// <summary>
     /// The largest single move, and the largest allocation either way, as the importer bounds an amount from outside
     /// (10,000,000,000.00). Undo and redo restore stored figures and are not checked against it.
     /// </summary>

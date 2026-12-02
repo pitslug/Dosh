@@ -28,8 +28,8 @@ public abstract record Need
     /// fortnightly and monthly needs, the weekly shares (<see cref="ScaleMaths.MonthShareInPeriod"/>) of the month's
     /// figure from each month it touches;
     /// a need by a date, the amount for each of its occurrences in it on or after today and its start date. Funded
-    /// ahead and the Runway use this. It is never the displayed Week or Fortnight figure
-    /// (<see cref="ScaleMaths.StillToAssignInPeriod"/>).
+    /// ahead and the Runway use this. It is never the displayed Week or Fortnight figure, which is what funding the period
+    /// adds (<see cref="PeriodFunding.Through"/>).
     /// </summary>
     public abstract Money DueInPeriod(DatePeriod period, DayOfWeek nominatedWeekday);
 
@@ -294,6 +294,16 @@ public sealed record BillNeed : Need
     public override Money DueInPeriod(DatePeriod period, DayOfWeek nominatedWeekday)
     {
         var from = Later(Later(period.Start, DueFrom), StartDate);
+        return from > period.End ? Money.Zero : Amount * Schedule.Occurrences(from, period.End).Count();
+    }
+
+    /// <summary>
+    /// The amount times the counting occurrences in the period (on or after the start date), today playing no part. Only
+    /// for funding a period (SPEC 2.3), whose month figure counts every date in the month whether or not it has passed.
+    /// </summary>
+    public Money DueOnDatesIn(DatePeriod period)
+    {
+        var from = Later(period.Start, StartDate);
         return from > period.End ? Money.Zero : Amount * Schedule.Occurrences(from, period.End).Count();
     }
 
