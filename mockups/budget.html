@@ -112,8 +112,8 @@ function modebar() {
 function why(it) {
   if (it.children) return `Adds up its ${it.children.length} line items. Money is allocated to the line items, not here.`;
   if (it.note) return it.note;
-  if (it.kind === 'weekly') return `${fmt(it.perWeek, true)} a week × ${WEEKS_IN_MONTH} Fridays in December = ${fmt(it.perWeek * WEEKS_IN_MONTH, true)}. January has 5 Fridays, so it will need ${fmt(it.perWeek * 5, true)}.`;
-  if (it.kind === 'fortnightly') return `${fmt(it.perFortnight, true)} a fortnight is half that for each of the ${WEEKS_IN_MONTH} Fridays in December = ${fmt(Math.ceil(it.perFortnight * WEEKS_IN_MONTH / 2), true)}. January has 5 Fridays, so it will need ${fmt(Math.ceil(it.perFortnight * 5 / 2), true)}.`;
+  if (it.kind === 'weekly') return `${fmt(it.perWeek, true)} a week × ${WEEKS_IN_MONTH} Fridays = ${fmt(it.perWeek * WEEKS_IN_MONTH, true)}.`;
+  if (it.kind === 'fortnightly') return `Half of ${fmt(it.perFortnight, true)} a fortnight × ${WEEKS_IN_MONTH} Fridays = ${fmt(Math.ceil(it.perFortnight * WEEKS_IN_MONTH / 2), true)}.`;
   /* A need by a date: what has been assigned towards it this cycle, never what is left after spending. The figures come from the server. */
   if (it.kind === 'bill') return `${fmt(it.assigned)} of ${fmt(it.amount)} assigned towards ${day(iso(it.due), { day: 'numeric', month: 'long' })}; ${it.monthsLeft === 1 ? '1 month' : it.monthsLeft + ' months'} left, this one included.`;
   return `A flat ${fmt(it.perMonth, true)} every month.`;
@@ -266,7 +266,7 @@ function detail() {
     </div>
     ${fundBox(it)}
     <p class="why">${why(it)}</p>
-    <dl><dt>${LABELS.allocated} in December${canAlloc(it) ? '<small class="hint" style="margin-top:0">Click it and type +23.15 to add</small>' : ''}</dt><dd>${allocCell(it, 'detail')}</dd>
+    <dl><dt>${LABELS.allocated} in December</dt><dd>${allocCell(it, 'detail')}</dd>
       <dt>${LABELS.needed} in December</dt><dd>${fmt(f.monthNeed)}</dd>
       <dt>${LABELS.available} now</dt><dd class="${f.available < 0 ? 'neg' : ''}">${moveFig(it, 'edit move', 'detail')}</dd>${perWeek}
       <dt>Funded for</dt><dd>${Math.min(...leaves(it).map(l => l.cover))} weeks</dd></dl>

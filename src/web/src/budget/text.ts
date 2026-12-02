@@ -1,7 +1,7 @@
 // The words the budget page puts beside the figures.
 import type { Account, BudgetBill, BudgetBuffer, BudgetCategory, Cents, IsoMonth, NeedMode, ScheduledItem, Weekday } from '../api/types';
 import { BUFFER_TEXT } from '../labels';
-import { countWeekday, dayMonth, monthName, parseIso, weekdayPlural } from '../dates';
+import { dayMonth, monthName, weekdayPlural } from '../dates';
 import { formatMoney } from '../money';
 import { aboutDollars, scheduleText, splitRepayment } from './logic';
 
@@ -54,13 +54,6 @@ export function assignedText(bill: BudgetBill, month: IsoMonth): string {
   return `${formatMoney(bill.assignedCents)} of ${formatMoney(bill.targetCents)} assigned towards ${towards}; ${left} left, this one included.`;
 }
 
-function nextMonth(month: IsoMonth): { first: Date; after: Date; name: string } {
-  const first = parseIso(month + '-01');
-  const next = new Date(first.getFullYear(), first.getMonth() + 1, 1);
-  const after = new Date(first.getFullYear(), first.getMonth() + 2, 1);
-  return { first: next, after, name: monthName(`${next.getFullYear()}-${String(next.getMonth() + 1).padStart(2, '0')}`) };
-}
-
 function rateText(bps: number): string {
   const frac = String(bps % 100).padStart(2, '0').replace(/0+$/, '');
   return `${Math.floor(bps / 100)}${frac ? '.' + frac : ''}%`;
@@ -72,11 +65,12 @@ function rateText(bps: number): string {
  * it is positive and the mode is top up.
  */
 function modeText(mode: NeedMode | null, figureCents: Cents, monthNeededCents: Cents): string {
-  if (mode === 'setAside') return 'All of it is set aside again, whatever was left over.';
+  // Said only when it changes the figure: one short line, not a paragraph (owner, 3 December 2026).
+  if (mode === 'setAside') return '';
   const leftOver = figureCents - monthNeededCents;
-  if (leftOver <= 0) return 'Money left over from last month counts towards it.';
-  if (monthNeededCents === 0) return 'Enough was left over from last month, so it needs nothing more.';
-  return `${formatMoney(leftOver)} was left over, so ${formatMoney(monthNeededCents)} tops it up.`;
+  if (leftOver <= 0) return '';
+  if (monthNeededCents === 0) return ' Enough was left over, so it needs nothing more.';
+  return ` ${formatMoney(leftOver)} was left over, so it needs ${formatMoney(monthNeededCents)}.`;
 }
 
 /**
@@ -84,7 +78,6 @@ function modeText(mode: NeedMode | null, figureCents: Cents, monthNeededCents: C
  * `monthNeededCents` is the category's Needed for the whole month.
  */
 export function whyText(c: BudgetCategory, ctx: TextContext, monthNeededCents: Cents): string {
-  const month = monthName(ctx.month);
   if (c.items.length) return `Adds up its ${c.items.length} line items. Money is allocated to the line items, not here.`;
 
   if (c.kind === 'loanPayment' || c.kind === 'cardPayment') {
@@ -103,28 +96,19 @@ export function whyText(c: BudgetCategory, ctx: TextContext, monthNeededCents: C
   if (!need) return 'No need is set for this category, so it asks for nothing.';
   if (need.kind === 'buffer') return BUFFER_TEXT.about;
   if (need.kind === 'weekly') {
-    const next = nextMonth(ctx.month);
-    const nextWeeks = countWeekday(next.first, next.after, ctx.weekCountWeekday);
-    const days = weekdayPlural(ctx.weekCountWeekday);
     const figure = need.amountCents * ctx.weeksInMonth;
-    return `${formatMoney(need.amountCents, true)} a week × ${ctx.weeksInMonth} ${days} in ${month} = ${formatMoney(figure, true)}. ` +
-      modeText(need.mode, figure, monthNeededCents) +
-      ` ${next.name} has ${nextWeeks} ${days}, so its weekly figure will be ${formatMoney(need.amountCents * nextWeeks, true)}.`;
+    return `${formatMoney(need.amountCents, true)} a week × ${ctx.weeksInMonth} ${weekdayPlural(ctx.weekCountWeekday)} = ${formatMoney(figure, true)}.` +
+      modeText(need.mode, figure, monthNeededCents);
   }
   if (need.kind === 'fortnightly') {
     // Half the amount for each week, a half cent rounded up, as the server works it (SPEC 2.2). Cents are shown when
     // there are any, since the rounding is part of the figure.
-    const half = (weeks: number) => Math.ceil((need.amountCents * weeks) / 2);
     const money = (cents: Cents) => formatMoney(cents, cents % 100 === 0);
-    const next = nextMonth(ctx.month);
-    const nextWeeks = countWeekday(next.first, next.after, ctx.weekCountWeekday);
-    const days = weekdayPlural(ctx.weekCountWeekday);
-    const figure = half(ctx.weeksInMonth);
-    return `Half of ${money(need.amountCents)} a fortnight × ${ctx.weeksInMonth} ${days} in ${month} = ${money(figure)}. ` +
-      modeText(need.mode, figure, monthNeededCents) +
-      ` ${next.name} has ${nextWeeks} ${days}, so its figure will be ${money(half(nextWeeks))}.`;
+    const figure = Math.ceil((need.amountCents * ctx.weeksInMonth) / 2);
+    return `Half of ${money(need.amountCents)} a fortnight × ${ctx.weeksInMonth} ${weekdayPlural(ctx.weekCountWeekday)} = ${money(figure)}.` +
+      modeText(need.mode, figure, monthNeededCents);
   }
-  if (need.kind === 'monthly') return `${formatMoney(need.amountCents, true)} every month. ` + modeText(need.mode, need.amountCents, monthNeededCents);
+  if (need.kind === 'monthly') return `${formatMoney(need.amountCents, true)} every month.` + modeText(need.mode, need.amountCents, monthNeededCents);
 
   return c.bill ? assignedText(c.bill, ctx.month) : 'Not active.';
 }

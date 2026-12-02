@@ -134,7 +134,7 @@ export function BufferPanel({ category: c, buffer: b, data, allocate, mover }: {
         </div>
       )}
       <dl>
-        <dt>{L.allocated} in {month}<small className="hint" style={{ marginTop: 0 }}>Click it and type +23.15 to add</small></dt>
+        <dt>{L.allocated} in {month}</dt>
         <dd><AllocCell category={c} where="detail" allocate={allocate} /></dd>
         <dt>{L.available}</dt>
         <dd className={f.availableCents < 0 ? 'neg' : undefined}><MoveFigure category={c} mover={mover} className="edit move">{formatMoney(f.availableCents)}</MoveFigure></dd>

@@ -8,8 +8,9 @@ import type { Allocate } from './useAllocate';
  * Click the allocated figure and type a sum: "+23.15" adds to it, "-10" takes
  * away, a plain amount replaces it (brief 5.4). Enter or leaving the box saves;
  * Escape cancels.
+ * `onOpen` runs as the box opens: the List uses it to select the row, so its panel shows what is being changed.
  */
-export function AllocCell({ category, where, allocate }: { category: BudgetCategory; where: string; allocate: Allocate }) {
+export function AllocCell({ category, where, allocate, onOpen }: { category: BudgetCategory; where: string; allocate: Allocate; onOpen?: () => void }) {
   const key = `${where}:${category.id}`;
   const done = useRef(false);
   const amount = category.figures.allocatedCents;
@@ -20,7 +21,7 @@ export function AllocCell({ category, where, allocate }: { category: BudgetCateg
     return (
       <button type="button" className="edit" title="Click, then type +23.15 to add to it"
         aria-label={`${L.allocated} for ${category.name}, ${formatMoney(amount)}. Click to change.`}
-        onClick={(e) => { e.stopPropagation(); done.current = false; allocate.setEditing(key); }}>
+        onClick={(e) => { e.stopPropagation(); done.current = false; onOpen?.(); allocate.setEditing(key); }}>
         {formatMoney(amount)}
       </button>
     );
