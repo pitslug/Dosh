@@ -69,10 +69,14 @@ export function useBudgetRowMenu({ data, mayAllocate, mover, onSelect, onNeed, l
   // The row to give the focus back to once Rename's box has gone: a Board tile is a button again only then.
   const [refocus, setRefocus] = useState<string | null>(null);
   const renamingId = renaming?.id ?? null;
+  // Only when no Rename box is open and the focus has not gone to something the person chose meanwhile.
   useEffect(() => {
-    if (!refocus || renamingId === refocus) return;
-    rowOf(refocus)?.focus();
+    if (!refocus) return;
     setRefocus(null);
+    if (renamingId) return;
+    const now = document.activeElement;
+    if (now && now !== document.body) return;
+    rowOf(refocus)?.focus();
   }, [refocus, renamingId]);
 
   function show(c: BudgetCategory, el: HTMLElement, x?: number, y?: number) {

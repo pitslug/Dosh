@@ -111,8 +111,10 @@ function EditPay({ budgetId, pay }: { budgetId: string; pay: ScheduledItem }) {
   draft.current = d;
   // What the server last had, as a request: a field left unchanged sends nothing.
   const saved = useRef(JSON.stringify(build(draftOf(pay))));
-  // The fields as last saved, which Escape puts back.
+  // The fields as the server last confirmed them, and the fields being sent now: Escape puts back the newer of the two,
+  // so the screen never shows less than the server will hold.
   const savedDraft = useRef<Draft>(draftOf(pay));
+  const sendingDraft = useRef<Draft | null>(null);
   const closing = useWindowClosing();
   const sending = useRef(false);
   const [problem, setProblem] = useState<{ field: string; text: string } | null>(null);
@@ -130,6 +132,7 @@ function EditPay({ budgetId, pay }: { budgetId: string; pay: ScheduledItem }) {
     setProblem(null);
     sending.current = true;
     const sent = draft.current;
+    sendingDraft.current = sent;
     try {
       await api.forBudget(budgetId).updateScheduledItem(pay.id, built.body);
       saved.current = key;
@@ -139,6 +142,7 @@ function EditPay({ budgetId, pay }: { budgetId: string; pay: ScheduledItem }) {
       setProblem({ field: 'server', text: errorText(e) });
     } finally {
       sending.current = false;
+      sendingDraft.current = null;
       await invalidate(budgetId);
     }
     if (again.current) { again.current = false; await commit(); }
@@ -157,9 +161,10 @@ function EditPay({ budgetId, pay }: { budgetId: string; pay: ScheduledItem }) {
   const onKeyDown = (e: KeyboardEvent<HTMLLIElement>) => {
     if (e.key === 'Escape') {
       // The first Escape puts back what is saved; with nothing to put back, the key goes on and closes the window.
-      if (JSON.stringify(draft.current) === JSON.stringify(savedDraft.current)) return;
+      const baseline = sendingDraft.current ?? savedDraft.current;
+      if (JSON.stringify(draft.current) === JSON.stringify(baseline)) return;
       e.preventDefault();
-      change(savedDraft.current);
+      change(baseline);
       setProblem(null);
       return;
     }
