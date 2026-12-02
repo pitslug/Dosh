@@ -180,3 +180,13 @@ Open items found during the build that were not fixed in the slice that found th
 - **A year with 53 of the nominated weekday draws a week more than it puts in** (2027 for Friday). The outlook shows it; nothing tops the buffer up for it.
 - **The `RunRange` summary comment in `BudgetComputation.cs`** does not mention the buffer's longer run.
 
+## Left after All accounts (screen side)
+
+- **The budget page has the same read-before-write join the registers had.** Allocate in month M, switch to M+1 while the write is in flight: the M+1 read began before the commit, invalidation joins it, and it lands as fresh. `refreshAfterWrite` cannot simply cancel budget keys, because `useAllocate` and `useMove` write the answer into the cache with `setQueryData` before refreshing and a reverting cancel would wipe it. Cancel before the `setQueryData`, or do not revert there.
+- **Select everything matching the filter** (the mock-up's last state) is not built: the header tick covers the rows loaded. This is the planned second step.
+- **Bulk recategorise skips transfers**, so a ticked loan repayment is not changed from the bar (the mock-up drew that it would). The bulk bar offers no Unallocated.
+- **The side-panel dot on All accounts has no number**, because the client adds up no counts; the server could send one.
+- **At 5,000 rows every write re-reads and re-renders 5,000 unvirtualised rows.** Fine at household size; virtualise if it is ever felt.
+- **A write's wait is per budget, not per key**, so writes coming quickly can wait on each other's refreshes.
+- **A dated Need on a weekly or fortnightly schedule** shows the month's dates spread over the periods left at Week and Fortnight view (300.00 for 200.00 every 2 weeks when December holds three dates). Owner, 3 December 2026: it should show what falls due in the period. Decision pending.
+

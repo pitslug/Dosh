@@ -24,6 +24,7 @@ export const L = {
 
   budget: 'Budget',
   accounts: 'Accounts',
+  allAccounts: 'All accounts',
   settings: 'Settings',
   budgetSettings: 'Budget settings',
   newBudget: 'New budget',

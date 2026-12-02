@@ -120,7 +120,7 @@ public sealed class TransactionQueries(AppDbContext db)
     }
 
     public const int DefaultPageSize = 100;
-    public const int MaxPageSize = 500;
+    public const int MaxPageSize = 5000;
     public const int MaxSearchLength = 200;
     public const string BadQueryCode = "bad_query";
     public const string FilterNotFoundCode = "filter_not_found";

@@ -297,7 +297,8 @@ export interface SplitLine { id: Id; categoryId: Id | null; categoryName: string
 
 export interface TransferCategory { categoryId: Id | null; categoryName: string | null; isIncome: boolean; fixed: boolean }
 
-export interface Transaction {
+/** A register row as both registers show it (SPEC 4.4): everything but the running total, which belongs to one account. */
+export interface TransactionBase {
   id: Id;
   budgetId: Id;
   accountId: Id;
@@ -325,9 +326,28 @@ export interface Transaction {
    */
   transferCategory: TransferCategory | null;
   splits: SplitLine[];
-  runningBalanceCents: Cents;
   /** On the answer to POST and PATCH: the undo step that write recorded, or null (SPEC 4.14). Always null in lists. */
   undoStepId: Id | null;
+}
+
+/** A row of an account's register: with its running total. */
+export interface Transaction extends TransactionBase { runningBalanceCents: Cents }
+
+/** A row of All accounts (SPEC 4.4): the register's row without a running total, with its account's name. */
+export interface AllAccountsRow extends TransactionBase { accountName: string }
+
+/**
+ * GET /transactions (SPEC 4.4, All accounts). `category` is a category id, `none` (rows needing a category) or `income`
+ * (Unallocated rows); `transfers: 'hide'` leaves every transfer leg out of the list and the totals.
+ */
+export interface AllAccountsQuery {
+  category?: string; payeeId?: Id; accountId?: Id; from?: IsoDate; to?: IsoDate; search?: string; attention?: boolean;
+  transfers?: 'hide' | 'show'; offset?: number; limit?: number;
+}
+/** One page; the totals cover every row the filters match, the two banner counts every open account whatever the filters. */
+export interface AllAccountsList {
+  transactions: AllAccountsRow[]; totalCount: number; outCents: Cents; inCents: Cents; toApproveCount: number; toCategoriseCount: number;
+  nextOffset: number | null;
 }
 
 /** An account's register: real transactions only (SPEC 4.15). */

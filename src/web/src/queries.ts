@@ -1,8 +1,8 @@
 import { useEffect } from 'react';
-import { useQuery, useQueryClient, type Query, type QueryKey } from '@tanstack/react-query';
+import { useQuery, useQueryClient, type Query, type QueryClient, type QueryKey } from '@tanstack/react-query';
 import { api } from './api';
 import { useUndoHistory } from './shell/UndoProvider';
-import type { IsoMonth, Mode, RegisterQuery, Scale } from './api/types';
+import type { AllAccountsQuery, IsoMonth, Mode, RegisterQuery, Scale } from './api/types';
 
 /**
  * Query keys. Instance data has short keys; every key of one budget's data starts `['b', budgetId, ...]` (SPEC 4.10),
@@ -28,6 +28,8 @@ export const keys = {
   runway: (budgetId: string, month: IsoMonth, scale: Scale) => ['b', budgetId, 'budget', 'runway', month, scale] as const,
   register: (budgetId: string, accountId: string, q: RegisterQuery) => ['b', budgetId, 'register', accountId, q] as const,
   registerAll: (budgetId: string) => ['b', budgetId, 'register'] as const,
+  /** All accounts' one read, for its filters and row count. Under 'register', so every register refresh reaches it. */
+  allTransactions: (budgetId: string, q: AllAccountsQuery) => ['b', budgetId, 'register', 'all', q] as const,
   categoryTransactions: (budgetId: string, id: string) => ['b', budgetId, 'category-transactions', id] as const,
   categoryTransactionsAll: (budgetId: string) => ['b', budgetId, 'category-transactions'] as const,
   valuations: (budgetId: string, accountId: string) => ['b', budgetId, 'valuations', accountId] as const,
@@ -62,34 +64,66 @@ export const useRunway = (b: string, month: IsoMonth, scale: Scale) =>
   useQuery({ queryKey: keys.runway(b, month, scale), queryFn: () => api.forBudget(b).getRunway(month, scale), placeholderData: sameBudgetPlaceholder(b) });
 export const useRegister = (b: string, accountId: string, q: RegisterQuery) =>
   useQuery({ queryKey: keys.register(b, accountId, q), queryFn: () => api.forBudget(b).getRegister(accountId, q), placeholderData: sameBudgetPlaceholder(b) });
+/**
+ * All accounts' one read (SPEC 4.4): the first `limit` rows for its filters. A bigger count, or other filters, is another
+ * key; the rows on screen stay as placeholder data only until its read lands.
+ */
+export const allTransactionsQuery = (b: string, q: AllAccountsQuery) =>
+  ({ queryKey: keys.allTransactions(b, q), queryFn: () => api.forBudget(b).listAllTransactions(q) });
+export const useAllTransactions = (b: string, q: AllAccountsQuery) =>
+  useQuery({ ...allTransactionsQuery(b, q), placeholderData: sameBudgetPlaceholder(b) });
 export const useCategoryTransactions = (b: string, id: string) =>
   useQuery({ queryKey: keys.categoryTransactions(b, id), queryFn: () => api.forBudget(b).categoryTransactions(id, 5) });
 export const useValuations = (b: string, accountId: string) =>
   useQuery({ queryKey: keys.valuations(b, accountId), queryFn: () => api.forBudget(b).listValuations(accountId) });
 
+/** Each budget's latest refresh after a write, by query client: its number and the promise that ends when it lands. */
+const refreshes = new WeakMap<QueryClient, Map<string, { generation: number; done: Promise<unknown> }>>();
+
+/**
+ * The one way register data is refreshed after a write (owner, 3 December 2026). First every register read still running
+ * for the budget is cancelled (both registers' lists), so a read begun before the write can neither be joined by the
+ * refresh nor land afterwards as if current: a cancelled read goes back to its state before it began (`revert`: its data,
+ * or none, never an error), and the invalidation that follows reads an active list again from the start. Then `stale`
+ * is invalidated and its active reads awaited.
+ *
+ * The wait ends only when the LATEST refresh for the budget has landed: a later write's refresh cancels this one's reads
+ * part way, so this one then waits for that one (a per-budget refresh generation), and a row never opens on rows from
+ * before a write. Only register reads are cancelled: the budget page writes its answer into the cache before it refreshes
+ * (`useAllocate`, `useMove`), and a cancel's revert there would put back figures from before that write.
+ */
+export async function refreshAfterWrite(qc: QueryClient, budgetId: string, stale: readonly QueryKey[]): Promise<void> {
+  const byBudget = refreshes.get(qc) ?? new Map<string, { generation: number; done: Promise<unknown> }>();
+  refreshes.set(qc, byBudget);
+  const generation = (byBudget.get(budgetId)?.generation ?? 0) + 1;
+  const done = (async () => {
+    await qc.cancelQueries({ queryKey: keys.registerAll(budgetId) });
+    await Promise.all(stale.map((queryKey) => qc.invalidateQueries({ queryKey })));
+  })();
+  byBudget.set(budgetId, { generation, done });
+  await done;
+  for (let seen = generation; ;) {
+    const latest = byBudget.get(budgetId);
+    if (!latest || latest.generation === seen) return;
+    seen = latest.generation;
+    await latest.done;
+  }
+}
+
 /** After a change to money in a budget: balances, the register, the budget and category spending may all move. */
 export function useInvalidateMoney() {
   const qc = useQueryClient();
-  return (budgetId: string) => Promise.all([
-    qc.invalidateQueries({ queryKey: keys.accounts(budgetId) }),
-    qc.invalidateQueries({ queryKey: keys.registerAll(budgetId) }),
-    qc.invalidateQueries({ queryKey: keys.budgetAll(budgetId) }),
-    qc.invalidateQueries({ queryKey: keys.categoryTransactionsAll(budgetId) }),
+  return (budgetId: string) => refreshAfterWrite(qc, budgetId, [
+    keys.accounts(budgetId), keys.registerAll(budgetId), keys.budgetAll(budgetId), keys.categoryTransactionsAll(budgetId),
     // A transaction may have used, made or stopped using a payee: its count and suggestion change.
-    qc.invalidateQueries({ queryKey: keys.payeeList(budgetId) }),
-    qc.invalidateQueries({ queryKey: keys.payeesAll(budgetId) }),
+    keys.payeeList(budgetId), keys.payeesAll(budgetId),
   ]);
 }
 
 /** After a change to categories, needs, bills or pay in a budget: the tree, the items and every budget figure. */
 export function useInvalidatePlan() {
   const qc = useQueryClient();
-  return (budgetId: string) => Promise.all([
-    qc.invalidateQueries({ queryKey: keys.categories(budgetId) }),
-    qc.invalidateQueries({ queryKey: keys.scheduled(budgetId) }),
-    qc.invalidateQueries({ queryKey: keys.budgetAll(budgetId) }),
-    qc.invalidateQueries({ queryKey: keys.registerAll(budgetId) }),
-  ]);
+  return (budgetId: string) => refreshAfterWrite(qc, budgetId, [keys.categories(budgetId), keys.scheduled(budgetId), keys.budgetAll(budgetId), keys.registerAll(budgetId)]);
 }
 
 /**
@@ -98,14 +132,17 @@ export function useInvalidatePlan() {
  */
 export function useInvalidatePayees() {
   const qc = useQueryClient();
-  return (budgetId: string) => Promise.all([
-    qc.invalidateQueries({ queryKey: keys.payeeList(budgetId) }),
-    qc.invalidateQueries({ queryKey: keys.payeesAll(budgetId) }),
-    qc.invalidateQueries({ queryKey: keys.registerAll(budgetId) }),
-    qc.invalidateQueries({ queryKey: keys.categoryTransactionsAll(budgetId) }),
-    qc.invalidateQueries({ queryKey: keys.budgetAll(budgetId) }),
+  return (budgetId: string) => refreshAfterWrite(qc, budgetId, [
+    keys.payeeList(budgetId), keys.payeesAll(budgetId), keys.registerAll(budgetId), keys.categoryTransactionsAll(budgetId), keys.budgetAll(budgetId),
   ]);
 }
+
+/**
+ * Whether a register's rows are inert (owner, 3 December 2026): only while they are borrowed from another read as this
+ * one loads (placeholder data). A key's own rows, cached or being read again, stay live: an open row diffs against the
+ * row it opened from, so rows from a cache can show old figures for a moment but never revert a change.
+ */
+export const rowsInert = (r: { isPlaceholderData: boolean }): boolean => r.isPlaceholderData;
 
 /**
  * After the signed-in person's own rights or own budgets change: the budget list is read again and every budget's cached

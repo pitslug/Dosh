@@ -5,7 +5,7 @@ import { api, errorText } from '../api';
 import type { Account, AccountGroup, CreateAccountRequest, LoanFrequency, LoanTermsRequest, TrackingKind, UpdateAccountRequest } from '../api/types';
 import { ACCOUNT_KIND_OPTIONS, LOAN_FREQUENCY_LABEL } from '../labels';
 import { centsToEntry, formatMoney, parseAmountEntry, parseRateBasisPoints } from '../money';
-import { keys, useAccounts } from '../queries';
+import { keys, refreshAfterWrite, useAccounts } from '../queries';
 import { accountPath } from '../budgets/paths';
 import { useBudgetId } from '../budgets/scope';
 import { today } from '../clock';
@@ -89,7 +89,9 @@ export function AccountDialog({ target, onClose }: { target: DialogTarget; onClo
     setBusy(true);
     try {
       const a = await action();
-      await Promise.all([qc.invalidateQueries({ queryKey: keys.accounts(a.budgetId) }), qc.invalidateQueries({ queryKey: keys.categories(a.budgetId) }), qc.invalidateQueries({ queryKey: keys.budgetAll(a.budgetId) })]);
+      // Through the shared refresh after a write, registers included: a new account's starting balance, or a closed
+      // account's rows, change All accounts.
+      await refreshAfterWrite(qc, a.budgetId, [keys.accounts(a.budgetId), keys.categories(a.budgetId), keys.budgetAll(a.budgetId), keys.registerAll(a.budgetId)]);
       toast(done(a));
       onClose();
       if (isNew && mounted.current) navigate(accountPath(a.budgetId, a.id));
