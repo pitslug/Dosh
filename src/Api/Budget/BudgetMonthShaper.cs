@@ -178,7 +178,8 @@ public static class BudgetMonthShaper
                 _ => need.DueInPeriod(period, c.Weekday),
             }).Cents;
             plan = need.PlanFigure(scale).Cents;
-            // Against the need's allocation target, so a released buffer is never underfunded (docs/SPEC.md 2.2).
+            // Against the need's allocation target, so money carried in beyond the need counts and a released buffer is
+            // never underfunded (docs/SPEC.md 2.2, "Underfunded").
             underfunded = need.Underfunded(c.Month, c.Weekday, c.History(id), row.Allocated).Cents;
         }
         var status = row.Available.IsNegative ? BudgetStatus.Overspent

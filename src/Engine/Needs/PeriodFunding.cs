@@ -16,6 +16,8 @@ public static class PeriodFunding
     /// <summary>
     /// Fund to Needed through a date. target(m) = share(m), Needed(m)'s weekly shares through the date; for a need by a
     /// date, min(Needed(m), max(share(m), due(m))), where due(m) is what falls due in the span, today playing no part.
+    /// Needed here is the need's allocation target (<see cref="Need.AllocationTarget"/>); when it is below zero (a surplus
+    /// carried in) target(m) is the whole target, so the add is at most what was taken out beyond the surplus.
     /// </summary>
     /// <param name="need">The category's need.</param>
     /// <param name="history">The category's history; it must cover every month funded and carry Available figures.</param>
@@ -27,6 +29,9 @@ public static class PeriodFunding
         Run(need, history, firstMonth, through, nominatedWeekday, (month, span, h) =>
         {
             var needed = need.AllocationTarget(month, nominatedWeekday, h);
+            // A target below zero means more was carried in than the month asks: whatever the period, the month is funded
+            // only up to the target as a whole, so it adds exactly what was taken out beyond the surplus (SPEC 2.3).
+            if (needed.IsNegative) return needed;
             var share = ScaleMaths.MonthShareInPeriod(needed, month, span, nominatedWeekday);
             // Only a need by a date is covered in full in the period holding its date; every other kind spreads, so money
             // carried in is spread over the weeks too (owner, 2 December 2026).
@@ -60,9 +65,10 @@ public static class PeriodFunding
         for (var month = firstMonth; month <= last; month = month.Next)
         {
             var span = new DatePeriod(month.First, through < month.Last ? through : month.Last);
-            // A month whose allocation target is below zero (the monthly buffer in a long month) takes no funding, to
-            // Needed or to Plan: only the owner's own typing raises that allocation.
-            var add = need.AllocationTarget(month, nominatedWeekday, history).IsNegative
+            // A monthly buffer month whose target is below zero (a long month) takes no funding, to Needed or to Plan: only
+            // the owner's own typing raises that allocation. Any other need's target below zero is a surplus carried in,
+            // which the target rule itself reads.
+            var add = need is BufferNeed buffer && buffer.BufferFor(month, nominatedWeekday).IsNegative
                 ? Money.Zero
                 : (target(month, span, history) - history.AllocatedIn(month)).ClampToZero();
             parts.Add(new PeriodPart(month, add));
