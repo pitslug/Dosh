@@ -183,30 +183,30 @@ export function needEndpoints(store: NeedStore) {
     const c = found(id);
     const none = (priority?: Priority): Plan => ({ kind: 'none', amountCents: 0, mode: 'topUp', priority, bill: null, rebuilt: false, dropsWeekendRule: false, dropsDaysAfter: false });
     if (input === null) return none();
-    if (input.kind === undefined || input.kind === null) throw invalid('kind is required: none, weekly, fortnightly, monthly or byDate.');
-    if (!KINDS.includes(input.kind)) throw invalid('kind must be none, weekly, fortnightly, monthly or byDate.');
+    if (input.kind === undefined || input.kind === null) throw invalid('Choose what this category needs: nothing, an amount each week, fortnight or month, or an amount by a date.');
+    if (!KINDS.includes(input.kind)) throw invalid('Choose what this category needs: nothing, an amount each week, fortnight or month, or an amount by a date.');
     if (input.kind === 'none') return none(input.priority);
     const mode = input.mode ?? 'topUp';
     const amount = input.amountCents;
-    if (amount === undefined || amount === null) throw invalid('amountCents is required.');
-    if (amount < 0) throw invalid('A Needed amount cannot be negative.');
-    if (amount > MAX_CENTS) throw invalid('amountCents is beyond the largest amount the app can hold.');
+    if (amount === undefined || amount === null) throw invalid('Enter an amount.');
+    if (amount < 0) throw invalid('The amount cannot be negative.');
+    if (amount > MAX_CENTS) throw invalid('The amount is larger than the app can hold.');
     const byDate = input.kind === 'byDate';
     let wanted: { repeat: 'months' | 'keep'; nextDue: IsoDate; everyMonths: number; day: number | null; isActive: boolean; sent: string | null } | null = null;
     if (byDate) {
       const b = input.byDate;
-      if (!b) throw invalid('byDate is required for a need by a date: its next date and how it repeats.');
-      if (!b.repeat) throw invalid('byDate.repeat is required: months or keep.');
+      if (!b) throw invalid('Choose the date it is next due and how often it repeats.');
+      if (!b.repeat) throw invalid('Choose how often it repeats.');
       const isActive = b.isActive ?? true, sent = b.scheduledItemId ?? null;
       if (b.repeat === 'keep') wanted = { repeat: 'keep', nextDue: '', everyMonths: 0, day: null, isActive, sent };
       else {
-        if (!b.nextDue) throw invalid('byDate.nextDue is required: the next date it is needed by.');
-        if (!/^\d{4}-\d{2}-\d{2}$/.test(b.nextDue) || b.nextDue < '1900-01-01' || b.nextDue > '2999-12-31') throw invalid('byDate.nextDue must be between 1900-01-01 and 2999-12-31.');
-        if (b.everyMonths === undefined || b.everyMonths === null) throw invalid('byDate.everyMonths is required: how many months apart the dates are.');
-        if (!Number.isInteger(b.everyMonths) || b.everyMonths < 1 || b.everyMonths > MAX_MONTHS) throw invalid('byDate.everyMonths must be from 1 to 120.');
+        if (!b.nextDue) throw invalid('Choose the date it is next due.');
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(b.nextDue) || b.nextDue < '1900-01-01' || b.nextDue > '2999-12-31') throw invalid('The date must be between 1 January 1900 and 31 December 2999.');
+        if (b.everyMonths === undefined || b.everyMonths === null) throw invalid('Choose every how many months it repeats.');
+        if (!Number.isInteger(b.everyMonths) || b.everyMonths < 1 || b.everyMonths > MAX_MONTHS) throw invalid('Every how many months must be from 1 to 120.');
         // Left out, the day means as stored (the echo) or, for a rebuild, the date's own day.
         const day = b.dayOfMonth ?? null;
-        if (day !== null && (!Number.isInteger(day) || day < 1 || day > 31)) throw invalid('byDate.dayOfMonth must be from 1 to 31.');
+        if (day !== null && (!Number.isInteger(day) || day < 1 || day > 31)) throw invalid('The day of the month must be from 1 to 31.');
         wanted = { repeat: 'months', nextDue: b.nextDue, everyMonths: b.everyMonths, day, isActive, sent };
       }
     }
@@ -236,7 +236,7 @@ export function needEndpoints(store: NeedStore) {
       const due = parseIso(wanted.nextDue), dueDay = due.getDate();
       const day = wanted.day ?? dueDay;
       if (day !== dueDay && !(dueDay === monthLength(due.getFullYear(), due.getMonth()) && day > dueDay)) {
-        throw invalid(`byDate.dayOfMonth must be the day of byDate.nextDue (${dueDay}), or a later day its month does not have.`);
+        throw invalid(`The day must be the day of the date chosen (${dueDay}), or leave it out.`);
       }
       wanted.day = day;
       dropsWeekendRule = !!stored && (bill.schedule.weekendRule ?? 'none') !== 'none';

@@ -279,7 +279,10 @@ export interface CategoryNeed {
   kind: NeedChoice; amountCents: Cents; mode: NeedMode; priority: Priority; byDate: NeedByDate | null; loan: NeedLoan;
   mayHold: boolean; mayHoldCode: 'buffer_takes_no_need' | 'need_on_card_payment' | 'need_on_parent' | null; mayHoldDetail: string | null;
 }
-/** The need by a date in a write: `keep` echoes `scheduledItemId`; `dayOfMonth` left out means the day of `nextDue`. */
+/**
+ * The need by a date in a write: `keep` echoes `scheduledItemId`. `dayOfMonth` left out means the stored day for an echo,
+ * and the day of `nextDue` only for a rebuild (SPEC 4.9).
+ */
 export interface NeedByDateWrite {
   scheduledItemId?: Id | null; nextDue?: IsoDate | null; repeat: NeedRepeat; everyMonths?: number | null; dayOfMonth?: number | null; isActive?: boolean;
 }

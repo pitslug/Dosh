@@ -40,9 +40,9 @@ describe('the need window’s body', () => {
     expect(needBody(read, v, today)).not.toHaveProperty('byDate.dayOfMonth');
   });
 
-  it('sends the read’s priority with Nothing, as the PUT sets it for none', () => {
+  it('sends no priority with Nothing, so a priority changed elsewhere stands', () => {
     const read = readOf({});
     expect(needBody(read, { ...initialValues(read, today), kind: 'none', priority: 'critical' }, today))
-      .toEqual({ kind: 'none', amountCents: 0, mode: 'topUp', priority: 'important', byDate: null });
+      .toEqual({ kind: 'none', amountCents: 0, mode: 'topUp', byDate: null });
   });
 });

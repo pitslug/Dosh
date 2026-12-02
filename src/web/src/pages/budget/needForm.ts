@@ -73,7 +73,8 @@ export function scheduleUntouched(read: CategoryNeed, v: NeedFormValues, today: 
  * (the preview sends 0 while the box cannot be read).
  */
 export function needBody(read: CategoryNeed, v: NeedFormValues, today: Date, amountCents?: number): NeedWrite | { error: string } {
-  if (v.kind === 'none') return { kind: 'none', amountCents: 0, mode: 'topUp', priority: read.priority, byDate: null };
+  // No priority with Nothing: its box is hidden, and sending one would write over a priority changed elsewhere.
+  if (v.kind === 'none') return { kind: 'none', amountCents: 0, mode: 'topUp', byDate: null };
   const cents = amountCents ?? parseAmountEntry(v.amount, read.amountCents);
   if (cents === null || cents < 0) return { error: 'Enter the amount, such as 80 or 400.00.' };
   if (v.kind !== 'byDate') return { kind: v.kind, amountCents: cents, mode: v.mode, priority: v.priority, byDate: null };
@@ -95,6 +96,10 @@ export function needBody(read: CategoryNeed, v: NeedFormValues, today: Date, amo
     byDate: { ...(b ? { scheduledItemId: b.scheduledItemId } : {}), nextDue: date, repeat: 'months', everyMonths, ...day, isActive: v.active },
   };
 }
+
+/** Whether saving this body removes the stored need by a date: worked out from the read. */
+export const removesStored = (read: CategoryNeed, body: NeedWrite | { error: string }): boolean =>
+  !!read.byDate && !('error' in body) && body.kind !== 'byDate';
 
 /** Whether saving these values drops a stored weekend rule or days-after: worked out from the read, never the preview. */
 export function dropsStored(read: CategoryNeed, body: NeedWrite | { error: string }): { weekendRule: boolean; daysAfter: number } {

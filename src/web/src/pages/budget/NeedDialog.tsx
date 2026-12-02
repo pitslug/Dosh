@@ -5,12 +5,12 @@ import { loanNeedWarnings } from '../../budget/logic';
 import { today } from '../../clock';
 import { DATE_ENTRY_HELP, dayYearText, numericDate } from '../../dates';
 import { L, PRIORITY_OPTION } from '../../labels';
-import { formatMoney } from '../../money';
+import { formatMoney, parseAmountEntry } from '../../money';
 import { useInvalidatePlan } from '../../queries';
 import { Dialog } from '../../ui/Dialog';
 import { useToast } from '../../ui/Toast';
 import { DateBox } from '../account/DateBox';
-import { dropsStored, everyMonthsOf, initialValues, needBody, scheduleUntouched, type NeedFormValues, type Repeat } from './needForm';
+import { dropsStored, everyMonthsOf, initialValues, needBody, removesStored, scheduleUntouched, type NeedFormValues, type Repeat } from './needForm';
 import { Field } from './ScheduleFields';
 
 const KIND_TEXT: Record<NeedChoice, string> = {
@@ -93,6 +93,19 @@ function storedLabel(b: NeedByDate): string {
     .filter(Boolean).join(', ');
 }
 
+/** "Keeps its weekend rule. Keeps its 2 days after.": said under Repeats while the stored repeat is chosen. */
+function keptWords(b: NeedByDate): string {
+  return [b.stored.weekendRule ? 'Keeps its weekend rule.' : '', b.stored.daysAfter ? `Keeps its ${daysWords(b.stored.daysAfter)}.` : ''].filter(Boolean).join(' ');
+}
+
+/** The stored repeat in words for the removal line: the server's words, or the read's months and day. */
+function storedRepeatWords(b: NeedByDate): string {
+  if (!b.stored.offered) return b.stored.words ?? 'as stored';
+  const months = monthsWords(b.everyMonths ?? 1);
+  return [`${months}${b.dayOfMonth === null ? '' : ` on the ${ordinal(b.dayOfMonth)}`}`, b.stored.weekendRule ? 'moved off the weekend' : '',
+    b.stored.daysAfter ? daysWords(b.stored.daysAfter) : ''].filter(Boolean).join(', ');
+}
+
 /** ", moved to the Monday after a weekend, 2 days after": what a kept schedule adds to the sentence. */
 function keptTail(b: NeedByDate): string {
   const parts = [b.stored.daysAfter ? daysWords(b.stored.daysAfter) : '',
@@ -111,19 +124,34 @@ function storedPhrase(words: string): string {
 
 type Preview = { state: 'checking' } | { state: 'refused'; message: string } | { state: 'ready'; preview: NeedPreview };
 
-/** The server's dates for the body the form would send: once on opening, then about 300 ms after the last change. */
+/**
+ * What the answer is about: the body without its amount, since the dates and schedule do not depend on the amount (the
+ * sentence takes the amount from the form).
+ */
+const answerKey = (body: NeedWrite | { error: string } | null): string => {
+  if (body === null || 'error' in body) return JSON.stringify(body);
+  return JSON.stringify({ ...body, amountCents: null });
+};
+
+/**
+ * The server's dates for the body the form would send: once on opening, then about 300 ms after the last change. An
+ * answer is kept with the body it answered, and is returned only while the form would still send that body: otherwise the
+ * window says it is checking, so nothing it says back mixes what is on screen now with an answer to something else.
+ */
 function useNeedPreview(budgetId: string, categoryId: string, body: NeedWrite | { error: string } | null): Preview {
-  const [preview, setPreview] = useState<Preview>({ state: 'checking' });
+  const [answer, setAnswer] = useState<{ key: string; preview: Preview } | null>(null);
   const first = useRef(true);
-  const key = JSON.stringify(body);
+  const sentKey = JSON.stringify(body);
+  const key = answerKey(body);
   useEffect(() => {
-    if (body === null) return;
-    if ('error' in body) { setPreview({ state: 'refused', message: body.error }); return; }
+    if (body === null || 'error' in body) return;
     let live = true;
     const ask = () => {
       api.forBudget(budgetId).previewNeed(categoryId, body).then(
-        (p) => { if (live) setPreview({ state: 'ready', preview: p }); },
-        (e: unknown) => { if (live) setPreview({ state: 'refused', message: e instanceof ApiError ? e.message : 'Could not reach the server to check the dates.' }); },
+        (p) => { if (live) setAnswer({ key, preview: { state: 'ready', preview: p } }); },
+        (e: unknown) => {
+          if (live) setAnswer({ key, preview: { state: 'refused', message: e instanceof ApiError ? e.message : 'Could not reach the server to check the dates.' } });
+        },
       );
     };
     if (first.current) { first.current = false; ask(); return () => { live = false; }; }
@@ -131,8 +159,9 @@ function useNeedPreview(budgetId: string, categoryId: string, body: NeedWrite | 
     return () => { live = false; window.clearTimeout(timer); };
     // The key covers every input that changes the request.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [key, budgetId, categoryId]);
-  return preview;
+  }, [sentKey, budgetId, categoryId]);
+  if (body !== null && 'error' in body) return { state: 'refused', message: body.error };
+  return answer && answer.key === key ? answer.preview : { state: 'checking' };
 }
 
 function NeedForm({ budgetId, category: c, read, onClose, onReread }: {
@@ -148,6 +177,12 @@ function NeedForm({ budgetId, category: c, read, onClose, onReread }: {
   const [stale, setStale] = useState(false);
   const [warnings, setWarnings] = useState<string[]>([]);
   const [warned, setWarned] = useState('');
+  // The warnings as drawn: set only after they are on screen, so a press made before the person could read them confirms nothing.
+  const armed = useRef('');
+  useEffect(() => {
+    const timer = window.setTimeout(() => { armed.current = warned; }, 0);
+    return () => window.clearTimeout(timer);
+  }, [warned]);
   const [busy, setBusy] = useState(false);
   const sending = useRef(false);
   const dueBox = useRef<HTMLInputElement>(null);
@@ -156,19 +191,24 @@ function NeedForm({ budgetId, category: c, read, onClose, onReread }: {
 
   const kind = v.kind;
   const body = needBody(read, v, today());
-  const previewBody = kind === 'byDate' ? ('error' in body ? needBody(read, v, today(), 0) : body) : null;
+  // The body with the amount set aside: what the schedule would be whatever the amount box holds.
+  const shape = needBody(read, v, today(), 0);
+  const previewBody = kind === 'byDate' ? ('error' in body ? shape : body) : null;
   const preview = useNeedPreview(budgetId, c.id, previewBody);
-  const sentRepeat = previewBody && !('error' in previewBody) ? previewBody.byDate?.repeat : undefined;
-  const cents = 'error' in body ? 0 : body.amountCents ?? 0;
-  // Worked out from the read and the form, never from the preview, so it shows before any answer.
-  const drops = dropsStored(read, body);
+  const sentRepeat = 'error' in shape ? undefined : shape.byDate?.repeat;
+  const cents = kind === 'none' ? 0 : parseAmountEntry(v.amount, read.amountCents);
+  const amountReadable = cents !== null && cents >= 0;
+  // Worked out from the read and the form, never from the preview, so they show before any answer.
+  const drops = dropsStored(read, shape);
+  const removes = removesStored(read, shape);
   const storedChosen = !!rb && v.repeat === 'stored';
   const untouched = scheduleUntouched(read, v, today());
 
   /** While the PUT is out the window stays: Cancel and Escape wait for the answer. */
   const close = () => { if (!sending.current) onClose(); };
 
-  async function save() {
+  /** `clicks` is the press's click count: the second click of a double-click is never a confirming press. */
+  async function save(clicks = 1) {
     if (sending.current) return;
     setError('');
     setStale(false);
@@ -181,15 +221,16 @@ function NeedForm({ budgetId, category: c, read, onClose, onReread }: {
     }, repayment) : [];
     setWarnings(found);
     const shown = found.join(' | ');
-    if (found.length && shown !== warned) return setWarned(shown);
+    if (found.length && (shown !== armed.current || clicks > 1)) return setWarned(shown);
     sending.current = true;
     setBusy(true);
     try {
       await api.forBudget(budgetId).setNeed(c.id, body);
+      // Saved: the window closes at once and the page behind refreshes on its own.
       toast(`${c.name}: ${body.kind === 'none' ? 'needs nothing now' : 'saved'}`);
-      await invalidate(budgetId);
       sending.current = false;
       onClose();
+      void invalidate(budgetId);
     } catch (e) {
       // The server's words; the form and everything typed stay, and nothing else is sent.
       setError(errorText(e));
@@ -216,7 +257,7 @@ function NeedForm({ budgetId, category: c, read, onClose, onReread }: {
     if (e.key !== 'Enter' || e.defaultPrevented || e.shiftKey || e.altKey) return;
     if (!(e.target instanceof HTMLInputElement) || e.target.type === 'radio' || e.target.type === 'checkbox') return;
     e.preventDefault();
-    if (!e.repeat) void save();
+    if (!e.repeat) void save(0);
   }
 
   const kinds = mayHold ? KINDS : (['none'] as NeedChoice[]);
@@ -225,20 +266,25 @@ function NeedForm({ budgetId, category: c, read, onClose, onReread }: {
     ? (/^Every (\d+ )?weeks?$/.test(rb.stored.words ?? '') ? 'Weekly and fortnightly dates are no longer offered here. Use an amount each week or fortnight.'
       : 'This repeat is no longer offered. It keeps working until you change it.')
     : '';
-  const quiet = [legacyNote, storedChosen ? 'Choose a repeat to change the date.' : ''].filter(Boolean).join(' ');
+  const quiet = [legacyNote, storedChosen && rb?.stored.offered ? keptWords(rb) : '', storedChosen ? 'Choose a repeat to change the date.' : ''].filter(Boolean).join(' ');
+  const removeWords = removes && rb ? `Saving this removes the amount by a date (${storedRepeatWords(rb)}, next ${dayYearText(rb.nextDue)}).` : '';
   const dropWords = [drops.weekendRule ? 'Saving this drops its weekend rule.' : '', drops.daysAfter ? `Saving this drops its ${daysWords(drops.daysAfter)}.` : '']
     .filter(Boolean).join(' ');
 
-  /** The one-line sentence: the form's amount and Repeats, the preview's first date and day of the month. */
-  function sentence(p: NeedPreview): string {
-    const amt = formatMoney(cents);
+  /**
+   * The one-line sentence, for an answer to the body the form sends now: the form's amount, then a kept schedule in the
+   * read's own terms (the server's words, or its months and day) or a changed one by the form's Repeats and the answer's
+   * day, then the answer's first date.
+   */
+  function sentence(p: NeedPreview, amountCents: number): string {
+    const amt = formatMoney(amountCents);
     const first = p.nextDates[0];
     const next = first ? `, next on ${dayYearText(first)}` : '';
-    if (storedChosen && rb && !rb.stored.offered) return `${amt} ${storedPhrase(rb.stored.words ?? '')}${keptTail(rb)}${next}.`;
-    const kept = sentRepeat === 'keep' && rb;
-    const tail = kept ? keptTail(rb) : '';
-    const dom = p.schedule?.dayOfMonth ?? (kept ? rb.dayOfMonth : null);
-    const n = p.schedule?.everyMonths ?? (kept ? rb.everyMonths : null) ?? everyMonthsOf(v) ?? 1;
+    const kept = sentRepeat === 'keep' && rb ? rb : null;
+    if (kept && !kept.stored.offered) return `${amt} ${storedPhrase(kept.stored.words ?? '')}${keptTail(kept)}${next}.`;
+    const tail = kept ? keptTail(kept) : '';
+    const dom = kept ? kept.dayOfMonth : p.schedule?.dayOfMonth ?? null;
+    const n = (kept ? kept.everyMonths : p.schedule?.everyMonths ?? everyMonthsOf(v)) ?? 1;
     if (n === 12) return `${amt} every year${tail}${next}.`;
     if (n === 1) return `${amt}${dom === null ? '' : ` on the ${ordinal(dom)} of`} every month${tail}${next}.`;
     return `${amt} every ${n} months${dom === null ? '' : ` on the ${ordinal(dom)}`}${tail}${next}.`;
@@ -302,7 +348,7 @@ function NeedForm({ budgetId, category: c, read, onClose, onReread }: {
               {preview.state === 'refused' && <span className="neg">{preview.message}</span>}
               {preview.state === 'ready' && (
                 <>
-                  <b>{sentence(preview.preview)}</b>
+                  {amountReadable && <b>{sentence(preview.preview, cents)}</b>}
                   {preview.preview.nextDates.length > 1 && <small>Next dates: {preview.preview.nextDates.map((d) => dayYearText(d)).join(' · ')}</small>}
                 </>
               )}
@@ -332,6 +378,7 @@ function NeedForm({ budgetId, category: c, read, onClose, onReread }: {
           <label className="check"><input type="checkbox" checked={v.active} onChange={(e) => set('active', e.target.checked)} /> Active (an inactive need asks for nothing)</label>
         )}
         {dropWords && <p className="quiet">{dropWords}</p>}
+        {removeWords && <p className="quiet">{removeWords}</p>}
         {error && <p className="err" role="alert">{error}</p>}
         {warnings.length > 0 && (
           <div className="warnbox" role="alert">
@@ -339,7 +386,7 @@ function NeedForm({ budgetId, category: c, read, onClose, onReread }: {
           </div>
         )}
         <div className="btnrow">
-          <button className="btn blue" type="button" disabled={busy} onClick={() => void save()}>{warnings.length > 0 ? 'Save anyway' : 'Save'}</button>
+          <button className="btn blue" type="button" disabled={busy} onClick={(e) => void save(e.detail)}>{warnings.length > 0 ? 'Save anyway' : 'Save'}</button>
           {stale && <button className="btn" type="button" onClick={() => void readAgain()}>Read it again</button>}
           <button className="btn ghost" type="button" onClick={close}>Cancel</button>
         </div>

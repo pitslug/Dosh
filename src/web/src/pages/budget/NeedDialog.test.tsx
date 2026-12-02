@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-query';
 import type { Api } from '../../api/api';
 import type { BudgetCategory, CategoryNeed, NeedWrite } from '../../api/types';
 import { FIXTURE_BUDGET_ID, FIXTURE_SECOND_BUDGET_ID } from '../../api/fixtures';
@@ -17,6 +17,7 @@ vi.mock('../../api', async (importOriginal) => {
 });
 
 const { NeedDialog } = await import('./NeedDialog');
+const { keys } = await import('../../queries');
 const { ApiError } = await import('../../api/api');
 const { createFixtureApi } = await import('../../api/fixtures');
 
@@ -211,6 +212,15 @@ describe('an unedited schedule is kept', () => {
     });
   }
 
+  it('sends keep when the same date is typed in another form the box reads', async () => {
+    const read = await home().getNeed('phones');
+    const put = refuseSave();
+    await open(await category('phones'));
+    fireEvent.change(input('Next due'), { target: { value: '9-1-2027' } });
+    await saveRefused();
+    expect(sent(put)).toEqual(keepOf(read));
+  });
+
   it('keeps a need stored on the 31st, read in February, and the fixture stores nothing new', async () => {
     await storedOn31st();
     const read = await home().getNeed('insurance');
@@ -257,6 +267,16 @@ describe('a changed schedule is sent as months', () => {
     expect(sent(put).byDate).toEqual({ scheduledItemId: read.byDate?.scheduledItemId, nextDue: '2027-02-28', repeat: 'months', everyMonths: 3, dayOfMonth: 31, isActive: true });
   });
 
+  it('sends Custom 3 on an every-3-months read as months on its own date and day (the server finds no change)', async () => {
+    const read = await home().getNeed('water');
+    const put = refuseSave();
+    await open(await category('water'));
+    fireEvent.change(select('Repeats'), { target: { value: 'custom' } });
+    fireEvent.change(input('Every how many months'), { target: { value: '3' } });
+    await saveRefused();
+    expect(sent(put).byDate).toEqual({ scheduledItemId: read.byDate?.scheduledItemId, nextDue: '2027-02-08', repeat: 'months', everyMonths: 3, dayOfMonth: 8, isActive: true });
+  });
+
   it('sends Custom’s months from the date in the box', async () => {
     const put = refuseSave();
     await open(await category('water'));
@@ -281,7 +301,7 @@ describe('a stored repeat with a weekend rule', () => {
     expect(input('Next due').value).toBe('21/12/2026');
     expect(input('Next due').readOnly).toBe(true);
     expect(input('Next due').getAttribute('aria-readonly')).toBe('true');
-    expect(screen.getByText('Choose a repeat to change the date.')).toBeTruthy();
+    expect(screen.getByText('Keeps its weekend rule. Choose a repeat to change the date.')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(closed).toHaveBeenCalled());
     expect(sent(put)).toEqual(keepOf(read));
@@ -326,7 +346,19 @@ describe('a stored repeat with a weekend rule', () => {
     expect(screen.queryByText('Saving this drops its weekend rule.')).toBeNull();
     fireEvent.change(select('Repeats'), { target: { value: 'm3' } });
     expect(screen.getByText('Saving this drops its weekend rule.')).toBeTruthy();
-    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    // Still said with the amount box emptied or unreadable.
+    fireEvent.change(input('Amount'), { target: { value: '' } });
+    expect(screen.getByText('Saving this drops its weekend rule.')).toBeTruthy();
+    fireEvent.change(input('Amount'), { target: { value: 'twelve' } });
+    expect(screen.getByText('Saving this drops its weekend rule.')).toBeTruthy();
+  });
+
+  it('says quietly that it keeps its weekend rule while its own repeat is chosen', async () => {
+    await storedWithWeekendRule();
+    await open(await category('insurance'));
+    expect(screen.getByText(/Keeps its weekend rule\./)).toBeTruthy();
+    fireEvent.change(select('Repeats'), { target: { value: 'm1' } });
+    expect(screen.queryByText(/Keeps its weekend rule\./)).toBeNull();
   });
 });
 
@@ -368,17 +400,44 @@ describe('the preview', () => {
     expect(screen.getByText('Next dates: Mon 3 May 2027 · Wed 3 May 2028 · Thu 3 May 2029 · Fri 3 May 2030')).toBeTruthy();
   });
 
+  it('never pairs the Repeats on screen with dates answered for another, while a newer preview is out', async () => {
+    await open(await category('phones'));
+    expect(await screen.findByText('$65.00 on the 9th of every month, next on Sat 9 Jan 2027.')).toBeTruthy();
+    vi.spyOn(home(), 'previewNeed').mockImplementation(() => new Promise(() => undefined));
+    fireEvent.change(select('Repeats'), { target: { value: 'm3' } });
+    expect(screen.queryByText(/every 3 months/)).toBeNull();
+    expect(screen.queryByText(/Sat 9 Jan 2027/)).toBeNull();
+    expect(screen.getByText('Checking the dates…')).toBeTruthy();
+    await settle();
+    expect(screen.queryByText(/every 3 months/)).toBeNull();
+    expect(screen.getByText('Checking the dates…')).toBeTruthy();
+  });
+
+  it('says a kept repeat the window no longer offers in the server’s words', async () => {
+    await open(await category('tr-storage', trial()), undefined, FIXTURE_SECOND_BUDGET_ID);
+    expect(await screen.findByText('$95.00 every 2 weeks, next on Fri 18 Dec 2026.')).toBeTruthy();
+  });
+
+  it('shows the dates with no $0.00 sentence while the amount cannot be read', async () => {
+    await open(await category('rego'));
+    await screen.findByText('$780.00 every year, next on Mon 3 May 2027.');
+    fireEvent.change(input('Amount'), { target: { value: '' } });
+    expect(await screen.findByText('Next dates: Mon 3 May 2027 · Wed 3 May 2028 · Thu 3 May 2029 · Fri 3 May 2030')).toBeTruthy();
+    await settle();
+    expect(screen.queryByText(/\$0\.00/)).toBeNull();
+  });
+
   it('takes the day of the month in the sentence from the preview', async () => {
     await open(await category('phones'));
     expect(await screen.findByText('$65.00 on the 9th of every month, next on Sat 9 Jan 2027.')).toBeTruthy();
   });
 
   it('shows the server’s refusal where the sentence would be, and typing goes on', async () => {
-    const preview = vi.spyOn(home(), 'previewNeed').mockRejectedValue(new ApiError(400, 'How many months apart must be from 1 to 120.', null, 'need_invalid'));
+    const preview = vi.spyOn(home(), 'previewNeed').mockRejectedValue(new ApiError(400, 'Every how many months must be from 1 to 120.', null, 'need_invalid'));
     await open(await category('water'));
     fireEvent.change(select('Repeats'), { target: { value: 'custom' } });
     fireEvent.change(input('Every how many months'), { target: { value: '0' } });
-    expect(await screen.findByText('How many months apart must be from 1 to 120.')).toBeTruthy();
+    expect(await screen.findByText('Every how many months must be from 1 to 120.')).toBeTruthy();
     fireEvent.change(input('Every how many months'), { target: { value: '4' } });
     expect(input('Every how many months').value).toBe('4');
     await waitFor(() => expect(sent(preview, preview.mock.calls.length - 1)).toMatchObject({ byDate: { everyMonths: 4, repeat: 'months' } }));
@@ -386,11 +445,82 @@ describe('the preview', () => {
 });
 
 describe('Save sends one PUT', () => {
-  it('refreshes, says so and closes on the server’s yes', async () => {
+  it('closes and says so on the server’s yes without waiting for the page to refresh', async () => {
+    const c = await category('phones');
     const closed = vi.fn();
-    fireEvent.click(await open(await category('phones'), closed));
+    // The page behind reads the categories; after the write its refresh never answers.
+    let reads = 0;
+    const original = home().listCategories.bind(home());
+    vi.spyOn(home(), 'listCategories').mockImplementation(() => (++reads > 1 ? new Promise(() => undefined) : original()));
+    function Behind() {
+      useQuery({ queryKey: keys.categories(FIXTURE_BUDGET_ID), queryFn: () => home().listCategories() });
+      return null;
+    }
+    render(
+      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+        <ToastProvider>
+          <Behind />
+          <NeedDialog budgetId={FIXTURE_BUDGET_ID} category={c} onClose={closed} />
+        </ToastProvider>
+      </QueryClientProvider>,
+    );
+    await waitFor(() => expect(reads).toBe(1));
+    fireEvent.click(await screen.findByRole('button', { name: 'Save' }));
     await waitFor(() => expect(closed).toHaveBeenCalled());
+    expect(reads).toBe(2);
     expect(await screen.findByText('Phones: saved')).toBeTruthy();
+  });
+
+  it('keeps the window on a click of the veil while the PUT is out', async () => {
+    let release: () => void = () => undefined;
+    const held = new Promise<void>((r) => { release = r; });
+    const original = home().setNeed.bind(home());
+    vi.spyOn(home(), 'setNeed').mockImplementation(async (id, body) => { await held; return original(id, body); });
+    const closed = vi.fn();
+    fireEvent.click(await open(await category('household'), closed));
+    fireEvent.mouseDown(must(document.querySelector('.veil')));
+    await settle();
+    expect(closed).not.toHaveBeenCalled();
+    release();
+    await waitFor(() => expect(closed).toHaveBeenCalledTimes(1));
+  });
+
+  it('sends nothing and says why when the date or Custom’s months cannot be read', async () => {
+    const put = vi.spyOn(home(), 'setNeed');
+    await open(await category('water'));
+    fireEvent.change(input('Next due'), { target: { value: 'soon' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    expect(await screen.findByText('Enter the date as dd/mm/yyyy, for example 28/11/2026.', { selector: '.err' })).toBeTruthy();
+    fireEvent.change(input('Next due'), { target: { value: '08/02/2027' } });
+    fireEvent.change(select('Repeats'), { target: { value: 'custom' } });
+    fireEvent.change(input('Every how many months'), { target: { value: '' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    expect(await screen.findByText('Enter how many months apart, such as 2.', { selector: '.err' })).toBeTruthy();
+    await settle();
+    expect(put).not.toHaveBeenCalled();
+  });
+
+  it('says before Save that it removes a stored need by a date, from the read', async () => {
+    await open(await category('rego'));
+    expect(screen.queryByText(/Saving this removes the amount by a date/)).toBeNull();
+    fireEvent.change(select('Needed'), { target: { value: 'monthly' } });
+    expect(screen.getByText('Saving this removes the amount by a date (every year on the 3rd, next Mon 3 May 2027).')).toBeTruthy();
+    fireEvent.change(select('Needed'), { target: { value: 'none' } });
+    expect(screen.getByText('Saving this removes the amount by a date (every year on the 3rd, next Mon 3 May 2027).')).toBeTruthy();
+    fireEvent.change(select('Needed'), { target: { value: 'byDate' } });
+    expect(screen.queryByText(/Saving this removes the amount by a date/)).toBeNull();
+  });
+
+  it('saves Nothing where the category may hold no need, saying first what it removes', async () => {
+    const original = trial().getNeed.bind(trial());
+    vi.spyOn(trial(), 'getNeed').mockImplementation(async (id) => ({ ...(await original(id)), mayHold: false, mayHoldCode: 'need_on_parent', mayHoldDetail: 'Words from the read.' }));
+    const put = vi.spyOn(trial(), 'setNeed');
+    const closed = vi.fn();
+    await open(await category('tr-storage', trial()), closed, FIXTURE_SECOND_BUDGET_ID);
+    expect(screen.getByText('Saving this removes the amount by a date (Every 2 weeks, next Fri 18 Dec 2026).')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(closed).toHaveBeenCalled());
+    expect(sent(put)).toEqual({ kind: 'none', amountCents: 0, mode: 'topUp', byDate: null });
   });
 
   it('keeps the form, the typed values and the server’s words after a refusal, and sends nothing more', async () => {
@@ -407,10 +537,10 @@ describe('Save sends one PUT', () => {
   });
 
   it('shows a refusal’s words as the server sent them', async () => {
-    vi.spyOn(home(), 'setNeed').mockRejectedValue(new ApiError(400, 'The next date must be a real day.', null, 'need_invalid'));
+    vi.spyOn(home(), 'setNeed').mockRejectedValue(new ApiError(400, 'The date must be between 1 January 1900 and 31 December 2999.', null, 'need_invalid'));
     await open(await category('holiday'));
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
-    expect(await screen.findByText('The next date must be a real day.')).toBeTruthy();
+    expect(await screen.findByText('The date must be between 1 January 1900 and 31 December 2999.')).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Read it again' })).toBeNull();
   });
 
@@ -474,7 +604,7 @@ describe('Save sends one PUT', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(closed).toHaveBeenCalledTimes(2));
     expect(put).toHaveBeenCalledTimes(2);
-    expect(sent(put, 1)).toEqual({ kind: 'none', amountCents: 0, mode: 'topUp', priority: 'important', byDate: null });
+    expect(sent(put, 1)).toEqual({ kind: 'none', amountCents: 0, mode: 'topUp', byDate: null });
     expect((await home().getNeed('groceries')).kind).toBe('none');
   });
 
@@ -526,6 +656,22 @@ describe('a loan’s repayment', () => {
     await waitFor(() => expect(closed).toHaveBeenCalled());
     expect(sent(put)).toEqual(keepOf(read));
     expect(accounts).not.toHaveBeenCalled();
+  });
+
+  it('takes no double-click on Save as the confirming press of a loan warning', async () => {
+    await followsLoan();
+    const put = vi.spyOn(home(), 'setNeed');
+    await open(await category('homeloan'));
+    fireEvent.change(input('Amount'), { target: { value: '3000' } });
+    const save = screen.getByRole('button', { name: 'Save' });
+    act(() => { fireEvent.click(save, { detail: 1 }); fireEvent.click(save, { detail: 2 }); });
+    expect(await screen.findByText("$3,000.00 is less than the loan's repayment of $3,200.00.")).toBeTruthy();
+    // A browser renders between the two clicks of a double-click: the second lands on Save anyway, and still confirms nothing.
+    fireEvent.click(screen.getByRole('button', { name: 'Save anyway' }), { detail: 2 });
+    await settle();
+    expect(put).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Save anyway' }), { detail: 1 });
+    await waitFor(() => expect(put).toHaveBeenCalledTimes(1));
   });
 
   it('warns before lowering the repayment or moving it off the loan’s schedule, then saves on the second press', async () => {
