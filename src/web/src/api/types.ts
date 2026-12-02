@@ -395,9 +395,28 @@ export interface EditTransactionRequest {
 export type UpdateTransactionRequest = EditTransactionRequest | { state: 'uncleared' | 'cleared' } | { unlock: true };
 
 export type BulkAction = 'clear' | 'unclear' | 'setCategory' | 'delete';
-export interface BulkRequest { ids: Id[]; action: BulkAction; categoryId?: Id }
-/** `undoStepId` is null when `changed` is 0. */
-export interface BulkResult { changed: number; skippedReconciled: number; skippedNoCategory: number; undoStepId: Id | null }
+/**
+ * The All accounts read's filters in a bulk body (SPEC 4.4): the same fields and words as its query, all text
+ * (`attention: 'true'`), no paging. The server reads them with the read's own code.
+ */
+export interface BulkFilter {
+  category?: string; payeeId?: Id; accountId?: Id; from?: IsoDate; to?: IsoDate; search?: string; attention?: 'true' | 'false'; transfers?: 'hide' | 'show';
+}
+/**
+ * The rows by `ids`, or, for setCategory only, every row the filter matches when the write is made, refused (409
+ * `bulk_count_changed`) unless there are still `expectedCount` of them: the count the person was shown.
+ */
+export type BulkRequest =
+  | { ids: Id[]; action: BulkAction; categoryId?: Id }
+  | { filter: BulkFilter; expectedCount: number; action: 'setCategory'; categoryId: Id };
+/**
+ * `undoStepId` is null when `changed` is 0. setCategory counts what it leaves alone: `unchanged` (already in that
+ * category), transfers, splits and starting balances.
+ */
+export interface BulkResult {
+  changed: number; skippedReconciled: number; skippedNoCategory: number; undoStepId: Id | null;
+  unchanged: number; skippedTransfers: number; skippedSplits: number; skippedStartingBalances: number;
+}
 /** DELETE /transactions/{id} (SPEC 4.14). */
 export interface DeleteResult { undoStepId: Id | null }
 

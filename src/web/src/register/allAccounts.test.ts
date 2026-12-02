@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { filterParams, filtersOn, grownCount, listQuery, MAX_ROWS, quickRange, rangeOf, readFilters, NO_FILTERS, ROWS_STEP } from './allAccounts';
+import { bulkFilter, filterParams, filtersOn, grownCount, listQuery, MAX_ROWS, quickRange, rangeOf, readFilters, NO_FILTERS, ROWS_STEP } from './allAccounts';
 
 const today = new Date(2026, 11, 10);
 
@@ -68,5 +68,13 @@ describe('how many rows the list asks for', () => {
     expect(grownCount(100)).toBe(200);
     expect(grownCount(4950)).toBe(5000);
     expect(grownCount(5000)).toBe(5000);
+  });
+});
+
+describe('the bulk filter', () => {
+  it('is the list read’s filters in the read’s own words, without paging', () => {
+    expect(bulkFilter({ category: 'none', payeeId: 'p1', accountId: 'a1', from: '2026-12-01', to: '2026-12-31', search: 'swim', attention: true, transfers: 'hide', offset: 0, limit: 300 }))
+      .toEqual({ category: 'none', payeeId: 'p1', accountId: 'a1', from: '2026-12-01', to: '2026-12-31', search: 'swim', attention: 'true', transfers: 'hide' });
+    expect(bulkFilter(listQuery(NO_FILTERS, 100))).toEqual({});
   });
 });

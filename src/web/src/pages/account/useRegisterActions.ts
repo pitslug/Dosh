@@ -1,6 +1,6 @@
 import { api, errorText } from '../../api';
 import type { Id } from '../../api/types';
-import type { BulkAction, BulkResult, TransactionBase } from '../../api/types';
+import type { BulkAction, BulkFilter, BulkResult, TransactionBase } from '../../api/types';
 import { UNDO_TEXT } from '../../labels';
 import { tickCheck } from '../../register/logic';
 import { aboutTransaction, registerUndoPage, type UndoPage } from '../../register/undo';
@@ -12,9 +12,18 @@ export const UNALLOCATED_OPTION = '__unallocated__';
 
 function bulkMessage(action: BulkAction, r: BulkResult): string {
   const verb = { clear: 'marked cleared', unclear: 'marked not cleared', setCategory: 'given the category', delete: 'deleted' }[action];
+  const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
+  // What setCategory left alone, in the server's counts (SPEC 4.4).
+  const alone = [
+    r.unchanged ? `${r.unchanged} already in it` : '',
+    r.skippedTransfers ? plural(r.skippedTransfers, 'transfer', 'transfers') : '',
+    r.skippedSplits ? plural(r.skippedSplits, 'split', 'splits') : '',
+    r.skippedStartingBalances ? plural(r.skippedStartingBalances, 'starting balance', 'starting balances') : '',
+  ].filter(Boolean);
   return `${r.changed} ${verb}` +
     (r.skippedReconciled ? `, ${r.skippedReconciled} reconciled left alone` : '') +
-    (r.skippedNoCategory ? `, ${r.skippedNoCategory} still need a category` : '');
+    (r.skippedNoCategory ? `, ${r.skippedNoCategory} still need a category` : '') +
+    (alone.length ? `; left alone: ${alone.join(', ')}` : '');
 }
 
 const BULK_STEP: Record<BulkAction, (n: number) => string> = {
@@ -82,6 +91,14 @@ export function useRegisterActions(budgetId: Id, target: Id | UndoPage, accountN
     bulk(ids: string[], action: BulkAction, categoryId?: string) {
       return run(() => b.bulkTransactions({ ids, action, ...(categoryId ? { categoryId } : {}) }), (r) => bulkMessage(action, r), undefined,
         stepNamed((r) => BULK_STEP[action](r.changed)));
+    },
+    /**
+     * setCategory on every row the list's filter matches (SPEC 4.4), sent with the count the person was shown. Any refusal
+     * (a changed count above all) shows the server's words and reads the list and its count again.
+     */
+    bulkMatching(filter: BulkFilter, expectedCount: number, categoryId: string) {
+      return run(() => b.bulkTransactions({ filter, expectedCount, action: 'setCategory', categoryId }), (r) => bulkMessage('setCategory', r),
+        (text) => { toast(text); void invalidate(budgetId); }, stepNamed((r) => UNDO_TEXT.bulkCategory(r.changed)));
     },
     setCategory(t: TransactionBase, value: string, label: string) {
       const income = value === UNALLOCATED_OPTION;
