@@ -83,7 +83,7 @@ export function ExplainPanel({ category: c, data, view, ctx, allocate, mover, on
           </button>
         )}
         {/* A card's payment category fills itself from card spending, so it has no need to set. */}
-        {leaf && c.kind !== 'cardPayment' && <button type="button" className="btn ghost" onClick={onEditNeed}>Set needs</button>}
+        {leaf && c.kind !== 'cardPayment' && <button type="button" className="btn ghost" onClick={onEditNeed}>Set Needs</button>}
       </div>
     </aside>
   );
