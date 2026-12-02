@@ -9,7 +9,7 @@ import { filterParams, listQuery, readFilters, type AllAccountsFilters } from '.
 import { columnStyle } from '../../register/columns';
 import { entryOptions } from '../../register/entry';
 import { categoryNames } from '../../register/lists';
-import { payeeText } from '../../register/logic';
+import { payeeText, takesCategory } from '../../register/logic';
 import { allAccountsUndoPage } from '../../register/undo';
 import { keys, useAccounts, useAllTransactions, useCategories } from '../../queries';
 import { useBudgetId } from '../../budgets/scope';
@@ -19,7 +19,7 @@ import { categoryOptions } from '../account/categoryOptions';
 import { ColumnGrip } from '../account/ColumnGrip';
 import { EntryRow } from '../account/EntryRow';
 import { KeysLegend, TransactionRow, UnlockRow } from '../account/RegisterRows';
-import { RowMenu, takesCategory } from '../account/RowMenu';
+import { RowMenu } from '../account/RowMenu';
 import { DeleteBar, ManySelectionBar } from '../account/SelectionBar';
 import { useColumnWidths } from '../account/useColumnWidths';
 import { useRegisterActions } from '../account/useRegisterActions';

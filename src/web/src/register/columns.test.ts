@@ -7,10 +7,18 @@ afterEach(() => localStorage.clear());
 const floor = (id: string) => RESIZABLE.find((c) => c.id === id)?.floor ?? NaN;
 
 describe('the register\'s resizable columns', () => {
-  it('are Date, Payee, Category, Out, In and Running total; Note takes what is left and has no handle', () => {
+  it('are Date, Payee, Category, Out, In and Running total, and Account on All accounts; Note takes what is left and has no handle', () => {
     expect(RESIZABLE.map((c) => [c.id, c.nth, c.label])).toEqual([
-      ['date', 2, 'Date'], ['payee', 3, 'Payee'], ['category', 4, 'Category'], ['out', 6, 'Out'], ['in', 7, 'In'], ['run', 8, 'Running total'],
+      ['date', 2, 'Date'], ['account', 3, 'Account'], ['payee', 3, 'Payee'], ['category', 4, 'Category'], ['out', 6, 'Out'], ['in', 7, 'In'], ['run', 8, 'Running total'],
     ]);
+  });
+  it('give the account register no Account width, and All accounts no running total, each with its own least width', () => {
+    expect(columnStyle({ account: 200, payee: 300 })).toEqual(columnStyle({ payee: 300 }));
+    const all = columnStyle({ account: 200, payee: 300, run: 500 }, false, 'all');
+    expect(all['--col-account']).toBe('200px');
+    expect(all['--col-run']).toBeUndefined();
+    // Check box 40, state 132, Note's floor 80, Date 100, Account 200, Payee 300, Category's floor 80, Out and In 104 each.
+    expect(all['--reg-min']).toBe(`${40 + 132 + 80 + 100 + 200 + 300 + 80 + 104 + 104}px`);
   });
   it('never go below what the edit row needs: the date box, and about 80 px for the rest', () => {
     expect(floor('date')).toBe(96);

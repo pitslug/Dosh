@@ -30,6 +30,10 @@ export function splitOff(list: TransactionBase[]): string {
   return '';
 }
 
+/** Whether a row can be given a category here: not a split (edit its lines), a starting balance, or a transfer with no category of its own. */
+export const takesCategory = (t: TransactionBase): boolean =>
+  !t.splits.length && !t.isStartingBalance && (!t.transferAccountId || (!!t.transferCategory && !t.transferCategory.fixed));
+
 /** Ids from `anchor` to `target` inclusive in display order, for shift-click selection. */
 export function rangeBetween(ids: string[], anchor: string, target: string): string[] {
   const a = ids.indexOf(anchor), b = ids.indexOf(target);

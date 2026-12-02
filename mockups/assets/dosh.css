@@ -733,11 +733,12 @@ details.igroup ul { margin: 0; padding: 8px 12px 10px 30px; display: grid; gap: 
 /* All accounts (owner, 2 December 2026): the register across every open account. Its row in the side panel sits under the
    heading, above the groups, set apart by a line. The page is the register with an Account column after Date and no running
    total, so its columns are fixed here (the last column holds the state mark, or Save and Cancel, as the register's does with
-   its running total hidden). The filter bar stays one line at 1440 px: each box is the register's list box at a fixed width,
+   its running total hidden). The filter bar keeps its boxes on one line at 1440 px, the Hide transfers tick wrapping beneath
+   when there is no room: each box is the register's list box at a fixed width,
    tinted with its own clear button while it filters. The selection bar stays one line too; the reconciled note gives way first. */
 .acct-list .acct.all { padding-left: 20px; margin-bottom: 4px; font-weight: 600; }
 .acct-list .acct.all + .grp { border-top: 1px solid var(--line); padding-top: 10px; }
-.fbar { display: flex; flex-wrap: nowrap; gap: 6px; align-items: center; min-width: 0; }
+.fbar { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; min-width: 0; }
 .fbar .fbox { position: relative; flex: none; display: block; }
 .fbar .fbox input { display: block; width: 100%; height: 32px; padding: 0 9px; border: 1px solid var(--line); border-radius: 8px; background: #fff; font-size: 13.5px; text-overflow: ellipsis; }
 .fbar .fbox.on input { padding-right: 24px; border-color: var(--now); background: var(--now-bg); font-weight: 500; }

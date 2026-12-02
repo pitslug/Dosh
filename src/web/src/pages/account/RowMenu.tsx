@@ -1,5 +1,5 @@
 import type { TransactionBase } from '../../api/types';
-import { categoryOnly, splitOff } from '../../register/logic';
+import { categoryOnly, splitOff, takesCategory } from '../../register/logic';
 import { ContextMenu, type MenuEntry } from '../../ui/ContextMenu';
 
 export type MenuAction = 'edit' | 'category' | 'split' | 'approve' | 'clear' | 'unclear' | 'duplicate' | 'delete';
@@ -29,10 +29,6 @@ function menuItems(list: TransactionBase[], changeCategory: boolean): MenuItem[]
   items.push({ go: 'delete', label: 'Delete', key: 'Delete', off: open.length ? '' : LOCKED, separatorBefore: true });
   return items;
 }
-
-/** Whether a row can be given a category here: not a split (edit its lines), a starting balance, or a transfer with no category of its own. */
-export const takesCategory = (t: TransactionBase): boolean =>
-  !t.splits.length && !t.isStartingBalance && (!t.transferAccountId || (!!t.transferCategory && !t.transferCategory.fixed));
 
 /**
  * The register's row menu (owner, 1 December 2026; `ContextMenu`): at the pointer (or under the current row's date), for

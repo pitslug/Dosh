@@ -151,7 +151,8 @@ export function EntryRow({ accountId: givenAccountId, accounts, groups, options:
   const categoryShown = !transfer || transfer.carriesEffect;
   const isSplit = !transfer && findOption(options, f.category)?.choice.kind === 'split';
   // A transfer is never a split, so its Category box does not offer Split.
-  const categoryOpts = useMemo(() => (transfer ? options.filter((o) => o.choice.kind !== 'split') : options), [transfer, options]);
+  // A reconciled row keeps its shape, so it is not offered Split either (mockups/all-accounts.html).
+  const categoryOpts = useMemo(() => (transfer || locked ? options.filter((o) => o.choice.kind !== 'split') : options), [transfer, locked, options]);
   const existing = transaction ? columnsOf(transaction) : null;
   // A card payment's category is the card's payment category: shown as words, never chosen or sent. The server's name for
   // it on a stored payment to the same card, otherwise the Category box's own label for it.

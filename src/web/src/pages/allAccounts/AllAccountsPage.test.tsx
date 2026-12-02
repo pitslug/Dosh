@@ -169,6 +169,15 @@ describe('All accounts', () => {
     await waitFor(() => expect((within(filterBar()).getByRole('checkbox', { name: 'Hide transfers between accounts' }) as HTMLInputElement).checked).toBe(false));
   });
 
+  it('Show only these asks for attention=true and unticks Hide transfers, since the banner counts ignore every filter', async () => {
+    open('?transfers=hide&category=household');
+    await waitFor(() => expect(lastList()).toEqual({ category: 'household', transfers: 'hide', offset: 0 }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Show only these' }));
+    await waitFor(() => expect(lastList()).toEqual({ attention: true, offset: 0 }));
+    expect((within(filterBar()).getByRole('checkbox', { name: 'Hide transfers between accounts' }) as HTMLInputElement).checked).toBe(false);
+    expect(location).toBe(`/b/${FIXTURE_BUDGET_ID}/accounts/all?attention=true`);
+  });
+
   it('loads the next page as the list nears its end, keeping the rows already shown', async () => {
     answer = (q, real) => real({ ...q, limit: 4 });
     open();

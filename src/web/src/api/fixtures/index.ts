@@ -453,6 +453,15 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
       const lines = (body as { splits?: { amountCents: number; memo?: string }[] }).splits;
       return lines === undefined || (lines.length === t.splits.length && lines.every((l, i) => l.amountCents === t.splits[i]?.amountCents && (l.memo ?? '') === t.splits[i]?.memo));
     };
+    /** A date in a list query, as the server's ParseDate reads it: yyyy-MM-dd within DateBounds, otherwise 400 bad_query. */
+    const queryDate = (v: string | undefined, name: string): string | null => {
+      if (!v) return null;
+      const bad = (detail: string) => new ApiError(400, detail, null, 'bad_query');
+      const d = /^\d{4}-\d{2}-\d{2}$/.test(v) ? parseIso(v) : null;
+      if (!d || toIso(d) !== v) throw bad(`${name} must be a date written yyyy-MM-dd.`);
+      if (v < '1900-01-01' || v > '2999-12-31') throw bad(`${name} must be between 1900-01-01 and 2999-12-31.`);
+      return v;
+    };
     const findTx = (id: string) => {
       const t = txns.find((x) => x.id === id);
       if (!t) throw new ApiError(404, 'There is no such transaction.');
@@ -1312,6 +1321,9 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
       // ---------- 4.4 ----------
       getRegister: (accountId, q) => requireSignIn(() => {
         accountView(accountId);
+        // Read by the same code as All accounts' dates (TransactionQueries.ParseDate): 400 bad_query.
+        queryDate(q.from, 'from');
+        queryDate(q.to, 'to');
         const ordered = orderRegister(topLevel(accountId).map(txView));
         const transactions = ordered.filter((t) =>
           (q.includeReconciled !== false || t.state !== 'reconciled') && (!q.from || t.date >= q.from) && (!q.to || t.date <= q.to));
@@ -1325,13 +1337,6 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
         const missing = (what: string, id: string) => new ApiError(404, `There is no ${what} with id ${id}.`, null, 'filter_not_found');
         const idShape = /^[A-Za-z0-9-]+$/;
         const idOf = (v: string | undefined, name: string) => { if (!v) return null; if (!idShape.test(v)) throw bad(`${name} must be an id.`); return v; };
-        const dateOf = (v: string | undefined, name: string) => {
-          if (!v) return null;
-          const d = /^\d{4}-\d{2}-\d{2}$/.test(v) ? parseIso(v) : null;
-          if (!d || toIso(d) !== v) throw bad(`${name} must be a date written yyyy-MM-dd.`);
-          if (v < '1900-01-01' || v > '2999-12-31') throw bad(`${name} must be between 1900-01-01 and 2999-12-31.`);
-          return v;
-        };
         const whole = (v: number | undefined, name: string, fallback: number, min: number, max: number) => {
           if (v === undefined) return fallback;
           if (!Number.isInteger(v) || v < min || v > max) throw bad(`${name} must be a whole number from ${min} to ${max}.`);
@@ -1341,8 +1346,8 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
         const noCategory = cat === 'none', income = cat === 'income';
         const categoryId = !cat || noCategory || income ? null : idShape.test(cat) ? cat : null;
         if (cat && !noCategory && !income && !categoryId) throw bad('category must be a category id, none or income.');
-        if (q.transfers !== undefined && q.transfers !== 'hide' && q.transfers !== 'show') throw bad('transfers must be hide or show.');
-        const from = dateOf(q.from, 'from'), to = dateOf(q.to, 'to');
+        if (q.transfers !== undefined && q.transfers !== 'hide' && q.transfers !== 'show') throw bad('transfers must be show or hide.');
+        const from = queryDate(q.from, 'from'), to = queryDate(q.to, 'to');
         if (from && to && from > to) throw bad('from must be on or before to.');
         const search = q.search?.trim() ? q.search.trim() : null;
         if (search && search.length > 200) throw bad('search must be at most 200 characters.');

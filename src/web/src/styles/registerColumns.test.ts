@@ -29,6 +29,13 @@ const read = async () => {
 const columnsBlock = (css: string): string | undefined =>
   css.match(/\/\* the register keeps its column widths in edit mode[^\n]*\n@media \(min-width: 761px\) \{\n(?: {2}[^\n]*\n)+\}/)?.[0];
 
+/**
+ * All accounts' own column widths (mockups/all-accounts.html): an Account column, no running total. Above phone width
+ * only, like the register's block, so outside both a stored width still does nothing.
+ */
+const allAccountsColumnsBlock = (css: string): string | undefined =>
+  css.match(/@media \(min-width: 761px\) \{\n {2}\/\* Category is what this view is for[^\n]*\n(?: {2}[^\n]*\n)+\}/)?.[0];
+
 /** The block that keeps every idle register row to one line, from its comment to the end of its media query. */
 const thinRowsBlock = (css: string): string | undefined =>
   css.match(/\/\* every idle register row is one line[^\n]*\n@media \(min-width: 761px\) \{\n(?: {2}[^\n]*\n)+\}/)?.[0];
@@ -85,12 +92,15 @@ describe('the register\'s columns', () => {
     for (const [nth, prop, fallback] of [[2, 'date', '100px'], [3, 'payee', '22%'], [4, 'category', 'auto'], [6, 'out', '112px'], [7, 'in', '112px'], [8, 'run', '120px']] as const) {
       expect(block, prop).toContain(`.reg thead th:nth-child(${nth}) { width: var(--col-${prop}, ${fallback}); }`);
     }
+    // All accounts' block exists in both, above phone width, and gives its Account column a width.
+    expect(allAccountsColumnsBlock(client)).toContain('.reg table.allacc thead th:nth-child(3) { width: var(--col-account, 116px); }');
+    expect(allAccountsColumnsBlock(client)).toBe(allAccountsColumnsBlock(mockup));
     // Note (the fifth) never gets a width: it takes what is left.
     expect(block).not.toMatch(/th:nth-child\(5\) \{ width/);
     expect(block).toMatch(/\.colgrip \{ display: block;/);
     for (const css of [client, mockup]) {
       // Outside the block the handles are not drawn, so at phone width there are none and stored widths do nothing.
-      const outside = css.replace(columnsBlock(css) ?? '', '');
+      const outside = css.replace(columnsBlock(css) ?? '', '').replace(allAccountsColumnsBlock(css) ?? '', '');
       expect(rules(outside).find(({ selector }) => selector === '.colgrip')?.body).toMatch(/display: none;/);
       expect(outside).not.toMatch(/var\(--col-/);
     }

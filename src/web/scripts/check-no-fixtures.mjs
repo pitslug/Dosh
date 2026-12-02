@@ -12,7 +12,8 @@ const MARKERS = ['has been reconciled again since, so this cannot be','Harvest L
   'Kingfisher Craft Supplies', 'b-trial', 'fake-token-stop', 'Pinecone Lane household',
   'fake-token-busy', 'fake-token-clash', 'fake-token-unreadable', 'fake-token-too-large', 'fake-token-no-answer', 'fake-token-other-account',
   'HARVEST LANE GROCER 0417', 'Harvest Lane Gr Bayside', 'STHN MOBILE PTY', 'Driftwood Picture Framers', 'Bayside Rewards card',
-  'fx-acct-store-card', 'Harbour Store card', 'fake-token-unbalanced', 'Bayview Home Loan', 'Names are used once.'];
+  'fx-acct-store-card', 'Harbour Store card', 'fake-token-unbalanced', 'Bayview Home Loan', 'Names are used once.',
+  'Bayside Aquatic Centre', 'Swimming lessons, term 4'];
 const dist = new URL('../dist/', import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1');
 
 function files(dir) {

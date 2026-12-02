@@ -83,6 +83,15 @@ describe('the fixtures All accounts list', () => {
     await expect(home().listAllTransactions({ search: 'x'.repeat(201) })).rejects.toMatchObject({ status: 400, code: 'bad_query' });
     await expect(home().listAllTransactions({ accountId: 'nowhere' })).rejects.toMatchObject({ status: 404, code: 'filter_not_found' });
     await expect(home().listAllTransactions({ category: 'nowhere' })).rejects.toMatchObject({ status: 404, code: 'filter_not_found' });
+    await expect(home().listAllTransactions({ transfers: 'all' as 'show' }))
+      .rejects.toMatchObject({ status: 400, code: 'bad_query', message: 'transfers must be show or hide.' });
+  });
+
+  it('refuses an account register date it cannot read, or one outside 1900 to 2999, in the same words and code', async () => {
+    await expect(home().getRegister('everyday', { from: '2026-13-01' }))
+      .rejects.toMatchObject({ status: 400, code: 'bad_query', message: 'from must be a date written yyyy-MM-dd.' });
+    await expect(home().getRegister('everyday', { to: '1899-12-31' }))
+      .rejects.toMatchObject({ status: 400, code: 'bad_query', message: 'to must be between 1900-01-01 and 2999-12-31.' });
   });
 });
 
