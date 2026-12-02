@@ -48,6 +48,7 @@ const GROUPS = [
     { id: 'fuel', name: 'Fuel', kind: 'weekly', perWeek: 7000, need: 28000, allocated: 28000, spent: 9415, available: 18585, cover: 3 },
     { id: 'eating', name: 'Eating out', kind: 'weekly', perWeek: 8000, need: 32000, allocated: 32000, spent: 36550, available: -4550, cover: 0 },
     { id: 'household', name: 'Household', kind: 'monthly', perMonth: 15000, need: 15000, allocated: 10000, spent: 3900, available: 6100, cover: 2 },
+    { id: 'gym', name: 'Gym', kind: 'monthly', perMonth: 0, need: 0, allocated: 0, spent: 0, available: 0, cover: 0, hidden: true },
   ] },
   { id: 'debt', name: 'Loans and cards', items: [
     { id: 'homeloan', name: 'Home loan repayment', kind: 'system', perMonth: 320000, due: '2026-12-21', need: 320000, allocated: 320000, spent: 0, available: 320000, cover: 6, note: 'Owned by the Home loan account. Splits into about $1,890 interest and $1,310 principal at 5.5%.' },
@@ -173,7 +174,8 @@ function navHtml(active) {
 }
 
 /* The budget menu (SPEC 4.10): the current budget's name at the top of the side panel, on every page that has the
-   panel. It opens a menu: this budget's settings, categories, income and payees, the other budgets to switch to, and for an administrator
+   panel. It opens a menu: this budget's settings, then its Categories, Income and Payees, each a window over the page
+   (assets/windows.js, owner 2 December 2026), the other budgets to switch to, and for an administrator
    New budget. Where the side panel is not beside the page (a phone, or the budget page on a narrow screen) the same
    menu sits at the top of the page instead: `where` is 'side' or 'page', and the stylesheet shows one of the two. */
 function budgetMenuHtml(where) {
@@ -186,7 +188,8 @@ function budgetMenuHtml(where) {
   const others = BUDGETS.filter(b => b.id !== cur.id);
   const menu = !open ? '' : `<div class="budgetmenu" id="${id}">
       <div role="group" aria-labelledby="${id}-this"><h3 id="${id}-this">This budget</h3>
-        <a href="budget-settings.html">Budget settings</a><a href="budget-settings.html#categories">Categories</a><a href="budget-settings.html#pay">Income</a><a href="budget-settings.html#payees">Payees</a></div>
+        <a href="budget-settings.html">Budget settings</a>
+        <button type="button" class="bmwin" data-win-open="categories" aria-haspopup="dialog">Categories</button><button type="button" class="bmwin" data-win-open="income" aria-haspopup="dialog">Income</button><button type="button" class="bmwin" data-win-open="payees" aria-haspopup="dialog">Payees</button></div>
       ${others.length ? `<div role="group" aria-labelledby="${id}-switch"><h3 id="${id}-switch">Switch to</h3>${others.map(b =>
         `<a href="${switchTo}" data-budget-go="${b.id}">${esc(b.name)}</a>`).join('')}</div>` : ''}
       ${mockViewer() === 'admin' ? `<div class="bmfoot"><a href="settings.html#budget-new">New budget</a></div>` : ''}</div>`;
@@ -198,7 +201,7 @@ const budgetBarHtml = () => `<div class="budgetbar">${budgetMenuHtml('page')}</d
 document.addEventListener('click', e => {
   const btn = e.target.closest('[data-budget-menu]'), go = e.target.closest('[data-budget-go]'), inMenu = e.target.closest('.budgetmenu');
   if (go) chooseBudget(go.dataset.budgetGo);
-  if (inMenu) { budgetMenu.open = null; return; /* a link goes on to its page */ }
+  if (inMenu) { budgetMenu.open = null; if (e.target.closest('[data-win-open]') && typeof render === 'function') render(); return; /* a link goes on to its page; a window opens over this one */ }
   if (btn) budgetMenu.open = budgetMenu.open === btn.dataset.budgetMenu ? null : btn.dataset.budgetMenu;
   else if (budgetMenu.open) budgetMenu.open = null;
   else return;
