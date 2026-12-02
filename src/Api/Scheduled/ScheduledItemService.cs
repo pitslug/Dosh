@@ -127,11 +127,16 @@ public sealed class ScheduledItemService(AppDbContext db, TimeProvider clock)
     }
 
     /// <summary>Deletes the item. No transaction is touched: none is ever linked to it.</summary>
-    public async Task DeleteAsync(Guid id)
+    /// <remarks>
+    /// In the need write's serialisable transaction too, so a delete and a need write on the same row cannot interleave: the
+    /// later one is a 409 rather than a write over a row the other has removed or changed.
+    /// </remarks>
+    public Task DeleteAsync(Guid id) => OneNeed.SerialisableAsync(db, async () =>
     {
         db.Remove(await FindAsync(id));
         await db.SaveChangesAsync();
-    }
+        return true;
+    });
 
     private async Task<ScheduledItemView> GetAsync(Guid id) =>
         View(await db.Set<ScheduledItem>().AsNoTracking().SingleAsync(i => i.Id == id), clock.Today(), await CategoryNamesAsync());

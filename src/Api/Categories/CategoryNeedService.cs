@@ -33,13 +33,17 @@ public sealed record NeedInput(NeedChoice? Kind, long? AmountCents, NeedMode? Mo
 /// <param name="DaysAfter">The stored offset in days (before when negative).</param>
 public sealed record NeedStoredRepeat(bool Offered, string? Words, WeekendRule? WeekendRule, int DaysAfter);
 
-public sealed record NeedByDateView(Guid ScheduledItemId, DateOnly NextDue, NeedRepeat Repeat, int? EveryMonths, int? DayOfMonth, bool IsActive, NeedStoredRepeat Stored);
+/// <param name="Ended">Read only: true when the schedule has no date left on or before 2999-12-31; <see cref="NextDue"/> is then its start date.</param>
+public sealed record NeedByDateView(Guid ScheduledItemId, DateOnly NextDue, NeedRepeat Repeat, int? EveryMonths, int? DayOfMonth, bool IsActive, NeedStoredRepeat Stored, bool Ended);
 
 /// <summary>What the window's loan warnings need: whether the category is a loan's repayment, and whether its need by a date still follows the loan's terms.</summary>
 public sealed record NeedLoanView(bool IsRepayment, bool FollowsLoan);
 
 /// <summary>A category's need, read and written as one (docs/SPEC.md 4.9).</summary>
-public sealed record CategoryNeedView(NeedChoice Kind, long AmountCents, NeedMode Mode, CategoryPriority Priority, NeedByDateView? ByDate, NeedLoanView Loan);
+/// <param name="MayHold">Read only: false when the category may hold no need but <c>none</c>; <see cref="MayHoldCode"/> is then the
+/// <c>code</c> a write of any other kind would be refused with.</param>
+public sealed record CategoryNeedView(NeedChoice Kind, long AmountCents, NeedMode Mode, CategoryPriority Priority, NeedByDateView? ByDate, NeedLoanView Loan,
+    bool MayHold, string? MayHoldCode);
 
 public sealed record NeedPreviewSchedule(int EveryMonths, int DayOfMonth);
 
@@ -165,8 +169,13 @@ public sealed class CategoryNeedService(AppDbContext db, TimeProvider clock)
         bill.AmountCents = wanted.AmountCents;
         bill.Mode = wanted.Mode;
         bill.IsActive = wanted.IsActive;
-        if (wanted.Repeat == NeedRepeat.Keep || IsEcho(bill, wanted)) return new Applied(bill, false, false, false);
+        if (wanted.Repeat == NeedRepeat.Keep || IsEcho(bill, wanted, clock.Today())) return new Applied(bill, false, false, false);
 
+        // The day is the date's own, or a later day the date's month cuts short (the 31st on 30 April). Checked only for a
+        // rebuild: an echo of a schedule with no date left sends its start date, which need not fall on its day.
+        var monthEnd = wanted.NextDue.Day == DateTime.DaysInMonth(wanted.NextDue.Year, wanted.NextDue.Month);
+        if (wanted.DayOfMonth != wanted.NextDue.Day && !(monthEnd && wanted.DayOfMonth > wanted.NextDue.Day))
+            throw Invalid($"byDate.dayOfMonth must be the day of byDate.nextDue ({wanted.NextDue.Day}), or a later day its month does not have.");
         var dropsRule = bill.WeekendRule != WeekendRule.None;
         var dropsOffset = bill.OffsetDays != 0;
         ScheduleMapping.Apply(bill, new ScheduleDto(SchedulePatternKind.MonthlyOnDay, wanted.NextDue, wanted.EveryMonths, wanted.DayOfMonth, null, null, null, 0, WeekendRule.None));
@@ -177,10 +186,29 @@ public sealed class CategoryNeedService(AppDbContext db, TimeProvider clock)
         return new Applied(bill, true, dropsRule, dropsOffset);
     }
 
-    /// <summary>The echo rule: the stored schedule is what the read reported as months, with the same months and day, and the date is one of its dates.</summary>
-    private static bool IsEcho(ScheduledItem bill, Wanted wanted) =>
-        bill.Kind == ScheduledKind.Bill && IsMonths(bill) && bill.EveryN == wanted.EveryMonths && bill.DayOfMonth == wanted.DayOfMonth
-        && ScheduledRules.IsOccurrence(bill, wanted.NextDue);
+    /// <summary>
+    /// The echo rule: the date is one the read would send. The stored schedule is what the read reports as months, with the
+    /// same months and day, and the date is one of its dates on or after its start and no later than the date the read
+    /// gives now (so a date read before midnight and sent after it still echoes, and a later date of the same schedule is a
+    /// real change). For a schedule with no date left, the read sends its start date, and that is the echo.
+    /// </summary>
+    private static bool IsEcho(ScheduledItem bill, Wanted wanted, DateOnly today)
+    {
+        if (!IsMonths(bill) || bill.EveryN != wanted.EveryMonths || bill.DayOfMonth != wanted.DayOfMonth) return false;
+        return ReadNextDue(bill, today) is { } read
+            ? wanted.NextDue <= read && ScheduledRules.IsOccurrence(bill, wanted.NextDue)
+            : wanted.NextDue == bill.StartDate;
+    }
+
+    /// <summary>
+    /// The date the read sends: the first occurrence on or after the later of today and the start date, searched no further
+    /// than the end of <see cref="DateBounds"/>; null when the schedule has no date left in them.
+    /// </summary>
+    private static DateOnly? ReadNextDue(ScheduledItem bill, DateOnly today)
+    {
+        var from = ScheduledRules.ClipToStart(bill, today);
+        return from > DateBounds.Max ? null : ScheduleMapping.ToEngine(bill).Occurrences(from, DateBounds.Max).Cast<DateOnly?>().FirstOrDefault();
+    }
 
     /// <summary>True for the only pattern the window builds: monthly on a day, every 1 to 120 months, no weekend rule, no offset.</summary>
     private static bool IsMonths(ScheduledItem bill) =>
@@ -217,16 +245,15 @@ public sealed class CategoryNeedService(AppDbContext db, TimeProvider clock)
         var everyMonths = byDate.EveryMonths ?? throw Invalid("byDate.everyMonths is required: how many months apart the dates are.");
         if (everyMonths < 1 || everyMonths > ScheduleMapping.MaxEveryNMonths) throw Invalid("byDate.everyMonths must be from 1 to 120.");
         var day = byDate.DayOfMonth ?? nextDue.Day;
-        // The day is the date's own, or a later day the date's month cuts short (the 31st on 30 April).
-        var monthEnd = nextDue.Day == DateTime.DaysInMonth(nextDue.Year, nextDue.Month);
-        if (day != nextDue.Day && !(monthEnd && day > nextDue.Day && day <= 31))
-            throw Invalid($"byDate.dayOfMonth must be the day of byDate.nextDue ({nextDue.Day}), or a later day its month does not have.");
+        if (day is < 1 or > 31) throw Invalid("byDate.dayOfMonth must be from 1 to 31.");
         return new Wanted(kind, amount, mode, input.Priority, byDate, repeat, nextDue, everyMonths, day, active);
     }
 
     private async Task<CategoryNeedView> ViewAsync(Category category, Need? row, ScheduledItem? bill)
     {
         var loan = await LoanViewAsync(category, row is null ? bill : null);
+        var refusal = await OneNeed.WhyCannotTakeAsync(db, category);
+        var mayHold = refusal is null;
         if (row is not null)
         {
             var kind = row.Kind switch
@@ -235,23 +262,26 @@ public sealed class CategoryNeedService(AppDbContext db, TimeProvider clock)
                 NeedKind.Fortnightly => NeedChoice.Fortnightly,
                 _ => NeedChoice.Monthly,
             };
-            return new CategoryNeedView(kind, row.AmountCents, row.Mode, category.Priority, null, loan);
+            return new CategoryNeedView(kind, row.AmountCents, row.Mode, category.Priority, null, loan, mayHold, refusal);
         }
-        if (bill is null) return new CategoryNeedView(NeedChoice.None, 0, NeedMode.TopUp, category.Priority, null, loan);
-        return new CategoryNeedView(NeedChoice.ByDate, bill.AmountCents, bill.Mode, category.Priority, ByDateView(bill, clock.Today()), loan);
+        if (bill is null) return new CategoryNeedView(NeedChoice.None, 0, NeedMode.TopUp, category.Priority, null, loan, mayHold, refusal);
+        return new CategoryNeedView(NeedChoice.ByDate, bill.AmountCents, bill.Mode, category.Priority, ByDateView(bill, clock.Today()), loan, mayHold, refusal);
     }
 
     private static NeedByDateView ByDateView(ScheduledItem bill, DateOnly today)
     {
-        // Never null: an inactive need reads its next date from today too, and a schedule with no date left reads its start.
-        var nextDue = ScheduleMapping.ToEngine(bill).NextOnOrAfter(ScheduledRules.ClipToStart(bill, today)) ?? bill.StartDate;
+        // Never null: an inactive need reads its next date from today too; a schedule with no date left in the bounds reads
+        // its start date and says it has ended.
+        var next = ReadNextDue(bill, today);
+        var nextDue = next ?? bill.StartDate;
+        var ended = next is null;
         var rule = bill.WeekendRule == WeekendRule.None ? (WeekendRule?)null : bill.WeekendRule;
         if (IsMonths(bill))
-            return new NeedByDateView(bill.Id, nextDue, NeedRepeat.Months, bill.EveryN, bill.DayOfMonth, bill.IsActive, new NeedStoredRepeat(true, null, null, 0));
+            return new NeedByDateView(bill.Id, nextDue, NeedRepeat.Months, bill.EveryN, bill.DayOfMonth, bill.IsActive, new NeedStoredRepeat(true, null, null, 0), ended);
         // Monthly on a day with a rule or an offset: the window offers the pattern, and says what else is stored.
         var offered = bill.Pattern == SchedulePatternKind.MonthlyOnDay && bill.DayOfMonth is not null && bill.EveryN is >= 1 and <= ScheduleMapping.MaxEveryNMonths;
         return new NeedByDateView(bill.Id, nextDue, NeedRepeat.Keep, offered ? bill.EveryN : null, offered ? bill.DayOfMonth : null, bill.IsActive,
-            new NeedStoredRepeat(offered, offered ? null : Words(bill), rule, bill.OffsetDays));
+            new NeedStoredRepeat(offered, offered ? null : Words(bill), rule, bill.OffsetDays), ended);
     }
 
     /// <summary>A short description of a stored repeat the window no longer offers. The rule and offset are reported apart.</summary>

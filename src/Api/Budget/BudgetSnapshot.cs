@@ -40,10 +40,13 @@ public sealed class BudgetSnapshot
 
     public bool IsLeaf(Guid categoryId) => !Children[categoryId].Any();
 
-    /// <summary>Each category's active bill. A category has at most one bill (<see cref="OneNeed.Keep"/> chooses should several be stored).</summary>
+    /// <summary>
+    /// Each category's active bill. A category has at most one need: should several bills be stored, <see cref="OneNeed.Keep"/>
+    /// chooses, and a category with a Need row has none here (the Need row wins).
+    /// </summary>
     public IReadOnlyDictionary<Guid, ScheduledItem> BillByCategory =>
         _billByCategory ??= ScheduledItems
-            .Where(i => i.IsActive && i.Kind == ScheduledKind.Bill && i.CategoryId is not null)
+            .Where(i => i.IsActive && i.Kind == ScheduledKind.Bill && i.CategoryId is not null && !NeedRows.Any(n => n.CategoryId == i.CategoryId))
             .GroupBy(i => i.CategoryId!.Value)
             .ToDictionary(g => g.Key, g => OneNeed.Keep(g)!);
 
