@@ -81,6 +81,9 @@ function NeedForm({ budgetId, category: c, bill, onClose }: { budgetId: string; 
   const [amount, setAmount] = useState(stored ? centsToEntry(stored.amountCents) : '');
   const [mode, setMode] = useState<NeedMode>(c.need?.mode ?? 'topUp');
   const [priority, setPriority] = useState<Priority>(c.priority);
+  // The stored need by a date as this window's own writes last confirmed it: gone once its save removed it, the server's
+  // answer once its save wrote it. What the form says about stored state reads this, never the opening's ill.
+  const [held, setHeld] = useState(bill);
   const [name, setName] = useState(bill?.name ?? c.name);
   const [active, setActive] = useState(bill?.isActive ?? true);
   const [form, setForm] = useState<ScheduleForm>(() => (bill ? formFromSchedule(bill.schedule, bill.startDate) : blankScheduleForm(start)));
@@ -89,7 +92,7 @@ function NeedForm({ budgetId, category: c, bill, onClose }: { budgetId: string; 
   const [opened] = useState<ScheduleForm>(form);
   // Every N weeks is offered only to a need by a date stored that way, until the person chooses another repeat.
   const [leftWeeks, setLeftWeeks] = useState(false);
-  const offerWeeks = bill?.schedule.pattern === 'everyNWeeks' && !leftWeeks;
+  const offerWeeks = held?.schedule.pattern === 'everyNWeeks' && !leftWeeks;
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   // The warnings the owner has already been shown for exactly this choice; saving again goes ahead.
@@ -98,9 +101,6 @@ function NeedForm({ budgetId, category: c, bill, onClose }: { budgetId: string; 
   const toast = useToast();
   const invalidate = useInvalidatePlan();
   const billAllowed = c.kind !== 'cardPayment';
-  // The stored need by a date as this window last left it: gone once its own save removed it, so a second Save after a
-  // refusal sends only what is still to do. The form itself is never refilled from it.
-  const [held, setHeld] = useState(bill);
   const loan = c.kind === 'loanPayment' ? accounts.find((a) => a.paymentCategoryId === c.id)?.loan : undefined;
 
   async function save(e: FormEvent) {
@@ -130,7 +130,7 @@ function NeedForm({ budgetId, category: c, bill, onClose }: { budgetId: string; 
     let removed = false;
     try {
       if (request) {
-        if (held) await b.updateScheduledItem(held.id, request);
+        if (held) setHeld(await b.updateScheduledItem(held.id, request));
         else {
           if (c.need) await b.setNeed(c.id, null);
           setHeld(await b.createScheduledItem(request));
@@ -199,12 +199,12 @@ function NeedForm({ budgetId, category: c, bill, onClose }: { budgetId: string; 
         )}
         {kind === 'bill' && (
           <>
-            <ScheduleFields budgetId={budgetId} idPrefix="nd" form={form} nextDue={bill?.nextDue} offerWeeks={offerWeeks}
+            <ScheduleFields budgetId={budgetId} idPrefix="nd" form={form} nextDue={held?.nextDue} offerWeeks={offerWeeks}
               patternNote="For something every week or fortnight, use an amount each week or fortnight."
               onChange={(next) => { if (form.choice === 'weeks' && next.choice !== 'weeks') setLeftWeeks(true); setForm(next); }} />
-            {bill && (
+            {held && (
               <p className="note">
-                Saved: {describeSchedule(bill.schedule)}.{bill.nextDue ? ` Next due ${dayMonth(bill.nextDue)}.` : ''}
+                Saved: {describeSchedule(held.schedule)}.{held.nextDue ? ` Next due ${dayMonth(held.nextDue)}.` : ''}
               </p>
             )}
             <label className="check"><input type="checkbox" checked={active} onChange={(e) => setActive(e.target.checked)} /> Active (an inactive need asks for nothing)</label>

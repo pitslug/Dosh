@@ -199,6 +199,35 @@ describe('the need window', () => {
     expect(removed).toHaveBeenCalledTimes(1);
   });
 
+  it('says nothing about a stored item its own save removed, when switched back to by a date', async () => {
+    vi.spyOn(home(), 'setNeed').mockRejectedValueOnce(new ApiError(409, 'This change clashed with another change made at the same time. Nothing was saved; try again.'));
+    await open(await category('streaming'));
+    expect(screen.getByText(/^Saved: /)).toBeTruthy();
+    fireEvent.change(screen.getByLabelText('Needed'), { target: { value: 'monthly' } });
+    fireEvent.change(screen.getByLabelText('Amount a month'), { target: { value: '23' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await screen.findByRole('alert');
+    fireEvent.change(screen.getByLabelText('Needed'), { target: { value: 'bill' } });
+    expect(screen.queryByText(/^Saved: /)).toBeNull();
+  });
+
+  it('keeps an item its own save created, so a second Save updates it instead of creating another', async () => {
+    const create = vi.spyOn(home(), 'createScheduledItem');
+    const update = vi.spyOn(home(), 'updateScheduledItem');
+    vi.spyOn(home(), 'updateCategory').mockRejectedValueOnce(new ApiError(409, 'This change clashed with another change made at the same time. Nothing was saved; try again.'));
+    await open(await category('gifts'));
+    fireEvent.change(screen.getByLabelText('Needed'), { target: { value: 'bill' } });
+    fireEvent.change(screen.getByLabelText('Paid to'), { target: { value: 'Gift shop' } });
+    fireEvent.change(screen.getByLabelText('Amount each time'), { target: { value: '100' } });
+    fireEvent.change(screen.getByLabelText('If money is short'), { target: { value: 'critical' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await screen.findByRole('alert');
+    expect(create).toHaveBeenCalledTimes(1);
+    const made = await create.mock.results[0]?.value as { id: string };
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(update).toHaveBeenCalledWith(made.id, expect.objectContaining({ name: 'Gift shop' })));
+    expect(create).toHaveBeenCalledTimes(1);
+  });
   it('opens on the item stored now when the need by a date was replaced elsewhere', async () => {
     const before = await category('household');
     await home().setNeed('household', null);

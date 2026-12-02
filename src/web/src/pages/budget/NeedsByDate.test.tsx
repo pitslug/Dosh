@@ -21,6 +21,7 @@ vi.mock('../../api', async (importOriginal) => {
 });
 
 const { BudgetPage } = await import('./BudgetPage');
+const { ApiError } = await import('../../api/api');
 
 function must<T>(v: T | null | undefined): T {
   if (v === null || v === undefined) throw new Error('missing');
@@ -126,5 +127,33 @@ describe('the need window', () => {
     const body = must(update.mock.calls[0])[1];
     expect(body.mode).toBe('setAside');
     expect('accountId' in body).toBe(false);
+  });
+});
+
+describe('the page around an open need window', () => {
+  it('keeps the window, its typed values and the refusal when Save is refused and the budget refresh then fails', async () => {
+    const original = home().getBudget.bind(home());
+    let failReads = false;
+    vi.spyOn(home(), 'getBudget').mockImplementation((m, s, mode) => (failReads ? Promise.reject(new Error('The server could not read the budget.')) : original(m, s, mode)));
+    vi.spyOn(home(), 'updateScheduledItem').mockImplementation(() => {
+      failReads = true;
+      return Promise.reject(new ApiError(409, 'This change clashed with another change made at the same time. Nothing was saved; try again.'));
+    });
+    open();
+    const about = await explain('Electricity');
+    fireEvent.click(about.getByRole('button', { name: 'Set Needs' }));
+    await screen.findByRole('button', { name: 'Save' });
+    fireEvent.change(screen.getByLabelText('Paid to'), { target: { value: 'Bayside Power' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    expect(await screen.findByText('This change clashed with another change made at the same time. Nothing was saved; try again.')).toBeTruthy();
+    // The refresh after the refusal failed: the page says so above the table and keeps everything on screen.
+    expect(await screen.findByText('The server could not read the budget.')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Try again' })).toBeTruthy();
+    expect(screen.getByRole('dialog', { name: 'What Electricity needs' })).toBeTruthy();
+    expect(screen.getByLabelText<HTMLInputElement>('Paid to').value).toBe('Bayside Power');
+    expect(screen.getByText('This change clashed with another change made at the same time. Nothing was saved; try again.')).toBeTruthy();
+    failReads = false;
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    await vi.waitFor(() => expect(screen.queryByText('The server could not read the budget.')).toBeNull());
   });
 });

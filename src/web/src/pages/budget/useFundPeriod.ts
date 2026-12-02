@@ -27,9 +27,9 @@ export function useFundPeriod(target: WriteTarget | null) {
     if (!target) return toast('Wait for the month to load, then try again.');
     if (sending.current.has(c.id)) return;
     sending.current.add(c.id);
-    const { budgetId, month, mode } = target;
-    // The table is the month only (owner, 3 December 2026): the period funded is the month on screen.
-    history.track(budgetUndoPage(budgetId), () => api.forBudget(budgetId).fundPeriod(month, { categoryId: c.id, scale: 'month', to }, mode),
+    // The read's own month, scale and mode (the table reads the month only, owner, 3 December 2026).
+    const { budgetId, month, scale, mode } = target;
+    history.track(budgetUndoPage(budgetId), () => api.forBudget(budgetId).fundPeriod(month, { categoryId: c.id, scale, to }, mode),
       (r) => ({ id: r.undoStepId, label: UNDO_TEXT.fundedPeriod(formatMoney(r.allocatedCents), c.name, monthName(month)) }))
       .then((r) => {
         // As after an allocation: the month as it now stands, its step id kept out of the cache.
