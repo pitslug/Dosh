@@ -151,10 +151,11 @@ public sealed class CategoryService(AppDbContext db, BudgetSnapshotLoader budget
 
         var kind = input.Kind ?? throw ApiProblem.BadInput("kind is required: weekly, fortnightly or monthly.");
         if (kind == NeedKind.Bill) throw ApiProblem.BadInput("A need by a date is set up under scheduled items, not here.");
-        // The JSON converter reads any integer as an enum value, and a stored kind outside these breaks every budget read.
+        // Kind and mode are checked again here, though the JSON options read only words (EnumWordsConverter): a caller
+        // that is not an HTTP body could still pass any value, and a stored kind or mode outside these makes the engine's
+        // constructors throw on every budget read.
         if (kind is not (NeedKind.Weekly or NeedKind.Fortnightly or NeedKind.Monthly))
             throw ApiProblem.BadInput("kind must be weekly, fortnightly or monthly.");
-        // Checked again here, though the JSON options refuse a number: the engine's constructors throw on any other mode.
         var mode = input.Mode ?? NeedMode.TopUp;
         if (mode is not (NeedMode.TopUp or NeedMode.SetAside)) throw ApiProblem.BadInput("mode must be topUp or setAside.");
         var amount = input.AmountCents ?? throw ApiProblem.BadInput("amountCents is required.");

@@ -1,5 +1,6 @@
 using System.Net;
 using System.Text.Json;
+using Budgeting.Api.Logging;
 using Budgeting.Api.Tests.Budget;
 using Microsoft.EntityFrameworkCore;
 using NeedRow = Budgeting.Api.Categories.Need;
@@ -8,18 +9,17 @@ namespace Budgeting.Api.Tests;
 
 /// <summary>
 /// A request names every choice by its word: the JSON options refuse a number (or a numeric string) for an enum, so a
-/// value outside the enum can never be stored and break a later read. Each refusal is a 400 problem body with a trace id.
-/// Bodies are written with single quotes and turned into JSON, and every refused body is also sent with the word, which
-/// is accepted, so only the number is what is refused.
+/// value outside the enum can never be stored and break a later read. Each refusal is a 400 problem body with a trace id
+/// and the one set of words (<see cref="RequestLog.UnreadableDetail"/>; a PATCH body read by <c>PatchBody</c> adds the
+/// field). Bodies are written with single quotes and turned into JSON, and every refused body is also sent with the word,
+/// which is accepted, so only the number is what is refused.
 /// </summary>
 public class EnumWordsTests
 {
-    /// <summary>The words a body that will not bind is answered with.</summary>
-    private const string Unreadable = "A value in the request has the wrong type, or is not one of the choices its field takes.";
-
     private static string Json(string singleQuoted) => singleQuoted.Replace('\'', '"');
 
-    private static async Task<JsonElement> Refused(Task<HttpResponseMessage> request)
+    /// <summary>Asserts a 400 problem with a trace id and the bind-refusal words; a PatchBody body adds " Field: path.".</summary>
+    private static async Task<JsonElement> Refused(Task<HttpResponseMessage> request, bool patchBody = false)
     {
         var response = await request;
         var text = await response.Content.ReadAsStringAsync();
@@ -27,14 +27,16 @@ public class EnumWordsTests
         Assert.Equal("application/problem+json", response.Content.Headers.ContentType?.MediaType);
         var body = JsonDocument.Parse(text).RootElement;
         Assert.False(string.IsNullOrWhiteSpace(body.GetProperty("traceId").GetString()));
-        Assert.False(string.IsNullOrWhiteSpace(body.GetProperty("detail").GetString()));
+        var detail = body.GetProperty("detail").GetString();
+        if (patchBody) Assert.StartsWith(RequestLog.UnreadableDetail + " Field: $.", detail, StringComparison.Ordinal);
+        else Assert.Equal(RequestLog.UnreadableDetail, detail);
         return body;
     }
 
     /// <summary>Sends the template with the number (refused) and then with the word (accepted).</summary>
-    private static async Task NumberRefusedWordAccepted(TestApi api, HttpMethod method, string url, string template, string number, string word)
+    private static async Task NumberRefusedWordAccepted(TestApi api, HttpMethod method, string url, string template, string number, string word, bool patchBody = false)
     {
-        await Refused(api.Send(method, url, Json(template.Replace("CHOICE", number))));
+        await Refused(api.Send(method, url, Json(template.Replace("CHOICE", number))), patchBody);
         await api.Ok(api.Send(method, url, Json(template.Replace("CHOICE", word))));
     }
 
@@ -49,16 +51,39 @@ public class EnumWordsTests
     [InlineData("{'kind':'weekly','amountCents':100,'mode':1}")]
     [InlineData("{'kind':'weekly','amountCents':100,'mode':'7'}")]
     [InlineData("{'kind':'weekly','amountCents':100,'mode':'sometimes'}")]
+    [InlineData("{'kind':'weekly','amountCents':'lots'}")]
+    [InlineData("{'kind':'weekly',")]
     public async Task A_need_whose_kind_or_mode_is_not_named_by_its_word_is_refused_and_nothing_is_stored(string body)
     {
         using var app = new FixedDateApp("2026-11-30");
         var rent = await app.Category("Rent");
 
-        var problem = await Refused(app.Api.Send(HttpMethod.Put, $"/api/categories/{rent}/need", Json(body)));
+        await Refused(app.Api.Send(HttpMethod.Put, $"/api/categories/{rent}/need", Json(body)));
 
-        Assert.Equal(Unreadable, problem.GetProperty("detail").GetString());
         await app.WithDbAsync(async db => Assert.Empty(await db.Set<NeedRow>().IgnoreQueryFilters().Where(n => n.CategoryId == rent).ToListAsync()));
         Assert.Equal(0, (await app.Month("2026-12")).Figures(rent).Cents("monthNeededCents"));
+    }
+
+    [Fact]
+    public async Task A_refused_body_answers_neither_the_value_sent_nor_the_readers_own_words()
+    {
+        using var app = new FixedDateApp("2026-11-30");
+        var rent = await app.Category("Rent");
+        var answers = new List<string>();
+        foreach (var kind in new[] { "'Numbat77123'", "77123", "'77123'" })
+        {
+            var refused = await app.Api.Send(HttpMethod.Put, $"/api/categories/{rent}/need", Json($"{{'kind':{kind},'amountCents':100}}"));
+            answers.Add(await refused.Content.ReadAsStringAsync());
+            var patched = await app.Api.Send(HttpMethod.Patch, $"/api/categories/{rent}", Json($"{{'priority':{kind}}}"));
+            answers.Add(await patched.Content.ReadAsStringAsync());
+        }
+
+        Assert.All(answers, text =>
+        {
+            foreach (var leak in new[] { "Numbat", "77123", "Path:", "LineNumber", "NeedKind", "CategoryPriority", "words for", "could not be converted" })
+                Assert.DoesNotContain(leak, text, StringComparison.OrdinalIgnoreCase);
+            Assert.Contains(RequestLog.UnreadableDetail, text, StringComparison.Ordinal);
+        });
     }
 
     [Fact]
@@ -79,6 +104,15 @@ public class EnumWordsTests
         await NumberRefusedWordAccepted(app.Api, HttpMethod.Post, Items, Item("'bill'", "'topUp'", "'monthlyOnDay'", "CHOICE"), "1", "'none'");
         Assert.Equal(1, (await app.Api.Get(Items)).GetArrayLength());
 
+        // The same item patched (a PatchBody body: the words name the field).
+        var item = $"{Items}/{(await app.Api.Get(Items))[0].Id()}";
+        await NumberRefusedWordAccepted(app.Api, HttpMethod.Patch, item, "{'mode':CHOICE}", "1", "'setAside'", patchBody: true);
+        await NumberRefusedWordAccepted(app.Api, HttpMethod.Patch, item, "{'kind':CHOICE}", "'0'", "'bill'", patchBody: true);
+        await NumberRefusedWordAccepted(app.Api, HttpMethod.Patch, item,
+            "{'schedule':{'pattern':CHOICE,'dayOfMonth':20,'everyN':1,'anchor':'2026-12-01','weekendRule':'none'}}", "1", "'monthlyOnDay'", patchBody: true);
+        await NumberRefusedWordAccepted(app.Api, HttpMethod.Patch, item,
+            "{'schedule':{'pattern':'monthlyOnDay','dayOfMonth':20,'everyN':1,'anchor':'2026-12-01','weekendRule':CHOICE}}", "2", "'nextWeekday'", patchBody: true);
+
         const string Preview = "/api/scheduled-items/preview";
         await NumberRefusedWordAccepted(app.Api, HttpMethod.Post, Preview,
             "{'startDate':'2026-12-01','schedule':{'pattern':'monthlyNthWeekday','nth':CHOICE,'weekday':'friday'}}", "0", "'first'");
@@ -87,7 +121,7 @@ public class EnumWordsTests
     }
 
     [Fact]
-    public async Task Accounts_refuse_a_number_for_group_tracking_kind_and_loan_frequency()
+    public async Task Accounts_refuse_a_number_for_group_tracking_kind_and_loan_frequency_when_created_or_changed()
     {
         using var app = new FixedDateApp("2026-11-30");
         var cases = new[]
@@ -103,6 +137,12 @@ public class EnumWordsTests
             await app.Api.Ok(app.Api.Send(HttpMethod.Post, "/api/accounts", Json(template.Replace("NAME", $"Worded {++n}").Replace("CHOICE", word))));
         }
         Assert.DoesNotContain((await app.Api.Get("/api/accounts")).EnumerateArray(), a => a.Str("name") == "Numbered");
+
+        var accounts = (await app.Api.Get("/api/accounts")).EnumerateArray().ToDictionary(a => a.Str("name")!, a => a.Id());
+        await NumberRefusedWordAccepted(app.Api, HttpMethod.Patch, $"/api/accounts/{accounts["Worded 1"]}", "{'group':CHOICE}", "0", "'cash'");
+        await NumberRefusedWordAccepted(app.Api, HttpMethod.Patch, $"/api/accounts/{accounts["Worded 2"]}", "{'trackingKind':CHOICE}", "'3'", "'other'");
+        await NumberRefusedWordAccepted(app.Api, HttpMethod.Patch, $"/api/accounts/{accounts["Worded 3"]}",
+            "{'loan':{'rateBasisPoints':615,'repaymentCents':1000,'frequency':CHOICE,'nextDue':'2026-12-11'}}", "2", "'monthly'");
     }
 
     [Fact]
@@ -113,8 +153,8 @@ public class EnumWordsTests
         var cash = await app.Api.CreateAccount("Everyday", openingCents: 10000, asAt: "2026-11-01");
         var row = (await app.Api.CreateTransaction(new { accountId = cash, date = "2026-11-12", amountCents = -500, payeeName = "Shop", categoryId = food })).Id();
 
-        await NumberRefusedWordAccepted(app.Api, HttpMethod.Patch, $"/api/categories/{food}", "{'priority':CHOICE}", "1", "'flexible'");
-        await NumberRefusedWordAccepted(app.Api, HttpMethod.Patch, $"/api/transactions/{row}", "{'state':CHOICE}", "1", "'cleared'");
+        await NumberRefusedWordAccepted(app.Api, HttpMethod.Patch, $"/api/categories/{food}", "{'priority':CHOICE}", "1", "'flexible'", patchBody: true);
+        await NumberRefusedWordAccepted(app.Api, HttpMethod.Patch, $"/api/transactions/{row}", "{'state':CHOICE}", "1", "'cleared'", patchBody: true);
         await NumberRefusedWordAccepted(app.Api, HttpMethod.Post, "/api/transactions/bulk", $"{{'ids':['{row}'],'action':CHOICE}}", "0", "'unclear'");
         await NumberRefusedWordAccepted(app.Api, HttpMethod.Put, "/api/settings", "{'weekCountWeekday':CHOICE}", "5", "'thursday'");
         await NumberRefusedWordAccepted(app.Api, HttpMethod.Put, "/api/settings", "{'weekCountWeekday':CHOICE}", "'5'", "'friday'");

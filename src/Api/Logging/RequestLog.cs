@@ -40,8 +40,12 @@ public static partial class RequestLog
         if (extensions.TryGetValue("code", out var code) && code is not null) context.HttpContext.Items[CodeItem] = code.ToString();
     };
 
-    /// <summary>The words of a 400 the framework raised because a value would not bind.</summary>
-    public const string UnreadableDetail = "A value in the request has the wrong type, or is not one of the choices its field takes.";
+    /// <summary>
+    /// The words of every 400 for a request that will not bind: malformed or empty JSON, a missing required value, the wrong
+    /// type, or a word that is not one of a field's choices. Fixed, never the reader's own words, which can quote the value.
+    /// A PATCH body (<c>PatchBody.ReadAsync</c>) adds the field's path.
+    /// </summary>
+    public const string UnreadableDetail = "The request could not be read: something is missing, has the wrong type, or is not one of the choices its field takes.";
 
     public static IApplicationBuilder UseRequestLog(this IApplicationBuilder app) => app.UseMiddleware<Middleware>();
 
@@ -81,7 +85,10 @@ public static partial class RequestLog
                 // A body or request the server could not read: the client's fault, answered with its own status.
                 http.Response.Clear();
                 http.Response.StatusCode = bad.StatusCode;
-                await WriteProblemAsync(http, bad.StatusCode, "Bad request", "The request could not be read.");
+                // Never the exception's message, which can quote what was sent. A 400 is a request that will not bind; another
+                // status (413, too large) gets plainer words.
+                await WriteProblemAsync(http, bad.StatusCode, "Bad request",
+                    bad.StatusCode == StatusCodes.Status400BadRequest ? UnreadableDetail : "The request could not be read.");
             }
             catch (Exception ex) when (!(ex is OperationCanceledException && http.RequestAborted.IsCancellationRequested))
             {

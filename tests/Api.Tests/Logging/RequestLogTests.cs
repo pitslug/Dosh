@@ -200,6 +200,31 @@ public class RequestLogTests
         Assert.DoesNotContain("Quokka", body.ToString(), StringComparison.Ordinal);
     }
 
+    [Fact]
+    public async Task A_bad_request_exception_for_a_value_that_will_not_bind_answers_the_fixed_words_never_its_message()
+    {
+        // Development throws on a body that will not bind; the middleware answers it, never with the reader's message.
+        await using var services = new Microsoft.Extensions.DependencyInjection.ServiceCollection()
+            .AddLogging()
+            .AddProblemDetails(Budgeting.Api.Logging.RequestLog.NoteProblems)
+            .BuildServiceProvider();
+        var http = new Microsoft.AspNetCore.Http.DefaultHttpContext { RequestServices = services };
+        http.Request.Method = "PUT";
+        http.Request.Path = "/api/budgets/x/categories/y/need";
+        http.Response.Body = new MemoryStream();
+        var middleware = new Budgeting.Api.Logging.RequestLog.Middleware(
+            _ => throw new Microsoft.AspNetCore.Http.BadHttpRequestException("Failed to read parameter: the value Numbat77123 is not a NeedKind", StatusCodes.Status400BadRequest),
+            services.GetRequiredService<ILoggerFactory>(), TimeProvider.System);
+
+        await middleware.InvokeAsync(http);
+
+        Assert.Equal(StatusCodes.Status400BadRequest, http.Response.StatusCode);
+        http.Response.Body.Position = 0;
+        var body = System.Text.Json.JsonDocument.Parse(http.Response.Body).RootElement;
+        Assert.Equal(Budgeting.Api.Logging.RequestLog.UnreadableDetail, body.GetProperty("detail").GetString());
+        Assert.DoesNotContain("Numbat77123", body.ToString(), StringComparison.Ordinal);
+    }
+
     private sealed class ThrowOnSave : SaveChangesInterceptor
     {
         public bool Armed { get; set; }

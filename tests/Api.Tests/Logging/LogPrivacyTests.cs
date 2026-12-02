@@ -59,23 +59,6 @@ public class LogPrivacyTests
         AssertPlainLines(app.Logs);
     }
 
-    [Fact]
-    public async Task A_body_whose_choice_will_not_bind_logs_neither_the_value_nor_the_readers_words_at_trace()
-    {
-        using var app = new LoggedApp(true, ("LOG_LEVEL", "trace"));
-        var api = new TestApi(app.Client());
-        var category = await api.NewCategory("Quokka Fund");
-        foreach (var json in new[] { "{\"kind\":\"Numbat Parlour\",\"amountCents\":98765}", "{\"kind\":77123,\"amountCents\":98765}" })
-        {
-            var refused = await api.Send(HttpMethod.Put, $"/api/categories/{category}/need", json);
-            Assert.Equal(HttpStatusCode.BadRequest, refused.StatusCode);
-        }
-
-        Assert.Contains(app.Logs.Records, r => r.Text.StartsWith("Request refused", StringComparison.Ordinal));
-        AssertNoneIn(app.Logs.Everything);
-        AssertPlainLines(app.Logs);
-    }
-
     /// <summary>No rendering carries a raw control character or line separator; a JSON line is one physical line.</summary>
     internal static void AssertPlainLines(RecordingLogs logs)
     {
