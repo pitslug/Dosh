@@ -22,7 +22,12 @@ public sealed class Allocation : IBudgetOwned
 /// Weekly, Fortnightly and Monthly are <see cref="Need"/> rows; Bill is reported for a category paid by a scheduled bill
 /// and is never stored here. Stored by name; Fortnightly is last so the numbers of the others never change.
 /// </summary>
-public enum NeedKind { Weekly, Monthly, Bill, Fortnightly }
+/// <summary>
+/// A need's kind. A stored <c>Need</c> row is only ever weekly, monthly or fortnightly (<c>CategoryService.SetNeedAsync</c>
+/// refuses the rest, and a stored row of any other kind makes the budget read throw); <c>Bill</c> names a need by a date and
+/// <c>Buffer</c> the monthly buffer's synthesised need, both in the read only.
+/// </summary>
+public enum NeedKind { Weekly, Monthly, Bill, Fortnightly, Buffer }
 
 /// <summary>A weekly, fortnightly or monthly "Needed" amount on a leaf category. At most one per category.</summary>
 public sealed class Need : IBudgetOwned

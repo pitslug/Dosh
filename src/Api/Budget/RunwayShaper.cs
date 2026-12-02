@@ -30,7 +30,8 @@ public static class RunwayShaper
 
         RunwayRow? LeafRow(Category leaf)
         {
-            if (c.Needs.GetValueOrDefault(leaf.Id) is not { } need) return null;
+            // The monthly buffer falls due on nothing, so it has no row, as before it was nominated.
+            if (c.Needs.GetValueOrDefault(leaf.Id) is not { } need || need is BufferNeed) return null;
             var available = c.Row(leaf.Id).Available;
             // Covering money in today's month, so a need paid early stays covered; the month's Available otherwise (SPEC 4.9).
             var money = c.Month == s.CurrentMonth ? c.Covering(leaf.Id) : available.ClampToZero();

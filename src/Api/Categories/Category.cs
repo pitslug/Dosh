@@ -42,6 +42,13 @@ public sealed class Category : IBudgetOwned
     public int SortOrder { get; set; }
     public bool IsHidden { get; set; }
 
+    /// <summary>
+    /// The owner's nomination of this category as the budget's monthly buffer (docs/SPEC.md 2.2, 4.9). At most one per
+    /// budget is set through the API; whether it is in effect is decided only by <c>MonthlyBufferRule</c>. An import never
+    /// sets or clears it.
+    /// </summary>
+    public bool IsMonthlyBuffer { get; set; }
+
     /// <summary>The id the category has in the source it was imported from, or null. Unique within a budget when set.</summary>
     public string? ExternalId { get; set; }
 }

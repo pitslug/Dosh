@@ -20,20 +20,22 @@ public sealed record NeedView(NeedKind Kind, long AmountCents, NeedMode? Mode, G
 }
 
 public sealed record CategoryNode(
-    Guid Id, Guid BudgetId, string Name, CategoryKind Kind, int SortOrder, bool IsHidden, CategoryPriority Priority, NeedView? Need, IReadOnlyList<CategoryNode> Items);
+    Guid Id, Guid BudgetId, string Name, CategoryKind Kind, int SortOrder, bool IsHidden, CategoryPriority Priority, NeedView? Need, IReadOnlyList<CategoryNode> Items,
+    bool IsMonthlyBuffer);
 
 public sealed record CategoryGroupTree(Guid Id, string Name, int SortOrder, IReadOnlyList<CategoryNode> Categories);
 
 public sealed record CategoryGroupView(Guid Id, string Name, int SortOrder);
 
 public sealed record CategoryView(
-    Guid Id, Guid BudgetId, Guid GroupId, Guid? ParentId, string Name, CategoryKind Kind, int SortOrder, bool IsHidden, CategoryPriority Priority, NeedView? Need);
+    Guid Id, Guid BudgetId, Guid GroupId, Guid? ParentId, string Name, CategoryKind Kind, int SortOrder, bool IsHidden, CategoryPriority Priority, NeedView? Need,
+    bool IsMonthlyBuffer);
 
 public sealed record CategoryGroupInput(string? Name, int? SortOrder);
 
 public sealed record CreateCategoryInput(Guid? GroupId, Guid? ParentId, string? Name, int? SortOrder);
 
-public sealed record PatchCategoryInput(Guid? GroupId, Guid? ParentId, string? Name, int? SortOrder, bool? IsHidden, CategoryPriority? Priority);
+public sealed record PatchCategoryInput(Guid? GroupId, Guid? ParentId, string? Name, int? SortOrder, bool? IsHidden, CategoryPriority? Priority, bool? IsMonthlyBuffer = null);
 
 public sealed record NeedInput(NeedKind? Kind, long? AmountCents, NeedMode? Mode);
 
@@ -48,7 +50,7 @@ public sealed class CategoryService(AppDbContext db, BudgetSnapshotLoader budget
 
         CategoryNode Node(Category c, bool withItems) => new(
             c.Id, c.BudgetId, c.Name, c.Kind, c.SortOrder, c.IsHidden, c.Priority, needs.GetValueOrDefault(c.Id),
-            withItems ? Ordered(itemsByParent[c.Id]).Select(i => Node(i, false)).ToList() : []);
+            withItems ? Ordered(itemsByParent[c.Id]).Select(i => Node(i, false)).ToList() : [], c.IsMonthlyBuffer);
 
         return groups
             .OrderBy(g => g.SortOrder).ThenBy(g => g.Name, StringComparer.OrdinalIgnoreCase)
@@ -100,11 +102,11 @@ public sealed class CategoryService(AppDbContext db, BudgetSnapshotLoader budget
     }
 
     /// <summary>
-    /// A patch that renames runs in one serialisable transaction, from the name check to the save; any other patch does not
-    /// read names and runs as before.
+    /// A patch that renames or nominates the monthly buffer runs in one serialisable transaction, from the check to the save
+    /// (two names, or two buffers, cannot both pass); any other patch runs as before.
     /// </summary>
     public Task<CategoryView> UpdateAsync(Guid id, PatchBody<PatchCategoryInput> patch) =>
-        patch.Has("name") ? SerialisableAsync(() => UpdateInTransactionAsync(id, patch)) : UpdateInTransactionAsync(id, patch);
+        patch.Has("name") || patch.Has("isMonthlyBuffer") ? SerialisableAsync(() => UpdateInTransactionAsync(id, patch)) : UpdateInTransactionAsync(id, patch);
 
     private async Task<CategoryView> UpdateInTransactionAsync(Guid id, PatchBody<PatchCategoryInput> patch)
     {
@@ -119,14 +121,19 @@ public sealed class CategoryService(AppDbContext db, BudgetSnapshotLoader budget
             category.Name = name;
         }
         if (patch.Has("sortOrder")) category.SortOrder = input.SortOrder ?? throw ApiProblem.BadInput("sortOrder cannot be empty.");
+        bool? buffer = patch.Has("isMonthlyBuffer") ? input.IsMonthlyBuffer ?? throw ApiProblem.BadInput("isMonthlyBuffer cannot be empty.") : null;
         if (patch.Has("isHidden"))
         {
             var hide = input.IsHidden ?? throw ApiProblem.BadInput("isHidden cannot be empty.");
+            // The buffer stays shown while it is the buffer; clearing the flag in the same patch allows the hide.
+            if (hide && !category.IsHidden && (buffer ?? category.IsMonthlyBuffer))
+                throw ApiProblem.Conflict($"{category.Name} is nominated as the monthly buffer. Choose another category as the buffer, or none, before hiding it.", MonthlyBufferRule.StaysShownCode);
             if (hide && !category.IsHidden && category.Kind != CategoryKind.Normal) await PaymentCategories.RequireCanHideAsync(db, category, budget);
             category.IsHidden = hide;
         }
         if (patch.Has("priority")) category.Priority = input.Priority ?? throw ApiProblem.BadInput("priority cannot be empty: critical, important or flexible.");
         if (patch.Has("parentId") || patch.Has("groupId")) await MoveAsync(category, patch);
+        if (buffer is bool nominate) await SetMonthlyBufferAsync(category, nominate);
 
         await db.SaveChangesAsync();
         return await ViewAsync(category);
@@ -178,6 +185,10 @@ public sealed class CategoryService(AppDbContext db, BudgetSnapshotLoader budget
         if (amount < 0) throw ApiProblem.BadInput("A Needed amount cannot be negative.");
         // Bounded as allocations and moves are, so one absurd figure cannot make the engine's checked arithmetic throw on every read.
         if (amount > Import.ImportPlanner.MaxCents) throw ApiProblem.BadInput("amountCents is beyond the largest amount the app can hold.");
+        // The body is read first, then the rules. The category nominated as the monthly buffer works out its own Needed
+        // (docs/SPEC.md 2.2), in effect or not; removing a need (an empty body, above) is still allowed.
+        if (category.IsMonthlyBuffer)
+            throw ApiProblem.Conflict($"{category.Name} is nominated as the monthly buffer, so it takes no Needed amount.", MonthlyBufferRule.TakesNoNeedCode);
         if (await ScheduledRules.HasBillAsync(db, id))
             throw ApiProblem.Conflict($"{category.Name} has a need by a date, which is its need. A category has one need.");
         // A loan's repayment can carry a need (and so a priority); a card's payment category fills itself from spending.
@@ -195,6 +206,40 @@ public sealed class CategoryService(AppDbContext db, BudgetSnapshotLoader budget
         need.AmountCents = amount;
         need.Mode = mode;
         await db.SaveChangesAsync();
+    }
+
+    /// <summary>
+    /// Nominates the category as the monthly buffer, or clears it (docs/SPEC.md 4.9). Nominating checks the category
+    /// against <see cref="MonthlyBufferRule.Why"/> as the patch leaves it (a category already flagged is not checked again)
+    /// and clears the flag on every other category of the budget in the same save. Runs inside the patch's serialisable
+    /// transaction, so two nominations at once leave one.
+    /// </summary>
+    private async Task SetMonthlyBufferAsync(Category category, bool nominate)
+    {
+        if (!nominate)
+        {
+            category.IsMonthlyBuffer = false;
+            return;
+        }
+        if (!category.IsMonthlyBuffer)
+        {
+            var parent = category.ParentId is Guid parentId ? await db.Set<Category>().FindAsync(parentId) : null;
+            var hasNeedRow = await db.Set<Need>().AnyAsync(n => n.CategoryId == category.Id);
+            var hasBill = await ScheduledRules.HasBillAsync(db, category.Id);
+            var why = MonthlyBufferRule.Why(category, parent is { IsHidden: true }, await CategoryRules.HasItemsAsync(db, category.Id), hasNeedRow || hasBill);
+            if (why is not null)
+                throw ApiProblem.Conflict(why switch
+                {
+                    BufferNotInEffect.Hidden when !category.IsHidden => $"{category.Name} is under {parent!.Name}, which is hidden. Show it before making it the monthly buffer.",
+                    BufferNotInEffect.Hidden => $"{category.Name} is hidden. Show it before making it the monthly buffer.",
+                    BufferNotInEffect.HasItems => $"{category.Name} holds line items, so it cannot be the monthly buffer.",
+                    BufferNotInEffect.NotNormal => $"{category.Name} is a payment category, so it cannot be the monthly buffer.",
+                    _ when hasNeedRow => $"{category.Name} has a Needed amount. Remove it before making it the monthly buffer: the buffer works out its own.",
+                    _ => $"{category.Name} has a need by a date. Move it to another category before making it the monthly buffer.",
+                }, MonthlyBufferRule.NotAllowedCode);
+        }
+        foreach (var other in await db.Set<Category>().Where(c => c.IsMonthlyBuffer && c.Id != category.Id).ToListAsync()) other.IsMonthlyBuffer = false;
+        category.IsMonthlyBuffer = true;
     }
 
     /// <summary>Moves a category to another group, under a category, or back to the top level.</summary>
@@ -278,7 +323,7 @@ public sealed class CategoryService(AppDbContext db, BudgetSnapshotLoader budget
     private async Task<CategoryView> ViewAsync(Category c)
     {
         var need = (await NeedsAsync(c.Id)).GetValueOrDefault(c.Id);
-        return new CategoryView(c.Id, c.BudgetId, c.GroupId, c.ParentId, c.Name, c.Kind, c.SortOrder, c.IsHidden, c.Priority, need);
+        return new CategoryView(c.Id, c.BudgetId, c.GroupId, c.ParentId, c.Name, c.Kind, c.SortOrder, c.IsHidden, c.Priority, need, c.IsMonthlyBuffer);
     }
 
     /// <summary>Each category's need: its Need row or its need by a date (at most one of the two). All categories when the id is null.</summary>
