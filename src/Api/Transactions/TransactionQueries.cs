@@ -7,7 +7,7 @@ using Microsoft.EntityFrameworkCore;
 
 namespace Budgeting.Api.Transactions;
 
-/// <summary>Reads an account's register.</summary>
+/// <summary>Reads an account's register, and the All accounts list across every open account.</summary>
 public sealed class TransactionQueries(AppDbContext db)
 {
     public async Task<TransactionList> ListAsync(Guid accountId, string? from, string? to, bool? includeReconciled)
@@ -39,58 +39,140 @@ public sealed class TransactionQueries(AppDbContext db)
     private async Task<List<TransactionView>> RegisterAsync(Guid accountId)
     {
         var rows = await db.Set<Transaction>().Where(t => t.AccountId == accountId).ToListAsync();
-        var linesByParent = rows.Where(t => t.SplitParentId is not null).ToLookup(t => t.SplitParentId!.Value);
         var ordered = RegisterOrder.Sort(rows.Where(t => t.SplitParentId is null));
         var running = RegisterOrder.RunningBalances(ordered);
 
-        // What the category rule needs, read once for the whole register: every account's group, and the other leg
-        // of each transfer on this account (its category or income counts for a leg with a budget effect).
-        var accounts = await db.Set<Account>().Select(a => new { a.Id, a.Group, a.PaymentCategoryId }).ToDictionaryAsync(a => a.Id);
-        var groups = accounts.ToDictionary(a => a.Key, a => a.Value.Group);
+        // The other leg of each transfer on this account (its category or income counts for a leg with a budget effect).
         var pairIds = ordered.Where(t => t.TransferPairId is not null).Select(t => t.TransferPairId!.Value).Distinct().ToList();
         var otherLegs = pairIds.Count == 0
             ? new Dictionary<Guid, Transaction>()
             : (await db.Set<Transaction>().AsNoTracking().Where(t => t.AccountId != accountId && t.TransferPairId != null && pairIds.Contains(t.TransferPairId.Value)).ToListAsync())
                 .GroupBy(t => t.TransferPairId!.Value).ToDictionary(g => g.Key, g => g.First());
-        StoredCategoryFacts Facts(Transaction t)
+        var rowsOf = await RegisterRows.LoadAsync(db, rows, t => t.TransferPairId is Guid pairId ? otherLegs.GetValueOrDefault(pairId) : null);
+
+        return ordered.Select((t, i) => rowsOf.View(t, running[i])).ToList();
+    }
+
+    /// <summary>
+    /// The All accounts list (docs/SPEC.md 4.4): the top-level rows of every open account, newest first, narrowed by the
+    /// filters, one page of them, with totals over everything the filters match and the counts of what waits for the
+    /// person across every open account. Every row of the budget is read once: the attention and category filters and the
+    /// banner's counts apply the register's own rule (<see cref="TransactionRules.NeedsAttention"/>) to every row, with no
+    /// narrowing in SQL in front of it.
+    /// </summary>
+    public async Task<AllAccountsList> AllAccountsAsync(AllAccountsQuery raw)
+    {
+        var query = await ReadQueryAsync(raw);
+
+        var all = await db.Set<Transaction>().AsNoTracking().ToListAsync();
+        var legsByPair = all.Where(t => t.TransferPairId is not null && t.SplitParentId is null).ToLookup(t => t.TransferPairId!.Value);
+        var rowsOf = await RegisterRows.LoadAsync(db, all,
+            t => t.TransferPairId is Guid pairId ? legsByPair[pairId].FirstOrDefault(l => l.Id != t.Id) : null);
+
+        // Rows of open accounts only. Newest first; on one day the one entered later first; a final tie on id. Sorted in
+        // memory: sqlite cannot sort DateTimeOffset in SQL.
+        var open = all.Where(t => t.SplitParentId is null && rowsOf.IsOpen(t.AccountId))
+            .OrderByDescending(t => t.Date).ThenByDescending(t => t.CreatedAt).ThenByDescending(t => t.Id)
+            .ToList();
+
+        var matched = open.Where(t => Matches(t, query, rowsOf)).ToList();
+        long outCents = 0, inCents = 0;
+        foreach (var t in matched)
+            foreach (var amount in CountedAmounts(t, query, rowsOf))
+                if (amount < 0) outCents -= amount;
+                else inCents += amount;
+
+        var page = matched.Skip(query.Offset).Take(query.Limit).Select(t => rowsOf.LedgerRow(t)).ToList();
+        var next = query.Offset + query.Limit < matched.Count ? query.Offset + query.Limit : (int?)null;
+        return new AllAccountsList(
+            page, matched.Count, outCents, inCents,
+            open.Count(t => t.NeedsApproval && rowsOf.NeedsAttention(t)),
+            open.Count(rowsOf.NeedsCategory),
+            next);
+    }
+
+    private static bool Matches(Transaction t, ReadQuery q, RegisterRows rowsOf)
+    {
+        if (q.AccountId is Guid accountId && t.AccountId != accountId) return false;
+        if (q.PayeeId is Guid payeeId && t.PayeeId != payeeId) return false;
+        if (q.From is DateOnly from && t.Date < from) return false;
+        if (q.To is DateOnly to && t.Date > to) return false;
+        if (q.NoCategory && !rowsOf.NeedsCategory(t)) return false;
+        if (q.CategoryId is Guid categoryId && !rowsOf.IsInCategory(t, categoryId)) return false;
+        if (q.AttentionOnly && !rowsOf.NeedsAttention(t)) return false;
+        if (q.Search is string search && !rowsOf.SearchText(t).Any(s => s.Contains(search, StringComparison.OrdinalIgnoreCase))) return false;
+        return true;
+    }
+
+    /// <summary>What a matched row adds to the totals: its amount, or with a category filter only its split lines in that category.</summary>
+    private static IEnumerable<long> CountedAmounts(Transaction t, ReadQuery q, RegisterRows rowsOf)
+    {
+        var lines = rowsOf.LinesOf(t);
+        return q.CategoryId is Guid categoryId && lines.Count > 0
+            ? lines.Where(l => l.CategoryId == categoryId).Select(l => l.AmountCents)
+            : [t.AmountCents];
+    }
+
+    public const int DefaultPageSize = 100;
+    public const int MaxPageSize = 500;
+    public const int MaxSearchLength = 200;
+    public const string BadQueryCode = "bad_query";
+    public const string FilterNotFoundCode = "filter_not_found";
+
+    private sealed record ReadQuery(Guid? CategoryId, bool NoCategory, Guid? PayeeId, Guid? AccountId, DateOnly? From, DateOnly? To,
+        string? Search, bool AttentionOnly, int Offset, int Limit);
+
+    /// <summary>
+    /// Reads every filter as text, so each refusal has the same shape and code. An id is loaded through the budget filter
+    /// before it is used: one from another budget answers exactly as an unknown one.
+    /// </summary>
+    private async Task<ReadQuery> ReadQueryAsync(AllAccountsQuery raw)
+    {
+        static ApiProblem Bad(string detail) => ApiProblem.BadInput(detail, BadQueryCode);
+        static Guid? Id(string? text, string name) =>
+            string.IsNullOrWhiteSpace(text) ? null
+            : Guid.TryParseExact(text, "D", out var id) ? id
+            : throw Bad($"{name} must be an id.");
+        static DateOnly? Date(string? text, string name)
         {
-            var other = t.TransferPairId is Guid pairId ? otherLegs.GetValueOrDefault(pairId) : null;
-            return new StoredCategoryFacts(
-                t.CategoryId, t.IsIncome, linesByParent[t.Id].Any(), TransactionRules.MayBeUncategorised(t), groups[t.AccountId],
-                t.TransferAccountId is Guid otherId && groups.TryGetValue(otherId, out var otherGroup) ? otherGroup : null, other?.CategoryId, other?.IsIncome ?? false);
+            if (string.IsNullOrWhiteSpace(text)) return null;
+            if (!DateOnly.TryParseExact(text, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var date))
+                throw Bad($"{name} must be a date written yyyy-MM-dd.");
+            return date < DateBounds.Min || date > DateBounds.Max
+                ? throw Bad($"{name} must be between {DateBounds.Min:yyyy-MM-dd} and {DateBounds.Max:yyyy-MM-dd}.")
+                : date;
         }
+        static int Whole(string? text, string name, int fallback, int min, int max) =>
+            string.IsNullOrWhiteSpace(text) ? fallback
+            : int.TryParse(text, NumberStyles.None, CultureInfo.InvariantCulture, out var n) && n >= min && n <= max ? n
+            : throw Bad($"{name} must be a whole number from {min} to {max}.");
 
-        // Household-sized lists: loading every name is simpler and cheaper than one query per row.
-        var payeeNames = await db.Set<Payee>().ToDictionaryAsync(p => p.Id, p => p.Name);
-        var categoryNames = await db.Set<Category>().ToDictionaryAsync(c => c.Id, c => c.Name);
-        string? PayeeName(Guid? id) => id is Guid key ? payeeNames.GetValueOrDefault(key) : null;
-        string? CategoryName(Guid? id) => id is Guid key ? categoryNames.GetValueOrDefault(key) : null;
-
-        // A transfer's budget effect, the same on both legs (SPEC 4.4): the card's payment category for a card payment,
-        // otherwise the category or income on whichever leg stores it (the cash leg).
-        TransferCategoryView? TransferCategory(Transaction t)
+        var noCategory = raw.Category == "none";
+        var categoryId = noCategory ? null
+            : string.IsNullOrWhiteSpace(raw.Category) ? (Guid?)null
+            : Guid.TryParseExact(raw.Category, "D", out var category) ? category
+            : throw Bad("category must be a category id or none.");
+        var attention = raw.Attention switch
         {
-            if (t.TransferAccountId is not Guid otherId || !accounts.TryGetValue(otherId, out var otherAccount)) return null;
-            var here = accounts[t.AccountId];
-            var card = (here.Group, otherAccount.Group) switch
-            {
-                (AccountGroup.Cash, AccountGroup.Credit) => otherAccount,
-                (AccountGroup.Credit, AccountGroup.Cash) => here,
-                _ => null,
-            };
-            if (card is not null) return new TransferCategoryView(card.PaymentCategoryId, CategoryName(card.PaymentCategoryId), false, true);
-            if (TransactionRules.IsTransferWithoutBudgetEffect(here.Group, otherAccount.Group)) return null;
-            var other = t.TransferPairId is Guid pairId ? otherLegs.GetValueOrDefault(pairId) : null;
-            var categoryId = t.CategoryId ?? other?.CategoryId;
-            return new TransferCategoryView(categoryId, CategoryName(categoryId), t.IsIncome || (other?.IsIncome ?? false), false);
-        }
+            null or "" or "false" => false,
+            "true" => true,
+            _ => throw Bad("attention must be true or false."),
+        };
+        var from = Date(raw.From, "from");
+        var to = Date(raw.To, "to");
+        if (from > to) throw Bad("from must be on or before to.");
+        var search = string.IsNullOrWhiteSpace(raw.Search) ? null : raw.Search.Trim();
+        if (search?.Length > MaxSearchLength) throw Bad($"search must be at most {MaxSearchLength} characters.");
+        var query = new ReadQuery(categoryId, noCategory, Id(raw.PayeeId, "payeeId"), Id(raw.AccountId, "accountId"), from, to, search, attention,
+            Whole(raw.Offset, "offset", 0, 0, int.MaxValue - MaxPageSize), Whole(raw.Limit, "limit", DefaultPageSize, 1, MaxPageSize));
 
-        return ordered.Select((t, i) => new TransactionView(
-            t.Id, t.BudgetId, t.AccountId, t.Date, t.AmountCents, t.PayeeId, PayeeName(t.PayeeId), t.CategoryId, CategoryName(t.CategoryId),
-            t.Memo, t.State, t.NeedsApproval, TransactionRules.NeedsAttention(t.NeedsApproval, Facts(t)), TransactionRules.NeedsCategory(Facts(t)), t.IsIncome, t.IsStartingBalance, t.TransferAccountId,
-            TransferCategory(t),
-            linesByParent[t.Id].OrderBy(l => l.CreatedAt).ThenBy(l => l.Id).Select(l => new SplitView(l.Id, l.CategoryId, CategoryName(l.CategoryId), l.AmountCents, l.Memo)).ToList(),
-            running[i])).ToList();
+        if (query.CategoryId is Guid c && !await db.Set<Category>().AnyAsync(x => x.Id == c))
+            throw ApiProblem.NotFound($"There is no category with id {c}.", FilterNotFoundCode);
+        if (query.PayeeId is Guid p && !await db.Set<Payee>().AnyAsync(x => x.Id == p))
+            throw ApiProblem.NotFound($"There is no payee with id {p}.", FilterNotFoundCode);
+        if (query.AccountId is Guid a && !await db.Set<Account>().AnyAsync(x => x.Id == a))
+            throw ApiProblem.NotFound($"There is no account with id {a}.", FilterNotFoundCode);
+        return query;
     }
 
     private static DateOnly? ParseDate(string? text, string name)
@@ -99,5 +181,138 @@ public sealed class TransactionQueries(AppDbContext db)
         return DateOnly.TryParseExact(text, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var date)
             ? date
             : throw ApiProblem.BadInput($"{name} must be a date written yyyy-MM-dd.");
+    }
+
+    /// <summary>
+    /// Turns stored top-level rows into register rows, so a row reads the same in an account's register and in All
+    /// accounts. What the category rule and the names need is read once: every account, payee and category of the budget
+    /// (household-sized lists: loading every name is simpler and cheaper than one query per row).
+    /// </summary>
+    private sealed class RegisterRows
+    {
+        private sealed record AccountFacts(string Name, AccountGroup Group, Guid? PaymentCategoryId, bool IsClosed);
+
+        private readonly Dictionary<Guid, AccountFacts> _accounts;
+        private readonly Dictionary<Guid, string> _payeeNames;
+        private readonly Dictionary<Guid, Category> _categories;
+        private readonly Dictionary<Guid, string> _groupNames;
+        private readonly ILookup<Guid, Transaction> _linesByParent;
+        private readonly Func<Transaction, Transaction?> _otherLeg;
+
+        private RegisterRows(Dictionary<Guid, AccountFacts> accounts, Dictionary<Guid, string> payeeNames, Dictionary<Guid, Category> categories,
+            Dictionary<Guid, string> groupNames, ILookup<Guid, Transaction> linesByParent, Func<Transaction, Transaction?> otherLeg)
+        {
+            _accounts = accounts;
+            _payeeNames = payeeNames;
+            _categories = categories;
+            _groupNames = groupNames;
+            _linesByParent = linesByParent;
+            _otherLeg = otherLeg;
+        }
+
+        /// <param name="rows">The stored rows to be shown, with their split lines among them.</param>
+        /// <param name="otherLeg">A transfer leg's other leg, or null.</param>
+        public static async Task<RegisterRows> LoadAsync(AppDbContext db, IEnumerable<Transaction> rows, Func<Transaction, Transaction?> otherLeg)
+        {
+            var lines = rows.Where(t => t.SplitParentId is not null).OrderBy(l => l.CreatedAt).ThenBy(l => l.Id).ToLookup(t => t.SplitParentId!.Value);
+            var accounts = await db.Set<Account>().AsNoTracking()
+                .Select(a => new { a.Id, a.Name, a.Group, a.PaymentCategoryId, a.IsClosed })
+                .ToDictionaryAsync(a => a.Id, a => new AccountFacts(a.Name, a.Group, a.PaymentCategoryId, a.IsClosed));
+            var payeeNames = await db.Set<Payee>().ToDictionaryAsync(p => p.Id, p => p.Name);
+            var categories = await db.Set<Category>().AsNoTracking().ToDictionaryAsync(c => c.Id);
+            var groupNames = await db.Set<CategoryGroup>().ToDictionaryAsync(g => g.Id, g => g.Name);
+            return new RegisterRows(accounts, payeeNames, categories, groupNames, lines, otherLeg);
+        }
+
+        public bool IsOpen(Guid accountId) => _accounts.TryGetValue(accountId, out var a) && !a.IsClosed;
+
+        public IReadOnlyList<Transaction> LinesOf(Transaction t) => _linesByParent[t.Id].ToList();
+
+        private StoredCategoryFacts Facts(Transaction t)
+        {
+            var other = _otherLeg(t);
+            return new StoredCategoryFacts(
+                t.CategoryId, t.IsIncome, _linesByParent[t.Id].Any(), TransactionRules.MayBeUncategorised(t), _accounts[t.AccountId].Group,
+                t.TransferAccountId is Guid otherId && _accounts.TryGetValue(otherId, out var otherAccount) ? otherAccount.Group : null,
+                other?.CategoryId, other?.IsIncome ?? false);
+        }
+
+        public bool NeedsAttention(Transaction t) => TransactionRules.NeedsAttention(t.NeedsApproval, Facts(t));
+
+        public bool NeedsCategory(Transaction t) => TransactionRules.NeedsCategory(Facts(t));
+
+        private string? PayeeName(Guid? id) => id is Guid key ? _payeeNames.GetValueOrDefault(key) : null;
+
+        private string? CategoryName(Guid? id) => id is Guid key ? _categories.GetValueOrDefault(key)?.Name : null;
+
+        /// <summary>A category as the register's Category box names it: "Group: Parent: Name"; a payment category keeps its own name.</summary>
+        private string? FullCategoryName(Guid? id)
+        {
+            if (id is not Guid key || !_categories.TryGetValue(key, out var c)) return null;
+            if (c.Kind != CategoryKind.Normal) return c.Name;
+            var parent = c.ParentId is Guid parentId ? _categories.GetValueOrDefault(parentId)?.Name : null;
+            return string.Join(": ", new[] { _groupNames.GetValueOrDefault(c.GroupId), parent, c.Name }.Where(s => !string.IsNullOrEmpty(s)));
+        }
+
+        /// <summary>
+        /// A transfer's budget effect, the same on both legs (SPEC 4.4): the card's payment category for a card payment,
+        /// otherwise the category or income on whichever leg stores it (the cash leg).
+        /// </summary>
+        private TransferCategoryView? TransferCategory(Transaction t)
+        {
+            if (t.TransferAccountId is not Guid otherId || !_accounts.TryGetValue(otherId, out var otherAccount)) return null;
+            var here = _accounts[t.AccountId];
+            var card = (here.Group, otherAccount.Group) switch
+            {
+                (AccountGroup.Cash, AccountGroup.Credit) => otherAccount,
+                (AccountGroup.Credit, AccountGroup.Cash) => here,
+                _ => null,
+            };
+            if (card is not null) return new TransferCategoryView(card.PaymentCategoryId, CategoryName(card.PaymentCategoryId), false, true);
+            if (TransactionRules.IsTransferWithoutBudgetEffect(here.Group, otherAccount.Group)) return null;
+            var other = _otherLeg(t);
+            var categoryId = t.CategoryId ?? other?.CategoryId;
+            return new TransferCategoryView(categoryId, CategoryName(categoryId), t.IsIncome || (other?.IsIncome ?? false), false);
+        }
+
+        /// <summary>
+        /// Whether a row is in the category: its own category, one of its split lines, or, for a transfer, the budget
+        /// effect its cash leg carries (a card payment's payment category, or a loan or tracking transfer's category). The
+        /// other leg of such a transfer is not matched, so the transfer is counted once.
+        /// </summary>
+        public bool IsInCategory(Transaction t, Guid categoryId) =>
+            t.CategoryId == categoryId
+            || _linesByParent[t.Id].Any(l => l.CategoryId == categoryId)
+            || (_accounts[t.AccountId].Group == AccountGroup.Cash && TransferCategory(t)?.CategoryId == categoryId);
+
+        /// <summary>
+        /// What the search reads: the payee, the other account of a transfer, the row's own account, the memo, and the
+        /// full names of its category, its split lines' categories and a transfer's category.
+        /// </summary>
+        public IEnumerable<string> SearchText(Transaction t)
+        {
+            var other = t.TransferAccountId is Guid otherId ? _accounts.GetValueOrDefault(otherId)?.Name : null;
+            var texts = new List<string?>
+            {
+                PayeeName(t.PayeeId), other, _accounts[t.AccountId].Name, t.Memo,
+                FullCategoryName(t.CategoryId), FullCategoryName(TransferCategory(t)?.CategoryId),
+            };
+            texts.AddRange(_linesByParent[t.Id].Select(l => FullCategoryName(l.CategoryId)));
+            return texts.Where(s => !string.IsNullOrEmpty(s))!;
+        }
+
+        public TransactionView View(Transaction t, long runningBalanceCents)
+        {
+            var facts = Facts(t);
+            return new TransactionView(
+                t.Id, t.BudgetId, t.AccountId, t.Date, t.AmountCents, t.PayeeId, PayeeName(t.PayeeId), t.CategoryId, CategoryName(t.CategoryId),
+                t.Memo, t.State, t.NeedsApproval, TransactionRules.NeedsAttention(t.NeedsApproval, facts), TransactionRules.NeedsCategory(facts),
+                t.IsIncome, t.IsStartingBalance, t.TransferAccountId,
+                TransferCategory(t),
+                _linesByParent[t.Id].Select(l => new SplitView(l.Id, l.CategoryId, CategoryName(l.CategoryId), l.AmountCents, l.Memo)).ToList(),
+                runningBalanceCents);
+        }
+
+        public AllAccountsRow LedgerRow(Transaction t) => AllAccountsRow.From(View(t, 0), _accounts[t.AccountId].Name);
     }
 }

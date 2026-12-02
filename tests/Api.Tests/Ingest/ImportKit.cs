@@ -19,14 +19,14 @@ public static class ImportKit
     }
 
     /// <summary>Adds one imported row (or pair) through <see cref="IngestService"/> and saves, as the importer's writer will.</summary>
-    public static async Task<ImportedIngestResult> AddAsync(IServiceProvider services, ImportedRow row, bool skipPayeeLastCategory = true)
+    public static async Task<ImportedIngestResult> AddAsync(IServiceProvider services, ImportedRow row, bool skipPayeeLastCategory = true, Guid? budgetId = null)
     {
         ImportedIngestResult? result = null;
         await InScopeAsync(services, async (sp, db) =>
         {
             result = await sp.GetRequiredService<IngestService>().AddImportedAsync(row, DateTimeOffset.UtcNow, skipPayeeLastCategory);
             await db.SaveChangesAsync();
-        });
+        }, budgetId);
         return result!;
     }
 
