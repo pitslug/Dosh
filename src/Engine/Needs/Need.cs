@@ -53,7 +53,7 @@ public abstract record Need
     public virtual Money Underfunded(YearMonth month, DayOfWeek nominatedWeekday, NeedHistory history, Money allocatedInMonth) =>
         Underfunded(AllocationTarget(month, nominatedWeekday, history), allocatedInMonth);
 
-    /// <summary>Needed less allocated in the month, never below zero.</summary>
+    /// <summary>The allocation target less allocated in the month, never below zero.</summary>
     public static Money Underfunded(Money needed, Money allocatedInMonth) => (needed - allocatedInMonth).ClampToZero();
 
     private protected static Money RequireNotNegative(Money amount, string paramName) =>

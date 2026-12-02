@@ -44,7 +44,7 @@ public sealed record BillView(
 
 /// <summary>
 /// What each quick way of funding a leaf category would set its allocation to in the month viewed (brief 5.4).
-/// <c>ToNeededCents</c> covers the month's Needed, counting the surplus carried in (allocated + underfunded).<c>OverfundedCents</c> is how far the allocation is above the
+/// <c>ToNeededCents</c> covers the month's Needed, counting the surplus carried in (allocated + underfunded). <c>OverfundedCents</c> is how far the allocation is above the
 /// month's Needed (zero for a category with no need). The last-month and average figures look at up to
 /// <c>AverageMonths</c> months before the month viewed, never earlier than the budget's first month; they are null
 /// when there is no earlier month. Spent is money out of the category, never negative. <c>ToCoverShortfallCents</c>

@@ -233,3 +233,11 @@ Open items found during the build that were not fixed in the slice that found th
 - **The fixture answers `need_invalid` where the server gives the general bind refusal** for a malformed date or a non-integer months. The window cannot send these.
 - **The arming timer for the loan warning has no test of its own.**
 
+## Held for the month (review of 3 December 2026, advisories)
+
+- **Fund to Plan ignores money carried in beyond the need.** On a weekly or fortnightly top up need with a surplus and money moved out, `planAddCents` adds the Plan share plus what was moved out while Underfunded reads 0 (`PeriodFunding.PlanThrough`, pinned by a test, noted in `docs/SPEC.md` 2.3). Candidate rule: floor a negative allocation at the target when working out the Plan add. Owner to decide.
+- **A need by a date in a month with no cycle reads Short by whatever is moved out** (before its start date, or ended): target 0, so a negative allocation is underfunded. Candidate rule: with no cycle the target is min(0, allocated), so nothing is asked. Owner to decide.
+- **A need by a date asks for the whole shortfall in one month once its cycle was over-covered**, but spreads it over the months left otherwise. As briefed; a discontinuity the owner may notice.
+- **The fixture's allocation target is simplified** (`targetOf` in `src/web/src/api/fixtures/index.ts`): a need by a date uses its amount, not amount times dates in the month; a set-aside need by a date never gets a surplus; seeded top up leaves with a large carry keep a canned Needed the server would show as 0. No seeded figure differs at seed state.
+- **Tests to add:** the fixture rule's second clause (a need by a date funded to Plan); an API read for a need by a date with a surplus; group and parent Underfunded totals leaving out a leaf covered by its surplus; a named engine test for a fortnight crossing a month end with a negative first-month target; fortnightly and monthly rows in the ordinary-case engine test.
+- **`BillNeed.AllocationTarget` builds the cycle twice per call** (cost only).
