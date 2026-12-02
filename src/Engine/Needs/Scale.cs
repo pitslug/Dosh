@@ -88,7 +88,8 @@ public static class ScaleMaths
         amount.MultiplyRatio(perYear.Numerator, checked(perYear.Denominator * PeriodsPerYear(scale)));
 
     /// <summary>
-    /// The Week and Fortnight Now figure for every kind of need (SPEC 2.3): what is still to allocate this month,
+    /// The former Week and Fortnight Now figure (SPEC 2.3 until 2 December 2026; the API no longer reads it, the figure is
+    /// now what <see cref="PeriodFunding.Through"/> adds): what is still to allocate this month,
     /// max(0, the month's Needed - the month's allocation), split into one share per nominated weekday of the month
     /// on or after the Monday of the reference date's week (remainder cents one each to the earliest shares), and
     /// the period's figure is the sum of the shares whose weekday falls in it. A period holding none of them shows the

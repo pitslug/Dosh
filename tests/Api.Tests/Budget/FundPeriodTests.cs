@@ -83,7 +83,9 @@ public class FundPeriodTests
         await app.MonthlyBill("Netflix", netflix, 2_800, 15, "2026-11-15");
         await app.Allocate("2026-12", netflix, 1_400);
 
-        Assert.Equal(1_400, Funding(await app.Month("2026-12", "?scale=week"), netflix).Cents("periodAddCents"));
+        var funding = Funding(await app.Month("2026-12", "?scale=week"), netflix);
+        Assert.Equal((1_400L, 1_400L), (funding.Cents("periodAddCents"), funding.Cents("planAddCents")));
+        Assert.Equal(funding.GetProperty("periodParts").GetRawText(), funding.GetProperty("planParts").GetRawText());
     }
 
     [Fact]
@@ -331,18 +333,18 @@ public class FundPeriodTests
     }
 
     [Fact]
-    public async Task Weekly_25_top_up_with_12_carried_into_a_five_Friday_month_adds_only_what_is_still_missing()
+    public async Task Weekly_25_top_up_with_12_carried_into_a_five_Friday_month_Needed_takes_off_the_carry_and_Plan_does_not()
     {
         // January 2027 has five Fridays. December's 12.00 is unspent and carries in, so January needs 125.00 - 12.00 =
-        // 113.00 and Plan asks 108.33 - 12.00 = 96.33. Nothing allocated in January; today Friday 1 January.
+        // 113.00; Plan asks its 108.33 whatever is carried in. Nothing allocated in January; today Friday 1 January.
         var (app, food) = await WeeklyAsync("2027-01-01");
         using var _ = app;
         await app.Allocate("2026-12", food, 1_200);
 
         var month = await app.Month("2027-01", "?scale=month");
-        Assert.Equal((11_300L, 11_300L, 9_633L), (month.Figures(food).Cents("neededCents"), Funding(month, food).Cents("periodAddCents"), Funding(month, food).Cents("planAddCents")));
+        Assert.Equal((11_300L, 11_300L, 10_833L), (month.Figures(food).Cents("neededCents"), Funding(month, food).Cents("periodAddCents"), Funding(month, food).Cents("planAddCents")));
         var week = await app.Month("2027-01", "?scale=week");
-        Assert.Equal((2_260L, 2_260L, 1_927L), (week.Figures(food).Cents("neededCents"), Funding(week, food).Cents("periodAddCents"), Funding(week, food).Cents("planAddCents")));
+        Assert.Equal((2_260L, 2_260L, 2_167L), (week.Figures(food).Cents("neededCents"), Funding(week, food).Cents("periodAddCents"), Funding(week, food).Cents("planAddCents")));
     }
 
     // ---- Undo and redo ----

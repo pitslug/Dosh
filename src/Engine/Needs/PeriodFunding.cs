@@ -34,43 +34,17 @@ public static class PeriodFunding
         });
 
     /// <summary>
-    /// Fund to Plan through a date (SPEC 2.3): target(m) = PlanMonth(m)'s weekly shares through the date, never capped by
-    /// Needed. PlanMonth(m) is the need's Plan figure at the Month scale (the annual amount / 12, as the Plan mode shows),
-    /// less what is left over with top up: money carried into the month for a weekly, fortnightly or monthly need, and for
-    /// a need by a date the money carried into its cycle, spent against the cycle's first months of Plan. A month of a need
-    /// by a date that is in no cycle asks nothing.
+    /// Fund to Plan through a date (SPEC 2.3). For a weekly, fortnightly or monthly need, target(m) = the Plan figure at the
+    /// Month scale (the annual amount / 12, as Plan mode shows it) in weekly shares through the date: never reduced by money
+    /// carried in, so the months average out over the year, and never capped by Needed. For a need by a date it is exactly
+    /// <see cref="Through"/>: Needed already spreads a date over its cycle and catches up.
     /// </summary>
     /// <inheritdoc cref="Through" path="/param"/>
     public static IReadOnlyList<PeriodPart> PlanThrough(Need need, NeedHistory history, YearMonth firstMonth, DateOnly through, DayOfWeek nominatedWeekday) =>
-        Run(need, history, firstMonth, through, nominatedWeekday, (month, span, h) =>
-            ScaleMaths.MonthShareInPeriod(PlanMonth(need, month, h), month, span, nominatedWeekday));
-
-    /// <summary>The month's Plan less what is left over (see <see cref="PlanThrough"/>), never below zero.</summary>
-    private static Money PlanMonth(Need need, YearMonth month, NeedHistory history)
-    {
-        var plan = need.PlanFigure(Scale.Month);
-        Money leftover;
-        int monthsBefore;
-        switch (need)
-        {
-            case BillNeed bill:
-                if (bill.CycleFor(month, history) is not { } cycle) return Money.Zero;
-                leftover = bill.Mode == NeedMode.TopUp ? cycle.CarryIntoStart : Money.Zero;
-                monthsBefore = month - cycle.Start;
-                break;
-            case WeeklyNeed { Mode: NeedMode.TopUp }:
-            case FortnightlyNeed { Mode: NeedMode.TopUp }:
-            case MonthlyNeed { Mode: NeedMode.TopUp }:
-                leftover = history.CarryInto(month);
-                monthsBefore = 0;
-                break;
-            default:
-                return plan;
-        }
-        // The money left over covers the cycle's first months of Plan; what remains of it counts against this month.
-        var stillLeft = (leftover - plan * monthsBefore).ClampToZero();
-        return (plan - stillLeft).ClampToZero();
-    }
+        need is BillNeed
+            ? Through(need, history, firstMonth, through, nominatedWeekday)
+            : Run(need, history, firstMonth, through, nominatedWeekday, (month, span, _) =>
+                ScaleMaths.MonthShareInPeriod(need.PlanFigure(Scale.Month), month, span, nominatedWeekday));
 
     private static IReadOnlyList<PeriodPart> Run(Need need, NeedHistory history, YearMonth firstMonth, DateOnly through, DayOfWeek nominatedWeekday,
         Func<YearMonth, DatePeriod, NeedHistory, Money> target)

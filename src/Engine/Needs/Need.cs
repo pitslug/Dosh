@@ -28,8 +28,8 @@ public abstract record Need
     /// fortnightly and monthly needs, the weekly shares (<see cref="ScaleMaths.MonthShareInPeriod"/>) of the month's
     /// figure from each month it touches;
     /// a need by a date, the amount for each of its occurrences in it on or after today and its start date. Funded
-    /// ahead and the Runway use this. It is never the displayed Week or Fortnight figure
-    /// (<see cref="ScaleMaths.StillToAssignInPeriod"/>).
+    /// ahead and the Runway use this. It is never the displayed Week or Fortnight figure, which is what funding the period
+    /// adds (<see cref="PeriodFunding.Through"/>).
     /// </summary>
     public abstract Money DueInPeriod(DatePeriod period, DayOfWeek nominatedWeekday);
 

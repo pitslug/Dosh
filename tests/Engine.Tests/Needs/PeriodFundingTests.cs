@@ -273,11 +273,11 @@ public class PeriodFundingTests
     }
 
     [Fact]
-    public void Weekly_25_top_up_with_12_carried_into_a_five_Friday_month_adds_only_what_is_still_missing_to_Needed_and_to_Plan()
+    public void Weekly_25_top_up_with_12_carried_into_a_five_Friday_month_Needed_takes_off_the_carry_and_Plan_does_not()
     {
-        // January 2027: Needed 125.00 - 12.00 = 113.00, shares of 22.60. Plan 108.33 a month less the 12.00 carried in
-        // is 96.33, shares of 19.27, 19.27, 19.27, 19.26 and 19.26. Nothing allocated in January; today Friday 1 January,
-        // whose week holds January's first Friday.
+        // January 2027: Needed 125.00 - 12.00 = 113.00, shares of 22.60. Plan is 108.33 whatever is carried in, shares of
+        // 21.67, 21.67, 21.67, 21.66 and 21.66. Nothing allocated in January; today Friday 1 January, whose week holds
+        // January's first Friday.
         var history = History(Alloc(Budget(), Dec, 1_200));
         var need = new WeeklyNeed(Cents(2_500));
         var today = D(2027, 1, 1);
@@ -285,7 +285,7 @@ public class PeriodFundingTests
         Assert.Equal(Cents(11_300), need.NeededForMonth(Jan, Friday, history));
 
         AssertFigures(need, history, today, 2_260, 4_520, 11_300);
-        Assert.Equal((1_927L, 3_854L, 9_633L), (
+        Assert.Equal((2_167L, 4_334L, 10_833L), (
             Total(Plan(need, history, today, Scale.Week)),
             Total(Plan(need, history, today, Scale.Fortnight)),
             Total(Plan(need, history, today, Scale.Month))));
@@ -314,33 +314,41 @@ public class PeriodFundingTests
         AssertPlan(new WeeklyNeed(Cents(2_500)), History(Budget().Allocate(Dec, Line, 100)), D(2026, 12, 2), 0, 0, 833);
     }
 
-    [Fact]
-    public void Plan_for_a_need_by_a_date_is_its_Plan_figure_a_month_and_money_carried_into_its_cycle_counts_with_top_up()
+    public static TheoryData<int> BudgetsForDates() => new() { 0, 1, 2, 3 };
+
+    [Theory]
+    [MemberData(nameof(BudgetsForDates))]
+    public void For_a_need_by_a_date_Fund_to_Plan_is_Fund_to_Needed(int budget)
     {
-        var today = D(2026, 12, 2);
-        AssertPlan(Netflix(today), History(Budget()), today, 700, 1_400, 2_800);
-        // 28.00 carried into December, the cycle's first month: nothing is missing.
-        AssertPlan(Netflix(today), History(Budget().Allocate(Nov, Line, 28)), today, 0, 0, 0);
+        foreach (var today in new[] { D(2026, 12, 2), D(2026, 12, 14), D(2026, 12, 28) })
+        foreach (var kind in new[] { 3, 4, 5 })
+        foreach (var scale in new[] { Scale.Week, Scale.Fortnight, Scale.Month, Scale.Year })
+        {
+            var need = Kind(kind, today);
+            var history = History(BudgetNumbered(budget));
+            Assert.Equal(Fund(need, history, today, scale), Plan(need, history, today, scale));
+        }
     }
 
     [Fact]
-    public void Plan_for_a_long_cycle_is_its_monthly_average_and_the_cycles_own_savings_do_not_reduce_it()
+    public void A_need_by_a_date_already_funded_adds_nothing_to_Needed_or_to_Plan()
     {
-        // 780.00 a year by 15 June: Plan 65.00 a month. The cycle runs July to June, so money carried from December
-        // into January is this cycle's own saving, not money left over.
-        var need = new BillNeed(Cents(78_000), new Schedule(new MonthlyOnDay(15, 12, new YearMonth(2027, 6))), D(2027, 6, 15), D(2026, 12, 2));
-        var s = new Scenario().StartingBalance(Scenario.Cash, D(2026, 12, 1), 10_000);
-        AssertPlan(need, History(s), D(2026, 12, 2), 1_625, 3_250, 6_500);
-        var saved = History(s.Allocate(Dec, Line, 65));
-        Assert.Equal(new[] { new PeriodPart(Jan, Cents(6_500)) }, PeriodFunding.PlanThrough(need, saved, Jan, Jan.Last, Friday));
+        var today = D(2026, 12, 14);
+        var history = History(Budget().Allocate(Dec, Line, 28));
+        AssertFigures(Netflix(today), history, today, 0, 0, 0);
+        AssertPlan(Netflix(today), history, today, 0, 0, 0);
     }
 
     [Fact]
-    public void Plan_asks_nothing_for_a_month_in_no_cycle_of_a_need_by_a_date()
+    public void A_cycle_joined_part_way_adds_Neededs_share_to_Needed_and_to_Plan()
     {
+        // 780.00 a year by 15 June, budget begun in December: the cycle began in July, so December asks 111.43, not the
+        // 65.00 average, in shares of 27.86, 27.86, 27.86 and 27.85.
         var today = D(2026, 12, 2);
-        var need = new BillNeed(Cents(2_800), new Schedule(new MonthlyOnDay(15)), D(2027, 3, 15), today);
-        AssertPlan(need, History(Budget()), today, 0, 0, 0);
+        var need = new BillNeed(Cents(78_000), new Schedule(new MonthlyOnDay(15, 12, new YearMonth(2027, 6))), D(2027, 6, 15), today);
+        var history = History(new Scenario().StartingBalance(Scenario.Cash, D(2026, 12, 1), 10_000));
+        AssertFigures(need, history, today, 2_786, 5_572, 11_143);
+        AssertPlan(need, history, today, 2_786, 5_572, 11_143);
     }
 
     [Fact]
@@ -355,11 +363,54 @@ public class PeriodFundingTests
     }
 
     [Fact]
-    public void Plan_in_the_second_month_reads_the_first_months_add_so_unspent_top_up_money_counts()
+    public void Plan_is_never_reduced_by_money_carried_in_so_the_second_month_takes_its_own_Plan_share()
     {
+        // Monthly 80.00, top up, Monday 28 December: December to 80.00 and January's shares of 16.00 through 10 January,
+        // although December's unspent 80.00 will carry in. (Fund to Needed adds nothing to January here.)
         var need = new MonthlyNeed(Cents(8_000));
-        Assert.Equal(new[] { new PeriodPart(Dec, Cents(8_000)), new PeriodPart(Jan, Money.Zero) },
+        Assert.Equal(new[] { new PeriodPart(Dec, Cents(8_000)), new PeriodPart(Jan, Cents(3_200)) },
             Plan(need, History(Budget()), D(2026, 12, 28), Scale.Fortnight));
+        AssertPlan(new WeeklyNeed(Cents(2_500)), History(Budget().Allocate(Nov, Line, 60)), D(2026, 12, 2), 2_709, 5_417, 10_833);
+    }
+
+    /// <summary>
+    /// 25.00 a week, top up, funded to Plan at the start of every month and 25.00 spent every Friday: each month's
+    /// Available at its end, from the first month on.
+    /// </summary>
+    private static long[] FundedToPlanForAYear(YearMonth start)
+    {
+        var need = new WeeklyNeed(Cents(2_500));
+        var s = new Scenario().StartingBalance(Scenario.Cash, start.First, 100_000);
+        var month = start;
+        for (var i = 0; i < 12; i++, month = month.Next)
+        {
+            var history = NeedHistory.From(s.Run(start, month), Line, start);
+            foreach (var part in PeriodFunding.PlanThrough(need, history, month, month.Last, Friday).Where(p => !p.Add.IsZero))
+                Alloc(s, part.Month, part.Add.Cents);
+            for (var day = month.First; day <= month.Last; day = day.AddDays(1))
+                if (day.DayOfWeek == Friday) s.Spend(Scenario.Cash, day, 25, Line);
+        }
+        var result = s.Run(start, month.Previous);
+        return Enumerable.Range(0, 12).Select(i => result.Month(start.AddMonths(i)).Category(Line).Available.Cents).ToArray();
+    }
+
+    [Fact]
+    public void Funded_to_Plan_every_month_a_weekly_need_is_never_short_by_more_than_a_cent_once_the_short_months_come_first()
+    {
+        // Begun November 2026 (two four-Friday months before January's five): each five-Friday month ends a cent short,
+        // because 108.33 x 3 is 324.99, not 325.00.
+        Assert.Equal(new long[] { 833, 1_666, -1, 833, 1_666, -1, 833, 1_666, -1, 833, 1_666, -1 }, FundedToPlanForAYear(Scenario.Nov));
+    }
+
+    [Fact]
+    public void A_budget_begun_on_a_five_Friday_month_is_short_in_that_month_once_and_then_as_any_other()
+    {
+        // Begun January 2027: 108.33 against 125.00, 16.67 short in January only; overspending never carries.
+        var available = FundedToPlanForAYear(Jan);
+        Assert.Equal(-1_667, available[0]);
+        Assert.Equal(new long[] { 833, 1_666, -1, 833, 1_666, -1, 833, 1_666, -1, 833 }, available[1..11]);
+        // December 2027 follows only one four-Friday month (2027 holds 53 Fridays), so it ends 8.34 short.
+        Assert.Equal(-834, available[11]);
     }
 
     [Theory]
