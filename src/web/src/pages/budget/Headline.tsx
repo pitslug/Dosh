@@ -11,7 +11,8 @@ import type { UndoControls } from '../../shell/useUndoControls';
 import { UndoButtons } from '../../ui/UndoButtons';
 import { formatMoney } from '../../money';
 import { useInvalidateMoney } from '../../queries';
-import { budgetPath, budgetSettingsPath, PAY_SECTION_ID } from '../../budgets/paths';
+import { budgetPath } from '../../budgets/paths';
+import { useOpenWindow } from '../../windows/BudgetWindows';
 import { Seg } from '../../ui/Seg';
 import { useToast } from '../../ui/Toast';
 import type { WriteTarget } from '../../budget/target';
@@ -118,7 +119,7 @@ export function Headline({ data, target, month, view, onView, currentMonth, onMo
         <span>{L.nextPay}</span>
         {/* Pay is managed in Budget settings, reached from the budget menu; with none set up, a link goes there. */}
         {pay ? <><b>{formatMoney(pay.amountCents, true)}</b><span className="hide-s">{pay.name}, {dayText(pay.nextDate)}</span></>
-          : <><b>None set</b><Link to={budgetSettingsPath(data.budgetId, PAY_SECTION_ID)}>{L.setUpPay}</Link></>}
+          : <><b>None set</b><SetUpPay /></>}
       </div>
       <div className="controls">
         <MonthNav month={month} current={currentMonth} onMonth={onMonth} />
@@ -129,4 +130,10 @@ export function Headline({ data, target, month, view, onView, currentMonth, onMo
       </div>
     </section>
   );
+}
+
+/** Opens the Income window over the page (owner, 2 December 2026): drawn as the fact's link, with no address of its own. */
+function SetUpPay() {
+  const openWindow = useOpenWindow();
+  return <button type="button" className="linkbtn" aria-haspopup="dialog" onClick={(e) => openWindow({ kind: 'income', back: e.currentTarget })}>{L.setUpPay}</button>;
 }

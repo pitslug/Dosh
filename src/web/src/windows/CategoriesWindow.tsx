@@ -1,0 +1,294 @@
+import { useEffect, useLayoutEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
+import { api, errorText } from '../api';
+import type { Category, CategoryGroup, CategoryItem } from '../api/types';
+import { reorderChanges } from '../budget/reorder';
+import { L } from '../labels';
+import { useCategories, useInvalidatePlan } from '../queries';
+import { useToast } from '../ui/Toast';
+import { MoveToBox } from './MoveToBox';
+import { moveRequest, type Destination } from './moveTo';
+
+/** A refusal shown under the row or box it is about: a group or category id, or an add box's key. */
+interface Refusal { at: string; text: string }
+interface Rename { id: string; draft: string; group: boolean; name: string }
+
+const addKey = { group: 'grp-add', category: (groupId: string) => `add:${groupId}`, item: (categoryId: string) => `additem:${categoryId}` };
+const sel = (w: string, id: string) => `[data-w="${w}"][data-id="${id}"]`;
+const tidy = (s: string) => s.trim().split(/\s+/).filter(Boolean).join(' ');
+
+/**
+ * The Categories window (mockups/assets/windows.js): add, rename, reorder, hide, delete and move groups, categories and
+ * line items. Every change is saved as it is made: a rename on Enter or on leaving its box (Escape puts the old name back),
+ * Hide at once; Delete asks first. A refusal shows the server's words under its row or box, which keeps what was typed;
+ * the client judges nothing first. `budgetId` is the budget on screen (from the server's list), which every change goes
+ * to; each change refreshes everything of that budget that shows categories. `at` is a category to scroll to and mark,
+ * from the budget page's Edit categories.
+ */
+export function CategoriesWindow({ budgetId, at }: { budgetId: string; at: string | null }) {
+  const { data: groups, error: loadError } = useCategories(budgetId);
+  const b = api.forBudget(budgetId);
+  const invalidate = useInvalidatePlan();
+  const toast = useToast();
+  // The window this is drawn in: its controls are found there by their data attributes.
+  const root = { get current() { return document.querySelector<HTMLElement>('.win'); } };
+  const [err, setErr] = useState<Refusal | null>(null);
+  const [renaming, setRenaming] = useState<Rename | null>(null);
+  const renamingRef = useRef<Rename | null>(null);
+  renamingRef.current = renaming;
+  const saving = useRef(false);
+  const [confirm, setConfirm] = useState<string | null>(null);
+  const [addingTo, setAddingTo] = useState<string | null>(null);
+  const [adds, setAdds] = useState<Record<string, string>>({});
+  const [found, setFound] = useState<string | null>(at);
+  const [moving, setMoving] = useState<string | null>(null);
+
+  // Where the focus goes once the next render has drawn it: set by the person's own actions only.
+  const focusNext = useRef<{ q: string; select?: boolean } | null>(null);
+  useLayoutEffect(() => {
+    const want = focusNext.current;
+    if (!want) return;
+    const el = root.current?.querySelector<HTMLElement>(want.q);
+    if (!el) return;
+    focusNext.current = null;
+    el.focus();
+    if (want.select && el instanceof HTMLInputElement) el.select();
+  });
+  const focusLater = (q: string, select = false) => { focusNext.current = { q, select }; };
+
+  // A refusal in view under its row or box, which may sit below the window's fold.
+  const errAt = err?.at ?? null, errText = err?.text ?? null;
+  useEffect(() => {
+    if (errAt) document.getElementById('cw-err')?.scrollIntoView?.({ block: 'nearest' });
+  }, [errAt, errText]);
+
+  // Reached from a row's Edit categories: that row in view, marked and focused, once the categories have arrived.
+  const loaded = groups !== undefined;
+  useEffect(() => {
+    if (!loaded || !at) return;
+    const row = document.getElementById(`cw-row-${at}`);
+    row?.scrollIntoView?.({ block: 'center' });
+    row?.focus();
+  }, [loaded, at]);
+
+  /** Sends one change; true when it was saved. A refusal shows under `where`. Either way the budget's views refresh. */
+  async function run(work: () => Promise<unknown>, done: string, where: string): Promise<boolean> {
+    setErr(null);
+    setFound(null);
+    try {
+      await work();
+      toast(done);
+      return true;
+    } catch (e) {
+      setErr({ at: where, text: errorText(e) });
+      return false;
+    } finally {
+      await invalidate(budgetId);
+    }
+  }
+
+  // ---------- rename ----------
+  function startRename(id: string, name: string, group: boolean) {
+    if (renamingRef.current && renamingRef.current.id !== id) void saveRename();
+    setRenaming({ id, draft: name, group, name });
+    setErr(null);
+    setConfirm(null);
+    focusLater('#cw-rename', true);
+  }
+  /** Saves the open rename: nothing to send when the name is unchanged. Resolves to whether the box can close. */
+  async function saveRename(): Promise<boolean> {
+    const r = renamingRef.current;
+    if (!r || saving.current) return false;
+    const name = tidy(r.draft);
+    if (!name || name === r.name) { setRenaming(null); setErr(null); return true; }
+    saving.current = true;
+    const ok = await run(() => (r.group ? b.updateCategoryGroup(r.id, { name }) : b.updateCategory(r.id, { name })), `Renamed to ${name}`, r.id);
+    saving.current = false;
+    if (ok) setRenaming((cur) => (cur?.id === r.id ? null : cur));
+    return ok;
+  }
+  function renameKeys(e: KeyboardEvent<HTMLInputElement>) {
+    const r = renamingRef.current;
+    if (!r) return;
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      if (e.repeat) return;
+      void saveRename().then((ok) => { if (ok) focusLater(sel('rename', r.id)); });
+    } else if (e.key === 'Escape') {
+      e.preventDefault();
+      setRenaming(null);
+      setErr(null);
+      focusLater(sel('rename', r.id));
+    }
+  }
+  function nameBox(label: string) {
+    const r = renaming as Rename;
+    const bad = err?.at === r.id;
+    return (
+      <span className="mname">
+        <input id="cw-rename" aria-label={label} value={r.draft} autoComplete="off" aria-invalid={bad || undefined} aria-describedby={bad ? 'cw-err' : undefined}
+          onChange={(e) => { const draft = e.target.value; setRenaming((cur) => (cur ? { ...cur, draft } : cur)); if (bad) setErr(null); }}
+          onKeyDown={renameKeys}
+          // Leaving the box saves it, as Enter does; a box already saved or put back has gone.
+          onBlur={() => { if (renamingRef.current?.id === r.id) void saveRename(); }} />
+      </span>
+    );
+  }
+  const errLine = (where: string) => (err?.at === where ? <p className="err" role="alert" id="cw-err">{err.text}</p> : null);
+
+  // ---------- add ----------
+  async function submitAdd(e: FormEvent, key: string, create: (name: string) => Promise<unknown>, done: (name: string) => string, after?: () => void) {
+    e.preventDefault();
+    const name = tidy(adds[key] ?? '');
+    if (!name) return;
+    // The focus stays in the box, saved or refused, as the mock-up has it.
+    focusLater(`[data-cw-add="${key}"]`);
+    if (await run(() => create(name), done(name), key)) {
+      setAdds((a) => ({ ...a, [key]: '' }));
+      after?.();
+    }
+  }
+  function addLine(key: string, label: string, create: (name: string) => Promise<unknown>, done: (name: string) => string, opts: { cancel?: () => void; autoFocus?: boolean; after?: () => void } = {}) {
+    const bad = err?.at === key;
+    return (
+      <form className="addline" onSubmit={(e) => void submitAdd(e, key, create, done, opts.after)}>
+        <input aria-label={label} placeholder={label} data-cw-add={key} value={adds[key] ?? ''} autoComplete="off" autoFocus={opts.autoFocus}
+          aria-invalid={bad || undefined} aria-describedby={bad ? 'cw-err' : undefined}
+          onChange={(e) => { const v = e.target.value; setAdds((a) => ({ ...a, [key]: v })); if (bad) setErr(null); }}
+          onKeyDown={(e) => {
+            // Escape empties the box, or closes a line item's box; with nothing to undo it closes the window.
+            if (e.key !== 'Escape' || !(adds[key] || opts.cancel)) return;
+            e.preventDefault();
+            setAdds((a) => ({ ...a, [key]: '' }));
+            if (bad) setErr(null);
+            opts.cancel?.();
+          }} />
+        <button type="submit" className="btn ghost">Add</button>
+        {opts.cancel && <button type="button" className="btn ghost" onClick={opts.cancel}>Cancel</button>}
+        {errLine(key)}
+      </form>
+    );
+  }
+
+  // ---------- move ----------
+  async function moveTo(item: CategoryItem, d: Destination) {
+    setMoving(null);
+    focusLater(sel('moveto', item.id));
+    const where = d.kind === 'group' ? `${item.name} is now a category in ${d.label}` : `${item.name} is now a line item under ${d.label}`;
+    if (await run(() => b.updateCategory(item.id, moveRequest(d)), where, item.id)) setFound(item.id);
+  }
+
+  // ---------- rows ----------
+  function line(item: CategoryItem | Category, siblings: readonly (CategoryItem | Category)[], index: number, child: boolean) {
+    const payment = item.kind !== 'normal';
+    const reorder = (dir: -1 | 1) => run(async () => {
+      for (const c of reorderChanges(siblings, index, dir)) await b.updateCategory(c.id, { sortOrder: c.sortOrder });
+    }, `${item.name} moved`, item.id);
+    const cls = ['mrow', child && 'child', item.isHidden && 'hidden', found === item.id && 'found'].filter(Boolean).join(' ');
+    return (
+      <li key={item.id} className={cls} id={`cw-row-${item.id}`} tabIndex={-1}>
+        {renaming?.id === item.id ? nameBox(`New name for ${item.name}`) : <span className="mname">{item.name}</span>}
+        {item.isHidden && <small>hidden</small>}
+        {payment && <small>payment category</small>}
+        <span className="acts">
+          {confirm === item.id ? (
+            <>
+              <span role="alert">Delete {item.name}?</span>
+              <button type="button" className="btn sm" onClick={() => {
+                setConfirm(null);
+                focusLater('#win-title');
+                void run(() => b.deleteCategory(item.id), `${item.name} deleted`, item.id).then((ok) => { if (!ok) focusLater(sel('cat-ask', item.id)); });
+              }}>Yes, delete</button>
+              <button type="button" className="btn ghost sm" data-w="cat-keep" data-id={item.id} onClick={() => { setConfirm(null); focusLater(sel('cat-ask', item.id)); }}>Keep</button>
+            </>
+          ) : (
+            <>
+              <button type="button" className="btn ghost sm" aria-label={`Move ${item.name} up`} disabled={index === 0} onClick={() => void reorder(-1)}>↑</button>
+              <button type="button" className="btn ghost sm" aria-label={`Move ${item.name} down`} disabled={index === siblings.length - 1} onClick={() => void reorder(1)}>↓</button>
+              <button type="button" className="btn ghost sm" aria-label={`Rename ${item.name}`} data-w="rename" data-id={item.id} onClick={() => startRename(item.id, item.name, false)}>Rename</button>
+              <button type="button" className="btn ghost sm" aria-label={`${item.isHidden ? 'Show' : 'Hide'} ${item.name}`}
+                onClick={() => void run(() => b.updateCategory(item.id, { isHidden: !item.isHidden }), `${item.name} ${item.isHidden ? 'shown' : 'hidden'}`, item.id)}>
+                {item.isHidden ? 'Show' : 'Hide'}
+              </button>
+              {!child && !payment && (
+                <button type="button" className="btn ghost sm" aria-label={`Add a line item to ${item.name}`} data-w="cat-additem" data-id={item.id}
+                  onClick={() => { setAddingTo(item.id); setErr(null); focusLater(`[data-cw-add="${addKey.item(item.id)}"]`); }}>+ Line item</button>
+              )}
+              <button type="button" className="btn ghost sm" aria-label={`Move ${item.name} to another group or category`} aria-haspopup="dialog"
+                aria-expanded={moving === item.id} data-w="moveto" data-id={item.id}
+                onClick={() => { setErr(null); setMoving(moving === item.id ? null : item.id); }}>Move to…</button>
+              <button type="button" className="btn ghost sm" aria-label={`Delete ${item.name}`} data-w="cat-ask" data-id={item.id}
+                onClick={() => { setConfirm(item.id); setErr(null); focusLater(sel('cat-keep', item.id)); }}>Delete</button>
+            </>
+          )}
+        </span>
+        {errLine(item.id)}
+      </li>
+    );
+  }
+
+  function groupBlock(g: CategoryGroup, gi: number, all: CategoryGroup[]) {
+    const reorder = (dir: -1 | 1) => run(async () => {
+      for (const c of reorderChanges(all, gi, dir)) await b.updateCategoryGroup(c.id, { sortOrder: c.sortOrder });
+    }, `${g.name} moved`, g.id);
+    return (
+      // A group of controls, not a landmark.
+      <div key={g.id} className="mgroup" role="group" aria-label={`${L.group} ${g.name}`} id={`cw-grp-${g.id}`}>
+        <div className="mrow head">
+          {renaming?.id === g.id ? nameBox(`New name for ${g.name}`) : <span className="mname">{g.name}</span>}
+          <span className="acts">
+            <button type="button" className="btn ghost sm" aria-label={`Move group ${g.name} up`} disabled={gi === 0} onClick={() => void reorder(-1)}>↑</button>
+            <button type="button" className="btn ghost sm" aria-label={`Move group ${g.name} down`} disabled={gi === all.length - 1} onClick={() => void reorder(1)}>↓</button>
+            <button type="button" className="btn ghost sm" aria-label={`Rename group ${g.name}`} data-w="rename" data-id={g.id} onClick={() => startRename(g.id, g.name, true)}>Rename</button>
+          </span>
+          {errLine(g.id)}
+        </div>
+        <ul>
+          {g.categories.map((c, ci) => (
+            <li key={c.id} className="mcat">
+              <ul>
+                {line(c, g.categories, ci, false)}
+                {c.items.map((it, ii) => line(it, c.items, ii, true))}
+              </ul>
+              {addingTo === c.id && addLine(addKey.item(c.id), `New line item in ${c.name}`,
+                (name) => b.createCategory({ groupId: g.id, parentId: c.id, name }), (name) => `${name} added to ${c.name}`,
+                {
+                  autoFocus: true,
+                  cancel: () => { setAddingTo(null); setErr(null); focusLater(sel('cat-additem', c.id)); },
+                  after: () => { setAddingTo(null); focusLater(sel('cat-additem', c.id)); },
+                })}
+            </li>
+          ))}
+        </ul>
+        {addLine(addKey.category(g.id), `New category in ${g.name}`, (name) => b.createCategory({ groupId: g.id, name }), (name) => `${name} added`)}
+      </div>
+    );
+  }
+
+  const movingItem = moving && groups ? findItem(groups, moving) : undefined;
+  return (
+    <>
+      <p className="note">
+        The groups and categories money is allocated to. Money goes to a category, or to its line items when it has some. Hidden categories stay in the totals but leave the budget page. Each name is used once, by one category or line item.
+      </p>
+      {loadError && <p className="err" role="alert">{loadError.message}</p>}
+      {!groups && !loadError && <p aria-busy="true">Loading</p>}
+      {groups?.map((g, gi) => groupBlock(g, gi, groups))}
+      {addLine(addKey.group, 'New group, such as Bills or Living', (name) => b.createCategoryGroup({ name }), (name) => `${name} added`)}
+      {movingItem && groups && (
+        <MoveToBox key={movingItem.id} groups={groups} item={movingItem}
+          anchor={() => root.current?.querySelector<HTMLElement>(sel('moveto', movingItem.id)) ?? null}
+          onChoose={(d) => void moveTo(movingItem, d)}
+          onClose={(refocus) => { setMoving(null); if (refocus) root.current?.querySelector<HTMLElement>(sel('moveto', movingItem.id))?.focus(); }} />
+      )}
+    </>
+  );
+}
+
+function findItem(groups: CategoryGroup[], id: string): CategoryItem | undefined {
+  for (const g of groups) for (const c of g.categories) {
+    if (c.id === id) return c;
+    const it = c.items.find((i) => i.id === id);
+    if (it) return it;
+  }
+  return undefined;
+}
