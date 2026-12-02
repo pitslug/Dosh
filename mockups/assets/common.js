@@ -248,7 +248,11 @@ function accountsHtml(activeId) {
       (open ? list.map(a => `<div class="acct${a.id === activeId ? ' on' : ''}"><a href="register.html"${a.attention ? ` aria-describedby="att-a-${a.id}"` : ''}>${a.attention ? attDot(attText(a.attention)) : ''}<span class="nm">${esc(a.name)}</span></a>${a.attention ? attNote(`att-a-${a.id}`, attText(a.attention)) : ''}
         <button class="pen" data-acct-edit="${a.id}" aria-label="Edit ${esc(a.name)}">${PENCIL}</button><b class="${a.balance < 0 ? 'neg' : ''}">${fmt(a.balance)}</b></div>`).join('') : '');
   }).join('');
-  return `<div class="acct-list">${budgetMenuHtml('side')}<h2>Accounts</h2>${groups}<button class="btn ghost addacct" data-acct-add="1">+ Add account</button></div>`;
+  /* All accounts (owner, 2 December 2026): one register across every open account, the first row under the heading, above the
+     groups. No figure: a sum of cash, cards, loans and tracking reads as nothing in particular. The dot is every account's waiting rows. */
+  const waiting = ACCOUNTS.filter(a => !a.closed).reduce((n, a) => n + (a.attention || 0), 0), allOn = activeId === 'all';
+  const all = `<div class="acct all${allOn ? ' on' : ''}"><a href="all-accounts.html"${allOn ? ' aria-current="page"' : ''}${waiting ? ' aria-describedby="att-a-all"' : ''}>${waiting ? attDot(attText(waiting)) : ''}<span class="nm">All accounts</span></a>${waiting ? attNote('att-a-all', attText(waiting)) : ''}</div>`;
+  return `<div class="acct-list">${budgetMenuHtml('side')}<h2>Accounts</h2>${all}${groups}<button class="btn ghost addacct" data-acct-add="1">+ Add account</button></div>`;
 }
 
 /* The add and edit window. form: null, or the account being added or edited. */

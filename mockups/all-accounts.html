@@ -1,0 +1,1083 @@
+<!doctype html>
+<html lang="en-AU">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>All accounts mock-up</title>
+<link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="assets/dosh.css">
+<link rel="stylesheet" href="assets/app-rules.css">
+</head>
+<body class="app">
+<div id="app"></div>
+<script src="assets/common.js"></script>
+<script src="assets/windows.js"></script>
+<script src="assets/txns.js"></script>
+<script>
+/* All accounts (owner, 2 December 2026): the register across every open account, to find and recategorise many transactions at
+   once. It is the account register (register.html) with an Account column after Date, no running total, no Reconcile and no
+   cleared and balance strip: those belong to one account. A filter bar above the list (Category, Payee, Account, From and To with
+   quick picks), a count of what the filters show, and the register's tick boxes, selection bar, row menu, edit row and keys.
+   A reconciled row's category may change without unlocking it (owner, 2 December 2026); everything else on it stays locked.
+
+   Mock-up flags (query string): ?category=household (a category by name, or none, attention), ?account=card, ?payee=...,
+   ?range=month|lastmonth|year, ?pick=swim|all (tick rows), ?bulkcat (open the selection bar's category list), ?edit=rec (a reconciled
+   row open on its category), ?add (the add row, its Account list open), ?del (the delete question), ?menu (the row menu),
+   ?fopen=category|account|payee|from (a filter's list or calendar open). */
+const PADLOCK = '<svg viewBox="0 0 12 12" width="11" height="11" aria-hidden="true"><rect x="2.5" y="5.5" width="7" height="5" rx="1" fill="currentColor"/><path d="M4 5.5V4a2 2 0 0 1 4 0v1.5" fill="none" stroke="currentColor" stroke-width="1.4"/></svg>';
+const STATE_NAME = { u: 'Entered, not at the bank yet', c: 'Cleared by the bank', r: 'Reconciled' };
+const approvalHint = t => t.cat ? 'From the bank. Tick to approve.' : 'From the bank. Choose a category, then tick to approve.';
+const numDate = d => d.split('-').reverse().join('/');
+const titled = text => (text ? ` title="${esc(text)}"` : '');
+const TODAY_ISO = '2026-12-10';
+const DATE_HELP = 'Enter the date as dd/mm/yyyy, for example 28/11/2026.';
+const isoOf = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+const dmy = d => numDate(isoOf(d));
+function parseDate(text) {
+  const m = String(text).trim().match(/^(\d{1,2})([/.-])(\d{1,2})(?:\2(\d{4}))?$/); if (!m) return null;
+  const y = m[4] ? +m[4] : TODAY.getFullYear(), d = new Date(y, +m[3] - 1, +m[1]);
+  return d.getDate() === +m[1] && d.getMonth() === +m[3] - 1 && y >= 1900 && y <= 2999 ? d : null;
+}
+const steps = text => !String(text).trim() || (!!parseDate(text) && /\d{4}/.test(text));
+const sameDay = (a, b) => !!a && !!b && isoOf(a) === isoOf(b);
+const shiftMonth = (d, n) => { const last = new Date(d.getFullYear(), d.getMonth() + n + 1, 0).getDate(); return new Date(d.getFullYear(), d.getMonth() + n, Math.min(d.getDate(), last)); };
+const lc = s => s.trim().toLowerCase();
+
+/* ---------- Categories, as the register has them ----------
+   This page adds one category of its own, Living: Kids sport, for the owner's example: swimming lessons that went to Household. */
+GROUPS.find(g => g.id === 'living').items.push({ id: 'kidsport', name: 'Kids sport', kind: 'monthly', perMonth: 12000, need: 12000, allocated: 12000, spent: 0, available: 12000, cover: 4 });
+const UNALLOC = 'Unallocated';
+const CAT_ROWS = GROUPS.flatMap(g => g.items.flatMap(it => it.children
+  ? it.children.map(c => ({ name: c.name, group: g.name, parent: it.name, avail: c.available }))
+  : [{ name: it.name, group: g.name, avail: it.available, system: it.kind === 'system' }]))
+  .concat([{ name: 'Daycare', group: 'Bills', avail: 0, hidden: true }]);
+const catRow = name => CAT_ROWS.find(c => c.name === name);
+const fullCat = name => { const c = catRow(name); return !c || c.system ? name : `${c.group}: ${c.parent ? c.parent + ': ' : ''}${name}`; };
+const boxCat = name => fullCat(name) + (catRow(name)?.hidden ? ' (hidden)' : '');
+const availOf = name => name === UNALLOC ? state.unallocated : catRow(name)?.avail;
+const catNamed = (label, own) => { if (lc(label) === lc(UNALLOC)) return UNALLOC;
+  const c = CAT_ROWS.find(c => (!c.hidden || c.name === own) && lc(boxCat(c.name)) === lc(label)); return c ? c.name : null; };
+const CAT_NAMES = [UNALLOC].concat(CAT_ROWS.filter(c => !c.hidden).map(c => c.name));
+const CATS = CAT_NAMES.map(fullCat), LEAF_CATS = CATS.slice(1);
+
+/* ---------- Accounts and the invented transactions ----------
+   Every open account: cash, cards, the loan and the tracking accounts. Everyday's rows are the register's own (txns.js); the
+   rest are generated here from fixed patterns, so every figure on the page is added up from rows that exist. A transfer is two
+   rows, one in each account, as each account's register shows it. */
+const ACCT = id => ACCOUNTS.find(a => a.id === id);
+const OPEN = ACCOUNTS.filter(a => !a.closed);
+const isPayment = a => a.group === 'credit' || a.group === 'loan';
+const PAYCAT = { card: 'Credit card payment', mortgage: 'Home loan repayment' };
+/* Reconciled up to: rows on or before it carry the padlock. */
+const REC_TO = { everyday: '2026-11-30', bills: '2026-11-30', offset: '2026-11-30', card: '2026-11-25', mortgage: '2026-11-30' };
+const stateOn = (acct, d) => d <= (REC_TO[acct] || '') ? 'r' : d >= '2026-12-08' ? 'u' : 'c';
+/* Which pairs may transfer (as the engine allows): a card only with cash or another card; otherwise one side is cash. */
+const pairOk = (x, y) => x.group === 'credit' || y.group === 'credit' ? ['cash', 'credit'].includes(x.group) && ['cash', 'credit'].includes(y.group) : x.group === 'cash' || y.group === 'cash';
+const pairEffect = (x, y) => (x.group === 'cash' && (y.group === 'loan' || y.group === 'tracking')) || (y.group === 'cash' && (x.group === 'loan' || x.group === 'tracking'));
+const pairShape = (x, y) => pairEffect(x, y) ? 'transfer-cat' : (x.group === 'credit') !== (y.group === 'credit') ? 'card-payment' : 'transfer';
+const payCatOf = (x, y) => PAYCAT[x.id] || PAYCAT[y.id] || null;
+const pairLabel = (own, other) => (isPayment(own) || isPayment(other) ? 'Payment: ' : 'Transfer: ') + other.name;
+/* A leg's words, seen from its own account: money into a card or loan is a payment; money out of one is a transfer. */
+const legWords = (own, other, amt) => amt < 0 ? (isPayment(other) ? 'Payment to ' : 'Transfer to ') + other.name
+  : (isPayment(own) && other.group === 'cash' ? 'Payment from ' : 'Transfer from ') + other.name;
+/* A transfer's category sits on its cash leg only. */
+const legCat = (own, other, cat) => own.group === 'cash' && other.group !== 'cash' ? cat : 'Transfer';
+let seq = 0;
+const ROWS = [];
+function put(acct, d, payee, cat, amt, more = {}) { const t = { id: ++seq, acct, d, payee, cat, amt, state: stateOn(acct, d), ...more }; ROWS.push(t); return t; }
+function move(from, to, d, cents, cat, more = {}) {
+  const a = ACCT(from), b = ACCT(to);
+  const x = put(from, d, legWords(a, b, -cents), legCat(a, b, cat), -cents, { transfer: true, ...more });
+  const y = put(to, d, legWords(b, a, cents), legCat(b, a, cat), cents, { transfer: true, ...(more.state ? { state: more.state } : {}) });
+  x.pair = y.id; y.pair = x.id; return x;
+}
+const vary = (base, k, spread) => base + ((k * 7919) % spread);
+const every = (start, end, days, fn) => { for (let d = iso(start), k = 0; isoOf(d) <= end; d = addDays(d, days), k++) fn(isoOf(d), k); };
+const monthly = (dates, fn) => dates.forEach(fn);
+(function invent() {
+  /* Everyday, before the register's own rows */
+  every('2026-07-04', '2026-11-07', 7, (d, k) => put('everyday', d, 'Harvest Lane Grocer', 'Groceries', -vary(14000, k + 3, 4500)));
+  every('2026-07-09', '2026-11-26', 14, (d, k) => put('everyday', d, 'Coastline Fuel', 'Fuel', -vary(7800, k + 5, 2100)));
+  every('2026-07-02', '2026-11-19', 14, d => put('everyday', d, 'Pay, Jordan', UNALLOC, 245000));
+  monthly(['2026-07-29', '2026-09-02', '2026-09-30', '2026-11-04'], d => put('everyday', d, 'Pay, Alex', UNALLOC, 790000));
+  monthly(['2026-07-15', '2026-08-15', '2026-09-15', '2026-10-15', '2026-11-15'], (d, k) => move('everyday', 'card', d, vary(98000, k + 2, 30000), PAYCAT.card));
+  monthly(['2026-07-21', '2026-08-21', '2026-09-21', '2026-10-21', '2026-11-21'], d => move('everyday', 'mortgage', d, 320000, PAYCAT.mortgage));
+  monthly(['2026-07-30', '2026-08-30', '2026-09-30', '2026-10-30'], d => move('everyday', 'bills', d, 60000, 'Transfer'));
+  move('everyday', 'offset', '2026-07-31', 150000, 'Transfer');
+  /* Everyday: the register's own rows. Its transfers get their other side. */
+  TXNS.forEach(t => {
+    if (!t.transfer) return put('everyday', t.d, t.payee, t.cat, t.amt, { state: t.state, ...(t.fresh ? { fresh: true } : {}), ...(t.memo ? { memo: t.memo } : {}), ...(t.splits ? { splits: t.splits.map(s => [...s]) } : {}) });
+    move('everyday', accountByName(t.payee.replace(/^Transfer to /, '')).id, t.d, -t.amt, 'Transfer', { state: t.state });
+  });
+  /* Credit card */
+  every('2026-07-03', '2026-12-04', 7, (d, k) => put('card', d, k % 4 === 2 ? 'Pier Fish and Chips' : 'Saltbush Kitchen', 'Eating out', -vary(4200, k + 1, 5200)));
+  monthly(['2026-07-14', '2026-08-14', '2026-09-14', '2026-10-14', '2026-11-14'], d => put('card', d, 'Reelhouse Streaming', 'Streaming', -2299));
+  every('2026-08-01', '2026-12-05', 14, (d, k) => put('card', d, 'Bayside Aquatic Centre', 'Household', -2450, { memo: d < '2026-10-01' ? 'Swimming lessons, term 3' : 'Swimming lessons, term 4' }));
+  monthly(['2026-07-11', '2026-08-08', '2026-09-12', '2026-10-10', '2026-11-07'], (d, k) => put('card', d, 'Coastal Variety Store', 'Household', -vary(1800, k + 4, 2600)));
+  put('card', '2026-12-09', 'Sunny Days Pharmacy', '', -3890, { fresh: true });
+  /* Bills account */
+  monthly(['2026-07-18', '2026-08-18', '2026-09-18', '2026-10-18', '2026-11-18'], d => put('bills', d, 'Netwave', 'Internet', -8900));
+  monthly(['2026-07-28', '2026-08-28', '2026-09-28', '2026-10-28', '2026-11-28'], d => put('bills', d, 'Harbour Mutual', 'Home and car insurance', -18600));
+  monthly(['2026-08-19', '2026-11-19'], d => put('bills', d, 'Brightline Energy', 'Electricity', -42000));
+  put('bills', '2026-08-15', 'Shire Council', 'Council rates', -57000);
+  /* Home loan: its own rows (interest) take no category. */
+  monthly(['2026-08-01', '2026-09-01', '2026-10-01', '2026-11-01', '2026-12-01'], (d, k) => put('mortgage', d, 'Interest', '', -vary(188000, k + 1, 3000)));
+  /* Tracking: valuations, never part of the budget. */
+  put('super-a', '2026-09-30', 'Quarterly statement', '', 126400);
+  put('super-j', '2026-09-30', 'Quarterly statement', '', 94150);
+})();
+function accountByName(n) { return ACCOUNTS.find(a => a.name === n); }
+const byId = id => ROWS.find(t => t.id === id);
+const pairOf = t => t && t.transfer ? byId(t.pair) : null;
+/* A loan's own rows and anything on a tracking account take no category (TransactionRules.TakesNoCategory). */
+const takesNoCat = t => ACCT(t.acct).group === 'tracking' || (ACCT(t.acct).group === 'loan' && !t.transfer);
+const needsCat = t => !t.cat && !takesNoCat(t);
+const todo = t => t.fresh || needsCat(t);
+function suggestions(payee) {
+  const n = new Map(), last = new Map();
+  ROWS.forEach(t => { if (t.transfer || t.payee !== payee) return;
+    (t.splits ? t.splits.map(s => s[0]) : t.cat ? [t.cat] : []).forEach(c => { n.set(c, (n.get(c) || 0) + 1); if (!last.has(c) || t.d > last.get(c)) last.set(c, t.d); }); });
+  return [...n.keys()].filter(c => c === UNALLOC || (catRow(c) && !catRow(c).hidden))
+    .sort((a, b) => n.get(b) - n.get(a) || last.get(b).localeCompare(last.get(a)) || a.localeCompare(b));
+}
+const allPayees = () => [...new Set(ROWS.filter(t => !t.transfer && !takesNoCat(t)).map(t => t.payee))].sort((a, b) => a.localeCompare(b));
+
+/* ---------- Filters ----------
+   One bar above the list. Each filter is a box like the register's (its own list, or the calendar for dates); an active one is
+   tinted and has its own clear button, and Clear filters clears them all. They narrow together. NONE and ATTN are the Category
+   filter's two extra answers. The address does not carry them (owner, 2 December 2026). */
+const NONE = '\u0000none', ATTN = '\u0000attention';
+const F = { cat: null, payee: null, acct: null, from: '', to: '' };
+const filterOn = () => !!(F.cat || F.payee || F.acct || F.from || F.to);
+const fcatLabel = v => v === NONE ? 'No category' : v === ATTN ? 'Needs attention' : v ? boxCat(v) : '';
+const PICKS = [['month', 'This month', '2026-12-01', '2026-12-31'], ['lastmonth', 'Last month', '2026-11-01', '2026-11-30'], ['year', 'This year', '2026-01-01', '2026-12-31'], ['all', 'All', '', '']];
+const pickOn = () => (PICKS.find(p => p[2] === F.from && p[3] === F.to) || [null])[0];
+function shows(t) {
+  if (F.acct && t.acct !== F.acct) return false;
+  if (F.payee && t.payee !== F.payee) return false;
+  if (F.from && t.d < F.from) return false;
+  if (F.to && t.d > F.to) return false;
+  if (F.cat === NONE && !needsCat(t)) return false;
+  if (F.cat === ATTN && !todo(t)) return false;
+  if (F.cat && F.cat !== NONE && F.cat !== ATTN && t.cat !== F.cat && !(t.splits || []).some(s => s[0] === F.cat)) return false;
+  if (query && !`${t.payee} ${fullCat(t.cat)} ${ACCT(t.acct).name} ${t.memo || ''}`.toLowerCase().includes(query.toLowerCase())) return false;
+  return true;
+}
+/* Newest first; on one day, the latest entered first. */
+const list = () => ROWS.filter(shows).sort((a, b) => b.d.localeCompare(a.d) || b.id - a.id);
+/* What the filters show, added up. With a category filter a split counts only its lines in that category. */
+function tally(ts) {
+  let out = 0, inn = 0;
+  for (const t of ts) for (const a of (F.cat && t.splits && F.cat !== NONE && F.cat !== ATTN ? t.splits.filter(s => s[0] === F.cat).map(s => s[1]) : [t.amt])) a < 0 ? (out -= a) : (inn += a);
+  return { out, inn };
+}
+/* The list draws PAGE rows, and more as it is scrolled (the server pages it). Counts, totals and Select all are over everything the filters show. */
+const PAGE = 60;
+let drawn = PAGE;
+const refilter = () => { drawn = PAGE; picked.clear(); };
+
+/* ---------- Undo ---------- */
+const undoStack = [], redoStack = [], KEEP = 5;
+const snap = () => JSON.stringify(ROWS);
+const money = c => fmt(Math.abs(c));
+const about = t => `${t.payee || 'a transaction'}, ${money(t.amt)}`;
+function remember(label) { undoStack.push({ label, st: snap() }); if (undoStack.length > KEEP) undoStack.shift(); redoStack.length = 0; }
+function restore(from, to, word) {
+  if (!from.length) return toast('Nothing to ' + word.toLowerCase());
+  const step = from.pop(); to.push({ label: step.label, st: snap() });
+  ROWS.length = 0; ROWS.push(...JSON.parse(step.st)); picked.clear(); toast((word === 'Undo' ? 'Undone: ' : 'Redone: ') + step.label);
+}
+const stepTitle = (word, stack, keys) => entry ? 'Save or cancel the row first' : stack.length ? `${word} ${esc(stack[stack.length - 1].label)} (${keys})` : `Nothing to ${word.toLowerCase()}`;
+
+let cur = null, query = '', entry = null, lastPick = null;
+const picked = new Set();   /* transaction objects, any state, drawn or not */
+
+/* ---------- The add and edit row ----------
+   As the register's, with an Account box after Date. On a new row it is where the focus starts, its list open, unless the
+   Account filter names one, which it starts with. A stored row keeps its account (its Account cell is words).
+   A reconciled row opens with only its Category box (rec: true); the rest of the row is words and stays locked. */
+const BOX_AT = [null, '#nd', '#np', '#np', '#nc', '[data-e="memo"]', '#na', '[data-e="inn"]', '#np'];
+const LINE_BOX_AT = [null, null, null, null, 'cat', 'memo', 'out', 'inn', null];
+function targetsFrom(id) { const own = ACCT(id); return own ? OPEN.filter(a => a.id !== id && pairOk(own, a)) : []; }
+function payeeOptions(e) {
+  const own = ACCT(e.acct), transfers = own ? targetsFrom(e.acct).map(a => ({ label: pairLabel(own, a), to: a })) : [], taken = new Set(transfers.map(o => lc(o.label)));
+  return transfers.concat(allPayees().map(n => ({ label: taken.has(lc(n)) ? n + ' (payee)' : n, name: n })));
+}
+const findPayee = (e, s) => payeeOptions(e).find(o => lc(o.label) === lc(s));
+const transferOf = e => (findPayee(e, e.payee) || {}).to || null;
+const isSplitText = s => lc(s) === 'split';
+const shapeOf = e => { const to = transferOf(e); return to ? pairShape(ACCT(e.acct), to) : isSplitText(e.cat) ? 'split' : 'plain'; };
+/* A loan payment's category until the person chooses one: the loan's, or Unallocated for money into cash from the loan (a redraw). */
+const loanDefault = e => { const to = transferOf(e), own = ACCT(e.acct); if (!to || (to.group !== 'loan' && own.group !== 'loan')) return null;
+  const redraw = own.group === 'cash' ? e.inn.trim() && !e.out.trim() : e.out.trim() && !e.inn.trim(); return redraw ? UNALLOC : payCatOf(own, to); };
+const blankLine = (cat = '') => ({ cat, memo: '', out: '', inn: '' });
+const lineBlank = l => !l.cat.trim() && !l.memo.trim() && !l.out.trim() && !l.inn.trim();
+const entryText = c => (c ? (Math.abs(c) / 100).toFixed(2) : '');
+const moneyCell = (text, cls = 'num') => `<td class="${cls}"${text ? ` title="${esc(text)}"` : ''}>${text}</td>`;
+const serverMoney = c => (c < 0 ? '-' : '') + fmt(Math.abs(c));
+let focusAfter = null, selectAfter = false, quiet = false;
+const focusKey = el => el.id ? '#' + el.id : el.dataset.l !== undefined ? `[data-l="${el.dataset.l}"][data-f="${el.dataset.f}"]` : el.dataset.e ? `[data-e="${el.dataset.e}"]` : null;
+function amt(out, inn) {
+  const o = out.trim() ? applyEntry(out, 0) : 0, i = inn.trim() ? applyEntry(inn, 0) : 0;
+  return o === null || i === null || (out.trim() && inn.trim()) ? null : i - o;
+}
+function newEntry() { const a = F.acct ? ACCT(F.acct) : null;
+  return { at: null, acct: a ? a.id : '', acctText: a ? a.name : '', date: numDate(TODAY_ISO), payee: '', cat: '', memo: '', out: '', inn: '', lines: [], lastCat: '', problem: '', autoCat: null, sugCat: null, chosen: false, own: null, rec: false }; }
+function editEntry(t) {
+  const own = ACCT(t.acct), other = t.transfer ? ACCT(pairOf(t).acct) : null, shape = other ? pairShape(own, other) : null;
+  const cashLeg = other && own.group !== 'cash' ? pairOf(t) : t;
+  const cat = !other ? boxCat(t.cat) : shape === 'transfer-cat' ? boxCat(cashLeg.cat) : '';
+  return {
+    at: t.id, acct: t.acct, acctText: own.name, date: numDate(t.d), payee: other ? pairLabel(own, other) : t.payee, cat, memo: t.memo || '',
+    out: t.amt < 0 ? entryText(t.amt) : '', inn: t.amt > 0 ? entryText(t.amt) : '',
+    lines: (t.splits || []).map(s => ({ cat: boxCat(s[0]), memo: s[2] || '', out: s[1] < 0 ? entryText(s[1]) : '', inn: s[1] > 0 ? entryText(s[1]) : '' })),
+    lastCat: LEAF_CATS.includes(cat) ? cat : '', problem: '', autoCat: null, sugCat: null, chosen: !!cat, own: catRow(t.cat)?.hidden ? t.cat : null, rec: t.state === 'r',
+  };
+}
+function stillText(e) {
+  const total = amt(e.out, e.inn), used = e.lines.filter(l => !lineBlank(l)).map(l => amt(l.out, l.inn));
+  if (total === null || used.includes(null)) return 'Check the amounts';
+  const assigned = used.reduce((s, c) => s + c, 0);
+  const left = total === 0 ? -Math.abs(assigned) : total < 0 ? assigned - total : total - assigned;
+  return left > 0 ? 'Left to split ' + fmt(left) : left === 0 ? 'All split' : fmt(-left) + ' over the total';
+}
+const LIST = 'role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="pop"';
+const inp = (attrs, v, ph, label) => `<input type="text" ${attrs} value="${esc(v)}" placeholder="${ph}" aria-label="${label}" autocomplete="off">`;
+const words = (html, text) => `<span class="words"${titled(text)}>${html}</span>`;
+function entryHtml(e) {
+  if (e.rec) return recEntryHtml(e);
+  const shape = shapeOf(e), split = shape === 'split', to = transferOf(e);
+  const acts = `<span class="acts"><button class="btn" data-go="save">Save</button><button class="btn ghost" data-go="cancel">Cancel</button></span>`;
+  const problem = e.problem ? `<tr class="editing problem cur"><td></td><td colspan="8"><span class="neg" role="alert" id="entry-problem">${esc(e.problem)}</span></td></tr>` : '';
+  const acctCell = e.at ? words(esc(e.acctText), e.acctText) : inp(`id="nac" data-e="acctText" ${LIST}`, e.acctText, 'Account', 'Account');
+  let h = `<tr class="editing cur"><td></td><td>${inp('id="nd" data-e="date" role="combobox" aria-haspopup="dialog" aria-expanded="false" aria-controls="pop"', e.date, 'dd/mm/yyyy', 'Date')}</td>
+    <td>${acctCell}</td>
+    <td>${inp(`id="np" data-e="payee" ${LIST}`, e.payee, 'Payee or transfer', 'Payee')}</td>
+    <td>${shape === 'transfer' ? words('<small>No category on a transfer</small>', 'No category on a transfer') : shape === 'card-payment' ? words(esc(payCatOf(ACCT(e.acct), to)), payCatOf(ACCT(e.acct), to))
+      : inp(`id="nc" data-e="cat" ${LIST}`, e.cat, 'Category', 'Category')}</td>
+    <td class="hide-s">${inp('class="ring" data-e="memo"', e.memo, 'Note', 'Note')}</td>
+    <td>${inp('class="ring" id="na" data-e="out" inputmode="decimal"', e.out, '0.00', 'Amount out')}</td>
+    <td>${inp('class="ring" data-e="inn" inputmode="decimal"', e.inn, '0.00', 'Amount in')}</td>
+    <td>${split ? '' : acts}</td></tr>`;
+  if (!split) return h + problem;
+  h += e.lines.map((l, k) => `<tr class="editing split cur"><td></td><td></td><td></td><td></td>
+    <td>${inp(`data-l="${k}" data-f="cat" ${LIST}${e.problemLine === k ? ' aria-invalid="true" aria-describedby="entry-problem"' : ''}`, l.cat, 'Category', `Category, line ${k + 1}`)}</td>
+    <td class="hide-s">${inp(`class="ring" data-l="${k}" data-f="memo"`, l.memo, 'Note', `Note, line ${k + 1}`)}</td>
+    <td>${inp(`class="ring" data-l="${k}" data-f="out" inputmode="decimal"`, l.out, '0.00', `Amount out, line ${k + 1}`)}</td>
+    <td>${inp(`class="ring" data-l="${k}" data-f="inn" inputmode="decimal"`, l.inn, '0.00', `Amount in, line ${k + 1}`)}</td>
+    <td><button class="btn ghost" data-remove="${k}" aria-label="Remove line ${k + 1}">Remove</button></td></tr>`).join('');
+  return h + `<tr class="editing split cur"><td></td><td></td><td></td><td></td><td><button class="btn ghost" data-go="addline">Add line</button></td>
+    <td class="hide-s"></td><td colspan="2" class="still"><small id="still">${stillText(e)}</small></td><td>${acts}</td></tr>` + problem;
+}
+/* A reconciled row: only Category (or a split's line categories) can be typed in. The padlock line beneath says why. */
+function recEntryHtml(e) {
+  const t = byId(e.at), acts = `<span class="acts"><button class="btn" data-go="save">Save</button><button class="btn ghost" data-go="cancel">Cancel</button></span>`;
+  const w = text => words(esc(text), text), outT = t.amt < 0 ? fmt(-t.amt) : '', inT = t.amt > 0 ? fmt(t.amt) : '';
+  const split = !!t.splits;
+  let h = `<tr class="editing cur locked"><td></td><td>${w(numDate(t.d))}</td><td>${w(e.acctText)}</td><td>${w(t.payee)}</td>
+    <td>${split ? w('Split') : inp(`id="nc" data-e="cat" ${LIST}`, e.cat, 'Category', 'Category')}</td><td class="hide-s">${w(t.memo || '')}</td>
+    <td class="num">${w(outT)}</td><td class="num">${w(inT)}</td><td>${split ? '' : acts}</td></tr>`;
+  if (split) h += e.lines.map((l, k) => `<tr class="editing split cur locked"><td></td><td></td><td></td><td></td>
+    <td>${inp(`data-l="${k}" data-f="cat" ${LIST}`, l.cat, 'Category', `Category, line ${k + 1}`)}</td><td class="hide-s">${w(l.memo)}</td>
+    <td class="num">${w(l.out ? fmt(applyEntry(l.out, 0)) : '')}</td><td class="num">${w(l.inn ? fmt(applyEntry(l.inn, 0)) : '')}</td><td>${k === e.lines.length - 1 ? acts : ''}</td></tr>`).join('');
+  const say = e.problem ? `<span class="neg" role="alert" id="entry-problem">${esc(e.problem)}</span>` : `<small class="lockline">${PADLOCK} Reconciled: only the category can change. Unlock it to change the rest.</small>`;
+  return h + `<tr class="editing problem cur"><td></td><td colspan="8">${say}</td></tr>`;
+}
+function saveRec() {
+  const e = entry, t = byId(e.at); e.problem = '';
+  if (t.splits) {
+    const names = e.lines.map(l => catNamed(l.cat));
+    const bad = names.findIndex(n => !n || n === UNALLOC); if (bad >= 0) return (e.problem = `Line ${bad + 1}: Choose a category from the list.`);
+    remember('changed the categories of ' + about(t)); t.splits.forEach((s, k) => { s[0] = names[k]; });
+  } else {
+    const name = catNamed(e.cat, e.own); if (!name) return (e.problem = 'Choose a category from the list.');
+    remember('changed the category of ' + about(t)); t.cat = name;
+  }
+  entry = null; toast('Category changed. The row stays reconciled.');
+}
+function saveEntry() {
+  const e = entry; if (e.rec) return saveRec();
+  const own = ACCT(e.acct), to = transferOf(e), shape = shapeOf(e), split = shape === 'split', transfer = !!to, wantsCat = shape !== 'transfer' && shape !== 'card-payment';
+  e.problem = ''; e.problemLine = null;
+  if (!own) return (e.problem = 'Choose an account from the list.');
+  const day = parseDate(e.date);
+  if (!day) return (e.problem = DATE_HELP);
+  if (!e.out.trim() && !e.inn.trim()) return (e.problem = 'Enter an amount out or in.');
+  const total = amt(e.out, e.inn);
+  if (total === null) return (e.problem = 'Could not read that amount.');
+  const was = e.at ? byId(e.at) : null;
+  if (!was && !transfer && !e.payee.trim()) return (e.problem = 'Enter a payee.');
+  if (!transfer && (/^(payment|transfer):/i.test(e.payee.trim()) || (was && was.transfer))) return (e.problem = 'Choose a payment or transfer from the list.');
+  if (wantsCat && !takesNoCat({ acct: own.id, transfer }) && !e.cat.trim()) return (e.problem = transfer ? `Choose a category for this ${to.group === 'loan' || own.group === 'loan' ? 'repayment' : 'transfer'}.`
+    : 'Choose a category. Use Unallocated for income. For a transfer, choose the account in Payee.');
+  if (transfer && wantsCat && isSplitText(e.cat)) return (e.problem = 'A transfer cannot be split.');
+  const catName = wantsCat && !split && e.cat.trim() ? catNamed(e.cat, e.own) : null;
+  if (wantsCat && !split && e.cat.trim() && !catName) return (e.problem = 'Choose a category from the list.');
+  const lines = [];
+  if (split) {
+    for (const [k, l] of e.lines.entries()) {
+      if (lineBlank(l)) continue;
+      const a = amt(l.out, l.inn);
+      if (a === null) return (e.problem = `Line ${k + 1}: Could not read that amount.`);
+      const ln = catNamed(l.cat);
+      if (!ln || ln === UNALLOC) { e.problemLine = k; return (e.problem = `Line ${k + 1}: Choose a category from the list.`); }
+      lines.push([ln, a, l.memo.trim()]);
+    }
+    if (!lines.length) return (e.problem = 'A split needs at least one line.');
+    const sum = lines.reduce((s, l) => s + l[1], 0);
+    if (sum !== total) return (e.problem = `The split lines add up to ${serverMoney(sum)} but the transaction is ${serverMoney(total)}.`);
+  }
+  const approving = !!(was && was.fresh), st = approving ? 'c' : was ? was.state : 'u';
+  remember((was ? 'changed ' : 'added ') + (transfer ? legWords(own, to, total) : e.payee.trim()) + ', ' + money(total));
+  /* Saving replaces the row (and a transfer's other side) in place, keeping their ids. */
+  const oldPair = pairOf(was);
+  if (was) ROWS.splice(ROWS.indexOf(was), 1);
+  if (oldPair) ROWS.splice(ROWS.indexOf(oldPair), 1);
+  const base = { d: isoOf(day), memo: e.memo.trim() };
+  if (transfer) {
+    const cat = shape === 'card-payment' ? payCatOf(own, to) : shape === 'transfer' ? 'Transfer' : catName;
+    const x = { ...base, id: was ? was.id : ++seq, acct: own.id, payee: legWords(own, to, total), cat: legCat(own, to, cat), amt: total, state: st, transfer: true };
+    const y = { d: base.d, memo: '', id: oldPair ? oldPair.id : ++seq, acct: to.id, payee: legWords(to, own, -total), cat: legCat(to, own, cat), amt: -total, state: oldPair && oldPair.acct === to.id ? oldPair.state : 'u', transfer: true };
+    x.pair = y.id; y.pair = x.id; ROWS.push(x, y); cur = x.id;
+  } else {
+    const known = findPayee(e, e.payee);
+    const t = { ...base, id: was ? was.id : ++seq, acct: own.id, payee: known ? known.name : e.payee.trim(), cat: split ? 'Split' : catName || '', amt: total, state: st };
+    if (split) t.splits = lines;
+    ROWS.push(t); cur = t.id;
+  }
+  entry = null; toast(approving ? 'Saved and approved' : 'Saved');
+}
+function openEdit(id, box) {
+  const t = byId(id); if (!t) return;
+  if (t.state === 'r') {
+    /* A reconciled row opens on its category only; a card payment's category belongs to the card. */
+    if (t.transfer && pairShape(ACCT(t.acct), ACCT(pairOf(t).acct)) !== 'transfer-cat') return toast('Reconciled. Unlock it first to change it.');
+    if (box && box !== '#nc' && !box.includes('"cat"')) return toast('Reconciled. Only its category can change without unlocking it.');
+    entry = editEntry(t); cur = id; focusAfter = t.splits ? '[data-l="0"][data-f="cat"]' : '#nc'; selectAfter = true; return;
+  }
+  entry = editEntry(t); cur = id; focusAfter = box || '#np'; selectAfter = true;
+}
+function duplicate(id) { const t = byId(id); if (entry || !t) return; entry = { ...editEntry(t), at: null, rec: false, date: numDate(TODAY_ISO) }; focusAfter = '#nd'; selectAfter = true; }
+
+/* ---------- Columns: the register's handles, and one more for Account ---------- */
+const COLS = [['date', 'Date', 96], ['account', 'Account', 80], ['payee', 'Payee', 80], ['category', 'Category', 80], ['out', 'Out', 80], ['in', 'In', 80]];
+const COL_MAX = 640, COL_USUAL = { date: 100, account: 116, out: 104, in: 104 };
+const colW = (() => { try { const s = JSON.parse(localStorage.getItem('mock-register-columns') || '{}') || {};
+  return Object.fromEntries(COLS.filter(([id, , min]) => typeof s[id] === 'number' && s[id] >= min && s[id] <= COL_MAX).map(([id]) => [id, Math.round(s[id])])); } catch { return {}; } })();
+const saveCols = () => { try { localStorage.setItem('mock-register-columns', JSON.stringify({ ...JSON.parse(localStorage.getItem('mock-register-columns') || '{}'), ...colW })); } catch { /* private mode */ } };
+function colStyle() {
+  if (!Object.keys(colW).length) return '';
+  let fixed = 40 + 132 + 80;
+  for (const [id] of COLS) if (!(id === 'payee' && colW.payee === undefined)) fixed += colW[id] ?? COL_USUAL[id] ?? 80;
+  const least = Math.max(960, Math.ceil(colW.payee === undefined ? fixed / 0.82 : fixed));
+  return Object.entries(colW).map(([id, w]) => `--col-${id}:${w}px`).concat(`--reg-min:${least}px`).join(';');
+}
+const colNow = id => colW[id] ?? Math.round($(`[data-grip="${id}"]`)?.parentElement.getBoundingClientRect().width || 0);
+const colSet = (id, px) => { const min = COLS.find(c => c[0] === id)[2]; colW[id] = Math.min(COL_MAX, Math.max(min, Math.round(px)));
+  $('.reg table').style.setProperty(`--col-${id}`, colW[id] + 'px'); if (colW[id] === COL_USUAL[id]) delete colW[id]; };
+function grip(id) {
+  const [, label, min] = COLS.find(c => c[0] === id);
+  return `<span class="colgrip" role="separator" aria-orientation="vertical" tabindex="0" data-grip="${id}" aria-label="Resize ${label} column" aria-valuemin="${min}" aria-valuemax="${COL_MAX}"${colW[id] ? ` aria-valuenow="${colW[id]}"` : ''}></span>`;
+}
+let colDrag = null;
+
+const ICON = {
+  undo: '<svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true"><path d="M5.5 3 2.5 6l3 3M2.5 6h6.5a3.5 3.5 0 0 1 0 7H6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+  redo: '<svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true"><path d="M10.5 3l3 3-3 3M13.5 6H7a3.5 3.5 0 0 0 0 7h3" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+  add: '<svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true"><path d="M8 3v10M3 8h10" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>',
+  x: '<svg viewBox="0 0 12 12" width="10" height="10" aria-hidden="true"><path d="M3 3l6 6M9 3l-6 6" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>',
+};
+
+/* The filter bar: one line at 1440 px. Each box shows its answer, or what it is while empty; an active one is tinted with a clear button. */
+function fbox(id, cls, value, ph, label, clear, date) {
+  const on = !!value;
+  return `<span class="fbox ${cls}${on ? ' on' : ''}"><input type="text" id="${id}" value="${esc(value)}" placeholder="${ph}" aria-label="${label}"${on ? ` title="${esc(label)}: ${esc(value)}"` : ''}
+    ${date ? 'role="combobox" aria-haspopup="dialog" aria-expanded="false" aria-controls="pop"' : LIST} autocomplete="off">${on ? `<button type="button" class="fx" data-fclear="${clear}" aria-label="Clear the ${label.toLowerCase()} filter">${ICON.x}</button>` : ''}</span>`;
+}
+function filterBar() {
+  const p = pickOn();
+  return `<div class="fbar" role="group" aria-label="Filter transactions">
+    ${fbox('fcat', 'w-cat', fcatLabel(F.cat), 'Any category', 'Category', 'cat')}
+    ${fbox('fpay', 'w-payee', F.payee || '', 'Any payee', 'Payee', 'payee')}
+    ${fbox('facct', 'w-acct', F.acct ? ACCT(F.acct).name : '', 'Any account', 'Account', 'acct')}
+    <span class="fdates">${fbox('ffrom', 'w-date', F.from ? numDate(F.from) : '', 'From', 'From', 'from', true)}<span class="dash" aria-hidden="true">to</span>${fbox('fto', 'w-date', F.to ? numDate(F.to) : '', 'To', 'To', 'to', true)}</span>
+    <div class="seg" role="group" aria-label="Dates">${PICKS.map(([v, t]) => `<button type="button" data-range="${v}" aria-pressed="${p === v}">${t}</button>`).join('')}</div>
+    <button type="button" class="btn ghost fclear" data-fclear="all"${filterOn() ? '' : ' disabled'}>Clear filters</button></div>`;
+}
+
+/* The banner: what waits across every account. Show only these is the Category filter's Needs attention. */
+function todoBanner() {
+  const nA = ROWS.filter(t => t.fresh).length, nC = ROWS.filter(needsCat).length;
+  if (!nA && !nC) return F.cat === ATTN ? `<div class="todo done"><b>All caught up.</b><button class="btn ghost" data-go="todo">Show all transactions</button></div>` : '';
+  const parts = [];
+  if (nA) parts.push(`<b>${nA}</b> to approve`);
+  if (nC) parts.push(`<b>${nC}</b> to categorise`);
+  return `<div class="todo" role="status"><span>${parts.join(' and ')} across your accounts.${nC ? ' A transaction needs a category before it can be approved.' : ''}</span>
+    <button class="btn ghost" data-go="todo">${F.cat === ATTN ? 'Show all transactions' : 'Show only these'}</button></div>`;
+}
+
+/* ---------- Selecting ----------
+   The header's tick box selects everything the filters show, drawn or not, and says how many. The selection bar acts on every
+   ticked row. Its Category box is the register's list: choosing an answer sets it on every ticked row that takes one, reconciled
+   rows included (their category only); a split, a transfer with no category, a card payment and a row that takes none are left
+   alone and the result says so. Mark cleared, Mark not cleared and Delete leave reconciled rows alone, and say how many. */
+let delAsk = null;
+function askDelete(ts) {
+  const open = ts.filter(t => t.state !== 'r');
+  if (!open.length) return toast('Reconciled. Unlock it first to delete it.');
+  delAsk = { list: open, skipped: ts.length - open.length }; focusAfter = '#del-yes';
+}
+function delBar() {
+  const n = delAsk.list.length, t = delAsk.list[0], k = delAsk.list.filter(x => x.transfer).length;
+  const q = n === 1 ? `Delete ${esc(t.payee || 'this transaction')}, ${money(t.amt)}${t.transfer ? ' and the other side of the transfer' : ''}?`
+    : `Delete these ${n} transactions${k ? `, and the other side of ${k} transfer${k === 1 ? '' : 's'}` : ''}?`;
+  return `<div class="selbar" role="alertdialog" aria-labelledby="del-q"><b id="del-q">${q}</b>${delAsk.skipped ? `<span class="recnote">${PADLOCK} ${delAsk.skipped} reconciled left alone</span>` : ''}
+    <button class="btn" id="del-yes" data-del="yes">Yes, delete</button><button class="btn ghost" data-del="no">Keep</button></div>`;
+}
+function doDelete() {
+  const gone = new Set(delAsk.list.flatMap(t => [t, pairOf(t)].filter(Boolean))), order = list(), at = Math.max(0, order.findIndex(t => t.id === cur));
+  const next = order.slice(at).find(t => !gone.has(t)) || order.slice(0, at).reverse().find(t => !gone.has(t));
+  remember(delAsk.list.length === 1 ? 'deleted ' + about(delAsk.list[0]) : `deleted ${delAsk.list.length} transactions`);
+  gone.forEach(t => { ROWS.splice(ROWS.indexOf(t), 1); picked.delete(t); });
+  cur = next ? next.id : null; toast(delAsk.list.length === 1 ? 'Deleted' : `Deleted ${delAsk.list.length}`); delAsk = null;
+}
+/* Why a row cannot take a category from the selection bar, or ''. */
+function noBulkCat(t) {
+  if (t.splits) return 'split';
+  if (takesNoCat(t)) return 'none';
+  if (t.transfer) return pairShape(ACCT(t.acct), ACCT(pairOf(t).acct)) === 'transfer-cat' ? '' : 'transfer';
+  return '';
+}
+function bulkCat(name, ts = [...picked]) {
+  const ok = ts.filter(t => !noBulkCat(t)), left = ts.length - ok.length, rec = ok.filter(t => t.state === 'r').length;
+  if (!ok.length) return toast('None of these can take a category here. Edit a split to change its lines.');
+  remember(`set ${ok.length} to ${fullCat(name)}`);
+  /* A transfer's category is set on its cash leg. */
+  ok.forEach(t => { const leg = t.transfer && ACCT(t.acct).group !== 'cash' ? pairOf(t) : t; leg.cat = name; });
+  /* Rows the filters no longer show leave the selection, so it never acts on something out of sight. */
+  [...picked].forEach(t => { if (!shows(t)) picked.delete(t); });
+  toast(`${ok.length} now ${fullCat(name)}${rec ? `, ${rec} of them reconciled (category only)` : ''}${left ? `. ${left} left alone: ${ts.filter(noBulkCat).some(t => t.splits) ? 'edit a split to change its lines' : 'they take no category'}` : ''}`);
+}
+function selBar() {
+  if (delAsk) return delBar();
+  if (!picked.size) return '';
+  const sel = [...picked], net = sel.reduce((s, t) => s + t.amt, 0), fresh = sel.filter(t => t.fresh && t.cat).length, rec = sel.filter(t => t.state === 'r').length;
+  const shown = list().length, all = picked.size === shown && shown > drawn;
+  const leave = rec ? ` title="Leaves the ${rec} reconciled alone"` : '';
+  return `<div class="selbar many" role="toolbar" aria-label="Actions for selected transactions"><b${all ? ' title="Every transaction the filters show, drawn or not"' : ''}>${picked.size} selected</b><button class="btn ghost ic xsel" data-bulk="none" aria-label="Clear selection" title="Clear selection (Esc)">${ICON.x}</button><span>adds up to ${fmt(net)}</span>
+    <span class="bcat">${inp(`id="bcat" ${LIST}`, '', 'Change category to…', 'Change the category of the selected transactions')}</span>
+    <button class="btn ghost" data-bulk="approve"${fresh ? '' : ' aria-disabled="true" title="Nothing selected needs approving"'}>Approve</button>
+    <button class="btn ghost" data-bulk="clear"${leave}>Mark cleared</button><button class="btn ghost" data-bulk="unclear"${leave}>Mark not cleared</button>
+    <button class="btn ghost" data-bulk="delete"${leave}>Delete</button>
+    ${rec ? `<span class="recnote" title="A reconciled row's category can change; nothing else on it does">${PADLOCK}<span>${rec} reconciled: category only</span></span>` : ''}</div>`;
+}
+function approve(ts) {
+  const fresh = ts.filter(t => t && t.fresh); if (!fresh.length) return toast('Nothing here needs approving');
+  const ready = fresh.filter(t => t.cat); if (!ready.length) return toast('Choose a category first. It cannot be approved without one.');
+  remember(ready.length === 1 ? 'approved ' + about(ready[0]) : `approved ${ready.length} transactions`);
+  ready.forEach(t => { t.fresh = false; t.state = 'c'; });
+  toast(ready.length === 1 ? 'Approved and cleared' : `Approved and cleared ${ready.length}`);
+}
+function toggle(id) {
+  const t = byId(id); if (!t) return;
+  if (t.state === 'r') return toast('Reconciled. Unlock it first to change it.');
+  if (t.state === 'u' && needsCat(t)) return toast('Choose a category first. It cannot be approved without one.');
+  remember(`marked ${about(t)} ${t.state === 'u' ? 'cleared' : 'not cleared'}`);
+  t.state = t.state === 'u' ? 'c' : 'u'; if (t.state === 'c') t.fresh = false;
+}
+function bulk(what, ts = [...picked]) {
+  if (what === 'none') picked.clear();
+  else if (what === 'approve') approve(ts);
+  else if (what === 'delete') askDelete(ts);
+  else if (what === 'clear' || what === 'unclear') {
+    const nocat = what === 'clear' ? ts.filter(t => t.state === 'u' && needsCat(t)).length : 0;
+    const open = ts.filter(t => t.state !== 'r' && !(what === 'clear' && needsCat(t))), skipped = ts.length - open.length - nocat;
+    remember(`marked ${open.length} ${what === 'clear' ? 'cleared' : 'not cleared'}`); open.forEach(t => { t.state = what === 'clear' ? 'c' : 'u'; if (what === 'clear') t.fresh = false; });
+    toast(`${open.length} marked ${what === 'clear' ? 'cleared' : 'not cleared'}${skipped ? `, ${skipped} reconciled left alone` : ''}${nocat ? `, ${nocat} still need a category` : ''}`);
+  }
+}
+function pick(id, shift) {
+  const t = byId(id); if (!t) return;
+  if (shift && lastPick !== null) { const ids = list().map(x => x.id), a = ids.indexOf(lastPick), b = ids.indexOf(id); ids.slice(Math.min(a, b), Math.max(a, b) + 1).forEach(k => picked.add(byId(k))); }
+  else picked.has(t) ? picked.delete(t) : picked.add(t);
+  lastPick = id;
+}
+
+/* The keyboard tips: one line, for the list, for a selection, or for the row being edited. All are drawn in one grid cell
+   and the ones not in use are hidden but keep their place, so the list never changes height. */
+const caps = (...keys) => keys.map(c => `<kbd>${c}</kbd>`).join('');
+const TIPS_LIST = [[caps('&uarr;', '&darr;'), 'move'], [caps('Space'), 'select'], [caps('E'), 'edit'], [caps('N'), 'new'], [caps('A'), 'approve'], [caps('C'), 'clear'],
+  [caps('D'), 'duplicate'], [caps('Del'), 'delete'], [caps('G'), 'category'], [caps('Ctrl', 'Z'), 'undo'], [caps('/'), 'search'], ['Right-click', 'menu']];
+const TIPS_PICKED = [[caps('Space'), 'select'], ['Shift-click', 'a run'], [caps('G'), 'category for these'], [caps('A'), 'approve'], [caps('C'), 'clear'], [caps('Del'), 'delete'],
+  [caps('Esc'), 'clear selection'], [caps('Ctrl', 'Z'), 'undo'], ['Right-click', 'menu']];
+const TIPS_EDITING = [[caps('Enter') + ' ' + caps('Tab'), 'next'], [caps('Shift', 'Tab'), 'back'], [caps('Enter'), 'on an amount saves'], [caps('Ctrl', 'Enter'), 'save'],
+  [caps('Esc'), 'cancel'], [caps('+', '&minus;'), 'day']];
+const TIPS_REC = [[caps('Enter'), 'choose, then save'], [caps('Ctrl', 'Enter'), 'save'], [caps('Esc'), 'cancel'], [PADLOCK, 'only the category of a reconciled row can change']];
+const tipSet = (set, on, label) => `<div class="tipset${on ? '' : ' off'}"${on ? ` role="note" aria-label="${label}"` : ' aria-hidden="true"'}>${set.map(([keys, w]) => `<span>${keys} ${w}</span>`).join('')}</div>`;
+function tips() {
+  const mode = entry ? (entry.rec ? 'rec' : 'edit') : picked.size ? 'picked' : 'list';
+  return tipSet(TIPS_LIST, mode === 'list', 'Keys') + tipSet(TIPS_PICKED, mode === 'picked', 'Keys for the selected transactions')
+    + tipSet(TIPS_EDITING, mode === 'edit', 'Keys in the row being edited') + tipSet(TIPS_REC, mode === 'rec', 'Keys in the reconciled row being edited');
+}
+
+function rowHtml(t) {
+  const a = ACCT(t.acct), i = t.id;
+  const box = `<input type="checkbox" data-pick="${i}" ${picked.has(t) ? 'checked' : ''} aria-label="Select ${esc(t.payee)}, ${fmt(t.amt)}">`;
+  const hint = t.fresh ? approvalHint(t) : '';
+  const st = `<button class="st ${t.state}" data-st="${i}" title="${STATE_NAME[t.state]}${hint ? '. ' + hint : ''}" aria-label="${STATE_NAME[t.state]}. ${esc(t.payee)}"${hint ? ` aria-describedby="hint-${i}"` : ''}>${t.state === 'r' ? PADLOCK : '&#10003;'}</button>${hint ? `<span id="hint-${i}" hidden>${hint}</span>` : ''}`;
+  const cat = needsCat(t) ? `<select class="catpick" data-cat="${i}" aria-label="Category for ${esc(t.payee)}"><option value="">Choose a category</option>${CAT_NAMES.map(c => `<option value="${esc(c)}">${esc(fullCat(c))}</option>`).join('')}</select>` : esc(fullCat(t.cat));
+  let h = `<tr class="${t.fresh ? 'fresh' : ''}${picked.has(t) ? ' picked' : ''}${i === cur ? ' cur' : ''}" data-row="${i}">
+    <td>${box}</td><td>${numDate(t.d)}</td><td${titled(a.name)}>${esc(a.name)}</td><td${titled(t.payee)}>${esc(t.payee)}</td><td${needsCat(t) ? '' : titled(fullCat(t.cat))}>${cat}</td><td class="hide-s"${titled(t.memo)}>${esc(t.memo || '')}</td>
+    ${moneyCell(t.amt < 0 ? fmt(-t.amt) : '')}${moneyCell(t.amt > 0 ? fmt(t.amt) : '')}<td>${st}</td></tr>`;
+  if (t.splits) h += t.splits.map((s, k) => `<tr class="split${picked.has(t) ? ' picked' : ''}" data-row="${i}" data-line="${k}"><td></td><td></td><td></td><td></td><td${titled(fullCat(s[0]))}>${esc(fullCat(s[0]))}</td><td class="hide-s"${titled(s[2])}>${esc(s[2] || '')}</td>${moneyCell(s[1] < 0 ? fmt(-s[1]) : '')}${moneyCell(s[1] > 0 ? fmt(s[1]) : '')}<td></td></tr>`).join('');
+  return h;
+}
+function render() {
+  const keep = $('.reg .scroll') ? $('.reg .scroll').scrollTop : 0;
+  const all = list(), rs = all.slice(0, drawn), sum = tally(all), allPicked = all.length > 0 && all.every(t => picked.has(t));
+  if (cur === null && rs.length) cur = rs[0].id;
+  const body = rs.map(t => entry && entry.at === t.id ? entryHtml(entry) : rowHtml(t)).join('');
+  const more = all.length > rs.length ? `<tr class="more"><td></td><td colspan="8"><small>Showing ${rs.length} of ${all.length}. More appear as you scroll.</small></td></tr>` : '';
+  const empty = !all.length ? `<tr class="more"><td></td><td colspan="8"><small>Nothing matches these filters.</small></td></tr>` : '';
+  const addRow = entry && !entry.at ? entryHtml(entry) : '';
+  const n = all.length;
+  $('#app').innerHTML = navHtml('Accounts') + `
+    <main class="shell side top"><aside class="pane accounts">${accountsHtml('all')}</aside>${budgetBarHtml()}
+      <div class="col">
+      <header class="acct-head">
+        <div class="titlerow"><div><h1>All accounts</h1><small>Every open account, newest first. Filter, tick, and change many at once.</small></div></div>
+        ${filterBar()}
+        <div class="toolrow"><button class="btn ic" data-go="add">${ICON.add}Add transaction</button>
+          <button class="btn ghost ic" data-go="undo" ${undoStack.length && !entry ? '' : 'disabled'} title="${stepTitle('Undo', undoStack, 'Ctrl+Z')}">${ICON.undo}Undo</button>
+          <button class="btn ghost ic" data-go="redo" ${redoStack.length && !entry ? '' : 'disabled'} title="${stepTitle('Redo', redoStack, 'Ctrl+Y')}">${ICON.redo}Redo</button>
+          <span class="right"><span class="countline" role="status"><b>${n.toLocaleString('en-AU')}</b> transaction${n === 1 ? '' : 's'} &middot; <b>${fmt(sum.out)}</b> out &middot; <b>${fmt(sum.inn)}</b> in</span>
+            <input id="q" type="search" placeholder="Search payee, category, account" value="${esc(query)}" aria-label="Search"></span></div>
+      </header>
+      <section class="pane reg">${todoBanner()}${selBar()}<div class="scroll"><table class="allacc" style="${colStyle()}">
+        <thead><tr><th><input type="checkbox" data-pick="all" ${allPicked ? 'checked' : ''} aria-label="${allPicked ? 'Clear the selection' : `Select all ${n} the filters show`}" title="${allPicked ? 'Clear the selection' : `Select all ${n}`}"></th><th>Date${grip('date')}</th><th>Account${grip('account')}</th><th>Payee${grip('payee')}</th><th>Category${grip('category')}</th><th class="hide-s">Note</th><th class="num">Out${grip('out')}</th><th class="num">In${grip('in')}</th><th></th></tr></thead>
+        <tbody>${addRow}${body}${more}${empty}</tbody></table></div>
+        <div class="keys"><span><span class="st u"></span>Entered, not at the bank yet</span><span><span class="st c">&#10003;</span>Cleared by the bank</span><span><span class="st r">${PADLOCK}</span>Reconciled: only its category can change here</span><span>Bold rows came from the bank: tick or save one to approve it.</span></div>
+        <div class="keys tips">${tips()}</div></section></div></main>`;
+  $('.reg .scroll').scrollTop = entry && !entry.at ? 0 : keep;
+  if (focusAfter) { const f = $(focusAfter) || (selectAfter ? $('#np') : null); focusAfter = null; if (f) { f.focus(); if (selectAfter && f.select) f.select(); } selectAfter = false; }
+  quiet = false;
+  if (pop && !pop.el.isConnected) closePop();
+}
+
+/* ---------- The lists and the calendar: the register's own, plus the filter bar's and the selection bar's ----------
+   pop.kind: payee | cat | line | acct | date (the edit row), fcat | fpay | facct | fdate (the filter bar), bcat (the selection bar). */
+let pop = null;
+const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+const WEEK = [['Mo', 'Monday'], ['Tu', 'Tuesday'], ['We', 'Wednesday'], ['Th', 'Thursday'], ['Fr', 'Friday'], ['Sa', 'Saturday'], ['Su', 'Sunday']];
+const FILTER_KIND = { fcat: 'fcat', fpay: 'fpay', facct: 'facct', ffrom: 'fdate', fto: 'fdate', bcat: 'bcat' };
+function listKind(el) {
+  if (!el.matches || !el.matches('input[type=text]')) return null;
+  if (FILTER_KIND[el.id]) return FILTER_KIND[el.id];
+  if (!entry || !el.closest('tr.editing')) return null;
+  return el.id === 'np' ? 'payee' : el.id === 'nc' ? 'cat' : el.id === 'nd' ? 'date' : el.id === 'nac' ? 'acct' : el.dataset.l !== undefined && el.dataset.f === 'cat' ? 'line' : null;
+}
+const isDateKind = k => k === 'date' || k === 'fdate';
+const matches = (label, q) => q === null || label.toLowerCase().includes(q.trim().toLowerCase());
+function payeeSections(q) {
+  const opts = payeeOptions(entry), item = o => ({ label: o.label, text: o.label });
+  const secs = [{ head: 'Payments and transfers', items: opts.filter(o => o.to && matches(o.label, q)).map(item) },
+    { head: 'Payees', items: opts.filter(o => !o.to && matches(o.label, q)).map(item) }];
+  if (!entry.acct) secs.unshift({ head: null, items: [{ note: 'Choose the account first for its payments and transfers' }] });
+  const typed = (q || '').trim();
+  if (typed && !findPayee(entry, typed)) secs.push({ head: null, items: [/^(payment|transfer):/i.test(typed) ? { note: 'No account by that name' }
+    : entry.at && byId(entry.at).transfer ? { note: 'A transfer keeps an account as its payee' } : { label: typed, text: `Add "${typed}"`, add: true }] });
+  return secs;
+}
+/* mode: row (Suggested, Income, groups), line (groups), bulk (Income, groups), filter (No category, Needs attention, Income, groups, hidden ones too). */
+function catSections(mode, q) {
+  const secs = [], opt = (name, text, indent) => ({ label: boxCat(name), text, avail: availOf(name), indent, value: name });
+  if (mode === 'filter') secs.push({ head: 'Show', items: [{ label: 'No category', text: 'No category', value: NONE }, { label: 'Needs attention', text: 'Needs attention', value: ATTN }].filter(o => matches(o.label, q)) });
+  if (mode === 'row') {
+    const p = findPayee(entry, entry.payee), sug = p && p.name && !transferOf(entry) ? suggestions(p.name) : [];
+    secs.push({ head: 'Suggested', items: sug.filter(n => matches(boxCat(n), q)).map(n => opt(n, boxCat(n))) });
+  }
+  if (mode !== 'line') secs.push({ head: 'Income', items: matches(UNALLOC, q) ? [opt(UNALLOC, UNALLOC)] : [] });
+  for (const g of GROUPS) {
+    const items = []; let parent = null;
+    for (const c of CAT_ROWS.filter(c => c.group === g.name && (!c.hidden || mode === 'filter' || (mode === 'row' && c.name === entry.own)) && matches(boxCat(c.name), q))) {
+      if (c.parent && c.parent !== parent) items.push({ sub: c.parent });
+      parent = c.parent || null;
+      items.push(opt(c.name, c.name + (c.hidden ? ' (hidden)' : ''), !!c.parent));
+    }
+    secs.push({ head: g.name, items });
+  }
+  return secs;
+}
+function acctSections(any, q) {
+  const secs = any ? [{ head: null, items: matches('Any account', q) ? [{ label: 'Any account', text: 'Any account', value: null }] : [] }] : [];
+  for (const [g, label] of ACCT_GROUPS) if (g !== 'closed') secs.push({ head: label, items: OPEN.filter(a => a.group === g && matches(a.name, q)).map(a => ({ label: a.name, text: a.name, value: a.id })) });
+  return secs;
+}
+function sectionsFor(kind, q) {
+  return kind === 'payee' ? payeeSections(q) : kind === 'cat' ? catSections('row', q) : kind === 'line' ? catSections('line', q) : kind === 'bcat' ? catSections('bulk', q)
+    : kind === 'fcat' ? catSections('filter', q) : kind === 'acct' ? acctSections(false, q) : kind === 'facct' ? acctSections(true, q)
+    : [{ head: 'Payees', items: allPayees().filter(n => matches(n, q)).map(n => ({ label: n, text: n, value: n })) }];
+}
+const splitPinned = kind => kind === 'cat' && shapeOf(entry) !== 'transfer-cat' && !entry.rec;
+function popEl() {
+  let p = $('#pop'); if (p) return p;
+  p = document.createElement('div'); p.id = 'pop'; p.hidden = true; document.body.appendChild(p);
+  p.addEventListener('mousedown', ev => ev.preventDefault());
+  p.addEventListener('click', ev => {
+    if (!pop) return;
+    const o = ev.target.closest('[data-k]'), nav = ev.target.closest('[data-cal]'), d = ev.target.closest('[data-day]');
+    if (o) choose(pop.opts[+o.dataset.k]);
+    else if (nav) { pop.pointed = true; pop.act = shiftMonth(pop.act, +nav.dataset.cal); pop.view = new Date(pop.act.getFullYear(), pop.act.getMonth(), 1); drawPop(); }
+    else if (d) pickDay(iso(d.dataset.day));
+  });
+  return p;
+}
+function openPop(kind, el, q = null) {
+  pop = { kind, el, q, hi: -1, opts: [] };
+  if (isDateKind(kind)) { pop.act = parseDate(el.value) || TODAY; pop.view = new Date(pop.act.getFullYear(), pop.act.getMonth(), 1); }
+  el.setAttribute('aria-expanded', 'true'); drawPop();
+}
+function closePop() {
+  if (!pop) return; const el = pop.el; pop = null;
+  const p = $('#pop'); if (p) { p.hidden = true; p.innerHTML = ''; }
+  el.setAttribute('aria-expanded', 'false'); el.removeAttribute('aria-activedescendant');
+}
+function drawPop() {
+  const p = popEl(), el = pop.el;
+  if (isDateKind(pop.kind)) {
+    p.className = 'pop cal'; p.setAttribute('role', 'dialog'); p.setAttribute('aria-label', 'Choose a date'); p.innerHTML = calHtml(); p.hidden = false;
+    el.setAttribute('aria-activedescendant', 'cal-' + isoOf(pop.act)); return placePop();
+  }
+  const secs = sectionsFor(pop.kind, pop.q);
+  pop.opts = []; let h = '';
+  secs.forEach((s, n) => {
+    if (!s.items.length) return;
+    h += s.head ? `<div role="group" aria-labelledby="pop-h${n}"><div class="phead" id="pop-h${n}" role="presentation">${esc(s.head)}</div>` : `<div role="presentation">${h ? '<div class="psep"></div>' : ''}`;
+    for (const it of s.items) {
+      if (it.sub) { h += `<div class="psub" role="presentation">${esc(it.sub)}</div>`; continue; }
+      if (it.note) { h += `<div class="pnote" role="presentation">${esc(it.note)}</div>`; continue; }
+      const k = pop.opts.push(it) - 1, av = it.avail;
+      h += `<div class="opt${it.indent ? ' in1' : ''}${it.add ? ' add' : ''}" role="option" id="pop-o${k}" data-k="${k}" data-label="${esc(it.label)}" aria-selected="false"><span>${esc(it.text)}</span>${av === undefined ? '' : `<span class="pav${av < 0 ? ' neg' : av === 0 ? ' zero' : ''}">${fmt(av)}</span>`}</div>`;
+    }
+    h += '</div>';
+  });
+  let foot = '';
+  if (splitPinned(pop.kind)) {
+    const k = pop.opts.push({ label: 'Split', text: 'Split', pinned: true }) - 1;
+    foot = `<div class="pfoot" role="presentation"><div class="opt pin" role="option" id="pop-o${k}" data-k="${k}" aria-selected="false"><span>Split</span></div></div>`;
+  }
+  p.className = 'pop list'; p.setAttribute('role', 'listbox');
+  p.setAttribute('aria-label', { payee: 'Payees', fpay: 'Payees', acct: 'Accounts', facct: 'Accounts' }[pop.kind] || 'Categories');
+  p.innerHTML = `<div class="pscroll" role="presentation">${h || '<div class="pnote" role="presentation">Nothing matches</div>'}</div>${foot}`; p.hidden = false;
+  placePop();
+  setHi(pop.q !== null ? defaultHi(pop.opts, pop.q) : pop.opts.findIndex(o => lc(o.label) === lc(el.value)), true);
+}
+function defaultHi(opts, q) {
+  const t = lc(q), words = o => o.add ? [] : [lc(o.label), lc(o.text)], fits = o => !o.pinned || matches(o.label, q);
+  let k = t ? opts.findIndex(o => o.pinned && lc(o.label) === t) : -1; if (k >= 0) return k;
+  k = t ? opts.findIndex(o => words(o).includes(t)) : -1; if (k >= 0) return k;
+  k = t ? opts.findIndex(o => words(o).some(w => w.startsWith(t))) : -1; if (k >= 0) return k;
+  return opts.findIndex(fits);
+}
+function setHi(k, opening) {
+  const p = $('#pop'), s = p.querySelector('.pscroll') || p; pop.hi = k;
+  p.querySelectorAll('[aria-selected="true"]').forEach(o => o.setAttribute('aria-selected', 'false'));
+  const o = k >= 0 ? $('#pop-o' + k) : null;
+  if (!o) { pop.el.removeAttribute('aria-activedescendant'); return; }
+  o.setAttribute('aria-selected', 'true'); pop.el.setAttribute('aria-activedescendant', o.id);
+  if (!s.contains(o)) return;
+  const head = o.previousElementSibling && o.previousElementSibling.matches('.phead, .psub') ? o.previousElementSibling : null;
+  const top = (head || o).offsetTop, bottom = o.offsetTop + o.offsetHeight;
+  if (opening) s.scrollTop = Math.max(0, top - (s.clientHeight - o.offsetHeight) / 2);
+  else if (top < s.scrollTop) s.scrollTop = top;
+  else if (bottom > s.scrollTop + s.clientHeight) s.scrollTop = bottom - s.clientHeight;
+}
+function placePop() {
+  if (!pop) return; const p = $('#pop'), r = pop.el.getBoundingClientRect();
+  const below = innerHeight - r.bottom - 12, above = r.top - 12;
+  if (!isDateKind(pop.kind)) { p.style.width = Math.max(r.width, pop.kind === 'payee' || pop.kind === 'fpay' ? 240 : pop.kind === 'acct' || pop.kind === 'facct' ? 200 : 300) + 'px'; p.style.maxHeight = Math.min(320, Math.max(below, above)) + 'px'; }
+  else { p.style.width = ''; p.style.maxHeight = ''; }
+  const w = p.offsetWidth, h = p.offsetHeight;
+  p.style.left = Math.max(8, Math.min(r.left, innerWidth - w - 8)) + 'px';
+  p.style.top = (h <= below || below >= above ? r.bottom + 2 : r.top - 2 - h) + 'px';
+}
+function calHtml() {
+  const v = pop.view, y = v.getFullYear(), m = v.getMonth(), chosen = parseDate(pop.el.value);
+  const lead = (v.getDay() + 6) % 7, weeks = Math.ceil((lead + new Date(y, m + 1, 0).getDate()) / 7), start = addDays(v, -lead);
+  let body = '';
+  for (let w = 0; w < weeks; w++) {
+    body += '<tr>';
+    for (let k = 0; k < 7; k++) {
+      const d = addDays(start, w * 7 + k), id = isoOf(d), cls = [d.getMonth() !== m && 'out', sameDay(d, pop.act) && 'act'].filter(Boolean).join(' ');
+      body += `<td role="gridcell" id="cal-${id}" data-day="${id}"${cls ? ` class="${cls}"` : ''} aria-selected="${sameDay(d, chosen)}"${sameDay(d, TODAY) ? ' aria-current="date"' : ''}>${d.getDate()}</td>`;
+    }
+    body += '</tr>';
+  }
+  return `<div class="calhead"><button type="button" tabindex="-1" data-cal="-1" aria-label="Previous month">&lsaquo;</button><b id="cal-title">${MONTHS[m]} ${y}</b><button type="button" tabindex="-1" data-cal="1" aria-label="Next month">&rsaquo;</button></div>
+    <table role="grid" aria-labelledby="cal-title"><thead><tr>${WEEK.map(([s, l]) => `<th scope="col" abbr="${l}">${s}</th>`).join('')}</tr></thead><tbody>${body}</tbody></table>`;
+}
+function moveDay(d) { pop.act = d; pop.view = new Date(d.getFullYear(), d.getMonth(), 1); drawPop(); }
+/* Choosing a day: in the edit row it writes the date and moves on to Account (a new row) or Payee; in the filter bar it sets that end of the range. */
+function pickDay(d) {
+  const el = pop.el;
+  if (pop.kind === 'fdate') { closePop(); F[el.id === 'ffrom' ? 'from' : 'to'] = isoOf(d); if (F.from && F.to && F.from > F.to) F[el.id === 'ffrom' ? 'to' : 'from'] = isoOf(d); refilter(); focusAfter = '#' + el.id; quiet = true; render(); return; }
+  entry.date = el.value = dmy(d); closePop(); const p = $('#nac') || $('#np'); p.focus(); p.select();
+}
+function stepDate(el, n) { const d = addDays(parseDate(el.value) || TODAY, n); entry.date = el.value = dmy(d); if (pop && pop.kind === 'date') { pop.pointed = false; moveDay(d); } }
+function dateEnter() {
+  const el = pop.el, d = parseDate(el.value);
+  if (pop.pointed || !el.value.trim() || (d && sameDay(d, pop.act))) return pickDay(pop.act);
+  if (d) return pickDay(d);
+  if (pop.kind === 'fdate') { el.setAttribute('aria-invalid', 'true'); return toast(DATE_HELP); }
+  entry.problem = DATE_HELP; focusAfter = '#nd'; render();
+}
+function choose(o) {
+  if (!o) return;
+  const kind = pop.kind, el = pop.el;
+  if (kind === 'payee') return choosePayee(o);
+  if (kind === 'cat' || kind === 'line') return chooseCat(o);
+  if (kind === 'acct') return chooseAcct(o);
+  closePop();
+  if (kind === 'bcat') { bulkCat(o.value); focusAfter = '#bcat'; quiet = true; return render(); }
+  F[{ fcat: 'cat', fpay: 'payee', facct: 'acct' }[kind]] = o.value; refilter();
+  focusAfter = '#' + el.id; quiet = true; render();
+}
+function chooseAcct(o) {
+  closePop(); entry.acct = o.value; entry.acctText = o.label;
+  /* A transfer to the account just chosen, or one it cannot make, no longer reads as an answer, so Payee is emptied. */
+  if (/^(payment|transfer):/i.test(entry.payee) && !transferOf(entry)) entry.payee = '';
+  focusAfter = '#np'; selectAfter = true; render();
+}
+function choosePayee(o) {
+  closePop(); entry.payee = o.label;
+  const to = transferOf(entry);
+  let fill = null;
+  if (!to) { const p = findPayee(entry, entry.payee), s = p && p.name ? suggestions(p.name) : []; fill = s.length ? boxCat(s[0]) : ''; }
+  else if (pairEffect(ACCT(entry.acct), to)) fill = loanDefault(entry) || '';
+  if (fill !== null && !entry.chosen) { entry.cat = fill; entry.sugCat = fill || null; entry.autoCat = to && fill ? fill : null; if (LEAF_CATS.includes(fill)) entry.lastCat = fill; }
+  const shape = shapeOf(entry);
+  if (shape === 'split' && !entry.lines.length) entry.lines = [blankLine(entry.lastCat), blankLine()];
+  focusAfter = shape === 'transfer' || shape === 'card-payment' ? '[data-e="memo"]' : '#nc'; selectAfter = true; render();
+}
+function chooseCat(o) {
+  const line = pop.kind === 'line' ? +pop.el.dataset.l : null; closePop();
+  if (line !== null) { entry.lines[line].cat = o.label; render(); return entry.rec ? $('[data-go="save"]').focus() : advance($(`[data-l="${line}"][data-f="cat"]`)); }
+  if (o.label !== entry.sugCat && o.label !== entry.autoCat) entry.chosen = true;
+  if (o.label !== entry.autoCat) entry.autoCat = null;
+  entry.cat = o.label; if (LEAF_CATS.includes(o.label)) entry.lastCat = o.label;
+  const split = isSplitText(o.label);
+  if (split && !entry.lines.length) entry.lines = [blankLine(entry.lastCat), blankLine()];
+  if (split) { focusAfter = '[data-l="0"][data-f="cat"]'; selectAfter = true; render(); }
+  else if (entry.rec) { focusAfter = '[data-go="save"]'; render(); }
+  else { render(); advance($('#nc')); }
+}
+function clearFilter(k) {
+  if (k === 'all') { F.cat = F.payee = F.acct = null; F.from = F.to = ''; }
+  else if (k === 'from' || k === 'to') F[k] = '';
+  else F[k] = null;
+  refilter();
+}
+function popKey(e) {
+  if (e.key === 'Escape') { e.preventDefault(); closePop(); return true; }
+  if (isDateKind(pop.kind)) {
+    const step = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -7, ArrowDown: 7 }[e.key];
+    if (step) { pop.pointed = true; moveDay(addDays(pop.act, step)); }
+    else if (e.key === 'PageUp' || e.key === 'PageDown') { pop.pointed = true; moveDay(shiftMonth(pop.act, e.key === 'PageUp' ? -1 : 1)); }
+    else if (e.key === 'Enter' && !e.ctrlKey && !e.metaKey) { if (pop.kind === 'fdate' && !pop.el.value.trim()) { const id = pop.el.id; closePop(); clearFilter(id === 'ffrom' ? 'from' : 'to'); focusAfter = '#' + id; quiet = true; render(); } else dateEnter(); }
+    else { if (e.key === 'Tab') closePop(); return false; }
+    e.preventDefault(); return true;
+  }
+  if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+    e.preventDefault(); const n = pop.opts.length, down = e.key === 'ArrowDown';
+    if (n) setHi(pop.hi < 0 ? (down ? 0 : n - 1) : Math.max(0, Math.min(n - 1, pop.hi + (down ? 1 : -1))));
+    return true;
+  }
+  /* Enter in an emptied filter box clears that filter, rather than taking the first answer. */
+  if (e.key === 'Enter' && ['fcat', 'fpay', 'facct'].includes(pop.kind) && !pop.el.value.trim()) {
+    e.preventDefault(); const id = pop.el.id; closePop(); clearFilter({ fcat: 'cat', fpay: 'payee', facct: 'acct' }[FILTER_KIND[id]]); focusAfter = '#' + id; quiet = true; render(); return true;
+  }
+  if (e.key === 'Enter' && !e.ctrlKey && !e.metaKey) { if (pop.hi >= 0) { e.preventDefault(); if (!e.repeat) choose(pop.opts[pop.hi]); return true; } closePop(); return false; }
+  if (e.key === 'Tab') { if (!e.shiftKey && pop.q !== null && pop.hi >= 0 && !FILTER_KIND[pop.el.id]) { e.preventDefault(); choose(pop.opts[pop.hi]); return true; } closePop(); return false; }
+  return false;
+}
+const entryBoxes = () => [...document.querySelectorAll('.reg tr.editing input[type=text]')].filter(el => el.getClientRects().length);
+function advance(from) { const b = entryBoxes(), to = b[b.indexOf(from) + 1]; if (to) { to.focus(); to.select(); } else $('[data-go="save"]').focus(); }
+function entryKey(e) {
+  const t = e.target;
+  if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
+    e.preventDefault(); if (e.repeat) return true;
+    if (pop && !isDateKind(pop.kind) && pop.hi >= 0) choose(pop.opts[pop.hi]);
+    closePop(); focusAfter = focusKey(t); saveEntry(); render(); return true;
+  }
+  if (!t.matches('input[type=text]')) return false;
+  if (t.id === 'nd' && (e.key === '+' || e.key === '-')) { if (!steps(t.value)) return true; e.preventDefault(); stepDate(t, e.key === '+' ? 1 : -1); return true; }
+  if (t.id === 'nd' && e.key === 'Enter' && !parseDate(t.value)) { e.preventDefault(); entry.problem = DATE_HELP; focusAfter = '#nd'; render(); return true; }
+  if (e.key === 'ArrowDown' && !pop && listKind(t)) { e.preventDefault(); openPop(listKind(t), t); return true; }
+  if (e.key !== 'Enter') return false;
+  e.preventDefault(); if (e.repeat) return true;
+  /* A reconciled row has only its category boxes: Enter there saves. */
+  if (entry.rec) { focusAfter = focusKey(t); saveEntry(); render(); return true; }
+  const amount = t.dataset.e === 'out' || t.dataset.e === 'inn', lineAmount = t.dataset.f === 'out' || t.dataset.f === 'inn';
+  if (shapeOf(entry) !== 'split') { if (amount) { focusAfter = focusKey(t); saveEntry(); render(); } else advance(t); return true; }
+  if (amount) { const c = $('[data-l="0"][data-f="cat"]'); if (c) { c.focus(); c.select(); } else { entry.lines.push(blankLine()); focusAfter = '[data-l="0"][data-f="cat"]'; render(); } return true; }
+  if (!lineAmount) { advance(t); return true; }
+  const k = +t.dataset.l, next = $(`[data-l="${k + 1}"][data-f="cat"]`);
+  if (next) { next.focus(); next.select(); return true; }
+  if (stillText(entry) === 'All split' || lineBlank(entry.lines[k]) || stillText(entry) === 'Check the amounts') { focusAfter = focusKey(t); saveEntry(); render(); return true; }
+  entry.lines.push(blankLine()); focusAfter = `[data-l="${k + 1}"][data-f="cat"]`; render();
+  return true;
+}
+document.addEventListener('focusin', e => {
+  const el = e.target, kind = listKind(el);
+  if (pop && pop.el === el) return;
+  const q = pop && kind === pop.kind && !pop.el.isConnected ? pop.q : null;
+  closePop();
+  if (kind && !quiet) openPop(kind, el, q);
+});
+/* Leaving a filter box puts back the filter's own words: text it could not read is not a filter. */
+document.addEventListener('focusout', e => setTimeout(() => {
+  if (pop && document.activeElement !== pop.el) closePop();
+  const el = e.target; if (FILTER_KIND[el.id] && el.id !== 'bcat' && el.isConnected && document.activeElement !== el && !el.matches('[aria-invalid]')) {
+    const want = { fcat: fcatLabel(F.cat), fpay: F.payee || '', facct: F.acct ? ACCT(F.acct).name : '', ffrom: F.from ? numDate(F.from) : '', fto: F.to ? numDate(F.to) : '' }[el.id];
+    if (el.value !== want) el.value = want;
+  }
+}));
+
+/* ---------- The row menu: the register's, with Change category ---------- */
+let ctx = null, ctxByKey = 0;
+const LOCKED = 'Reconciled. Unlock it first.';
+const targetsFor = id => picked.has(byId(id)) ? [...picked] : [byId(id)];
+function ctxItems() {
+  const ts = ctx.list, one = ts.length === 1, open = ts.filter(t => t.state !== 'r'), items = [];
+  const recOne = one && ts[0].state === 'r';
+  items.push({ go: 'edit', label: recOne ? 'Edit category' : 'Edit', key: 'E', off: one ? (recOne && noBulkCat(ts[0]) ? LOCKED : '') : 'Edit one transaction at a time' });
+  items.push({ go: 'category', label: 'Change category', key: 'G', off: ts.some(t => !noBulkCat(t)) ? '' : 'None of these can take a category here' });
+  items.push({ go: 'split', label: 'Split', key: 'S', off: splitOff(ts) });
+  if (ts.some(t => t.fresh)) items.push({ go: 'approve', label: 'Approve', key: 'A', off: ts.some(t => t.fresh && t.cat) ? '' : 'Choose a category first' });
+  const toClear = open.some(t => t.state === 'u'), toUnclear = open.some(t => t.state === 'c');
+  if (toClear) items.push({ go: 'clear', label: 'Mark cleared', key: 'C' });
+  if (toUnclear || !toClear) items.push({ go: 'unclear', label: 'Mark not cleared', key: toClear ? '' : 'C', off: toUnclear ? '' : LOCKED });
+  items.push({ go: 'dup', label: 'Duplicate', key: 'D', off: one ? '' : 'Duplicate one transaction at a time' });
+  items.push({ sep: true });
+  items.push({ go: 'delete', label: ts.length > open.length && open.length ? `Delete ${open.length}, leave ${ts.length - open.length} reconciled` : 'Delete', key: 'Delete', off: open.length ? '' : LOCKED });
+  return items;
+}
+function splitOff(ts) {
+  const t = ts[0];
+  return ts.length !== 1 ? 'Split one transaction at a time' : t.state === 'r' ? LOCKED : t.transfer ? 'A transfer cannot be split.'
+    : t.splits ? 'Already split. Use Edit to change its lines.' : takesNoCat(t) ? 'This account takes no categories.' : '';
+}
+function openSplit(id) {
+  const t = byId(id); if (!t || splitOff([t])) return toast(splitOff([t]));
+  entry = editEntry(t); cur = id;
+  entry.lines = [{ ...blankLine(entry.lastCat), out: entry.out, inn: entry.inn }, blankLine()];
+  entry.cat = 'Split'; entry.chosen = true; entry.autoCat = null; entry.sugCat = null;
+  focusAfter = '[data-l="1"][data-f="cat"]'; selectAfter = true;
+}
+/* G, or Change category: for several ticked rows the selection bar's Category box; for one row, that row opened on its Category. */
+function changeCategory(ts) {
+  if (ts.length > 1 || picked.size > 1) { focusAfter = '#bcat'; return; }
+  const t = ts[0]; if (noBulkCat(t)) return toast(t.splits ? 'Edit the split to change its lines.' : 'This row takes no category.');
+  openEdit(t.id, '#nc');
+}
+function drawCtx() {
+  let m = $('#ctx');
+  if (!m) {
+    m = document.createElement('div'); m.id = 'ctx'; m.className = 'ctx'; m.setAttribute('role', 'menu'); m.hidden = true; document.body.appendChild(m);
+    m.addEventListener('click', ev => { const b = ev.target.closest('[data-ctx]'); if (b) ctxGo(b); });
+    m.addEventListener('contextmenu', ev => ev.preventDefault());
+  }
+  if (!ctx) { m.hidden = true; m.innerHTML = ''; return; }
+  const many = ctx.list.length > 1;
+  m.setAttribute('aria-label', many ? `Actions for ${ctx.list.length} selected transactions` : `Actions for ${about(ctx.list[0])}`);
+  m.innerHTML = (many ? `<div class="ctxhead" role="presentation">${ctx.list.length} selected</div>` : '') + ctxItems().map(it => it.sep ? '<div class="ctxsep" role="separator"></div>'
+    : `<button type="button" role="menuitem" tabindex="-1" data-ctx="${it.go}"${it.key ? ` aria-keyshortcuts="${it.key}"` : ''}${it.off ? ` aria-disabled="true" title="${esc(it.off)}"` : ''}><span>${it.label}</span>${it.key ? `<span class="ctxkey" aria-hidden="true">${it.key}</span>` : ''}</button>`).join('');
+  m.hidden = false;
+  const w = m.offsetWidth, h = m.offsetHeight;
+  m.style.left = Math.max(8, Math.min(ctx.x, innerWidth - w - 8)) + 'px';
+  m.style.top = Math.max(8, ctx.y + h > innerHeight - 8 ? ctx.y - h : ctx.y) + 'px';
+  (m.querySelector('[role=menuitem]:not([aria-disabled])') || m.querySelector('[role=menuitem]')).focus();
+}
+function openCtx(id, x, y) { closePop(); ctx = { list: targetsFor(id), x, y, back: document.activeElement, top: $('.reg .scroll').scrollTop }; drawCtx(); }
+function closeCtx(refocus) { if (!ctx) return; const back = ctx.back; ctx = null; drawCtx(); if (refocus && back && back.isConnected) back.focus(); }
+function ctxGo(b) {
+  if (b.getAttribute('aria-disabled')) return toast(b.title);
+  const go = b.dataset.ctx, ts = ctx.list, id = ts[0].id; closeCtx(false);
+  if (go === 'edit') openEdit(id, ts[0].state === 'r' ? '#nc' : undefined);
+  else if (go === 'category') changeCategory(ts);
+  else if (go === 'split') openSplit(id);
+  else if (go === 'approve') approve(ts);
+  else if (go === 'clear' || go === 'unclear') { if (ts.length === 1) toggle(id); else bulk(go, ts); }
+  else if (go === 'dup') duplicate(id);
+  else if (go === 'delete') askDelete(ts);
+  render();
+}
+function ctxKey(e) {
+  const items = [...$('#ctx').querySelectorAll('[role=menuitem]')], at = items.indexOf(document.activeElement), n = items.length;
+  if (e.key === 'ArrowDown' || e.key === 'ArrowUp') items[at < 0 ? 0 : (at + (e.key === 'ArrowDown' ? 1 : n - 1)) % n].focus();
+  else if (e.key === 'Home' || e.key === 'End') items[e.key === 'Home' ? 0 : n - 1].focus();
+  else if (e.key === 'Enter' || e.key === ' ') { if (at >= 0) ctxGo(items[at]); }
+  else if (e.key === 'Escape' || e.key === 'Tab') closeCtx(true);
+  else { const b = items.find(x => x.getAttribute('aria-keyshortcuts') === (e.key.length === 1 ? e.key.toUpperCase() : e.key)); if (b) ctxGo(b); else if (e.key === 'Shift') return; }
+  e.preventDefault();
+}
+document.addEventListener('contextmenu', e => {
+  if (e.target.closest('#ctx') || Date.now() - ctxByKey < 800) return e.preventDefault();
+  const r = e.target.closest('.reg tbody tr[data-row]');
+  if (!r || entry || delAsk || e.target.closest('input[type=text], select')) return;
+  e.preventDefault();
+  const id = +r.dataset.row;
+  if (!(picked.has(byId(id)) && picked.size > 1)) { cur = id; render(); }
+  openCtx(id, e.clientX, e.clientY);
+});
+document.addEventListener('mousedown', e => { if (ctx && !e.target.closest('#ctx')) closeCtx(false); }, true);
+document.addEventListener('scroll', e => {
+  const t = e.target, isList = t.matches && t.matches('.reg .scroll');
+  if (ctx && !(t.closest && t.closest('#ctx')) && !(isList && t.scrollTop === ctx.top)) closeCtx(false);
+  if (pop && t !== $('#pop') && !(t.closest && t.closest('#pop'))) placePop();
+  /* More rows as the list nears its end (the server's next page). */
+  if (isList && t.scrollTop + t.clientHeight > t.scrollHeight - 200 && drawn < list().length) { drawn += PAGE; render(); }
+}, true);
+addEventListener('resize', () => { closeCtx(false); placePop(); });
+addEventListener('blur', () => closeCtx(false));
+
+document.addEventListener('pointerdown', e => { const g = e.target.closest('[data-grip]'); if (!g || e.button > 0) return;
+  e.preventDefault(); g.setPointerCapture(e.pointerId); colDrag = { id: g.dataset.grip, x: e.clientX, w: colNow(g.dataset.grip) }; });
+document.addEventListener('pointermove', e => { if (colDrag) colSet(colDrag.id, colDrag.w + e.clientX - colDrag.x); });
+document.addEventListener('pointerup', () => { if (!colDrag) return; colDrag = null; saveCols(); render(); });
+document.addEventListener('dblclick', e => { const g = e.target.closest('[data-grip]'); if (!g) return; delete colW[g.dataset.grip]; saveCols(); render(); });
+document.addEventListener('click', e => {
+  if (e.target.closest('[data-grip], #pop, #ctx')) return;
+  const fc = e.target.closest('[data-fclear]'), rg = e.target.closest('[data-range]');
+  if (fc) { clearFilter(fc.dataset.fclear); return render(); }
+  if (rg) { const p = PICKS.find(x => x[0] === rg.dataset.range); F.from = p[2]; F.to = p[3]; refilter(); return render(); }
+  const s = e.target.closest('[data-st]'), r = e.target.closest('[data-row]'), g = e.target.closest('[data-go]');
+  const p = e.target.closest('[data-pick]'), bk = e.target.closest('[data-bulk]'), rm = e.target.closest('[data-remove]'), dl = e.target.closest('[data-del]');
+  if (dl) { if (dl.dataset.del === 'yes') doDelete(); else delAsk = null; return render(); }
+  if (rm) { const k = +rm.dataset.remove; entry.lines.splice(k, 1); focusAfter = k < entry.lines.length ? `[data-l="${k}"][data-f="cat"]` : '[data-go="addline"]'; return render(); }
+  if (g) {
+    const go = g.dataset.go;
+    if (go === 'todo') { F.cat = F.cat === ATTN ? null : ATTN; refilter(); }
+    else if (go === 'add') { if (!entry) { entry = newEntry(); focusAfter = entry.acct ? '#np' : '#nac'; } }
+    else if (go === 'addline') { entry.lines.push(blankLine()); focusAfter = `[data-l="${entry.lines.length - 1}"][data-f="cat"]`; }
+    else if (go === 'save') { focusAfter = '[data-go="save"]'; saveEntry(); }
+    else if (go === 'cancel') entry = null;
+    else if (go === 'undo') restore(undoStack, redoStack, 'Undo');
+    else if (go === 'redo') restore(redoStack, undoStack, 'Redo');
+    return render();
+  }
+  if (bk) { if (bk.getAttribute('aria-disabled')) return toast(bk.title); bulk(bk.dataset.bulk); return render(); }
+  if (p && p.dataset.pick === 'all') { const all = list(), every = all.every(t => picked.has(t)); all.forEach(t => every ? picked.delete(t) : picked.add(t)); return render(); }
+  if (e.target.closest('select')) return;
+  /* Click a row to make it current; click the current row again to edit it, on the box under the clicked cell. A reconciled row
+     opens only from its Category cell; anywhere else it says so, as the register does. */
+  if (r) { const id = +r.dataset.row, td = e.target.closest('td'), line = r.dataset.line;
+    const box = !td ? null : line === undefined ? BOX_AT[td.cellIndex] : LINE_BOX_AT[td.cellIndex] ? `[data-l="${line}"][data-f="${LINE_BOX_AT[td.cellIndex]}"]` : null;
+    if (!p && !s && id === cur && !entry) openEdit(id, box); else cur = id; }
+  if (p) pick(+p.dataset.pick, e.shiftKey);
+  else if (s) toggle(+s.dataset.st);
+  if (p || s || r) render();
+});
+document.addEventListener('change', e => { const c = e.target.closest('[data-cat]'); if (c && c.value) { const t = byId(+c.dataset.cat); remember(`gave ${about(t)} a category`); t.cat = c.value; toast(t.payee + ' is now ' + fullCat(c.value)); render(); } });
+document.addEventListener('input', e => {
+  const el = e.target;
+  if (pop && el === pop.el && !isDateKind(pop.kind)) { pop.q = el.value; drawPop(); }
+  if (el.id === 'ffrom' || el.id === 'fto') { el.removeAttribute('aria-invalid'); const d = parseDate(el.value); if (pop && pop.kind === 'fdate') { pop.pointed = false; if (d) moveDay(d); } return; }
+  if (FILTER_KIND[el.id] || !entry) return;
+  const f = el.dataset.e, k = el.dataset.l;
+  if (k !== undefined) entry.lines[+k][el.dataset.f] = el.value;
+  else if (f === 'date') {
+    if (e.inputType === 'insertText' && (e.data === '+' || e.data === '-')) {
+      const at = el.selectionStart - 1, without = el.value.slice(0, at) + el.value.slice(at + 1);
+      if (steps(without)) { el.value = without; return stepDate(el, e.data === '+' ? 1 : -1); }
+    }
+    entry.date = el.value; const d = parseDate(entry.date);
+    if (pop && pop.kind === 'date') { pop.pointed = false; if (d) moveDay(d); else if (!entry.date.trim()) moveDay(TODAY); }
+  }
+  else if (f === 'acctText') { entry.acctText = el.value; const a = OPEN.find(x => lc(x.name) === lc(el.value)); entry.acct = a ? a.id : ''; }
+  else if (f) {
+    const was = shapeOf(entry);
+    entry[f] = el.value;
+    if (f === 'cat') { entry.chosen = true; entry.autoCat = null; entry.sugCat = null; if (LEAF_CATS.includes(entry.cat)) entry.lastCat = entry.cat; }
+    const auto = f === 'out' || f === 'inn' ? loanDefault(entry) : null;
+    if (auto && auto !== entry.cat && (!entry.cat.trim() || entry.cat === entry.autoCat)) { entry.cat = auto; entry.autoCat = auto; focusAfter = focusKey(el); return render(); }
+    if (shapeOf(entry) !== was) {
+      if (shapeOf(entry) === 'split' && !entry.lines.length) entry.lines = [blankLine(entry.lastCat), blankLine()];
+      render(); const c = $(f === 'payee' ? '#np' : '#nc'); c.focus(); c.setSelectionRange(c.value.length, c.value.length); return;
+    }
+  }
+  const still = $('#still'); if (still) still.textContent = stillText(entry);
+});
+document.addEventListener('input', e => { if (e.target.id === 'q') { query = e.target.value; refilter(); render(); const q = $('#q'); q.focus(); q.setSelectionRange(query.length, query.length); } });
+document.addEventListener('keydown', e => {
+  if (ctx) return ctxKey(e);
+  const g = e.target.closest('[data-grip]');
+  if (g && e.key !== 'Tab') {
+    const id = g.dataset.grip, step = { ArrowRight: 8, ArrowLeft: -8 }[e.key];
+    if (step !== undefined || e.key === 'Home') { e.preventDefault(); colSet(id, e.key === 'Home' ? 0 : colNow(id) + step * (e.shiftKey ? 4 : 1)); saveCols(); focusAfter = `[data-grip="${id}"]`; render(); }
+    return;
+  }
+  if (pop && e.target === pop.el && popKey(e)) return;
+  if (entry && e.target.closest('tr.editing') && entryKey(e)) return;
+  const typing = e.target.matches('input[type=text],input[type=search],select');
+  if (delAsk) {
+    if (e.key === 'Escape') { delAsk = null; render(); }
+    else if (e.key === 'Enter' && !e.target.matches('button') && !e.repeat) { e.preventDefault(); doDelete(); render(); }
+    return;
+  }
+  /* Escape in a filter box or the selection bar's box leaves the box; elsewhere it cancels the row, the search and the selection. */
+  if (e.key === 'Escape' && FILTER_KIND[e.target.id]) { e.target.blur(); return; }
+  if (e.key === 'Escape') { entry = null; query = ''; picked.clear(); render(); return; }
+  if (e.target.matches('button') && (e.key === 'Enter' || e.key === ' ')) return;
+  if (entry) return;
+  if (typing) return;
+  if (e.ctrlKey || e.metaKey || e.altKey) {
+    const z = e.key.toLowerCase();
+    if (z === 'z' && !e.shiftKey) restore(undoStack, redoStack, 'Undo'); else if (z === 'y' || (z === 'z' && e.shiftKey)) restore(redoStack, undoStack, 'Redo'); else return;
+    e.preventDefault(); return render();
+  }
+  if (e.key === 'ContextMenu' || (e.key === 'F10' && e.shiftKey)) {
+    const r = $(`.reg tbody tr[data-row="${cur}"]:not(.split)`); if (!r) return;
+    e.preventDefault(); ctxByKey = Date.now(); const b = r.getBoundingClientRect(); openCtx(cur, b.left + 48, b.bottom); return;
+  }
+  const ids = list().slice(0, drawn).map(t => t.id), at = ids.indexOf(cur), k = e.key.toLowerCase();
+  if (e.repeat && (k === 'a' || k === 'c' || k === 'd' || k === 'g' || e.key === 'Delete')) return;
+  if (e.key === 'ArrowDown') cur = ids[Math.min(ids.length - 1, at + 1)];
+  else if (e.key === 'ArrowUp') cur = ids[Math.max(0, at - 1)];
+  else if (e.key === ' ') pick(cur, e.shiftKey);
+  else if (e.shiftKey && (k === 'a' || k === 'c' || k === 'd' || k === 'g' || e.key === 'Delete')) return;
+  else if (k === 'a') approve(targetsFor(cur));
+  else if (k === 'c') { const ts = targetsFor(cur); if (ts.length === 1) toggle(cur); else bulk(ts.some(t => t.state === 'u') ? 'clear' : 'unclear', ts); }
+  else if (k === 'd') duplicate(cur);
+  else if (k === 'g') changeCategory(targetsFor(cur));
+  else if (e.key === 'Delete') askDelete(targetsFor(cur));
+  else if (k === 'n') { entry = newEntry(); focusAfter = entry.acct ? '#np' : '#nac'; }
+  else if (k === 'e' || e.key === 'Enter') openEdit(cur, byId(cur)?.state === 'r' ? '#nc' : undefined);
+  else if (e.key === '/') { e.preventDefault(); $('#q').focus(); return; }
+  else return;
+  e.preventDefault(); render();
+});
+
+/* ---------- Mock-up flags ---------- */
+(function flags() {
+  const Q = new URLSearchParams(location.search);
+  const c = Q.get('category');
+  if (c) F.cat = c === 'none' ? NONE : c === 'attention' ? ATTN : (CAT_ROWS.find(r => lc(r.name) === lc(c) || lc(r.name).replace(/[^a-z]/g, '') === lc(c)) || {}).name || null;
+  if (Q.get('account')) F.acct = ACCT(Q.get('account')) ? Q.get('account') : null;
+  if (Q.get('payee')) F.payee = Q.get('payee');
+  const p = PICKS.find(x => x[0] === Q.get('range')); if (p) { F.from = p[2]; F.to = p[3]; }
+  if (Q.get('pick') === 'all') list().forEach(t => picked.add(t));
+  if (Q.get('pick') === 'swim') { list().filter(t => t.payee === 'Bayside Aquatic Centre').forEach(t => picked.add(t)); cur = [...picked][0]?.id ?? null; }
+  if (Q.has('del')) askDelete([...picked]);
+  if (Q.get('edit') === 'rec') { const t = list().find(x => x.state === 'r' && x.payee === 'Bayside Aquatic Centre') || list().find(x => x.state === 'r' && !noBulkCat(x)); if (t) { openEdit(t.id, '#nc'); } }
+  if (Q.has('add')) { entry = newEntry(); focusAfter = entry.acct ? '#np' : '#nac'; }
+  render();
+  if (Q.has('bulkcat') && $('#bcat')) { const b = $('#bcat'); b.focus(); }
+  const fo = { category: '#fcat', account: '#facct', payee: '#fpay', from: '#ffrom' }[Q.get('fopen')]; if (fo) $(fo).focus();
+  if (Q.has('menu')) { const id = cur ?? list()[0].id, r = $(`.reg tbody tr[data-row="${id}"]`), b = r.getBoundingClientRect(); openCtx(id, b.left + 220, b.bottom - 4); }
+  /* Scroll the edited row into view. */
+  const ed = $('.reg tr.editing'); if (ed && entry && entry.at) ed.scrollIntoView({ block: 'center' });
+})();
+</script>
+</body>
+</html>
