@@ -127,3 +127,9 @@ Open items found during the build that were not fixed in the slice that found th
 - `whyText` in `src/web/src/budget/text.ts` works the weekly and fortnightly month figures out in the client, a second copy of the server's rounding rule; the server could supply the sentence's figures.
 - A need by a date's amount (`ScheduledItemService`) has no upper bound before it is saved, unlike a need's (`ImportPlanner.MaxCents`).
 - A row stored with an undefined kind or mode before enums had to be words (a `Needs` row whose `Kind` is not `Weekly`, `Fortnightly` or `Monthly`, or whose `Mode` is not `TopUp` or `SetAside`) still breaks every budget read of its budget (`BudgetSnapshot.BuildNeeds` throws). Find one with `SELECT "Id", "BudgetId", "Kind", "Mode" FROM "Needs" WHERE "Kind" NOT IN ('Weekly','Fortnightly','Monthly') OR "Mode" NOT IN ('TopUp','SetAside')`; the same holds for a scheduled item's `Mode` and `Pattern`, which the engine also reads.
+
+## Left after the budget windows (2 December 2026)
+- The web fixtures do not have the mock-up's hidden Gym category (`mockups/assets/common.js`), so the "It is hidden." refusal shows in fixtures mode only after hiding a category first.
+- A payee rename the server refused is sent again when the name box is left (the mock-up does the same); a refused category rename in the window does too. Harmless, but a second identical request.
+- The budget page's Hide reports a refusal (an open account's payment category) as a toast, as the mock-up does, not under the row.
+- `src/web/src/ui/ContextMenu.tsx` imports `useCloseOnScroll` from `pages/account/floating.ts`; the floating helpers could move to `ui/`.

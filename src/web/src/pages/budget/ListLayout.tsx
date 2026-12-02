@@ -5,6 +5,7 @@ import { cadenceText, dueText, type TextContext } from '../../budget/text';
 import { L, PRIORITY_MARK } from '../../labels';
 import { formatMoney } from '../../money';
 import { AllocCell } from './AllocCell';
+import type { RowMenuHooks } from './BudgetRowMenu';
 import { EmptyCategories } from './EmptyCategories';
 import { GroupTwist, type GroupFolding } from './GroupTwist';
 import { MoveFigure } from './MoveBox';
@@ -26,6 +27,8 @@ interface RowProps {
   onToggle: (id: string) => void;
   allocate: Allocate;
   mover: Mover;
+  /** The row menu's right-click and keys, and the name or Rename's box. */
+  rowMenu: RowMenuHooks;
 }
 
 function FigureCells({ f, view, payCents, allocCell }: { f: Figures; view: BudgetView; payCents: number; allocCell?: ReactNode }) {
@@ -41,22 +44,23 @@ function FigureCells({ f, view, payCents, allocCell }: { f: Figures; view: Budge
   );
 }
 
-function Row({ c, child, view, ctx, payCents, selectedId, onSelect, collapsed, onToggle, allocate, mover }: RowProps) {
+function Row({ c, child, view, ctx, payCents, selectedId, onSelect, collapsed, onToggle, allocate, mover, rowMenu }: RowProps) {
+  const menu = rowMenu.props(c);
   const open = !collapsed.has(c.id);
   const due = dueText(c);
   const f = c.figures;
   return (
     <>
       <tr className={'row' + (child ? ' child' : '') + (selectedId === c.id ? ' sel' : '')} tabIndex={0}
-        aria-selected={selectedId === c.id}
+        aria-selected={selectedId === c.id} data-cat={menu['data-cat']} onContextMenu={menu.onContextMenu}
         onClick={() => onSelect(c.id)}
-        onKeyDown={(e) => { if (e.key === 'Enter' && e.target === e.currentTarget) onSelect(c.id); }}>
+        onKeyDown={(e) => { if (e.key === 'Enter' && e.target === e.currentTarget) onSelect(c.id); else menu.onKeyDown(e); }}>
         <td className="name">
           {c.items.length > 0 && (
             <button type="button" className="twist" aria-expanded={open} aria-label={open ? `Hide line items of ${c.name}` : `Show line items of ${c.name}`}
               onClick={(e) => { e.stopPropagation(); onToggle(c.id); }}>{open ? '▾' : '▸'}</button>
           )}
-          {c.name}
+          {rowMenu.name(c)}
           {PRIORITY_MARK[c.priority] && <span className="prio">{PRIORITY_MARK[c.priority]}</span>}
           <small>{cadenceText(c, ctx)}{due ? ', ' + due.charAt(0).toLowerCase() + due.slice(1) : ''}</small>
         </td>
@@ -67,7 +71,7 @@ function Row({ c, child, view, ctx, payCents, selectedId, onSelect, collapsed, o
       </tr>
       {open && c.items.map((item) => (
         <Row key={item.id} c={item} child view={view} ctx={ctx} payCents={payCents} selectedId={selectedId} onSelect={onSelect}
-          collapsed={collapsed} onToggle={onToggle} allocate={allocate} mover={mover} />
+          collapsed={collapsed} onToggle={onToggle} allocate={allocate} mover={mover} rowMenu={rowMenu} />
       ))}
     </>
   );
@@ -98,7 +102,7 @@ export function ListLayout({ shutGroups, onToggleGroup, ...props }: Omit<RowProp
           ))}
         </tbody>
       </table>
-      {empty && <EmptyCategories budgetId={data.budgetId} reason={empty} />}
+      {empty && <EmptyCategories reason={empty} />}
     </section>
   );
 }

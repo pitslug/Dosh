@@ -15,10 +15,11 @@
 <script>
 /* Budget settings: the settings of the budget that is open, inside its frame (the side panel and its budget menu).
    Reached from the budget menu. Everything here belongs to this budget only; app settings stay in Settings.
-   Since 2 December 2026 (owner) it holds only the name, the weekday weeks are counted by, Import from YNAB and Delete.
+   Since 2 December 2026 (owner) it holds only the name, the weekday weeks are counted by and Import from YNAB.
+   Deleting a budget stays in Settings, Budgets.
    Categories, Income and Payees are windows over any page, opened from the budget menu (assets/windows.js). */
 const WEEKDAYS = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
-const B = { renaming: null, focus: null, deleting: false, delName: '' };
+const B = { renaming: null, focus: null };
 const isAdmin = () => mockViewer() === 'admin';
 /* December 2026: Tuesdays, Wednesdays and Thursdays fall 5 times, the rest 4. The real figure comes from the server. */
 const timesInDecember = w => (['Tuesday', 'Wednesday', 'Thursday'].includes(w) ? 5 : 4);
@@ -286,21 +287,6 @@ function impAct(what) {
   }
 }
 
-/* ---------- Delete this budget, administrators only ----------
-   The same as Delete in Settings, Budgets: the name typed to confirm, then a fresh sign-in before the server deletes it. */
-function deleteSection() {
-  if (!isAdmin()) return '';
-  const b = currentBudget();
-  const body = !B.deleting
-    ? `<div class="btnrow" style="margin-top:0"><button type="button" class="btn ghost" data-bs="del-open">Delete budget…</button></div>`
-    : `<div class="warnbox" role="note"><p><b>This cannot be undone.</b> Every account, transaction, category, need and pay in ${esc(b.name)} is removed, reconciled and imported ones included. Nobody can use it afterwards.</p></div>
-      <form class="subform" data-bsform="delete" style="border-top:0;padding-top:0;max-width:420px"><div class="field sm"><label for="bs-del">Type <b>${esc(b.name)}</b> to confirm</label><input id="bs-del" data-bsdel="1" value="${esc(B.delName)}" autocomplete="off"></div>
-        <p class="note">You will be asked to confirm it is you before it goes.</p>
-        <div class="btnrow" style="margin-top:0"><button class="btn danger sm" type="submit" ${B.delName.trim() === b.name ? '' : 'disabled'}>Delete budget</button><button type="button" class="btn ghost sm" data-bs="del-cancel">Cancel</button></div></form>`;
-  return `<section aria-labelledby="del-title"><div class="sechead"><h2 id="del-title">Delete this budget</h2>
-      <p>Removes ${esc(b.name)} and everything in it, for everyone who uses it.</p></div>${body}</section>`;
-}
-
 function mockSwitch() {
   return `<div class="setting later">Mock only, view as: <span class="seg" role="group" aria-label="View as">${[['admin', 'Administrator'], ['member', 'Member']].map(([v, t]) =>
     `<button type="button" data-bsviewer="${v}" aria-pressed="${mockViewer() === v}">${t}</button>`).join('')}</span>
@@ -313,7 +299,7 @@ function render() {
     <section aria-labelledby="bs-title"><div class="sechead"><h1 id="bs-title" tabindex="-1">Budget settings</h1>
       <p>Settings for ${esc(b.name)}. They apply to everyone who uses it. Its categories, income and payees open from the budget menu. Who can sign in, and creating budgets, are in Settings.</p></div>
       ${nameSetting(b)}${weekdaySetting(b)}${mockSwitch()}</section>
-    ${importSection()}${deleteSection()}</div>`;
+    ${importSection()}</div>`;
   /* The token field is redrawn with the dialog, so its value is carried across one redraw here and nowhere else. */
   const token = tokenNow();
   $('#app').innerHTML = navHtml('') + `<main class="shell side top"><aside class="pane accounts">${accountsHtml()}</aside>${budgetBarHtml()}${page}</main>` + importDialog();
@@ -333,8 +319,6 @@ document.addEventListener('click', e => {
     case 'imp-source': impAct('source'); break;
     case 'imp-preview': if (!I.lost) I.choices = {}; I.choicesGone = false; impAct('preview'); break;
     case 'imp-apply': impAct('apply'); break;
-    case 'del-open': B.deleting = true; B.delName = ''; B.focus = 'bs-del'; break;
-    case 'del-cancel': B.deleting = false; B.delName = ''; break;
   }
   render();
 });
@@ -346,7 +330,6 @@ document.addEventListener('change', e => {
 document.addEventListener('keydown', e => { if (e.key === 'Escape' && I.open) { clearToken(); I.open = false; render(); } });
 document.addEventListener('input', e => {
   if (e.target.dataset.bsname) B.renaming = e.target.value;
-  else if (e.target.dataset.bsdel) { B.delName = e.target.value; const go = $('[data-bsform="delete"] .btn.danger'); if (go) go.disabled = B.delName.trim() !== currentBudget().name; }
 });
 document.addEventListener('change', e => {
   if (!e.target.dataset.bswd) return;
@@ -359,8 +342,6 @@ document.addEventListener('submit', e => {
     if (!name) return toast('Give the budget a name');
     if (BUDGETS.some(x => x.id !== b.id && x.name.toLowerCase() === name.toLowerCase())) return toast('Another budget already has that name.');
     b.name = name; B.renaming = null; B.focus = 'bs-name'; toast('Budget renamed');
-  } else if (f.dataset.bsform === 'delete') {
-    toast('Next the app asks you to confirm it is you, then deletes the budget. Not built in the mock-up.');
   }
   render();
 });

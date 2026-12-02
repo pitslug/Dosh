@@ -2,31 +2,31 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter, useNavigate } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import type { Api } from '../../api/api';
+import type { Api } from '../api/api';
 
-// Payees on Budget settings (SPEC 4.12, "Web client"). The whole app runs against the invented server, fresh for each
-// test, whose payees are invented.
+// The Payees window (SPEC 4.12, "Web client"; mockups/assets/windows.js), opened from the budget menu over the budget
+// page. The whole app runs against the invented server, fresh for each test, whose payees are invented.
 const server = vi.hoisted(() => ({ api: null as unknown as Api }));
-vi.mock('../../api', async (importOriginal) => {
-  const real = await importOriginal<typeof import('../../api')>();
+vi.mock('../api', async (importOriginal) => {
+  const real = await importOriginal<typeof import('../api')>();
   const api = new Proxy({}, { get: (_t, key: string) => (server.api as unknown as Record<string, unknown>)[key] }) as Api;
   return { ...real, useFixtures: false, api };
 });
 
-const { createFixtureApi, FIXTURE_BUDGET_ID, FIXTURE_SECOND_BUDGET_ID } = await import('../../api/fixtures');
-const { reportBudgetGone } = await import('../../api/budgetGone');
-const { App } = await import('../../App');
-const { ApiError } = await import('../../api/api');
+const { createFixtureApi, FIXTURE_BUDGET_ID, FIXTURE_SECOND_BUDGET_ID } = await import('../api/fixtures');
+const { reportBudgetGone } = await import('../api/budgetGone');
+const { App } = await import('../App');
+const { ApiError } = await import('../api/api');
 
 function Elsewhere() {
   const go = useNavigate();
-  return <button type="button" onClick={() => go(`/b/${FIXTURE_SECOND_BUDGET_ID}/settings`)}>go to the other budget</button>;
+  return <button type="button" onClick={() => go(`/b/${FIXTURE_SECOND_BUDGET_ID}/budget`)}>go to the other budget</button>;
 }
 function open() {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(
     <QueryClientProvider client={qc}>
-      <MemoryRouter initialEntries={[`/b/${FIXTURE_BUDGET_ID}/settings`]}><App /><Elsewhere /></MemoryRouter>
+      <MemoryRouter initialEntries={[`/b/${FIXTURE_BUDGET_ID}/budget`]}><App /><Elsewhere /></MemoryRouter>
     </QueryClientProvider>,
   );
   return qc;
@@ -34,11 +34,14 @@ function open() {
 const fixtures = (viewer: 'admin' | 'member' = 'admin') => createFixtureApi({ signedIn: true, viewer, onBudgetNotFound: reportBudgetGone });
 const home = () => server.api.forBudget(FIXTURE_BUDGET_ID);
 const other = () => server.api.forBudget(FIXTURE_SECOND_BUDGET_ID);
-const section = () => within(screen.getByRole('region', { name: 'Payees' }));
-const table = () => within(screen.getByRole('table', { name: 'Payees' }));
-const panel = () => within(screen.getByRole('complementary', { name: 'Selected payee' }));
-const rowNames = () => table().getAllByRole('row').slice(1).map((r) => within(r).getByRole('button').textContent);
-const filter = (v: string) => fireEvent.change(section().getByLabelText('Filter payees'), { target: { value: v } });
+const section = () => within(screen.getByRole('dialog', { name: 'Payees' }));
+const table = () => within(screen.getByRole('list', { name: 'Payees' }));
+const panel = () => within(screen.getByRole('region', { name: 'Chosen payee' }));
+const rowButtons = () => table().queryAllByRole('button');
+/** A row's button is named by the payee's name; its counts and other names describe it. */
+const rowNames = () => rowButtons().map((b) => b.querySelector('b')?.textContent);
+const rowOf = (name: string) => table().getByRole('button', { name });
+const filter = (v: string) => fireEvent.change(section().getByLabelText('Search payees'), { target: { value: v } });
 const problem = async () => (await panel().findByRole('alert')).textContent;
 
 async function payee(name: string) {
@@ -47,17 +50,22 @@ async function payee(name: string) {
   if (!p) throw new Error(`no fixture payee ${name}`);
   return p;
 }
-async function loaded() {
-  await screen.findByRole('heading', { name: 'Budget settings', level: 1 });
-  await screen.findByRole('button', { name: 'Harvest Lane Grocer' });
+/** Opens the Payees window from the budget menu of the budget on screen, and waits for its list. */
+async function loaded(budgetName = 'Household', first = 'Harvest Lane Grocer') {
+  fireEvent.click(await screen.findByRole('button', { name: `${budgetName}: budget menu` }));
+  fireEvent.click(screen.getByRole('button', { name: 'Payees' }));
+  await screen.findByRole('dialog', { name: 'Payees' });
+  await screen.findByRole('list', { name: 'Payees' });
+  await table().findByRole('button', { name: first });
 }
 async function pick(name: string) {
   fireEvent.click(table().getByRole('button', { name }));
   await panel().findByRole('heading', { name });
 }
+/** Types a new name and presses Enter, which saves it (as leaving the box does). */
 function rename(to: string) {
   fireEvent.change(panel().getByLabelText('Name'), { target: { value: to } });
-  fireEvent.click(panel().getByRole('button', { name: 'Save name' }));
+  fireEvent.keyDown(panel().getByLabelText('Name'), { key: 'Enter' });
 }
 
 beforeEach(() => { sessionStorage.clear(); server.api = fixtures(); });
@@ -70,17 +78,17 @@ describe('Payees', () => {
     const names = rowNames();
     expect(names).toEqual([...names].sort((a, b) => (a ?? '').localeCompare(b ?? '', undefined, { sensitivity: 'base' })));
     const harvest = await payee('Harvest Lane Grocer');
-    const row = within(table().getByRole('button', { name: 'Harvest Lane Grocer' }).closest('tr') as HTMLElement);
-    expect(row.getByText(String(harvest.transactionCount))).toBeTruthy();
-    expect(row.getByText('Groceries')).toBeTruthy();
-    expect(row.getByText(/HARVEST LANE GROCER 0417/)).toBeTruthy();
+    const row = within(rowOf('Harvest Lane Grocer'));
+    expect(row.getByText(`${harvest.transactionCount} transactions, suggests Groceries`)).toBeTruthy();
+    expect(row.getByText(/^Also .*HARVEST LANE GROCER 0417/)).toBeTruthy();
+    expect(rowOf('Harvest Lane Grocer').getAttribute('aria-describedby')).toBeTruthy();
     expect(names).not.toContain('Kingfisher Craft Supplies');
   });
 
   it('moves between rows with the arrow keys, and a keyboard pick opens the payee with focus on its name', async () => {
     open();
     await loaded();
-    const buttons = () => table().getAllByRole('row').slice(1).map((r) => within(r).getByRole('button'));
+    const buttons = rowButtons;
     const [first, second] = buttons() as [HTMLElement, HTMLElement, ...HTMLElement[]];
     first.focus();
     fireEvent.keyDown(first, { key: 'ArrowDown' });
@@ -103,13 +111,13 @@ describe('Payees', () => {
     // Enter or Space on the row's button is a click with no pointer (detail 0): the panel opens and takes focus.
     second.focus();
     fireEvent.click(second, { detail: 0 });
-    const title = await panel().findByRole('heading', { name: second.textContent ?? '' });
+    const title = await panel().findByRole('heading', { name: second.querySelector('b')?.textContent ?? '' });
     await waitFor(() => expect(document.activeElement).toBe(title));
     expect(second.getAttribute('aria-current')).toBe('true');
     // A pointer click opens it too, but leaves focus on the row's button the person clicked.
     first.focus();
     fireEvent.click(first, { detail: 1 });
-    await panel().findByRole('heading', { name: first.textContent ?? '' });
+    await panel().findByRole('heading', { name: first.querySelector('b')?.textContent ?? '' });
     expect(document.activeElement).toBe(first);
   });
 
@@ -121,8 +129,8 @@ describe('Payees', () => {
     filter('harvest lane grocer 04');
     expect(rowNames()).toEqual(['Harvest Lane Grocer']);
     filter('nothing like this');
-    expect(table().queryAllByRole('row')).toHaveLength(1);
-    expect(section().getByText('No payee matches that filter.')).toBeTruthy();
+    expect(rowButtons()).toHaveLength(0);
+    expect(section().getByText('No payee matches that search.')).toBeTruthy();
   });
 
   it('renames through the budget on screen, and the panel shows the new name', async () => {
@@ -172,8 +180,7 @@ describe('Payees', () => {
     await waitFor(() => expect((panel().getByLabelText('Suggested category') as HTMLSelectElement).value).toBe(fuel?.id));
     fireEvent.change(panel().getByLabelText('Suggested category'), { target: { value: '' } });
     await waitFor(() => expect(update).toHaveBeenCalledWith(p.id, { lastCategoryId: null }));
-    const categoryCell = () => (table().getByRole('button', { name: 'Evergas' }).closest('tr') as HTMLTableRowElement).cells[2]?.textContent;
-    await waitFor(() => expect(categoryCell()).toBe('None'));
+    await waitFor(() => expect(rowOf('Evergas').textContent).not.toContain('suggests'));
   });
 
   it('shows an unknown category refused in the server’s words', async () => {
@@ -286,7 +293,7 @@ describe('Payees', () => {
     fireEvent.click(within(panel().getByRole('group', { name: 'Confirm delete' })).getByRole('button', { name: 'Yes, delete' }));
     await waitFor(() => expect(table().queryByRole('button', { name: 'Driftwood Picture Framers' })).toBeNull());
     expect(del).toHaveBeenCalledWith(unused.id);
-    expect(panel().getByText(/^Select a payee/)).toBeTruthy();
+    expect(panel().getByText(/^Choose a payee/)).toBeTruthy();
   });
 
   it('shows a delete refused because the payee is in use in the server’s words', async () => {
@@ -369,15 +376,51 @@ describe('Payees', () => {
     expect(update).toHaveBeenCalledTimes(1);
   });
 
+  it('saves a new name on leaving the box, as Enter does, and Escape puts the shown name back without closing the window', async () => {
+    const update = vi.spyOn(home(), 'updatePayee');
+    const p = await payee('Evergas');
+    open();
+    await loaded();
+    await pick('Evergas');
+    const field = () => panel().getByLabelText('Name') as HTMLInputElement;
+    fireEvent.change(field(), { target: { value: 'Evergas Rural' } });
+    fireEvent.keyDown(field(), { key: 'Escape' });
+    expect(field().value).toBe('Evergas');
+    expect(screen.getByRole('dialog', { name: 'Payees' })).toBeTruthy();
+    expect(update).not.toHaveBeenCalled();
+    fireEvent.change(field(), { target: { value: 'Evergas Rural' } });
+    fireEvent.blur(field());
+    await panel().findByRole('heading', { name: 'Evergas Rural' });
+    expect(update).toHaveBeenCalledWith(p.id, { name: 'Evergas Rural' });
+    // Nothing typed: leaving the box sends nothing.
+    fireEvent.blur(field());
+    expect(update).toHaveBeenCalledTimes(1);
+  });
+
+  it('a held Enter in the name box saves once', async () => {
+    const update = vi.spyOn(home(), 'updatePayee');
+    open();
+    await loaded();
+    await pick('Evergas');
+    fireEvent.change(panel().getByLabelText('Name'), { target: { value: 'Evergas Bottled' } });
+    fireEvent.keyDown(panel().getByLabelText('Name'), { key: 'Enter', repeat: true });
+    fireEvent.keyDown(panel().getByLabelText('Name'), { key: 'Enter' });
+    fireEvent.keyDown(panel().getByLabelText('Name'), { key: 'Enter', repeat: true });
+    await panel().findByRole('heading', { name: 'Evergas Bottled' });
+    expect(update).toHaveBeenCalledTimes(1);
+  });
+
   it('shows nothing of one budget’s payees after switching to another', async () => {
     open();
     await loaded();
     await pick('Harvest Lane Grocer');
     filter('harvest');
+    // A window belongs to its budget: switching closes it, and the other budget's starts afresh.
     fireEvent.click(screen.getByRole('button', { name: 'go to the other budget' }));
-    await screen.findByRole('button', { name: 'Kingfisher Craft Supplies' });
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Payees' })).toBeNull());
+    await loaded('Trying things out', 'Kingfisher Craft Supplies');
     expect(screen.queryByText(/Harvest Lane Grocer/)).toBeNull();
-    expect((section().getByLabelText('Filter payees') as HTMLInputElement).value).toBe('');
-    expect(panel().getByText(/^Select a payee/)).toBeTruthy();
+    expect((section().getByLabelText('Search payees') as HTMLInputElement).value).toBe('');
+    expect(panel().getByText(/^Choose a payee/)).toBeTruthy();
   });
 });

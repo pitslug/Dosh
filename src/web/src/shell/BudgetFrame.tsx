@@ -7,10 +7,12 @@ import { NARROW_QUERY, PHONE_QUERY, useMediaQuery } from '../ui/useMediaQuery';
 import { AccountDialog, type DialogTarget } from './AccountDialog';
 import { AccountsPanel } from './AccountsPanel';
 import { BudgetMenu } from './BudgetMenu';
+import { BudgetWindows } from '../windows/BudgetWindows';
 
 /**
  * The pages of one budget, `/b/{budgetId}/...` (SPEC 4.10): the accounts side panel from the top with the page
- * beside it (brief 9, "side panel from the top"), and the budget menu at the top of the panel. The budget in the
+ * beside it (brief 9, "side panel from the top"), and the budget menu at the top of the panel. The budget's
+ * Categories, Income and Payees windows open over whichever of its pages is open. The budget in the
  * address is what the pages read; it is remembered as the last-opened budget. Keyed by budget, so nothing on screen
  * (a dialog, a selection, a typed figure) survives a switch to another budget.
  */
@@ -34,6 +36,8 @@ function OneBudget({ budgetId }: { budgetId: string }) {
 
   return (
     <BudgetScope.Provider value={budgetId}>
+      {/* The Categories, Income and Payees windows open over any page of the budget (owner, 2 December 2026). */}
+      <BudgetWindows budget={shown}>
       <main className={'shell side top' + (onBudget ? ' budget' : '')}>
         <aside className="pane accounts" aria-label="Accounts">
           <AccountsPanel activeId={accountMatch?.params.accountId} top={menuInPage ? null : <BudgetMenu />}
@@ -44,6 +48,7 @@ function OneBudget({ budgetId }: { budgetId: string }) {
         <Outlet />
       </main>
       {dialog && <AccountDialog target={dialog} onClose={() => setDialog(null)} />}
+      </BudgetWindows>
     </BudgetScope.Provider>
   );
 }

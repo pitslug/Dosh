@@ -6,6 +6,7 @@ import { cadenceText, dueText, type TextContext } from '../../budget/text';
 import { dayText } from '../../dates';
 import { COMING_UP_TITLE, COVERED_MARK, L } from '../../labels';
 import { formatMoney } from '../../money';
+import type { RowMenuHooks } from './BudgetRowMenu';
 import { EmptyCategories } from './EmptyCategories';
 import { GroupTwist, type GroupFolding } from './GroupTwist';
 import { PILL } from './ListLayout';
@@ -27,7 +28,12 @@ export function ComingUp({ data }: { data: BudgetMonth }) {
   );
 }
 
-function Tile({ c, view, ctx, selected, onSelect }: { c: BudgetCategory; view: BudgetView; ctx: TextContext; selected: boolean; onSelect: (id: string) => void }) {
+function Tile({ c, view, ctx, selected, onSelect, rowMenu }: {
+  c: BudgetCategory; view: BudgetView; ctx: TextContext; selected: boolean; onSelect: (id: string) => void; rowMenu: RowMenuHooks;
+}) {
+  const menu = rowMenu.props(c);
+  // While Rename's box is in it, the tile is not a button: a box cannot sit inside one.
+  const Tag = rowMenu.renaming(c) ? 'div' : 'button';
   const f = c.figures;
   const due = dueText(c);
   // The meter and the Now line are month figures, so the two always agree whatever the scale.
@@ -35,9 +41,9 @@ function Tile({ c, view, ctx, selected, onSelect }: { c: BudgetCategory; view: B
     ? `${formatMoney(f.allocatedCents, true)} of ${formatMoney(f.monthNeededCents, true)} ${L.needed.toLowerCase()}`
     : `Averages ${formatMoney(f.planCents, true)} a ${view.scale}`;
   return (
-    <button type="button" className={'tile ' + PILL[f.status] + (c.items.length ? ' wide' : '') + (selected ? ' sel' : '')}
-      aria-current={selected ? 'true' : undefined} onClick={() => onSelect(c.id)}>
-      <span>{c.name}</span>
+    <Tag type={Tag === 'button' ? 'button' : undefined} className={'tile ' + PILL[f.status] + (c.items.length ? ' wide' : '') + (selected ? ' sel' : '')}
+      aria-current={selected ? 'true' : undefined} onClick={() => onSelect(c.id)} {...menu}>
+      <span>{rowMenu.name(c)}</span>
       <span className="big">{formatMoney(f.availableCents, true)}</span>
       {/* Spans, not a list: a button may hold phrasing content only. */}
       {c.items.length > 0 && (
@@ -48,13 +54,14 @@ function Tile({ c, view, ctx, selected, onSelect }: { c: BudgetCategory; view: B
       <small>{line}</small>
       <small>{due || cadenceText(c, ctx)}</small>
       <span className="meter" aria-hidden="true"><i style={{ width: `${meterPercent(f)}%` }} /></span>
-    </button>
+    </Tag>
   );
 }
 
 /** The Board layout: each group's categories as tiles (brief 9.2). Also the phone layout. `data.groups` has hidden categories taken out. */
-export function BoardLayout({ data, empty, view, ctx, selectedId, onSelect, shutGroups, onToggleGroup }: GroupFolding & {
+export function BoardLayout({ data, empty, view, ctx, selectedId, onSelect, shutGroups, onToggleGroup, rowMenu }: GroupFolding & {
   data: BudgetMonth; empty: EmptyReason | null; view: BudgetView; ctx: TextContext; selectedId: string | null; onSelect: (id: string) => void;
+  rowMenu: RowMenuHooks;
 }) {
   const groups = data.groups.filter((g) => g.categories.length > 0);
   return (
@@ -72,13 +79,13 @@ export function BoardLayout({ data, empty, view, ctx, selectedId, onSelect, shut
             </h2>
             {open && (
               <div className="tiles" role="group" aria-label={g.name}>
-                {g.categories.map((c) => <Tile key={c.id} c={c} view={view} ctx={ctx} selected={selectedId === c.id} onSelect={onSelect} />)}
+                {g.categories.map((c) => <Tile key={c.id} c={c} view={view} ctx={ctx} selected={selectedId === c.id} onSelect={onSelect} rowMenu={rowMenu} />)}
               </div>
             )}
           </Fragment>
         );
       })}
-      {empty && <EmptyCategories budgetId={data.budgetId} reason={empty} />}
+      {empty && <EmptyCategories reason={empty} />}
     </section>
   );
 }
