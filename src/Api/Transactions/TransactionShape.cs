@@ -219,10 +219,13 @@ public static class TransactionShape
                 return Bad(ShapeRule.CategoryRequired, TransactionRules.ChooseCategory);
             case ShapeMode.HandEdit:
                 if (existing is null) return Bad(ShapeRule.CategoryRequired, TransactionRules.ChooseCategory);
-                if (draft.State != TransactionState.Cleared || existing.MayBeUncategorised) return null;
-                return Conflict(ShapeRule.ClearedNeedsCategory, existing.State == TransactionState.Cleared
-                    ? "This transaction is cleared, so it needs a category. Un-clear it before removing its category."
-                    : "Choose a category before clearing this transaction.");
+                if (draft.State == TransactionState.Uncleared || existing.MayBeUncategorised) return null;
+                return Conflict(ShapeRule.ClearedNeedsCategory, existing.State switch
+                {
+                    TransactionState.Cleared => "This transaction is cleared, so it needs a category. Un-clear it before removing its category.",
+                    TransactionState.Reconciled => "This transaction is reconciled, so it needs a category.",
+                    _ => "Choose a category before clearing this transaction.",
+                });
             case ShapeMode.Ingest:
                 return null;
             case ShapeMode.Restore:

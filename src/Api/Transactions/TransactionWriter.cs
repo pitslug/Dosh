@@ -108,12 +108,13 @@ public sealed class TransactionWriter(AppDbContext db, PayeeDirectory payees, Un
         var approveIfReady = patch.Has("approveIfReady") && input.ApproveIfReady == true;
         if (approveIfReady && (patch.Has("cleared") || patch.Has("state")))
             throw ApiProblem.BadInput("Send approveIfReady without cleared or state: it decides the state itself.");
-        TransactionRules.RequireNotReconciled(row);
+        var reconciled = row.State == TransactionState.Reconciled;
         if (row.IsStartingBalance && StartingBalanceChange(input, patch) is string field)
             throw ApiProblem.Conflict($"A starting balance has only a date, an amount and a memo, so its {field} cannot be set.");
         var pair = await OtherLegAsync(row);
         var draft = await DraftFromRowAsync(row, pair, children);
         var originalCategoryId = draft.CategoryId;
+        var locked = reconciled ? ReconciledFields.Of(row, children) : null;
 
         if (patch.Has("accountId")) draft.AccountId = input.AccountId ?? throw ApiProblem.BadInput("accountId cannot be empty.");
         if (patch.Has("date")) draft.Date = input.Date ?? throw ApiProblem.BadInput("date cannot be empty.");
@@ -143,6 +144,8 @@ public sealed class TransactionWriter(AppDbContext db, PayeeDirectory payees, Un
                 var state => state.Value,
             };
         }
+        // A reconciled row takes only a change to its budget effect: its category, income, or its existing lines' categories.
+        if (locked is not null) ReconciledLock.Require(locked, await LockedFieldsOfAsync(draft, row));
         if (row.ImportId is not null && draft.AccountId != row.AccountId)
             throw ApiProblem.Conflict("An imported transaction stays on the account it was imported into.");
 
@@ -154,8 +157,47 @@ public sealed class TransactionWriter(AppDbContext db, PayeeDirectory payees, Un
         if (approveIfReady && row.NeedsApproval && draft.State == TransactionState.Uncleared && await MayClearAsync(draft, row))
             draft.State = TransactionState.Cleared;
         var checkedDraft = await CheckAsync(draft, row, ShapeMode.HandEdit);
-        await ApplyAsync(row, pair, children, draft, checkedDraft, replaceSplits: patch.Has("splits"), rememberCategory,
+        var replaceSplits = patch.Has("splits");
+        if (locked is not null && replaceSplits && draft.Splits is not null)
+        {
+            // The lock kept every line's amount and memo, so the lines stay the same rows and only their categories change.
+            RecategoriseLines(row, children, draft.Splits);
+            replaceSplits = false;
+        }
+        await ApplyAsync(row, pair, children, draft, checkedDraft, replaceSplits, rememberCategory,
             rememberOnPayeeChange: true);
+    }
+
+    /// <summary>
+    /// The locked fields (<see cref="ReconciledFields"/>) of what an edit would write. The payee is the one the name answers
+    /// to, so another name of the same payee is no change; a transfer has no payee, so its payee text is ignored as on save.
+    /// </summary>
+    private async Task<ReconciledFields> LockedFieldsOfAsync(Draft draft, Transaction row)
+    {
+        Guid? payeeId = row.PayeeId;
+        string? newPayee = null;
+        if (draft.TransferAccountId is null)
+        {
+            var payee = draft.PayeeName is null ? null : await payees.FindAsync(draft.PayeeName);
+            payeeId = payee?.Id;
+            newPayee = payee is null ? draft.PayeeName : null;
+        }
+        var lines = draft.Splits?.Select(s => (s.AmountCents, s.Memo?.Trim() ?? "")).ToList();
+        return new ReconciledFields(draft.AccountId, draft.Date, draft.AmountCents, payeeId, newPayee, draft.Memo, draft.State, row.NeedsApproval,
+            draft.TransferAccountId, draft.IsStartingBalance, lines);
+    }
+
+    /// <summary>Gives a split's stored lines the categories asked for, in order; a holder of the parent sees the change.</summary>
+    private void RecategoriseLines(Transaction row, List<Transaction> children, List<SplitInput> splits)
+    {
+        var changed = false;
+        foreach (var (line, wanted) in children.Zip(splits))
+        {
+            if (line.CategoryId == wanted.CategoryId) continue;
+            line.CategoryId = wanted.CategoryId;
+            changed = true;
+        }
+        if (changed) db.Entry(row).Property(r => r.Revision).IsModified = true;
     }
 
     public async Task DeleteAsync(Guid id)
@@ -171,9 +213,10 @@ public sealed class TransactionWriter(AppDbContext db, PayeeDirectory payees, Un
     }
 
     /// <summary>
-    /// Applies one action to many transactions. Reconciled rows are never changed and are counted as skipped;
-    /// so are rows waiting for approval that have no category when the action is clear. Transfers and split
-    /// parents take no category, so setCategory leaves them alone.
+    /// Applies one action to many transactions. Reconciled rows are counted as skipped and left alone, except by
+    /// setCategory, which changes only what <see cref="ReconciledLock"/> leaves open; rows waiting for approval that have
+    /// no category are skipped when the action is clear. Transfers and split parents take no category, so setCategory
+    /// leaves them alone.
     /// </summary>
     public async Task<BulkResult> BulkAsync(BulkInput input)
     {
@@ -204,7 +247,7 @@ public sealed class TransactionWriter(AppDbContext db, PayeeDirectory payees, Un
         foreach (var row in rows)
         {
             if (removed.Contains(row.Id)) continue;
-            if (row.State == TransactionState.Reconciled)
+            if (row.State == TransactionState.Reconciled && action != BulkAction.SetCategory)
             {
                 skippedReconciled++;
                 continue;
@@ -232,8 +275,10 @@ public sealed class TransactionWriter(AppDbContext db, PayeeDirectory payees, Un
 
                 case BulkAction.SetCategory:
                     if (row.IsTransfer || row.IsStartingBalance || children.Count > 0 || row.CategoryId == category!.Id) continue;
+                    var locked = ReconciledFields.Of(row);
                     row.CategoryId = category.Id;
                     row.IsIncome = false;
+                    if (row.State == TransactionState.Reconciled) ReconciledLock.Require(locked, ReconciledFields.Of(row));
                     await RememberCategoryAsync(row.PayeeId, category.Id);
                     changed++;
                     break;
@@ -601,6 +646,7 @@ public sealed class TransactionWriter(AppDbContext db, PayeeDirectory payees, Un
 
         var leg = keep ? pair! : side is null ? NewLeg(row) : await ImportedLegAsync(row, side, import!.FoundLeg);
         var before = (Shape(leg), leg.State, leg.NeedsApproval, leg.Memo);
+        var lockedBefore = ReconciledFields.Of(leg);
         var wasReconciled = leg.State == TransactionState.Reconciled;
         leg.AccountId = draft.TransferAccountId!.Value;
         leg.TransferAccountId = row.AccountId;
@@ -615,7 +661,11 @@ public sealed class TransactionWriter(AppDbContext db, PayeeDirectory payees, Un
             leg.NeedsApproval = side.NeedsApproval;
             leg.Memo = CleanMemo(side.Memo);
         }
-        if (keep && wasReconciled && (Shape(leg), leg.State, leg.NeedsApproval, leg.Memo) != before)
+        // By hand a reconciled leg takes a change to the transfer's category or income only (ReconciledLock); an import
+        // changes nothing on it.
+        if (keep && wasReconciled && import is null)
+            ReconciledLock.Require(lockedBefore, ReconciledFields.Of(leg), TransactionRules.OtherLegReconciled);
+        else if (keep && wasReconciled && (Shape(leg), leg.State, leg.NeedsApproval, leg.Memo) != before)
             throw ApiProblem.Conflict(TransactionRules.OtherLegReconciled);
 
         row.TransferPairId ??= Guid.NewGuid();
@@ -698,7 +748,7 @@ public sealed class TransactionWriter(AppDbContext db, PayeeDirectory payees, Un
     private async Task RequireUsableOnEveryRowAsync(Category category, List<Transaction> rows)
     {
         if (CategoryRules.CanBeUsedOn(category, AccountGroup.Credit)) return;
-        var accountIds = rows.Where(r => !r.IsTransfer && !r.IsStartingBalance && r.State != TransactionState.Reconciled).Select(r => r.AccountId).Distinct().ToList();
+        var accountIds = rows.Where(r => !r.IsTransfer && !r.IsStartingBalance).Select(r => r.AccountId).Distinct().ToList();
         if (await db.Set<Account>().AnyAsync(a => accountIds.Contains(a.Id) && a.Group == AccountGroup.Credit))
             CategoryRules.RequireUsableOn(category, AccountGroup.Credit);
     }
