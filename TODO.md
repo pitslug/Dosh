@@ -136,3 +136,9 @@ Open items found during the build that were not fixed in the slice that found th
 - A category add or rename now runs in a serialisable transaction, so on Postgres it can answer the clash 409 against a concurrent allocation write. Names differing only by runs of inner spaces are not twins.
 - **Name what is there.** (owner, 2 December 2026) When a line item is added or moved under a category that has transactions or allocations, ask for a name for a line item to hold them, and move the category's history, allocations and Needs into it in one undoable step, in place of today's refusal.
 - **Funding button that follows the view.** (owner, 2 December 2026) At Week and Fortnight, the funding buttons still offer the month's figure. Proposed: a first button that funds through the end of the period on screen; awaiting the owner's choice of figure. **owner**
+
+## Left after fund a period (2 December 2026)
+- The server side of the funding button that follows the view is built (`funding.periodAddCents`, `funding.periodParts`, `POST /budget/{month}/fund-period`); the web client still offers the month's figure at Week and Fortnight.
+- The race test `FundPeriodTests.Two_presses_at_once_fund_the_period_once` is Postgres-only and has not been seen passing; check it in CI.
+- A top up need with part of the month carried in is asked for what falls due first (25.00 a week with 60.00 carried in asks 25.00 for the first week), because `due` ignores the carry and only the cap at Needed counts it. Counting `due` only for a need by a date would spread the carry instead. Decide. **owner**
+- On the first days of a month whose week's nominated weekday fell in the month before (Friday weeks, Saturday 1 May 2027), the Week button adds 0.00 while the Week Now figure shows the first share. Decide whether the button should fund that share. **owner**

@@ -298,6 +298,16 @@ public sealed record BillNeed : Need
     }
 
     /// <summary>
+    /// The amount times the counting occurrences in the period (on or after the start date), today playing no part. Only
+    /// for funding a period (SPEC 2.3), whose month figure counts every date in the month whether or not it has passed.
+    /// </summary>
+    public Money DueOnDatesIn(DatePeriod period)
+    {
+        var from = Later(period.Start, StartDate);
+        return from > period.End ? Money.Zero : Amount * Schedule.Occurrences(from, period.End).Count();
+    }
+
+    /// <summary>
     /// What has been assigned towards the current cycle, less what fell due in it before today (SPEC 2.2). If today's
     /// month is in the cycle of <see cref="NextDue"/>: max(0, C + A(today's month) - amount x Past), C counted in both
     /// modes. Otherwise the line's positive Available now. With <paramref name="stripDate"/> (the coming-up strip only)

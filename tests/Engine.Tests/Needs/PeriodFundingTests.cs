@@ -1,0 +1,324 @@
+using Budgeting.Engine.Needs;
+using Budgeting.Engine.Scheduling;
+using Budgeting.Engine.Tests.BudgetMaths;
+using EngineAllocation = Budgeting.Engine.BudgetMaths.Allocation;
+
+namespace Budgeting.Engine.Tests.Needs;
+
+/// <summary>
+/// SPEC 2.3, "Funding a period": what "Fund this week", "Fund this fortnight" and "Fund this month" add, worked examples a
+/// to i. Friday weeks: December 2026 has four Fridays (4 to 25), January 2027 five (1 to 29). Every budget runs through
+/// <see cref="Scenario.Run"/>, which checks conservation. Invented figures.
+/// </summary>
+public class PeriodFundingTests
+{
+    private static DateOnly D(int y, int m, int d) => new(y, m, d);
+    private static Money Cents(long cents) => Money.FromCents(cents);
+    private const DayOfWeek Friday = DayOfWeek.Friday;
+    private static readonly Guid Line = Scenario.Fuel;
+    private static readonly YearMonth Nov = Scenario.Nov;
+    private static readonly YearMonth Dec = Scenario.Dec;
+    private static readonly YearMonth Jan = Scenario.Jan;
+
+    /// <summary>A budget whose first data month is November, with money in the bank and nothing on the line.</summary>
+    private static Scenario Budget() => new Scenario().StartingBalance(Scenario.Cash, Scenario.Nov1, 10_000);
+
+    /// <summary>Allocates an amount in cents to the line in a month.</summary>
+    private static Scenario Alloc(Scenario s, YearMonth month, long cents)
+    {
+        s.Allocations.Add(new EngineAllocation(month, Line, Cents(cents)));
+        return s;
+    }
+
+    private static NeedHistory History(Scenario s, YearMonth to = default)
+    {
+        var first = s.Allocations.Select(a => a.Month).Concat(s.Entries.Select(e => YearMonth.From(e.Date))).Min();
+        return NeedHistory.From(s.Run(first, to == default ? Jan : to), Line, first);
+    }
+
+    /// <summary>The parts for the period of the scale holding today, viewed in today's month, as the budget read works them out.</summary>
+    private static IReadOnlyList<PeriodPart> Fund(Need need, NeedHistory history, DateOnly today, Scale scale) =>
+        PeriodFunding.Through(need, history, YearMonth.From(today), ScaleMaths.FundedThrough(scale, today), Friday);
+
+    private static long Total(IReadOnlyList<PeriodPart> parts) => parts.Sum(p => p.Add.Cents);
+
+    private static void AssertFigures(Need need, NeedHistory history, DateOnly today, long week, long fortnight, long month)
+    {
+        Assert.Equal((week, fortnight, month), (
+            Total(Fund(need, history, today, Scale.Week)),
+            Total(Fund(need, history, today, Scale.Fortnight)),
+            Total(Fund(need, history, today, Scale.Month))));
+        Assert.Equal(month, Total(Fund(need, history, today, Scale.Year)));
+    }
+
+    private static BillNeed Netflix(DateOnly today) => new(Cents(2_800), new Schedule(new MonthlyOnDay(15)), D(2026, 11, 15), today);
+
+    // ---- The funding date ----
+
+    [Fact]
+    public void Week_and_fortnight_fund_through_the_end_of_the_period_and_month_and_year_through_the_months_last_day()
+    {
+        var today = D(2026, 12, 2);
+        Assert.Equal(D(2026, 12, 6), ScaleMaths.FundedThrough(Scale.Week, today));
+        Assert.Equal(D(2026, 12, 13), ScaleMaths.FundedThrough(Scale.Fortnight, today));
+        Assert.Equal(D(2026, 12, 31), ScaleMaths.FundedThrough(Scale.Month, today));
+        Assert.Equal(D(2026, 12, 31), ScaleMaths.FundedThrough(Scale.Year, today));
+        Assert.Equal(D(2027, 1, 10), ScaleMaths.FundedThrough(Scale.Fortnight, D(2026, 12, 28)));
+    }
+
+    // ---- a: 25.00 a week ----
+
+    [Theory]
+    [InlineData(2, 0, 2_500, 5_000, 10_000)]
+    [InlineData(2, 5_000, 0, 0, 5_000)]
+    [InlineData(7, 5_000, 0, 2_500, 5_000)]
+    [InlineData(14, 5_000, 2_500, 5_000, 5_000)]
+    public void A_weekly_25_in_a_four_week_month_funds_a_share_a_week_and_reads_zero_once_the_period_is_funded(int day, long allocated, long week, long fortnight, long month)
+    {
+        var s = Budget();
+        if (allocated != 0) Alloc(s, Dec, allocated);
+        AssertFigures(new WeeklyNeed(Cents(2_500)), History(s), D(2026, 12, day), week, fortnight, month);
+    }
+
+    [Fact]
+    public void A_week_that_starts_in_the_month_before_funds_nothing_in_it()
+    {
+        // Wednesday 2 December: the week runs from Monday 30 November. November is short of its Needed, but it is behind.
+        var parts = Fund(new WeeklyNeed(Cents(2_500)), History(Budget()), D(2026, 12, 2), Scale.Week);
+        Assert.Equal(new[] { new PeriodPart(Dec, Cents(2_500)) }, parts);
+    }
+
+    // ---- b: 400.00 a fortnight in a five-week month ----
+
+    [Fact]
+    public void A_fortnightly_400_in_a_five_week_month_funds_200_a_week()
+    {
+        var history = History(Budget());
+        var need = new FortnightlyNeed(Cents(40_000));
+        Assert.Equal(Cents(100_000), need.NeededForMonth(Jan, Friday, history));
+        AssertFigures(need, history, D(2027, 1, 1), 20_000, 40_000, 100_000);
+        Assert.Equal(new[] { Jan }, Fund(need, history, D(2027, 1, 1), Scale.Fortnight).Select(p => p.Month));
+    }
+
+    // ---- c: 80.00 a month ----
+
+    [Fact]
+    public void A_monthly_80_funds_weekly_shares()
+    {
+        var history = History(Budget());
+        AssertFigures(new MonthlyNeed(Cents(8_000)), history, D(2026, 12, 2), 2_000, 4_000, 8_000);
+        AssertFigures(new MonthlyNeed(Cents(8_000)), history, D(2027, 1, 1), 1_600, 3_200, 8_000);
+    }
+
+    // ---- d: 28.00 by the 15th ----
+
+    [Theory]
+    [InlineData(2, 0, 700, 1_400, 2_800)]
+    [InlineData(7, 700, 700, 2_100, 2_100)]
+    [InlineData(14, 0, 2_800, 2_800, 2_800)]
+    [InlineData(14, 1_400, 1_400, 1_400, 1_400)]
+    [InlineData(16, 0, 2_800, 2_800, 2_800)]
+    [InlineData(21, 2_800, 0, 0, 0)]
+    public void Netflix_funds_even_shares_before_the_week_of_the_15th_and_all_of_28_in_it(int day, long allocated, long week, long fortnight, long month)
+    {
+        var s = Budget();
+        if (allocated != 0) Alloc(s, Dec, allocated);
+        var today = D(2026, 12, day);
+        AssertFigures(Netflix(today), History(s), today, week, fortnight, month);
+    }
+
+    [Fact]
+    public void The_week_button_catches_up_from_the_months_first_day_so_it_is_not_the_Week_Now_figure()
+    {
+        // Monday 7 December, nothing allocated: the Now figure spreads 28.00 over the three weeks left; the button
+        // funds through Sunday 13 December, two shares.
+        var today = D(2026, 12, 7);
+        var week = ScaleMaths.PeriodFor(Scale.Week, today);
+        Assert.Equal(Cents(934), ScaleMaths.StillToAssignInPeriod(Cents(2_800), Money.Zero, Dec, today, week, Friday));
+        Assert.Equal(1_400, Total(Fund(Netflix(today), History(Budget()), today, Scale.Week)));
+    }
+
+    // ---- e: a yearly need by a date months away ----
+
+    [Fact]
+    public void A_yearly_780_due_in_June_funds_Decembers_figure_in_even_weekly_shares()
+    {
+        // The budget begins in December; the cycle runs July 2026 to June 2027, seven months from December.
+        var s = new Scenario().StartingBalance(Scenario.Cash, D(2026, 12, 1), 10_000);
+        var today = D(2026, 12, 2);
+        var need = new BillNeed(Cents(78_000), new Schedule(new MonthlyOnDay(15, 12, new YearMonth(2027, 6))), D(2027, 6, 15), today);
+        var history = History(s);
+        Assert.Equal(Cents(11_143), need.NeededForMonth(Dec, Friday, history));
+        AssertFigures(need, history, today, 2_786, 5_572, 11_143);
+    }
+
+    // ---- f: top up with the month already covered ----
+
+    [Fact]
+    public void Top_up_with_money_carried_in_that_covers_the_month_funds_nothing()
+    {
+        var history = History(Budget().Allocate(Nov, Line, 100));
+        var need = new MonthlyNeed(Cents(8_000));
+        Assert.Equal(Money.Zero, need.NeededForMonth(Dec, Friday, history));
+        AssertFigures(need, history, D(2026, 12, 2), 0, 0, 0);
+    }
+
+    // ---- g: a period over a month end ----
+
+    [Fact]
+    public void A_fortnight_over_the_month_end_funds_both_months_each_capped_by_its_own_Needed()
+    {
+        var history = History(Budget().Allocate(Dec, Line, 50));
+        var need = new WeeklyNeed(Cents(2_500), NeedMode.SetAside);
+        var today = D(2026, 12, 28);
+
+        Assert.Equal(new[] { new PeriodPart(Dec, Cents(5_000)), new PeriodPart(Jan, Cents(2_500)) }, Fund(need, history, today, Scale.Week));
+        Assert.Equal(new[] { new PeriodPart(Dec, Cents(5_000)), new PeriodPart(Jan, Cents(5_000)) }, Fund(need, history, today, Scale.Fortnight));
+        Assert.Equal(new[] { new PeriodPart(Dec, Cents(5_000)) }, Fund(need, history, today, Scale.Month));
+    }
+
+    [Fact]
+    public void The_second_month_reads_the_first_months_add_so_top_up_money_added_to_December_and_unspent_is_counted_in_January()
+    {
+        var need = new MonthlyNeed(Cents(8_000));
+        var today = D(2026, 12, 28);
+
+        // Nothing spent in December: the 80.00 added is carried into January, which then needs nothing.
+        var unspent = Fund(need, History(Budget()), today, Scale.Fortnight);
+        Assert.Equal(new[] { new PeriodPart(Dec, Cents(8_000)), new PeriodPart(Jan, Money.Zero) }, unspent);
+
+        // 60.00 spent: 20.00 carries in, January needs 60.00, and through 10 January 32.00 of the 80.00 falls due.
+        var spent = Fund(need, History(Budget().Spend(Scenario.Cash, D(2026, 12, 10), 60, Line)), today, Scale.Fortnight);
+        Assert.Equal(new[] { new PeriodPart(Dec, Cents(8_000)), new PeriodPart(Jan, Cents(3_200)) }, spent);
+    }
+
+    // ---- h: allocated above the target ----
+
+    [Fact]
+    public void A_category_allocated_above_the_target_adds_nothing_and_never_takes_away()
+    {
+        var history = History(Budget().Allocate(Dec, Line, 60));
+        AssertFigures(new WeeklyNeed(Cents(2_500)), history, D(2026, 12, 2), 0, 0, 4_000);
+    }
+
+    // ---- At Month and Year: Fund to Needed exactly ----
+
+    public static TheoryData<int, int> KindsAndBudgets()
+    {
+        var data = new TheoryData<int, int>();
+        for (var kind = 0; kind < 6; kind++)
+            for (var budget = 0; budget < 4; budget++) data.Add(kind, budget);
+        return data;
+    }
+
+    private static Need Kind(int kind, DateOnly today) => kind switch
+    {
+        0 => new WeeklyNeed(Cents(2_500)),
+        1 => new FortnightlyNeed(Cents(40_000), NeedMode.SetAside),
+        2 => new MonthlyNeed(Cents(8_000)),
+        3 => Netflix(today),
+        4 => new BillNeed(Cents(42_000), new Schedule(new MonthlyOnDay(19, 3, Jan)), D(2026, 10, 19), today),
+        _ => new BillNeed(Cents(150_000), new Schedule(new EveryNWeeks(D(2026, 12, 4), 2)), D(2026, 12, 4), today, NeedMode.SetAside),
+    };
+
+    private static Scenario BudgetNumbered(int budget) => budget switch
+    {
+        0 => Budget(),
+        1 => Budget().Allocate(Nov, Line, 100).Spend(Scenario.Cash, D(2026, 11, 20), 30, Line),
+        2 => Budget().Allocate(Dec, Line, 17),
+        _ => Budget().Allocate(Nov, Line, 140).Allocate(Dec, Line, 9_000).Spend(Scenario.Cash, D(2026, 12, 3), 200, Line),
+    };
+
+    [Theory]
+    [MemberData(nameof(KindsAndBudgets))]
+    public void At_Month_and_Year_the_figure_is_exactly_what_Fund_to_Needed_adds_for_every_kind(int kind, int budget)
+    {
+        var today = D(2026, 12, 9);
+        var need = Kind(kind, today);
+        var history = History(BudgetNumbered(budget));
+        var underfunded = need.Underfunded(Dec, Friday, history, history.AllocatedIn(Dec));
+        foreach (var scale in new[] { Scale.Month, Scale.Year })
+            Assert.Equal(new[] { new PeriodPart(Dec, underfunded) }, Fund(need, history, today, scale));
+    }
+
+    [Theory]
+    [MemberData(nameof(KindsAndBudgets))]
+    public void After_its_parts_are_allocated_the_button_reads_zero_and_no_month_goes_above_its_Needed(int kind, int budget)
+    {
+        foreach (var today in new[] { D(2026, 12, 9), D(2026, 12, 28), D(2026, 12, 30) })
+        foreach (var scale in new[] { Scale.Week, Scale.Fortnight, Scale.Month })
+        {
+            var s = BudgetNumbered(budget);
+            var need = Kind(kind, today);
+            var parts = Fund(need, History(s), today, scale);
+            Assert.All(parts, p => Assert.False(p.Add.IsNegative));
+            foreach (var part in parts.Where(p => !p.Add.IsZero)) Alloc(s, part.Month, part.Add.Cents);
+
+            var after = History(s);
+            Assert.Equal(0, Total(Fund(need, after, today, scale)));
+            foreach (var part in parts.Where(p => !p.Add.IsZero))
+                Assert.True(after.AllocatedIn(part.Month) <= Money.Max(need.NeededForMonth(part.Month, Friday, after), History(BudgetNumbered(budget)).AllocatedIn(part.Month)),
+                    $"{part.Month} was funded above its Needed.");
+        }
+    }
+
+    // ---- What the rule does with top up and a part carried in (stated in SPEC 2.3) ----
+
+    [Fact]
+    public void Top_up_with_part_of_the_month_carried_in_is_asked_for_what_falls_due_first()
+    {
+        // 60.00 carried in leaves December needing 40.00; the first week asks 25.00 and the fortnight 40.00.
+        var history = History(Budget().Allocate(Nov, Line, 60));
+        AssertFigures(new WeeklyNeed(Cents(2_500)), history, D(2026, 12, 2), 2_500, 4_000, 4_000);
+    }
+
+    // ---- i and edges ----
+
+    [Fact]
+    public void A_need_by_a_date_counts_nothing_before_its_start_date()
+    {
+        var today = D(2026, 12, 14);
+        var need = new BillNeed(Cents(2_800), new Schedule(new MonthlyOnDay(15)), D(2027, 1, 15), today);
+        Assert.Equal(Money.Zero, need.DueOnDatesIn(new DatePeriod(D(2026, 12, 1), D(2026, 12, 31))));
+        Assert.Equal(Cents(2_800), need.DueOnDatesIn(new DatePeriod(D(2027, 1, 1), D(2027, 1, 31))));
+        Assert.Equal(Cents(2_800), Netflix(D(2026, 12, 20)).DueOnDatesIn(new DatePeriod(D(2026, 12, 1), D(2026, 12, 20))));
+    }
+
+    [Fact]
+    public void A_funding_date_before_the_first_month_is_refused()
+    {
+        Assert.Throws<ArgumentException>(() => PeriodFunding.Through(new WeeklyNeed(Cents(100)), History(Budget()), Dec, D(2026, 11, 30), Friday));
+    }
+
+    // ---- The history after an add ----
+
+    [Theory]
+    [InlineData(100, 30, 50)]
+    [InlineData(100, 200, 50)]
+    [InlineData(100, 200, 150)]
+    [InlineData(0, 0, 70)]
+    public void A_history_with_an_allocation_added_reads_as_the_budget_run_with_it(long allocated, long spent, long added)
+    {
+        Scenario Make(long nov)
+        {
+            var s = Budget().Spend(Scenario.Cash, D(2026, 11, 20), spent, Line);
+            if (nov != 0) s.Allocate(Nov, Line, nov);
+            return s;
+        }
+
+        var added_ = History(Make(allocated)).WithAllocationAdded(Nov, Money.FromCents(added * 100));
+        var rerun = History(Make(allocated + added));
+        foreach (var month in new[] { Nov, Dec, Jan })
+        {
+            Assert.Equal(rerun.CarryInto(month), added_.CarryInto(month));
+            Assert.Equal(rerun.AllocatedIn(month), added_.AllocatedIn(month));
+        }
+    }
+
+    [Fact]
+    public void A_history_made_without_Available_figures_cannot_take_an_added_allocation()
+    {
+        var history = new NeedHistory(Dec, Dec, new[] { Money.Zero }, new[] { Money.Zero });
+        Assert.Throws<InvalidOperationException>(() => history.WithAllocationAdded(Dec, Cents(100)));
+    }
+}

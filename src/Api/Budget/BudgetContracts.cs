@@ -50,6 +50,9 @@ public sealed record BillView(
 /// when there is no earlier month. Spent is money out of the category, never negative. <c>ToCoverShortfallCents</c>
 /// (Fund shortfall) adds the larger of the month's underfunded figure and the overspend, so afterwards the month's
 /// need is met and Available is not below zero; it equals the allocation when there is neither.
+/// <c>PeriodAddCents</c> is what "Fund this week / fortnight / month" would add at the read's scale (SPEC 2.3, "Funding
+/// a period"), and <c>PeriodParts</c> the months it adds to, each more than zero, the viewed month first; it is applied
+/// only with <c>POST /budget/{month}/fund-period</c>, never with the PUT.
 /// </summary>
 public sealed record FundingView(
     long ToNeededCents,
@@ -59,7 +62,12 @@ public sealed record FundingView(
     long? AverageAllocatedCents,
     long? AverageSpentCents,
     int AverageMonths,
-    long ToCoverShortfallCents);
+    long ToCoverShortfallCents,
+    long PeriodAddCents,
+    IReadOnlyList<PeriodPartView> PeriodParts);
+
+/// <summary>What funding a period adds to one month: the month written yyyy-MM and an amount more than zero.</summary>
+public sealed record PeriodPartView(string Month, long AddCents);
 
 public sealed record BudgetCategoryView(
     Guid Id,
@@ -122,6 +130,15 @@ public sealed record FundUnderfundedInput(List<Guid>? CategoryIds);
 public sealed record MoveInput(Guid? FromCategoryId, Guid? ToCategoryId, long? AmountCents);
 
 public sealed record FundedCategory(Guid CategoryId, long AmountCents);
+
+/// <summary>Fund a period (SPEC 4.6): the category and the scale of the read that showed the figure, as a word.</summary>
+public sealed record FundPeriodInput(Guid? CategoryId, string? Scale);
+
+/// <summary>
+/// What fund a period did: the total added, the months added to (none when there was nothing to add), the viewed month
+/// as GET at the body's scale, and the undo step, null when nothing was added.
+/// </summary>
+public sealed record FundPeriodResult(long AllocatedCents, IReadOnlyList<PeriodPartView> Parts, BudgetMonthView Month, Guid? UndoStepId);
 
 /// <summary>What fund underfunded did. <c>LeftShort</c> lists every category it could not fund in full, with the amount still missing.</summary>
 public sealed record FundUnderfundedResult(long AllocatedCents, IReadOnlyList<FundedCategory> Funded, IReadOnlyList<FundedCategory> LeftShort, BudgetMonthView Month,

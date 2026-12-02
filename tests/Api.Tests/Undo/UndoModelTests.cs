@@ -125,12 +125,12 @@ public partial class UndoModelTests
     }
 
     [Fact]
-    public void Only_the_eight_write_paths_record_a_step_and_only_the_journal_and_budget_removal_reach_the_steps_table()
+    public void Only_the_nine_write_paths_record_a_step_and_only_the_journal_and_budget_removal_reach_the_steps_table()
     {
         var files = RunningCode();
         var calls = files.Select(f => (f.Relative, Count: RecordCall().Matches(f.Text).Count)).Where(f => f.Count > 0).OrderBy(f => f.Relative, StringComparer.Ordinal).ToList();
-        // BudgetService: set an allocation, fund underfunded, and a move.
-        Assert.Equal([("Accounts/Reconciler.cs", 1), ("Budget/BudgetService.cs", 3), ("Transactions/TransactionWriter.cs", 1)], calls);
+        // BudgetService: set an allocation, fund underfunded, a move and fund a period.
+        Assert.Equal([("Accounts/Reconciler.cs", 1), ("Budget/BudgetService.cs", 4), ("Transactions/TransactionWriter.cs", 1)], calls);
         // The writer records through its one save helper, called by exactly its four hand write paths: create, update, delete, bulk.
         var writer = files.Single(f => f.Relative == "Transactions/TransactionWriter.cs").Text;
         Assert.Equal(4, SaveRecordedCall().Matches(writer).Count);

@@ -56,6 +56,17 @@ public static class ScaleMaths
         _ => throw new ArgumentOutOfRangeException(nameof(scale), scale, "Unknown scale."),
     };
 
+    /// <summary>
+    /// The last day "Fund this week/fortnight/month" funds through (SPEC 2.3): the end of the week or fortnight holding the
+    /// reference date, or the last day of the reference date's month at Month and Year.
+    /// </summary>
+    public static DateOnly FundedThrough(Scale scale, DateOnly reference) => scale switch
+    {
+        Scale.Week or Scale.Fortnight => PeriodFor(scale, reference).End,
+        Scale.Month or Scale.Year => YearMonth.From(reference).Last,
+        _ => throw new ArgumentOutOfRangeException(nameof(scale), scale, "Unknown scale."),
+    };
+
     /// <summary>How many of the scale's periods are in a year for Plan figures: 52, 26, 12 or 1.</summary>
     public static int PeriodsPerYear(Scale scale) => scale switch
     {

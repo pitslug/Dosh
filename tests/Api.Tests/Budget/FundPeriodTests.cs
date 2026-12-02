@@ -1,0 +1,297 @@
+using System.Net;
+using System.Text.Json;
+using Budgeting.Api.Tests.Budgets;
+using Budgeting.Api.Tests.Undo;
+
+namespace Budgeting.Api.Tests.Budget;
+
+/// <summary>
+/// "Fund this week / fortnight / month" (docs/SPEC.md 2.3 "Funding a period", 4.6 "Fund a period"): the read's
+/// <c>periodAddCents</c> and <c>periodParts</c> on each leaf, and the one write that adds them, to two months when the
+/// period runs over a month end. Friday weeks; December 2026 has four Fridays, January 2027 five. Invented figures.
+/// </summary>
+public class FundPeriodTests
+{
+    private static Task<HttpResponseMessage> FundPeriod(TestApi api, string month, Guid? categoryId, string? scale, string query = "") =>
+        api.Post($"/api/budget/{month}/fund-period{query}", new { categoryId, scale });
+
+    private static JsonElement Funding(JsonElement month, Guid id) => month.CategoryIn(id).GetProperty("funding");
+
+    private static (string Month, long Add)[] Parts(JsonElement parts) =>
+        parts.EnumerateArray().Select(p => (p.Str("month")!, p.Cents("addCents"))).ToArray();
+
+    /// <summary>A budget begun in November with money in the bank, and a category needing 25.00 a week.</summary>
+    private static async Task<(FixedDateApp App, Guid Food)> WeeklyAsync(string today, string mode = "topUp", long openingCents = 500_000)
+    {
+        var app = new FixedDateApp(today);
+        await app.Api.CreateAccount("Everyday", openingCents: openingCents, asAt: "2026-11-01");
+        var food = await app.Category("Groceries");
+        await app.Api.Ok(app.Api.Put($"/api/categories/{food}/need", new { kind = "weekly", amountCents = 2_500, mode }));
+        return (app, food);
+    }
+
+    private static async Task<int> StepCountAsync(FixedDateApp app)
+    {
+        var n = 0;
+        await app.WithDbAsync(async db => n = await Microsoft.EntityFrameworkCore.EntityFrameworkQueryableExtensions.CountAsync(db.Set<Budgeting.Api.Undo.UndoStep>()));
+        return n;
+    }
+
+    // ---- The read ----
+
+    [Theory]
+    [InlineData("week", 2_500)]
+    [InlineData("fortnight", 5_000)]
+    [InlineData("month", 10_000)]
+    [InlineData("year", 10_000)]
+    public async Task Each_leaf_carries_what_funding_the_period_at_the_scale_would_add(string scale, long expected)
+    {
+        var (app, food) = await WeeklyAsync("2026-12-02");
+        using var _ = app;
+
+        var funding = Funding(await app.Month("2026-12", $"?scale={scale}"), food);
+
+        Assert.Equal(expected, funding.Cents("periodAddCents"));
+        Assert.Equal(new[] { ("2026-12", expected) }, Parts(funding.GetProperty("periodParts")));
+    }
+
+    [Fact]
+    public async Task At_Month_and_Year_the_figure_is_what_Fund_to_Needed_adds()
+    {
+        var (app, food) = await WeeklyAsync("2026-12-02");
+        using var _ = app;
+        await app.Allocate("2026-12", food, 1_700);
+
+        foreach (var scale in new[] { "month", "year" })
+        {
+            var month = await app.Month("2026-12", $"?scale={scale}");
+            var funding = Funding(month, food);
+            Assert.Equal(funding.Cents("toNeededCents") - month.Figures(food).Cents("allocatedCents"), funding.Cents("periodAddCents"));
+            Assert.Equal(8_300, funding.Cents("periodAddCents"));
+        }
+    }
+
+    [Fact]
+    public async Task A_need_by_a_date_is_funded_in_full_in_the_week_that_holds_it()
+    {
+        using var app = new FixedDateApp("2026-12-14");
+        await app.Api.CreateAccount("Everyday", openingCents: 500_000, asAt: "2026-11-01");
+        var netflix = await app.Category("Streaming");
+        await app.MonthlyBill("Netflix", netflix, 2_800, 15, "2026-11-15");
+        await app.Allocate("2026-12", netflix, 1_400);
+
+        Assert.Equal(1_400, Funding(await app.Month("2026-12", "?scale=week"), netflix).Cents("periodAddCents"));
+    }
+
+    [Fact]
+    public async Task A_parent_has_no_funding_and_a_category_with_no_need_or_a_cards_payment_category_adds_nothing()
+    {
+        using var app = new FixedDateApp("2026-12-02");
+        await app.Api.CreateAccount("Everyday", openingCents: 500_000, asAt: "2026-11-01");
+        var card = await app.Api.CreateAccount("Rewards card", group: "credit", asAt: "2026-11-01");
+        var cardPayment = (await app.Api.Account(card)).GetProperty("paymentCategoryId").GetGuid();
+        var group = await app.Api.CreateGroup("Bills group");
+        var utilities = await app.Api.CreateCategory(group, "Utilities");
+        await app.Api.CreateCategory(group, "Power", utilities);
+        var plain = await app.Category("Gifts");
+
+        var month = await app.Month("2026-12", "?scale=week");
+
+        Assert.Equal(JsonValueKind.Null, Funding(month, utilities).ValueKind);
+        foreach (var id in new[] { plain, cardPayment })
+        {
+            Assert.Equal(0, Funding(month, id).Cents("periodAddCents"));
+            Assert.Equal(0, Funding(month, id).GetProperty("periodParts").GetArrayLength());
+        }
+    }
+
+    // ---- The write ----
+
+    [Fact]
+    public async Task Funding_the_fortnight_adds_its_figure_to_the_month_and_the_button_then_reads_zero()
+    {
+        var (app, food) = await WeeklyAsync("2026-12-02");
+        using var _ = app;
+
+        var answer = await app.Api.Ok(FundPeriod(app.Api, "2026-12", food, "fortnight"));
+
+        Assert.Equal(5_000, answer.Cents("allocatedCents"));
+        Assert.Equal(new[] { ("2026-12", 5_000L) }, Parts(answer.GetProperty("parts")));
+        Assert.Equal(JsonValueKind.String, answer.GetProperty("undoStepId").ValueKind);
+        var month = answer.GetProperty("month");
+        Assert.Equal("fortnight", month.Str("scale"));
+        Assert.Equal(5_000, month.Figures(food).Cents("allocatedCents"));
+        Assert.Equal(0, Funding(month, food).Cents("periodAddCents"));
+        Assert.Equal(0, Funding(month, food).GetProperty("periodParts").GetArrayLength());
+    }
+
+    [Fact]
+    public async Task A_fortnight_over_the_month_end_funds_both_months_in_one_step()
+    {
+        var (app, food) = await WeeklyAsync("2026-12-28", mode: "setAside");
+        using var _ = app;
+        await app.Allocate("2026-12", food, 5_000);
+
+        var read = Funding(await app.Month("2026-12", "?scale=fortnight"), food);
+        Assert.Equal(10_000, read.Cents("periodAddCents"));
+        Assert.Equal(new[] { ("2026-12", 5_000L), ("2027-01", 5_000L) }, Parts(read.GetProperty("periodParts")));
+        var steps = await StepCountAsync(app);
+
+        var answer = await app.Api.Ok(FundPeriod(app.Api, "2026-12", food, "fortnight"));
+
+        Assert.Equal(10_000, answer.Cents("allocatedCents"));
+        Assert.Equal(new[] { ("2026-12", 5_000L), ("2027-01", 5_000L) }, Parts(answer.GetProperty("parts")));
+        Assert.Equal(steps + 1, await StepCountAsync(app));
+        Assert.Equal(10_000, (await app.Month("2026-12")).Figures(food).Cents("allocatedCents"));
+        Assert.Equal(5_000, (await app.Month("2027-01")).Figures(food).Cents("allocatedCents"));
+        Assert.Equal(0, Funding(await app.Month("2026-12", "?scale=fortnight"), food).Cents("periodAddCents"));
+    }
+
+    [Fact]
+    public async Task The_month_in_the_path_is_the_month_viewed_and_a_later_month_is_funded_from_its_own_first_week()
+    {
+        // Viewing January from 2 December: the reference is 1 January, whose week began on Monday 28 December. Only
+        // January is funded, its first Friday's share.
+        var (app, food) = await WeeklyAsync("2026-12-02", mode: "setAside");
+        using var _ = app;
+
+        Assert.Equal(new[] { ("2027-01", 2_500L) }, Parts(Funding(await app.Month("2027-01", "?scale=week"), food).GetProperty("periodParts")));
+        var answer = await app.Api.Ok(FundPeriod(app.Api, "2027-01", food, "week"));
+
+        Assert.Equal(new[] { ("2027-01", 2_500L) }, Parts(answer.GetProperty("parts")));
+        Assert.Equal(0, (await app.Month("2026-12")).Figures(food).Cents("allocatedCents"));
+        Assert.Equal(2_500, (await app.Month("2027-01")).Figures(food).Cents("allocatedCents"));
+    }
+
+    [Fact]
+    public async Task Nothing_to_add_answers_with_nothing_saved_and_no_undo_step()
+    {
+        var (app, food) = await WeeklyAsync("2026-12-02");
+        using var _ = app;
+        await app.Api.Ok(FundPeriod(app.Api, "2026-12", food, "week"));
+        var plain = await app.Category("Gifts");
+        var steps = await StepCountAsync(app);
+
+        foreach (var id in new[] { food, plain })
+        {
+            var answer = await app.Api.Ok(FundPeriod(app.Api, "2026-12", id, "week"));
+            Assert.Equal(0, answer.Cents("allocatedCents"));
+            Assert.Equal(0, answer.GetProperty("parts").GetArrayLength());
+            Assert.Equal(JsonValueKind.Null, answer.GetProperty("undoStepId").ValueKind);
+        }
+
+        Assert.Equal(steps, await StepCountAsync(app));
+        Assert.Equal(2_500, (await app.Month("2026-12")).Figures(food).Cents("allocatedCents"));
+    }
+
+    [Fact]
+    public async Task It_is_never_refused_for_want_of_money_and_Unallocated_may_go_below_zero()
+    {
+        var (app, food) = await WeeklyAsync("2026-12-02", openingCents: 1_000);
+        using var _ = app;
+
+        var answer = await app.Api.Ok(FundPeriod(app.Api, "2026-12", food, "month"));
+
+        Assert.Equal(10_000, answer.Cents("allocatedCents"));
+        Assert.Equal(-9_000, answer.GetProperty("month").Cents("unallocatedCents"));
+    }
+
+    [Fact]
+    public async Task The_month_answered_is_at_the_bodys_scale_and_the_querys_mode()
+    {
+        var (app, food) = await WeeklyAsync("2026-12-02");
+        using var _ = app;
+
+        var month = (await app.Api.Ok(FundPeriod(app.Api, "2026-12", food, "week", "?mode=plan"))).GetProperty("month");
+
+        Assert.Equal(("week", "plan"), (month.Str("scale"), month.Str("mode")));
+    }
+
+    [Fact]
+    public async Task An_allocation_raised_beyond_the_largest_amount_is_refused_and_nothing_is_saved()
+    {
+        using var app = new FixedDateApp("2026-12-02");
+        await app.Api.CreateAccount("Everyday", openingCents: 500_000, asAt: "2026-11-01");
+        var big = await app.Category("Everything");
+        await app.SetNeed(big, "weekly", 1_000_000_000_000);
+
+        var detail = await TestApi.Problem(await FundPeriod(app.Api, "2026-12", big, "month"), HttpStatusCode.BadRequest);
+
+        Assert.Equal("This would take an allocation beyond the largest amount the app can hold.", detail);
+        Assert.Equal(0, (await app.Month("2026-12")).Figures(big).Cents("allocatedCents"));
+    }
+
+    [Fact]
+    public async Task A_category_holding_line_items_is_refused()
+    {
+        using var app = new FixedDateApp("2026-12-02");
+        var group = await app.Api.CreateGroup("Bills group");
+        var utilities = await app.Api.CreateCategory(group, "Utilities");
+        await app.Api.CreateCategory(group, "Power", utilities);
+
+        Assert.Equal("Utilities holds line items. Allocate to its line items instead.",
+            await TestApi.Problem(await FundPeriod(app.Api, "2026-12", utilities, "week"), HttpStatusCode.Conflict));
+    }
+
+    [Fact]
+    public async Task Bad_requests_are_refused_with_their_words()
+    {
+        var (app, food) = await WeeklyAsync("2026-12-02");
+        using var _ = app;
+        var unknown = Guid.NewGuid();
+
+        Assert.Equal("categoryId is required.", await TestApi.Problem(await FundPeriod(app.Api, "2026-12", null, "week"), HttpStatusCode.BadRequest));
+        Assert.Equal("scale is required: week, fortnight, month or year.", await TestApi.Problem(await FundPeriod(app.Api, "2026-12", food, null), HttpStatusCode.BadRequest));
+        Assert.Equal("scale must be week, fortnight, month or year.", await TestApi.Problem(await FundPeriod(app.Api, "2026-12", food, "daily"), HttpStatusCode.BadRequest));
+        Assert.Equal("'December' is not a month written yyyy-MM.", await TestApi.Problem(await FundPeriod(app.Api, "December", food, "week"), HttpStatusCode.BadRequest));
+        Assert.Equal($"There is no category with id {unknown}.", await TestApi.Problem(await FundPeriod(app.Api, "2026-12", unknown, "week"), HttpStatusCode.NotFound));
+        // A scale sent as a number is not a word, so the body does not bind.
+        var numeric = await app.Api.Send(HttpMethod.Post, "/api/budget/2026-12/fund-period", $"{{\"categoryId\":\"{food}\",\"scale\":1}}");
+        Assert.Equal(HttpStatusCode.BadRequest, numeric.StatusCode);
+        Assert.Equal(0, (await app.Month("2026-12")).Figures(food).Cents("allocatedCents"));
+    }
+
+    // ---- Undo and redo ----
+
+    private static async Task<Guid> UndoWeeklyAsync(UndoApp app)
+    {
+        var (_, food) = await app.HouseholdAsync();
+        await app.Api.Ok(app.Api.Put($"/api/categories/{food}/need", new { kind = "weekly", amountCents = 2_500, mode = "setAside" }));
+        return food;
+    }
+
+    [Fact]
+    public async Task Undo_restores_both_months_and_redo_adds_to_both_again()
+    {
+        using var app = new UndoApp();
+        var food = await UndoWeeklyAsync(app);
+        // Tuesday 24 November: the fortnight runs to Sunday 6 December, holding November's last Friday and 4 December.
+        app.Clock.Advance(TimeSpan.FromDays(4));
+
+        var step = await app.RoundTripAsync(() => app.Api.Ok(FundPeriod(app.Api, "2026-11", food, "fortnight")));
+
+        await app.Redo(step);
+        Assert.Equal(10_000, (await app.Api.Get("/api/budget/2026-11")).Figures(food).Cents("allocatedCents"));
+        Assert.Equal(2_500, (await app.Api.Get("/api/budget/2026-12")).Figures(food).Cents("allocatedCents"));
+    }
+
+    [PostgresFact]
+    public async Task Two_presses_at_once_fund_the_period_once()
+    {
+        // Each press reads the allocation and adds to it; only the serialisable transaction stops the second press, which
+        // read before the first saved, from adding the same amount again.
+        using var app = new UndoApp();
+        var food = await UndoWeeklyAsync(app);
+        HttpStatusCode? raced = null;
+        app.Race.When = db => db.ChangeTracker.Entries<Budgeting.Api.Categories.Allocation>().Any(e => e.Entity.CategoryId == food);
+        app.Race.Race = async () => raced = (await FundPeriod(app.Api, "2026-11", food, "fortnight")).StatusCode;
+
+        var first = await FundPeriod(app.Api, "2026-11", food, "fortnight");
+
+        Assert.True(app.Race.Ran);
+        Assert.Equal(HttpStatusCode.OK, raced);
+        Assert.Equal(HttpStatusCode.Conflict, first.StatusCode);
+        // Friday 20 November, fortnight to Sunday 29 November: all four of November's Fridays, 100.00, once.
+        Assert.Equal(10_000, (await app.Api.Get("/api/budget/2026-11")).Figures(food).Cents("allocatedCents"));
+    }
+}

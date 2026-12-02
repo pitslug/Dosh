@@ -48,6 +48,7 @@ public class IsolationSweepTests
         ["PUT /budget/{month}/categories/{id:guid}"] = new(Shape.IdInPath, "/budget/{month}/categories/{id}", w => w.Category, new { allocatedCents = 0 }),
         ["POST /budget/{month}/fund-underfunded"] = new(Shape.Neither, Why: "Funds the current budget only; categoryIds is checked in CrossBudgetBodyTests."),
         ["POST /budget/{month}/moves"] = new(Shape.Neither, Why: "Moves within the current budget; fromCategoryId and toCategoryId are checked in CrossBudgetBodyTests."),
+        ["POST /budget/{month}/fund-period"] = new(Shape.Neither, Why: "Funds the current budget only; categoryId is checked in CrossBudgetBodyTests."),
         ["GET /budget/{month}/runway"] =new(Shape.List, "/budget/{month}/runway"),
         ["GET /categories/{id:guid}/transactions"] = new(Shape.IdInPath, "/categories/{id}/transactions", w => w.Category),
         ["GET /categories"] = new(Shape.List, "/categories"),

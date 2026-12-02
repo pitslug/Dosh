@@ -119,6 +119,22 @@ public sealed class BudgetComputation
     private static YearMonth Earliest(YearMonth a, YearMonth b) => a < b ? a : b;
     private static YearMonth Latest(YearMonth a, YearMonth b) => a > b ? a : b;
 
+    /// <summary>
+    /// The date the Week, Fortnight and Year figures, and funding a period, are about: today when the viewed month holds
+    /// today, otherwise the month's first day.
+    /// </summary>
+    public DateOnly Reference => Month.Contains(Snapshot.Today) ? Snapshot.Today : Month.First;
+
+    /// <summary>
+    /// What "Fund this week / fortnight / month" adds to each month at the scale (SPEC 2.3, "Funding a period"): only the
+    /// months it adds to, the viewed month first. None for a category with no need. The read's figure and the write both
+    /// come from here, so the write never takes a figure from the client.
+    /// </summary>
+    public IReadOnlyList<PeriodPart> PeriodParts(Guid categoryId, Scale scale) =>
+        Needs.GetValueOrDefault(categoryId) is { } need
+            ? PeriodFunding.Through(need, History(categoryId), Month, ScaleMaths.FundedThrough(scale, Reference), Weekday).Where(p => !p.Add.IsZero).ToList()
+            : [];
+
     /// <summary>The category's carry-over and allocations from this run, for its need (SPEC 2.2).</summary>
     public NeedHistory History(Guid categoryId)
     {
