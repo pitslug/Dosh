@@ -38,9 +38,27 @@ public static class OneNeed
     public static ScheduledItem? Keep(IEnumerable<ScheduledItem> bills) =>
         bills.OrderByDescending(b => b.IsActive).ThenBy(b => b.Id.ToString(), StringComparer.Ordinal).FirstOrDefault();
 
-    /// <summary>The category's need by a date as stored, read only (the kept one when there are several), or null.</summary>
-    public static async Task<ScheduledItem?> BillAsync(AppDbContext db, Guid categoryId) =>
-        Keep(await db.Set<ScheduledItem>().AsNoTracking().Where(s => s.Kind == ScheduledKind.Bill && s.CategoryId == categoryId).ToListAsync());
+    /// <summary>
+    /// The one rule for which need by a date a category shows, over rows already loaded: none when the category has a
+    /// <see cref="Need"/> row (the Need row wins), otherwise the one <see cref="Keep"/> chooses. Every reader finds a
+    /// category's need by a date through this, or through <see cref="BillAsync"/>, which applies it.
+    /// </summary>
+    public static Dictionary<Guid, ScheduledItem> ShownByCategory(IEnumerable<ScheduledItem> items, IEnumerable<Guid> categoriesWithNeedRow)
+    {
+        var withRow = categoriesWithNeedRow.ToHashSet();
+        return items
+            .Where(i => i.Kind == ScheduledKind.Bill && i.CategoryId is Guid c && !withRow.Contains(c))
+            .GroupBy(i => i.CategoryId!.Value)
+            .ToDictionary(g => g.Key, g => Keep(g)!);
+    }
+
+    /// <summary>The category's need by a date as the reads show it (<see cref="ShownByCategory"/>), read only, or null.</summary>
+    public static async Task<ScheduledItem?> BillAsync(AppDbContext db, Guid categoryId)
+    {
+        var bills = await db.Set<ScheduledItem>().AsNoTracking().Where(s => s.Kind == ScheduledKind.Bill && s.CategoryId == categoryId).ToListAsync();
+        var hasRow = await db.Set<Need>().AnyAsync(n => n.CategoryId == categoryId);
+        return ShownByCategory(bills, hasRow ? [categoryId] : []).GetValueOrDefault(categoryId);
+    }
 
     /// <summary>
     /// The category's need by a date, tracked for a write. Any others found for the category are removed in the unit of
@@ -61,18 +79,25 @@ public static class OneNeed
     /// </summary>
     public static async Task RequireCanTakeAsync(AppDbContext db, Category category, bool byDate)
     {
+        if (await WhyCannotTakeAsync(db, category) is { } code) throw Refusal(code, category, byDate);
+    }
+
+    /// <summary>
+    /// The refusal for a code <see cref="WhyCannotTakeAsync"/> gave: the write throws it, and the read reports its words
+    /// (<c>mayHoldDetail</c>), so the two never differ.
+    /// </summary>
+    public static ApiProblem Refusal(string code, Category category, bool byDate)
+    {
         var what = byDate ? "need by a date" : "Needed amount";
-        switch (await WhyCannotTakeAsync(db, category))
+        return code switch
         {
-            case MonthlyBufferRule.TakesNoNeedCode:
-                throw ApiProblem.Conflict($"{category.Name} is nominated as the monthly buffer, so it takes no {what}.", MonthlyBufferRule.TakesNoNeedCode);
-            case OnCardPaymentCode:
-                throw ApiProblem.Conflict($"{category.Name} is a card's payment category; it fills itself as you spend on the card, so it takes no {what}.", OnCardPaymentCode);
-            case OnParentCode:
-                throw ApiProblem.Conflict(byDate
-                    ? $"{category.Name} holds line items. Choose one of its line items instead."
-                    : $"{category.Name} holds line items. Set Needed amounts on its line items instead.", OnParentCode);
-        }
+            MonthlyBufferRule.TakesNoNeedCode => ApiProblem.Conflict($"{category.Name} is nominated as the monthly buffer, so it takes no {what}.", code),
+            OnCardPaymentCode => ApiProblem.Conflict($"{category.Name} is a card's payment category; it fills itself as you spend on the card, so it takes no {what}.", code),
+            OnParentCode => ApiProblem.Conflict(byDate
+                ? $"{category.Name} holds line items. Choose one of its line items instead."
+                : $"{category.Name} holds line items. Set Needed amounts on its line items instead.", code),
+            _ => throw new ArgumentOutOfRangeException(nameof(code), code, "Not a code WhyCannotTakeAsync gives."),
+        };
     }
 
     /// <summary>

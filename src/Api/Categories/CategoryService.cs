@@ -284,12 +284,9 @@ public sealed class CategoryService(AppDbContext db, BudgetSnapshotLoader budget
         var bills = await db.Set<ScheduledItem>()
             .Where(s => s.Kind == ScheduledKind.Bill && s.CategoryId != null && (categoryId == null || s.CategoryId == categoryId))
             .ToListAsync();
-        // One need per category (OneNeed); should several needs by a date be stored for one, the kept one is reported.
-        foreach (var group in bills.GroupBy(b => b.CategoryId!.Value))
-        {
-            var bill = OneNeed.Keep(group)!;
-            needs.TryAdd(group.Key, NeedView.ForBill(bill.AmountCents, bill.Mode, bill.Id));
-        }
+        // One need per category: the need by a date the reads show (OneNeed.ShownByCategory), never beside a Need row.
+        foreach (var (id, bill) in OneNeed.ShownByCategory(bills, needs.Keys))
+            needs.Add(id, NeedView.ForBill(bill.AmountCents, bill.Mode, bill.Id));
         return needs;
     }
 

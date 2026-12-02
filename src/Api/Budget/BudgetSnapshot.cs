@@ -45,10 +45,9 @@ public sealed class BudgetSnapshot
     /// chooses, and a category with a Need row has none here (the Need row wins).
     /// </summary>
     public IReadOnlyDictionary<Guid, ScheduledItem> BillByCategory =>
-        _billByCategory ??= ScheduledItems
-            .Where(i => i.IsActive && i.Kind == ScheduledKind.Bill && i.CategoryId is not null && !NeedRows.Any(n => n.CategoryId == i.CategoryId))
-            .GroupBy(i => i.CategoryId!.Value)
-            .ToDictionary(g => g.Key, g => OneNeed.Keep(g)!);
+        _billByCategory ??= OneNeed.ShownByCategory(ScheduledItems, NeedRows.Select(n => n.CategoryId))
+            .Where(x => x.Value.IsActive)
+            .ToDictionary(x => x.Key, x => x.Value);
 
     public IEnumerable<ScheduledItem> ActivePays => ScheduledItems.Where(i => i.IsActive && i.Kind == ScheduledKind.Pay);
 
