@@ -1,5 +1,6 @@
 import { useId, type MouseEvent, type ReactNode } from 'react';
-import type { Account, Transaction } from '../../api/types';
+import type { Account, TransactionBase } from '../../api/types';
+import type { RegisterLayout } from '../../register/columns';
 import { STATE_TEXT, UNDO_TEXT } from '../../labels';
 import { isMac, modKeyName } from '../../register/undo';
 import { formatMoney } from '../../money';
@@ -16,14 +17,14 @@ const inCell = (cents: number) => moneyCell(cents > 0 ? formatMoney(cents) : '')
 const titled = (text: string) => text || undefined;
 
 /** The edit row's box under the clicked cell, or null for a cell with none (owner, 1 December 2026). */
-const clickedField = (e: MouseEvent): EntryFocus | null => {
+const clickedField = (e: MouseEvent, layout: RegisterLayout): EntryFocus | null => {
   const cell = (e.target as Element).closest('td');
-  return cell ? fieldAtColumn(cell.cellIndex) : null;
+  return cell ? fieldAtColumn(cell.cellIndex, layout) : null;
 };
 /** The same on a split's line (owner, 2 December 2026): that line's Category, Note, Out or In; its other cells have none. */
-const clickedLineField = (e: MouseEvent, line: number): EntryFocus | null => {
+const clickedLineField = (e: MouseEvent, line: number, layout: RegisterLayout): EntryFocus | null => {
   const cell = (e.target as Element).closest('td');
-  const field = cell ? lineFieldAtColumn(cell.cellIndex) : null;
+  const field = cell ? lineFieldAtColumn(cell.cellIndex, layout) : null;
   return field ? { line, field } : null;
 };
 
@@ -32,16 +33,17 @@ const clickedLineField = (e: MouseEvent, line: number): EntryFocus | null => {
  * the Note column: Note shows the row's own memo only (owner, 1 December 2026). The bold row, the state circle, the
  * legend and the banner above the table say the rest.
  */
-const approvalHint = (t: Transaction) => (t.needsCategory ? 'From the bank. Choose a category, then tick to approve.' : 'From the bank. Tick to approve.');
+const approvalHint = (t: TransactionBase) => (t.needsCategory ? 'From the bank. Choose a category, then tick to approve.' : 'From the bank. Tick to approve.');
 
 /**
  * A click on the row (or one of a split's lines) goes to onRowClick, which selects it or, on the current row, opens it
  * with the box under the clicked cell ready to type in (owner, 1 December 2026). The row's own controls stop the
  * click: the box and tick make the row current through onRow and never open it. There is no double-click handler; a
- * double click is those two clicks.
+ * double click is those two clicks. On All accounts (`layout` 'all') an Account cell follows Date and there is no running total,
+ * so the row keeps the header's nine columns.
  */
-export function TransactionRow({ t, current, picked, accountName, accountGroup, categories, nameOf, onRow, onRowClick, onPick, onTick, onCategory, onEdit, onMenu }: {
-  t: Transaction; current: boolean; picked: boolean; accountName: (id: string) => string | undefined; accountGroup: (id: string) => Account['group'] | undefined;
+export function TransactionRow({ t, current, picked, accountName, accountGroup, categories, nameOf, onRow, onRowClick, onPick, onTick, onCategory, onEdit, onMenu, layout = 'account' }: {
+  t: TransactionBase & { runningBalanceCents?: number; accountName?: string }; layout?: RegisterLayout; current: boolean; picked: boolean; accountName: (id: string) => string | undefined; accountGroup: (id: string) => Account['group'] | undefined;
   categories: CategoryOption[]; nameOf: CategoryNameOf; onRow: () => void; onRowClick: (field: EntryFocus | null) => void; onPick: (shift: boolean) => void; onTick: () => void; onCategory: (value: string, label: string) => void;
   onEdit: () => void; onMenu: (e: MouseEvent) => void;
 }) {
@@ -52,7 +54,9 @@ export function TransactionRow({ t, current, picked, accountName, accountGroup, 
   const category = t.needsCategory ? '' : categoryText(t, nameOf);
   const hintId = useId();
   const hint = t.needsApproval ? approvalHint(t) : null;
-  const click = (e: MouseEvent) => onRowClick(clickedField(e));
+  const click = (e: MouseEvent) => onRowClick(clickedField(e, layout));
+  const all = layout === 'all';
+  const account = t.accountName ?? accountName(t.accountId) ?? '';
   return (
     <>
       <tr className={[t.needsApproval && 'fresh', picked && 'picked', current && 'cur'].filter(Boolean).join(' ')} onClick={click} onContextMenu={onMenu}>
@@ -61,6 +65,7 @@ export function TransactionRow({ t, current, picked, accountName, accountGroup, 
             onClick={(e: MouseEvent<HTMLInputElement>) => { e.stopPropagation(); onRow(); onPick(e.shiftKey); }} onChange={() => undefined} />
         </td>
         <td>{numericDate(t.date)}</td>
+        {all && <td title={titled(account)}>{account}</td>}
         <td title={titled(payee)}>
           {/* For the keyboard and assistive technology: out of sight and taking no space until it has keyboard focus. Before
               the payee, so a one-line cell that cuts a long payee short never cuts it off while it is focused. */}
@@ -79,7 +84,7 @@ export function TransactionRow({ t, current, picked, accountName, accountGroup, 
         </td>
         <td className="hide-s" title={titled(note)}>{note}</td>
         {outCell(t.amountCents)}{inCell(t.amountCents)}
-        {moneyCell(formatMoney(t.runningBalanceCents), 'num hide-s')}
+        {!all && moneyCell(formatMoney(t.runningBalanceCents ?? 0), 'num hide-s')}
         <td>
           <button type="button" className={'st ' + stClass} title={hint ? `${state}. ${hint}` : state} aria-label={`${state}. ${payee}`}
             aria-describedby={hint ? hintId : undefined} onClick={(e) => { e.stopPropagation(); onRow(); onTick(); }}>
@@ -94,11 +99,11 @@ export function TransactionRow({ t, current, picked, accountName, accountGroup, 
       {t.splits.map((s, i) => {
         const name = (s.categoryId ? nameOf(s.categoryId) : undefined) ?? s.categoryName ?? 'No category';
         return (
-        <tr key={s.id} className="split" onClick={(e) => onRowClick(clickedLineField(e, i))} onContextMenu={onMenu}>
-          <td></td><td></td><td></td><td title={name}>{name}</td><td className="hide-s" title={titled(s.memo)}>{s.memo}</td>
+        <tr key={s.id} className="split" onClick={(e) => onRowClick(clickedLineField(e, i, layout))} onContextMenu={onMenu}>
+          <td></td><td></td><td></td>{all && <td></td>}<td title={name}>{name}</td><td className="hide-s" title={titled(s.memo)}>{s.memo}</td>
           {outCell(s.amountCents)}
           {inCell(s.amountCents)}
-          <td className="hide-s"></td><td></td>
+          {!all && <td className="hide-s"></td>}<td></td>
         </tr>
         );
       })}
@@ -139,11 +144,13 @@ function TipSet({ tips, on, label }: { tips: [ReactNode, string][]; on: boolean;
  * The legend and the keyboard tips (owner, 1 December 2026): one line of tips, the register's keys or, while a row is
  * open (`editing`), the edit row's, never both. Both sets share one grid cell (`.keys.tips`).
  */
-export function KeysLegend({ editing = false }: { editing?: boolean }) {
+export function KeysLegend({ editing = false, layout = 'account' }: { editing?: boolean; layout?: RegisterLayout }) {
   const mod = modKeyName(isMac());
+  const all = layout === 'all';
+  // All accounts has no reconcile; G changes the category instead (mockups/all-accounts.html).
   const register: [ReactNode, string][] = [
     [caps('↑', '↓'), 'move'], [caps('Space'), 'select'], [caps('E'), 'edit'], [caps('N'), 'new'], [caps('A'), 'approve'], [caps('C'), 'clear'],
-    [caps('D'), 'duplicate'], [caps('Del'), 'delete'], [caps('R'), 'reconcile'], [caps(mod, 'Z'), UNDO_TEXT.keyLegend], [caps('/'), 'search'], ['Right-click', 'menu'],
+    [caps('D'), 'duplicate'], [caps('Del'), 'delete'], all ? [caps('G'), 'category'] : [caps('R'), 'reconcile'], [caps(mod, 'Z'), UNDO_TEXT.keyLegend], [caps('/'), 'search'], ['Right-click', 'menu'],
   ];
   const row: [ReactNode, string][] = [
     [<>{caps('Enter')} {caps('Tab')}</>, 'next'], [caps('Shift', 'Tab'), 'back'], [caps('Enter'), 'on an amount saves'], [caps(mod, 'Enter'), 'save'],
@@ -154,7 +161,7 @@ export function KeysLegend({ editing = false }: { editing?: boolean }) {
       <div className="keys">
         <span><span className="st u"></span>{STATE_TEXT.uncleared}</span>
         <span><span className="st c">✓</span>{STATE_TEXT.cleared}</span>
-        <span><span className="st r"><PadlockIcon /></span>{STATE_TEXT.reconciled}</span>
+        <span><span className="st r"><PadlockIcon /></span>{STATE_TEXT.reconciled}{all ? ': only its category can change here' : ''}</span>
         <span>Bold rows came from the bank: tick or save one to approve it.</span>
       </div>
       <div className="keys tips">

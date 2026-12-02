@@ -1,15 +1,16 @@
 // Pure account-register rules (brief 5.2).
-import type { Account, Transaction } from '../api/types';
+import type { Account, TransactionBase } from '../api/types';
+import type { RegisterLayout } from './columns';
 import { L } from '../labels';
 import { isPaymentPair } from './entry';
 
 /** On the to-do banner: the server says it waits for approval or a category. */
-export const isTodo = (t: Transaction): boolean => t.needsAttention;
+export const isTodo = (t: TransactionBase): boolean => t.needsAttention;
 
 export type TickCheck = 'ok' | 'reconciled' | 'needsCategory';
 
 /** Whether a row's tick can be toggled. A transaction cannot be ticked without a category. */
-export function tickCheck(t: Transaction): TickCheck {
+export function tickCheck(t: TransactionBase): TickCheck {
   if (t.state === 'reconciled') return 'reconciled';
   if (t.state === 'uncleared' && t.needsCategory) return 'needsCategory';
   return 'ok';
@@ -19,7 +20,7 @@ export function tickCheck(t: Transaction): TickCheck {
  * Why the row menu's Split cannot act on these rows, or '' (owner, 2 December 2026): one row at a time, never a reconciled
  * row, a transfer or payment, a starting balance, or a row that is already a split (Edit is the way in there).
  */
-export function splitOff(list: Transaction[]): string {
+export function splitOff(list: TransactionBase[]): string {
   const t = list[0];
   if (list.length !== 1 || !t) return 'Split one transaction at a time';
   if (t.state === 'reconciled') return 'Reconciled. Unlock it first.';
@@ -44,7 +45,7 @@ export type CategoryNameOf = (id: string) => string | undefined;
  * budget effect as the server reports it on either leg (`transferCategory`: a category, Unallocated for income, a card
  * payment's payment category), "Transfer" where none.
  */
-export function categoryText(t: Transaction, nameOf: CategoryNameOf = () => undefined): string {
+export function categoryText(t: TransactionBase, nameOf: CategoryNameOf = () => undefined): string {
   if (t.transferAccountId) {
     const c = t.transferCategory;
     return (c?.categoryId ? nameOf(c.categoryId) : undefined) ?? c?.categoryName ?? (c?.isIncome ? L.unallocated : L.transfer);
@@ -63,7 +64,7 @@ type GroupOf = (id: string) => Account['group'] | undefined;
  * money coming out of one (a redraw, a refund) and every other pair is "Transfer to" or "Transfer from". The direction is
  * the stored amount's sign; without the accounts' groups nothing is called a payment.
  */
-export function payeeText(t: Transaction, accountName: (id: string) => string | undefined, groupOf: GroupOf = () => undefined): string {
+export function payeeText(t: TransactionBase, accountName: (id: string) => string | undefined, groupOf: GroupOf = () => undefined): string {
   if (t.payeeName) return t.payeeName;
   if (t.transferAccountId) {
     const other = accountName(t.transferAccountId) ?? 'another account';
@@ -77,16 +78,19 @@ export function payeeText(t: Transaction, accountName: (id: string) => string | 
 }
 
 /** A box in the add or edit row. */
-export type EntryField = 'date' | 'payee' | 'category' | 'memo' | 'out' | 'in';
+export type EntryField = 'date' | 'account' | 'payee' | 'category' | 'memo' | 'out' | 'in';
 
-const FIELD_AT: readonly (EntryField | null)[] = [null, 'date', 'payee', 'category', 'memo', 'out', 'in'];
+const FIELD_AT: Record<RegisterLayout, readonly (EntryField | null)[]> = {
+  account: [null, 'date', 'payee', 'category', 'memo', 'out', 'in'],
+  all: [null, 'date', 'account', 'payee', 'category', 'memo', 'out', 'in'],
+};
 
 /**
  * The edit row's box under a register column (by cell index, as the header has them), or null where the edit row has
  * none (the select box, the running total and the state). A click on a current row opens it with that box ready to
  * type in (owner, 1 December 2026).
  */
-export const fieldAtColumn = (index: number): EntryField | null => FIELD_AT[index] ?? null;
+export const fieldAtColumn = (index: number, layout: RegisterLayout = 'account'): EntryField | null => FIELD_AT[layout][index] ?? null;
 
 /** A box on one of a split's lines in the add or edit row. */
 export type LineField = 'category' | 'memo' | 'out' | 'in';
@@ -94,27 +98,39 @@ export type LineField = 'category' | 'memo' | 'out' | 'in';
 /** A box to open the edit row on: one of the row's own, or one on a split's line (`line`, its index). */
 export type EntryFocus = EntryField | { line: number; field: LineField };
 
-const LINE_FIELD_AT: readonly (LineField | null)[] = [null, null, null, 'category', 'memo', 'out', 'in'];
+const LINE_FIELD_AT: Record<RegisterLayout, readonly (LineField | null)[]> = {
+  account: [null, null, null, 'category', 'memo', 'out', 'in'],
+  all: [null, null, null, null, 'category', 'memo', 'out', 'in'],
+};
 
 /**
  * The box under a register column on a split's line, or null where a line has none: a line's boxes sit under the row's
  * own Category, Note, Out and In (owner, 2 December 2026). A click on a line of the current split opens it there.
  */
-export const lineFieldAtColumn = (index: number): LineField | null => LINE_FIELD_AT[index] ?? null;
+export const lineFieldAtColumn = (index: number, layout: RegisterLayout = 'account'): LineField | null => LINE_FIELD_AT[layout][index] ?? null;
 
-export function matchesSearch(t: Transaction, query: string, accountName: (id: string) => string | undefined, groupOf?: GroupOf, nameOf?: CategoryNameOf): boolean {
+/**
+ * Whether a reconciled row opens with only its category to change (owner, 2 December 2026; SPEC 4.4, ReconciledLock): a
+ * plain row or a split (its lines' categories), or a transfer that carries a category of its own (cash with a loan or
+ * tracking account). Not a starting balance, a card payment (its category is the card's) or a transfer with no budget
+ * effect: those ask to unlock. Only chooses which boxes the edit row offers; the server judges the write.
+ */
+export const categoryOnly = (t: TransactionBase): boolean =>
+  t.state === 'reconciled' && !t.isStartingBalance && (!t.transferAccountId || (!!t.transferCategory && !t.transferCategory.fixed));
+
+export function matchesSearch(t: TransactionBase, query: string, accountName: (id: string) => string | undefined, groupOf?: GroupOf, nameOf?: CategoryNameOf): boolean {
   if (!query) return true;
   return `${payeeText(t, accountName, groupOf)} ${categoryText(t, nameOf)}`.toLowerCase().includes(query.toLowerCase());
 }
 
-const rank = (t: Pick<Transaction, 'state'>) => (t.state === 'uncleared' ? 1 : 0);
+const rank = (t: Pick<TransactionBase, 'state'>) => (t.state === 'uncleared' ? 1 : 0);
 
 /**
  * The default register order (brief 5.2), as the API returns it: uncleared
  * above everything settled, newest first within each, with the running total
  * following that order from the bottom up. Split children are not rows here.
  */
-export function orderRegister(rows: Omit<Transaction, 'runningBalanceCents'>[]): Transaction[] {
+export function orderRegister<T extends TransactionBase>(rows: T[]): (T & { runningBalanceCents: number })[] {
   let running = 0;
   return rows
     .map((t, i) => ({ t, i }))

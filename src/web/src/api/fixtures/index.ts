@@ -5,7 +5,7 @@
 import { ApiError, BUDGET_NOT_FOUND, type Api, type BudgetApi } from '../api';
 import type {
   Account, AuthConfig, Budget, FreshSignIn, SignInSettings, SignInSettingsUpdate, BudgetBill, BudgetCategory, BudgetGroup, BudgetMonth, CategoryGroup, CategoryItem, CategorySummary, Figures, Funding, Mode,
-  ComingUpEntry, Need, Payee, PayeeDetail, PayeeOtherName, UsedCategory, Priority, ProblemDetails, Runway, Scale, Schedule, ScheduledItem, Transaction, UndoResult, UserSummary, Valuation, Invite, Me, Weekday,
+  ComingUpEntry, Need, Payee, PayeeDetail, PayeeOtherName, UsedCategory, Priority, ProblemDetails, Runway, Scale, Schedule, ScheduledItem, Transaction, UndoResult, UpdateTransactionRequest, UserSummary, Valuation, Invite, Me, Weekday,
 } from '../types';
 import { fixtureYnabImport } from './ynabImport';
 import { orderRegister } from '../../register/logic';
@@ -439,6 +439,20 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
     };
     const withRunning = (t: SeedTransaction): Transaction =>
       orderRegister(topLevel(t.accountId).map(txView)).find((x) => x.id === t.id) ?? { ...txView(t), runningBalanceCents: 0 };
+    /**
+     * Whether a PATCH to a reconciled row changes only what ReconciledLock leaves open: its category or income, and its
+     * existing split lines' categories (same lines, amounts and notes, in order). A locked field sent with the value it
+     * already has is no change.
+     */
+    const onlyBudgetEffect = (t: SeedTransaction, body: UpdateTransactionRequest): boolean => {
+      if ('state' in body || 'cleared' in body) return false;
+      const b = body as Record<string, unknown>;
+      const same = (k: string, now: unknown) => !(k in b) || (b[k] ?? null) === (now ?? null);
+      if (!same('date', t.date) || !same('amountCents', t.amountCents) || !same('memo', t.memo) || !same('payeeName', t.payeeName)
+        || !same('transferAccountId', t.transferAccountId)) return false;
+      const lines = (body as { splits?: { amountCents: number; memo?: string }[] }).splits;
+      return lines === undefined || (lines.length === t.splits.length && lines.every((l, i) => l.amountCents === t.splits[i]?.amountCents && (l.memo ?? '') === t.splits[i]?.memo));
+    };
     const findTx = (id: string) => {
       const t = txns.find((x) => x.id === id);
       if (!t) throw new ApiError(404, 'There is no such transaction.');
@@ -1304,6 +1318,72 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
         // Real transactions only: a need by a date or a pay never appears in a register (SPEC 4.15).
         return { transactions };
       }),
+      // All accounts (SPEC 4.4): as the server's TransactionQueries.AllAccountsAsync, in its order, words and codes. The
+      // server reads ids as GUIDs; the fixtures' ids are words, so an id here is letters, digits and hyphens.
+      listAllTransactions: (q) => requireSignIn(() => {
+        const bad = (detail: string) => new ApiError(400, detail, null, 'bad_query');
+        const missing = (what: string, id: string) => new ApiError(404, `There is no ${what} with id ${id}.`, null, 'filter_not_found');
+        const idShape = /^[A-Za-z0-9-]+$/;
+        const idOf = (v: string | undefined, name: string) => { if (!v) return null; if (!idShape.test(v)) throw bad(`${name} must be an id.`); return v; };
+        const dateOf = (v: string | undefined, name: string) => {
+          if (!v) return null;
+          const d = /^\d{4}-\d{2}-\d{2}$/.test(v) ? parseIso(v) : null;
+          if (!d || toIso(d) !== v) throw bad(`${name} must be a date written yyyy-MM-dd.`);
+          if (v < '1900-01-01' || v > '2999-12-31') throw bad(`${name} must be between 1900-01-01 and 2999-12-31.`);
+          return v;
+        };
+        const whole = (v: number | undefined, name: string, fallback: number, min: number, max: number) => {
+          if (v === undefined) return fallback;
+          if (!Number.isInteger(v) || v < min || v > max) throw bad(`${name} must be a whole number from ${min} to ${max}.`);
+          return v;
+        };
+        const cat = q.category ?? '';
+        const noCategory = cat === 'none', income = cat === 'income';
+        const categoryId = !cat || noCategory || income ? null : idShape.test(cat) ? cat : null;
+        if (cat && !noCategory && !income && !categoryId) throw bad('category must be a category id, none or income.');
+        if (q.transfers !== undefined && q.transfers !== 'hide' && q.transfers !== 'show') throw bad('transfers must be hide or show.');
+        const from = dateOf(q.from, 'from'), to = dateOf(q.to, 'to');
+        if (from && to && from > to) throw bad('from must be on or before to.');
+        const search = q.search?.trim() ? q.search.trim() : null;
+        if (search && search.length > 200) throw bad('search must be at most 200 characters.');
+        const payeeId = idOf(q.payeeId, 'payeeId'), accountId = idOf(q.accountId, 'accountId');
+        const offset = whole(q.offset, 'offset', 0, 0, 2147483647 - 500), limit = whole(q.limit, 'limit', 100, 1, 500);
+        if (categoryId && !findCat(categoryId)) throw missing('category', categoryId);
+        if (payeeId && !payees.some((p) => p.id === payeeId)) throw missing('payee', payeeId);
+        if (accountId && !accounts.some((a) => a.id === accountId)) throw missing('account', accountId);
+
+        const fullName = (id: string | null | undefined): string | null => {
+          const f = id ? findCat(id) : undefined;
+          if (!f || !id) return null;
+          return leafById(id)?.kind !== 'normal' ? f.c.name : [f.g.name, f.parent?.name, f.c.name].filter(Boolean).join(': ');
+        };
+        const nameOfAccount = (id: string | null) => accounts.find((a) => a.id === id)?.name ?? '';
+        const onCash = (t: SeedTransaction) => groupOf(t.accountId) === 'cash';
+        const inCategory = (t: SeedTransaction, id: string) =>
+          t.categoryId === id || t.splits.some((l) => l.categoryId === id) || (onCash(t) && transferCategory(t)?.categoryId === id);
+        const isIncomeRow = (t: SeedTransaction) => (t.transferAccountId ? onCash(t) && !!transferCategory(t)?.isIncome : t.isIncome);
+        const searchText = (t: SeedTransaction) => [t.payeeName, t.transferAccountId ? nameOfAccount(t.transferAccountId) : null, nameOfAccount(t.accountId), t.memo,
+          fullName(t.categoryId), fullName(transferCategory(t)?.categoryId), ...t.splits.map((l) => fullName(l.categoryId))].filter((x): x is string => !!x);
+        const order = new Map(txns.map((t, i) => [t, i]));
+        const open = txns.filter((t) => accounts.some((a) => a.id === t.accountId && !a.isClosed))
+          .sort((a, b) => b.date.localeCompare(a.date) || (order.get(b) ?? 0) - (order.get(a) ?? 0) || b.id.localeCompare(a.id));
+        const matched = open.filter((t) => (!accountId || t.accountId === accountId) && (!payeeId || t.payeeId === payeeId)
+          && (!from || t.date >= from) && (!to || t.date <= to) && (!noCategory || needsCategory(t)) && (!income || isIncomeRow(t))
+          && (!categoryId || inCategory(t, categoryId)) && (!q.attention || needsAttention(t)) && (q.transfers !== 'hide' || !t.transferAccountId)
+          && (!search || searchText(t).some((x) => x.toLowerCase().includes(search.toLowerCase()))));
+        let outCents = 0, inCents = 0;
+        for (const t of matched) {
+          const amounts = categoryId && t.splits.length ? t.splits.filter((l) => l.categoryId === categoryId).map((l) => l.amountCents) : [t.amountCents];
+          for (const a of amounts) { if (a < 0) outCents -= a; else inCents += a; }
+        }
+        return {
+          transactions: matched.slice(offset, offset + limit).map((t) => ({ ...txView(t), accountName: nameOfAccount(t.accountId) })),
+          totalCount: matched.length, outCents, inCents,
+          toApproveCount: open.filter((t) => t.needsApproval && needsAttention(t)).length,
+          toCategoriseCount: open.filter(needsCategory).length,
+          nextOffset: offset + limit < matched.length ? offset + limit : null,
+        };
+      }),
       createTransaction: (body) => requireSignIn(() => {
         const { result, undoStepId } = recordRegister((): Transaction => {
         const from = seedAccount(body.accountId);
@@ -1353,7 +1433,8 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
         }
         if ('unlock' in body) {
           if (t.state === 'reconciled') t.state = 'cleared';
-        } else if (t.state === 'reconciled') {
+        } else if (t.state === 'reconciled' && !onlyBudgetEffect(t, body)) {
+          // As ReconciledLock: a reconciled row takes a change to its category, income or its lines' categories only.
           throw new ApiError(409, 'This transaction is reconciled. Unlock it before changing it.');
         } else if ('state' in body) {
           if (body.state === 'cleared' && needsCategory(t)) throw new ApiError(400, 'Choose a category before approving this transaction.');
@@ -1376,7 +1457,7 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
           // loan (TransactionShape).
           const hasCategory = !!categoryId || isIncome || splits.length > 0 || (!!to && withoutEffect(groupOf(t.accountId), to.group))
             || plainLoanRow(t.accountId, to?.id);
-          if (!hasCategory && t.state === 'cleared' && !t.isStartingBalance && !t.isBalancing) {
+          if (!hasCategory && t.state !== 'uncleared' && !t.isStartingBalance && !t.isBalancing) {
             throw new ApiError(409, 'This transaction is cleared, so it needs a category. Un-clear it before removing its category.');
           }
           // The other leg stays only while the transfer stays with the same account; a leg that goes is deleted as a
@@ -1385,9 +1466,9 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
           const keep = to && pair && pair.accountId === to.id ? pair : undefined;
           const rowCarries = to ? carriesEffect(groupOf(t.accountId), to.group) : true;
           const newAmount = body.amountCents ?? t.amountCents;
-          const legChanges = keep && (keep.date !== (body.date ?? t.date) || keep.amountCents !== -newAmount
-            || keep.categoryId !== (rowCarries ? null : categoryId) || keep.isIncome !== (!rowCarries && isIncome));
-          if ((pair && !keep && pair.state === 'reconciled') || (legChanges && keep.state === 'reconciled')) {
+          // A reconciled kept leg takes a change to the transfer's category or income only.
+          const legLocked = keep && (keep.date !== (body.date ?? t.date) || keep.amountCents !== -newAmount);
+          if ((pair && !keep && pair.state === 'reconciled') || (legLocked && keep.state === 'reconciled')) {
             throw new ApiError(409, 'The other side of this transfer is reconciled. Unlock it before changing the transfer.');
           }
           if (pair && !keep) {
@@ -1446,7 +1527,8 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
         for (const id of body.ids) {
           const t = txns.find((x) => x.id === id);
           if (!t) continue;
-          if (t.state === 'reconciled') { skippedReconciled++; continue; }
+          // setCategory reaches a reconciled row: it changes only the category (ReconciledLock).
+          if (t.state === 'reconciled' && body.action !== 'setCategory') { skippedReconciled++; continue; }
           switch (body.action) {
             case 'clear':
               if (t.state === 'cleared') continue;
@@ -1454,7 +1536,7 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
               t.state = 'cleared'; t.needsApproval = false; break;
             case 'unclear': if (t.state === 'uncleared') continue; t.state = 'uncleared'; break;
             case 'setCategory':
-              if (t.transferAccountId || t.splits.length) continue;
+              if (t.transferAccountId || t.splits.length || t.isStartingBalance || t.categoryId === body.categoryId) continue;
               t.categoryId = body.categoryId ?? null; t.isIncome = false; break;
             case 'delete': remove.add(id); break;
           }

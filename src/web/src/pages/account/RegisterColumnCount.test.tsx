@@ -104,3 +104,47 @@ describe('every register row has as many columns as the header', () => {
     });
   }
 });
+
+describe('every All accounts row has as many columns as the header', () => {
+  function openAll() {
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={qc}>
+        <MemoryRouter initialEntries={[`/b/${FIXTURE_BUDGET_ID}/accounts/all`]}>
+          <App />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+  }
+  const rowOf = async (name: RegExp) => (await screen.findAllByRole('checkbox', { name }))[0]?.closest('tr') as HTMLTableRowElement;
+
+  it('idle rows, a split’s lines, the unlock prompt and a reconciled row open on its category', async () => {
+    openAll();
+    await rowOf(/^Select Bayside Aquatic Centre/);
+    const header = document.querySelector('.reg table.allacc thead tr') as HTMLTableRowElement;
+    expect(header.cells).toHaveLength(9);
+    expectEveryRowFits(true);
+    const start = await rowOf(/^Select Starting balance/);
+    fireEvent.click(start.cells[3] as HTMLElement);
+    fireEvent.click(start.cells[3] as HTMLElement);
+    await screen.findByRole('button', { name: 'Unlock and edit' });
+    expectEveryRowFits(true);
+    const grocer = await rowOf(/^Select Harvest Lane Grocer, −\$184\.20/);
+    fireEvent.click(grocer.cells[4] as HTMLElement);
+    fireEvent.click(grocer.cells[4] as HTMLElement);
+    await screen.findByRole('combobox', { name: /^Category, Harvest Lane Grocer/ });
+    expectEveryRowFits(true);
+  });
+
+  it('the add row with its Account box, a new split’s lines and its closing row', async () => {
+    openAll();
+    fireEvent.click(await screen.findByRole('button', { name: 'Add transaction' }));
+    const category = await screen.findByRole('combobox', { name: /^Category, new transaction/ });
+    expect((screen.getByRole('combobox', { name: /^Account, new transaction/ }).closest('td') as HTMLTableCellElement).cellIndex).toBe(2);
+    expectEveryRowFits(true);
+    type(category, 'Split');
+    await waitFor(() => expect(screen.getAllByRole('combobox', { name: /^Category, line \d+$/ })).toHaveLength(2));
+    expectEveryRowFits(true);
+    expect((screen.getByRole('combobox', { name: 'Category, line 1' }).closest('td') as HTMLTableCellElement).cellIndex).toBe(4);
+  });
+});

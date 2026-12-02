@@ -3,7 +3,7 @@ import { Link } from 'react-router-dom';
 import { ACCOUNT_GROUP_LABEL, attentionText, GROUP_ATTENTION_TEXT, L } from '../labels';
 import { formatMoney } from '../money';
 import { useAccounts } from '../queries';
-import { accountPath } from '../budgets/paths';
+import { accountPath, allAccountsPath } from '../budgets/paths';
 import { useBudgetId } from '../budgets/scope';
 import { PencilIcon } from '../ui/icons';
 import { groupAccounts, type PanelGroup } from './accountGroups';
@@ -19,11 +19,16 @@ const AttentionDot = ({ label }: { label: string }) => <span className="att" ari
 /** The words a dot stands for, read as a description through `aria-describedby`, outside the control's name. */
 const Described = ({ id, text }: { id: string; text: string }) => <span id={id} className="sr-only">{text}</span>;
 
-/** The accounts side panel. `top` sits above the accounts: the budget menu, where the panel is beside the page. */
-export function AccountsPanel({ activeId, top, onAdd, onEdit }: {
-  activeId: string | undefined; top?: ReactNode; onAdd: (() => void) | null; onEdit: (id: string) => void;
+/**
+ * The accounts side panel. `top` sits above the accounts: the budget menu, where the panel is beside the page. All accounts
+ * (owner, 2 December 2026) is the first row under the heading, above the groups, with no figure; `allActive` while it is
+ * open. Its dot says something waits in an open account, with no number: the client adds up no counts.
+ */
+export function AccountsPanel({ activeId, allActive = false, top, onAdd, onEdit }: {
+  activeId: string | undefined; allActive?: boolean; top?: ReactNode; onAdd: (() => void) | null; onEdit: (id: string) => void;
 }) {
-  const { data: accounts } = useAccounts(useBudgetId());
+  const budgetId = useBudgetId();
+  const { data: accounts } = useAccounts(budgetId);
   const [open, setOpen] = useState<Record<PanelGroup, boolean>>({ cash: true, credit: true, loan: true, tracking: true, closed: false });
   const uid = useId();
 
@@ -31,6 +36,19 @@ export function AccountsPanel({ activeId, top, onAdd, onEdit }: {
     <div className="acct-list">
       {top}
       <h2>{L.accounts}</h2>
+      {(() => {
+        const waits = (accounts ?? []).some((a) => !a.isClosed && a.attentionCount > 0);
+        const note = `${uid}-a-all`;
+        return (
+          <div className={'acct all' + (allActive ? ' on' : '')}>
+            <Link to={allAccountsPath(budgetId)} aria-current={allActive ? 'page' : undefined} aria-describedby={waits ? note : undefined}>
+              {waits && <AttentionDot label={GROUP_ATTENTION_TEXT} />}
+              <span className="nm">{L.allAccounts}</span>
+            </Link>
+            {waits && <Described id={note} text={GROUP_ATTENTION_TEXT} />}
+          </div>
+        );
+      })()}
       {groupAccounts(accounts ?? []).map(({ group, accounts: list, totalCents }) => {
         const groupWaits = !open[group] && list.some((a) => a.attentionCount > 0);
         const groupNote = `${uid}-g-${group}`;

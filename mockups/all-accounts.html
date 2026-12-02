@@ -145,15 +145,18 @@ const allPayees = () => [...new Set(ROWS.filter(t => !t.transfer && !takesNoCat(
 /* ---------- Filters ----------
    One bar above the list. Each filter is a box like the register's (its own list, or the calendar for dates); an active one is
    tinted and has its own clear button, and Clear filters clears them all. They narrow together. NONE and ATTN are the Category
-   filter's two extra answers. The address does not carry them (owner, 2 December 2026). */
+   filter's two extra answers. The address does not carry them (owner, 2 December 2026). Hide transfers between accounts (owner,
+   2 December 2026) is a tick box at the end of the bar: ticked, every row that is a transfer leg leaves the list and the totals;
+   the banner's counts are unaffected, so Show only these unticks it. */
 const NONE = '\u0000none', ATTN = '\u0000attention';
-const F = { cat: null, payee: null, acct: null, from: '', to: '' };
-const filterOn = () => !!(F.cat || F.payee || F.acct || F.from || F.to);
+const F = { cat: null, payee: null, acct: null, from: '', to: '', noTransfers: false };
+const filterOn = () => !!(F.cat || F.payee || F.acct || F.from || F.to || F.noTransfers);
 const fcatLabel = v => v === NONE ? 'No category' : v === ATTN ? 'Needs attention' : v ? boxCat(v) : '';
 const PICKS = [['month', 'This month', '2026-12-01', '2026-12-31'], ['lastmonth', 'Last month', '2026-11-01', '2026-11-30'], ['year', 'This year', '2026-01-01', '2026-12-31'], ['all', 'All', '', '']];
 const pickOn = () => (PICKS.find(p => p[2] === F.from && p[3] === F.to) || [null])[0];
 function shows(t) {
   if (F.acct && t.acct !== F.acct) return false;
+  if (F.noTransfers && t.transfer) return false;
   if (F.payee && t.payee !== F.payee) return false;
   if (F.from && t.d < F.from) return false;
   if (F.to && t.d > F.to) return false;
@@ -402,7 +405,8 @@ function filterBar() {
     ${fbox('facct', 'w-acct', F.acct ? ACCT(F.acct).name : '', 'Any account', 'Account', 'acct')}
     <span class="fdates">${fbox('ffrom', 'w-date', F.from ? numDate(F.from) : '', 'From', 'From', 'from', true)}<span class="dash" aria-hidden="true">to</span>${fbox('fto', 'w-date', F.to ? numDate(F.to) : '', 'To', 'To', 'to', true)}</span>
     <div class="seg" role="group" aria-label="Dates">${PICKS.map(([v, t]) => `<button type="button" data-range="${v}" aria-pressed="${p === v}">${t}</button>`).join('')}</div>
-    <button type="button" class="btn ghost fclear" data-fclear="all"${filterOn() ? '' : ' disabled'}>Clear filters</button></div>`;
+    <button type="button" class="btn ghost fclear" data-fclear="all"${filterOn() ? '' : ' disabled'}>Clear filters</button>
+    <label class="fchk"><input type="checkbox" data-notransfers${F.noTransfers ? ' checked' : ''}>Hide transfers between accounts</label></div>`;
 }
 
 /* The banner: what waits across every account. Show only these is the Category filter's Needs attention. */
@@ -772,7 +776,7 @@ function chooseCat(o) {
   else { render(); advance($('#nc')); }
 }
 function clearFilter(k) {
-  if (k === 'all') { F.cat = F.payee = F.acct = null; F.from = F.to = ''; }
+  if (k === 'all') { F.cat = F.payee = F.acct = null; F.from = F.to = ''; F.noTransfers = false; }
   else if (k === 'from' || k === 'to') F[k] = '';
   else F[k] = null;
   refilter();
@@ -957,7 +961,7 @@ document.addEventListener('click', e => {
   if (rm) { const k = +rm.dataset.remove; entry.lines.splice(k, 1); focusAfter = k < entry.lines.length ? `[data-l="${k}"][data-f="cat"]` : '[data-go="addline"]'; return render(); }
   if (g) {
     const go = g.dataset.go;
-    if (go === 'todo') { F.cat = F.cat === ATTN ? null : ATTN; refilter(); }
+    if (go === 'todo') { if (F.cat === ATTN) F.cat = null; else { F.cat = ATTN; F.noTransfers = false; } refilter(); }
     else if (go === 'add') { if (!entry) { entry = newEntry(); focusAfter = entry.acct ? '#np' : '#nac'; } }
     else if (go === 'addline') { entry.lines.push(blankLine()); focusAfter = `[data-l="${entry.lines.length - 1}"][data-f="cat"]`; }
     else if (go === 'save') { focusAfter = '[data-go="save"]'; saveEntry(); }
@@ -978,6 +982,7 @@ document.addEventListener('click', e => {
   else if (s) toggle(+s.dataset.st);
   if (p || s || r) render();
 });
+document.addEventListener('change', e => { if (e.target.matches('[data-notransfers]')) { F.noTransfers = e.target.checked; refilter(); return render(); } });
 document.addEventListener('change', e => { const c = e.target.closest('[data-cat]'); if (c && c.value) { const t = byId(+c.dataset.cat); remember(`gave ${about(t)} a category`); t.cat = c.value; toast(t.payee + ' is now ' + fullCat(c.value)); render(); } });
 document.addEventListener('input', e => {
   const el = e.target;

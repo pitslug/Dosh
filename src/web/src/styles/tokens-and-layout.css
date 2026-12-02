@@ -733,6 +733,56 @@ details.igroup ul { margin: 0; padding: 8px 12px 10px 30px; display: grid; gap: 
 .ctx .ctxkey { color: var(--muted); font-size: 12px; }
 .ctx .ctxsep { margin: 4px 0; border-top: 1px solid var(--line); }
 
+/* All accounts (owner, 2 December 2026): the register across every open account. Its row in the side panel sits under the
+   heading, above the groups, set apart by a line. The page is the register with an Account column after Date and no running
+   total, so its columns are fixed here (the last column holds the state mark, or Save and Cancel, as the register's does with
+   its running total hidden). The filter bar stays one line at 1440 px: each box is the register's list box at a fixed width,
+   tinted with its own clear button while it filters. The selection bar stays one line too; the reconciled note gives way first. */
+.acct-list .acct.all { padding-left: 20px; margin-bottom: 4px; font-weight: 600; }
+.acct-list .acct.all + .grp { border-top: 1px solid var(--line); padding-top: 10px; }
+.fbar { display: flex; flex-wrap: nowrap; gap: 6px; align-items: center; min-width: 0; }
+.fbar .fbox { position: relative; flex: none; display: block; }
+.fbar .fbox input { display: block; width: 100%; height: 32px; padding: 0 9px; border: 1px solid var(--line); border-radius: 8px; background: #fff; font-size: 13.5px; text-overflow: ellipsis; }
+.fbar .fbox.on input { padding-right: 24px; border-color: var(--now); background: var(--now-bg); font-weight: 500; }
+.fbar .fbox input[aria-invalid="true"] { border-color: var(--over); }
+.fbar .fx { position: absolute; right: 4px; top: 50%; margin-top: -10px; width: 20px; height: 20px; padding: 0; display: grid; place-items: center; border: 0; border-radius: 4px; background: none; color: var(--now); }
+.fbar .fx:hover { background: #fff; }
+.fbar .w-cat { width: 200px; } .fbar .w-payee { width: 132px; } .fbar .w-acct { width: 124px; } .fbar .w-date { width: 112px; }
+.fbar .fdates { display: inline-flex; align-items: center; gap: 5px; flex: none; }
+.fbar .dash { color: var(--muted); font-size: 13px; }
+.fbar .seg { flex: none; padding: 2px; }
+.fbar .seg button { padding: 4px 7px; font-size: 13px; white-space: nowrap; }
+.fbar .fchk { display: inline-flex; align-items: center; gap: 5px; flex: none; font-size: 13px; color: var(--muted); white-space: nowrap; }
+.fbar .fclear { flex: none; padding: 5px 11px; white-space: nowrap; }
+.countline { color: var(--muted); font-size: 13.5px; white-space: nowrap; }
+.countline b { color: var(--ink); font-weight: 600; }
+.selbar.many { gap: 6px 8px; flex-wrap: nowrap; }
+.selbar.many > * { flex: none; }
+.selbar.many .btn { padding: 5px 9px; }
+.selbar.many span { margin-right: 0; font-size: 13.5px; }
+.selbar .bcat { display: block; width: 172px; flex: none; margin-left: 4px; }
+.selbar .bcat input[type=text] { height: 28px; border-color: #fff; border-radius: 6px; color: var(--ink); }
+.selbar .recnote { display: inline-flex; align-items: center; gap: 5px; margin-right: 0; font-size: 13px; white-space: nowrap; min-width: 0; overflow: hidden; text-overflow: ellipsis; flex: 0 1 auto; }
+.selbar .recnote > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; font-size: inherit; }
+.selbar .btn[aria-disabled="true"] { opacity: .5; cursor: default; }
+.selbar.many .xsel { padding: 3px 5px; margin-right: 4px; border-color: transparent; }
+.reg tr.more td { color: var(--muted); }
+/* A closed list is gone: .pop.list sets display after .pop[hidden], so without this a closed list left its 2 px border on the page. */
+.pop.list[hidden] { display: none; }
+.reg tr.editing .lockline { display: inline-flex; align-items: center; gap: 6px; }
+.reg tr.editing.locked .words { color: var(--muted); }
+.reg tr.editing.locked td.num .words { padding-left: 0; padding-right: 6px; }
+@media (min-width: 761px) {
+  /* Category is what this view is for, so it takes a share of its own; Note takes what is left. */
+  .reg table.allacc thead th:nth-child(3) { width: var(--col-account, 116px); }
+  .reg table.allacc thead th:nth-child(4) { width: var(--col-payee, 17%); }
+  .reg table.allacc thead th:nth-child(5) { width: var(--col-category, 20%); }
+  .reg table.allacc thead th:nth-child(6) { width: auto; }
+  .reg table.allacc thead th:nth-child(7) { width: var(--col-out, 104px); }
+  .reg table.allacc thead th:nth-child(8) { width: var(--col-in, 104px); }
+  .reg table.allacc thead th:nth-child(9) { width: 132px; }
+}
+
 /* Category, Income and Payees windows (owner, 2 December 2026). Each opens from the budget menu over whatever page is
    open: about 90% of the main window's height and half its width, never narrower than 720 px (.wide: 70%). It closes only
    by Done, the X or Escape; a click on the dimmed page behind does nothing. Everything inside saves as it is changed,

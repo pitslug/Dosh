@@ -1,8 +1,8 @@
 import { useEffect } from 'react';
-import { useQuery, useQueryClient, type Query, type QueryKey } from '@tanstack/react-query';
+import { useInfiniteQuery, useQuery, useQueryClient, type InfiniteData, type Query, type QueryKey } from '@tanstack/react-query';
 import { api } from './api';
 import { useUndoHistory } from './shell/UndoProvider';
-import type { IsoMonth, Mode, RegisterQuery, Scale } from './api/types';
+import type { AllAccountsList, AllAccountsQuery, IsoMonth, Mode, RegisterQuery, Scale } from './api/types';
 
 /**
  * Query keys. Instance data has short keys; every key of one budget's data starts `['b', budgetId, ...]` (SPEC 4.10),
@@ -28,6 +28,8 @@ export const keys = {
   runway: (budgetId: string, month: IsoMonth, scale: Scale) => ['b', budgetId, 'budget', 'runway', month, scale] as const,
   register: (budgetId: string, accountId: string, q: RegisterQuery) => ['b', budgetId, 'register', accountId, q] as const,
   registerAll: (budgetId: string) => ['b', budgetId, 'register'] as const,
+  /** All accounts' list for its filters (no offset: the pages are one entry). Under 'register', so every register refresh reaches it. */
+  allTransactions: (budgetId: string, q: Omit<AllAccountsQuery, 'offset'>) => ['b', budgetId, 'register', 'all', q] as const,
   categoryTransactions: (budgetId: string, id: string) => ['b', budgetId, 'category-transactions', id] as const,
   categoryTransactionsAll: (budgetId: string) => ['b', budgetId, 'category-transactions'] as const,
   valuations: (budgetId: string, accountId: string) => ['b', budgetId, 'valuations', accountId] as const,
@@ -62,6 +64,19 @@ export const useRunway = (b: string, month: IsoMonth, scale: Scale) =>
   useQuery({ queryKey: keys.runway(b, month, scale), queryFn: () => api.forBudget(b).getRunway(month, scale), placeholderData: sameBudgetPlaceholder(b) });
 export const useRegister = (b: string, accountId: string, q: RegisterQuery) =>
   useQuery({ queryKey: keys.register(b, accountId, q), queryFn: () => api.forBudget(b).getRegister(accountId, q), placeholderData: sameBudgetPlaceholder(b) });
+/**
+ * All accounts' pages (SPEC 4.4), loaded one after another from `nextOffset`. A refresh reads every loaded page again, so
+ * the rows on screen stay while it does; a change of filters keeps the previous list on screen while the new one loads.
+ */
+export const useAllTransactions = (b: string, q: Omit<AllAccountsQuery, 'offset'>) =>
+  useInfiniteQuery({
+    queryKey: keys.allTransactions(b, q),
+    queryFn: ({ pageParam }) => api.forBudget(b).listAllTransactions({ ...q, offset: pageParam }),
+    initialPageParam: 0,
+    getNextPageParam: (last: AllAccountsList) => last.nextOffset ?? undefined,
+    placeholderData: (previous: InfiniteData<AllAccountsList, number> | undefined, previousQuery) =>
+      previousQuery?.queryKey[0] === 'b' && previousQuery.queryKey[1] === b ? previous : undefined,
+  });
 export const useCategoryTransactions = (b: string, id: string) =>
   useQuery({ queryKey: keys.categoryTransactions(b, id), queryFn: () => api.forBudget(b).categoryTransactions(id, 5) });
 export const useValuations = (b: string, accountId: string) =>

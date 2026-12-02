@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Outlet, useMatch, useParams } from 'react-router-dom';
-import { dropUnscopedViewKeys, rememberBudget } from '../budgets/paths';
+import { ALL_ACCOUNTS_SEGMENT, dropUnscopedViewKeys, rememberBudget } from '../budgets/paths';
 import { BudgetScope } from '../budgets/scope';
 import { useBudgets } from '../queries';
 import { NARROW_QUERY, PHONE_QUERY, useMediaQuery } from '../ui/useMediaQuery';
@@ -24,6 +24,7 @@ export function BudgetFrame() {
 function OneBudget({ budgetId }: { budgetId: string }) {
   const onBudget = useMatch('/b/:budgetId/budget') !== null;
   const accountMatch = useMatch('/b/:budgetId/accounts/:accountId');
+  const onAll = useMatch(`/b/:budgetId/accounts/${ALL_ACCOUNTS_SEGMENT}`) !== null;
   const { data: budgets } = useBudgets();
   // The budget named in the budget menu: a new account goes to it.
   const shown = budgets?.find((b) => b.id === budgetId);
@@ -40,7 +41,7 @@ function OneBudget({ budgetId }: { budgetId: string }) {
       <BudgetWindows budget={shown}>
       <main className={'shell side top' + (onBudget ? ' budget' : '')}>
         <aside className="pane accounts" aria-label="Accounts">
-          <AccountsPanel activeId={accountMatch?.params.accountId} top={menuInPage ? null : <BudgetMenu />}
+          <AccountsPanel activeId={onAll ? undefined : accountMatch?.params.accountId} allActive={onAll} top={menuInPage ? null : <BudgetMenu />}
             onAdd={shown ? () => setDialog({ mode: 'add', budgetId: shown.id }) : null} onEdit={(id) => setDialog({ mode: 'edit', id })} />
         </aside>
         {/* Exactly one budget menu on every page of the budget, whatever state the page is in. */}

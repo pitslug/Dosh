@@ -749,6 +749,7 @@ details.igroup ul { margin: 0; padding: 8px 12px 10px 30px; display: grid; gap: 
 .fbar .dash { color: var(--muted); font-size: 13px; }
 .fbar .seg { flex: none; padding: 2px; }
 .fbar .seg button { padding: 4px 7px; font-size: 13px; white-space: nowrap; }
+.fbar .fchk { display: inline-flex; align-items: center; gap: 5px; flex: none; font-size: 13px; color: var(--muted); white-space: nowrap; }
 .fbar .fclear { flex: none; padding: 5px 11px; white-space: nowrap; }
 .countline { color: var(--muted); font-size: 13.5px; white-space: nowrap; }
 .countline b { color: var(--ink); font-weight: 600; }
