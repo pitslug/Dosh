@@ -33,6 +33,7 @@ describe('cadenceText', () => {
   it('words each kind of need', () => {
     expect(cadenceText(cat({ need: { kind: 'weekly', amountCents: 40000, mode: 'topUp', scheduledItemId: null } }), ctx)).toBe('$400 a week');
     expect(cadenceText(cat({ need: { kind: 'monthly', amountCents: 15000, mode: 'topUp', scheduledItemId: null } }), ctx)).toBe('$150 a month');
+    expect(cadenceText(cat({ need: { kind: 'fortnightly', amountCents: 40000, mode: 'topUp', scheduledItemId: null } }), ctx)).toBe('$400 a fortnight');
     expect(cadenceText(cat({ need: { kind: 'bill', amountCents: 114000, mode: 'topUp', scheduledItemId: 'si-rates' } }), ctx)).toBe('$1,140.00 every 6 months');
     // The owner never sees the word "bill" (SPEC 4.15).
     expect(cadenceText(cat({ need: { kind: 'bill', amountCents: 114000, mode: 'topUp', scheduledItemId: 'gone' } }), ctx)).toBe('$1,140.00 by a date');
@@ -50,6 +51,13 @@ describe('whyText', () => {
   it('explains a weekly need with this month and next month', () => {
     expect(whyText(cat({ need: { kind: 'weekly', amountCents: 40000, mode: 'topUp', scheduledItemId: null } }), ctx, 160000))
       .toBe('$400 a week × 4 Fridays in December = $1,600. Money left over from last month counts towards it. January has 5 Fridays, so its weekly figure will be $2,000.');
+  });
+  it('explains a fortnightly need as half its amount for each week, this month and next', () => {
+    expect(whyText(cat({ need: { kind: 'fortnightly', amountCents: 40000, mode: 'topUp', scheduledItemId: null } }), ctx, 70000))
+      .toBe('Half of $400 a fortnight × 4 Fridays in December = $800. $100.00 was left over, so $700.00 tops it up. January has 5 Fridays, so its figure will be $1,000.');
+    // A half cent is rounded up, as the server does.
+    expect(whyText(cat({ need: { kind: 'fortnightly', amountCents: 1, mode: 'setAside', scheduledItemId: null } }), ctx, 2))
+      .toBe('Half of $0.01 a fortnight × 4 Fridays in December = $0.02. All of it is set aside again, whatever was left over. January has 5 Fridays, so its figure will be $0.03.');
   });
   it('says how much was left over when topping up, from the server figures', () => {
     expect(whyText(cat({ need: { kind: 'weekly', amountCents: 40000, mode: 'topUp', scheduledItemId: null } }), ctx, 150000))

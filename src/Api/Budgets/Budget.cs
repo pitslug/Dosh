@@ -20,7 +20,7 @@ public sealed class Budget
     /// <summary>The name trimmed and upper-cased, unique, so two budgets never differ only by case.</summary>
     public required string NormalisedName { get; set; }
 
-    /// <summary>Weekly needs count how many times this weekday falls in a month (SPEC 2.2).</summary>
+    /// <summary>Weekly and fortnightly needs count how many times this weekday falls in a month (SPEC 2.2).</summary>
     public DayOfWeek WeekCountWeekday { get; set; } = DayOfWeek.Friday;
 
     public DateTimeOffset CreatedAt { get; set; }

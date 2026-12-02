@@ -235,4 +235,7 @@ Copied from `docs/BRIEF.md` section 12. If the two differ, the brief wins and th
 - When a guard is proven by removal and the file is put back by copying, touch it before building: a copy keeps its old timestamp and MSBuild then skips the compile, leaving the mutated binaries in place.
 - In the web fixtures, as on the server, a hand-made transfer's other leg starts uncleared with an empty memo and no payee, and the category or income sits only on the leg that carries the budget effect. A fixture refusal uses the server's status and words.
 - Stopping `npm run dev:fixtures` can leave its `vite` (node) and `esbuild` processes running and holding files in `node_modules`, so `npm ci` fails with EPERM; stop them by PID (find them by a command line containing the worktree path) before `npm ci`.
+- An enum taken from a request body is checked against the values that endpoint allows before it is saved: the JSON converter accepts any integer, and a stored value outside the enum is read back as it is.
+- A need's amount is bounded like every other outside amount (`ImportPlanner.MaxCents`) before it is saved.
+- A need kind becomes an engine need only in `BudgetSnapshot.BuildNeeds`, by a switch that throws on an unknown kind. A new kind adds a case there, in `CategoryService.SetNeedAsync`'s allowed list and in the web fixtures (`needOf`, `annual`, the Runway cells, `setNeed`).
 - Follow-ups file: `TODO.md`; closed items file: None; history file: None

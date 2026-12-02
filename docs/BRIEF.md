@@ -226,8 +226,9 @@ Pay setup (owner, 29 November 2026): a household has any number of income stream
 
 - Needs by a date are the main target mechanism
 - A simple monthly target remains for categories that are not bills
-- A weekly or monthly need is either **top up** (the default: money left over from last month counts towards it) or **set aside** (the full amount every time, building a balance). Owner, 30 November 2026. Since 1 December 2026 a need by a date has the same choice (top up is the default; the owner calls set aside "add every month").
+- A weekly, fortnightly or monthly need is either **top up** (the default: money left over from last month counts towards it) or **set aside** (the full amount every time, building a balance). Owner, 30 November 2026. Since 1 December 2026 a need by a date has the same choice (top up is the default; the owner calls set aside "add every month").
 - **Weekly targets:** a category can be set per week, and the app works out how many weeks the current period holds, so a five-week stretch needs more than a four-week one
+- **An amount each fortnight** (owner, 2 December 2026): the same as a weekly need at half the amount, with no date or schedule. A month needs half the amount for each week it holds, counted below (400 a fortnight needs 800 in a four-week month and 1,000 in a five-week month). It is not a need by a date due every 14 days (6.2), which asks for the dates that fall in the month.
 
 **Decided (owner, 29 November 2026): how to count weeks in a calendar month.**
 

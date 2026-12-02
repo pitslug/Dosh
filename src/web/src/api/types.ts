@@ -205,7 +205,7 @@ export type CategoryKind = 'normal' | 'cardPayment' | 'loanPayment';
 
 /** What is funded first when money is short (SPEC 4.6). `important` is the default. */
 export type Priority = 'critical' | 'important' | 'flexible';
-export type NeedKind = 'weekly' | 'monthly' | 'bill';
+export type NeedKind = 'weekly' | 'fortnightly' | 'monthly' | 'bill';
 
 /**
  * How a need treats money left over (SPEC 2.2): `topUp` (the default) counts it towards the amount; `setAside` adds
@@ -242,7 +242,7 @@ export interface CategoryGroupRequest { name?: string; sortOrder?: number }
 export interface CreateCategoryRequest { groupId: Id; parentId?: Id; name: string; sortOrder?: number }
 /** PATCH /categories/{id}: any of these; `parentId: null` moves a line item back to the top level. */
 export interface UpdateCategoryRequest { groupId?: Id; parentId?: Id | null; name?: string; sortOrder?: number; isHidden?: boolean; priority?: Priority }
-export type NeedRequest = { kind: 'weekly' | 'monthly'; amountCents: Cents; mode: NeedMode } | null;
+export type NeedRequest = { kind: 'weekly' | 'fortnightly' | 'monthly'; amountCents: Cents; mode: NeedMode } | null;
 
 /** GET /categories/{id}/transactions: recent rows and split lines in a category, newest first. */
 export interface CategoryTransaction { id: Id; budgetId: Id; date: IsoDate; payeeName: string | null; amountCents: Cents; accountId: Id }

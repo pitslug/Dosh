@@ -12,9 +12,12 @@ import { Dialog } from '../../ui/Dialog';
 import { useToast } from '../../ui/Toast';
 import { Field, ScheduleFields } from './ScheduleFields';
 
-type Kind = 'none' | 'weekly' | 'monthly' | 'bill';
+type Kind = 'none' | 'weekly' | 'fortnightly' | 'monthly' | 'bill';
 
-const KIND_TEXT: Record<Kind, string> = { none: 'Nothing', weekly: 'An amount each week', monthly: 'An amount each month', bill: 'An amount by a date' };
+const KIND_TEXT: Record<Kind, string> = {
+  none: 'Nothing', weekly: 'An amount each week', fortnightly: 'An amount each fortnight', monthly: 'An amount each month', bill: 'An amount by a date',
+};
+const AMOUNT_LABEL = { weekly: 'Amount a week', fortnightly: 'Amount a fortnight', monthly: 'Amount a month' } as const;
 
 /** The two ways a need treats money left over, in the owner's words. */
 const MODE_LABEL: Record<NeedMode, string> = { topUp: 'Top up to this amount', setAside: 'Set aside this much every time' };
@@ -26,8 +29,8 @@ const MODE_HINT: Record<'month' | 'cycle', Record<NeedMode, string>> = {
 const MODES: readonly NeedMode[] = ['topUp', 'setAside'];
 
 /**
- * "Set Needs" for a leaf category: nothing, a weekly or monthly
- * amount, or an amount by a date with its schedule. A category has one need, so
+ * "Set Needs" for a leaf category: nothing, a weekly, fortnightly or
+ * monthly amount, or an amount by a date with its schedule. A category has one need, so
  * switching kinds removes the old one first (the server refuses a second).
  */
 export function NeedDialog({ budgetId, category: c, onClose }: { budgetId: string; category: BudgetCategory; onClose: () => void }) {
@@ -84,7 +87,7 @@ export function NeedDialog({ budgetId, category: c, onClose }: { budgetId: strin
         }
       } else {
         if (bill) await b.deleteScheduledItem(bill.id);
-        await b.setNeed(c.id, kind === 'weekly' || kind === 'monthly' ? { kind, amountCents: cents ?? 0, mode } : null);
+        await b.setNeed(c.id, kind === 'weekly' || kind === 'fortnightly' || kind === 'monthly' ? { kind, amountCents: cents ?? 0, mode } : null);
       }
       // Priority is a separate request. If it fails, the server's message shows and the dialog stays open.
       if (kind !== 'none' && priority !== c.priority) await b.updateCategory(c.id, { priority });
@@ -116,8 +119,9 @@ export function NeedDialog({ budgetId, category: c, onClose }: { budgetId: strin
           </Field>
         )}
         {kind === 'weekly' && <p className="note">Each month needs this amount for every week the month holds, counted by the weekday in Settings.</p>}
+        {kind === 'fortnightly' && <p className="note">Each month needs half this amount for every week the month holds, counted by the weekday in Settings.</p>}
         {kind !== 'none' && kind !== 'bill' && (
-          <Field id="nd-amount" label={kind === 'weekly' ? 'Amount a week' : 'Amount a month'}>
+          <Field id="nd-amount" label={AMOUNT_LABEL[kind]}>
             <input id="nd-amount" inputMode="decimal" placeholder="0.00" value={amount} onChange={(e) => setAmount(e.target.value)} />
           </Field>
         )}

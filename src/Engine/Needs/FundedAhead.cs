@@ -4,8 +4,8 @@ namespace Budgeting.Engine.Needs;
 
 /// <summary>One leaf category's input to <see cref="FundedAhead.Calculate"/>.</summary>
 /// <param name="Covering">
-/// The category's covering money (SPEC 2.2): its positive Available in the current month for a weekly or monthly
-/// need, <see cref="BillNeed.CoveringMoney"/> for a need by a date. Only a positive amount counts.
+/// The category's covering money (SPEC 2.2): its positive Available in the current month for a weekly, fortnightly or
+/// monthly need, <see cref="BillNeed.CoveringMoney"/> for a need by a date. Only a positive amount counts.
 /// </param>
 /// <param name="Need">The category's need, or null if it has none.</param>
 public sealed record FundedAheadCategory(Money Covering, Need? Need);

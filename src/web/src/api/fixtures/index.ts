@@ -5,7 +5,7 @@
 import { ApiError, BUDGET_NOT_FOUND, type Api, type BudgetApi } from '../api';
 import type {
   Account, AuthConfig, Budget, FreshSignIn, SignInSettings, SignInSettingsUpdate, BudgetBill, BudgetCategory, BudgetGroup, BudgetMonth, CategoryGroup, CategoryItem, CategorySummary, Figures, Funding, Mode,
-  ComingUpEntry, Need, Payee, PayeeDetail, PayeeOtherName, UsedCategory, Priority, ProblemDetails, Runway, Scale, Schedule, ScheduledItem, Transaction, UndoResult, UserSummary, Valuation, Invite, Me,
+  ComingUpEntry, Need, Payee, PayeeDetail, PayeeOtherName, UsedCategory, Priority, ProblemDetails, Runway, Scale, Schedule, ScheduledItem, Transaction, UndoResult, UserSummary, Valuation, Invite, Me, Weekday,
 } from '../types';
 import { fixtureYnabImport } from './ynabImport';
 import { orderRegister } from '../../register/logic';
@@ -21,6 +21,28 @@ function roundDiv(a: number, b: number): number {
   const q = Math.floor(Math.abs(a) / b), r = Math.abs(a) % b;
   const v = r * 2 >= b ? q + 1 : q;
   return a < 0 ? -v : v;
+}
+
+/** Like the server (SPEC 2.2): half the amount for each nominated weekday in the month, a half cent rounded up. */
+function fortnightMonthFigure(perFortnight: number, weeks: number): number {
+  return Math.ceil((perFortnight * weeks) / 2);
+}
+
+/**
+ * What falls due for a fortnightly need from start to end (both included): each touched month's figure split into one
+ * share per nominated weekday (odd cents to the earliest), summing the shares whose weekday is in the period.
+ */
+function fortnightDueIn(perFortnight: number, start: Date, end: Date, weekday: Weekday): number {
+  let total = 0;
+  for (let m = new Date(start.getFullYear(), start.getMonth(), 1); m <= end; m = new Date(m.getFullYear(), m.getMonth() + 1, 1)) {
+    const after = new Date(m.getFullYear(), m.getMonth() + 1, 1);
+    const days: Date[] = [];
+    for (let d = m; d < after; d = addDays(d, 1)) if (countWeekday(d, addDays(d, 1), weekday) === 1) days.push(d);
+    const figure = fortnightMonthFigure(perFortnight, days.length);
+    const each = Math.floor(figure / days.length), extra = figure % days.length;
+    days.forEach((d, k) => { if (d >= start && d <= end) total += each + (k < extra ? 1 : 0); });
+  }
+  return total;
 }
 
 const DIVISOR: Record<Scale, number> = { week: 52, fortnight: 26, month: 12, year: 1 };
@@ -563,13 +585,15 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
       const bill = billOf(l);
       if (bill) return { kind: 'bill', amountCents: bill.amountCents, mode: bill.mode ?? 'topUp', scheduledItemId: bill.id };
       if (!l.need || l.need.kind === 'bill') return null;
-      return { kind: l.need.kind, amountCents: l.need.kind === 'weekly' ? l.need.perWeek : l.need.perMonth, mode: l.need.mode ?? 'topUp', scheduledItemId: null };
+      const amountCents = l.need.kind === 'weekly' ? l.need.perWeek : l.need.kind === 'fortnightly' ? l.need.perFortnight : l.need.perMonth;
+      return { kind: l.need.kind, amountCents, mode: l.need.mode ?? 'topUp', scheduledItemId: null };
     };
     const annual = (l: SeedLeaf): number => {
       const bill = billOf(l);
       if (bill) { const [n, d] = occurrencesPerYear(bill); return roundDiv(bill.amountCents * n, d); }
       if (!l.need) return 0;
       if (l.need.kind === 'weekly') return l.need.perWeek * 52;
+      if (l.need.kind === 'fortnightly') return l.need.perFortnight * 26;
       if (l.need.kind === 'monthly') return l.need.perMonth * 12;
       return 0;
     };
@@ -793,6 +817,7 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
             let needed = 0;
             if (bill) needed = bill.amountCents * count(dues, p);
             else if (l.need?.kind === 'weekly') needed = l.need.perWeek * countWeekday(p.start, addDays(p.end, 1), weekday());
+            else if (l.need?.kind === 'fortnightly') needed = fortnightDueIn(l.need.perFortnight, p.start, p.end, weekday());
             else if (l.need?.kind === 'monthly') {
               // A month's amount falls in the period holding the 1st, and this month's is still owed in the first period.
               const holdsFirst = (scale === 'month' || scale === 'year' || p.start.getDate() === 1 || p.end.getMonth() !== p.start.getMonth());
@@ -1146,8 +1171,14 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
         const leaf = leafById(id);
         if (!leaf) throw new ApiError(404, 'There is no such category.');
         if (body && scheduled.some((s) => s.categoryId === id)) throw new ApiError(409, `${leaf.name} has a need by a date, which is its need. A category has one need.`);
-        leaf.need = body === null ? null : body.kind === 'weekly' ? { kind: 'weekly', perWeek: body.amountCents, mode: body.mode } : { kind: 'monthly', perMonth: body.amountCents, mode: body.mode };
-        leaf.monthNeed = body === null ? 0 : body.kind === 'weekly' ? body.amountCents * FIXTURE_WEEKS_IN_MONTH : body.amountCents;
+        leaf.need = body === null ? null
+          : body.kind === 'weekly' ? { kind: 'weekly', perWeek: body.amountCents, mode: body.mode }
+          : body.kind === 'fortnightly' ? { kind: 'fortnightly', perFortnight: body.amountCents, mode: body.mode }
+          : { kind: 'monthly', perMonth: body.amountCents, mode: body.mode };
+        leaf.monthNeed = body === null ? 0
+          : body.kind === 'weekly' ? body.amountCents * FIXTURE_WEEKS_IN_MONTH
+          : body.kind === 'fortnightly' ? fortnightMonthFigure(body.amountCents, FIXTURE_WEEKS_IN_MONTH)
+          : body.amountCents;
       }),
       categoryTransactions: (id, limit = 5) => requireSignIn(() => {
         if (!findCat(id)) throw new ApiError(404, 'There is no such category.');

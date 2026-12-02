@@ -149,12 +149,17 @@ public sealed class CategoryService(AppDbContext db, BudgetSnapshotLoader budget
             return;
         }
 
-        var kind = input.Kind ?? throw ApiProblem.BadInput("kind is required: weekly or monthly.");
+        var kind = input.Kind ?? throw ApiProblem.BadInput("kind is required: weekly, fortnightly or monthly.");
         if (kind == NeedKind.Bill) throw ApiProblem.BadInput("A need by a date is set up under scheduled items, not here.");
-        if (await ScheduledRules.HasBillAsync(db, id))
-            throw ApiProblem.Conflict($"{category.Name} has a need by a date, which is its need. A category has one need.");
+        // The JSON converter reads any integer as an enum value, and a stored kind outside these breaks every budget read.
+        if (kind is not (NeedKind.Weekly or NeedKind.Fortnightly or NeedKind.Monthly))
+            throw ApiProblem.BadInput("kind must be weekly, fortnightly or monthly.");
         var amount = input.AmountCents ?? throw ApiProblem.BadInput("amountCents is required.");
         if (amount < 0) throw ApiProblem.BadInput("A Needed amount cannot be negative.");
+        // Bounded as allocations and moves are, so one absurd figure cannot make the engine's checked arithmetic throw on every read.
+        if (amount > Import.ImportPlanner.MaxCents) throw ApiProblem.BadInput("amountCents is beyond the largest amount the app can hold.");
+        if (await ScheduledRules.HasBillAsync(db, id))
+            throw ApiProblem.Conflict($"{category.Name} has a need by a date, which is its need. A category has one need.");
         // A loan's repayment can carry a need (and so a priority); a card's payment category fills itself from spending.
         if (category.Kind == CategoryKind.CardPayment)
             throw ApiProblem.Conflict($"{category.Name} is a card's payment category; it fills itself as you spend on the card, so it takes no Needed amount.");

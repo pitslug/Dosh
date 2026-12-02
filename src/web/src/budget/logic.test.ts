@@ -151,6 +151,8 @@ describe('loanNeedWarnings', () => {
   it('warns when the bill is inactive or swapped for a plain amount', () => {
     expect(loanNeedWarnings({ ...bill, active: false }, 320000)).toEqual(["An inactive need asks for nothing. The loan's repayment is $3,200.00."]);
     expect(loanNeedWarnings({ ...bill, kind: 'monthly' }, 320000)).toHaveLength(1);
+    expect(loanNeedWarnings({ ...bill, kind: 'fortnightly' }, 320000))
+      .toEqual(["A weekly, fortnightly or monthly amount replaces the loan's repayment of $3,200.00, so its due dates are no longer tracked."]);
   });
 });
 

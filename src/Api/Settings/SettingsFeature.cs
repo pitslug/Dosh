@@ -30,7 +30,7 @@ public sealed class SettingsFeature : IFeature
 /// <summary>The current budget's settings, kept on its budget row (docs/SPEC.md 4.10).</summary>
 public sealed class BudgetSettingsStore(AppDbContext db, CurrentBudget current)
 {
-    /// <summary>Weekly needs count how many times this weekday falls in a month (SPEC 2.2).</summary>
+    /// <summary>Weekly and fortnightly needs count how many times this weekday falls in a month (SPEC 2.2).</summary>
     public const DayOfWeek DefaultWeekCountWeekday = DayOfWeek.Friday;
 
     public async Task<BudgetSettings> GetAsync()

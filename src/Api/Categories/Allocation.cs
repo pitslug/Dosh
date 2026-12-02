@@ -18,10 +18,13 @@ public sealed class Allocation : IBudgetOwned
     public long AmountCents { get; set; }
 }
 
-/// <summary>Weekly and Monthly are <see cref="Need"/> rows; Bill is reported for a category paid by a scheduled bill and is never stored here.</summary>
-public enum NeedKind { Weekly, Monthly, Bill }
+/// <summary>
+/// Weekly, Fortnightly and Monthly are <see cref="Need"/> rows; Bill is reported for a category paid by a scheduled bill
+/// and is never stored here. Stored by name; Fortnightly is last so the numbers of the others never change.
+/// </summary>
+public enum NeedKind { Weekly, Monthly, Bill, Fortnightly }
 
-/// <summary>A weekly or monthly "Needed" amount on a leaf category. At most one per category.</summary>
+/// <summary>A weekly, fortnightly or monthly "Needed" amount on a leaf category. At most one per category.</summary>
 public sealed class Need : IBudgetOwned
 {
     public Guid Id { get; set; } = Guid.NewGuid();

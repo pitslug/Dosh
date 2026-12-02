@@ -23,6 +23,7 @@ export function cadenceText(c: BudgetCategory, ctx: TextContext): string {
   const need = c.need;
   if (!need) return c.kind === 'cardPayment' ? 'Fills from card spending' : 'No need set';
   if (need.kind === 'weekly') return `${formatMoney(need.amountCents, true)} a week`;
+  if (need.kind === 'fortnightly') return `${formatMoney(need.amountCents, true)} a fortnight`;
   if (need.kind === 'monthly') return `${formatMoney(need.amountCents, true)} a month`;
   const bill = billOf(c, ctx);
   return bill ? `${formatMoney(need.amountCents)} ${scheduleText(bill)}` : `${formatMoney(need.amountCents)} by a date`;
@@ -100,6 +101,19 @@ export function whyText(c: BudgetCategory, ctx: TextContext, monthNeededCents: C
     return `${formatMoney(need.amountCents, true)} a week × ${ctx.weeksInMonth} ${days} in ${month} = ${formatMoney(figure, true)}. ` +
       modeText(need.mode, figure, monthNeededCents) +
       ` ${next.name} has ${nextWeeks} ${days}, so its weekly figure will be ${formatMoney(need.amountCents * nextWeeks, true)}.`;
+  }
+  if (need.kind === 'fortnightly') {
+    // Half the amount for each week, a half cent rounded up, as the server works it (SPEC 2.2). Cents are shown when
+    // there are any, since the rounding is part of the figure.
+    const half = (weeks: number) => Math.ceil((need.amountCents * weeks) / 2);
+    const money = (cents: Cents) => formatMoney(cents, cents % 100 === 0);
+    const next = nextMonth(ctx.month);
+    const nextWeeks = countWeekday(next.first, next.after, ctx.weekCountWeekday);
+    const days = weekdayPlural(ctx.weekCountWeekday);
+    const figure = half(ctx.weeksInMonth);
+    return `Half of ${money(need.amountCents)} a fortnight × ${ctx.weeksInMonth} ${days} in ${month} = ${money(figure)}. ` +
+      modeText(need.mode, figure, monthNeededCents) +
+      ` ${next.name} has ${nextWeeks} ${days}, so its figure will be ${money(half(nextWeeks))}.`;
   }
   if (need.kind === 'monthly') return `${formatMoney(need.amountCents, true)} every month. ` + modeText(need.mode, need.amountCents, monthNeededCents);
 

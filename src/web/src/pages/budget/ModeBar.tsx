@@ -13,7 +13,7 @@ export function ModeBar({ data, view }: { data: BudgetMonth; view: BudgetView })
     if (view.scale !== 'year') {
       const days = weekdayPlural(data.weekCountWeekday);
       const toPay = data.weeksToPay;
-      extra = `${monthName(data.month)} has ${data.weeksInMonth} ${days}, so weekly categories need ${data.weeksInMonth} weeks of money.` +
+      extra = `${monthName(data.month)} has ${data.weeksInMonth} ${days}, so weekly and fortnightly categories need ${data.weeksInMonth} weeks of money.` +
         (toPay ? ` ${toPay.weeks} ${toPay.weeks === 1 ? 'week' : 'weeks'} until ${toPay.name} is paid.` : '');
     }
     return <p className="modebar"><b>Now: actual figures.</b> {periodLabel(view.scale, today(), data.month)}. {extra}</p>;
