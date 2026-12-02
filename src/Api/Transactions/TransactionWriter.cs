@@ -156,21 +156,26 @@ public sealed class TransactionWriter(AppDbContext db, PayeeDirectory payees, Un
         // row that still may not stays waiting and is saved as an ordinary edit. Only this leg changes, as with the tick.
         if (approveIfReady && row.NeedsApproval && draft.State == TransactionState.Uncleared && await MayClearAsync(draft, row))
             draft.State = TransactionState.Cleared;
-        var checkedDraft = await CheckAsync(draft, row, ShapeMode.HandEdit);
+        var checkedDraft = await CheckAsync(draft, row, ShapeMode.HandEdit, pair);
         var replaceSplits = patch.Has("splits");
-        if (locked is not null && replaceSplits && draft.Splits is not null)
+        if (locked is not null && replaceSplits && SameLineShapes(children, draft.Splits))
         {
-            // The lock kept every line's amount and memo, so the lines stay the same rows and only their categories change.
-            RecategoriseLines(row, children, draft.Splits);
+            // Every line keeps its amount and memo, so the lines stay the same rows and only their categories change.
+            RecategoriseLines(row, children, draft.Splits!);
             replaceSplits = false;
         }
         await ApplyAsync(row, pair, children, draft, checkedDraft, replaceSplits, rememberCategory,
             rememberOnPayeeChange: true);
+        // The lock's decision: what the save would store, compared before it runs. The check on the draft above only answers
+        // the lock's words before any other rule and before a payee is created. A refusal here throws the whole unit of
+        // work away: nothing has been saved and no undo step recorded.
+        if (locked is not null) ReconciledLock.Require(locked, ReconciledFields.Of(row, await SplitLinesOfAsync(row.Id)));
     }
 
     /// <summary>
-    /// The locked fields (<see cref="ReconciledFields"/>) of what an edit would write. The payee is the one the name answers
-    /// to, so another name of the same payee is no change; a transfer has no payee, so its payee text is ignored as on save.
+    /// The locked fields (<see cref="ReconciledFields"/>) the edit asks for, judged before anything is applied so a locked
+    /// change answers the lock's words first and creates no payee. The payee is the one the name answers to, so another name
+    /// of the same payee is no change; a transfer has no payee, so its payee text is ignored as on save.
     /// </summary>
     private async Task<ReconciledFields> LockedFieldsOfAsync(Draft draft, Transaction row)
     {
@@ -186,6 +191,11 @@ public sealed class TransactionWriter(AppDbContext db, PayeeDirectory payees, Un
         return new ReconciledFields(draft.AccountId, draft.Date, draft.AmountCents, payeeId, newPayee, draft.Memo, draft.State, row.NeedsApproval,
             draft.TransferAccountId, draft.IsStartingBalance, lines);
     }
+
+    /// <summary>Whether the lines asked for are the stored lines, in order, apart from their categories.</summary>
+    private static bool SameLineShapes(List<Transaction> children, List<SplitInput>? splits) =>
+        splits is not null && children.Count == splits.Count
+        && children.Zip(splits).All(p => p.First.AmountCents == p.Second.AmountCents && p.First.Memo == (p.Second.Memo?.Trim() ?? ""));
 
     /// <summary>Gives a split's stored lines the categories asked for, in order; a holder of the parent sees the change.</summary>
     private void RecategoriseLines(Transaction row, List<Transaction> children, List<SplitInput> splits)
@@ -216,7 +226,7 @@ public sealed class TransactionWriter(AppDbContext db, PayeeDirectory payees, Un
     /// Applies one action to many transactions. Reconciled rows are counted as skipped and left alone, except by
     /// setCategory, which changes only what <see cref="ReconciledLock"/> leaves open; rows waiting for approval that have
     /// no category are skipped when the action is clear. Transfers and split parents take no category, so setCategory
-    /// leaves them alone.
+    /// leaves them alone, as it does starting balances and any row whose result <see cref="TransactionShape.Check"/> refuses.
     /// </summary>
     public async Task<BulkResult> BulkAsync(BulkInput input)
     {
@@ -229,6 +239,7 @@ public sealed class TransactionWriter(AppDbContext db, PayeeDirectory payees, Un
         var wanted = ids.Distinct().ToList();
         var rows = await db.Set<Transaction>().Where(t => t.SplitParentId == null && wanted.Contains(t.Id)).ToListAsync();
         if (category is not null) await RequireUsableOnEveryRowAsync(category, rows);
+        var shapeAccounts = category is null ? [] : await ShapeAccountsOfAsync(rows);
 
         // Every split line of every wanted row in one query: a query per row made an action on thousands of rows
         // take minutes. Sorted in memory, since sqlite cannot sort DateTimeOffset in SQL.
@@ -275,10 +286,12 @@ public sealed class TransactionWriter(AppDbContext db, PayeeDirectory payees, Un
 
                 case BulkAction.SetCategory:
                     if (row.IsTransfer || row.IsStartingBalance || children.Count > 0 || row.CategoryId == category!.Id) continue;
-                    var locked = ReconciledFields.Of(row);
+                    // Only the category and income flag change here, neither of which a reconcile locks (ReconciledLock), so a
+                    // reconciled row needs no lock check. A row whose result the shape rules refuse is left alone, as a
+                    // starting balance is.
+                    if (!MayTakeCategory(row, category, shapeAccounts)) continue;
                     row.CategoryId = category.Id;
                     row.IsIncome = false;
-                    if (row.State == TransactionState.Reconciled) ReconciledLock.Require(locked, ReconciledFields.Of(row));
                     await RememberCategoryAsync(row.PayeeId, category.Id);
                     changed++;
                     break;
@@ -518,12 +531,14 @@ public sealed class TransactionWriter(AppDbContext db, PayeeDirectory payees, Un
     /// Checks the draft against every rule (<see cref="TransactionShape.Check"/>, after the date bounds) and returns the
     /// accounts it names. A refusal is thrown as the problem the write paths have always answered with.
     /// </summary>
-    private async Task<CheckedDraft> CheckAsync(Draft draft, Transaction? existing, ShapeMode mode)
+    /// <param name="pair">A stored transfer's other leg: a kept leg keeps its state, so the draft is judged with it.</param>
+    private async Task<CheckedDraft> CheckAsync(Draft draft, Transaction? existing, ShapeMode mode, Transaction? pair = null)
     {
         DateBounds.Check(draft.Date, "date");
-        var shape = ToShape(draft);
+        var keptLeg = pair is not null && draft.TransferAccountId == pair.AccountId ? pair : null;
+        var shape = ToShape(draft) with { OtherLegState = keptLeg?.State };
         var facts = await ShapeFacts.LoadAsync(db, shape, Lookups?.CategoriesWithItems);
-        facts.Require(shape, mode, existing is null ? null : ShapeExisting.From(existing));
+        facts.Require(shape, mode, existing is null ? null : ShapeExisting.From(existing) with { OtherLegState = pair?.State });
         var account = facts.AccountRows[draft.AccountId];
         var other = draft.TransferAccountId is Guid otherId ? facts.AccountRows[otherId] : null;
         return new CheckedDraft(account, other, other is null || TransactionRules.LegCarriesBudgetEffect(account.Group, other.Group));
@@ -742,6 +757,22 @@ public sealed class TransactionWriter(AppDbContext db, PayeeDirectory payees, Un
     {
         foreach (var line in await SplitLinesOfAsync(row.Id)) db.Remove(line);
         db.Remove(row);
+    }
+
+    /// <summary>The accounts every wanted row is on, as <see cref="TransactionShape.Check"/> reads them, in one query.</summary>
+    private async Task<Dictionary<Guid, ShapeAccount>> ShapeAccountsOfAsync(List<Transaction> rows)
+    {
+        var ids = rows.Select(r => r.AccountId).Distinct().ToList();
+        return (await db.Set<Account>().Where(a => ids.Contains(a.Id)).ToListAsync()).ToDictionary(a => a.Id, ShapeAccount.From);
+    }
+
+    /// <summary>Whether <see cref="TransactionShape.Check"/> accepts a plain row given this category, as a hand edit.</summary>
+    private static bool MayTakeCategory(Transaction row, Category category, Dictionary<Guid, ShapeAccount> accounts)
+    {
+        // RequireLeafAsync has already refused a category that holds line items.
+        var categories = new Dictionary<Guid, ShapeCategory> { [category.Id] = ShapeCategory.From(category, hasItems: false) };
+        var draft = new ShapeDraft(row.AccountId, null, row.AmountCents, category.Id, false, row.State, null, row.IsStartingBalance) { IsBalancing = row.IsBalancing };
+        return TransactionShape.Check(draft, ShapeMode.HandEdit, accounts, categories, ShapeExisting.From(row)) is null;
     }
 
     /// <summary>Bulk setCategory refuses the whole request if a payment category would land on card spending.</summary>

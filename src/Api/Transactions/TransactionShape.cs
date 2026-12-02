@@ -73,6 +73,12 @@ public sealed record ShapeDraft(
 {
     /// <summary>The balancing row a reconcile adds; only <see cref="ShapeMode.Restore"/> reads it.</summary>
     public bool IsBalancing { get; init; }
+
+    /// <summary>
+    /// For a transfer, the state its other leg will have once written; null when the caller does not say (a new leg starts
+    /// uncleared). Whether a transfer needs a category is judged on the stricter of the two legs' states.
+    /// </summary>
+    public TransactionState? OtherLegState { get; init; }
 }
 
 /// <summary>The facts about an account the rules need.</summary>
@@ -91,6 +97,9 @@ public sealed record ShapeCategory(Guid Id, string Name, CategoryKind Kind, bool
 public sealed record ShapeExisting(Guid AccountId, Guid? TransferAccountId, TransactionState State, bool MayBeUncategorised)
 {
     public static ShapeExisting From(Transaction t) => new(t.AccountId, t.TransferAccountId, t.State, TransactionRules.MayBeUncategorised(t));
+
+    /// <summary>For a stored transfer leg, its other leg's stored state; its refusal words follow the stricter of the two.</summary>
+    public TransactionState? OtherLegState { get; init; }
 }
 
 /// <summary>
@@ -213,14 +222,16 @@ public static class TransactionShape
         if (takesNoCategory) return null;
         if (TransactionRules.HasCategory(draft.CategoryId, draft.IsIncome, draft.Splits is not null, transferWithoutEffect)) return null;
 
+        // A transfer is one transaction: it is as settled as its more settled leg, whichever leg the request names.
+        var state = Stricter(draft.State, draft.OtherLegState);
         switch (mode)
         {
             case ShapeMode.HandNew:
                 return Bad(ShapeRule.CategoryRequired, TransactionRules.ChooseCategory);
             case ShapeMode.HandEdit:
                 if (existing is null) return Bad(ShapeRule.CategoryRequired, TransactionRules.ChooseCategory);
-                if (draft.State == TransactionState.Uncleared || existing.MayBeUncategorised) return null;
-                return Conflict(ShapeRule.ClearedNeedsCategory, existing.State switch
+                if (state == TransactionState.Uncleared || existing.MayBeUncategorised) return null;
+                return Conflict(ShapeRule.ClearedNeedsCategory, Stricter(existing.State, existing.OtherLegState) switch
                 {
                     TransactionState.Cleared => "This transaction is cleared, so it needs a category. Un-clear it before removing its category.",
                     TransactionState.Reconciled => "This transaction is reconciled, so it needs a category.",
@@ -229,13 +240,17 @@ public static class TransactionShape
             case ShapeMode.Ingest:
                 return null;
             case ShapeMode.Restore:
-                if (draft.State == TransactionState.Uncleared || draft.IsStartingBalance || draft.IsBalancing) return null;
+                if (state == TransactionState.Uncleared || draft.IsStartingBalance || draft.IsBalancing) return null;
                 return Conflict(ShapeRule.ClearedNeedsCategory, "Choose a category before clearing this transaction.");
             default:
-                if (draft.State == TransactionState.Uncleared || draft.IsStartingBalance || existing?.MayBeUncategorised == true) return null;
+                if (state == TransactionState.Uncleared || draft.IsStartingBalance || existing?.MayBeUncategorised == true) return null;
                 return Conflict(ShapeRule.ClearedNeedsCategory, "Choose a category before clearing this transaction.");
         }
     }
+
+    /// <summary>The more settled of a leg's state and its other leg's: Reconciled, then Cleared, then Uncleared.</summary>
+    private static TransactionState Stricter(TransactionState state, TransactionState? other) =>
+        other is TransactionState o && o > state ? o : state;
 
     private static ShapeRefusal Bad(ShapeRule rule, string detail) => new(rule, StatusCodes.Status400BadRequest, detail);
 

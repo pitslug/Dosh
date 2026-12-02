@@ -2,6 +2,7 @@ using System.Net;
 using System.Text.Json;
 using Budgeting.Api.Accounts;
 using Budgeting.Api.Tests.Budget;
+using Budgeting.Api.Tests.Import;
 using Budgeting.Api.Tests.Undo;
 using Budgeting.Api.Transactions;
 using Microsoft.EntityFrameworkCore;
@@ -80,7 +81,7 @@ public class ReconciledCategoryTests(TestHost host) : IClassFixture<TestHost>
         var fuel = await _api.NewCategory("Rc Plain Fuel");
         var (account, row) = await ReconciledPurchase("Rc Plain Cash", food);
         var lockBefore = await Lock(account);
-        var revisionBefore = (await Stored(row)).Revision;
+        var original = await Stored(row);
 
         var edited = await _api.Ok(Patch(row, new { categoryId = fuel }));
 
@@ -89,7 +90,9 @@ public class ReconciledCategoryTests(TestHost host) : IClassFixture<TestHost>
         Assert.Equal(lockBefore, await Lock(account));
         var stored = await Stored(row);
         Assert.Equal((TransactionState.Reconciled, -4000L, "weekly"), (stored.State, stored.AmountCents, stored.Memo));
-        Assert.True(stored.Revision > revisionBefore);
+        Assert.Equal((original.Date, original.AccountId, original.PayeeId), (stored.Date, stored.AccountId, stored.PayeeId));
+        Assert.NotNull(stored.PayeeId);
+        Assert.True(stored.Revision > original.Revision);
     }
 
     [Fact]
@@ -497,5 +500,215 @@ public class ReconciledCategoryTests(TestHost host) : IClassFixture<TestHost>
 
         foreach (var id in new[] { first, second })
             Assert.Equal((food, TransactionState.Reconciled), ((await app.RowAsync(id))!.CategoryId!.Value, (await app.RowAsync(id))!.State));
+    }
+
+    // ---- A transfer's category is judged on the stricter state of its two legs ----
+
+    /// <summary>A repayment from cash to a loan (or a payment into a tracking account), its cash leg <paramref name="state"/>, its other leg open.</summary>
+    private async Task<(Guid Cash, Guid CashLeg, Guid Other, Guid OtherLeg)> RepaymentWithCashLeg(string name, string state, string group)
+    {
+        var food = await _api.NewCategory($"{name} Food");
+        var cash = await _api.CreateAccount($"{name} Cash", openingCents: 100000);
+        var other = group == "loan"
+            ? await _api.CreateAccount($"{name} Loan", group: "loan", openingCents: -1000000, loan: Loan)
+            : await _api.CreateAccount($"{name} Super", group: "tracking", openingCents: 500000, trackingKind: "super");
+        var cashLeg = (await _api.CreateTransaction(new { accountId = cash, date = "2026-11-12", amountCents = -5000, transferAccountId = other, categoryId = food, cleared = true })).Id();
+        if (state == "reconciled") await Reconcile(_api, cash);
+        var otherLeg = (await _api.Transactions(other)).EnumerateArray().Single(t => t.Cents("amountCents") == 5000).Id();
+        Assert.Equal("uncleared", (await _api.Transaction(other, otherLeg)).Str("state"));
+        return (cash, cashLeg, other, otherLeg);
+    }
+
+    [Theory]
+    [InlineData("reconciled", "loan", "This transaction is reconciled, so it needs a category.")]
+    [InlineData("cleared", "loan", "This transaction is cleared, so it needs a category. Un-clear it before removing its category.")]
+    [InlineData("reconciled", "tracking", "This transaction is reconciled, so it needs a category.")]
+    [InlineData("cleared", "tracking", "This transaction is cleared, so it needs a category. Un-clear it before removing its category.")]
+    public async Task A_settled_cash_leg_cannot_lose_its_category_through_its_open_other_leg(string state, string group, string words)
+    {
+        var (cash, cashLeg, _, otherLeg) = await RepaymentWithCashLeg($"Rc Strict {state} {group}", state, group);
+        var category = (await Stored(cashLeg)).CategoryId;
+
+        var fromCash = await TestApi.Problem(await Patch(cashLeg, new { categoryId = (Guid?)null }), HttpStatusCode.Conflict);
+        var fromOther = await TestApi.Problem(await Patch(otherLeg, new { categoryId = (Guid?)null }), HttpStatusCode.Conflict);
+
+        Assert.Equal(words, fromCash);
+        Assert.Equal(words, fromOther);
+        var stored = await _api.Transaction(cash, cashLeg);
+        Assert.Equal((category!.Value, state), (stored.GetProperty("categoryId").GetGuid(), stored.Str("state")));
+    }
+
+    [Fact]
+    public async Task A_transfer_with_both_legs_reconciled_changes_its_category_from_either_leg_and_nothing_else()
+    {
+        var food = await _api.NewCategory("Rc Both Food");
+        var fuel = await _api.NewCategory("Rc Both Fuel");
+        var cash = await _api.CreateAccount("Rc Both Cash", openingCents: 100000);
+        var loan = await _api.CreateAccount("Rc Both Loan", group: "loan", openingCents: -1000000, loan: Loan);
+        var cashLeg = (await _api.CreateTransaction(new { accountId = cash, date = "2026-11-12", amountCents = -5000, transferAccountId = loan, categoryId = food, cleared = true })).Id();
+        var loanLeg = (await _api.Transactions(loan)).EnumerateArray().Single(t => t.Cents("amountCents") == 5000).Id();
+        await _api.Ok(Patch(loanLeg, new { cleared = true }));
+        await Reconcile(_api, cash);
+        await Reconcile(_api, loan);
+        var locks = (await Lock(cash), await Lock(loan));
+        static object Fixed(Transaction t) => (t.AccountId, t.Date, t.AmountCents, t.Memo, t.State, t.PayeeId, t.TransferAccountId, t.TransferPairId, t.IsIncome);
+        var before = (Fixed(await Stored(cashLeg)), Fixed(await Stored(loanLeg)));
+
+        await _api.Ok(Patch(cashLeg, new { categoryId = fuel }));
+        Assert.Equal(fuel, (await Stored(cashLeg)).CategoryId);
+        await _api.Ok(Patch(loanLeg, new { categoryId = food }));
+        Assert.Equal(food, (await Stored(cashLeg)).CategoryId);
+        Assert.Null((await Stored(loanLeg)).CategoryId);
+        await TestApi.Problem(await Patch(loanLeg, new { categoryId = fuel, date = "2026-11-13" }), HttpStatusCode.Conflict);
+        await TestApi.Problem(await Patch(cashLeg, new { categoryId = fuel, amountCents = -6000 }), HttpStatusCode.Conflict);
+
+        Assert.Equal(food, (await Stored(cashLeg)).CategoryId);
+        Assert.Equal(before, (Fixed(await Stored(cashLeg)), Fixed(await Stored(loanLeg))));
+        Assert.Equal(locks, (await Lock(cash), await Lock(loan)));
+    }
+
+    // ---- The lock is judged on what the write would store ----
+
+    [Fact]
+    public async Task The_lock_judges_what_the_write_stores_not_what_the_request_names()
+    {
+        // Not reachable with valid data: a transfer leg has no payee. One is stored by hand here, so a save that names only
+        // the category would also clear the payee, which the lock protects.
+        var food = await _api.NewCategory("Rc Result Food");
+        var fuel = await _api.NewCategory("Rc Result Fuel");
+        var cash = await _api.CreateAccount("Rc Result Cash", openingCents: 100000);
+        var loan = await _api.CreateAccount("Rc Result Loan", group: "loan", openingCents: -1000000, loan: Loan);
+        var payee = (await _api.CreateTransaction(new { accountId = cash, date = "2026-11-01", amountCents = -100, payeeName = "Rc Result Shop", categoryId = food, cleared = true }))
+            .GetProperty("payeeId").GetGuid();
+        var cashLeg = (await _api.CreateTransaction(new { accountId = cash, date = "2026-11-12", amountCents = -5000, transferAccountId = loan, categoryId = food, cleared = true })).Id();
+        await Reconcile(_api, cash);
+        await host.WithDbAsync(async db =>
+        {
+            (await db.Set<Transaction>().SingleAsync(t => t.Id == cashLeg)).PayeeId = payee;
+            await db.SaveChangesAsync();
+        });
+
+        Assert.Equal(Locked, await TestApi.Problem(await Patch(cashLeg, new { categoryId = fuel }), HttpStatusCode.Conflict));
+        var stored = await Stored(cashLeg);
+        Assert.Equal((food, payee), (stored.CategoryId!.Value, stored.PayeeId!.Value));
+    }
+
+    [Fact]
+    public async Task A_refused_change_to_a_reconciled_row_leaves_no_payee_no_other_leg_and_no_undo_step()
+    {
+        var food = await _api.NewCategory("Rc Nothing Food");
+        var fuel = await _api.NewCategory("Rc Nothing Fuel");
+        var savings = await _api.CreateAccount("Rc Nothing Savings");
+        var (_, row) = await ReconciledPurchase("Rc Nothing Cash", food);
+        var steps = 0;
+        await host.WithDbAsync(async db => steps = await db.Set<Budgeting.Api.Undo.UndoStep>().CountAsync());
+
+        Assert.Equal(Locked, await TestApi.Problem(await Patch(row, new { categoryId = fuel, payeeName = "Rc Nothing New Payee" }), HttpStatusCode.Conflict));
+        Assert.Equal(Locked, await TestApi.Problem(await Patch(row, new { transferAccountId = savings, categoryId = (Guid?)null }), HttpStatusCode.Conflict));
+        Assert.Equal(Locked, await TestApi.Problem(await Patch(row, new { categoryId = fuel, amountCents = -1 }), HttpStatusCode.Conflict));
+
+        Assert.Empty((await _api.Get("/api/payees?query=Rc%20Nothing%20New")).EnumerateArray());
+        Assert.Equal(0, (await _api.Transactions(savings)).GetArrayLength());
+        var after = 0;
+        await host.WithDbAsync(async db => after = await db.Set<Budgeting.Api.Undo.UndoStep>().CountAsync());
+        Assert.Equal(steps, after);
+        Assert.Equal(food, (await Stored(row)).CategoryId);
+    }
+
+    // ---- Bulk and system rows ----
+
+    [Fact]
+    public async Task Bulk_set_category_categorises_a_reconciled_balancing_row_and_leaves_a_reconciled_starting_balance_alone()
+    {
+        var fuel = await _api.NewCategory("Rc Bulk System Fuel");
+        var account = await _api.CreateAccount("Rc Bulk System Cash", openingCents: 50000);
+        var start = (await _api.Transactions(account)).EnumerateArray().Single().Id();
+        await _api.Ok(_api.Post($"/api/accounts/{account}/reconcile", new { bankBalanceCents = 51000, addBalancingTransaction = true }));
+        var balancing = (await _api.Transactions(account)).EnumerateArray().Single(t => t.Cents("amountCents") == 1000).Id();
+        Assert.True((await Stored(balancing)).IsIncome);
+
+        var result = await _api.Ok(_api.Post("/api/transactions/bulk", new { ids = new[] { start, balancing }, action = "setCategory", categoryId = fuel }));
+
+        Assert.Equal(1, result.GetProperty("changed").GetInt32());
+        var stored = await Stored(balancing);
+        Assert.Equal((fuel, false, TransactionState.Reconciled), (stored.CategoryId!.Value, stored.IsIncome, stored.State));
+        Assert.Null((await Stored(start)).CategoryId);
+    }
+
+    // ---- Undo staleness ----
+
+    [Fact]
+    public async Task Undoing_a_category_change_on_a_reconciled_row_is_stale_after_an_unlock()
+    {
+        var (app, cash, food, fuel) = await UndoHousehold();
+        using var _ = app;
+        var row = (await app.Api.CreateTransaction(new { accountId = cash, date = "2026-11-12", amountCents = -4520, categoryId = food, cleared = true })).Id();
+        await Reconcile(app.Api, cash);
+        var step = UndoApp.StepOf(await app.Api.Ok(app.Api.Patch($"/api/transactions/{row}", new { categoryId = fuel })));
+        await app.Api.Ok(app.Api.Patch($"/api/transactions/{row}", new { unlock = true }));
+
+        await UndoApp.Refused(await app.UndoResponse(step), HttpStatusCode.Conflict, "undo_stale");
+        var stored = await app.RowAsync(row);
+        Assert.Equal((fuel, TransactionState.Cleared), (stored!.CategoryId!.Value, stored.State));
+    }
+
+    [Fact]
+    public async Task Undoing_a_category_change_on_a_reconciled_row_is_stale_after_an_unlock_an_edit_and_a_new_reconcile()
+    {
+        var (app, cash, food, fuel) = await UndoHousehold();
+        using var _ = app;
+        var row = (await app.Api.CreateTransaction(new { accountId = cash, date = "2026-11-12", amountCents = -4520, categoryId = food, cleared = true })).Id();
+        await Reconcile(app.Api, cash);
+        var step = UndoApp.StepOf(await app.Api.Ok(app.Api.Patch($"/api/transactions/{row}", new { categoryId = fuel })));
+        await app.Api.Ok(app.Api.Patch($"/api/transactions/{row}", new { unlock = true }));
+        await app.Api.Ok(app.Api.Patch($"/api/transactions/{row}", new { memo = "edited" }));
+        await Reconcile(app.Api, cash);
+
+        await UndoApp.Refused(await app.UndoResponse(step), HttpStatusCode.Conflict, "undo_stale");
+        var stored = await app.RowAsync(row);
+        Assert.Equal((fuel, TransactionState.Reconciled), (stored!.CategoryId!.Value, stored.State));
+    }
+
+    [Fact]
+    public async Task A_category_change_on_a_reconciled_row_makes_undoing_the_reconcile_stale_until_it_is_undone()
+    {
+        var (app, cash, food, fuel) = await UndoHousehold();
+        using var _ = app;
+        var row = (await app.Api.CreateTransaction(new { accountId = cash, date = "2026-11-12", amountCents = -4520, categoryId = food, cleared = true })).Id();
+        var cleared = (await app.Api.Account(cash)).Cents("clearedBalanceCents");
+        var reconcile = UndoApp.StepOf(await app.Api.Ok(app.Api.Post($"/api/accounts/{cash}/reconcile", new { bankBalanceCents = cleared, addBalancingTransaction = false })));
+        var change = UndoApp.StepOf(await app.Api.Ok(app.Api.Patch($"/api/transactions/{row}", new { categoryId = fuel })));
+
+        await UndoApp.Refused(await app.UndoResponse(reconcile), HttpStatusCode.Conflict, "undo_stale");
+        await app.Undo(change);
+        await app.Undo(reconcile);
+        var stored = await app.RowAsync(row);
+        Assert.Equal((food, TransactionState.Cleared), (stored!.CategoryId!.Value, stored.State));
+    }
+
+    // ---- Import ----
+
+    [Fact]
+    public async Task An_import_rerun_leaves_a_reconciled_row_recategorised_here_alone_and_lists_it_as_reconciled_here()
+    {
+        using var app = new Budgeting.Api.Tests.Import.ImportApp();
+        app.X = Budgeting.Api.Tests.Import.ExportBuilder.Household();
+        await app.ImportOk();
+        Guid cash = Guid.Empty, fun = Guid.Empty, row = Guid.Empty;
+        await app.WithDbAsync(async db =>
+        {
+            cash = (await db.Set<Account>().SingleAsync(a => a.ExternalId == "acct-everyday")).Id;
+            fun = (await db.Set<Budgeting.Api.Categories.Category>().SingleAsync(c => c.ExternalId == "cat-fun")).Id;
+            row = (await db.Set<Transaction>().SingleAsync(t => t.ImportId == "ynab:tx-bakery")).Id;
+        });
+        await Reconcile(app.Api, cash);
+        await app.Api.Ok(app.Api.Patch($"/api/transactions/{row}", new { categoryId = fun }));
+
+        var report = await app.ImportOk();
+
+        Assert.Equal("tx-bakery", Assert.Single(report.Items("left-reconciled-here")).Str("sourceId"));
+        Transaction? stored = null;
+        await app.WithDbAsync(async db => stored = await db.Set<Transaction>().AsNoTracking().SingleAsync(t => t.Id == row));
+        Assert.Equal((fun, TransactionState.Reconciled), (stored!.CategoryId!.Value, stored.State));
     }
 }

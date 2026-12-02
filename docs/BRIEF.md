@@ -101,7 +101,7 @@ Decided with the owner, 30 November 2026, from the mock-up:
 - Transfers between accounts as a linked pair
 - States: uncleared, cleared, reconciled. Each has its own symbol in the register (owner, 29 November 2026): an empty grey circle for entered but not yet at the bank, a green tick in a green circle outline for cleared by the bank, a green padlock in the same circle for reconciled. Dosh's own symbols, not YNAB's letter-in-a-circle. An uncleared transaction is never reconciled.
 - An `import_id` used for de-duplication (section 8)
-- **Register layout** (owner, 29 November 2026): the left-hand column is a selection box, so any number of transactions can be selected whatever their state and acted on together (approve, mark cleared or not cleared, change category, delete). The state symbol sits at the right-hand end of the row, after the running total. Bulk actions never change a reconciled transaction without an unlock.
+- **Register layout** (owner, 29 November 2026): the left-hand column is a selection box, so any number of transactions can be selected whatever their state and acted on together (approve, mark cleared or not cleared, change category, delete). The state symbol sits at the right-hand end of the row, after the running total. Bulk actions never change a reconciled transaction without an unlock, except changing its category, which changes no balance (owner, 2 December 2026; section 12).
 - **Filter on the register** (owner, 30 November 2026), a floating window opened from a Filter button: date range presets (this month, last month, last 3 months, this year, last year, all dates) plus a custom from and to month; toggles to show or hide reconciled transactions, the running total and the notes column. Changes apply straight away, and the choice is remembered per account. The running total stays the true account balance whatever is filtered out.
 - **Account page layout** (owner, 30 November 2026): the accounts side panel runs from the top of the page, with the account name beside it. Reconcile sits top right, above the figures, in dark blue. The three figures read as a sum, cleared plus not cleared equals balance. Below them, Add transaction, Undo and Redo on the left; Search, Filter and Import on the right (short labels with icons).
 - **Undo and redo** (owner, 30 November 2026) on the account page, by button and Ctrl+Z / Ctrl+Y, covering every change to transactions including a reconcile; and on the budget page for allocations (owner, 1 December 2026). It is for reversing a recent mistake, so each page offers only the last 5 changes. Because the server is authoritative (A1), the server keeps a journal of each register change and undoes or redoes one step when the client asks (owner, 1 December 2026; `docs/SPEC.md` 4.14). Undo history is each person's own and lasts for the session. Imports, payee merges and changes made outside the register are not undoable.
@@ -122,7 +122,7 @@ Reconciling is something done to the **account**, not to transactions (owner, 29
 
 Reconcile has no page of its own (owner, 29 November 2026). It runs as a panel on the account page, above the register, so "going looking" happens in the same list the user already works in.
 
-Reconciled transactions need a deliberate action to edit.
+Reconciled transactions need a deliberate action (an unlock) to edit, except to change their category: a category changes budget figures, never a balance, so it may change on a reconciled transaction without an unlock (owner, 2 December 2026; section 12).
 
 ### 5.4 Budget
 
