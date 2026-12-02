@@ -113,6 +113,8 @@ tr.child td:first-child { padding-left: 40px; }
 .alloc-box { display: inline-block; position: relative; width: calc(100% + 8px); text-align: right; }
 .alloc-fig { visibility: hidden; }
 input.alloc { position: absolute; top: 0; left: 0; width: 100%; height: calc(100% + 1px); margin: 0; text-align: right; padding: 0 2px; border: 2px solid var(--mode); border-radius: 4px; background: #fff; font-weight: inherit; }
+/* The box's own border is its focus mark: the page's focus ring around it as well reads as a heavy double box (owner, 3 December 2026). */
+input.alloc:focus, input.alloc:focus-visible { outline: none; }
 .hint { display: block; margin-top: -4px; }
 /* quick funding in the category panel: fund to Needed in view, the rest in a collapsed menu */
 .fund { display: grid; gap: 8px; margin: 4px 0 14px; }

@@ -70,7 +70,7 @@ function Row({ c, child, view, ctx, payCents, selectedId, onSelect, collapsed, o
           <small>{cadenceText(c, ctx)}{due ? ', ' + due.charAt(0).toLowerCase() + due.slice(1) : ''}</small>
         </td>
         <FigureCells f={f} view={view} payCents={payCents}
-          allocCell={<AllocCell category={c} where="row" allocate={allocate} />} />
+          allocCell={<AllocCell category={c} where="row" allocate={allocate} onOpen={() => onSelect(c.id)} />} />
         {/* Clicking Available opens the move box; a parent that only totals its line items keeps a plain figure. */}
         <td className="num"><MoveFigure category={c} mover={mover} className={'pill ' + PILL[f.status]}>{formatMoney(f.availableCents)}</MoveFigure></td>
       </tr>
