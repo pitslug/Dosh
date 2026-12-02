@@ -78,8 +78,12 @@ public class EnumWordsTests
             answers.Add(await patched.Content.ReadAsStringAsync());
         }
 
-        Assert.All(answers, text =>
+        Assert.All(answers, answer =>
         {
+            // The trace id is random hex and could hold the marker's digits by chance, so it is taken out first.
+            var body = System.Text.Json.Nodes.JsonNode.Parse(answer)!.AsObject();
+            body.Remove("traceId");
+            var text = body.ToJsonString();
             foreach (var leak in new[] { "Numbat", "77123", "Path:", "LineNumber", "NeedKind", "CategoryPriority", "words for", "could not be converted" })
                 Assert.DoesNotContain(leak, text, StringComparison.OrdinalIgnoreCase);
             Assert.Contains(RequestLog.UnreadableDetail, text, StringComparison.Ordinal);
