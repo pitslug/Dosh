@@ -34,7 +34,10 @@ public sealed record NeedInput(NeedChoice? Kind, long? AmountCents, NeedMode? Mo
 public sealed record NeedStoredRepeat(bool Offered, string? Words, WeekendRule? WeekendRule, int DaysAfter);
 
 /// <param name="Ended">Read only: true when the schedule has no date left on or before 2999-12-31; <see cref="NextDue"/> is then its start date.</param>
-public sealed record NeedByDateView(Guid ScheduledItemId, DateOnly NextDue, NeedRepeat Repeat, int? EveryMonths, int? DayOfMonth, bool IsActive, NeedStoredRepeat Stored, bool Ended);
+/// <param name="BaseDue">Read only: the schedule's own date of the occurrence <see cref="NextDue"/> is, before a weekend rule or
+/// an offset moved it (a month-end clamp is part of the pattern). Equal to <see cref="NextDue"/> with neither, and when ended.</param>
+public sealed record NeedByDateView(Guid ScheduledItemId, DateOnly NextDue, NeedRepeat Repeat, int? EveryMonths, int? DayOfMonth, bool IsActive, NeedStoredRepeat Stored, bool Ended,
+    DateOnly BaseDue);
 
 /// <summary>
 /// What the window's loan warnings need: whether the category is a loan's repayment, the loan's terms, and whether its need
@@ -184,14 +187,14 @@ public sealed class CategoryNeedService(AppDbContext db, TimeProvider clock)
         var day = wanted.DayOfMonth ?? wanted.NextDue.Day;
         var monthEnd = wanted.NextDue.Day == DateTime.DaysInMonth(wanted.NextDue.Year, wanted.NextDue.Month);
         if (day != wanted.NextDue.Day && !(monthEnd && day > wanted.NextDue.Day))
-            throw Invalid($"byDate.dayOfMonth must be the day of byDate.nextDue ({wanted.NextDue.Day}), or a later day its month does not have.");
+            throw Invalid($"The day must be the day of the date chosen ({wanted.NextDue.Day}), or leave it out.");
         var dropsRule = bill.WeekendRule != WeekendRule.None;
         var dropsOffset = bill.OffsetDays != 0;
         ScheduleMapping.Apply(bill, new ScheduleDto(SchedulePatternKind.MonthlyOnDay, wanted.NextDue, wanted.EveryMonths, day, null, null, null, 0, WeekendRule.None));
         bill.StartDate = wanted.NextDue;
         // The schedule is built from the date, so its first date is the date; anything else is refused, never stored.
         if (ScheduleMapping.ToEngine(bill).NextOnOrAfter(wanted.NextDue) != wanted.NextDue)
-            throw Invalid($"byDate.nextDue {wanted.NextDue:yyyy-MM-dd} is not a date of a schedule on day {day} every {wanted.EveryMonths} months.");
+            throw Invalid($"The date chosen ({wanted.NextDue.ToString("d MMMM yyyy", CultureInfo.InvariantCulture)}) does not fall on day {day} every {wanted.EveryMonths} months.");
         return new Applied(bill, true, dropsRule, dropsOffset);
     }
 
@@ -230,34 +233,34 @@ public sealed class CategoryNeedService(AppDbContext db, TimeProvider clock)
     {
         if (input is null) return new Wanted(NeedChoice.None, 0, NeedMode.TopUp, null, null);
         // Words are read by the JSON options (EnumWordsConverter); these checks guard a caller that is not an HTTP body.
-        if (input.Priority is { } priority && !Enum.IsDefined(priority)) throw Invalid("priority must be critical, important or flexible.");
-        var kind = input.Kind ?? throw Invalid("kind is required: none, weekly, fortnightly, monthly or byDate.");
-        if (!Enum.IsDefined(kind)) throw Invalid("kind must be none, weekly, fortnightly, monthly or byDate.");
+        if (input.Priority is { } priority && !Enum.IsDefined(priority)) throw Invalid("Choose a priority: critical, important or flexible.");
+        var kind = input.Kind ?? throw Invalid(ChooseKind);
+        if (!Enum.IsDefined(kind)) throw Invalid(ChooseKind);
         if (kind == NeedChoice.None) return new Wanted(kind, 0, NeedMode.TopUp, input.Priority, null);
 
         var mode = input.Mode ?? NeedMode.TopUp;
-        if (mode is not (NeedMode.TopUp or NeedMode.SetAside)) throw Invalid("mode must be topUp or setAside.");
-        var amount = input.AmountCents ?? throw Invalid("amountCents is required.");
-        if (amount < 0) throw Invalid("A Needed amount cannot be negative.");
+        if (mode is not (NeedMode.TopUp or NeedMode.SetAside)) throw Invalid("Choose whether to top up to the amount or set it aside every time.");
+        var amount = input.AmountCents ?? throw Invalid("Enter an amount.");
+        if (amount < 0) throw Invalid("The amount cannot be negative.");
         // Bounded as allocations and moves are, so one absurd figure cannot make the engine's checked arithmetic throw on every read.
-        if (amount > Import.ImportPlanner.MaxCents) throw Invalid("amountCents is beyond the largest amount the app can hold.");
+        if (amount > Import.ImportPlanner.MaxCents) throw Invalid("The amount is larger than the app can hold.");
         if (kind != NeedChoice.ByDate) return new Wanted(kind, amount, mode, input.Priority, null);
 
-        var byDate = input.ByDate ?? throw Invalid("byDate is required for a need by a date: its next date and how it repeats.");
-        var repeat = byDate.Repeat ?? throw Invalid("byDate.repeat is required: months or keep.");
-        if (!Enum.IsDefined(repeat)) throw Invalid("byDate.repeat must be months or keep.");
+        var byDate = input.ByDate ?? throw Invalid("Choose the date it is next due and how often it repeats.");
+        var repeat = byDate.Repeat ?? throw Invalid(ChooseRepeat);
+        if (!Enum.IsDefined(repeat)) throw Invalid(ChooseRepeat);
         var active = byDate.IsActive ?? true;
         // Keep reads nothing about the schedule and runs no bounds on what is stored.
         if (repeat == NeedRepeat.Keep) return new Wanted(kind, amount, mode, input.Priority, byDate, repeat, IsActive: active);
 
-        var nextDue = byDate.NextDue ?? throw Invalid("byDate.nextDue is required: the next date it is needed by.");
+        var nextDue = byDate.NextDue ?? throw Invalid("Choose the date it is next due.");
         if (nextDue < DateBounds.Min || nextDue > DateBounds.Max)
-            throw Invalid($"byDate.nextDue must be between {DateBounds.Min:yyyy-MM-dd} and {DateBounds.Max:yyyy-MM-dd}.");
-        var everyMonths = byDate.EveryMonths ?? throw Invalid("byDate.everyMonths is required: how many months apart the dates are.");
-        if (everyMonths < 1 || everyMonths > ScheduleMapping.MaxEveryNMonths) throw Invalid("byDate.everyMonths must be from 1 to 120.");
+            throw Invalid($"The date must be between {DateBounds.Min.ToString("d MMMM yyyy", CultureInfo.InvariantCulture)} and {DateBounds.Max.ToString("d MMMM yyyy", CultureInfo.InvariantCulture)}.");
+        var everyMonths = byDate.EveryMonths ?? throw Invalid("Choose every how many months it repeats.");
+        if (everyMonths < 1 || everyMonths > ScheduleMapping.MaxEveryNMonths) throw Invalid("Every how many months must be from 1 to 120.");
         // Left out, the day means "as stored" (the echo) or, for a rebuild, the date's own day; it is never derived here.
         var day = byDate.DayOfMonth;
-        if (day is < 1 or > 31) throw Invalid("byDate.dayOfMonth must be from 1 to 31.");
+        if (day is < 1 or > 31) throw Invalid("The day of the month must be from 1 to 31.");
         return new Wanted(kind, amount, mode, input.Priority, byDate, repeat, nextDue, everyMonths, day, active);
     }
 
@@ -289,13 +292,14 @@ public sealed class CategoryNeedService(AppDbContext db, TimeProvider clock)
         var next = ReadNextDue(bill, today);
         var nextDue = next ?? bill.StartDate;
         var ended = next is null;
+        var baseDue = next is { } due ? ScheduleMapping.ToEngine(bill).BaseOf(due) ?? due : nextDue;
         var rule = bill.WeekendRule == WeekendRule.None ? (WeekendRule?)null : bill.WeekendRule;
         if (IsMonths(bill))
-            return new NeedByDateView(bill.Id, nextDue, NeedRepeat.Months, bill.EveryN, bill.DayOfMonth, bill.IsActive, new NeedStoredRepeat(true, null, null, 0), ended);
+            return new NeedByDateView(bill.Id, nextDue, NeedRepeat.Months, bill.EveryN, bill.DayOfMonth, bill.IsActive, new NeedStoredRepeat(true, null, null, 0), ended, baseDue);
         // Monthly on a day with a rule or an offset: the window offers the pattern, and says what else is stored.
         var offered = bill.Pattern == SchedulePatternKind.MonthlyOnDay && bill.DayOfMonth is not null && bill.EveryN is >= 1 and <= ScheduleMapping.MaxEveryNMonths;
         return new NeedByDateView(bill.Id, nextDue, NeedRepeat.Keep, offered ? bill.EveryN : null, offered ? bill.DayOfMonth : null, bill.IsActive,
-            new NeedStoredRepeat(offered, offered ? null : Words(bill), rule, bill.OffsetDays), ended);
+            new NeedStoredRepeat(offered, offered ? null : Words(bill), rule, bill.OffsetDays), ended, baseDue);
     }
 
     /// <summary>A short description of a stored repeat the window no longer offers. The rule and offset are reported apart.</summary>
@@ -339,6 +343,11 @@ public sealed class CategoryNeedService(AppDbContext db, TimeProvider clock)
     private async Task<Category> FindAsync(Guid id) =>
         await db.Set<Category>().FindAsync(id) ?? throw ApiProblem.NotFound($"There is no category with id {id}.");
 
+    private const string ChooseKind = "Choose what this category needs: nothing, an amount each week, fortnight or month, or an amount by a date.";
+
+    private const string ChooseRepeat = "Choose how often it repeats.";
+
+    /// <summary>A body the write cannot use. The words reach a person, so they name no field of the JSON.</summary>
     private static ApiProblem Invalid(string detail) => ApiProblem.BadInput(detail, OneNeed.InvalidCode);
 
     private static ApiProblem Stale(string detail) =>

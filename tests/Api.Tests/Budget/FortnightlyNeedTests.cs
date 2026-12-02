@@ -79,7 +79,7 @@ public class FortnightlyNeedTests
         using var app = new FixedDateApp("2026-11-30");
         var rent = await app.Category("Rent");
         var detail = await TestApi.Problem(await app.Api.Put($"/api/categories/{rent}/need", new { amountCents = 100 }), HttpStatusCode.BadRequest);
-        Assert.Equal("kind is required: none, weekly, fortnightly, monthly or byDate.", detail);
+        Assert.Equal("Choose what this category needs: nothing, an amount each week, fortnight or month, or an amount by a date.", detail);
     }
 
     [Fact]
@@ -139,12 +139,12 @@ public class FortnightlyNeedTests
             return problem.Message;
         }
 
-        Assert.Equal("kind must be none, weekly, fortnightly, monthly or byDate.", await Refusal(new NeedInput((NeedChoice)7, 100, null, null, null)));
-        Assert.Equal("kind must be none, weekly, fortnightly, monthly or byDate.", await Refusal(new NeedInput((NeedChoice)(-1), 100, NeedMode.TopUp, null, null)));
-        Assert.Equal("mode must be topUp or setAside.", await Refusal(new NeedInput(NeedChoice.Weekly, 100, (NeedMode)7, null, null)));
-        Assert.Equal("mode must be topUp or setAside.", await Refusal(new NeedInput(NeedChoice.Fortnightly, 100, (NeedMode)(-1), null, null)));
-        Assert.Equal("priority must be critical, important or flexible.", await Refusal(new NeedInput(NeedChoice.Weekly, 100, null, (CategoryPriority)9, null)));
-        Assert.Equal("byDate.repeat must be months or keep.",
+        Assert.Equal("Choose what this category needs: nothing, an amount each week, fortnight or month, or an amount by a date.", await Refusal(new NeedInput((NeedChoice)7, 100, null, null, null)));
+        Assert.Equal("Choose what this category needs: nothing, an amount each week, fortnight or month, or an amount by a date.", await Refusal(new NeedInput((NeedChoice)(-1), 100, NeedMode.TopUp, null, null)));
+        Assert.Equal("Choose whether to top up to the amount or set it aside every time.", await Refusal(new NeedInput(NeedChoice.Weekly, 100, (NeedMode)7, null, null)));
+        Assert.Equal("Choose whether to top up to the amount or set it aside every time.", await Refusal(new NeedInput(NeedChoice.Fortnightly, 100, (NeedMode)(-1), null, null)));
+        Assert.Equal("Choose a priority: critical, important or flexible.", await Refusal(new NeedInput(NeedChoice.Weekly, 100, null, (CategoryPriority)9, null)));
+        Assert.Equal("Choose how often it repeats.",
             await Refusal(new NeedInput(NeedChoice.ByDate, 100, null, null, new NeedByDateInput(null, null, (NeedRepeat)5, null, null, null))));
 
         await app.WithDbAsync(async db => Assert.Empty(await db.Set<NeedRow>().IgnoreQueryFilters().Where(n => n.CategoryId == rent).ToListAsync()));
@@ -160,7 +160,7 @@ public class FortnightlyNeedTests
         using var app = new FixedDateApp("2026-11-30");
         var rent = await app.Category("Rent");
         var detail = await TestApi.Problem(await app.Api.Put($"/api/categories/{rent}/need", new { kind, amountCents = ImportPlanner.MaxCents + 1 }), HttpStatusCode.BadRequest);
-        Assert.Equal("amountCents is beyond the largest amount the app can hold.", detail);
+        Assert.Equal("The amount is larger than the app can hold.", detail);
         await app.WithDbAsync(async db => Assert.Empty(await db.Set<NeedRow>().IgnoreQueryFilters().Where(n => n.CategoryId == rent).ToListAsync()));
 
         // The largest amount is kept and every scale still reads: the engine's checked sums do not overflow.

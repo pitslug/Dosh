@@ -1007,6 +1007,90 @@ public class CategoryNeedTests
         Assert.Equal(before, await StoredAsync(app, repayment));
     }
 
+    // ---- The base date: the schedule's own date of the occurrence nextDue is ----
+
+    [Fact]
+    public async Task A_need_moved_by_a_weekend_rule_reads_its_base_date_and_months_changed_from_it_rebuild_on_the_stored_day()
+    {
+        // 18 September 2027 is a Saturday, so the need on the 18th moved to the next weekday falls on Monday 20 September.
+        using var app = new FixedDateApp("2027-09-01");
+        var category = await app.Category(BudgetKit.Name("Moved"));
+        await StoreBill(app, category, b => { Monthly(b, 18, 1, null, "2026-06-18"); b.WeekendRule = WeekendRule.NextWeekday; });
+        var read = await Read(app, category);
+        var byDate = read.GetProperty("byDate");
+        Assert.Equal(("2027-09-20", "2027-09-18", 18), (byDate.Str("nextDue"), byDate.Str("baseDue"), byDate.GetProperty("dayOfMonth").GetInt32()));
+
+        var body = Edited(read, n => { n["byDate"]!["repeat"] = "months"; n["byDate"]!["nextDue"] = n["byDate"]!["baseDue"]!.GetValue<string>(); n["byDate"]!["everyMonths"] = 2; });
+        var preview = await app.Api.Ok(app.Api.Send(HttpMethod.Post, Path(category) + "/preview", body));
+        await app.Api.Ok(Send(app, category, body));
+
+        var bill = Assert.Single(await BillsAsync(app, category));
+        Assert.Equal((18, 2, new DateOnly(2027, 9, 1), new DateOnly(2027, 9, 18), WeekendRule.None), (bill.DayOfMonth!.Value, bill.EveryN!.Value, bill.Anchor!.Value, bill.StartDate, bill.WeekendRule));
+        Assert.Equal("2027-09-18", preview.GetProperty("nextDates")[0].GetString());
+        Assert.Equal((2, 18, true), (preview.GetProperty("schedule").GetProperty("everyMonths").GetInt32(), preview.GetProperty("schedule").GetProperty("dayOfMonth").GetInt32(),
+            preview.GetProperty("dropsWeekendRule").GetBoolean()));
+    }
+
+    [Fact]
+    public async Task A_stored_31st_read_in_February_has_the_28th_as_its_base_and_months_changed_from_it_keep_the_31st()
+    {
+        using var app = new FixedDateApp(ShortMonthToday);
+        var category = await app.Category(BudgetKit.Name("Month end"));
+        await StoreBill(app, category, Shapes["monthly on the 31st"]);
+        var read = await Read(app, category);
+        Assert.Equal(("2027-02-28", "2027-02-28", 31), (read.GetProperty("byDate").Str("nextDue"), read.GetProperty("byDate").Str("baseDue"),
+            read.GetProperty("byDate").GetProperty("dayOfMonth").GetInt32()));
+
+        var body = Edited(read, n => { n["byDate"]!["nextDue"] = n["byDate"]!["baseDue"]!.GetValue<string>(); n["byDate"]!["everyMonths"] = 3; });
+        var preview = await app.Api.Ok(app.Api.Send(HttpMethod.Post, Path(category) + "/preview", body));
+        await app.Api.Ok(Send(app, category, body));
+
+        var bill = Assert.Single(await BillsAsync(app, category));
+        Assert.Equal((31, 3, new DateOnly(2027, 2, 1), new DateOnly(2027, 2, 28)), (bill.DayOfMonth!.Value, bill.EveryN!.Value, bill.Anchor!.Value, bill.StartDate));
+        Assert.Equal(new[] { "2027-02-28", "2027-05-31", "2027-08-31", "2027-11-30" }, preview.GetProperty("nextDates").EnumerateArray().Select(d => d.GetString()));
+        Assert.Equal((3, 31), (preview.GetProperty("schedule").GetProperty("everyMonths").GetInt32(), preview.GetProperty("schedule").GetProperty("dayOfMonth").GetInt32()));
+    }
+
+    [Fact]
+    public async Task A_need_moved_by_days_after_reads_the_date_before_the_offset_as_its_base()
+    {
+        using var app = new FixedDateApp(Today);
+        var category = await app.Category(BudgetKit.Name("After"));
+        await StoreBill(app, category, Shapes["monthly with days after"]);
+        var byDate = (await Read(app, category)).GetProperty("byDate");
+        Assert.Equal(("2026-12-18", "2026-12-15"), (byDate.Str("nextDue"), byDate.Str("baseDue")));
+    }
+
+    // ---- Words a person reads ----
+
+    [Fact]
+    public async Task The_need_writes_refusals_name_no_field_and_say_it_in_plain_words()
+    {
+        using var app = new FixedDateApp(Today);
+        var category = await app.Category(BudgetKit.Name("Words"));
+        var cases = new (object Body, string Words)[]
+        {
+            (new { amountCents = 100 }, "Choose what this category needs: nothing, an amount each week, fortnight or month, or an amount by a date."),
+            (new { kind = "weekly" }, "Enter an amount."),
+            (new { kind = "weekly", amountCents = -1 }, "The amount cannot be negative."),
+            (new { kind = "weekly", amountCents = ImportPlanner.MaxCents + 1 }, "The amount is larger than the app can hold."),
+            (new { kind = "byDate", amountCents = 100 }, "Choose the date it is next due and how often it repeats."),
+            (new { kind = "byDate", amountCents = 100, byDate = new { nextDue = "2027-01-07" } }, "Choose how often it repeats."),
+            (new { kind = "byDate", amountCents = 100, byDate = new { repeat = "months", everyMonths = 1 } }, "Choose the date it is next due."),
+            (new { kind = "byDate", amountCents = 100, byDate = new { repeat = "months", nextDue = "3000-01-07", everyMonths = 1 } }, "The date must be between 1 January 1900 and 31 December 2999."),
+            (new { kind = "byDate", amountCents = 100, byDate = new { repeat = "months", nextDue = "2027-01-07" } }, "Choose every how many months it repeats."),
+            (ByDate("2027-01-07", everyMonths: 121), "Every how many months must be from 1 to 120."),
+            (ByDate("2027-01-07", dayOfMonth: 32), "The day of the month must be from 1 to 31."),
+            (ByDate("2027-01-20", dayOfMonth: 18), "The day must be the day of the date chosen (20), or leave it out."),
+        };
+        foreach (var (body, words) in cases)
+        {
+            var detail = await UndoApp.Refused(await Put(app, category, body), HttpStatusCode.BadRequest, "need_invalid");
+            Assert.Equal(words, detail);
+            Assert.DoesNotMatch("[a-z][A-Z]|byDate|amountCents|everyMonths|dayOfMonth|nextDue", detail);
+        }
+    }
+
     // ---- Several stored for one category ----
 
     [Fact]
