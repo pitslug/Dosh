@@ -58,7 +58,7 @@ describe('Name what is there in the fixtures', () => {
       .rejects.toMatchObject({ status: 400, message: 'holdExistingAs goes with parentId: the category whose history it holds.' });
     const empty = await h.createCategory({ groupId: 'living', name: 'Nothing yet' });
     await expect(h.createCategory({ groupId: 'living', parentId: empty.id, name: 'Inside', holdExistingAs: 'Held' }))
-      .rejects.toMatchObject({ status: 400, message: 'Nothing yet has no transactions, allocations or need to hold. Send it without holdExistingAs.' });
+      .rejects.toMatchObject({ status: 400, code: 'category_has_no_history', message: 'Nothing yet has no transactions, allocations or need to hold. Send it without holdExistingAs.' });
     await expect(h.createCategory({ groupId: 'living', parentId: 'groceries', name: 'Fuel card', holdExistingAs: 'Eating out' }))
       .rejects.toMatchObject({ status: 409, message: 'There is already a category called Eating out (in Living). Names are used once.' });
     await expect(h.createCategory({ groupId: 'living', parentId: 'groceries', name: 'Fuel card', holdExistingAs: 'fuel card' }))

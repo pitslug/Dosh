@@ -1,5 +1,6 @@
 using System.Net;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using Budgeting.Api.Categories;
 using Budgeting.Api.Payees;
 using Budgeting.Api.Scheduled;
@@ -27,10 +28,38 @@ public class NameWhatIsThereTests
 
     private static JsonElement GroupIn(JsonElement month, Guid id) => month.GetProperty("groups").EnumerateArray().Single(g => g.Id() == id);
 
-    /// <summary>Everything a month read says about the budget as a whole and about one group.</summary>
-    private static string MonthText(JsonElement month, Guid group) =>
-        string.Join("|", new[] { "unallocatedCents", "futureDrawCents", "cashOverspentCents", "uncategorisedCents" }.Select(f => month.Cents(f)))
-        + "#" + FiguresText(GroupIn(month, group).GetProperty("totals"));
+    /// <summary>
+    /// Everything a month read says outside the category tree (the header's figures, Needed and Underfunded included, the
+    /// buffer, coming up), and one group's whole totals (status and funded weeks included).
+    /// </summary>
+    private static string MonthText(JsonElement month, Guid group)
+    {
+        var top = JsonNode.Parse(month.GetRawText())!.AsObject();
+        top.Remove("groups");
+        return top.ToJsonString() + "#" + GroupIn(month, group).GetProperty("totals").GetRawText();
+    }
+
+    /// <summary>
+    /// A Runway read: periods, pays and every row's figures and cells by category id, names left out; the row of
+    /// <paramref name="skip"/> (a new parent) left out too.
+    /// </summary>
+    private static async Task<string> RunwayText(FixedDateApp app, string scale, Guid? skip = null)
+    {
+        var runway = JsonNode.Parse((await app.Api.Get($"/api/budget/2026-11/runway?scale={scale}")).GetRawText())!.AsObject();
+        var rows = runway["rows"]!.AsArray().Select(r => r!.AsObject())
+            .Where(r => Guid.Parse((string)r["categoryId"]!) != skip)
+            .Select(r => $"{r["categoryId"]}:{r["isParent"]}:{r["availableCents"]}:{r["cells"]!.ToJsonString()}")
+            .Order(StringComparer.Ordinal);
+        runway.Remove("rows");
+        return runway.ToJsonString() + "#" + string.Join("\n", rows);
+    }
+
+    /// <summary>One Runway row's figures and cells, without its id or name.</summary>
+    private static async Task<string> RunwayRow(FixedDateApp app, string scale, Guid id)
+    {
+        var row = (await app.Api.Get($"/api/budget/2026-11/runway?scale={scale}")).GetProperty("rows").EnumerateArray().Single(r => r.GetProperty("categoryId").GetGuid() == id);
+        return $"{row.Cents("availableCents")}:{row.GetProperty("cells").GetRawText()}";
+    }
 
     /// <summary>A category with transactions (one a split line), allocations in three months, a monthly need and a payee that remembers it.</summary>
     private sealed record Setup(FixedDateApp App, Guid Cash, Guid Group, Guid Car, Guid Other);
@@ -68,7 +97,7 @@ public class NameWhatIsThereTests
     private static async Task<Dictionary<string, string>> FiguresOfAsync(FixedDateApp app, Guid id)
     {
         var texts = new Dictionary<string, string>();
-        foreach (var month in Months) texts[month] = FiguresText((await app.Month(month)).Figures(id));
+        foreach (var month in Months) texts[month] = (await app.Month(month)).Figures(id).GetRawText();
         return texts;
     }
 
@@ -185,13 +214,58 @@ public class NameWhatIsThereTests
         using var app = s.App;
         var before = await MonthsAsync(app, s.Group);
         var carBefore = await FiguresOfAsync(app, s.Car);
+        var runwayBefore = new[] { await RunwayText(app, "week"), await RunwayText(app, "month") };
+        var carRunway = await RunwayRow(app, "week", s.Car);
 
         var created = await app.Api.Ok(app.Api.Post("/api/categories", new { groupId = s.Group, parentId = s.Car, name = "Fuel", holdExistingAs = "Car running" }));
 
+        var parentId = created.GetProperty("parentId").GetGuid();
         Assert.Equal(before, await MonthsAsync(app, s.Group));
         Assert.Equal(carBefore, await FiguresOfAsync(app, s.Car));
         // The new parent's figures are its items' sums: the history item's, the new item being empty (its Needed is zero).
-        Assert.Equal(carBefore, await FiguresOfAsync(app, created.GetProperty("parentId").GetGuid()));
+        Assert.Equal(carBefore, await FiguresOfAsync(app, parentId));
+        Assert.Equal(runwayBefore, new[] { await RunwayText(app, "week", parentId), await RunwayText(app, "month", parentId) });
+        Assert.Equal(carRunway, await RunwayRow(app, "week", parentId));
+    }
+
+    [Fact]
+    public async Task A_weekly_need_the_monthly_buffer_counts_is_counted_the_same_after_naming_what_is_there()
+    {
+        var s = await CarWithHistoryAsync();
+        using var app = s.App;
+        var api = app.Api;
+        await app.SetNeed(s.Car, "weekly", 8_000);
+        var buffer = await api.CreateCategory(s.Group, "Smoothing");
+        await api.Ok(api.Patch($"/api/categories/{buffer}", new { isMonthlyBuffer = true }));
+        var before = await MonthsAsync(app, s.Group);
+        var month = await app.Month("2026-12");
+        Assert.True(month.GetProperty("buffer").GetProperty("inEffect").GetBoolean());
+        Assert.Contains(month.GetProperty("buffer").GetProperty("parts").EnumerateArray(), p => p.GetProperty("categoryId").GetGuid() == s.Car);
+        var bufferBefore = await FiguresOfAsync(app, buffer);
+
+        await api.Ok(api.Post("/api/categories", new { groupId = s.Group, parentId = s.Car, name = "Fuel", holdExistingAs = "Car running" }));
+
+        Assert.Equal(before, await MonthsAsync(app, s.Group));
+        Assert.Equal(bufferBefore, await FiguresOfAsync(app, buffer));
+    }
+
+    [Fact]
+    public async Task An_allocation_undo_step_recorded_before_naming_what_is_there_still_undoes_after_it()
+    {
+        var s = await CarWithHistoryAsync();
+        using var app = s.App;
+        var api = app.Api;
+        var before = await MonthsAsync(app, s.Group);
+        var step = UndoApp.StepOf(await api.Ok(api.Put($"/api/budget/2026-11/categories/{s.Car}", new { allocatedCents = 31_000 })));
+
+        await api.Ok(api.Post("/api/categories", new { groupId = s.Group, parentId = s.Car, name = "Fuel", holdExistingAs = "Car running" }));
+        Assert.Equal(31_000, (await app.Month("2026-11")).Figures(s.Car).Cents("allocatedCents"));
+
+        var undone = await api.Ok(api.Post($"/api/undo-steps/{step}/undo", null));
+
+        Assert.True(undone.GetProperty("isUndone").GetBoolean());
+        Assert.Equal(25_000, (await app.Month("2026-11")).Figures(s.Car).Cents("allocatedCents"));
+        Assert.Equal(before, await MonthsAsync(app, s.Group));
     }
 
     // ---- With the field: moving a category under ----
@@ -322,10 +396,10 @@ public class NameWhatIsThereTests
         await Refused(buffer, HttpStatusCode.Conflict, "buffer_takes_no_items", "Spare is nominated as the monthly buffer, so it cannot hold line items.");
         await Refused(hidden, HttpStatusCode.Conflict, null, "Old hobby is hidden. Show it before naming a line item to hold what is there.");
         await Refused(item, HttpStatusCode.BadRequest, null, "An item is already a line item. Categories nest one level only.");
-        await Refused(nothing, HttpStatusCode.BadRequest, null,
+        await Refused(nothing, HttpStatusCode.BadRequest, "category_has_no_history",
             "Nothing yet has no transactions, allocations or need to hold. Send it without holdExistingAs.");
         // A category that already holds line items has nothing of its own to hold either.
-        await Refused(empty, HttpStatusCode.BadRequest, null,
+        await Refused(empty, HttpStatusCode.BadRequest, "category_has_no_history",
             "Empty has no transactions, allocations or need to hold. Send it without holdExistingAs.");
 
         // Without a parent the field has nothing to act on.
@@ -394,6 +468,71 @@ public class NameWhatIsThereTests
             var all = await db.Set<Category>().ToListAsync();
             Assert.Equal(1, all.Count(c => c.Name == "Racing car"));
             Assert.Equal("Running", all.Single(c => c.Id == car).Name);
+        });
+    }
+
+    /// <summary>Records the isolation level of every database transaction the app begins.</summary>
+    private sealed class TransactionLevels : Microsoft.EntityFrameworkCore.Diagnostics.DbTransactionInterceptor
+    {
+        public List<System.Data.IsolationLevel> Seen { get; } = [];
+
+        public override ValueTask<Microsoft.EntityFrameworkCore.Diagnostics.InterceptionResult<System.Data.Common.DbTransaction>> TransactionStartingAsync(
+            System.Data.Common.DbConnection connection, Microsoft.EntityFrameworkCore.Diagnostics.TransactionStartingEventData eventData,
+            Microsoft.EntityFrameworkCore.Diagnostics.InterceptionResult<System.Data.Common.DbTransaction> result, CancellationToken cancellationToken = default)
+        {
+            lock (Seen) Seen.Add(eventData.IsolationLevel);
+            return ValueTask.FromResult(result);
+        }
+    }
+
+    [Fact]
+    public async Task A_move_naming_what_is_there_runs_in_a_serialisable_transaction_as_an_add_does()
+    {
+        // The race itself needs Postgres (below); this shows on any database that the PATCH asks for the same isolation.
+        var levels = new TransactionLevels();
+        using var host = new TestHost();
+        host.Interceptors.Add(levels);
+        var api = new TestApi(host.CreateClient());
+        var group = await api.CreateGroup(BudgetKit.Name("Serial"));
+        var car = await api.CreateCategory(group, BudgetKit.Name("Car"));
+        await api.Ok(api.Put($"/api/budget/2026-11/categories/{car}", new { allocatedCents = 1_000 }));
+        var fuel = await api.CreateCategory(group, BudgetKit.Name("Fuel"));
+        var tyres = await api.CreateCategory(group, BudgetKit.Name("Tyres"));
+        var plain = await api.CreateCategory(group, BudgetKit.Name("Plain"));
+
+        lock (levels.Seen) levels.Seen.Clear();
+        await api.Ok(api.Patch($"/api/categories/{tyres}", new { parentId = plain }));
+        Assert.DoesNotContain(System.Data.IsolationLevel.Serializable, levels.Seen);
+
+        await api.Ok(api.Patch($"/api/categories/{fuel}", new { parentId = car, holdExistingAs = BudgetKit.Name("Running") }));
+        Assert.Contains(System.Data.IsolationLevel.Serializable, levels.Seen);
+    }
+
+    [PostgresFact]
+    public async Task Two_moves_naming_what_is_there_on_one_category_at_once_save_one_and_answer_the_other_409()
+    {
+        // The PATCH twin of the race above: a move that sends holdExistingAs runs in the serialisable transaction too.
+        using var app = new UndoApp();
+        var api = app.Api;
+        var group = await api.CreateGroup("Race moves");
+        var car = await api.CreateCategory(group, "Racing car");
+        await api.Ok(api.Put($"/api/budget/2026-11/categories/{car}", new { allocatedCents = 1_000 }));
+        var fuel = await api.CreateCategory(group, "Fuel");
+        var tyres = await api.CreateCategory(group, "Tyres");
+        HttpStatusCode? raced = null;
+        app.Race.When = db => db.ChangeTracker.Entries<Category>().Any(e => e.State == EntityState.Added && e.Entity.Name == "Racing car");
+        app.Race.Race = async () => raced = (await api.Patch($"/api/categories/{tyres}", new { parentId = car, holdExistingAs = "Running" })).StatusCode;
+
+        var first = await api.Patch($"/api/categories/{fuel}", new { parentId = car, holdExistingAs = "Car costs" });
+
+        Assert.True(app.Race.Ran);
+        Assert.Equal(HttpStatusCode.OK, raced);
+        Assert.Equal(HttpStatusCode.Conflict, first.StatusCode);
+        await app.WithDbAsync(async db =>
+        {
+            var all = await db.Set<Category>().ToListAsync();
+            Assert.Equal(1, all.Count(c => c.Name == "Racing car"));
+            Assert.Equal(("Running", (Guid?)null), (all.Single(c => c.Id == car).Name, all.Single(c => c.Id == fuel).ParentId));
         });
     }
 }

@@ -60,6 +60,7 @@ const BUFFER_TAKES_NO_NEED = 'buffer_takes_no_need';
 const BUFFER_TAKES_NO_ITEMS = 'buffer_takes_no_items';
 const BUFFER_STAYS_SHOWN = 'buffer_stays_shown';
 const HAS_HISTORY = 'category_has_history';
+const NO_HISTORY = 'category_has_no_history';
 export type SignInCase = 'both' | 'password' | 'sso' | 'setup';
 export const SIGN_IN_CASES: [SignInCase, string][] = [
   ['both', 'Password and single sign-on'], ['password', 'Password only'], ['sso', 'Single sign-on only'], ['setup', 'First run'],
@@ -1053,7 +1054,7 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
         if (history) throw new ApiError(409, history, null, HAS_HISTORY);
         return;
       }
-      if (!history) throw new ApiError(400, `${name} has no transactions, allocations or need to hold. Send it without holdExistingAs.`);
+      if (!history) throw new ApiError(400, `${name} has no transactions, allocations or need to hold. Send it without holdExistingAs.`, null, NO_HISTORY);
       if (hidden.has(p.c.id)) throw new ApiError(409, `${name} is hidden. Show it before naming a line item to hold what is there.`);
     };
     /** As CategoryService.HoldExistingAsync's checks: the name for what is there, judged after every other rule. */

@@ -546,11 +546,42 @@ describe('Name what is there (a line item under a category with history)', () =>
     const create = vi.spyOn(home(), 'createCategory');
     await askOnAdd();
     fireEvent.change(holdBox(), { target: { value: 'Weekly shop' } });
-    fireEvent.keyDown(holdBox(), { key: 'Enter', repeat: true });
+    // jsdom never submits a form on a key, so the guard is seen by the key being prevented (no implicit submission).
+    expect(fireEvent.keyDown(holdBox(), { key: 'Enter', repeat: true })).toBe(false);
+    expect(fireEvent.keyDown(holdBox(), { key: 'Enter' })).toBe(true);
     fireEvent.blur(holdBox());
     await new Promise((r) => setTimeout(r, 20));
     expect(create).toHaveBeenCalledTimes(1);
     expect(win().getByText(ASK)).toBeTruthy();
+  });
+
+  it('a refusal of another change to the row shows its words while the ask is open', async () => {
+    await askOnMove();
+    renameTo('Fuel', 'Eating out');
+    expect((await row('Fuel').findByText('There is already a category called Eating out (in Living). Names are used once.')).getAttribute('role')).toBe('alert');
+    expect(win().getByLabelText('New name for Fuel').getAttribute('aria-invalid')).toBe('true');
+  });
+
+  it('when the history has gone by the time the name is sent, sends the request again without the name', async () => {
+    const pets = await home().createCategory({ groupId: 'living', name: 'Pets' });
+    const create = vi.spyOn(home(), 'createCategory')
+      .mockRejectedValueOnce(new ApiError(409, 'Pets already has transactions or allocations, so it cannot hold line items.', null, 'category_has_history'))
+      .mockRejectedValueOnce(new ApiError(400, 'Pets has no transactions, allocations or need to hold. Send it without holdExistingAs.', null, 'category_has_no_history'));
+    await categories();
+    fireEvent.click(win().getByRole('button', { name: 'Add a line item to Pets' }));
+    add(win().getByLabelText('New line item in Pets'), 'Food');
+    const box = await win().findByLabelText('Name for what is in Pets');
+    fireEvent.change(box, { target: { value: 'Vet' } });
+    fireEvent.submit(must(box.closest('form')));
+    await waitFor(() => expect(create).toHaveBeenCalledTimes(3));
+    expect(create.mock.calls.map(([body]) => body)).toEqual([
+      { groupId: 'living', parentId: pets.id, name: 'Food' },
+      { groupId: 'living', parentId: pets.id, name: 'Food', holdExistingAs: 'Vet' },
+      { groupId: 'living', parentId: pets.id, name: 'Food' },
+    ]);
+    await waitFor(() => expect(itemsOf('Pets')).toEqual(['Food']));
+    expect(win().queryByRole('alert')).toBeNull();
+    expect(win().queryByLabelText('Name for what is in Pets')).toBeNull();
   });
 
   it('pressing Name it twice in one go sends the name once', async () => {

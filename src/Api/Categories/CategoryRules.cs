@@ -54,6 +54,12 @@ public static class CategoryRules
     public const string HasHistoryCode = "category_has_history";
 
     /// <summary>
+    /// The code on the refusal of <c>holdExistingAs</c> for a category with no history (gone since the client asked, say):
+    /// the client then sends the same request without the field.
+    /// </summary>
+    public const string NoHistoryCode = "category_has_no_history";
+
+    /// <summary>
     /// A category can take line items only if it is a normal, top-level category with no money and no need
     /// of its own; otherwise the money would be stranded on a category that is no longer a leaf. With
     /// <paramref name="holdExisting"/> (a name for what is there was sent) the history is what makes it possible, so a
@@ -83,7 +89,7 @@ public static class CategoryRules
             return;
         }
         if (history is null)
-            throw ApiProblem.BadInput($"{parent.Name} has no transactions, allocations or need to hold. Send it without holdExistingAs.");
+            throw ApiProblem.BadInput($"{parent.Name} has no transactions, allocations or need to hold. Send it without holdExistingAs.", NoHistoryCode);
         if (parent.IsHidden)
             throw ApiProblem.Conflict($"{parent.Name} is hidden. Show it before naming a line item to hold what is there.");
     }

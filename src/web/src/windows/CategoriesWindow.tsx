@@ -19,11 +19,14 @@ interface Rename { id: string; draft: string; group: boolean; name: string }
  */
 interface Ask {
   at: string; parentId: string; draft: string; back: string; done: string;
-  send: (hold: string) => Promise<{ parentId: string | null }>;
+  /** The request again with the name; with none (the history went meanwhile), the request as first sent. */
+  send: (hold: string | undefined) => Promise<{ parentId: string | null }>;
   /** Runs as soon as the server says yes; returns where the focus goes once the categories have been read again. */
   saved: (answer: { parentId: string | null }) => string;
 }
 const HAS_HISTORY = 'category_has_history';
+const NO_HISTORY = 'category_has_no_history';
+const withHold = (hold: string | undefined) => (hold === undefined ? {} : { holdExistingAs: hold });
 const ASK_ERR = 'cw-ask';
 
 const addKey = { group: 'grp-add', category: (groupId: string) => `add:${groupId}`, item: (categoryId: string) => `additem:${categoryId}` };
@@ -232,7 +235,13 @@ export function CategoriesWindow({ budgetId, at }: { budgetId: string; at: strin
     setFound(null);
     let answer: { parentId: string | null };
     try {
-      answer = await a.send(tidy(a.draft));
+      try {
+        answer = await a.send(tidy(a.draft));
+      } catch (first) {
+        // The history went between the ask and the send: there is nothing to name, so the request goes as first sent.
+        if (!(first instanceof ApiError && first.code === NO_HISTORY)) throw first;
+        answer = await a.send(undefined);
+      }
     } catch (failure) {
       askSending.current = false;
       setErr({ at: ASK_ERR, text: errorText(failure) });
@@ -276,7 +285,7 @@ export function CategoriesWindow({ budgetId, at }: { budgetId: string; at: strin
     const where = d.kind === 'group' ? `${item.name} is now a category in ${d.label}` : `${item.name} is now a line item under ${d.label}`;
     const history = d.categoryId === null ? undefined : () => askFor({
       at: item.id, parentId: d.categoryId as string, back: sel('moveto', item.id), done: where,
-      send: (hold) => b.updateCategory(item.id, { ...moveRequest(d), holdExistingAs: hold }),
+      send: (hold) => b.updateCategory(item.id, { ...moveRequest(d), ...withHold(hold) }),
       saved: () => { setFound(item.id); return sel('moveto', item.id); },
     });
     if (await run(() => b.updateCategory(item.id, moveRequest(d)), where, item.id, undefined, history)) setFound(item.id);
@@ -326,7 +335,8 @@ export function CategoriesWindow({ budgetId, at }: { budgetId: string; at: strin
             </>
           )}
         </span>
-        {ask?.at === item.id ? askLine(ask) : errLine(item.id)}
+        {errLine(item.id)}
+        {ask?.at === item.id && askLine(ask)}
       </li>
     );
   }
@@ -362,7 +372,7 @@ export function CategoriesWindow({ budgetId, at }: { budgetId: string; at: strin
                   after: () => { setAddingTo(null); focusLater(sel('cat-additem', c.id)); },
                   history: (name) => askFor({
                     at: addKey.item(c.id), parentId: c.id, back: `[data-cw-add="${addKey.item(c.id)}"]`, done: `${name} added to ${c.name}`,
-                    send: (hold) => b.createCategory({ groupId: g.id, parentId: c.id, name, holdExistingAs: hold }),
+                    send: (hold) => b.createCategory({ groupId: g.id, parentId: c.id, name, ...withHold(hold) }),
                     // The new category holding both takes the old name and place; its own + Line item takes the focus.
                     saved: (answer) => {
                       setAdds((x) => ({ ...x, [addKey.item(c.id)]: '' }));
