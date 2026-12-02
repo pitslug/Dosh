@@ -86,7 +86,7 @@ public sealed class BudgetService(AppDbContext db, BudgetSnapshotLoader loader, 
         {
             await LeafForAllocationAsync(categoryId);
             var computation = BudgetComputation.Run(await loader.LoadAsync(), month);
-            var added = computation.PeriodParts(categoryId, scale);
+            var added = computation.PeriodParts(categoryId, scale, input.To ?? FundTarget.Needed);
             if (added.Count == 0) return added;
             foreach (var part in added)
             {

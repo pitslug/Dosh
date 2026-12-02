@@ -139,8 +139,8 @@ public static class BudgetMonthShaper
             needed = (scale switch
             {
                 Scale.Month => month,
-                // What is still to allocate this month, spread over the weeks left (SPEC 2.3).
-                Scale.Week or Scale.Fortnight => ScaleMaths.StillToAssignInPeriod(month, row.Allocated, c.Month, reference, period, c.Weekday),
+                // What "Fund this week / fortnight" adds, so the column reads zero once it is pressed (SPEC 2.3).
+                Scale.Week or Scale.Fortnight => c.PeriodParts(id, scale).Aggregate(Money.Zero, (sum, p) => sum + p.Add),
                 // The year is what still falls due, from today.
                 _ => need.DueInPeriod(period, c.Weekday),
             }).Cents;
@@ -160,6 +160,7 @@ public static class BudgetMonthShaper
     private static FundingView Funding(BudgetComputation c, Guid id, FiguresView f, Scale scale)
     {
         var period = c.PeriodParts(id, scale).Select(p => new PeriodPartView(p.Month.ToString(), p.Add.Cents)).ToList();
+        var plan = c.PeriodParts(id, scale, FundTarget.Plan).Select(p => new PeriodPartView(p.Month.ToString(), p.Add.Cents)).ToList();
         var earlier = c.EarlierMonths.Select(rows => rows.GetValueOrDefault(id) ?? CategoryMonth.Empty(id)).ToList();
         static Money Spent(CategoryMonth row) => (-row.Activity).ClampToZero();
         long? Average(Func<CategoryMonth, Money> figure) => earlier.Count == 0
@@ -178,7 +179,10 @@ public static class BudgetMonthShaper
             f.AllocatedCents + Math.Max(f.UnderfundedCents, Math.Max(0, -f.AvailableCents)),
             // Fund this week, fortnight or month: what it adds, possibly to two months (SPEC 2.3).
             period.Sum(p => p.AddCents),
-            period);
+            period,
+            // Fund to Plan, following the view the same way.
+            plan.Sum(p => p.AddCents),
+            plan);
     }
 
     private static (NeedView? Need, BillView? Bill) NeedDetails(BudgetComputation c, Guid categoryId)

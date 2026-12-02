@@ -52,7 +52,8 @@ public sealed record BillView(
 /// need is met and Available is not below zero; it equals the allocation when there is neither.
 /// <c>PeriodAddCents</c> is what "Fund this week / fortnight / month" would add at the read's scale (SPEC 2.3, "Funding
 /// a period"), and <c>PeriodParts</c> the months it adds to, each more than zero, the viewed month first; it is applied
-/// only with <c>POST /budget/{month}/fund-period</c>, never with the PUT.
+/// only with <c>POST /budget/{month}/fund-period</c>, never with the PUT. <c>PlanAddCents</c> and <c>PlanParts</c> are the
+/// same for Fund to Plan (<c>to: plan</c>): the Plan figure's share through the period, never capped by Needed.
 /// </summary>
 public sealed record FundingView(
     long ToNeededCents,
@@ -64,7 +65,9 @@ public sealed record FundingView(
     int AverageMonths,
     long ToCoverShortfallCents,
     long PeriodAddCents,
-    IReadOnlyList<PeriodPartView> PeriodParts);
+    IReadOnlyList<PeriodPartView> PeriodParts,
+    long PlanAddCents,
+    IReadOnlyList<PeriodPartView> PlanParts);
 
 /// <summary>What funding a period adds to one month: the month written yyyy-MM and an amount more than zero.</summary>
 public sealed record PeriodPartView(string Month, long AddCents);
@@ -131,8 +134,14 @@ public sealed record MoveInput(Guid? FromCategoryId, Guid? ToCategoryId, long? A
 
 public sealed record FundedCategory(Guid CategoryId, long AmountCents);
 
-/// <summary>Fund a period (SPEC 4.6): the category and the scale of the read that showed the figure, as a word.</summary>
-public sealed record FundPeriodInput(Guid? CategoryId, string? Scale);
+/// <summary>What a period is funded to: the month's Needed (the default) or its Plan (SPEC 2.3).</summary>
+public enum FundTarget { Needed, Plan }
+
+/// <summary>
+/// Fund a period (SPEC 4.6): the category and the scale of the read that showed the figure, as a word, and what to fund
+/// to, <c>needed</c> when left out.
+/// </summary>
+public sealed record FundPeriodInput(Guid? CategoryId, string? Scale, FundTarget? To = null);
 
 /// <summary>
 /// What fund a period did: the total added, the months added to (none when there was nothing to add), the viewed month
