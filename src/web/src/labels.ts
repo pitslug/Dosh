@@ -1,7 +1,7 @@
 // Every user-facing term the app uses for its own concepts lives here, so a
 // name can change in one place (brief 9.1). The app's display name is not here:
 // it comes from GET /api/auth/config.
-import type { BufferNotInEffect, Scale } from './api/types';
+import type { BufferNotInEffect } from './api/types';
 
 export const L = {
   unallocated: 'Unallocated',
@@ -69,8 +69,6 @@ export const RUNWAY_TEXT = {
   planNote: `Every column is the same averaged amount. Switch to ${L.now} to see when money is really needed.`,
 } as const;
 export const payFlagText = (names: string[]): string => `${L.pay}: ${names.join(', ')}`;
-
-export const SCALE_LABEL = { week: 'Week', fortnight: 'Fortnight', month: 'Month', year: 'Year' } as const;
 
 export const STATUS_TEXT = { covered: 'Covered', short: 'Short this month', overspent: 'Overspent' } as const;
 
@@ -210,11 +208,11 @@ export const BUFFER_TEXT = {
   chooserRule: 'Only categories with no Need and no line items can be the buffer.',
 } as const;
 
-/** The Now and Plan boxes as funding buttons (owner, 2 December 2026): the Now box follows the view; Year funds the month. */
+/** The Now and Plan boxes as funding buttons (owner, 2 December 2026); the table is the month only (3 December). */
 export const FUND_BOX = {
-  nowLabel: (scale: Scale) => `${L.now}, this ${scale === 'week' || scale === 'fortnight' ? scale : 'month'}`,
-  nowWhat: (scale: Scale) => `Fund this ${scale === 'week' || scale === 'fortnight' ? scale : 'month'}`,
-  planLabel: (scale: Scale) => `${L.plan}, a ${scale}`,
+  nowLabel: `${L.now}, this month`,
+  nowWhat: 'Fund this month',
+  planLabel: `${L.plan}, a month`,
   planWhat: `Fund to ${L.plan}`,
   cue: 'Fund →',
   done: '✓ Funded',

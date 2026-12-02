@@ -45,7 +45,6 @@ function fortnightDueIn(perFortnight: number, start: Date, end: Date, weekday: W
   return total;
 }
 
-const DIVISOR: Record<Scale, number> = { week: 52, fortnight: 26, month: 12, year: 1 };
 const clone = <T>(v: T): T => structuredClone(v);
 const wait = <T>(v: T): Promise<T> => new Promise((resolve) => setTimeout(() => resolve(clone(v)), 60));
 const fail = (status: number, detail: string, freshSignIn: FreshSignIn | null = null, code: string | null = null, problem: ProblemDetails | null = null): Promise<never> =>
@@ -723,21 +722,18 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
     };
     const partsOf = (month: string, add: number) => (add > 0 ? [{ month, addCents: add }] : []);
 
-    const nowNeed = (l: SeedLeaf, scale: Scale, month: string): number => {
-      if (scale === 'year') return bufferInEffect() === l.id ? 0 : annual(l);
-      if (scale === 'month') return bufferInEffect() === l.id ? bufferNeeded(l, month) : l.monthNeed;
-      return periodAdd(l, month, scale, 'needed');
-    };
-    const leafFigures = (l: SeedLeaf, scale: Scale, month = FIXTURE_MONTH): Figures => {
+    // The budget table is the month only (owner, 3 December 2026): every figure the read gives is the month's, whatever
+    // scale is asked for. Only fund-period still takes another scale, as the server does.
+    const leafFigures = (l: SeedLeaf, month = FIXTURE_MONTH): Figures => {
       const isBuffer = bufferInEffect() === l.id;
       const allocated = allocIn(l, month), available = availableIn(l, month);
       const monthNeed = isBuffer ? bufferNeeded(l, month) : l.monthNeed;
       // The buffer's allocation target is BufferFor, signed: below zero in a long month, which is never underfunded.
       const underfunded = isBuffer && bufferFor(month, l.id) <= 0 ? 0 : Math.max(0, monthNeed - allocated);
       return {
-        neededCents: nowNeed(l, scale, month),
+        neededCents: monthNeed,
         monthNeededCents: monthNeed,
-        planCents: isBuffer ? 0 : roundDiv(annual(l), DIVISOR[scale]),
+        planCents: isBuffer ? 0 : roundDiv(annual(l), 12),
         allocatedCents: allocated,
         activityCents: -l.spent,
         availableCents: available,
@@ -791,8 +787,8 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
       };
     };
     // Invented history: last month a little under this month's need, averages either side of it.
-    const fundingOf = (m: Figures, l: SeedLeaf, scale: Scale, month: string): Funding => {
-      const periodAddCents = periodAdd(l, month, scale, 'needed'), planAddCents = periodAdd(l, month, scale, 'plan');
+    const fundingOf = (m: Figures, l: SeedLeaf, month: string): Funding => {
+      const periodAddCents = periodAdd(l, month, 'month', 'needed'), planAddCents = periodAdd(l, month, 'month', 'plan');
       return { ...monthFunding(m), periodAddCents, periodParts: partsOf(month, periodAddCents), planAddCents, planParts: partsOf(month, planAddCents) };
     };
     const monthFunding = (m: Figures): Omit<Funding, 'periodAddCents' | 'periodParts' | 'planAddCents' | 'planParts'> => ({
@@ -823,27 +819,27 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
       if (left < 1 || left > every) return { ...base, ...none };
       return { ...base, dueDate: due, dueCount: 1, targetCents: bill.amountCents, assignedCents: assignedOf(l), monthsLeft: left };
     };
-    const budgetLeaf = (l: SeedLeaf, scale: Scale, month: string): BudgetCategory => {
+    const budgetLeaf = (l: SeedLeaf, month: string): BudgetCategory => {
       const bill = billOf(l);
-      const figures = leafFigures(l, scale, month);
+      const figures = leafFigures(l, month);
       // A buffer in effect has the read's own need word, never stored (SPEC 4.9).
       const need: Need = bufferInEffect() === l.id ? { kind: 'buffer', amountCents: figures.monthNeededCents, mode: null, scheduledItemId: null } : needOf(l);
       return {
         id: l.id, name: l.name, kind: l.kind, isHidden: hidden.has(l.id), priority: priorityOf(l.id), need,
         bill: bill ? billView(l, bill, month) : null,
-        figures, funding: fundingOf(leafFigures(l, 'month', month), l, scale, month), items: [],
+        figures, funding: fundingOf(figures, l, month), items: [],
       };
     };
-    const budgetCategory = (c: SeedCategory, scale: Scale, month: string): BudgetCategory => {
-      if (c.leaf) return budgetLeaf(c.leaf, scale, month);
-      const items = (c.items ?? []).map((l) => budgetLeaf(l, scale, month));
+    const budgetCategory = (c: SeedCategory, month: string): BudgetCategory => {
+      if (c.leaf) return budgetLeaf(c.leaf, month);
+      const items = (c.items ?? []).map((l) => budgetLeaf(l, month));
       return { id: c.id, name: c.name, kind: 'normal', isHidden: hidden.has(c.id), priority: priorityOf(c.id), need: null, bill: null, figures: sumFigures(items.map((i) => i.figures)), funding: null, items };
     };
-    const planPay = (scale: Scale) => scheduled.filter((s) => s.kind === 'pay' && s.isActive)
-      .reduce((t, s) => { const [n, d] = occurrencesPerYear(s); return t + roundDiv(s.amountCents * n, d * DIVISOR[scale]); }, 0);
+    const planPay = () => scheduled.filter((s) => s.kind === 'pay' && s.isActive)
+      .reduce((t, s) => { const [n, d] = occurrencesPerYear(s); return t + roundDiv(s.amountCents * n, d * 12); }, 0);
     const budget = (month: string, scale: Scale, mode: Mode): BudgetMonth => {
       const bgroups: BudgetGroup[] = groups.map((g) => {
-        const categories = g.categories.map((c) => budgetCategory(c, scale, month));
+        const categories = g.categories.map((c) => budgetCategory(c, month));
         return { id: g.id, name: g.name, totals: sumFigures(categories.map((c) => c.figures)), categories };
       });
       const pays = scheduled.filter((s) => s.kind === 'pay' && s.isActive && s.nextDue)
@@ -857,7 +853,7 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
         budgetId, month, scale, mode, unallocatedCents: month >= FIXTURE_MONTH ? unallocated : 0,
         incomeCents: txns.filter((t) => t.isIncome && t.date.startsWith(month)).reduce((s, t) => s + t.amountCents, 0),
         futureDrawCents: 0, cashOverspentCents: bgroups.reduce((t, g) => t + g.totals.cashOverspentCents, 0), uncategorisedCents: uncategorised,
-        planPayCents: planPay(scale), planCostsCents: bgroups.reduce((t, g) => t + g.totals.planCents, 0),
+        planPayCents: planPay(), planCostsCents: bgroups.reduce((t, g) => t + g.totals.planCents, 0),
         // Like the server: no figure at all when no category has a need.
         fundedAhead: allLeaves().some((l) => needOf(l)) ? { weeks: FIXTURE_FUNDED_WEEKS, until: toIso(addDays(parseIso(FIXTURE_TODAY), FIXTURE_FUNDED_WEEKS * 7)) } : null,
         weeksInMonth: weeksIn(month), weekCountWeekday: weekday(),
@@ -1839,7 +1835,7 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
         for (const l of order) {
           if ((categoryIds && !categoryIds.includes(l.id)) || hidden.has(l.id)) continue;
           // The month's underfunded figure, the buffer's included (its allocation target, SPEC 2.2).
-          const short = leafFigures(l, 'month', FIXTURE_MONTH).underfundedCents;
+          const short = leafFigures(l, FIXTURE_MONTH).underfundedCents;
           if (!short) continue;
           const give = Math.min(short, left);
           if (give) {

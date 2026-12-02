@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { addMonths, calendarWeeks, countWeekday, dayText, isCompleteDateEntry, longDate, monthName, monthTitle, numericDate, parseDateEntry, parseIso, parseMonthParam, periodLabel, rangeDates, shiftMonthKeepingDay, startOfWeek, stepDay, toIso } from './dates';
+import { addMonths, calendarWeeks, countWeekday, dayText, isCompleteDateEntry, longDate, monthName, monthTitle, numericDate, parseDateEntry, parseIso, parseMonthParam, rangeDates, shiftMonthKeepingDay, startOfWeek, stepDay, toIso } from './dates';
 
 const thu10Dec = parseIso('2026-12-10');
 const custom = { from: '2026-11', to: '2026-12' };
@@ -20,20 +20,7 @@ describe('date text', () => {
   });
 });
 
-describe('periodLabel', () => {
-  it('names the week as Monday to Sunday around today', () => {
-    expect(periodLabel('week', thu10Dec, '2026-12')).toBe('This week, 7 to 13 Dec');
-  });
-  it('names the fortnight as this week and the next', () => {
-    expect(periodLabel('fortnight', thu10Dec, '2026-12')).toBe('This fortnight, 7 to 20 Dec');
-  });
-  it('names month and year', () => {
-    expect(periodLabel('month', thu10Dec, '2026-12')).toBe('December 2026');
-    expect(periodLabel('year', thu10Dec, '2026-12')).toBe('2026');
-  });
-  it('shows both months when a week crosses into the next', () => {
-    expect(periodLabel('week', parseIso('2026-12-31'), '2026-12')).toBe('This week, 28 Dec to 3 Jan');
-  });
+describe('startOfWeek', () => {
   it('treats Sunday as the end of its week', () => {
     expect(toIso(startOfWeek(parseIso('2026-12-13')))).toBe('2026-12-07');
   });

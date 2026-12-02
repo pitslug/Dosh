@@ -86,7 +86,6 @@ function Row({ c, child, view, ctx, payCents, selectedId, onSelect, collapsed, o
 export function ListLayout({ shutGroups, onToggleGroup, ...props }: Omit<RowProps, 'c' | 'child' | 'payCents'> & GroupFolding & { data: BudgetMonth; empty: EmptyReason | null }) {
   const { data, view, empty } = props;
   const payCents = data.planPayCents;
-  const per = view.scale;
   const noteId = useId();
   // The buffer's mark is aria-hidden: its words are the row's description, kept outside the table.
   const bufferNote = data.buffer?.inEffect ? { categoryId: data.buffer.categoryId, id: noteId } : null;
@@ -99,7 +98,7 @@ export function ListLayout({ shutGroups, onToggleGroup, ...props }: Omit<RowProp
             {view.mode === 'now' ? (
               <><th className="num">{L.needed}</th><th className="num hide-s">{L.allocated}</th><th className="num hide-s">{L.spent}</th><th className="num">{L.available}</th></>
             ) : (
-              <><th className="num">Averaged cost a {per}</th><th className="num hide-s">Share of pay</th><th className="num">{L.available} <span className="tag now">{L.actual}</span></th></>
+              <><th className="num">Averaged cost a month</th><th className="num hide-s">Share of pay</th><th className="num">{L.available} <span className="tag now">{L.actual}</span></th></>
             )}
           </tr>
         </thead>

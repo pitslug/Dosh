@@ -155,10 +155,10 @@ describe('fixture api', () => {
   });
 
   it('returns the server figures the budget page shows, with no second fetch needed', async () => {
-    const month = await home().getBudget('2026-12', 'week', 'now');
+    const month = await home().getBudget('2026-12', 'month', 'now');
     const groceries = month.groups.flatMap((g) => g.categories).find((c) => c.id === 'groceries');
-    // Fully allocated for December, so funding the week adds nothing (SPEC 2.3).
-    expect(groceries?.figures.neededCents).toBe(0);
+    // The table is the month only: Needed is the month's.
+    expect(groceries?.figures.neededCents).toBe(160000);
     expect(groceries?.figures.monthNeededCents).toBe(160000);
     expect(month.planPayCents).toBeGreaterThan(0);
     expect(month.weeksToPay?.name).toBe('Alex');
@@ -196,10 +196,9 @@ describe('fixture api', () => {
     const fuel = (await api.listCategories()).flatMap((g) => g.categories).find((c) => c.id === 'fuel');
     expect(fuel?.need).toEqual({ kind: 'fortnightly', amountCents: 40001, mode: 'topUp', scheduledItemId: null });
     const figures = (m: Awaited<ReturnType<typeof api.getBudget>>) => m.groups.flatMap((g) => g.categories).find((c) => c.id === 'fuel')?.figures;
-    // December 2026 holds four Fridays: 400.01 × 4 / 2 = 800.02. A year is 26 fortnights.
+    // December 2026 holds four Fridays: 400.01 × 4 / 2 = 800.02. A year is 26 fortnights; the table's Plan is a month of it.
     expect(figures(await api.getBudget('2026-12', 'month', 'now'))?.monthNeededCents).toBe(80002);
-    expect(figures(await api.getBudget('2026-12', 'year', 'plan'))?.planCents).toBe(40001 * 26);
-    expect(figures(await api.getBudget('2026-12', 'week', 'plan'))?.planCents).toBe(20001);
+    expect(figures(await api.getBudget('2026-12', 'month', 'plan'))?.planCents).toBe(86669);
     await api.setNeed('fuel', { kind: 'fortnightly', amountCents: 1, mode: 'topUp' });
     expect(figures(await api.getBudget('2026-12', 'month', 'now'))?.monthNeededCents).toBe(2);
   });
@@ -655,16 +654,6 @@ describe('fixture runway', () => {
       scheduledItemId: 'si-rates', amountCents: 114000, nextDue: '2027-02-15', dueDate: '2027-02-15', dueCount: 1, targetCents: 114000, assignedCents: 76000, monthsLeft: 3,
     });
     expect(rates && 'dueDate' in rates).toBe(false);
-  });
-
-  it('shows the Week figure as what funding the period would add, like the server', async () => {
-    // Today is Thursday 10 December: the week runs to the 13th (Fridays 4 and 11), the fortnight to the 20th. Water needs
-    // 103.34 in shares of 25.84, 25.84, 25.83 and 25.83 with 60.00 allocated: the week adds nothing, the fortnight 17.51.
-    const week = await home().getBudget('2026-12', 'week', 'now');
-    const water = week.groups.flatMap((g) => g.categories).flatMap((c) => [c, ...c.items]).find((c) => c.id === 'water');
-    expect(water?.figures.neededCents).toBe(0);
-    const fortnight = await home().getBudget('2026-12', 'fortnight', 'now');
-    expect(fortnight.groups.flatMap((g) => g.categories).flatMap((c) => [c, ...c.items]).find((c) => c.id === 'water')?.figures.neededCents).toBe(1751);
   });
 
   it('gives a new item the first date on or after today as its next due, like the server', async () => {

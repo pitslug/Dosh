@@ -301,37 +301,15 @@ describe('the Runway layout', () => {
     expect(within(runway).getByText(/Every column is the same averaged amount/)).toBeTruthy();
   });
 
-  it('at Year scale in Plan, asks for the month figures and fills each monthly column with them', async () => {
-    const api = home();
-    const getBudget = vi.spyOn(api, 'getBudget');
-    open('runway', { scale: 'year', mode: 'plan' });
-    const runway = await screen.findByRole('region', { name: 'Runway' });
-    // $400 a week averages $1,733 a month; the year's figure would be $20,800.
-    await waitFor(() => expect(must(within(runway).getByText('Groceries').closest('tr')).querySelector('td.cell')?.textContent).toBe('$1,733'));
-    const cells = must(within(runway).getByText('Groceries').closest('tr')).querySelectorAll('td.cell');
-    expect(cells).toHaveLength(12);
-    expect(Array.from(cells).every((c) => c.textContent === '$1,733')).toBe(true);
-    expect(getBudget).toHaveBeenCalledWith('2026-12', 'month', 'plan');
-  });
-
-  it('says why when the Plan figures cannot be loaded, instead of leaving the columns blank', async () => {
-    const api = home();
-    const original = api.getBudget.bind(api);
-    vi.spyOn(api, 'getBudget').mockImplementation((month, scale, mode) =>
-      scale === 'month' && mode === 'plan' ? Promise.reject(new Error('The averaged figures could not be loaded.')) : original(month, scale, mode));
-    open('runway', { scale: 'year', mode: 'plan' });
-    expect((await screen.findByRole('alert')).textContent).toBe('The averaged figures could not be loaded.');
-  });
-
-  it('dims the old columns and marks the runway busy while another scale loads', async () => {
+  it('dims the old columns and marks the runway busy while another month loads', async () => {
     const api = home();
     const original = api.getRunway.bind(api);
-    vi.spyOn(api, 'getRunway').mockImplementation((month, scale) => (scale === 'week' ? new Promise(() => undefined) : original(month, scale)));
+    vi.spyOn(api, 'getRunway').mockImplementation((month, scale) => (month === '2027-01' ? new Promise(() => undefined) : original(month, scale)));
     open('runway');
     const runway = await screen.findByRole('region', { name: 'Runway' });
     await waitFor(() => expect(within(runway).getByText('Pay coming in')).toBeTruthy());
     expect(runway.getAttribute('aria-busy')).toBeNull();
-    fireEvent.click(within(screen.getByRole('group', { name: 'Scale' })).getByRole('button', { name: 'Week' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Next month' }));
     await waitFor(() => expect(screen.getByRole('region', { name: 'Runway' }).getAttribute('aria-busy')).toBe('true'));
     const stale = screen.getByRole('region', { name: 'Runway' });
     expect(stale.className).toContain('stale');

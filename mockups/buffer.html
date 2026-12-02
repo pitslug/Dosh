@@ -166,7 +166,6 @@ function headline() {
       <span class="undo-pair"><button class="btn ghost ic" data-act="undo" ${lastStep ? '' : 'disabled'} title="${lastStep ? 'Undo ' + esc(lastStep) + ' (Ctrl+Z)' : 'Nothing to undo'}">${UICON_UNDO}Undo</button>
       <button class="btn ghost ic" disabled title="Nothing to redo">${UICON_REDO}Redo</button></span>
       ${segHtml('dir', [['a', 'List'], ['b', 'Runway'], ['c', 'Board']], 'a')}
-      ${segHtml('scale', [['week', 'Week'], ['fortnight', 'Fortnight'], ['month', 'Month'], ['year', 'Year']], 'month')}
       <span class="seg mode" role="group" aria-label="mode"><button data-mode="now" aria-pressed="true">Now</button><button data-mode="plan" aria-pressed="false">Plan</button></span>
     </div></section>`;
 }
@@ -195,6 +194,13 @@ function tableHtml() {
 }
 
 /* ---------- side panel: the buffer ---------- */
+/* The line under Release, as the app words it. The cap binds when releasing all that is offered would leave the
+   allocation above the month's target; here the cap is what the buffer holds (no later month is drawn). */
+function releaseLine(offer, holds) {
+  const capped = !released && releaseCap() < releaseWanted();
+  if (offer > 0) return capped ? `Only ${fmt(offer)} can be released now. ${holds > offer ? 'Later months need the rest.' : 'That is all the buffer holds.'}` : '';
+  return holds <= 0 ? 'The buffer has nothing to spare for this month.' : capped ? 'Later months need what it holds.' : 'Nothing more to release this month.';
+}
 const fold = (title, total, inner) => `<details class="bufmore"><summary><span>${title}</span><span>${total}</span></summary><div>${inner}</div></details>`;
 function bufferPanel(it) {
   const f = bufferFigure(W), lines = bufferLines(W), hold = availOf(it);
@@ -208,8 +214,7 @@ function bufferPanel(it) {
     const offer = released ? 0 : releaseOffer(), want = releaseWanted(), holds = availOf(it);
     top = `<div class="buffig draw"><small>${VIEW.name} draws</small><b>${fmt(want)}</b><small>5 Fridays: weekly and fortnightly categories need a fifth week</small></div>
       <div class="fund"><button class="btn blue" ${!offer ? 'aria-disabled="true"' : 'data-act="release"'}>${offer ? 'Release for the long month: ' + fmt(offer) : 'Nothing to release'}</button>
-      ${!offer ? `<small class="hint">${holds <= 0 ? 'The buffer has nothing to spare for this month.' : 'Nothing more to release this month.'}</small>` : ''}
-      ${offer && offer < want ? `<small class="hint">Only ${fmt(offer)} of the ${fmt(want)} can be released.${holds > offer ? ' Later months need the rest.' : holds === offer ? ' That is all the buffer holds.' : ''}</small>` : ''}
+      ${releaseLine(offer, holds) ? `<small class="hint">${releaseLine(offer, holds)}</small>` : ''}
       <small class="hint">Puts it back in ${LABELS.unallocated}, then fund as usual. One step to undo.</small></div>`;
   }
   /* Same shape in both months: Plan, this month's Needed and the difference, folded. */
@@ -237,8 +242,8 @@ function bufferPanel(it) {
 }
 
 /* ---------- side panel: an ordinary category ---------- */
-/* The Now and Plan boxes fund the category to their figure. The Now box's words follow the view: Fund this week,
-   Fund this fortnight, Fund this month. A box already met is aria-disabled and shows a tick. */
+/* The Now and Plan boxes fund the category to their figure for the month (owner, 3 December 2026: the budget table is the month only).
+   A box already met is aria-disabled and shows a tick. */
 function pairBox(cls, label, figure, it, what, adds) {
   const met = adds <= 0;
   const name = `${what}: ${fmt(figure)}` + (met ? ', funded' : adds !== figure ? `, adds ${fmt(adds)}` : '');
@@ -336,7 +341,7 @@ function render() {
   document.querySelectorAll('details.bufmore, details.fundmore').forEach(d => { const s = d.querySelector('summary span:first-child') || d.querySelector('summary'); if (open.includes(s.textContent)) d.open = true; });
 }
 document.addEventListener('click', e => {
-  const t = e.target.closest('[data-act],[data-fund],[data-sel],[data-scale],[data-dir],[data-mode]'); if (!t) return;
+  const t = e.target.closest('[data-act],[data-fund],[data-sel],[data-dir],[data-mode]'); if (!t) return;
   if (t.getAttribute('aria-disabled')) return;
   const d = t.dataset;
   if (d.fund) {
@@ -356,7 +361,7 @@ document.addEventListener('click', e => {
     toast('Undone: ' + lastStep); fundedHere = {}; released = 0; lastStep = null;
   } else if (d.act === 'create') { return toast('Creates Later: Monthly buffer and makes it the buffer. Not built in the mock-up.'); }
   else if (d.sel) { sel = d.sel; }
-  else if (d.scale || d.dir || d.mode) return toast('Only the List, Month and Now view is drawn in this mock-up. At Week the Now box reads Now, this week and funds this week.');
+  else if (d.dir || d.mode) return toast('Only the List and Now view is drawn in this mock-up.');
   else return toast('Not built in the mock-up');
   render();
 });

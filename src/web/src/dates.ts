@@ -1,7 +1,7 @@
 // Calendar helpers. Dates travel as yyyy-MM-dd strings and are handled as local
 // calendar days. Names are written out here rather than taken from Intl so
 // every browser shows the same text.
-import type { IsoDate, IsoMonth, Scale, Weekday } from './api/types';
+import type { IsoDate, IsoMonth, Weekday } from './api/types';
 
 const WEEKDAY_SHORT = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'] as const;
 const MONTH_SHORT = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'] as const;
@@ -85,21 +85,6 @@ export const WEEKDAY_NAME: Record<Weekday, string> = {
 /** Monday of the week containing d. */
 export function startOfWeek(d: Date): Date {
   return addDays(d, -((d.getDay() + 6) % 7));
-}
-
-function spanText(a: Date, b: Date): string {
-  return a.getMonth() === b.getMonth() ? `${a.getDate()} to ${shortDate(b)}` : `${shortDate(a)} to ${shortDate(b)}`;
-}
-
-/** The period the Now figures cover, as the mode bar names it (SPEC 2.3 periods). */
-export function periodLabel(scale: Scale, today: Date, month: IsoMonth): string {
-  const monday = startOfWeek(today);
-  switch (scale) {
-    case 'week': return `This week, ${spanText(monday, addDays(monday, 6))}`;
-    case 'fortnight': return `This fortnight, ${spanText(monday, addDays(monday, 13))}`;
-    case 'month': return `${monthName(month)} ${month.slice(0, 4)}`;
-    case 'year': return month.slice(0, 4);
-  }
 }
 
 /** How many times `weekday` falls in [from, toExclusive). */

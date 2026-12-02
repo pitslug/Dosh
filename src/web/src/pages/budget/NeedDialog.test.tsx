@@ -162,4 +162,59 @@ describe('the need window', () => {
     expect(screen.getByLabelText<HTMLSelectElement>('Needed').value).toBe('fortnightly');
     expect(screen.getByLabelText<HTMLInputElement>('Amount a fortnight').value).toBe('123.45');
   });
+
+  // One snapshot per opening (owner's review, 3 December 2026): nothing a refresh brings replaces, remounts or hides the
+  // open form. These run last: they change Council rates' stored need.
+  it('keeps the form, the typed values and the server’s words when Save is refused and the refresh after it fails', async () => {
+    const original = home().listScheduledItems.bind(home());
+    vi.spyOn(home(), 'listScheduledItems').mockImplementationOnce(original).mockRejectedValue(new ApiError(500, 'The server could not read the needs by a date.'));
+    vi.spyOn(home(), 'updateScheduledItem').mockRejectedValue(new ApiError(409, 'This change clashed with another change made at the same time. Nothing was saved; try again.'));
+    await open(await category('rates'));
+    fireEvent.change(screen.getByLabelText('Paid to'), { target: { value: 'Shire of Bayside' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    expect(await screen.findByText('This change clashed with another change made at the same time. Nothing was saved; try again.')).toBeTruthy();
+    // Long enough for the refresh to have been asked for and to have failed.
+    await new Promise((r) => setTimeout(r, 200));
+    expect(screen.getByLabelText<HTMLInputElement>('Paid to').value).toBe('Shire of Bayside');
+    expect(screen.getByText('This change clashed with another change made at the same time. Nothing was saved; try again.')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull();
+  });
+
+  it('keeps the form when a need by a date is removed and the new amount is then refused, and says the dated need was removed', async () => {
+    vi.spyOn(home(), 'setNeed').mockRejectedValueOnce(new ApiError(409, 'This change clashed with another change made at the same time. Nothing was saved; try again.'));
+    const removed = vi.spyOn(home(), 'deleteScheduledItem');
+    await open(await category('rates'));
+    fireEvent.change(screen.getByLabelText('Needed'), { target: { value: 'monthly' } });
+    fireEvent.change(screen.getByLabelText('Amount a month'), { target: { value: '95' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    const alert = await screen.findByRole('alert');
+    expect(alert.textContent).toBe('This change clashed with another change made at the same time. Nothing was saved; try again. The need by a date was removed.');
+    await new Promise((r) => setTimeout(r, 200));
+    expect(removed).toHaveBeenCalledTimes(1);
+    expect(screen.getByLabelText<HTMLSelectElement>('Needed').value).toBe('monthly');
+    expect(screen.getByLabelText<HTMLInputElement>('Amount a month').value).toBe('95');
+    // Saving again sends only the new need: the dated one is already gone.
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(screen.queryByRole('alert')).toBeNull());
+    expect(removed).toHaveBeenCalledTimes(1);
+  });
+
+  it('opens on the item stored now when the need by a date was replaced elsewhere', async () => {
+    const before = await category('household');
+    await home().setNeed('household', null);
+    const schedule = { pattern: 'monthlyOnDay' as const, anchor: '2026-12-01', everyN: 1, dayOfMonth: 20, secondDayOfMonth: null, nth: null, weekday: null, offsetDays: 0, weekendRule: 'none' as const };
+    const first = await home().createScheduledItem({ kind: 'bill', name: 'Corner store', amountCents: 5000, categoryId: 'household', startDate: '2026-12-20', schedule, isActive: true, mode: 'topUp' });
+    const stale = await category('household');
+    await home().deleteScheduledItem(first.id);
+    const now = await home().createScheduledItem({ kind: 'bill', name: 'Hardware store', amountCents: 6000, categoryId: 'household', startDate: '2026-12-20', schedule, isActive: true, mode: 'topUp' });
+    expect(stale.need?.scheduledItemId).toBe(first.id);
+    const update = vi.spyOn(home(), 'updateScheduledItem');
+    const closed = vi.fn();
+    await open(stale, closed);
+    expect(screen.getByLabelText<HTMLInputElement>('Paid to').value).toBe('Hardware store');
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(closed).toHaveBeenCalled());
+    expect(update).toHaveBeenCalledWith(now.id, expect.objectContaining({ name: 'Hardware store' }));
+    expect(before.id).toBe('household');
+  });
 });

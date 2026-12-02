@@ -17,47 +17,46 @@ const read = async (h: Home, id: string, scale: Scale = 'month', month = FIXTURE
 };
 const JANUARY = '2027-01';
 
-// Weeks are counted by Friday: December 2026 has four (4 to 25), January 2027 five. Today is Thursday 10 December, so
-// the week runs to Sunday 13 December and the fortnight to Sunday 20 December.
+// The budget table is the month only (owner, 3 December 2026): every read is at the month scale. The fund-period
+// handler still accepts the other scales, as the server does.
 describe('funding a period in the fixtures (SPEC 2.3)', () => {
-  it('shows what the period button adds as the Week and Fortnight figure, and the month’s Needed at Month', async () => {
+  it('shows the month’s Needed and what funding the month adds', async () => {
     const h = home();
-    // Household: 150.00 a month in four shares of 37.50, 100.00 allocated.
-    expect((await read(h, 'household', 'week')).c.figures.neededCents).toBe(0);
-    const fortnight = (await read(h, 'household', 'fortnight')).c;
-    expect(fortnight.figures.neededCents).toBe(1250);
-    expect(fortnight.funding).toMatchObject({ periodAddCents: 1250, periodParts: [{ month: FIXTURE_MONTH, addCents: 1250 }] });
+    // Household: 150.00 a month, 100.00 allocated.
     const month = (await read(h, 'household')).c;
     expect(month.figures.neededCents).toBe(15000);
-    expect(month.funding?.periodAddCents).toBe(5000);
-    // Water: 103.34 in shares of 25.84, 25.84, 25.83, 25.83 with 60.00 allocated; nothing falls due in December.
-    expect((await read(h, 'water', 'week')).c.funding?.periodAddCents).toBe(0);
-    expect((await read(h, 'water', 'fortnight')).c.funding?.periodAddCents).toBe(1751);
+    expect(month.funding).toMatchObject({ periodAddCents: 5000, periodParts: [{ month: FIXTURE_MONTH, addCents: 5000 }] });
+    // Water: 103.34 with 60.00 allocated.
+    expect((await read(h, 'water')).c.funding?.periodAddCents).toBe(4334);
   });
 
-  it('funds to Plan with the Plan figure’s shares, not capped by Needed, and a need by a date as to Needed', async () => {
+  it('funds to Plan with the Plan figure, not capped by Needed, and a need by a date as to Needed', async () => {
     const h = home();
     // Groceries: 400.00 a week, Plan 1,733.33, 1,600.00 allocated.
     const groceries = (await read(h, 'groceries')).c;
     expect(groceries.funding).toMatchObject({ periodAddCents: 0, planAddCents: 13333, planParts: [{ month: FIXTURE_MONTH, addCents: 13333 }] });
-    expect((await read(h, 'groceries', 'week')).c.funding).toMatchObject({ planAddCents: 0, planParts: [] });
-    const water = (await read(h, 'water', 'fortnight')).c;
+    const water = (await read(h, 'water')).c;
     expect(water.funding?.planAddCents).toBe(water.funding?.periodAddCents);
   });
 
-  it('adds what the button shows as one undo step, after which the figure reads zero; undo puts it back', async () => {
+  it('adds what the button shows as one undo step, after which it adds nothing; undo puts it back', async () => {
     const h = home();
-    const before = await read(h, 'household', 'fortnight');
-    const r = await h.fundPeriod(FIXTURE_MONTH, { categoryId: 'household', scale: 'fortnight', to: 'needed' }, 'now');
-    expect(r).toMatchObject({ allocatedCents: 1250, parts: [{ month: FIXTURE_MONTH, addCents: 1250 }] });
+    const before = await read(h, 'household');
+    const r = await h.fundPeriod(FIXTURE_MONTH, { categoryId: 'household', scale: 'month', to: 'needed' }, 'now');
+    expect(r).toMatchObject({ allocatedCents: 5000, parts: [{ month: FIXTURE_MONTH, addCents: 5000 }] });
     expect(r.undoStepId).not.toBeNull();
-    expect(r.month.scale).toBe('fortnight');
-    expect(find(r.month, 'household').figures.neededCents).toBe(0);
-    expect(r.month.unallocatedCents).toBe(before.m.unallocatedCents - 1250);
+    expect(r.month.scale).toBe('month');
+    expect(find(r.month, 'household').funding?.periodAddCents).toBe(0);
+    expect(r.month.unallocatedCents).toBe(before.m.unallocatedCents - 5000);
     await h.undoStep(must(r.undoStepId));
-    expect((await read(h, 'household', 'fortnight')).c.figures).toMatchObject({ neededCents: 1250, allocatedCents: 10000 });
+    expect((await read(h, 'household')).c.figures.allocatedCents).toBe(10000);
   });
 
+  it('still accepts a week, as the server does, funding through the week', async () => {
+    // Household in four weekly shares of 37.50; the week to Sunday 13 December holds Fridays 4 and 11: 75.00, less 100.00.
+    const r = await home().fundPeriod(FIXTURE_MONTH, { categoryId: 'household', scale: 'week', to: 'needed' });
+    expect(r).toMatchObject({ allocatedCents: 0, parts: [], undoStepId: null });
+  });
   it('funds to Plan with to: plan', async () => {
     const h = home();
     const r = await h.fundPeriod(FIXTURE_MONTH, { categoryId: 'groceries', scale: 'month', to: 'plan' });
@@ -66,7 +65,7 @@ describe('funding a period in the fixtures (SPEC 2.3)', () => {
   });
 
   it('answers nothing to add with no parts and no step', async () => {
-    const r = await home().fundPeriod(FIXTURE_MONTH, { categoryId: 'groceries', scale: 'week', to: 'needed' });
+    const r = await home().fundPeriod(FIXTURE_MONTH, { categoryId: 'groceries', scale: 'month', to: 'needed' });
     expect(r).toMatchObject({ allocatedCents: 0, parts: [], undoStepId: null });
   });
 

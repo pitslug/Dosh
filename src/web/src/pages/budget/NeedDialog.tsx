@@ -1,4 +1,4 @@
-import { useId, useState, type FormEvent } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
 import { api, errorText } from '../../api';
 import type { BudgetCategory, NeedMode, Priority, ScheduledItem, ScheduledItemRequest } from '../../api/types';
 import { isLoansOwnSchedule, loanNeedWarnings } from '../../budget/logic';
@@ -7,8 +7,7 @@ import { today } from '../../clock';
 import { dayMonth, toIso } from '../../dates';
 import { L, PRIORITY_OPTION } from '../../labels';
 import { centsToEntry, parseAmountEntry } from '../../money';
-import { useQuery } from '@tanstack/react-query';
-import { keys, useAccounts, useInvalidatePlan } from '../../queries';
+import { useAccounts, useInvalidatePlan } from '../../queries';
 import { Dialog } from '../../ui/Dialog';
 import { useToast } from '../../ui/Toast';
 import { Field, ScheduleFields } from './ScheduleFields';
@@ -34,48 +33,45 @@ const MODES: readonly NeedMode[] = ['topUp', 'setAside'];
  * monthly amount, or an amount by a date with its schedule. A category has one need, so
  * switching kinds removes the old one first (the server refuses a second).
  */
-export function NeedDialog({ budgetId, category: c, onClose }: { budgetId: string; category: BudgetCategory; onClose: () => void }) {
-  // Only a need by a date reads its scheduled item. Whether the category has one is the budget read's `need.kind`; with
-  // any other need, or none, there is no stored item to show, so the window opens at once.
-  if (c.need?.kind !== 'bill') return <NeedForm budgetId={budgetId} category={c} bill={undefined} onClose={onClose} />;
-  return <StoredBill budgetId={budgetId} category={c} scheduledItemId={c.need.scheduledItemId} onClose={onClose} />;
-}
+/** What one opening of the window edits, read once when it opens and then held, whatever a refresh brings. */
+type Opening = { status: 'loading' } | { status: 'failed'; message: string } | { status: 'ready'; bill: ScheduledItem | undefined };
 
 /**
- * A need by a date: the scheduled items are read afresh when the window opens, and the form is drawn only from THAT read,
- * never from a list cached earlier (one read before the need existed would open a blank form, and Save would then overwrite
- * the stored item). A failed read shows the server's words with Try again.
+ * One snapshot per opening (owner's review, 3 December 2026). The category, as the budget read gave it when the window
+ * opened, is held; for a need by a date the stored item is read afresh, straight from the server (never a list cached
+ * before the window opened), found by category and kind, and held. After that nothing a refresh brings, the window's own
+ * save's or anyone's, replaces, remounts or hides the open form. Loading and Try again show only until that first read
+ * lands. With any other need, or none, there is no stored item to read, so the form opens at once.
  */
-function StoredBill({ budgetId, category: c, scheduledItemId, onClose }: { budgetId: string; category: BudgetCategory; scheduledItemId: string | null; onClose: () => void }) {
-  // A key of this opening's own, so no list cached before it opened can answer it; dropped when the window closes.
-  const opening = useId();
-  const read = useQuery({ queryKey: keys.scheduledFresh(budgetId, opening), queryFn: () => api.forBudget(budgetId).listScheduledItems(), gcTime: 0, staleTime: Infinity });
-  if (read.isPending || (read.isError && read.isFetching)) {
-    return (
-      <Dialog label={`What ${c.name} needs`} onClose={onClose}>
-        <h2>What {c.name} needs</h2>
-        <p aria-busy="true">Loading…</p>
-        <div className="btnrow"><button className="btn ghost" type="button" onClick={onClose}>Cancel</button></div>
-      </Dialog>
+export function NeedDialog({ budgetId, category, onClose }: { budgetId: string; category: BudgetCategory; onClose: () => void }) {
+  const [c] = useState(category);
+  const byDate = c.need?.kind === 'bill';
+  const [opening, setOpening] = useState<Opening>(byDate ? { status: 'loading' } : { status: 'ready', bill: undefined });
+  const [attempt, setAttempt] = useState(0);
+  useEffect(() => {
+    if (!byDate) return;
+    let live = true;
+    api.forBudget(budgetId).listScheduledItems().then(
+      (items) => { if (live) setOpening({ status: 'ready', bill: items.find((i) => i.categoryId === c.id && i.kind === 'bill') }); },
+      (e: unknown) => { if (live) setOpening({ status: 'failed', message: errorText(e) }); },
     );
-  }
-  if (read.isError) {
-    return (
-      <Dialog label={`What ${c.name} needs`} onClose={onClose}>
-        <h2>What {c.name} needs</h2>
-        <p className="err" role="alert">{errorText(read.error)}</p>
-        <div className="btnrow">
-          <button className="btn blue" type="button" onClick={() => void read.refetch()}>Try again</button>
-          <button className="btn ghost" type="button" onClick={onClose}>Cancel</button>
-        </div>
-      </Dialog>
-    );
-  }
-  const bill = read.data?.find((i) => i.id === scheduledItemId);
-  // Keyed on the stored item, so the form never holds state filled for another item or for none.
-  return <NeedForm key={bill?.id ?? 'none'} budgetId={budgetId} category={c} bill={bill} onClose={onClose} />;
-}
+    return () => { live = false; };
+  }, [attempt, budgetId, byDate, c.id]);
 
+  if (opening.status === 'ready') return <NeedForm budgetId={budgetId} category={c} bill={opening.bill} onClose={onClose} />;
+  return (
+    <Dialog label={`What ${c.name} needs`} onClose={onClose}>
+      <h2>What {c.name} needs</h2>
+      {opening.status === 'loading' ? <p aria-busy="true">Loading…</p> : <p className="err" role="alert">{opening.message}</p>}
+      <div className="btnrow">
+        {opening.status === 'failed' && (
+          <button className="btn blue" type="button" onClick={() => { setOpening({ status: 'loading' }); setAttempt((n) => n + 1); }}>Try again</button>
+        )}
+        <button className="btn ghost" type="button" onClick={onClose}>Cancel</button>
+      </div>
+    </Dialog>
+  );
+}
 function NeedForm({ budgetId, category: c, bill, onClose }: { budgetId: string; category: BudgetCategory; bill: ScheduledItem | undefined; onClose: () => void }) {
   const { data: accounts = [] } = useAccounts(budgetId);
   const start = toIso(today());
@@ -102,6 +98,9 @@ function NeedForm({ budgetId, category: c, bill, onClose }: { budgetId: string; 
   const toast = useToast();
   const invalidate = useInvalidatePlan();
   const billAllowed = c.kind !== 'cardPayment';
+  // The stored need by a date as this window last left it: gone once its own save removed it, so a second Save after a
+  // refusal sends only what is still to do. The form itself is never refilled from it.
+  const [held, setHeld] = useState(bill);
   const loan = c.kind === 'loanPayment' ? accounts.find((a) => a.paymentCategoryId === c.id)?.loan : undefined;
 
   async function save(e: FormEvent) {
@@ -115,10 +114,10 @@ function NeedForm({ budgetId, category: c, bill, onClose }: { budgetId: string; 
       const built = scheduleFromForm(form);
       if ('error' in built) return setError(built.error);
       if (!name.trim()) return setError('Give it a name, such as who it is paid to.');
-      const unchanged = bill && JSON.stringify(opened) === JSON.stringify(form);
+      const unchanged = held && bill && held.id === bill.id && JSON.stringify(opened) === JSON.stringify(form);
       request = {
         kind: 'bill', name: name.trim(), amountCents: cents ?? 0, categoryId: c.id,
-        startDate: unchanged ? bill.startDate : form.startDate, schedule: unchanged ? bill.schedule : built.schedule, isActive: active, mode,
+        startDate: unchanged ? held.startDate : form.startDate, schedule: unchanged ? held.schedule : built.schedule, isActive: active, mode,
       };
     }
     // A loan's repayment can be lowered or removed, but only after a warning (brief 5.6).
@@ -128,15 +127,16 @@ function NeedForm({ budgetId, category: c, bill, onClose }: { budgetId: string; 
     if (found.length && shown !== warned) return setWarned(shown);
     setBusy(true);
     const b = api.forBudget(budgetId);
+    let removed = false;
     try {
       if (request) {
-        if (bill) await b.updateScheduledItem(bill.id, request);
+        if (held) await b.updateScheduledItem(held.id, request);
         else {
           if (c.need) await b.setNeed(c.id, null);
-          await b.createScheduledItem(request);
+          setHeld(await b.createScheduledItem(request));
         }
       } else {
-        if (bill) await b.deleteScheduledItem(bill.id);
+        if (held) { await b.deleteScheduledItem(held.id); removed = true; setHeld(undefined); }
         await b.setNeed(c.id, kind === 'weekly' || kind === 'fortnightly' || kind === 'monthly' ? { kind, amountCents: cents ?? 0, mode } : null);
       }
       // Priority is a separate request. If it fails, the server's message shows and the dialog stays open.
@@ -145,7 +145,8 @@ function NeedForm({ budgetId, category: c, bill, onClose }: { budgetId: string; 
       toast(`${c.name}: ${kind === 'none' ? 'needs nothing now' : 'saved'}`);
       onClose();
     } catch (err) {
-      setError(errorText(err));
+      // The server's words, and what this save already did that stays done.
+      setError(errorText(err) + (removed ? ' The need by a date was removed.' : ''));
       await invalidate(budgetId);
     } finally {
       setBusy(false);

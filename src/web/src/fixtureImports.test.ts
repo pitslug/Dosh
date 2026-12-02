@@ -2,36 +2,25 @@ import { describe, expect, it } from 'vitest';
 
 /**
  * Fixtures stay out of production builds (AGENTS.md): only `src/api/index.ts` (behind `useFixtures`) and the dev preview's
- * dynamic import reach `src/api/fixtures`. Any other static import would pull invented data into the client.
+ * dynamic import reach `src/api/fixtures`. Any other import, a bare side-effect one included, would pull invented data
+ * into the client. The sources are read through Vite's glob, relative to this file, so the working directory plays no part.
  */
-type Fs = { readFileSync(path: string, encoding: string): string; readdirSync(path: string, o: { withFileTypes: true }): { name: string; isDirectory(): boolean }[] };
+const sources = import.meta.glob<string>(['./**/*.{ts,tsx}', '!./**/*.test.{ts,tsx}', '!./api/fixtures/**'], { query: '?raw', import: 'default', eager: true });
 
-async function sources(): Promise<{ path: string; text: string }[]> {
-  // Node's types are not in the client's build, hence the casts.
-  const nodeFs = 'node:fs';
-  const fs = (await import(/* @vite-ignore */ nodeFs)) as Fs;
-  const cwd = (globalThis as unknown as { process: { cwd(): string } }).process.cwd();
-  const out: { path: string; text: string }[] = [];
-  const walk = (dir: string, rel: string) => {
-    for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
-      const path = `${rel}/${e.name}`;
-      if (e.isDirectory()) { if (path !== 'src/api/fixtures') walk(`${dir}/${e.name}`, path); continue; }
-      if (!/\.(ts|tsx)$/.test(e.name) || /\.test\.tsx?$/.test(e.name)) continue;
-      out.push({ path, text: fs.readFileSync(`${dir}/${e.name}`, 'utf8') });
-    }
-  };
-  walk(`${cwd}/src`, 'src');
-  return out;
-}
-
-const ALLOWED = ['src/api/index.ts', 'src/dev/preview.tsx', 'src/dev/FixturePreview.tsx'];
+const ALLOWED = ['./api/index.ts', './dev/preview.tsx', './dev/FixturePreview.tsx'];
+const IMPORTS_FIXTURES = /(?:from\s+|import\s*\(\s*|import\s+)['"](?:[^'"]*\/)?fixtures(?:\/[^'"]*)?['"]/;
 
 describe('imports of the fixtures', () => {
-  it('come only from src/api/index.ts and the dev preview', async () => {
-    const files = await sources();
+  it('come only from src/api/index.ts and the dev preview', () => {
+    const files = Object.entries(sources);
     expect(files.length).toBeGreaterThan(50);
-    const offending = files.filter((f) => !ALLOWED.includes(f.path)
-      && /(?:from\s+|import\(\s*)['"](?:[^'"]*\/)?fixtures(?:\/[^'"]*)?['"]/.test(f.text));
-    expect(offending.map((f) => f.path)).toEqual([]);
+    expect(files.filter(([path, text]) => !ALLOWED.includes(path) && IMPORTS_FIXTURES.test(text)).map(([path]) => path)).toEqual([]);
+  });
+
+  it('catches a bare side-effect import as well as a named or dynamic one', () => {
+    for (const line of ["import './api/fixtures';", "import { x } from '../api/fixtures/seed';", "await import('./fixtures');"]) {
+      expect(IMPORTS_FIXTURES.test(line), line).toBe(true);
+    }
+    expect(IMPORTS_FIXTURES.test("import { x } from './fixturesHelper';")).toBe(false);
   });
 });

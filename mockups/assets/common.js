@@ -62,8 +62,9 @@ const GROUPS = [
 ];
 
 const state = { scale: 'month', mode: 'now', unallocated: 34200, sel: 'groceries', open: { utilities: true } };
-try { Object.assign(state, JSON.parse(localStorage.getItem('mock-state') || '{}')); } catch (e) {}
-function save() { try { localStorage.setItem('mock-state', JSON.stringify({ scale: state.scale, mode: state.mode })); } catch (e) {} }
+/* The budget table is the month only (owner, 3 December 2026): a stored scale from before is ignored. */
+try { const kept = JSON.parse(localStorage.getItem('mock-state') || '{}'); if (kept.mode) state.mode = kept.mode; } catch (e) {}
+function save() { try { localStorage.setItem('mock-state', JSON.stringify({ mode: state.mode })); } catch (e) {} }
 
 /* ---------- helpers ---------- */
 const $ = (s, el = document) => el.querySelector(s);

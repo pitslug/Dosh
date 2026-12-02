@@ -43,7 +43,8 @@ export function BudgetPage() {
   const currentMonth = toIsoMonth(today());
   const month = parseMonthParam(params.get('month')) ?? currentMonth;
   const setMonth = (m: IsoMonth) => setParams(m === currentMonth ? {} : { month: m }, { replace: true });
-  const budget = useBudget(budgetId, month, view.scale, view.mode);
+  // The table is the month only (owner, 3 December 2026): every read from this page is at the month scale.
+  const budget = useBudget(budgetId, month, 'month', view.mode);
   const { data: scheduledItems = [] } = useScheduledItems(budgetId);
   const { data: accounts = [] } = useAccounts(budgetId);
   const [selected, setSelected] = useState<string | null>(null);

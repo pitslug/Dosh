@@ -3,7 +3,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import { MemoryRouter } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import type { Api } from '../../api/api';
-import type { BudgetMonth, Scale } from '../../api/types';
+import type { BudgetMonth } from '../../api/types';
 import { budgetViewKey } from '../../budgets/paths';
 
 // The whole app against the invented server (owner, 2 December 2026: the Now and Plan boxes are the funding buttons;
@@ -23,8 +23,9 @@ afterEach(() => { cleanup(); localStorage.clear(); vi.restoreAllMocks(); });
 
 const home = () => server.api.forBudget(FIXTURE_BUDGET_ID);
 
-function open(scale: Scale = 'month', month = '2026-12') {
-  localStorage.setItem(budgetViewKey(FIXTURE_BUDGET_ID), JSON.stringify({ scale, mode: 'now', layout: 'list' }));
+/** stored is an old view preference's scale: the page ignores it (the table is the month only). */
+function open(stored = 'month', month = '2026-12') {
+  localStorage.setItem(budgetViewKey(FIXTURE_BUDGET_ID), JSON.stringify({ scale: stored, mode: 'now', layout: 'list' }));
   render(
     <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
       <MemoryRouter initialEntries={[`/b/${FIXTURE_BUDGET_ID}/budget?month=${month}`]}>
@@ -40,28 +41,16 @@ async function select(name: string) {
 const undoButton = () => screen.getByRole('button', { name: 'Undo' });
 
 describe('the Now box', () => {
-  it('follows the view: this week, this fortnight, this month at Month and at Year, and sends the read’s month and scale', async () => {
-    // Household: 150.00 a month in four weekly shares of 37.50. With nothing allocated the week (Fridays 4 and 11) is 75.00.
+  it('reads Now, this month and funds the month, whatever scale was stored before', async () => {
     await home().setAllocation('2026-12', 'household', 0);
-    const cases: [Scale, string, string, Scale][] = [
-      ['week', 'Now, this week', 'Fund this week: $75.00', 'week'],
-      ['fortnight', 'Now, this fortnight', 'Fund this fortnight: $112.50', 'fortnight'],
-      ['month', 'Now, this month', 'Fund this month: $150.00', 'month'],
-      ['year', 'Now, this month', 'Fund this month: $150.00', 'year'],
-    ];
-    for (const [scale, label, name, sent] of cases) {
-      const spy = vi.spyOn(home(), 'fundPeriod');
-      open(scale);
-      const panel = await select('Household');
-      const box = await within(panel).findByRole('button', { name });
-      expect(box.textContent).toContain(label);
-      expect(box.textContent).toContain('Fund →');
-      fireEvent.click(box);
-      await waitFor(() => expect(spy).toHaveBeenCalledWith('2026-12', { categoryId: 'household', scale: sent, to: 'needed' }, 'now'));
-      spy.mockRestore();
-      cleanup();
-      await home().setAllocation('2026-12', 'household', 0);
-    }
+    const spy = vi.spyOn(home(), 'fundPeriod');
+    open('week');
+    const panel = await select('Household');
+    const box = await within(panel).findByRole('button', { name: 'Fund this month: $150.00' });
+    expect(box.textContent).toContain('Now, this month');
+    expect(box.textContent).toContain('Fund →');
+    fireEvent.click(box);
+    await waitFor(() => expect(spy).toHaveBeenCalledWith('2026-12', { categoryId: 'household', scale: 'month', to: 'needed' }, 'now'));
   });
 
   it('says what it adds when that differs from the figure shown, and reads ✓ Funded once it adds nothing', async () => {
@@ -107,28 +96,6 @@ describe('the Now box', () => {
     expect(spy).toHaveBeenCalledTimes(1);
   });
 
-  it('names both months in its name, title and toast when the period crosses the month’s end', async () => {
-    const original = home().getBudget.bind(home());
-    vi.spyOn(home(), 'getBudget').mockImplementation(async (m, s, mode) => {
-      const month = await original(m, s, mode);
-      for (const g of month.groups) for (const c of g.categories) {
-        if (c.id === 'household' && c.funding) {
-          c.funding = { ...c.funding, periodAddCents: 7500, periodParts: [{ month: '2026-12', addCents: 5000 }, { month: '2027-01', addCents: 2500 }] };
-        }
-      }
-      return month;
-    });
-    open();
-    const panel = await select('Household');
-    const box = await within(panel).findByRole('button', { name: 'Fund this month: $150.00, adds $75.00 ($50.00 to December, $25.00 to January)' });
-    expect(box.title).toBe('$50.00 to December, $25.00 to January');
-    vi.spyOn(home(), 'fundPeriod').mockImplementation(async (m) => ({
-      allocatedCents: 7500, parts: [{ month: '2026-12', addCents: 5000 }, { month: '2027-01', addCents: 2500 }], undoStepId: null, month: await original(m, 'month', 'now'),
-    }));
-    fireEvent.click(box);
-    await waitFor(() => expect(document.getElementById('toast')?.textContent).toBe('Household: added $75.00 ($50.00 to December, $25.00 to January)'));
-  });
-
   it('goes to the budget and month of the figures on screen, not the address', async () => {
     const original = home().getBudget.bind(home());
     vi.spyOn(home(), 'getBudget').mockImplementation(async (m, s, mode) => ({ ...(await original(m, s, mode)), budgetId: FIXTURE_SECOND_BUDGET_ID }));
@@ -156,14 +123,6 @@ describe('the Plan box', () => {
     fireEvent.click(box);
     await waitFor(() => expect(spy).toHaveBeenCalledWith('2026-12', { categoryId: 'groceries', scale: 'month', to: 'plan' }, 'now'));
     expect(await within(panel).findByRole('button', { name: 'Fund to Plan: $1,733.33, funded' })).toBeTruthy();
-  });
-
-  it('is the plain figure at Year, where the read has no month Plan figure to fund to', async () => {
-    open('year');
-    const panel = await select('Groceries');
-    await within(panel).findByRole('button', { name: /^Fund this month/ });
-    expect(within(panel).queryByRole('button', { name: /^Fund to Plan/ })).toBeNull();
-    expect(panel.querySelector('.pair .p')?.textContent).toMatch(/^Plan, a year\$/);
   });
 
   it('is a button for a fortnightly Need too, with the hint beneath the pair', async () => {
