@@ -6,6 +6,7 @@ import { L } from '../labels';
 import { keys, useCategories, useInvalidatePayees } from '../queries';
 import { useToast } from '../ui/Toast';
 import { categoryOptions } from '../pages/account/categoryOptions';
+import { useWindowClosing } from './BudgetWindows';
 
 const byName = (a: { name: string }, b: { name: string }) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' });
 const txWords = (n: number) => (n === 1 ? '1 transaction' : `${n} transactions`);
@@ -33,7 +34,8 @@ export function PayeesWindow({ budget }: { budget: Budget }) {
   const [text, setText] = useState('');
   const [sel, setSel] = useState<string | null>(null);
   // The last refusal for the chosen payee, kept here so it stays on screen if the refreshed list shows the payee gone.
-  const [refused, setRefused] = useState<{ payeeId: string; text: string } | null>(null);
+  // A refused rename also keeps what was typed, so the payee's panel can come back with it.
+  const [refused, setRefused] = useState<{ payeeId: string; text: string; draft?: string } | null>(null);
   const panelRef = useRef<HTMLElement>(null);
   const focusTitle = useRef(false);
 
@@ -96,8 +98,15 @@ export function PayeesWindow({ budget }: { budget: Budget }) {
       </div>
       <section className="pydetail" id="py-panel" ref={panelRef} aria-label="Chosen payee">
         {selected
-          ? <PayeePanel key={selected.id} budget={budget} p={selected} payees={payees} groups={groups} names={names} onGone={(next) => setSel(next)}
-              onRefused={(t) => setRefused(t ? { payeeId: selected.id, text: t } : null)} />
+          ? <PayeePanel key={selected.id} budget={budget} p={selected} payees={payees} groups={groups} names={names}
+              initial={refused?.payeeId === selected.id ? refused : null}
+              onGone={(next) => { if (next) focusTitle.current = true; setSel(next); if (!next) document.getElementById('py-filter')?.focus(); }}
+              onRefused={(t, draft) => {
+                const id = selected.id;
+                setRefused(t ? { payeeId: id, text: t, draft } : null);
+                // A rename refused after the person moved on to another payee brings this one back, with its refusal.
+                if (t && draft !== undefined) setSel(id);
+              }} />
           : <>
             {refused && refused.payeeId === sel && <p className="err" role="alert">{refused.text}</p>}
             <p className="note">Choose a payee to rename it, merge it, change its suggested category or remove a name it answers to.</p>
@@ -113,23 +122,32 @@ type Confirm =
   | { kind: 'delete'; payee: PayeeDetail }
   | null;
 
-function PayeePanel({ budget, p, payees, groups, names, onGone, onRefused }: {
+function PayeePanel({ budget, p, payees, groups, names, initial, onGone, onRefused }: {
   budget: Budget; p: PayeeDetail; payees: PayeeDetail[]; groups: CategoryGroup[] | undefined; names: Map<string, string>;
-  /** The payee shown is gone: show `next` (the payee merged into), or nothing. */
+  /** A refusal this payee had while its panel was not shown, and the name that was typed for a refused rename. */
+  initial: { text: string; draft?: string } | null;
+  /** The payee shown is gone: show `next` (the payee merged into, with the focus on its title), or nothing. */
   onGone: (next: string | null) => void;
-  /** A request was refused with these words ('' when the next one starts), so the window can keep them if the payee is gone. */
-  onRefused: (text: string) => void;
+  /**
+   * A request was refused with these words ('' when the next one starts), so the window can keep them if the payee is
+   * gone; for a rename, with the name typed.
+   */
+  onRefused: (text: string, draft?: string) => void;
 }) {
   const qc = useQueryClient();
   const toast = useToast();
   const refresh = useInvalidatePayees();
-  const [draft, setDraft] = useState(p.name);
+  const [draft, setDraft] = useState(initial?.draft ?? p.name);
   const [intoId, setIntoId] = useState('');
   const [confirm, setConfirm] = useState<Confirm>(null);
-  const [problem, setProblem] = useState('');
+  const [problem, setProblem] = useState(initial?.text ?? '');
+  // Buttons wait while a request the person pressed for is answered; not while a name left in its box is saved.
   const [busy, setBusy] = useState(false);
   // Set as a request starts and cleared when it ends, so a second click before React re-renders sends nothing.
-  const inFlight = useRef(false);
+  const inFlight = useRef<'rename' | 'other' | null>(null);
+  // What was pressed while a rename was being saved: sent once the rename is saved, dropped if it is refused.
+  const queued = useRef<(() => void) | null>(null);
+  const closing = useWindowClosing();
   // A rename made here (or elsewhere, once fetched) shows in the field, unless the field holds something being typed.
   const lastName = useRef(p.name);
   useEffect(() => {
@@ -144,29 +162,41 @@ function PayeePanel({ budget, p, payees, groups, names, onGone, onRefused }: {
   const currentListed = !current || options.some((o) => o.value === current);
   const b = api.forBudget(budget.id);
 
-  /** One request at a time; the budget is the server's entry on screen. Writes the result into the list, then refreshes. */
-  async function send<T>(work: () => Promise<T>, after: (r: T) => string) {
+  /**
+   * One request at a time; the budget is the server's entry on screen. Writes the result into the list, then refreshes.
+   * Pressed while a rename is being saved (the name box was left by pressing it), it is sent after the rename, or not at
+   * all if the rename is refused. Pressed while anything else is answered, it is a second press and sends nothing.
+   */
+  async function send<T>(work: () => Promise<T>, after: (r: T) => string, kind: 'rename' | 'other' = 'other') {
+    if (inFlight.current === 'rename' && kind === 'other') { queued.current = () => void send(work, after, kind); return; }
     if (inFlight.current) return;
-    inFlight.current = true;
-    setBusy(true);
+    inFlight.current = kind;
+    if (kind === 'other') setBusy(true);
     setProblem('');
     onRefused('');
+    let ok = false;
     try {
       const r = await work();
       const message = after(r);
       void refresh(budget.id);
       toast(message);
+      ok = true;
     } catch (e) {
       const text = errorText(e);
       setProblem(text);
-      onRefused(text);
+      onRefused(text, kind === 'rename' ? draftRef.current : undefined);
       // The refusal may come from a change made elsewhere (a clash, a payee gone): read the list again.
       void refresh(budget.id);
     } finally {
-      inFlight.current = false;
+      inFlight.current = null;
       setBusy(false);
     }
+    const next = queued.current;
+    queued.current = null;
+    if (ok && next) next();
   }
+  const draftRef = useRef(draft);
+  draftRef.current = draft;
   const put = (r: PayeeDetail, removed?: string) =>
     qc.setQueryData<PayeeDetail[]>(keys.payeeList(budget.id), (old) => old?.filter((x) => x.id !== removed).map((x) => (x.id === r.id ? r : x)));
 
@@ -174,7 +204,7 @@ function PayeePanel({ budget, p, payees, groups, names, onGone, onRefused }: {
   function rename() {
     if (draft === p.name) return;
     const name = draft;
-    void send(() => b.updatePayee(p.id, { name }), (r) => { if (r) put(r); return `Renamed to ${r ? r.name : name}`; });
+    void send(() => b.updatePayee(p.id, { name }), (r) => { if (r) put(r); return `Renamed to ${r ? r.name : name}`; }, 'rename');
   }
   function nameKeys(e: KeyboardEvent<HTMLInputElement>) {
     if (e.key === 'Enter') { e.preventDefault(); if (!e.repeat) rename(); }
@@ -197,7 +227,13 @@ function PayeePanel({ budget, p, payees, groups, names, onGone, onRefused }: {
     });
   }
   function removeName(n: PayeeOtherName) {
-    void send(() => b.removePayeeName(p.id, n.id), (r) => { if (r) put(r); setConfirm(null); return `${n.name} removed`; });
+    void send(() => b.removePayeeName(p.id, n.id), (r) => {
+      if (r) put(r);
+      setConfirm(null);
+      // The button that had the focus is gone with the name.
+      document.getElementById('py-title')?.focus();
+      return `${n.name} removed`;
+    });
   }
   function remove(payee: PayeeDetail) {
     void send(() => b.deletePayee(payee.id), () => {
@@ -224,7 +260,9 @@ function PayeePanel({ budget, p, payees, groups, names, onGone, onRefused }: {
       <div className="prow">
         <span className="lbl"><label htmlFor="py-name">Name</label></span>
         <div>
-          <input id="py-name" className="field-in" value={draft} autoComplete="off" onChange={(e) => setDraft(e.target.value)} onKeyDown={nameKeys} onBlur={rename}
+          <input id="py-name" className="field-in" value={draft} autoComplete="off" onChange={(e) => setDraft(e.target.value)} onKeyDown={nameKeys}
+            // Left because the window is closing by Escape: nothing is saved (`useWindowClosing`).
+            onBlur={() => { if (!closing()) rename(); }}
             style={{ font: '500 15px var(--body)', padding: '7px 9px', border: '1px solid var(--line)', borderRadius: 8, width: '100%' }} />
           <small>Saved when you press Enter or leave the box. The old name stays as an other name, so rows that arrive with it still come to this payee.</small>
         </div>

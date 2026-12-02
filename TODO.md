@@ -145,3 +145,4 @@ Open items found during the build that were not fixed in the slice that found th
 - A payee rename the server refused is sent again when the name box is left (the mock-up does the same); a refused category rename in the window does too. Harmless, but a second identical request.
 - The budget page's Hide reports a refusal (an open account's payment category) as a toast, as the mock-up does, not under the row.
 - `src/web/src/ui/ContextMenu.tsx` imports `useCloseOnScroll` from `pages/account/floating.ts`; the floating helpers could move to `ui/`.
+- A category moved with Move to lands last in its new place in the web fixtures, but the server keeps its `sortOrder` (ties broken by name); the two differ until the server puts a moved category last.

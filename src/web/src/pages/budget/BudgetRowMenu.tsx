@@ -1,4 +1,4 @@
-import { useRef, useState, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react';
 import { api, errorText } from '../../api';
 import type { BudgetCategory, BudgetMonth } from '../../api/types';
 import { findCategory } from '../../budget/logic';
@@ -66,6 +66,14 @@ export function useBudgetRowMenu({ data, mayAllocate, mover, onSelect, onNeed, l
   const openWindow = useOpenWindow();
   const category = (id: string) => (data ? findCategory(data.groups, id) : undefined);
   const rowOf = (id: string) => document.querySelector<HTMLElement>(`[data-cat="${id}"]`);
+  // The row to give the focus back to once Rename's box has gone: a Board tile is a button again only then.
+  const [refocus, setRefocus] = useState<string | null>(null);
+  const renamingId = renaming?.id ?? null;
+  useEffect(() => {
+    if (!refocus || renamingId === refocus) return;
+    rowOf(refocus)?.focus();
+    setRefocus(null);
+  }, [refocus, renamingId]);
 
   function show(c: BudgetCategory, el: HTMLElement, x?: number, y?: number) {
     if (mover.open) mover.close(true);
@@ -115,12 +123,13 @@ export function useBudgetRowMenu({ data, mayAllocate, mover, onSelect, onNeed, l
   }
 
   // ---------- Rename ----------
-  async function save() {
+  /** Saves Rename's box; after Enter the focus goes back to the row, after leaving the box it stays where it went. */
+  async function save(refocusRow: boolean) {
     const r = renamingRef.current;
     const c = r && category(r.id);
     if (!r || !c || !data || saving.current) return;
     const name = r.draft.trim().split(/\s+/).filter(Boolean).join(' ');
-    if (!name || name === c.name) { renamingRef.current = null; setRenaming(null); rowOf(r.id)?.focus(); return; }
+    if (!name || name === c.name) { renamingRef.current = null; setRenaming(null); if (refocusRow) setRefocus(r.id); return; }
     saving.current = true;
     const budgetId = data.budgetId;
     try {
@@ -128,7 +137,7 @@ export function useBudgetRowMenu({ data, mayAllocate, mover, onSelect, onNeed, l
       if (renamingRef.current?.id === r.id) renamingRef.current = null;
       setRenaming((cur) => (cur?.id === r.id ? null : cur));
       toast(`Renamed to ${name}`);
-      rowOf(r.id)?.focus();
+      if (refocusRow) setRefocus(r.id);
     } catch (e) {
       const err = errorText(e);
       setRenaming((cur) => (cur?.id === r.id ? { ...cur, err } : cur));
@@ -142,7 +151,7 @@ export function useBudgetRowMenu({ data, mayAllocate, mover, onSelect, onNeed, l
     // Gone before the focus moves, so leaving the box does not save it.
     renamingRef.current = null;
     setRenaming(null);
-    if (r) rowOf(r.id)?.focus();
+    if (r) setRefocus(r.id);
   }
 
   const hooks: RowMenuHooks = {
@@ -163,7 +172,7 @@ export function useBudgetRowMenu({ data, mayAllocate, mover, onSelect, onNeed, l
       },
     }),
     name: (c) => (renaming?.id === c.id
-      ? <RenameBox key={c.id} c={c} r={renaming} onDraft={(draft) => setRenaming((cur) => (cur ? { ...cur, draft, err: '' } : cur))} onSave={() => void save()} onCancel={cancel} />
+      ? <RenameBox key={c.id} c={c} r={renaming} onDraft={(draft) => setRenaming((cur) => (cur ? { ...cur, draft, err: '' } : cur))} onSave={(byEnter) => void save(byEnter)} onCancel={cancel} />
       : c.name),
     renaming: (c) => renaming?.id === c.id,
   };

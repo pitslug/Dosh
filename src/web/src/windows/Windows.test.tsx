@@ -141,6 +141,22 @@ describe('a window', () => {
     expect(document.activeElement).toBe(done);
   });
 
+  it('with the focus outside it, leaves the browser’s own keys alone (F5, Ctrl+R), still keeping them from the page', async () => {
+    open(`/b/${FIXTURE_BUDGET_ID}/budget`);
+    await openWindow('Payees');
+    const seen = vi.fn();
+    window.addEventListener('keydown', seen);
+    try {
+      document.body.focus();
+      expect(fireEvent.keyDown(document.body, { key: 'F5' })).toBe(true);
+      expect(fireEvent.keyDown(document.body, { key: 'r', ctrlKey: true })).toBe(true);
+      expect(seen).not.toHaveBeenCalled();
+      expect(dialog('Payees')).toBeTruthy();
+    } finally {
+      window.removeEventListener('keydown', seen);
+    }
+  });
+
   it('with the focus somehow outside it, Escape still closes it and other keys reach nothing behind', async () => {
     open(`/b/${FIXTURE_BUDGET_ID}/budget`);
     await openWindow('Payees');

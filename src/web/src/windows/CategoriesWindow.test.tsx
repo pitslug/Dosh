@@ -173,10 +173,56 @@ describe('renaming in the Categories window', () => {
     const box = win().getByLabelText('New name for Hobbies');
     fireEvent.change(box, { target: { value: 'Crafts' } });
     fireEvent.keyDown(box, { key: 'Enter', repeat: true });
+    // A repeat on its own sends nothing.
+    expect(update).not.toHaveBeenCalled();
     fireEvent.keyDown(box, { key: 'Enter' });
     fireEvent.keyDown(box, { key: 'Enter', repeat: true });
     expect(await win().findByText('Crafts')).toBeTruthy();
     expect(update).toHaveBeenCalledTimes(1);
+  });
+
+  it('Escape in a group’s rename box puts the name back and sends nothing', async () => {
+    const update = vi.spyOn(trial(), 'updateCategoryGroup');
+    await categories(FIXTURE_SECOND_BUDGET_ID, 'Day to day');
+    fireEvent.click(win().getByRole('button', { name: 'Rename group Day to day' }));
+    const box = win().getByLabelText('New name for Day to day');
+    fireEvent.change(box, { target: { value: 'Everyday' } });
+    fireEvent.keyDown(box, { key: 'Escape' });
+    expect(win().getByRole('group', { name: 'Group Day to day' })).toBeTruthy();
+    fireEvent.keyDown(document.activeElement as Element, { key: 'Escape' });
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Categories' })).toBeNull());
+    expect(update).not.toHaveBeenCalled();
+  });
+
+  it('a window closed by Escape does not save a rename box left changed', async () => {
+    const update = vi.spyOn(trial(), 'updateCategory');
+    await categories(FIXTURE_SECOND_BUDGET_ID, 'Day to day');
+    fireEvent.click(win().getByRole('button', { name: 'Rename Hobbies' }));
+    fireEvent.change(win().getByLabelText('New name for Hobbies'), { target: { value: 'Crafts' } });
+    fireEvent.keyDown(screen.getByRole('dialog', { name: 'Categories' }), { key: 'Escape' });
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Categories' })).toBeNull());
+    await new Promise((r) => setTimeout(r, 100));
+    expect(update).not.toHaveBeenCalled();
+  });
+
+  it('closes the box as soon as the rename is saved, not after the categories are read again', async () => {
+    await categories(FIXTURE_SECOND_BUDGET_ID, 'Day to day');
+    const t = trial();
+    const original = t.listCategories.bind(t);
+    let release: () => void = () => undefined;
+    const held = new Promise<void>((r) => { release = r; });
+    const list = vi.spyOn(t, 'listCategories').mockImplementation(async () => { await held; return original(); });
+    try {
+      renameTo('Hobbies', 'Crafts');
+      await waitFor(() => expect(win().queryByLabelText('New name for Hobbies')).toBeNull());
+      expect(list).toHaveBeenCalled();
+      // An add box empties as soon as its category is saved, too, so typing in the gap is kept.
+      add(group('Day to day').getByLabelText('New category in Day to day'), 'Books');
+      await waitFor(() => expect((group('Day to day').getByLabelText('New category in Day to day') as HTMLInputElement).value).toBe(''));
+    } finally {
+      release();
+    }
+    expect(await win().findByText('Crafts')).toBeTruthy();
   });
 
   it('an unchanged name sends nothing', async () => {
@@ -418,6 +464,19 @@ describe('the server’s refusals and the rest', () => {
     add(win().getByLabelText('New group, such as Bills or Living'), 'Pets');
     await waitFor(() => expect(createGroup).toHaveBeenCalledWith({ name: 'Pets' }));
     expect(await win().findByRole('group', { name: 'Group Pets' })).toBeTruthy();
+  });
+
+  it('after switching budget, shows the other budget’s categories and none of the first’s', async () => {
+    await categories();
+    expect(win().getByText('Council rates')).toBeTruthy();
+    fireEvent.click(win().getByRole('button', { name: 'Done' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Household: budget menu' }));
+    fireEvent.click(screen.getByRole('link', { name: 'Trying things out' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Trying things out: budget menu' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Categories' }));
+    expect(await win().findByText('Food and drink')).toBeTruthy();
+    expect(win().queryByText('Council rates')).toBeNull();
+    expect(win().queryByRole('group', { name: 'Group Bills' })).toBeNull();
   });
 
   it('a category added in the window shows on the budget page behind it', async () => {

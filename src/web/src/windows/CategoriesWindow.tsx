@@ -5,6 +5,7 @@ import { reorderChanges } from '../budget/reorder';
 import { L } from '../labels';
 import { useCategories, useInvalidatePlan } from '../queries';
 import { useToast } from '../ui/Toast';
+import { useWindowClosing } from './BudgetWindows';
 import { MoveToBox } from './MoveToBox';
 import { moveRequest, type Destination } from './moveTo';
 
@@ -36,6 +37,7 @@ export function CategoriesWindow({ budgetId, at }: { budgetId: string; at: strin
   const renamingRef = useRef<Rename | null>(null);
   renamingRef.current = renaming;
   const saving = useRef(false);
+  const closing = useWindowClosing();
   const [confirm, setConfirm] = useState<string | null>(null);
   const [addingTo, setAddingTo] = useState<string | null>(null);
   const [adds, setAdds] = useState<Record<string, string>>({});
@@ -70,12 +72,17 @@ export function CategoriesWindow({ budgetId, at }: { budgetId: string; at: strin
     row?.focus();
   }, [loaded, at]);
 
-  /** Sends one change; true when it was saved. A refusal shows under `where`. Either way the budget's views refresh. */
-  async function run(work: () => Promise<unknown>, done: string, where: string): Promise<boolean> {
+  /**
+   * Sends one change; true when it was saved. `saved` runs as soon as the server answers yes (a box closes or empties
+   * then, so nothing typed while the views refresh is lost). A refusal shows under `where`. Either way the budget's
+   * views refresh.
+   */
+  async function run(work: () => Promise<unknown>, done: string, where: string, saved?: () => void): Promise<boolean> {
     setErr(null);
     setFound(null);
     try {
       await work();
+      saved?.();
       toast(done);
       return true;
     } catch (e) {
@@ -95,15 +102,21 @@ export function CategoriesWindow({ budgetId, at }: { budgetId: string; at: strin
     focusLater('#cw-rename', true);
   }
   /** Saves the open rename: nothing to send when the name is unchanged. Resolves to whether the box can close. */
-  async function saveRename(): Promise<boolean> {
+  async function saveRename(then?: () => void): Promise<boolean> {
     const r = renamingRef.current;
     if (!r || saving.current) return false;
     const name = tidy(r.draft);
-    if (!name || name === r.name) { setRenaming(null); setErr(null); return true; }
+    if (!name || name === r.name) { then?.(); setRenaming(null); setErr(null); return true; }
     saving.current = true;
-    const ok = await run(() => (r.group ? b.updateCategoryGroup(r.id, { name }) : b.updateCategory(r.id, { name })), `Renamed to ${name}`, r.id);
+    // The box closes as soon as the rename is saved, before the categories are read again.
+    const close = () => {
+      saving.current = false;
+      if (renamingRef.current?.id === r.id) renamingRef.current = null;
+      then?.();
+      setRenaming((cur) => (cur?.id === r.id ? null : cur));
+    };
+    const ok = await run(() => (r.group ? b.updateCategoryGroup(r.id, { name }) : b.updateCategory(r.id, { name })), `Renamed to ${name}`, r.id, close);
     saving.current = false;
-    if (ok) setRenaming((cur) => (cur?.id === r.id ? null : cur));
     return ok;
   }
   function renameKeys(e: KeyboardEvent<HTMLInputElement>) {
@@ -112,7 +125,7 @@ export function CategoriesWindow({ budgetId, at }: { budgetId: string; at: strin
     if (e.key === 'Enter') {
       e.preventDefault();
       if (e.repeat) return;
-      void saveRename().then((ok) => { if (ok) focusLater(sel('rename', r.id)); });
+      void saveRename(() => focusLater(sel('rename', r.id)));
     } else if (e.key === 'Escape') {
       e.preventDefault();
       setRenaming(null);
@@ -129,7 +142,8 @@ export function CategoriesWindow({ budgetId, at }: { budgetId: string; at: strin
           onChange={(e) => { const draft = e.target.value; setRenaming((cur) => (cur ? { ...cur, draft } : cur)); if (bad) setErr(null); }}
           onKeyDown={renameKeys}
           // Leaving the box saves it, as Enter does; a box already saved or put back has gone.
-          onBlur={() => { if (renamingRef.current?.id === r.id) void saveRename(); }} />
+          // A window closing by Escape saves nothing (`useWindowClosing`).
+          onBlur={() => { if (renamingRef.current?.id === r.id && !closing()) void saveRename(); }} />
       </span>
     );
   }
@@ -142,10 +156,8 @@ export function CategoriesWindow({ budgetId, at }: { budgetId: string; at: strin
     if (!name) return;
     // The focus stays in the box, saved or refused, as the mock-up has it.
     focusLater(`[data-cw-add="${key}"]`);
-    if (await run(() => create(name), done(name), key)) {
-      setAdds((a) => ({ ...a, [key]: '' }));
-      after?.();
-    }
+    // The box empties as soon as the server says yes, before the categories are read again.
+    await run(() => create(name), done(name), key, () => { setAdds((a) => ({ ...a, [key]: '' })); after?.(); });
   }
   function addLine(key: string, label: string, create: (name: string) => Promise<unknown>, done: (name: string) => string, opts: { cancel?: () => void; autoFocus?: boolean; after?: () => void } = {}) {
     const bad = err?.at === key;

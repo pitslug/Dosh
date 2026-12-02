@@ -404,10 +404,131 @@ describe('Payees', () => {
     await pick('Evergas');
     fireEvent.change(panel().getByLabelText('Name'), { target: { value: 'Evergas Bottled' } });
     fireEvent.keyDown(panel().getByLabelText('Name'), { key: 'Enter', repeat: true });
+    // A repeat on its own sends nothing.
+    expect(update).not.toHaveBeenCalled();
     fireEvent.keyDown(panel().getByLabelText('Name'), { key: 'Enter' });
     fireEvent.keyDown(panel().getByLabelText('Name'), { key: 'Enter', repeat: true });
     await panel().findByRole('heading', { name: 'Evergas Bottled' });
     expect(update).toHaveBeenCalledTimes(1);
+  });
+
+  it('Escape in a changed name box puts the name back; the next Escape closes the window, sending nothing', async () => {
+    const update = vi.spyOn(home(), 'updatePayee');
+    open();
+    await loaded();
+    await pick('Evergas');
+    const field = panel().getByLabelText('Name') as HTMLInputElement;
+    field.focus();
+    fireEvent.change(field, { target: { value: 'Evergas Rural' } });
+    fireEvent.keyDown(field, { key: 'Escape' });
+    expect(field.value).toBe('Evergas');
+    fireEvent.keyDown(field, { key: 'Escape' });
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Payees' })).toBeNull());
+    expect(update).not.toHaveBeenCalled();
+  });
+
+  /** Holds the fixture's answer to a rename until `release`; `refuse` makes the held answer a refusal. */
+  function holdRename(refuse?: string) {
+    const h = home();
+    const original = h.updatePayee.bind(h);
+    let release: () => void = () => undefined;
+    const held = new Promise<void>((r) => { release = r; });
+    const update = vi.spyOn(h, 'updatePayee').mockImplementation(async (id, body) => {
+      if (body.name === undefined) return original(id, body);
+      await held;
+      if (refuse) throw new ApiError(409, refuse);
+      return original(id, body);
+    });
+    return { update, release: () => release() };
+  }
+  /** Types a name and leaves the box, as a mousedown elsewhere does. */
+  function typeAndLeave(to: string) {
+    const field = panel().getByLabelText('Name');
+    fireEvent.change(field, { target: { value: to } });
+    fireEvent.blur(field);
+  }
+
+  it('a suggested category chosen while a left name box is saving is sent after it, not dropped', async () => {
+    const { update, release } = holdRename();
+    const p = await payee('Evergas');
+    const fuel = (await home().listCategories()).flatMap((g) => g.categories).find((c) => c.name === 'Fuel');
+    open();
+    await loaded();
+    await pick('Evergas');
+    typeAndLeave('Evergas Rural');
+    const select = panel().getByLabelText('Suggested category') as HTMLSelectElement;
+    expect(select.disabled).toBe(false);
+    fireEvent.change(select, { target: { value: fuel?.id } });
+    release();
+    await waitFor(() => expect(update).toHaveBeenCalledWith(p.id, { lastCategoryId: fuel?.id }));
+    expect(update.mock.calls.map((c) => Object.keys(c[1]))).toEqual([['name'], ['lastCategoryId']]);
+  });
+
+  it('Yes, merge pressed while a left name box is saving is not disabled, and the merge follows the rename', async () => {
+    const { release } = holdRename();
+    const merge = vi.spyOn(home(), 'mergePayee');
+    const into = await payee('Harvest Lane Grocer');
+    open();
+    await loaded();
+    await pick('Corner Fruit Shop');
+    fireEvent.change(panel().getByLabelText('Merge into'), { target: { value: into.id } });
+    fireEvent.click(panel().getByRole('button', { name: 'Merge' }));
+    typeAndLeave('Corner Fruit');
+    const yes = panel().getByRole('button', { name: 'Yes, merge' }) as HTMLButtonElement;
+    expect(yes.disabled).toBe(false);
+    fireEvent.click(yes);
+    expect(merge).not.toHaveBeenCalled();
+    release();
+    await waitFor(() => expect(merge).toHaveBeenCalledTimes(1));
+    await panel().findByRole('heading', { name: 'Harvest Lane Grocer' });
+  });
+
+  it('when the left name box’s rename is refused, the action that waited on it is not sent and the refusal shows', async () => {
+    const { update, release } = holdRename('Another payee already answers to HARVEST LANE GROCER 0417. Merge this payee into it instead.');
+    open();
+    await loaded();
+    await pick('Evergas');
+    typeAndLeave('HARVEST LANE GROCER 0417');
+    fireEvent.change(panel().getByLabelText('Suggested category'), { target: { value: '' } });
+    release();
+    expect(await problem()).toBe('Another payee already answers to HARVEST LANE GROCER 0417. Merge this payee into it instead.');
+    await new Promise((r) => setTimeout(r, 100));
+    expect(update).toHaveBeenCalledTimes(1);
+  });
+
+  it('a refused rename of a payee left for another keeps that payee chosen and shows the refusal, with what was typed', async () => {
+    const { release } = holdRename('Another payee already answers to HARVEST LANE GROCER 0417. Merge this payee into it instead.');
+    open();
+    await loaded();
+    await pick('Evergas');
+    typeAndLeave('HARVEST LANE GROCER 0417');
+    fireEvent.click(table().getByRole('button', { name: 'Corner Fruit Shop' }));
+    await panel().findByRole('heading', { name: 'Corner Fruit Shop' });
+    release();
+    await panel().findByRole('heading', { name: 'Evergas' });
+    expect(await problem()).toBe('Another payee already answers to HARVEST LANE GROCER 0417. Merge this payee into it instead.');
+    expect((panel().getByLabelText('Name') as HTMLInputElement).value).toBe('HARVEST LANE GROCER 0417');
+    expect(rowOf('Evergas').getAttribute('aria-current')).toBe('true');
+  });
+
+  it('puts the focus somewhere in the window after a delete or a merge removes the button that had it', async () => {
+    const into = await payee('Harvest Lane Grocer');
+    open();
+    await loaded();
+    await pick('Driftwood Picture Framers');
+    fireEvent.click(panel().getByRole('button', { name: 'Delete payee' }));
+    const yes = panel().getByRole('button', { name: 'Yes, delete' });
+    yes.focus();
+    fireEvent.click(yes);
+    await waitFor(() => expect(document.activeElement?.id).toBe('py-filter'));
+    await pick('Corner Fruit Shop');
+    fireEvent.change(panel().getByLabelText('Merge into'), { target: { value: into.id } });
+    fireEvent.click(panel().getByRole('button', { name: 'Merge' }));
+    const merge = panel().getByRole('button', { name: 'Yes, merge' });
+    merge.focus();
+    fireEvent.click(merge);
+    await panel().findByRole('heading', { name: 'Harvest Lane Grocer' });
+    await waitFor(() => expect(document.activeElement?.id).toBe('py-title'));
   });
 
   it('shows nothing of one budget’s payees after switching to another', async () => {
