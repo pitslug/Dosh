@@ -16,7 +16,8 @@ export function Dialog({ label, onClose, children, wide }: { label: string; onCl
   function onKeyDown(e: KeyboardEvent<HTMLDivElement>) {
     // Keys inside the window never reach the page's own shortcuts.
     e.stopPropagation();
-    if (e.key === 'Escape') { e.preventDefault(); onClose(); return; }
+    // A control inside that handled Escape itself (closing a calendar or a list) keeps the window open.
+    if (e.key === 'Escape') { if (e.defaultPrevented) return; e.preventDefault(); onClose(); return; }
     if (e.key !== 'Tab' || !ref.current) return;
     const focusable = [...ref.current.querySelectorAll<HTMLElement>('input, select, button, [tabindex="0"]')].filter((el) => !el.hasAttribute('disabled'));
     const first = focusable[0], last = focusable[focusable.length - 1];

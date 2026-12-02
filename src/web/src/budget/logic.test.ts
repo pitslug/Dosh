@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  aboutDollars, canAllocate, emptyReason, fundingChoices, fundMessage, isLoansOwnSchedule, leaves, loanNeedWarnings, nextPay, scheduleText, shareOfPay, splitRepayment, uncategorisedSpend, underfundedSummary, visibleGroups,
+  aboutDollars, canAllocate, emptyReason, fundingChoices, fundMessage, leaves, loanNeedWarnings, nextPay, scheduleText, shareOfPay, splitRepayment, uncategorisedSpend, underfundedSummary, visibleGroups,
 } from './logic';
 import type { BudgetCategory, BudgetGroup, Figures, ScheduledItem } from '../api/types';
 
@@ -135,7 +135,7 @@ describe('text helpers', () => {
 });
 
 describe('loanNeedWarnings', () => {
-  const bill = { kind: 'bill' as const, amountCents: 320000, active: true, priority: 'critical' as const };
+  const bill = { kind: 'byDate' as const, amountCents: 320000, active: true, priority: 'critical' as const };
   it('says nothing when the bill covers the repayment at Critical', () => {
     expect(loanNeedWarnings(bill, 320000)).toEqual([]);
     expect(loanNeedWarnings({ ...bill, amountCents: 400000 }, 320000)).toEqual([]);
@@ -153,20 +153,6 @@ describe('loanNeedWarnings', () => {
     expect(loanNeedWarnings({ ...bill, kind: 'monthly' }, 320000)).toHaveLength(1);
     expect(loanNeedWarnings({ ...bill, kind: 'fortnightly' }, 320000))
       .toEqual(["A weekly, fortnightly or monthly amount replaces the loan's repayment of $3,200.00, so its due dates are no longer tracked."]);
-  });
-});
-
-describe('isLoansOwnSchedule', () => {
-  const blank = { anchor: null, everyN: null, dayOfMonth: null, secondDayOfMonth: null, nth: null, weekday: null, offsetDays: null, weekendRule: null };
-  it('matches the plain schedule of each frequency', () => {
-    expect(isLoansOwnSchedule({ ...blank, pattern: 'monthlyOnDay', everyN: 1, dayOfMonth: 20 }, 'monthly')).toBe(true);
-    expect(isLoansOwnSchedule({ ...blank, pattern: 'everyNWeeks', everyN: 2 }, 'fortnightly')).toBe(true);
-    expect(isLoansOwnSchedule({ ...blank, pattern: 'everyNWeeks', everyN: 1 }, 'weekly')).toBe(true);
-  });
-  it('does not match another rhythm', () => {
-    expect(isLoansOwnSchedule({ ...blank, pattern: 'everyNWeeks', everyN: 1 }, 'monthly')).toBe(false);
-    expect(isLoansOwnSchedule({ ...blank, pattern: 'monthlyOnDay', everyN: 3, dayOfMonth: 1 }, 'monthly')).toBe(false);
-    expect(isLoansOwnSchedule({ ...blank, pattern: 'everyNWeeks', everyN: 2 }, 'weekly')).toBe(false);
   });
 });
 

@@ -30,6 +30,11 @@ export function dayText(d: Date | IsoDate): string {
   const x = asDate(d);
   return `${WEEKDAY_SHORT[x.getDay()]}, ${x.getDate()} ${MONTH_SHORT[x.getMonth()]}`;
 }
+/** "Mon 3 May 2027": a date with its weekday and year, as the need window lists its next dates. */
+export function dayYearText(d: Date | IsoDate): string {
+  const x = asDate(d);
+  return `${WEEKDAY_SHORT[x.getDay()]} ${x.getDate()} ${MONTH_SHORT[x.getMonth()]} ${x.getFullYear()}`;
+}
 /** "17 Dec" */
 export function shortDate(d: Date | IsoDate): string {
   const x = asDate(d);

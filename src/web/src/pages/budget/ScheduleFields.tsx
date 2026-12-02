@@ -35,14 +35,11 @@ function useSchedulePreview(budgetId: Id, form: ScheduleForm): Preview {
 }
 
 /**
- * "How often" for a need by a date or a pay: the patterns of SPEC 2.1 in plain words, with a live preview of the next
- * dates. A pay is offered every pattern. A need by a date is not offered every N weeks (owner, 2 December 2026: weekly and
- * fortnightly rhythms are the amount kinds), unless it is stored that way: offerWeeks says which, and patternNote is
- * the line under the chooser.
+ * "How often" for a pay: every pattern of SPEC 2.1 in plain words, with a live preview of the next dates. (A need by a
+ * date has its own Repeats in the need window.)
  */
-export function ScheduleFields({ budgetId, idPrefix, form, onChange, startLabel = 'First date that counts', nextDue, offerWeeks = true, patternNote }: {
+export function ScheduleFields({ budgetId, idPrefix, form, onChange, startLabel = 'First date that counts', nextDue }: {
   budgetId: Id; idPrefix: string; form: ScheduleForm; onChange: (f: ScheduleForm) => void; startLabel?: string; nextDue?: IsoDate | null;
-  offerWeeks?: boolean; patternNote?: string;
 }) {
   const set = <K extends keyof ScheduleForm>(k: K, v: ScheduleForm[K]) => onChange({ ...form, [k]: v });
   const id = (s: string) => `${idPrefix}-${s}`;
@@ -61,11 +58,10 @@ export function ScheduleFields({ budgetId, idPrefix, form, onChange, startLabel 
         </Field>
         <Field id={id('pattern')} label="How often">
           <select id={id('pattern')} value={form.choice} onChange={(e) => set('choice', e.target.value as PatternChoice)}>
-            {PATTERN_CHOICES.filter(([v]) => offerWeeks || v !== 'weeks').map(([v, text]) => <option key={v} value={v}>{text}</option>)}
+            {PATTERN_CHOICES.map(([v, text]) => <option key={v} value={v}>{text}</option>)}
           </select>
         </Field>
       </div>
-      {patternNote && <p className="note">{patternNote}</p>}
       {form.choice === 'weeks' && (
         <div className="two">
           <Field id={id('weeks')} label="Every how many weeks">

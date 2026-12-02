@@ -10,6 +10,7 @@ import type {
   Settings, SetupRequest, Transaction, UpdateAccountRequest, UpdateCategoryRequest, UpdateTransactionRequest,
   UpdateUserRequest, UserSummary, Valuation, ValuationRequest,
   FundPeriodRequest, FundPeriodResult,
+  CategoryNeed, NeedPreview,
   FreshSignIn, ImportApplyRequest, ImportPlanChoice, ImportPreviewRequest, ImportReport, ProblemDetails, AcceptInviteRequest, CreateInviteRequest, Invite, InviteLookup, InviteOidcStartRequest, InviteWithToken, UpdateMeRequest,
 } from './types';
 
@@ -91,7 +92,11 @@ export interface BudgetApi {
   createCategory(body: CreateCategoryRequest): Promise<CategorySummary>;
   updateCategory(id: Id, body: UpdateCategoryRequest): Promise<CategorySummary>;
   deleteCategory(id: Id): Promise<void>;
-  setNeed(categoryId: Id, body: NeedRequest): Promise<void>;
+  /** A category's need, read and written as one (SPEC 4.9). The PUT answers with the need as stored. */
+  getNeed(categoryId: Id): Promise<CategoryNeed>;
+  setNeed(categoryId: Id, body: NeedRequest): Promise<CategoryNeed>;
+  /** Runs the PUT's own code without saving: the dates and schedule it would store. */
+  previewNeed(categoryId: Id, body: NeedRequest): Promise<NeedPreview>;
   categoryTransactions(categoryId: Id, limit?: number): Promise<CategoryTransaction[]>;
   listScheduledItems(): Promise<ScheduledItem[]>;
   createScheduledItem(body: ScheduledItemRequest): Promise<ScheduledItem>;
