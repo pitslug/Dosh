@@ -17,7 +17,7 @@ internal static partial class BudgetKit
     /// <summary>As the API writes JSON: camelCase names and enums as camelCase strings.</summary>
     public static readonly System.Text.Json.JsonSerializerOptions Json = new(System.Text.Json.JsonSerializerDefaults.Web)
     {
-        Converters = { new System.Text.Json.Serialization.JsonStringEnumConverter(System.Text.Json.JsonNamingPolicy.CamelCase) },
+        Converters = { new Budgeting.Api.Infrastructure.EnumWordsConverter() },
     };
 
     public static async Task<List<BudgetsFeature.BudgetView>> BudgetsAsync(HttpClient client) =>

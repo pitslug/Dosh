@@ -4,7 +4,6 @@ using Budgeting.Engine;
 using Budgeting.Engine.BudgetMaths;
 using Budgeting.Engine.Needs;
 using Budgeting.Engine.Scheduling;
-using EngineNeed = Budgeting.Engine.Needs.Need;
 using Category = Budgeting.Api.Categories.Category;
 using CategoryKind = Budgeting.Api.Categories.CategoryKind;
 
@@ -19,7 +18,7 @@ public static class BudgetMonthShaper
         var month = c.Month;
         // The Now figure at the week, fortnight or year scale is for the period holding today when today is in the
         // month being viewed, otherwise the period holding the month's first day.
-        var reference = month.Contains(s.Today) ? s.Today : month.First;
+        var reference = c.Reference;
 
         var leafFigures = c.Leaves.ToDictionary(id => id, id => LeafFigures(c, id, scale, reference));
         var parentOf = s.Categories.ToDictionary(cat => cat.Id, cat => cat.ParentId ?? cat.GroupId);
@@ -46,7 +45,7 @@ public static class BudgetMonthShaper
                 return new BudgetCategoryView(cat.Id, cat.Name, cat.Kind, cat.IsHidden, cat.Priority, null, null, Combined(cat.Id, leafIds), null, items);
             }
             var (need, bill) = NeedDetails(c, cat.Id);
-            return new BudgetCategoryView(cat.Id, cat.Name, cat.Kind, cat.IsHidden, cat.Priority, need, bill, leafFigures[cat.Id], Funding(c, cat.Id, leafFigures[cat.Id]), []);
+            return new BudgetCategoryView(cat.Id, cat.Name, cat.Kind, cat.IsHidden, cat.Priority, need, bill, leafFigures[cat.Id], Funding(c, cat.Id, leafFigures[cat.Id], scale), []);
         }
 
         var groups = BudgetOrder.Groups(s).Select(g =>
@@ -81,7 +80,40 @@ public static class BudgetMonthShaper
             WeeksToPay(pays, s.Today, s.Weekday),
             pays,
             ComingUp(c),
-            groups);
+            groups)
+        {
+            Buffer = Buffer(c),
+        };
+    }
+
+    /// <summary>The monthly buffer for the viewed month (docs/SPEC.md 4.9), every figure from the engine.</summary>
+    private static BufferView? Buffer(BudgetComputation c)
+    {
+        var s = c.Snapshot;
+        if (s.Buffer is not { } state) return null;
+        if (!state.InEffect || c.Needs.GetValueOrDefault(state.Category.Id) is not BufferNeed need)
+            return new BufferView(state.Category.Id, false, state.NotInEffect, null, [], null, null, null, [], null, null);
+
+        var id = state.Category.Id;
+        var row = c.Row(id);
+        var parts = s.BufferCounted
+            .Select(x => (x.CategoryId, Part: MonthlyBuffer.PartFor(x.Need, c.Month, c.Weekday)!.Value))
+            .Select(x => new BufferPartView(x.CategoryId, x.Part.Plan.Cents, x.Part.Base.Cents, x.Part.Difference.Cents))
+            .ToList();
+        // Capped by the lowest Available from the viewed month on, so a release never overdraws a later month.
+        var lowest = c.LowestAvailableFromMonth(id);
+        var release = need.Release(c.Month, c.Weekday, row.Allocated, lowest);
+        var outlook = need.Outlook(c.Month, c.Weekday, row.Allocated, row.Available, lowestAvailable: lowest);
+        return new BufferView(
+            id, true, null,
+            need.BufferFor(c.Month, c.Weekday).Cents,
+            parts,
+            release.Release.Cents,
+            release.SetTo.Cents,
+            row.Available.Cents,
+            outlook.Months.Select(m => new BufferOutlookView(m.Month.ToString(), m.Change.Cents, m.HoldsAfter.Cents, m.IsLong)).ToList(),
+            outlook.Lowest.Cents,
+            outlook.LowestMonth.ToString());
     }
 
     /// <summary>
@@ -108,8 +140,9 @@ public static class BudgetMonthShaper
                 list.AddRange(dates.Select(d => new ComingUpView(item.Kind, item.Id, null, item.Name, d, item.AmountCents, null)));
                 continue;
             }
-            // A need by a date is its category's need, so the strip names the category.
+            // A need by a date is its category's need, so the strip names the category; only the kept one is listed.
             var categoryId = item.CategoryId!.Value;
+            if (s.BillByCategory.GetValueOrDefault(categoryId)?.Id != item.Id) continue;
             var name = categoryNames.TryGetValue(categoryId, out var categoryName) ? categoryName : item.Name;
             var need = s.BillByCategory.GetValueOrDefault(categoryId)?.Id == item.Id ? c.Needs.GetValueOrDefault(categoryId) as BillNeed : null;
             var due = Money.Zero;
@@ -139,13 +172,14 @@ public static class BudgetMonthShaper
             needed = (scale switch
             {
                 Scale.Month => month,
-                // What is still to allocate this month, spread over the weeks left (SPEC 2.3).
-                Scale.Week or Scale.Fortnight => ScaleMaths.StillToAssignInPeriod(month, row.Allocated, c.Month, reference, period, c.Weekday),
+                // What "Fund this week / fortnight" adds, so the column reads zero once it is pressed (SPEC 2.3).
+                Scale.Week or Scale.Fortnight => c.PeriodParts(id, scale).Aggregate(Money.Zero, (sum, p) => sum + p.Add),
                 // The year is what still falls due, from today.
                 _ => need.DueInPeriod(period, c.Weekday),
             }).Cents;
             plan = need.PlanFigure(scale).Cents;
-            underfunded = EngineNeed.Underfunded(month, row.Allocated).Cents;
+            // Against the need's allocation target, so a released buffer is never underfunded (docs/SPEC.md 2.2).
+            underfunded = need.Underfunded(c.Month, c.Weekday, c.History(id), row.Allocated).Cents;
         }
         var status = row.Available.IsNegative ? BudgetStatus.Overspent
             : underfunded > 0 ? BudgetStatus.Short
@@ -157,8 +191,10 @@ public static class BudgetMonthShaper
     }
 
     /// <summary>The allocation each quick funding option would set, from this month's figures and the months before it.</summary>
-    private static FundingView Funding(BudgetComputation c, Guid id, FiguresView f)
+    private static FundingView Funding(BudgetComputation c, Guid id, FiguresView f, Scale scale)
     {
+        var period = c.PeriodParts(id, scale).Select(p => new PeriodPartView(p.Month.ToString(), p.Add.Cents)).ToList();
+        var plan = c.PeriodParts(id, scale, FundTarget.Plan).Select(p => new PeriodPartView(p.Month.ToString(), p.Add.Cents)).ToList();
         var earlier = c.EarlierMonths.Select(rows => rows.GetValueOrDefault(id) ?? CategoryMonth.Empty(id)).ToList();
         static Money Spent(CategoryMonth row) => (-row.Activity).ClampToZero();
         long? Average(Func<CategoryMonth, Money> figure) => earlier.Count == 0
@@ -174,7 +210,13 @@ public static class BudgetMonthShaper
             earlier.Count,
             // Fund shortfall: the larger of what the need still asks and the overspend, so both are met. On a card
             // overspend Available is negative too (SPEC 2.4); covering it moves the whole card spend to the payment category.
-            f.AllocatedCents + Math.Max(f.UnderfundedCents, Math.Max(0, -f.AvailableCents)));
+            f.AllocatedCents + Math.Max(f.UnderfundedCents, Math.Max(0, -f.AvailableCents)),
+            // Fund this week, fortnight or month: what it adds, possibly to two months (SPEC 2.3).
+            period.Sum(p => p.AddCents),
+            period,
+            // Fund to Plan, following the view the same way.
+            plan.Sum(p => p.AddCents),
+            plan);
     }
 
     private static (NeedView? Need, BillView? Bill) NeedDetails(BudgetComputation c, Guid categoryId)
@@ -182,6 +224,9 @@ public static class BudgetMonthShaper
         var s = c.Snapshot;
         var row = s.NeedRows.FirstOrDefault(n => n.CategoryId == categoryId);
         if (row is not null) return (NeedView.From(row), null);
+        // The monthly buffer's need is synthesised, never stored: kind buffer, the month's Needed, no mode.
+        if (c.Needs.GetValueOrDefault(categoryId) is BufferNeed buffer)
+            return (new NeedView(NeedKind.Buffer, buffer.NeededForMonth(c.Month, c.Weekday, c.History(categoryId)).Cents, null, null), null);
         if (!s.BillByCategory.TryGetValue(categoryId, out var item) || c.Needs.GetValueOrDefault(categoryId) is not BillNeed need)
             return (null, null);
 
@@ -217,6 +262,10 @@ public static class BudgetOrder
         Ordered(s.Categories.Where(c => c.GroupId == groupId && c.ParentId is null));
 
     public static IEnumerable<Category> Items(BudgetSnapshot s, Guid parentId) => Ordered(s.Children[parentId]);
+
+    /// <summary>Every category and line item in display order, each category followed by its line items.</summary>
+    public static IEnumerable<Category> All(BudgetSnapshot s) =>
+        Groups(s).SelectMany(g => TopLevel(s, g.Id)).SelectMany(top => Items(s, top.Id).Prepend(top));
 
     /// <summary>Leaf categories in display order, each with whether it is hidden itself or under a hidden category.</summary>
     public static IEnumerable<(Category Leaf, bool Hidden)> Leaves(BudgetSnapshot s) =>

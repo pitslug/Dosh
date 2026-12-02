@@ -5,9 +5,11 @@
 import { ApiError, BUDGET_NOT_FOUND, type Api, type BudgetApi } from '../api';
 import type {
   Account, AuthConfig, Budget, FreshSignIn, SignInSettings, SignInSettingsUpdate, BudgetBill, BudgetCategory, BudgetGroup, BudgetMonth, CategoryGroup, CategoryItem, CategorySummary, Figures, Funding, Mode,
-  ComingUpEntry, Need, Payee, PayeeDetail, PayeeOtherName, UsedCategory, Priority, ProblemDetails, Runway, Scale, Schedule, ScheduledItem, Transaction, UndoResult, UserSummary, Valuation, Invite, Me,
+  BudgetBuffer, BufferNotInEffect, ComingUpEntry, Need, Payee, PayeeDetail, PayeeOtherName, UsedCategory, Priority, ProblemDetails, Runway, Scale, Schedule, ScheduledItem, Transaction, UndoResult, UpdateTransactionRequest, UserSummary, Valuation, Invite, Me, Weekday,
+  AllAccountsList, AllAccountsQuery, BulkFilter, BulkResult,
 } from '../types';
 import { fixtureYnabImport } from './ynabImport';
+import { needEndpoints } from './needs';
 import { orderRegister } from '../../register/logic';
 import { addDays, countWeekday, parseIso, shortDate, startOfWeek, toIso } from '../../dates';
 import { formatMoney } from '../../money';
@@ -23,7 +25,28 @@ function roundDiv(a: number, b: number): number {
   return a < 0 ? -v : v;
 }
 
-const DIVISOR: Record<Scale, number> = { week: 52, fortnight: 26, month: 12, year: 1 };
+/** Like the server (SPEC 2.2): half the amount for each nominated weekday in the month, a half cent rounded up. */
+function fortnightMonthFigure(perFortnight: number, weeks: number): number {
+  return Math.ceil((perFortnight * weeks) / 2);
+}
+
+/**
+ * What falls due for a fortnightly need from start to end (both included): each touched month's figure split into one
+ * share per nominated weekday (odd cents to the earliest), summing the shares whose weekday is in the period.
+ */
+function fortnightDueIn(perFortnight: number, start: Date, end: Date, weekday: Weekday): number {
+  let total = 0;
+  for (let m = new Date(start.getFullYear(), start.getMonth(), 1); m <= end; m = new Date(m.getFullYear(), m.getMonth() + 1, 1)) {
+    const after = new Date(m.getFullYear(), m.getMonth() + 1, 1);
+    const days: Date[] = [];
+    for (let d = m; d < after; d = addDays(d, 1)) if (countWeekday(d, addDays(d, 1), weekday) === 1) days.push(d);
+    const figure = fortnightMonthFigure(perFortnight, days.length);
+    const each = Math.floor(figure / days.length), extra = figure % days.length;
+    days.forEach((d, k) => { if (d >= start && d <= end) total += each + (k < extra ? 1 : 0); });
+  }
+  return total;
+}
+
 const clone = <T>(v: T): T => structuredClone(v);
 const wait = <T>(v: T): Promise<T> => new Promise((resolve) => setTimeout(() => resolve(clone(v)), 60));
 const fail = (status: number, detail: string, freshSignIn: FreshSignIn | null = null, code: string | null = null, problem: ProblemDetails | null = null): Promise<never> =>
@@ -33,6 +56,13 @@ const fail = (status: number, detail: string, freshSignIn: FreshSignIn | null = 
 /** The server's bound on a move and on an allocation either way (SPEC 4.6), and its words. */
 const MAX_CENTS = 1_000_000_000_000;
 const BEYOND_LARGEST = 'amountCents is beyond the largest amount the app can hold.';
+/** The monthly buffer's refusal codes (SPEC 4.9). */
+const BUFFER_NOT_ALLOWED = 'buffer_not_allowed';
+const BUFFER_TAKES_NO_NEED = 'buffer_takes_no_need';
+const BUFFER_TAKES_NO_ITEMS = 'buffer_takes_no_items';
+const BUFFER_STAYS_SHOWN = 'buffer_stays_shown';
+const HAS_HISTORY = 'category_has_history';
+const NO_HISTORY = 'category_has_no_history';
 export type SignInCase = 'both' | 'password' | 'sso' | 'setup';
 export const SIGN_IN_CASES: [SignInCase, string][] = [
   ['both', 'Password and single sign-on'], ['password', 'Password only'], ['sso', 'Single sign-on only'], ['setup', 'First run'],
@@ -417,6 +447,104 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
     };
     const withRunning = (t: SeedTransaction): Transaction =>
       orderRegister(topLevel(t.accountId).map(txView)).find((x) => x.id === t.id) ?? { ...txView(t), runningBalanceCents: 0 };
+    /**
+     * Whether a PATCH to a reconciled row changes only what ReconciledLock leaves open: its category or income, and its
+     * existing split lines' categories (same lines, amounts and notes, in order). A locked field sent with the value it
+     * already has is no change.
+     */
+    const onlyBudgetEffect = (t: SeedTransaction, body: UpdateTransactionRequest): boolean => {
+      if ('state' in body || 'cleared' in body) return false;
+      const b = body as Record<string, unknown>;
+      const same = (k: string, now: unknown) => !(k in b) || (b[k] ?? null) === (now ?? null);
+      if (!same('date', t.date) || !same('amountCents', t.amountCents) || !same('memo', t.memo) || !same('payeeName', t.payeeName)
+        || !same('transferAccountId', t.transferAccountId)) return false;
+      const lines = (body as { splits?: { amountCents: number; memo?: string }[] }).splits;
+      return lines === undefined || (lines.length === t.splits.length && lines.every((l, i) => l.amountCents === t.splits[i]?.amountCents && (l.memo ?? '') === t.splits[i]?.memo));
+    };
+    /** A date in a list query, as the server's ParseDate reads it: yyyy-MM-dd within DateBounds, otherwise 400 bad_query. */
+    const queryDate = (v: string | undefined, name: string): string | null => {
+      if (!v) return null;
+      const bad = (detail: string) => new ApiError(400, detail, null, 'bad_query');
+      const d = /^\d{4}-\d{2}-\d{2}$/.test(v) ? parseIso(v) : null;
+      if (!d || toIso(d) !== v) throw bad(`${name} must be a date written yyyy-MM-dd.`);
+      if (v < '1900-01-01' || v > '2999-12-31') throw bad(`${name} must be between 1900-01-01 and 2999-12-31.`);
+      return v;
+    };
+    /** The All accounts read (SPEC 4.4), as the server's TransactionQueries.AllAccountsAsync: its filters, refusals, order and totals. */
+    const allAccountsRead = (q: AllAccountsQuery) => {
+      const bad = (detail: string) => new ApiError(400, detail, null, 'bad_query');
+      const missing = (what: string, id: string) => new ApiError(404, `There is no ${what} with id ${id}.`, null, 'filter_not_found');
+      const idShape = /^[A-Za-z0-9-]+$/;
+      const idOf = (v: string | undefined, name: string) => { if (!v) return null; if (!idShape.test(v)) throw bad(`${name} must be an id.`); return v; };
+      const whole = (v: number | undefined, name: string, fallback: number, min: number, max: number) => {
+        if (v === undefined) return fallback;
+        if (!Number.isInteger(v) || v < min || v > max) throw bad(`${name} must be a whole number from ${min} to ${max}.`);
+        return v;
+      };
+      const cat = q.category ?? '';
+      const noCategory = cat === 'none', income = cat === 'income';
+      const categoryId = !cat || noCategory || income ? null : idShape.test(cat) ? cat : null;
+      if (cat && !noCategory && !income && !categoryId) throw bad('category must be a category id, none or income.');
+      if (q.transfers !== undefined && q.transfers !== 'hide' && q.transfers !== 'show') throw bad('transfers must be show or hide.');
+      const from = queryDate(q.from, 'from'), to = queryDate(q.to, 'to');
+      if (from && to && from > to) throw bad('from must be on or before to.');
+      const search = q.search?.trim() ? q.search.trim() : null;
+      if (search && search.length > 200) throw bad('search must be at most 200 characters.');
+      const payeeId = idOf(q.payeeId, 'payeeId'), accountId = idOf(q.accountId, 'accountId');
+      const offset = whole(q.offset, 'offset', 0, 0, 2147483647 - 5000), limit = whole(q.limit, 'limit', 100, 1, 5000);
+      if (categoryId && !findCat(categoryId)) throw missing('category', categoryId);
+      if (payeeId && !payees.some((p) => p.id === payeeId)) throw missing('payee', payeeId);
+      if (accountId && !accounts.some((a) => a.id === accountId)) throw missing('account', accountId);
+
+      const fullName = (id: string | null | undefined): string | null => {
+        const f = id ? findCat(id) : undefined;
+        if (!f || !id) return null;
+        return leafById(id)?.kind !== 'normal' ? f.c.name : [f.g.name, f.parent?.name, f.c.name].filter(Boolean).join(': ');
+      };
+      const nameOfAccount = (id: string | null) => accounts.find((a) => a.id === id)?.name ?? '';
+      const onCash = (t: SeedTransaction) => groupOf(t.accountId) === 'cash';
+      const inCategory = (t: SeedTransaction, id: string) =>
+        t.categoryId === id || t.splits.some((l) => l.categoryId === id) || (onCash(t) && transferCategory(t)?.categoryId === id);
+      const isIncomeRow = (t: SeedTransaction) => (t.transferAccountId ? onCash(t) && !!transferCategory(t)?.isIncome : t.isIncome);
+      const searchText = (t: SeedTransaction) => [t.payeeName, t.transferAccountId ? nameOfAccount(t.transferAccountId) : null, nameOfAccount(t.accountId), t.memo,
+        fullName(t.categoryId), fullName(transferCategory(t)?.categoryId), ...t.splits.map((l) => fullName(l.categoryId))].filter((x): x is string => !!x);
+      const order = new Map(txns.map((t, i) => [t, i]));
+      const open = txns.filter((t) => accounts.some((a) => a.id === t.accountId && !a.isClosed))
+        .sort((a, b) => b.date.localeCompare(a.date) || (order.get(b) ?? 0) - (order.get(a) ?? 0) || b.id.localeCompare(a.id));
+      const matched = open.filter((t) => (!accountId || t.accountId === accountId) && (!payeeId || t.payeeId === payeeId)
+        && (!from || t.date >= from) && (!to || t.date <= to) && (!noCategory || needsCategory(t)) && (!income || isIncomeRow(t))
+        && (!categoryId || inCategory(t, categoryId)) && (!q.attention || needsAttention(t)) && (q.transfers !== 'hide' || !t.transferAccountId)
+        && (!search || searchText(t).some((x) => x.toLowerCase().includes(search.toLowerCase()))));
+      let outCents = 0, inCents = 0;
+      for (const t of matched) {
+        const amounts = categoryId && t.splits.length ? t.splits.filter((l) => l.categoryId === categoryId).map((l) => l.amountCents) : [t.amountCents];
+        for (const a of amounts) { if (a < 0) outCents -= a; else inCents += a; }
+      }
+      const list: AllAccountsList = {
+        transactions: matched.slice(offset, offset + limit).map((t) => ({ ...txView(t), accountName: nameOfAccount(t.accountId) })),
+        totalCount: matched.length, outCents, inCents,
+        toApproveCount: open.filter((t) => t.needsApproval && needsAttention(t)).length,
+        toCategoriseCount: open.filter(needsCategory).length,
+        nextOffset: offset + limit < matched.length ? offset + limit : null,
+      };
+      return { list, matched };
+    };
+    /**
+     * The rows a bulk filter names (SPEC 4.4), as the server's TransactionWriter.MatchingNowAsync: the filter read as the
+     * list reads it (its words as text, as in a query), refused above 5,000 rows or when the count shown has changed.
+     */
+    const matchingNow = (f: BulkFilter, expectedCount: number): string[] => {
+      if (f.attention !== undefined && f.attention !== 'true' && f.attention !== 'false') throw new ApiError(400, 'attention must be true or false.', null, 'bad_query');
+      const { matched } = allAccountsRead({ ...f, attention: f.attention === 'true' ? true : undefined } as AllAccountsQuery);
+      const n = (x: number) => x.toLocaleString('en-AU');
+      if (matched.length > 5000) {
+        throw new ApiError(400, `${n(matched.length)} transactions match, more than the 5,000 that can be changed at once. Narrow the filters first.`, null, 'bulk_too_many');
+      }
+      if (matched.length !== expectedCount) {
+        throw new ApiError(409, `The list has changed since it was shown: ${n(matched.length)} transactions match now, not ${n(expectedCount)}. Check it again before changing them.`, null, 'bulk_count_changed');
+      }
+      return matched.map((t) => t.id);
+    };
     const findTx = (id: string) => {
       const t = txns.find((x) => x.id === id);
       if (!t) throw new ApiError(404, 'There is no such transaction.');
@@ -563,50 +691,169 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
       const bill = billOf(l);
       if (bill) return { kind: 'bill', amountCents: bill.amountCents, mode: bill.mode ?? 'topUp', scheduledItemId: bill.id };
       if (!l.need || l.need.kind === 'bill') return null;
-      return { kind: l.need.kind, amountCents: l.need.kind === 'weekly' ? l.need.perWeek : l.need.perMonth, mode: l.need.mode ?? 'topUp', scheduledItemId: null };
+      const amountCents = l.need.kind === 'weekly' ? l.need.perWeek : l.need.kind === 'fortnightly' ? l.need.perFortnight : l.need.perMonth;
+      return { kind: l.need.kind, amountCents, mode: l.need.mode ?? 'topUp', scheduledItemId: null };
     };
     const annual = (l: SeedLeaf): number => {
       const bill = billOf(l);
       if (bill) { const [n, d] = occurrencesPerYear(bill); return roundDiv(bill.amountCents * n, d); }
       if (!l.need) return 0;
       if (l.need.kind === 'weekly') return l.need.perWeek * 52;
+      if (l.need.kind === 'fortnightly') return l.need.perFortnight * 26;
       if (l.need.kind === 'monthly') return l.need.perMonth * 12;
       return 0;
     };
-    /**
-     * Like the server's Week and Fortnight figure (SPEC 2.3): what is still to allocate this month, split over the
-     * nominated weekdays left from the Monday of the reference week (odd cents to the earliest), summed over the period.
-     */
-    const stillToAssign = (l: SeedLeaf, scale: 'week' | 'fortnight', month: string): number => {
-      const left = Math.max(0, l.monthNeed - l.allocated);
+    // ---------- the monthly buffer (SPEC 2.2, 4.9) ----------
+    // Simplified: every other category shows December's canned figures in every month, and the invented server keeps
+    // allocations for December only, except the flagged buffer's, which it keeps for December and every later month so a
+    // long month can be released. The buffer's figures are worked from real weekday counts, as the server's are.
+    const buffers = new Set<string>(seed.bufferIds ?? []);
+    const laterBufferAlloc = new Map<string, Map<string, number>>();
+    const weeksIn = (month: string) => {
+      const first = parseIso(month + '-01');
+      return countWeekday(first, new Date(first.getFullYear(), first.getMonth() + 1, 1), weekday());
+    };
+    const parentOf = (id: string) => groups.flatMap((g) => g.categories).find((c) => c.items?.some((i) => i.id === id));
+    const shown = (id: string) => !hidden.has(id) && !hidden.has(parentOf(id)?.id ?? '');
+    /** As MonthlyBufferRule.Why: why a category cannot be the buffer, or null. */
+    const whyNotBuffer = (id: string): BufferNotInEffect | null => {
+      const f = findCat(id);
+      if (!f) return null;
+      if (!shown(id)) return 'hidden';
+      if (!f.c.leaf) return 'hasItems';
+      if (f.c.leaf.kind !== 'normal') return 'notNormal';
+      return needOf(f.c.leaf) ? 'hasNeed' : null;
+    };
+    /** As MonthlyBufferRule.Judge: the flagged category (the first in budget order when several are) and why not in effect. */
+    const bufferState = (): { id: string; notInEffect: BufferNotInEffect | null } | null => {
+      const flagged = groups.flatMap((g) => g.categories.flatMap((c) => [c.id, ...(c.items ?? []).map((i) => i.id)])).filter((id) => buffers.has(id));
+      const first = flagged[0];
+      if (first === undefined) return null;
+      return { id: first, notInEffect: flagged.length > 1 ? 'several' : whyNotBuffer(first) };
+    };
+    const bufferInEffect = () => { const s = bufferState(); return s && !s.notInEffect ? s.id : null; };
+    /** Each weekly and fortnightly need of a shown leaf other than the buffer: its Plan, its month figure and the difference. */
+    const bufferParts = (month: string, bufferId: string) => {
+      const w = weeksIn(month);
+      return allLeaves().filter((l) => l.id !== bufferId && shown(l.id) && !billOf(l) && (l.need?.kind === 'weekly' || l.need?.kind === 'fortnightly'))
+        .map((l) => {
+          const planCents = roundDiv(annual(l), 12);
+          const baseCents = l.need?.kind === 'weekly' ? l.need.perWeek * w : l.need?.kind === 'fortnightly' ? fortnightMonthFigure(l.need.perFortnight, w) : 0;
+          return { categoryId: l.id, planCents, baseCents, differenceCents: planCents - baseCents };
+        });
+    };
+    const bufferFor = (month: string, bufferId: string) => bufferParts(month, bufferId).reduce((t, p) => t + p.differenceCents, 0);
+    /** Whether the invented server keeps this leaf's allocation in this month. */
+    const keeps = (l: SeedLeaf, month: string) => month === FIXTURE_MONTH || (buffers.has(l.id) && month > FIXTURE_MONTH);
+    const allocIn = (l: SeedLeaf, month: string) =>
+      month > FIXTURE_MONTH && buffers.has(l.id) ? laterBufferAlloc.get(month)?.get(l.id) ?? 0 : l.allocated;
+    const availableIn = (l: SeedLeaf, month: string) => {
+      if (!(month > FIXTURE_MONTH && buffers.has(l.id))) return l.available;
+      let a = l.available;
+      for (const [m, byId] of laterBufferAlloc) if (m <= month) a += byId.get(l.id) ?? 0;
+      return a;
+    };
+    /** Sets an allocation the invented server keeps; Unallocated moves the other way, as for any allocation. */
+    const writeAlloc = (l: SeedLeaf, month: string, to: number) => {
+      if (!keeps(l, month)) return;
+      const delta = to - allocIn(l, month);
+      if (month === FIXTURE_MONTH) { l.allocated = to; l.available += delta; }
+      else {
+        const byId = laterBufferAlloc.get(month) ?? new Map<string, number>();
+        byId.set(l.id, to);
+        laterBufferAlloc.set(month, byId);
+      }
+      unallocated -= delta;
+    };
+    /** The buffer's Needed: max(0, BufferFor), never reduced by money carried in. */
+    const bufferNeeded = (l: SeedLeaf, month: string) => Math.max(0, bufferFor(month, l.id));
+
+    // ---------- funding a period (SPEC 2.3), the simple way ----------
+    // Simplified: only the viewed month is funded. The fixtures' today (Thursday 10 December) never reaches a second month.
+    const periodThrough = (month: string, scale: Scale): Date => {
+      const first = parseIso(month + '-01'), last = new Date(first.getFullYear(), first.getMonth() + 1, 0);
+      if (scale === 'month' || scale === 'year') return last;
+      const end = addDays(startOfWeek(month === FIXTURE_MONTH ? parseIso(FIXTURE_TODAY) : first), scale === 'week' ? 6 : 13);
+      return end < last ? end : last;
+    };
+    /** A month figure split into one share per nominated weekday (odd cents to the earliest), summed through a date. */
+    const sharesThrough = (total: number, month: string, through: Date): number => {
       const first = parseIso(month + '-01'), after = new Date(first.getFullYear(), first.getMonth() + 1, 1);
-      const monday = startOfWeek(month === FIXTURE_MONTH ? parseIso(FIXTURE_TODAY) : first);
-      const from = monday > first ? monday : first;
-      const remaining = countWeekday(from, after, weekday());
-      if (remaining === 0) return left;
-      const end = addDays(monday, scale === 'week' ? 7 : 14);
-      const inPeriod = countWeekday(from, end < after ? end : after, weekday());
-      const each = Math.floor(left / remaining), extra = left % remaining, k = inPeriod || 1;
-      return k * each + Math.min(k, extra);
+      const days: Date[] = [];
+      for (let d = first; d < after; d = addDays(d, 1)) if (countWeekday(d, addDays(d, 1), weekday()) === 1) days.push(d);
+      if (!days.length || total <= 0) return 0;
+      const each = Math.floor(total / days.length), extra = total % days.length;
+      return days.reduce((t, d, k) => (d <= through ? t + each + (k < extra ? 1 : 0) : t), 0);
     };
-    const nowNeed = (l: SeedLeaf, scale: Scale, month: string): number => {
-      if (scale === 'year') return annual(l);
-      if (scale === 'month') return l.monthNeed;
-      return stillToAssign(l, scale, month);
+    /** What funding the period would add to the viewed month, to Needed or to Plan. */
+    const periodAdd = (l: SeedLeaf, month: string, scale: Scale, to: 'needed' | 'plan'): number => {
+      const through = periodThrough(month, scale), first = parseIso(month + '-01');
+      const bill = billOf(l);
+      let target: number;
+      if (bufferInEffect() === l.id) target = to === 'plan' ? 0 : sharesThrough(bufferNeeded(l, month), month, through);
+      else if (bill) {
+        // A need by a date: its even share, or every date in the period in full, never more than Needed. To Plan is to Needed.
+        const due = bill.amountCents * occurrences(bill).filter((d) => d >= first && d <= through).length;
+        target = Math.min(l.monthNeed, Math.max(sharesThrough(l.monthNeed, month, through), due));
+      } else if (!needOf(l)) target = 0;
+      else target = sharesThrough(to === 'plan' ? roundDiv(annual(l), 12) : l.monthNeed, month, through);
+      return Math.max(0, target - allocIn(l, month));
     };
-    const leafFigures = (l: SeedLeaf, scale: Scale, month = FIXTURE_MONTH): Figures => ({
-      neededCents: nowNeed(l, scale, month),
-      monthNeededCents: l.monthNeed,
-      planCents: roundDiv(annual(l), DIVISOR[scale]),
-      allocatedCents: l.allocated,
-      activityCents: -l.spent,
-      availableCents: l.available,
-      underfundedCents: Math.max(0, l.monthNeed - l.allocated),
-      cashOverspentCents: Math.max(0, -l.available),
-      creditOverspentCents: 0,
-      fundedWeeks: needOf(l) ? l.cover : null,
-      status: l.available < 0 ? 'overspent' : l.allocated < l.monthNeed ? 'short' : 'covered',
-    });
+    const partsOf = (month: string, add: number) => (add > 0 ? [{ month, addCents: add }] : []);
+
+    // The budget table is the month only (owner, 3 December 2026): every Now figure the read gives is the month's, whatever
+    // scale is asked for. Plan figures follow the scale (planDivisor), for the Runway's week columns in Plan. Only
+    // fund-period still takes another scale for what it adds, as the server does.
+    const leafFigures = (l: SeedLeaf, month = FIXTURE_MONTH, planDivisor = 12): Figures => {
+      const isBuffer = bufferInEffect() === l.id;
+      const allocated = allocIn(l, month), available = availableIn(l, month);
+      const monthNeed = isBuffer ? bufferNeeded(l, month) : l.monthNeed;
+      // The buffer's allocation target is BufferFor, signed: below zero in a long month, which is never underfunded.
+      const underfunded = isBuffer && bufferFor(month, l.id) <= 0 ? 0 : Math.max(0, monthNeed - allocated);
+      return {
+        neededCents: monthNeed,
+        monthNeededCents: monthNeed,
+        planCents: isBuffer ? 0 : roundDiv(annual(l), planDivisor),
+        allocatedCents: allocated,
+        activityCents: -l.spent,
+        availableCents: available,
+        underfundedCents: underfunded,
+        cashOverspentCents: Math.max(0, -available),
+        creditOverspentCents: 0,
+        fundedWeeks: needOf(l) ? l.cover : null,
+        status: available < 0 ? 'overspent' : underfunded > 0 ? 'short' : 'covered',
+      };
+    };
+    /** The read's `buffer` (SPEC 4.9): every figure the screen shows, worked out here as the server does. */
+    const bufferView = (month: string): BudgetBuffer | null => {
+      const state = bufferState();
+      if (!state) return null;
+      const l = leafById(state.id);
+      if (state.notInEffect || !l) {
+        return { categoryId: state.id, inEffect: false, notInEffect: state.notInEffect, monthCents: null, parts: [], releaseCents: null, releaseSetToCents: null, holdsCents: null, outlook: [], lowestCents: null, lowestMonth: null };
+      }
+      const monthCents = bufferFor(month, l.id), allocated = allocIn(l, month), holds = availableIn(l, month);
+      // Capped at the lowest Available from this month through the last later month the invented server keeps (SPEC 2.2).
+      const kept = [...laterBufferAlloc.keys()].filter((m) => m > month);
+      const lowestAhead = Math.min(holds, ...kept.map((m) => availableIn(l, m)));
+      const releaseCents = monthCents < 0 ? Math.min(Math.max(0, allocated - monthCents), Math.max(0, lowestAhead)) : 0;
+      const outlook: BudgetBuffer['outlook'] = [];
+      let after = holds;
+      const first = parseIso(month + '-01');
+      for (let i = 0; i < 12; i++) {
+        const m = toIso(new Date(first.getFullYear(), first.getMonth() + i, 1)).slice(0, 7);
+        const figure = bufferFor(m, l.id);
+        // This month: what is still to happen in it; later months in full.
+        const change = i > 0 ? figure : figure < 0 ? -releaseCents : Math.max(0, bufferNeeded(l, m) - allocated);
+        after += change;
+        outlook.push({ month: m, changeCents: change, holdsAfterCents: after, isLong: figure < 0 });
+      }
+      const lowest = outlook.reduce((low, o) => (o.holdsAfterCents < low.holdsAfterCents ? o : low));
+      return {
+        categoryId: l.id, inEffect: true, notInEffect: null, monthCents, parts: bufferParts(month, l.id),
+        releaseCents, releaseSetToCents: allocated - releaseCents, holdsCents: holds, outlook, lowestCents: lowest.holdsAfterCents, lowestMonth: lowest.month,
+      };
+    };
     type SumKey = 'neededCents' | 'monthNeededCents' | 'planCents' | 'allocatedCents' | 'activityCents' | 'availableCents' | 'underfundedCents' | 'cashOverspentCents' | 'creditOverspentCents';
     const sumFigures = (list: Figures[]): Figures => {
       const sum = (k: SumKey) => list.reduce((t, f) => t + f[k], 0);
@@ -620,7 +867,11 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
       };
     };
     // Invented history: last month a little under this month's need, averages either side of it.
-    const fundingOf = (m: Figures): Funding => ({
+    const fundingOf = (m: Figures, l: SeedLeaf, month: string): Funding => {
+      const periodAddCents = periodAdd(l, month, 'month', 'needed'), planAddCents = periodAdd(l, month, 'month', 'plan');
+      return { ...monthFunding(m), periodAddCents, periodParts: partsOf(month, periodAddCents), planAddCents, planParts: partsOf(month, planAddCents) };
+    };
+    const monthFunding = (m: Figures): Omit<Funding, 'periodAddCents' | 'periodParts' | 'planAddCents' | 'planParts'> => ({
       toNeededCents: m.allocatedCents + m.underfundedCents,
       overfundedCents: m.monthNeededCents > 0 ? Math.max(0, m.allocatedCents - m.monthNeededCents) : 0,
       lastMonthAllocatedCents: m.monthNeededCents, lastMonthSpentCents: Math.max(0, -m.activityCents),
@@ -648,25 +899,28 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
       if (left < 1 || left > every) return { ...base, ...none };
       return { ...base, dueDate: due, dueCount: 1, targetCents: bill.amountCents, assignedCents: assignedOf(l), monthsLeft: left };
     };
-    const budgetLeaf = (l: SeedLeaf, scale: Scale, month: string): BudgetCategory => {
+    const budgetLeaf = (l: SeedLeaf, month: string, planDivisor: number): BudgetCategory => {
       const bill = billOf(l);
+      const figures = leafFigures(l, month, planDivisor);
+      // A buffer in effect has the read's own need word, never stored (SPEC 4.9).
+      const need: Need = bufferInEffect() === l.id ? { kind: 'buffer', amountCents: figures.monthNeededCents, mode: null, scheduledItemId: null } : needOf(l);
       return {
-        id: l.id, name: l.name, kind: l.kind, isHidden: hidden.has(l.id), priority: priorityOf(l.id), need: needOf(l),
+        id: l.id, name: l.name, kind: l.kind, isHidden: hidden.has(l.id), priority: priorityOf(l.id), need,
         bill: bill ? billView(l, bill, month) : null,
-        figures: leafFigures(l, scale, month), funding: fundingOf(leafFigures(l, 'month')), items: [],
+        figures, funding: fundingOf(leafFigures(l, month), l, month), items: [],
       };
     };
-    const budgetCategory = (c: SeedCategory, scale: Scale, month: string): BudgetCategory => {
-      if (c.leaf) return budgetLeaf(c.leaf, scale, month);
-      const items = (c.items ?? []).map((l) => budgetLeaf(l, scale, month));
+    const budgetCategory = (c: SeedCategory, month: string, planDivisor: number): BudgetCategory => {
+      if (c.leaf) return budgetLeaf(c.leaf, month, planDivisor);
+      const items = (c.items ?? []).map((l) => budgetLeaf(l, month, planDivisor));
       return { id: c.id, name: c.name, kind: 'normal', isHidden: hidden.has(c.id), priority: priorityOf(c.id), need: null, bill: null, figures: sumFigures(items.map((i) => i.figures)), funding: null, items };
     };
-    const planPay = (scale: Scale) => scheduled.filter((s) => s.kind === 'pay' && s.isActive)
-      .reduce((t, s) => { const [n, d] = occurrencesPerYear(s); return t + roundDiv(s.amountCents * n, d * DIVISOR[scale]); }, 0);
+    const planPay = (planDivisor: number) => scheduled.filter((s) => s.kind === 'pay' && s.isActive)
+      .reduce((t, s) => { const [n, d] = occurrencesPerYear(s); return t + roundDiv(s.amountCents * n, d * planDivisor); }, 0);
+    const PLAN_DIVISOR: Record<Scale, number> = { week: 52, fortnight: 26, month: 12, year: 1 };
     const budget = (month: string, scale: Scale, mode: Mode): BudgetMonth => {
-      const current = month === FIXTURE_MONTH;
       const bgroups: BudgetGroup[] = groups.map((g) => {
-        const categories = g.categories.map((c) => budgetCategory(c, scale, month));
+        const categories = g.categories.map((c) => budgetCategory(c, month, PLAN_DIVISOR[scale]));
         return { id: g.id, name: g.name, totals: sumFigures(categories.map((c) => c.figures)), categories };
       });
       const pays = scheduled.filter((s) => s.kind === 'pay' && s.isActive && s.nextDue)
@@ -676,18 +930,20 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
       const uncategorised = txns.filter((t) => needsCategory(t) && t.date.startsWith(month) && accounts.find((a) => a.id === t.accountId)?.group === 'cash')
         .reduce((s, t) => s + t.amountCents, 0);
       return {
-        budgetId, month, scale, mode, unallocatedCents: current ? unallocated : 0,
+        // Simplified: a later month shows today's Unallocated (allocating there comes off it, SPEC 4.6); an earlier one none.
+        budgetId, month, scale, mode, unallocatedCents: month >= FIXTURE_MONTH ? unallocated : 0,
         incomeCents: txns.filter((t) => t.isIncome && t.date.startsWith(month)).reduce((s, t) => s + t.amountCents, 0),
         futureDrawCents: 0, cashOverspentCents: bgroups.reduce((t, g) => t + g.totals.cashOverspentCents, 0), uncategorisedCents: uncategorised,
-        planPayCents: planPay(scale), planCostsCents: bgroups.reduce((t, g) => t + g.totals.planCents, 0),
+        planPayCents: planPay(PLAN_DIVISOR[scale]), planCostsCents: bgroups.reduce((t, g) => t + g.totals.planCents, 0),
         // Like the server: no figure at all when no category has a need.
         fundedAhead: allLeaves().some((l) => needOf(l)) ? { weeks: FIXTURE_FUNDED_WEEKS, until: toIso(addDays(parseIso(FIXTURE_TODAY), FIXTURE_FUNDED_WEEKS * 7)) } : null,
-        weeksInMonth: FIXTURE_WEEKS_IN_MONTH, weekCountWeekday: weekday(),
+        weeksInMonth: weeksIn(month), weekCountWeekday: weekday(),
         weeksToPay: main?.nextDate ? { name: main.name, date: main.nextDate, weeks: countWeekday(parseIso(FIXTURE_TODAY), parseIso(main.nextDate), weekday()) } : null,
         pays,
         comingUp: comingUp(),
         groups: bgroups,
         undoStepId: null,
+        buffer: bufferView(month),
       };
     };
 
@@ -793,6 +1049,7 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
             let needed = 0;
             if (bill) needed = bill.amountCents * count(dues, p);
             else if (l.need?.kind === 'weekly') needed = l.need.perWeek * countWeekday(p.start, addDays(p.end, 1), weekday());
+            else if (l.need?.kind === 'fortnightly') needed = fortnightDueIn(l.need.perFortnight, p.start, p.end, weekday());
             else if (l.need?.kind === 'monthly') {
               // A month's amount falls in the period holding the 1st, and this month's is still owed in the first period.
               const holdsFirst = (scale === 'month' || scale === 'year' || p.start.getDate() === 1 || p.end.getMonth() !== p.start.getMonth());
@@ -824,11 +1081,11 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
       return { periods, rows, fundedUntil: toIso(addDays(parseIso(FIXTURE_TODAY), FIXTURE_FUNDED_WEEKS * 7)) };
     };
 
-    const item = (l: SeedLeaf, i: number): CategoryItem => ({ id: l.id, budgetId, name: l.name, kind: l.kind, sortOrder: i, isHidden: hidden.has(l.id), priority: priorityOf(l.id), need: needOf(l) });
+    const item = (l: SeedLeaf, i: number): CategoryItem => ({ id: l.id, budgetId, name: l.name, kind: l.kind, sortOrder: i, isHidden: hidden.has(l.id), priority: priorityOf(l.id), need: needOf(l), isMonthlyBuffer: buffers.has(l.id) });
     const categoriesView = (): CategoryGroup[] => groups.map((g, gi) => ({
       id: g.id, name: g.name, sortOrder: gi,
       categories: g.categories.map((c, ci) => c.leaf ? { ...item(c.leaf, ci), items: [] }
-        : { id: c.id, budgetId, name: c.name, kind: 'normal' as const, sortOrder: ci, isHidden: hidden.has(c.id), priority: priorityOf(c.id), need: null, items: (c.items ?? []).map(item) }),
+        : { id: c.id, budgetId, name: c.name, kind: 'normal' as const, sortOrder: ci, isHidden: hidden.has(c.id), priority: priorityOf(c.id), need: null, isMonthlyBuffer: buffers.has(c.id), items: (c.items ?? []).map(item) }),
     }));
     const summary = (id: string): CategorySummary => {
       const f = findCat(id);
@@ -838,7 +1095,130 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
       const leaf = f.c.leaf;
       return {
         id, budgetId, groupId: f.g.id, parentId: f.parent?.id ?? null, name: f.c.name, kind: leaf?.kind ?? 'normal', sortOrder,
-        isHidden: hidden.has(id), priority: priorityOf(id), need: leaf ? needOf(leaf) : null,
+        isHidden: hidden.has(id), priority: priorityOf(id), need: leaf ? needOf(leaf) : null, isMonthlyBuffer: buffers.has(id),
+      };
+    };
+    const blankLeaf = (id: string, name: string): SeedLeaf => ({ id, name, kind: 'normal', need: null, monthNeed: 0, allocated: 0, spent: 0, available: 0, cover: 0 });
+    /** The server's one rule for names (owner, 2 December 2026): one category or line item per name, case ignored; groups not counted. */
+    const refuseUsedName = (name: string, selfId?: string) => {
+      const want = name.trim().toLowerCase();
+      for (const g of groups) for (const c of g.categories) {
+        for (const k of [{ id: c.id, name: c.name }, ...(c.items ?? [])]) {
+          if (k.id === selfId || k.name.toLowerCase() !== want) continue;
+          const where = k.id === c.id ? g.name : `${g.name}: ${c.name}`;
+          throw new ApiError(409, `There is already a category called ${k.name} (in ${where}). Names are used once.${hidden.has(k.id) ? ' It is hidden.' : ''}`);
+        }
+      }
+    };
+    /**
+     * As CategoryRules.RequireCanHoldItemsAsync: a normal, top-level category with no money and no need of its own. With
+     * `hold` (a name for what is there was sent, SPEC 4.9 "Name what is there") the history is what makes it possible.
+     */
+    const requireCanHoldItems = (p: { g: SeedGroup; c: SeedCategory; parent?: SeedCategory }, hold = false) => {
+      const name = p.c.name, leaf = p.c.leaf;
+      if (p.parent) throw new ApiError(400, `${name} is already a line item. Categories nest one level only.`);
+      if (leaf && leaf.kind !== 'normal') throw new ApiError(409, `${name} is a payment category, so it cannot hold line items.`);
+      let history: string | null = null;
+      if (leaf) {
+        const used = txns.some((t) => t.categoryId === leaf.id || t.splits.some((x) => x.categoryId === leaf.id));
+        if (used || leaf.allocated || leaf.spent || leaf.available) history = `${name} already has transactions or allocations, so it cannot hold line items.`;
+        else if (leaf.need && leaf.need.kind !== 'bill') history = `${name} has a Needed amount. Remove it before adding line items.`;
+        else if (leaf.need || scheduled.some((x) => x.kind === 'bill' && x.categoryId === leaf.id)) {
+          history = `${name} has a need by a date. Move it to another category before adding line items.`;
+        }
+      }
+      if (!hold) {
+        if (history) throw new ApiError(409, history, null, HAS_HISTORY);
+        return;
+      }
+      if (!history) throw new ApiError(400, `${name} has no transactions, allocations or need to hold. Send it without holdExistingAs.`, null, NO_HISTORY);
+      if (hidden.has(p.c.id)) throw new ApiError(409, `${name} is hidden. Show it before naming a line item to hold what is there.`);
+    };
+    /** As CategoryService.HoldExistingAsync's checks: the name for what is there, judged after every other rule. */
+    const refuseHoldName = (hold: string, arriving: string) => {
+      const name = hold.trim();
+      if (!name) throw new ApiError(400, 'A name is required.');
+      refuseUsedName(name);
+      if (name.toLowerCase() === arriving.trim().toLowerCase()) throw new ApiError(409, `${arriving.trim()} is the new line item's name too. Names are used once.`);
+      return name;
+    };
+    /**
+     * As CategoryService.HoldExistingAsync: the category with the history becomes the first line item, renamed, under a new
+     * category that takes its name, its place and its priority. Its id, and so everything keyed by it, stays. Returns the
+     * new category.
+     */
+    const holdExisting = (p: { g: SeedGroup; c: SeedCategory }, name: string): SeedCategory => {
+      const leaf = p.c.leaf as SeedLeaf;
+      const parent: SeedCategory = { id: newId('cat'), name: p.c.name, items: [leaf] };
+      if (priorities.has(p.c.id)) priorities.set(parent.id, priorityOf(p.c.id));
+      leaf.name = name;
+      p.g.categories.splice(p.g.categories.indexOf(p.c), 1, parent);
+      return parent;
+    };
+    /** As CategoryService.SetMonthlyBufferAsync: a nomination the rule refuses, in the server's words. */
+    const refuseBuffer = (id: string, hiding: boolean) => {
+      const f = findCat(id);
+      if (!f) return;
+      const why = hiding ? 'hidden' : whyNotBuffer(id);
+      if (!why) return;
+      const name = f.c.name, parent = f.parent;
+      const words = why === 'hidden'
+        ? (parent && hidden.has(parent.id) && !hidden.has(id) && !hiding ? `${name} is under ${parent.name}, which is hidden. Show it before making it the monthly buffer.` : `${name} is hidden. Show it before making it the monthly buffer.`)
+        : why === 'hasItems' ? `${name} holds line items, so it cannot be the monthly buffer.`
+        : why === 'notNormal' ? `${name} is a payment category, so it cannot be the monthly buffer.`
+        : f.c.leaf?.need && f.c.leaf.need.kind !== 'bill' && !billOf(f.c.leaf) ? `${name} has a Needed amount. Remove it before making it the monthly buffer: the buffer works out its own.`
+        : `${name} has a need by a date. Move it to another category before making it the monthly buffer.`;
+      throw new ApiError(409, words, null, BUFFER_NOT_ALLOWED);
+    };
+    const refuseBillOnBuffer = (categoryId: string) => {
+      if (buffers.has(categoryId)) throw new ApiError(409, `${findCat(categoryId)?.c.name ?? 'It'} is nominated as the monthly buffer, so it takes no need by a date.`, null, BUFFER_TAKES_NO_NEED);
+    };
+    const refuseItemsUnderBuffer = (parent: SeedCategory) => {
+      if (buffers.has(parent.id)) throw new ApiError(409, `${parent.name} is nominated as the monthly buffer, so it cannot hold line items.`, null, BUFFER_TAKES_NO_ITEMS);
+    };
+    /** Puts a line item under a top-level category, which stops being a leaf if it was one. */
+    const takeItem = (parent: SeedCategory, item: SeedLeaf) => {
+      if (parent.leaf) { delete parent.leaf; parent.items = []; }
+      parent.items = [...(parent.items ?? []), item];
+    };
+    /**
+     * As CategoryService.MoveAsync: checks a move of `f` to the group and parent in `body`, in the server's order and
+     * words, and returns the change to make. A category left with no line items is a category that takes money again.
+     */
+    const planMove = (f: { g: SeedGroup; c: SeedCategory; parent?: SeedCategory }, body: { groupId?: string; parentId?: string | null; holdExistingAs?: string }) => {
+      const id = f.c.id;
+      const parentId = 'parentId' in body ? body.parentId ?? null : f.parent?.id ?? null;
+      let held: { p: { g: SeedGroup; c: SeedCategory }; name: string } | null = null;
+      if ('groupId' in body && !body.groupId) throw new ApiError(400, 'groupId cannot be empty.');
+      let groupId = body.groupId ?? f.g.id;
+      let target: SeedCategory | null = null;
+      if (parentId) {
+        if (parentId === id) throw new ApiError(400, 'A category cannot hold itself.');
+        if (f.c.leaf && f.c.leaf.kind !== 'normal') throw new ApiError(409, `${f.c.name} is a payment category, so it cannot be a line item.`);
+        if (f.c.items?.length) throw new ApiError(409, `${f.c.name} holds line items of its own, so it cannot become a line item.`);
+        const p = findCat(parentId);
+        if (!p) throw new ApiError(400, `There is no category with id ${parentId}.`);
+        const hold = body.holdExistingAs;
+        if (parentId !== f.parent?.id || hold != null) { refuseItemsUnderBuffer(p.c); requireCanHoldItems(p, hold != null); }
+        if ('groupId' in body && groupId !== p.g.id) throw new ApiError(400, 'A line item must be in the same group as the category that holds it.');
+        groupId = p.g.id;
+        target = p.c;
+        if (hold != null) held = { p, name: refuseHoldName(hold, f.c.name) };
+      }
+      const g = groups.find((x) => x.id === groupId);
+      if (!g) throw new ApiError(400, `There is no category group with id ${groupId}.`);
+      return () => {
+        if (held) target = holdExisting(held.p, held.name);
+        // Out of where it is now.
+        if (f.parent) {
+          f.parent.items = (f.parent.items ?? []).filter((x) => x.id !== id);
+          if (!f.parent.items.length) { delete f.parent.items; f.parent.leaf = blankLeaf(f.parent.id, f.parent.name); }
+        } else f.g.categories = f.g.categories.filter((x) => x.id !== id);
+        // Into its new place.
+        const leaf = f.c.leaf;
+        if (target && leaf) takeItem(target, leaf);
+        else if (f.parent && leaf) g.categories.push({ id, name: f.c.name, leaf });
+        else g.categories.push(f.c);
       };
     };
     const move = <T>(list: T[], from: number, to: number) => { const [x] = list.splice(from, 1); if (x !== undefined) list.splice(Math.max(0, Math.min(list.length, to)), 0, x); };
@@ -939,13 +1319,11 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
         for (const c of s.changes) {
           const leaf = leafById(c.id);
           if (!leaf) throw undoRefused(d, GONE_REASON);
-          if (leaf.allocated !== (toUndone ? c.after : c.before)) throw undoStale(d);
+          if (allocIn(leaf, s.month) !== (toUndone ? c.after : c.before)) throw undoStale(d);
         }
         for (const c of s.changes) {
           const leaf = leafById(c.id);
-          if (!leaf) continue;
-          const to = toUndone ? c.before : c.after, delta = to - leaf.allocated;
-          leaf.allocated = to; leaf.available += delta; unallocated -= delta;
+          if (leaf) writeAlloc(leaf, s.month, toUndone ? c.before : c.after);
         }
       } else {
         const expected = toUndone ? s.after : s.before, target = toUndone ? s.before : s.after;
@@ -985,6 +1363,47 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
         return applyStep(id, d);
       });
     };
+
+    // ---------- a category's need (SPEC 4.9, "A category's need"): ./needs.ts ----------
+    const needs = needEndpoints({
+      budgetId, today: FIXTURE_TODAY, newId: () => newId('si'),
+      category: (id) => { const f = findCat(id); return f && { name: f.c.name, kind: f.c.leaf?.kind ?? 'normal', hasItems: !!f.c.items?.length }; },
+      isBuffer: (id) => buffers.has(id),
+      priorityOf,
+      setPriority: (id, p) => { priorities.set(id, p); },
+      amountNeed: (id) => {
+        const n = leafById(id)?.need;
+        if (!n || n.kind === 'bill') return null;
+        const amountCents = n.kind === 'weekly' ? n.perWeek : n.kind === 'fortnightly' ? n.perFortnight : n.perMonth;
+        return { kind: n.kind, amountCents, mode: n.mode ?? 'topUp' };
+      },
+      setAmountNeed: (id, n) => {
+        const leaf = leafById(id);
+        if (!leaf) return;
+        leaf.need = n === null ? null
+          : n.kind === 'weekly' ? { kind: 'weekly', perWeek: n.amountCents, mode: n.mode }
+          : n.kind === 'fortnightly' ? { kind: 'fortnightly', perFortnight: n.amountCents, mode: n.mode }
+          : { kind: 'monthly', perMonth: n.amountCents, mode: n.mode };
+        if (n !== null || leaf.need === null) {
+          leaf.monthNeed = n === null ? leaf.monthNeed
+            : n.kind === 'weekly' ? n.amountCents * FIXTURE_WEEKS_IN_MONTH
+            : n.kind === 'fortnightly' ? fortnightMonthFigure(n.amountCents, FIXTURE_WEEKS_IN_MONTH)
+            : n.amountCents;
+        }
+      },
+      bill: (id) => scheduled.find((s) => s.kind === 'bill' && s.categoryId === id),
+      setBill: (id, bill) => {
+        scheduled = scheduled.filter((s) => !(s.kind === 'bill' && s.categoryId === id));
+        if (bill) scheduled.push(bill);
+        // A category with no need asks for nothing.
+        const leaf = leafById(id);
+        if (leaf && !bill && !leaf.need) leaf.monthNeed = 0;
+      },
+      loanOf: (id) => {
+        const a = accounts.find((x) => x.paymentCategoryId === id && x.group === 'loan');
+        return a?.loan ? { repaymentCents: a.loan.repaymentCents, frequency: a.loan.frequency } : null;
+      },
+    });
 
     return {
       budgetId,
@@ -1092,29 +1511,37 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
       }),
       createCategory: (body) => requireSignIn(() => {
         const g = groups.find((x) => x.id === body.groupId);
-        if (!g) throw new ApiError(400, 'There is no such group.');
+        if (!g) throw new ApiError(400, `There is no category group with id ${body.groupId}.`);
         if (!body.name.trim()) throw new ApiError(400, 'A name is required.');
-        const leaf: SeedLeaf = { id: newId('cat'), name: body.name.trim(), kind: 'normal', need: null, monthNeed: 0, allocated: 0, spent: 0, available: 0, cover: 0 };
+        refuseUsedName(body.name);
+        const hold = body.holdExistingAs;
+        if (hold != null && !body.parentId) throw new ApiError(400, 'holdExistingAs goes with parentId: the category whose history it holds.');
+        const leaf = blankLeaf(newId('cat'), body.name.trim());
         if (body.parentId) {
-          const parent = g.categories.find((c) => c.id === body.parentId);
-          if (!parent) throw new ApiError(400, 'There is no such category in that group.');
-          if (parent.leaf) {
-            if (parent.leaf.kind !== 'normal') throw new ApiError(409, `${parent.name} is a payment category, so it cannot hold line items.`);
-            if (parent.leaf.allocated || parent.leaf.need || txns.some((t) => t.categoryId === parent.id)) {
-              throw new ApiError(409, `${parent.name} has transactions, allocations or a need, so it cannot take line items.`);
-            }
-            delete parent.leaf;
-            parent.items = [];
-          }
-          parent.items = [...(parent.items ?? []), leaf];
+          const found = findCat(body.parentId);
+          if (!found) throw new ApiError(400, `There is no category with id ${body.parentId}.`);
+          refuseItemsUnderBuffer(found.c);
+          requireCanHoldItems(found, hold != null);
+          if (found.g !== g) throw new ApiError(400, 'A line item must be in the same group as the category that holds it.');
+          takeItem(hold != null ? holdExisting(found, refuseHoldName(hold, body.name)) : found.c, leaf);
         } else g.categories.push({ id: leaf.id, name: leaf.name, leaf });
         return summary(leaf.id);
       }),
       updateCategory: (id, body) => requireSignIn(() => {
         const f = findCat(id);
         if (!f) throw new ApiError(404, 'There is no such category.');
+        if (body.holdExistingAs != null && !body.parentId) throw new ApiError(400, 'holdExistingAs goes with parentId: the category whose history it holds.');
+        // A move is judged before anything changes, so a refused one changes nothing (the server saves once).
+        const moving = 'groupId' in body || 'parentId' in body ? planMove(f, body) : null;
+        // The monthly buffer (SPEC 4.9): judged before anything changes, in the server's words and codes.
+        if ('isMonthlyBuffer' in body && (body.isMonthlyBuffer === null || body.isMonthlyBuffer === undefined)) throw new ApiError(400, 'isMonthlyBuffer cannot be empty.');
+        if (body.isHidden === true && !hidden.has(id) && buffers.has(id) && body.isMonthlyBuffer !== false) {
+          throw new ApiError(409, `${f.c.name} is nominated as the monthly buffer. Choose another category as the buffer, or none, before hiding it.`, null, BUFFER_STAYS_SHOWN);
+        }
+        if (body.isMonthlyBuffer === true && !buffers.has(id)) refuseBuffer(id, body.isHidden === true);
         if (body.name !== undefined) {
           if (!body.name.trim()) throw new ApiError(400, 'A name is required.');
+          refuseUsedName(body.name, id);
           f.c.name = body.name.trim();
           if (f.c.leaf) f.c.leaf.name = f.c.name;
           if (f.parent) { const it = f.parent.items?.find((x) => x.id === id); if (it) it.name = f.c.name; }
@@ -1129,6 +1556,9 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
           if (f.parent?.items) move(f.parent.items, f.parent.items.findIndex((x) => x.id === id), body.sortOrder);
           else move(f.g.categories, f.g.categories.findIndex((x) => x.id === id), body.sortOrder);
         }
+        if (moving) moving();
+        // Nominating one clears every other; nothing about it is an undo step.
+        if (body.isMonthlyBuffer === true) { buffers.clear(); buffers.add(id); } else if (body.isMonthlyBuffer === false) buffers.delete(id);
         return summary(id);
       }),
       deleteCategory: (id) => requireSignIn(() => {
@@ -1141,14 +1571,13 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
         if (leaf?.allocated) throw new ApiError(409, `${f.c.name} has money allocated in the budget, so it cannot be deleted.`);
         if (scheduled.some((s) => s.categoryId === id)) throw new ApiError(409, `${f.c.name} has a need by a date. Delete it or move it to another category first.`);
         for (const g of groups) g.categories = g.categories.filter((c) => c.id !== id).map((c) => (c.items ? { ...c, items: c.items.filter((i) => i.id !== id) } : c));
+        // The flag goes with the row.
+        buffers.delete(id);
       }),
-      setNeed: (id, body) => requireSignIn(() => {
-        const leaf = leafById(id);
-        if (!leaf) throw new ApiError(404, 'There is no such category.');
-        if (body && scheduled.some((s) => s.categoryId === id)) throw new ApiError(409, `${leaf.name} has a need by a date, which is its need. A category has one need.`);
-        leaf.need = body === null ? null : body.kind === 'weekly' ? { kind: 'weekly', perWeek: body.amountCents, mode: body.mode } : { kind: 'monthly', perMonth: body.amountCents, mode: body.mode };
-        leaf.monthNeed = body === null ? 0 : body.kind === 'weekly' ? body.amountCents * FIXTURE_WEEKS_IN_MONTH : body.amountCents;
-      }),
+      // A category's need, one read and one write (SPEC 4.9): ./needs.ts.
+      getNeed: (id) => requireSignIn(() => needs.getNeed(id)),
+      setNeed: (id, body) => requireSignIn(() => needs.setNeed(id, body)),
+      previewNeed: (id, body) => requireSignIn(() => needs.previewNeed(id, body)),
       categoryTransactions: (id, limit = 5) => requireSignIn(() => {
         if (!findCat(id)) throw new ApiError(404, 'There is no such category.');
         const rows = txns.flatMap((t) => [
@@ -1162,6 +1591,7 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
         if (!body.name.trim()) throw new ApiError(400, 'A name is required.');
         if (body.kind === 'pay' && body.mode !== null && body.mode !== undefined) throw new ApiError(400, 'A pay has no mode.');
         if (body.kind === 'bill' && !body.categoryId) throw new ApiError(400, 'A need by a date needs a categoryId: the category whose need it is.');
+        if (body.kind === 'bill' && body.categoryId) refuseBillOnBuffer(body.categoryId);
         if (body.kind === 'bill' && scheduled.some((s) => s.categoryId === body.categoryId)) {
           const name = leafById(body.categoryId ?? '')?.name ?? 'That category';
           throw new ApiError(409, `${name} already has a need by a date. A category has one need.`);
@@ -1183,6 +1613,8 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
           if (kind === 'pay' && body.mode !== null) throw new ApiError(400, 'A pay has no mode.');
           if (kind === 'bill' && body.mode === null) throw new ApiError(400, 'mode cannot be empty: topUp or setAside.');
         }
+        const categoryId = 'categoryId' in body ? body.categoryId : found.categoryId;
+        if (kind === 'bill' && categoryId && (categoryId !== found.categoryId || was !== 'bill')) refuseBillOnBuffer(categoryId);
         Object.assign(found, body);
         // Like the server: a pay shows no mode, and a change of kind starts top up unless the request names a mode.
         found.mode = kind === 'pay' ? null : body.mode ?? (kind !== was ? 'topUp' : before ?? 'topUp');
@@ -1202,12 +1634,18 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
       // ---------- 4.4 ----------
       getRegister: (accountId, q) => requireSignIn(() => {
         accountView(accountId);
+        // Read by the same code as All accounts' dates (TransactionQueries.ParseDate): 400 bad_query.
+        queryDate(q.from, 'from');
+        queryDate(q.to, 'to');
         const ordered = orderRegister(topLevel(accountId).map(txView));
         const transactions = ordered.filter((t) =>
           (q.includeReconciled !== false || t.state !== 'reconciled') && (!q.from || t.date >= q.from) && (!q.to || t.date <= q.to));
         // Real transactions only: a need by a date or a pay never appears in a register (SPEC 4.15).
         return { transactions };
       }),
+      // All accounts (SPEC 4.4): as the server's TransactionQueries.AllAccountsAsync, in its order, words and codes. The
+      // server reads ids as GUIDs; the fixtures' ids are words, so an id here is letters, digits and hyphens.
+      listAllTransactions: (q) => requireSignIn(() => allAccountsRead(q).list),
       createTransaction: (body) => requireSignIn(() => {
         const { result, undoStepId } = recordRegister((): Transaction => {
         const from = seedAccount(body.accountId);
@@ -1257,7 +1695,8 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
         }
         if ('unlock' in body) {
           if (t.state === 'reconciled') t.state = 'cleared';
-        } else if (t.state === 'reconciled') {
+        } else if (t.state === 'reconciled' && !onlyBudgetEffect(t, body)) {
+          // As ReconciledLock: a reconciled row takes a change to its category, income or its lines' categories only.
           throw new ApiError(409, 'This transaction is reconciled. Unlock it before changing it.');
         } else if ('state' in body) {
           if (body.state === 'cleared' && needsCategory(t)) throw new ApiError(400, 'Choose a category before approving this transaction.');
@@ -1280,7 +1719,7 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
           // loan (TransactionShape).
           const hasCategory = !!categoryId || isIncome || splits.length > 0 || (!!to && withoutEffect(groupOf(t.accountId), to.group))
             || plainLoanRow(t.accountId, to?.id);
-          if (!hasCategory && t.state === 'cleared' && !t.isStartingBalance && !t.isBalancing) {
+          if (!hasCategory && t.state !== 'uncleared' && !t.isStartingBalance && !t.isBalancing) {
             throw new ApiError(409, 'This transaction is cleared, so it needs a category. Un-clear it before removing its category.');
           }
           // The other leg stays only while the transfer stays with the same account; a leg that goes is deleted as a
@@ -1289,9 +1728,9 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
           const keep = to && pair && pair.accountId === to.id ? pair : undefined;
           const rowCarries = to ? carriesEffect(groupOf(t.accountId), to.group) : true;
           const newAmount = body.amountCents ?? t.amountCents;
-          const legChanges = keep && (keep.date !== (body.date ?? t.date) || keep.amountCents !== -newAmount
-            || keep.categoryId !== (rowCarries ? null : categoryId) || keep.isIncome !== (!rowCarries && isIncome));
-          if ((pair && !keep && pair.state === 'reconciled') || (legChanges && keep.state === 'reconciled')) {
+          // A reconciled kept leg takes a change to the transfer's category or income only.
+          const legLocked = keep && (keep.date !== (body.date ?? t.date) || keep.amountCents !== -newAmount);
+          if ((pair && !keep && pair.state === 'reconciled') || (legLocked && keep.state === 'reconciled')) {
             throw new ApiError(409, 'The other side of this transfer is reconciled. Unlock it before changing the transfer.');
           }
           if (pair && !keep) {
@@ -1344,13 +1783,24 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
         }).undoStepId;
       }).then((undoStepId) => ({ undoStepId })),
       bulkTransactions: (body) => requireSignIn(() => {
-        const { result, undoStepId } = recordRegister(() => {
-        let changed = 0, skippedReconciled = 0, skippedNoCategory = 0;
+        // The rows by ids, or for setCategory by a filter (SPEC 4.4): checked in the server's order, with its codes and words.
+        const named = body as { ids?: string[]; filter?: BulkFilter; expectedCount?: number; action: string; categoryId?: string };
+        if (named.ids && named.filter) throw new ApiError(400, 'Send ids or filter, not both.');
+        if (!named.ids && !named.filter) throw new ApiError(400, 'ids is required, or for setCategory a filter.');
+        if (named.filter && named.action !== 'setCategory') {
+          throw new ApiError(400, 'Only setCategory can act on everything a filter matches. Tick the rows instead.', null, 'bulk_filter_action');
+        }
+        if (named.filter && named.expectedCount === undefined) throw new ApiError(400, 'expectedCount is required with filter: the number of transactions the list showed.');
+        if (named.action === 'setCategory' && !named.categoryId) throw new ApiError(400, 'categoryId is required for setCategory.');
+        const ids = named.filter ? matchingNow(named.filter, named.expectedCount ?? 0) : (named.ids ?? []);
+        const { result, undoStepId } = recordRegister((): Omit<BulkResult, 'undoStepId'> => {
+        let changed = 0, skippedReconciled = 0, skippedNoCategory = 0, unchanged = 0, skippedTransfers = 0, skippedSplits = 0, skippedStartingBalances = 0;
         const remove = new Set<string>();
-        for (const id of body.ids) {
+        for (const id of ids) {
           const t = txns.find((x) => x.id === id);
           if (!t) continue;
-          if (t.state === 'reconciled') { skippedReconciled++; continue; }
+          // setCategory reaches a reconciled row: it changes only the category (ReconciledLock).
+          if (t.state === 'reconciled' && body.action !== 'setCategory') { skippedReconciled++; continue; }
           switch (body.action) {
             case 'clear':
               if (t.state === 'cleared') continue;
@@ -1358,14 +1808,17 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
               t.state = 'cleared'; t.needsApproval = false; break;
             case 'unclear': if (t.state === 'uncleared') continue; t.state = 'uncleared'; break;
             case 'setCategory':
-              if (t.transferAccountId || t.splits.length) continue;
+              if (t.transferAccountId) { skippedTransfers++; continue; }
+              if (t.isStartingBalance) { skippedStartingBalances++; continue; }
+              if (t.splits.length) { skippedSplits++; continue; }
+              if (t.categoryId === body.categoryId) { unchanged++; continue; }
               t.categoryId = body.categoryId ?? null; t.isIncome = false; break;
             case 'delete': remove.add(id); break;
           }
           changed++;
         }
         txns = txns.filter((x) => !remove.has(x.id));
-        return { changed, skippedReconciled, skippedNoCategory };
+        return { changed, skippedReconciled, skippedNoCategory, unchanged, skippedTransfers, skippedSplits, skippedStartingBalances };
         });
         return { ...result, undoStepId: result.changed ? undoStepId : null };
       }),
@@ -1450,11 +1903,10 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
         const leaf = leafById(id);
         if (!leaf) throw new ApiError(404, 'There is no such category.');
         let undoStepId: string | null = null;
-        if (month === FIXTURE_MONTH) {
-          const delta = allocatedCents - leaf.allocated;
+        if (keeps(leaf, month)) {
           // Like the server: never refused for want of money; Unallocated may go below zero.
-          undoStepId = recordAllocation(month, [{ id, before: leaf.allocated, after: allocatedCents }]);
-          leaf.allocated = allocatedCents; leaf.available += delta; unallocated -= delta;
+          undoStepId = recordAllocation(month, [{ id, before: allocIn(leaf, month), after: allocatedCents }]);
+          writeAlloc(leaf, month, allocatedCents);
         }
         return { ...budget(month, scale, mode), undoStepId };
       }),
@@ -1477,7 +1929,7 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
         // The invented server keeps one month of allocations, as for a typed allocation.
         if (month === FIXTURE_MONTH) {
           undoStepId = recordAllocation(month, leaves.map(({ leaf, change }) => ({ id: leaf.id, before: leaf.allocated, after: leaf.allocated + change })));
-          for (const { leaf, change } of leaves) { leaf.allocated += change; leaf.available += change; unallocated -= change; }
+          for (const { leaf, change } of leaves) writeAlloc(leaf, month, leaf.allocated + change);
         }
         return { ...budget(month, scale, mode), undoStepId };
       }),
@@ -1490,7 +1942,8 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
         const order = allLeaves().map((l, i) => ({ l, i })).sort((a, b) => RANK[priorityOf(a.l.id)] - RANK[priorityOf(b.l.id)] || a.i - b.i).map((x) => x.l);
         for (const l of order) {
           if ((categoryIds && !categoryIds.includes(l.id)) || hidden.has(l.id)) continue;
-          const short = Math.max(0, l.monthNeed - l.allocated);
+          // The month's underfunded figure, the buffer's included (its allocation target, SPEC 2.2).
+          const short = leafFigures(l, FIXTURE_MONTH).underfundedCents;
           if (!short) continue;
           const give = Math.min(short, left);
           if (give) {
@@ -1503,6 +1956,27 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
         unallocated -= moved;
         const undoStepId = recordAllocation(month, changes);
         return { undoStepId, allocatedCents: moved, funded, leftShort, month: budget(month, scale, mode) };
+      }),
+      fundPeriod: (month, body, mode = 'now') => requireSignIn(() => {
+        // Like the server (SPEC 4.6, "Fund a period"): the same checks in the same order and words; the parts are worked
+        // out again here, never taken from the client. Never refused for want of money.
+        if (!body.categoryId) throw new ApiError(400, 'categoryId is required.');
+        if (!body.scale) throw new ApiError(400, 'scale is required: week, fortnight, month or year.');
+        if (!(['week', 'fortnight', 'month', 'year'] as string[]).includes(body.scale)) throw new ApiError(400, 'scale must be week, fortnight, month or year.');
+        const leaf = leafById(body.categoryId);
+        if (!leaf) {
+          const found = findCat(body.categoryId);
+          throw found ? new ApiError(409, `${found.c.name} holds line items. Allocate to its line items instead.`) : new ApiError(404, `There is no category with id ${body.categoryId}.`);
+        }
+        const add = keeps(leaf, month) ? periodAdd(leaf, month, body.scale, body.to === 'plan' ? 'plan' : 'needed') : 0;
+        const before = allocIn(leaf, month);
+        if (before + add > MAX_CENTS) throw new ApiError(400, 'This would take an allocation beyond the largest amount the app can hold.');
+        let undoStepId: string | null = null;
+        if (add > 0) {
+          undoStepId = recordAllocation(month, [{ id: leaf.id, before, after: before + add }]);
+          writeAlloc(leaf, month, before + add);
+        }
+        return { allocatedCents: add, parts: partsOf(month, add), month: budget(month, body.scale, mode), undoStepId };
       }),
       getRunway: (month, scale) => requireSignIn(() => runway(month, scale)),
 

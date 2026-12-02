@@ -1,5 +1,5 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { MemoryRouter, Route, Routes, useParams } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import type { Api } from '../../api/api';
@@ -14,13 +14,13 @@ import { UndoProvider } from '../../shell/UndoProvider';
 const holder = vi.hoisted(() => ({ api: null as Api | null }));
 vi.mock('../../api', async (importOriginal) => {
   const real = await importOriginal<typeof import('../../api')>();
-  const { createFixtureApi } = await import('../../api/fixtures');
-  const api = createFixtureApi({ signedIn: true });
-  holder.api = api;
+  const api = new Proxy({}, { get: (_t, key) => Reflect.get(holder.api ?? {}, key) as unknown }) as Api;
   return { ...real, api };
 });
 
 const { BudgetPage } = await import('./BudgetPage');
+const { ApiError } = await import('../../api/api');
+const { createFixtureApi } = await import('../../api/fixtures');
 
 function must<T>(v: T | null | undefined): T {
   if (v === null || v === undefined) throw new Error('missing');
@@ -35,8 +35,9 @@ function InBudget() {
 
 function open(month = '2026-12') {
   localStorage.setItem(budgetViewKey(FIXTURE_BUDGET_ID), JSON.stringify({ scale: 'month', mode: 'now', layout: 'list' }));
+  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(
-    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+    <QueryClientProvider client={qc}>
       <ToastProvider><UndoProvider>
         <MemoryRouter initialEntries={[`/b/${FIXTURE_BUDGET_ID}/budget?month=${month}`]}>
           <Routes><Route path="/b/:budgetId/budget" element={<InBudget />} /></Routes>
@@ -44,6 +45,7 @@ function open(month = '2026-12') {
       </UndoProvider></ToastProvider>
     </QueryClientProvider>,
   );
+  return qc;
 }
 
 /** Replaces one category's `bill` in every month the page asks for, so the page can only show what the server sent. */
@@ -64,6 +66,8 @@ async function explain(name: string) {
   return within(await screen.findByRole('complementary', { name: `About ${name}` }));
 }
 
+// Every test has a fixture server of its own.
+beforeEach(() => { holder.api = createFixtureApi({ signedIn: true }); });
 afterEach(() => { cleanup(); localStorage.clear(); vi.restoreAllMocks(); });
 
 describe('the explain panel for a need by a date', () => {
@@ -94,34 +98,73 @@ describe('the explain panel for a need by a date', () => {
 });
 
 describe('the need window', () => {
-  it('offers an amount by a date with both modes and no account', async () => {
+  it('opens from Set Needs on its one read, with both modes and nothing about an account or a bill', async () => {
+    const read = vi.spyOn(home(), 'getNeed');
     open();
     const about = await explain('Electricity');
-    fireEvent.click(about.getByRole('button', { name: 'Set what this needs' }));
-    const dialog = within(await screen.findByRole('dialog', { name: 'What Electricity needs' }));
-    const kind = dialog.getByLabelText('Needed') as HTMLSelectElement;
-    expect(Array.from(kind.options).map((o) => o.textContent)).toContain('An amount by a date');
-    expect(kind.value).toBe('bill');
+    fireEvent.click(about.getByRole('button', { name: 'Set Needs' }));
+    await screen.findByRole('button', { name: 'Save' });
+    expect(read).toHaveBeenCalledTimes(1);
+    expect(read).toHaveBeenCalledWith('power');
+    const dialog = within(screen.getByRole('dialog', { name: 'What Electricity needs' }));
+    const kind = dialog.getByLabelText<HTMLSelectElement>('Needed');
+    expect(kind.value).toBe('byDate');
     expect(dialog.queryByText(/Usually paid from/)).toBeNull();
     expect(dialog.queryByText(/bill/i)).toBeNull();
-    expect((dialog.getByRole('radio', { name: /Top up to this amount/ }) as HTMLInputElement).checked).toBe(true);
-    expect(dialog.getByRole('radio', { name: /Set aside this much every time/ })).toBeTruthy();
+    expect(dialog.getByRole<HTMLInputElement>('radio', { name: /Top up to this amount/ }).checked).toBe(true);
     expect(dialog.getByText('Money left over when a new cycle starts counts towards it.')).toBeTruthy();
     expect(dialog.getByText('Asks for the full amount every cycle, whatever is left over.')).toBeTruthy();
-    expect(dialog.getByText(/Active \(an inactive need asks for nothing\)/)).toBeTruthy();
   });
 
-  it('sends the mode chosen for an amount by a date', async () => {
-    const update = vi.spyOn(home(), 'updateScheduledItem');
+  it('sends the mode chosen in its one PUT, and refreshes the page', async () => {
+    const put = vi.spyOn(home(), 'setNeed');
+    const reads = vi.spyOn(home(), 'getBudget');
     open();
     const about = await explain('Electricity');
-    fireEvent.click(about.getByRole('button', { name: 'Set what this needs' }));
-    const dialog = within(await screen.findByRole('dialog', { name: 'What Electricity needs' }));
+    fireEvent.click(about.getByRole('button', { name: 'Set Needs' }));
+    await screen.findByRole('button', { name: 'Save' });
+    const before = reads.mock.calls.length;
+    const dialog = within(screen.getByRole('dialog', { name: 'What Electricity needs' }));
     fireEvent.click(dialog.getByRole('radio', { name: /Set aside this much every time/ }));
     fireEvent.click(dialog.getByRole('button', { name: 'Save' }));
-    await vi.waitFor(() => expect(update).toHaveBeenCalled());
-    const body = must(update.mock.calls[0])[1];
-    expect(body.mode).toBe('setAside');
-    expect('accountId' in body).toBe(false);
+    await vi.waitFor(() => expect(screen.queryByRole('dialog', { name: 'What Electricity needs' })).toBeNull());
+    expect(put).toHaveBeenCalledTimes(1);
+    expect(must(put.mock.calls[0])[1]).toMatchObject({ kind: 'byDate', mode: 'setAside' });
+    expect(reads.mock.calls.length).toBeGreaterThan(before);
+  });
+});
+
+describe('the page around an open need window', () => {
+  it('keeps the window and its typed values when a refresh of the page fails while it is open', async () => {
+    const original = home().getBudget.bind(home());
+    let failReads = false;
+    vi.spyOn(home(), 'getBudget').mockImplementation((m, s, mode) => (failReads ? Promise.reject(new Error('The server could not read the budget.')) : original(m, s, mode)));
+    const qc = open();
+    const about = await explain('Electricity');
+    fireEvent.click(about.getByRole('button', { name: 'Set Needs' }));
+    await screen.findByRole('button', { name: 'Save' });
+    fireEvent.change(screen.getByLabelText('Amount'), { target: { value: '455' } });
+    failReads = true;
+    await act(() => qc.invalidateQueries());
+    expect(await screen.findByText('The server could not read the budget.')).toBeTruthy();
+    expect(screen.getByRole('dialog', { name: 'What Electricity needs' })).toBeTruthy();
+    expect(screen.getByLabelText<HTMLInputElement>('Amount').value).toBe('455');
+    failReads = false;
+  });
+
+  it('keeps the window, its typed values and the refusal when Save is refused, and sends nothing more', async () => {
+    const put = vi.spyOn(home(), 'setNeed').mockRejectedValue(new ApiError(409, 'This change clashed with another change made at the same time. Nothing was saved; try again.'));
+    const read = vi.spyOn(home(), 'getNeed');
+    open();
+    const about = await explain('Electricity');
+    fireEvent.click(about.getByRole('button', { name: 'Set Needs' }));
+    await screen.findByRole('button', { name: 'Save' });
+    fireEvent.change(screen.getByLabelText('Amount'), { target: { value: '455' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    expect(await screen.findByText('This change clashed with another change made at the same time. Nothing was saved; try again.')).toBeTruthy();
+    await new Promise((r) => setTimeout(r, 300));
+    expect(put).toHaveBeenCalledTimes(1);
+    expect(read).toHaveBeenCalledTimes(1);
+    expect(screen.getByLabelText<HTMLInputElement>('Amount').value).toBe('455');
   });
 });

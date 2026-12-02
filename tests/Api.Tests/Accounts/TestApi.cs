@@ -106,9 +106,10 @@ public sealed class TestApi(HttpClient client, Guid? budgetId = null)
 
     /// <summary>
     /// A plain spending category for tests whose rows only need some category (everything needs one, SPEC 3).
-    /// Created once per client.
+    /// Created once per client, with a name of its own: a budget holds each category name once (docs/SPEC.md 4.9) and
+    /// several clients may share one budget.
     /// </summary>
-    public async Task<Guid> Spending() => _spending ??= await NewCategory("General spending");
+    public async Task<Guid> Spending() => _spending ??= await NewCategory($"General spending {Guid.NewGuid().ToString("N")[..8]}");
 
     public async Task<JsonElement> Transactions(Guid accountId, string query = "") =>
         (await Get($"/api/accounts/{accountId}/transactions{query}")).GetProperty("transactions");

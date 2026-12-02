@@ -20,22 +20,24 @@ public sealed record NeedView(NeedKind Kind, long AmountCents, NeedMode? Mode, G
 }
 
 public sealed record CategoryNode(
-    Guid Id, Guid BudgetId, string Name, CategoryKind Kind, int SortOrder, bool IsHidden, CategoryPriority Priority, NeedView? Need, IReadOnlyList<CategoryNode> Items);
+    Guid Id, Guid BudgetId, string Name, CategoryKind Kind, int SortOrder, bool IsHidden, CategoryPriority Priority, NeedView? Need, IReadOnlyList<CategoryNode> Items,
+    bool IsMonthlyBuffer);
 
 public sealed record CategoryGroupTree(Guid Id, string Name, int SortOrder, IReadOnlyList<CategoryNode> Categories);
 
 public sealed record CategoryGroupView(Guid Id, string Name, int SortOrder);
 
 public sealed record CategoryView(
-    Guid Id, Guid BudgetId, Guid GroupId, Guid? ParentId, string Name, CategoryKind Kind, int SortOrder, bool IsHidden, CategoryPriority Priority, NeedView? Need);
+    Guid Id, Guid BudgetId, Guid GroupId, Guid? ParentId, string Name, CategoryKind Kind, int SortOrder, bool IsHidden, CategoryPriority Priority, NeedView? Need,
+    bool IsMonthlyBuffer);
 
 public sealed record CategoryGroupInput(string? Name, int? SortOrder);
 
-public sealed record CreateCategoryInput(Guid? GroupId, Guid? ParentId, string? Name, int? SortOrder);
+/// <summary><see cref="HoldExistingAs"/>: "Name what is there" (docs/SPEC.md 4.9), the name for the parent's history.</summary>
+public sealed record CreateCategoryInput(Guid? GroupId, Guid? ParentId, string? Name, int? SortOrder, string? HoldExistingAs = null);
 
-public sealed record PatchCategoryInput(Guid? GroupId, Guid? ParentId, string? Name, int? SortOrder, bool? IsHidden, CategoryPriority? Priority);
-
-public sealed record NeedInput(NeedKind? Kind, long? AmountCents, NeedMode? Mode);
+public sealed record PatchCategoryInput(Guid? GroupId, Guid? ParentId, string? Name, int? SortOrder, bool? IsHidden, CategoryPriority? Priority, bool? IsMonthlyBuffer = null,
+    string? HoldExistingAs = null);
 
 public sealed class CategoryService(AppDbContext db, BudgetSnapshotLoader budget)
 {
@@ -48,7 +50,7 @@ public sealed class CategoryService(AppDbContext db, BudgetSnapshotLoader budget
 
         CategoryNode Node(Category c, bool withItems) => new(
             c.Id, c.BudgetId, c.Name, c.Kind, c.SortOrder, c.IsHidden, c.Priority, needs.GetValueOrDefault(c.Id),
-            withItems ? Ordered(itemsByParent[c.Id]).Select(i => Node(i, false)).ToList() : []);
+            withItems ? Ordered(itemsByParent[c.Id]).Select(i => Node(i, false)).ToList() : [], c.IsMonthlyBuffer);
 
         return groups
             .OrderBy(g => g.SortOrder).ThenBy(g => g.Name, StringComparer.OrdinalIgnoreCase)
@@ -76,41 +78,72 @@ public sealed class CategoryService(AppDbContext db, BudgetSnapshotLoader budget
         return new CategoryGroupView(group.Id, group.Name, group.SortOrder);
     }
 
-    public async Task<CategoryView> CreateAsync(CreateCategoryInput input)
+    public Task<CategoryView> CreateAsync(CreateCategoryInput input) => SerialisableAsync(() => CreateInTransactionAsync(input));
+
+    private async Task<CategoryView> CreateInTransactionAsync(CreateCategoryInput input)
     {
         var groupId = input.GroupId ?? throw ApiProblem.BadInput("groupId is required.");
         await RequireGroupAsync(groupId);
         var name = RequireName(input.Name);
+        await RequireNameFreeAsync(name, null);
+        if (input.HoldExistingAs is not null && input.ParentId is null) throw HoldNeedsParent();
+        var parentIdToUse = input.ParentId;
+        int? holdingOrder = null;
         if (input.ParentId is Guid parentId)
         {
             var parent = await db.Set<Category>().FindAsync(parentId) ?? throw ApiProblem.BadInput($"There is no category with id {parentId}.");
-            await CategoryRules.RequireCanHoldItemsAsync(db, parent);
+            await CategoryRules.RequireCanHoldItemsAsync(db, parent, input.HoldExistingAs is not null);
             if (parent.GroupId != groupId) throw ApiProblem.BadInput("A line item must be in the same group as the category that holds it.");
+            if (input.HoldExistingAs is not null)
+            {
+                parentIdToUse = (await HoldExistingAsync(parent, input.HoldExistingAs, name)).Id;
+                holdingOrder = HeldItemOrder + 1;
+            }
         }
 
-        var sortOrder = input.SortOrder
+        var sortOrder = input.SortOrder ?? holdingOrder
             ?? (await db.Set<Category>().Where(c => c.GroupId == groupId && c.ParentId == input.ParentId).MaxAsync(c => (int?)c.SortOrder) ?? -1) + 1;
-        var category = new Category { GroupId = groupId, ParentId = input.ParentId, Name = name, Kind = CategoryKind.Normal, SortOrder = sortOrder };
+        var category = new Category { GroupId = groupId, ParentId = parentIdToUse, Name = name, Kind = CategoryKind.Normal, SortOrder = sortOrder };
         db.Add(category);
         await db.SaveChangesAsync();
         return await ViewAsync(category);
     }
 
-    public async Task<CategoryView> UpdateAsync(Guid id, PatchBody<PatchCategoryInput> patch)
+    /// <summary>
+    /// A patch that renames or nominates the monthly buffer runs in one serialisable transaction, from the check to the save
+    /// (two names, or two buffers, cannot both pass); any other patch runs as before.
+    /// </summary>
+    public Task<CategoryView> UpdateAsync(Guid id, PatchBody<PatchCategoryInput> patch) =>
+        patch.Has("name") || patch.Has("isMonthlyBuffer") || patch.Value.HoldExistingAs is not null
+            ? SerialisableAsync(() => UpdateInTransactionAsync(id, patch)) : UpdateInTransactionAsync(id, patch);
+
+    private async Task<CategoryView> UpdateInTransactionAsync(Guid id, PatchBody<PatchCategoryInput> patch)
     {
         var category = await FindAsync(id);
         var input = patch.Value;
+        if (input.HoldExistingAs is not null && input.ParentId is null) throw HoldNeedsParent();
 
-        if (patch.Has("name")) category.Name = RequireName(input.Name);
+        if (patch.Has("name"))
+        {
+            var name = RequireName(input.Name);
+            // Sending the stored name back is no rename, so it is never refused (twins stored before the rule stay as they are).
+            if (!string.Equals(name, category.Name, StringComparison.Ordinal)) await RequireNameFreeAsync(name, category.Id);
+            category.Name = name;
+        }
         if (patch.Has("sortOrder")) category.SortOrder = input.SortOrder ?? throw ApiProblem.BadInput("sortOrder cannot be empty.");
+        bool? buffer = patch.Has("isMonthlyBuffer") ? input.IsMonthlyBuffer ?? throw ApiProblem.BadInput("isMonthlyBuffer cannot be empty.") : null;
         if (patch.Has("isHidden"))
         {
             var hide = input.IsHidden ?? throw ApiProblem.BadInput("isHidden cannot be empty.");
+            // The buffer stays shown while it is the buffer; clearing the flag in the same patch allows the hide.
+            if (hide && !category.IsHidden && (buffer ?? category.IsMonthlyBuffer))
+                throw ApiProblem.Conflict($"{category.Name} is nominated as the monthly buffer. Choose another category as the buffer, or none, before hiding it.", MonthlyBufferRule.StaysShownCode);
             if (hide && !category.IsHidden && category.Kind != CategoryKind.Normal) await PaymentCategories.RequireCanHideAsync(db, category, budget);
             category.IsHidden = hide;
         }
         if (patch.Has("priority")) category.Priority = input.Priority ?? throw ApiProblem.BadInput("priority cannot be empty: critical, important or flexible.");
         if (patch.Has("parentId") || patch.Has("groupId")) await MoveAsync(category, patch);
+        if (buffer is bool nominate) await SetMonthlyBufferAsync(category, nominate);
 
         await db.SaveChangesAsync();
         return await ViewAsync(category);
@@ -137,39 +170,38 @@ public sealed class CategoryService(AppDbContext db, BudgetSnapshotLoader budget
         await db.SaveChangesAsync();
     }
 
-    /// <summary>Sets or (with a null body) removes the category's Needed amount. A category has at most one.</summary>
-    public async Task SetNeedAsync(Guid id, NeedInput? input)
+    /// <summary>
+    /// Nominates the category as the monthly buffer, or clears it (docs/SPEC.md 4.9). Nominating checks the category
+    /// against <see cref="MonthlyBufferRule.Why"/> as the patch leaves it (a category already flagged is not checked again)
+    /// and clears the flag on every other category of the budget in the same save. Runs inside the patch's serialisable
+    /// transaction, so two nominations at once leave one.
+    /// </summary>
+    private async Task SetMonthlyBufferAsync(Category category, bool nominate)
     {
-        var category = await FindAsync(id);
-        var need = await db.Set<Need>().FirstOrDefaultAsync(n => n.CategoryId == id);
-        if (input is null)
+        if (!nominate)
         {
-            if (need is not null) db.Remove(need);
-            await db.SaveChangesAsync();
+            category.IsMonthlyBuffer = false;
             return;
         }
-
-        var kind = input.Kind ?? throw ApiProblem.BadInput("kind is required: weekly or monthly.");
-        if (kind == NeedKind.Bill) throw ApiProblem.BadInput("A need by a date is set up under scheduled items, not here.");
-        if (await ScheduledRules.HasBillAsync(db, id))
-            throw ApiProblem.Conflict($"{category.Name} has a need by a date, which is its need. A category has one need.");
-        var amount = input.AmountCents ?? throw ApiProblem.BadInput("amountCents is required.");
-        if (amount < 0) throw ApiProblem.BadInput("A Needed amount cannot be negative.");
-        // A loan's repayment can carry a need (and so a priority); a card's payment category fills itself from spending.
-        if (category.Kind == CategoryKind.CardPayment)
-            throw ApiProblem.Conflict($"{category.Name} is a card's payment category; it fills itself as you spend on the card, so it takes no Needed amount.");
-        if (await CategoryRules.HasItemsAsync(db, id))
-            throw ApiProblem.Conflict($"{category.Name} holds line items. Set Needed amounts on its line items instead.");
-
-        if (need is null)
+        if (!category.IsMonthlyBuffer)
         {
-            need = new Need { CategoryId = id };
-            db.Add(need);
+            var parent = category.ParentId is Guid parentId ? await db.Set<Category>().FindAsync(parentId) : null;
+            var hasNeedRow = await db.Set<Need>().AnyAsync(n => n.CategoryId == category.Id);
+            var hasBill = await ScheduledRules.HasBillAsync(db, category.Id);
+            var why = MonthlyBufferRule.Why(category, parent is { IsHidden: true }, await CategoryRules.HasItemsAsync(db, category.Id), hasNeedRow || hasBill);
+            if (why is not null)
+                throw ApiProblem.Conflict(why switch
+                {
+                    BufferNotInEffect.Hidden when !category.IsHidden => $"{category.Name} is under {parent!.Name}, which is hidden. Show it before making it the monthly buffer.",
+                    BufferNotInEffect.Hidden => $"{category.Name} is hidden. Show it before making it the monthly buffer.",
+                    BufferNotInEffect.HasItems => $"{category.Name} holds line items, so it cannot be the monthly buffer.",
+                    BufferNotInEffect.NotNormal => $"{category.Name} is a payment category, so it cannot be the monthly buffer.",
+                    _ when hasNeedRow => $"{category.Name} has a Needed amount. Remove it before making it the monthly buffer: the buffer works out its own.",
+                    _ => $"{category.Name} has a need by a date. Move it to another category before making it the monthly buffer.",
+                }, MonthlyBufferRule.NotAllowedCode);
         }
-        need.Kind = kind;
-        need.AmountCents = amount;
-        need.Mode = input.Mode ?? NeedMode.TopUp;
-        await db.SaveChangesAsync();
+        foreach (var other in await db.Set<Category>().Where(c => c.IsMonthlyBuffer && c.Id != category.Id).ToListAsync()) other.IsMonthlyBuffer = false;
+        category.IsMonthlyBuffer = true;
     }
 
     /// <summary>Moves a category to another group, under a category, or back to the top level.</summary>
@@ -185,16 +217,95 @@ public sealed class CategoryService(AppDbContext db, BudgetSnapshotLoader budget
             if (await CategoryRules.HasItemsAsync(db, category.Id))
                 throw ApiProblem.Conflict($"{category.Name} holds line items of its own, so it cannot become a line item.");
             var parent = await db.Set<Category>().FindAsync(newParentId) ?? throw ApiProblem.BadInput($"There is no category with id {newParentId}.");
-            if (parent.Id != category.ParentId) await CategoryRules.RequireCanHoldItemsAsync(db, parent);
+            var hold = patch.Value.HoldExistingAs;
+            if (parent.Id != category.ParentId || hold is not null) await CategoryRules.RequireCanHoldItemsAsync(db, parent, hold is not null);
             if (patch.Has("groupId") && groupId != parent.GroupId)
                 throw ApiProblem.BadInput("A line item must be in the same group as the category that holds it.");
             groupId = parent.GroupId;
+            if (hold is not null) parentId = (await HoldExistingAsync(parent, hold, category.Name)).Id;
         }
 
         await RequireGroupAsync(groupId);
         category.ParentId = parentId;
         category.GroupId = groupId;
         foreach (var item in await db.Set<Category>().Where(c => c.ParentId == category.Id).ToListAsync()) item.GroupId = groupId;
+    }
+
+    /// <summary>The sort order of the line item that holds what was there: first under its new parent.</summary>
+    private const int HeldItemOrder = 0;
+
+    private static ApiProblem HoldNeedsParent() => ApiProblem.BadInput("holdExistingAs goes with parentId: the category whose history it holds.");
+
+    /// <summary>
+    /// "Name what is there" (owner, 2 December 2026; docs/SPEC.md 4.9). <paramref name="existing"/> has history and has
+    /// passed <see cref="CategoryRules.RequireCanHoldItemsAsync"/> with a name for it. Nothing is moved row by row: the
+    /// category itself, with its id and everything keyed by it (transactions, split lines, allocations, its need or need by
+    /// a date, its import id, payees that remember it, its priority), becomes the first line item, renamed to
+    /// <paramref name="holdName"/>, under a new parent that takes its name and its place in the group. Changes the unit of
+    /// work only; the caller's one save writes it. <paramref name="arrivingName"/> is the name of the line item added or
+    /// moved under the new parent beside it, which the held item may not share. Returns the new parent.
+    /// </summary>
+    private async Task<Category> HoldExistingAsync(Category existing, string holdName, string arrivingName)
+    {
+        var name = RequireName(holdName);
+        // Counted against every stored name, the existing category's own included: the new parent keeps that name.
+        await RequireNameFreeAsync(name, null);
+        if (string.Equals(name, arrivingName.Trim(), StringComparison.OrdinalIgnoreCase))
+            throw ApiProblem.Conflict($"{arrivingName} is the new line item's name too. Names are used once.");
+
+        var parent = new Category
+        {
+            GroupId = existing.GroupId, Name = existing.Name, Kind = CategoryKind.Normal, Priority = existing.Priority, SortOrder = existing.SortOrder,
+        };
+        db.Add(parent);
+        existing.Name = name;
+        existing.ParentId = parent.Id;
+        existing.SortOrder = HeldItemOrder;
+        return parent;
+    }
+
+    /// <summary>
+    /// One name, one category (owner, 2 December 2026; docs/SPEC.md 4.9): a name a person types for a new or renamed category
+    /// or line item must not be any other category's or line item's in the budget, hidden ones and payment categories
+    /// included, compared trimmed with case ignored. Compared here in memory, never by database collation, so sqlite and
+    /// Postgres agree. Group names are not counted. Only a person's add or rename comes here: the importer and a card's or
+    /// loan's payment category (created or renamed with its account) write names without it.
+    /// </summary>
+    private async Task RequireNameFreeAsync(string name, Guid? selfId)
+    {
+        var categories = await db.Set<Category>().AsNoTracking()
+            .Select(c => new { c.Id, c.GroupId, c.ParentId, c.Name, c.IsHidden, c.SortOrder })
+            .ToListAsync();
+        var groups = await db.Set<CategoryGroup>().AsNoTracking().ToDictionaryAsync(g => g.Id, g => (g.Name, g.SortOrder));
+        var taken = categories
+            .Where(c => c.Id != selfId && string.Equals(c.Name.Trim(), name, StringComparison.OrdinalIgnoreCase))
+            .OrderBy(c => groups.TryGetValue(c.GroupId, out var g) ? g.SortOrder : int.MaxValue)
+            .ThenBy(c => c.ParentId is null ? 0 : 1).ThenBy(c => c.SortOrder).ThenBy(c => c.Id)
+            .FirstOrDefault();
+        if (taken is null) return;
+
+        var group = groups.TryGetValue(taken.GroupId, out var found) ? found.Name : "";
+        var where = taken.ParentId is Guid parentId && categories.FirstOrDefault(c => c.Id == parentId) is { } parent ? $"{group}: {parent.Name}" : group;
+        throw ApiProblem.Conflict($"There is already a category called {taken.Name} (in {where}). Names are used once." + (taken.IsHidden ? " It is hidden." : ""));
+    }
+
+    /// <summary>
+    /// Runs a name check and its save in one serialisable database transaction, so two people adding or renaming to one name
+    /// at once cannot both pass the check. A clash the database detects is the allocation writes' 409; nothing was saved.
+    /// </summary>
+    private async Task<T> SerialisableAsync<T>(Func<Task<T>> work)
+    {
+        await using var transaction = await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable);
+        try
+        {
+            var result = await work();
+            await transaction.CommitAsync();
+            return result;
+        }
+        catch (Exception e) when (BudgetService.IsSerialisationClash(e))
+        {
+            throw ApiProblem.Conflict("This change clashed with another change made at the same time. Nothing was saved; try again.");
+        }
     }
 
     private async Task<Category> FindAsync(Guid id) =>
@@ -209,7 +320,7 @@ public sealed class CategoryService(AppDbContext db, BudgetSnapshotLoader budget
     private async Task<CategoryView> ViewAsync(Category c)
     {
         var need = (await NeedsAsync(c.Id)).GetValueOrDefault(c.Id);
-        return new CategoryView(c.Id, c.BudgetId, c.GroupId, c.ParentId, c.Name, c.Kind, c.SortOrder, c.IsHidden, c.Priority, need);
+        return new CategoryView(c.Id, c.BudgetId, c.GroupId, c.ParentId, c.Name, c.Kind, c.SortOrder, c.IsHidden, c.Priority, need, c.IsMonthlyBuffer);
     }
 
     /// <summary>Each category's need: its Need row or its need by a date (at most one of the two). All categories when the id is null.</summary>
@@ -220,7 +331,9 @@ public sealed class CategoryService(AppDbContext db, BudgetSnapshotLoader budget
         var bills = await db.Set<ScheduledItem>()
             .Where(s => s.Kind == ScheduledKind.Bill && s.CategoryId != null && (categoryId == null || s.CategoryId == categoryId))
             .ToListAsync();
-        foreach (var bill in bills) needs.TryAdd(bill.CategoryId!.Value, NeedView.ForBill(bill.AmountCents, bill.Mode, bill.Id));
+        // One need per category: the need by a date the reads show (OneNeed.ShownByCategory), never beside a Need row.
+        foreach (var (id, bill) in OneNeed.ShownByCategory(bills, needs.Keys))
+            needs.Add(id, NeedView.ForBill(bill.AmountCents, bill.Mode, bill.Id));
         return needs;
     }
 

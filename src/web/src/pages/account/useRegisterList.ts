@@ -1,0 +1,348 @@
+import { useEffect, useRef, useState, type MouseEvent as ReactMouseEvent, type RefObject } from 'react';
+import type { TransactionBase } from '../../api/types';
+import { UNDO_TEXT } from '../../labels';
+import { categoryOnly, rangeBetween, type EntryFocus } from '../../register/logic';
+import type { UndoPage } from '../../register/undo';
+import { useUndoControls } from '../../shell/useUndoControls';
+import type { MenuAction } from './RowMenu';
+import type { useRegisterActions } from './useRegisterActions';
+
+const isTyping = (el: EventTarget | null) => el instanceof HTMLElement && (el.matches('input, select, textarea') || el.isContentEditable);
+
+/** Whether a box the edit row opens on is a category box: the row's Category, or a split line's. */
+const isCategoryBox = (field: EntryFocus | null) => field === 'category' || (typeof field === 'object' && field?.field === 'category');
+
+/**
+ * What both registers share (the account register and All accounts): the current row, the ticks, the row menu, Delete's
+ * question, the edit and add rows, the unlock question, undo and redo, and the keys. `rows` are the rows on screen, in
+ * order; nothing here reaches a row that is not on screen. `pageKey` lets a page add its own keys (R on an account, G on
+ * All accounts): it is asked about any key the list leaves alone, whatever Shift or an open row, with `rowKey` saying
+ * whether a row key may act now (no Shift, no row open), and returns true when it handled the key. `onEscape` clears what the page adds to Escape (its search).
+ */
+export function useRegisterList<T extends TransactionBase>({ rows, inert = false, actions, undoPage, scrollRef, searchRef, pageKey, onEscape, onUndone, heldMany = null, asking = null }: {
+  rows: T[];
+  /**
+   * The rows are borrowed from the last read while a new one loads (placeholder data): nothing may act on them (no tick,
+   * edit, unlock, menu, delete, duplicate or row key) until the real rows land. Selecting a current row still moves.
+   */
+  inert?: boolean;
+  actions: ReturnType<typeof useRegisterActions>; undoPage: UndoPage;
+  scrollRef: RefObject<HTMLDivElement>; searchRef: RefObject<HTMLInputElement>;
+  pageKey?: (e: KeyboardEvent, current: T | undefined, targets: () => T[], rowKey: boolean) => boolean;
+  onEscape?: () => void; onUndone?: () => void;
+  /**
+   * While set (All accounts with everything matching selected), the keys and the row menu that act on the ticked rows (A, C,
+   * Delete) do nothing but say this: the selection stands for rows not loaded, which only Change category reaches.
+   */
+  heldMany?: string | null;
+  /**
+   * A question the page asks in the bar above the list (All accounts' change of everything matching): while set, it is
+   * treated exactly as Delete's question is, wherever the focus is: only Enter (yes), Escape (keep) and Tab act.
+   */
+  asking?: { onYes: () => void; onKeep: () => void } | null;
+}) {
+  const [adding, setAdding] = useState(false);
+  const [editing, setEditing] = useState<string | null>(null);
+  // The box the edit row opens with ready to type in: the clicked cell's (a split's line's included), or Payee (null) from
+  // the keyboard or the Edit control.
+  const [editField, setEditField] = useState<EntryFocus | null>(null);
+  // The edit row opens already turned into a split (the row menu's Split).
+  const [editSplit, setEditSplit] = useState(false);
+  const [unlocking, setUnlocking] = useState<string | null>(null);
+  const [cur, setCur] = useState<string | null>(null);
+  const [picked, setPicked] = useState<Set<string>>(new Set());
+  const [lastPick, setLastPick] = useState<string | null>(null);
+  // The row menu (owner, 1 December 2026): the rows it acts on, where it opened, and where the focus was.
+  const [menu, setMenu] = useState<{ list: T[]; x: number; y: number; back: HTMLElement | null } | null>(null);
+  // Delete's one question, in the bar above the list: the rows to delete and how many reconciled ones were left alone.
+  const [deleting, setDeleting] = useState<{ list: T[]; skipped: number } | null>(null);
+  // The row Duplicate copies into the add row, while it is open.
+  const [template, setTemplate] = useState<T | null>(null);
+
+  const inertRef = useRef(inert);
+  inertRef.current = inert;
+  const heldRef = useRef(heldMany);
+  heldRef.current = heldMany;
+  const order = rows.map((t) => t.id);
+  // Only rows the user can see are acted on: a selection never reaches rows hidden by the search or filter.
+  const pickedRows = rows.filter((t) => picked.has(t.id));
+  const allPicked = rows.length > 0 && rows.every((t) => picked.has(t.id));
+  const byId = (id: string | null): T | undefined => (id ? rows.find((t) => t.id === id) : undefined);
+
+  function pick(id: string, shift: boolean) {
+    if (inertRef.current) return;
+    setPicked((prev) => {
+      const next = new Set(prev);
+      if (shift && lastPick) rangeBetween(rows.map((t) => t.id), lastPick, id).forEach((x) => next.add(x));
+      else if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+    setLastPick(id);
+  }
+  const pickAll = () => { if (!inertRef.current) setPicked(allPicked ? new Set() : new Set(rows.map((t) => t.id))); };
+  const clearPicks = () => { setPicked(new Set()); setLastPick(null); };
+
+  /**
+   * Opens the edit row on a row, with `field`'s box (or Payee) ready to type in; `split`: already a split (the row menu's
+   * Split, which a reconciled row does not offer). A reconciled row whose category may change opens on its category alone
+   * when it is opened from the keyboard, the Edit control, the menu or its Category cell (owner, 2 December 2026); from any
+   * other cell, and any reconciled row whose category cannot change, it asks to unlock first.
+   */
+  function edit(t: T, field: EntryFocus | null = null, split = false) {
+    if (inertRef.current) return;
+    setAdding(false);
+    setEditField(field);
+    setEditSplit(split);
+    const categoryEdit = categoryOnly(t) && !split && (field === null || isCategoryBox(field));
+    if (t.state === 'reconciled' && !categoryEdit) { setEditing(null); setUnlocking(t.id); }
+    else { setUnlocking(null); setEditing(t.id); }
+  }
+  /** From the category-only edit row: ask to unlock the row instead. */
+  function askUnlock(t: T) { setEditing(null); setUnlocking(t.id); }
+  // The current row as of the last click, read by the next click before React has drawn the first (a double click's
+  // second click arrives before the re-render in some browsers and in tests). Kept in step with cur on every render.
+  const clickedCur = useRef<string | null>(null);
+  clickedCur.current = cur;
+  function select(id: string) { clickedCur.current = id; setCur(id); }
+  /**
+   * A click on a row: the first makes it current, a click on the current row opens it, as E does, with the box under
+   * the clicked cell ready to type in (owner, 1 December 2026).
+   */
+  function rowClick(t: T, field: EntryFocus | null) {
+    if (clickedCur.current === t.id) edit(t, field ?? (t.state === 'reconciled' ? 'payee' : null));
+    else select(t.id);
+  }
+  /**
+   * The one rule for what the row menu and the A, C and Delete keys act on (owner review, 2 December 2026): the ticked rows
+   * when the row is one of them, otherwise that row alone.
+   */
+  const targetsFor = (t: T): T[] => (picked.has(t.id) ? pickedRows : [t]);
+  /** Delete asks first, in the bar above the list; reconciled rows are left alone. */
+  function askDelete(list: T[]) {
+    if (inertRef.current) return;
+    const open = list.filter((t) => t.state !== 'reconciled');
+    if (!open.length) return actions.toast('Reconciled. Unlock it first to delete it.');
+    setDeleting({ list: open, skipped: list.length - open.length });
+  }
+  // When the Delete bar closes, the focus goes back to the current row (its Edit control), where the register's keys act.
+  const [backToRow, setBackToRow] = useState(0);
+  useEffect(() => {
+    if (backToRow) scrollRef.current?.querySelector<HTMLElement>('tr.cur .rowedit')?.focus();
+  }, [backToRow, scrollRef]);
+  function keepDelete() {
+    setDeleting(null);
+    setBackToRow((n) => n + 1);
+  }
+  async function confirmDelete() {
+    if (!deleting || inertRef.current) return;
+    const { list } = deleting;
+    setDeleting(null);
+    setBackToRow((n) => n + 1);
+    // The current row moves to the next row still listed.
+    const gone = new Set(list.map((t) => t.id));
+    const at = cur ? order.indexOf(cur) : -1;
+    const next = order.slice(Math.max(0, at)).find((id) => !gone.has(id)) ?? order.slice(0, Math.max(0, at)).reverse().find((id) => !gone.has(id)) ?? null;
+    const one = list.length === 1 ? list[0] : undefined;
+    const done = one
+      ? await actions.run(() => actions.api.deleteTransaction(one.id), () => 'Deleted', undefined, actions.stepNamed(() => UNDO_TEXT.deleted(actions.about(one))))
+      : await actions.bulk(list.map((t) => t.id), 'delete');
+    if (!done) return;
+    setPicked((prev) => new Set([...prev].filter((id) => !gone.has(id))));
+    if (cur && gone.has(cur)) setCur(next);
+    setBackToRow((n) => n + 1);
+  }
+  /** C on the rows `targetsFor` gives: one row's tick, or several marked cleared (not cleared when none is left to clear). */
+  function toggleRows(list: T[]) {
+    if (inertRef.current) return;
+    const one = list.length === 1 ? list[0] : undefined;
+    if (one) return actions.toggle(one);
+    if (!list.length) return;
+    const toClear = list.some((t) => t.state === 'uncleared');
+    void actions.bulk(list.map((t) => t.id), toClear ? 'clear' : 'unclear');
+  }
+  /** Duplicate opens an unsaved copy of the row in the add row, on its Date with the calendar open. */
+  function duplicate(t: T) {
+    if (adding || editing || inertRef.current) return;
+    setUnlocking(null);
+    setTemplate(t);
+    setAdding(true);
+  }
+  function startAdding() { setEditing(null); setTemplate(null); setAdding(true); }
+  /** Opens the row menu for a row at a point; a row that is not one of several ticked becomes the current row. */
+  function openMenu(t: T, x: number, y: number) {
+    if (inertRef.current) return;
+    if (heldRef.current && picked.has(t.id)) { actions.toast(heldRef.current); return; }
+    const list = targetsFor(t);
+    if (list.length === 1) select(t.id);
+    setMenu({ list, x, y, back: document.activeElement instanceof HTMLElement ? document.activeElement : null });
+  }
+  function rowMenu(t: T, e: ReactMouseEvent) {
+    // No menu while a row is being edited or Delete is asking: the browser's own menu.
+    if (adding || editing || deleting || inertRef.current) return;
+    e.preventDefault();
+    openMenu(t, e.clientX, e.clientY);
+  }
+  /** The menu's choices; Change category (`category`) goes to `onCategory`, the page's. */
+  function menuAction(go: MenuAction, onCategory?: (list: T[]) => void) {
+    const list = menu?.list ?? [];
+    setMenu(null);
+    const one = list[0];
+    if (!one || inertRef.current) return;
+    if (go === 'edit') edit(one, categoryOnly(one) ? 'category' : null);
+    else if (go === 'category') onCategory?.(list);
+    else if (go === 'split') edit(one, null, true);
+    else if (go === 'approve') actions.approve(list);
+    else if (go === 'clear' || go === 'unclear') {
+      if (list.length === 1) actions.toggle(one);
+      else void actions.bulk(list.map((t) => t.id), go);
+    } else if (go === 'duplicate') duplicate(one);
+    else askDelete(list);
+  }
+  function closeMenu(refocus: boolean) {
+    const back = menu?.back;
+    setMenu(null);
+    if (refocus && back?.isConnected) back.focus();
+  }
+
+  // A row to open once the unlock's refresh has landed: opened as edit() opens a row, on the box that was asked for (and
+  // as a split if it was), on live rows only. It opens from the server's answer to the unlock laid over the row, so it is
+  // fully editable even when the refresh after the unlock failed and the list still shows the row reconciled.
+  const [openWhenLive, setOpenWhenLive] = useState<{ answer: TransactionBase; field: EntryFocus | null; split: boolean } | null>(null);
+  // The answer a row was opened from, laid over the list's row while it is being edited (`openedRow`).
+  const [openedFrom, setOpenedFrom] = useState<TransactionBase | null>(null);
+  async function unlockAndEdit(t: T) {
+    if (inertRef.current) return;
+    const asked = { field: editField, split: editSplit };
+    const r = await actions.run(() => actions.api.updateTransaction(t.id, { unlock: true }), () => 'Unlocked. It is cleared again.', undefined,
+      actions.stepNamed(() => UNDO_TEXT.unlocked(actions.about(t))));
+    setUnlocking(null);
+    if (r) setOpenWhenLive({ answer: r, ...asked });
+  }
+  const editRef = useRef(edit);
+  editRef.current = edit;
+  useEffect(() => {
+    if (!openWhenLive || inert) return;
+    setOpenWhenLive(null);
+    const now = rows.find((x) => x.id === openWhenLive.answer.id);
+    if (!now) return;
+    const { runningBalanceCents: _, undoStepId: __, ...answer } = openWhenLive.answer as TransactionBase & { runningBalanceCents?: number };
+    void _; void __;
+    setOpenedFrom(answer as TransactionBase);
+    editRef.current({ ...now, ...answer } as T, openWhenLive.field, openWhenLive.split);
+  }, [openWhenLive, inert, rows]);
+  useEffect(() => { if (!editing) setOpenedFrom(null); }, [editing]);
+  /** The row an edit row opens from: the list's row, with the unlock's answer laid over it when it was opened by one. */
+  const openedRow = (t: T): T => (openedFrom && openedFrom.id === t.id ? ({ ...t, ...openedFrom } as T) : t);
+
+  // A row being edited, or asking to unlock, that has left the list (another filter or range) is closed, so the list's
+  // keys, its menu and Undo act again; anything typed in that row is lost. Judged on live rows only: borrowed rows are
+  // not the list.
+  const rowIds = order.join(' ');
+  useEffect(() => {
+    if (inert) return;
+    const shown = new Set(rowIds.split(' '));
+    if (editing && !shown.has(editing)) setEditing(null);
+    if (unlocking && !shown.has(unlocking)) setUnlocking(null);
+  }, [rowIds, inert, editing, unlocking]);
+
+  // Undo and redo (SPEC 4.14). After one, the first of its rows on screen becomes the current row once the list has been
+  // read again; the selection clears. Focus is left where it was.
+  const [currentAfterUndo, setCurrentAfterUndo] = useState<string[] | null>(null);
+  const undo = useUndoControls(undoPage, adding || editing !== null ? UNDO_TEXT.rowOpen : null, (r) => {
+    setPicked(new Set());
+    onUndone?.();
+    setCurrentAfterUndo(r.transactionIds);
+  });
+  useEffect(() => {
+    if (!currentAfterUndo) return;
+    const shown = new Set(rowIds.split(' '));
+    const first = currentAfterUndo.find((id) => shown.has(id));
+    if (first) setCur(first);
+    setCurrentAfterUndo(null);
+  }, [currentAfterUndo, rowIds]);
+
+  // Keyboard shortcuts from the mock-up. Keys typed into a box are left alone.
+  const latest = useRef({ order, cur, byId, pick, edit, targetsFor, askDelete, keepDelete, confirmDelete, toggleRows, duplicate, openMenu, menu, deleting, asking, adding, editing, pageKey, onEscape });
+  latest.current = { order, cur, byId, pick, edit, targetsFor, askDelete, keepDelete, confirmDelete, toggleRows, duplicate, openMenu, menu, deleting, asking, adding, editing, pageKey, onEscape };
+  useEffect(() => {
+    function onKey(e: KeyboardEvent) {
+      const s = latest.current;
+      // The row menu has its own keys.
+      if (s.menu) return;
+      // While Delete asks, only Enter (yes), Escape (keep) and Tab act; Enter or Space on one of its buttons presses it.
+      // The page's own question in the bar above the list (All accounts), under the same rule as Delete's.
+      if (s.asking) {
+        if (e.repeat && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); return; }
+        if (e.key === 'Escape') { e.preventDefault(); s.asking.onKeep(); }
+        else if (e.key === 'Enter' && !(e.target instanceof HTMLButtonElement) && !e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey) { e.preventDefault(); s.asking.onYes(); }
+        return;
+      }
+      if (s.deleting) {
+        // A key still held from whatever opened the question must not answer it: a repeating Enter or Space does nothing.
+        if (e.repeat && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); return; }
+        if (e.key === 'Escape') { e.preventDefault(); s.keepDelete(); }
+        else if (e.key === 'Enter' && !(e.target instanceof HTMLButtonElement) && !e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey) { e.preventDefault(); void s.confirmDelete(); }
+        return;
+      }
+      if (e.key === 'Escape') {
+        if (e.defaultPrevented) return;
+        if (isTyping(e.target) && e.target !== searchRef.current) return;
+        setAdding(false); setEditing(null); setUnlocking(null); s.onEscape?.(); setPicked(new Set());
+        return;
+      }
+      if (isTyping(e.target) || document.querySelector('.veil')) return;
+      if (e.target instanceof HTMLButtonElement && (e.key === 'Enter' || e.key === ' ')) return;
+      // The Menu key or Shift+F10 opens the row menu on the current row, under its date.
+      if ((e.key === 'ContextMenu' || (e.key === 'F10' && e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey)) && !s.adding && !s.editing && !s.deleting) {
+        const t = s.byId(s.cur);
+        const row = t ? scrollRef.current?.querySelector('tr.cur') : null;
+        if (!t || !row) return;
+        e.preventDefault();
+        const r = row.getBoundingClientRect();
+        s.openMenu(t, r.left + 48, r.bottom);
+        return;
+      }
+      // Ctrl+Z and Ctrl+Y belong to useUndoControls, which has its own rule for where focus may be.
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
+      const at = s.cur ? s.order.indexOf(s.cur) : -1;
+      const k = e.key.toLowerCase();
+      // A, C, D, G and Delete act on rows: never with Shift, and never while a row is open. A, C, G and Delete act on what
+      // `targetsFor` gives for the current row.
+      const rowKey = !e.shiftKey && !s.adding && !s.editing;
+      const targets = () => { const t = s.byId(s.cur); return t ? s.targetsFor(t) : []; };
+      // The ticked rows stand for more than is loaded: only Change category (the page's G) reaches them.
+      if (rowKey && heldRef.current && (k === 'a' || k === 'c' || e.key === 'Delete')) {
+        if (!e.repeat) actions.toast(heldRef.current);
+        e.preventDefault();
+        return;
+      }
+      if (e.key === 'ArrowDown') setCur(s.order[Math.min(s.order.length - 1, at + 1)] ?? null);
+      else if (e.key === 'ArrowUp') setCur(s.order[Math.max(0, at - 1)] ?? null);
+      else if (e.key === ' ') { const t = s.byId(s.cur); if (t) s.pick(t.id, e.shiftKey); }
+      else if (k === 'a' && rowKey) { if (e.repeat || inertRef.current) return; actions.approve(targets()); }
+      else if (k === 'c' && rowKey) { if (e.repeat) return; s.toggleRows(targets()); }
+      else if (k === 'd' && rowKey) { const t = s.byId(s.cur); if (t && !e.repeat) s.duplicate(t); else return; }
+      else if (e.key === 'Delete' && rowKey) { const list = targets(); if (list.length && !e.repeat) s.askDelete(list); else return; }
+      else if (k === 'e' || e.key === 'Enter') { const t = s.byId(s.cur); if (t) s.edit(t); else return; }
+      else if (k === 'n') { setEditing(null); setTemplate(null); setAdding(true); }
+      else if (e.key === '/') searchRef.current?.focus();
+      else if (!s.pageKey?.(e, s.byId(s.cur), targets, rowKey && !inertRef.current)) return;
+      e.preventDefault();
+    }
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [actions, scrollRef, searchRef]);
+
+  // Keep the current row in view as the arrows move it.
+  useEffect(() => {
+    scrollRef.current?.querySelector('tr.cur')?.scrollIntoView?.({ block: 'nearest' });
+  }, [cur, scrollRef]);
+  useEffect(() => { if (adding && scrollRef.current) scrollRef.current.scrollTop = 0; }, [adding, scrollRef]);
+
+  return {
+    adding, setAdding, editing, setEditing, editField, editSplit, unlocking, setUnlocking, cur, setCur, select, picked, setPicked, pickedRows, allPicked,
+    pick, pickAll, clearPicks, edit, askUnlock, rowClick, targetsFor, askDelete, keepDelete, confirmDelete, deleting, toggleRows, duplicate, template, setTemplate,
+    startAdding, menu, openMenu, rowMenu, menuAction, closeMenu, unlockAndEdit, openedRow, undo,
+  };
+}

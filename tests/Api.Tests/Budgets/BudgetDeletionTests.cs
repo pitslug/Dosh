@@ -41,6 +41,9 @@ public class BudgetDeletionTests
         var household = await api.CreateCategory(group, "Household");
         var cleaning = await api.CreateCategory(group, "Cleaning", parentId: household);
         await api.Ok(api.Put($"/api/categories/{food}/need", new { kind = "monthly", amountCents = 60000 }));
+        // A monthly buffer: a flag on its category row, removed with the row.
+        var buffer = await api.CreateCategory(group, "Buffer");
+        await api.Ok(api.Patch($"/api/categories/{buffer}", new { isMonthlyBuffer = true }));
 
         await api.CreateTransaction(new { accountId = everyday, date = "2026-11-02", amountCents = 400000, isIncome = true, cleared = true });
         await api.CreateTransaction(new

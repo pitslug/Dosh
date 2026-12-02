@@ -1,6 +1,6 @@
 // The register's add and edit row: what the user typed, read into a request.
 // Pure, so the rules are tested without a browser.
-import type { Account, CreateTransactionRequest, EditTransactionRequest, IsoDate, SplitRequest, Transaction, UsedCategory } from '../api/types';
+import type { Account, CreateTransactionRequest, EditTransactionRequest, IsoDate, SplitRequest, TransactionBase, UsedCategory } from '../api/types';
 import { DATE_ENTRY_HELP, numericDate, parseDateEntry } from '../dates';
 import { L } from '../labels';
 import { centsToEntry, formatMoney, parseAmountEntry } from '../money';
@@ -166,7 +166,7 @@ export const looksLikeTransfer = (text: string): boolean =>
   [L.payment, L.transfer].some((word) => lower(text.trim()).startsWith(lower(`${word}:`)));
 
 /** The Payee box's text for a stored transaction: its transfer's label, or its payee's (qualified if it must be). */
-export function payeeTextFor(options: PayeeOption[], t: Pick<Transaction, 'payeeName' | 'transferAccountId'>): string {
+export function payeeTextFor(options: PayeeOption[], t: Pick<TransactionBase, 'payeeName' | 'transferAccountId'>): string {
   const found = t.transferAccountId
     ? options.find((o) => o.transfer?.accountId === t.transferAccountId)
     : options.find((o) => o.payee !== undefined && o.payee.name === t.payeeName);
@@ -182,7 +182,7 @@ export type NameOf = (id: string) => string | undefined;
  * A stored split line's category that the box does not offer (it is hidden), as an extra answer for the lines, so
  * the line opens showing it, in full where `nameOf` knows it: "Living: Fuel (hidden)".
  */
-export function hiddenLineOptions(t: Transaction, options: EntryOption[], nameOf: NameOf = () => undefined): EntryOption[] {
+export function hiddenLineOptions(t: TransactionBase, options: EntryOption[], nameOf: NameOf = () => undefined): EntryOption[] {
   const known = new Set(options.flatMap((o) => (o.choice.kind === 'category' ? [o.choice.id] : [])));
   const used = new Set(options.map((o) => lower(o.label)));
   const extra: EntryOption[] = [];
@@ -201,7 +201,7 @@ export function hiddenLineOptions(t: Transaction, options: EntryOption[], nameOf
  * leg. Empty for anything else: a category the box offers, income, a split (its lines have `hiddenLineOptions`), no
  * category, or a card payment's fixed category.
  */
-export function hiddenRowOptions(t: Transaction, options: EntryOption[], nameOf: NameOf = () => undefined): EntryOption[] {
+export function hiddenRowOptions(t: TransactionBase, options: EntryOption[], nameOf: NameOf = () => undefined): EntryOption[] {
   const c = choiceOf(t);
   if (c.kind !== 'category' || options.some((o) => sameChoice(o.choice, c))) return [];
   const name = nameOf(c.id) ?? (t.transferAccountId ? t.transferCategory?.categoryName : t.categoryName) ?? 'A hidden category';
@@ -260,7 +260,7 @@ export interface Entry {
 /** The Out and In figures an existing row had, as positive cents (one of them is 0). */
 export interface Columns { outCents: number; inCents: number }
 
-export const columnsOf = (t: Pick<Transaction, 'amountCents'>): Columns =>
+export const columnsOf = (t: Pick<TransactionBase, 'amountCents'>): Columns =>
   ({ outCents: t.amountCents < 0 ? -t.amountCents : 0, inCents: t.amountCents > 0 ? t.amountCents : 0 });
 
 // parseAmountEntry ignores a leading "=", so this must too: "=*2" is a sum on the existing figure like "*2".
@@ -447,7 +447,7 @@ export function createBody(accountId: string, e: Entry): CreateTransactionReques
  * What the Category box says for a stored row. A transfer's budget effect is read from `transferCategory`, which the
  * server sends on both legs whichever leg stores it (SPEC 4.4); a card payment's fixed category is not a choice.
  */
-const choiceOf = (t: Transaction): Choice => {
+const choiceOf = (t: TransactionBase): Choice => {
   if (t.splits.length) return { kind: 'split' };
   const effect = t.transferAccountId ? t.transferCategory : t;
   if (!effect || (t.transferAccountId && t.transferCategory?.fixed)) return { kind: 'none' };
@@ -457,7 +457,7 @@ const choiceOf = (t: Transaction): Choice => {
 const sameChoice = (a: Choice, b: Choice): boolean => JSON.stringify(a) === JSON.stringify(b);
 
 /** Lines compared in order, by category, amount and memo. */
-const sameLines = (t: Transaction, lines: LineEntry[]): boolean =>
+const sameLines = (t: TransactionBase, lines: LineEntry[]): boolean =>
   t.splits.length === lines.length
   && t.splits.every((s, i) => {
     const l = lines[i];
@@ -474,7 +474,7 @@ const sameLines = (t: Transaction, lines: LineEntry[]): boolean =>
  * leg. Leaving a transfer (for a split, a transfer with no budget effect, or an ordinary row with an empty box) clears
  * both legs' fields. Becoming a transfer with no budget effect clears the category or income the row had.
  */
-export function editBody(t: Transaction, e: Entry): EditTransactionRequest {
+export function editBody(t: TransactionBase, e: Entry): EditTransactionRequest {
   const body: EditTransactionRequest = {};
   if (e.date !== t.date) body.date = e.date;
   if (e.amountCents !== t.amountCents) body.amountCents = e.amountCents;
@@ -517,7 +517,7 @@ export function editBody(t: Transaction, e: Entry): EditTransactionRequest {
  * The edit row's starting text for a transaction. `payee` is the Payee box's text for it (`payeeTextFor`: a
  * transfer's label, or the payee's). A split's lines are labelled as its Category box would label them.
  */
-export function formFromTransaction(t: Transaction, labelOf: (c: Choice) => string, payee: string = t.payeeName ?? ''): EntryForm {
+export function formFromTransaction(t: TransactionBase, labelOf: (c: Choice) => string, payee: string = t.payeeName ?? ''): EntryForm {
   return {
     date: numericDate(t.date), payee, category: labelOf(choiceOf(t)), memo: t.memo,
     out: t.amountCents < 0 ? centsToEntry(-t.amountCents) : '', in: t.amountCents > 0 ? centsToEntry(t.amountCents) : '',

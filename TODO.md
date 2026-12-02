@@ -109,6 +109,7 @@ Open items found during the build that were not fixed in the slice that found th
 
 ## Ideas from the owner (1 December 2026)
 - **Hidden categories, kept out of the way.** For something no longer needed (a cancelled subscription) that cannot be deleted because transactions use it. A category can already be hidden in Budget settings and keeps its transactions; what is wanted is a "Hidden" group that collects them and sits at the bottom of the budget page, collapsed by default, so they can be found and brought back. Decide what a hidden category with money still in it shows. The owner wants hiding offered as a button in the category's editing panel (1 December 2026): clicking a category's name opens a small panel with the name to edit and Hide, Delete, Cancel and OK; hidden categories then collect in the Hidden group at the bottom of the budget page. Dosh's own buttons and wording. Needs a mock-up.
+- **Update Payee Settings.** (owner, 2 December 2026) Once payees have their own window, decide what goes in it beyond today's rename, merge and delete: a category choice for each payee (follow its history, always use the owner's choice, or never fill), and renaming rules that turn text from the bank into a saved payee. Renaming rules have nothing to act on until bank sync or a bank file import brings raw text in. Dosh's own wording and look. Needs a mock-up. **owner**
 - A need due on the 1st of a month is asked for only in that same month (its cycle begins the month after the previous date), so the money has to be assigned on the first day. Decide whether a need due in the first days of a month should be asked for in the month before. **owner**
 - The move box opens from the List row's and the category panel's Available, not from a Board tile: a tile is itself a button that selects its category, so its Available cannot be another. On a phone (Board only) moves start from the panel. `src/web/src/pages/budget/BoardLayout.tsx`.
 - The web fixtures keep one month of allocations, so a move (like a typed allocation) in any month but December 2026 changes nothing there; past-month moves are tested on the server and were tried against the real API. `src/web/src/api/fixtures/index.ts`.
@@ -118,3 +119,117 @@ Open items found during the build that were not fixed in the slice that found th
 - The move box re-derives Move or Cover each render, so a background change taking Available across zero while the box is open turns a typed "20 to Fuel" into "Cover: 20 from Fuel". Pin the direction when the box opens, or close on a sign change (`src/web/src/pages/budget/MoveBox.tsx`).
 - The allocation PUT's over-the-limit refusal says "amountCents is beyond..." though its field is `allocatedCents` (`BudgetService.BeyondLargest`); SPEC documents the same words.
 - The register's editing tips say "Enter on an amount saves"; inside a split Enter moves down the lines until they add up.
+
+## Left after the fortnightly need (2 December 2026)
+- `docs/SPEC.md` section 4 says a request that will not bind answers exactly the one constant, but the import body is read by hand and answers its own words (`src/Api/Import/ImportFeature.cs`), and malformed JSON to a PATCH body answers "must be a JSON object". Name the exceptions or use the constant there.
+- `RequestLog`'s Development catch gives the bind words to any 400 `BadHttpRequestException`, including one that is not a bind failure (a client that drops mid-body). Harmless; the comment over it is not strictly true.
+- AGENTS.md says a bind refusal never carries the value sent; a PATCH refusal's path can carry the caller's own casing of a field name.
+- `whyText` in `src/web/src/budget/text.ts` works the weekly and fortnightly month figures out in the client, a second copy of the server's rounding rule; the server could supply the sentence's figures.
+- A need by a date's amount (`ScheduledItemService`) has no upper bound before it is saved, unlike a need's (`ImportPlanner.MaxCents`).
+- A row stored with an undefined kind or mode before enums had to be words (a `Needs` row whose `Kind` is not `Weekly`, `Fortnightly` or `Monthly`, or whose `Mode` is not `TopUp` or `SetAside`) still breaks every budget read of its budget (`BudgetSnapshot.BuildNeeds` throws). Find one with `SELECT "Id", "BudgetId", "Kind", "Mode" FROM "Needs" WHERE "Kind" NOT IN ('Weekly','Fortnightly','Monthly') OR "Mode" NOT IN ('TopUp','SetAside')`; the same holds for a scheduled item's `Mode` and `Pattern`, which the engine also reads.
+- The one-name rule's race test (`CategoryNameOwnDatabaseTests.Two_people_adding_one_name_at_once_save_one_and_answer_the_other_409`) is Postgres-only and has not been seen passing yet; check it in CI. A person cannot change only the letter case of a twin's name while the other twin exists (it is refused as a clash); rename the other first. Decide if that matters. **owner**
+
+## Left after the one-name rule (2 December 2026)
+- A card or loan may be named like an ordinary category, which makes its payment category a twin; SPEC 4.9 says the exemption is because no person types the name, which is untrue for an account's name. Decide whether an account name is refused when a category has it. **owner**
+- Untested SPEC claims: which twin a refusal names when several exist, and five rows of the Moving a category table (unknown parent, parent is a line item, group mismatch, `groupId: null`, unknown group).
+- A moved category keeps its `sortOrder` number, so it may not land where expected in its new place; the tree breaks ties by name. Put it last in its new place.
+- A category add or rename now runs in a serialisable transaction, so on Postgres it can answer the clash 409 against a concurrent allocation write. Names differing only by runs of inner spaces are not twins.
+- Name what is there (built 3 December 2026, SPEC 4.9) is not an undo step, like every category change; it is put back by hand (SPEC 4.9 says how). The ask's words say "transactions, allocations or a need" rather than the proposed "transactions", because a need alone also triggers it: confirm the words. A hidden category with history is refused rather than asked about. **owner**
+- **Funding button that follows the view.** (owner, 2 December 2026) At Week and Fortnight, the funding buttons still offer the month's figure. Proposed: a first button that funds through the end of the period on screen; awaiting the owner's choice of figure. **owner**
+- Reconciled category (owner, 2 December 2026): the server now takes a category change on a reconciled row without an unlock (`ReconciledLock`, SPEC 4.4), but the web client still asks to unlock before any edit (`AccountPage.edit` opens `UnlockRow` for every reconciled row), the row menu and bulk bar leave reconciled rows out of every action (`RowMenu.menuItems`, `askDelete`), and the fixtures refuse any change to a reconciled row (`api/fixtures/index.ts`, PATCH and bulk). The client needs a category-only edit path for a reconciled row, and the fixtures need the same rule and words.
+- `docs/SPEC.md` (register rows, "a reconciled row asks to unlock first") describes the client as it stands; update it with the client change above.
+- Bulk `clear` decides with `CanClearAsync` (`TransactionRules.StoredRowHasCategory`), not `TransactionShape.Check`, unlike bulk `setCategory` since 2 December 2026; it skips rather than refuses. Bring it under the one shape function, or record why it stays apart.
+
+## Left after the budget windows (2 December 2026)
+- The web fixtures do not have the mock-up's hidden Gym category (`mockups/assets/common.js`), so the "It is hidden." refusal shows in fixtures mode only after hiding a category first.
+- A payee rename the server refused is sent again when the name box is left (the mock-up does the same); a refused category rename in the window does too. Harmless, but a second identical request.
+- The budget page's Hide reports a refusal (an open account's payment category) as a toast, as the mock-up does, not under the row.
+- `src/web/src/ui/ContextMenu.tsx` imports `useCloseOnScroll` from `pages/account/floating.ts`; the floating helpers could move to `ui/`.
+- A category moved with Move to lands last in its new place in the web fixtures, but the server keeps its `sortOrder` (ties broken by name); the two differ until the server puts a moved category last.
+
+## Left after All accounts (server side)
+
+- **A transfer found through its open leg counts with that leg's sign.** When a transfer's cash account is closed, a category filter finds it by its other leg, and the totals add that leg's own amount: a $300 loan repayment under its category then reads as $300 in, not out. One rule for which leg stands for a transfer and what signed amount its effect adds would fix both; at least say so in `docs/SPEC.md` 4.4 and pin it with a totals assertion.
+- **One uncategorised cash-to-loan transfer counts as two to categorise**, because both legs are rows, though one choice clears both. **Owner**: count it once?
+- **Tests still missing**: `category=income` on a transfer's income effect; the closed-cash-leg rule for a card payment; `transfers=hide` with `attention=true` and with `category=none`.
+- **`RegisterRows.LoadAsync` tracks every category** on the non-search path (it lost `AsNoTracking`). Select id and name only.
+- **The split-line income clause cannot fire**: no write path stores income on a split line. Trim the code or the SPEC's words.
+- **`FullCategoryName` throws if called on rows loaded without `forSearch`.** Not reachable today; make it impossible by type, not by a flag.
+- **Every request reads the whole budget.** Fine at household size. If it grows: narrow by date in SQL when no attention or none filter is set (with the comparison test `AGENTS.md` asks for).
+- **Starting balances do not match `category=income`**, though the register shows them as Unallocated. Left as built.
+## Left after fund a period (2 December 2026)
+- The server side of the funding buttons that follow the view is built (`funding.periodAddCents`, `periodParts`, `planAddCents`, `planParts`, `POST /budget/{month}/fund-period` with `to: needed | plan`), and the Week and Fortnight `neededCents` is now `periodAddCents`. The web client still offers the month's figures at Week and Fortnight, and its fixtures still work the Week figure out as the old spread (`src/web/src/api/fixtures/index.ts`, the Week figure near line 601, and its test in `fixtures.test.ts`, "shows the Week figure as what is still to allocate spread over the weeks left").
+- The race test `FundPeriodTests.Two_presses_at_once_fund_the_period_once` is Postgres-only and has not been seen passing; check it in CI.
+- `ScaleMaths.StillToAssignInPeriod` is no longer read by the API; remove it and its engine tests, or keep it for the fixtures' sake until the client changes.
+- At Week scale, a week whose nominated weekday fell in the previous month (Friday weeks: Saturday 1 and Sunday 2 May 2027) shows 0.00 for every weekly, fortnightly and monthly need, and the button adds nothing. Decide whether that week should take the viewed month's first share. **owner**
+- Fund to Plan leaves a weekly need a cent short every third month (108.33 x 3 = 324.99 against 325.00), which shows as 0.01 overspent, and 8.34 short in a five-Friday month after only one four-Friday month (December 2027). Rounding the Plan month figure up for funding (108.34) would end the year 0.08 over instead. Decide. **owner**
+- **No test presses Fund to Plan week by week through a month** and checks it ends on the Plan figure (108.33; in a five-Friday month 21.67 x 3 + 21.66 x 2). True by construction today; a change to per-week shares would drift by cents unnoticed.
+- **`PeriodFunding.Run` rebuilds the history for the Plan path**, which no longer reads it for weekly, fortnightly and monthly needs. Wasted work only.
+- **The year example in `docs/SPEC.md` 2.3** should say its figure is Available at each month's end.
+- **Fund to Plan on a monthly top-up need behaves as set aside**: it adds the amount every month whatever was carried in. Averaging only means something for weekly and fortnightly needs; consider offering the Plan box only for those.
+- **The web fixtures still work the Week figure out the old way** (`stillToAssign` in `src/web/src/api/fixtures/index.ts`, and its test). Fix with the screen side of the funding boxes. `ScaleMaths.StillToAssignInPeriod` is then dead outside engine tests.
+
+## Left after the monthly buffer (server side)
+
+- **A bonus allocated to the buffer in a long month is offered for release again.** Accepted for now (owner, 2 December 2026); the release reads allocation less the month's figure and keeps no record of what was released.
+- **"Takes no funding" lives in two places**: the sign guard in `PeriodFunding.Run` and `BufferNeed.Underfunded`. One predicate on `Need` that both read would be the deeper form.
+- **A month whose buffer figure is exactly zero** (no weekly or fortnightly needs) treats a hand allocation below zero as Underfunded, like any need whose Needed is zero.
+- **`docs/SPEC.md` 2.2 says Fund to Plan adds nothing to the buffer**; in a short month with a hand allocation below zero `planAddCents` is what was taken out. Reword.
+- **No database backstop for one buffer per budget.** The serialisable transaction and the rule's `several` answer cover it; a partial unique index would make it unreachable.
+- **The nomination race test is Postgres-only** and has never run; watch it in CI, and prove it once there by removing the guard.
+- **A year with 53 of the nominated weekday draws a week more than it puts in** (2027 for Friday). The outlook shows it; nothing tops the buffer up for it.
+- **The `RunRange` summary comment in `BudgetComputation.cs`** does not mention the buffer's longer run.
+
+## Left after All accounts (screen side)
+
+- **The budget page has the same read-before-write join the registers had.** Allocate in month M, switch to M+1 while the write is in flight: the M+1 read began before the commit, invalidation joins it, and it lands as fresh. `refreshAfterWrite` cannot simply cancel budget keys, because `useAllocate` and `useMove` write the answer into the cache with `setQueryData` before refreshing and a reverting cancel would wipe it. Cancel before the `setQueryData`, or do not revert there.
+- **Bulk recategorise skips transfers**, so a ticked loan repayment is not changed from the bar (the mock-up drew that it would). The bulk bar offers no Unallocated.
+- **The side-panel dot on All accounts has no number**, because the client adds up no counts; the server could send one.
+- **At 5,000 rows every write re-reads and re-renders 5,000 unvirtualised rows.** Fine at household size; virtualise if it is ever felt.
+- **A write's wait is per budget, not per key**, so writes coming quickly can wait on each other's refreshes.
+- **A dated Need on a weekly or fortnightly schedule** shows the month's dates spread over the periods left at Week and Fortnight view (300.00 for 200.00 every 2 weeks when December holds three dates). Owner, 3 December 2026: it should show what falls due in the period. Decision pending.
+- **Four web tests failed once in a full run while another build was running on the machine, then passed in five further runs** (3 December 2026): `BudgetUndo.test.tsx` ("push a typed allocation as set to", "push Fund it all as one step") and `SaveApproves.test.tsx` ("on a row entered by hand does not send the flag", "give a waiting row a category without approving it"). Treated as sensitive to load, not proven. If they fail in CI, find which wait they depend on before raising any timeout.
+- **Show what Unallocated is made of** (idea, owner's own confusion on 3 December 2026): a deposit that fills a negative Unallocated looks as if it never arrived, because nothing shows the figure from before. A line or hover under the headline, from the server: cash held, less allocated to date, less allocated in later months, less overspending. Not wanted (owner, 3 December 2026); kept here only as a record.
+- **The fixture-leak check relies on a hand-kept list of words** (`MARKERS`), so invented category names reached production builds from 30 November 2026 until the seed became a function. Make the check independent of the list: for example fail the build if the fixtures module, or any chunk only it imports, is in the production graph at all.
+
+## Left after the budget table became month only (owner, 3 December 2026)
+
+- **The Week, Fortnight and Year views of the budget table are removed from the screen.** Three definitions of the Week column in three days showed the table should not re-derive monthly figures per period. The server still reads those scales and `POST /budget/{month}/fund-period` still takes week and fortnight; nothing on screen uses them. Remove them from the API, or revive them for the idea below.
+- **Branch `period-needed`** (commits 3177dd0, 7be4fc3: the Week and Fortnight Needed column as what the period needs) is reviewed clear and NOT merged. Delete it unless those views come back.
+- **Fund by pay period** (idea, owner): someone paid weekly or fortnightly wants "how much do I put in from this pay". Not a table view and not a separate cadence setting: tie one funding button to the pays already set up in Income ("Fund until next pay"), which have real dates, so "which fortnight" is known. A 4-weekly cadence would need an anchor date of its own. Not built.
+- **A loan that repays weekly or fortnightly** still has a dated Need on a weeks schedule; its Month figure counts the real dates, which is right for a month-only table.
+
+## The need window: one write, then a simpler window (decided 3 December 2026)
+
+- **The need window saves in two or three separate requests** (remove the old need, set or create the new one, set the priority) and keeps its own copy of server state to explain a half-done save. Three reviews in a row found a fault in that bookkeeping. Stop patching it. Add ONE server write, "set this category's need" (any kind, a need by a date and its priority included), in one `SaveChanges`, as the move endpoint exists because two PUTs could be half done. The window then has no partial state: `held`, `removed` and the appended sentence all go.
+- **Rebuild the window on that write from `mockups/need-window.html`** (branch `need-window-mockup`, 46e09ed; owner's approval pending): Amount, Next due, Repeats (every month, 3 months, 6 months, year, does not repeat, custom), a sentence that says it back, dates with years, everything else under More options. "Does not repeat" needs a one-off pattern on the server. Dates and the sentence come from the server's preview. Owner, 3 December 2026: "last day of the month", "the nth weekday" and "twice a month" are dropped from what a new need by a date offers (pays keep every pattern); a stored need on one of them, or on a weeks schedule, opens showing its current value and saves unchanged.
+- **Until then**: switching a weekly need to a need by a date where the create is refused leaves the category with no need and only the server's words (the mirror case has "The need by a date was removed.").
+
+## Left after select everything matching (3 December 2026)
+
+- **The undo step's largest size is now 5,000 rows** (was 2,000) so a filter's largest change is one step: measured on sqlite, 5.3 MB of step JSON and 0.8 s to undo 5,000 plain rows. Postgres not measured. `src/Api/Undo/UndoJournal.cs`.
+- **The Select all N offer shows above 5,000 matches too**; the server then refuses with words (`bulk_too_many`). The client does not pre-empt it.
+- **Loading more rows (a scroll) while everything matching is selected drops the selection**, as the brief asked for "loading"; with a short window the list grows on its own until it fills, which could clear a selection just made. Not seen at normal heights.
+- **The bulk payee memory still runs a lookup per row** (above), now on up to 5,000 rows per filter change.
+- **The count is the filter form's only fingerprint of the list shown**: a row leaving and another joining between the read on screen and the press keeps the count and passes. A hash of the matched ids and revisions, sent back with the request, would be stronger. `src/Api/Transactions/TransactionWriter.cs`, `src/web`.
+- **A split matched through one of its lines is skipped whole**: filtering on a category and changing everything leaves the split's line in the old category (counted in `skippedSplits`).
+- **`category=income` then Change category recategorises every income row** matched (pay included), which is what was asked but easy to do by mistake.
+- **The confirm does not say how many matched rows are reconciled**: the page knows that only for the rows loaded, and the client counts nothing. The server could send it with the list.
+
+## Left after the need aggregate (server side)
+
+- **The need write carries no revision.** An unedited Save from a window opened before another tab changed the schedule is safe (`keep`), but an edited one writes over the other tab's change. `scheduledItemId` only catches a replaced item. A stamp of the stored schedule echoed by the write would close it (no ids in the hash).
+- **"Does not repeat"** (a one-off need by a date) is not built: its saving period is undefined in the engine (with today's rules it asks nothing until the due month, then everything). Its own engine package, with worked examples through `Scenario.Run`; then the window's Repeats gains the choice.
+- **A deliberate `none` on a loan's payment category is undone by the next account save that sends `loan`.** Documented; check the web client does not send `loan` on a plain rename.
+- **A past clamped date echoes**: stored on the 31st, the owner picks 28 February just gone meaning "move it to the 28th": it is an occurrence no later than the read's date, so nothing changes. The answer says so; rare.
+- **Rebuilding on `baseDue` when today is between the base date and the moved date** starts the schedule on a date already past, so the next date is next month's.
+- **The Postgres need races were written blind** (`NeedPostgresTests`): watch their first CI run.
+
+## Left after the need window (screen side)
+
+- **The window composes what it says back from three sources** (the form, the read, the preview) and keeps them in step with keys. Deeper form: the preview answers with everything the sentence says for the body sent, so the client composes nothing.
+- **The loan warning is confirmed by pressing Save again**, policed with `detail` and a timer. Deeper form: its own confirm state with its own control, so no press aimed at Save can land on the confirm. A quick deliberate second press within the double-click interval is ignored with no feedback.
+- **A preview refusal about the amount can sit beside a corrected amount** for one round trip, because ready answers are matched without the amount. Key refused answers on the whole body.
+- **The fixture answers `need_invalid` where the server gives the general bind refusal** for a malformed date or a non-integer months. The window cannot send these.
+- **The arming timer for the loan warning has no test of its own.**
+

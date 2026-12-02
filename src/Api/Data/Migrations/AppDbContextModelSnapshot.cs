@@ -504,6 +504,9 @@ namespace Budgeting.Api.Data.Migrations
                     b.Property<bool>("IsHidden")
                         .HasColumnType("boolean");
 
+                    b.Property<bool>("IsMonthlyBuffer")
+                        .HasColumnType("boolean");
+
                     b.Property<string>("Kind")
                         .IsRequired()
                         .HasMaxLength(20)
@@ -766,7 +769,9 @@ namespace Budgeting.Api.Data.Migrations
 
                     b.HasIndex("BudgetId");
 
-                    b.HasIndex("CategoryId");
+                    b.HasIndex("CategoryId")
+                        .IsUnique()
+                        .HasFilter("\"Kind\" = 'Bill'");
 
                     b.ToTable("ScheduledItems", (string)null);
                 });

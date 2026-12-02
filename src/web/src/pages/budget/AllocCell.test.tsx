@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import type { BudgetCategory } from '../../api/types';
 import { formatMoney } from '../../money';
 import { AllocCell } from './AllocCell';
@@ -31,5 +31,25 @@ describe('the allocation box', () => {
     const button = screen.getByRole('button', { name: /^Allocated for Groceries, / });
     expect(button.classList.contains('edit')).toBe(true);
     expect(button.textContent).toBe(formatMoney(160000));
+  });
+
+  it('tells its row it is opening, before the box opens, so the List can select the row', () => {
+    const order: string[] = [];
+    const a = allocate(null);
+    (a.setEditing as ReturnType<typeof vi.fn>).mockImplementation(() => { order.push('edit'); });
+    render(<AllocCell category={groceries} where="row" allocate={a} onOpen={() => { order.push('open'); }} />);
+    fireEvent.click(screen.getByRole('button', { name: /^Allocated for Groceries, / }));
+    expect(order).toEqual(['open', 'edit']);
+    expect(a.setEditing).toHaveBeenCalledWith('row:groceries');
+  });
+
+  it('draws one box round the input, not the page focus ring as well, in the app and the mock-up alike', async () => {
+    // Node's types are not in the client's build, hence the casts.
+    const nodeFs = 'node:fs';
+    const fs = (await import(/* @vite-ignore */ nodeFs)) as { readFileSync(path: string, encoding: string): string };
+    const cwd = (globalThis as unknown as { process: { cwd(): string } }).process.cwd();
+    for (const file of [`${cwd}/src/styles/tokens-and-layout.css`, `${cwd}/../../mockups/assets/dosh.css`]) {
+      expect(fs.readFileSync(file, 'utf8')).toContain('input.alloc:focus, input.alloc:focus-visible { outline: none; }');
+    }
   });
 });

@@ -13,7 +13,7 @@ export interface SeedLeaf {
   id: string;
   name: string;
   kind: CategoryKind;
-  need: { kind: 'weekly'; perWeek: number; mode?: NeedMode } | { kind: 'monthly'; perMonth: number; mode?: NeedMode } | { kind: 'bill'; amount: number; everyMonths: number; due: string } | null;
+  need: { kind: 'weekly'; perWeek: number; mode?: NeedMode } | { kind: 'fortnightly'; perFortnight: number; mode?: NeedMode } | { kind: 'monthly'; perMonth: number; mode?: NeedMode } | { kind: 'bill'; amount: number; everyMonths: number; due: string } | null;
   /** December figures, as in the mock-up. */
   monthNeed: number;
   allocated: number;
@@ -33,7 +33,8 @@ const monthly = (id: string, name: string, perMonth: number, allocated: number, 
   ({ id, name, kind: 'normal', need: { kind: 'monthly', perMonth }, monthNeed: perMonth, allocated, spent, available, cover });
 const single = (leaf: SeedLeaf): SeedCategory => ({ id: leaf.id, name: leaf.name, leaf });
 
-export const SEED_GROUPS: SeedGroup[] = [
+/** The household's categories, made on each call: a function, so a production build drops them with the rest of the fixtures. */
+const seedGroups = (): SeedGroup[] => [
   { id: 'bills', name: 'Bills', categories: [
     { id: 'utilities', name: 'Utilities', items: [
       bill('power', 'Electricity', 42000, 3, '2027-01-19', 14000, 14000, 28000, 9),
@@ -53,6 +54,8 @@ export const SEED_GROUPS: SeedGroup[] = [
     single(weekly('fuel', 'Fuel', 7000, 28000, 9415, 18585, 3)),
     single(weekly('eating', 'Eating out', 8000, 32000, 36550, -4550, 0)),
     single(monthly('household', 'Household', 15000, 10000, 3900, 6100, 2)),
+    // A fortnightly need, so the monthly buffer counts both kinds (SPEC 2.2): 120.00 a fortnight is 240.00 in December.
+    single({ id: 'cleaner', name: 'Cleaner', kind: 'normal', need: { kind: 'fortnightly', perFortnight: 12000 }, monthNeed: 24000, allocated: 24000, spent: 12000, available: 12000, cover: 3 }),
   ] },
   { id: 'debt', name: 'Loans and cards', categories: [
     single({ id: 'homeloan', name: 'Home loan repayment', kind: 'loanPayment', need: { kind: 'monthly', perMonth: 320000 }, monthNeed: 320000, allocated: 320000, spent: 0, available: 320000, cover: 6, dueDate: '2026-12-21' }),
@@ -62,8 +65,13 @@ export const SEED_GROUPS: SeedGroup[] = [
     single(monthly('holiday', 'Holiday', 30000, 30000, 0, 184000, 6)),
     single({ ...monthly('buffer', 'Rainy day', 20000, 20000, 0, 310000, 6), need: { kind: 'monthly', perMonth: 20000, mode: 'setAside' } }),
     single(monthly('gifts', 'Christmas and gifts', 10000, 10000, 21480, 38520, 6)),
+    // The budget's monthly buffer (FIXTURE_BUFFER_ID): no need of its own, holding 1,700.00, nothing allocated in December.
+    single({ id: 'monthly-buffer', name: 'Monthly buffer', kind: 'normal', need: null, monthNeed: 0, allocated: 0, spent: 0, available: 170000, cover: 0 }),
   ] },
 ];
+
+/** The household's nominated monthly buffer (SPEC 4.9). */
+export const FIXTURE_BUFFER_ID = 'monthly-buffer';
 
 const sched = (over: Partial<Schedule>): Schedule => ({
   pattern: 'monthlyOnDay', anchor: null, everyN: 1, dayOfMonth: null, secondDayOfMonth: null, nth: null, weekday: null, offsetDays: 0, weekendRule: 'none', ...over,
@@ -72,15 +80,23 @@ const sched = (over: Partial<Schedule>): Schedule => ({
 /** Who each bill is paid to, where the mock-up names one. */
 const BILL_PAYEE: Record<string, string> = { streaming: 'Reelhouse', internet: 'Wattle Broadband', phones: 'Southern Mobile', gas: 'Evergas' };
 
+/**
+ * A need by a date stored in a shape the need window no longer builds as it is: monthly with a weekend rule (offered,
+ * keeping its rule until the date or repeat changes). The trial budget's Storage unit is the other kept state.
+ */
+const STORED_BEFORE: Record<string, Partial<SeedScheduledItem>> = {
+  internet: { schedule: sched({ anchor: '2026-12-01', everyN: 1, dayOfMonth: 18, weekendRule: 'nextWeekday' }) },
+};
+
 /** A scheduled item as the invented server stores it; it gains its budget's id when it is handed out. */
 export type SeedScheduledItem = Omit<ScheduledItem, 'budgetId'>;
 
 export function seedScheduledItems(): SeedScheduledItem[] {
-  const bills: SeedScheduledItem[] = SEED_GROUPS.flatMap((g) => g.categories.flatMap((c) => c.items ?? (c.leaf ? [c.leaf] : [])))
+  const bills: SeedScheduledItem[] = seedGroups().flatMap((g) => g.categories.flatMap((c) => c.items ?? (c.leaf ? [c.leaf] : [])))
     .flatMap((l) => l.need?.kind === 'bill' ? [{
       id: 'si-' + l.id, kind: 'bill' as const, name: BILL_PAYEE[l.id] ?? l.name, amountCents: l.need.amount, categoryId: l.id,
       startDate: '2026-01-01', schedule: sched({ anchor: l.need.due.slice(0, 8) + '01', everyN: l.need.everyMonths, dayOfMonth: Number(l.need.due.slice(8, 10)) }),
-      isActive: true, mode: 'topUp' as const, nextDue: l.need.due,
+      isActive: true, mode: 'topUp' as const, nextDue: l.need.due, ...STORED_BEFORE[l.id],
     }] : []);
   return [
     ...bills,
@@ -143,7 +159,15 @@ export function seedTransactions(): SeedTransaction[] {
   ];
   const openings = SEED_ACCOUNTS.filter((a) => a.opening !== undefined)
     .map((a) => t(a.id, '2026-11-01', 'Starting balance', a.opening ?? 0, 'reconciled', { isStartingBalance: true }));
-  return [...everyday, ...openings];
+  // The card's own spending, for All accounts (owner, 2 December 2026): swimming lessons filed under Household, two of them
+  // reconciled. After the openings, so the rows above keep their ids.
+  const card: SeedTransaction[] = [
+    t('card', '2026-11-14', 'Bayside Aquatic Centre', -2450, 'reconciled', { ...c('household', 'Household'), memo: 'Swimming lessons, term 4' }),
+    t('card', '2026-11-28', 'Bayside Aquatic Centre', -2450, 'reconciled', { ...c('household', 'Household'), memo: 'Swimming lessons, term 4' }),
+    t('card', '2026-12-04', 'Saltbush Kitchen', -4870, 'cleared', c('eating', 'Eating out')),
+    t('card', '2026-12-05', 'Bayside Aquatic Centre', -2450, 'cleared', { ...c('household', 'Household'), memo: 'Swimming lessons, term 4' }),
+  ];
+  return [...everyday, ...openings, ...card];
 }
 
 /** Everything one invented budget starts with (SPEC 4.10: each budget is a complete, separate set of data). */
@@ -161,13 +185,15 @@ export interface BudgetSeed {
   otherPayeeNames?: [string, string][];
   /** Payees no transaction uses, with the category each suggests: something Budget settings can delete. */
   unusedPayees?: [string, string | null][];
+  /** Categories flagged as the monthly buffer (SPEC 4.9); more than one puts none in effect. */
+  bufferIds?: string[];
 }
 
 /** The household from the mock-ups. */
 export function householdSeed(): BudgetSeed {
   return {
-    groups: structuredClone(SEED_GROUPS), scheduled: seedScheduledItems(), txns: seedTransactions(), accounts: structuredClone(SEED_ACCOUNTS),
-    unallocated: FIXTURE_UNALLOCATED, weekCountWeekday: 'friday', debtGroupId: 'debt',
+    groups: seedGroups(), scheduled: seedScheduledItems(), txns: seedTransactions(), accounts: structuredClone(SEED_ACCOUNTS),
+    unallocated: FIXTURE_UNALLOCATED, weekCountWeekday: 'friday', debtGroupId: 'debt', bufferIds: [FIXTURE_BUFFER_ID],
     otherPayeeNames: [['Harvest Lane Grocer', 'HARVEST LANE GROCER 0417'], ['Harvest Lane Grocer', 'Harvest Lane Gr Bayside'], ['Southern Mobile', 'STHN MOBILE PTY']],
     unusedPayees: [['Driftwood Picture Framers', 'household']],
     priorities: [['homeloan', 'critical'], ['insurance', 'critical'], ['streaming', 'flexible'], ['holiday', 'flexible']],
@@ -188,6 +214,8 @@ export function trialSeed(): BudgetSeed {
       { id: 'tr-day', name: 'Day to day', categories: [
         single(weekly('tr-food', 'Food and drink', 9000, 36000, 12050, 23950, 2)),
         single(monthly('tr-hobbies', 'Hobbies', 5000, 5000, 1890, 3110, 3)),
+        // Stored every 2 weeks before the need window stopped offering it: a repeat kept as it is, shown by its words.
+        single(bill('tr-storage', 'Storage unit', 9500, 1, '2026-12-18', 9500, 9500, 9500, 2)),
       ] },
       { id: 'tr-debt', name: 'Cards', categories: [
         single({ id: 'tr-cardpay', name: 'Store card payment', kind: 'cardPayment', need: null, monthNeed: 0, allocated: 0, spent: 0, available: 2400, cover: 2 }),
@@ -196,6 +224,8 @@ export function trialSeed(): BudgetSeed {
     scheduled: [
       { id: 'si-tr-pay', kind: 'pay', name: 'Casual work', amountCents: 180000, categoryId: null, startDate: '2026-11-06',
         schedule: sched({ pattern: 'everyNWeeks', anchor: '2026-12-18', everyN: 2 }), isActive: true, mode: null, nextDue: '2026-12-18' },
+      { id: 'si-tr-storage', kind: 'bill', name: 'Storage unit', amountCents: 9500, categoryId: 'tr-storage', startDate: '2026-06-05',
+        schedule: sched({ pattern: 'everyNWeeks', anchor: '2026-12-18', everyN: 2 }), isActive: true, mode: 'topUp', nextDue: '2026-12-18' },
     ],
     txns: [
       tx('tr-spending', '2026-11-01', 'Starting balance', 120000, 'reconciled', { isStartingBalance: true }),

@@ -926,7 +926,13 @@ public static class ImportPlanner
         private static string TargetWords(YnabCategory c)
         {
             var description = MapNeed(c) is { } need
-                ? need.Kind == NeedKind.Weekly ? "a weekly amount" : "a monthly amount"
+                ? need.Kind switch
+                {
+                    NeedKind.Weekly => "a weekly amount",
+                    NeedKind.Fortnightly => "a fortnightly amount",
+                    NeedKind.Monthly => "a monthly amount",
+                    _ => throw new InvalidOperationException($"The importer planned a need of kind {need.Kind}."),
+                }
                 : c.GoalType switch
                 {
                     "TB" => "a balance to reach",
@@ -1131,7 +1137,7 @@ public static class ImportPlanner
             var hasCategory = TransactionRules.TakesNoCategory(a.Group, null) || TransactionRules.HasCategory(CatId(cat), income, false, false);
             var (state, needsApproval, note) = StateFor(t, hasCategory);
             var amount = t.Amount!.Value / 10;
-            var refusal = Check(new ShapeDraft(a.Mem, null, amount, cat is null ? null : MemOf(cat), income, state, null));
+            var refusal = Check(new ShapeDraft(a.Mem, null, amount, cat is null ? null : MemOf(cat), income, state, null) { OtherLeg = OtherLeg.None });
             if (refusal is not null)
             {
                 AddPlainDegraded(t, ShapeCode(refusal.Rule), ShapeWords(refusal));
@@ -1173,7 +1179,7 @@ public static class ImportPlanner
             var (state, needsApproval, note) = StateFor(t, hasCategory: true);
             var amount = t.Amount!.Value / 10;
             var draftLines = lines.Select(l => new SplitInput(l.Category is null ? null : MemOf(l.Category), l.AmountCents, l.Memo)).ToList();
-            if (Check(new ShapeDraft(a.Mem, null, amount, null, false, state, draftLines)) is { } refusal)
+            if (Check(new ShapeDraft(a.Mem, null, amount, null, false, state, draftLines) { OtherLeg = OtherLeg.None }) is { } refusal)
             {
                 AddPlainDegraded(t, ShapeCode(refusal.Rule), ShapeWords(refusal));
                 return;
@@ -1210,8 +1216,9 @@ public static class ImportPlanner
             var (stateO, approvalO, noteO) = StateFor(o, hasCategory);
             var amount = t.Amount!.Value / 10;
 
-            var refusal = Check(new ShapeDraft(at.Mem, ao.Mem, amount, catMem, income, stateT, null))
-                ?? Check(new ShapeDraft(ao.Mem, at.Mem, -amount, catMem, income, stateO, null));
+            // Each side is checked on its own state, as the importer's write checks it.
+            var refusal = Check(new ShapeDraft(at.Mem, ao.Mem, amount, catMem, income, stateT, null) { OtherLeg = OtherLeg.JudgedOnItsOwn })
+                ?? Check(new ShapeDraft(ao.Mem, at.Mem, -amount, catMem, income, stateO, null) { OtherLeg = OtherLeg.JudgedOnItsOwn });
             if (refusal is not null)
             {
                 AddPlainDegraded(t, ShapeCode(refusal.Rule), ShapeWords(refusal));

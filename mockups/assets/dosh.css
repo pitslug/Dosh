@@ -113,6 +113,8 @@ tr.child td:first-child { padding-left: 40px; }
 .alloc-box { display: inline-block; position: relative; width: calc(100% + 8px); text-align: right; }
 .alloc-fig { visibility: hidden; }
 input.alloc { position: absolute; top: 0; left: 0; width: 100%; height: calc(100% + 1px); margin: 0; text-align: right; padding: 0 2px; border: 2px solid var(--mode); border-radius: 4px; background: #fff; font-weight: inherit; }
+/* The box's own border is its focus mark: the page's focus ring around it as well reads as a heavy double box (owner, 3 December 2026). */
+input.alloc:focus, input.alloc:focus-visible { outline: none; }
 .hint { display: block; margin-top: -4px; }
 /* quick funding in the category panel: fund to Needed in view, the rest in a collapsed menu */
 .fund { display: grid; gap: 8px; margin: 4px 0 14px; }
@@ -729,3 +731,198 @@ details.igroup ul { margin: 0; padding: 8px 12px 10px 30px; display: grid; gap: 
 .ctx [data-ctx="delete"]:not([aria-disabled]) > span:first-child { color: var(--over); }
 .ctx .ctxkey { color: var(--muted); font-size: 12px; }
 .ctx .ctxsep { margin: 4px 0; border-top: 1px solid var(--line); }
+
+/* All accounts (owner, 2 December 2026): the register across every open account. Its row in the side panel sits under the
+   heading, above the groups, set apart by a line. The page is the register with an Account column after Date and no running
+   total, so its columns are fixed here (the last column holds the state mark, or Save and Cancel, as the register's does with
+   its running total hidden). The filter bar keeps its boxes on one line at 1440 px, the Hide transfers tick wrapping beneath
+   when there is no room: each box is the register's list box at a fixed width,
+   tinted with its own clear button while it filters. The selection bar stays one line too; the reconciled note gives way first. */
+.acct-list .acct.all { padding-left: 20px; margin-bottom: 4px; font-weight: 600; }
+.acct-list .acct.all + .grp { border-top: 1px solid var(--line); padding-top: 10px; }
+.fbar { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; min-width: 0; }
+.fbar .fbox { position: relative; flex: none; display: block; }
+.fbar .fbox input { display: block; width: 100%; height: 32px; padding: 0 9px; border: 1px solid var(--line); border-radius: 8px; background: #fff; font-size: 13.5px; text-overflow: ellipsis; }
+.fbar .fbox.on input { padding-right: 24px; border-color: var(--now); background: var(--now-bg); font-weight: 500; }
+.fbar .fbox input[aria-invalid="true"] { border-color: var(--over); }
+.fbar .fx { position: absolute; right: 4px; top: 50%; margin-top: -10px; width: 20px; height: 20px; padding: 0; display: grid; place-items: center; border: 0; border-radius: 4px; background: none; color: var(--now); }
+.fbar .fx:hover { background: #fff; }
+.fbar .w-cat { width: 200px; } .fbar .w-payee { width: 132px; } .fbar .w-acct { width: 124px; } .fbar .w-date { width: 112px; }
+.fbar .fdates { display: inline-flex; align-items: center; gap: 5px; flex: none; }
+.fbar .dash { color: var(--muted); font-size: 13px; }
+.fbar .seg { flex: none; padding: 2px; }
+.fbar .seg button { padding: 4px 7px; font-size: 13px; white-space: nowrap; }
+.fbar .fchk { display: inline-flex; align-items: center; gap: 5px; flex: none; font-size: 13px; color: var(--muted); white-space: nowrap; }
+.fbar .fclear { flex: none; padding: 5px 11px; white-space: nowrap; }
+.countline { color: var(--muted); font-size: 13.5px; white-space: nowrap; }
+.countline b { color: var(--ink); font-weight: 600; }
+.selbar.many { gap: 6px 8px; flex-wrap: nowrap; }
+.selbar.many > * { flex: none; }
+.selbar.many .btn { padding: 5px 9px; }
+.selbar.many span { margin-right: 0; font-size: 13.5px; }
+.selbar .bcat { display: block; width: 172px; flex: none; margin-left: 4px; }
+.selbar .bcat input[type=text] { height: 28px; border-color: #fff; border-radius: 6px; color: var(--ink); }
+.selbar .recnote { display: inline-flex; align-items: center; gap: 5px; margin-right: 0; font-size: 13px; white-space: nowrap; min-width: 0; overflow: hidden; text-overflow: ellipsis; flex: 0 1 auto; }
+.selbar .recnote > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; font-size: inherit; }
+.selbar .btn[aria-disabled="true"] { opacity: .5; cursor: default; }
+.selbar.many .xsel { padding: 3px 5px; margin-right: 4px; border-color: transparent; }
+.reg tr.more td { color: var(--muted); }
+/* A closed list is gone: .pop.list sets display after .pop[hidden], so without this a closed list left its 2 px border on the page. */
+.pop.list[hidden] { display: none; }
+.reg tr.editing .lockline { display: inline-flex; align-items: center; gap: 6px; }
+.reg tr.editing.locked .words { color: var(--muted); }
+.reg tr.editing.locked td.num .words { padding-left: 0; padding-right: 6px; }
+@media (min-width: 761px) {
+  /* Category is what this view is for, so it takes a share of its own; Note takes what is left. */
+  .reg table.allacc thead th:nth-child(3) { width: var(--col-account, 116px); }
+  .reg table.allacc thead th:nth-child(4) { width: var(--col-payee, 17%); }
+  .reg table.allacc thead th:nth-child(5) { width: var(--col-category, 20%); }
+  .reg table.allacc thead th:nth-child(6) { width: auto; }
+  .reg table.allacc thead th:nth-child(7) { width: var(--col-out, 104px); }
+  .reg table.allacc thead th:nth-child(8) { width: var(--col-in, 104px); }
+  .reg table.allacc thead th:nth-child(9) { width: 132px; }
+}
+
+/* Category, Income and Payees windows (owner, 2 December 2026). Each opens from the budget menu over whatever page is
+   open: about 90% of the main window's height and half its width, never narrower than 720 px (.wide: 70%). It closes only
+   by Done, the X or Escape; a click on the dimmed page behind does nothing. Everything inside saves as it is changed,
+   so there is no Save button. The header and footer stay put and the body scrolls. */
+.winveil { position: fixed; inset: 0; z-index: 50; background: rgba(20, 38, 45, .38); display: grid; place-items: center; padding: 16px; }
+.win { width: min(max(720px, 50vw), 100%); height: min(90vh, 100%); background: var(--surface); border-radius: 14px; box-shadow: 0 20px 60px rgba(20, 38, 45, .3); display: grid; grid-template-rows: auto minmax(0, 1fr) auto; overflow: hidden; }
+.win.wide { width: min(max(720px, 70vw), 100%); }
+.winhead { display: flex; align-items: flex-start; gap: 12px; padding: 16px 14px 12px 22px; border-bottom: 1px solid var(--line); }
+.winhead > div { flex: 1; min-width: 0; }
+.winhead h2 { font-size: 22px; letter-spacing: -0.02em; }
+.winhead h2:focus { outline: none; }
+.winhead p { margin: 2px 0 0; color: var(--muted); font-size: 13.5px; overflow-wrap: anywhere; }
+.winx { flex: none; width: 34px; height: 34px; padding: 0; display: grid; place-items: center; border: 1px solid transparent; border-radius: 8px; background: none; color: var(--muted); }
+.winx:hover { background: var(--paper); border-color: var(--line); color: var(--ink); }
+.winbody { overflow: auto; padding: 16px 22px 22px; display: grid; gap: 12px; align-content: start; min-width: 0; }
+.winbody > .note { max-width: 64ch; }
+.winfoot { display: flex; align-items: center; gap: 12px; padding: 12px 22px; border-top: 1px solid var(--line); }
+.winfoot .note { flex: 1; min-width: 0; }
+/* The budget menu opens the three windows with buttons drawn as its links. */
+.budgetmenu button.bmwin { display: block; width: 100%; padding: 7px 10px; border: 0; border-radius: 6px; background: none; color: inherit; text-align: left; font-size: 14.5px; overflow-wrap: anywhere; }
+.budgetmenu button.bmwin:hover { background: var(--paper); }
+/* Categories: a refusal sits under the row or box it is about, and the box keeps what was typed. A row reached from the
+   budget page's Edit categories is marked until the next change. */
+.win .mrow > .err, .win .addline > .err { flex-basis: 100%; }
+.win .addline > .ask { flex-basis: 100%; margin: 0; }
+.win .mrow.child > .err { margin-left: 0; }
+.win input[aria-invalid="true"] { border-color: var(--over); box-shadow: 0 0 0 1px var(--over); }
+.win .mrow.found { background: var(--now-bg); border-radius: 6px; box-shadow: -10px 0 0 var(--now-bg), 10px 0 0 var(--now-bg); }
+.win .mrow.found:focus { outline: none; }
+.win .mname input { width: 168px; max-width: 100%; }
+/* Move to: the register's list surface, opened under the row's Move to button. A filter box, then every group and, under
+   it, every category of it as "Group: Category". */
+.pop.list.moveto { width: 320px; max-height: 360px; }
+.moveto .pfind { flex: none; padding: 6px; border-bottom: 1px solid var(--line); }
+.moveto .pfind input { width: 100%; padding: 5px 8px; border: 1px solid var(--line); border-radius: 6px; background: #fff; font: inherit; }
+.moveto .opt.grp > span:first-child { font-weight: 600; }
+.moveto .opt .pwhat { flex: none; color: var(--muted); font-size: 12px; }
+.moveto .opt[aria-disabled="true"] { color: var(--muted); cursor: default; }
+.moveto .opt[aria-disabled="true"]:hover { background: none; }
+/* Payees: the list with its search on the left, the chosen payee on the right, each scrolling on its own. */
+.winbody.split { padding: 0; gap: 0; overflow: hidden; align-content: stretch; grid-template-columns: minmax(240px, 2fr) minmax(0, 3fr); }
+.pyside { display: grid; grid-template-rows: auto minmax(0, 1fr); min-height: 0; border-right: 1px solid var(--line); }
+.pyside .pyfilter { max-width: none; padding: 14px 16px 10px; border-bottom: 1px solid var(--line); }
+.pylist { list-style: none; margin: 0; padding: 0; overflow: auto; }
+.pylist button { display: block; width: 100%; padding: 8px 16px; border: 0; border-bottom: 1px solid var(--line); background: none; color: inherit; text-align: left; }
+.pylist button:hover { background: #f6f9f8; }
+.pylist button[aria-current="true"] { background: var(--mode-bg); box-shadow: inset 4px 0 0 var(--mode); }
+.pylist b { display: block; font-weight: 600; overflow-wrap: anywhere; }
+.pylist small { display: block; overflow-wrap: anywhere; }
+.pydetail { overflow: auto; min-height: 0; padding: 16px 22px 22px; display: grid; gap: 0; align-content: start; }
+.pydetail .ptitle h3 { font-size: 20px; overflow-wrap: anywhere; }
+.pydetail .ptitle h3:focus { outline: none; }
+.pydetail .prow { grid-template-columns: minmax(0, 1fr); gap: 6px; }
+.pydetail .prow > .lbl { padding-top: 0; font-weight: 600; color: var(--ink); }
+.pydetail .warnbox .btnrow { margin-top: 2px; }
+/* Income: a pay being edited opens under its row; each field saves when it is changed or left. */
+.win .mlist li.editing { border-bottom: 0; }
+.win .payedit { display: grid; gap: 12px; padding: 4px 0 14px; border-bottom: 1px solid var(--line); }
+.win .payedit .field.sm small[role="alert"] { color: var(--over); }
+
+/* The budget page's row menu (owner, 2 December 2026) is the register's .ctx. Rename puts a small box in place of the
+   name: Enter or leaving it saves, Escape puts the name back. A refusal shows under it and the box stays. Neither widens
+   the column: the box takes a percentage width and the refusal no width of its own (width 0, at least the cell's). */
+.rowrename { width: 100%; max-width: 260px; padding: 2px 6px; border: 1px solid var(--mode); border-radius: 6px; background: #fff; font: inherit; font-weight: 500; }
+.name .twist + .rowrename { width: calc(100% - 26px); }
+.rowrename:focus-visible { outline: 2px solid var(--mode); outline-offset: 1px; }
+.rowrename[aria-invalid="true"] { border-color: var(--over); box-shadow: 0 0 0 1px var(--over); }
+.rowrename[aria-invalid="true"]:focus-visible { outline-color: var(--over); }
+.name .renameerr, .tile .renameerr { display: block; width: 0; min-width: 100%; margin-top: 2px; color: var(--over); font-size: 12.5px; white-space: normal; }
+
+/* Monthly buffer and the funding boxes (owner, 2 December 2026; mockups/buffer.html). The Now and Plan boxes in the side
+   panel are the funding buttons. The buffer's row carries a quiet mark; its panel shows the month's figure, Fund buffer or
+   Release, the folded breakdown and the months ahead. Budget settings has the buffer chooser. */
+/* The quiet mark beside the buffer's name: two small arrows, put in and draw out. */
+.bufmark { display: inline-flex; vertical-align: -2px; margin-left: 6px; color: var(--muted); }
+.detail h2 .bufmark { vertical-align: 0; }
+/* The Now and Plan boxes are the funding buttons: pressing one funds the category to that figure. */
+.pair button { display: block; width: 100%; padding: 10px; border: 0; border-radius: 8px; font: inherit; color: inherit; text-align: left; cursor: pointer; }
+.pair button small { display: block; }
+.pair button.n:hover:not([aria-disabled]) { box-shadow: inset 0 0 0 2px var(--now); }
+.pair button.p:hover:not([aria-disabled]) { box-shadow: inset 0 0 0 2px var(--plan); }
+.pair button:focus-visible { outline: 3px solid var(--ink); outline-offset: 2px; }
+.pair button[aria-disabled] { cursor: default; }
+.pair .act { display: block; margin-top: 4px; font-size: 12.5px; font-weight: 600; }
+.pair .n .act { color: var(--now); } .pair .p .act { color: var(--plan); }
+.pair button[aria-disabled] .act { color: var(--muted); font-weight: 500; }
+.pair + .hint { margin: -4px 0 12px; }
+/* This month's figure for the buffer: one box in place of the Now and Plan pair. */
+.buffig { margin: 12px 0; padding: 10px 12px; border-radius: 8px; background: var(--now-bg); }
+.buffig b { display: block; font: 700 20px var(--display); color: var(--now); }
+.buffig.draw { background: var(--short-bg); } .buffig.draw b { color: var(--short); }
+.fund .btn[aria-disabled] { background: var(--paper); border-color: var(--line); color: var(--muted); cursor: default; }
+/* The per-category breakdown, folded: its heading and total on the closed line. */
+.bufmore { border: 1px solid var(--line); border-radius: 10px; margin: 12px 0 0; }
+.bufmore summary { display: flex; justify-content: space-between; gap: 8px; padding: 8px 12px; cursor: pointer; font-weight: 600; font-size: 14px; }
+.bufmore summary span:first-child::before { content: '▸ '; color: var(--muted); }
+.bufmore[open] summary span:first-child::before { content: '▾ '; }
+.bufmore summary::-webkit-details-marker { display: none; }
+.bufmore summary { list-style: none; }
+.bufmore[open] summary { border-bottom: 1px solid var(--line); }
+.bufmore > div { padding: 4px 8px 8px; }
+.bufmore .buftab { font-size: 12.5px; }
+.bufmore .buftab th, .bufmore .buftab td { padding-left: 5px; }
+/* Small tables in the side panel. */
+.buftab { width: 100%; margin: 6px 0 4px; font-size: 13.5px; }
+.buftab th, .buftab td { padding: 4px 0 4px 8px; position: static; }
+.buftab th:first-child, .buftab td:first-child { padding-left: 0; }
+.buftab th { font-size: 12px; }
+.buftab tfoot td { font-weight: 700; border-bottom: 0; }
+.buftab td.num, .buftab th.num { white-space: nowrap; }
+.buftab td small { display: block; }
+.buftab tr.long td { font-weight: 600; }
+.buftab tr.put td { color: var(--muted); }
+.buftab tr.put td:last-child { color: var(--ink); }
+.buftab.run td { padding-top: 3px; padding-bottom: 3px; }
+.detail h3.bufh { font-size: 14px; margin: 16px 0 0; }
+.verdict { margin: 8px 0 0; padding: 8px 10px; border-radius: 8px; font-weight: 600; }
+.verdict.ok { background: var(--now-bg); color: var(--ok); }
+.verdict.short { background: var(--short-bg); color: var(--short); }
+.fund .hint { margin-top: -4px; }
+/* Budget settings: the name box and group chooser that Create a new category reveals. */
+.newcat { display: grid; gap: 10px; margin-top: 10px; padding-top: 10px; border-top: 1px dashed var(--line); }
+/* ---------- The need window (owner, 3 December 2026; mockups/need-window.html) ---------- */
+/* The date box with its calendar button inside the field. */
+.datebox { position: relative; }
+.datebox input { padding-right: 38px; }
+.datebox .calbtn { position: absolute; right: 4px; top: 50%; transform: translateY(-50%); width: 30px; height: 30px; border: 0; border-radius: 6px; background: none; color: var(--muted); display: grid; place-items: center; }
+.datebox .calbtn:hover { background: var(--paper); color: var(--ink); }
+/* A stored repeat's date, shown and not editable. */
+.datebox input[readonly] { background: var(--paper); color: var(--muted); }
+.pop.cal { z-index: 70; }
+/* The saying-back: one sentence, then the next dates with their years. */
+.sayback { gap: 4px; }
+.sayback b { font-weight: 600; }
+.sayback small { color: var(--muted); }
+.sayback .neg { font-weight: 500; }
+/* Custom: "Every [n] months", one line. */
+.custom { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; font-size: 14.5px; }
+.custom input { width: 56px; padding: 6px 8px; border: 1px solid var(--line); border-radius: 8px; font: 500 15px var(--body); text-align: center; }
+.quiet { margin: -4px 0 0; font-size: 13px; color: var(--muted); }
+/* If money is short: label and chooser on one line. */
+.field.oneline { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 12px; align-items: center; }
+.field.oneline label { margin: 0; }

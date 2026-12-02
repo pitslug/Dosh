@@ -28,7 +28,7 @@ const PAYS = [
   { who: 'Alex', amount: 790000, rule: 'Wednesday after the last Friday of the month', perYear: 12, next: '2026-12-30', dates: ['2026-12-30', '2027-02-03', '2027-03-03'] },
 ];
 
-/* kind: weekly | monthly | bill (a need by a date) | system. assigned and monthsLeft: a need by a date's cycle, from the server. need/allocated/spent/available are December figures. cover = weeks funded from today. */
+/* kind: weekly | fortnightly (half perFortnight for each Friday in the month, rounded up) | monthly | bill (a need by a date) | system. assigned and monthsLeft: a need by a date's cycle, from the server. need/allocated/spent/available are December figures. cover = weeks funded from today. */
 const GROUPS = [
   { id: 'bills', name: 'Bills', items: [
     { id: 'utilities', name: 'Utilities', children: [
@@ -48,6 +48,7 @@ const GROUPS = [
     { id: 'fuel', name: 'Fuel', kind: 'weekly', perWeek: 7000, need: 28000, allocated: 28000, spent: 9415, available: 18585, cover: 3 },
     { id: 'eating', name: 'Eating out', kind: 'weekly', perWeek: 8000, need: 32000, allocated: 32000, spent: 36550, available: -4550, cover: 0 },
     { id: 'household', name: 'Household', kind: 'monthly', perMonth: 15000, need: 15000, allocated: 10000, spent: 3900, available: 6100, cover: 2 },
+    { id: 'gym', name: 'Gym', kind: 'monthly', perMonth: 0, need: 0, allocated: 0, spent: 0, available: 0, cover: 0, hidden: true },
   ] },
   { id: 'debt', name: 'Loans and cards', items: [
     { id: 'homeloan', name: 'Home loan repayment', kind: 'system', perMonth: 320000, due: '2026-12-21', need: 320000, allocated: 320000, spent: 0, available: 320000, cover: 6, note: 'Owned by the Home loan account. Splits into about $1,890 interest and $1,310 principal at 5.5%.' },
@@ -61,8 +62,9 @@ const GROUPS = [
 ];
 
 const state = { scale: 'month', mode: 'now', unallocated: 34200, sel: 'groceries', open: { utilities: true } };
-try { Object.assign(state, JSON.parse(localStorage.getItem('mock-state') || '{}')); } catch (e) {}
-function save() { try { localStorage.setItem('mock-state', JSON.stringify({ scale: state.scale, mode: state.mode })); } catch (e) {} }
+/* The budget table is the month only (owner, 3 December 2026): a stored scale from before is ignored. */
+try { const kept = JSON.parse(localStorage.getItem('mock-state') || '{}'); if (kept.mode) state.mode = kept.mode; } catch (e) {}
+function save() { try { localStorage.setItem('mock-state', JSON.stringify({ mode: state.mode })); } catch (e) {} }
 
 /* ---------- helpers ---------- */
 const $ = (s, el = document) => el.querySelector(s);
@@ -82,6 +84,7 @@ function allItems() { return GROUPS.flatMap(g => g.items); }
 function find(id) { for (const it of allItems()) { if (it.id === id) return it; for (const c of it.children || []) if (c.id === id) return c; } }
 function annual(it) {
   if (it.kind === 'weekly') return it.perWeek * 52;
+  if (it.kind === 'fortnightly') return it.perFortnight * 26;
   if (it.kind === 'bill') return Math.round(it.amount * 12 / it.everyMonths);
   return (it.perMonth || 0) * 12;
 }
@@ -91,6 +94,7 @@ function nowFactor(scale) { return { week: 1 / WEEKS_IN_MONTH, fortnight: 2 / WE
 function nowNeed(it, scale) {
   if (scale === 'year') return annual(it);
   if (it.kind === 'weekly') return it.perWeek * { week: 1, fortnight: 2, month: WEEKS_IN_MONTH }[scale];
+  if (it.kind === 'fortnightly') return Math.ceil(it.perFortnight * { week: 1, fortnight: 2, month: WEEKS_IN_MONTH }[scale] / 2);
   return Math.round(it.need * nowFactor(scale));
 }
 function figures(it) {
@@ -115,6 +119,7 @@ const STATUS_TEXT = { over: 'Overspent', short: 'Short this month', ok: 'Covered
 function cadence(it) {
   if (it.children) return it.children.length + ' line items';
   if (it.kind === 'weekly') return fmt(it.perWeek, true) + ' a week';
+  if (it.kind === 'fortnightly') return fmt(it.perFortnight, true) + ' a fortnight';
   if (it.kind === 'monthly') return fmt(it.perMonth, true) + ' a month';
   if (it.kind === 'system') return it.perMonth ? fmt(it.perMonth, true) + ' a month' : 'Fills from card spending';
   const every = { 1: 'every month', 2: 'every 2 months', 3: 'every 3 months', 6: 'every 6 months', 12: 'every year' }[it.everyMonths];
@@ -170,7 +175,8 @@ function navHtml(active) {
 }
 
 /* The budget menu (SPEC 4.10): the current budget's name at the top of the side panel, on every page that has the
-   panel. It opens a menu: this budget's settings, categories, income and payees, the other budgets to switch to, and for an administrator
+   panel. It opens a menu: this budget's settings, then its Categories, Income and Payees, each a window over the page
+   (assets/windows.js, owner 2 December 2026), the other budgets to switch to, and for an administrator
    New budget. Where the side panel is not beside the page (a phone, or the budget page on a narrow screen) the same
    menu sits at the top of the page instead: `where` is 'side' or 'page', and the stylesheet shows one of the two. */
 function budgetMenuHtml(where) {
@@ -183,7 +189,8 @@ function budgetMenuHtml(where) {
   const others = BUDGETS.filter(b => b.id !== cur.id);
   const menu = !open ? '' : `<div class="budgetmenu" id="${id}">
       <div role="group" aria-labelledby="${id}-this"><h3 id="${id}-this">This budget</h3>
-        <a href="budget-settings.html">Budget settings</a><a href="budget-settings.html#categories">Categories</a><a href="budget-settings.html#pay">Income</a><a href="budget-settings.html#payees">Payees</a></div>
+        <a href="budget-settings.html">Budget settings</a>
+        <button type="button" class="bmwin" data-win-open="categories" aria-haspopup="dialog">Categories</button><button type="button" class="bmwin" data-win-open="income" aria-haspopup="dialog">Income</button><button type="button" class="bmwin" data-win-open="payees" aria-haspopup="dialog">Payees</button></div>
       ${others.length ? `<div role="group" aria-labelledby="${id}-switch"><h3 id="${id}-switch">Switch to</h3>${others.map(b =>
         `<a href="${switchTo}" data-budget-go="${b.id}">${esc(b.name)}</a>`).join('')}</div>` : ''}
       ${mockViewer() === 'admin' ? `<div class="bmfoot"><a href="settings.html#budget-new">New budget</a></div>` : ''}</div>`;
@@ -195,7 +202,7 @@ const budgetBarHtml = () => `<div class="budgetbar">${budgetMenuHtml('page')}</d
 document.addEventListener('click', e => {
   const btn = e.target.closest('[data-budget-menu]'), go = e.target.closest('[data-budget-go]'), inMenu = e.target.closest('.budgetmenu');
   if (go) chooseBudget(go.dataset.budgetGo);
-  if (inMenu) { budgetMenu.open = null; return; /* a link goes on to its page */ }
+  if (inMenu) { budgetMenu.open = null; if (e.target.closest('[data-win-open]') && typeof render === 'function') render(); return; /* a link goes on to its page; a window opens over this one */ }
   if (btn) budgetMenu.open = budgetMenu.open === btn.dataset.budgetMenu ? null : btn.dataset.budgetMenu;
   else if (budgetMenu.open) budgetMenu.open = null;
   else return;
@@ -242,7 +249,11 @@ function accountsHtml(activeId) {
       (open ? list.map(a => `<div class="acct${a.id === activeId ? ' on' : ''}"><a href="register.html"${a.attention ? ` aria-describedby="att-a-${a.id}"` : ''}>${a.attention ? attDot(attText(a.attention)) : ''}<span class="nm">${esc(a.name)}</span></a>${a.attention ? attNote(`att-a-${a.id}`, attText(a.attention)) : ''}
         <button class="pen" data-acct-edit="${a.id}" aria-label="Edit ${esc(a.name)}">${PENCIL}</button><b class="${a.balance < 0 ? 'neg' : ''}">${fmt(a.balance)}</b></div>`).join('') : '');
   }).join('');
-  return `<div class="acct-list">${budgetMenuHtml('side')}<h2>Accounts</h2>${groups}<button class="btn ghost addacct" data-acct-add="1">+ Add account</button></div>`;
+  /* All accounts (owner, 2 December 2026): one register across every open account, the first row under the heading, above the
+     groups. No figure: a sum of cash, cards, loans and tracking reads as nothing in particular. The dot is every account's waiting rows. */
+  const waiting = ACCOUNTS.filter(a => !a.closed).reduce((n, a) => n + (a.attention || 0), 0), allOn = activeId === 'all';
+  const all = `<div class="acct all${allOn ? ' on' : ''}"><a href="all-accounts.html"${allOn ? ' aria-current="page"' : ''}${waiting ? ' aria-describedby="att-a-all"' : ''}>${waiting ? attDot(attText(waiting)) : ''}<span class="nm">All accounts</span></a>${waiting ? attNote('att-a-all', attText(waiting)) : ''}</div>`;
+  return `<div class="acct-list">${budgetMenuHtml('side')}<h2>Accounts</h2>${all}${groups}<button class="btn ghost addacct" data-acct-add="1">+ Add account</button></div>`;
 }
 
 /* The add and edit window. form: null, or the account being added or edited. */

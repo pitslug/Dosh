@@ -24,6 +24,8 @@ public sealed class TransactionsFeature : IFeature
             (Guid id, string? from, string? to, bool? includeReconciled, TransactionQueries queries) =>
                 queries.ListAsync(id, from, to, includeReconciled));
 
+        group.MapGet("/transactions", ([AsParameters] AllAccountsQuery query, TransactionQueries queries) => queries.AllAccountsAsync(query));
+
         group.MapPost("/transactions", async (CreateTransactionInput input, TransactionWriter writer, TransactionQueries queries, UndoJournal journal) =>
         {
             var id = await writer.CreateAsync(input);

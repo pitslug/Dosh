@@ -3,12 +3,14 @@
 // budget-data endpoints (under /api/budgets/{budgetId}, SPEC 4.10) are on the
 // `BudgetApi` that `forBudget(id)` returns.
 import type {
-  Account, AuthConfig, Budget, BudgetMonth, BulkRequest, BulkResult, CategoryGroup, CategoryGroupRequest, CategoryGroupSummary,
+  Account, AllAccountsList, AllAccountsQuery, AuthConfig, Budget, BudgetMonth, BulkRequest, BulkResult, CategoryGroup, CategoryGroupRequest, CategoryGroupSummary,
   CategorySummary, CategoryTransaction, CreateAccountRequest, CreateCategoryRequest, CreateTransactionRequest,
   CreateUserRequest, DeleteResult, FundUnderfundedResult, MoveRequest, UndoResult, Id, IngestRequest, IngestResult, IsoMonth, LoginRequest, Me, Mode, NeedRequest,
   Payee, PayeeDetail, UpdatePayeeRequest, ProviderTest, ReconcileRequest, SchedulePreview, SchedulePreviewRequest, SignInSettings, SignInSettingsUpdate, ReconcileResult, Register, RegisterQuery, Runway, Scale, ScheduledItem, ScheduledItemRequest,
   Settings, SetupRequest, Transaction, UpdateAccountRequest, UpdateCategoryRequest, UpdateTransactionRequest,
   UpdateUserRequest, UserSummary, Valuation, ValuationRequest,
+  FundPeriodRequest, FundPeriodResult,
+  CategoryNeed, NeedPreview,
   FreshSignIn, ImportApplyRequest, ImportPlanChoice, ImportPreviewRequest, ImportReport, ProblemDetails, AcceptInviteRequest, CreateInviteRequest, Invite, InviteLookup, InviteOidcStartRequest, InviteWithToken, UpdateMeRequest,
 } from './types';
 
@@ -90,7 +92,11 @@ export interface BudgetApi {
   createCategory(body: CreateCategoryRequest): Promise<CategorySummary>;
   updateCategory(id: Id, body: UpdateCategoryRequest): Promise<CategorySummary>;
   deleteCategory(id: Id): Promise<void>;
-  setNeed(categoryId: Id, body: NeedRequest): Promise<void>;
+  /** A category's need, read and written as one (SPEC 4.9). The PUT answers with the need as stored. */
+  getNeed(categoryId: Id): Promise<CategoryNeed>;
+  setNeed(categoryId: Id, body: NeedRequest): Promise<CategoryNeed>;
+  /** Runs the PUT's own code without saving: the dates and schedule it would store. */
+  previewNeed(categoryId: Id, body: NeedRequest): Promise<NeedPreview>;
   categoryTransactions(categoryId: Id, limit?: number): Promise<CategoryTransaction[]>;
   listScheduledItems(): Promise<ScheduledItem[]>;
   createScheduledItem(body: ScheduledItemRequest): Promise<ScheduledItem>;
@@ -101,6 +107,8 @@ export interface BudgetApi {
 
   // 4.4 Transactions
   getRegister(accountId: Id, query: RegisterQuery): Promise<Register>;
+  /** All accounts: every open account's rows, filtered and paged, with totals (bad_query 400, filter_not_found 404). */
+  listAllTransactions(query: AllAccountsQuery): Promise<AllAccountsList>;
   createTransaction(body: CreateTransactionRequest): Promise<Transaction>;
   updateTransaction(id: Id, body: UpdateTransactionRequest): Promise<Transaction>;
   deleteTransaction(id: Id): Promise<DeleteResult>;
@@ -131,6 +139,8 @@ export interface BudgetApi {
   /** Moves money between two categories, or one and Unallocated, in the month named: one undo step. Never refused for want of money. */
   moveMoney(month: IsoMonth, body: MoveRequest, scale?: Scale, mode?: Mode): Promise<BudgetMonth>;
   fundUnderfunded(month: IsoMonth, categoryIds?: Id[], scale?: Scale, mode?: Mode): Promise<FundUnderfundedResult>;
+  /** Funds the period on screen (SPEC 4.6): `month` and `body.scale` are the read's; the server works the parts out. One undo step. */
+  fundPeriod(month: IsoMonth, body: FundPeriodRequest, mode?: Mode): Promise<FundPeriodResult>;
   getRunway(month: IsoMonth, scale: Scale): Promise<Runway>;
 
   // 4.7 Settings

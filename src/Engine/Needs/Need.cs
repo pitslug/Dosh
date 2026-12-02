@@ -4,7 +4,7 @@ namespace Budgeting.Engine.Needs;
 
 /// <summary>
 /// What a leaf category needs (shown as "Needed"). A category has at most one need. The kinds are
-/// <see cref="WeeklyNeed"/>, <see cref="MonthlyNeed"/> and <see cref="BillNeed"/> (a need by a date).
+/// <see cref="WeeklyNeed"/>, <see cref="FortnightlyNeed"/>, <see cref="MonthlyNeed"/> and <see cref="BillNeed"/> (a need by a date).
 /// </summary>
 public abstract record Need
 {
@@ -25,16 +25,29 @@ public abstract record Need
 
     /// <summary>
     /// <b>What falls due</b> in a period (SPEC 2.3): weekly needs, the amount for each nominated weekday in it;
-    /// monthly needs, their weekly shares (<see cref="ScaleMaths.MonthShareInPeriod"/>) from each month it touches;
+    /// fortnightly and monthly needs, the weekly shares (<see cref="ScaleMaths.MonthShareInPeriod"/>) of the month's
+    /// figure from each month it touches;
     /// a need by a date, the amount for each of its occurrences in it on or after today and its start date. Funded
-    /// ahead and the Runway use this. It is never the displayed Week or Fortnight figure
-    /// (<see cref="ScaleMaths.StillToAssignInPeriod"/>).
+    /// ahead and the Runway use this. It is never the displayed Week or Fortnight figure, which is what funding the period
+    /// adds (<see cref="PeriodFunding.Through"/>).
     /// </summary>
     public abstract Money DueInPeriod(DatePeriod period, DayOfWeek nominatedWeekday);
 
-    /// <summary>How much more the month needs allocated: needed less allocated, never below zero.</summary>
-    public Money Underfunded(YearMonth month, DayOfWeek nominatedWeekday, NeedHistory history, Money allocatedInMonth) =>
-        Underfunded(NeededForMonth(month, nominatedWeekday, history), allocatedInMonth);
+    /// <summary>
+    /// What funding aims the month's allocation at (fund underfunded, the to-Needed figures, funding a period, Fund to Plan):
+    /// for every need but the monthly buffer, the month's Needed. The buffer's is <c>BufferFor(m)</c>, signed, so in a long
+    /// month it is below zero and a released allocation already meets it. A month whose target is below zero takes no
+    /// funding at all (<see cref="PeriodFunding"/>).
+    /// </summary>
+    public virtual Money AllocationTarget(YearMonth month, DayOfWeek nominatedWeekday, NeedHistory history) =>
+        NeededForMonth(month, nominatedWeekday, history);
+
+    /// <summary>
+    /// How much more the month needs allocated: the allocation target less allocated, never below zero. The figure behind
+    /// Underfunded, the status, the totals, fund underfunded and the to-Needed funding figures.
+    /// </summary>
+    public virtual Money Underfunded(YearMonth month, DayOfWeek nominatedWeekday, NeedHistory history, Money allocatedInMonth) =>
+        Underfunded(AllocationTarget(month, nominatedWeekday, history), allocatedInMonth);
 
     /// <summary>Needed less allocated in the month, never below zero.</summary>
     public static Money Underfunded(Money needed, Money allocatedInMonth) => (needed - allocatedInMonth).ClampToZero();
@@ -95,6 +108,51 @@ public sealed record WeeklyNeed : Need
         PerWeek * Weekdays.CountInRange(period.Start, period.End, nominatedWeekday);
 
     internal static NeedHistory Required(NeedHistory history) => history ?? throw new ArgumentNullException(nameof(history));
+}
+
+/// <summary>
+/// A set amount each fortnight, worth half of it for every week. The month's figure is the amount times the number
+/// of times the nominated weekday falls in the month (4 or 5), halved, a half cent rounded up; <see cref="Mode"/>
+/// decides whether the carry-over counts towards it.
+/// </summary>
+public sealed record FortnightlyNeed : Need
+{
+    /// <summary>Creates the need.</summary>
+    /// <exception cref="ArgumentOutOfRangeException">The amount is negative or the mode is unknown.</exception>
+    public FortnightlyNeed(Money perFortnight, NeedMode mode = NeedMode.TopUp)
+    {
+        PerFortnight = RequireNotNegative(perFortnight, nameof(perFortnight));
+        Mode = RequireMode(mode);
+    }
+
+    /// <summary>The amount per fortnight.</summary>
+    public Money PerFortnight { get; }
+
+    /// <summary>Top up (carry-over counts) or set aside (it does not).</summary>
+    public NeedMode Mode { get; }
+
+    /// <summary>The month's figure before the mode: half the amount for each nominated weekday in the month, rounded up.</summary>
+    public Money MonthFigure(YearMonth month, DayOfWeek nominatedWeekday) =>
+        (PerFortnight * Weekdays.CountInMonth(month, nominatedWeekday)).DivideCeiling(2);
+
+    /// <inheritdoc />
+    public override Money NeededForMonth(YearMonth month, DayOfWeek nominatedWeekday, NeedHistory history) =>
+        ApplyMode(Mode, MonthFigure(month, nominatedWeekday), WeeklyNeed.Required(history).CarryInto(month));
+
+    /// <inheritdoc />
+    public override Money PlanFigure(Scale scale) => ScaleMaths.PlanFigure(PerFortnight, new Fraction(26, 1), scale);
+
+    /// <summary>
+    /// The weekly shares (<see cref="ScaleMaths.MonthShareInPeriod"/>) of each touched month's figure for the nominated
+    /// weekdays in the period, so a month's shares add up to its figure exactly.
+    /// </summary>
+    public override Money DueInPeriod(DatePeriod period, DayOfWeek nominatedWeekday)
+    {
+        var total = Money.Zero;
+        for (var month = YearMonth.From(period.Start); month <= YearMonth.From(period.End); month = month.Next)
+            total += ScaleMaths.MonthShareInPeriod(MonthFigure(month, nominatedWeekday), month, period, nominatedWeekday);
+        return total;
+    }
 }
 
 /// <summary>A set amount each month; <see cref="Mode"/> decides whether the carry-over counts towards it.</summary>
@@ -248,6 +306,16 @@ public sealed record BillNeed : Need
     public override Money DueInPeriod(DatePeriod period, DayOfWeek nominatedWeekday)
     {
         var from = Later(Later(period.Start, DueFrom), StartDate);
+        return from > period.End ? Money.Zero : Amount * Schedule.Occurrences(from, period.End).Count();
+    }
+
+    /// <summary>
+    /// The amount times the counting occurrences in the period (on or after the start date), today playing no part. Only
+    /// for funding a period (SPEC 2.3), whose month figure counts every date in the month whether or not it has passed.
+    /// </summary>
+    public Money DueOnDatesIn(DatePeriod period)
+    {
+        var from = Later(period.Start, StartDate);
         return from > period.End ? Money.Zero : Amount * Schedule.Occurrences(from, period.End).Count();
     }
 

@@ -1,10 +1,12 @@
-import type { ReactNode } from 'react';
+import { useId, type ReactNode } from 'react';
 import type { BudgetCategory, BudgetMonth, Figures } from '../../api/types';
 import { shareOfPay, type EmptyReason } from '../../budget/logic';
 import { cadenceText, dueText, type TextContext } from '../../budget/text';
-import { L, PRIORITY_MARK } from '../../labels';
+import { BUFFER_TEXT, L, PRIORITY_MARK } from '../../labels';
 import { formatMoney } from '../../money';
 import { AllocCell } from './AllocCell';
+import { BufferMark } from './BufferPanel';
+import type { RowMenuHooks } from './BudgetRowMenu';
 import { EmptyCategories } from './EmptyCategories';
 import { GroupTwist, type GroupFolding } from './GroupTwist';
 import { MoveFigure } from './MoveBox';
@@ -26,6 +28,10 @@ interface RowProps {
   onToggle: (id: string) => void;
   allocate: Allocate;
   mover: Mover;
+  /** The row menu's right-click and keys, and the name or Rename's box. */
+  rowMenu: RowMenuHooks;
+  /** The id of the description the buffer's row is read with (its mark's words), when a buffer is in effect. */
+  bufferNote?: { categoryId: string; id: string } | null;
 }
 
 function FigureCells({ f, view, payCents, allocCell }: { f: Figures; view: BudgetView; payCents: number; allocCell?: ReactNode }) {
@@ -41,33 +47,36 @@ function FigureCells({ f, view, payCents, allocCell }: { f: Figures; view: Budge
   );
 }
 
-function Row({ c, child, view, ctx, payCents, selectedId, onSelect, collapsed, onToggle, allocate, mover }: RowProps) {
+function Row({ c, child, view, ctx, payCents, selectedId, onSelect, collapsed, onToggle, allocate, mover, rowMenu, bufferNote }: RowProps) {
+  const isBuffer = bufferNote?.categoryId === c.id;
+  const menu = rowMenu.props(c);
   const open = !collapsed.has(c.id);
   const due = dueText(c);
   const f = c.figures;
   return (
     <>
       <tr className={'row' + (child ? ' child' : '') + (selectedId === c.id ? ' sel' : '')} tabIndex={0}
-        aria-selected={selectedId === c.id}
+        aria-selected={selectedId === c.id} aria-describedby={isBuffer ? bufferNote?.id : undefined} data-cat={menu['data-cat']} onContextMenu={menu.onContextMenu}
         onClick={() => onSelect(c.id)}
-        onKeyDown={(e) => { if (e.key === 'Enter' && e.target === e.currentTarget) onSelect(c.id); }}>
+        onKeyDown={(e) => { if (e.key === 'Enter' && e.target === e.currentTarget) onSelect(c.id); else menu.onKeyDown(e); }}>
         <td className="name">
           {c.items.length > 0 && (
             <button type="button" className="twist" aria-expanded={open} aria-label={open ? `Hide line items of ${c.name}` : `Show line items of ${c.name}`}
               onClick={(e) => { e.stopPropagation(); onToggle(c.id); }}>{open ? '▾' : '▸'}</button>
           )}
-          {c.name}
+          {rowMenu.name(c)}
+          {isBuffer && <BufferMark />}
           {PRIORITY_MARK[c.priority] && <span className="prio">{PRIORITY_MARK[c.priority]}</span>}
           <small>{cadenceText(c, ctx)}{due ? ', ' + due.charAt(0).toLowerCase() + due.slice(1) : ''}</small>
         </td>
         <FigureCells f={f} view={view} payCents={payCents}
-          allocCell={<AllocCell category={c} where="row" allocate={allocate} />} />
+          allocCell={<AllocCell category={c} where="row" allocate={allocate} onOpen={() => onSelect(c.id)} />} />
         {/* Clicking Available opens the move box; a parent that only totals its line items keeps a plain figure. */}
         <td className="num"><MoveFigure category={c} mover={mover} className={'pill ' + PILL[f.status]}>{formatMoney(f.availableCents)}</MoveFigure></td>
       </tr>
       {open && c.items.map((item) => (
         <Row key={item.id} c={item} child view={view} ctx={ctx} payCents={payCents} selectedId={selectedId} onSelect={onSelect}
-          collapsed={collapsed} onToggle={onToggle} allocate={allocate} mover={mover} />
+          collapsed={collapsed} onToggle={onToggle} allocate={allocate} mover={mover} rowMenu={rowMenu} bufferNote={bufferNote} />
       ))}
     </>
   );
@@ -77,7 +86,9 @@ function Row({ c, child, view, ctx, payCents, selectedId, onSelect, collapsed, o
 export function ListLayout({ shutGroups, onToggleGroup, ...props }: Omit<RowProps, 'c' | 'child' | 'payCents'> & GroupFolding & { data: BudgetMonth; empty: EmptyReason | null }) {
   const { data, view, empty } = props;
   const payCents = data.planPayCents;
-  const per = view.scale;
+  const noteId = useId();
+  // The buffer's mark is aria-hidden: its words are the row's description, kept outside the table.
+  const bufferNote = data.buffer?.inEffect ? { categoryId: data.buffer.categoryId, id: noteId } : null;
   return (
     <section className="pane" style={{ overflow: 'auto' }} aria-label={L.categories}>
       <table>
@@ -87,18 +98,19 @@ export function ListLayout({ shutGroups, onToggleGroup, ...props }: Omit<RowProp
             {view.mode === 'now' ? (
               <><th className="num">{L.needed}</th><th className="num hide-s">{L.allocated}</th><th className="num hide-s">{L.spent}</th><th className="num">{L.available}</th></>
             ) : (
-              <><th className="num">Averaged cost a {per}</th><th className="num hide-s">Share of pay</th><th className="num">{L.available} <span className="tag now">{L.actual}</span></th></>
+              <><th className="num">Averaged cost a month</th><th className="num hide-s">Share of pay</th><th className="num">{L.available} <span className="tag now">{L.actual}</span></th></>
             )}
           </tr>
         </thead>
         <tbody>
           {data.groups.filter((g) => g.categories.length > 0).map((g) => (
-            <GroupRows key={g.id} {...props} payCents={payCents} name={g.name} totals={g.totals} categories={g.categories}
+            <GroupRows key={g.id} {...props} bufferNote={bufferNote} payCents={payCents} name={g.name} totals={g.totals} categories={g.categories}
               open={!shutGroups.has(g.id)} onFold={() => onToggleGroup(g.id)} />
           ))}
         </tbody>
       </table>
-      {empty && <EmptyCategories budgetId={data.budgetId} reason={empty} />}
+      {bufferNote && <span id={bufferNote.id} className="sr-only">{BUFFER_TEXT.mark}</span>}
+      {empty && <EmptyCategories reason={empty} />}
     </section>
   );
 }

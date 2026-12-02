@@ -40,12 +40,14 @@ public sealed class BudgetSnapshot
 
     public bool IsLeaf(Guid categoryId) => !Children[categoryId].Any();
 
-    /// <summary>Each category's active bill. A category has at most one bill.</summary>
+    /// <summary>
+    /// Each category's active bill. A category has at most one need: should several bills be stored, <see cref="OneNeed.Keep"/>
+    /// chooses, and a category with a Need row has none here (the Need row wins).
+    /// </summary>
     public IReadOnlyDictionary<Guid, ScheduledItem> BillByCategory =>
-        _billByCategory ??= ScheduledItems
-            .Where(i => i.IsActive && i.Kind == ScheduledKind.Bill && i.CategoryId is not null)
-            .GroupBy(i => i.CategoryId!.Value)
-            .ToDictionary(g => g.Key, g => g.First());
+        _billByCategory ??= OneNeed.ShownByCategory(ScheduledItems, NeedRows.Select(n => n.CategoryId))
+            .Where(x => x.Value.IsActive)
+            .ToDictionary(x => x.Key, x => x.Value);
 
     public IEnumerable<ScheduledItem> ActivePays => ScheduledItems.Where(i => i.IsActive && i.Kind == ScheduledKind.Pay);
 
@@ -61,11 +63,50 @@ public sealed class BudgetSnapshot
         foreach (var row in NeedRows)
         {
             var amount = Money.FromCents(row.AmountCents);
-            needs[row.CategoryId] = row.Kind == NeedKind.Weekly ? new WeeklyNeed(amount, row.Mode) : new MonthlyNeed(amount, row.Mode);
+            needs[row.CategoryId] = row.Kind switch
+            {
+                NeedKind.Weekly => new WeeklyNeed(amount, row.Mode),
+                NeedKind.Fortnightly => new FortnightlyNeed(amount, row.Mode),
+                NeedKind.Monthly => new MonthlyNeed(amount, row.Mode),
+                _ => throw new InvalidOperationException($"A stored need has an unknown kind: {row.Kind}."),
+            };
         }
         foreach (var (categoryId, bill) in BillByCategory)
             needs.TryAdd(categoryId, new BillNeed(Money.FromCents(bill.AmountCents), ScheduleMapping.ToEngine(bill), bill.StartDate, Today, bill.Mode));
+
+        // The monthly buffer's need, synthesised only while it is in effect (docs/SPEC.md 2.2). In effect means it has no
+        // stored need, so nothing above is replaced.
+        _bufferCounted = [];
+        if (Buffer is { InEffect: true } buffer)
+        {
+            _bufferCounted = MonthlyBufferRule.Counted(this, needs, buffer.Category.Id);
+            needs[buffer.Category.Id] = new BufferNeed(_bufferCounted.Select(x => x.Need));
+        }
         return needs;
+    }
+
+    private BufferState? _buffer;
+    private bool _bufferJudged;
+    private List<(Guid CategoryId, Engine.Needs.Need Need)>? _bufferCounted;
+
+    /// <summary>The nominated monthly buffer and whether it is in effect (<see cref="MonthlyBufferRule.Judge"/>), or null when none is nominated.</summary>
+    public BufferState? Buffer
+    {
+        get
+        {
+            if (!_bufferJudged) (_buffer, _bufferJudged) = (MonthlyBufferRule.Judge(this), true);
+            return _buffer;
+        }
+    }
+
+    /// <summary>The needs the buffer counts, in budget order, with their categories; empty when it is not in effect.</summary>
+    public IReadOnlyList<(Guid CategoryId, Engine.Needs.Need Need)> BufferCounted
+    {
+        get
+        {
+            _ = Needs;
+            return _bufferCounted!;
+        }
     }
 
     /// <summary>

@@ -5,7 +5,7 @@ import type { Budget, ImportKindCounts, ImportPaymentCategoryChoice, ImportPlanC
 import { monthTitle } from '../../dates';
 import { IMPORT_ITEM_GROUPS, L } from '../../labels';
 import { formatMoney } from '../../money';
-import { keys } from '../../queries';
+import { keys, refreshAfterWrite } from '../../queries';
 import { Dialog } from '../../ui/Dialog';
 import { APPLY_TIMEOUT_MS, applyRequest, type Shown } from './importApply';
 
@@ -217,9 +217,12 @@ function ImportDialog({ budget: b, onClose }: { budget: Budget; onClose: () => v
     void previewAgain(shown.replace, choices);
   };
 
-  /** Everything cached for the budget, and the budget list, which then names the plan the budget came from. */
+  /**
+   * Everything cached for the budget, through the shared refresh after a write (register reads begun before the apply
+   * are cancelled first), and the budget list, which then names the plan the budget came from.
+   */
   const refreshAfterApply = () => {
-    void qc.invalidateQueries({ queryKey: keys.b(b.id) });
+    void refreshAfterWrite(qc, b.id, [keys.b(b.id)]);
     void qc.invalidateQueries({ queryKey: keys.budgets });
   };
 

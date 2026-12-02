@@ -1,23 +1,23 @@
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { api, errorText } from '../../api';
-import type { BudgetMonth, IsoMonth, Mode, Scale } from '../../api/types';
+import type { BudgetMonth, IsoMonth, Mode } from '../../api/types';
 import { findCategory, fundMessage, nextPay, uncategorisedSpend, underfundedSummary } from '../../budget/logic';
 import { addMonths, dayText, monthName, monthTitle } from '../../dates';
-import { FUND_TOOLTIP, L, SCALE_LABEL, UNDO_TEXT } from '../../labels';
+import { FUND_TOOLTIP, L, UNDO_TEXT } from '../../labels';
 import { budgetUndoPage } from '../../register/undo';
 import { useUndoHistory } from '../../shell/UndoProvider';
 import type { UndoControls } from '../../shell/useUndoControls';
 import { UndoButtons } from '../../ui/UndoButtons';
 import { formatMoney } from '../../money';
 import { useInvalidateMoney } from '../../queries';
-import { budgetPath, budgetSettingsPath, PAY_SECTION_ID } from '../../budgets/paths';
+import { budgetPath } from '../../budgets/paths';
+import { useOpenWindow } from '../../windows/BudgetWindows';
 import { Seg } from '../../ui/Seg';
 import { useToast } from '../../ui/Toast';
 import type { WriteTarget } from '../../budget/target';
 import { LAYOUTS, type BudgetView } from './useBudgetView';
 
-const SCALES = (Object.keys(SCALE_LABEL) as Scale[]).map((s) => [s, SCALE_LABEL[s]] as const);
 const MODES = [['now', L.now], ['plan', L.plan]] as const satisfies readonly (readonly [Mode, string])[];
 
 function Underfunded({ data, target }: { data: BudgetMonth; target: WriteTarget | null }) {
@@ -75,7 +75,7 @@ function Uncategorised({ budgetId, cents }: { budgetId: string; cents: number })
 }
 
 /**
- * Previous and next month, and back to this month: beside the scale toggle, in
+ * Previous and next month, and back to this month: beside the other controls, in
  * the same style. It steps from the month asked for (the URL), not the month
  * still on screen while the next loads, so two quick clicks move two months.
  */
@@ -118,15 +118,20 @@ export function Headline({ data, target, month, view, onView, currentMonth, onMo
         <span>{L.nextPay}</span>
         {/* Pay is managed in Budget settings, reached from the budget menu; with none set up, a link goes there. */}
         {pay ? <><b>{formatMoney(pay.amountCents, true)}</b><span className="hide-s">{pay.name}, {dayText(pay.nextDate)}</span></>
-          : <><b>None set</b><Link to={budgetSettingsPath(data.budgetId, PAY_SECTION_ID)}>{L.setUpPay}</Link></>}
+          : <><b>None set</b><SetUpPay /></>}
       </div>
       <div className="controls">
         <MonthNav month={month} current={currentMonth} onMonth={onMonth} />
         <span className="undo-pair"><UndoButtons controls={undo} /></span>
         {layoutSwitch && <Seg label="Layout" options={LAYOUTS} value={view.layout} onChange={(layout) => onView({ layout })} />}
-        <Seg label="Scale" options={SCALES} value={view.scale} onChange={(scale) => onView({ scale })} />
         <Seg label="Mode" className="mode" options={MODES} value={view.mode} onChange={(mode) => onView({ mode })} />
       </div>
     </section>
   );
+}
+
+/** Opens the Income window over the page (owner, 2 December 2026): drawn as the fact's link, with no address of its own. */
+function SetUpPay() {
+  const openWindow = useOpenWindow();
+  return <button type="button" className="linkbtn" aria-haspopup="dialog" onClick={(e) => openWindow({ kind: 'income', back: e.currentTarget })}>{L.setUpPay}</button>;
 }

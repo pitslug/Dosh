@@ -171,9 +171,18 @@ public class ComingUpTests
     {
         using var app = new FixedDateApp(Today);
         var cash = await app.Api.CreateAccount("Everyday", asAt: "2026-11-01");
-        // Eight bills on categories named Rent, created first: without the rule the pay would sit wherever its id fell.
+        // Eight bills on categories named Rent, created first: without the rule the pay would sit wherever its id fell. A person
+        // cannot give two categories one name (SPEC 4.9), so the twins are stored directly, as a budget from before the rule
+        // or an import may hold them.
+        var group = await app.Api.CreateGroup("Rents");
+        var rents = Enumerable.Range(0, 8).Select(_ => Guid.NewGuid()).ToList();
+        await app.WithDbAsync(async db =>
+        {
+            foreach (var id in rents) db.Add(new Budgeting.Api.Categories.Category { Id = id, GroupId = group, Name = "Rent" });
+            await db.SaveChangesAsync();
+        });
         for (var i = 0; i < 8; i++)
-            await app.MonthlyBill($"Rent bill {i}", await app.Category("Rent"), 180000, 10, "2026-12-01");
+            await app.MonthlyBill($"Rent bill {i}", rents[i], 180000, 10, "2026-12-01");
         await app.CreateScheduled(new
         {
             kind = "pay", name = "Rent", amountCents = 50000, startDate = "2026-11-01",

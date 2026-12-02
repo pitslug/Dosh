@@ -113,11 +113,35 @@ public sealed class BudgetComputation
         }
         var stripEnd = YearMonth.From(snapshot.Today.AddDays(ComingUpDays));
         var to = Latest(Latest(month, current), stripEnd);
+        // The monthly buffer's release cap reads every month from the viewed one to the last with data. The calculator
+        // always works over all data months, so returning more of them changes no figure.
+        if (snapshot.Buffer is { InEffect: true } && LastMonth(snapshot) is { } last) to = Latest(to, last);
         return (from, to);
     }
 
     private static YearMonth Earliest(YearMonth a, YearMonth b) => a < b ? a : b;
     private static YearMonth Latest(YearMonth a, YearMonth b) => a > b ? a : b;
+
+    /// <summary>
+    /// The date the Week, Fortnight and Year figures, and funding a period, are about: today when the viewed month holds
+    /// today, otherwise the month's first day.
+    /// </summary>
+    public DateOnly Reference => Month.Contains(Snapshot.Today) ? Snapshot.Today : Month.First;
+
+    /// <summary>
+    /// What "Fund this week / fortnight / month" adds to each month at the scale (SPEC 2.3, "Funding a period"): only the
+    /// months it adds to, the viewed month first. None for a category with no need. The read's figure and the write both
+    /// come from here, so the write never takes a figure from the client.
+    /// </summary>
+    public IReadOnlyList<PeriodPart> PeriodParts(Guid categoryId, Scale scale, FundTarget to = FundTarget.Needed)
+    {
+        if (Needs.GetValueOrDefault(categoryId) is not { } need) return [];
+        var through = ScaleMaths.FundedThrough(scale, Reference);
+        var parts = to == FundTarget.Plan
+            ? PeriodFunding.PlanThrough(need, History(categoryId), Month, through, Weekday)
+            : PeriodFunding.Through(need, History(categoryId), Month, through, Weekday);
+        return parts.Where(p => !p.Add.IsZero).ToList();
+    }
 
     /// <summary>The category's carry-over and allocations from this run, for its need (SPEC 2.2).</summary>
     public NeedHistory History(Guid categoryId)
@@ -143,6 +167,28 @@ public sealed class BudgetComputation
     /// </summary>
     public Money StripCovering(Guid categoryId, BillNeed bill, DateOnly date) =>
         bill.CoveringMoney(History(categoryId), CurrentRow(categoryId).Available, date);
+
+    /// <summary>
+    /// The lowest Available the category has from the viewed month through the end of the run (which reaches the last
+    /// month with data while a buffer is in effect); after the last data month nothing changes, so no later month is lower.
+    /// </summary>
+    public Money LowestAvailableFromMonth(Guid categoryId)
+    {
+        var lowest = Row(categoryId).Available;
+        foreach (var m in _result.Months.Where(m => m.Month > Month))
+            if ((m.Categories.FirstOrDefault(r => r.CategoryId == categoryId)?.Available ?? Money.Zero) is var available && available < lowest)
+                lowest = available;
+        return lowest;
+    }
+
+    /// <summary>The month of the latest transaction or allocation, or null for an empty budget.</summary>
+    private static YearMonth? LastMonth(BudgetSnapshot snapshot)
+    {
+        YearMonth? last = null;
+        foreach (var month in snapshot.Transactions.Select(t => YearMonth.From(t.Date)).Concat(snapshot.Allocations.Select(a => YearMonth.FromKey(a.Month))))
+            if (last is not { } known || month > known) last = month;
+        return last;
+    }
 
     /// <summary>The month of the earliest transaction or allocation, or null for an empty budget.</summary>
     private static YearMonth? FirstMonth(BudgetSnapshot snapshot)

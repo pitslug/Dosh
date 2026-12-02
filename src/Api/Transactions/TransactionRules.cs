@@ -84,7 +84,7 @@ public static class TransactionRules
     public static void RequireNotReconciled(Transaction row, string? because = null)
     {
         if (row.State == TransactionState.Reconciled)
-            throw ApiProblem.Conflict(because ?? "This transaction is reconciled. Unlock it before changing it.");
+            throw ApiProblem.Conflict(because ?? ReconciledLock.Refusal);
     }
 
     public const string OtherLegReconciled = "The other side of this transfer is reconciled. Unlock it before changing the transfer.";

@@ -8,10 +8,14 @@ import { dayText, toIso } from '../../dates';
 import { L, RUNWAY_TEXT } from '../../labels';
 import { formatMoney } from '../../money';
 import { keys, useRunway } from '../../queries';
+import type { RowMenuHooks } from './BudgetRowMenu';
 import { EmptyCategories } from './EmptyCategories';
 import { GroupTwist, type GroupFolding } from './GroupTwist';
 import { PILL } from './ListLayout';
 import type { BudgetView } from './useBudgetView';
+
+/** The Runway's own columns: it always shows weeks (owner, 3 December 2026), whatever the budget table shows. */
+const RUNWAY_SCALE: Scale = 'week';
 
 type RunwayRow = Runway['rows'][number];
 
@@ -25,6 +29,7 @@ interface Shared {
   onSelect: (id: string) => void;
   collapsed: Set<string>;
   onToggle: (id: string) => void;
+  rowMenu: RowMenuHooks;
 }
 
 const BLANK = ' ';
@@ -32,7 +37,7 @@ const BLANK = ' ';
 function Cells({ c, view, runway, planMonth, rowsById }: Pick<Shared, 'view' | 'runway' | 'planMonth' | 'rowsById'> & { c: BudgetCategory }) {
   const periods = runway.periods;
   if (view.mode === 'plan') {
-    // The server's averaged figure at the column's scale; a parent's is the server's sum of its line items.
+    // The server's averaged figure for a week; a parent's is the server's sum of its line items.
     const plan = planMonth ? findCategory(planMonth.groups, c.id)?.figures.planCents : undefined;
     return <>{periods.map((p) => <td key={p.start} className="cell full"><i>{plan === undefined ? BLANK : formatMoney(plan, true)}</i></td>)}</>;
   }
@@ -52,20 +57,22 @@ function Cells({ c, view, runway, planMonth, rowsById }: Pick<Shared, 'view' | '
 }
 
 function Row({ c, child, ...shared }: Shared & { c: BudgetCategory; child?: boolean }) {
-  const { selectedId, onSelect, collapsed, onToggle } = shared;
+  const { selectedId, onSelect, collapsed, onToggle, rowMenu } = shared;
+  const menu = rowMenu.props(c);
   const open = !collapsed.has(c.id);
   const f = c.figures;
   return (
     <>
       <tr className={'row' + (child ? ' child' : '') + (selectedId === c.id ? ' sel' : '')} tabIndex={0} aria-selected={selectedId === c.id}
+        data-cat={menu['data-cat']} onContextMenu={menu.onContextMenu}
         onClick={() => onSelect(c.id)}
-        onKeyDown={(e) => { if (e.key === 'Enter' && e.target === e.currentTarget) onSelect(c.id); }}>
+        onKeyDown={(e) => { if (e.key === 'Enter' && e.target === e.currentTarget) onSelect(c.id); else menu.onKeyDown(e); }}>
         <td className="name">
           {c.items.length > 0 && (
             <button type="button" className="twist" aria-expanded={open} aria-label={open ? `Hide line items of ${c.name}` : `Show line items of ${c.name}`}
               onClick={(e) => { e.stopPropagation(); onToggle(c.id); }}>{open ? '▾' : '▸'}</button>
           )}
-          {c.name}
+          {rowMenu.name(c)}
         </td>
         <td className="num"><span className={'pill ' + PILL[f.status]}>{formatMoney(f.availableCents, true)}</span></td>
         <Cells c={c} {...shared} />
@@ -82,16 +89,15 @@ const swatch = (style: CSSProperties) => <i style={style} />;
  * cell is what falls due then and whether the category's money already covers it; in Plan every column is the
  * server's averaged figure. Nothing here works out a date or a figure. `data.groups` has hidden categories taken out.
  */
-export function RunwayLayout({ data, empty, view, today, selectedId, onSelect, collapsed, onToggle, shutGroups, onToggleGroup }: GroupFolding & {
+export function RunwayLayout({ data, empty, view, today, selectedId, onSelect, collapsed, onToggle, shutGroups, onToggleGroup, rowMenu }: GroupFolding & {
   data: BudgetMonth; empty: EmptyReason | null; view: BudgetView; today: Date; selectedId: string | null; onSelect: (id: string) => void;
-  collapsed: Set<string>; onToggle: (id: string) => void;
+  collapsed: Set<string>; onToggle: (id: string) => void; rowMenu: RowMenuHooks;
 }) {
-  const runwayQuery = useRunway(data.budgetId, data.month, data.scale);
-  // A year's runway has a column a month, so Plan asks for the month figures; other scales match their columns.
-  const colScale: Scale = data.scale === 'year' ? 'month' : data.scale;
+  // Its own reads at its own scale, under keys of their own: the table's month read is never its placeholder.
+  const runwayQuery = useRunway(data.budgetId, data.month, RUNWAY_SCALE);
   const plan = useQuery({
-    queryKey: keys.budget(data.budgetId, data.month, colScale, 'plan'),
-    queryFn: () => api.forBudget(data.budgetId).getBudget(data.month, colScale, 'plan'),
+    queryKey: keys.budget(data.budgetId, data.month, RUNWAY_SCALE, 'plan'),
+    queryFn: () => api.forBudget(data.budgetId).getBudget(data.month, RUNWAY_SCALE, 'plan'),
     enabled: view.mode === 'plan',
   });
   const runway = runwayQuery.data;
@@ -106,10 +112,10 @@ export function RunwayLayout({ data, empty, view, today, selectedId, onSelect, c
   const edge = periodHolding(periods, runway.fundedUntil);
   const planMonth = now ? undefined : plan.data;
   const shared: Shared = {
-    view, runway, planMonth, rowsById: new Map(runway.rows.map((r) => [r.categoryId, r])), selectedId, onSelect, collapsed, onToggle,
+    view, runway, planMonth, rowsById: new Map(runway.rows.map((r) => [r.categoryId, r])), selectedId, onSelect, collapsed, onToggle, rowMenu,
   };
   const groups = data.groups.filter((g) => g.categories.length > 0);
-  // While another month or scale loads, the old columns stay on screen: dim them and say so, so week columns are never read as month columns.
+  // While another month loads, the old columns stay on screen: dim them and say so, so they are never read as the new month's.
   const stale = runwayQuery.isPlaceholderData;
 
   return (
@@ -141,7 +147,7 @@ export function RunwayLayout({ data, empty, view, today, selectedId, onSelect, c
           ))}
         </tbody>
       </table>
-      {empty && <EmptyCategories budgetId={data.budgetId} reason={empty} />}
+      {empty && <EmptyCategories reason={empty} />}
       <div className="legend">
         {now ? (
           <>

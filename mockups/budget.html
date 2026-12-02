@@ -6,6 +6,7 @@
 <title>Budget mock-up</title>
 <link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="assets/dosh.css">
+<link rel="stylesheet" href="assets/app-rules.css">
 <style>
 /* The empty note, from src/web/src/styles/app.css, repeated so the mock-up shows it as the app does. */
 .emptynote { padding: 20px 16px; color: var(--muted); }
@@ -16,6 +17,7 @@
 <body class="app">
 <div id="app"></div>
 <script src="assets/common.js"></script>
+<script src="assets/windows.js"></script>
 <script>
 const DIRS = [['a', 'List'], ['b', 'Runway'], ['c', 'Board']];
 let dir = (location.hash || '#a').slice(1);
@@ -28,15 +30,14 @@ let ALL_HIDDEN = false;
 if (EMPTY === 'groups') GROUPS.forEach(g => { g.items.length = 0; });
 else if (EMPTY === 'hidden') { ALL_HIDDEN = true; GROUPS.forEach(g => { g.items.length = 0; }); }
 else if (EMPTY !== null) GROUPS.length = 0;
-/* Categories are edited in Budget settings, reached from the budget menu; the budget page has no button for it. With
-   nothing to show, every layout says why, decided from every group and category (hidden ones included), and links to
-   that section. */
+/* Categories are edited in the Categories window, opened from the budget menu (and from a row's menu). With nothing to
+   show, every layout says why, decided from every group and category (hidden ones included), and opens that window. */
 function emptyNote() {
   if (GROUPS.some(g => g.items.length)) return '';
   const [note, link] = !GROUPS.length ? ['Nothing to budget yet. Add a group, such as Bills or Living, then the categories money goes to.', 'Add groups and categories']
-    : ALL_HIDDEN ? ['Every category is hidden.', 'Show them in Budget settings']
+    : ALL_HIDDEN ? ['Every category is hidden.', 'Show them in Categories']
     : ['Nothing to budget yet. Add the categories money goes to, in the groups you have.', 'Add categories'];
-  return `<div class="emptynote"><p>${note}</p><p><a href="budget-settings.html#categories">${link}</a></p></div>`;
+  return `<div class="emptynote"><p>${note}</p><p><a href="budget.html?window=categories" data-win-open="categories">${link}</a></p></div>`;
 }
 
 /* ---------- shared parts ---------- */
@@ -89,11 +90,10 @@ function headline() {
     ${underfundedButton()}
     <div class="fact"><span>Funded ahead</span><b>${FUNDED_WEEKS} weeks</b><span>to ${day(fundedUntil())}</span></div>
     ${next ? `<div class="fact hide-s"><span>Next pay</span><b>${fmt(next.amount, true)}</b><span>${esc(next.who)}, ${day(iso(next.next))}</span></div>`
-      : `<div class="fact"><span>Next pay</span><b>None set</b><a href="budget-settings.html#pay">Set up pay</a></div>`}
+      : `<div class="fact"><span>Next pay</span><b>None set</b><a href="budget.html?window=income" data-win-open="income">Set up pay</a></div>`}
     <div class="controls">
       ${undoButtons()}
       ${segHtml('dir', DIRS, dir)}
-      ${segHtml('scale', [['week', 'Week'], ['fortnight', 'Fortnight'], ['month', 'Month'], ['year', 'Year']], state.scale)}
       <span class="seg mode" role="group" aria-label="mode">
         <button data-mode="now" aria-pressed="${state.mode === 'now'}">Now</button>
         <button data-mode="plan" aria-pressed="${state.mode === 'plan'}">Plan</button></span>
@@ -102,7 +102,7 @@ function headline() {
 function modebar() {
   if (state.mode === 'now') {
     const extra = state.scale === 'year' ? 'The whole year at each item’s real cadence.'
-      : `December has ${WEEKS_IN_MONTH} Fridays, so weekly categories need ${WEEKS_IN_MONTH} weeks of money. ${WEEKS_TO_PAY} weeks until Alex is paid.`;
+      : `December has ${WEEKS_IN_MONTH} Fridays, so weekly and fortnightly categories need ${WEEKS_IN_MONTH} weeks of money. ${WEEKS_TO_PAY} weeks until Alex is paid.`;
     return `<p class="modebar"><b>Now: actual figures.</b> ${PERIOD_LABEL[state.scale]}. ${extra}</p>`;
   }
   const inc = planIncome(state.scale), cost = planCosts(state.scale);
@@ -112,7 +112,8 @@ function modebar() {
 function why(it) {
   if (it.children) return `Adds up its ${it.children.length} line items. Money is allocated to the line items, not here.`;
   if (it.note) return it.note;
-  if (it.kind === 'weekly') return `${fmt(it.perWeek, true)} a week × ${WEEKS_IN_MONTH} Fridays in December = ${fmt(it.perWeek * WEEKS_IN_MONTH, true)}. January has 5 Fridays, so it will need ${fmt(it.perWeek * 5, true)}.`;
+  if (it.kind === 'weekly') return `${fmt(it.perWeek, true)} a week × ${WEEKS_IN_MONTH} Fridays = ${fmt(it.perWeek * WEEKS_IN_MONTH, true)}.`;
+  if (it.kind === 'fortnightly') return `Half of ${fmt(it.perFortnight, true)} a fortnight × ${WEEKS_IN_MONTH} Fridays = ${fmt(Math.ceil(it.perFortnight * WEEKS_IN_MONTH / 2), true)}.`;
   /* A need by a date: what has been assigned towards it this cycle, never what is left after spending. The figures come from the server. */
   if (it.kind === 'bill') return `${fmt(it.assigned)} of ${fmt(it.amount)} assigned towards ${day(iso(it.due), { day: 'numeric', month: 'long' })}; ${it.monthsLeft === 1 ? '1 month' : it.monthsLeft + ' months'} left, this one included.`;
   return `A flat ${fmt(it.perMonth, true)} every month.`;
@@ -265,15 +266,22 @@ function detail() {
     </div>
     ${fundBox(it)}
     <p class="why">${why(it)}</p>
-    <dl><dt>${LABELS.allocated} in December${canAlloc(it) ? '<small class="hint" style="margin-top:0">Click it and type +23.15 to add</small>' : ''}</dt><dd>${allocCell(it, 'detail')}</dd>
+    <dl><dt>${LABELS.allocated} in December</dt><dd>${allocCell(it, 'detail')}</dd>
       <dt>${LABELS.needed} in December</dt><dd>${fmt(f.monthNeed)}</dd>
       <dt>${LABELS.available} now</dt><dd class="${f.available < 0 ? 'neg' : ''}">${moveFig(it, 'edit move', 'detail')}</dd>${perWeek}
       <dt>Funded for</dt><dd>${Math.min(...leaves(it).map(l => l.cover))} weeks</dd></dl>
     ${txns.length ? `<h3 style="font-size:14px">Latest spending</h3><ul class="mini">${txns.map(t => `<li><span>${t[0]}, ${t[1]}</span><span>${fmt(t[2])}</span></li>`).join('')}</ul>` : ''}
     <div class="btnrow">
-      ${canMove(it) ? `<button class="btn ghost" data-move="${it.id}" data-where="button" aria-haspopup="dialog">${f.available < 0 ? 'Cover overspending' : 'Move money'}</button>` : ''}
       <button class="btn ghost" data-act="edit">Edit schedule</button></div>
   </aside>`;
+}
+
+/* Hidden categories and line items leave the budget page; their money stays in every total. */
+const shownOf = list => list.filter(i => !i.hidden);
+/* A category's name, or the box Rename puts in its place. */
+function nameOrBox(it) {
+  if (!renaming || renaming.id !== it.id) return esc(it.name);
+  return `<input class="rowrename" data-rename="${it.id}" value="${esc(renaming.draft)}" autocomplete="off" aria-label="Name of ${esc(it.name)}. Enter saves, Escape puts it back."${renaming.err ? ' aria-invalid="true" aria-describedby="rn-err"' : ''}>${renaming.err ? `<span class="renameerr" id="rn-err" role="alert">${esc(renaming.err)}</span>` : ''}`;
 }
 
 /* ---------- A: list ---------- */
@@ -284,9 +292,9 @@ function rowA(it, child) {
     ? `<td class="num">${fmt(f.need)}</td><td class="num hide-s">${state.scale === 'month' ? allocCell(it, 'row') : fmt(f.allocated)}</td><td class="num hide-s">${fmt(f.spent)}</td>`
     : `<td class="num">${fmt(f.plan)}</td><td class="num hide-s">${(f.plan / planIncome(state.scale) * 100).toFixed(1)}%</td>`;
   let h = `<tr class="row${child ? ' child' : ''}${state.sel === it.id ? ' sel' : ''}" data-sel="${it.id}" tabindex="0">
-    <td class="name">${twist}${esc(it.name)}<small>${cadence(it)}${it.due ? ', ' + dueText(it).replace(/^./, c => c.toLowerCase()) : ''}</small></td>${cols}
+    <td class="name">${twist}${nameOrBox(it)}<small>${cadence(it)}${it.due ? ', ' + dueText(it).replace(/^./, c => c.toLowerCase()) : ''}</small></td>${cols}
     <td class="num">${moveFig(it, 'pill ' + st, 'row')}</td></tr>`;
-  if (kids && state.open[it.id]) h += kids.map(k => rowA(k, true)).join('');
+  if (kids && state.open[it.id]) h += shownOf(kids).map(k => rowA(k, true)).join('');
   return h;
 }
 function viewA() {
@@ -298,25 +306,21 @@ function viewA() {
     const tot = state.mode === 'now'
       ? `<td class="num">${fmt(t.need)}</td><td class="num hide-s">${fmt(t.allocated)}</td><td class="num hide-s">${fmt(t.spent)}</td>`
       : `<td class="num">${fmt(t.plan)}</td><td class="num hide-s">${(t.plan / planIncome(state.scale) * 100).toFixed(1)}%</td>`;
-    return `<tr class="group"><td>${groupTwist(g)}${esc(g.name)}</td>${tot}<td class="num">${fmt(t.available)}</td></tr>` + (groupShut(g.id) ? '' : g.items.map(i => rowA(i)).join(''));
+    return `<tr class="group"><td>${groupTwist(g)}${esc(g.name)}</td>${tot}<td class="num">${fmt(t.available)}</td></tr>` + (groupShut(g.id) ? '' : shownOf(g.items).map(i => rowA(i)).join(''));
   }).join('');
   return `<div class="inner">
     <section class="pane" style="overflow:auto"><table><thead><tr><th>Category</th>${head}</tr></thead><tbody>${body}</tbody></table>${emptyNote()}</section>${detail()}</div>`;
 }
 
-/* ---------- B: runway ---------- */
+/* ---------- B: runway ----------
+   Owner, 3 December 2026: the Runway always shows weeks, eight of them from this week's Monday, whatever the table shows. */
+const RUNWAY_SCALE = 'week';
 function periods() {
-  const out = [], s = state.scale;
-  if (s === 'week' || s === 'fortnight') {
-    const step = s === 'week' ? 7 : 14, n = s === 'week' ? 8 : 6;
-    for (let i = 0; i < n; i++) { const a = addDays(new Date(2026, 11, 7), i * step); out.push({ start: a, end: addDays(a, step), label: day(a, { day: 'numeric', month: 'short' }) }); }
-  } else {
-    const n = s === 'month' ? 6 : 12;
-    for (let i = 0; i < n; i++) { const a = new Date(2026, 11 + i, 1); out.push({ start: a, end: new Date(2026, 12 + i, 1), label: day(a, { month: 'short', year: '2-digit' }) }); }
-  }
+  const out = [];
+  for (let i = 0; i < 8; i++) { const a = addDays(new Date(2026, 11, 7), i * 7); out.push({ start: a, end: addDays(a, 7), label: day(a, { day: 'numeric', month: 'short' }) }); }
   return out;
 }
-const colScale = () => state.scale === 'year' ? 'month' : state.scale;
+const colScale = () => RUNWAY_SCALE;
 const inP = (d, p) => d >= p.start && d < p.end;
 function fridays(p) { let n = 0; for (let d = p.start; d < p.end; d = addDays(d, 1)) if (d.getDay() === 5) n++; return n; }
 function dues(it) { if (!it.due) return []; const o = [], step = it.everyMonths || 1; for (let i = 0; i < 24; i++) o.push(addMonths(iso(it.due), i * step)); return o; }
@@ -326,6 +330,7 @@ function cellB(it, p) {
   let amt = 0, due = false;
   for (const l of ls) {
     if (l.kind === 'weekly') amt += l.perWeek * fridays(p);
+    else if (l.kind === 'fortnightly') amt += Math.ceil(l.perFortnight * fridays(p) / 2);
     else if (l.due) { const n = dues(l).filter(d => inP(d, p)).length; if (n) { due = true; amt += n * (l.amount || l.perMonth); } }
     else if (l.perMonth) { for (let d = p.start; d < p.end; d = addDays(d, 1)) if (d.getDate() === 1 || +d === +new Date(2026, 11, 7)) { amt += l.perMonth; break; } }
   }
@@ -335,9 +340,9 @@ function cellB(it, p) {
 function rowB(it, ps, child) {
   const f = figures(it), st = status(it), kids = it.children;
   const twist = kids ? `<button class="twist" data-twist="${it.id}" aria-expanded="${!!state.open[it.id]}" aria-label="Show line items">${state.open[it.id] ? '▾' : '▸'}</button>` : '';
-  let h = `<tr class="row${child ? ' child' : ''}${state.sel === it.id ? ' sel' : ''}" data-sel="${it.id}" tabindex="0"><td class="name">${twist}${esc(it.name)}</td>
+  let h = `<tr class="row${child ? ' child' : ''}${state.sel === it.id ? ' sel' : ''}" data-sel="${it.id}" tabindex="0"><td class="name">${twist}${nameOrBox(it)}</td>
     <td class="num"><span class="pill ${st}">${fmt(f.available, true)}</span></td>${ps.map(p => cellB(it, p)).join('')}</tr>`;
-  if (kids && state.open[it.id]) h += kids.map(k => rowB(k, ps, true)).join('');
+  if (kids && state.open[it.id]) h += shownOf(kids).map(k => rowB(k, ps, true)).join('');
   return h;
 }
 function viewB() {
@@ -349,7 +354,7 @@ function viewB() {
   const payrow = `<tr class="payrow"><td>Pay coming in</td><td></td>${ps.map(p => {
     const amt = state.mode === 'plan' ? planIncome(colScale()) : PAYS.reduce((t, pay) => t + pay.amount * pay.dates.filter(d => inP(iso(d), p)).length, 0);
     return `<td class="cell">${amt ? fmt(amt, true) : ''}</td>`; }).join('')}</tr>`;
-  const body = GROUPS.map(g => `<tr class="group"><td colspan="${ps.length + 2}">${groupTwist(g)}${esc(g.name)}</td></tr>` + (groupShut(g.id) ? '' : g.items.map(i => rowB(i, ps)).join(''))).join('');
+  const body = GROUPS.map(g => `<tr class="group"><td colspan="${ps.length + 2}">${groupTwist(g)}${esc(g.name)}</td></tr>` + (groupShut(g.id) ? '' : shownOf(g.items).map(i => rowB(i, ps)).join(''))).join('');
   const legend = state.mode === 'now'
     ? `<span><i style="background:var(--now-bg)"></i>Money is there</span><span><i style="background:repeating-linear-gradient(135deg,#fff 0 5px,#c9d2d0 5px 6px)"></i>Not funded yet</span>
        <span><i style="outline:2px solid var(--ink);outline-offset:-2px"></i>Falls due here</span><span><i style="outline:2px solid var(--over);outline-offset:-2px"></i>Due, not covered</span>
@@ -372,31 +377,136 @@ function coming() {
 function tile(it) {
   const f = figures(it), st = status(it), pct = f.monthNeed ? Math.min(100, Math.round(f.monthAllocated / f.monthNeed * 100)) : 100;
   const line = state.mode === 'now' ? `${fmt(f.allocated, true)} of ${fmt(f.need, true)} ${LABELS.needed.toLowerCase()}` : `Averages ${fmt(f.plan, true)} a ${per()}`;
-  const kids = it.children ? `<span class="kids">${it.children.map(k => `<span class="kid"><span>${esc(k.name)}</span><span>${fmt(k.available, true)}</span></span>`).join('')}</span>` : '';
-  return `<button class="tile ${st}${it.children ? ' wide' : ''}${state.sel === it.id ? ' sel' : ''}" data-sel="${it.id}">
-    <span>${esc(it.name)}</span><span class="big">${fmt(f.available, true)}</span>${kids}
+  const kids = it.children ? `<span class="kids">${shownOf(it.children).map(k => `<span class="kid"><span>${esc(k.name)}</span><span>${fmt(k.available, true)}</span></span>`).join('')}</span>` : '';
+  /* While Rename's box is in it, the tile is not a button: a box cannot sit inside one. */
+  const tag = renaming && renaming.id === it.id ? 'div' : 'button';
+  return `<${tag} class="tile ${st}${it.children ? ' wide' : ''}${state.sel === it.id ? ' sel' : ''}" data-sel="${it.id}">
+    <span>${nameOrBox(it)}</span><span class="big">${fmt(f.available, true)}</span>${kids}
     <small>${line}</small><small>${it.due ? dueText(it) : cadence(it)}</small>
-    <span class="meter" aria-hidden="true"><i style="width:${pct}%"></i></span></button>`;
+    <span class="meter" aria-hidden="true"><i style="width:${pct}%"></i></span></${tag}>`;
 }
 function viewC() {
   const groups = GROUPS.map(g => { const t = figures({ children: g.items });
     /* The heading is named by the group's name and total; the fold button has its own name. */
-    return `<h2 aria-labelledby="bg-${g.id}-name bg-${g.id}-total"><span class="gname">${groupTwist(g)}<span id="bg-${g.id}-name">${esc(g.name)}</span></span><span id="bg-${g.id}-total">${fmt(t.available, true)} ${LABELS.available.toLowerCase()}</span></h2>${groupShut(g.id) ? '' : `<div class="tiles">${g.items.map(tile).join('')}</div>`}`; }).join('');
+    return `<h2 aria-labelledby="bg-${g.id}-name bg-${g.id}-total"><span class="gname">${groupTwist(g)}<span id="bg-${g.id}-name">${esc(g.name)}</span></span><span id="bg-${g.id}-total">${fmt(t.available, true)} ${LABELS.available.toLowerCase()}</span></h2>${groupShut(g.id) ? '' : `<div class="tiles">${shownOf(g.items).map(tile).join('')}</div>`}`; }).join('');
   return `${coming()}<div class="inner"><section class="board">${groups}${emptyNote()}</section>${detail()}</div>`;
 }
+
+/* ---------- The row menu (owner, 2 December 2026) ----------
+   Right-click a category or line item (a List or Runway row, or a Board tile), or press the Menu key or Shift+F10 on it.
+   It is the register's row menu in look and keys: Up and Down move round it, Home and End go to either end, Enter or Space
+   chooses, a choice's letter chooses it, Escape or Tab closes it and the focus goes back. A click outside, a scroll, a
+   resize or the window losing the focus closes it. No Delete: that stays in the Categories window, which asks first.
+   Mock-up flags: budget.html?menu=row opens it on Groceries; ?rename=row puts Groceries in Rename; ?rename=refused shows
+   Rename refused (Groceries renamed Fuel). */
+let rmenu = null, rmenuByKey = 0;
+/* renaming: null, or { id, draft, err, select }: Rename's box in place of a name. Enter or leaving it saves; Escape puts the
+   name back. A refusal shows under the box, which stays. */
+let renaming = null;
+function rmenuItems(it) {
+  const kids = !!(it.children && it.children.length), card = it.kind === 'system' && !it.perMonth;
+  /* A choice that cannot act says why, in the server's words. */
+  return [
+    { go: 'needs', label: 'Set Needs', key: 'N', off: kids ? `${it.name} holds line items. Set Needed amounts on its line items instead.`
+      : card ? `${it.name} is a card's payment category; it fills itself as you spend on the card, so it takes no Needed amount.` : '' },
+    { go: 'move', label: figures(it).available < 0 ? 'Cover overspending' : 'Move money', key: 'M', off: kids ? `${it.name} holds line items. Move money from one of its line items.` : '' },
+    { go: 'rename', label: 'Rename', key: 'R', off: '' },
+    { go: 'hide', label: 'Hide', key: 'H', off: '' },
+    { sep: true },
+    { go: 'cats', label: 'Edit categories', key: 'E', off: '' },
+  ];
+}
+function drawRmenu() {
+  let m = $('#ctx');
+  if (!m) {
+    m = document.createElement('div'); m.id = 'ctx'; m.className = 'ctx'; m.setAttribute('role', 'menu'); m.hidden = true; document.body.appendChild(m);
+    m.addEventListener('click', ev => { const b = ev.target.closest('[data-ctx]'); if (b) rmenuGo(b); });
+    m.addEventListener('contextmenu', ev => ev.preventDefault());
+  }
+  if (!rmenu) { m.hidden = true; m.innerHTML = ''; return; }
+  const it = find(rmenu.id);
+  m.setAttribute('aria-label', `Actions for ${it.name}`);
+  m.innerHTML = rmenuItems(it).map(x => x.sep ? '<div class="ctxsep" role="separator"></div>'
+    : `<button type="button" role="menuitem" tabindex="-1" data-ctx="${x.go}" aria-keyshortcuts="${x.key}"${x.off ? ` aria-disabled="true" title="${esc(x.off)}"` : ''}><span>${x.label}</span><span class="ctxkey" aria-hidden="true">${x.key}</span></button>`).join('');
+  m.hidden = false;
+  const w = m.offsetWidth, h = m.offsetHeight;
+  m.style.left = Math.max(8, Math.min(rmenu.x, innerWidth - w - 8)) + 'px';
+  m.style.top = Math.max(8, rmenu.y + h > innerHeight - 8 ? rmenu.y - h : rmenu.y) + 'px';
+  (m.querySelector('[role=menuitem]:not([aria-disabled])') || m.querySelector('[role=menuitem]')).focus();
+}
+/* The row becomes the selected one, as a click on it would make it, and the menu opens at (x, y); from the keyboard
+   (no x and y) under the row's name, once the redraw has put the row in view. */
+function openRmenu(id, x, y) {
+  if (state.move) closeMove(true);
+  state.sel = id; state.refocus = `[data-sel="${id}"]`; render();
+  const back = $(`[data-sel="${id}"]`);
+  if (x === undefined) { const b = (back.querySelector('td.name > span, td.name') || back).getBoundingClientRect(); x = b.left + 24; y = b.bottom; }
+  rmenu = { id, x, y, at: Date.now(), back }; drawRmenu();
+}
+function closeRmenu(refocus) { if (!rmenu) return; const back = rmenu.back; rmenu = null; drawRmenu(); if (refocus && back && back.isConnected) back.focus(); }
+function rmenuGo(b) {
+  if (b.getAttribute('aria-disabled')) return toast(b.title);
+  const go = b.dataset.ctx, id = rmenu.id, it = find(id); closeRmenu(go !== 'rename' && go !== 'move' && go !== 'cats');
+  if (go === 'needs') return toast(`The need window opens here for ${it.name}. Not built in the mock-up.`);
+  if (go === 'move') { openMove(id, dir === 'a' ? 'row' : 'detail'); return render(); }
+  if (go === 'rename') { renaming = { id, draft: it.name, err: '', select: true }; return render(); }
+  if (go === 'hide') {
+    /* The server's answer: a payment category is hidden only by closing its account. */
+    if (it.kind === 'system') return toast(`${it.name} is the payment category of ${id === 'cardpay' ? 'Credit card' : 'Home loan'}. Close the account to hide it.`);
+    it.hidden = true; if (state.sel === id) state.sel = null;
+    toast(`${it.name} hidden. Show it again in Categories.`); return render();
+  }
+  if (go === 'cats') openWin('categories', { at: id, back: `[data-sel="${id}"]` });
+}
+function rmenuKey(e) {
+  const items = [...$('#ctx').querySelectorAll('[role=menuitem]')], at = items.indexOf(document.activeElement), n = items.length;
+  if (e.key === 'ArrowDown' || e.key === 'ArrowUp') items[at < 0 ? 0 : (at + (e.key === 'ArrowDown' ? 1 : n - 1)) % n].focus();
+  else if (e.key === 'Home' || e.key === 'End') items[e.key === 'Home' ? 0 : n - 1].focus();
+  else if (e.key === 'Enter' || e.key === ' ') { if (at >= 0 && !e.repeat) rmenuGo(items[at]); }
+  else if (e.key === 'Escape' || e.key === 'Tab') closeRmenu(true);
+  else { const b = !e.ctrlKey && !e.metaKey && !e.altKey && items.find(x => x.getAttribute('aria-keyshortcuts') === (e.key.length === 1 ? e.key.toUpperCase() : e.key)); if (b) rmenuGo(b); else if (e.key === 'Shift') return; }
+  e.preventDefault();
+}
+/* Rename: the server's one rule for names (each used once, by one category or line item) answers here as in the window. */
+function commitRename() {
+  const r = renaming, it = find(r.id), v = r.draft.trim().replace(/\s+/g, ' ');
+  if (!v || v === it.name) { renaming = null; state.refocus = `[data-sel="${r.id}"]`; return; }
+  const why = window.categoryNameRefusal(v, r.id);
+  if (why) { r.err = why; return; }
+  it.name = v; renaming = null; state.refocus = `[data-sel="${r.id}"]`; toast(`Renamed to ${v}`);
+}
+document.addEventListener('contextmenu', e => {
+  if (e.target.closest('#ctx') || Date.now() - rmenuByKey < 800) return e.preventDefault();   /* the Menu key or Shift+F10 opened it already */
+  const r = e.target.closest('tr.row[data-sel], .tile[data-sel]');
+  if (!r || e.target.closest('input')) return;   /* anywhere else: the browser's own menu */
+  e.preventDefault();
+  openRmenu(r.dataset.sel, e.clientX, e.clientY);
+});
+document.addEventListener('mousedown', e => { if (rmenu && !e.target.closest('#ctx')) closeRmenu(false); }, true);
+document.addEventListener('scroll', () => { if (rmenu && Date.now() - rmenu.at > 300) closeRmenu(false); }, true);   /* the redraw that opened it puts the scroll back */
+addEventListener('resize', () => closeRmenu(false));
+addEventListener('blur', () => closeRmenu(false));
+/* Under the row's name, as the register opens it under the current row's date. */
+function openRmenuByKey(id) { rmenuByKey = Date.now(); openRmenu(id); }
 
 /* ---------- wiring ---------- */
 function render() {
   document.body.classList.toggle('plan', state.mode === 'plan');
   const pos = ['.inner > section', '.inner > .detail'].map(q => $(q) ? [$(q).scrollTop, $(q).scrollLeft] : [0, 0]);
+  render.busy = true;
   $('#app').innerHTML = navHtml('Budget') + `<main class="shell side top budget"><aside class="pane accounts">${accountsHtml()}</aside>${budgetBarHtml()}<div class="col">${headline()}${modebar()}${{ a: viewA, b: viewB, c: viewC }[dir]()}</div></main>`;
+  render.busy = false;
   ['.inner > section', '.inner > .detail'].forEach((q, i) => { if ($(q)) { $(q).scrollTop = pos[i][0]; $(q).scrollLeft = pos[i][1]; } });
   const inp = $('input.alloc'); if (inp) { inp.focus(); inp.select(); }
   if (state.move) { $('#app').insertAdjacentHTML('beforeend', moveBox()); placeMove(); }
   if (state.refocus) { const back = $(state.refocus); state.refocus = null; if (back) back.focus(); }
+  const rn = $('input.rowrename');
+  if (rn) { rn.focus(); if (renaming.select) { rn.select(); renaming.select = false; } else rn.setSelectionRange(rn.value.length, rn.value.length); }
 }
+/* The windows redraw this page after a change they make (a rename, a hide, a move). */
+window.pageRefresh = () => { const a = document.activeElement; render(); if (a && a.isConnected) a.focus({ preventScroll: true }); };
 document.addEventListener('click', e => {
-  if (e.target.matches('input.alloc')) return;
+  if (e.target.matches('input.alloc, input.rowrename')) return;
   /* The move box: a click inside it acts on it; a click anywhere else closes it, and that click still does its own thing. */
   if (e.target.closest('.move-box')) {
     const m = e.target.closest('[data-mchoose],[data-act]');
@@ -411,11 +521,10 @@ document.addEventListener('click', e => {
   const closed = !!state.move;
   if (closed) closeMove(true);
   const more = e.target.closest('.fundmore summary'); if (more) { state.fundOpen = !more.parentElement.open; return; }
-  const t = e.target.closest('[data-fundset],[data-edit],[data-scale],[data-mode],[data-dir],[data-gtwist],[data-twist],[data-act],[data-sel]'); if (!t) return closed ? render() : undefined;
+  const t = e.target.closest('[data-fundset],[data-edit],[data-mode],[data-dir],[data-gtwist],[data-twist],[data-act],[data-sel]'); if (!t) return closed ? render() : undefined;
   const d = t.dataset;
   if (d.fundset) { const [id, to] = d.fundset.split(':'); fundSet(id, Number(to)); }
   else if (d.edit) { state.editing = d.edit; state.sel = d.edit.split(':')[1]; }
-  else if (d.scale) state.scale = d.scale;
   else if (d.mode) state.mode = d.mode;
   else if (d.dir) { dir = d.dir; history.replaceState(null, '', '#' + dir); }
   else if (d.twist) state.open[d.twist] = !state.open[d.twist];
@@ -428,6 +537,16 @@ document.addEventListener('click', e => {
   save(); render();
 });
 document.addEventListener('keydown', e => {
+  if (rmenu) return rmenuKey(e);
+  if (e.target.matches('input.rowrename')) {
+    if (e.key === 'Enter') { e.preventDefault(); if (!e.repeat) { commitRename(); render(); } }
+    else if (e.key === 'Escape') { e.preventDefault(); const id = renaming.id; renaming = null; state.refocus = `[data-sel="${id}"]`; render(); }
+    return;
+  }
+  /* The Menu key or Shift+F10 on a row or tile opens its menu. */
+  if ((e.key === 'ContextMenu' || (e.key === 'F10' && e.shiftKey)) && e.target.matches('tr.row[data-sel], .tile[data-sel]')) {
+    e.preventDefault(); return openRmenuByKey(e.target.dataset.sel);
+  }
   /* A held Enter or Space never opens, advances or sends: on a figure or anywhere in the move box, a repeat is dropped
      (stopping its default also stops the click a button would make of it). */
   if (e.repeat && (e.key === 'Enter' || e.key === ' ') && (e.target.closest('.move-box') || e.target.closest('[data-move]'))
@@ -460,12 +579,23 @@ document.addEventListener('keydown', e => {
   else if (z === 'y' || (z === 'z' && e.shiftKey)) { e.preventDefault(); restore(redoStack, undoStack, 'Redo'); render(); }
 });
 document.addEventListener('input', e => {
+  if (e.target.matches('input.rowrename')) { renaming.draft = e.target.value; if (renaming.err) { renaming.err = ''; render(); } return; }
   if (!state.move) return;
   if (e.target.id === 'mv-a') { state.move.amount = e.target.value; state.move.typed = true; state.move.error = ''; }
   else if (e.target.id === 'mv-c') { state.move.q = e.target.value; state.move.active = 0; state.move.focus = 'q'; state.move.error = ''; render(); }
 });
-document.addEventListener('focusout', e => { if (e.target.matches('input.alloc') && state.editing) { commit(e.target); setTimeout(render, 0); } });
+document.addEventListener('focusout', e => {
+  if (e.target.matches('input.alloc') && state.editing) { commit(e.target); setTimeout(render, 0); }
+  /* Leaving Rename's box saves it; a redraw that removes the box is not leaving it. */
+  if (e.target.matches('input.rowrename') && renaming && !render.busy) { commitRename(); setTimeout(render, 0); }
+});
 render();
+{
+  const q = new URLSearchParams(location.search);
+  if (q.get('rename') === 'row') { renaming = { id: 'groceries', draft: 'Groceries', err: '', select: true }; render(); }
+  else if (q.get('rename') === 'refused') { renaming = { id: 'groceries', draft: 'Fuel', err: window.categoryNameRefusal('Fuel', 'groceries') }; render(); }
+  if (q.get('menu') === 'row') openRmenuByKey('groceries');
+}
 </script>
 </body>
 </html>

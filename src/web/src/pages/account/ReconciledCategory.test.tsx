@@ -1,0 +1,136 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { MemoryRouter } from 'react-router-dom';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import type { Api, BudgetApi } from '../../api/api';
+
+// A reconciled row's category may change without an unlock (owner, 2 December 2026; SPEC 4.4, ReconciledLock): in the
+// account register the edit row opens on a reconciled row with only Category to type in; anything else still asks.
+const server = vi.hoisted(() => ({ api: null as unknown as Api }));
+vi.mock('../../api', async (importOriginal) => {
+  const real = await importOriginal<typeof import('../../api')>();
+  const api = new Proxy({}, { get: (_t, key: string) => (server.api as unknown as Record<string, unknown>)[key] }) as Api;
+  return { ...real, useFixtures: false, api };
+});
+
+const { createFixtureApi, FIXTURE_BUDGET_ID } = await import('../../api/fixtures');
+const { App } = await import('../../App');
+const { ApiError } = await import('../../api');
+
+let updates: unknown[][] = [];
+function recording(api: Api): Api {
+  return new Proxy(api, {
+    get(target, key: string) {
+      const value = (target as unknown as Record<string, unknown>)[key];
+      if (key !== 'forBudget' || typeof value !== 'function') return value;
+      return (budgetId: string) => {
+        const scoped = (value as (id: string) => BudgetApi).call(target, budgetId);
+        return new Proxy(scoped, {
+          get(t, k: string) {
+            const fn = (t as unknown as Record<string, unknown>)[k];
+            if (k !== 'updateTransaction' || typeof fn !== 'function') return fn;
+            return (...args: unknown[]) => { updates.push(args); return (fn as (...a: unknown[]) => unknown).apply(t, args); };
+          },
+        });
+      };
+    },
+  });
+}
+
+function open() {
+  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(
+    <QueryClientProvider client={qc}>
+      <MemoryRouter initialEntries={[`/b/${FIXTURE_BUDGET_ID}/accounts/everyday`]}><App /></MemoryRouter>
+    </QueryClientProvider>,
+  );
+}
+
+beforeEach(() => { sessionStorage.clear(); updates = []; server.api = recording(createFixtureApi({ signedIn: true })); });
+afterEach(() => { cleanup(); localStorage.clear(); });
+
+const grocer = async () => (await screen.findByRole('checkbox', { name: /^Select Harvest Lane Grocer, −\$184\.20/ })).closest('tr') as HTMLTableRowElement;
+/** A double click: both clicks inside one `act`, so the second reads the first's current row before React draws again. */
+const clickTwice = (el: HTMLElement) => act(() => { fireEvent.click(el); fireEvent.click(el); });
+
+describe('a reconciled row in the account register', () => {
+  it('opens on its Category alone from the Category cell, and saves the category without an unlock', async () => {
+    open();
+    clickTwice((await grocer()).cells[3] as HTMLElement);
+    const box = await screen.findByRole('combobox', { name: /^Category, Harvest Lane Grocer/ });
+    expect(screen.queryByRole('button', { name: 'Unlock and edit' })).toBeNull();
+    expect(screen.queryByRole('combobox', { name: /^Payee, Harvest Lane Grocer/ })).toBeNull();
+    expect(screen.queryByRole('textbox', { name: /^Note, Harvest Lane Grocer/ })).toBeNull();
+    expect(screen.getByText(/only the category can change/)).toBeTruthy();
+    fireEvent.change(box, { target: { value: 'Living: Household' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(updates).toHaveLength(1));
+    expect(updates[0]?.[1]).toEqual({ categoryId: 'household' });
+    await waitFor(async () => expect((await grocer()).cells[3]?.textContent).toBe('Living: Household'));
+    expect((await grocer()).querySelector('.st.r')).toBeTruthy();
+  });
+
+  it('opens on its Category from the keyboard too', async () => {
+    open();
+    fireEvent.click((await grocer()).cells[1] as HTMLElement);
+    fireEvent.keyDown(window, { key: 'e' });
+    expect(await screen.findByRole('combobox', { name: /^Category, Harvest Lane Grocer/ })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Unlock and edit' })).toBeNull();
+  });
+
+  it('still asks to unlock it from any other cell', async () => {
+    open();
+    clickTwice((await grocer()).cells[2] as HTMLElement);
+    expect(await screen.findByRole('button', { name: 'Unlock and edit' })).toBeTruthy();
+    expect(screen.queryByRole('combobox', { name: /^Category, Harvest Lane Grocer/ })).toBeNull();
+  });
+
+  it('still asks to unlock a reconciled transfer with no category, and a starting balance', async () => {
+    open();
+    const transfer = (await screen.findByRole('checkbox', { name: /^Select Transfer to Bills account/ })).closest('tr') as HTMLTableRowElement;
+    clickTwice(transfer.cells[3] as HTMLElement);
+    expect(await screen.findByRole('button', { name: 'Unlock and edit' })).toBeTruthy();
+    expect(screen.queryByRole('combobox', { name: /^Category, / })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Keep it locked' }));
+    const start = (await screen.findByRole('checkbox', { name: /^Select Starting balance/ })).closest('tr') as HTMLTableRowElement;
+    clickTwice(start.cells[3] as HTMLElement);
+    expect(await screen.findByRole('button', { name: 'Unlock and edit' })).toBeTruthy();
+    expect(screen.queryByRole('combobox', { name: /^Category, / })).toBeNull();
+  });
+
+  it('saves a reconciled split’s line categories, its amounts and notes as they were', async () => {
+    const api = server.api.forBudget(FIXTURE_BUDGET_ID);
+    const split = (await api.getRegister('everyday', {})).transactions.find((t) => t.splits.length === 2);
+    await api.reconcileAccount('everyday', { bankBalanceCents: (await api.listAccounts()).find((a) => a.id === 'everyday')?.clearedBalanceCents ?? 0, addBalancingTransaction: false });
+    updates = [];
+    open();
+    const row = (await screen.findByRole('checkbox', { name: /^Select Harvest Lane Grocer, −\$257\.40/ })).closest('tr') as HTMLTableRowElement;
+    expect(row.querySelector('.st.r')).toBeTruthy();
+    clickTwice(row.cells[3] as HTMLElement);
+    const line2 = await screen.findByRole('combobox', { name: 'Category, line 2' });
+    expect(screen.queryByRole('textbox', { name: /^Amount out, line/ })).toBeNull();
+    fireEvent.change(line2, { target: { value: 'Living: Fuel' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(updates).toHaveLength(1));
+    expect(updates[0]?.[0]).toBe(split?.id);
+    expect(updates[0]?.[1]).toEqual({ splits: [
+      { categoryId: 'groceries', amountCents: -21840 }, { categoryId: 'fuel', amountCents: -3900 },
+    ] });
+  });
+
+  it('shows the server’s words in the locked row when it refuses', async () => {
+    const real = server.api;
+    server.api = new Proxy(real, { get: (t, k: string) => (k !== 'forBudget' ? (t as unknown as Record<string, unknown>)[k]
+      : (id: string) => new Proxy(real.forBudget(id), { get: (b, m: string) => (m === 'updateTransaction'
+        ? () => Promise.reject(new ApiError(409, 'This transaction is reconciled. Unlock it before changing it.'))
+        : (b as unknown as Record<string, unknown>)[m]) })) }) as typeof real;
+    open();
+    clickTwice((await grocer()).cells[3] as HTMLElement);
+    fireEvent.change(await screen.findByRole('combobox', { name: /^Category, Harvest Lane Grocer/ }), { target: { value: 'Living: Household' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    const alert = await screen.findByRole('alert');
+    expect(alert.textContent).toBe('This transaction is reconciled. Unlock it before changing it.');
+    expect(alert.closest('tr')?.classList.contains('problem')).toBe(true);
+    expect(within(alert.closest('tbody') as HTMLElement).getByRole('combobox', { name: /^Category, Harvest Lane Grocer/ })).toBeTruthy();
+  });
+});

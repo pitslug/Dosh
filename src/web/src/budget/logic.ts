@@ -1,7 +1,7 @@
 // Pure budget-page logic. Engine figures come from the API; this only adds up
 // and words what the page shows.
 import { formatMoney } from '../money';
-import type { BudgetCategory, BudgetGroup, BudgetPay, Cents, LoanFrequency, Priority, Schedule, ScheduledItem } from '../api/types';
+import type { BudgetBuffer, BudgetCategory, BudgetGroup, BudgetMonth, BudgetPay, Cents, NeedChoice, Priority, ScheduledItem } from '../api/types';
 
 /** Leaf categories (the ones money is allocated to) in display order. */
 export function leaves(groups: BudgetGroup[]): BudgetCategory[] {
@@ -132,13 +132,13 @@ export function scheduleText(item: ScheduledItem): string {
  * loan from family say, but is shown these first. Empty when the choice covers the repayment at Critical.
  */
 export function loanNeedWarnings(
-  choice: { kind: 'none' | 'weekly' | 'monthly' | 'bill'; amountCents: Cents; active: boolean; priority: Priority; scheduleChanged?: boolean },
+  choice: { kind: NeedChoice; amountCents: Cents; active: boolean; priority: Priority; scheduleChanged?: boolean },
   repaymentCents: Cents,
 ): string[] {
   const repayment = formatMoney(repaymentCents);
   const out: string[] = [];
   if (choice.kind === 'none') out.push(`Nothing will be set aside for this loan. Its repayment is ${repayment}.`);
-  else if (choice.kind !== 'bill') out.push(`A weekly or monthly amount replaces the loan's repayment of ${repayment}, so its due dates are no longer tracked.`);
+  else if (choice.kind !== 'byDate') out.push(`A weekly, fortnightly or monthly amount replaces the loan's repayment of ${repayment}, so its due dates are no longer tracked.`);
   else if (!choice.active) out.push(`An inactive need asks for nothing. The loan's repayment is ${repayment}.`);
   else if (choice.scheduleChanged) out.push(`This schedule is not the loan's own. Check it still covers the repayment of ${repayment}.`);
   else if (choice.amountCents < repaymentCents) out.push(`${formatMoney(choice.amountCents)} is less than the loan's repayment of ${repayment}.`);
@@ -147,33 +147,25 @@ export function loanNeedWarnings(
   return out;
 }
 
-/** True if the schedule is the plain one a loan repaid at this frequency has: every week, every 2 weeks, or one day each month. */
-export function isLoansOwnSchedule(s: Schedule, frequency: LoanFrequency): boolean {
-  if ((s.offsetDays ?? 0) !== 0 || (s.weekendRule ?? 'none') !== 'none') return false;
-  if (frequency === 'monthly') return s.pattern === 'monthlyOnDay' && (s.everyN ?? 1) === 1;
-  return s.pattern === 'everyNWeeks' && (s.everyN ?? 1) === (frequency === 'weekly' ? 1 : 2);
-}
-
 /** One quick funding choice: the label, the amount shown beside it, and the allocation it would set. */
 export interface FundingChoice { key: string; label: string; showCents: Cents; setTo: Cents; enabled: boolean }
 
 /**
- * The quick funding choices of a leaf category, from the server's figures (brief 5.4). `toNeeded` stands on its
- * own, with `shortfall` (Fund shortfall: the need met and Available not below zero) under it; `earlier` copies an earlier month's figure into this month; `takeBack` lowers this month's allocation.
+ * The quick funding choices of a leaf category, from the server's figures (brief 5.4). `shortfall` (Fund shortfall: the need met and Available not
+ * below zero) sits under the Now and Plan boxes, which fund the period on screen; `earlier` copies an earlier month's figure into this month;
+ * `takeBack` lowers this month's allocation.
  * A choice that would change nothing is not enabled.
  */
-export function fundingChoices(c: BudgetCategory): { toNeeded: FundingChoice | null; shortfall: FundingChoice | null; earlier: FundingChoice[]; takeBack: FundingChoice[] } {
+export function fundingChoices(c: BudgetCategory): { shortfall: FundingChoice | null; earlier: FundingChoice[]; takeBack: FundingChoice[] } {
   const f = c.funding;
   const { allocatedCents: allocated, availableCents: available } = c.figures;
   const choice = (key: string, label: string, showCents: Cents, setTo: Cents): FundingChoice => ({ key, label, showCents, setTo, enabled: setTo !== allocated });
-  if (!f) return { toNeeded: null, shortfall: null, earlier: [], takeBack: [] };
+  if (!f) return { shortfall: null, earlier: [], takeBack: [] };
   const copy = (key: string, label: string, cents: Cents | null) => (cents === null ? [] : [choice(key, label, cents, cents)]);
   // Never below zero: money carried in from earlier months stays unless the owner types a lower figure.
   const left = Math.min(Math.max(0, available), Math.max(0, allocated));
   return {
-    // With no need there is nothing to fund up to or trim back to.
-    toNeeded: c.need ? choice('needed', 'Fund to Needed', f.toNeededCents - allocated, f.toNeededCents) : null,
-    // The server's figure; shown only when it adds something, even when that matches what Fund to Needed adds.
+    // The server's figure; shown only when it adds something, even when that matches what the Now box adds.
     shortfall: f.toCoverShortfallCents > allocated ? choice('shortfall', 'Fund shortfall', f.toCoverShortfallCents - allocated, f.toCoverShortfallCents) : null,
     earlier: [
       ...copy('lastAllocated', 'Allocated last month', f.lastMonthAllocatedCents),
@@ -182,9 +174,17 @@ export function fundingChoices(c: BudgetCategory): { toNeeded: FundingChoice | n
       ...copy('averageSpent', 'Average spent', f.averageSpentCents),
     ],
     takeBack: [
+      // With no need there is nothing to trim back to.
       ...(c.need ? [choice('trim', 'Trim back to Needed', f.overfundedCents, allocated - f.overfundedCents)] : []),
       choice('left', 'Take back what is left', left, allocated - left),
       choice('clear', "Clear this month's allocation", allocated, 0),
     ],
   };
 }
+
+/** The monthly buffer as the read sends it when it is in effect for this category (SPEC 4.9), or null. */
+export function bufferInEffect(data: BudgetMonth, c: BudgetCategory): BudgetBuffer | null {
+  const b = data.buffer;
+  return b && b.inEffect && b.categoryId === c.id ? b : null;
+}
+

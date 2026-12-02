@@ -205,7 +205,8 @@ export type CategoryKind = 'normal' | 'cardPayment' | 'loanPayment';
 
 /** What is funded first when money is short (SPEC 4.6). `important` is the default. */
 export type Priority = 'critical' | 'important' | 'flexible';
-export type NeedKind = 'weekly' | 'monthly' | 'bill';
+/** `buffer` is a word of the budget read only (SPEC 4.9): the monthly buffer's synthesised need, never stored. */
+export type NeedKind = 'weekly' | 'fortnightly' | 'monthly' | 'bill' | 'buffer';
 
 /**
  * How a need treats money left over (SPEC 2.2): `topUp` (the default) counts it towards the amount; `setAside` adds
@@ -229,6 +230,8 @@ export interface CategoryItem {
   isHidden: boolean;
   priority: Priority;
   need: Need;
+  /** The stored nomination as the budget's monthly buffer (SPEC 4.9); whether it is in effect is the budget read's `buffer`. */
+  isMonthlyBuffer: boolean;
 }
 export interface Category extends CategoryItem { items: CategoryItem[] }
 export interface CategoryGroup { id: Id; name: string; sortOrder: number; categories: Category[] }
@@ -239,10 +242,58 @@ export interface CategoryGroupSummary { id: Id; name: string; sortOrder: number 
 export interface CategorySummary extends CategoryItem { groupId: Id; parentId: Id | null }
 
 export interface CategoryGroupRequest { name?: string; sortOrder?: number }
-export interface CreateCategoryRequest { groupId: Id; parentId?: Id; name: string; sortOrder?: number }
+/** `holdExistingAs`: "Name what is there" (SPEC 4.9), the name for the parent's history; sent only after a `category_has_history` refusal. */
+export interface CreateCategoryRequest { groupId: Id; parentId?: Id; name: string; sortOrder?: number; holdExistingAs?: string }
 /** PATCH /categories/{id}: any of these; `parentId: null` moves a line item back to the top level. */
-export interface UpdateCategoryRequest { groupId?: Id; parentId?: Id | null; name?: string; sortOrder?: number; isHidden?: boolean; priority?: Priority }
-export type NeedRequest = { kind: 'weekly' | 'monthly'; amountCents: Cents; mode: NeedMode } | null;
+export interface UpdateCategoryRequest { groupId?: Id; parentId?: Id | null; name?: string; sortOrder?: number; isHidden?: boolean; priority?: Priority; isMonthlyBuffer?: boolean; holdExistingAs?: string }
+
+// A category's need: one read, one write (SPEC 4.9, "A category's need"). The read and the write take the same shape.
+/** `byDate` is a need by a date (`bill` in the budget read). */
+export type NeedChoice = 'none' | 'weekly' | 'fortnightly' | 'monthly' | 'byDate';
+/** `months`: monthly on a day, every 1 to 120 months. `keep`: whatever is stored, kept exactly. */
+export type NeedRepeat = 'months' | 'keep';
+/** Read only. `words` describes a stored repeat the window no longer offers (`offered: false`). */
+export interface NeedStoredRepeat { offered: boolean; words: string | null; weekendRule: 'previousWeekday' | 'nextWeekday' | null; daysAfter: number }
+export interface NeedByDate {
+  scheduledItemId: Id; nextDue: IsoDate; repeat: NeedRepeat; everyMonths: number | null; dayOfMonth: number | null; isActive: boolean; stored: NeedStoredRepeat;
+  /** Read only: the stored schedule has no date left (`nextDue` is then its start date). */
+  ended: boolean;
+  /**
+   * Read only: the schedule's own date of the occurrence `nextDue` is, before a weekend rule or offset moved it (the date a
+   * changed repeat starts from). The same as `nextDue` when nothing moves it, and when `ended`.
+   */
+  baseDue: IsoDate;
+}
+/**
+ * Read only. The loan's terms (null when it is not a repayment or has no terms yet), and which of the two things that make
+ * a need by a date follow them still hold: its amount, its schedule (`followsLoan` is both).
+ */
+export interface NeedLoan {
+  isRepayment: boolean; followsLoan: boolean; repaymentCents: Cents | null; frequency: LoanFrequency | null; amountFollows: boolean; scheduleFollows: boolean;
+}
+/**
+ * GET and PUT /categories/{id}/need. `loan` and the `mayHold` fields are read only. `mayHold: false` says the category may
+ * hold no need but `none`: `mayHoldCode` is the code a write of another kind gets, `mayHoldDetail` its words.
+ */
+export interface CategoryNeed {
+  kind: NeedChoice; amountCents: Cents; mode: NeedMode; priority: Priority; byDate: NeedByDate | null; loan: NeedLoan;
+  mayHold: boolean; mayHoldCode: 'buffer_takes_no_need' | 'need_on_card_payment' | 'need_on_parent' | null; mayHoldDetail: string | null;
+}
+/**
+ * The need by a date in a write: `keep` echoes `scheduledItemId`. `dayOfMonth` left out means the stored day for an echo,
+ * and the day of `nextDue` only for a rebuild (SPEC 4.9).
+ */
+export interface NeedByDateWrite {
+  scheduledItemId?: Id | null; nextDue?: IsoDate | null; repeat: NeedRepeat; everyMonths?: number | null; dayOfMonth?: number | null; isActive?: boolean;
+}
+export interface NeedWrite { kind: NeedChoice; amountCents?: Cents; mode?: NeedMode; priority?: Priority; byDate?: NeedByDateWrite | null }
+/** The PUT's body; null is `none`. */
+export type NeedRequest = NeedWrite | null;
+/** POST /categories/{id}/need/preview: what the write would store, worked out by the server. */
+export interface NeedPreview {
+  nextDates: IsoDate[]; schedule: { everyMonths: number; dayOfMonth: number } | null; rebuilds: boolean; dropsWeekendRule: boolean; dropsDaysAfter: boolean;
+}
+
 
 /** GET /categories/{id}/transactions: recent rows and split lines in a category, newest first. */
 export interface CategoryTransaction { id: Id; budgetId: Id; date: IsoDate; payeeName: string | null; amountCents: Cents; accountId: Id }
@@ -297,7 +348,8 @@ export interface SplitLine { id: Id; categoryId: Id | null; categoryName: string
 
 export interface TransferCategory { categoryId: Id | null; categoryName: string | null; isIncome: boolean; fixed: boolean }
 
-export interface Transaction {
+/** A register row as both registers show it (SPEC 4.4): everything but the running total, which belongs to one account. */
+export interface TransactionBase {
   id: Id;
   budgetId: Id;
   accountId: Id;
@@ -325,9 +377,28 @@ export interface Transaction {
    */
   transferCategory: TransferCategory | null;
   splits: SplitLine[];
-  runningBalanceCents: Cents;
   /** On the answer to POST and PATCH: the undo step that write recorded, or null (SPEC 4.14). Always null in lists. */
   undoStepId: Id | null;
+}
+
+/** A row of an account's register: with its running total. */
+export interface Transaction extends TransactionBase { runningBalanceCents: Cents }
+
+/** A row of All accounts (SPEC 4.4): the register's row without a running total, with its account's name. */
+export interface AllAccountsRow extends TransactionBase { accountName: string }
+
+/**
+ * GET /transactions (SPEC 4.4, All accounts). `category` is a category id, `none` (rows needing a category) or `income`
+ * (Unallocated rows); `transfers: 'hide'` leaves every transfer leg out of the list and the totals.
+ */
+export interface AllAccountsQuery {
+  category?: string; payeeId?: Id; accountId?: Id; from?: IsoDate; to?: IsoDate; search?: string; attention?: boolean;
+  transfers?: 'hide' | 'show'; offset?: number; limit?: number;
+}
+/** One page; the totals cover every row the filters match, the two banner counts every open account whatever the filters. */
+export interface AllAccountsList {
+  transactions: AllAccountsRow[]; totalCount: number; outCents: Cents; inCents: Cents; toApproveCount: number; toCategoriseCount: number;
+  nextOffset: number | null;
 }
 
 /** An account's register: real transactions only (SPEC 4.15). */
@@ -371,9 +442,28 @@ export interface EditTransactionRequest {
 export type UpdateTransactionRequest = EditTransactionRequest | { state: 'uncleared' | 'cleared' } | { unlock: true };
 
 export type BulkAction = 'clear' | 'unclear' | 'setCategory' | 'delete';
-export interface BulkRequest { ids: Id[]; action: BulkAction; categoryId?: Id }
-/** `undoStepId` is null when `changed` is 0. */
-export interface BulkResult { changed: number; skippedReconciled: number; skippedNoCategory: number; undoStepId: Id | null }
+/**
+ * The All accounts read's filters in a bulk body (SPEC 4.4): the same fields and words as its query, all text
+ * (`attention: 'true'`), no paging. The server reads them with the read's own code.
+ */
+export interface BulkFilter {
+  category?: string; payeeId?: Id; accountId?: Id; from?: IsoDate; to?: IsoDate; search?: string; attention?: 'true' | 'false'; transfers?: 'hide' | 'show';
+}
+/**
+ * The rows by `ids`, or, for setCategory only, every row the filter matches when the write is made, refused (409
+ * `bulk_count_changed`) unless there are still `expectedCount` of them: the count the person was shown.
+ */
+export type BulkRequest =
+  | { ids: Id[]; action: BulkAction; categoryId?: Id }
+  | { filter: BulkFilter; expectedCount: number; action: 'setCategory'; categoryId: Id };
+/**
+ * `undoStepId` is null when `changed` is 0. setCategory counts what it leaves alone: `unchanged` (already in that
+ * category), transfers, splits and starting balances.
+ */
+export interface BulkResult {
+  changed: number; skippedReconciled: number; skippedNoCategory: number; undoStepId: Id | null;
+  unchanged: number; skippedTransfers: number; skippedSplits: number; skippedStartingBalances: number;
+}
 /** DELETE /transactions/{id} (SPEC 4.14). */
 export interface DeleteResult { undoStepId: Id | null }
 
@@ -468,7 +558,19 @@ export interface Funding {
   averageMonths: number;
   /** Fund shortfall: the allocation that adds the larger of what the need still asks and the overspend. Equals the allocation when there is neither. */
   toCoverShortfallCents: Cents;
+  /**
+   * What "Fund this week / fortnight / month" would add at the read's scale (SPEC 2.3, "Funding a period"), and the
+   * months it adds to (at most two, the viewed month first; empty when it adds nothing). Applied only with fund-period.
+   */
+  periodAddCents: Cents;
+  periodParts: PeriodPart[];
+  /** The same for Fund to Plan (`to: plan`). */
+  planAddCents: Cents;
+  planParts: PeriodPart[];
 }
+
+/** What funding a period adds to one month. */
+export interface PeriodPart { month: IsoMonth; addCents: Cents }
 
 export interface BudgetCategory {
   id: Id;
@@ -525,7 +627,38 @@ export interface BudgetMonth {
   groups: BudgetGroup[];
   /** On the answer to PUT /budget/{month}/categories/{id} and POST /budget/{month}/moves: the undo step it recorded, null when the amount did not change. Always null on GET. */
   undoStepId: Id | null;
+  /** The monthly buffer for the viewed month (SPEC 4.9), or null when no category is nominated. */
+  buffer: BudgetBuffer | null;
 }
+
+// ---------- 4.9 The monthly buffer ----------
+
+/** Why the nominated category is not in effect as the buffer (SPEC 4.9), checked in this order. */
+export type BufferNotInEffect = 'hidden' | 'hasItems' | 'notNormal' | 'hasNeed' | 'several';
+
+/**
+ * The monthly buffer in the budget read (SPEC 2.2, 4.9). `monthCents` is signed: positive in a short month (what it puts
+ * in), negative in a long one (what it draws). Release is the ordinary PUT of `releaseSetToCents`. When it is not in
+ * effect every figure is null and both lists are empty. All the server's figures; the client works nothing out.
+ */
+export interface BudgetBuffer {
+  categoryId: Id;
+  inEffect: boolean;
+  notInEffect: BufferNotInEffect | null;
+  monthCents: Cents | null;
+  parts: { categoryId: Id; planCents: Cents; baseCents: Cents; differenceCents: Cents }[];
+  releaseCents: Cents | null;
+  releaseSetToCents: Cents | null;
+  holdsCents: Cents | null;
+  outlook: { month: IsoMonth; changeCents: Cents; holdsAfterCents: Cents; isLong: boolean }[];
+  lowestCents: Cents | null;
+  lowestMonth: IsoMonth | null;
+}
+
+/** POST /budget/{month}/fund-period (SPEC 4.6): fund the period on screen to Needed (the default) or to Plan. */
+export interface FundPeriodRequest { categoryId: Id; scale: Scale; to: 'needed' | 'plan' }
+/** `undoStepId` is null and `parts` empty when there was nothing to add. */
+export interface FundPeriodResult { allocatedCents: Cents; parts: PeriodPart[]; month: BudgetMonth; undoStepId: Id | null }
 
 /** POST /budget/{month}/moves (SPEC 4.6): a null side is Unallocated. */
 export interface MoveRequest { fromCategoryId: Id | null; toCategoryId: Id | null; amountCents: Cents }

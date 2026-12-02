@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import type { Mode, Scale } from '../../api/types';
+import type { Mode } from '../../api/types';
 import type { LayoutId } from '../../budget/layouts';
 import { LAYOUT_LABEL } from '../../labels';
 import { budgetViewKey } from '../../budgets/paths';
@@ -8,16 +8,14 @@ import { budgetViewKey } from '../../budgets/paths';
 export const LAYOUTS = (Object.keys(LAYOUT_LABEL) as LayoutId[]).map((id) => [id, LAYOUT_LABEL[id]] as const);
 export type { LayoutId };
 
-export interface BudgetView { scale: Scale; mode: Mode; layout: LayoutId }
-
-const SCALES: readonly Scale[] = ['week', 'fortnight', 'month', 'year'];
+/** The budget table is the month only (owner, 3 December 2026): the view has no scale, and a stored one is ignored. */
+export interface BudgetView { mode: Mode; layout: LayoutId }
 
 function load(key: string): BudgetView {
-  const fallback: BudgetView = { scale: 'month', mode: 'now', layout: 'list' };
+  const fallback: BudgetView = { mode: 'now', layout: 'list' };
   try {
     const v = JSON.parse(localStorage.getItem(key) ?? '{}') as Partial<BudgetView>;
     return {
-      scale: v.scale && SCALES.includes(v.scale) ? v.scale : fallback.scale,
       mode: v.mode === 'plan' ? 'plan' : 'now',
       layout: LAYOUTS.some(([id]) => id === v.layout) ? (v.layout as LayoutId) : fallback.layout,
     };
@@ -26,7 +24,7 @@ function load(key: string): BudgetView {
   }
 }
 
-/** Scale, mode and layout, remembered in this browser for each budget (SPEC 4.10). */
+/** Mode and layout, remembered in this browser for each budget (SPEC 4.10). */
 export function useBudgetView(budgetId: string): [BudgetView, (patch: Partial<BudgetView>) => void] {
   const key = budgetViewKey(budgetId);
   const [state, setState] = useState(() => ({ key, view: load(key) }));

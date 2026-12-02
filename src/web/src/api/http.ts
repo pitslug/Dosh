@@ -122,7 +122,9 @@ export function createHttpApi(options: HttpOptions = {}): Api {
       createCategory: (body) => post('/categories', body),
       updateCategory: (id, body) => patch(`/categories/${enc(id)}`, body),
       deleteCategory: (id) => del(`/categories/${enc(id)}`),
+      getNeed: (id) => get(`/categories/${enc(id)}/need`),
       setNeed: (id, body) => put(`/categories/${enc(id)}/need`, body),
+      previewNeed: (id, body) => post(`/categories/${enc(id)}/need/preview`, body),
       categoryTransactions: (id, limit) => get(`/categories/${enc(id)}/transactions` + qs({ limit })),
       listScheduledItems: () => get('/scheduled-items'),
       createScheduledItem: (body) => post('/scheduled-items', body),
@@ -132,6 +134,10 @@ export function createHttpApi(options: HttpOptions = {}): Api {
 
       getRegister: (accountId, q) =>
         get(`/accounts/${enc(accountId)}/transactions` + qs({ from: q.from, to: q.to, includeReconciled: q.includeReconciled })),
+      listAllTransactions: (q) => get('/transactions' + qs({
+        category: q.category, payeeId: q.payeeId, accountId: q.accountId, from: q.from, to: q.to, search: q.search, attention: q.attention,
+        transfers: q.transfers, offset: q.offset, limit: q.limit,
+      })),
       createTransaction: (body) => post('/transactions', body),
       updateTransaction: (id, body) => patch(`/transactions/${enc(id)}`, body),
       deleteTransaction: (id) => r('DELETE', `/transactions/${enc(id)}`),
@@ -153,6 +159,7 @@ export function createHttpApi(options: HttpOptions = {}): Api {
       moveMoney: (month, body, scale, mode) => post(`/budget/${enc(month)}/moves` + qs({ scale, mode }), body),
       fundUnderfunded: (month, categoryIds, scale, mode) =>
         post(`/budget/${enc(month)}/fund-underfunded` + qs({ scale, mode }), categoryIds ? { categoryIds } : {}),
+      fundPeriod: (month, body, mode) => post(`/budget/${enc(month)}/fund-period` + qs({ mode }), body),
       getRunway: (month, scale) => get(`/budget/${enc(month)}/runway` + qs({ scale })),
 
       getSettings: () => get('/settings'),

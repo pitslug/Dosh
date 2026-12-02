@@ -4,10 +4,10 @@ namespace Budgeting.Engine.Needs;
 
 /// <summary>One leaf category's input to <see cref="FundedAhead.Calculate"/>.</summary>
 /// <param name="Covering">
-/// The category's covering money (SPEC 2.2): its positive Available in the current month for a weekly or monthly
-/// need, <see cref="BillNeed.CoveringMoney"/> for a need by a date. Only a positive amount counts.
+/// The category's covering money (SPEC 2.2): its positive Available in the current month for a weekly, fortnightly or
+/// monthly need, <see cref="BillNeed.CoveringMoney"/> for a need by a date. Only a positive amount counts.
 /// </param>
-/// <param name="Need">The category's need, or null if it has none.</param>
+/// <param name="Need">The category's need, or null if it has none. A <see cref="BufferNeed"/> is treated as none.</param>
 public sealed record FundedAheadCategory(Money Covering, Need? Need);
 
 /// <summary>A run of whole weeks covered, counted from the Monday of today's week.</summary>
@@ -61,7 +61,8 @@ public static class FundedAhead
         for (int i = 0; i < categories.Count; i++)
         {
             var category = categories[i] ?? throw new ArgumentException("A category entry is null.", nameof(categories));
-            if (category.Need is not { } need) continue;
+            // The monthly buffer falls due on nothing; its money is not pooled and it has no run, as before it was nominated.
+            if (category.Need is not { } need || need is BufferNeed) continue;
             var weekly = new Money[MaxWeeks];
             for (int k = 0; k < MaxWeeks; k++)
             {

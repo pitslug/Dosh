@@ -1,7 +1,7 @@
 // Undo and redo on the client (SPEC 4.14): the server keeps the journal; the client keeps only the ids of the steps it
 // may ask about, in memory, with the words to show for each. These are the pure parts: the stacks, the keys and the
 // button titles. The stacks live in `UndoProvider`.
-import type { Id, Transaction } from '../api/types';
+import type { Id, TransactionBase } from '../api/types';
 import { UNDO_TEXT } from '../labels';
 import { formatMoney } from '../money';
 
@@ -9,7 +9,7 @@ import { formatMoney } from '../money';
  * A transaction as a step names it, from what is on screen: "Woolworths, $45.20", or "a transfer to Savings, $200.00".
  * The amount is shown as the register shows it, in its Out or In column, without a sign.
  */
-export function aboutTransaction(t: Pick<Transaction, 'payeeName' | 'amountCents' | 'transferAccountId'>, accountName: (id: Id) => string | undefined): string {
+export function aboutTransaction(t: Pick<TransactionBase, 'payeeName' | 'amountCents' | 'transferAccountId'>, accountName: (id: Id) => string | undefined): string {
   const money = formatMoney(Math.abs(t.amountCents));
   if (t.transferAccountId) return UNDO_TEXT.about(UNDO_TEXT.aTransfer(t.amountCents < 0, accountName(t.transferAccountId) ?? UNDO_TEXT.anotherAccount), money);
   return UNDO_TEXT.about(t.payeeName || UNDO_TEXT.aTransaction, money);
@@ -29,12 +29,17 @@ export interface UndoPair { undo: readonly UndoStep[]; redo: readonly UndoStep[]
 export const NO_STEPS: UndoPair = { undo: [], redo: [] };
 
 /**
- * One page's undo history: the account page has one per budget and account, the budget page one per budget. `budgetId`
+ * One page's undo history: the account page has one per budget and account, All accounts and the budget page one per budget. `budgetId`
  * is the budget the steps belong to, so a budget's history can be dropped as a whole.
  */
 export interface UndoPage { key: string; budgetId: Id }
 export const registerUndoPage = (budgetId: Id, accountId: Id): UndoPage => ({ key: `register:${budgetId}:${accountId}`, budgetId });
 export const budgetUndoPage = (budgetId: Id): UndoPage => ({ key: `budget:${budgetId}`, budgetId });
+/**
+ * All accounts keeps its own history (owner, 2 December 2026): its writes reach rows of many accounts at once, so a step
+ * made there would read as nothing in particular on one account's buttons, and an account page's step names one account.
+ */
+export const allAccountsUndoPage = (budgetId: Id): UndoPage => ({ key: `register-all:${budgetId}`, budgetId });
 
 const newest = (list: readonly UndoStep[]) => list.slice(-UNDO_KEEP);
 
