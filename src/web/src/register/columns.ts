@@ -7,20 +7,23 @@ export type ColumnId = 'date' | 'account' | 'payee' | 'category' | 'out' | 'in' 
 export type RegisterLayout = 'account' | 'all';
 
 /**
- * The columns with a handle, by their place in the header (`nth`). Note (the fifth) has none: it takes whatever the
- * others leave. `floor` is the narrowest a column may be, so the edit row always fits (the Date box shows dd/mm/yyyy in
+ * The columns with a handle, in header order, and the registers that draw each (`in`). Note has none: it takes whatever
+ * the others leave. `floor` is the narrowest a column may be, so the edit row always fits (the Date box shows dd/mm/yyyy in
  * 96 px, as the mock-up has it); `fallback` is its usual width, used before it has been measured on screen.
  */
-export const RESIZABLE: readonly { id: ColumnId; nth: number; label: string; floor: number; fallback: number; usual?: number }[] = [
-  { id: 'date', nth: 2, label: 'Date', floor: 96, fallback: 100, usual: 100 },
-  // All accounts only (its third column); the account register has no Account column.
-  { id: 'account', nth: 3, label: 'Account', floor: 80, fallback: 116, usual: 116 },
-  { id: 'payee', nth: 3, label: 'Payee', floor: 80, fallback: 240 },
-  { id: 'category', nth: 4, label: 'Category', floor: 80, fallback: 170 },
-  { id: 'out', nth: 6, label: 'Out', floor: 80, fallback: 112, usual: 112 },
-  { id: 'in', nth: 7, label: 'In', floor: 80, fallback: 112, usual: 112 },
-  { id: 'run', nth: 8, label: 'Running total', floor: 80, fallback: 120, usual: 120 },
+const BOTH: readonly RegisterLayout[] = ['account', 'all'];
+export const RESIZABLE: readonly { id: ColumnId; in: readonly RegisterLayout[]; label: string; floor: number; fallback: number; usual?: number }[] = [
+  { id: 'date', in: BOTH, label: 'Date', floor: 96, fallback: 100, usual: 100 },
+  { id: 'account', in: ['all'], label: 'Account', floor: 80, fallback: 116, usual: 116 },
+  { id: 'payee', in: BOTH, label: 'Payee', floor: 80, fallback: 240 },
+  { id: 'category', in: BOTH, label: 'Category', floor: 80, fallback: 170 },
+  { id: 'out', in: BOTH, label: 'Out', floor: 80, fallback: 112, usual: 112 },
+  { id: 'in', in: BOTH, label: 'In', floor: 80, fallback: 112, usual: 112 },
+  { id: 'run', in: ['account'], label: 'Running total', floor: 80, fallback: 120, usual: 120 },
 ];
+
+/** The columns a register draws, so its Reset columns and its "changed" state count only those. */
+export const columnsIn = (layout: RegisterLayout): ColumnId[] => RESIZABLE.filter((c) => c.in.includes(layout)).map((c) => c.id);
 
 /** Note's floor: it has no handle and takes what is left, but the table grows (and scrolls) before Note goes below this. */
 export const NOTE_FLOOR = 80;

@@ -106,6 +106,7 @@ function Register({ account, accounts }: { account: Account; accounts: Account[]
   // The rows, ticks, menu, Delete, edit and add rows, undo and keys both registers share; R opens Reconcile here.
   const list = useRegisterList({
     rows, actions, undoPage: registerUndoPage(budgetId, account.id), scrollRef, searchRef,
+    // R as it always was: with Shift too, and while a row is open with the focus outside its boxes.
     pageKey: (e) => { if (e.key.toLowerCase() !== 'r') return false; setRec((r) => r ?? 'ask'); return true; },
     onEscape: () => setSearch(''), onUndone: () => setRec(null),
   });

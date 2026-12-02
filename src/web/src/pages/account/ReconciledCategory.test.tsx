@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import type { Api, BudgetApi } from '../../api/api';
@@ -15,6 +15,7 @@ vi.mock('../../api', async (importOriginal) => {
 
 const { createFixtureApi, FIXTURE_BUDGET_ID } = await import('../../api/fixtures');
 const { App } = await import('../../App');
+const { ApiError } = await import('../../api');
 
 let updates: unknown[][] = [];
 function recording(api: Api): Api {
@@ -49,7 +50,8 @@ beforeEach(() => { sessionStorage.clear(); updates = []; server.api = recording(
 afterEach(() => { cleanup(); localStorage.clear(); });
 
 const grocer = async () => (await screen.findByRole('checkbox', { name: /^Select Harvest Lane Grocer, −\$184\.20/ })).closest('tr') as HTMLTableRowElement;
-const clickTwice = (el: HTMLElement) => { fireEvent.click(el); fireEvent.click(el); };
+/** A double click: both clicks inside one `act`, so the second reads the first's current row before React draws again. */
+const clickTwice = (el: HTMLElement) => act(() => { fireEvent.click(el); fireEvent.click(el); });
 
 describe('a reconciled row in the account register', () => {
   it('opens on its Category alone from the Category cell, and saves the category without an unlock', async () => {
@@ -88,5 +90,47 @@ describe('a reconciled row in the account register', () => {
     const transfer = (await screen.findByRole('checkbox', { name: /^Select Transfer to Bills account/ })).closest('tr') as HTMLTableRowElement;
     clickTwice(transfer.cells[3] as HTMLElement);
     expect(await screen.findByRole('button', { name: 'Unlock and edit' })).toBeTruthy();
+    expect(screen.queryByRole('combobox', { name: /^Category, / })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Keep it locked' }));
+    const start = (await screen.findByRole('checkbox', { name: /^Select Starting balance/ })).closest('tr') as HTMLTableRowElement;
+    clickTwice(start.cells[3] as HTMLElement);
+    expect(await screen.findByRole('button', { name: 'Unlock and edit' })).toBeTruthy();
+    expect(screen.queryByRole('combobox', { name: /^Category, / })).toBeNull();
+  });
+
+  it('saves a reconciled split’s line categories, its amounts and notes as they were', async () => {
+    const api = server.api.forBudget(FIXTURE_BUDGET_ID);
+    const split = (await api.getRegister('everyday', {})).transactions.find((t) => t.splits.length === 2);
+    await api.reconcileAccount('everyday', { bankBalanceCents: (await api.listAccounts()).find((a) => a.id === 'everyday')?.clearedBalanceCents ?? 0, addBalancingTransaction: false });
+    updates = [];
+    open();
+    const row = (await screen.findByRole('checkbox', { name: /^Select Harvest Lane Grocer, −\$257\.40/ })).closest('tr') as HTMLTableRowElement;
+    expect(row.querySelector('.st.r')).toBeTruthy();
+    clickTwice(row.cells[3] as HTMLElement);
+    const line2 = await screen.findByRole('combobox', { name: 'Category, line 2' });
+    expect(screen.queryByRole('textbox', { name: /^Amount out, line/ })).toBeNull();
+    fireEvent.change(line2, { target: { value: 'Living: Fuel' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(updates).toHaveLength(1));
+    expect(updates[0]?.[0]).toBe(split?.id);
+    expect(updates[0]?.[1]).toEqual({ splits: [
+      { categoryId: 'groceries', amountCents: -21840 }, { categoryId: 'fuel', amountCents: -3900 },
+    ] });
+  });
+
+  it('shows the server’s words in the locked row when it refuses', async () => {
+    const real = server.api;
+    server.api = new Proxy(real, { get: (t, k: string) => (k !== 'forBudget' ? (t as unknown as Record<string, unknown>)[k]
+      : (id: string) => new Proxy(real.forBudget(id), { get: (b, m: string) => (m === 'updateTransaction'
+        ? () => Promise.reject(new ApiError(409, 'This transaction is reconciled. Unlock it before changing it.'))
+        : (b as unknown as Record<string, unknown>)[m]) })) }) as typeof real;
+    open();
+    clickTwice((await grocer()).cells[3] as HTMLElement);
+    fireEvent.change(await screen.findByRole('combobox', { name: /^Category, Harvest Lane Grocer/ }), { target: { value: 'Living: Household' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    const alert = await screen.findByRole('alert');
+    expect(alert.textContent).toBe('This transaction is reconciled. Unlock it before changing it.');
+    expect(alert.closest('tr')?.classList.contains('problem')).toBe(true);
+    expect(within(alert.closest('tbody') as HTMLElement).getByRole('combobox', { name: /^Category, Harvest Lane Grocer/ })).toBeTruthy();
   });
 });

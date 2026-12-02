@@ -16,6 +16,7 @@ vi.mock('../../api', async (importOriginal) => {
 
 const { createFixtureApi, FIXTURE_BUDGET_ID } = await import('../../api/fixtures');
 const { App } = await import('../../App');
+const { SEARCH_PAUSE_MS } = await import('./AllAccountsPage');
 
 interface Call { method: string; args: unknown[] }
 let calls: Call[] = [];
@@ -99,7 +100,6 @@ describe('All accounts', () => {
     expect(document.querySelector('.reg table')?.classList.contains('allacc')).toBe(true);
     expect(head).not.toContain('Running total');
     const accounts = new Set(rowsShown().map((r) => r.cells[2]?.textContent));
-    expect(accounts).toEqual(expect.objectContaining({}));
     expect([...accounts]).toEqual(expect.arrayContaining(['Everyday', 'Credit card']));
     expect(lastList()).toEqual({ offset: 0 });
   });
@@ -178,6 +178,84 @@ describe('All accounts', () => {
     expect(location).toBe(`/b/${FIXTURE_BUDGET_ID}/accounts/all?attention=true`);
   });
 
+  it('never asks for the next page while a write’s refresh is running, and asks once it ends', async () => {
+    let held: Promise<void> | null = null, release = () => {};
+    answer = async (q, real) => { if (held && q.offset === 0) { const h = held; held = null; await h; } return real({ ...q, limit: 4 }); };
+    open();
+    await waitFor(() => expect(rowsShown()).toHaveLength(4));
+    const scroll = document.querySelector('.reg .scroll') as HTMLElement;
+    Object.defineProperty(scroll, 'scrollHeight', { configurable: true, value: 1000 });
+    Object.defineProperty(scroll, 'clientHeight', { configurable: true, value: 400 });
+    scroll.scrollTop = 500;
+    fireEvent.scroll(scroll);
+    await waitFor(() => expect(rowsShown()).toHaveLength(8));
+    // The scroll stays near the end; the next page loads only once the list is no longer being read.
+    held = new Promise<void>((r) => { release = r; });
+    const before = lists().length;
+    fireEvent.click(screen.getByRole('checkbox', { name: /^Select Southern Mobile/ }));
+    choose(screen.getByRole('combobox', { name: 'Change the category of the selected transactions' }), 'Living: Groceries');
+    await waitFor(() => expect(lists().slice(before).some((q) => q.offset === 0)).toBe(true));
+    fireEvent.scroll(scroll);
+    await new Promise((r) => setTimeout(r, 100));
+    expect(lists().slice(before).some((q) => q.offset === 8)).toBe(false);
+    await act(async () => { release(); });
+    await waitFor(() => expect(rowOf(/^Select Southern Mobile/).cells[4]?.textContent).toBe('Living: Groceries'));
+    await waitFor(() => expect(lists().some((q) => q.offset === 8)).toBe(true));
+    await waitFor(() => expect(rowsShown()).toHaveLength(12));
+    expect(rowOf(/^Select Southern Mobile/).cells[4]?.textContent).toBe('Living: Groceries');
+  });
+
+  it('keeps every key typed in the search, even one typed while its own last search is still reaching the address', async () => {
+    open();
+    await screen.findAllByRole('checkbox', { name: /^Select Bayside Aquatic Centre/ });
+    const search = screen.getByRole('searchbox', { name: 'Search' }) as HTMLInputElement;
+    const realSetTimeout = window.setTimeout;
+    let once = true;
+    const spy = vi.spyOn(window, 'setTimeout').mockImplementation(((fn: (...a: unknown[]) => void, ms?: number, ...rest: unknown[]) => realSetTimeout(() => {
+      fn(...rest);
+      // The debounce has just written "ab" to the address; "c" is typed before the page has drawn it.
+      if (ms === SEARCH_PAUSE_MS && once) { once = false; fireEvent.change(search, { target: { value: 'abc' } }); }
+    }, ms)) as typeof window.setTimeout);
+    try {
+      type(search, 'ab');
+      await waitFor(() => expect(once).toBe(false));
+      await waitFor(() => expect(lastList()).toEqual({ search: 'abc', offset: 0 }));
+      expect(search.value).toBe('abc');
+    } finally { spy.mockRestore(); }
+  });
+
+  it('G acts on the current row alone when it is not one of the ticked rows', async () => {
+    open();
+    await screen.findAllByRole('checkbox', { name: /^Select Bayside Aquatic Centre/ });
+    fireEvent.click(screen.getByRole('checkbox', { name: /^Select Pier Fish and Chips/ }));
+    fireEvent.click(screen.getByRole('checkbox', { name: /^Select Corner Fruit Shop/ }));
+    fireEvent.click(rowOf(/^Select Coastline Fuel/).cells[1] as HTMLElement);
+    fireEvent.keyDown(window, { key: 'g' });
+    expect(await screen.findByRole('combobox', { name: /^Category, Coastline Fuel/ })).toBeTruthy();
+    expect(document.activeElement?.getAttribute('aria-label')).not.toBe('Change the category of the selected transactions');
+  });
+
+  it('G on a ticked current row goes to the selection bar’s Category box when several are ticked', async () => {
+    open();
+    await screen.findAllByRole('checkbox', { name: /^Select Bayside Aquatic Centre/ });
+    fireEvent.click(screen.getByRole('checkbox', { name: /^Select Coastline Fuel/ }));
+    fireEvent.click(screen.getByRole('checkbox', { name: /^Select Pier Fish and Chips/ }));
+    fireEvent.keyDown(window, { key: 'g' });
+    await waitFor(() => expect(document.activeElement?.getAttribute('aria-label')).toBe('Change the category of the selected transactions'));
+  });
+
+  it('shows the server’s words for a filter it does not know above the list, and the filter as applied, with its clear button', async () => {
+    open('?accountId=nowhere');
+    const alert = await screen.findByRole('alert');
+    expect(alert.textContent).toBe('There is no account with id nowhere.');
+    expect(alert.compareDocumentPosition(document.querySelector('.reg table') as Node) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    const box = within(filterBar()).getByRole('combobox', { name: 'Account' }) as HTMLInputElement;
+    await waitFor(() => expect(box.value).toBe('Not in this budget'));
+    fireEvent.click(within(filterBar()).getByRole('button', { name: 'Clear the account filter' }));
+    await waitFor(() => expect(lastList()).toEqual({ offset: 0 }));
+    await waitFor(() => expect(screen.queryByRole('alert')).toBeNull());
+  });
+
   it('loads the next page as the list nears its end, keeping the rows already shown', async () => {
     answer = (q, real) => real({ ...q, limit: 4 });
     open();
@@ -230,8 +308,7 @@ describe('All accounts', () => {
     await screen.findAllByRole('checkbox', { name: /^Select Bayside Aquatic Centre/ });
     const recRow = () => rowsShown().find((r) => r.querySelector('.st.r') && r.textContent?.includes('Bayside Aquatic Centre')) as HTMLTableRowElement;
     const category = recRow().cells[4] as HTMLElement;
-    fireEvent.click(category);
-    fireEvent.click(category);
+    act(() => { fireEvent.click(category); fireEvent.click(category); });
     const box = await screen.findByRole('combobox', { name: /^Category, Bayside Aquatic Centre/ });
     expect(screen.queryByRole('button', { name: 'Unlock and edit' })).toBeNull();
     // Only Category can be typed in: the row's other fields are words.
@@ -244,8 +321,7 @@ describe('All accounts', () => {
     // A click on its Payee asks to unlock, as before.
     await waitFor(() => expect(screen.queryByRole('combobox', { name: /^Category, Bayside/ })).toBeNull());
     const payee = recRow().cells[3] as HTMLElement;
-    fireEvent.click(payee);
-    fireEvent.click(payee);
+    act(() => { fireEvent.click(payee); fireEvent.click(payee); });
     expect(await screen.findByRole('button', { name: 'Unlock and edit' })).toBeTruthy();
   });
 

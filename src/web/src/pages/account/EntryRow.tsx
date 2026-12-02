@@ -83,7 +83,9 @@ export function EntryRow({ accountId: givenAccountId, accounts, groups, options:
   const [chosenAccount, setChosenAccount] = useState(givenAccountId);
   const accountId = choosesAccount ? chosenAccount : givenAccountId;
   const accountGroup = accounts.find((a) => a.id === accountId)?.group;
-  const locked = !!transaction && categoryOnly(transaction);
+  // Decided once, when the row opens: a row reconciled elsewhere meanwhile keeps the boxes that were typed in, and the
+  // server refuses the save in its own words.
+  const [locked] = useState(() => !!transaction && categoryOnly(transaction));
   // A starting balance has only a date, an amount and a memo, so it is not offered Split or a transfer.
   const offered = useMemo(
     () => (transaction?.isStartingBalance ? allOptions.filter((o) => o.choice.kind !== 'split') : allOptions), [allOptions, transaction?.isStartingBalance]);
@@ -460,7 +462,12 @@ export function EntryRow({ accountId: givenAccountId, accounts, groups, options:
               <td></td><td></td><td></td>{all && <td></td>}
               <td>
                 <EntryCombo placeholder="Category" aria-label={`Category, line ${i + 1}`} data-line={l.key} listLabel="Categories" minWidth={300}
-                  value={l.category} onType={(v) => setLine(i, 'category', v)} onChoose={(v) => { setLine(i, 'category', v); setFocusTo('.reg tr.editing .acts button'); }}
+                  value={l.category} onType={(v) => setLine(i, 'category', v)} onChoose={(v) => {
+                    setLine(i, 'category', v);
+                    // On to the next line's Category; from the last, to Save.
+                    const next = f.lines[i + 1];
+                    setFocusTo(next ? lineBox(next.key, 'category') : '.reg tr.editing .acts button');
+                  }}
                   onTake={(v) => setLine(i, 'category', v)}
                   sections={(q) => categorySections({ groups, options: [...lineOptions(options), ...extras], q, line: true, figure })}
                   aria-invalid={problem?.line === i ? true : undefined} aria-describedby={problem?.line === i ? `${id}-problem` : undefined} />

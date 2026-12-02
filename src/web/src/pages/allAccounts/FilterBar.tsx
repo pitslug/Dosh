@@ -14,6 +14,11 @@ import { EntryCombo } from '../account/EntryCombo';
 export const NO_CATEGORY_TEXT = 'No category';
 export const NEEDS_ATTENTION_TEXT = 'Needs attention';
 export const HIDE_TRANSFERS_TEXT = 'Hide transfers between accounts';
+/**
+ * A filter whose id the lists do not hold (the server answers `filter_not_found`): it is still applied, so its box says
+ * so, tinted with its clear button, rather than looking empty.
+ */
+export const NOT_FOUND_TEXT = 'Not in this budget';
 
 /**
  * One filter box (mockups/all-accounts.html): the register's list box at a fixed width. It shows its filter's words while
@@ -66,9 +71,11 @@ function DateFilter({ label, value, onSet, onClear, onRefused }: {
  * Unallocated, hidden categories too), Payee, Account, From and To with the quick ranges, Hide transfers between accounts
  * (owner, 2 December 2026), and Clear filters. Every change goes to `onChange`, which keeps the filters in the address.
  */
-export function FilterBar({ filters, onChange, groups, payees, accounts, onRefused }: {
+export function FilterBar({ filters, onChange, groups, payees, accounts, onRefused, loaded }: {
   filters: AllAccountsFilters; onChange: (patch: Partial<AllAccountsFilters>) => void; groups: CategoryGroup[]; payees: PayeeDetail[];
   accounts: Account[]; onRefused: (text: string) => void;
+  /** Whether the categories and the payees have arrived, so an id they lack is known not to be in the budget. */
+  loaded: { categories: boolean; payees: boolean };
 }) {
   // Every category, hidden ones too ("(hidden)"), and Unallocated; each by its full name.
   const categoryOpts = useMemo((): EntryOption[] => {
@@ -77,7 +84,7 @@ export function FilterBar({ filters, onChange, groups, payees, accounts, onRefus
     return entryOptions([{ value: 'income', label: L.unallocated, unallocated: true }, ...leaves]).filter((o) => o.choice.kind !== 'split');
   }, [groups]);
   const categoryLabel = filters.category === 'none' ? NO_CATEGORY_TEXT : filters.category === 'income' ? L.unallocated
-    : filters.category ? categoryOpts.find((o) => o.choice.kind === 'category' && o.choice.id === filters.category)?.label ?? ''
+    : filters.category ? categoryOpts.find((o) => o.choice.kind === 'category' && o.choice.id === filters.category)?.label ?? (loaded.categories ? NOT_FOUND_TEXT : '')
       : filters.attention ? NEEDS_ATTENTION_TEXT : '';
   const categorySectionsFor = (q: string | null): ListSection[] => [
     { head: 'Show', items: [NO_CATEGORY_TEXT, NEEDS_ATTENTION_TEXT].filter((t) => matchesQuery(t, q)).map((t) => ({ kind: 'option' as const, label: t, text: t })) },
@@ -91,12 +98,12 @@ export function FilterBar({ filters, onChange, groups, payees, accounts, onRefus
     else if (o?.choice.kind === 'category') onChange({ category: o.choice.id, attention: false });
   }
 
-  const payeeShown = payees.find((p) => p.id === filters.payeeId)?.name ?? '';
+  const payeeShown = !filters.payeeId ? '' : payees.find((p) => p.id === filters.payeeId)?.name ?? (loaded.payees ? NOT_FOUND_TEXT : '');
   const payeeSectionsFor = (q: string | null): ListSection[] =>
     [{ head: L.payees, items: payees.filter((p) => matchesQuery(p.name, q)).map((p) => ({ kind: 'option' as const, label: p.name, text: p.name })) }];
 
   const open = accounts.filter((a) => !a.isClosed);
-  const accountShown = accounts.find((a) => a.id === filters.accountId)?.name ?? '';
+  const accountShown = !filters.accountId ? '' : accounts.find((a) => a.id === filters.accountId)?.name ?? NOT_FOUND_TEXT;
   const accountSectionsFor = (q: string | null): ListSection[] => [
     { head: null, items: matchesQuery('Any account', q) ? [{ kind: 'option' as const, label: 'Any account', text: 'Any account' }] : [] },
     ...(['cash', 'credit', 'loan', 'tracking'] as const).map((g) => ({

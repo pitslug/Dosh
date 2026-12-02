@@ -8,8 +8,9 @@ const floor = (id: string) => RESIZABLE.find((c) => c.id === id)?.floor ?? NaN;
 
 describe('the register\'s resizable columns', () => {
   it('are Date, Payee, Category, Out, In and Running total, and Account on All accounts; Note takes what is left and has no handle', () => {
-    expect(RESIZABLE.map((c) => [c.id, c.nth, c.label])).toEqual([
-      ['date', 2, 'Date'], ['account', 3, 'Account'], ['payee', 3, 'Payee'], ['category', 4, 'Category'], ['out', 6, 'Out'], ['in', 7, 'In'], ['run', 8, 'Running total'],
+    expect(RESIZABLE.map((c) => [c.id, c.label, c.in.join(' ')])).toEqual([
+      ['date', 'Date', 'account all'], ['account', 'Account', 'all'], ['payee', 'Payee', 'account all'], ['category', 'Category', 'account all'],
+      ['out', 'Out', 'account all'], ['in', 'In', 'account all'], ['run', 'Running total', 'account'],
     ]);
   });
   it('give the account register no Account width, and All accounts no running total, each with its own least width', () => {

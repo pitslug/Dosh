@@ -30,7 +30,8 @@ const stepNamed = <T extends { undoStepId: Id | null }>(label: (r: T) => string)
  * goes through the page's undo history (`target`: the account's register, or a page's own, such as All accounts'), which
  * disables Undo while it waits and keeps the step its answer names.
  */
-export function useRegisterActions(budgetId: Id, target: Id | UndoPage, accountName: (id: Id) => string | undefined = () => undefined) {
+export function useRegisterActions(budgetId: Id, target: Id | UndoPage, accountName: (id: Id) => string | undefined = () => undefined,
+  { refreshInBackground = false }: { refreshInBackground?: boolean } = {}) {
   const toast = useToast();
   const invalidate = useInvalidateMoney();
   const history = useUndoHistory();
@@ -45,7 +46,10 @@ export function useRegisterActions(budgetId: Id, target: Id | UndoPage, accountN
   const run = async <T>(work: () => Promise<T>, message: (r: T) => string, onRefused?: (text: string) => void, stepOf: StepOf<T> = () => null) => {
     try {
       const r = await history.track(page, work, stepOf);
-      await invalidate(budgetId);
+      // All accounts answers once the server has said yes and lets its refresh (every page it has loaded) follow; the
+      // account register waits for its one read, as it always has.
+      if (refreshInBackground) void invalidate(budgetId);
+      else await invalidate(budgetId);
       toast(message(r));
       return r;
     } catch (e) {

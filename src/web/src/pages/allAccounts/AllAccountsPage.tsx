@@ -50,13 +50,23 @@ function AllAccounts({ budgetId, accounts }: { budgetId: string; accounts: Accou
   // The address holds the filters, replaced in place, so Back leaves the page and coming back finds them as they were.
   const setFilters = (patch: Partial<AllAccountsFilters>) => setParams(filterParams({ ...latestFilters.current, ...patch }), { replace: true });
 
-  // The search as typed, sent once typing pauses.
+  // The search as typed, sent once typing pauses. The box follows the address only when the address changed from
+  // elsewhere (Clear filters, Back): the echo of its own write, which arrives after the person may have typed on, never
+  // overwrites what was typed since.
   const [searchText, setSearchText] = useState(filters.search);
+  const lastSent = useRef(filters.search);
   const sentSearch = filters.search;
-  useEffect(() => { setSearchText(sentSearch); }, [sentSearch]);
   useEffect(() => {
-    if (searchText === latestFilters.current.search) return undefined;
-    const t = setTimeout(() => setParams(filterParams({ ...latestFilters.current, search: searchText }), { replace: true }), SEARCH_PAUSE_MS);
+    if (sentSearch === lastSent.current) return;
+    lastSent.current = sentSearch;
+    setSearchText(sentSearch);
+  }, [sentSearch]);
+  useEffect(() => {
+    if (searchText === lastSent.current) return undefined;
+    const t = setTimeout(() => {
+      lastSent.current = searchText;
+      setParams(filterParams({ ...latestFilters.current, search: searchText }), { replace: true });
+    }, SEARCH_PAUSE_MS);
     return () => clearTimeout(t);
   }, [searchText, setParams]);
 
@@ -70,14 +80,20 @@ function AllAccounts({ budgetId, accounts }: { budgetId: string; accounts: Accou
     return (list.data?.pages ?? []).flatMap((p) => p.transactions).filter((t) => (seen.has(t.id) ? false : (seen.add(t.id), true)));
   }, [list.data]);
 
-  const { data: categoryGroups = [] } = useCategories(budgetId);
-  const { data: payees = [] } = useQuery({ queryKey: keys.payeeList(budgetId), queryFn: () => api.forBudget(budgetId).listAllPayees() });
-  const columns = useColumnWidths(budgetId);
+  const categoryList = useCategories(budgetId);
+  const categoryGroups = useMemo(() => categoryList.data ?? [], [categoryList.data]);
+  const { data: payees = [], isSuccess: payeesLoaded } = useQuery({ queryKey: keys.payeeList(budgetId), queryFn: () => api.forBudget(budgetId).listAllPayees() });
+  const columns = useColumnWidths(budgetId, 'all');
   const layoutKey = JSON.stringify(columns.widths);
   const grip = (id: Parameters<typeof columns.set>[0]) => <ColumnGrip id={id} columns={columns} layoutKey={layoutKey} />;
   const accountName = (id: string) => accounts.find((a) => a.id === id)?.name;
   const accountGroup = (id: string) => accounts.find((a) => a.id === id)?.group;
-  const actions = useRegisterActions(budgetId, allAccountsUndoPage(budgetId), accountName);
+  // Writes and their undo history go to the budget of the data on screen (the accounts' `budgetId`, from the server),
+  // never the address: reads use the address (SPEC 4.10).
+  const writeBudget = accounts[0]?.budgetId ?? budgetId;
+  const undoPage = allAccountsUndoPage(writeBudget);
+  // A write here answers as soon as the server says yes; the list's refresh (every page loaded) follows on its own.
+  const actions = useRegisterActions(writeBudget, undoPage, accountName, { refreshInBackground: true });
   const categories = useMemo(() => categoryOptions(categoryGroups), [categoryGroups]);
   const options = useMemo(() => entryOptions(categories), [categories]);
   const names = useMemo(() => categoryNames(categoryGroups), [categoryGroups]);
@@ -87,17 +103,20 @@ function AllAccounts({ budgetId, accounts }: { budgetId: string; accounts: Accou
   const scrollRef = useRef<HTMLDivElement>(null);
   const bulkRef = useRef<HTMLInputElement>(null);
 
-  /** G, or Change category: several rows go to the selection bar's Category box; one opens on its Category. */
+  /**
+   * G, or Change category, on the rows `targetsFor` gives (the ticked rows when the row is one of them, otherwise that row
+   * alone): several go to the selection bar's Category box; one opens on its Category.
+   */
   function changeCategory(targets: AllAccountsRow[]) {
-    if (targets.length > 1 || reg.pickedRows.length > 1) { bulkRef.current?.focus(); return; }
+    if (targets.length > 1) { bulkRef.current?.focus(); return; }
     const t = targets[0];
     if (!t) return;
     if (!takesCategory(t)) { actions.toast(t.splits.length ? 'Edit the split to change its lines.' : 'This row takes no category.'); return; }
     reg.edit(t, 'category');
   }
   const reg = useRegisterList({
-    rows, actions, undoPage: allAccountsUndoPage(budgetId), scrollRef, searchRef,
-    pageKey: (e, _t, targets) => { if (e.key.toLowerCase() !== 'g') return false; changeCategory(targets()); return true; },
+    rows, actions, undoPage, scrollRef, searchRef,
+    pageKey: (e, _t, targets, rowKey) => { if (e.key.toLowerCase() !== 'g' || !rowKey || e.repeat) return false; changeCategory(targets()); return true; },
     onEscape: () => setSearchText(''),
   });
   const { adding, editing, unlocking, cur, picked, menu, deleting, template } = reg;
@@ -106,17 +125,19 @@ function AllAccounts({ budgetId, accounts }: { budgetId: string; accounts: Accou
   const clearPicks = reg.clearPicks;
   useEffect(() => { clearPicks(); }, [base]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // The next page as the list nears its end; and while the rows do not yet fill the list (only where there is layout).
-  const { hasNextPage, isFetchingNextPage, fetchNextPage } = list;
+  // The next page as the list nears its end, or while the rows do not yet fill it (only where there is layout). Never
+  // while the list is being read: asking for a page cancels a refresh under way (`cancelRefetch`), which would leave rows
+  // from before a write on screen as if current. When the read ends, the position is judged again, so a scroll made
+  // meanwhile still loads the next page.
+  const { hasNextPage, isFetching, fetchNextPage } = list;
   const loadMore = () => {
     const el = scrollRef.current;
-    if (!el || !hasNextPage || isFetchingNextPage) return;
+    if (!el || !hasNextPage || isFetching || el.scrollHeight <= 0) return;
     if (el.scrollTop + el.clientHeight > el.scrollHeight - 200) void fetchNextPage();
   };
-  useEffect(() => {
-    const el = scrollRef.current;
-    if (el && el.scrollHeight > 0 && el.scrollHeight <= el.clientHeight + 200 && hasNextPage && !isFetchingNextPage) void fetchNextPage();
-  }, [rows.length, hasNextPage, isFetchingNextPage, fetchNextPage]);
+  const loadMoreRef = useRef(loadMore);
+  loadMoreRef.current = loadMore;
+  useEffect(() => { loadMoreRef.current(); }, [rows.length, hasNextPage, isFetching]);
 
   const total = head?.totalCount ?? 0;
   const openAccount = accounts.find((a) => a.id === filters.accountId && !a.isClosed)?.id ?? '';
@@ -126,7 +147,7 @@ function AllAccounts({ budgetId, accounts }: { budgetId: string; accounts: Accou
       <header className="acct-head">
         <div className="titlerow"><div><h1>{L.allAccounts}</h1><small>Every open account, newest first. Filter, tick, and change many at once.</small></div></div>
         <FilterBar filters={filters} onChange={(patch) => { if ('search' in patch) setSearchText(patch.search ?? ''); setFilters(patch); }}
-          groups={categoryGroups} payees={payees} accounts={accounts} onRefused={actions.toast} />
+          groups={categoryGroups} payees={payees} accounts={accounts} onRefused={actions.toast} loaded={{ categories: categoryList.isSuccess, payees: payeesLoaded }} />
         <div className="toolrow">
           <button type="button" className="btn ic" onClick={reg.startAdding}><AddIcon />Add transaction</button>
           <UndoButtons controls={reg.undo} />
@@ -138,10 +159,14 @@ function AllAccounts({ budgetId, accounts }: { budgetId: string; accounts: Accou
             )}
             <input ref={searchRef} type="search" placeholder="Search payee, category, account" value={searchText} aria-label="Search"
               onChange={(e) => setSearchText(e.target.value)} />
+            {/* The account register offers this in its Filter window; All accounts has none, so it sits here while a width differs. */}
+            {columns.changed && <button type="button" className="btn ghost" onClick={() => columns.reset()}>Reset columns</button>}
           </span>
         </div>
       </header>
       <section className="pane reg" aria-label="Transactions">
+        {/* A refusal (a filter it cannot read or does not know) in the server's words, above the list where it is seen. */}
+        {list.error && <p className="pane pad" role="alert">{list.error.message}</p>}
         {head && <TodoBanner toApprove={head.toApproveCount} toCategorise={head.toCategoriseCount} onlyTodo={filters.attention}
           onToggle={() => setFilters(filters.attention ? { attention: false } : { attention: true, category: '', hideTransfers: false })} />}
         {deleting
@@ -182,7 +207,6 @@ function AllAccounts({ budgetId, accounts }: { budgetId: string; accounts: Accou
             </tbody>
           </table>
           {list.isPending && <p className="pane pad" aria-busy="true">Loading transactions</p>}
-          {list.error && <p className="pane pad" role="alert">{list.error.message}</p>}
         </div>
         <KeysLegend editing={adding || editing !== null} layout="all" />
       </section>

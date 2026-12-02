@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import type { Api } from '../../api/api';
@@ -83,8 +83,7 @@ describe('every register row has as many columns as the header', () => {
     it(`${name}: a stored split being edited, its boxes under the row's own columns`, async () => {
       open(view);
       const parent = (await screen.findByRole('checkbox', { name: /^Select Harvest Lane Grocer, −\$257\.40/ })).closest('tr') as HTMLElement;
-      fireEvent.click(parent);
-      fireEvent.click(parent);
+      act(() => { fireEvent.click(parent); fireEvent.click(parent); });
       await waitFor(() => expect(screen.getAllByRole('combobox', { name: /^Category, line \d+$/ })).toHaveLength(2));
       expectEveryRowFits(view.showNote);
       const column = (name: string) => (screen.getByRole(name.startsWith('Category') ? 'combobox' : 'textbox', { name }).closest('td') as HTMLTableCellElement).cellIndex;
@@ -125,13 +124,11 @@ describe('every All accounts row has as many columns as the header', () => {
     expect(header.cells).toHaveLength(9);
     expectEveryRowFits(true);
     const start = await rowOf(/^Select Starting balance/);
-    fireEvent.click(start.cells[3] as HTMLElement);
-    fireEvent.click(start.cells[3] as HTMLElement);
+    act(() => { fireEvent.click(start.cells[3] as HTMLElement); fireEvent.click(start.cells[3] as HTMLElement); });
     await screen.findByRole('button', { name: 'Unlock and edit' });
     expectEveryRowFits(true);
     const grocer = await rowOf(/^Select Harvest Lane Grocer, −\$184\.20/);
-    fireEvent.click(grocer.cells[4] as HTMLElement);
-    fireEvent.click(grocer.cells[4] as HTMLElement);
+    act(() => { fireEvent.click(grocer.cells[4] as HTMLElement); fireEvent.click(grocer.cells[4] as HTMLElement); });
     await screen.findByRole('combobox', { name: /^Category, Harvest Lane Grocer/ });
     expectEveryRowFits(true);
   });

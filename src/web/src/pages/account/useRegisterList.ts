@@ -16,12 +16,13 @@ const isCategoryBox = (field: EntryFocus | null) => field === 'category' || (typ
  * What both registers share (the account register and All accounts): the current row, the ticks, the row menu, Delete's
  * question, the edit and add rows, the unlock question, undo and redo, and the keys. `rows` are the rows on screen, in
  * order; nothing here reaches a row that is not on screen. `pageKey` lets a page add its own keys (R on an account, G on
- * All accounts): it returns true when it handled the key. `onEscape` clears what the page adds to Escape (its search).
+ * All accounts): it is asked about any key the list leaves alone, whatever Shift or an open row, with `rowKey` saying
+ * whether a row key may act now (no Shift, no row open), and returns true when it handled the key. `onEscape` clears what the page adds to Escape (its search).
  */
 export function useRegisterList<T extends TransactionBase>({ rows, actions, undoPage, scrollRef, searchRef, pageKey, onEscape, onUndone }: {
   rows: T[]; actions: ReturnType<typeof useRegisterActions>; undoPage: UndoPage;
   scrollRef: RefObject<HTMLDivElement>; searchRef: RefObject<HTMLInputElement>;
-  pageKey?: (e: KeyboardEvent, current: T | undefined, targets: () => T[]) => boolean;
+  pageKey?: (e: KeyboardEvent, current: T | undefined, targets: () => T[], rowKey: boolean) => boolean;
   onEscape?: () => void; onUndone?: () => void;
 }) {
   const [adding, setAdding] = useState(false);
@@ -254,7 +255,7 @@ export function useRegisterList<T extends TransactionBase>({ rows, actions, undo
       else if (k === 'e' || e.key === 'Enter') { const t = s.byId(s.cur); if (t) s.edit(t); else return; }
       else if (k === 'n') { setEditing(null); setTemplate(null); setAdding(true); }
       else if (e.key === '/') searchRef.current?.focus();
-      else if (!(rowKey && !e.repeat && s.pageKey?.(e, s.byId(s.cur), targets))) return;
+      else if (!s.pageKey?.(e, s.byId(s.cur), targets, rowKey)) return;
       e.preventDefault();
     }
     window.addEventListener('keydown', onKey);
