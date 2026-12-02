@@ -23,6 +23,8 @@ public static class ScheduledRules
             ?? throw ApiProblem.BadInput($"There is no category with id {categoryId}.");
         if (category.Kind == CategoryKind.CardPayment)
             throw ApiProblem.BadInput($"{category.Name} is a card's payment category; it fills itself as you spend on the card, so it takes no need by a date.");
+        if (category.IsMonthlyBuffer)
+            throw ApiProblem.Conflict($"{category.Name} is the monthly buffer, which works out its own Needed. It takes no need by a date.", Budget.MonthlyBufferRule.TakesNoNeedCode);
         if (await CategoryRules.HasItemsAsync(db, categoryId))
             throw ApiProblem.BadInput($"{category.Name} holds line items. Choose one of its line items instead.");
         if (await db.Set<Budgeting.Api.Categories.Need>().AnyAsync(n => n.CategoryId == categoryId))

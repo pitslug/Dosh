@@ -123,7 +123,37 @@ public sealed record BudgetMonthView(
 
     /// <summary>The undo step the allocation that returned this recorded (docs/SPEC.md 4.14); always null on a read.</summary>
     public Guid? UndoStepId { get; init; }
+
+    /// <summary>The monthly buffer for the viewed month (docs/SPEC.md 4.9), or null when no category is nominated.</summary>
+    public BufferView? Buffer { get; init; }
 }
+
+/// <summary>
+/// The monthly buffer for the viewed month (docs/SPEC.md 2.2, 4.9). <c>MonthCents</c> is BufferFor(m), signed: positive
+/// in a short month, negative in a long one. <c>ReleaseCents</c> is what Release would take back now and
+/// <c>ReleaseSetToCents</c> the allocation the client sends with the ordinary PUT to do it. <c>HoldsCents</c> is the
+/// buffer's Available in the month. The outlook is 12 months from the viewed one; its first month is only what is still
+/// to happen in it. When the nominated category is not in effect, <c>NotInEffect</c> says why, every figure is null and
+/// the lists are empty. All integer cents; the client works nothing out.
+/// </summary>
+public sealed record BufferView(
+    Guid CategoryId,
+    bool InEffect,
+    BufferNotInEffect? NotInEffect,
+    long? MonthCents,
+    IReadOnlyList<BufferPartView> Parts,
+    long? ReleaseCents,
+    long? ReleaseSetToCents,
+    long? HoldsCents,
+    IReadOnlyList<BufferOutlookView> Outlook,
+    long? LowestCents,
+    string? LowestMonth);
+
+/// <summary>One weekly or fortnightly need's part in BufferFor: its Plan, its base month figure and the difference.</summary>
+public sealed record BufferPartView(Guid CategoryId, long PlanCents, long BaseCents, long DifferenceCents);
+
+/// <summary>One month of the buffer's outlook, the month written yyyy-MM.</summary>
+public sealed record BufferOutlookView(string Month, long ChangeCents, long HoldsAfterCents, bool IsLong);
 
 public sealed record AllocationInput(long? AllocatedCents);
 

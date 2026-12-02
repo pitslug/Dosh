@@ -81,7 +81,38 @@ public static class BudgetMonthShaper
             WeeksToPay(pays, s.Today, s.Weekday),
             pays,
             ComingUp(c),
-            groups);
+            groups)
+        {
+            Buffer = Buffer(c),
+        };
+    }
+
+    /// <summary>The monthly buffer for the viewed month (docs/SPEC.md 4.9), every figure from the engine.</summary>
+    private static BufferView? Buffer(BudgetComputation c)
+    {
+        var s = c.Snapshot;
+        if (s.Buffer is not { } state) return null;
+        if (!state.InEffect || c.Needs.GetValueOrDefault(state.Category.Id) is not BufferNeed need)
+            return new BufferView(state.Category.Id, false, state.NotInEffect, null, [], null, null, null, [], null, null);
+
+        var id = state.Category.Id;
+        var row = c.Row(id);
+        var parts = s.BufferCounted
+            .Select(x => (x.CategoryId, Part: MonthlyBuffer.PartFor(x.Need, c.Month, c.Weekday)!.Value))
+            .Select(x => new BufferPartView(x.CategoryId, x.Part.Plan.Cents, x.Part.Base.Cents, x.Part.Difference.Cents))
+            .ToList();
+        var release = need.Release(c.Month, c.Weekday, row.Allocated, row.Available);
+        var outlook = need.Outlook(c.Month, c.Weekday, row.Allocated, row.Available);
+        return new BufferView(
+            id, true, null,
+            need.BufferFor(c.Month, c.Weekday).Cents,
+            parts,
+            release.Release.Cents,
+            release.SetTo.Cents,
+            row.Available.Cents,
+            outlook.Months.Select(m => new BufferOutlookView(m.Month.ToString(), m.Change.Cents, m.HoldsAfter.Cents, m.IsLong)).ToList(),
+            outlook.Lowest.Cents,
+            outlook.LowestMonth.ToString());
     }
 
     /// <summary>
@@ -190,6 +221,9 @@ public static class BudgetMonthShaper
         var s = c.Snapshot;
         var row = s.NeedRows.FirstOrDefault(n => n.CategoryId == categoryId);
         if (row is not null) return (NeedView.From(row), null);
+        // The monthly buffer's need is synthesised, never stored: kind buffer, the month's Needed, no mode.
+        if (c.Needs.GetValueOrDefault(categoryId) is BufferNeed buffer)
+            return (new NeedView(NeedKind.Buffer, buffer.NeededForMonth(c.Month, c.Weekday, c.History(categoryId)).Cents, null, null), null);
         if (!s.BillByCategory.TryGetValue(categoryId, out var item) || c.Needs.GetValueOrDefault(categoryId) is not BillNeed need)
             return (null, null);
 
@@ -225,6 +259,10 @@ public static class BudgetOrder
         Ordered(s.Categories.Where(c => c.GroupId == groupId && c.ParentId is null));
 
     public static IEnumerable<Category> Items(BudgetSnapshot s, Guid parentId) => Ordered(s.Children[parentId]);
+
+    /// <summary>Every category and line item in display order, each category followed by its line items.</summary>
+    public static IEnumerable<Category> All(BudgetSnapshot s) =>
+        Groups(s).SelectMany(g => TopLevel(s, g.Id)).SelectMany(top => Items(s, top.Id).Prepend(top));
 
     /// <summary>Leaf categories in display order, each with whether it is hidden itself or under a hidden category.</summary>
     public static IEnumerable<(Category Leaf, bool Hidden)> Leaves(BudgetSnapshot s) =>
