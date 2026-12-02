@@ -46,7 +46,7 @@ export function PayeesWindow({ budget }: { budget: Budget }) {
 
   function pick(id: string, byKeyboard: boolean) {
     setSel(id);
-    setRefused(null);
+    // A kept refusal stays until its payee's panel shows it (`onConsumed`).
     focusTitle.current = byKeyboard;
     panelRef.current?.scrollTo?.({ top: 0 });
   }
@@ -82,9 +82,11 @@ export function PayeesWindow({ budget }: { budget: Budget }) {
                 return (
                   <li key={p.id}>
                     <button type="button" id={`py-${p.id}`} aria-current={p.id === sel ? 'true' : undefined}
-                      aria-labelledby={`py-${p.id}-n`} aria-describedby={`py-${p.id}-d${p.otherNames.length ? ` py-${p.id}-o` : ''}`}
+                      aria-labelledby={`py-${p.id}-n`} aria-describedby={`${refused?.payeeId === p.id && p.id !== sel ? `py-${p.id}-r ` : ''}py-${p.id}-d${p.otherNames.length ? ` py-${p.id}-o` : ''}`}
                       onKeyDown={arrows} onClick={(e: MouseEvent) => pick(p.id, e.detail === 0)}>
                       <b id={`py-${p.id}-n`}>{p.name}</b>
+                      {/* A refusal that arrived after the person moved on to another payee: marked here, shown in full when chosen. */}
+                      {refused?.payeeId === p.id && p.id !== sel && <small className="neg" id={`py-${p.id}-r`}>{refused.text}</small>}
                       <small id={`py-${p.id}-d`}>{p.transactionCount ? txWords(p.transactionCount) : 'Not used'}{cat ? `, suggests ${cat}` : ''}</small>
                       {p.otherNames.length > 0 && <small id={`py-${p.id}-o`}>Also {p.otherNames.map((n) => n.name).join(', ')}</small>}
                     </button>
@@ -101,11 +103,12 @@ export function PayeesWindow({ budget }: { budget: Budget }) {
           ? <PayeePanel key={selected.id} budget={budget} p={selected} payees={payees} groups={groups} names={names}
               initial={refused?.payeeId === selected.id ? refused : null}
               onGone={(next) => { if (next) focusTitle.current = true; setSel(next); if (!next) document.getElementById('py-filter')?.focus(); }}
+              onConsumed={() => setRefused(null)}
               onRefused={(t, draft) => {
+                // A refusal arriving after the person moved on to another payee does not take the selection back: the
+                // payee is marked in the list and shows it, with the name that was typed, when chosen again.
                 const id = selected.id;
-                setRefused(t ? { payeeId: id, text: t, draft } : null);
-                // A rename refused after the person moved on to another payee brings this one back, with its refusal.
-                if (t && draft !== undefined) setSel(id);
+                setRefused((cur) => (t ? { payeeId: id, text: t, draft } : cur?.payeeId === id ? null : cur));
               }} />
           : <>
             {refused && refused.payeeId === sel && <p className="err" role="alert">{refused.text}</p>}
@@ -122,7 +125,7 @@ type Confirm =
   | { kind: 'delete'; payee: PayeeDetail }
   | null;
 
-function PayeePanel({ budget, p, payees, groups, names, initial, onGone, onRefused }: {
+function PayeePanel({ budget, p, payees, groups, names, initial, onGone, onRefused, onConsumed }: {
   budget: Budget; p: PayeeDetail; payees: PayeeDetail[]; groups: CategoryGroup[] | undefined; names: Map<string, string>;
   /** A refusal this payee had while its panel was not shown, and the name that was typed for a refused rename. */
   initial: { text: string; draft?: string } | null;
@@ -133,6 +136,8 @@ function PayeePanel({ budget, p, payees, groups, names, initial, onGone, onRefus
    * gone; for a rename, with the name typed.
    */
   onRefused: (text: string, draft?: string) => void;
+  /** The kept refusal (`initial`) is now shown here. */
+  onConsumed: () => void;
 }) {
   const qc = useQueryClient();
   const toast = useToast();
@@ -148,6 +153,19 @@ function PayeePanel({ budget, p, payees, groups, names, initial, onGone, onRefus
   // What was pressed while a rename was being saved: sent once the rename is saved, dropped if it is refused.
   const queued = useRef<(() => void) | null>(null);
   const closing = useWindowClosing();
+  // Queued work belongs to this panel: it is dropped when the panel goes (another payee chosen, the window closed), and
+  // nothing answered after that moves the selection.
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    if (initial) onConsumed();
+    return () => { mounted.current = false; queued.current = null; };
+    // Once, as the panel opens.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  // The payee's name as the server now has it, for the words of a press that waited on a rename.
+  const nameRef = useRef(p.name);
+  nameRef.current = p.name;
   // A rename made here (or elsewhere, once fetched) shows in the field, unless the field holds something being typed.
   const lastName = useRef(p.name);
   useEffect(() => {
@@ -193,7 +211,7 @@ function PayeePanel({ budget, p, payees, groups, names, initial, onGone, onRefus
     }
     const next = queued.current;
     queued.current = null;
-    if (ok && next) next();
+    if (ok && next && mounted.current) next();
   }
   const draftRef = useRef(draft);
   draftRef.current = draft;
@@ -204,7 +222,11 @@ function PayeePanel({ budget, p, payees, groups, names, initial, onGone, onRefus
   function rename() {
     if (draft === p.name) return;
     const name = draft;
-    void send(() => b.updatePayee(p.id, { name }), (r) => { if (r) put(r); return `Renamed to ${r ? r.name : name}`; }, 'rename');
+    void send(() => b.updatePayee(p.id, { name }), (r) => {
+      if (r) put(r);
+      nameRef.current = r ? r.name : name;
+      return `Renamed to ${nameRef.current}`;
+    }, 'rename');
   }
   function nameKeys(e: KeyboardEvent<HTMLInputElement>) {
     if (e.key === 'Enter') { e.preventDefault(); if (!e.repeat) rename(); }
@@ -215,15 +237,15 @@ function PayeePanel({ budget, p, payees, groups, names, initial, onGone, onRefus
     const lastCategoryId = value || null;
     void send(() => b.updatePayee(p.id, { lastCategoryId }), (r) => {
       if (r) put(r);
-      return lastCategoryId ? `${p.name} now suggests ${names.get(lastCategoryId) ?? 'that category'}` : `${p.name} suggests no category`;
+      return lastCategoryId ? `${nameRef.current} now suggests ${names.get(lastCategoryId) ?? 'that category'}` : `${nameRef.current} suggests no category`;
     });
   }
   function merge(c: { from: PayeeDetail; into: PayeeDetail }) {
     // Exactly the two payees the confirmation names.
     void send(() => b.mergePayee(c.from.id, c.into.id), (r) => {
       if (r) put(r, c.from.id);
-      onGone(c.into.id);
-      return `${c.from.name} merged into ${c.into.name}`;
+      if (mounted.current) onGone(c.into.id);
+      return `${nameRef.current} merged into ${c.into.name}`;
     });
   }
   function removeName(n: PayeeOtherName) {
@@ -238,8 +260,8 @@ function PayeePanel({ budget, p, payees, groups, names, initial, onGone, onRefus
   function remove(payee: PayeeDetail) {
     void send(() => b.deletePayee(payee.id), () => {
       qc.setQueryData<PayeeDetail[]>(keys.payeeList(budget.id), (old) => old?.filter((x) => x.id !== payee.id));
-      onGone(null);
-      return `${payee.name} deleted`;
+      if (mounted.current) onGone(null);
+      return `${nameRef.current} deleted`;
     });
   }
   function ask(next: Confirm) { setProblem(''); setConfirm(next); }

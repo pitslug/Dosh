@@ -161,6 +161,43 @@ describe('the Income window', () => {
     expect(update).not.toHaveBeenCalled();
   });
 
+  for (const [what, act, check] of [
+    ['a list', (e: ReturnType<typeof editor>) => fireEvent.change(e.getByLabelText('If it lands on a weekend'), { target: { value: 'nextWeekday' } }),
+      (e: ReturnType<typeof editor>) => expect((e.getByLabelText('If it lands on a weekend') as HTMLSelectElement).value).toBe('nextWeekday')],
+    ['the Active tick box', (e: ReturnType<typeof editor>) => fireEvent.click(e.getByLabelText('Active')),
+      (e: ReturnType<typeof editor>) => expect((e.getByLabelText('Active') as HTMLInputElement).checked).toBe(false)],
+  ] as const) {
+    it(`Escape while ${what}'s change is being saved keeps that change on screen, as the server will hold it`, async () => {
+      const t = trial();
+      const original = t.updateScheduledItem.bind(t);
+      let release: () => void = () => undefined;
+      const held = new Promise<void>((r) => { release = r; });
+      const update = vi.spyOn(t, 'updateScheduledItem').mockImplementation(async (id, body) => { await held; return original(id, body); });
+      await income();
+      fireEvent.click(win().getByRole('button', { name: 'Edit Casual work' }));
+      act(editor('Casual work'));
+      expect(update).toHaveBeenCalledTimes(1);
+      // A text field changed meanwhile: Escape puts back what is being sent, not what was saved before it.
+      const name = editor('Casual work').getByLabelText('Who or what pays it') as HTMLInputElement;
+      name.focus();
+      fireEvent.change(name, { target: { value: 'Shifts' } });
+      fireEvent.keyDown(name, { key: 'Escape' });
+      expect(name.value).toBe('Casual work');
+      check(editor('Casual work'));
+      expect(screen.getByRole('dialog', { name: 'Income' })).toBeTruthy();
+      release();
+      await waitFor(async () => expect((await t.listScheduledItems()).find((i) => i.id === 'si-tr-pay')).toBeTruthy());
+      check(editor('Casual work'));
+      // What is on screen is what the server holds: Done sends nothing more.
+      const done = win().getByRole('button', { name: 'Done' });
+      done.focus();
+      fireEvent.click(done);
+      await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Income' })).toBeNull());
+      await new Promise((r) => setTimeout(r, 100));
+      expect(update).toHaveBeenCalledTimes(1);
+    });
+  }
+
   for (const how of ['Done', 'Close Income'] as const) {
     it(`${how === 'Done' ? 'Done' : 'The X'} with a changed field saves it once, as leaving the box does`, async () => {
       const update = vi.spyOn(trial(), 'updateScheduledItem');

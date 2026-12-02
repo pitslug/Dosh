@@ -271,6 +271,25 @@ describe('Rename from the row menu', () => {
     });
   }
 
+  it('a rename opened on another row before the first is saved keeps the focus when the first lands', async () => {
+    const h = home();
+    const original = h.updateCategory.bind(h);
+    let release: () => void = () => undefined;
+    const held = new Promise<void>((r) => { release = r; });
+    vi.spyOn(h, 'updateCategory').mockImplementation(async (id, body) => { await held; return original(id, body); });
+    open();
+    const first = await startRename('Fuel');
+    fireEvent.change(first, { target: { value: 'Petrol' } });
+    fireEvent.keyDown(first, { key: 'Enter' });
+    const second = await startRename('Groceries');
+    expect(document.activeElement).toBe(second);
+    release();
+    expect(await rowOf('Petrol')).toBeTruthy();
+    await new Promise((r) => setTimeout(r, 100));
+    expect(document.activeElement).toBe(box());
+    expect(box().getAttribute('aria-label')).toBe('Name of Groceries. Enter saves, Escape puts it back.');
+  });
+
   it('on a Board tile, the tile holds the box in place of its name', async () => {
     open('board');
     const tile = must((await within(await categories()).findByText('Fuel')).closest('.tile'));
