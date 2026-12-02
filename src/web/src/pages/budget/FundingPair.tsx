@@ -1,11 +1,9 @@
 import type { KeyboardEvent } from 'react';
 import type { BudgetCategory, BudgetMonth, PeriodPart } from '../../api/types';
-import { monthName } from '../../dates';
+import { partsText } from '../../budget/logic';
 import { FUND_BOX, L } from '../../labels';
 import { formatMoney } from '../../money';
 
-/** "$50.00 to December, $25.00 to January": the months a period button adds to, from the server's parts. */
-const partsText = (parts: PeriodPart[]) => parts.map((p) => `${formatMoney(p.addCents)} to ${monthName(p.month)}`).join(', ');
 
 /** A held key repeats; a repeat never presses a funding box again. */
 function holdRepeat(e: KeyboardEvent<HTMLButtonElement>) {
@@ -21,7 +19,9 @@ function FundBox({ cls, label, figure, adds, parts, what, ready, onFund }: {
   cls: 'n' | 'p'; label: string; figure: number; adds: number; parts: PeriodPart[]; what: string; ready: boolean; onFund: () => void;
 }) {
   const met = adds <= 0;
-  const name = `${what}: ${formatMoney(figure)}` + (met ? ', funded' : adds !== figure ? `, adds ${formatMoney(adds)}` : '');
+  // A period that crosses the month's end says which months, in the name as well as the title.
+  const name = `${what}: ${formatMoney(figure)}` + (met ? ', funded' : adds !== figure ? `, adds ${formatMoney(adds)}` : '')
+    + (!met && parts.length > 1 ? ` (${partsText(parts)})` : '');
   const off = met || !ready;
   return (
     <button type="button" className={cls} aria-label={name} title={parts.length > 1 ? partsText(parts) : name} aria-disabled={off || undefined}
@@ -55,7 +55,8 @@ export function FundingPair({ category: c, data, ready, onFund }: {
         ) : (
           <div className="n"><small>{L.now}, this {scale}</small><b>{formatMoney(f.neededCents, true)}</b><small>{L.actual}</small></div>
         )}
-        {funding && onFund && weekPaced ? (
+        {/* At Year the read's Plan figure is the year's, and there is no month Plan figure to fund to: a plain figure. */}
+        {funding && onFund && weekPaced && scale !== 'year' ? (
           <FundBox cls="p" label={FUND_BOX.planLabel(scale)} figure={f.planCents} adds={funding.planAddCents} parts={funding.planParts}
             what={FUND_BOX.planWhat} ready={ready} onFund={() => onFund('plan')} />
         ) : (

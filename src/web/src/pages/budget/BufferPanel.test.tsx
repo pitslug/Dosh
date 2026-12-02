@@ -93,6 +93,39 @@ describe('the buffer’s panel in a short month', () => {
     expect(done.getAttribute('aria-disabled')).toBe('true');
   });
 
+  it('stops a held Enter on Fund buffer', async () => {
+    open();
+    const panel = await select(BUFFER);
+    const fund = await within(panel).findByRole('button', { name: 'Fund buffer: $203.33' });
+    expect(fireEvent.keyDown(fund, { key: 'Enter', repeat: true })).toBe(false);
+  });
+
+  it('reads Nothing to fund, with no tick, in a month whose Needed is zero', async () => {
+    for (const id of ['groceries', 'fuel', 'eating', 'cleaner']) await home().updateCategory(id, { isHidden: true });
+    open();
+    const panel = await select(BUFFER);
+    const button = await within(panel).findByRole('button', { name: 'Nothing to fund' });
+    expect(button.getAttribute('aria-disabled')).toBe('true');
+    expect(within(panel).queryByText(/✓/)).toBeNull();
+  });
+
+  it('is inert on a month still loading behind it', async () => {
+    const spy = vi.spyOn(home(), 'setAllocation');
+    let release: () => void = () => undefined;
+    const held = new Promise<void>((r) => { release = r; });
+    const original = home().getBudget.bind(home());
+    vi.spyOn(home(), 'getBudget').mockImplementation(async (m, s, mode) => { if (m === '2027-01') await held; return original(m, s, mode); });
+    open();
+    const panel = await select(BUFFER);
+    await within(panel).findByRole('button', { name: 'Fund buffer: $203.33' });
+    fireEvent.click(screen.getByRole('button', { name: 'Next month' }));
+    const button = await within(panel).findByRole('button', { name: 'Fund buffer: $203.33' });
+    await waitFor(() => expect(button.getAttribute('aria-disabled')).toBe('true'));
+    fireEvent.click(button);
+    expect(spy).not.toHaveBeenCalled();
+    release();
+  });
+
   it('folds where the money comes from, closed, with its total on the closed line', async () => {
     open();
     const panel = await select(BUFFER);
@@ -128,26 +161,75 @@ describe('the buffer’s panel in a short month', () => {
 });
 
 describe('the buffer’s panel in a long month', () => {
-  it('releases the server’s allocation with the ordinary PUT, then reads ✓ Released', async () => {
+  it('releases the server’s allocation with the ordinary PUT, then reads Nothing to release, with no tick', async () => {
     const spy = vi.spyOn(home(), 'setAllocation');
     open('2027-01');
     const panel = await select(BUFFER);
     expect(panel.querySelector('.buffig.draw')?.textContent).toMatch(/^January draws\$406\.67/);
     expect(within(panel).getByText('Puts it back in Unallocated, then fund as usual. One step to undo.')).toBeTruthy();
-    fireEvent.click(await within(panel).findByRole('button', { name: 'Release for the long month: $406.67' }));
+    const release = await within(panel).findByRole('button', { name: 'Release for the long month: $406.67' });
+    // A held Enter repeats; the repeat is stopped, so it can never press it again.
+    expect(fireEvent.keyDown(release, { key: 'Enter', repeat: true })).toBe(false);
+    fireEvent.click(release);
     await waitFor(() => expect(spy).toHaveBeenCalledWith('2027-01', 'monthly-buffer', -40667, 'month', 'now'));
-    const done = await within(panel).findByRole('button', { name: '✓ Released' });
+    const done = await within(panel).findByRole('button', { name: 'Nothing to release' });
     expect(done.getAttribute('aria-disabled')).toBe('true');
+    expect(done.textContent).not.toContain('✓');
+    expect(within(panel).getByText('Nothing more to release this month.')).toBeTruthy();
     fireEvent.click(done);
     expect(spy).toHaveBeenCalledTimes(1);
   });
 
-  it('says how much it holds of what the month needs when it is short of money', async () => {
+  it('says there is nothing to release, in neutral words, when the buffer holds nothing', async () => {
+    await home().moveMoney('2026-12', { fromCategoryId: 'monthly-buffer', toCategoryId: null, amountCents: 170000 });
+    open('2027-01');
+    const panel = await select(BUFFER);
+    const button = await within(panel).findByRole('button', { name: 'Nothing to release' });
+    expect(button.getAttribute('aria-disabled')).toBe('true');
+    expect(within(panel).getByText('The buffer has nothing to spare for this month.')).toBeTruthy();
+    expect(within(panel).queryByText(/✓/)).toBeNull();
+  });
+
+  it('says there is nothing more to release when a later month needs all it holds', async () => {
+    await home().setAllocation('2027-04', 'monthly-buffer', -170000);
+    open('2027-01');
+    const panel = await select(BUFFER);
+    expect(await within(panel).findByRole('button', { name: 'Nothing to release' })).toBeTruthy();
+    expect(within(panel).getByText('Nothing more to release this month.')).toBeTruthy();
+  });
+
+  it('says only part can be released, and that later months need the rest, when a later month caps it', async () => {
+    // April takes 1,500.00 out, so from January to April the lowest it holds is 200.00; January holds 1,700.00.
+    await home().setAllocation('2027-04', 'monthly-buffer', -150000);
+    open('2027-01');
+    const panel = await select(BUFFER);
+    expect(await within(panel).findByRole('button', { name: 'Release for the long month: $200.00' })).toBeTruthy();
+    expect(within(panel).getByText('Only $200.00 of the $406.67 can be released. Later months need the rest.')).toBeTruthy();
+  });
+
+  it('says only part can be released, and that it is all the buffer holds, when it is short of money', async () => {
     await home().moveMoney('2026-12', { fromCategoryId: 'monthly-buffer', toCategoryId: null, amountCents: 150000 });
     open('2027-01');
     const panel = await select(BUFFER);
     expect(await within(panel).findByRole('button', { name: 'Release for the long month: $200.00' })).toBeTruthy();
-    expect(within(panel).getByText('The buffer holds $200.00 of the $406.67 this month needs.')).toBeTruthy();
+    expect(within(panel).getByText('Only $200.00 of the $406.67 can be released. That is all the buffer holds.')).toBeTruthy();
+  });
+
+  it('is inert on a month still loading behind it', async () => {
+    const spy = vi.spyOn(home(), 'setAllocation');
+    let release: () => void = () => undefined;
+    const held = new Promise<void>((r) => { release = r; });
+    const original = home().getBudget.bind(home());
+    vi.spyOn(home(), 'getBudget').mockImplementation(async (m, s, mode) => { if (m === '2027-02') await held; return original(m, s, mode); });
+    open('2027-01');
+    const panel = await select(BUFFER);
+    await within(panel).findByRole('button', { name: 'Release for the long month: $406.67' });
+    fireEvent.click(screen.getByRole('button', { name: 'Next month' }));
+    const button = await within(panel).findByRole('button', { name: 'Release for the long month: $406.67' });
+    await waitFor(() => expect(button.getAttribute('aria-disabled')).toBe('true'));
+    fireEvent.click(button);
+    expect(spy).not.toHaveBeenCalled();
+    release();
   });
 
   it('folds where the money goes, closed, with the total drawn', async () => {
@@ -162,7 +244,7 @@ describe('the buffer’s panel in a long month', () => {
     open('2027-01');
     const panel = await select(BUFFER);
     await within(panel).findByRole('button', { name: /^Release/ });
-    expect(within(panel).queryByText(/^The buffer holds/)).toBeNull();
+    expect(within(panel).queryByText(/can be released/)).toBeNull();
   });
 });
 

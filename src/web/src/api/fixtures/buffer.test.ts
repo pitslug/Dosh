@@ -133,6 +133,13 @@ describe('the monthly buffer in the fixtures (SPEC 2.2, 4.9)', () => {
     expect((await read(h, FIXTURE_BUFFER_ID, 'month', JANUARY)).m.buffer).toMatchObject({ releaseCents: 20000, releaseSetToCents: -20000, holdsCents: 20000 });
   });
 
+  it('caps the release at the lowest Available from the viewed month through the later months it keeps, as the server does', async () => {
+    const h = home();
+    // April takes 1,500.00 out: January holds 1,700.00, but from January to April the lowest is 200.00.
+    await h.setAllocation('2027-04', FIXTURE_BUFFER_ID, -150000);
+    expect((await read(h, FIXTURE_BUFFER_ID, 'month', JANUARY)).m.buffer).toMatchObject({ releaseCents: 20000, releaseSetToCents: -20000, holdsCents: 170000 });
+  });
+
   it('is nominated and cleared with the category PATCH; nominating one clears the other', async () => {
     const h = home();
     const made = await h.createCategory({ groupId: 'later', name: 'Spare money' });

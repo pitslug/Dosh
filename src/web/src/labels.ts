@@ -175,9 +175,17 @@ export const BUFFER_TEXT = {
   fund: (money: string) => `Fund buffer: ${money}`,
   funded: '✓ Buffer funded',
   release: (money: string) => `Release for the long month: ${money}`,
-  released: '✓ Released',
+  /** A long month with nothing to release: the read cannot tell released from nothing to spare, so no tick. */
+  nothingToRelease: 'Nothing to release',
+  nothingToSpare: 'The buffer has nothing to spare for this month.',
+  nothingMore: 'Nothing more to release this month.',
+  /** A month whose Needed for the buffer is zero. */
+  nothingToFund: 'Nothing to fund',
   releaseHint: `Puts it back in ${L.unallocated}, then fund as usual. One step to undo.`,
-  holdsOnly: (holds: string, needs: string) => `The buffer holds ${holds} of the ${needs} this month needs.`,
+  /** Only part of the month's figure can be released (eleaseCents of |monthCents|), and why, from holdsCents. */
+  onlyPart: (release: string, month: string) => `Only ${release} of the ${month} can be released.`,
+  laterNeedRest: 'Later months need the rest.',
+  allItHolds: 'That is all the buffer holds.',
   comesFrom: 'Where it comes from',
   goesTo: 'Where it goes',
   monthsAhead: 'The months ahead',

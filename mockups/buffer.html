@@ -127,7 +127,7 @@ const releaseCap = () => Math.max(0, availOf(findIt('buffer')) + released);
 const releaseOffer = () => Math.min(releaseWanted(), releaseCap());
 
 /* ---------- outlook: a running balance over the next 12 months ----------
-   From what the buffer holds now. Month 0 shows what is still to happen this month (struck through once done); later
+   From what the buffer holds now. Month 0 shows what is still to happen this month (nothing once done, as the server reads it); later
    short months put in their figure and later long months draw theirs, in full. */
 function outlook() {
   const bufNow = availOf(findIt('buffer'));
@@ -136,14 +136,13 @@ function outlook() {
   for (let i = 0; i < 12; i++) {
     const d = new Date(VIEW.y, VIEW.m + i, 1), w = fridays(d.getFullYear(), d.getMonth());
     const name = 'Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec'.split(' ')[d.getMonth()] + ' ' + d.getFullYear();
-    let change = bufferFigure(w), isDone = false;
+    let change = bufferFigure(w);
     if (i === 0) {
       const b = findIt('buffer');
-      if (w === 5) { isDone = released > 0; change = isDone ? -released : -releaseOffer(); }
-      else { isDone = needOf(b) - allocOf(b) <= 0; change = isDone ? needOf(b) : needOf(b) - allocOf(b); }
+      change = w === 5 ? -(released ? 0 : releaseOffer()) : Math.max(0, needOf(b) - allocOf(b));
     }
-    if (!isDone) bal += change;
-    rows.push({ name, long: w === 5, change, bal, done: isDone });
+    bal += change;
+    rows.push({ name, long: w === 5, change, bal });
     if (!low || bal < low.bal) low = { bal, name: d.toLocaleDateString('en-AU', { month: 'long', year: 'numeric' }) };
   }
   const years = [...new Set(Array.from({ length: 12 }, (_, i) => new Date(VIEW.y, VIEW.m + i, 1).getFullYear()))].filter(y => fridaysInYear(y) === 53);
@@ -177,7 +176,7 @@ function modebar() {
 }
 function rowHtml(it) {
   const st = statusOf(it), mark = it.kind === 'buffer' ? BUFMARK : '';
-  const sub = it.kind === 'buffer' && LONG ? (released ? `Released ${fmt(released)} in ${VIEW.name}` : `Releases ${fmt(releaseOffer())} in ${VIEW.name}`)
+  const sub = it.kind === 'buffer' && LONG && !released && releaseOffer() ? `Releases ${fmt(releaseOffer())} in ${VIEW.name}`
     : cadenceOf(it) + (it.due ? ', ' + it.due.replace(/^./, c => c.toLowerCase()) : '');
   return `<tr class="row${sel === it.id ? ' sel' : ''}" data-sel="${it.id}" tabindex="0">
     <td class="name">${esc(it.name)}${mark}<small>${esc(sub)}</small></td>
@@ -203,12 +202,14 @@ function bufferPanel(it) {
   if (f >= 0) {
     const left = Math.max(0, needOf(it) - allocOf(it));
     top = `<div class="buffig"><small>${VIEW.name} puts in</small><b>${fmt(f)}</b><small>Plan less ${LABELS.needed} for ${lines.length} weekly and fortnightly categories</small></div>
-      <div class="fund"><button class="btn blue" ${left ? `data-fund="buffer:${left}"` : 'aria-disabled="true"'}>${left ? 'Fund buffer: ' + fmt(left) : '✓ Buffer funded'}</button></div>`;
+      <div class="fund"><button class="btn blue" ${left ? `data-fund="buffer:${left}"` : 'aria-disabled="true"'}>${left ? 'Fund buffer: ' + fmt(left) : needOf(it) > 0 ? '✓ Buffer funded' : 'Nothing to fund'}</button></div>`;
   } else {
-    const offer = releaseOffer(), want = releaseWanted();
+    /* The read cannot tell released from nothing to spare, so the words are true either way: no tick. */
+    const offer = released ? 0 : releaseOffer(), want = releaseWanted(), holds = availOf(it);
     top = `<div class="buffig draw"><small>${VIEW.name} draws</small><b>${fmt(want)}</b><small>5 Fridays: weekly and fortnightly categories need a fifth week</small></div>
-      <div class="fund"><button class="btn blue" ${released || !offer ? 'aria-disabled="true"' : 'data-act="release"'}>${released ? '✓ Released' : 'Release for the long month: ' + fmt(offer)}</button>
-      ${!released && offer < want ? `<small class="hint">The buffer holds ${fmt(offer)} of the ${fmt(want)} this month needs.</small>` : ''}
+      <div class="fund"><button class="btn blue" ${!offer ? 'aria-disabled="true"' : 'data-act="release"'}>${offer ? 'Release for the long month: ' + fmt(offer) : 'Nothing to release'}</button>
+      ${!offer ? `<small class="hint">${holds <= 0 ? 'The buffer has nothing to spare for this month.' : 'Nothing more to release this month.'}</small>` : ''}
+      ${offer && offer < want ? `<small class="hint">Only ${fmt(offer)} of the ${fmt(want)} can be released.${holds > offer ? ' Later months need the rest.' : holds === offer ? ' That is all the buffer holds.' : ''}</small>` : ''}
       <small class="hint">Puts it back in ${LABELS.unallocated}, then fund as usual. One step to undo.</small></div>`;
   }
   /* Same shape in both months: Plan, this month's Needed and the difference, folded. */
@@ -223,7 +224,7 @@ function bufferPanel(it) {
     <small class="hint" style="margin-top:2px">${VIEW.full} to ${last}, if each short month is funded and each long month released.</small>
     <table class="buftab run"><thead><tr><th>Month</th><th class="num">In or out</th><th class="num">Holds after</th></tr></thead><tbody>
       <tr class="put"><td>Now</td><td></td><td class="num">${fmt(bufNow)}</td></tr>
-      ${rows.map(r => `<tr class="${r.long ? 'long' : 'put'}${r.done ? ' done' : ''}"><td>${r.name}</td><td class="num">${signedFmt(r.change)}</td><td class="num${r.bal < 0 ? ' neg' : ''}">${fmt(r.bal)}</td></tr>`).join('')}
+      ${rows.map(r => `<tr class="${r.long ? 'long' : 'put'}"><td>${r.name}</td><td class="num">${signedFmt(r.change)}</td><td class="num${r.bal < 0 ? ' neg' : ''}">${fmt(r.bal)}</td></tr>`).join('')}
     </tbody></table>${verdict}
     ${years.map(y => `<small class="hint" style="margin-top:6px">${y} has 53 Fridays, so it draws a week more than it puts in.</small>`).join('')}`;
   return `<aside class="pane pad detail" aria-live="polite">

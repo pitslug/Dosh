@@ -2,7 +2,9 @@ import { useId, useState } from 'react';
 import { api, errorText } from '../../api';
 import type { Budget, CategoryGroup, CategoryItem, Id } from '../../api/types';
 import { BUFFER_TEXT } from '../../labels';
-import { useCategories, useInvalidatePlan } from '../../queries';
+import { today } from '../../clock';
+import { toIsoMonth } from '../../dates';
+import { useBudget, useCategories, useInvalidatePlan } from '../../queries';
 import { fullCategoryName } from '../../register/lists';
 import { useToast } from '../../ui/Toast';
 
@@ -10,14 +12,15 @@ const NEW = 'new';
 
 /**
  * What the chooser lists, by group: shown categories and line items with no need of any kind, no line items of their own,
- * not payment categories, and always the one nominated now. This only chooses what to offer; the server decides.
+ * not payment categories, and always the one nominated now, even one holding line items, so it can be cleared. This only
+ * chooses what to offer; the server decides.
  */
 function offered(groups: CategoryGroup[]): { group: CategoryGroup; items: { id: Id; label: string }[] }[] {
   const canBe = (c: CategoryItem, parentHidden: boolean) => c.isMonthlyBuffer || (!c.isHidden && !parentHidden && c.need === null && c.kind === 'normal');
   return groups.map((g) => ({
     group: g,
     items: g.categories.flatMap((c) => (c.items.length
-      ? c.items.filter((i) => canBe(i, c.isHidden)).map((i) => ({ id: i.id, label: fullCategoryName(g.name, i.name, c.name) }))
+      ? [...(c.isMonthlyBuffer ? [{ id: c.id, label: fullCategoryName(g.name, c.name) }] : []), ...c.items.filter((i) => canBe(i, c.isHidden)).map((i) => ({ id: i.id, label: fullCategoryName(g.name, i.name, c.name) }))]
       : canBe(c, false) ? [{ id: c.id, label: fullCategoryName(g.name, c.name) }] : [])),
   })).filter((x) => x.items.length > 0);
 }
@@ -39,12 +42,18 @@ export function BufferSetting({ budget: b }: { budget: Budget }) {
   const [busy, setBusy] = useState(false);
   const [newName, setNewName] = useState('Monthly buffer');
   const [newGroup, setNewGroup] = useState<string | null>(null);
+  // A category created here whose nomination was refused: Try again repeats only the nomination.
+  const [retry, setRetry] = useState<string | null>(null);
+  // Whether the nominated category is in effect is the budget read's word (SPEC 4.9).
+  const { data: month } = useBudget(b.id, toIsoMonth(today()), 'month', 'now');
   // The setting keeps its place while the categories load.
   if (!groups) return <div className="setting" aria-busy="true"><div><h2>Monthly buffer</h2><p className="note">{BUFFER_TEXT.chooserNote}</p></div></div>;
 
   const current = groups.flatMap((g) => g.categories.flatMap((c) => [c, ...c.items])).find((c) => c.isMonthlyBuffer) ?? null;
   const value = choice ?? current?.id ?? '';
   const group = newGroup ?? groups[groups.length - 1]?.id ?? '';
+  const buffer = month?.budgetId === b.id ? month.buffer : null;
+  const note = current && buffer && !buffer.inEffect && buffer.notInEffect && buffer.categoryId === current.id ? BUFFER_TEXT.notInEffect(buffer.notInEffect, current.name) : '';
   const budgetApi = api.forBudget(b.id);
 
   /** Runs a write; refreshes the budget page's reads and the category lists either way, since a create may have landed. */
@@ -55,6 +64,7 @@ export function BufferSetting({ budget: b }: { budget: Budget }) {
     try {
       toast(await work());
       setChoice(null);
+      setRetry(null);
     } catch (e) {
       setProblem(errorText(e));
     } finally {
@@ -67,6 +77,7 @@ export function BufferSetting({ budget: b }: { budget: Budget }) {
     // One change at a time; the chooser keeps its focus meanwhile rather than being disabled.
     if (busy) return;
     setProblem('');
+    setRetry(null);
     if (v === NEW) { setChoice(NEW); return; }
     if (v === '') {
       if (!current) { setChoice(null); return; }
@@ -79,12 +90,21 @@ export function BufferSetting({ budget: b }: { budget: Budget }) {
     }, v);
   }
 
+  function nominateAgain(id: string) {
+    if (busy) return;
+    void write(async () => {
+      const made = await budgetApi.updateCategory(id, { isMonthlyBuffer: true });
+      return `${made.name} is the monthly buffer now`;
+    }, id);
+  }
+
   function create() {
     const name = newName.trim();
     void write(async () => {
       const made = await budgetApi.createCategory({ groupId: group, name });
       // The chooser shows the new category's refusal as its own from here on.
       setChoice(made.id);
+      setRetry(made.id);
       await budgetApi.updateCategory(made.id, { isMonthlyBuffer: true });
       return `${made.name} is the monthly buffer now`;
     }, NEW);
@@ -108,6 +128,10 @@ export function BufferSetting({ budget: b }: { budget: Budget }) {
           <option value={NEW}>Create a new category…</option>
         </select>
         {problem && <p className="err" id={errId} role="alert" style={{ marginTop: 6 }}>{problem}</p>}
+        {problem && retry && value === retry && (
+          <div className="btnrow" style={{ marginTop: 0 }}><button type="button" className="btn sm" onClick={() => nominateAgain(retry)}>Try again</button></div>
+        )}
+        {note && <p className="note">{note}</p>}
         <small>{BUFFER_TEXT.chooserRule}</small>
         {value === NEW && (
           <div className="newcat">

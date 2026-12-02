@@ -99,14 +99,15 @@ describe('the Now box', () => {
     open();
     const panel = await select('Household');
     const box = await within(panel).findByRole('button', { name: 'Fund this month: $150.00, adds $50.00' });
-    fireEvent.keyDown(box, { key: 'Enter', repeat: true });
+    // A held Enter repeats; the repeat's default is stopped, so it never presses the box.
+    expect(fireEvent.keyDown(box, { key: 'Enter', repeat: true })).toBe(false);
     expect(spy).not.toHaveBeenCalled();
     act(() => { fireEvent.click(box); fireEvent.click(box); });
     await within(panel).findByRole('button', { name: 'Fund this month: $150.00, funded' });
     expect(spy).toHaveBeenCalledTimes(1);
   });
 
-  it('names both months in its title when the period crosses the month’s end', async () => {
+  it('names both months in its name, title and toast when the period crosses the month’s end', async () => {
     const original = home().getBudget.bind(home());
     vi.spyOn(home(), 'getBudget').mockImplementation(async (m, s, mode) => {
       const month = await original(m, s, mode);
@@ -119,8 +120,13 @@ describe('the Now box', () => {
     });
     open();
     const panel = await select('Household');
-    const box = await within(panel).findByRole('button', { name: 'Fund this month: $150.00, adds $75.00' });
+    const box = await within(panel).findByRole('button', { name: 'Fund this month: $150.00, adds $75.00 ($50.00 to December, $25.00 to January)' });
     expect(box.title).toBe('$50.00 to December, $25.00 to January');
+    vi.spyOn(home(), 'fundPeriod').mockImplementation(async (m) => ({
+      allocatedCents: 7500, parts: [{ month: '2026-12', addCents: 5000 }, { month: '2027-01', addCents: 2500 }], undoStepId: null, month: await original(m, 'month', 'now'),
+    }));
+    fireEvent.click(box);
+    await waitFor(() => expect(document.getElementById('toast')?.textContent).toBe('Household: added $75.00 ($50.00 to December, $25.00 to January)'));
   });
 
   it('goes to the budget and month of the figures on screen, not the address', async () => {
@@ -146,9 +152,18 @@ describe('the Plan box', () => {
     const panel = await select('Groceries');
     const box = await within(panel).findByRole('button', { name: 'Fund to Plan: $1,733.33, adds $133.33' });
     expect(box.textContent).toContain('Plan, a month');
+    expect(fireEvent.keyDown(box, { key: 'Enter', repeat: true })).toBe(false);
     fireEvent.click(box);
     await waitFor(() => expect(spy).toHaveBeenCalledWith('2026-12', { categoryId: 'groceries', scale: 'month', to: 'plan' }, 'now'));
     expect(await within(panel).findByRole('button', { name: 'Fund to Plan: $1,733.33, funded' })).toBeTruthy();
+  });
+
+  it('is the plain figure at Year, where the read has no month Plan figure to fund to', async () => {
+    open('year');
+    const panel = await select('Groceries');
+    await within(panel).findByRole('button', { name: /^Fund this month/ });
+    expect(within(panel).queryByRole('button', { name: /^Fund to Plan/ })).toBeNull();
+    expect(panel.querySelector('.pair .p')?.textContent).toMatch(/^Plan, a year\$/);
   });
 
   it('is a button for a fortnightly Need too, with the hint beneath the pair', async () => {

@@ -37,13 +37,15 @@ function open(c: BudgetCategory, onClose = () => {}) {
       </ToastProvider>
     </QueryClientProvider>,
   );
+  // The window draws its form once the scheduled items have arrived.
+  return screen.findByRole('button', { name: 'Save' });
 }
 
 afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 
 describe('the need window', () => {
   it('offers an amount each fortnight between the week and the month', async () => {
-    open(await category('household'));
+    await open(await category('household'));
     const kind = screen.getByLabelText<HTMLSelectElement>('Needed');
     expect(Array.from(kind.options).map((o) => o.textContent)).toEqual(
       ['Nothing', 'An amount each week', 'An amount each fortnight', 'An amount each month', 'An amount by a date']);
@@ -52,7 +54,7 @@ describe('the need window', () => {
   it('labels the amount a fortnight, explains it, and sends kind fortnightly', async () => {
     const setNeed = vi.spyOn(home(), 'setNeed');
     const closed = vi.fn();
-    open(await category('household'), closed);
+    await open(await category('household'), closed);
     fireEvent.change(screen.getByLabelText('Needed'), { target: { value: 'fortnightly' } });
     expect(screen.getByText('Each month needs half this amount for every week the month holds, counted by the weekday in Settings.')).toBeTruthy();
     fireEvent.change(screen.getByLabelText('Amount a fortnight'), { target: { value: '400' } });
@@ -62,7 +64,7 @@ describe('the need window', () => {
   });
 
   it('offers no every-N-weeks repeat for a new need by a date, and says what to use instead', async () => {
-    open(await category('household'));
+    await open(await category('household'));
     fireEvent.change(screen.getByLabelText('Needed'), { target: { value: 'bill' } });
     const often = screen.getByLabelText<HTMLSelectElement>('How often');
     expect(Array.from(often.options).map((o) => o.value)).toEqual(['monthDay', 'lastDay', 'nthWeekday', 'twice']);
@@ -75,7 +77,7 @@ describe('the need window', () => {
     const item = await home().createScheduledItem({ kind: 'bill', name: 'Fuel card', amountCents: 9000, categoryId: 'fuel', startDate: '2026-12-11', schedule, isActive: true, mode: 'topUp' });
     const update = vi.spyOn(home(), 'updateScheduledItem');
     const closed = vi.fn();
-    open(await category('fuel'), closed);
+    await open(await category('fuel'), closed);
     const often = screen.getByLabelText<HTMLSelectElement>('How often');
     await waitFor(() => expect(often.value).toBe('weeks'));
     expect(Array.from(often.options).map((o) => o.value)).toContain('weeks');
@@ -85,16 +87,32 @@ describe('the need window', () => {
     // The stored schedule and start date go back exactly as they were (its anchor is not its start date).
     expect(update).toHaveBeenCalledWith(item.id, expect.objectContaining({ schedule, startDate: '2026-12-11' }));
     cleanup();
-    open(await category('fuel'));
+    await open(await category('fuel'));
     const again = screen.getByLabelText<HTMLSelectElement>('How often');
     await waitFor(() => expect(again.value).toBe('weeks'));
     fireEvent.change(again, { target: { value: 'monthDay' } });
     expect(Array.from(again.options).map((o) => o.value)).toEqual(['monthDay', 'lastDay', 'nthWeekday', 'twice']);
   });
 
+  it('draws nothing that can be saved until the scheduled items arrive, then opens a stored need by a date with its own values', async () => {
+    let release: () => void = () => undefined;
+    const held = new Promise<void>((r) => { release = r; });
+    const original = home().listScheduledItems.bind(home());
+    vi.spyOn(home(), 'listScheduledItems').mockImplementation(async () => { await held; return original(); });
+    void open(await category('rates'));
+    expect(screen.getByText('Loading…')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Save' })).toBeNull();
+    expect(screen.queryByLabelText('Paid to')).toBeNull();
+    release();
+    expect(await screen.findByRole('button', { name: 'Save' })).toBeTruthy();
+    expect(screen.getByLabelText<HTMLInputElement>('Paid to').value).toBe('Council rates');
+    expect(screen.getByLabelText<HTMLInputElement>('Day of the month').value).toBe('15');
+    expect(screen.getByLabelText<HTMLInputElement>('Every how many months').value).toBe('6');
+  });
+
   it('opens a stored fortnightly need on its own kind and amount', async () => {
     await home().setNeed('household', { kind: 'fortnightly', amountCents: 12345, mode: 'setAside' });
-    open(await category('household'));
+    await open(await category('household'));
     expect(screen.getByLabelText<HTMLSelectElement>('Needed').value).toBe('fortnightly');
     expect(screen.getByLabelText<HTMLInputElement>('Amount a fortnight').value).toBe('123.45');
   });

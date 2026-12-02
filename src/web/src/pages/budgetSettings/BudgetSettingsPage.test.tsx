@@ -273,6 +273,48 @@ describe('the Monthly buffer chooser', () => {
     expect((await home().listCategories()).flatMap((g) => g.categories).some((c) => c.name === 'Long months')).toBe(true);
     await waitFor(() => expect(optionTexts(s)).toContain('Later: Long months'));
   });
+
+  it('keeps the new category chosen after a refused nomination, and Try again repeats only the nomination', async () => {
+    const create = vi.spyOn(home(), 'createCategory');
+    const update = vi.spyOn(home(), 'updateCategory').mockRejectedValueOnce(new ApiError(409, 'This change clashed with another change made at the same time. Nothing was saved; try again.'));
+    open(`/b/${FIXTURE_BUDGET_ID}/settings`);
+    await page();
+    const s = await chooser();
+    await waitFor(() => expect(s.value).toBe('monthly-buffer'));
+    fireEvent.change(s, { target: { value: 'new' } });
+    fireEvent.change(await screen.findByRole('textbox', { name: 'Name of the new category' }), { target: { value: 'Long months' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Create and use it' }));
+    await screen.findByRole('alert');
+    const made = await create.mock.results[0]?.value as { id: string };
+    await waitFor(() => expect(s.value).toBe(made.id));
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    await waitFor(() => expect(update).toHaveBeenCalledTimes(2));
+    expect(update).toHaveBeenLastCalledWith(made.id, { isMonthlyBuffer: true });
+    expect(create).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(screen.queryByRole('alert')).toBeNull());
+    expect(s.value).toBe(made.id);
+  });
+
+  it('lists the category nominated now even when it holds line items, with why it is not in effect, so it can be cleared', async () => {
+    const original = home().listCategories.bind(home());
+    vi.spyOn(home(), 'listCategories').mockImplementation(async () => (await original()).map((g) => ({
+      ...g, categories: g.categories.map((c) => ({ ...c, isMonthlyBuffer: c.id === 'utilities' })),
+    })));
+    const originalBudget = home().getBudget.bind(home());
+    vi.spyOn(home(), 'getBudget').mockImplementation(async (m, sc, mode) => ({
+      ...(await originalBudget(m, sc, mode)),
+      buffer: { categoryId: 'utilities', inEffect: false, notInEffect: 'hasItems', monthCents: null, parts: [], releaseCents: null, releaseSetToCents: null, holdsCents: null, outlook: [], lowestCents: null, lowestMonth: null },
+    }));
+    const update = vi.spyOn(home(), 'updateCategory');
+    open(`/b/${FIXTURE_BUDGET_ID}/settings`);
+    await page();
+    const s = await chooser();
+    await waitFor(() => expect(s.value).toBe('utilities'));
+    expect(optionTexts(s)).toContain('Bills: Utilities');
+    expect(await screen.findByText('Utilities is nominated as the monthly buffer, but it holds line items, so it is not in effect. Choose another category as the buffer in Budget settings.')).toBeTruthy();
+    fireEvent.change(s, { target: { value: '' } });
+    await waitFor(() => expect(update).toHaveBeenCalledWith('utilities', { isMonthlyBuffer: false }));
+  });
 });
 
 describe('the budget menu at phone width', () => {

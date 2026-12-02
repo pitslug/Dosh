@@ -67,9 +67,16 @@ export function BufferPanel({ category: c, buffer: b, data, allocate, mover }: {
       <div className="fund">
         <button type="button" className="btn blue" aria-disabled={!release || !ready || undefined} onKeyDown={holdRepeat}
           onClick={() => { if (release && ready && b.releaseSetToCents !== null) allocate.setTo(c, b.releaseSetToCents); }}>
-          {release ? BUFFER_TEXT.release(formatMoney(release)) : BUFFER_TEXT.released}
+          {release ? BUFFER_TEXT.release(formatMoney(release)) : BUFFER_TEXT.nothingToRelease}
         </button>
-        {release > 0 && release < Math.abs(monthCents) && <small className="hint">{BUFFER_TEXT.holdsOnly(formatMoney(release), formatMoney(Math.abs(monthCents)))}</small>}
+        {/* Words true whether it was released or there was nothing to spare: the read cannot tell the two apart. */}
+        {!release && <small className="hint">{(b.holdsCents ?? 0) <= 0 ? BUFFER_TEXT.nothingToSpare : BUFFER_TEXT.nothingMore}</small>}
+        {release > 0 && release < Math.abs(monthCents) && (
+          <small className="hint">
+            {BUFFER_TEXT.onlyPart(formatMoney(release), formatMoney(Math.abs(monthCents)))}
+            {(b.holdsCents ?? 0) > release ? ` ${BUFFER_TEXT.laterNeedRest}` : (b.holdsCents ?? 0) === release ? ` ${BUFFER_TEXT.allItHolds}` : ''}
+          </small>
+        )}
         <small className="hint">{BUFFER_TEXT.releaseHint}</small>
       </div>
     </>
@@ -81,7 +88,7 @@ export function BufferPanel({ category: c, buffer: b, data, allocate, mover }: {
       <div className="fund">
         <button type="button" className="btn blue" aria-disabled={!toFund || !ready || undefined} onKeyDown={holdRepeat}
           onClick={() => { if (toFund && ready && c.funding) allocate.setTo(c, c.funding.toNeededCents); }}>
-          {toFund ? BUFFER_TEXT.fund(formatMoney(toFund)) : BUFFER_TEXT.funded}
+          {toFund ? BUFFER_TEXT.fund(formatMoney(toFund)) : f.monthNeededCents > 0 ? BUFFER_TEXT.funded : BUFFER_TEXT.nothingToFund}
         </button>
       </div>
     </>

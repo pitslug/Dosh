@@ -1,7 +1,8 @@
 // Pure budget-page logic. Engine figures come from the API; this only adds up
 // and words what the page shows.
 import { formatMoney } from '../money';
-import type { BudgetBuffer, BudgetCategory, BudgetGroup, BudgetMonth, BudgetPay, Cents, LoanFrequency, Priority, Schedule, ScheduledItem } from '../api/types';
+import { monthName } from '../dates';
+import type { BudgetBuffer, BudgetCategory, BudgetGroup, BudgetMonth, PeriodPart, BudgetPay, Cents, LoanFrequency, Priority, Schedule, ScheduledItem } from '../api/types';
 
 /** Leaf categories (the ones money is allocated to) in display order. */
 export function leaves(groups: BudgetGroup[]): BudgetCategory[] {
@@ -194,3 +195,6 @@ export function bufferInEffect(data: BudgetMonth, c: BudgetCategory): BudgetBuff
   const b = data.buffer;
   return b && b.inEffect && b.categoryId === c.id ? b : null;
 }
+
+/** "$50.00 to December, $25.00 to January": the months a period's funding adds to, from the server's parts. */
+export const partsText = (parts: PeriodPart[]): string => parts.map((p) => `${formatMoney(p.addCents)} to ${monthName(p.month)}`).join(', ');

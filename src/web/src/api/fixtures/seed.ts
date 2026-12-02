@@ -2,9 +2,7 @@
 // mock-ups' (mockups/assets/common.js and txns.js); none of it is real.
 import type { Account, CategoryKind, NeedMode, Priority, Schedule, ScheduledItem, Transaction, TransactionState, Weekday } from '../types';
 
-/** Thursday 10 December 2026, the day the mock-ups show. */
-export const FIXTURE_TODAY = '2026-12-10';
-export const FIXTURE_MONTH = '2026-12';
+export { FIXTURE_MONTH, FIXTURE_TODAY } from './day';
 export const FIXTURE_UNALLOCATED = 34200;
 export const FIXTURE_FUNDED_WEEKS = 6;
 export const FIXTURE_WEEKS_IN_MONTH = 4;
@@ -33,7 +31,8 @@ const monthly = (id: string, name: string, perMonth: number, allocated: number, 
   ({ id, name, kind: 'normal', need: { kind: 'monthly', perMonth }, monthNeed: perMonth, allocated, spent, available, cover });
 const single = (leaf: SeedLeaf): SeedCategory => ({ id: leaf.id, name: leaf.name, leaf });
 
-export const SEED_GROUPS: SeedGroup[] = [
+/** The household's categories, made on each call: a function, so a production build drops them with the rest of the fixtures. */
+const seedGroups = (): SeedGroup[] => [
   { id: 'bills', name: 'Bills', categories: [
     { id: 'utilities', name: 'Utilities', items: [
       bill('power', 'Electricity', 42000, 3, '2027-01-19', 14000, 14000, 28000, 9),
@@ -83,7 +82,7 @@ const BILL_PAYEE: Record<string, string> = { streaming: 'Reelhouse', internet: '
 export type SeedScheduledItem = Omit<ScheduledItem, 'budgetId'>;
 
 export function seedScheduledItems(): SeedScheduledItem[] {
-  const bills: SeedScheduledItem[] = SEED_GROUPS.flatMap((g) => g.categories.flatMap((c) => c.items ?? (c.leaf ? [c.leaf] : [])))
+  const bills: SeedScheduledItem[] = seedGroups().flatMap((g) => g.categories.flatMap((c) => c.items ?? (c.leaf ? [c.leaf] : [])))
     .flatMap((l) => l.need?.kind === 'bill' ? [{
       id: 'si-' + l.id, kind: 'bill' as const, name: BILL_PAYEE[l.id] ?? l.name, amountCents: l.need.amount, categoryId: l.id,
       startDate: '2026-01-01', schedule: sched({ anchor: l.need.due.slice(0, 8) + '01', everyN: l.need.everyMonths, dayOfMonth: Number(l.need.due.slice(8, 10)) }),
@@ -183,7 +182,7 @@ export interface BudgetSeed {
 /** The household from the mock-ups. */
 export function householdSeed(): BudgetSeed {
   return {
-    groups: structuredClone(SEED_GROUPS), scheduled: seedScheduledItems(), txns: seedTransactions(), accounts: structuredClone(SEED_ACCOUNTS),
+    groups: seedGroups(), scheduled: seedScheduledItems(), txns: seedTransactions(), accounts: structuredClone(SEED_ACCOUNTS),
     unallocated: FIXTURE_UNALLOCATED, weekCountWeekday: 'friday', debtGroupId: 'debt', bufferIds: [FIXTURE_BUFFER_ID],
     otherPayeeNames: [['Harvest Lane Grocer', 'HARVEST LANE GROCER 0417'], ['Harvest Lane Grocer', 'Harvest Lane Gr Bayside'], ['Southern Mobile', 'STHN MOBILE PTY']],
     unusedPayees: [['Driftwood Picture Framers', 'household']],

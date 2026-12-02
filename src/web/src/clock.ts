@@ -1,5 +1,5 @@
 import { useFixtures } from './api';
-import { FIXTURE_TODAY } from './api/fixtures/seed';
+import { FIXTURE_TODAY } from './api/fixtures/day';
 import { parseIso } from './dates';
 
 /** Today as a local calendar day. The fixtures are fixed on the day the mock-ups show. */

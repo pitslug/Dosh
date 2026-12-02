@@ -757,8 +757,10 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
         return { categoryId: state.id, inEffect: false, notInEffect: state.notInEffect, monthCents: null, parts: [], releaseCents: null, releaseSetToCents: null, holdsCents: null, outlook: [], lowestCents: null, lowestMonth: null };
       }
       const monthCents = bufferFor(month, l.id), allocated = allocIn(l, month), holds = availableIn(l, month);
-      // Capped at what it holds: later months have no data of their own here, so the lowest Available is this month's.
-      const releaseCents = monthCents < 0 ? Math.min(Math.max(0, allocated - monthCents), Math.max(0, holds)) : 0;
+      // Capped at the lowest Available from this month through the last later month the invented server keeps (SPEC 2.2).
+      const kept = [...laterBufferAlloc.keys()].filter((m) => m > month);
+      const lowestAhead = Math.min(holds, ...kept.map((m) => availableIn(l, m)));
+      const releaseCents = monthCents < 0 ? Math.min(Math.max(0, allocated - monthCents), Math.max(0, lowestAhead)) : 0;
       const outlook: BudgetBuffer['outlook'] = [];
       let after = holds;
       const first = parseIso(month + '-01');

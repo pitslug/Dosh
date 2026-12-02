@@ -897,7 +897,6 @@ details.igroup ul { margin: 0; padding: 8px 12px 10px 30px; display: grid; gap: 
 .buftab tr.long td { font-weight: 600; }
 .buftab tr.put td { color: var(--muted); }
 .buftab tr.put td:last-child { color: var(--ink); }
-.buftab tr.done td:nth-child(2) { text-decoration: line-through; }
 .buftab.run td { padding-top: 3px; padding-bottom: 3px; }
 .detail h3.bufh { font-size: 14px; margin: 16px 0 0; }
 .verdict { margin: 8px 0 0; padding: 8px 10px; border-radius: 8px; font-weight: 600; }

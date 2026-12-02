@@ -14,7 +14,10 @@ const MARKERS = ['has been reconciled again since, so this cannot be','Harvest L
   'fake-token-busy', 'fake-token-clash', 'fake-token-unreadable', 'fake-token-too-large', 'fake-token-no-answer', 'fake-token-other-account',
   'HARVEST LANE GROCER 0417', 'Harvest Lane Gr Bayside', 'STHN MOBILE PTY', 'Driftwood Picture Framers', 'Bayside Rewards card',
   'fx-acct-store-card', 'Harbour Store card', 'fake-token-unbalanced', 'Bayview Home Loan', 'Names are used once.',
-  'Bayside Aquatic Centre', 'Swimming lessons, term 4', 'the buffer works out its own.'];
+  'Bayside Aquatic Centre', 'Swimming lessons, term 4', 'the buffer works out its own.',
+  // The monthly buffer's and fund-period's refusals the fixtures answer as the server does, and the buffer's seed id.
+  'monthly-buffer', 'so it takes no need by a date.', 'so it cannot hold line items.', 'or none, before hiding it.', 'so it cannot be the monthly buffer.',
+  'before making it the monthly buffer.', 'scale is required: week, fortnight, month or year.', 'This would take an allocation beyond'];
 const dist = new URL('../dist/', import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1');
 
 function files(dir) {

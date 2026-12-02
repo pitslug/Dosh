@@ -10,6 +10,7 @@ import { keys, useInvalidateMoney } from '../../queries';
 import { budgetUndoPage } from '../../register/undo';
 import { useUndoHistory } from '../../shell/UndoProvider';
 import { useToast } from '../../ui/Toast';
+import { partsText } from '../../budget/logic';
 
 /** "December and January": the months a period's parts went to, from the server's answer. */
 const monthsOf = (parts: PeriodPart[]) => parts.map((p) => monthName(p.month)).join(' and ');
@@ -36,7 +37,8 @@ export function useFundPeriod(target: WriteTarget | null) {
       .then((r) => {
         // As after an allocation: the month as it now stands, its step id kept out of the cache.
         qc.setQueryData(keys.budget(r.month.budgetId, r.month.month, r.month.scale, r.month.mode), { ...r.month, undoStepId: null });
-        toast(r.allocatedCents ? `${c.name}: added ${formatMoney(r.allocatedCents)}` : `${c.name}: nothing to add`);
+        const across = r.parts.length > 1 ? ` (${partsText(r.parts)})` : '';
+        toast(r.allocatedCents ? `${c.name}: added ${formatMoney(r.allocatedCents)}${across}` : `${c.name}: nothing to add`);
         return invalidate(budgetId);
       })
       .catch((e: unknown) => toast(errorText(e)))
