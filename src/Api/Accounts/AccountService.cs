@@ -164,8 +164,12 @@ public sealed class AccountService(AppDbContext db, TimeProvider time, Budget.Bu
         var today = Today();
         // A loan's next repayment is its repayment need's next due date (its first occurrence on or after today and its
         // start date) while that need is active, otherwise the stored date (docs/SPEC.md 4.2). A repayment moves neither.
-        var bills = (await db.Set<ScheduledItem>().AsNoTracking().Where(s => s.Kind == ScheduledKind.Bill && s.IsActive && s.CategoryId != null).ToListAsync())
-            .GroupBy(s => s.CategoryId!.Value).ToDictionary(g => g.Key, g => OneNeed.Keep(g)!);
+        // The repayment need the reads show (OneNeed.ShownByCategory: a Need row wins), and only while it is active.
+        var bills = OneNeed.ShownByCategory(
+                await db.Set<ScheduledItem>().AsNoTracking().Where(s => s.Kind == ScheduledKind.Bill).ToListAsync(),
+                await db.Set<Need>().AsNoTracking().Select(n => n.CategoryId).ToListAsync())
+            .Where(x => x.Value.IsActive)
+            .ToDictionary(x => x.Key, x => x.Value);
         DateOnly NextDue(Account a, LoanTerms t) =>
             a.PaymentCategoryId is Guid categoryId && bills.GetValueOrDefault(categoryId) is { } bill
                 ? ScheduledRules.NextDue(bill, today) ?? t.NextDue

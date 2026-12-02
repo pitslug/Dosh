@@ -26,6 +26,9 @@ public class CategoryNeedTests
 {
     private const string Today = "2026-12-10";
 
+    /// <summary>A second today, in a short month: a stored 31st reads as the 28th and 29 February as 28 February.</summary>
+    private const string ShortMonthToday = "2027-02-10";
+
     /// <summary>The months whose Needed must not move when an unedited need is sent back.</summary>
     private static readonly string[] Months = ["2026-06", "2026-10", "2026-11", "2026-12", "2027-01", "2027-02", "2027-04", "2027-07"];
 
@@ -78,14 +81,18 @@ public class CategoryNeedTests
         ["every 100,000 months"] = b => Monthly(b, 15, 100_000, "2026-12-01", "2026-12-04"),
         ["every 100,000 weeks"] = b => Weeks(b, "2026-12-04", 100_000),
         ["set aside"] = b => { Monthly(b, 5, 1, null, "2026-06-05"); b.Mode = NeedMode.SetAside; },
+        ["yearly on 29 February from 2024"] = b => Monthly(b, 29, 12, "2024-02-01", "2024-02-29"),
+        ["monthly from a start after today"] = b => Monthly(b, 10, 1, null, "2027-06-10"),
+        ["monthly with no date left before 3000"] = b => Monthly(b, 5, 1, null, "2999-12-20"),
     };
 
-    public static TheoryData<string> ShapeNames
+    public static TheoryData<string, string> ShapeNames
     {
         get
         {
-            var data = new TheoryData<string>();
-            foreach (var key in Shapes.Keys) data.Add(key);
+            var data = new TheoryData<string, string>();
+            foreach (var key in Shapes.Keys)
+                foreach (var today in new[] { Today, ShortMonthToday }) data.Add(key, today);
             return data;
         }
     }
@@ -160,9 +167,9 @@ public class CategoryNeedTests
 
     [Theory]
     [MemberData(nameof(ShapeNames))]
-    public async Task A_need_by_a_date_read_and_sent_back_unchanged_changes_no_stored_field_and_no_months_Needed(string shape)
+    public async Task A_need_by_a_date_read_and_sent_back_unchanged_changes_no_stored_field_and_no_months_Needed(string shape, string today)
     {
-        using var app = new FixedDateApp(Today);
+        using var app = new FixedDateApp(today);
         var category = await app.Category(BudgetKit.Name("Echo"));
         await StoreBill(app, category, Shapes[shape]);
         var stored = await StoredAsync(app, category);
@@ -383,39 +390,62 @@ public class CategoryNeedTests
 
     // ---- Atomicity ----
 
-    /// <summary>Counts the saves it sees and fails every one while switched on, as a database fault would.</summary>
-    private sealed class FailingSave : SaveChangesInterceptor
+    /// <summary>Counts every save the app starts.</summary>
+    private sealed class SaveCounter : SaveChangesInterceptor
     {
-        public bool On { get; set; }
-        public int Attempts { get; private set; }
+        private int _saves;
+
+        public int Saves => _saves;
+
+        public void Reset() => Interlocked.Exchange(ref _saves, 0);
 
         public override ValueTask<InterceptionResult<int>> SavingChangesAsync(DbContextEventData eventData, InterceptionResult<int> result, CancellationToken cancellationToken = default)
         {
-            if (!On) return ValueTask.FromResult(result);
-            Attempts++;
-            throw new DbUpdateException("Refused by the test.");
+            Interlocked.Increment(ref _saves);
+            return ValueTask.FromResult(result);
         }
     }
 
     [Fact]
-    public async Task A_write_whose_save_fails_leaves_the_need_the_need_by_a_date_and_the_priority_as_they_were_after_one_save()
+    public async Task A_write_the_database_refuses_part_way_through_its_save_leaves_the_need_and_the_priority_column_for_column()
     {
-        var failing = new FailingSave();
-        using var app = new FixedDateApp(Today, failing);
-        var dated = await app.Category(BudgetKit.Name("Dated"));
-        await StoreBill(app, dated, Shapes["monthly with a weekend rule"]);
-        var weekly = await app.Category(BudgetKit.Name("Weekly"));
-        await app.SetNeed(weekly, "weekly", 2_500);
-        var before = (await StoredAsync(app, dated), await StoredAsync(app, weekly));
+        // The duplicate lands in the write's own save, so its statements reach the database (the Need row's delete, the
+        // priority's update, the new need by a date) and the unique index refuses the batch after some of them have run.
+        Guid category = default, budget = default;
+        var duplicate = new DuplicateAtSave(() => category, () => budget);
+        using var app = new FixedDateApp(Today, duplicate);
+        category = await app.Category(BudgetKit.Name("Weekly"));
+        await app.WithDbAsync(async db => budget = (await db.Set<Category>().SingleAsync(c => c.Id == category)).BudgetId);
+        await app.Api.Ok(Put(app, category, new { kind = "weekly", amountCents = 2_500, mode = "setAside", priority = "flexible" }));
+        var before = await StoredAsync(app, category);
+        Assert.Contains("need ", before);
+        Assert.Contains("priority Flexible", before);
 
-        failing.On = true;
-        await TestApi.Problem(await Put(app, dated, Body("weekly", "critical")), HttpStatusCode.Conflict);
-        Assert.Equal(1, failing.Attempts);
-        await TestApi.Problem(await Put(app, weekly, Body("byDate", "critical")), HttpStatusCode.Conflict);
-        Assert.Equal(2, failing.Attempts);
-        failing.On = false;
+        duplicate.On = true;
+        var refused = await Put(app, category, Body("byDate", "critical"));
 
-        Assert.Equal(before, (await StoredAsync(app, dated), await StoredAsync(app, weekly)));
+        Assert.Equal(OneNeed.ClashWords, await UndoApp.Refused(refused, HttpStatusCode.Conflict, null));
+        Assert.False(duplicate.On);
+        Assert.Equal(before, await StoredAsync(app, category));
+        Assert.Empty(await BillsAsync(app, category));
+    }
+
+    [Fact]
+    public async Task Every_transition_saves_once()
+    {
+        var counter = new SaveCounter();
+        using var app = new FixedDateApp(Today, counter);
+        foreach (var from in Kinds)
+        {
+            foreach (var to in Kinds)
+            {
+                var category = await app.Category(BudgetKit.Name($"{from} to {to}"));
+                if (from != "none") await app.Api.Ok(Put(app, category, Body(from)));
+                counter.Reset();
+                await app.Api.Ok(Put(app, category, Body(to, "critical")));
+                Assert.True(counter.Saves == 1, $"{from} to {to}: {counter.Saves} saves");
+            }
+        }
     }
 
     [Fact]
@@ -666,6 +696,28 @@ public class CategoryNeedTests
     }
 
     [Fact]
+    public async Task A_loans_repayment_reads_the_terms_and_which_of_amount_and_schedule_still_follow_them()
+    {
+        using var app = new FixedDateApp(Today);
+        var (_, repayment) = await LoanAsync(app);
+        var loan = (await Read(app, repayment)).GetProperty("loan");
+        Assert.Equal((true, 50_000L, "monthly", true, true, true), (loan.GetProperty("isRepayment").GetBoolean(), loan.Cents("repaymentCents"), loan.Str("frequency"),
+            loan.GetProperty("amountFollows").GetBoolean(), loan.GetProperty("scheduleFollows").GetBoolean(), loan.GetProperty("followsLoan").GetBoolean()));
+
+        var read = await Read(app, repayment);
+        loan = (await app.Api.Ok(Send(app, repayment, Edited(read, n => n["amountCents"] = 55_000)))).GetProperty("loan");
+        Assert.Equal((false, true, false), (loan.GetProperty("amountFollows").GetBoolean(), loan.GetProperty("scheduleFollows").GetBoolean(), loan.GetProperty("followsLoan").GetBoolean()));
+
+        read = await Read(app, repayment);
+        loan = (await app.Api.Ok(Send(app, repayment, Edited(read, n => { n["amountCents"] = 50_000; n["byDate"]!["everyMonths"] = 2; })))).GetProperty("loan");
+        Assert.Equal((true, false, false), (loan.GetProperty("amountFollows").GetBoolean(), loan.GetProperty("scheduleFollows").GetBoolean(), loan.GetProperty("followsLoan").GetBoolean()));
+
+        var plain = (await Read(app, await app.Category(BudgetKit.Name("Plain")))).GetProperty("loan");
+        Assert.Equal((false, JsonValueKind.Null, JsonValueKind.Null, false, false), (plain.GetProperty("isRepayment").GetBoolean(), plain.GetProperty("repaymentCents").ValueKind,
+            plain.GetProperty("frequency").ValueKind, plain.GetProperty("amountFollows").GetBoolean(), plain.GetProperty("scheduleFollows").GetBoolean()));
+    }
+
+    [Fact]
     public async Task An_amount_the_owner_changed_stays_when_the_terms_change()
     {
         using var app = new FixedDateApp(Today);
@@ -707,6 +759,254 @@ public class CategoryNeedTests
         Assert.Equal("Ute loan", listed.Str("name"));
     }
 
+    // ---- The echo rule holds only for a date the read would send ----
+
+    /// <summary>A clock whose today the test moves.</summary>
+    private sealed class MovableClock(DateOnly today) : TimeProvider
+    {
+        public DateOnly Today { get; set; } = today;
+
+        public override DateTimeOffset GetUtcNow() => new(Today.ToDateTime(new TimeOnly(12, 0)), TimeSpan.Zero);
+
+        public override TimeZoneInfo LocalTimeZone => TimeZoneInfo.Utc;
+    }
+
+    [Fact]
+    public async Task A_later_date_of_the_same_schedule_is_a_real_change_and_rebuilds_from_it()
+    {
+        using var app = new FixedDateApp(Today);
+        var category = await app.Category(BudgetKit.Name("Phone"));
+        await StoreBill(app, category, Shapes["monthly on the 5th from 5 June (today after this month's date)"]);
+        Assert.Equal(12_000, (await app.Month("2027-01")).Figures(category).Cents("monthNeededCents"));
+        var read = await Read(app, category);
+        Assert.Equal("2027-01-05", read.GetProperty("byDate").Str("nextDue"));
+
+        await app.Api.Ok(Send(app, category, Edited(read, n => n["byDate"]!["nextDue"] = "2027-03-05")));
+
+        var bill = Assert.Single(await BillsAsync(app, category));
+        Assert.Equal((new DateOnly(2027, 3, 5), new DateOnly(2027, 3, 1)), (bill.StartDate, bill.Anchor!.Value));
+        Assert.Equal(0, (await app.Month("2027-01")).Figures(category).Cents("monthNeededCents"));
+        Assert.Equal(0, (await app.Month("2027-02")).Figures(category).Cents("monthNeededCents"));
+        Assert.Equal(12_000, (await app.Month("2027-03")).Figures(category).Cents("monthNeededCents"));
+    }
+
+    [Fact]
+    public async Task A_quarterly_need_moved_to_its_next_quarter_starts_there()
+    {
+        using var app = new FixedDateApp(Today);
+        var category = await app.Category(BudgetKit.Name("Rates"));
+        await StoreBill(app, category, Shapes["every 3 months on the 15th"]);
+        var read = await Read(app, category);
+        Assert.Equal("2027-01-15", read.GetProperty("byDate").Str("nextDue"));
+
+        await app.Api.Ok(Send(app, category, Edited(read, n => n["byDate"]!["nextDue"] = "2027-04-15")));
+
+        var bill = Assert.Single(await BillsAsync(app, category));
+        Assert.Equal((new DateOnly(2027, 4, 15), new DateOnly(2027, 4, 1), 3), (bill.StartDate, bill.Anchor!.Value, bill.EveryN!.Value));
+        Assert.Equal("2027-04-15", (await Read(app, category)).GetProperty("byDate").Str("nextDue"));
+    }
+
+    [Fact]
+    public async Task A_yearly_need_moved_a_year_out_starts_there()
+    {
+        using var app = new FixedDateApp(Today);
+        var category = await app.Category(BudgetKit.Name("Rego"));
+        await StoreBill(app, category, Shapes["yearly on 29 February from 2024"]);
+        var read = await Read(app, category);
+        Assert.Equal(("2027-02-28", 29), (read.GetProperty("byDate").Str("nextDue"), read.GetProperty("byDate").GetProperty("dayOfMonth").GetInt32()));
+
+        await app.Api.Ok(Send(app, category, Edited(read, n => n["byDate"]!["nextDue"] = "2028-02-29")));
+
+        var bill = Assert.Single(await BillsAsync(app, category));
+        Assert.Equal((new DateOnly(2028, 2, 29), 29, 12), (bill.StartDate, bill.DayOfMonth!.Value, bill.EveryN!.Value));
+        Assert.Equal(0, (await app.Month("2027-02")).Figures(category).Cents("monthNeededCents"));
+    }
+
+    [Fact]
+    public async Task A_need_read_before_its_date_passed_and_saved_after_still_changes_nothing()
+    {
+        var clock = new MovableClock(new DateOnly(2027, 1, 4));
+        using var app = new FixedDateApp(clock);
+        var category = await app.Category(BudgetKit.Name("Phone"));
+        await StoreBill(app, category, Shapes["monthly on the 5th from 5 June (today after this month's date)"]);
+        var read = await Read(app, category);
+        Assert.Equal("2027-01-05", read.GetProperty("byDate").Str("nextDue"));
+        var stored = await StoredAsync(app, category);
+
+        clock.Today = new DateOnly(2027, 1, 6);
+        var answer = await app.Api.Ok(Send(app, category, read.GetRawText()));
+
+        Assert.Equal(stored, await StoredAsync(app, category));
+        Assert.Equal("2027-02-05", answer.GetProperty("byDate").Str("nextDue"));
+    }
+
+    // ---- A schedule with no date left ----
+
+    [Fact]
+    public async Task A_schedule_with_no_date_left_reads_its_start_date_says_it_has_ended_and_saves_back_unchanged()
+    {
+        using var app = new FixedDateApp(Today);
+        var category = await app.Category(BudgetKit.Name("Late"));
+        await StoreBill(app, category, Shapes["monthly with no date left before 3000"]);
+        var stored = await StoredAsync(app, category);
+
+        var read = await Read(app, category);
+        Assert.Equal(("2999-12-20", true), (read.GetProperty("byDate").Str("nextDue"), read.GetProperty("byDate").GetProperty("ended").GetBoolean()));
+        await app.Api.Ok(Send(app, category, read.GetRawText()));
+        Assert.Equal(stored, await StoredAsync(app, category));
+
+        var plain = await app.Category(BudgetKit.Name("Plain"));
+        await StoreBill(app, plain, Shapes["monthly on the 20th (today before this month's date)"]);
+        Assert.False((await Read(app, plain)).GetProperty("byDate").GetProperty("ended").GetBoolean());
+    }
+
+    // ---- A Need row and a need by a date on one category ----
+
+    [Fact]
+    public async Task A_category_with_a_Need_row_and_a_need_by_a_date_reads_the_Need_row_and_saves_back_unchanged()
+    {
+        using var app = new FixedDateApp(Today);
+        var category = await app.Category(BudgetKit.Name("Pair"));
+        await app.Api.Ok(Put(app, category, new { kind = "fortnightly", amountCents = 40_000, mode = "setAside", priority = "critical" }));
+        var rowBefore = Assert.Single(await NeedRowsAsync(app, category));
+        await StoreBill(app, category, Shapes["monthly on the 20th (today before this month's date)"]);
+        var needed = await NeededAsync(app, category);
+
+        var read = await Read(app, category);
+        Assert.Equal(("fortnightly", 40_000L), (read.Str("kind"), read.Cents("amountCents")));
+        await app.Api.Ok(Send(app, category, read.GetRawText()));
+
+        var rowAfter = Assert.Single(await NeedRowsAsync(app, category));
+        Assert.Equal(JsonSerializer.Serialize(rowBefore), JsonSerializer.Serialize(rowAfter));
+        Assert.Equal("critical", (await Read(app, category)).Str("priority"));
+        Assert.Equal(needed, await NeededAsync(app, category));
+        // The need by a date the Need row shadowed is removed by the write, as a second need by a date would be.
+        Assert.Empty(await BillsAsync(app, category));
+    }
+
+    // ---- A stored need on a category that may no longer hold one ----
+
+    [Fact]
+    public async Task A_stored_need_on_a_category_that_may_not_hold_one_reads_mayHold_false_with_the_code_its_save_would_get()
+    {
+        using var app = new FixedDateApp(Today);
+        var plain = await app.Category(BudgetKit.Name("Plain"));
+        var plainRead = await Read(app, plain);
+        Assert.True(plainRead.GetProperty("mayHold").GetBoolean());
+        Assert.Equal(JsonValueKind.Null, plainRead.GetProperty("mayHoldCode").ValueKind);
+        Assert.Equal(JsonValueKind.Null, plainRead.GetProperty("mayHoldDetail").ValueKind);
+
+        // A buffer flagged after its need was stored, a category given line items after its need, a card's payment category
+        // holding a need written straight to the database.
+        var buffer = await app.Category(BudgetKit.Name("Buffer"));
+        await app.SetNeed(buffer, "weekly", 2_500);
+        var group = await app.Api.CreateGroup(BudgetKit.Name("Bills"));
+        var parent = await app.Api.CreateCategory(group, BudgetKit.Name("Utilities"));
+        await app.SetNeed(parent, "monthly", 9_000);
+        var item = await app.Api.CreateCategory(group, BudgetKit.Name("Water"));
+        var card = await app.Api.CreateAccount(BudgetKit.Name("Rewards card"), group: "credit", asAt: "2026-11-01");
+        var cardPayment = (await app.Api.Account(card)).GetProperty("paymentCategoryId").GetGuid();
+        await app.WithDbAsync(async db =>
+        {
+            (await db.Set<Category>().SingleAsync(c => c.Id == buffer)).IsMonthlyBuffer = true;
+            (await db.Set<Category>().SingleAsync(c => c.Id == item)).ParentId = parent;
+            db.Add(new NeedRow { CategoryId = cardPayment, Kind = NeedKind.Monthly, AmountCents = 100 });
+            await db.SaveChangesAsync();
+        });
+
+        foreach (var (category, code) in new[] { (buffer, "buffer_takes_no_need"), (parent, "need_on_parent"), (cardPayment, "need_on_card_payment") })
+        {
+            var read = await Read(app, category);
+            Assert.False(read.GetProperty("mayHold").GetBoolean());
+            Assert.Equal(code, read.Str("mayHoldCode"));
+            // The words are the refusal's own, built by the same code.
+            Assert.Equal(await UndoApp.Refused(await Send(app, category, read.GetRawText()), HttpStatusCode.Conflict, code), read.Str("mayHoldDetail"));
+            await app.Api.Ok(Put(app, category, Body("none")));
+            Assert.Equal(("none", false, code), ((await Read(app, category)).Str("kind"), (await Read(app, category)).GetProperty("mayHold").GetBoolean(), (await Read(app, category)).Str("mayHoldCode")));
+        }
+    }
+
+    // ---- A field the read sends and the write may omit means "as stored" ----
+
+    public static TheoryData<string, string> ClampedShapes
+    {
+        get
+        {
+            var data = new TheoryData<string, string>();
+            foreach (var shape in new[] { "monthly on the 31st", "yearly on 29 February from 2024", "monthly with no date left before 3000" })
+                foreach (var today in new[] { Today, ShortMonthToday, "2027-04-10" }) data.Add(shape, today);
+            return data;
+        }
+    }
+
+    [Theory]
+    [MemberData(nameof(ClampedShapes))]
+    public async Task An_unedited_body_without_its_day_of_month_changes_nothing(string shape, string today)
+    {
+        using var app = new FixedDateApp(today);
+        var category = await app.Category(BudgetKit.Name("No day"));
+        await StoreBill(app, category, Shapes[shape]);
+        var stored = await StoredAsync(app, category);
+        var needed = await NeededAsync(app, category);
+
+        var read = await Read(app, category);
+        await app.Api.Ok(Send(app, category, Edited(read, n => n["byDate"]!.AsObject().Remove("dayOfMonth"))));
+
+        Assert.Equal(stored, await StoredAsync(app, category));
+        Assert.Equal(needed, await NeededAsync(app, category));
+    }
+
+    [Fact]
+    public async Task Every_months_is_required_for_months()
+    {
+        using var app = new FixedDateApp(Today);
+        var category = await app.Category(BudgetKit.Name("No months"));
+        await StoreBill(app, category, Shapes["monthly on the 20th (today before this month's date)"]);
+        var stored = await StoredAsync(app, category);
+        var read = await Read(app, category);
+        await UndoApp.Refused(await Send(app, category, Edited(read, n => n["byDate"]!.AsObject().Remove("everyMonths"))), HttpStatusCode.BadRequest, "need_invalid");
+        Assert.Equal(stored, await StoredAsync(app, category));
+    }
+
+    [Fact]
+    public async Task A_loans_next_repayment_never_comes_from_a_need_by_a_date_its_Need_row_hides()
+    {
+        using var app = new FixedDateApp(Today);
+        var (loan, repayment) = await LoanAsync(app);
+        Assert.Equal("2026-12-15", (await app.Api.Account(loan)).GetProperty("loan").Str("nextDue"));
+        await app.WithDbAsync(async db =>
+        {
+            var bill = await db.Set<ScheduledItem>().SingleAsync(s => s.CategoryId == repayment);
+            bill.DayOfMonth = 20;
+            bill.StartDate = new DateOnly(2026, 12, 20);
+            db.Add(new NeedRow { CategoryId = repayment, Kind = NeedKind.Monthly, AmountCents = 50_000 });
+            await db.SaveChangesAsync();
+        });
+
+        Assert.Equal("monthly", (await Read(app, repayment)).Str("kind"));
+        Assert.Equal("2026-12-15", (await app.Api.Account(loan)).GetProperty("loan").Str("nextDue"));
+        // The tree reads the Need row as the category's need too.
+        var tree = (await app.Api.Get("/api/categories")).EnumerateArray().SelectMany(g => g.GetProperty("categories").EnumerateArray()).Single(c => c.Id() == repayment);
+        Assert.Equal("monthly", tree.GetProperty("need").Str("kind"));
+    }
+
+    [Fact]
+    public async Task Saving_a_loans_terms_leaves_a_need_by_a_date_its_Need_row_hides_alone()
+    {
+        using var app = new FixedDateApp(Today);
+        var (loan, repayment) = await LoanAsync(app);
+        await app.WithDbAsync(async db =>
+        {
+            db.Add(new NeedRow { CategoryId = repayment, Kind = NeedKind.Monthly, AmountCents = 50_000 });
+            await db.SaveChangesAsync();
+        });
+        var before = await StoredAsync(app, repayment);
+
+        await app.Api.Ok(app.Api.Patch($"/api/accounts/{loan}", Terms(60_000, "2026-12-20")));
+
+        Assert.Equal(before, await StoredAsync(app, repayment));
+    }
+
     // ---- Several stored for one category ----
 
     [Fact]
@@ -745,12 +1045,18 @@ public class CategoryNeedTests
         await StoreBill(app, second, b => { Monthly(b, 3, 1, null, "2026-06-03"); b.IsActive = false; }, Guid.Parse("c0000000-0000-0000-0000-000000000002"));
         await StoreBill(app, second, b => { Monthly(b, 9, 1, null, "2026-06-09"); b.IsActive = false; }, Guid.Parse("10000000-0000-0000-0000-000000000002"));
         await StoreBill(app, single, b => Monthly(b, 9, 1, null, "2026-06-09"));
+        // A Need row and a need by a date on one category: the Need row wins.
+        var pair = await app.Category(BudgetKit.Name("Pair"));
+        await app.SetNeed(pair, "weekly", 2_500);
+        await StoreBill(app, pair, b => Monthly(b, 9, 1, null, "2026-06-09"));
         var expected = new Dictionary<Guid, Guid>();
         foreach (var c in new[] { first, second, single }) expected[c] = OneNeed.Keep(await BillsAsync(app, c))!.Id;
 
         await app.WithDbAsync(db => db.Database.ExecuteSqlRawAsync(Budgeting.Api.Data.Migrations.NeedOneWriter.DedupeSql));
 
         foreach (var c in new[] { first, second, single }) Assert.Equal(expected[c], Assert.Single(await BillsAsync(app, c)).Id);
+        Assert.Empty(await BillsAsync(app, pair));
+        Assert.Single(await NeedRowsAsync(app, pair));
         Assert.Equal(Guid.Parse("b0000000-0000-0000-0000-000000000002"), expected[first]);
         Assert.Equal(Guid.Parse("10000000-0000-0000-0000-000000000002"), expected[second]);
     }
@@ -796,7 +1102,7 @@ public class CategoryNeedTests
         await app.WithDbAsync(async db => budget = (await db.Set<Category>().SingleAsync(c => c.Id == category)).BudgetId);
 
         duplicate.On = true;
-        await TestApi.Problem(await Put(app, category, ByDate("2027-01-07")), HttpStatusCode.Conflict);
+        Assert.Equal(OneNeed.ClashWords, await UndoApp.Refused(await Put(app, category, ByDate("2027-01-07")), HttpStatusCode.Conflict, null));
 
         Assert.Empty(await BillsAsync(app, category));
     }

@@ -1,5 +1,4 @@
 using System.Data;
-using System.Data.Common;
 using Budgeting.Api.Accounts;
 using Budgeting.Api.Budget;
 using Budgeting.Api.Data;
@@ -39,9 +38,27 @@ public static class OneNeed
     public static ScheduledItem? Keep(IEnumerable<ScheduledItem> bills) =>
         bills.OrderByDescending(b => b.IsActive).ThenBy(b => b.Id.ToString(), StringComparer.Ordinal).FirstOrDefault();
 
-    /// <summary>The category's need by a date as stored, read only (the kept one when there are several), or null.</summary>
-    public static async Task<ScheduledItem?> BillAsync(AppDbContext db, Guid categoryId) =>
-        Keep(await db.Set<ScheduledItem>().AsNoTracking().Where(s => s.Kind == ScheduledKind.Bill && s.CategoryId == categoryId).ToListAsync());
+    /// <summary>
+    /// The one rule for which need by a date a category shows, over rows already loaded: none when the category has a
+    /// <see cref="Need"/> row (the Need row wins), otherwise the one <see cref="Keep"/> chooses. Every reader finds a
+    /// category's need by a date through this, or through <see cref="BillAsync"/>, which applies it.
+    /// </summary>
+    public static Dictionary<Guid, ScheduledItem> ShownByCategory(IEnumerable<ScheduledItem> items, IEnumerable<Guid> categoriesWithNeedRow)
+    {
+        var withRow = categoriesWithNeedRow.ToHashSet();
+        return items
+            .Where(i => i.Kind == ScheduledKind.Bill && i.CategoryId is Guid c && !withRow.Contains(c))
+            .GroupBy(i => i.CategoryId!.Value)
+            .ToDictionary(g => g.Key, g => Keep(g)!);
+    }
+
+    /// <summary>The category's need by a date as the reads show it (<see cref="ShownByCategory"/>), read only, or null.</summary>
+    public static async Task<ScheduledItem?> BillAsync(AppDbContext db, Guid categoryId)
+    {
+        var bills = await db.Set<ScheduledItem>().AsNoTracking().Where(s => s.Kind == ScheduledKind.Bill && s.CategoryId == categoryId).ToListAsync();
+        var hasRow = await db.Set<Need>().AnyAsync(n => n.CategoryId == categoryId);
+        return ShownByCategory(bills, hasRow ? [categoryId] : []).GetValueOrDefault(categoryId);
+    }
 
     /// <summary>
     /// The category's need by a date, tracked for a write. Any others found for the category are removed in the unit of
@@ -62,16 +79,36 @@ public static class OneNeed
     /// </summary>
     public static async Task RequireCanTakeAsync(AppDbContext db, Category category, bool byDate)
     {
-        var what = byDate ? "need by a date" : "Needed amount";
-        if (category.IsMonthlyBuffer)
-            throw ApiProblem.Conflict($"{category.Name} is nominated as the monthly buffer, so it takes no {what}.", MonthlyBufferRule.TakesNoNeedCode);
-        if (category.Kind == CategoryKind.CardPayment)
-            throw ApiProblem.Conflict($"{category.Name} is a card's payment category; it fills itself as you spend on the card, so it takes no {what}.", OnCardPaymentCode);
-        if (await CategoryRules.HasItemsAsync(db, category.Id))
-            throw ApiProblem.Conflict(byDate
-                ? $"{category.Name} holds line items. Choose one of its line items instead."
-                : $"{category.Name} holds line items. Set Needed amounts on its line items instead.", OnParentCode);
+        if (await WhyCannotTakeAsync(db, category) is { } code) throw Refusal(code, category, byDate);
     }
+
+    /// <summary>
+    /// The refusal for a code <see cref="WhyCannotTakeAsync"/> gave: the write throws it, and the read reports its words
+    /// (<c>mayHoldDetail</c>), so the two never differ.
+    /// </summary>
+    public static ApiProblem Refusal(string code, Category category, bool byDate)
+    {
+        var what = byDate ? "need by a date" : "Needed amount";
+        return code switch
+        {
+            MonthlyBufferRule.TakesNoNeedCode => ApiProblem.Conflict($"{category.Name} is nominated as the monthly buffer, so it takes no {what}.", code),
+            OnCardPaymentCode => ApiProblem.Conflict($"{category.Name} is a card's payment category; it fills itself as you spend on the card, so it takes no {what}.", code),
+            OnParentCode => ApiProblem.Conflict(byDate
+                ? $"{category.Name} holds line items. Choose one of its line items instead."
+                : $"{category.Name} holds line items. Set Needed amounts on its line items instead.", code),
+            _ => throw new ArgumentOutOfRangeException(nameof(code), code, "Not a code WhyCannotTakeAsync gives."),
+        };
+    }
+
+    /// <summary>
+    /// The <c>code</c> a need of any kind but none would be refused with on this category, or null when it may hold one. The
+    /// read reports it (<c>mayHold</c>), so a stored need on a category that may no longer hold one is explained, not saved.
+    /// </summary>
+    public static async Task<string?> WhyCannotTakeAsync(AppDbContext db, Category category) =>
+        category.IsMonthlyBuffer ? MonthlyBufferRule.TakesNoNeedCode
+        : category.Kind == CategoryKind.CardPayment ? OnCardPaymentCode
+        : await CategoryRules.HasItemsAsync(db, category.Id) ? OnParentCode
+        : null;
 
     /// <summary>
     /// Runs a need write, from its reads to its one save, in one serialisable database transaction, so two writes at once
@@ -95,14 +132,23 @@ public static class OneNeed
         }
     }
 
+    /// <summary>The unique indexes that hold one need per category: one need by a date, one <see cref="Need"/> row.</summary>
+    public static readonly IReadOnlyList<(string Index, string Columns)> OneNeedIndexes =
+        [("IX_ScheduledItems_CategoryId", "ScheduledItems.CategoryId"), ("IX_Needs_CategoryId", "Needs.CategoryId")];
+
     /// <summary>
-    /// True when a unique index refused the save (Postgres SQLSTATE 23505, sqlite's unique constraint). The whole chain of
-    /// inner exceptions is searched, since EF Core and the provider each wrap it.
+    /// True when one of the one-need unique indexes refused the save: two writes at once both gave a category a need. Any
+    /// other unique violation is not a clash to try again, so it is not recognised here. Postgres names the index
+    /// (SQLSTATE 23505); sqlite names the columns in its message. The whole chain of inner exceptions is searched, since
+    /// EF Core and the provider each wrap it.
     /// </summary>
     public static bool IsUniqueClash(Exception? e)
     {
         for (; e is not null; e = e.InnerException)
-            if (e is DbException { SqlState: "23505" } or SqliteException { SqliteExtendedErrorCode: 2067 }) return true;
+        {
+            if (e is Npgsql.PostgresException { SqlState: "23505" } postgres && OneNeedIndexes.Any(i => i.Index == postgres.ConstraintName)) return true;
+            if (e is SqliteException { SqliteExtendedErrorCode: 2067 } sqlite && OneNeedIndexes.Any(i => sqlite.Message.Contains(i.Columns, StringComparison.Ordinal))) return true;
+        }
         return false;
     }
 }

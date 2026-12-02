@@ -105,7 +105,7 @@ public class NeedPostgresTests
         await db.CreateAsync();
         await db.MigrateAsync("MonthlyBuffer");
 
-        Guid budget = Guid.NewGuid(), group = Guid.NewGuid(), category = Guid.NewGuid(), other = Guid.NewGuid();
+        Guid budget = Guid.NewGuid(), group = Guid.NewGuid(), category = Guid.NewGuid(), other = Guid.NewGuid(), pair = Guid.NewGuid(), pairNeed = Guid.NewGuid();
         var inactive = Guid.Parse("00000000-0000-0000-0000-000000000001");
         var kept = Guid.Parse("a0000000-0000-0000-0000-000000000000");
         var later = Guid.Parse("ffffffff-0000-0000-0000-000000000000");
@@ -115,13 +115,16 @@ public class NeedPostgresTests
             INSERT INTO "CategoryGroups" ("Id", "BudgetId", "Name", "SortOrder") VALUES ('{group}', '{budget}', 'Bills', 0);
             INSERT INTO "Categories" ("Id", "BudgetId", "GroupId", "Name", "Kind", "Priority", "SortOrder", "IsHidden", "IsMonthlyBuffer") VALUES
                 ('{category}', '{budget}', '{group}', 'Streaming', 'Normal', 'Important', 0, FALSE, FALSE),
-                ('{other}', '{budget}', '{group}', 'Water', 'Normal', 'Important', 1, FALSE, FALSE);
+                ('{other}', '{budget}', '{group}', 'Water', 'Normal', 'Important', 1, FALSE, FALSE),
+                ('{pair}', '{budget}', '{group}', 'Gas', 'Normal', 'Important', 2, FALSE, FALSE);
+            INSERT INTO "Needs" ("Id", "BudgetId", "CategoryId", "Kind", "AmountCents", "Mode") VALUES ('{pairNeed}', '{budget}', '{pair}', 'Weekly', 2500, 'TopUp');
             INSERT INTO "ScheduledItems" ("Id", "BudgetId", "Kind", "Name", "AmountCents", "CategoryId", "StartDate", "IsActive",
                     "Pattern", "EveryN", "DayOfMonth", "OffsetDays", "WeekendRule", "Mode") VALUES
                 ('{inactive}', '{budget}', 'Bill', 'A', 100, '{category}', '2026-11-03', FALSE, 'MonthlyOnDay', 1, 3, 0, 'None', 'TopUp'),
                 ('{later}', '{budget}', 'Bill', 'B', 100, '{category}', '2026-11-09', TRUE, 'MonthlyOnDay', 1, 9, 0, 'None', 'TopUp'),
                 ('{kept}', '{budget}', 'Bill', 'C', 100, '{category}', '2026-11-20', TRUE, 'MonthlyOnDay', 1, 20, 0, 'None', 'TopUp'),
                 ('{alone}', '{budget}', 'Bill', 'D', 100, '{other}', '2026-11-20', TRUE, 'MonthlyOnDay', 1, 20, 0, 'None', 'TopUp'),
+                ('{Guid.NewGuid()}', '{budget}', 'Bill', 'F', 100, '{pair}', '2026-11-20', TRUE, 'MonthlyOnDay', 1, 20, 0, 'None', 'TopUp'),
                 ('{Guid.NewGuid()}', '{budget}', 'Pay', 'Pay, Alex', 100, NULL, '2026-11-06', TRUE, 'MonthlyOnDay', 1, 6, 0, 'None', 'TopUp'),
                 ('{Guid.NewGuid()}', '{budget}', 'Pay', 'Pay, Sam', 100, NULL, '2026-11-06', TRUE, 'MonthlyOnDay', 1, 6, 0, 'None', 'TopUp');
             """);
@@ -131,6 +134,8 @@ public class NeedPostgresTests
         var left = (await db.QueryAsync("""SELECT "Id" FROM "ScheduledItems" WHERE "Kind" = 'Bill' ORDER BY "Id" """)).Select(r => (Guid)r[0]!).ToHashSet();
         Assert.Equal(new HashSet<Guid> { kept, alone }, left);
         Assert.Equal(2, (await db.QueryAsync("""SELECT 1 FROM "ScheduledItems" WHERE "Kind" = 'Pay' """)).Count);
+        // A Need row and a need by a date on one category: the Need row wins.
+        Assert.Single(await db.QueryAsync($"""SELECT 1 FROM "Needs" WHERE "Id" = '{pairNeed}' """));
         await Assert.ThrowsAsync<Npgsql.PostgresException>(() => db.ExecuteAsync($"""
             INSERT INTO "ScheduledItems" ("Id", "BudgetId", "Kind", "Name", "AmountCents", "CategoryId", "StartDate", "IsActive",
                     "Pattern", "EveryN", "DayOfMonth", "OffsetDays", "WeekendRule", "Mode")
