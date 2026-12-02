@@ -56,6 +56,17 @@ public static class ScaleMaths
         _ => throw new ArgumentOutOfRangeException(nameof(scale), scale, "Unknown scale."),
     };
 
+    /// <summary>
+    /// The last day "Fund this week/fortnight/month" funds through (SPEC 2.3): the end of the week or fortnight holding the
+    /// reference date, or the last day of the reference date's month at Month and Year.
+    /// </summary>
+    public static DateOnly FundedThrough(Scale scale, DateOnly reference) => scale switch
+    {
+        Scale.Week or Scale.Fortnight => PeriodFor(scale, reference).End,
+        Scale.Month or Scale.Year => YearMonth.From(reference).Last,
+        _ => throw new ArgumentOutOfRangeException(nameof(scale), scale, "Unknown scale."),
+    };
+
     /// <summary>How many of the scale's periods are in a year for Plan figures: 52, 26, 12 or 1.</summary>
     public static int PeriodsPerYear(Scale scale) => scale switch
     {
@@ -77,7 +88,8 @@ public static class ScaleMaths
         amount.MultiplyRatio(perYear.Numerator, checked(perYear.Denominator * PeriodsPerYear(scale)));
 
     /// <summary>
-    /// The Week and Fortnight Now figure for every kind of need (SPEC 2.3): what is still to allocate this month,
+    /// The former Week and Fortnight Now figure (SPEC 2.3 until 2 December 2026; the API no longer reads it, the figure is
+    /// now what <see cref="PeriodFunding.Through"/> adds): what is still to allocate this month,
     /// max(0, the month's Needed - the month's allocation), split into one share per nominated weekday of the month
     /// on or after the Monday of the reference date's week (remainder cents one each to the earliest shares), and
     /// the period's figure is the sum of the shares whose weekday falls in it. A period holding none of them shows the
