@@ -48,10 +48,25 @@ public static class CategoryRules
         db.Set<Allocation>().AnyAsync(a => a.CategoryId == categoryId);
 
     /// <summary>
-    /// A category can take line items only if it is a normal, top-level category with no money and no need
-    /// of its own; otherwise the money would be stranded on a category that is no longer a leaf.
+    /// The code on the refusal of a line item under a category with history (transactions, allocations, a Needed amount
+    /// or a need by a date): the client then asks for a name to hold what is there and sends it as <c>holdExistingAs</c>.
     /// </summary>
-    public static async Task RequireCanHoldItemsAsync(AppDbContext db, Category parent)
+    public const string HasHistoryCode = "category_has_history";
+
+    /// <summary>
+    /// The code on the refusal of <c>holdExistingAs</c> for a category with no history (gone since the client asked, say):
+    /// the client then sends the same request without the field.
+    /// </summary>
+    public const string NoHistoryCode = "category_has_no_history";
+
+    /// <summary>
+    /// A category can take line items only if it is a normal, top-level category with no money and no need
+    /// of its own; otherwise the money would be stranded on a category that is no longer a leaf. With
+    /// <paramref name="holdExisting"/> (a name for what is there was sent) the history is what makes it possible, so a
+    /// category without any is refused, and so is a hidden one; the caller then makes the category a line item under a new
+    /// parent (<see cref="CategoryService"/>, docs/SPEC.md 4.9 "Name what is there").
+    /// </summary>
+    public static async Task RequireCanHoldItemsAsync(AppDbContext db, Category parent, bool holdExisting = false)
     {
         if (parent.ParentId is not null)
             throw ApiProblem.BadInput($"{parent.Name} is already a line item. Categories nest one level only.");
@@ -59,12 +74,24 @@ public static class CategoryRules
             throw ApiProblem.Conflict($"{parent.Name} is a payment category, so it cannot hold line items.");
         if (parent.IsMonthlyBuffer)
             throw ApiProblem.Conflict($"{parent.Name} is nominated as the monthly buffer, so it cannot hold line items.", MonthlyBufferRule.TakesNoItemsCode);
+
+        string? history = null;
         if (await HasTransactionsAsync(db, parent.Id) || await HasAllocationsAsync(db, parent.Id))
-            throw ApiProblem.Conflict($"{parent.Name} already has transactions or allocations, so it cannot hold line items.");
-        if (await db.Set<Need>().AnyAsync(n => n.CategoryId == parent.Id))
-            throw ApiProblem.Conflict($"{parent.Name} has a Needed amount. Remove it before adding line items.");
-        if (await ScheduledRules.HasBillAsync(db, parent.Id))
-            throw ApiProblem.Conflict($"{parent.Name} has a need by a date. Move it to another category before adding line items.");
+            history = $"{parent.Name} already has transactions or allocations, so it cannot hold line items.";
+        else if (await db.Set<Need>().AnyAsync(n => n.CategoryId == parent.Id))
+            history = $"{parent.Name} has a Needed amount. Remove it before adding line items.";
+        else if (await ScheduledRules.HasBillAsync(db, parent.Id))
+            history = $"{parent.Name} has a need by a date. Move it to another category before adding line items.";
+
+        if (!holdExisting)
+        {
+            if (history is not null) throw ApiProblem.Conflict(history, HasHistoryCode);
+            return;
+        }
+        if (history is null)
+            throw ApiProblem.BadInput($"{parent.Name} has no transactions, allocations or need to hold. Send it without holdExistingAs.", NoHistoryCode);
+        if (parent.IsHidden)
+            throw ApiProblem.Conflict($"{parent.Name} is hidden. Show it before naming a line item to hold what is there.");
     }
 }
 

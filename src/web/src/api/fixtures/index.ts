@@ -59,6 +59,8 @@ const BUFFER_NOT_ALLOWED = 'buffer_not_allowed';
 const BUFFER_TAKES_NO_NEED = 'buffer_takes_no_need';
 const BUFFER_TAKES_NO_ITEMS = 'buffer_takes_no_items';
 const BUFFER_STAYS_SHOWN = 'buffer_stays_shown';
+const HAS_HISTORY = 'category_has_history';
+const NO_HISTORY = 'category_has_no_history';
 export type SignInCase = 'both' | 'password' | 'sso' | 'setup';
 export const SIGN_IN_CASES: [SignInCase, string][] = [
   ['both', 'Password and single sign-on'], ['password', 'Password only'], ['sso', 'Single sign-on only'], ['setup', 'First run'],
@@ -1031,18 +1033,50 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
         }
       }
     };
-    /** As CategoryRules.RequireCanHoldItemsAsync: a normal, top-level category with no money and no need of its own. */
-    const requireCanHoldItems = (p: { g: SeedGroup; c: SeedCategory; parent?: SeedCategory }) => {
+    /**
+     * As CategoryRules.RequireCanHoldItemsAsync: a normal, top-level category with no money and no need of its own. With
+     * `hold` (a name for what is there was sent, SPEC 4.9 "Name what is there") the history is what makes it possible.
+     */
+    const requireCanHoldItems = (p: { g: SeedGroup; c: SeedCategory; parent?: SeedCategory }, hold = false) => {
       const name = p.c.name, leaf = p.c.leaf;
       if (p.parent) throw new ApiError(400, `${name} is already a line item. Categories nest one level only.`);
-      if (!leaf) return;
-      if (leaf.kind !== 'normal') throw new ApiError(409, `${name} is a payment category, so it cannot hold line items.`);
-      const used = txns.some((t) => t.categoryId === leaf.id || t.splits.some((x) => x.categoryId === leaf.id));
-      if (used || leaf.allocated || leaf.spent || leaf.available) throw new ApiError(409, `${name} already has transactions or allocations, so it cannot hold line items.`);
-      if (leaf.need && leaf.need.kind !== 'bill') throw new ApiError(409, `${name} has a Needed amount. Remove it before adding line items.`);
-      if (leaf.need || scheduled.some((x) => x.kind === 'bill' && x.categoryId === leaf.id)) {
-        throw new ApiError(409, `${name} has a need by a date. Move it to another category before adding line items.`);
+      if (leaf && leaf.kind !== 'normal') throw new ApiError(409, `${name} is a payment category, so it cannot hold line items.`);
+      let history: string | null = null;
+      if (leaf) {
+        const used = txns.some((t) => t.categoryId === leaf.id || t.splits.some((x) => x.categoryId === leaf.id));
+        if (used || leaf.allocated || leaf.spent || leaf.available) history = `${name} already has transactions or allocations, so it cannot hold line items.`;
+        else if (leaf.need && leaf.need.kind !== 'bill') history = `${name} has a Needed amount. Remove it before adding line items.`;
+        else if (leaf.need || scheduled.some((x) => x.kind === 'bill' && x.categoryId === leaf.id)) {
+          history = `${name} has a need by a date. Move it to another category before adding line items.`;
+        }
       }
+      if (!hold) {
+        if (history) throw new ApiError(409, history, null, HAS_HISTORY);
+        return;
+      }
+      if (!history) throw new ApiError(400, `${name} has no transactions, allocations or need to hold. Send it without holdExistingAs.`, null, NO_HISTORY);
+      if (hidden.has(p.c.id)) throw new ApiError(409, `${name} is hidden. Show it before naming a line item to hold what is there.`);
+    };
+    /** As CategoryService.HoldExistingAsync's checks: the name for what is there, judged after every other rule. */
+    const refuseHoldName = (hold: string, arriving: string) => {
+      const name = hold.trim();
+      if (!name) throw new ApiError(400, 'A name is required.');
+      refuseUsedName(name);
+      if (name.toLowerCase() === arriving.trim().toLowerCase()) throw new ApiError(409, `${arriving.trim()} is the new line item's name too. Names are used once.`);
+      return name;
+    };
+    /**
+     * As CategoryService.HoldExistingAsync: the category with the history becomes the first line item, renamed, under a new
+     * category that takes its name, its place and its priority. Its id, and so everything keyed by it, stays. Returns the
+     * new category.
+     */
+    const holdExisting = (p: { g: SeedGroup; c: SeedCategory }, name: string): SeedCategory => {
+      const leaf = p.c.leaf as SeedLeaf;
+      const parent: SeedCategory = { id: newId('cat'), name: p.c.name, items: [leaf] };
+      if (priorities.has(p.c.id)) priorities.set(parent.id, priorityOf(p.c.id));
+      leaf.name = name;
+      p.g.categories.splice(p.g.categories.indexOf(p.c), 1, parent);
+      return parent;
     };
     /** As CategoryService.SetMonthlyBufferAsync: a nomination the rule refuses, in the server's words. */
     const refuseBuffer = (id: string, hiding: boolean) => {
@@ -1074,9 +1108,10 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
      * As CategoryService.MoveAsync: checks a move of `f` to the group and parent in `body`, in the server's order and
      * words, and returns the change to make. A category left with no line items is a category that takes money again.
      */
-    const planMove = (f: { g: SeedGroup; c: SeedCategory; parent?: SeedCategory }, body: { groupId?: string; parentId?: string | null }) => {
+    const planMove = (f: { g: SeedGroup; c: SeedCategory; parent?: SeedCategory }, body: { groupId?: string; parentId?: string | null; holdExistingAs?: string }) => {
       const id = f.c.id;
       const parentId = 'parentId' in body ? body.parentId ?? null : f.parent?.id ?? null;
+      let held: { p: { g: SeedGroup; c: SeedCategory }; name: string } | null = null;
       if ('groupId' in body && !body.groupId) throw new ApiError(400, 'groupId cannot be empty.');
       let groupId = body.groupId ?? f.g.id;
       let target: SeedCategory | null = null;
@@ -1086,14 +1121,17 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
         if (f.c.items?.length) throw new ApiError(409, `${f.c.name} holds line items of its own, so it cannot become a line item.`);
         const p = findCat(parentId);
         if (!p) throw new ApiError(400, `There is no category with id ${parentId}.`);
-        if (parentId !== f.parent?.id) { refuseItemsUnderBuffer(p.c); requireCanHoldItems(p); }
+        const hold = body.holdExistingAs;
+        if (parentId !== f.parent?.id || hold != null) { refuseItemsUnderBuffer(p.c); requireCanHoldItems(p, hold != null); }
         if ('groupId' in body && groupId !== p.g.id) throw new ApiError(400, 'A line item must be in the same group as the category that holds it.');
         groupId = p.g.id;
         target = p.c;
+        if (hold != null) held = { p, name: refuseHoldName(hold, f.c.name) };
       }
       const g = groups.find((x) => x.id === groupId);
       if (!g) throw new ApiError(400, `There is no category group with id ${groupId}.`);
       return () => {
+        if (held) target = holdExisting(held.p, held.name);
         // Out of where it is now.
         if (f.parent) {
           f.parent.items = (f.parent.items ?? []).filter((x) => x.id !== id);
@@ -1358,20 +1396,23 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
         if (!g) throw new ApiError(400, `There is no category group with id ${body.groupId}.`);
         if (!body.name.trim()) throw new ApiError(400, 'A name is required.');
         refuseUsedName(body.name);
+        const hold = body.holdExistingAs;
+        if (hold != null && !body.parentId) throw new ApiError(400, 'holdExistingAs goes with parentId: the category whose history it holds.');
         const leaf = blankLeaf(newId('cat'), body.name.trim());
         if (body.parentId) {
           const found = findCat(body.parentId);
           if (!found) throw new ApiError(400, `There is no category with id ${body.parentId}.`);
           refuseItemsUnderBuffer(found.c);
-          requireCanHoldItems(found);
+          requireCanHoldItems(found, hold != null);
           if (found.g !== g) throw new ApiError(400, 'A line item must be in the same group as the category that holds it.');
-          takeItem(found.c, leaf);
+          takeItem(hold != null ? holdExisting(found, refuseHoldName(hold, body.name)) : found.c, leaf);
         } else g.categories.push({ id: leaf.id, name: leaf.name, leaf });
         return summary(leaf.id);
       }),
       updateCategory: (id, body) => requireSignIn(() => {
         const f = findCat(id);
         if (!f) throw new ApiError(404, 'There is no such category.');
+        if (body.holdExistingAs != null && !body.parentId) throw new ApiError(400, 'holdExistingAs goes with parentId: the category whose history it holds.');
         // A move is judged before anything changes, so a refused one changes nothing (the server saves once).
         const moving = 'groupId' in body || 'parentId' in body ? planMove(f, body) : null;
         // The monthly buffer (SPEC 4.9): judged before anything changes, in the server's words and codes.

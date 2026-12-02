@@ -242,9 +242,10 @@ export interface CategoryGroupSummary { id: Id; name: string; sortOrder: number 
 export interface CategorySummary extends CategoryItem { groupId: Id; parentId: Id | null }
 
 export interface CategoryGroupRequest { name?: string; sortOrder?: number }
-export interface CreateCategoryRequest { groupId: Id; parentId?: Id; name: string; sortOrder?: number }
+/** `holdExistingAs`: "Name what is there" (SPEC 4.9), the name for the parent's history; sent only after a `category_has_history` refusal. */
+export interface CreateCategoryRequest { groupId: Id; parentId?: Id; name: string; sortOrder?: number; holdExistingAs?: string }
 /** PATCH /categories/{id}: any of these; `parentId: null` moves a line item back to the top level. */
-export interface UpdateCategoryRequest { groupId?: Id; parentId?: Id | null; name?: string; sortOrder?: number; isHidden?: boolean; priority?: Priority; isMonthlyBuffer?: boolean }
+export interface UpdateCategoryRequest { groupId?: Id; parentId?: Id | null; name?: string; sortOrder?: number; isHidden?: boolean; priority?: Priority; isMonthlyBuffer?: boolean; holdExistingAs?: string }
 export type NeedRequest = { kind: 'weekly' | 'fortnightly' | 'monthly'; amountCents: Cents; mode: NeedMode } | null;
 
 /** GET /categories/{id}/transactions: recent rows and split lines in a category, newest first. */
