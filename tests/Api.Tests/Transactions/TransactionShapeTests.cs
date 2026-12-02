@@ -36,8 +36,11 @@ public class TransactionShapeTests
 
     private static ShapeDraft Row(ShapeAccount account, Guid? category = null, bool income = false,
         TransactionState state = TransactionState.Cleared, ShapeAccount? transfer = null, IReadOnlyList<SplitInput>? splits = null,
-        long amount = -1000, bool startingBalance = false) =>
-        new(account.Id, transfer?.Id, amount, category, income, state, splits, startingBalance);
+        long amount = -1000, bool startingBalance = false, OtherLeg? otherLeg = null) =>
+        new(account.Id, transfer?.Id, amount, category, income, state, splits, startingBalance)
+        {
+            OtherLeg = otherLeg ?? (transfer is null ? OtherLeg.None : OtherLeg.JudgedOnItsOwn),
+        };
 
     private static ShapeRule? Rule(ShapeDraft draft, ShapeMode mode, ShapeExisting? existing = null) =>
         TransactionShape.Check(draft, mode, Accounts, Categories, existing)?.Rule;
@@ -131,7 +134,7 @@ public class TransactionShapeTests
         Assert.Equal(ShapeRule.TransferNotAllowed, Rule(Row(Card, transfer: Loan), mode));
         Assert.Equal(ShapeRule.TransferNotAllowed, Rule(Row(House, transfer: Card), mode));
         Assert.Equal(ShapeRule.TransferToSameAccount, Rule(Row(Cash, transfer: Cash), mode));
-        Assert.Equal(ShapeRule.TransferAccountNotFound, Rule(new ShapeDraft(Cash.Id, Guid.NewGuid(), -1, null, false, TransactionState.Cleared, null), mode));
+        Assert.Equal(ShapeRule.TransferAccountNotFound, Rule(new ShapeDraft(Cash.Id, Guid.NewGuid(), -1, null, false, TransactionState.Cleared, null) { OtherLeg = OtherLeg.StartsUncleared }, mode));
     }
 
     [Fact]
@@ -194,7 +197,7 @@ public class TransactionShapeTests
         Assert.Null(Rule(Row(Closed, Groceries.Id), ShapeMode.HandEdit, new ShapeExisting(Closed.Id, null, TransactionState.Cleared, false)));
         Assert.Equal(ShapeRule.TransferAccountClosed, Rule(Row(Cash, transfer: Closed), ShapeMode.HandNew));
         Assert.Null(Rule(Row(Cash, transfer: Closed), ShapeMode.HandEdit, new ShapeExisting(Cash.Id, Closed.Id, TransactionState.Cleared, false)));
-        Assert.Equal(ShapeRule.AccountNotFound, Rule(new ShapeDraft(Guid.NewGuid(), null, -1, Groceries.Id, false, TransactionState.Cleared, null), ShapeMode.Import));
+        Assert.Equal(ShapeRule.AccountNotFound, Rule(new ShapeDraft(Guid.NewGuid(), null, -1, Groceries.Id, false, TransactionState.Cleared, null) { OtherLeg = OtherLeg.None }, ShapeMode.Import));
     }
 
     [Fact]
@@ -209,5 +212,29 @@ public class TransactionShapeTests
         var conflict = TransactionShape.Check(Row(Closed, Groceries.Id), ShapeMode.HandNew, Accounts, Categories)!.ToProblem();
         Assert.Equal(409, conflict.Status);
         Assert.Equal("Old Account is closed. Reopen it to add transactions.", conflict.Message);
+    }
+
+    [Fact]
+    public void A_draft_must_state_its_other_leg_and_only_a_transfer_has_one()
+    {
+        var unstated = new ShapeDraft(Cash.Id, Loan.Id, -1000, Groceries.Id, false, TransactionState.Uncleared, null) { OtherLeg = default };
+        Assert.Throws<InvalidOperationException>(() => Rule(unstated, ShapeMode.HandEdit, UnclearedRow));
+        Assert.Throws<InvalidOperationException>(() => Rule(Row(Cash, Groceries.Id, transfer: Loan, otherLeg: OtherLeg.None), ShapeMode.HandEdit, UnclearedRow));
+        Assert.Throws<InvalidOperationException>(() => Rule(Row(Cash, Groceries.Id, otherLeg: OtherLeg.Kept(TransactionState.Cleared)), ShapeMode.HandEdit, UnclearedRow));
+    }
+
+    [Theory]
+    [InlineData(ShapeMode.HandEdit)]
+    [InlineData(ShapeMode.Restore)]
+    public void An_open_leg_of_a_transfer_whose_other_leg_is_settled_needs_a_category_and_the_words_name_the_other_side(ShapeMode mode)
+    {
+        var open = new ShapeExisting(Loan.Id, Cash.Id, TransactionState.Uncleared, false);
+        ShapeRefusal? Judge(OtherLeg leg) => TransactionShape.Check(
+            Row(Loan, state: TransactionState.Uncleared, transfer: Cash, otherLeg: leg), mode, Accounts, Categories, open);
+
+        Assert.Null(Judge(OtherLeg.StartsUncleared));
+        Assert.Null(Judge(OtherLeg.JudgedOnItsOwn));
+        Assert.Equal("The other side of this transfer is cleared, so it needs a category.", Judge(OtherLeg.Kept(TransactionState.Cleared))!.Detail);
+        Assert.Equal("The other side of this transfer is reconciled, so it needs a category.", Judge(OtherLeg.Kept(TransactionState.Reconciled))!.Detail);
     }
 }

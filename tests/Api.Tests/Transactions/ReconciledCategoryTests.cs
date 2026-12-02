@@ -533,7 +533,8 @@ public class ReconciledCategoryTests(TestHost host) : IClassFixture<TestHost>
         var fromOther = await TestApi.Problem(await Patch(otherLeg, new { categoryId = (Guid?)null }), HttpStatusCode.Conflict);
 
         Assert.Equal(words, fromCash);
-        Assert.Equal(words, fromOther);
+        // The open leg's request is refused for its settled other side, and says so.
+        Assert.Equal($"The other side of this transfer is {state}, so it needs a category.", fromOther);
         var stored = await _api.Transaction(cash, cashLeg);
         Assert.Equal((category!.Value, state), (stored.GetProperty("categoryId").GetGuid(), stored.Str("state")));
     }
@@ -596,23 +597,100 @@ public class ReconciledCategoryTests(TestHost host) : IClassFixture<TestHost>
     [Fact]
     public async Task A_refused_change_to_a_reconciled_row_leaves_no_payee_no_other_leg_and_no_undo_step()
     {
-        var food = await _api.NewCategory("Rc Nothing Food");
-        var fuel = await _api.NewCategory("Rc Nothing Fuel");
-        var savings = await _api.CreateAccount("Rc Nothing Savings");
-        var (_, row) = await ReconciledPurchase("Rc Nothing Cash", food);
+        // Its own database, so the count of undo steps is this test's alone.
+        using var own = new FixedDateApp("2026-11-20");
+        var api = own.Api;
+        var food = await api.NewCategory("Groceries");
+        var fuel = await api.NewCategory("Fuel");
+        var savings = await api.CreateAccount("Savings");
+        var cash = await api.CreateAccount("Everyday", openingCents: 100000);
+        var row = (await api.CreateTransaction(new { accountId = cash, date = "2026-11-05", amountCents = -4000, payeeName = "Corner Shop", categoryId = food, cleared = true })).Id();
+        await Reconcile(api, cash);
         var steps = 0;
-        await host.WithDbAsync(async db => steps = await db.Set<Budgeting.Api.Undo.UndoStep>().CountAsync());
+        await own.WithDbAsync(async db => steps = await db.Set<Budgeting.Api.Undo.UndoStep>().CountAsync());
+        Assert.True(steps > 0);
 
-        Assert.Equal(Locked, await TestApi.Problem(await Patch(row, new { categoryId = fuel, payeeName = "Rc Nothing New Payee" }), HttpStatusCode.Conflict));
-        Assert.Equal(Locked, await TestApi.Problem(await Patch(row, new { transferAccountId = savings, categoryId = (Guid?)null }), HttpStatusCode.Conflict));
-        Assert.Equal(Locked, await TestApi.Problem(await Patch(row, new { categoryId = fuel, amountCents = -1 }), HttpStatusCode.Conflict));
+        Assert.Equal(Locked, await TestApi.Problem(await api.Patch($"/api/transactions/{row}", new { categoryId = fuel, payeeName = "Brand New Payee" }), HttpStatusCode.Conflict));
+        Assert.Equal(Locked, await TestApi.Problem(await api.Patch($"/api/transactions/{row}", new { transferAccountId = savings, categoryId = (Guid?)null }), HttpStatusCode.Conflict));
+        Assert.Equal(Locked, await TestApi.Problem(await api.Patch($"/api/transactions/{row}", new { categoryId = fuel, amountCents = -1 }), HttpStatusCode.Conflict));
 
-        Assert.Empty((await _api.Get("/api/payees?query=Rc%20Nothing%20New")).EnumerateArray());
-        Assert.Equal(0, (await _api.Transactions(savings)).GetArrayLength());
+        Assert.Empty((await api.Get("/api/payees?query=Brand")).EnumerateArray());
+        Assert.Equal(0, (await api.Transactions(savings)).GetArrayLength());
         var after = 0;
-        await host.WithDbAsync(async db => after = await db.Set<Budgeting.Api.Undo.UndoStep>().CountAsync());
+        await own.WithDbAsync(async db => after = await db.Set<Budgeting.Api.Undo.UndoStep>().CountAsync());
         Assert.Equal(steps, after);
+        Transaction? stored = null;
+        await own.WithDbAsync(async db => stored = await db.Set<Transaction>().AsNoTracking().SingleAsync(t => t.Id == row));
+        Assert.Equal(food, stored!.CategoryId);
+    }
+
+    [Fact]
+    public async Task A_locked_change_that_also_breaks_another_rule_answers_the_locks_words()
+    {
+        var food = await _api.NewCategory("Rc First Food");
+        var fuel = await _api.NewCategory("Rc First Fuel");
+        var closed = await _api.CreateAccount("Rc First Closed");
+        await _api.Ok(_api.Post($"/api/accounts/{closed}/close", null));
+        var (_, row) = await ReconciledPurchase("Rc First Cash", food);
+
+        foreach (var change in new object[]
+        {
+            // A split with the stored category still set breaks a shape rule (400), as well as the lock.
+            new { splits = new[] { new { categoryId = fuel, amountCents = -4000 } } },
+            new { accountId = closed },
+            new { date = "3001-01-01" },
+        })
+            Assert.Equal(Locked, await TestApi.Problem(await Patch(row, change), HttpStatusCode.Conflict));
         Assert.Equal(food, (await Stored(row)).CategoryId);
+    }
+
+    /// <summary>A repayment from cash to a loan in food, both legs open, whose cash leg then loses its category by a direct write: a row from before the stricter-leg rule.</summary>
+    private async Task<(Guid CashLeg, Guid LoanLeg, Guid Loan)> RepaymentInTheOldHole(string name, string loanState)
+    {
+        var food = await _api.NewCategory($"{name} Food");
+        var cash = await _api.CreateAccount($"{name} Cash", openingCents: 100000);
+        var loan = await _api.CreateAccount($"{name} Loan", group: "loan", openingCents: -1000000, loan: Loan);
+        var cashLeg = (await _api.CreateTransaction(new { accountId = cash, date = "2026-11-12", amountCents = -5000, transferAccountId = loan, categoryId = food })).Id();
+        var loanLeg = (await _api.Transactions(loan)).EnumerateArray().Single(t => t.Cents("amountCents") == 5000).Id();
+        await _api.Ok(Patch(loanLeg, new { cleared = true }));
+        if (loanState == "reconciled") await Reconcile(_api, loan);
+        await host.WithDbAsync(async db =>
+        {
+            (await db.Set<Transaction>().SingleAsync(t => t.Id == cashLeg)).CategoryId = null;
+            await db.SaveChangesAsync();
+        });
+        return (cashLeg, loanLeg, loan);
+    }
+
+    [Theory]
+    [InlineData("cleared")]
+    [InlineData("reconciled")]
+    public async Task An_edit_of_the_open_leg_of_a_transfer_without_a_category_names_its_settled_other_side(string loanState)
+    {
+        var (cashLeg, _, _) = await RepaymentInTheOldHole($"Rc Hole {loanState}", loanState);
+
+        var detail = await TestApi.Problem(await Patch(cashLeg, new { memo = "repayment" }), HttpStatusCode.Conflict);
+
+        Assert.Equal($"The other side of this transfer is {loanState}, so it needs a category.", detail);
+        Assert.Equal("", (await Stored(cashLeg)).Memo);
+    }
+
+    [Fact]
+    public async Task Redo_of_removing_a_transfers_category_is_refused_once_its_other_leg_is_cleared()
+    {
+        var (app, cash, food, _) = await UndoHousehold();
+        using var _ = app;
+        var loan = await app.Api.CreateAccount("Car Loan", group: "loan", openingCents: -1000000, loan: Loan);
+        var cashLeg = (await app.Api.CreateTransaction(new { accountId = cash, date = "2026-11-12", amountCents = -5000, transferAccountId = loan, categoryId = food })).Id();
+        var loanLeg = (await app.Api.Transactions(loan)).EnumerateArray().Single(t => t.Cents("amountCents") == 5000).Id();
+        var step = UndoApp.StepOf(await app.Api.Ok(app.Api.Patch($"/api/transactions/{cashLeg}", new { categoryId = (Guid?)null })));
+        await app.Undo(step);
+        await app.Api.Ok(app.Api.Patch($"/api/transactions/{loanLeg}", new { cleared = true }));
+
+        var detail = await UndoApp.Refused(await app.RedoResponse(step), HttpStatusCode.Conflict, "undo_refused");
+
+        Assert.Equal("This cannot be redone: The other side of this transfer is cleared, so it needs a category.", detail);
+        Assert.Equal(food, (await app.RowAsync(cashLeg))!.CategoryId);
     }
 
     // ---- Bulk and system rows ----

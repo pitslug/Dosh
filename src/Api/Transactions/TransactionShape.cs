@@ -75,10 +75,51 @@ public sealed record ShapeDraft(
     public bool IsBalancing { get; init; }
 
     /// <summary>
-    /// For a transfer, the state its other leg will have once written; null when the caller does not say (a new leg starts
-    /// uncleared). Whether a transfer needs a category is judged on the stricter of the two legs' states.
+    /// What the caller says about a transfer's other leg: <see cref="Transactions.OtherLeg.None"/> for a row that is not a
+    /// transfer, otherwise the other leg's state once written (a kept leg's, or a new leg's Uncleared), or that the other
+    /// side is checked on its own (imports). Required, so no caller can leave it out; <see cref="TransactionShape.Check"/>
+    /// refuses a draft whose choice does not fit it.
     /// </summary>
-    public TransactionState? OtherLegState { get; init; }
+    public required OtherLeg OtherLeg { get; init; }
+}
+
+/// <summary>
+/// A transfer's other leg as <see cref="TransactionShape.Check"/> judges it. Whether a transfer needs a category is judged
+/// on the stricter state of its two legs, never only on the leg the draft is for.
+/// </summary>
+public readonly record struct OtherLeg
+{
+    private enum Kind { Unstated, None, Known, OnItsOwn }
+
+    private readonly Kind _kind;
+
+    private OtherLeg(Kind kind, TransactionState? state)
+    {
+        _kind = kind;
+        State = state;
+    }
+
+    /// <summary>The other leg's state once written, when the draft is judged with it.</summary>
+    public TransactionState? State { get; }
+
+    /// <summary>The draft is not a transfer.</summary>
+    public static OtherLeg None => new(Kind.None, null);
+
+    /// <summary>A new or replaced other leg: it starts Uncleared.</summary>
+    public static OtherLeg StartsUncleared => new(Kind.Known, TransactionState.Uncleared);
+
+    /// <summary>A kept other leg, with the state it keeps (or is given) once written.</summary>
+    public static OtherLeg Kept(TransactionState state) => new(Kind.Known, state);
+
+    /// <summary>
+    /// The importer's and ingest's choice: each side of a transfer arrives with its own state and is checked on its own
+    /// (the other side by its own call), so this draft is judged on its own state.
+    /// </summary>
+    public static OtherLeg JudgedOnItsOwn => new(Kind.OnItsOwn, null);
+
+    internal bool IsStated => _kind != Kind.Unstated;
+
+    internal bool IsNone => _kind == Kind.None;
 }
 
 /// <summary>The facts about an account the rules need.</summary>
@@ -97,9 +138,6 @@ public sealed record ShapeCategory(Guid Id, string Name, CategoryKind Kind, bool
 public sealed record ShapeExisting(Guid AccountId, Guid? TransferAccountId, TransactionState State, bool MayBeUncategorised)
 {
     public static ShapeExisting From(Transaction t) => new(t.AccountId, t.TransferAccountId, t.State, TransactionRules.MayBeUncategorised(t));
-
-    /// <summary>For a stored transfer leg, its other leg's stored state; its refusal words follow the stricter of the two.</summary>
-    public TransactionState? OtherLegState { get; init; }
 }
 
 /// <summary>
@@ -123,6 +161,8 @@ public static class TransactionShape
         IReadOnlyDictionary<Guid, ShapeCategory> categories,
         ShapeExisting? existing = null)
     {
+        if (!draft.OtherLeg.IsStated || draft.OtherLeg.IsNone != (draft.TransferAccountId is null))
+            throw new InvalidOperationException("A draft states its other leg: OtherLeg.None exactly when it is not a transfer.");
         if (!accounts.TryGetValue(draft.AccountId, out var account))
             return Bad(ShapeRule.AccountNotFound, $"There is no account with id {draft.AccountId}.");
         if (account.IsClosed && existing?.AccountId != account.Id)
@@ -223,7 +263,7 @@ public static class TransactionShape
         if (TransactionRules.HasCategory(draft.CategoryId, draft.IsIncome, draft.Splits is not null, transferWithoutEffect)) return null;
 
         // A transfer is one transaction: it is as settled as its more settled leg, whichever leg the request names.
-        var state = Stricter(draft.State, draft.OtherLegState);
+        var state = Stricter(draft.State, draft.OtherLeg.State);
         switch (mode)
         {
             case ShapeMode.HandNew:
@@ -231,22 +271,31 @@ public static class TransactionShape
             case ShapeMode.HandEdit:
                 if (existing is null) return Bad(ShapeRule.CategoryRequired, TransactionRules.ChooseCategory);
                 if (state == TransactionState.Uncleared || existing.MayBeUncategorised) return null;
-                return Conflict(ShapeRule.ClearedNeedsCategory, Stricter(existing.State, existing.OtherLegState) switch
+                return Conflict(ShapeRule.ClearedNeedsCategory, existing.State switch
                 {
                     TransactionState.Cleared => "This transaction is cleared, so it needs a category. Un-clear it before removing its category.",
                     TransactionState.Reconciled => "This transaction is reconciled, so it needs a category.",
-                    _ => "Choose a category before clearing this transaction.",
+                    _ => OtherSideNeedsCategory(draft.OtherLeg) ?? "Choose a category before clearing this transaction.",
                 });
             case ShapeMode.Ingest:
                 return null;
             case ShapeMode.Restore:
                 if (state == TransactionState.Uncleared || draft.IsStartingBalance || draft.IsBalancing) return null;
-                return Conflict(ShapeRule.ClearedNeedsCategory, "Choose a category before clearing this transaction.");
+                return Conflict(ShapeRule.ClearedNeedsCategory,
+                    (draft.State == TransactionState.Uncleared ? OtherSideNeedsCategory(draft.OtherLeg) : null) ?? "Choose a category before clearing this transaction.");
             default:
                 if (state == TransactionState.Uncleared || draft.IsStartingBalance || existing?.MayBeUncategorised == true) return null;
                 return Conflict(ShapeRule.ClearedNeedsCategory, "Choose a category before clearing this transaction.");
         }
     }
+
+    /// <summary>The words for an open leg refused because its other leg is settled, or null when that leg is open.</summary>
+    private static string? OtherSideNeedsCategory(OtherLeg leg) => leg.State switch
+    {
+        TransactionState.Cleared => "The other side of this transfer is cleared, so it needs a category.",
+        TransactionState.Reconciled => "The other side of this transfer is reconciled, so it needs a category.",
+        _ => null,
+    };
 
     /// <summary>The more settled of a leg's state and its other leg's: Reconciled, then Cleared, then Uncleared.</summary>
     private static TransactionState Stricter(TransactionState state, TransactionState? other) =>
