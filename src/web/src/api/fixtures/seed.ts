@@ -216,6 +216,8 @@ export function trialSeed(): BudgetSeed {
         single(monthly('tr-hobbies', 'Hobbies', 5000, 5000, 1890, 3110, 3)),
         // Stored every 2 weeks before the need window stopped offering it: a repeat kept as it is, shown by its words.
         single(bill('tr-storage', 'Storage unit', 9500, 1, '2026-12-18', 9500, 9500, 9500, 2)),
+        // 300.00 carried into December against 50.00 by the 18th: a need by a date with a surplus, so its target is -250.00.
+        single(bill('tr-locker', 'Gym locker', 5000, 1, '2026-12-18', 0, 0, 30000, 6)),
       ] },
       { id: 'tr-debt', name: 'Cards', categories: [
         single({ id: 'tr-cardpay', name: 'Store card payment', kind: 'cardPayment', need: null, monthNeed: 0, allocated: 0, spent: 0, available: 2400, cover: 2 }),
@@ -226,6 +228,8 @@ export function trialSeed(): BudgetSeed {
         schedule: sched({ pattern: 'everyNWeeks', anchor: '2026-12-18', everyN: 2 }), isActive: true, mode: null, nextDue: '2026-12-18' },
       { id: 'si-tr-storage', kind: 'bill', name: 'Storage unit', amountCents: 9500, categoryId: 'tr-storage', startDate: '2026-06-05',
         schedule: sched({ pattern: 'everyNWeeks', anchor: '2026-12-18', everyN: 2 }), isActive: true, mode: 'topUp', nextDue: '2026-12-18' },
+      { id: 'si-tr-locker', kind: 'bill', name: 'Gym locker', amountCents: 5000, categoryId: 'tr-locker', startDate: '2026-06-18',
+        schedule: sched({ anchor: '2026-12-01', dayOfMonth: 18 }), isActive: true, mode: 'topUp', nextDue: '2026-12-18' },
     ],
     txns: [
       tx('tr-spending', '2026-11-01', 'Starting balance', 120000, 'reconciled', { isStartingBalance: true }),

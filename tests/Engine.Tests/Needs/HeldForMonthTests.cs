@@ -94,6 +94,22 @@ public class HeldForMonthTests
         Assert.Equal(Need.Underfunded(need.NeededForMonth(Dec, Friday, history), Dollars(december)), UnderfundedInDecember(need, s));
     }
 
+    [Theory]
+    [InlineData(1, 200, 30, 10)]  // 120.00 a fortnight: 240.00 in December; 200.00 carried in, 30.00 allocated
+    [InlineData(1, 240, -10, 10)] // carried in exactly the month figure: no surplus
+    [InlineData(1, 0, -20, 260)]  // nothing carried in: money taken out is short
+    [InlineData(2, 50, 20, 10)]   // 80.00 a month; 50.00 carried in, 20.00 allocated
+    [InlineData(2, 80, -10, 10)]
+    [InlineData(2, 0, -20, 100)]
+    public void With_carry_no_more_than_the_month_figure_a_fortnightly_or_monthly_need_is_short_by_Needed_less_allocated(int kind, long november, long december, long short_)
+    {
+        var s = Budget(november, december);
+        var need = TopUp(kind);
+        var history = History(s);
+        Assert.Equal(Dollars(short_), UnderfundedInDecember(need, s));
+        Assert.Equal(Need.Underfunded(need.NeededForMonth(Dec, Friday, history), Dollars(december)), UnderfundedInDecember(need, s));
+    }
+
     // ---- 4. Set aside never counts money carried in ----
 
     [Fact]
@@ -158,6 +174,49 @@ public class HeldForMonthTests
         Assert.Equal(Dollars(short_), UnderfundedInDecember(need, s));
     }
 
+    // ---- 5b. A need by a date in a month with no cycle asks for nothing, so all it carries in is surplus ----
+
+    /// <summary>28.00 by the 15th, counting from 15 January 2027: December is in no cycle (its first cycle is January alone).</summary>
+    private static BillNeed StartsInJanuary(NeedMode mode) =>
+        new(Dollars(28), new Schedule(new MonthlyOnDay(15)), D(2027, 1, 15), D(2026, 12, 9), mode);
+
+    [Theory]
+    [InlineData(NeedMode.TopUp, 100, -60, 0)]   // 100.00 carried in, 60.00 out: 40.00 held towards nothing
+    [InlineData(NeedMode.TopUp, 100, -100, 0)]  // everything carried in taken out
+    [InlineData(NeedMode.TopUp, 100, -130, 30)] // 30.00 more taken out than was carried in
+    [InlineData(NeedMode.TopUp, 0, -20, 20)]    // nothing carried in
+    [InlineData(NeedMode.TopUp, 100, 0, 0)]
+    [InlineData(NeedMode.SetAside, 100, -60, 0)] // nothing is set aside when nothing is asked
+    [InlineData(NeedMode.SetAside, 100, -130, 30)]
+    public void A_need_by_a_date_in_a_month_with_no_cycle_is_short_only_by_what_is_taken_out_beyond_what_was_carried_in(NeedMode mode, long november, long december, long short_)
+    {
+        var need = StartsInJanuary(mode);
+        var s = Budget(november, december);
+        var history = History(s);
+        Assert.Null(need.CycleFor(Dec, history));
+        Assert.Equal(Money.Zero, need.NeededForMonth(Dec, Friday, history));
+        Assert.Equal(-Dollars(november), need.AllocationTarget(Dec, Friday, history));
+        Assert.Equal(Dollars(short_), UnderfundedInDecember(need, s));
+    }
+
+    [Theory]
+    [InlineData(Scale.Week)]
+    [InlineData(Scale.Fortnight)]
+    [InlineData(Scale.Month)]
+    [InlineData(Scale.Year)]
+    public void Funding_a_need_by_a_date_in_a_month_with_no_cycle_adds_only_what_was_taken_out_beyond_what_was_carried_in(Scale scale)
+    {
+        var today = D(2026, 12, 9);
+        foreach (var mode in new[] { NeedMode.TopUp, NeedMode.SetAside })
+        {
+            var need = StartsInJanuary(mode);
+            Assert.Equal(0, FundDecember(need, Budget(100, -60), today, scale));
+            Assert.Equal(3_000, FundDecember(need, Budget(100, -130), today, scale));
+            Assert.Equal(0, FundDecember(need, Budget(100, -100), today, scale));
+            Assert.Equal(0, PeriodFunding.PlanThrough(need, History(Budget(100, -60)), Dec, ScaleMaths.FundedThrough(scale, today), Friday).Sum(p => p.Add.Cents));
+        }
+    }
+
     // ---- 6. Funding follows the same rule ----
 
     [Theory]
@@ -192,6 +251,18 @@ public class HeldForMonthTests
             Assert.Equal(0, FundDecember(need, after, today, scale));
             Assert.Equal(Money.Zero, UnderfundedInDecember(need, after));
         }
+    }
+
+    [Theory]
+    [InlineData(-650, 5_000, 1_000)] // December short by 50.00; January then holds 100.00 against 125.00 and asks 25.00
+    [InlineData(-580, 0, 200)]       // December still held; January holds 120.00 and asks 5.00
+    public void A_fortnight_crossing_a_month_end_after_a_month_whose_target_is_below_zero_adds_the_shortfall_then_Januarys_shares(long december, long decemberAdd, long januaryAdd)
+    {
+        // Monday 28 December 2026: the fortnight runs to Sunday 10 January 2027 and holds two of January's five Fridays. 25.00 a
+        // week, top up; 700.00 carried into December, so its target is -600.00. January reads the history after December's add.
+        var parts = PeriodFunding.Through(new WeeklyNeed(Dollars(25)), History(Budget(700, december)), Dec,
+            ScaleMaths.FundedThrough(Scale.Fortnight, D(2026, 12, 28)), Friday);
+        Assert.Equal(new[] { new PeriodPart(Dec, Money.FromCents(decemberAdd)), new PeriodPart(Jan, Money.FromCents(januaryAdd)) }, parts);
     }
 
     [Fact]

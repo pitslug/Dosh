@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { createFixtureApi, FIXTURE_BUDGET_ID } from '.';
+import { createFixtureApi, FIXTURE_BUDGET_ID, FIXTURE_SECOND_BUDGET_ID } from '.';
 import { FIXTURE_MONTH } from './seed';
 import type { BudgetCategory, BudgetMonth } from '../types';
 
@@ -38,5 +38,18 @@ describe('a surplus carried in, in the fixtures', () => {
     await h2.setAllocation(FIXTURE_MONTH, 'holiday', -130000);
     const p = await h2.fundPeriod(FIXTURE_MONTH, { categoryId: 'holiday', scale: 'week', to: 'needed' });
     expect(p.allocatedCents).toBe(6000);
+  });
+
+  // The rule's second clause alone: funded to Plan (not to Needed), a need by a date with a surplus is funded to its target
+  // as a whole, because its Plan is its Needed. Gym locker, in the second budget: 50.00 by the 18th, 300.00 carried in.
+  it('funds a need by a date to Plan only by what was moved out beyond its surplus', async () => {
+    const t = createFixtureApi({ signedIn: true }).forBudget(FIXTURE_SECOND_BUDGET_ID);
+    const held = find(await t.setAllocation(FIXTURE_MONTH, 'tr-locker', -20000), 'tr-locker');
+    expect(held.funding).toMatchObject({ planAddCents: 0, planParts: [] });
+    // 280.00 moved out: holding 20.00 against 50.00, so 30.00 short.
+    const c = find(await t.setAllocation(FIXTURE_MONTH, 'tr-locker', -28000), 'tr-locker');
+    expect(c.funding).toMatchObject({ planAddCents: 3000 });
+    const p = await t.fundPeriod(FIXTURE_MONTH, { categoryId: 'tr-locker', scale: 'month', to: 'plan' });
+    expect(p.allocatedCents).toBe(3000);
   });
 });

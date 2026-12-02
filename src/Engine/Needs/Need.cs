@@ -39,7 +39,8 @@ public abstract record Need
     /// was carried in than the month needs. Funding is judged on what the category holds for the month (carried in plus
     /// allocated), not on the allocation alone (owner, 3 December 2026): money moved out of a category that still holds
     /// its month figure leaves it covered. Top up: the month figure less the carry (floored at zero); set aside: the
-    /// month figure; a need by a date: T - Counted(m) when Counted is above T, otherwise Needed. Like Needed it reads only
+    /// month figure; a need by a date: T - Counted(m) when Counted is above T, otherwise Needed, and minus the carry in a month
+    /// with no cycle. Like Needed it reads only
     /// figures from before the month. The monthly buffer's is <c>BufferFor(m)</c>, signed, and a buffer month below zero
     /// takes no funding at all (<see cref="BufferNeed"/>, <see cref="PeriodFunding"/>).
     /// </summary>
@@ -321,12 +322,16 @@ public sealed record BillNeed : Need
 
     /// <summary>
     /// Needed less the surplus max(0, Counted(m) - T): T - Counted(m) when the cycle is over-covered (below zero), otherwise
-    /// Needed; zero when the month is in no cycle.
+    /// Needed. With no cycle (before the start date, or the schedule has ended) the need asks for nothing, so everything
+    /// carried in is surplus, in either mode: minus the carry into the month (floored at zero). It never reads the month's
+    /// own allocation.
     /// </summary>
-    public override Money AllocationTarget(YearMonth month, DayOfWeek nominatedWeekday, NeedHistory history) =>
-        CycleFor(month, history) is { } c && c.Counted > c.Target
-            ? c.Target - c.Counted
-            : NeededForMonth(month, nominatedWeekday, history);
+    public override Money AllocationTarget(YearMonth month, DayOfWeek nominatedWeekday, NeedHistory history)
+    {
+        ArgumentNullException.ThrowIfNull(history);
+        if (CycleFor(month, history) is not { } c) return -history.CarryInto(month);
+        return c.Counted > c.Target ? c.Target - c.Counted : NeededForMonth(month, nominatedWeekday, history);
+    }
 
     /// <inheritdoc />
     public override Money PlanFigure(Scale scale) => ScaleMaths.PlanFigure(Amount, Schedule.OccurrencesPerYear, scale);

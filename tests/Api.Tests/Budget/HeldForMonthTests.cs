@@ -72,4 +72,75 @@ public class HeldForMonthTests
         Assert.Equal(0, month.Figures(pocket).Cents("underfundedCents"));
         Assert.Equal(0, Funding(month, pocket).Cents("periodAddCents"));
     }
+
+    // ---- Needs by a date ----
+
+    /// <summary>28.00 by the 15th of each month from <paramref name="startDate"/>; 100.00 allocated in November, unspent.</summary>
+    private static async Task<(FixedDateApp App, Guid Streaming)> NeedByDateAsync(string startDate, long decemberCents)
+    {
+        var app = new FixedDateApp("2026-12-10");
+        await app.Api.CreateAccount("Everyday", openingCents: 500_000, asAt: "2026-11-01");
+        var streaming = await app.Category("Streaming");
+        await app.MonthlyBill("Streaming", streaming, 2_800, 15, startDate);
+        await app.Allocate("2026-11", streaming, 10_000);
+        await app.Allocate("2026-12", streaming, decemberCents);
+        return (app, streaming);
+    }
+
+    [Theory]
+    [InlineData(-6_000, 0L, "covered", -6_000L)] // 100.00 carried into December's cycle, 60.00 moved out: holds 40.00 towards 28.00
+    [InlineData(-8_000, 800L, "short", -7_200L)] // holds 20.00: 8.00 short
+    public async Task A_need_by_a_date_with_a_surplus_in_its_cycle_is_short_only_by_what_was_moved_out_beyond_it(long december, long underfunded, string status, long toNeeded)
+    {
+        var (app, streaming) = await NeedByDateAsync("2026-12-01", december);
+        using var _ = app;
+
+        var month = await app.Month("2026-12");
+        var figures = month.Figures(streaming);
+        Assert.Equal((0L, underfunded, status), (figures.Cents("monthNeededCents"), figures.Cents("underfundedCents"), figures.Str("status")));
+        Assert.Equal(toNeeded, Funding(month, streaming).Cents("toNeededCents"));
+    }
+
+    [Fact]
+    public async Task A_need_by_a_date_in_a_month_before_its_start_asks_nothing_so_money_moved_out_of_what_was_carried_in_is_covered()
+    {
+        // Counting from 15 January 2027, so December is in no cycle: 100.00 carried in, 60.00 moved out, 40.00 held towards nothing.
+        var (app, streaming) = await NeedByDateAsync("2027-01-01", -6_000);
+        using var _ = app;
+
+        var month = await app.Month("2026-12");
+        var figures = month.Figures(streaming);
+        Assert.Equal((0L, 0L, "covered"), (figures.Cents("monthNeededCents"), figures.Cents("underfundedCents"), figures.Str("status")));
+        var funding = Funding(month, streaming);
+        Assert.Equal((-6_000L, 0L, 0L), (funding.Cents("toNeededCents"), funding.Cents("periodAddCents"), funding.Cents("planAddCents")));
+
+        var funded = await app.Api.Ok(app.Api.Post("/api/budget/2026-12/fund-underfunded", new { }));
+        Assert.Equal(0, funded.Cents("allocatedCents"));
+        Assert.Equal(-6_000, funded.GetProperty("month").Figures(streaming).Cents("allocatedCents"));
+    }
+
+    // ---- Totals ----
+
+    [Fact]
+    public async Task A_parent_and_its_group_leave_out_a_line_item_covered_by_its_surplus()
+    {
+        using var app = new FixedDateApp("2026-12-10");
+        await app.Api.CreateAccount("Everyday", openingCents: 500_000, asAt: "2026-11-01");
+        var group = await app.Api.CreateGroup("Home");
+        var household = await app.Api.CreateCategory(group, "Household");
+        var cleaning = await app.Api.CreateCategory(group, "Cleaning", parentId: household);
+        var internet = await app.Api.CreateCategory(group, "Internet", parentId: household);
+        // Cleaning: 25.00 a week, 700.00 carried in, 580.00 moved out, so it holds 120.00 against 100.00 and is covered.
+        await app.Api.Ok(app.Api.Put($"/api/categories/{cleaning}/need", new { kind = "weekly", amountCents = 2_500, mode = "topUp" }));
+        await app.Allocate("2026-11", cleaning, 70_000);
+        await app.Allocate("2026-12", cleaning, -58_000);
+        // Internet: 10.00 a week, nothing allocated, so 40.00 short.
+        await app.Api.Ok(app.Api.Put($"/api/categories/{internet}/need", new { kind = "weekly", amountCents = 1_000, mode = "topUp" }));
+
+        var month = await app.Month("2026-12");
+        Assert.Equal((0L, 4_000L), (month.Figures(cleaning).Cents("underfundedCents"), month.Figures(internet).Cents("underfundedCents")));
+        Assert.Equal(4_000, month.Figures(household).Cents("underfundedCents"));
+        var home = month.GetProperty("groups").EnumerateArray().Single(g => g.Id() == group);
+        Assert.Equal(4_000, home.GetProperty("totals").Cents("underfundedCents"));
+    }
 }
