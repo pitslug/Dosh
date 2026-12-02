@@ -192,7 +192,7 @@ public class MonthlyBufferTests
     // ---- Release in a long month ----
 
     [Fact]
-    public void Release_is_capped_by_the_lowest_Available_from_the_month_on_not_only_the_months_own()
+    public void Release_is_capped_by_the_figure_it_is_handed()
     {
         // January holds 100.00, but a later month holds only 43.33 (April already released): January may release 43.33.
         Assert.Equal(new BufferRelease(Cents(4_333), Cents(-4_333)), TheBuffer.Release(Jan, Friday, Money.Zero, Cents(4_333)));
