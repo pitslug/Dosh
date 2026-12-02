@@ -34,8 +34,8 @@
 <script src="assets/common.js"></script>
 <script>
 /* "What X needs", simpler (owner, 3 December 2026: eleven controls to say "$780 a year, due 26 October").
-   An amount by a date is now: Amount, Next due, Repeats. The day of the month and the month come from Next due; the
-   only place a day or an every-N-months box appears is Repeats: Custom…. Weekly and fortnightly dates are not offered
+   An amount by a date is now: Amount, Next due, Repeats. The day of the month always comes from Next due; Repeats:
+   Custom… is "Every [n] months". A stored repeat no longer offered keeps its date, read-only, until another is chosen. Weekly and fortnightly dates are not offered
    for a new one (an amount each week or fortnight covers them); a stored one keeps its choice.
    Then, for every kind alike: If money is short, Money left over, and for a need by a date Active. Nothing is folded away.
    Gone: Paid to (the need takes the category's name), If it lands on a weekend and Days after (a stored need keeps
@@ -87,10 +87,9 @@ const START = {
   'stored-other': { cat: 'Storage unit', kind: 'bill', amount: '95.00', due: '31/12/2026', repeat: 'lastDay', stored: 'lastDay', offset: '2' },
 }[S];
 const F = {
-  kind: START.kind, amount: START.amount, due: START.due, repeat: START.repeat, n: START.n || '2', day: '',
+  kind: START.kind, amount: START.amount, due: START.due, repeat: START.repeat, n: START.n || '2',
   priority: 'important', mode: 'topUp', weekend: START.weekend || 'none', offset: START.offset || '0', active: true,
 };
-F.day = String((parseDmy(F.due) || new Date(2026, 11, 10)).getDate());
 
 /* ---------- mock-only date working (the server's preview in the real client) ---------- */
 function stepOf() { return F.repeat === 'm1' ? 1 : F.repeat === 'm3' ? 3 : F.repeat === 'm6' ? 6 : F.repeat === 'm12' ? 12 : F.repeat === 'custom' ? Number(F.n) : 0; }
@@ -102,15 +101,18 @@ function adjust(d) {
   }
   return x;
 }
+/* While the stored repeat is chosen the date is the stored one, read-only; any other repeat uses the box. */
+const keptChosen = () => !!START.stored && F.repeat === START.stored;
+const dueShown = () => (keptChosen() ? START.due : F.due);
 function preview() {
-  const due = parseDmy(F.due);
+  const due = parseDmy(dueShown());
   if (!due) return { error: 'Enter the next due date as day/month/year, such as 26/10/2027.' };
   if (F.repeat === 'weeks2') return { dates: [0, 1, 2, 3].map(k => adjust(new Date(due.getFullYear(), due.getMonth(), due.getDate() + 14 * k))) };
   if (F.repeat === 'lastDay') return { dates: [0, 1, 2, 3].map(k => adjust(new Date(due.getFullYear(), due.getMonth() + k + 1, 0))) };
   const n = stepOf();
   if (!Number.isInteger(n) || n < 1 || n > 120) return { error: 'Every how many months must be from 1 to 120.' };
-  const dom = F.repeat === 'custom' ? Number(F.day) : due.getDate();
-  if (!Number.isInteger(dom) || dom < 1 || dom > 31) return { error: 'The day must be from 1 to 31.' };
+  /* The day always comes from the date. */
+  const dom = due.getDate();
   /* A day past the end of a short month falls on its last day. */
   const at = k => { const y = due.getFullYear(), m = due.getMonth() + k * n, last = new Date(y, m + 1, 0).getDate(); return new Date(y, m, Math.min(dom, last)); };
   return { dates: [0, 1, 2, 3].map(k => adjust(at(k))) };
@@ -120,7 +122,7 @@ function sentence(dates) {
   const extra = [Number(F.offset) ? `${Math.abs(F.offset)} ${Math.abs(F.offset) === 1 ? 'day' : 'days'} ${F.offset > 0 ? 'after' : 'before'}` : '',
     F.weekend === 'previousWeekday' ? 'moved to the Friday before a weekend' : F.weekend === 'nextWeekday' ? 'moved to the Monday after a weekend' : ''].filter(Boolean);
   const tail = extra.length ? ', ' + extra.join(', ') : '';
-  const due = parseDmy(F.due), n = stepOf(), dom = F.repeat === 'custom' ? Number(F.day) : due.getDate();
+  const due = parseDmy(dueShown()), n = stepOf(), dom = due.getDate();
   if (F.repeat === 'weeks2') return `${amt} every 2 weeks${tail}, next on ${first}.`;
   if (F.repeat === 'lastDay') return `${amt} on the last day of every month${tail}, next on ${first}.`;
   if (n === 1) return `${amt} on the ${ordinal(dom)} of every month${tail}, next on ${first}.`;
@@ -148,18 +150,20 @@ function windowHtml() {
     const repeats = (START.stored ? [[START.stored, LEGACY[START.stored]]] : []).concat(REPEATS);
     const p = preview();
     const custom = F.repeat !== 'custom' ? '' : `<div class="custom" role="group" aria-label="Custom repeat">Every
-        <input id="nw-n" inputmode="numeric" value="${esc(F.n)}" data-f="n" aria-label="Every how many months"> months on day
-        <input id="nw-day" inputmode="numeric" value="${esc(F.day)}" data-f="day" aria-label="Day of the month"></div>`;
+        <input id="nw-n" inputmode="numeric" value="${esc(F.n)}" data-f="n" aria-label="Every how many months"> months</div>`;
     const say = 'error' in p ? `<span class="neg" role="alert">${esc(p.error)}</span>`
       : `<b>${esc(sentence(p.dates))}</b>${p.dates.length > 1 ? `<small>Next dates: ${p.dates.map(dayText).join(' · ')}</small>` : ''}`;
     /* A stored need's kept settings, said once, quietly; never controls. */
     const kept = [START.weekend && START.weekend !== 'none' ? 'Keeps its weekend rule.' : '',
       Number(START.offset) ? `Keeps its ${START.offset} ${Number(START.offset) === 1 ? 'day' : 'days'} after.` : ''].filter(Boolean).join(' ');
-    const legacy = START.stored && F.repeat === START.stored ? [LEGACY_NOTE[START.stored], kept].filter(Boolean).join(' ') : kept;
+    const legacy = keptChosen() ? [LEGACY_NOTE[START.stored], kept, 'Choose a repeat to change the date.'].filter(Boolean).join(' ') : kept;
     body += `<div class="two">
         ${field('nw-amount', 'Amount', `<input id="nw-amount" inputmode="decimal" value="${esc(F.amount)}" data-f="amount">`)}
-        ${field('nw-due', 'Next due', `<div class="datebox"><input id="nw-due" value="${esc(F.due)}" placeholder="dd/mm/yyyy" autocomplete="off" data-f="due"><button type="button" class="calbtn" data-cal-open="1" aria-label="Choose the next due date" aria-haspopup="dialog">
-          <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><rect x="2" y="3" width="12" height="11" rx="2" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M2 6.5h12M5.5 1.5v3M10.5 1.5v3" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg></button></div>`)}
+        ${field('nw-due', 'Next due', `<div class="datebox">${keptChosen()
+          /* The stored repeat sends no date: its own date, shown and not editable, with no calendar. */
+          ? `<input id="nw-due" value="${esc(START.due)}" readonly aria-readonly="true">`
+          : `<input id="nw-due" value="${esc(F.due)}" placeholder="dd/mm/yyyy" autocomplete="off" data-f="due"><button type="button" class="calbtn" data-cal-open="1" aria-label="Choose the next due date" aria-haspopup="dialog">
+          <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><rect x="2" y="3" width="12" height="11" rx="2" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M2 6.5h12M5.5 1.5v3M10.5 1.5v3" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg></button>`}</div>`)}
       </div>
       ${field('nw-repeat', 'Repeats', `<select id="nw-repeat" data-f="repeat">${opts(repeats, F.repeat)}</select>`)}
       ${legacy ? `<p class="quiet">${legacy}</p>` : ''}
@@ -216,14 +220,13 @@ document.addEventListener('input', e => {
   const f = e.target.dataset.f; if (!f) return;
   F[f] = e.target.type === 'checkbox' ? e.target.checked : e.target.value;
   /* Custom's day moves the next due date to that day of the same month. */
-  if (f === 'day') { const d = parseDmy(F.due), n = Number(F.day); if (d && n >= 1 && n <= 31) F.due = dmy(new Date(d.getFullYear(), d.getMonth(), Math.min(n, new Date(d.getFullYear(), d.getMonth() + 1, 0).getDate()))); }
-  if (f === 'due') { const d = parseDmy(F.due); if (d) F.day = String(d.getDate()); if (cal && d) cal.view = new Date(d.getFullYear(), d.getMonth(), 1); }
+  /* Each box changes only itself: a date never changes Repeats, and Repeats never changes the date. */
+  if (f === 'due') { const d = parseDmy(F.due); if (cal && d) cal.view = new Date(d.getFullYear(), d.getMonth(), 1); }
   if (e.target.tagName === 'INPUT' && e.target.type !== 'radio' && e.target.type !== 'checkbox') render(e.target.id);
 });
 document.addEventListener('change', e => {
   const f = e.target.dataset.f; if (!f || e.target.tagName !== 'SELECT' && e.target.type !== 'radio' && e.target.type !== 'checkbox') return;
   F[f] = e.target.type === 'checkbox' ? e.target.checked : e.target.value;
-  if (f === 'repeat' && F.repeat === 'custom') { const d = parseDmy(F.due); if (d) F.day = String(d.getDate()); }
   render(e.target.id);
 });
 document.addEventListener('click', e => {
@@ -232,7 +235,7 @@ document.addEventListener('click', e => {
   if (!t) return;
   if (t.dataset.calOpen) { const d = parseDmy(F.due) || TODAY; cal = cal ? null : { view: new Date(d.getFullYear(), d.getMonth(), 1) }; drawCal(); }
   else if (t.dataset.cal) { cal.view = new Date(cal.view.getFullYear(), cal.view.getMonth() + Number(t.dataset.cal), 1); drawCal(); }
-  else if (t.dataset.day) { F.due = t.dataset.day; F.day = String(parseDmy(F.due).getDate()); cal = null; render('nw-due'); }
+  else if (t.dataset.day) { F.due = t.dataset.day; cal = null; render('nw-due'); }
   else if (t.dataset.act === 'save') toast(`${START.cat}: saved (mock-up, nothing is kept)`);
   else if (t.dataset.act === 'cancel') toast('Cancel closes the window. The mock-up keeps it open.');
 });

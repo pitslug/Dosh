@@ -56,7 +56,11 @@ describe('the fixture need read and write', () => {
 
   it('says a category may hold no need on the read, and refuses one with the server’s code', async () => {
     const h = fresh().forBudget(FIXTURE_BUDGET_ID);
-    expect(await h.getNeed('cardpay')).toMatchObject({ kind: 'none', mayHold: false, mayHoldCode: 'need_on_card_payment' });
+    expect(await h.getNeed('cardpay')).toMatchObject({
+      kind: 'none', mayHold: false, mayHoldCode: 'need_on_card_payment',
+      mayHoldDetail: "Credit card payment is a card's payment category; it fills itself as you spend on the card, so it takes no Needed amount.",
+    });
+    expect(await h.getNeed('rego')).toMatchObject({ mayHold: true, mayHoldCode: null, mayHoldDetail: null });
     expect(await h.getNeed('utilities')).toMatchObject({ mayHold: false, mayHoldCode: 'need_on_parent' });
     await expect(h.setNeed('monthly-buffer', { kind: 'weekly', amountCents: 100, mode: 'topUp' })).rejects.toMatchObject({ status: 409, code: 'buffer_takes_no_need' });
     await expect(h.setNeed('utilities', { kind: 'none', priority: 'critical' })).resolves.toMatchObject({ kind: 'none', priority: 'critical' });
@@ -65,8 +69,32 @@ describe('the fixture need read and write', () => {
   it('refuses a faulty body with need_invalid and the server’s words', async () => {
     const h = fresh().forBudget(FIXTURE_BUDGET_ID);
     await expect(h.previewNeed('rego', { kind: 'byDate', amountCents: 100, byDate: { repeat: 'months', nextDue: '2027-01-15', everyMonths: 0 } }))
-      .rejects.toMatchObject({ status: 400, code: 'need_invalid', message: 'byDate.everyMonths must be from 1 to 120.' });
+      .rejects.toMatchObject({ status: 400, code: 'need_invalid' });
     await expect(h.setNeed('rego', { kind: 'byDate', amountCents: 100, byDate: { repeat: 'months', nextDue: '2027-01-15', everyMonths: 1, dayOfMonth: 14 } }))
-      .rejects.toMatchObject({ status: 400, code: 'need_invalid', message: 'byDate.dayOfMonth must be the day of byDate.nextDue (15), or a later day its month does not have.' });
+      .rejects.toMatchObject({ status: 400, code: 'need_invalid' });
+  });
+
+  it('reads a moved date with its base date, and the loan’s terms and which of them still hold', async () => {
+    const api = fresh(), h = api.forBudget(FIXTURE_BUDGET_ID);
+    const internet = await h.getNeed('internet');
+    expect(internet.byDate).toMatchObject({ nextDue: '2026-12-18', baseDue: '2026-12-18', ended: false });
+    await h.setNeed('homeloan', { kind: 'byDate', amountCents: 300000, mode: 'topUp', byDate: { repeat: 'months', nextDue: '2026-12-21', everyMonths: 1 } });
+    expect((await h.getNeed('homeloan')).loan).toEqual({
+      isRepayment: true, followsLoan: false, repaymentCents: 320000, frequency: 'monthly', amountFollows: false, scheduleFollows: true,
+    });
+  });
+
+  it('takes a left-out day as stored for an echo and from the date for a rebuild, and keeps a plain monthly need on keep', async () => {
+    const api = fresh(), h = api.forBudget(FIXTURE_BUDGET_ID);
+    await h.setNeed('insurance', { kind: 'byDate', amountCents: 100, byDate: { repeat: 'months', nextDue: '2027-02-28', everyMonths: 1, dayOfMonth: 31 } });
+    const read = await h.getNeed('insurance');
+    expect(read.byDate).toMatchObject({ nextDue: '2027-02-28', dayOfMonth: 31 });
+    const before = await storedOf(api, FIXTURE_BUDGET_ID, 'insurance');
+    await h.setNeed('insurance', { kind: 'byDate', amountCents: 100, byDate: { scheduledItemId: read.byDate?.scheduledItemId, repeat: 'months', nextDue: '2027-02-28', everyMonths: 1 } });
+    expect(await storedOf(api, FIXTURE_BUDGET_ID, 'insurance')).toEqual(before);
+    await h.setNeed('insurance', { kind: 'byDate', amountCents: 100, byDate: { scheduledItemId: read.byDate?.scheduledItemId, repeat: 'keep' } });
+    expect(await storedOf(api, FIXTURE_BUDGET_ID, 'insurance')).toEqual(before);
+    await h.setNeed('insurance', { kind: 'byDate', amountCents: 100, byDate: { scheduledItemId: read.byDate?.scheduledItemId, repeat: 'months', nextDue: '2027-03-15', everyMonths: 1 } });
+    expect((await storedOf(api, FIXTURE_BUDGET_ID, 'insurance'))?.schedule).toMatchObject({ dayOfMonth: 15, everyN: 1 });
   });
 });

@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { MemoryRouter, Route, Routes, useParams } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
@@ -14,14 +14,13 @@ import { UndoProvider } from '../../shell/UndoProvider';
 const holder = vi.hoisted(() => ({ api: null as Api | null }));
 vi.mock('../../api', async (importOriginal) => {
   const real = await importOriginal<typeof import('../../api')>();
-  const { createFixtureApi } = await import('../../api/fixtures');
-  const api = createFixtureApi({ signedIn: true });
-  holder.api = api;
+  const api = new Proxy({}, { get: (_t, key) => Reflect.get(holder.api ?? {}, key) as unknown }) as Api;
   return { ...real, api };
 });
 
 const { BudgetPage } = await import('./BudgetPage');
 const { ApiError } = await import('../../api/api');
+const { createFixtureApi } = await import('../../api/fixtures');
 
 function must<T>(v: T | null | undefined): T {
   if (v === null || v === undefined) throw new Error('missing');
@@ -67,6 +66,8 @@ async function explain(name: string) {
   return within(await screen.findByRole('complementary', { name: `About ${name}` }));
 }
 
+// Every test has a fixture server of its own.
+beforeEach(() => { holder.api = createFixtureApi({ signedIn: true }); });
 afterEach(() => { cleanup(); localStorage.clear(); vi.restoreAllMocks(); });
 
 describe('the explain panel for a need by a date', () => {

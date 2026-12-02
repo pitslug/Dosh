@@ -913,13 +913,15 @@ details.igroup ul { margin: 0; padding: 8px 12px 10px 30px; display: grid; gap: 
 .datebox input { padding-right: 38px; }
 .datebox .calbtn { position: absolute; right: 4px; top: 50%; transform: translateY(-50%); width: 30px; height: 30px; border: 0; border-radius: 6px; background: none; color: var(--muted); display: grid; place-items: center; }
 .datebox .calbtn:hover { background: var(--paper); color: var(--ink); }
+/* A stored repeat's date, shown and not editable. */
+.datebox input[readonly] { background: var(--paper); color: var(--muted); }
 .pop.cal { z-index: 70; }
 /* The saying-back: one sentence, then the next dates with their years. */
 .sayback { gap: 4px; }
 .sayback b { font-weight: 600; }
 .sayback small { color: var(--muted); }
 .sayback .neg { font-weight: 500; }
-/* Custom: "Every [n] months on day [d]", one line. */
+/* Custom: "Every [n] months", one line. */
 .custom { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; font-size: 14.5px; }
 .custom input { width: 56px; padding: 6px 8px; border: 1px solid var(--line); border-radius: 8px; font: 500 15px var(--body); text-align: center; }
 .quiet { margin: -4px 0 0; font-size: 13px; color: var(--muted); }

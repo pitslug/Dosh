@@ -255,17 +255,28 @@ export type NeedRepeat = 'months' | 'keep';
 export interface NeedStoredRepeat { offered: boolean; words: string | null; weekendRule: 'previousWeekday' | 'nextWeekday' | null; daysAfter: number }
 export interface NeedByDate {
   scheduledItemId: Id; nextDue: IsoDate; repeat: NeedRepeat; everyMonths: number | null; dayOfMonth: number | null; isActive: boolean; stored: NeedStoredRepeat;
-  /** Read only, and absent from older servers: the stored schedule has no date left (`nextDue` is then its start date). */
+  /** Read only: the stored schedule has no date left (`nextDue` is then its start date). */
   ended?: boolean;
+  /**
+   * Read only, not yet sent by every server: the schedule's own date for `nextDue` before any weekend rule or offset
+   * moved it (the date a rebuild starts from). Absent, `nextDue` stands in.
+   */
+  baseDue?: IsoDate;
 }
 /**
- * GET and PUT /categories/{id}/need. `loan`, `mayHold` and `mayHoldCode` are read only. `mayHold: false` (absent from
- * older servers) says the category may no longer hold a need: `mayHoldCode` says why (a parent, a card's payment
- * category, the monthly buffer), with the code the PUT refuses with.
+ * Read only. The loan's terms (null when it is not a repayment or has no terms yet), and which of the two things that make
+ * a need by a date follow them still hold: its amount, its schedule (`followsLoan` is both).
+ */
+export interface NeedLoan {
+  isRepayment: boolean; followsLoan: boolean; repaymentCents: Cents | null; frequency: LoanFrequency | null; amountFollows: boolean; scheduleFollows: boolean;
+}
+/**
+ * GET and PUT /categories/{id}/need. `loan` and the `mayHold` fields are read only. `mayHold: false` says the category may
+ * hold no need but `none`: `mayHoldCode` is the code a write of another kind gets, `mayHoldDetail` its words.
  */
 export interface CategoryNeed {
-  kind: NeedChoice; amountCents: Cents; mode: NeedMode; priority: Priority; byDate: NeedByDate | null; loan: { isRepayment: boolean; followsLoan: boolean };
-  mayHold?: boolean; mayHoldCode?: 'buffer_takes_no_need' | 'need_on_card_payment' | 'need_on_parent' | null;
+  kind: NeedChoice; amountCents: Cents; mode: NeedMode; priority: Priority; byDate: NeedByDate | null; loan: NeedLoan;
+  mayHold: boolean; mayHoldCode: 'buffer_takes_no_need' | 'need_on_card_payment' | 'need_on_parent' | null; mayHoldDetail: string | null;
 }
 /** The need by a date in a write: `keep` echoes `scheduledItemId`; `dayOfMonth` left out means the day of `nextDue`. */
 export interface NeedByDateWrite {

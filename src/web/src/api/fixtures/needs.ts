@@ -66,8 +66,11 @@ function baseDates(s: Schedule, from: IsoDate, count: number): Date[] {
   return [f];
 }
 
-/** Occurrences on or after the later of `from` and the start date, with the offset and weekend rule applied. */
-function datesFrom(b: ScheduledItem, from: IsoDate, count: number): IsoDate[] {
+/**
+ * Occurrences on or after the later of `from` and the start date, with the offset and weekend rule applied: each with
+ * the schedule's own date it was moved from (`base`).
+ */
+function occurrencesFrom(b: ScheduledItem, from: IsoDate, count: number): { date: IsoDate; base: IsoDate }[] {
   const start = from > b.startDate ? from : b.startDate;
   const s = b.schedule;
   return baseDates(s, start, count).map((d) => {
@@ -75,9 +78,10 @@ function datesFrom(b: ScheduledItem, from: IsoDate, count: number): IsoDate[] {
     const day = x.getDay();
     if (s.weekendRule === 'nextWeekday' && (day === 0 || day === 6)) x = addDays(x, day === 6 ? 2 : 1);
     if (s.weekendRule === 'previousWeekday' && (day === 0 || day === 6)) x = addDays(x, day === 6 ? -1 : -2);
-    return toIso(x);
-  }).filter((d) => d >= start).slice(0, count);
+    return { date: toIso(x), base: toIso(d) };
+  }).filter((o) => o.date >= start).slice(0, count);
 }
+const datesFrom = (b: ScheduledItem, from: IsoDate, count: number): IsoDate[] => occurrencesFrom(b, from, count).map((o) => o.date);
 
 /** As CategoryNeedService.Words: a stored repeat the window no longer offers. */
 function words(b: ScheduledItem): string {
@@ -96,19 +100,19 @@ function words(b: ScheduledItem): string {
 }
 
 function byDateView(b: ScheduledItem, today: IsoDate): NeedByDate {
-  const next = datesFrom(b, today, 1)[0];
-  const nextDue = next ?? b.startDate;
-  // A schedule with no date left reads its start date, and says so.
-  const ended = next === undefined ? { ended: true } : {};
+  const next = occurrencesFrom(b, today, 1)[0];
+  const nextDue = next?.date ?? b.startDate;
+  // A schedule with no date left reads its start date, and says so. `baseDue` is the schedule's own date before a rule or offset moved it.
+  const read = { nextDue, baseDue: next?.base ?? b.startDate, ended: next === undefined };
   if (isMonths(b)) {
-    return { scheduledItemId: b.id, nextDue, repeat: 'months', everyMonths: b.schedule.everyN ?? 1, dayOfMonth: b.schedule.dayOfMonth, isActive: b.isActive,
-      stored: { offered: true, words: null, weekendRule: null, daysAfter: 0 }, ...ended };
+    return { scheduledItemId: b.id, repeat: 'months', everyMonths: b.schedule.everyN ?? 1, dayOfMonth: b.schedule.dayOfMonth, isActive: b.isActive,
+      stored: { offered: true, words: null, weekendRule: null, daysAfter: 0 }, ...read };
   }
   const s = b.schedule, n = s.everyN ?? 1;
   const offered = s.pattern === 'monthlyOnDay' && s.dayOfMonth !== null && n >= 1 && n <= MAX_MONTHS;
   const rule = s.weekendRule === 'previousWeekday' || s.weekendRule === 'nextWeekday' ? s.weekendRule : null;
-  return { scheduledItemId: b.id, nextDue, repeat: 'keep', everyMonths: offered ? n : null, dayOfMonth: offered ? s.dayOfMonth : null, isActive: b.isActive,
-    stored: { offered, words: offered ? null : words(b), weekendRule: rule, daysAfter: s.offsetDays ?? 0 }, ...ended };
+  return { scheduledItemId: b.id, repeat: 'keep', everyMonths: offered ? n : null, dayOfMonth: offered ? s.dayOfMonth : null, isActive: b.isActive,
+    stored: { offered, words: offered ? null : words(b), weekendRule: rule, daysAfter: s.offsetDays ?? 0 }, ...read };
 }
 
 /** Whether the date is one of the stored schedule's own dates on or after its start date. */
@@ -151,16 +155,23 @@ export function needEndpoints(store: NeedStore) {
 
   const view = (id: string): CategoryNeed => {
     const c = found(id);
-    const refused = cannotHold(store, id, c, false);
-    const hold = refused ? { mayHold: false, mayHoldCode: refused.code as CategoryNeed['mayHoldCode'] } : { mayHold: true, mayHoldCode: null };
     const loanTerms = store.loanOf(id);
     const amount = store.amountNeed(id);
     const bill = amount ? undefined : store.bill(id);
+    // The words in the need-by-a-date wording when the read shows one, as the server.
+    const refused = cannotHold(store, id, c, !!bill);
+    const hold = refused
+      ? { mayHold: false, mayHoldCode: refused.code as CategoryNeed['mayHoldCode'], mayHoldDetail: refused.message }
+      : { mayHold: true, mayHoldCode: null, mayHoldDetail: null };
     const s = bill?.schedule;
-    const follows = !!(bill && s && loanTerms && bill.amountCents === loanTerms.repaymentCents && (s.offsetDays ?? 0) === 0 && (s.weekendRule ?? 'none') === 'none'
+    const amountFollows = !!(bill && loanTerms && bill.amountCents === loanTerms.repaymentCents);
+    const scheduleFollows = !!(bill && s && loanTerms && (s.offsetDays ?? 0) === 0 && (s.weekendRule ?? 'none') === 'none'
       && (loanTerms.frequency === 'monthly' ? s.pattern === 'monthlyOnDay' && (s.everyN ?? 1) === 1
         : s.pattern === 'everyNWeeks' && (s.everyN ?? 1) === (loanTerms.frequency === 'weekly' ? 1 : 2)));
-    const loan = { isRepayment: !!loanTerms, followsLoan: follows };
+    const loan = {
+      isRepayment: !!loanTerms, followsLoan: amountFollows && scheduleFollows, repaymentCents: loanTerms?.repaymentCents ?? null,
+      frequency: loanTerms?.frequency ?? null, amountFollows, scheduleFollows,
+    };
     const priority = store.priorityOf(id);
     if (amount) return { kind: amount.kind, amountCents: amount.amountCents, mode: amount.mode, priority, byDate: null, loan, ...hold };
     if (!bill) return { kind: 'none', amountCents: 0, mode: 'topUp', priority, byDate: null, loan, ...hold };
@@ -181,24 +192,21 @@ export function needEndpoints(store: NeedStore) {
     if (amount < 0) throw invalid('A Needed amount cannot be negative.');
     if (amount > MAX_CENTS) throw invalid('amountCents is beyond the largest amount the app can hold.');
     const byDate = input.kind === 'byDate';
-    let wanted: { repeat: 'months' | 'keep'; nextDue: IsoDate; everyMonths: number; day: number; isActive: boolean; sent: string | null } | null = null;
+    let wanted: { repeat: 'months' | 'keep'; nextDue: IsoDate; everyMonths: number; day: number | null; isActive: boolean; sent: string | null } | null = null;
     if (byDate) {
       const b = input.byDate;
       if (!b) throw invalid('byDate is required for a need by a date: its next date and how it repeats.');
       if (!b.repeat) throw invalid('byDate.repeat is required: months or keep.');
       const isActive = b.isActive ?? true, sent = b.scheduledItemId ?? null;
-      if (b.repeat === 'keep') wanted = { repeat: 'keep', nextDue: '', everyMonths: 0, day: 0, isActive, sent };
+      if (b.repeat === 'keep') wanted = { repeat: 'keep', nextDue: '', everyMonths: 0, day: null, isActive, sent };
       else {
         if (!b.nextDue) throw invalid('byDate.nextDue is required: the next date it is needed by.');
         if (!/^\d{4}-\d{2}-\d{2}$/.test(b.nextDue) || b.nextDue < '1900-01-01' || b.nextDue > '2999-12-31') throw invalid('byDate.nextDue must be between 1900-01-01 and 2999-12-31.');
         if (b.everyMonths === undefined || b.everyMonths === null) throw invalid('byDate.everyMonths is required: how many months apart the dates are.');
         if (!Number.isInteger(b.everyMonths) || b.everyMonths < 1 || b.everyMonths > MAX_MONTHS) throw invalid('byDate.everyMonths must be from 1 to 120.');
-        const due = parseIso(b.nextDue), dueDay = due.getDate();
-        const day = b.dayOfMonth ?? dueDay;
-        const monthEnd = dueDay === monthLength(due.getFullYear(), due.getMonth());
-        if (day !== dueDay && !(monthEnd && day > dueDay && day <= 31)) {
-          throw invalid(`byDate.dayOfMonth must be the day of byDate.nextDue (${dueDay}), or a later day its month does not have.`);
-        }
+        // Left out, the day means as stored (the echo) or, for a rebuild, the date's own day.
+        const day = b.dayOfMonth ?? null;
+        if (day !== null && (!Number.isInteger(day) || day < 1 || day > 31)) throw invalid('byDate.dayOfMonth must be from 1 to 31.');
         wanted = { repeat: 'months', nextDue: b.nextDue, everyMonths: b.everyMonths, day, isActive, sent };
       }
     }
@@ -220,10 +228,17 @@ export function needEndpoints(store: NeedStore) {
     bill.mode = mode;
     bill.isActive = wanted.isActive;
     // The echo rule: the stored months and day, and the date the read sent or an earlier one of its dates. A later date rebuilds.
-    const echo = !!stored && isMonths(stored) && (stored.schedule.everyN ?? 1) === wanted.everyMonths && stored.schedule.dayOfMonth === wanted.day
+    const echo = !!stored && isMonths(stored) && (stored.schedule.everyN ?? 1) === wanted.everyMonths && (wanted.day === null || stored.schedule.dayOfMonth === wanted.day)
       && isOccurrence(stored, wanted.nextDue) && wanted.nextDue <= byDateView(stored, store.today).nextDue;
     let rebuilt = false, dropsWeekendRule = false, dropsDaysAfter = false;
     if (wanted.repeat === 'months' && !echo) {
+      // Only a rebuild takes the day from the date when it was left out; a day sent is the date's own, or a later day its month cuts short.
+      const due = parseIso(wanted.nextDue), dueDay = due.getDate();
+      const day = wanted.day ?? dueDay;
+      if (day !== dueDay && !(dueDay === monthLength(due.getFullYear(), due.getMonth()) && day > dueDay)) {
+        throw invalid(`byDate.dayOfMonth must be the day of byDate.nextDue (${dueDay}), or a later day its month does not have.`);
+      }
+      wanted.day = day;
       dropsWeekendRule = !!stored && (bill.schedule.weekendRule ?? 'none') !== 'none';
       dropsDaysAfter = !!stored && (bill.schedule.offsetDays ?? 0) !== 0;
       bill.schedule = {
