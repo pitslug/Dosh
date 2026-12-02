@@ -245,7 +245,40 @@ export interface CategoryGroupRequest { name?: string; sortOrder?: number }
 export interface CreateCategoryRequest { groupId: Id; parentId?: Id; name: string; sortOrder?: number }
 /** PATCH /categories/{id}: any of these; `parentId: null` moves a line item back to the top level. */
 export interface UpdateCategoryRequest { groupId?: Id; parentId?: Id | null; name?: string; sortOrder?: number; isHidden?: boolean; priority?: Priority; isMonthlyBuffer?: boolean }
-export type NeedRequest = { kind: 'weekly' | 'fortnightly' | 'monthly'; amountCents: Cents; mode: NeedMode } | null;
+
+// A category's need: one read, one write (SPEC 4.9, "A category's need"). The read and the write take the same shape.
+/** `byDate` is a need by a date (`bill` in the budget read). */
+export type NeedChoice = 'none' | 'weekly' | 'fortnightly' | 'monthly' | 'byDate';
+/** `months`: monthly on a day, every 1 to 120 months. `keep`: whatever is stored, kept exactly. */
+export type NeedRepeat = 'months' | 'keep';
+/** Read only. `words` describes a stored repeat the window no longer offers (`offered: false`). */
+export interface NeedStoredRepeat { offered: boolean; words: string | null; weekendRule: 'previousWeekday' | 'nextWeekday' | null; daysAfter: number }
+export interface NeedByDate {
+  scheduledItemId: Id; nextDue: IsoDate; repeat: NeedRepeat; everyMonths: number | null; dayOfMonth: number | null; isActive: boolean; stored: NeedStoredRepeat;
+  /** Read only, and absent from older servers: the stored schedule has no date left (`nextDue` is then its start date). */
+  ended?: boolean;
+}
+/**
+ * GET and PUT /categories/{id}/need. `loan`, `mayHold` and `mayHoldCode` are read only. `mayHold: false` (absent from
+ * older servers) says the category may no longer hold a need: `mayHoldCode` says why (a parent, a card's payment
+ * category, the monthly buffer), with the code the PUT refuses with.
+ */
+export interface CategoryNeed {
+  kind: NeedChoice; amountCents: Cents; mode: NeedMode; priority: Priority; byDate: NeedByDate | null; loan: { isRepayment: boolean; followsLoan: boolean };
+  mayHold?: boolean; mayHoldCode?: 'buffer_takes_no_need' | 'need_on_card_payment' | 'need_on_parent' | null;
+}
+/** The need by a date in a write: `keep` echoes `scheduledItemId`; `dayOfMonth` left out means the day of `nextDue`. */
+export interface NeedByDateWrite {
+  scheduledItemId?: Id | null; nextDue?: IsoDate | null; repeat: NeedRepeat; everyMonths?: number | null; dayOfMonth?: number | null; isActive?: boolean;
+}
+export interface NeedWrite { kind: NeedChoice; amountCents?: Cents; mode?: NeedMode; priority?: Priority; byDate?: NeedByDateWrite | null }
+/** The PUT's body; null is `none`. */
+export type NeedRequest = NeedWrite | null;
+/** POST /categories/{id}/need/preview: what the write would store, worked out by the server. */
+export interface NeedPreview {
+  nextDates: IsoDate[]; schedule: { everyMonths: number; dayOfMonth: number } | null; rebuilds: boolean; dropsWeekendRule: boolean; dropsDaysAfter: boolean;
+}
+
 
 /** GET /categories/{id}/transactions: recent rows and split lines in a category, newest first. */
 export interface CategoryTransaction { id: Id; budgetId: Id; date: IsoDate; payeeName: string | null; amountCents: Cents; accountId: Id }

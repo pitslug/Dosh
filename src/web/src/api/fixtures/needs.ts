@@ -1,0 +1,260 @@
+// The invented server's one read, one write and one preview of a category's need (SPEC 4.9, "A category's need"), in
+// the server's shapes, statuses, codes and words (CategoryNeedService). The echo rule holds: a PUT of an unedited GET
+// changes nothing stored. Simplified: dates are worked out only for the patterns the fixtures store (monthly on a day,
+// every n weeks), and a body is checked for the rules the window can break, not for every bind refusal.
+import { ApiError } from '../api';
+import type { CategoryNeed, CategoryKind, IsoDate, LoanFrequency, NeedByDate, NeedMode, NeedPreview, NeedRequest, Priority, Schedule, ScheduledItem } from '../types';
+import { addDays, parseIso, toIso } from '../../dates';
+
+const INVALID = 'need_invalid';
+const STALE = 'need_by_date_stale';
+const MAX_CENTS = 1_000_000_000_000;
+const MAX_MONTHS = 120;
+const KINDS = ['none', 'weekly', 'fortnightly', 'monthly', 'byDate'] as const;
+
+/** What the fixtures' need endpoints read and change in their budget. */
+export interface NeedStore {
+  budgetId: string;
+  today: IsoDate;
+  newId: () => string;
+  /** The category, or undefined. `hasItems` for a category holding line items. */
+  category: (id: string) => { name: string; kind: CategoryKind; hasItems: boolean } | undefined;
+  isBuffer: (id: string) => boolean;
+  priorityOf: (id: string) => Priority;
+  setPriority: (id: string, p: Priority) => void;
+  /** The category's weekly, fortnightly or monthly need, or null. */
+  amountNeed: (id: string) => { kind: 'weekly' | 'fortnightly' | 'monthly'; amountCents: number; mode: NeedMode } | null;
+  setAmountNeed: (id: string, need: { kind: 'weekly' | 'fortnightly' | 'monthly'; amountCents: number; mode: NeedMode } | null) => void;
+  bill: (id: string) => ScheduledItem | undefined;
+  /** Replaces (or with null removes) the category's need by a date. */
+  setBill: (id: string, bill: ScheduledItem | null) => void;
+  /** The loan this category repays, if it is a loan's payment category. */
+  loanOf: (id: string) => { repaymentCents: number; frequency: LoanFrequency } | null;
+}
+
+const invalid = (detail: string) => new ApiError(400, detail, null, INVALID);
+const stale = (detail: string) => new ApiError(409, detail + ' Read the need again before saving.', null, STALE);
+const monthLength = (y: number, m0: number) => new Date(y, m0 + 1, 0).getDate();
+const ordinal = (n: number) => `${n}${n % 100 >= 11 && n % 100 <= 13 ? 'th' : ['th', 'st', 'nd', 'rd'][n % 10] ?? 'th'}`;
+
+/** The window's own pattern: monthly on a day, every 1 to 120 months, no weekend rule, no offset. */
+function isMonths(b: ScheduledItem): boolean {
+  const s = b.schedule, n = s.everyN ?? 1;
+  return s.pattern === 'monthlyOnDay' && s.dayOfMonth !== null && n >= 1 && n <= MAX_MONTHS && (s.weekendRule ?? 'none') === 'none' && (s.offsetDays ?? 0) === 0;
+}
+
+/** The schedule's own day of each occurrence before any weekend rule or offset, from `from` on. Monthly on a day and every n weeks only. */
+function baseDates(s: Schedule, from: IsoDate, count: number): Date[] {
+  const f = parseIso(from), every = s.everyN ?? 1, out: Date[] = [];
+  if (s.pattern === 'everyNWeeks' && s.anchor) {
+    const anchor = parseIso(s.anchor), step = 7 * every;
+    const days = Math.round((f.getTime() - anchor.getTime()) / 86400000);
+    for (let k = Math.ceil(days / step) - 1; out.length < count + 2; k++) out.push(addDays(anchor, k * step));
+    return out;
+  }
+  if (s.pattern === 'monthlyOnDay' && s.dayOfMonth) {
+    const anchor = s.anchor ? parseIso(s.anchor) : f;
+    for (let i = -1; out.length < count + 2 && i < 12 * every * (count + 2); i++) {
+      const m = new Date(f.getFullYear(), f.getMonth() + i, 1);
+      const apart = (m.getFullYear() - anchor.getFullYear()) * 12 + m.getMonth() - anchor.getMonth();
+      if (((apart % every) + every) % every !== 0) continue;
+      out.push(new Date(m.getFullYear(), m.getMonth(), Math.min(s.dayOfMonth, monthLength(m.getFullYear(), m.getMonth()))));
+    }
+    return out;
+  }
+  // Fixture simplification: no recurrence engine for the other patterns.
+  return [f];
+}
+
+/** Occurrences on or after the later of `from` and the start date, with the offset and weekend rule applied. */
+function datesFrom(b: ScheduledItem, from: IsoDate, count: number): IsoDate[] {
+  const start = from > b.startDate ? from : b.startDate;
+  const s = b.schedule;
+  return baseDates(s, start, count).map((d) => {
+    let x = addDays(d, s.offsetDays ?? 0);
+    const day = x.getDay();
+    if (s.weekendRule === 'nextWeekday' && (day === 0 || day === 6)) x = addDays(x, day === 6 ? 2 : 1);
+    if (s.weekendRule === 'previousWeekday' && (day === 0 || day === 6)) x = addDays(x, day === 6 ? -1 : -2);
+    return toIso(x);
+  }).filter((d) => d >= start).slice(0, count);
+}
+
+/** As CategoryNeedService.Words: a stored repeat the window no longer offers. */
+function words(b: ScheduledItem): string {
+  const s = b.schedule, n = s.everyN ?? 1;
+  const months = (what: string) => (n === 1 ? `${what} of the month` : `${what} of every ${n} months`);
+  switch (s.pattern) {
+    case 'everyNWeeks': return n === 1 ? 'Every week' : `Every ${n} weeks`;
+    case 'monthlyOnDay': return n === 1 ? `Every month on the ${ordinal(s.dayOfMonth ?? 1)}` : `Every ${n} months on the ${ordinal(s.dayOfMonth ?? 1)}`;
+    case 'monthlyLastDay': return months('Last day');
+    case 'monthlyNthWeekday': {
+      const cap = (w: string) => w.charAt(0).toUpperCase() + w.slice(1);
+      return months(`${cap(s.nth ?? 'first')} ${cap(s.weekday ?? 'monday')}`);
+    }
+    case 'twiceMonthly': return `The ${ordinal(s.dayOfMonth ?? 1)} and ${ordinal(s.secondDayOfMonth ?? 15)} of each month`;
+  }
+}
+
+function byDateView(b: ScheduledItem, today: IsoDate): NeedByDate {
+  const next = datesFrom(b, today, 1)[0];
+  const nextDue = next ?? b.startDate;
+  // A schedule with no date left reads its start date, and says so.
+  const ended = next === undefined ? { ended: true } : {};
+  if (isMonths(b)) {
+    return { scheduledItemId: b.id, nextDue, repeat: 'months', everyMonths: b.schedule.everyN ?? 1, dayOfMonth: b.schedule.dayOfMonth, isActive: b.isActive,
+      stored: { offered: true, words: null, weekendRule: null, daysAfter: 0 }, ...ended };
+  }
+  const s = b.schedule, n = s.everyN ?? 1;
+  const offered = s.pattern === 'monthlyOnDay' && s.dayOfMonth !== null && n >= 1 && n <= MAX_MONTHS;
+  const rule = s.weekendRule === 'previousWeekday' || s.weekendRule === 'nextWeekday' ? s.weekendRule : null;
+  return { scheduledItemId: b.id, nextDue, repeat: 'keep', everyMonths: offered ? n : null, dayOfMonth: offered ? s.dayOfMonth : null, isActive: b.isActive,
+    stored: { offered, words: offered ? null : words(b), weekendRule: rule, daysAfter: s.offsetDays ?? 0 }, ...ended };
+}
+
+/** Whether the date is one of the stored schedule's own dates on or after its start date. */
+function isOccurrence(b: ScheduledItem, date: IsoDate): boolean {
+  return date >= b.startDate && datesFrom(b, date, 1)[0] === date;
+}
+
+/** What a write would do, worked out without changing anything. */
+interface Plan {
+  kind: (typeof KINDS)[number];
+  amountCents: number;
+  mode: NeedMode;
+  priority: Priority | undefined;
+  bill: ScheduledItem | null;
+  rebuilt: boolean;
+  dropsWeekendRule: boolean;
+  dropsDaysAfter: boolean;
+}
+
+/** Why the category may hold no need (any kind but none), with its code and words: null when it may. */
+function cannotHold(store: NeedStore, id: string, c: { name: string; kind: CategoryKind; hasItems: boolean }, byDate: boolean): ApiError | null {
+  const what = byDate ? 'need by a date' : 'Needed amount';
+  if (store.isBuffer(id)) return new ApiError(409, `${c.name} is nominated as the monthly buffer, so it takes no ${what}.`, null, 'buffer_takes_no_need');
+  if (c.kind === 'cardPayment') {
+    return new ApiError(409, `${c.name} is a card's payment category; it fills itself as you spend on the card, so it takes no ${what}.`, null, 'need_on_card_payment');
+  }
+  if (c.hasItems) {
+    return new ApiError(409, byDate ? `${c.name} holds line items. Choose one of its line items instead.` : `${c.name} holds line items. Set Needed amounts on its line items instead.`,
+      null, 'need_on_parent');
+  }
+  return null;
+}
+
+export function needEndpoints(store: NeedStore) {
+  const found = (id: string) => {
+    const c = store.category(id);
+    if (!c) throw new ApiError(404, `There is no category with id ${id}.`);
+    return c;
+  };
+
+  const view = (id: string): CategoryNeed => {
+    const c = found(id);
+    const refused = cannotHold(store, id, c, false);
+    const hold = refused ? { mayHold: false, mayHoldCode: refused.code as CategoryNeed['mayHoldCode'] } : { mayHold: true, mayHoldCode: null };
+    const loanTerms = store.loanOf(id);
+    const amount = store.amountNeed(id);
+    const bill = amount ? undefined : store.bill(id);
+    const s = bill?.schedule;
+    const follows = !!(bill && s && loanTerms && bill.amountCents === loanTerms.repaymentCents && (s.offsetDays ?? 0) === 0 && (s.weekendRule ?? 'none') === 'none'
+      && (loanTerms.frequency === 'monthly' ? s.pattern === 'monthlyOnDay' && (s.everyN ?? 1) === 1
+        : s.pattern === 'everyNWeeks' && (s.everyN ?? 1) === (loanTerms.frequency === 'weekly' ? 1 : 2)));
+    const loan = { isRepayment: !!loanTerms, followsLoan: follows };
+    const priority = store.priorityOf(id);
+    if (amount) return { kind: amount.kind, amountCents: amount.amountCents, mode: amount.mode, priority, byDate: null, loan, ...hold };
+    if (!bill) return { kind: 'none', amountCents: 0, mode: 'topUp', priority, byDate: null, loan, ...hold };
+    return { kind: 'byDate', amountCents: bill.amountCents, mode: bill.mode ?? 'topUp', priority, byDate: byDateView(bill, store.today), loan, ...hold };
+  };
+
+  /** As CategoryNeedService.ApplyAsync: the body read and bounded (400s), then the category's rules (409s), then the need by a date. */
+  const plan = (id: string, input: NeedRequest): Plan => {
+    const c = found(id);
+    const none = (priority?: Priority): Plan => ({ kind: 'none', amountCents: 0, mode: 'topUp', priority, bill: null, rebuilt: false, dropsWeekendRule: false, dropsDaysAfter: false });
+    if (input === null) return none();
+    if (input.kind === undefined || input.kind === null) throw invalid('kind is required: none, weekly, fortnightly, monthly or byDate.');
+    if (!KINDS.includes(input.kind)) throw invalid('kind must be none, weekly, fortnightly, monthly or byDate.');
+    if (input.kind === 'none') return none(input.priority);
+    const mode = input.mode ?? 'topUp';
+    const amount = input.amountCents;
+    if (amount === undefined || amount === null) throw invalid('amountCents is required.');
+    if (amount < 0) throw invalid('A Needed amount cannot be negative.');
+    if (amount > MAX_CENTS) throw invalid('amountCents is beyond the largest amount the app can hold.');
+    const byDate = input.kind === 'byDate';
+    let wanted: { repeat: 'months' | 'keep'; nextDue: IsoDate; everyMonths: number; day: number; isActive: boolean; sent: string | null } | null = null;
+    if (byDate) {
+      const b = input.byDate;
+      if (!b) throw invalid('byDate is required for a need by a date: its next date and how it repeats.');
+      if (!b.repeat) throw invalid('byDate.repeat is required: months or keep.');
+      const isActive = b.isActive ?? true, sent = b.scheduledItemId ?? null;
+      if (b.repeat === 'keep') wanted = { repeat: 'keep', nextDue: '', everyMonths: 0, day: 0, isActive, sent };
+      else {
+        if (!b.nextDue) throw invalid('byDate.nextDue is required: the next date it is needed by.');
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(b.nextDue) || b.nextDue < '1900-01-01' || b.nextDue > '2999-12-31') throw invalid('byDate.nextDue must be between 1900-01-01 and 2999-12-31.');
+        if (b.everyMonths === undefined || b.everyMonths === null) throw invalid('byDate.everyMonths is required: how many months apart the dates are.');
+        if (!Number.isInteger(b.everyMonths) || b.everyMonths < 1 || b.everyMonths > MAX_MONTHS) throw invalid('byDate.everyMonths must be from 1 to 120.');
+        const due = parseIso(b.nextDue), dueDay = due.getDate();
+        const day = b.dayOfMonth ?? dueDay;
+        const monthEnd = dueDay === monthLength(due.getFullYear(), due.getMonth());
+        if (day !== dueDay && !(monthEnd && day > dueDay && day <= 31)) {
+          throw invalid(`byDate.dayOfMonth must be the day of byDate.nextDue (${dueDay}), or a later day its month does not have.`);
+        }
+        wanted = { repeat: 'months', nextDue: b.nextDue, everyMonths: b.everyMonths, day, isActive, sent };
+      }
+    }
+    const refused = cannotHold(store, id, c, byDate);
+    if (refused) throw refused;
+    const base = { kind: input.kind, amountCents: amount, mode, priority: input.priority };
+    if (!wanted) return { ...base, bill: null, rebuilt: false, dropsWeekendRule: false, dropsDaysAfter: false };
+
+    const stored = store.bill(id);
+    if (wanted.sent && wanted.sent !== stored?.id) throw stale(`There is no need by a date with id ${wanted.sent} on ${c.name}.`);
+    if (wanted.repeat === 'keep' && !stored) throw stale(`${c.name} has no need by a date to keep.`);
+    if (wanted.repeat === 'keep' && !wanted.sent) throw stale(`Keeping ${c.name}'s need by a date needs the id it was read with.`);
+    const bill: ScheduledItem = stored ? structuredClone(stored) : {
+      id: store.newId(), budgetId: store.budgetId, kind: 'bill', name: c.name, amountCents: 0, categoryId: id, startDate: wanted.nextDue,
+      schedule: { pattern: 'monthlyOnDay', anchor: null, everyN: 1, dayOfMonth: 1, secondDayOfMonth: null, nth: null, weekday: null, offsetDays: 0, weekendRule: 'none' },
+      isActive: true, mode: 'topUp', nextDue: null,
+    };
+    bill.amountCents = amount;
+    bill.mode = mode;
+    bill.isActive = wanted.isActive;
+    // The echo rule: the stored months and day, and the date the read sent or an earlier one of its dates. A later date rebuilds.
+    const echo = !!stored && isMonths(stored) && (stored.schedule.everyN ?? 1) === wanted.everyMonths && stored.schedule.dayOfMonth === wanted.day
+      && isOccurrence(stored, wanted.nextDue) && wanted.nextDue <= byDateView(stored, store.today).nextDue;
+    let rebuilt = false, dropsWeekendRule = false, dropsDaysAfter = false;
+    if (wanted.repeat === 'months' && !echo) {
+      dropsWeekendRule = !!stored && (bill.schedule.weekendRule ?? 'none') !== 'none';
+      dropsDaysAfter = !!stored && (bill.schedule.offsetDays ?? 0) !== 0;
+      bill.schedule = {
+        pattern: 'monthlyOnDay', anchor: wanted.nextDue.slice(0, 8) + '01', everyN: wanted.everyMonths, dayOfMonth: wanted.day,
+        secondDayOfMonth: null, nth: null, weekday: null, offsetDays: 0, weekendRule: 'none',
+      };
+      bill.startDate = wanted.nextDue;
+      rebuilt = true;
+    }
+    bill.nextDue = bill.isActive ? datesFrom(bill, store.today, 1)[0] ?? null : null;
+    return { ...base, bill, rebuilt, dropsWeekendRule, dropsDaysAfter };
+  };
+
+  return {
+    getNeed: (id: string): CategoryNeed => view(id),
+    setNeed: (id: string, body: NeedRequest): CategoryNeed => {
+      const p = plan(id, body);
+      if (p.kind === 'none') { store.setAmountNeed(id, null); store.setBill(id, null); }
+      else if (p.kind === 'byDate') { store.setAmountNeed(id, null); store.setBill(id, p.bill); }
+      else { store.setBill(id, null); store.setAmountNeed(id, { kind: p.kind, amountCents: p.amountCents, mode: p.mode }); }
+      if (p.priority) store.setPriority(id, p.priority);
+      return view(id);
+    },
+    previewNeed: (id: string, body: NeedRequest): NeedPreview => {
+      const p = plan(id, body);
+      if (!p.bill) return { nextDates: [], schedule: null, rebuilds: false, dropsWeekendRule: false, dropsDaysAfter: false };
+      return {
+        nextDates: datesFrom(p.bill, store.today, 4),
+        schedule: isMonths(p.bill) ? { everyMonths: p.bill.schedule.everyN ?? 1, dayOfMonth: p.bill.schedule.dayOfMonth ?? 1 } : null,
+        rebuilds: p.rebuilt, dropsWeekendRule: p.dropsWeekendRule, dropsDaysAfter: p.dropsDaysAfter,
+      };
+    },
+  };
+}

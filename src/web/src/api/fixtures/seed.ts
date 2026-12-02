@@ -80,6 +80,14 @@ const sched = (over: Partial<Schedule>): Schedule => ({
 /** Who each bill is paid to, where the mock-up names one. */
 const BILL_PAYEE: Record<string, string> = { streaming: 'Reelhouse', internet: 'Wattle Broadband', phones: 'Southern Mobile', gas: 'Evergas' };
 
+/**
+ * A need by a date stored in a shape the need window no longer builds as it is: monthly with a weekend rule (offered,
+ * keeping its rule until the date or repeat changes). The trial budget's Storage unit is the other kept state.
+ */
+const STORED_BEFORE: Record<string, Partial<SeedScheduledItem>> = {
+  internet: { schedule: sched({ anchor: '2026-12-01', everyN: 1, dayOfMonth: 18, weekendRule: 'nextWeekday' }) },
+};
+
 /** A scheduled item as the invented server stores it; it gains its budget's id when it is handed out. */
 export type SeedScheduledItem = Omit<ScheduledItem, 'budgetId'>;
 
@@ -88,7 +96,7 @@ export function seedScheduledItems(): SeedScheduledItem[] {
     .flatMap((l) => l.need?.kind === 'bill' ? [{
       id: 'si-' + l.id, kind: 'bill' as const, name: BILL_PAYEE[l.id] ?? l.name, amountCents: l.need.amount, categoryId: l.id,
       startDate: '2026-01-01', schedule: sched({ anchor: l.need.due.slice(0, 8) + '01', everyN: l.need.everyMonths, dayOfMonth: Number(l.need.due.slice(8, 10)) }),
-      isActive: true, mode: 'topUp' as const, nextDue: l.need.due,
+      isActive: true, mode: 'topUp' as const, nextDue: l.need.due, ...STORED_BEFORE[l.id],
     }] : []);
   return [
     ...bills,
@@ -206,6 +214,8 @@ export function trialSeed(): BudgetSeed {
       { id: 'tr-day', name: 'Day to day', categories: [
         single(weekly('tr-food', 'Food and drink', 9000, 36000, 12050, 23950, 2)),
         single(monthly('tr-hobbies', 'Hobbies', 5000, 5000, 1890, 3110, 3)),
+        // Stored every 2 weeks before the need window stopped offering it: a repeat kept as it is, shown by its words.
+        single(bill('tr-storage', 'Storage unit', 9500, 1, '2026-12-18', 9500, 9500, 9500, 2)),
       ] },
       { id: 'tr-debt', name: 'Cards', categories: [
         single({ id: 'tr-cardpay', name: 'Store card payment', kind: 'cardPayment', need: null, monthNeed: 0, allocated: 0, spent: 0, available: 2400, cover: 2 }),
@@ -214,6 +224,8 @@ export function trialSeed(): BudgetSeed {
     scheduled: [
       { id: 'si-tr-pay', kind: 'pay', name: 'Casual work', amountCents: 180000, categoryId: null, startDate: '2026-11-06',
         schedule: sched({ pattern: 'everyNWeeks', anchor: '2026-12-18', everyN: 2 }), isActive: true, mode: null, nextDue: '2026-12-18' },
+      { id: 'si-tr-storage', kind: 'bill', name: 'Storage unit', amountCents: 9500, categoryId: 'tr-storage', startDate: '2026-06-05',
+        schedule: sched({ pattern: 'everyNWeeks', anchor: '2026-12-18', everyN: 2 }), isActive: true, mode: 'topUp', nextDue: '2026-12-18' },
     ],
     txns: [
       tx('tr-spending', '2026-11-01', 'Starting balance', 120000, 'reconciled', { isStartingBalance: true }),

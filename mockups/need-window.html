@@ -8,17 +8,16 @@
 <link rel="stylesheet" href="assets/dosh.css">
 <link rel="stylesheet" href="assets/app-rules.css">
 <style>
-/* ---------- The need window, simpler (proposal, not built) ----------
-   Kept in this page: dosh.css is ported rule for rule into the app's tokens-and-layout.css and nothing here is agreed.
-   The first block repeats rules the app already has in src/web/src/styles/app.css (.modes, .preview, .dialog h3),
-   so the window looks as it does today; the rest is new. */
+/* ---------- The need window: this page's own rules ----------
+   The window's rules are in dosh.css ("The need window"), ported to the app. The first block repeats rules the app has
+   in src/web/src/styles/app.css (.modes, .preview, .dialog h3); the rest is this page's frame. */
 .dialog h3 { font: 700 16px var(--display); margin: 0; }
 .modes { border: 1px solid var(--line); border-radius: 8px; padding: 8px 12px 10px; margin: 0; display: grid; gap: 8px; }
 .modes legend { color: var(--muted); font-size: 13px; padding: 0 4px; }
 .modes small { display: block; }
 .preview { display: grid; gap: 2px; padding: 8px 10px; border: 1px dashed var(--line); border-radius: 8px; font-size: 14px; }
 
-/* New. The page behind: the budget page, drawn but not usable. */
+/* The page behind: the budget page, drawn but not usable. */
 .behind { position: fixed; inset: 0; width: 100%; height: 100%; border: 0; }
 .statebar { position: fixed; top: 0; left: 0; right: 0; z-index: 60; display: flex; flex-wrap: wrap; gap: 6px 14px; align-items: center; padding: 8px 20px; background: #fff8e6; border-bottom: 1px solid var(--line); font-size: 13.5px; }
 .statebar b { font-weight: 600; }
@@ -26,24 +25,6 @@
 .statebar a[aria-current] { background: var(--ink); color: #fff; text-decoration: none; }
 .statebar .pretend { margin-left: auto; color: var(--muted); }
 .veil { padding-top: 56px; }
-/* The date box with its calendar button inside the field. */
-.datebox { position: relative; }
-.datebox input { padding-right: 38px; }
-.datebox .calbtn { position: absolute; right: 4px; top: 50%; transform: translateY(-50%); width: 30px; height: 30px; border: 0; border-radius: 6px; background: none; color: var(--muted); display: grid; place-items: center; }
-.datebox .calbtn:hover { background: var(--paper); color: var(--ink); }
-.pop.cal { z-index: 70; }
-/* The saying-back: one sentence, then the next dates with their years. */
-.sayback { gap: 4px; }
-.sayback b { font-weight: 600; }
-.sayback small { color: var(--muted); }
-.sayback .neg { font-weight: 500; }
-/* Custom: "Every [n] months on day [d]", one line. */
-.custom { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; font-size: 14.5px; }
-.custom input { width: 56px; padding: 6px 8px; border: 1px solid var(--line); border-radius: 8px; font: 500 15px var(--body); text-align: center; }
-.quiet { margin: -4px 0 0; font-size: 13px; color: var(--muted); }
-/* If money is short: label and chooser on one line. */
-.field.oneline { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 12px; align-items: center; }
-.field.oneline label { margin: 0; }
 </style>
 </head>
 <body class="app">
@@ -60,10 +41,11 @@
    Gone: Paid to (the need takes the category's name), If it lands on a weekend and Days after (a stored need keeps
    either, saved back unchanged), and the last day, the nth weekday and twice a month (a stored one keeps working).
    MOCK ONLY: the dates and the sentence are worked out here so the switches can be tried. The real client works out
-   neither: both come from the server's preview (POST /scheduled-items/preview), as the next dates do today.
-   States: need-window.html?state=yearly | monthly | custom | once | weekly | stored-weeks | stored-other. */
-const STATES = [['yearly', '1. Every year'], ['monthly', '2. Every month'], ['custom', '3. Custom'], ['once', '4. Does not repeat'],
-  ['weekly', '5. An amount each week'], ['stored-weeks', '6. Stored every 2 weeks'], ['stored-other', '7. Stored last day of the month']];
+   neither: both come from the server's preview (POST /categories/{id}/need/preview).
+   Does not repeat is left out until the server has a one-off pattern.
+   States: need-window.html?state=yearly | monthly | custom | weekly | stored-weeks | stored-other. */
+const STATES = [['yearly', '1. Every year'], ['monthly', '2. Every month'], ['custom', '3. Custom'],
+  ['weekly', '4. An amount each week'], ['stored-weeks', '5. Stored every 2 weeks'], ['stored-other', '6. Stored last day of the month']];
 let S = new URLSearchParams(location.search).get('state') || 'yearly';
 if (!STATES.some(s => s[0] === S)) S = 'yearly';
 
@@ -82,7 +64,7 @@ const sameDay = (a, b) => a && b && a.toDateString() === b.toDateString();
 
 /* Repeats: what a new one may choose. A stored repeat no longer offered (every 2 weeks, last day of the month) appears
    only as the current value of the need that has it. */
-const REPEATS = [['m1', 'Every month'], ['m3', 'Every 3 months'], ['m6', 'Every 6 months'], ['m12', 'Every year'], ['once', 'Does not repeat'], ['custom', 'Custom…']];
+const REPEATS = [['m1', 'Every month'], ['m3', 'Every 3 months'], ['m6', 'Every 6 months'], ['m12', 'Every year'], ['custom', 'Custom…']];
 const KINDS = [['none', 'Nothing'], ['weekly', 'An amount each week'], ['fortnightly', 'An amount each fortnight'], ['monthly', 'An amount each month'], ['bill', 'An amount by a date']];
 const AMOUNT_LABEL = { weekly: 'Amount a week', fortnightly: 'Amount a fortnight', monthly: 'Amount a month', bill: 'Amount' };
 const PRIORITY = [['critical', 'Critical: fund this first'], ['important', 'Important'], ['flexible', 'Flexible: fund this last']];
@@ -99,7 +81,6 @@ const START = {
   yearly: { cat: 'Car registration', kind: 'bill', amount: '780.00', due: '26/10/2027', repeat: 'm12' },
   monthly: { cat: 'Phones', kind: 'bill', amount: '65.00', due: '26/12/2026', repeat: 'm1' },
   custom: { cat: 'Gas', kind: 'bill', amount: '160.00', due: '22/12/2026', repeat: 'custom', n: '2' },
-  once: { cat: 'Holiday flights', kind: 'bill', amount: '1200.00', due: '14/05/2027', repeat: 'once' },
   weekly: { cat: 'Groceries', kind: 'weekly', amount: '400.00', due: '', repeat: 'm1' },
   /* Stored before this change: its weekend rule and days after are kept and saved back as they are. */
   'stored-weeks': { cat: 'Personal loan repayment', kind: 'bill', amount: '420.00', due: '18/12/2026', repeat: 'weeks2', stored: 'weeks2', weekend: 'nextWeekday' },
@@ -124,7 +105,6 @@ function adjust(d) {
 function preview() {
   const due = parseDmy(F.due);
   if (!due) return { error: 'Enter the next due date as day/month/year, such as 26/10/2027.' };
-  if (F.repeat === 'once') return { dates: [adjust(due)] };
   if (F.repeat === 'weeks2') return { dates: [0, 1, 2, 3].map(k => adjust(new Date(due.getFullYear(), due.getMonth(), due.getDate() + 14 * k))) };
   if (F.repeat === 'lastDay') return { dates: [0, 1, 2, 3].map(k => adjust(new Date(due.getFullYear(), due.getMonth() + k + 1, 0))) };
   const n = stepOf();
@@ -141,7 +121,6 @@ function sentence(dates) {
     F.weekend === 'previousWeekday' ? 'moved to the Friday before a weekend' : F.weekend === 'nextWeekday' ? 'moved to the Monday after a weekend' : ''].filter(Boolean);
   const tail = extra.length ? ', ' + extra.join(', ') : '';
   const due = parseDmy(F.due), n = stepOf(), dom = F.repeat === 'custom' ? Number(F.day) : due.getDate();
-  if (F.repeat === 'once') return `${amt} once, on ${first}${tail}.`;
   if (F.repeat === 'weeks2') return `${amt} every 2 weeks${tail}, next on ${first}.`;
   if (F.repeat === 'lastDay') return `${amt} on the last day of every month${tail}, next on ${first}.`;
   if (n === 1) return `${amt} on the ${ordinal(dom)} of every month${tail}, next on ${first}.`;

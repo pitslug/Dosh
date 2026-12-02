@@ -8,6 +8,7 @@ import type {
   BudgetBuffer, BufferNotInEffect, ComingUpEntry, Need, Payee, PayeeDetail, PayeeOtherName, UsedCategory, Priority, ProblemDetails, Runway, Scale, Schedule, ScheduledItem, Transaction, UndoResult, UpdateTransactionRequest, UserSummary, Valuation, Invite, Me, Weekday,
 } from '../types';
 import { fixtureYnabImport } from './ynabImport';
+import { needEndpoints } from './needs';
 import { orderRegister } from '../../register/logic';
 import { addDays, countWeekday, parseIso, shortDate, startOfWeek, toIso } from '../../dates';
 import { formatMoney } from '../../money';
@@ -1249,6 +1250,47 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
       });
     };
 
+    // ---------- a category's need (SPEC 4.9, "A category's need"): ./needs.ts ----------
+    const needs = needEndpoints({
+      budgetId, today: FIXTURE_TODAY, newId: () => newId('si'),
+      category: (id) => { const f = findCat(id); return f && { name: f.c.name, kind: f.c.leaf?.kind ?? 'normal', hasItems: !!f.c.items?.length }; },
+      isBuffer: (id) => buffers.has(id),
+      priorityOf,
+      setPriority: (id, p) => { priorities.set(id, p); },
+      amountNeed: (id) => {
+        const n = leafById(id)?.need;
+        if (!n || n.kind === 'bill') return null;
+        const amountCents = n.kind === 'weekly' ? n.perWeek : n.kind === 'fortnightly' ? n.perFortnight : n.perMonth;
+        return { kind: n.kind, amountCents, mode: n.mode ?? 'topUp' };
+      },
+      setAmountNeed: (id, n) => {
+        const leaf = leafById(id);
+        if (!leaf) return;
+        leaf.need = n === null ? null
+          : n.kind === 'weekly' ? { kind: 'weekly', perWeek: n.amountCents, mode: n.mode }
+          : n.kind === 'fortnightly' ? { kind: 'fortnightly', perFortnight: n.amountCents, mode: n.mode }
+          : { kind: 'monthly', perMonth: n.amountCents, mode: n.mode };
+        if (n !== null || leaf.need === null) {
+          leaf.monthNeed = n === null ? leaf.monthNeed
+            : n.kind === 'weekly' ? n.amountCents * FIXTURE_WEEKS_IN_MONTH
+            : n.kind === 'fortnightly' ? fortnightMonthFigure(n.amountCents, FIXTURE_WEEKS_IN_MONTH)
+            : n.amountCents;
+        }
+      },
+      bill: (id) => scheduled.find((s) => s.kind === 'bill' && s.categoryId === id),
+      setBill: (id, bill) => {
+        scheduled = scheduled.filter((s) => !(s.kind === 'bill' && s.categoryId === id));
+        if (bill) scheduled.push(bill);
+        // A category with no need asks for nothing.
+        const leaf = leafById(id);
+        if (leaf && !bill && !leaf.need) leaf.monthNeed = 0;
+      },
+      loanOf: (id) => {
+        const a = accounts.find((x) => x.paymentCategoryId === id && x.group === 'loan');
+        return a?.loan ? { repaymentCents: a.loan.repaymentCents, frequency: a.loan.frequency } : null;
+      },
+    });
+
     return {
       budgetId,
       // ---------- 4.2 ----------
@@ -1415,20 +1457,10 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
         // The flag goes with the row.
         buffers.delete(id);
       }),
-      setNeed: (id, body) => requireSignIn(() => {
-        const leaf = leafById(id);
-        if (!leaf) throw new ApiError(404, 'There is no such category.');
-        if (body && buffers.has(id)) throw new ApiError(409, `${leaf.name} is nominated as the monthly buffer, so it takes no Needed amount.`, null, BUFFER_TAKES_NO_NEED);
-        if (body && scheduled.some((s) => s.categoryId === id)) throw new ApiError(409, `${leaf.name} has a need by a date, which is its need. A category has one need.`);
-        leaf.need = body === null ? null
-          : body.kind === 'weekly' ? { kind: 'weekly', perWeek: body.amountCents, mode: body.mode }
-          : body.kind === 'fortnightly' ? { kind: 'fortnightly', perFortnight: body.amountCents, mode: body.mode }
-          : { kind: 'monthly', perMonth: body.amountCents, mode: body.mode };
-        leaf.monthNeed = body === null ? 0
-          : body.kind === 'weekly' ? body.amountCents * FIXTURE_WEEKS_IN_MONTH
-          : body.kind === 'fortnightly' ? fortnightMonthFigure(body.amountCents, FIXTURE_WEEKS_IN_MONTH)
-          : body.amountCents;
-      }),
+      // A category's need, one read and one write (SPEC 4.9): ./needs.ts.
+      getNeed: (id) => requireSignIn(() => needs.getNeed(id)),
+      setNeed: (id, body) => requireSignIn(() => needs.setNeed(id, body)),
+      previewNeed: (id, body) => requireSignIn(() => needs.previewNeed(id, body)),
       categoryTransactions: (id, limit = 5) => requireSignIn(() => {
         if (!findCat(id)) throw new ApiError(404, 'There is no such category.');
         const rows = txns.flatMap((t) => [

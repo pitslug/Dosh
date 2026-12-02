@@ -907,3 +907,22 @@ details.igroup ul { margin: 0; padding: 8px 12px 10px 30px; display: grid; gap: 
 .fund .hint { margin-top: -4px; }
 /* Budget settings: the name box and group chooser that Create a new category reveals. */
 .newcat { display: grid; gap: 10px; margin-top: 10px; padding-top: 10px; border-top: 1px dashed var(--line); }
+/* ---------- The need window (owner, 3 December 2026; mockups/need-window.html) ---------- */
+/* The date box with its calendar button inside the field. */
+.datebox { position: relative; }
+.datebox input { padding-right: 38px; }
+.datebox .calbtn { position: absolute; right: 4px; top: 50%; transform: translateY(-50%); width: 30px; height: 30px; border: 0; border-radius: 6px; background: none; color: var(--muted); display: grid; place-items: center; }
+.datebox .calbtn:hover { background: var(--paper); color: var(--ink); }
+.pop.cal { z-index: 70; }
+/* The saying-back: one sentence, then the next dates with their years. */
+.sayback { gap: 4px; }
+.sayback b { font-weight: 600; }
+.sayback small { color: var(--muted); }
+.sayback .neg { font-weight: 500; }
+/* Custom: "Every [n] months on day [d]", one line. */
+.custom { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; font-size: 14.5px; }
+.custom input { width: 56px; padding: 6px 8px; border: 1px solid var(--line); border-radius: 8px; font: 500 15px var(--body); text-align: center; }
+.quiet { margin: -4px 0 0; font-size: 13px; color: var(--muted); }
+/* If money is short: label and chooser on one line. */
+.field.oneline { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 12px; align-items: center; }
+.field.oneline label { margin: 0; }
