@@ -146,3 +146,14 @@ Open items found during the build that were not fixed in the slice that found th
 - The budget page's Hide reports a refusal (an open account's payment category) as a toast, as the mock-up does, not under the row.
 - `src/web/src/ui/ContextMenu.tsx` imports `useCloseOnScroll` from `pages/account/floating.ts`; the floating helpers could move to `ui/`.
 - A category moved with Move to lands last in its new place in the web fixtures, but the server keeps its `sortOrder` (ties broken by name); the two differ until the server puts a moved category last.
+
+## Left after All accounts (server side)
+
+- **A transfer found through its open leg counts with that leg's sign.** When a transfer's cash account is closed, a category filter finds it by its other leg, and the totals add that leg's own amount: a $300 loan repayment under its category then reads as $300 in, not out. One rule for which leg stands for a transfer and what signed amount its effect adds would fix both; at least say so in `docs/SPEC.md` 4.4 and pin it with a totals assertion.
+- **One uncategorised cash-to-loan transfer counts as two to categorise**, because both legs are rows, though one choice clears both. **Owner**: count it once?
+- **Tests still missing**: `category=income` on a transfer's income effect; the closed-cash-leg rule for a card payment; `transfers=hide` with `attention=true` and with `category=none`.
+- **`RegisterRows.LoadAsync` tracks every category** on the non-search path (it lost `AsNoTracking`). Select id and name only.
+- **The split-line income clause cannot fire**: no write path stores income on a split line. Trim the code or the SPEC's words.
+- **`FullCategoryName` throws if called on rows loaded without `forSearch`.** Not reachable today; make it impossible by type, not by a flag.
+- **Every request reads the whole budget.** Fine at household size. If it grows: narrow by date in SQL when no attention or none filter is set (with the comparison test `AGENTS.md` asks for).
+- **Starting balances do not match `category=income`**, though the register shows them as Unallocated. Left as built.
