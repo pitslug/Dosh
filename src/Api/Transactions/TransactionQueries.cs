@@ -67,7 +67,7 @@ public sealed class TransactionQueries(AppDbContext db)
         var all = await db.Set<Transaction>().AsNoTracking().ToListAsync();
         var legsByPair = all.Where(t => t.TransferPairId is not null && t.SplitParentId is null).ToLookup(t => t.TransferPairId!.Value);
         var rowsOf = await RegisterRows.LoadAsync(db, all,
-            t => t.TransferPairId is Guid pairId ? legsByPair[pairId].FirstOrDefault(l => l.Id != t.Id) : null);
+            t => t.TransferPairId is Guid pairId ? legsByPair[pairId].FirstOrDefault(l => l.Id != t.Id) : null, forSearch: query.Search is not null);
 
         // Rows of open accounts only. Newest first; on one day the one entered later first; a final tie on id. Sorted in
         // memory: sqlite cannot sort DateTimeOffset in SQL.
@@ -93,24 +93,30 @@ public sealed class TransactionQueries(AppDbContext db)
 
     private static bool Matches(Transaction t, ReadQuery q, RegisterRows rowsOf)
     {
+        if (q.HideTransfers && t.TransferAccountId is not null) return false;
         if (q.AccountId is Guid accountId && t.AccountId != accountId) return false;
         if (q.PayeeId is Guid payeeId && t.PayeeId != payeeId) return false;
         if (q.From is DateOnly from && t.Date < from) return false;
         if (q.To is DateOnly to && t.Date > to) return false;
         if (q.NoCategory && !rowsOf.NeedsCategory(t)) return false;
+        if (q.IncomeOnly && !rowsOf.IsIncomeRow(t)) return false;
         if (q.CategoryId is Guid categoryId && !rowsOf.IsInCategory(t, categoryId)) return false;
         if (q.AttentionOnly && !rowsOf.NeedsAttention(t)) return false;
         if (q.Search is string search && !rowsOf.SearchText(t).Any(s => s.Contains(search, StringComparison.OrdinalIgnoreCase))) return false;
         return true;
     }
 
-    /// <summary>What a matched row adds to the totals: its amount, or with a category filter only its split lines in that category.</summary>
+    /// <summary>
+    /// What a matched row adds to the totals: its amount, or with a category id or <c>income</c> filter only its split
+    /// lines in that category, or income.
+    /// </summary>
     private static IEnumerable<long> CountedAmounts(Transaction t, ReadQuery q, RegisterRows rowsOf)
     {
         var lines = rowsOf.LinesOf(t);
-        return q.CategoryId is Guid categoryId && lines.Count > 0
-            ? lines.Where(l => l.CategoryId == categoryId).Select(l => l.AmountCents)
-            : [t.AmountCents];
+        if (lines.Count == 0) return [t.AmountCents];
+        if (q.CategoryId is Guid categoryId) return lines.Where(l => l.CategoryId == categoryId).Select(l => l.AmountCents);
+        if (q.IncomeOnly) return lines.Where(l => l.IsIncome).Select(l => l.AmountCents);
+        return [t.AmountCents];
     }
 
     public const int DefaultPageSize = 100;
@@ -119,8 +125,8 @@ public sealed class TransactionQueries(AppDbContext db)
     public const string BadQueryCode = "bad_query";
     public const string FilterNotFoundCode = "filter_not_found";
 
-    private sealed record ReadQuery(Guid? CategoryId, bool NoCategory, Guid? PayeeId, Guid? AccountId, DateOnly? From, DateOnly? To,
-        string? Search, bool AttentionOnly, int Offset, int Limit);
+    private sealed record ReadQuery(Guid? CategoryId, bool NoCategory, bool IncomeOnly, Guid? PayeeId, Guid? AccountId, DateOnly? From, DateOnly? To,
+        string? Search, bool AttentionOnly, bool HideTransfers, int Offset, int Limit);
 
     /// <summary>
     /// Reads every filter as text, so each refusal has the same shape and code. An id is loaded through the budget filter
@@ -133,37 +139,35 @@ public sealed class TransactionQueries(AppDbContext db)
             string.IsNullOrWhiteSpace(text) ? null
             : Guid.TryParseExact(text, "D", out var id) ? id
             : throw Bad($"{name} must be an id.");
-        static DateOnly? Date(string? text, string name)
-        {
-            if (string.IsNullOrWhiteSpace(text)) return null;
-            if (!DateOnly.TryParseExact(text, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var date))
-                throw Bad($"{name} must be a date written yyyy-MM-dd.");
-            return date < DateBounds.Min || date > DateBounds.Max
-                ? throw Bad($"{name} must be between {DateBounds.Min:yyyy-MM-dd} and {DateBounds.Max:yyyy-MM-dd}.")
-                : date;
-        }
         static int Whole(string? text, string name, int fallback, int min, int max) =>
             string.IsNullOrWhiteSpace(text) ? fallback
             : int.TryParse(text, NumberStyles.None, CultureInfo.InvariantCulture, out var n) && n >= min && n <= max ? n
             : throw Bad($"{name} must be a whole number from {min} to {max}.");
 
         var noCategory = raw.Category == "none";
-        var categoryId = noCategory ? null
+        var income = raw.Category == "income";
+        var categoryId = noCategory || income ? null
             : string.IsNullOrWhiteSpace(raw.Category) ? (Guid?)null
             : Guid.TryParseExact(raw.Category, "D", out var category) ? category
-            : throw Bad("category must be a category id or none.");
+            : throw Bad("category must be a category id, none or income.");
         var attention = raw.Attention switch
         {
             null or "" or "false" => false,
             "true" => true,
             _ => throw Bad("attention must be true or false."),
         };
-        var from = Date(raw.From, "from");
-        var to = Date(raw.To, "to");
+        var hideTransfers = raw.Transfers switch
+        {
+            null or "" or "show" => false,
+            "hide" => true,
+            _ => throw Bad("transfers must be show or hide."),
+        };
+        var from = ParseDate(raw.From, "from");
+        var to = ParseDate(raw.To, "to");
         if (from > to) throw Bad("from must be on or before to.");
         var search = string.IsNullOrWhiteSpace(raw.Search) ? null : raw.Search.Trim();
         if (search?.Length > MaxSearchLength) throw Bad($"search must be at most {MaxSearchLength} characters.");
-        var query = new ReadQuery(categoryId, noCategory, Id(raw.PayeeId, "payeeId"), Id(raw.AccountId, "accountId"), from, to, search, attention,
+        var query = new ReadQuery(categoryId, noCategory, income, Id(raw.PayeeId, "payeeId"), Id(raw.AccountId, "accountId"), from, to, search, attention, hideTransfers,
             Whole(raw.Offset, "offset", 0, 0, int.MaxValue - MaxPageSize), Whole(raw.Limit, "limit", DefaultPageSize, 1, MaxPageSize));
 
         if (query.CategoryId is Guid c && !await db.Set<Category>().AnyAsync(x => x.Id == c))
@@ -175,12 +179,15 @@ public sealed class TransactionQueries(AppDbContext db)
         return query;
     }
 
+    /// <summary>A date filter of either read: <c>yyyy-MM-dd</c> within <see cref="DateBounds"/>, otherwise 400 <c>bad_query</c>.</summary>
     private static DateOnly? ParseDate(string? text, string name)
     {
         if (string.IsNullOrWhiteSpace(text)) return null;
-        return DateOnly.TryParseExact(text, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var date)
-            ? date
-            : throw ApiProblem.BadInput($"{name} must be a date written yyyy-MM-dd.");
+        if (!DateOnly.TryParseExact(text, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var date))
+            throw ApiProblem.BadInput($"{name} must be a date written yyyy-MM-dd.", BadQueryCode);
+        return date < DateBounds.Min || date > DateBounds.Max
+            ? throw ApiProblem.BadInput($"{name} must be between {DateBounds.Min:yyyy-MM-dd} and {DateBounds.Max:yyyy-MM-dd}.", BadQueryCode)
+            : date;
     }
 
     /// <summary>
@@ -194,34 +201,47 @@ public sealed class TransactionQueries(AppDbContext db)
 
         private readonly Dictionary<Guid, AccountFacts> _accounts;
         private readonly Dictionary<Guid, string> _payeeNames;
-        private readonly Dictionary<Guid, Category> _categories;
-        private readonly Dictionary<Guid, string> _groupNames;
+        private readonly Dictionary<Guid, string> _categoryNames;
+        private readonly Dictionary<Guid, string>? _fullCategoryNames;
         private readonly ILookup<Guid, Transaction> _linesByParent;
         private readonly Func<Transaction, Transaction?> _otherLeg;
 
-        private RegisterRows(Dictionary<Guid, AccountFacts> accounts, Dictionary<Guid, string> payeeNames, Dictionary<Guid, Category> categories,
-            Dictionary<Guid, string> groupNames, ILookup<Guid, Transaction> linesByParent, Func<Transaction, Transaction?> otherLeg)
+        private RegisterRows(Dictionary<Guid, AccountFacts> accounts, Dictionary<Guid, string> payeeNames, Dictionary<Guid, string> categoryNames,
+            Dictionary<Guid, string>? fullCategoryNames, ILookup<Guid, Transaction> linesByParent, Func<Transaction, Transaction?> otherLeg)
         {
             _accounts = accounts;
             _payeeNames = payeeNames;
-            _categories = categories;
-            _groupNames = groupNames;
+            _categoryNames = categoryNames;
+            _fullCategoryNames = fullCategoryNames;
             _linesByParent = linesByParent;
             _otherLeg = otherLeg;
         }
 
         /// <param name="rows">The stored rows to be shown, with their split lines among them.</param>
         /// <param name="otherLeg">A transfer leg's other leg, or null.</param>
-        public static async Task<RegisterRows> LoadAsync(AppDbContext db, IEnumerable<Transaction> rows, Func<Transaction, Transaction?> otherLeg)
+        /// <param name="forSearch">
+        /// Also read what only the All accounts search needs (every category's full name, with its group), so an account's
+        /// register and every write answer never pay for it.
+        /// </param>
+        public static async Task<RegisterRows> LoadAsync(AppDbContext db, IEnumerable<Transaction> rows, Func<Transaction, Transaction?> otherLeg,
+            bool forSearch = false)
         {
             var lines = rows.Where(t => t.SplitParentId is not null).OrderBy(l => l.CreatedAt).ThenBy(l => l.Id).ToLookup(t => t.SplitParentId!.Value);
             var accounts = await db.Set<Account>().AsNoTracking()
                 .Select(a => new { a.Id, a.Name, a.Group, a.PaymentCategoryId, a.IsClosed })
                 .ToDictionaryAsync(a => a.Id, a => new AccountFacts(a.Name, a.Group, a.PaymentCategoryId, a.IsClosed));
             var payeeNames = await db.Set<Payee>().ToDictionaryAsync(p => p.Id, p => p.Name);
+            if (!forSearch)
+                return new RegisterRows(accounts, payeeNames, await db.Set<Category>().ToDictionaryAsync(c => c.Id, c => c.Name), null, lines, otherLeg);
+
             var categories = await db.Set<Category>().AsNoTracking().ToDictionaryAsync(c => c.Id);
             var groupNames = await db.Set<CategoryGroup>().ToDictionaryAsync(g => g.Id, g => g.Name);
-            return new RegisterRows(accounts, payeeNames, categories, groupNames, lines, otherLeg);
+            // A category as the register's Category box names it: "Group: Parent: Name"; a payment category keeps its own name.
+            string FullName(Category c) => c.Kind != CategoryKind.Normal ? c.Name
+                : string.Join(": ", new[] { groupNames.GetValueOrDefault(c.GroupId), c.ParentId is Guid p ? categories.GetValueOrDefault(p)?.Name : null, c.Name }
+                    .Where(s => !string.IsNullOrEmpty(s)));
+            return new RegisterRows(accounts, payeeNames, categories.ToDictionary(c => c.Key, c => c.Value.Name),
+                categories.ToDictionary(c => c.Key, c => FullName(c.Value)), lines, otherLeg);
         }
 
         public bool IsOpen(Guid accountId) => _accounts.TryGetValue(accountId, out var a) && !a.IsClosed;
@@ -243,16 +263,12 @@ public sealed class TransactionQueries(AppDbContext db)
 
         private string? PayeeName(Guid? id) => id is Guid key ? _payeeNames.GetValueOrDefault(key) : null;
 
-        private string? CategoryName(Guid? id) => id is Guid key ? _categories.GetValueOrDefault(key)?.Name : null;
+        private string? CategoryName(Guid? id) => id is Guid key ? _categoryNames.GetValueOrDefault(key) : null;
 
-        /// <summary>A category as the register's Category box names it: "Group: Parent: Name"; a payment category keeps its own name.</summary>
-        private string? FullCategoryName(Guid? id)
-        {
-            if (id is not Guid key || !_categories.TryGetValue(key, out var c)) return null;
-            if (c.Kind != CategoryKind.Normal) return c.Name;
-            var parent = c.ParentId is Guid parentId ? _categories.GetValueOrDefault(parentId)?.Name : null;
-            return string.Join(": ", new[] { _groupNames.GetValueOrDefault(c.GroupId), parent, c.Name }.Where(s => !string.IsNullOrEmpty(s)));
-        }
+        private string? FullCategoryName(Guid? id) =>
+            id is Guid key
+                ? (_fullCategoryNames ?? throw new InvalidOperationException("Search text needs RegisterRows loaded for search.")).GetValueOrDefault(key)
+                : null;
 
         /// <summary>
         /// A transfer's budget effect, the same on both legs (SPEC 4.4): the card's payment category for a card payment,
@@ -277,13 +293,26 @@ public sealed class TransactionQueries(AppDbContext db)
 
         /// <summary>
         /// Whether a row is in the category: its own category, one of its split lines, or, for a transfer, the budget
-        /// effect its cash leg carries (a card payment's payment category, or a loan or tracking transfer's category). The
-        /// other leg of such a transfer is not matched, so the transfer is counted once.
+        /// effect it shows (<see cref="ShowsTransferEffect"/>).
         /// </summary>
         public bool IsInCategory(Transaction t, Guid categoryId) =>
             t.CategoryId == categoryId
             || _linesByParent[t.Id].Any(l => l.CategoryId == categoryId)
-            || (_accounts[t.AccountId].Group == AccountGroup.Cash && TransferCategory(t)?.CategoryId == categoryId);
+            || (ShowsTransferEffect(t) && TransferCategory(t)?.CategoryId == categoryId);
+
+        /// <summary>Whether a row is income (Unallocated): its own flag, a split line's, or a transfer's effect it shows.</summary>
+        public bool IsIncomeRow(Transaction t) =>
+            t.IsIncome || _linesByParent[t.Id].Any(l => l.IsIncome) || (ShowsTransferEffect(t) && TransferCategory(t)?.IsIncome == true);
+
+        /// <summary>
+        /// Which leg of a transfer answers a category filter for the transfer's budget effect (a card payment's payment
+        /// category, or a loan or tracking transfer's category or income): the cash leg, so a transfer between two open
+        /// accounts is found once; or the other leg when the cash leg's account is closed, since All accounts leaves
+        /// that row out and the transfer would otherwise not be found at all.
+        /// </summary>
+        private bool ShowsTransferEffect(Transaction t) =>
+            _accounts[t.AccountId].Group == AccountGroup.Cash
+            || (t.TransferAccountId is Guid otherId && _accounts.TryGetValue(otherId, out var other) && other.Group == AccountGroup.Cash && other.IsClosed);
 
         /// <summary>
         /// What the search reads: the payee, the other account of a transfer, the row's own account, the memo, and the

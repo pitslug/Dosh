@@ -85,11 +85,12 @@ public sealed record TransactionList(IReadOnlyList<TransactionView> Transactions
 
 /// <summary>
 /// The All accounts filters (docs/SPEC.md 4.4), each read as text by <see cref="TransactionQueries.AllAccountsAsync"/>, so
-/// every refusal is a 400 with code <c>bad_query</c>. <c>category</c> is a category id or the word <c>none</c>;
-/// <c>attention</c> is <c>true</c> or <c>false</c>.
+/// every refusal is a 400 with code <c>bad_query</c>. <c>category</c> is a category id or one of the words <c>none</c> and <c>income</c>;
+/// <c>attention</c> is <c>true</c> or <c>false</c>; <c>transfers</c> is <c>show</c> or <c>hide</c>.
 /// </summary>
 public sealed record AllAccountsQuery(
-    string? Category, string? PayeeId, string? AccountId, string? From, string? To, string? Search, string? Attention, string? Offset, string? Limit);
+    string? Category, string? PayeeId, string? AccountId, string? From, string? To, string? Search, string? Attention, string? Offset, string? Limit,
+    string? Transfers);
 
 /// <summary>
 /// A row of All accounts: the account register's row (<see cref="TransactionView"/>) without the running total, which
