@@ -14,8 +14,9 @@ builder.Services.AddDbContext<AppDbContext>((sp, options) =>
 builder.Services.AddProblemDetails(RequestLog.NoteProblems);
 builder.Services.AddAuthentication();
 builder.Services.AddAuthorization();
-builder.Services.ConfigureHttpJsonOptions(o =>
-    o.SerializerOptions.Converters.Add(new System.Text.Json.Serialization.JsonStringEnumConverter(System.Text.Json.JsonNamingPolicy.CamelCase)));
+// A request names every choice by its word: a number or a numeric string for an enum is refused, so a value outside the
+// enum can never be stored and break a later read. A body that will not bind is a 400 problem (RequestLog.NoteProblems).
+builder.Services.ConfigureHttpJsonOptions(o => o.SerializerOptions.Converters.Add(new EnumWordsConverter()));
 
 var features = FeatureDiscovery.FindAll();
 foreach (var feature in features) feature.AddServices(builder.Services, builder.Configuration);
