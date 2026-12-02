@@ -296,12 +296,15 @@ public static class PlannerKit
             var account = accounts[row.Account.Key];
             var other = row.Transfer is { } side ? accounts[side.Account.Key] : null;
             var splits = row.Splits?.Select(l => new SplitInput(Cat(l.Category), l.AmountCents, l.Memo)).ToList();
-            var main = new ShapeDraft(account.Id, other?.Id, row.AmountCents, Cat(row.Category), row.IsIncome, row.State, splits, row.IsStartingBalance);
+            var main = new ShapeDraft(account.Id, other?.Id, row.AmountCents, Cat(row.Category), row.IsIncome, row.State, splits, row.IsStartingBalance)
+            {
+                OtherLeg = other is null ? OtherLeg.None : OtherLeg.JudgedOnItsOwn,
+            };
             Assert.True(TransactionShape.Check(main, ShapeMode.Import, accountsById, categoriesById) is null, $"Refused: {row.SourceId}");
             Assert.False(account.Group == AccountGroup.Tracking && other is null, $"A plain row on a tracking account: {row.SourceId}");
             if (row.Transfer is { } s)
             {
-                var leg = new ShapeDraft(other!.Id, account.Id, -row.AmountCents, Cat(row.Category), row.IsIncome, s.State, null);
+                var leg = new ShapeDraft(other!.Id, account.Id, -row.AmountCents, Cat(row.Category), row.IsIncome, s.State, null) { OtherLeg = OtherLeg.JudgedOnItsOwn };
                 Assert.True(TransactionShape.Check(leg, ShapeMode.Import, accountsById, categoriesById) is null, $"Other side refused: {row.SourceId}");
             }
         }

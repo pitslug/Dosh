@@ -248,6 +248,9 @@ public sealed class UndoService(AppDbContext db, UndoJournal journal, BudgetServ
                 top.IsIncome || (leg?.IsIncome ?? false), top.State, lines.Count == 0 ? null : lines, top.IsStartingBalance)
             {
                 IsBalancing = top.IsBalancing,
+                // A transfer is judged with its other leg as the write leaves it. A step holds whole transfers, so the leg is
+                // always in the target; were it not, it is judged as a new leg would be.
+                OtherLeg = top.TransferAccountId is null ? OtherLeg.None : leg is null ? OtherLeg.StartsUncleared : OtherLeg.Kept(leg.State),
             };
             var existing = present.TryGetValue(top.Id, out var now) ? ShapeExisting.From(now) : null;
             if (TransactionShape.Check(draft, ShapeMode.Restore, accounts, categories, existing) is { } refusal)

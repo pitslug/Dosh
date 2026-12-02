@@ -38,7 +38,7 @@ public partial class UndoModelTests
     [Fact]
     public void Restore_lets_a_balancing_row_on_a_card_stay_uncategorised_and_cleared_as_an_import_would()
     {
-        var balancing = new ShapeDraft(Card.Id, null, -500, null, false, TransactionState.Reconciled, null) { IsBalancing = true };
+        var balancing = new ShapeDraft(Card.Id, null, -500, null, false, TransactionState.Reconciled, null) { IsBalancing = true, OtherLeg = OtherLeg.None };
         Assert.Null(TransactionShape.Check(balancing, ShapeMode.Restore, Accounts, NoCategories));
         Assert.Equal(ShapeRule.ClearedNeedsCategory,
             TransactionShape.Check(balancing with { IsBalancing = false }, ShapeMode.Restore, Accounts, NoCategories)?.Rule);
@@ -47,17 +47,17 @@ public partial class UndoModelTests
     [Fact]
     public void Restore_lets_an_uncleared_row_or_a_starting_balance_lack_a_category_and_refuses_every_other_rule_as_a_hand_edit()
     {
-        Assert.Null(TransactionShape.Check(new ShapeDraft(Cash.Id, null, -500, null, false, TransactionState.Uncleared, null), ShapeMode.Restore, Accounts, NoCategories));
-        Assert.Null(TransactionShape.Check(new ShapeDraft(Cash.Id, null, 500, null, false, TransactionState.Cleared, null, IsStartingBalance: true), ShapeMode.Restore, Accounts, NoCategories));
+        Assert.Null(TransactionShape.Check(new ShapeDraft(Cash.Id, null, -500, null, false, TransactionState.Uncleared, null) { OtherLeg = OtherLeg.None }, ShapeMode.Restore, Accounts, NoCategories));
+        Assert.Null(TransactionShape.Check(new ShapeDraft(Cash.Id, null, 500, null, false, TransactionState.Cleared, null, IsStartingBalance: true) { OtherLeg = OtherLeg.None }, ShapeMode.Restore, Accounts, NoCategories));
         Assert.Equal(ShapeRule.ClearedNeedsCategory,
-            TransactionShape.Check(new ShapeDraft(Cash.Id, null, -500, null, false, TransactionState.Cleared, null), ShapeMode.Restore, Accounts, NoCategories)?.Rule);
+            TransactionShape.Check(new ShapeDraft(Cash.Id, null, -500, null, false, TransactionState.Cleared, null) { OtherLeg = OtherLeg.None }, ShapeMode.Restore, Accounts, NoCategories)?.Rule);
         Assert.Equal(ShapeRule.IncomeNotOnCash,
-            TransactionShape.Check(new ShapeDraft(Card.Id, null, 500, null, true, TransactionState.Cleared, null), ShapeMode.Restore, Accounts, NoCategories)?.Rule);
+            TransactionShape.Check(new ShapeDraft(Card.Id, null, 500, null, true, TransactionState.Cleared, null) { OtherLeg = OtherLeg.None }, ShapeMode.Restore, Accounts, NoCategories)?.Rule);
         // A balancing row is not a starting balance: it may not carry a split.
         var food = new ShapeCategory(Guid.NewGuid(), "Food", CategoryKind.Normal, false);
         var categories = new Dictionary<Guid, ShapeCategory> { [food.Id] = food };
         Assert.Equal(ShapeRule.SplitLinesDoNotAddUp, TransactionShape.Check(
-            new ShapeDraft(Cash.Id, null, -500, null, false, TransactionState.Cleared, [new SplitInput(food.Id, -400, null)]), ShapeMode.Restore, Accounts, categories)?.Rule);
+            new ShapeDraft(Cash.Id, null, -500, null, false, TransactionState.Cleared, [new SplitInput(food.Id, -400, null)]) { OtherLeg = OtherLeg.None }, ShapeMode.Restore, Accounts, categories)?.Rule);
     }
 
     [GeneratedRegex("[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-")]
@@ -73,17 +73,17 @@ public partial class UndoModelTests
         var missing = Guid.NewGuid();
         var refusals = new[]
         {
-            TransactionShape.Check(new ShapeDraft(missing, null, -500, null, false, TransactionState.Uncleared, null), ShapeMode.Restore, Accounts, NoCategories),
-            TransactionShape.Check(new ShapeDraft(Cash.Id, missing, -500, null, false, TransactionState.Uncleared, null), ShapeMode.Restore, Accounts, NoCategories),
-            TransactionShape.Check(new ShapeDraft(Cash.Id, null, -500, missing, false, TransactionState.Uncleared, null), ShapeMode.Restore, Accounts, NoCategories),
-            TransactionShape.Check(new ShapeDraft(Cash.Id, null, -500, null, false, TransactionState.Uncleared, [new SplitInput(missing, -500, null)]),
+            TransactionShape.Check(new ShapeDraft(missing, null, -500, null, false, TransactionState.Uncleared, null) { OtherLeg = OtherLeg.None }, ShapeMode.Restore, Accounts, NoCategories),
+            TransactionShape.Check(new ShapeDraft(Cash.Id, missing, -500, null, false, TransactionState.Uncleared, null) { OtherLeg = OtherLeg.StartsUncleared }, ShapeMode.Restore, Accounts, NoCategories),
+            TransactionShape.Check(new ShapeDraft(Cash.Id, null, -500, missing, false, TransactionState.Uncleared, null) { OtherLeg = OtherLeg.None }, ShapeMode.Restore, Accounts, NoCategories),
+            TransactionShape.Check(new ShapeDraft(Cash.Id, null, -500, null, false, TransactionState.Uncleared, [new SplitInput(missing, -500, null)]) { OtherLeg = OtherLeg.None },
                 ShapeMode.Restore, Accounts, NoCategories),
         };
 
         Assert.Equal([ShapeRule.AccountNotFound, ShapeRule.TransferAccountNotFound, ShapeRule.CategoryNotFound, ShapeRule.CategoryNotFound],
             refusals.Select(r => r!.Rule));
         Assert.All(refusals, r => Assert.Equal("something it used has since been deleted.", UndoService.ReasonFor(r!)));
-        var other = TransactionShape.Check(new ShapeDraft(Card.Id, null, 500, null, true, TransactionState.Cleared, null), ShapeMode.Restore, Accounts, NoCategories)!;
+        var other = TransactionShape.Check(new ShapeDraft(Card.Id, null, 500, null, true, TransactionState.Cleared, null) { OtherLeg = OtherLeg.None }, ShapeMode.Restore, Accounts, NoCategories)!;
         Assert.Equal(other.Detail, UndoService.ReasonFor(other));
         Assert.DoesNotMatch(AnyGuid(), UndoService.ReasonFor(refusals[0]!));
     }
