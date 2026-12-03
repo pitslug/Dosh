@@ -106,7 +106,7 @@ function AllAccounts({ budgetId, accounts }: { budgetId: string; accounts: Accou
   const writeBudget = accounts[0]?.budgetId ?? budgetId;
   const undoPage = allAccountsUndoPage(writeBudget);
   // Every write waits for its refresh, which first cancels any register read begun before it (`useInvalidateMoney`).
-  const actions = useRegisterActions(writeBudget, undoPage, accountName);
+  const actions = useRegisterActions(writeBudget, undoPage, accountName, accountGroup);
   const categories = useMemo(() => categoryOptions(categoryGroups), [categoryGroups]);
   const options = useMemo(() => entryOptions(categories), [categories]);
   const names = useMemo(() => categoryNames(categoryGroups), [categoryGroups]);

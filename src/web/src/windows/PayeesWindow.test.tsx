@@ -715,6 +715,9 @@ describe('Payees', () => {
     await loaded();
     fireEvent.click(unusedButton());
     expect(question().getByText('Delete 1 payee that no transaction uses?')).toBeTruthy();
+    // Set-up payees go too (owner, 3 December 2026): the question says what goes with them.
+    expect(question().getByText('Delete 1 payee that no transaction uses?').closest('p')?.textContent).toBe(
+      'Delete 1 payee that no transaction uses? They are removed, and their other names and suggested categories go with them. This cannot be undone.');
     fireEvent.click(question().getByRole('button', { name: 'Cancel' }));
     expect(side().queryByRole('group', { name: 'Confirm deleting unused payees' })).toBeNull();
     expect(document.activeElement).toBe(unusedButton());

@@ -185,7 +185,7 @@ function DeleteUnused({ budget, payees, onDeleted }: { budget: Budget; payees: P
       {problem && <p className="err" role="alert">{problem}</p>}
       {asking ? (
         <div className="warnbox" role="group" aria-label="Confirm deleting unused payees" onKeyDown={questionKeys}>
-          <p><b>Delete {payeeWords(count)} that no transaction uses?</b> They and their names are removed. This cannot be undone.</p>
+          <p><b>Delete {payeeWords(count)} that no transaction uses?</b> They are removed, and their other names and suggested categories go with them. This cannot be undone.</p>
           <div className="btnrow">
             <button type="button" ref={yes} className="btn blue sm" disabled={busy} onClick={(e) => void send(e)}>Delete</button>
             <button type="button" className="btn ghost sm" disabled={busy} onClick={close}>Cancel</button>

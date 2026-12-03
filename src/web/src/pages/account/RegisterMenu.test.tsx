@@ -322,6 +322,22 @@ describe('Delete', () => {
     expect(box.closest('tr')?.className).toContain('cur');
   });
 
+  it('moves from the focused tick box\'s row, not the current row, when the box is not the current row\'s', async () => {
+    open();
+    fireEvent.click(await rowOf(/^Select Coastline Fuel/));
+    const ticked = () => [...document.querySelectorAll<HTMLTableRowElement>('.reg tbody tr')].filter((r) => r.querySelector('input[type=checkbox]'));
+    await waitFor(() => expect(ticked().length).toBeGreaterThan(5));
+    const cur = ticked().findIndex((r) => r.className.includes('cur'));
+    // A box three rows away, reached by Tab: focusing it does not make its row current.
+    const away = cur + 3 < ticked().length ? cur + 3 : cur - 3;
+    const box = ticked()[away]?.querySelector('input[type=checkbox]') as HTMLInputElement;
+    box.focus();
+    expect(ticked()[away]?.className).not.toContain('cur');
+    expect(fireEvent.keyDown(box, { key: 'ArrowDown' })).toBe(false);
+    await waitFor(() => expect(ticked().findIndex((r) => r.className.includes('cur'))).toBe(away + 1));
+    await waitFor(() => expect(document.activeElement).toBe(ticked()[away + 1]?.querySelector('input[type=checkbox]')));
+  });
+
   it('leaves every key on a tick box alone while a row is open, so Tab out of the open row cannot act on the list', async () => {
     open();
     const fuel = await rowOf(/^Select Coastline Fuel/);

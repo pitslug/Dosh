@@ -180,6 +180,20 @@ describe('the headline Fund', () => {
     await waitFor(() => expect(head.getByRole('button', { name: 'Undo' }).getAttribute('title')).toContain('from Holiday in December'));
   });
 
+  it('says the source is itself short when the server funded nothing and reports the source short', async () => {
+    // The fixtures do not send sourceUnderfundedCents yet: the answer is the server's shape, with the month read back.
+    const budget = home();
+    spyFund().mockImplementation(async (month) => ({
+      undoStepId: null, allocatedCents: 0, funded: [], leftShort: [], sourceUnderfundedCents: 12_345,
+      month: await budget.getBudget(month, 'month', 'now'),
+    }));
+    open();
+    const d = await openBox();
+    fireEvent.keyDown(within(d).getByRole('listbox'), { key: 'ArrowDown' });
+    fireEvent.keyDown(within(d).getByRole('listbox'), { key: 'Enter' });
+    await waitFor(() => expect(toastText()).toBe('Holiday is itself short by $123.45, so it has nothing spare to give.'));
+  });
+
   it('sends fromCategoryId for a category pointed to when Fund is pressed', async () => {
     const fund = spyFund();
     open();
