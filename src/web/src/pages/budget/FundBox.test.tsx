@@ -243,6 +243,40 @@ describe('the headline Fund', () => {
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
   });
 
+  it('a refresh that takes From Unallocated away while it is chosen leaves nothing chosen, never All of it, and Enter sends nothing', async () => {
+    // The box is open with From Unallocated chosen; then the server's next answer has nothing unallocated to fund from.
+    const budget = home();
+    const real = budget.getBudget.bind(budget);
+    let emptied = false;
+    vi.spyOn(budget, 'getBudget').mockImplementation(async (...args) => {
+      const b = await real(...args);
+      return emptied ? { ...b, fund: { underfundedCents: b.fund.underfundedCents, fromUnallocatedCents: 0 } } : b;
+    });
+    const fund = spyFund();
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    localStorage.setItem(budgetViewKey(FIXTURE_BUDGET_ID), JSON.stringify({ mode: 'now', layout: 'list' }));
+    render(
+      <QueryClientProvider client={client}>
+        <MemoryRouter initialEntries={[`/b/${FIXTURE_BUDGET_ID}/budget?month=2026-12`]}>
+          <App />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+    const d = await openBox();
+    expect(selected(d)).toEqual(['From Unallocated: funds $342.00']);
+    emptied = true;
+    await act(() => client.invalidateQueries());
+    await waitFor(() => expect(optionTexts(d)).toEqual([HOLIDAY, GIFTS, ALL]));
+    expect(screen.getByRole('dialog')).toBe(d);
+    expect(selected(d)).toEqual([]);
+    const list = within(d).getByRole('listbox');
+    expect(list.getAttribute('aria-activedescendant')).toBeNull();
+    fireEvent.keyDown(list, { key: 'Enter' });
+    fireEvent.click(within(d).getByRole('button', { name: 'Fund' }), { detail: 1 });
+    expect(fund).not.toHaveBeenCalled();
+    expect(screen.getByRole('dialog')).toBe(d);
+  });
+
   it('takes every figure from the server’s fund object', async () => {
     const budget = home();
     const real = budget.getBudget.bind(budget);
