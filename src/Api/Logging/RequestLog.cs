@@ -84,7 +84,8 @@ public static partial class RequestLog
             {
                 // A body or request the server could not read: the client's fault, answered with its own status. A bind
                 // failure arrives here only in Development (elsewhere the framework answers a bare 400, worded above); a body
-                // the server could not read (too large, or the client gone mid-body) arrives here in any environment.
+                // the server could not read (too large, or the client gone mid-body) arrives here in any environment, except on the YNAB
+                // import, whose own handler catches it first and answers 500.
                 http.Response.Clear();
                 http.Response.StatusCode = bad.StatusCode;
                 // Never the exception's message, which can quote what was sent. Any 400 gets the bind words, though not every

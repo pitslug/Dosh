@@ -2,7 +2,6 @@
 
 Open items found during the build that were not fixed in the slice that found them. One line each. Decisions that need the owner are marked **owner**.
 
-- Funded ahead, week 0 starts on Monday and includes days already gone for weekly and monthly needs, so it understates slightly (the safe direction); needs by a date count from today (`docs/SPEC.md` 4.15). `src/Engine/Needs/FundedAhead.cs:50`.
 - A ledger entry with a default date (0001-01-01) is accepted and stretches the month range to tens of thousands of months; reject it. `src/Engine/BudgetMaths/BudgetModel.cs:96`.
 - The engine trusts that transfer legs arrive in equal and opposite pairs; a single leg silently removes cash from the budget. Check the pairing in the engine or guarantee it in the API with a test. `src/Engine/BudgetMaths/EntryEffects.cs:72`. An engine test now pins today's behaviour (`A_cash_to_card_transfer_arriving_as_the_cash_leg_alone...`); the fix rewrites it.
 - **owner** A later month "has data" even if its only entries have no budget effect (loan interest), which can change an earlier month's Unallocated after the fact. Follows the spec wording. `src/Engine/BudgetMaths/BudgetCalculator.cs:59`.
@@ -10,9 +9,7 @@ Open items found during the build that were not fixed in the slice that found th
 - A sign-in settings save can still commit between the single-sign-on callback's read of the settings version and the callback's own save, so that one round trip completes under the old settings. The database check of `docs/SPEC.md` 4.1d only narrows the window; the deeper fix is to make the callback's own save conditional on the version row. `src/Api/Auth/OidcSetup.cs`.
 - Two own-password changes made at once from two sessions of the same person sign both sessions out: each re-issues with its own stamp and the later stamp wins. Fail-safe (the person signs in again), but surprising. `src/Api/Auth/AuthEndpoints.cs`.
 - A password sign-in whose stored hash needs a re-hash also writes `PasswordHash`, so if an admin resets that password between the sign-in's read and its save, the old password's re-hash overwrites the reset (the session itself still dies on the stamp). Predates the sign-in hardening. Write the re-hash only if the hash read is still the stored one. `src/Api/Auth/AuthEndpoints.cs`.
-- Session pruning reads every `Session` row in the instance after each sign-in. Fine for a household; filter by age and user in SQL (narrowing only, ages still compared in memory) if instances grow. `src/Api/Auth/SessionStore.cs`.
 - Shared API helpers (`ApiProblem`, `ApiErrorFilter`, `PatchBody`, `CentsText`) live in `src/Api/Accounts`; move them to `src/Api/Infrastructure`.
-- Deployment note: if the app ever listens on a Unix socket, the forwarded-headers middleware trusts the first hop; only safe behind a proxy that appends the client address. `src/Api/Auth/ForwardedHeadersSetup.cs`.
 - Payment category groups are found by name; renaming "Credit card payments" makes the next card create a duplicate group. Mark them with a system kind. `src/Api/Categories/CategoryRules.cs:72`.
 - Fund underfunded checks only the viewed month and today's month, so funding a past month can still push a month strictly between them below zero (`BudgetService.FundUnderfundedInTransactionAsync`).
 - No test races two fund underfunded runs against each other; it is now the only money rule that rests on the serialisable transaction (a Postgres test).
@@ -26,11 +23,9 @@ Open items found during the build that were not fixed in the slice that found th
 - Existing loans get their repayment bill only when the loan is next saved (open the account, Save). Add a one-off backfill at start-up if anyone else has loans from before this change. `src/Api/Scheduled/LoanRepaymentBill.cs`.
 - A loan deleted of its bill on purpose, with no other need, gets the bill back the next time the loan is saved. Decide whether "no need at all" should stick. **owner**
 - Reopening a closed loan switches its repayment bill on even if the owner had switched it off before closing. `src/Api/Accounts/AccountService.cs`.
-- Loan payment categories created before 30 November 2026 stay Important; only new ones start Critical.
 - The web fixtures do not create a loan's repayment bill, so `npm run dev:fixtures` differs from the server there. `src/web/src/api/fixtures/index.ts`.
 - A loan's `nextDue` is stored once and also sent back by the account window on every save, so the server has to work out whether it was really changed. Send it only when the owner edits it, or keep it only on the bill. `src/Api/Accounts/AccountService.cs`, `src/web/src/shell/AccountDialog.tsx`.
 - The need window's loan warning does not work out whether a different schedule's yearly total still covers the repayments; it asks for a check. `src/web/src/budget/logic.ts`.
-- `ScheduledItem.StartDate` is both the schedule's anchor (the need window sends it as `schedule.anchor`) and the first occurrence that counts. Every rule that reads it has to be right for both; `docs/SPEC.md` 2.2 keeps it out of where a cycle begins. Keep a counts-from date apart from the anchor if another rule needs them to differ. `src/Api/Scheduled`, `src/web/src/budget/schedule.ts`.
 - A loan's schedule is held twice (`LoanTerms.NextDue` and its repayment need). Let the need be the only holder. `src/Api/Scheduled`, `src/Api/Accounts/LoanTerms.cs`.
 - The funding options' Trim and Take back targets are worked out on the client by subtraction from figures on screen. Send each option's target allocation from the server. `src/web/src/budget/logic.ts`, `src/Api/Budget/BudgetMonthShaper.cs`.
 - Fund to Needed and Trim back to Needed act on the month's Needed even when the panel shows a Week, Fortnight or Plan figure. Word them for the month in those views. `src/web/src/pages/budget/FundingOptions.tsx`.
@@ -38,14 +33,11 @@ Open items found during the build that were not fixed in the slice that found th
 - The funding averages count months from the earliest transaction of any kind, so a tracking-account row older than the budget's own data adds empty months and lowers them. `src/Api/Budget/BudgetComputation.cs`.
 - "Last signed in" is the start of a session that can last up to 90 days, so an active person can look long gone. A "last seen" was left out of the sign-in hardening (`docs/SPEC.md` 4.1d) because it writes on the read path; if wanted, write it at most once an hour. `src/Api/Auth`.
 - An invite inserted in the instant its creator is being demoted is missed by the demotion's clean-up. Accepting refuses it while the creator is not an admin, but it works again if they are re-promoted within its 7 days. Record an invite epoch on `User` that a demotion bumps and the invite must match. `src/Api/Auth/InviteService.cs`, `src/Api/Auth/UserEndpoints.cs`.
-- The button icon check refuses SVGs saved as UTF-16, with an `xml-stylesheet` instruction or a namespaced root (`svg:svg`), and accepts entity declarations inside a doctype (browsers cap their expansion; only an admin can upload). Widen or tighten if a real file trips it. `src/Api/Auth/ImageKinds.cs`.
 - No test proves the icon upload's memory bound when the body has no length; the read loop does bound it. `tests/Api.Tests/Auth/SignInIconTests.cs`.
-- `POST /users` (temporary password) takes no `budgetIds`, and an invite's budgets cannot be changed after it is made; the client says so on both forms. `src/Api/Auth/UserEndpoints.cs`, `InviteEndpoints.cs`.
 - The import answers any database failure during apply as 409 `try-again`, including ones a retry cannot fix (a value too long, say). Narrow it to clashes. `src/Api/Import/ImportFeature.cs`.
 - A loan or card imported before payment categories could be chosen (or with none chosen) keeps its history in an ordinary category beside its empty payment category, and the importer cannot be asked again for an account already here. Moving the rows and allocations across is by hand. `src/Api/Import/ImportPlanner.cs`.
 - A YNAB category id that transactions use but the export does not list ("Removed category 1") is not offered as a payment category. `src/Api/Import/ImportPlanner.cs`.
 - The cause of the loan accounts whose transactions did not add up to YNAB's balance at the first real import (YNAB's loan balance holding interest its transaction list does not) is inferred from one owner's data, not confirmed against YNAB's documentation. Check it there; if it holds, the warning could say so for loan accounts. `src/Api/Import/ImportPlanner.cs` (`ListUnbalanced`), `docs/SPEC.md` 4.11.
-- Rows kept because their account does not add up in the export still count as "not in the export" for the half-the-ids rule, so if the source really deleted more than half the imported rows on the named accounts while one account never adds up, later re-runs stop. Unrealistic for loans; noted. `src/Api/Import/ImportPlanner.cs` (`CheckHalfTheIds`).
 - The import's apply still scans the tracked rows once per written row in a few places: `ImportWriter` (`CollectAsync`, the created row's `Local.Single`, and `Hash`, which looks for each row's split lines), `TransactionWriter` (`FindImportedAsync`, `Current()` behind `OtherLegAsync` and `SplitLinesOfAsync`), `PayeeDirectory.CreateNew` and `IngestService`'s other-leg lookup; a re-run's updates and removals still query per row for their legs and lines. With change detection manual these are cheap (measured on the invented household, first import, Debug, sqlite: 1.2 s for 2,000 source rows, 6.7 s for 9,000, a little worse than linear; fitted, about 20 s at 20,000 rows and 80 s at 50,000), but they are quadratic in principle. Index the tracked rows by import id, pair and split parent once if larger imports need it. `src/Api/Import/ImportWriter.cs`, `src/Api/Transactions/TransactionWriter.cs`.
 - Which categories hold line items is read once per import apply, so a line item another request adds under a category during the rows phase is not seen and a row may land on that category. The race existed before (the check was per row, not locked); the window is now the whole rows phase. `src/Api/Transactions/ImportLookups.cs`.
 - A held row the import leaves unchanged still rises one revision (it is written at the first save to check the hold; a changed row rises two). That can make an undo step for that row stale though its content did not change. Pre-existing. `src/Api/Import/ImportWriter.cs` (`LoadAndHoldAsync`).
@@ -91,42 +83,31 @@ Open items found during the build that were not fixed in the slice that found th
 - After the Delete question closes, focus lands on the current row's keyboard-only Edit control, so Space there opens the row for editing instead of ticking it.
 - An empty Date box takes today on Enter while the calendar is open and is refused while it is closed; pick one.
 - Ctrl+Z and Ctrl+Y still act while the Delete question is open (their own listener); harmless, the server refuses a delete of a row that is gone.
-- The Payee list knows no saved payee until the first payee search answers, which happens once, just after the row opens (later keystrokes keep the payees already known). Only Enter pressed within those first milliseconds, before that first answer, meets `Add "…"` for a name a saved payee has, and fills no category; it is not a race on every keystroke. Locally the first answer takes a few milliseconds; on a slow link the window is the link's round trip.
-- The row menu has no touch gesture at phone width (no long press); there Delete and Duplicate are reached through the selection bar and the D key only.
 - Approve in the row menu is offered on any waiting row and the server says when one still needs a category; the mock-up greyed it out. Decide which.
-- The keys line no longer says how the mouse selects and edits ("Click a row to select it; click it again to edit."), following the mock-up.
 
 ## Ideas from the owner (1 December 2026)
 - **Hidden categories, kept out of the way.** For something no longer needed (a cancelled subscription) that cannot be deleted because transactions use it. A category can already be hidden in Budget settings and keeps its transactions; what is wanted is a "Hidden" group that collects them and sits at the bottom of the budget page, collapsed by default, so they can be found and brought back. Decide what a hidden category with money still in it shows. The owner wants hiding offered as a button in the category's editing panel (1 December 2026): clicking a category's name opens a small panel with the name to edit and Hide, Delete, Cancel and OK; hidden categories then collect in the Hidden group at the bottom of the budget page. Dosh's own buttons and wording. Needs a mock-up.
 - **Update Payee Settings.** (owner, 2 December 2026) Once payees have their own window, decide what goes in it beyond today's rename, merge and delete: a category choice for each payee (follow its history, always use the owner's choice, or never fill), and renaming rules that turn text from the bank into a saved payee. Renaming rules have nothing to act on until bank sync or a bank file import brings raw text in. Dosh's own wording and look. Needs a mock-up. **owner**
 - A need due on the 1st of a month is asked for only in that same month (its cycle begins the month after the previous date), so the money has to be assigned on the first day. Decide whether a need due in the first days of a month should be asked for in the month before. **owner**
-- The move box opens from the List row's and the category panel's Available, not from a Board tile: a tile is itself a button that selects its category, so its Available cannot be another. On a phone (Board only) moves start from the panel. `src/web/src/pages/budget/BoardLayout.tsx`.
-- The web fixtures keep one month of allocations, so a move (like a typed allocation) in any month but December 2026 changes nothing there; past-month moves are tested on the server and were tried against the real API. `src/web/src/api/fixtures/index.ts`.
 
 ## Left after the split and move batch (2 December 2026)
-- **owner decision, 2 December 2026**: phone width gets its own interface later. Do not patch the register's or budget page's phone-width rough edges one by one, and do not raise them as review findings.
 - The move box re-derives Move or Cover each render, so a background change taking Available across zero while the box is open turns a typed "20 to Fuel" into "Cover: 20 from Fuel". Pin the direction when the box opens, or close on a sign change (`src/web/src/pages/budget/MoveBox.tsx`).
 
 ## Left after the fortnightly need (2 December 2026)
-- `docs/SPEC.md` section 4 says a request that will not bind answers exactly the one constant, but the import body is read by hand and answers its own words (`src/Api/Import/ImportFeature.cs`), and malformed JSON to a PATCH body answers "must be a JSON object". Name the exceptions or use the constant there.
-- `RequestLog`'s Development catch gives the bind words to any 400 `BadHttpRequestException`, including one that is not a bind failure (a client that drops mid-body). Harmless; the comment over it is not strictly true.
-- AGENTS.md says a bind refusal never carries the value sent; a PATCH refusal's path can carry the caller's own casing of a field name.
 - `whyText` in `src/web/src/budget/text.ts` works the weekly and fortnightly month figures out in the client, a second copy of the server's rounding rule; the server could supply the sentence's figures.
 - A need by a date's amount (`ScheduledItemService`) has no upper bound before it is saved, unlike a need's (`ImportPlanner.MaxCents`).
 - A row stored with an undefined kind or mode before enums had to be words (a `Needs` row whose `Kind` is not `Weekly`, `Fortnightly` or `Monthly`, or whose `Mode` is not `TopUp` or `SetAside`) still breaks every budget read of its budget (`BudgetSnapshot.BuildNeeds` throws). Find one with `SELECT "Id", "BudgetId", "Kind", "Mode" FROM "Needs" WHERE "Kind" NOT IN ('Weekly','Fortnightly','Monthly') OR "Mode" NOT IN ('TopUp','SetAside')`; the same holds for a scheduled item's `Mode` and `Pattern`, which the engine also reads.
 - A person cannot change only the letter case of a twin category's name while the other twin exists (it is refused as a clash); rename the other first. Decide if that matters. **owner**
 
 ## Left after the one-name rule (2 December 2026)
-- A card or loan may be named like an ordinary category, which makes its payment category a twin; SPEC 4.9 says the exemption is because no person types the name, which is untrue for an account's name. Decide whether an account name is refused when a category has it. **owner**
+- A card or loan may be named like an ordinary category, which makes its payment category a twin (the one-name rule never checks an account's name). Decide whether an account name is refused when a category has it. **owner**
 - A moved category keeps its `sortOrder` number, so it may not land where expected in its new place; the tree breaks ties by name. Put it last in its new place.
-- A category add or rename now runs in a serialisable transaction, so on Postgres it can answer the clash 409 against a concurrent allocation write. Names differing only by runs of inner spaces are not twins.
 - Name what is there (built 3 December 2026, SPEC 4.9) is not an undo step, like every category change; it is put back by hand (SPEC 4.9 says how). The ask's words say "transactions, allocations or a need" rather than the proposed "transactions", because a need alone also triggers it: confirm the words. A hidden category with history is refused rather than asked about. **owner**
 - Bulk `clear` decides with `CanClearAsync` (`TransactionRules.StoredRowHasCategory`), not `TransactionShape.Check`, unlike bulk `setCategory` since 2 December 2026; it skips rather than refuses. Bring it under the one shape function, or record why it stays apart.
 
 ## Left after the budget windows (2 December 2026)
 - The web fixtures do not have the mock-up's hidden Gym category (`mockups/assets/common.js`), so the "It is hidden." refusal shows in fixtures mode only after hiding a category first.
 - A payee rename the server refused is sent again when the name box is left (the mock-up does the same); a refused category rename in the window does too. Harmless, but a second identical request.
-- The budget page's Hide reports a refusal (an open account's payment category) as a toast, as the mock-up does, not under the row.
 - `src/web/src/ui/ContextMenu.tsx` imports `useCloseOnScroll` from `pages/account/floating.ts`; the floating helpers could move to `ui/`.
 - A category moved with Move to lands last in its new place in the web fixtures, but the server keeps its `sortOrder` (ties broken by name); the two differ until the server puts a moved category last.
 
@@ -136,30 +117,21 @@ Open items found during the build that were not fixed in the slice that found th
 - **One uncategorised cash-to-loan transfer counts as two to categorise**, because both legs are rows, though one choice clears both. **Owner**: count it once?
 - **`RegisterRows.LoadAsync` tracks every category** on the non-search path (it lost `AsNoTracking`). Select id and name only.
 - **`FullCategoryName` throws if called on rows loaded without `forSearch`.** Not reachable today; make it impossible by type, not by a flag.
-- **Every request reads the whole budget.** Fine at household size. If it grows: narrow by date in SQL when no attention or none filter is set (with the comparison test `AGENTS.md` asks for).
-- **Starting balances do not match `category=income`**, though the register shows them as Unallocated. Left as built.
 ## Left after fund a period (2 December 2026)
 - Fund to Plan leaves a weekly need a cent short every third month (108.33 x 3 = 324.99 against 325.00), which shows as 0.01 overspent, and 8.34 short in a five-Friday month after only one four-Friday month (December 2027). Rounding the Plan month figure up for funding (108.34) would end the year 0.08 over instead. Decide. **owner**
 - **`PeriodFunding.Run` rebuilds the history for the Plan path**, which no longer reads it for weekly, fortnightly and monthly needs. Wasted work only.
-- **The year example in `docs/SPEC.md` 2.3** should say its figure is Available at each month's end.
 
 ## Left after the monthly buffer (server side)
 
-- **A bonus allocated to the buffer in a long month is offered for release again.** Accepted for now (owner, 2 December 2026); the release reads allocation less the month's figure and keeps no record of what was released.
 - **"Takes no funding" lives in two places**: the sign guard in `PeriodFunding.Run` and `BufferNeed.Underfunded`. One predicate on `Need` that both read would be the deeper form.
-- **A month whose buffer figure is exactly zero** (no weekly or fortnightly needs) treats a hand allocation below zero as Underfunded, like any need whose Needed is zero.
 - **No database backstop for one buffer per budget.** The serialisable transaction and the rule's `several` answer cover it; a partial unique index would make it unreachable.
 - **The buffer nomination race test** (Postgres-only) passes in CI but has not been proven by removing the guard once there.
-- **A year with 53 of the nominated weekday draws a week more than it puts in** (2027 for Friday). The outlook shows it; nothing tops the buffer up for it.
 
 ## Left after All accounts (screen side)
 
 - **The budget page has the same read-before-write join the registers had.** Allocate in month M, switch to M+1 while the write is in flight: the M+1 read began before the commit, invalidation joins it, and it lands as fresh. `refreshAfterWrite` cannot simply cancel budget keys, because `useAllocate` and `useMove` write the answer into the cache with `setQueryData` before refreshing and a reverting cancel would wipe it. Cancel before the `setQueryData`, or do not revert there.
 - **Bulk recategorise skips transfers**, so a ticked loan repayment is not changed from the bar (the mock-up drew that it would). The bulk bar offers no Unallocated.
 - **The side-panel dot on All accounts has no number**, because the client adds up no counts; the server could send one.
-- **At 5,000 rows every write re-reads and re-renders 5,000 unvirtualised rows.** Fine at household size; virtualise if it is ever felt.
-- **A write's wait is per budget, not per key**, so writes coming quickly can wait on each other's refreshes.
-- **Two of the four load-sensitive web tests now wait on the right thing** (3 December 2026, round 1): "push Fund it" waits for Fund it's own toast before undoing, and "give a waiting row a category" waits for the option before choosing it. The other two never failed under injected delays: "push a typed allocation as set to" shows no dependency, and "on a row entered by hand" fails only if start-up (`listAccounts` then `getRegister`) takes over 3 s. Left as they are; if either fails in CI, look at start-up time before any timeout.
 
 ## Left after the budget table became month only (owner, 3 December 2026)
 
@@ -168,13 +140,7 @@ Open items found during the build that were not fixed in the slice that found th
 
 ## Left after select everything matching (3 December 2026)
 
-- **The undo step's largest size is now 5,000 rows** (was 2,000) so a filter's largest change is one step: measured on sqlite, 5.3 MB of step JSON and 0.8 s to undo 5,000 plain rows. Postgres not measured. `src/Api/Undo/UndoJournal.cs`.
-- **The Select all N offer shows above 5,000 matches too**; the server then refuses with words (`bulk_too_many`). The client does not pre-empt it.
-- **Loading more rows (a scroll) while everything matching is selected drops the selection**, as the brief asked for "loading"; with a short window the list grows on its own until it fills, which could clear a selection just made. Not seen at normal heights.
-- **The bulk payee memory still runs a lookup per row** (above), now on up to 5,000 rows per filter change.
 - **The count is the filter form's only fingerprint of the list shown**: a row leaving and another joining between the read on screen and the press keeps the count and passes. A hash of the matched ids and revisions, sent back with the request, would be stronger. `src/Api/Transactions/TransactionWriter.cs`, `src/web`.
-- **A split matched through one of its lines is skipped whole**: filtering on a category and changing everything leaves the split's line in the old category (counted in `skippedSplits`).
-- **`category=income` then Change category recategorises every income row** matched (pay included), which is what was asked but easy to do by mistake.
 - **The confirm does not say how many matched rows are reconciled**: the page knows that only for the rows loaded, and the client counts nothing. The server could send it with the list.
 
 ## Left after the need aggregate (server side)
@@ -182,7 +148,6 @@ Open items found during the build that were not fixed in the slice that found th
 - **The need write carries no revision.** An unedited Save from a window opened before another tab changed the schedule is safe (`keep`), but an edited one writes over the other tab's change. `scheduledItemId` only catches a replaced item. A stamp of the stored schedule echoed by the write would close it (no ids in the hash).
 - **"Does not repeat"** (a one-off need by a date) is not built: its saving period is undefined in the engine (with today's rules it asks nothing until the due month, then everything). Its own engine package, with worked examples through `Scenario.Run`; then the window's Repeats gains the choice.
 - **A deliberate `none` on a loan's payment category is undone by the next account save that sends `loan`.** Documented; check the web client does not send `loan` on a plain rename.
-- **A past clamped date echoes**: stored on the 31st, the owner picks 28 February just gone meaning "move it to the 28th": it is an occurrence no later than the read's date, so nothing changes. The answer says so; rare.
 - **Rebuilding on `baseDue` when today is between the base date and the moved date** starts the schedule on a date already past, so the next date is next month's.
 
 ## Left after the need window (screen side)
@@ -195,7 +160,6 @@ Open items found during the build that were not fixed in the slice that found th
 ## Held for the month (review of 3 December 2026, advisories)
 
 - **A need by a date asks for the whole shortfall in one month once its cycle was over-covered**, but spreads it over the months left otherwise. As briefed; a discontinuity the owner may notice.
-- **The fixture's allocation target is simplified** (`targetOf` in `src/web/src/api/fixtures/index.ts`): a need by a date uses its amount, not amount times dates in the month; a set-aside need by a date never gets a surplus; seeded top up leaves with a large carry keep a canned Needed the server would show as 0. No seeded figure differs at seed state.
 - **`BillNeed.AllocationTarget` builds the cycle twice per call** (cost only).
 - **The Plan box can show its tick with nothing ever allocated** (`FundingPair.tsx`, `met = adds <= 0`): a category holding more than the month figure plus Plan now has a Plan add of 0. The Now box already did this with a surplus. Against the rule that a tick is shown only when the figures prove the act happened; owner may notice.
 
@@ -241,5 +205,4 @@ Open items found during the build that were not fixed in the slice that found th
 
 - **An Undo pressed straight after Fund it, before its refresh lands, can be followed by Fund it's 'Allocated…' toast**, because that toast comes after `await invalidate`. Cosmetic; the toast should not outlive an undo of its own write.
 - **The fixture guard misses helper modules that import each other** and are reachable only from fixtures (the importer closure finds the least fixed point). A reachability check from the entries would close it; `MARKERS` is the backstop.
-- **The guard measures `renderedLength` before minification**: the 332 bytes it found in `seed.ts` were not shown to survive into `dist`. The fix stands either way.
 - **The need window's arming-timer test** leaves the toast and close after the confirming press to resolve after the test body; a `waitFor` on the window closing would avoid stray act warnings.
