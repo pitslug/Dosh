@@ -98,6 +98,12 @@ describe('the fixture need read and write', () => {
     expect((await h.getNeed('rego')).kind).toBe('byDate');
   });
 
+  it('takes a choice word in any letter case, as the server binds it (EnumWordsConverter ignores case)', async () => {
+    const h = fresh().forBudget(FIXTURE_BUDGET_ID);
+    await h.setNeed('rego', { kind: 'Monthly', amountCents: 100, mode: 'TOPUP' } as unknown as NeedWrite);
+    expect((await h.getNeed('rego')).kind).toBe('monthly');
+  });
+
   it('reads a moved date with its base date, and the loan’s terms and which of them still hold', async () => {
     const api = fresh(), h = api.forBudget(FIXTURE_BUDGET_ID);
     const internet = await h.getNeed('internet');

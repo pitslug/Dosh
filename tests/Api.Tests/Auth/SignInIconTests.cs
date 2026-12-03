@@ -129,7 +129,7 @@ public class SignInIconTests
     }
 
     [Fact]
-    public async Task A_body_with_no_length_that_never_ends_is_refused_after_one_byte_past_the_limit()
+    public async Task A_body_with_no_length_that_never_ends_is_refused_without_reading_it_to_the_end()
     {
         // The memory bound: a server that read the whole body before judging it would never answer this one, so the
         // answer itself shows the read stopped. The test's own wait only keeps a failure from hanging the run.
@@ -140,6 +140,8 @@ public class SignInIconTests
         var response = await admin.PutAsync(IconPath, new StreamContent(new EndlessStream(ImageKindsTests.Png)), wait.Token);
 
         Assert.Equal(HttpStatusCode.RequestEntityTooLarge, response.StatusCode);
+        // The endpoint's own words, not a framework limit's: the endpoint itself stopped reading.
+        Assert.Contains(SignInIconEndpoints.TooLargeDetail, await response.Content.ReadAsStringAsync());
     }
 
     [Fact]

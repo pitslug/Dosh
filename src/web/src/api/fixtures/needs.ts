@@ -40,11 +40,15 @@ const UNREADABLE = 'The request could not be read: something is missing, has the
 /**
  * As the server binds the body, before the handler runs (so before a 404 or any need_invalid): a word its field does not
  * take, a date that is not a real yyyy-MM-dd, or a number that is not whole is the general refusal. Null leaves a field out.
+ * A choice word is matched with case ignored and read as its own spelling, as EnumWordsConverter does. Unlike the server,
+ * a whole number beyond the field's .NET integer type is not refused here; the client never sends one.
+ * Returns the body with its choice words in their own spelling.
  */
-function refuseUnreadable(input: NeedRequest): void {
-  if (input === null) return;
+function refuseUnreadable(input: NeedRequest): NeedRequest {
+  if (input === null) return input;
   const left = (v: unknown) => v === undefined || v === null;
-  const word = (v: unknown, words: readonly string[]) => left(v) || (typeof v === 'string' && words.includes(v));
+  const spelt = (v: unknown, words: readonly string[]) => typeof v === 'string' ? words.find((w) => w.toLowerCase() === v.toLowerCase()) : undefined;
+  const word = (v: unknown, words: readonly string[]) => left(v) || spelt(v, words) !== undefined;
   const whole = (v: unknown) => left(v) || Number.isInteger(v);
   const date = (v: unknown) => left(v) || (typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v) && toIso(parseIso(v)) === v);
   const b = input as unknown as Record<string, unknown>;
@@ -52,6 +56,10 @@ function refuseUnreadable(input: NeedRequest): void {
   const binds = word(b.kind, KINDS) && word(b.mode, ['topUp', 'setAside']) && word(b.priority, ['critical', 'important', 'flexible']) && whole(b.amountCents)
     && (!d || (word(d.repeat, ['months', 'keep']) && date(d.nextDue) && whole(d.everyMonths) && whole(d.dayOfMonth)));
   if (!binds) throw new ApiError(400, UNREADABLE);
+  const as = (v: unknown, words: readonly string[]) => (left(v) ? v : spelt(v, words));
+  const out: Record<string, unknown> = { ...b, kind: as(b.kind, KINDS), mode: as(b.mode, ['topUp', 'setAside']), priority: as(b.priority, ['critical', 'important', 'flexible']) };
+  if (d) out.byDate = { ...d, repeat: as(d.repeat, ['months', 'keep']) };
+  return out as unknown as NeedRequest;
 }
 const stale = (detail: string) => new ApiError(409, detail + ' Read the need again before saving.', null, STALE);
 const monthLength = (y: number, m0: number) => new Date(y, m0 + 1, 0).getDate();
@@ -199,8 +207,8 @@ export function needEndpoints(store: NeedStore) {
   };
 
   /** As CategoryNeedService.ApplyAsync: the body read and bounded (400s), then the category's rules (409s), then the need by a date. */
-  const plan = (id: string, input: NeedRequest): Plan => {
-    refuseUnreadable(input);
+  const plan = (id: string, sent: NeedRequest): Plan => {
+    const input = refuseUnreadable(sent);
     const c = found(id);
     const none = (priority?: Priority): Plan => ({ kind: 'none', amountCents: 0, mode: 'topUp', priority, bill: null, rebuilt: false, dropsWeekendRule: false, dropsDaysAfter: false });
     if (input === null) return none();

@@ -1824,7 +1824,9 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
       updateTransaction: (id, body) => requireSignIn(() => {
         const { result, undoStepId } = recordRegister((): Transaction => {
         const t = findTx(id);
-        // As TransactionWriter.UpdateAsync: unlock is read first, on its own, before any other field is looked at.
+        // As TransactionWriter.UpdateAsync: unlock is read first, on its own, before any other field is looked at. A key
+        // left undefined is not sent (JSON drops it), so it is dropped here too before anything reads the body.
+        if ('unlock' in body && (body as { unlock?: unknown }).unlock === undefined) delete (body as { unlock?: unknown }).unlock;
         if ('unlock' in body) {
           if ((body as { unlock?: unknown }).unlock !== true) throw new ApiError(400, 'unlock can only be true.');
           // The fields a request sends: a key left undefined is not sent (JSON drops it).

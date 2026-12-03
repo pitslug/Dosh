@@ -11,7 +11,7 @@ Open items found during the build that were not fixed in the slice that found th
 - A password sign-in whose stored hash needs a re-hash also writes `PasswordHash`, so if an admin resets that password between the sign-in's read and its save, the old password's re-hash overwrites the reset (the session itself still dies on the stamp). Predates the sign-in hardening. Write the re-hash only if the hash read is still the stored one. `src/Api/Auth/AuthEndpoints.cs`.
 - Shared API helpers (`ApiProblem`, `ApiErrorFilter`, `PatchBody`, `CentsText`) live in `src/Api/Accounts`; move them to `src/Api/Infrastructure`.
 - Payment category groups are found by name; renaming "Credit card payments" makes the next card create a duplicate group. Mark them with a system kind. `src/Api/Categories/CategoryRules.cs:72`.
-- Fund underfunded checks only the viewed month and today's month, so funding a past month can still push a month strictly between them below zero (`BudgetService.FundUnderfundedInTransactionAsync`).
+- Fund underfunded checks only the viewed month and today's month, so funding a past month can still push a month strictly between them below zero (`BudgetService.FundUnderfundedInTransactionAsync`). Pinned as it is today by `FundUnderfundedEdgeTests.Funding_a_past_month_is_held_to_...`; the fix rewrites that test. **owner**
 - No test races two fund underfunded runs against each other; it is now the only money rule that rests on the serialisable transaction (a Postgres test).
 - The import writes allocations in its own transaction at default isolation, so it is the one allocation writer that can race fund underfunded.
 - On a loan closed here that was imported before plain loan rows stopped needing a category, each old Uncleared-and-waiting row is listed as "skipped: the account is closed here" on every import re-run until it is ticked (`ImportPlanner.LandPlain`). True, nothing is written, but it repeats.
@@ -23,7 +23,7 @@ Open items found during the build that were not fixed in the slice that found th
 - Existing loans get their repayment bill only when the loan is next saved (open the account, Save). Add a one-off backfill at start-up if anyone else has loans from before this change. `src/Api/Scheduled/LoanRepaymentBill.cs`.
 - A loan deleted of its bill on purpose, with no other need, gets the bill back the next time the loan is saved. Decide whether "no need at all" should stick. **owner**
 - Reopening a closed loan switches its repayment bill on even if the owner had switched it off before closing. `src/Api/Accounts/AccountService.cs`.
-- The web fixtures do not create a loan's repayment bill, so `npm run dev:fixtures` differs from the server there. `src/web/src/api/fixtures/index.ts`.
+- The web fixtures create a new loan's repayment need, but do not keep it in step when loan terms are edited, or on close and reopen, as `LoanRepaymentBill.SyncAsync` does. `src/web/src/api/fixtures/index.ts`.
 - A loan's `nextDue` is stored once and also sent back by the account window on every save, so the server has to work out whether it was really changed. Send it only when the owner edits it, or keep it only on the bill. `src/Api/Accounts/AccountService.cs`, `src/web/src/shell/AccountDialog.tsx`.
 - The need window's loan warning does not work out whether a different schedule's yearly total still covers the repayments; it asks for a check. `src/web/src/budget/logic.ts`.
 - A loan's schedule is held twice (`LoanTerms.NextDue` and its repayment need). Let the need be the only holder. `src/Api/Scheduled`, `src/Api/Accounts/LoanTerms.cs`.
@@ -33,7 +33,6 @@ Open items found during the build that were not fixed in the slice that found th
 - The funding averages count months from the earliest transaction of any kind, so a tracking-account row older than the budget's own data adds empty months and lowers them. `src/Api/Budget/BudgetComputation.cs`.
 - "Last signed in" is the start of a session that can last up to 90 days, so an active person can look long gone. A "last seen" was left out of the sign-in hardening (`docs/SPEC.md` 4.1d) because it writes on the read path; if wanted, write it at most once an hour. `src/Api/Auth`.
 - An invite inserted in the instant its creator is being demoted is missed by the demotion's clean-up. Accepting refuses it while the creator is not an admin, but it works again if they are re-promoted within its 7 days. Record an invite epoch on `User` that a demotion bumps and the invite must match. `src/Api/Auth/InviteService.cs`, `src/Api/Auth/UserEndpoints.cs`.
-- No test proves the icon upload's memory bound when the body has no length; the read loop does bound it. `tests/Api.Tests/Auth/SignInIconTests.cs`.
 - The import answers any database failure during apply as 409 `try-again`, including ones a retry cannot fix (a value too long, say). Narrow it to clashes. `src/Api/Import/ImportFeature.cs`.
 - A loan or card imported before payment categories could be chosen (or with none chosen) keeps its history in an ordinary category beside its empty payment category, and the importer cannot be asked again for an account already here. Moving the rows and allocations across is by hand. `src/Api/Import/ImportPlanner.cs`.
 - A YNAB category id that transactions use but the export does not list ("Removed category 1") is not offered as a payment category. `src/Api/Import/ImportPlanner.cs`.
@@ -113,7 +112,7 @@ Open items found during the build that were not fixed in the slice that found th
 
 ## Left after All accounts (server side)
 
-- **A transfer found through its open leg counts with that leg's sign.** When a transfer's cash account is closed, a category filter finds it by its other leg, and the totals add that leg's own amount: a $300 loan repayment under its category then reads as $300 in, not out. One rule for which leg stands for a transfer and what signed amount its effect adds would fix both; at least say so in `docs/SPEC.md` 4.4 and pin it with a totals assertion.
+- **A transfer found through its open leg counts with that leg's sign.** When a transfer's cash account is closed, a category filter finds it by its other leg, and the totals add that leg's own amount: a $300 loan repayment under its category then reads as $300 in, not out. One rule for which leg stands for a transfer and what signed amount its effect adds would fix both; SPEC 4.4 says so, and `AllAccountsTests.A_transfer_whose_cash_leg_is_on_a_closed_account_is_found_by_its_open_leg` and `AllAccountsTransferFilterTests` pin it; the fix rewrites them.
 - **One uncategorised cash-to-loan transfer counts as two to categorise**, because both legs are rows, though one choice clears both. **Owner**: count it once?
 - **`RegisterRows.LoadAsync` tracks every category** on the non-search path (it lost `AsNoTracking`). Select id and name only.
 - **`FullCategoryName` throws if called on rows loaded without `forSearch`.** Not reachable today; make it impossible by type, not by a flag.
@@ -147,7 +146,6 @@ Open items found during the build that were not fixed in the slice that found th
 
 - **The need write carries no revision.** An unedited Save from a window opened before another tab changed the schedule is safe (`keep`), but an edited one writes over the other tab's change. `scheduledItemId` only catches a replaced item. A stamp of the stored schedule echoed by the write would close it (no ids in the hash).
 - **"Does not repeat"** (a one-off need by a date) is not built: its saving period is undefined in the engine (with today's rules it asks nothing until the due month, then everything). Its own engine package, with worked examples through `Scenario.Run`; then the window's Repeats gains the choice.
-- **A deliberate `none` on a loan's payment category is undone by the next account save that sends `loan`.** Documented; check the web client does not send `loan` on a plain rename.
 - **Rebuilding on `baseDue` when today is between the base date and the moved date** starts the schedule on a date already past, so the next date is next month's.
 
 ## Left after the need window (screen side)
@@ -155,7 +153,6 @@ Open items found during the build that were not fixed in the slice that found th
 - **The window composes what it says back from three sources** (the form, the read, the preview) and keeps them in step with keys. Deeper form: the preview answers with everything the sentence says for the body sent, so the client composes nothing.
 - **The loan warning is confirmed by pressing Save again**, policed with `detail` and a timer. Deeper form: its own confirm state with its own control, so no press aimed at Save can land on the confirm. A quick deliberate second press within the double-click interval is ignored with no feedback.
 - **A preview refusal about the amount can sit beside a corrected amount** for one round trip, because ready answers are matched without the amount. Key refused answers on the whole body.
-- **The fixture answers `need_invalid` where the server gives the general bind refusal** for a malformed date or a non-integer months. The window cannot send these.
 
 ## Held for the month (review of 3 December 2026, advisories)
 
@@ -175,7 +172,7 @@ Open items found during the build that were not fixed in the slice that found th
 
 ## Changes this month (review of 3 December 2026, advisories)
 
-- **The 200-row cap gives a false opening line**: with more than 200 changes to one category in one month, the oldest shown row's before figure reads as 'before this list began'. Fix: read cap + 1 and, when the extra row exists, show no opening (or 'older changes not shown'); the fixture's `slice(0, 200)` mirrors it. No test covers the cap.
+- **The 200-row cap gives a false opening line**: with more than 200 changes to one category in one month, the oldest shown row's before figure reads as 'before this list began'. Fix: read cap + 1 and, when the extra row exists, show no opening (or 'older changes not shown'); the fixture's `slice(0, 200)` mirrors it. Pinned as it is today by `AllocationChangeTests.The_read_shows_the_newest_200_rows_and_reads_the_201st_rows_start_as_an_opening_line`; the fix rewrites it.
 - **Order rests on the wall clock** (`AtTicks`): a clock stepped backwards between two writes shows false gap lines for a fully recorded history. Deeper fix: order by a database sequence.
 - **The read's one snapshot is untested** (`RepeatableRead` in `AllocationMoves.ReadAsync`); sqlite cannot show it. A Postgres test that interleaves a write between the two reads would pin it.
 
@@ -195,14 +192,12 @@ Open items found during the build that were not fixed in the slice that found th
 
 ## Fixtures (review of 3 December 2026, round 1, advisories)
 
-- **A fixture PATCH judges only the edited leg's state**; the server judges the stricter of the two legs (`TransactionShape.cs`). A cash leg uncleared with a cleared loan leg, PATCH `{ categoryId: null }`: the server refuses, the fixture accepts.
-- **The fixture checks `approveIfReady` before `unlock`** and lacks the server's 'Send unlock on its own' refusal, so `{ unlock, approveIfReady, cleared }` answers different words.
-- **Deleting a need by a date in the fixtures leaves its Needed** (`deleteScheduledItem` keeps `monthNeed`), so the leaf shows Needed above allocated while reading covered; the server reads 0.
-- **The fixture's create skips the server's category checks** (income with a category, unknown category, a category with line items, a payment category on a card).
-- **A test of Delete unused's names** catches the names not being loaded, not `RemoveRange` dropped: EF marks tracked rows on a cascade key Deleted as soon as the parent is removed, so the behaviour is the same either way. Its 'in its one save' is not checked as such.
 
 ## Web tests and fixture guard (review of 3 December 2026, round 1, advisories)
 
 - **An Undo pressed straight after Fund it, before its refresh lands, can be followed by Fund it's 'Allocated…' toast**, because that toast comes after `await invalidate`. Cosmetic; the toast should not outlive an undo of its own write.
 - **The fixture guard misses helper modules that import each other** and are reachable only from fixtures (the importer closure finds the least fixed point). A reachability check from the entries would close it; `MARKERS` is the backstop.
-- **The need window's arming-timer test** leaves the toast and close after the confirming press to resolve after the test body; a `waitFor` on the window closing would avoid stray act warnings.
+
+## Round two (review of 3 December 2026, advisories)
+
+- **A fixture edit judges the stored state, not the state the edit asks for**: the server judges `Stricter(draft.State, otherLeg)`, so `{ cleared: true, categoryId: null }` on an uncleared plain row is 409 "Choose a category before clearing this transaction." on the server and accepted by the fixture.
