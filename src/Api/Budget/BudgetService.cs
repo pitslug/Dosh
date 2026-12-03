@@ -126,7 +126,7 @@ public sealed class BudgetService(AppDbContext db, BudgetSnapshotLoader loader, 
     }
 
     /// <summary>Fund underfunded, read and saved in one serialisable database transaction, with its undo step; prunes after.</summary>
-    public async Task<(long Total, List<FundedCategory> Funded, List<FundedCategory> LeftShort)> FundUnderfundedAsync(YearMonth month, FundUnderfundedInput? input)
+    public async Task<(long Total, List<FundedCategory> Funded, List<FundedCategory> LeftShort, long? SourceUnderfunded)> FundUnderfundedAsync(YearMonth month, FundUnderfundedInput? input)
     {
         if (input is { FromCategoryId: not null, BelowZero: true })
             throw ApiProblem.BadInput("Choose a category to fund from or below zero, not both.");
@@ -198,7 +198,8 @@ public sealed class BudgetService(AppDbContext db, BudgetSnapshotLoader loader, 
     /// that category's spare money (SPEC 2.2, "Spare"), checked as a move's side before anything is read; it is never a
     /// target, and its allocation goes down by the total in the same save, so Unallocated does not move.
     /// </summary>
-    private async Task<(long Total, List<FundedCategory> Funded, List<FundedCategory> LeftShort)> FundUnderfundedInTransactionAsync(YearMonth month, FundUnderfundedInput? input)
+    /// <returns>Also, with a source, the source's own Underfunded as read here (zero when not short); null without one.</returns>
+    private async Task<(long Total, List<FundedCategory> Funded, List<FundedCategory> LeftShort, long? SourceUnderfunded)> FundUnderfundedInTransactionAsync(YearMonth month, FundUnderfundedInput? input)
     {
         var source = input?.FromCategoryId;
         if (source is Guid checkedSource) await LeafForAllocationAsync(checkedSource);
@@ -235,7 +236,8 @@ public sealed class BudgetService(AppDbContext db, BudgetSnapshotLoader loader, 
             await journal.RecordAsync(UndoKind.Allocation);
             await db.SaveChangesAsync();
         }
-        return (plan.TotalCents, funded, plan.LeftShort.ToList());
+        long? sourceShort = source is Guid s ? Math.Max(0, underfunded.GetValueOrDefault(s)) : null;
+        return (plan.TotalCents, funded, plan.LeftShort.ToList(), sourceShort);
     }
 
     /// <summary>Sets one allocation; zero removes the row, so an empty month never counts as a month with data.</summary>

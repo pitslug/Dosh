@@ -58,8 +58,8 @@ public sealed class BudgetFeature : IFeature
         {
             var m = BudgetQuery.Month(month);
             var (s, md) = (BudgetQuery.Scale(scale), BudgetQuery.Mode(mode));
-            var (total, funded, leftShort) = await budget.FundUnderfundedAsync(m, input);
-            return new FundUnderfundedResult(total, funded, leftShort, await budget.MonthAsync(m, s, md), journal.LastStepId);
+            var (total, funded, leftShort, sourceShort) = await budget.FundUnderfundedAsync(m, input);
+            return new FundUnderfundedResult(total, funded, leftShort, await budget.MonthAsync(m, s, md), journal.LastStepId, sourceShort);
         });
 
         group.MapPost("/budget/{month}/fund-period", async (string month, string? mode, FundPeriodInput input, BudgetService budget, UndoJournal journal) =>
