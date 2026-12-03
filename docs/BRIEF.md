@@ -248,10 +248,12 @@ The owner's pay is the same each time but has to last four or five weeks; his wi
 
 Every need and pay is stored at its own cadence. The budget page has a scale toggle: **week, fortnight, month, year**. Changing it recalculates every column. It is a display layer over the same data.
 
+Changed by the owner on 3 December 2026: the budget table is the month only and the page has no scale toggle. Three definitions of a Week column in three days showed the table should not re-derive monthly figures per period (`AGENTS.md`, `docs/SPEC.md` 2.3). The Runway keeps its own weekly reading; a way to fund by pay period is an open idea (`TODO.md`).
+
 Two modes, and every figure is labelled as one or the other:
 
 - **Plan mode (averaged).** Annualise each item, then divide by 52, 26, 12 or 1. Answers "what does our life cost per week, and what is left over?" This is what the owner's old spreadsheet did.
-- **Now mode (actual).** The real current period: what is due, what is available, and available divided by time left (for example, groceries per week until next pay). At the week and fortnight scales the figure is what is still to allocate this month, spread over the weeks left (owner, 1 December 2026: allocate Netflix's 28.00 in the first week and the later weeks show 0.00).
+- **Now mode (actual).** The real current period: what is due, what is available, and available divided by time left (for example, groceries per week until next pay). At the week and fortnight scales the figure is what is still to allocate this month, spread over the weeks left (owner, 1 December 2026: allocate Netflix's 28.00 in the first week and the later weeks show 0.00). (Replaced on 2 December 2026 by what funding the period would add, `docs/SPEC.md` 2.3, and no longer on screen since the table became month only.)
 
 The two numbers must never be confused. An averaged weekly cost assumes 4.33 weeks in a month, which is exactly the error described in 6.5.
 
