@@ -167,6 +167,8 @@ public class EntryEffectTests
         Assert.Equal(D(800), month.Unallocated);
     }
 
+    // Pins a known gap, not a rule: the engine does not check that transfer legs arrive in pairs (TODO.md, the entry on
+    // equal and opposite pairs). Whoever adds that check rewrites this test to expect the refusal; it is not deleted.
     [Fact]
     public void A_cash_to_card_transfer_arriving_as_the_cash_leg_alone_has_no_effect_so_the_cash_leaves_the_budget_unnoticed()
     {

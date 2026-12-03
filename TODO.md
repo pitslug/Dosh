@@ -4,10 +4,9 @@ Open items found during the build that were not fixed in the slice that found th
 
 - Funded ahead, week 0 starts on Monday and includes days already gone for weekly and monthly needs, so it understates slightly (the safe direction); needs by a date count from today (`docs/SPEC.md` 4.15). `src/Engine/Needs/FundedAhead.cs:50`.
 - A ledger entry with a default date (0001-01-01) is accepted and stretches the month range to tens of thousands of months; reject it. `src/Engine/BudgetMaths/BudgetModel.cs:96`.
-- The engine trusts that transfer legs arrive in equal and opposite pairs; a single leg silently removes cash from the budget. Check the pairing in the engine or guarantee it in the API with a test. `src/Engine/BudgetMaths/EntryEffects.cs:72`.
+- The engine trusts that transfer legs arrive in equal and opposite pairs; a single leg silently removes cash from the budget. Check the pairing in the engine or guarantee it in the API with a test. `src/Engine/BudgetMaths/EntryEffects.cs:72`. An engine test now pins today's behaviour (`A_cash_to_card_transfer_arriving_as_the_cash_leg_alone...`); the fix rewrites it.
 - **owner** A later month "has data" even if its only entries have no budget effect (loan interest), which can change an earlier month's Unallocated after the fact. Follows the spec wording. `src/Engine/BudgetMaths/BudgetCalculator.cs:59`.
 - **owner** One card spending while another refunds in the same category can show the first card's payment category higher than the cash set aside for it; totals still conserve. `docs/SPEC.md` 2.4 step 4.
-- Missing engine tests: cash-to-Tracking transfer with a category, Tracking sale flagged income, categorised card starting balance, single-leg cash-to-card transfer. `tests/Engine.Tests/BudgetMaths`.
 - A sign-in settings save can still commit between the single-sign-on callback's read of the settings version and the callback's own save, so that one round trip completes under the old settings. The database check of `docs/SPEC.md` 4.1d only narrows the window; the deeper fix is to make the callback's own save conditional on the version row. `src/Api/Auth/OidcSetup.cs`.
 - Two own-password changes made at once from two sessions of the same person sign both sessions out: each re-issues with its own stamp and the later stamp wins. Fail-safe (the person signs in again), but surprising. `src/Api/Auth/AuthEndpoints.cs`.
 - A password sign-in whose stored hash needs a re-hash also writes `PasswordHash`, so if an admin resets that password between the sign-in's read and its save, the old password's re-hash overwrites the reset (the session itself still dies on the stamp). Predates the sign-in hardening. Write the re-hash only if the hash read is still the stored one. `src/Api/Auth/AuthEndpoints.cs`.
@@ -148,9 +147,7 @@ Open items found during the build that were not fixed in the slice that found th
 - **Every request reads the whole budget.** Fine at household size. If it grows: narrow by date in SQL when no attention or none filter is set (with the comparison test `AGENTS.md` asks for).
 - **Starting balances do not match `category=income`**, though the register shows them as Unallocated. Left as built.
 ## Left after fund a period (2 December 2026)
-- `ScaleMaths.StillToAssignInPeriod` (`src/Engine/Needs/Scale.cs`) is read by nothing but engine tests; remove it and them.
 - Fund to Plan leaves a weekly need a cent short every third month (108.33 x 3 = 324.99 against 325.00), which shows as 0.01 overspent, and 8.34 short in a five-Friday month after only one four-Friday month (December 2027). Rounding the Plan month figure up for funding (108.34) would end the year 0.08 over instead. Decide. **owner**
-- **No test presses Fund to Plan week by week through a month** and checks it ends on the Plan figure (108.33; in a five-Friday month 21.67 x 3 + 21.66 x 2). True by construction today; a change to per-week shares would drift by cents unnoticed.
 - **`PeriodFunding.Run` rebuilds the history for the Plan path**, which no longer reads it for weekly, fortnightly and monthly needs. Wasted work only.
 - **The year example in `docs/SPEC.md` 2.3** should say its figure is Available at each month's end.
 
@@ -212,9 +209,7 @@ Open items found during the build that were not fixed in the slice that found th
 - **A need by a date asks for the whole shortfall in one month once its cycle was over-covered**, but spreads it over the months left otherwise. As briefed; a discontinuity the owner may notice.
 - **The fixture's allocation target is simplified** (`targetOf` in `src/web/src/api/fixtures/index.ts`): a need by a date uses its amount, not amount times dates in the month; a set-aside need by a date never gets a surplus; seeded top up leaves with a large carry keep a canned Needed the server would show as 0. No seeded figure differs at seed state.
 - **`BillNeed.AllocationTarget` builds the cycle twice per call** (cost only).
-- **No test funds a period across a month end with a need by a date in a no-cycle month.** By hand it is right (28.00 by the 15th from 15 January, today 28 December, 100.00 carried in, -130.00 allocated: the fortnight adds 30.00 to December, then 11.20 to January), but a change that read January's history before December's add would pass every `BillNeed` test.
 - **The Plan box can show its tick with nothing ever allocated** (`FundingPair.tsx`, `met = adds <= 0`): a category holding more than the month figure plus Plan now has a Plan add of 0. The Now box already did this with a surplus. Against the rule that a tick is shown only when the figures prove the act happened; owner may notice.
-- **A need of 0.00 with money carried in** now has a surplus, so Fund to Plan puts back only what was taken out beyond the carry (as Fund to Needed does). No test and no SPEC line.
 
 ## Payees: Delete unused (review of 3 December 2026, advisories)
 
@@ -249,7 +244,7 @@ Open items found during the build that were not fixed in the slice that found th
 - **Taking spare from a month can make the source underfunded in a later month** (**owner**): spare is judged against the viewed month's target only; the forward cap protects later Available, not later Underfunded. Worked case: 25.00 a week top up, November 700.00 allocated and unspent, December -600.00; view November, spare 100.00; take it and December reads Underfunded 100.00. Deeper fix: cap spare so no later data month's `Need.Underfunded` rises.
 - **A top up need treats everything carried beyond the month figure as spare** (**owner**): a savings category set up as top up offers its whole built-up balance; set aside never does; a need by a date before its first cycle offers everything carried. Worth one line in the box or the need window.
 - **A stale press can answer 'Nothing was underfunded.'** when the chosen source has itself become the only underfunded category since the read.
-- **Untested**: a later change to the source makes the undo stale; the `MaxMoveCents` refusal on the source; a second press after a partial take. `SpareTests.A_need_without_a_history_is_refused` passes with the null check removed.
+- **Untested**: a later change to the source makes the undo stale; the `MaxMoveCents` refusal on the source; a second press after a partial take.
 - **Cost with a far-future date**: the run now always reaches the last data month, so one transaction dated decades ahead makes every read walk those months for each need.
 - **The fixtures' spare reads December's figures in every month** and only the buffer has later months, so no web test sees a forward cap on another category.
 
