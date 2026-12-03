@@ -102,7 +102,10 @@ public static class CategoryRules
 /// </summary>
 public static class PaymentCategories
 {
+    /// <summary>The name a new card payments group starts with; the group is found by <see cref="PaymentGroupKind"/>.</summary>
     public const string CardGroupName = "Credit card payments";
+
+    /// <summary>The name a new loan repayments group starts with; the group is found by <see cref="PaymentGroupKind"/>.</summary>
     public const string LoanGroupName = "Loan repayments";
 
     public static CategoryKind? KindFor(AccountGroup group) => group switch
@@ -119,13 +122,16 @@ public static class PaymentCategories
     public static async Task CreateForAsync(AppDbContext db, Account account, string? externalId = null)
     {
         var kind = KindFor(account.Group) ?? throw new InvalidOperationException($"{account.Group} accounts have no payment category.");
-        var groupName = kind == CategoryKind.CardPayment ? CardGroupName : LoanGroupName;
-        var group = db.Set<CategoryGroup>().Local.FirstOrDefault(g => g.Name == groupName)
-            ?? await db.Set<CategoryGroup>().FirstOrDefaultAsync(g => g.Name == groupName);
+        // Found by its system kind, never by name: the owner may rename the group (docs/SPEC.md 4.9).
+        var (groupKind, groupName) = kind == CategoryKind.CardPayment
+            ? (PaymentGroupKind.CardPayments, CardGroupName)
+            : (PaymentGroupKind.LoanPayments, LoanGroupName);
+        var group = db.Set<CategoryGroup>().Local.FirstOrDefault(g => g.SystemKind == groupKind)
+            ?? await db.Set<CategoryGroup>().Where(g => g.SystemKind == groupKind).OrderBy(g => g.SortOrder).ThenBy(g => g.Id).FirstOrDefaultAsync();
         if (group is null)
         {
             var nextGroupOrder = await db.Set<CategoryGroup>().MaxAsync(g => (int?)g.SortOrder) ?? -1;
-            group = new CategoryGroup { Name = groupName, SortOrder = nextGroupOrder + 1 };
+            group = new CategoryGroup { Name = groupName, SortOrder = nextGroupOrder + 1, SystemKind = groupKind };
             db.Add(group);
         }
 

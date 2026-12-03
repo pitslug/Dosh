@@ -185,6 +185,82 @@ public class LoanRepaymentBillTests
     }
 
     [Fact]
+    public async Task A_repayment_the_owner_switched_off_before_closing_stays_off_when_the_loan_is_reopened()
+    {
+        using var app = new FixedDateApp("2026-11-30");
+        var (loan, repayment) = await NewLoan(app, openingCents: 0);
+        var id = (await BillOf(app, repayment))!.Value.Id();
+        await app.Api.Ok(app.Api.Patch($"/api/scheduled-items/{id}", new { isActive = false }));
+        await app.Api.Ok(app.Api.Post($"/api/accounts/{loan}/close", null));
+
+        await app.Api.Ok(app.Api.Post($"/api/accounts/{loan}/reopen", null));
+
+        Assert.False((await BillOf(app, repayment))!.Value.GetProperty("isActive").GetBoolean());
+        Assert.Equal(0, (await app.Month("2026-12")).Figures(repayment).Cents("neededCents"));
+    }
+
+    [Fact]
+    public async Task A_repayment_the_owner_switched_off_while_the_loan_was_closed_stays_off_when_it_is_reopened()
+    {
+        using var app = new FixedDateApp("2026-11-30");
+        var (loan, repayment) = await NewLoan(app, openingCents: 0);
+        var id = (await BillOf(app, repayment))!.Value.Id();
+        await app.Api.Ok(app.Api.Post($"/api/accounts/{loan}/close", null));
+        // On while closed, then off again: the owner's last word is off.
+        await app.Api.Ok(app.Api.Patch($"/api/scheduled-items/{id}", new { isActive = true }));
+        await app.Api.Ok(app.Api.Patch($"/api/scheduled-items/{id}", new { isActive = false }));
+
+        await app.Api.Ok(app.Api.Post($"/api/accounts/{loan}/reopen", null));
+
+        Assert.False((await BillOf(app, repayment))!.Value.GetProperty("isActive").GetBoolean());
+    }
+
+    [Fact]
+    public async Task A_repayment_made_while_the_loan_was_closed_comes_on_when_it_is_reopened()
+    {
+        using var app = new FixedDateApp("2026-11-30");
+        var (loan, repayment) = await NewLoan(app, openingCents: 0);
+        await app.Api.Ok(app.Api.Delete($"/api/scheduled-items/{(await BillOf(app, repayment))!.Value.Id()}"));
+        await app.Api.Ok(app.Api.Post($"/api/accounts/{loan}/close", null));
+        // Saving the closed loan's terms makes its repayment again, switched off while it is closed.
+        await app.Api.Ok(app.Api.Patch($"/api/accounts/{loan}", new { loan = Terms(330000) }));
+        Assert.False((await BillOf(app, repayment))!.Value.GetProperty("isActive").GetBoolean());
+
+        await app.Api.Ok(app.Api.Post($"/api/accounts/{loan}/reopen", null));
+
+        Assert.True((await BillOf(app, repayment))!.Value.GetProperty("isActive").GetBoolean());
+    }
+
+    [Fact]
+    public async Task The_upgrade_marks_the_off_repayments_of_closed_loans_only_so_reopening_them_works_as_before()
+    {
+        using var app = new FixedDateApp("2026-11-30");
+        var (closed, closedRepayment) = await NewLoan(app, openingCents: 0);
+        var open = await app.Api.CreateAccount("Ute loan", group: "loan", openingCents: 0, asAt: "2026-11-01", loan: Terms());
+        var openRepayment = (await app.Api.Account(open)).GetProperty("paymentCategoryId").GetGuid();
+        await app.Api.Ok(app.Api.Patch($"/api/scheduled-items/{(await BillOf(app, openRepayment))!.Value.Id()}", new { isActive = false }));
+        await app.Api.Ok(app.Api.Post($"/api/accounts/{closed}/close", null));
+        // As the data stood before this change: nothing recorded why a repayment was off.
+        await app.WithDbAsync(async db =>
+        {
+            foreach (var bill in await db.Set<Budgeting.Api.Scheduled.ScheduledItem>().ToListAsync()) bill.SwitchedOffByClose = false;
+            await db.SaveChangesAsync();
+        });
+
+        await app.WithDbAsync(db => db.Database.ExecuteSqlRawAsync(Budgeting.Api.Data.Migrations.LoanRepaymentOffByClose.MarkSql));
+
+        var marked = new Dictionary<Guid, bool>();
+        await app.WithDbAsync(async db =>
+        {
+            foreach (var bill in await db.Set<Budgeting.Api.Scheduled.ScheduledItem>().AsNoTracking().ToListAsync()) marked[bill.CategoryId!.Value] = bill.SwitchedOffByClose;
+        });
+        Assert.True(marked[closedRepayment]);
+        Assert.False(marked[openRepayment]);
+        await app.Api.Ok(app.Api.Post($"/api/accounts/{closed}/reopen", null));
+        Assert.True((await BillOf(app, closedRepayment))!.Value.GetProperty("isActive").GetBoolean());
+    }
+
+    [Fact]
     public async Task Renaming_a_loan_renames_what_its_bill_is_called_and_changing_its_kind_removes_the_bill()
     {
         using var app = new FixedDateApp("2026-11-30");

@@ -38,6 +38,23 @@ public sealed class ScheduledItem : IBudgetOwned
     public DateOnly StartDate { get; set; }
     public bool IsActive { get; set; } = true;
 
+    /// <summary>
+    /// True only while a loan's repayment is off because its loan was closed (<c>LoanRepaymentBill.SetActiveAsync</c>), so
+    /// reopening the loan switches it back on. A repayment the owner switched off has it false and stays off on reopening.
+    /// </summary>
+    public bool SwitchedOffByClose { get; set; }
+
+    /// <summary>
+    /// The owner switching the item on or off. A change of state is the owner's own choice, so it is no longer an off that
+    /// a loan's close made; sending the state it already has changes nothing.
+    /// </summary>
+    public void SetActiveByOwner(bool active)
+    {
+        if (IsActive == active) return;
+        IsActive = active;
+        SwitchedOffByClose = false;
+    }
+
     public SchedulePatternKind Pattern { get; set; }
 
     /// <summary>For every-n-weeks, a date it falls on; for the monthly patterns, only the month counts.</summary>

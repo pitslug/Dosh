@@ -119,7 +119,7 @@ public sealed class ScheduledItemService(AppDbContext db, TimeProvider clock)
         if (patch.Has("amountCents")) item.AmountCents = input.AmountCents ?? throw ApiProblem.BadInput("amountCents cannot be empty.");
         if (patch.Has("categoryId")) item.CategoryId = input.CategoryId;
         if (patch.Has("startDate")) item.StartDate = input.StartDate ?? throw ApiProblem.BadInput("startDate cannot be empty.");
-        if (patch.Has("isActive")) item.IsActive = input.IsActive ?? throw ApiProblem.BadInput("isActive cannot be empty.");
+        if (patch.Has("isActive")) item.SetActiveByOwner(input.IsActive ?? throw ApiProblem.BadInput("isActive cannot be empty."));
         if (patch.Has("schedule")) ScheduleMapping.Apply(item, input.Schedule);
         await CheckAsync(item);
         await db.SaveChangesAsync();

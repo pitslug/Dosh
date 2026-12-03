@@ -3590,16 +3590,16 @@ Category (69)
   BudgetId=budget | ExternalId=null | GroupId=group:Loan repayments | Id=category:LoanPayment Car Loan | IsHidden=false | IsMonthlyBuffer=false | Kind=LoanPayment | Name="Car Loan" | ParentId=null | Priority=Critical | SortOrder=0
   BudgetId=budget | ExternalId=null | GroupId=group:Loan repayments | Id=category:LoanPayment Home Loan | IsHidden=false | IsMonthlyBuffer=false | Kind=LoanPayment | Name="Home Loan" | ParentId=null | Priority=Critical | SortOrder=1
 CategoryGroup (10)
-  BudgetId=budget | ExternalId="grp-0032" | Id=group:grp-0032 | Name="Group 1" | SortOrder=2
-  BudgetId=budget | ExternalId="grp-0033" | Id=group:grp-0033 | Name="Group 2" | SortOrder=3
-  BudgetId=budget | ExternalId="grp-0034" | Id=group:grp-0034 | Name="Group 3" | SortOrder=4
-  BudgetId=budget | ExternalId="grp-0035" | Id=group:grp-0035 | Name="Group 4" | SortOrder=5
-  BudgetId=budget | ExternalId="grp-0036" | Id=group:grp-0036 | Name="Group 5" | SortOrder=6
-  BudgetId=budget | ExternalId="grp-0037" | Id=group:grp-0037 | Name="Group 6" | SortOrder=7
-  BudgetId=budget | ExternalId="grp-0038" | Id=group:grp-0038 | Name="Group 7" | SortOrder=8
-  BudgetId=budget | ExternalId="grp-0039" | Id=group:grp-0039 | Name="Group 8" | SortOrder=9
-  BudgetId=budget | ExternalId=null | Id=group:Credit card payments | Name="Credit card payments" | SortOrder=0
-  BudgetId=budget | ExternalId=null | Id=group:Loan repayments | Name="Loan repayments" | SortOrder=0
+  BudgetId=budget | ExternalId="grp-0032" | Id=group:grp-0032 | Name="Group 1" | SortOrder=2 | SystemKind=null
+  BudgetId=budget | ExternalId="grp-0033" | Id=group:grp-0033 | Name="Group 2" | SortOrder=3 | SystemKind=null
+  BudgetId=budget | ExternalId="grp-0034" | Id=group:grp-0034 | Name="Group 3" | SortOrder=4 | SystemKind=null
+  BudgetId=budget | ExternalId="grp-0035" | Id=group:grp-0035 | Name="Group 4" | SortOrder=5 | SystemKind=null
+  BudgetId=budget | ExternalId="grp-0036" | Id=group:grp-0036 | Name="Group 5" | SortOrder=6 | SystemKind=null
+  BudgetId=budget | ExternalId="grp-0037" | Id=group:grp-0037 | Name="Group 6" | SortOrder=7 | SystemKind=null
+  BudgetId=budget | ExternalId="grp-0038" | Id=group:grp-0038 | Name="Group 7" | SortOrder=8 | SystemKind=null
+  BudgetId=budget | ExternalId="grp-0039" | Id=group:grp-0039 | Name="Group 8" | SortOrder=9 | SystemKind=null
+  BudgetId=budget | ExternalId=null | Id=group:Credit card payments | Name="Credit card payments" | SortOrder=0 | SystemKind=CardPayments
+  BudgetId=budget | ExternalId=null | Id=group:Loan repayments | Name="Loan repayments" | SortOrder=0 | SystemKind=LoanPayments
 ImportTombstone (0)
 LoanRate (0)
 LoanTerms (0)
@@ -7730,16 +7730,16 @@ Category (69)
   BudgetId=budget | ExternalId=null | GroupId=group:Loan repayments | Id=category:LoanPayment Car Loan | IsHidden=false | IsMonthlyBuffer=false | Kind=LoanPayment | Name="Car Loan" | ParentId=null | Priority=Critical | SortOrder=0
   BudgetId=budget | ExternalId=null | GroupId=group:Loan repayments | Id=category:LoanPayment Home Loan | IsHidden=false | IsMonthlyBuffer=false | Kind=LoanPayment | Name="Home Loan" | ParentId=null | Priority=Critical | SortOrder=1
 CategoryGroup (10)
-  BudgetId=budget | ExternalId="grp-0032" | Id=group:grp-0032 | Name="Group 1" | SortOrder=2
-  BudgetId=budget | ExternalId="grp-0033" | Id=group:grp-0033 | Name="Group 2" | SortOrder=3
-  BudgetId=budget | ExternalId="grp-0034" | Id=group:grp-0034 | Name="Group 3" | SortOrder=4
-  BudgetId=budget | ExternalId="grp-0035" | Id=group:grp-0035 | Name="Group 4" | SortOrder=5
-  BudgetId=budget | ExternalId="grp-0036" | Id=group:grp-0036 | Name="Group 5" | SortOrder=6
-  BudgetId=budget | ExternalId="grp-0037" | Id=group:grp-0037 | Name="Group 6" | SortOrder=7
-  BudgetId=budget | ExternalId="grp-0038" | Id=group:grp-0038 | Name="Group 7" | SortOrder=8
-  BudgetId=budget | ExternalId="grp-0039" | Id=group:grp-0039 | Name="Group 8" | SortOrder=9
-  BudgetId=budget | ExternalId=null | Id=group:Credit card payments | Name="Credit card payments" | SortOrder=0
-  BudgetId=budget | ExternalId=null | Id=group:Loan repayments | Name="Loan repayments" | SortOrder=0
+  BudgetId=budget | ExternalId="grp-0032" | Id=group:grp-0032 | Name="Group 1" | SortOrder=2 | SystemKind=null
+  BudgetId=budget | ExternalId="grp-0033" | Id=group:grp-0033 | Name="Group 2" | SortOrder=3 | SystemKind=null
+  BudgetId=budget | ExternalId="grp-0034" | Id=group:grp-0034 | Name="Group 3" | SortOrder=4 | SystemKind=null
+  BudgetId=budget | ExternalId="grp-0035" | Id=group:grp-0035 | Name="Group 4" | SortOrder=5 | SystemKind=null
+  BudgetId=budget | ExternalId="grp-0036" | Id=group:grp-0036 | Name="Group 5" | SortOrder=6 | SystemKind=null
+  BudgetId=budget | ExternalId="grp-0037" | Id=group:grp-0037 | Name="Group 6" | SortOrder=7 | SystemKind=null
+  BudgetId=budget | ExternalId="grp-0038" | Id=group:grp-0038 | Name="Group 7" | SortOrder=8 | SystemKind=null
+  BudgetId=budget | ExternalId="grp-0039" | Id=group:grp-0039 | Name="Group 8" | SortOrder=9 | SystemKind=null
+  BudgetId=budget | ExternalId=null | Id=group:Credit card payments | Name="Credit card payments" | SortOrder=0 | SystemKind=CardPayments
+  BudgetId=budget | ExternalId=null | Id=group:Loan repayments | Name="Loan repayments" | SortOrder=0 | SystemKind=LoanPayments
 ImportTombstone (3)
   AccountId=account:acct-everyday | BudgetId=budget | Id=ImportTombstone:AccountId=account:acct-everyday | BudgetId=budget | ImportId="ynab:tx-0075" | ImportId="ynab:tx-0075"
   AccountId=account:acct-everyday | BudgetId=budget | Id=ImportTombstone:AccountId=account:acct-everyday | BudgetId=budget | ImportId="ynab:tx-0169" | ImportId="ynab:tx-0169"
@@ -11584,16 +11584,16 @@ Category (69)
   BudgetId=budget | ExternalId=null | GroupId=group:Loan repayments | Id=category:LoanPayment Car Loan | IsHidden=false | IsMonthlyBuffer=false | Kind=LoanPayment | Name="Car Loan" | ParentId=null | Priority=Critical | SortOrder=0
   BudgetId=budget | ExternalId=null | GroupId=group:Loan repayments | Id=category:LoanPayment Home Loan | IsHidden=false | IsMonthlyBuffer=false | Kind=LoanPayment | Name="Home Loan" | ParentId=null | Priority=Critical | SortOrder=1
 CategoryGroup (10)
-  BudgetId=budget | ExternalId="grp-0032" | Id=group:grp-0032 | Name="Group 1" | SortOrder=2
-  BudgetId=budget | ExternalId="grp-0033" | Id=group:grp-0033 | Name="Group 2" | SortOrder=3
-  BudgetId=budget | ExternalId="grp-0034" | Id=group:grp-0034 | Name="Group 3" | SortOrder=4
-  BudgetId=budget | ExternalId="grp-0035" | Id=group:grp-0035 | Name="Group 4" | SortOrder=5
-  BudgetId=budget | ExternalId="grp-0036" | Id=group:grp-0036 | Name="Group 5" | SortOrder=6
-  BudgetId=budget | ExternalId="grp-0037" | Id=group:grp-0037 | Name="Group 6" | SortOrder=7
-  BudgetId=budget | ExternalId="grp-0038" | Id=group:grp-0038 | Name="Group 7" | SortOrder=8
-  BudgetId=budget | ExternalId="grp-0039" | Id=group:grp-0039 | Name="Group 8" | SortOrder=9
-  BudgetId=budget | ExternalId=null | Id=group:Credit card payments | Name="Credit card payments" | SortOrder=0
-  BudgetId=budget | ExternalId=null | Id=group:Loan repayments | Name="Loan repayments" | SortOrder=0
+  BudgetId=budget | ExternalId="grp-0032" | Id=group:grp-0032 | Name="Group 1" | SortOrder=2 | SystemKind=null
+  BudgetId=budget | ExternalId="grp-0033" | Id=group:grp-0033 | Name="Group 2" | SortOrder=3 | SystemKind=null
+  BudgetId=budget | ExternalId="grp-0034" | Id=group:grp-0034 | Name="Group 3" | SortOrder=4 | SystemKind=null
+  BudgetId=budget | ExternalId="grp-0035" | Id=group:grp-0035 | Name="Group 4" | SortOrder=5 | SystemKind=null
+  BudgetId=budget | ExternalId="grp-0036" | Id=group:grp-0036 | Name="Group 5" | SortOrder=6 | SystemKind=null
+  BudgetId=budget | ExternalId="grp-0037" | Id=group:grp-0037 | Name="Group 6" | SortOrder=7 | SystemKind=null
+  BudgetId=budget | ExternalId="grp-0038" | Id=group:grp-0038 | Name="Group 7" | SortOrder=8 | SystemKind=null
+  BudgetId=budget | ExternalId="grp-0039" | Id=group:grp-0039 | Name="Group 8" | SortOrder=9 | SystemKind=null
+  BudgetId=budget | ExternalId=null | Id=group:Credit card payments | Name="Credit card payments" | SortOrder=0 | SystemKind=CardPayments
+  BudgetId=budget | ExternalId=null | Id=group:Loan repayments | Name="Loan repayments" | SortOrder=0 | SystemKind=LoanPayments
 ImportTombstone (3)
   AccountId=account:acct-everyday | BudgetId=budget | Id=ImportTombstone:AccountId=account:acct-everyday | BudgetId=budget | ImportId="ynab:tx-0075" | ImportId="ynab:tx-0075"
   AccountId=account:acct-everyday | BudgetId=budget | Id=ImportTombstone:AccountId=account:acct-everyday | BudgetId=budget | ImportId="ynab:tx-0169" | ImportId="ynab:tx-0169"

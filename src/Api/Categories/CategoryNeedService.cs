@@ -178,7 +178,7 @@ public sealed class CategoryNeedService(AppDbContext db, TimeProvider clock)
         }
         bill.AmountCents = wanted.AmountCents;
         bill.Mode = wanted.Mode;
-        bill.IsActive = wanted.IsActive;
+        bill.SetActiveByOwner(wanted.IsActive);
         if (wanted.Repeat == NeedRepeat.Keep || IsEcho(bill, wanted, clock.Today())) return new Applied(bill, false, false, false);
 
         // Only a rebuild derives the day from the date, when it was left out. A day sent is the date's own, or a later day
