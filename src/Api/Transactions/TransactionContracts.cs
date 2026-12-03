@@ -56,10 +56,12 @@ public sealed record BulkFilter(string? Category, string? PayeeId, string? Accou
 /// What a bulk action did. <c>Unchanged</c>: rows setCategory found already in that category. setCategory leaves alone, and
 /// counts, transfers (<c>SkippedTransfers</c>), split parents (<c>SkippedSplits</c>) and starting balances
 /// (<c>SkippedStartingBalances</c>). <c>UndoStepId</c>: the undo step the action recorded (docs/SPEC.md 4.14), null when it
-/// changed nothing.
+/// changed nothing. <c>DeletedIds</c>: for delete, the ids the request named that were deleted (a transfer's other leg,
+/// deleted with it, is not listed), so the client can name a single one; empty for every other action.
 /// </summary>
 public sealed record BulkResult(int Changed, int SkippedReconciled, int SkippedNoCategory, Guid? UndoStepId = null)
 {
+    public IReadOnlyList<Guid> DeletedIds { get; init; } = [];
     public int Unchanged { get; init; }
     public int SkippedTransfers { get; init; }
     public int SkippedSplits { get; init; }

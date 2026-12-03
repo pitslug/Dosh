@@ -222,7 +222,7 @@ public class PayeeRaceTests
                 new { accountId = account, date = "2026-11-07", amountCents = -1000, payeeName = "Idle Ibis", memo = "entered meanwhile", categoryId = spending })).Id();
         });
 
-        var response = await app.Api.Post("/api/payees/delete-unused", null);
+        var response = await app.Api.Post("/api/payees/delete-unused", new { expectedCount = 2 });
 
         Assert.True(app.Race.Ran);
         await TestApi.Problem(response, HttpStatusCode.Conflict);
@@ -253,7 +253,7 @@ public class PayeeRaceTests
         var ibis = await app.PayeeIdAsync("Idle Ibis");
         app.BeforeSave(Deletes<Payee>, async () => await app.Api.Ok(app.Api.Patch($"/api/payees/{ibis}", new { name = "Idle Ibis Renamed" })));
 
-        var response = await app.Api.Post("/api/payees/delete-unused", null);
+        var response = await app.Api.Post("/api/payees/delete-unused", new { expectedCount = 1 });
 
         Assert.True(app.Race.Ran);
         await TestApi.Problem(response, HttpStatusCode.Conflict);

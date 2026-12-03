@@ -273,6 +273,7 @@ public sealed class TransactionWriter(AppDbContext db, PayeeDirectory payees, Un
         var facts = action == BulkAction.Clear ? await BulkShapeFactsAsync(rows) : null;
         int changed = 0, skippedReconciled = 0, skippedNoCategory = 0, unchanged = 0, skippedTransfers = 0, skippedSplits = 0, skippedStarts = 0;
         var removed = new HashSet<Guid>();
+        var deletedIds = new List<Guid>();
 
         foreach (var row in rows)
         {
@@ -327,6 +328,7 @@ public sealed class TransactionWriter(AppDbContext db, PayeeDirectory payees, Un
                     }
                     await RemoveAsync(row);
                     removed.Add(row.Id);
+                    deletedIds.Add(row.Id);
                     if (pair is not null)
                     {
                         await RemoveAsync(pair);
@@ -348,7 +350,7 @@ public sealed class TransactionWriter(AppDbContext db, PayeeDirectory payees, Un
         }
         return new BulkResult(changed, skippedReconciled, skippedNoCategory, journal.LastStepId)
         {
-            Unchanged = unchanged, SkippedTransfers = skippedTransfers, SkippedSplits = skippedSplits, SkippedStartingBalances = skippedStarts,
+            DeletedIds = deletedIds, Unchanged = unchanged, SkippedTransfers = skippedTransfers, SkippedSplits = skippedSplits, SkippedStartingBalances = skippedStarts,
         };
     }
 
