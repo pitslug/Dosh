@@ -71,6 +71,9 @@ describe('fundMessage', () => {
     expect(fundMessage({ allocatedCents: 15834, funded: [{ categoryId: 'w' }, { categoryId: 'r' }], leftShort: [] }, name))
       .toBe('Allocated $158.34 across 2 categories.');
   });
+  it('says nothing was underfunded when nothing was funded and nothing is left short, whatever the money came from', () => {
+    expect(fundMessage({ allocatedCents: 0, funded: [], leftShort: [] }, name)).toBe('Nothing was underfunded.');
+  });
   it('names what is still short, up to three, then how many more', () => {
     expect(fundMessage({ allocatedCents: 34200, funded: [{ categoryId: 'g' }], leftShort: short('g') }, name))
       .toBe('Allocated $342.00 across 1 category. Still short: Gifts by $10.00.');

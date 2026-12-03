@@ -59,7 +59,7 @@ function fundUnderfunded(belowZero) {
   state.unallocated -= moved;
   /* The words use the count of categories funded, as the server gives it. */
   if (n) rememberFrom(before, `funded ${n} ${n === 1 ? 'category' : 'categories'} in ${MONTH_NAME}`);
-  toast(moved ? `Allocated ${fmt(moved)} across ${n} ${n === 1 ? 'category' : 'categories'}` : 'Nothing left in Unallocated to give');
+  toast(moved ? `Allocated ${fmt(moved)} across ${n} ${n === 1 ? 'category' : 'categories'}` : shortfalls().length ? 'Nothing left in Unallocated to give' : 'Nothing was underfunded');
 }
 /* The Fund button: at once when Unallocated covers it all, otherwise the box. */
 function pressFund() {

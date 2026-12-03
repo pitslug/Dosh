@@ -260,3 +260,13 @@ Open items found during the build that were not fixed in the slice that found th
 - **The read's one snapshot is untested** (`RepeatableRead` in `AllocationMoves.ReadAsync`); sqlite cannot show it. A Postgres test that interleaves a write between the two reads would pin it.
 - **Untested claims**: fund a period over two months writes a row per month; a row is written when no undo step is stored; the guard refuses an `AllocationChange` in a register step or one Modified or Deleted (not proven by removal); fund underfunded with several categories.
 - **Mock-up differs from the port** in two words: `mockups/budget.html` shows 'Thu 3 Dec' and words an opening as 'Changed outside this list, from ... to ...'; the client shows '3 Dec' and '... before this list began'.
+
+## Fund it, below zero (review of 3 December 2026, advisories)
+
+- **Fund from a category** (owner, 3 December 2026: agreed, not built): a category offers only what it has spare, what it holds beyond its own allocation target without sending any month from the viewed one to the last with data below zero. No exception for the monthly buffer: in a long month its spare is its release amount. A new purse in `UnderfundedFunding`, the source skipped as a target, one `Put` on the source, target rows 'Funded from {name}' and one source row of a new kind (at most 20 characters).
+- **`belowZero` can write an allocation above `MaxMoveCents`**, which the PUT, the move and fund a period refuse. Not reachable with sane needs; use the fund-period refusal for consistency.
+- **The server funds what is underfunded at the press, not the total the box showed**: on a stale read 'All of it' may take Unallocated lower than shown. Accept and say so in SPEC 4.6, or send an expected total and answer 409.
+- **Untested**: a refresh that removes From Unallocated leaves nothing chosen; a non-boolean `belowZero` answers 400; a parent id in `categoryIds` with `belowZero`.
+- **Focus drops to the body** after a press that funds everything (Fund it is unmounted at 0). **A double click on Fund it** opens the box and closes it again; ignore `detail > 1` in `press`, with a test.
+- **Stale words**: `mockups/buffer.html` still draws the old Fund button; comments in `BudgetPage.tsx`, `useCollapsedGroups.ts` and `AllocationLimitTests.cs`; SPEC 4.6 says `leftShort` is empty a sentence before introducing it; `.fund-box .move-list li[role="option"] span:last-child` matches every option's only span.
+- **Fixture quirk**: a leaf with no need and a negative allocation reads that amount as underfunded; the server reads 0.

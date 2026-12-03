@@ -77,9 +77,11 @@ export function fundMessage(
   nameOf: (id: string) => string,
 ): string {
   const n = r.funded.length;
+  // Chosen from the whole answer, never a zero amount alone: nothing funded with nothing left short means there was
+  // nothing to fund (another device funded it first), which is not Unallocated running out.
   let text = r.allocatedCents
     ? `Allocated ${formatMoney(r.allocatedCents)} across ${n} ${n === 1 ? 'category' : 'categories'}.`
-    : 'Nothing left in Unallocated to give.';
+    : r.leftShort.length ? 'Nothing left in Unallocated to give.' : 'Nothing was underfunded.';
   if (r.leftShort.length) {
     const named = r.leftShort.slice(0, 3).map((s) => `${nameOf(s.categoryId)} by ${formatMoney(s.amountCents)}`);
     const more = r.leftShort.length - named.length;
