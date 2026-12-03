@@ -24,7 +24,9 @@ public sealed record NeedByDateInput(Guid? ScheduledItemId, DateOnly? NextDue, N
 /// The body of <c>PUT /categories/{id}/need</c> and its preview: the same shape as the read, whose read-only fields
 /// (<c>byDate.stored</c>, <c>loan</c>) are ignored. A null body means <c>none</c>.
 /// </summary>
-public sealed record NeedInput(NeedChoice? Kind, long? AmountCents, NeedMode? Mode, CategoryPriority? Priority, NeedByDateInput? ByDate);
+/// <param name="Revision">The read's stamp of what was stored (<see cref="CategoryNeedView.Revision"/>). When sent and no longer the
+/// stamp of what is stored, the write is refused (<c>need_changed</c>); left out, the write is judged without it.</param>
+public sealed record NeedInput(NeedChoice? Kind, long? AmountCents, NeedMode? Mode, CategoryPriority? Priority, NeedByDateInput? ByDate, string? Revision = null);
 
 /// <summary>The stored repeat, read only: whether the window offers it, and its rule and offset.</summary>
 /// <param name="Offered">False when the window cannot show the pattern (weeks, last day, an nth weekday, twice monthly, or a
@@ -52,13 +54,20 @@ public sealed record NeedLoanView(bool IsRepayment, bool FollowsLoan, long? Repa
 /// <param name="MayHold">Read only: false when the category may hold no need but <c>none</c>; <see cref="MayHoldCode"/> is then the
 /// <c>code</c> a write of any other kind would be refused with.</param>
 /// <param name="MayHoldDetail">Read only: the words of that refusal, from the code that builds it; null when <see cref="MayHold"/>.</param>
+/// <param name="Revision">A stamp of the stored need and its schedule (<see cref="NeedStamp"/>), from their content only, never an id;
+/// the PUT echoes it.</param>
+/// <param name="Unreadable">Read only: true when what is stored for the category holds a word the app does not know
+/// (<see cref="StoredShapes"/>); the read then says <c>none</c> and setting the need again replaces it.</param>
 public sealed record CategoryNeedView(NeedChoice Kind, long AmountCents, NeedMode Mode, CategoryPriority Priority, NeedByDateView? ByDate, NeedLoanView Loan,
-    bool MayHold, string? MayHoldCode, string? MayHoldDetail);
+    bool MayHold, string? MayHoldCode, string? MayHoldDetail, string Revision, bool Unreadable);
 
 public sealed record NeedPreviewSchedule(int EveryMonths, int DayOfMonth);
 
 /// <summary>What a write would store, worked out by the write's own code without saving.</summary>
-public sealed record NeedPreview(IReadOnlyList<DateOnly> NextDates, NeedPreviewSchedule? Schedule, bool Rebuilds, bool DropsWeekendRule, bool DropsDaysAfter);
+/// <param name="CoversLoan">On a loan's payment category whose loan has terms: whether the need the write would store asks for at
+/// least the loan's yearly repayments over a year (<see cref="NeedCover"/>); null on any other category.</param>
+public sealed record NeedPreview(IReadOnlyList<DateOnly> NextDates, NeedPreviewSchedule? Schedule, bool Rebuilds, bool DropsWeekendRule, bool DropsDaysAfter,
+    bool? CoversLoan);
 
 /// <summary>
 /// The one read and the one write of a category's need (docs/SPEC.md 4.9, "A category's need"). The write sets the need to
@@ -79,7 +88,9 @@ public sealed class CategoryNeedService(AppDbContext db, TimeProvider clock)
         var category = await FindAsync(id);
         var row = await db.Set<Need>().AsNoTracking().FirstOrDefaultAsync(n => n.CategoryId == id);
         var bill = row is null ? await OneNeed.BillAsync(db, id) : null;
-        return await ViewAsync(category, row, bill);
+        var unreadable = (row is not null && !StoredShapes.IsReadable(row))
+            || (await db.Set<ScheduledItem>().AsNoTracking().Where(s => s.CategoryId == id).ToListAsync()).Any(s => !StoredShapes.IsReadable(s));
+        return await ViewAsync(category, row, bill, unreadable);
     }
 
     public async Task<CategoryNeedView> PutAsync(Guid id, NeedInput? input)
@@ -99,10 +110,11 @@ public sealed class CategoryNeedService(AppDbContext db, TimeProvider clock)
         try
         {
             var applied = await ApplyAsync(id, input);
-            if (applied.Bill is not { } bill) return new NeedPreview([], null, false, false, false);
+            var covers = await CoversLoanAsync(id, Read(input), applied.Bill);
+            if (applied.Bill is not { } bill) return new NeedPreview([], null, false, false, false, covers);
             var dates = ScheduledRules.StillToCome(bill, clock.Today(), DateBounds.Max).Take(PreviewDates).ToList();
             var schedule = IsMonths(bill) ? new NeedPreviewSchedule(bill.EveryN!.Value, bill.DayOfMonth!.Value) : null;
-            return new NeedPreview(dates, schedule, applied.Rebuilt, applied.DropsWeekendRule, applied.DropsDaysAfter);
+            return new NeedPreview(dates, schedule, applied.Rebuilt, applied.DropsWeekendRule, applied.DropsDaysAfter, covers);
         }
         finally
         {
@@ -126,7 +138,14 @@ public sealed class CategoryNeedService(AppDbContext db, TimeProvider clock)
         var wanted = Read(input);
         var row = await db.Set<Need>().FirstOrDefaultAsync(n => n.CategoryId == id);
         var bill = await OneNeed.BillForWriteAsync(db, id);
+        // A window read before another change sends the stamp of what it read: whatever this body says, it was decided on
+        // a need that is no longer the stored one.
+        if (input?.Revision is { } read && read != NeedStamp.Of(row, bill))
+            throw Stale($"{category.Name}'s need was changed after this window read it.", OneNeed.ChangedCode);
         if (wanted.Kind != NeedChoice.None) await OneNeed.RequireCanTakeAsync(db, category, wanted.Kind == NeedChoice.ByDate);
+        // Setting the need again replaces anything stored for the category that holds a word the app does not know.
+        foreach (var odd in (await db.Set<ScheduledItem>().Where(s => s.CategoryId == id).ToListAsync()).Where(s => !StoredShapes.IsReadable(s) && !ReferenceEquals(s, bill)))
+            db.Remove(odd);
 
         var applied = new Applied(null, false, false, false);
         switch (wanted.Kind)
@@ -173,6 +192,8 @@ public sealed class CategoryNeedService(AppDbContext db, TimeProvider clock)
         if (wanted.Repeat == NeedRepeat.Keep && bill is null) throw Stale($"{category.Name} has no need by a date to keep.");
         if (wanted.Repeat == NeedRepeat.Keep && sent is null)
             throw Stale($"Keeping {category.Name}'s need by a date needs the id it was read with.");
+        if (wanted.Repeat == NeedRepeat.Keep && bill is not null && !StoredShapes.IsReadable(bill))
+            throw Stale($"{category.Name}'s need by a date could not be read, so it cannot be kept. Set it again.");
 
         if (bill is null)
         {
@@ -267,11 +288,19 @@ public sealed class CategoryNeedService(AppDbContext db, TimeProvider clock)
         return new Wanted(kind, amount, mode, input.Priority, byDate, repeat, nextDue, everyMonths, day, active);
     }
 
-    private async Task<CategoryNeedView> ViewAsync(Category category, Need? row, ScheduledItem? bill)
+    private async Task<CategoryNeedView> ViewAsync(Category category, Need? row, ScheduledItem? bill, bool unreadable)
     {
-        var loan = await LoanViewAsync(category, row is null ? bill : null);
+        var revision = NeedStamp.Of(row, bill);
         var refusal = await OneNeed.WhyCannotTakeAsync(db, category);
         var mayHold = refusal is null;
+        if (unreadable)
+        {
+            // Nothing of it can be shown: the window says so and offers every kind, and the write replaces it.
+            var none = await LoanViewAsync(category, null);
+            var words = refusal is null ? null : OneNeed.Refusal(refusal, category, byDate: false).Message;
+            return new CategoryNeedView(NeedChoice.None, 0, NeedMode.TopUp, category.Priority, null, none, mayHold, refusal, words, revision, true);
+        }
+        var loan = await LoanViewAsync(category, row is null ? bill : null);
         // The words the write would refuse an unedited save with: a need by a date's when that is what is stored.
         var detail = refusal is null ? null : OneNeed.Refusal(refusal, category, byDate: row is null && bill is not null).Message;
         if (row is not null)
@@ -282,10 +311,11 @@ public sealed class CategoryNeedService(AppDbContext db, TimeProvider clock)
                 NeedKind.Fortnightly => NeedChoice.Fortnightly,
                 _ => NeedChoice.Monthly,
             };
-            return new CategoryNeedView(kind, row.AmountCents, row.Mode, category.Priority, null, loan, mayHold, refusal, detail);
+            return new CategoryNeedView(kind, row.AmountCents, row.Mode, category.Priority, null, loan, mayHold, refusal, detail, revision, false);
         }
-        if (bill is null) return new CategoryNeedView(NeedChoice.None, 0, NeedMode.TopUp, category.Priority, null, loan, mayHold, refusal, detail);
-        return new CategoryNeedView(NeedChoice.ByDate, bill.AmountCents, bill.Mode, category.Priority, ByDateView(bill, clock.Today()), loan, mayHold, refusal, detail);
+        if (bill is null) return new CategoryNeedView(NeedChoice.None, 0, NeedMode.TopUp, category.Priority, null, loan, mayHold, refusal, detail, revision, false);
+        return new CategoryNeedView(NeedChoice.ByDate, bill.AmountCents, bill.Mode, category.Priority, ByDateView(bill, clock.Today()), loan, mayHold, refusal, detail,
+            revision, false);
     }
 
     private static NeedByDateView ByDateView(ScheduledItem bill, DateOnly today)
@@ -343,6 +373,21 @@ public sealed class CategoryNeedService(AppDbContext db, TimeProvider clock)
         return new NeedLoanView(true, amountFollows && scheduleFollows, terms.RepaymentCents, terms.Frequency, amountFollows, scheduleFollows);
     }
 
+    /// <summary>
+    /// Whether the need the write would store covers the loan's yearly repayments (<see cref="NeedCover"/>), on a loan's
+    /// payment category whose loan has terms; null otherwise. Reads the unit of work as the write left it.
+    /// </summary>
+    private async Task<bool?> CoversLoanAsync(Guid id, Wanted wanted, ScheduledItem? bill)
+    {
+        var category = await FindAsync(id);
+        if (category.Kind != CategoryKind.LoanPayment) return null;
+        var account = await db.Set<Account>().AsNoTracking().Where(a => a.PaymentCategoryId == category.Id).OrderBy(a => a.Id).FirstOrDefaultAsync();
+        if (account is null || account.Group != AccountGroup.Loan) return null;
+        var terms = await db.Set<LoanTerms>().AsNoTracking().FirstOrDefaultAsync(t => t.AccountId == account.Id);
+        if (terms is null) return null;
+        return NeedCover.Covers(wanted.Kind, wanted.AmountCents, wanted.Kind == NeedChoice.ByDate ? bill : null, terms.RepaymentCents, terms.Frequency);
+    }
+
     private async Task<Category> FindAsync(Guid id) =>
         await db.Set<Category>().FindAsync(id) ?? throw ApiProblem.NotFound($"There is no category with id {id}.");
 
@@ -353,6 +398,7 @@ public sealed class CategoryNeedService(AppDbContext db, TimeProvider clock)
     /// <summary>A body the write cannot use. The words reach a person, so they name no field of the JSON.</summary>
     private static ApiProblem Invalid(string detail) => ApiProblem.BadInput(detail, OneNeed.InvalidCode);
 
-    private static ApiProblem Stale(string detail) =>
-        ApiProblem.Conflict(detail + " Read the need again before saving.", OneNeed.StaleCode);
+    private static ApiProblem Stale(string detail, string code = OneNeed.StaleCode) =>
+        ApiProblem.Conflict(detail + " Read the need again before saving.", code);
+
 }

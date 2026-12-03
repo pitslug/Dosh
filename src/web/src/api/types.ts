@@ -216,9 +216,10 @@ export type NeedMode = 'topUp' | 'setAside';
 
 /**
  * SPEC 4.9: `scheduledItemId` is set for a need by a date (`kind: bill`) and null otherwise; its amount is each
- * date's. `mode` is set for every kind.
+ * date's. `mode` is set for every kind. `monthFigureCents` (the budget read only, SPEC 4.6): for a weekly, fortnightly or
+ * monthly need, the viewed month's figure before money left over, which the explain panel says; null otherwise.
  */
-export interface NeedValue { kind: NeedKind; amountCents: Cents; mode: NeedMode | null; scheduledItemId: Id | null }
+export interface NeedValue { kind: NeedKind; amountCents: Cents; mode: NeedMode | null; scheduledItemId: Id | null; monthFigureCents?: Cents | null }
 export type Need = NeedValue | null;
 
 export interface CategoryItem {
@@ -472,10 +473,11 @@ export type BulkRequest =
   | { filter: BulkFilter; expectedCount: number; action: 'setCategory'; categoryId: Id };
 /**
  * `undoStepId` is null when `changed` is 0. setCategory counts what it leaves alone: `unchanged` (already in that
- * category), transfers, splits and starting balances.
+ * category), transfers, splits and starting balances. `deletedIds`: for delete, the ids sent that were deleted (a
+ * transfer's other leg is not listed); empty for every other action.
  */
 export interface BulkResult {
-  changed: number; skippedReconciled: number; skippedNoCategory: number; undoStepId: Id | null;
+  changed: number; skippedReconciled: number; skippedNoCategory: number; undoStepId: Id | null; deletedIds: Id[];
   unchanged: number; skippedTransfers: number; skippedSplits: number; skippedStartingBalances: number;
 }
 /** DELETE /transactions/{id} (SPEC 4.14). */

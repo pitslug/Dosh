@@ -14,6 +14,13 @@ namespace Budgeting.Api.Categories;
 /// </summary>
 public sealed record NeedView(NeedKind Kind, long AmountCents, NeedMode? Mode, Guid? ScheduledItemId)
 {
+    /// <summary>
+    /// On the budget read only, for a weekly, fortnightly or monthly need: the viewed month's figure before money left over
+    /// (the amount for each nominated weekday, half of it for a fortnightly need with a half cent rounded up, or the monthly
+    /// amount), so the explain panel's sentence works out nothing. Null for any other need, and on every other read.
+    /// </summary>
+    public long? MonthFigureCents { get; init; }
+
     public static NeedView From(Need need) => new(need.Kind, need.AmountCents, need.Mode, null);
 
     public static NeedView ForBill(long amountCents, NeedMode mode, Guid scheduledItemId) => new(NeedKind.Bill, amountCents, mode, scheduledItemId);
@@ -353,11 +360,12 @@ public sealed class CategoryService(AppDbContext db, BudgetSnapshotLoader budget
     /// <summary>Each category's need: its Need row or its need by a date (at most one of the two). All categories when the id is null.</summary>
     private async Task<Dictionary<Guid, NeedView>> NeedsAsync(Guid? categoryId)
     {
-        var needs = await db.Set<Need>().Where(n => categoryId == null || n.CategoryId == categoryId)
-            .ToDictionaryAsync(n => n.CategoryId, NeedView.From);
-        var bills = await db.Set<ScheduledItem>()
+        // A row holding a word the app does not know is left out, as the budget read leaves it out (StoredShapes).
+        var needs = (await db.Set<Need>().Where(n => categoryId == null || n.CategoryId == categoryId).ToListAsync())
+            .Where(StoredShapes.IsReadable).ToDictionary(n => n.CategoryId, NeedView.From);
+        var bills = (await db.Set<ScheduledItem>()
             .Where(s => s.Kind == ScheduledKind.Bill && s.CategoryId != null && (categoryId == null || s.CategoryId == categoryId))
-            .ToListAsync();
+            .ToListAsync()).Where(StoredShapes.IsReadable).ToList();
         // One need per category: the need by a date the reads show (OneNeed.ShownByCategory), never beside a Need row.
         foreach (var (id, bill) in OneNeed.ShownByCategory(bills, needs.Keys))
             needs.Add(id, NeedView.ForBill(bill.AmountCents, bill.Mode, bill.Id));

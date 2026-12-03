@@ -152,7 +152,7 @@ export function useRegisterList<T extends TransactionBase>({ rows, inert = false
     const one = list.length === 1 ? list[0] : undefined;
     const done = one
       ? await actions.run(() => actions.api.deleteTransaction(one.id), () => 'Deleted', undefined, actions.stepNamed(() => UNDO_TEXT.deleted(actions.about(one))))
-      : await actions.bulk(list.map((t) => t.id), 'delete');
+      : await actions.bulk(list.map((t) => t.id), 'delete', undefined, list);
     if (!done) return;
     setPicked((prev) => new Set([...prev].filter((id) => !gone.has(id))));
     if (cur && gone.has(cur)) setCur(next);

@@ -91,10 +91,18 @@ export function useRegisterActions(
         (r.skippedNoCategory ? `, ${r.skippedNoCategory} still need a category` : ''), undefined,
       stepNamed((r) => (one ? UNDO_TEXT.approved(about(one)) : UNDO_TEXT.bulkApproved(r.changed))));
     },
-    bulk(ids: string[], action: BulkAction, categoryId?: string) {
+    /**
+     * A bulk action on ticked rows. `rows` are the rows on screen the ids name: when a delete deleted just one of them (the
+     * rest reconciled or gone), its step names that row as a single delete does, from the ids the server says it deleted.
+     */
+    bulk(ids: string[], action: BulkAction, categoryId?: string, rows: TransactionBase[] = []) {
       return run(() => b.bulkTransactions({ ids, action, ...(categoryId ? { categoryId } : {}) }), (r) => bulkMessage(action, r), undefined,
-        stepNamed((r) => BULK_STEP[action](r.changed)));
+        stepNamed((r) => {
+          const only = action === 'delete' && r.deletedIds.length === 1 ? rows.find((t) => t.id === r.deletedIds[0]) : undefined;
+          return only ? UNDO_TEXT.deleted(about(only)) : BULK_STEP[action](r.changed);
+        }));
     },
+
     /**
      * setCategory on every row the list's filter matches (SPEC 4.4), sent with the count the person was shown. Any refusal
      * (a changed count above all) shows the server's words and reads the list and its count again.

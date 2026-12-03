@@ -684,6 +684,8 @@ describe('Payees', () => {
     await waitFor(() => expect(table().queryByRole('button', { name: 'Idle Ibis Imports' })).toBeNull());
     expect(table().queryByRole('button', { name: 'Driftwood Picture Framers' })).toBeNull();
     expect(sent).toHaveBeenCalledTimes(1);
+    // The count the question named goes with the request, so a different number unused on the server is refused.
+    expect(sent).toHaveBeenCalledWith(2);
     const refreshed = refresh.mock.calls.map((c) => c[0]?.queryKey);
     expect(refreshed).toEqual(expect.arrayContaining([['b', FIXTURE_BUDGET_ID, 'payee-list'], ['b', FIXTURE_BUDGET_ID, 'payees']]));
     await waitFor(() => expect(document.getElementById('toast')?.textContent).toBe('Deleted 2 payees'));
@@ -763,6 +765,20 @@ describe('Payees', () => {
     expect((await side().findByRole('alert')).textContent).toBe('This change clashed with another change saved at the same time. Nothing was saved; try again.');
     expect(refresh).toHaveBeenCalledWith({ queryKey: ['b', FIXTURE_BUDGET_ID, 'payee-list'] });
     expect(table().getByRole('button', { name: 'Driftwood Picture Framers' })).toBeTruthy();
+  });
+
+  it('a Delete unused whose count the server no longer has is refused in its words, deletes nothing and reads the list again', async () => {
+    open();
+    await loaded();
+    // Another device made one more payee unused after the list was read.
+    await addUnused('Late Lorikeet Laundry');
+    fireEvent.click(unusedButton());
+    fireEvent.click(question().getByRole('button', { name: 'Delete' }));
+    expect((await side().findByRole('alert')).textContent).toBe(
+      'The unused payees changed since the list was read: 2 are unused now, not 1. Nothing was deleted; check the list and try again.');
+    // The list read again, the question asks about the number unused now.
+    await waitFor(() => expect(question().getByText('Delete 2 payees that no transaction uses?')).toBeTruthy());
+    expect((await home().listAllPayees()).filter((p) => p.unused).length).toBe(2);
   });
 
   it('shows nothing of one budget’s payees after switching to another', async () => {

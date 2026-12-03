@@ -45,11 +45,11 @@ public sealed class BudgetSnapshot
     /// chooses, and a category with a Need row has none here (the Need row wins).
     /// </summary>
     public IReadOnlyDictionary<Guid, ScheduledItem> BillByCategory =>
-        _billByCategory ??= OneNeed.ShownByCategory(ScheduledItems, NeedRows.Select(n => n.CategoryId))
+        _billByCategory ??= OneNeed.ShownByCategory(ScheduledItems.Where(StoredShapes.IsReadable), NeedRows.Select(n => n.CategoryId))
             .Where(x => x.Value.IsActive)
             .ToDictionary(x => x.Key, x => x.Value);
 
-    public IEnumerable<ScheduledItem> ActivePays => ScheduledItems.Where(i => i.IsActive && i.Kind == ScheduledKind.Pay);
+    public IEnumerable<ScheduledItem> ActivePays => ScheduledItems.Where(i => i.IsActive && i.Kind == ScheduledKind.Pay && StoredShapes.IsReadable(i));
 
     /// <summary>
     /// Each category's engine need, built once with today as <c>dueFrom</c> (SPEC 2.2). The month's figure never reads
@@ -62,6 +62,8 @@ public sealed class BudgetSnapshot
         var needs = new Dictionary<Guid, Engine.Needs.Need>();
         foreach (var row in NeedRows)
         {
+            // The loader leaves unreadable rows out (StoredShapes); a snapshot built another way skips them here, never throws.
+            if (!StoredShapes.IsReadable(row)) continue;
             var amount = Money.FromCents(row.AmountCents);
             needs[row.CategoryId] = row.Kind switch
             {
@@ -140,23 +142,31 @@ public sealed class BudgetSnapshot
     };
 }
 
-public sealed class BudgetSnapshotLoader(AppDbContext db, BudgetSettingsStore settings, TimeProvider clock)
+public sealed class BudgetSnapshotLoader(AppDbContext db, BudgetSettingsStore settings, TimeProvider clock, ILoggerFactory loggers)
 {
     /// <summary>Tags the first query of each whole-budget load, so a test can count the loads.</summary>
     public const string LoadTag = "budget snapshot: load the whole budget";
 
-    public async Task<BudgetSnapshot> LoadAsync() => new()
+    /// <summary>
+    /// The whole budget. A need or scheduled item holding a word the app does not know is left out, logged by type and id
+    /// (<see cref="StoredShapes"/>), so one such row never breaks a budget read.
+    /// </summary>
+    public async Task<BudgetSnapshot> LoadAsync()
     {
-        Today = clock.Today(),
-        Weekday = (await settings.GetAsync()).WeekCountWeekday,
-        Accounts = await db.Set<Account>().TagWith(LoadTag).AsNoTracking().ToListAsync(),
-        Groups = await db.Set<CategoryGroup>().AsNoTracking().ToListAsync(),
-        Categories = await db.Set<Category>().AsNoTracking().ToListAsync(),
-        Allocations = await db.Set<Allocation>().AsNoTracking().ToListAsync(),
-        Transactions = await db.Set<Transaction>().AsNoTracking().ToListAsync(),
-        NeedRows = await db.Set<NeedRow>().AsNoTracking().ToListAsync(),
-        ScheduledItems = await db.Set<ScheduledItem>().AsNoTracking().ToListAsync(),
-    };
+        var log = loggers.CreateLogger(Logging.AppEvents.BudgetCategory);
+        return new()
+        {
+            Today = clock.Today(),
+            Weekday = (await settings.GetAsync()).WeekCountWeekday,
+            Accounts = await db.Set<Account>().TagWith(LoadTag).AsNoTracking().ToListAsync(),
+            Groups = await db.Set<CategoryGroup>().AsNoTracking().ToListAsync(),
+            Categories = await db.Set<Category>().AsNoTracking().ToListAsync(),
+            Allocations = await db.Set<Allocation>().AsNoTracking().ToListAsync(),
+            Transactions = await db.Set<Transaction>().AsNoTracking().ToListAsync(),
+            NeedRows = StoredShapes.Readable(await db.Set<NeedRow>().AsNoTracking().ToListAsync(), log),
+            ScheduledItems = StoredShapes.Readable(await db.Set<ScheduledItem>().AsNoTracking().ToListAsync(), log),
+        };
+    }
 
     /// <summary>
     /// What every category holds from today's month on, from what is saved (rows and allocations added but not yet saved

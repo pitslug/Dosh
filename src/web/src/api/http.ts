@@ -149,7 +149,7 @@ export function createHttpApi(options: HttpOptions = {}): Api {
       updatePayee: (id, body) => patch(`/payees/${enc(id)}`, body),
       mergePayee: (id, intoId) => post(`/payees/${enc(id)}/merge`, { intoId }),
       deletePayee: (id) => del(`/payees/${enc(id)}`),
-      deleteUnusedPayees: () => post('/payees/delete-unused'),
+      deleteUnusedPayees: (expectedCount) => post('/payees/delete-unused', { expectedCount }),
       removePayeeName: (id, nameId) => r('DELETE', `/payees/${enc(id)}/names/${enc(nameId)}`),
 
       ingest: (accountId, body) => post(`/ingest/accounts/${enc(accountId)}/transactions`, body),

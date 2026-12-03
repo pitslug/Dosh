@@ -511,9 +511,13 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
       };
       const nameOfAccount = (id: string | null) => accounts.find((a) => a.id === id)?.name ?? '';
       const onCash = (t: SeedTransaction) => groupOf(t.accountId) === 'cash';
+      // As RegisterRows.ShowsTransferEffect: the cash leg stands for a transfer's budget effect, or the open other leg when
+      // the cash account is closed.
+      const standsForEffect = (t: SeedTransaction) => onCash(t)
+        || (!!t.transferAccountId && groupOf(t.transferAccountId) === 'cash' && !!accounts.find((a) => a.id === t.transferAccountId)?.isClosed);
       const inCategory = (t: SeedTransaction, id: string) =>
-        t.categoryId === id || t.splits.some((l) => l.categoryId === id) || (onCash(t) && transferCategory(t)?.categoryId === id);
-      const isIncomeRow = (t: SeedTransaction) => (t.transferAccountId ? onCash(t) && !!transferCategory(t)?.isIncome : t.isIncome);
+        t.categoryId === id || t.splits.some((l) => l.categoryId === id) || (standsForEffect(t) && transferCategory(t)?.categoryId === id);
+      const isIncomeRow = (t: SeedTransaction) => (t.transferAccountId ? standsForEffect(t) && !!transferCategory(t)?.isIncome : t.isIncome);
       const searchText = (t: SeedTransaction) => [t.payeeName, t.transferAccountId ? nameOfAccount(t.transferAccountId) : null, nameOfAccount(t.accountId), t.memo,
         fullName(t.categoryId), fullName(transferCategory(t)?.categoryId), ...t.splits.map((l) => fullName(l.categoryId))].filter((x): x is string => !!x);
       const order = new Map(txns.map((t, i) => [t, i]));
@@ -525,7 +529,10 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
         && (!search || searchText(t).some((x) => x.toLowerCase().includes(search.toLowerCase()))));
       let outCents = 0, inCents = 0;
       for (const t of matched) {
-        const amounts = categoryId && t.splits.length ? t.splits.filter((l) => l.categoryId === categoryId).map((l) => l.amountCents) : [t.amountCents];
+        // As RegisterRows.TransferEffectCents: with a category or income filter a transfer adds the cash leg's amount, whichever leg stands for it.
+        const amounts = t.transferAccountId && (categoryId || income) ? [onCash(t) ? t.amountCents : -t.amountCents]
+          : categoryId && t.splits.length ? t.splits.filter((l) => l.categoryId === categoryId).map((l) => l.amountCents) : [t.amountCents];
+
         for (const a of amounts) { if (a < 0) outCents -= a; else inCents += a; }
       }
       const list: AllAccountsList = {
@@ -1020,7 +1027,14 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
       const bill = billOf(l);
       const figures = leafFigures(l, month, planDivisor);
       // A buffer in effect has the read's own need word, never stored (SPEC 4.9).
-      const need: Need = bufferInEffect() === l.id ? { kind: 'buffer', amountCents: figures.monthNeededCents, mode: null, scheduledItemId: null } : needOf(l);
+      const stored = needOf(l);
+      // As BudgetMonthShaper.NeedDetails: a weekly, fortnightly or monthly need says its month figure before money left over.
+      const weeks = weeksIn(month);
+      const withFigure: Need = stored && (stored.kind === 'weekly' || stored.kind === 'fortnightly' || stored.kind === 'monthly')
+        ? { ...stored, monthFigureCents: stored.kind === 'weekly' ? stored.amountCents * weeks : stored.kind === 'fortnightly' ? Math.ceil((stored.amountCents * weeks) / 2) : stored.amountCents }
+        : stored;
+      const need: Need = bufferInEffect() === l.id ? { kind: 'buffer', amountCents: figures.monthNeededCents, mode: null, scheduledItemId: null } : withFigure;
+
       return {
         id: l.id, name: l.name, kind: l.kind, isHidden: hidden.has(l.id), priority: priorityOf(l.id), need,
         bill: bill ? billView(l, bill, month) : null,
@@ -2141,6 +2155,7 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
         const { result, undoStepId } = recordRegister((): Omit<BulkResult, 'undoStepId'> => {
         let changed = 0, skippedReconciled = 0, skippedNoCategory = 0, unchanged = 0, skippedTransfers = 0, skippedSplits = 0, skippedStartingBalances = 0;
         const remove = new Set<string>();
+        const deletedIds: string[] = [];
         for (const id of ids) {
           const t = txns.find((x) => x.id === id);
           if (!t) continue;
@@ -2159,12 +2174,12 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
               if (t.splits.length) { skippedSplits++; continue; }
               if (t.categoryId === body.categoryId) { unchanged++; continue; }
               t.categoryId = body.categoryId ?? null; t.isIncome = false; break;
-            case 'delete': remove.add(id); break;
+            case 'delete': remove.add(id); deletedIds.push(id); break;
           }
           changed++;
         }
         txns = txns.filter((x) => !remove.has(x.id));
-        return { changed, skippedReconciled, skippedNoCategory, unchanged, skippedTransfers, skippedSplits, skippedStartingBalances };
+        return { changed, skippedReconciled, skippedNoCategory, deletedIds, unchanged, skippedTransfers, skippedSplits, skippedStartingBalances };
         });
         return { ...result, undoStepId: result.changed ? undoStepId : null };
       }),
@@ -2213,10 +2228,15 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
         if (!payeeUnused(p)) throw new ApiError(409, `${p.name} is used by transactions, so it cannot be deleted. Merge it into another payee instead.`);
         payees = payees.filter((x) => x !== p);
       }),
-      deleteUnusedPayees: () => requireSignIn(() => {
-        const before = payees.length;
+      deleteUnusedPayees: (expectedCount) => requireSignIn(() => {
+        // As PayeeService.DeleteUnusedAsync: the question named the list's count, so a different number unused now deletes nothing.
+        const unused = payees.filter(payeeUnused).length;
+        if (unused !== expectedCount) {
+          throw new ApiError(409, `The unused payees changed since the list was read: ${unused} are unused now, not ${expectedCount}. Nothing was deleted; check the list and try again.`,
+            null, 'unused_count_changed');
+        }
         payees = payees.filter((p) => !payeeUnused(p));
-        return { deletedCount: before - payees.length };
+        return { deletedCount: unused };
       }),
       removePayeeName: (id, nameId) => requireSignIn(() => {
         const p = findPayee(id);

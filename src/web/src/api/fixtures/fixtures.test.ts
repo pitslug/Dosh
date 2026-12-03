@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { createFixtureApi, FIXTURE_BUDGET_ID, fixtureImageKind } from '.';
 import type { ScheduledItemRequest } from '../types';
+import type { ApiError } from '../api';
 
 function must<T>(v: T | undefined): T {
   if (v === undefined) throw new Error('missing fixture row');
@@ -61,7 +62,7 @@ describe('fixture api', () => {
     const evergas = must(transactions.find((t) => t.payeeName === 'Evergas'));
     const result = await api.bulkTransactions({ ids: [nocat.id, reconciled.id, evergas.id], action: 'clear' });
     expect(result).toEqual({
-      changed: 1, skippedReconciled: 1, skippedNoCategory: 1, undoStepId: expect.any(String),
+      changed: 1, skippedReconciled: 1, skippedNoCategory: 1, undoStepId: expect.any(String), deletedIds: [],
       unchanged: 0, skippedTransfers: 0, skippedSplits: 0, skippedStartingBalances: 0,
     });
   });
@@ -796,9 +797,22 @@ describe('fixture payees (SPEC 4.12)', () => {
     const unused = before.filter((p) => p.unused);
     expect(unused.map((p) => p.name)).toContain('Driftwood Picture Framers');
     expect(before.find((p) => p.name === 'Harvest Lane Grocer')?.unused).toBe(false);
-    expect(await api.deleteUnusedPayees()).toEqual({ deletedCount: unused.length });
+    expect(await api.deleteUnusedPayees(unused.length)).toEqual({ deletedCount: unused.length });
     const after = await api.listAllPayees();
     expect(after.map((p) => p.id)).toEqual(before.filter((p) => !p.unused).map((p) => p.id));
-    expect(await api.deleteUnusedPayees()).toEqual({ deletedCount: 0 });
+    expect(await api.deleteUnusedPayees(0)).toEqual({ deletedCount: 0 });
   });
+
+  it('refuses Delete unused whose count is not the number unused now, as the server does, and deletes nothing', async () => {
+    const api = home();
+    const before = await api.listAllPayees();
+    const count = before.filter((p) => p.unused).length;
+    const refused = await api.deleteUnusedPayees(count + 1).then(() => null, (e: unknown) => e as ApiError);
+    expect(refused?.status).toBe(409);
+    expect(refused?.code).toBe('unused_count_changed');
+    expect(refused?.message).toBe(
+      `The unused payees changed since the list was read: ${count} are unused now, not ${count + 1}. Nothing was deleted; check the list and try again.`);
+    expect((await api.listAllPayees()).map((p) => p.id)).toEqual(before.map((p) => p.id));
+  });
+
 });

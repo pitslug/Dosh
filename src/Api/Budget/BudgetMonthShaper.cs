@@ -237,7 +237,17 @@ public static class BudgetMonthShaper
     {
         var s = c.Snapshot;
         var row = s.NeedRows.FirstOrDefault(n => n.CategoryId == categoryId);
-        if (row is not null) return (NeedView.From(row), null);
+        if (row is not null)
+        {
+            var figure = c.Needs.GetValueOrDefault(categoryId) switch
+            {
+                WeeklyNeed weekly => weekly.MonthFigure(c.Month, c.Weekday),
+                FortnightlyNeed fortnightly => fortnightly.MonthFigure(c.Month, c.Weekday),
+                MonthlyNeed monthly => monthly.Amount,
+                _ => (Money?)null,
+            };
+            return (NeedView.From(row) with { MonthFigureCents = figure?.Cents }, null);
+        }
         // The monthly buffer's need is synthesised, never stored: kind buffer, the month's Needed, no mode.
         if (c.Needs.GetValueOrDefault(categoryId) is BufferNeed buffer)
             return (new NeedView(NeedKind.Buffer, buffer.NeededForMonth(c.Month, c.Weekday, c.History(categoryId)).Cents, null, null), null);
