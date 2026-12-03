@@ -76,6 +76,9 @@ describe('the attention dot in the accounts panel', () => {
     expect(css).toMatch(/^\.att \{[^}]*background: var\(--now\)/m);
     expect(css).toMatch(/^\.acct-list \.acct \.att \{[^}]*position: absolute/m);
     expect(css).toMatch(/^\.acct-list \.acct \{[^}]*position: relative/m);
+    // The pencil sits in the same gutter, before the name, and takes the dot's place while the row is pointed at.
+    expect(css).toMatch(/^\.acct-list \.acct \.pen \{[^}]*position: absolute; left: 1px/m);
+    expect(css).toMatch(/^@media \(hover: hover\) \{ \.acct-list \.acct:hover \.att \{ visibility: hidden; \} \}/m);
   });
 
   it('keeps one link per account that wraps the name and the dot, so the row is clickable across the same width', () => {

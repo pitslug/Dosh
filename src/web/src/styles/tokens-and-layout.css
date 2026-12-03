@@ -745,6 +745,13 @@ details.igroup ul { margin: 0; padding: 8px 12px 10px 30px; display: grid; gap: 
    tinted with its own clear button while it filters. The selection bar stays one line too; the reconciled note gives way first. */
 .acct-list .acct.all { padding-left: 20px; margin-bottom: 4px; font-weight: 600; }
 .acct-list .acct.all + .grp { border-top: 1px solid var(--line); padding-top: 10px; }
+/* The edit pencil sits in the row's left gutter, before the name, so the pencils line up and the name runs to the
+   balance (owner, 3 December 2026). With a mouse it shows while the row is pointed at, in the dot's place; on a touch
+   screen, where it is always shown, the gutter widens to hold the pencil and then the dot. */
+.acct-list .acct .pen { position: absolute; left: 1px; top: 50%; transform: translateY(-50%); }
+.acct-list .acct .pen:focus-visible { background: #fff; }
+@media (hover: hover) { .acct-list .acct:hover .att { visibility: hidden; } }
+@media (hover: none) { .acct-list .acct, .acct-list .acct.all { padding-left: 36px; } .acct-list .acct .pen { left: 2px; } .acct-list .acct .att { left: 24px; } }
 .fbar { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; min-width: 0; }
 .fbar .fbox { position: relative; flex: none; display: block; }
 .fbar .fbox input { display: block; width: 100%; height: 32px; padding: 0 9px; border: 1px solid var(--line); border-radius: 8px; background: #fff; font-size: 13.5px; text-overflow: ellipsis; }

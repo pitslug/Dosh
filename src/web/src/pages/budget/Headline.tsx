@@ -54,9 +54,13 @@ function Underfunded({ data, target }: { data: BudgetMonth; target: WriteTarget 
   return (
     <div className="fact">
       <span>{L.underfunded}</span><b>{formatMoney(totalCents)}</b>
-      {/* The accessible name is the visible label; the tooltip is only a description. */}
-      <button type="button" className="btn blue fund" disabled={!canFundCents || busy || !target} onClick={() => void fund()}
-        aria-label={label} title={FUND_TOOLTIP}>{label}</button>
+      {/* A line of the fact, as the other facts' links are, so every fact is one height (owner, 3 December 2026). The
+          accessible name is the visible label; the tooltip is only a description. With nothing unallocated there is
+          nothing to press: the words say so. */}
+      {canFundCents > 0
+        ? <button type="button" className="linkbtn" disabled={busy || !target} onClick={() => void fund()}
+            aria-label={label} title={FUND_TOOLTIP}>{label}</button>
+        : <span>Nothing unallocated to fund it from</span>}
       {note && <small className="fundnote" role="status">{note}</small>}
     </div>
   );
@@ -75,17 +79,18 @@ function Uncategorised({ budgetId, cents }: { budgetId: string; cents: number })
 }
 
 /**
- * Previous and next month, and back to this month: beside the other controls, in
+ * Back to this month, then previous and next month: beside the other controls, in
  * the same style. It steps from the month asked for (the URL), not the month
  * still on screen while the next loads, so two quick clicks move two months.
  */
 function MonthNav({ month, current, onMonth }: { month: IsoMonth; current: IsoMonth; onMonth: (m: IsoMonth) => void }) {
   return (
     <div className="seg monthnav" role="group" aria-label="Month">
+      {/* Before the arrows, so they stay where they are whichever month is on screen (owner, 3 December 2026). */}
+      {month !== current && <button type="button" onClick={() => onMonth(current)}>This month</button>}
       <button type="button" aria-label="Previous month" onClick={() => onMonth(addMonths(month, -1))}>‹</button>
       <span className="m" aria-live="polite">{monthTitle(month)}</span>
       <button type="button" aria-label="Next month" onClick={() => onMonth(addMonths(month, 1))}>›</button>
-      {month !== current && <button type="button" onClick={() => onMonth(current)}>This month</button>}
     </div>
   );
 }
