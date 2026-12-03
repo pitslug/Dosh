@@ -287,12 +287,14 @@ public sealed class TransactionWriter(AppDbContext db, PayeeDirectory payees, Un
             switch (action)
             {
                 case BulkAction.Clear:
-                    if (!await MayClearStoredAsync(row, children, facts!))
+                    // A row with nothing to do is left alone first, so skippedNoCategory counts only rows that needed
+                    // clearing and were refused (review of 3 December 2026).
+                    if (row.State == TransactionState.Cleared && !row.NeedsApproval) continue;
+                    if (!MayClearStored(row, children, facts!))
                     {
                         skippedNoCategory++;
                         continue;
                     }
-                    if (row.State == TransactionState.Cleared && !row.NeedsApproval) continue;
                     SetState(row, children, TransactionState.Cleared);
                     changed++;
                     break;
@@ -639,10 +641,14 @@ public sealed class TransactionWriter(AppDbContext db, PayeeDirectory payees, Un
                 : OtherLeg.StartsUncleared,
         };
 
-    /// <summary>What <see cref="TransactionShape.Check"/> reads for a bulk clear: every account the rows touch and every category.</summary>
-    private sealed record BulkShapeFacts(IReadOnlyDictionary<Guid, ShapeAccount> Accounts, IReadOnlyDictionary<Guid, ShapeCategory> Categories);
+    /// <summary>
+    /// What <see cref="TransactionShape.Check"/> reads for a bulk clear: every account the rows touch, every category, and the
+    /// legs of every transfer the rows are part of, tracked, by pair id.
+    /// </summary>
+    private sealed record BulkShapeFacts(IReadOnlyDictionary<Guid, ShapeAccount> Accounts, IReadOnlyDictionary<Guid, ShapeCategory> Categories,
+        ILookup<Guid, Transaction> Legs);
 
-    /// <summary>The facts for every wanted row of a bulk clear, in three queries whatever the number of rows.</summary>
+    /// <summary>The facts for every wanted row of a bulk clear, in four queries whatever the number of rows.</summary>
     private async Task<BulkShapeFacts> BulkShapeFactsAsync(IReadOnlyList<Transaction> rows)
     {
         var accountIds = rows.Select(r => r.AccountId).Concat(rows.Where(r => r.TransferAccountId is not null).Select(r => r.TransferAccountId!.Value))
@@ -652,7 +658,12 @@ public sealed class TransactionWriter(AppDbContext db, PayeeDirectory payees, Un
         var parents = (await db.Set<Category>().Where(c => c.ParentId != null).Select(c => c.ParentId!.Value).Distinct().ToListAsync()).ToHashSet();
         var categories = (await db.Set<Category>().AsNoTracking().ToListAsync())
             .ToDictionary(c => c.Id, c => ShapeCategory.From(c, parents.Contains(c.Id)));
-        return new BulkShapeFacts(accounts, categories);
+        // Every leg of the rows' transfers in one query, tracked, so a leg is the unit of work's own instance (one query per
+        // leg made a large clear slow; review of 3 December 2026).
+        var pairIds = rows.Where(r => r.TransferPairId is not null).Select(r => r.TransferPairId!.Value).Distinct().ToList();
+        var legs = pairIds.Count == 0 ? []
+            : await db.Set<Transaction>().Where(t => t.TransferPairId != null && pairIds.Contains(t.TransferPairId.Value)).ToListAsync();
+        return new BulkShapeFacts(accounts, categories, legs.ToLookup(t => t.TransferPairId!.Value));
     }
 
     /// <summary>
@@ -661,9 +672,10 @@ public sealed class TransactionWriter(AppDbContext db, PayeeDirectory payees, Un
     /// either leg carries, and its other leg kept with its state. Bulk clear skips a row this refuses rather than refusing
     /// the request; only a missing category can stop a row saved through the rules.
     /// </summary>
-    private async Task<bool> MayClearStoredAsync(Transaction row, IReadOnlyList<Transaction> children, BulkShapeFacts facts)
+    private static bool MayClearStored(Transaction row, IReadOnlyList<Transaction> children, BulkShapeFacts facts)
     {
-        var pair = row.TransferAccountId is null ? null : await OtherLegAsync(row);
+        var pair = row.TransferAccountId is null || row.TransferPairId is not Guid pairId ? null
+            : facts.Legs[pairId].FirstOrDefault(t => !ReferenceEquals(t, row));
         var draft = new ShapeDraft(row.AccountId, row.TransferAccountId, row.AmountCents, row.CategoryId ?? pair?.CategoryId,
             row.IsIncome || (pair?.IsIncome ?? false), TransactionState.Cleared,
             children.Count == 0 ? null : children.Select(c => new SplitInput(c.CategoryId, c.AmountCents, c.Memo)).ToList(), row.IsStartingBalance)
