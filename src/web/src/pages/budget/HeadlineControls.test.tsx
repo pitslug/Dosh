@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, render, screen, within } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { MemoryRouter, Route, Routes, useParams } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import type { Api } from '../../api/api';
@@ -57,14 +57,17 @@ describe('the headline controls', () => {
     expect(fund.classList.contains('btn')).toBe(false);
   });
 
-  it('say so in words, with no dead button, when nothing is unallocated', async () => {
+  it('keep Fund it a button when nothing is unallocated, and ask before going below zero', async () => {
     const api = holder.api?.forBudget(FIXTURE_BUDGET_ID);
     if (!api) throw new Error('missing');
     // Far more than the budget holds, so Unallocated goes below zero.
     await api.setAllocation('2026-12', 'groceries', 5_000_000, 'month', 'now');
     open('2026-12');
     const facts = within(await headline());
-    expect(await facts.findByText('Nothing unallocated to fund it from')).toBeTruthy();
-    expect(facts.queryByRole('button', { name: /^Fund / })).toBeNull();
+    const fund = await facts.findByRole('button', { name: 'Fund it' });
+    expect(facts.queryByText('Nothing unallocated to fund it from')).toBeNull();
+    fireEvent.click(fund);
+    const box = await screen.findByRole('dialog', { name: /^Fund / });
+    expect(within(box).getAllByRole('option').map((o) => o.textContent)).toEqual(['All of it: takes Unallocated below zero']);
   });
 });

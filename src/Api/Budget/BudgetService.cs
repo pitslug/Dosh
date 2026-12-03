@@ -184,10 +184,12 @@ public sealed class BudgetService(AppDbContext db, BudgetSnapshotLoader loader, 
     }
 
     /// <summary>
-    /// Tops up each underfunded leaf category, critical first, then important, then flexible, and within a priority
-    /// in display order, until Unallocated reaches zero; the last one may be partly funded and Unallocated never goes
-    /// below zero. Hidden categories are skipped. With <c>categoryIds</c>, only those leaves (or the line items of
-    /// those categories) are funded. Every candidate not funded in full is reported as left short.
+    /// Tops up each underfunded leaf category in <see cref="UnderfundedFunding"/>'s order (critical first, then important,
+    /// then flexible, within a priority in display order). By default the purse is Unallocated: it stops when that
+    /// reaches zero, the last one may be partly funded and Unallocated never goes below zero. With <c>belowZero</c> the
+    /// purse is unlimited, by the person's choice: every target is funded in full and Unallocated may go below zero.
+    /// Hidden categories are skipped. With <c>categoryIds</c>, only those leaves (or the line items of those categories)
+    /// are funded. Every candidate not funded in full is reported as left short.
     /// </summary>
     private async Task<(long Total, List<FundedCategory> Funded, List<FundedCategory> LeftShort)> FundUnderfundedInTransactionAsync(YearMonth month, FundUnderfundedInput? input)
     {
@@ -197,26 +199,9 @@ public sealed class BudgetService(AppDbContext db, BudgetSnapshotLoader loader, 
         var underfunded = view.Groups.SelectMany(g => g.Categories).SelectMany(c => c.Items.Count == 0 ? [c] : c.Items)
             .ToDictionary(c => c.Id, c => c.Figures.UnderfundedCents);
 
-        var filter = input?.CategoryIds?.ToHashSet();
-        // Allocating in the month also comes off today's Unallocated, which already counts the viewed month's own
-        // cash overspending (a month's overspending reduces Unallocated from the next month). So the money in hand
-        // is the smaller of the two, never below zero. Unlike a hand allocation (SPEC 4.6), this button never takes
-        // Unallocated below zero.
-        var remaining = Math.Max(0, Math.Min(computation.MonthResult.Unallocated.Cents, computation.CurrentResult.Unallocated.Cents));
-        var funded = new List<FundedCategory>();
-        var leftShort = new List<FundedCategory>();
-        // OrderBy is stable, so display order holds within each priority.
-        foreach (var (leaf, hidden) in BudgetOrder.Leaves(snapshot).OrderBy(l => l.Leaf.Priority))
-        {
-            if (hidden) continue;
-            if (filter is not null && !filter.Contains(leaf.Id) && !(leaf.ParentId is Guid p && filter.Contains(p))) continue;
-            var need = underfunded.GetValueOrDefault(leaf.Id);
-            if (need <= 0) continue;
-            var amount = Math.Max(0, Math.Min(need, remaining));
-            remaining -= amount;
-            if (amount > 0) funded.Add(new FundedCategory(leaf.Id, amount));
-            if (amount < need) leftShort.Add(new FundedCategory(leaf.Id, need - amount));
-        }
+        var targets = UnderfundedFunding.Targets(snapshot, underfunded, input?.CategoryIds?.ToHashSet());
+        var plan = UnderfundedFunding.Plan(targets, input?.BelowZero == true ? null : UnderfundedFunding.FromUnallocated(computation));
+        var funded = plan.Funded.ToList();
 
         if (funded.Count > 0)
         {
@@ -225,13 +210,13 @@ public sealed class BudgetService(AppDbContext db, BudgetSnapshotLoader loader, 
             foreach (var f in funded)
             {
                 var row = rows.GetValueOrDefault(f.CategoryId);
-                Put(row, month, f.CategoryId, (row?.AmountCents ?? 0) + f.AmountCents);
+                Put(row, month, f.CategoryId, checked((row?.AmountCents ?? 0) + f.AmountCents));
             }
             log.WriteForSave(AllocationChangeKind.FundedUnderfunded);
             await journal.RecordAsync(UndoKind.Allocation);
             await db.SaveChangesAsync();
         }
-        return (funded.Sum(f => f.AmountCents), funded, leftShort);
+        return (plan.TotalCents, funded, plan.LeftShort.ToList());
     }
 
     /// <summary>Sets one allocation; zero removes the row, so an empty month never counts as a month with data.</summary>

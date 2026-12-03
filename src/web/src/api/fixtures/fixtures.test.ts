@@ -473,6 +473,28 @@ describe('fixture api', () => {
     expect(r.month.unallocatedCents).toBe(0);
   });
 
+  it('reads the fund figures from the same plan the write follows, and funds everything below zero by choice', async () => {
+    const api = home();
+    const before = await api.getBudget('2026-12', 'month', 'now');
+    expect(before.fund).toEqual({ underfundedCents: 36167, fromUnallocatedCents: 34200 });
+    const r = await api.fundUnderfunded('2026-12', undefined, 'month', 'now', true);
+    expect(r.allocatedCents).toBe(before.fund.underfundedCents);
+    expect(r.leftShort).toEqual([]);
+    expect(r.month.unallocatedCents).toBe(34200 - 36167);
+    expect(r.month.fund).toEqual({ underfundedCents: 0, fromUnallocatedCents: 0 });
+    // A second press funds nothing and records no step.
+    const again = await api.fundUnderfunded('2026-12', undefined, 'month', 'now', true);
+    expect([again.allocatedCents, again.undoStepId]).toEqual([0, null]);
+  });
+
+  it('leaves hidden categories and the line items of a hidden category out of the fund figures', async () => {
+    const api = home();
+    const before = (await api.getBudget('2026-12', 'month', 'now')).fund.underfundedCents;
+    await api.updateCategory('utilities', { isHidden: true });
+    // Water (43.34 short) is a line item of Utilities.
+    expect((await api.getBudget('2026-12', 'month', 'now')).fund.underfundedCents).toBe(before - 4334);
+  });
+
   it('allocates more than is unallocated, like the server, and Unallocated reads below zero', async () => {
     const api = home();
     await expect(api.setAllocation('2026-12', 'household', 10000 + 34201)).resolves.toMatchObject({ unallocatedCents: -1 });

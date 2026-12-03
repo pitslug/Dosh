@@ -635,6 +635,11 @@ export interface BudgetMonth {
   undoStepId: Id | null;
   /** The monthly buffer for the viewed month (SPEC 4.9), or null when no category is nominated. */
   buffer: BudgetBuffer | null;
+  /**
+   * Fund underfunded over visible leaves (SPEC 4.6): the total underfunded, which `belowZero` would add, and what the
+   * default press would add from Unallocated (the smaller of the month's and today's). The client works neither out.
+   */
+  fund: { underfundedCents: Cents; fromUnallocatedCents: Cents };
 }
 
 // ---------- 4.9 The monthly buffer ----------

@@ -36,15 +36,6 @@ export function findCategory(groups: BudgetGroup[], id: string): BudgetCategory 
   return undefined;
 }
 
-/**
- * The Underfunded headline: total still needed this month by the visible leaves
- * (Fund underfunded skips hidden ones), and how much of it Unallocated can cover.
- * `underfundedCents` is a month figure at every scale (SPEC 4.9).
- */
-export function underfundedSummary(groups: BudgetGroup[], unallocatedCents: Cents): { totalCents: Cents; canFundCents: Cents } {
-  const totalCents = leaves(visibleGroups(groups)).reduce((t, c) => t + Math.max(0, c.figures.underfundedCents), 0);
-  return { totalCents, canFundCents: Math.min(totalCents, Math.max(0, unallocatedCents)) };
-}
 
 /**
  * Money can be allocated to any leaf, payment categories included: allocating to

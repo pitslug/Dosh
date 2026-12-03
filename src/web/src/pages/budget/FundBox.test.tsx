@@ -1,0 +1,192 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { MemoryRouter } from 'react-router-dom';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import type { Api } from '../../api/api';
+import { budgetViewKey } from '../../budgets/paths';
+
+// The headline's Fund (owner, 3 December 2026; SPEC 4.6): the whole app against the invented server, fresh for each test.
+// The invented December starts with $342.00 unallocated against $361.67 underfunded.
+const server = vi.hoisted(() => ({ api: null as unknown as Api }));
+vi.mock('../../api', async (importOriginal) => {
+  const real = await importOriginal<typeof import('../../api')>();
+  const api = new Proxy({}, { get: (_t, key: string) => (server.api as unknown as Record<string, unknown>)[key] }) as Api;
+  return { ...real, useFixtures: false, api };
+});
+
+const { createFixtureApi, FIXTURE_BUDGET_ID } = await import('../../api/fixtures');
+const { App } = await import('../../App');
+
+beforeEach(() => { sessionStorage.clear(); server.api = createFixtureApi({ signedIn: true }); });
+afterEach(() => { cleanup(); localStorage.clear(); vi.restoreAllMocks(); });
+
+const home = () => server.api.forBudget(FIXTURE_BUDGET_ID);
+
+function open() {
+  localStorage.setItem(budgetViewKey(FIXTURE_BUDGET_ID), JSON.stringify({ mode: 'now', layout: 'list' }));
+  render(
+    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+      <MemoryRouter initialEntries={[`/b/${FIXTURE_BUDGET_ID}/budget?month=2026-12`]}>
+        <App />
+      </MemoryRouter>
+    </QueryClientProvider>,
+  );
+}
+
+/** Leaves the month with exactly this much unallocated, by allocating to the card's payment category (it has no need). */
+async function setUnallocated(cents: number) {
+  const b = await home().getBudget('2026-12', 'month', 'now');
+  await home().setAllocation('2026-12', 'cardpay', b.unallocatedCents - cents, 'month', 'now');
+}
+
+const headline = () => screen.findByRole('region', { name: 'Headline figures' });
+const fundButton = async () => within(await headline()).findByRole('button', { name: 'Fund it' });
+const spyFund = () => vi.spyOn(home(), 'fundUnderfunded');
+const optionTexts = (d: HTMLElement) => within(d).getAllByRole('option').map((o) => o.textContent);
+const selected = (d: HTMLElement) => within(d).getAllByRole('option').filter((o) => o.getAttribute('aria-selected') === 'true').map((o) => o.textContent);
+
+async function openBox() {
+  fireEvent.click(await fundButton());
+  return screen.findByRole('dialog', { name: /^Fund / });
+}
+
+describe('the headline Fund', () => {
+  it('is a button labelled Fund it even with nothing unallocated', async () => {
+    await setUnallocated(-5_000);
+    open();
+    const button = await fundButton();
+    expect(button.classList.contains('linkbtn')).toBe(true);
+    expect(screen.queryByText('Nothing unallocated to fund it from')).toBeNull();
+  });
+
+  it('funds at once, with no box, when Unallocated covers it all', async () => {
+    // The server says Unallocated covers it all; the request is held unanswered.
+    const budget = home();
+    const real = budget.getBudget.bind(budget);
+    vi.spyOn(budget, 'getBudget').mockImplementation(async (...args) => ({ ...(await real(...args)), fund: { underfundedCents: 36_167, fromUnallocatedCents: 36_167 } }));
+    const fund = spyFund().mockImplementation(() => new Promise(() => undefined));
+    open();
+    fireEvent.click(await fundButton());
+    await waitFor(() => expect(fund).toHaveBeenCalledTimes(1));
+    expect(fund).toHaveBeenCalledWith('2026-12', undefined, 'month', 'now', false);
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
+  it('otherwise asks, headed by the total, with From Unallocated chosen and All of it after', async () => {
+    const fund = spyFund();
+    open();
+    const d = await openBox();
+    expect(within(d).getByRole('heading').textContent).toBe('Fund $361.67 underfunded');
+    expect(optionTexts(d)).toEqual(['From Unallocated: funds $342.00', 'All of it: takes Unallocated below zero']);
+    expect(selected(d)).toEqual(['From Unallocated: funds $342.00']);
+    expect(document.activeElement).toBe(within(d).getByRole('listbox'));
+    expect(fund).not.toHaveBeenCalled();
+  });
+
+  it('takes From Unallocated on Enter, never below zero, and puts the focus back on Fund it', async () => {
+    const fund = spyFund();
+    open();
+    const d = await openBox();
+    fireEvent.keyDown(within(d).getByRole('listbox'), { key: 'Enter' });
+    await waitFor(() => expect(fund).toHaveBeenCalledTimes(1));
+    expect(fund).toHaveBeenCalledWith('2026-12', undefined, 'month', 'now', false);
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(document.activeElement).toBe(await fundButton());
+  });
+
+  it('sends belowZero only after the person arrows to All of it', async () => {
+    const fund = spyFund();
+    open();
+    const d = await openBox();
+    const list = within(d).getByRole('listbox');
+    fireEvent.keyDown(list, { key: 'ArrowDown' });
+    expect(selected(d)).toEqual(['All of it: takes Unallocated below zero']);
+    fireEvent.keyDown(list, { key: 'Enter' });
+    await waitFor(() => expect(fund).toHaveBeenCalledWith('2026-12', undefined, 'month', 'now', true));
+    expect(fund).toHaveBeenCalledTimes(1);
+  });
+
+  it('sends belowZero when the person points to All of it and presses Fund', async () => {
+    const fund = spyFund();
+    open();
+    const d = await openBox();
+    fireEvent.click(within(d).getByRole('option', { name: 'All of it: takes Unallocated below zero' }));
+    expect(fund).not.toHaveBeenCalled();
+    fireEvent.click(within(d).getByRole('button', { name: 'Fund' }), { detail: 1 });
+    await waitFor(() => expect(fund).toHaveBeenCalledWith('2026-12', undefined, 'month', 'now', true));
+  });
+
+  it('with nothing unallocated offers only All of it, chooses nothing, and Enter and Fund wait for a choice', async () => {
+    await setUnallocated(-5_000);
+    const fund = spyFund();
+    open();
+    const d = await openBox();
+    expect(optionTexts(d)).toEqual(['All of it: takes Unallocated below zero']);
+    expect(selected(d)).toEqual([]);
+    const list = within(d).getByRole('listbox');
+    fireEvent.keyDown(list, { key: 'Enter' });
+    fireEvent.click(within(d).getByRole('button', { name: 'Fund' }), { detail: 1 });
+    expect(fund).not.toHaveBeenCalled();
+    expect(screen.getByRole('dialog')).toBe(d);
+    fireEvent.keyDown(list, { key: 'ArrowDown' });
+    expect(selected(d)).toEqual(['All of it: takes Unallocated below zero']);
+    fireEvent.keyDown(list, { key: 'Enter' });
+    await waitFor(() => expect(fund).toHaveBeenCalledWith('2026-12', undefined, 'month', 'now', true));
+  });
+
+  it('does nothing on a held Enter, in the box or on Fund it', async () => {
+    const fund = spyFund();
+    open();
+    const button = await fundButton();
+    expect(fireEvent.keyDown(button, { key: 'Enter', repeat: true })).toBe(false);
+    const d = await openBox();
+    expect(fireEvent.keyDown(within(d).getByRole('listbox'), { key: 'Enter', repeat: true })).toBe(false);
+    expect(fund).not.toHaveBeenCalled();
+    expect(screen.getByRole('dialog')).toBe(d);
+  });
+
+  it('ignores the second click of a double click on Fund, and sends one request', async () => {
+    const fund = spyFund();
+    open();
+    const d = await openBox();
+    const confirm = within(d).getByRole('button', { name: 'Fund' });
+    fireEvent.click(confirm, { detail: 2 });
+    expect(fund).not.toHaveBeenCalled();
+    act(() => {
+      fireEvent.click(confirm, { detail: 1 });
+      fireEvent.click(confirm, { detail: 1 });
+    });
+    await waitFor(() => expect(fund).toHaveBeenCalledTimes(1));
+    expect(fund).toHaveBeenCalledWith('2026-12', undefined, 'month', 'now', false);
+  });
+
+  it('closes on Escape, which it keeps from the page, sends nothing and puts the focus back on Fund it', async () => {
+    const fund = spyFund();
+    open();
+    const d = await openBox();
+    expect(fireEvent.keyDown(within(d).getByRole('listbox'), { key: 'Escape' })).toBe(false);
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(document.activeElement).toBe(await fundButton());
+    expect(fund).not.toHaveBeenCalled();
+  });
+
+  it('closes when the write target changes', async () => {
+    open();
+    await openBox();
+    // A click event alone (no mousedown), so only the change of mode can close it.
+    fireEvent.click(within(await headline()).getByRole('button', { name: 'Plan' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  });
+
+  it('takes every figure from the server’s fund object', async () => {
+    const budget = home();
+    const real = budget.getBudget.bind(budget);
+    vi.spyOn(budget, 'getBudget').mockImplementation(async (...args) => ({ ...(await real(...args)), fund: { underfundedCents: 12_300, fromUnallocatedCents: 4_500 } }));
+    open();
+    const head = within(await headline());
+    expect(await head.findByText('$123.00')).toBeTruthy();
+    const d = await openBox();
+    expect(within(d).getByRole('heading').textContent).toBe('Fund $123.00 underfunded');
+    expect(optionTexts(d)[0]).toBe('From Unallocated: funds $45.00');
+  });
+});

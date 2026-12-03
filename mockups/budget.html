@@ -41,23 +41,63 @@ function emptyNote() {
 }
 
 /* ---------- shared parts ---------- */
-/* Underfunded: what each line still needs this month. One button tops them all up, in list order, until Unallocated runs out. */
+/* Underfunded: what each line still needs this month. Fund tops them up, most critical first. When Unallocated covers it
+   all it funds at once; otherwise it asks: what Unallocated holds, or all of it, taking Unallocated below zero. The app
+   takes both figures from the server (fund.underfundedCents and fund.fromUnallocatedCents). */
 function shortfalls() { return allItems().flatMap(leaves).map(l => ({ l, short: Math.max(0, l.need - l.allocated) })).filter(x => x.short > 0); }
+const fundFigures = () => { const total = shortfalls().reduce((t, x) => t + x.short, 0); return { total, can: Math.min(total, Math.max(0, state.unallocated)) }; };
 function underfundedButton() {
-  const total = shortfalls().reduce((t, x) => t + x.short, 0);
+  const { total } = fundFigures();
   if (!total) return `<div class="fact"><span>Underfunded</span><b style="color:var(--ok)">Nothing</b><span>every need is met</span></div>`;
-  const can = Math.min(total, Math.max(0, state.unallocated));
   return `<div class="fact"><span>Underfunded</span><b>${fmt(total)}</b>
-    <button class="btn blue fund" data-act="fund" ${can ? '' : 'disabled'} title="Tops up every underfunded category from Unallocated, in list order">${can < total ? 'Fund ' + fmt(can) + ' of it' : 'Fund it all'}</button></div>`;
+    <button class="linkbtn" data-act="fund" aria-haspopup="dialog" aria-expanded="${!!state.fund}" title="Tops up underfunded categories, most critical first. Asks before taking Unallocated below zero.">Fund it</button></div>`;
 }
-function fundUnderfunded() {
-  let left = Math.max(0, state.unallocated), n = 0, moved = 0;
+function fundUnderfunded(belowZero) {
+  let left = belowZero ? Infinity : Math.max(0, state.unallocated), n = 0, moved = 0;
   const before = snapAlloc();
   for (const { l, short } of shortfalls()) { if (!left) break; const give = Math.min(short, left); l.allocated += give; l.available += give; left -= give; moved += give; n++; }
   state.unallocated -= moved;
   /* The words use the count of categories funded, as the server gives it. */
   if (n) rememberFrom(before, `funded ${n} ${n === 1 ? 'category' : 'categories'} in ${MONTH_NAME}`);
   toast(moved ? `Allocated ${fmt(moved)} across ${n} ${n === 1 ? 'category' : 'categories'}` : 'Nothing left in Unallocated to give');
+}
+/* The Fund button: at once when Unallocated covers it all, otherwise the box. */
+function pressFund() {
+  if (state.fund) return closeFund();
+  const { total, can } = fundFigures();
+  if (can === total) return fundUnderfunded(false);
+  /* Below zero is never the default: with nothing unallocated nothing is chosen, and Enter waits for a choice. */
+  state.fund = { active: can > 0 ? 0 : -1 };
+}
+function fundChoicesOf() {
+  const { can } = fundFigures();
+  return [...(can > 0 ? [{ key: 'unallocated', words: `From Unallocated: funds ${fmt(can)}`, belowZero: false }] : []),
+    { key: 'all', words: 'All of it: takes Unallocated below zero', belowZero: true }];
+}
+function fundBox() {
+  if (!state.fund) return '';
+  const { total } = fundFigures(), list = fundChoicesOf(), active = list[state.fund.active];
+  return `<div class="move-box fund-box" role="dialog" aria-modal="true" aria-labelledby="fd-t" style="visibility:hidden">
+    <h2 id="fd-t">Fund ${fmt(total)} underfunded</h2>
+    <ul id="fd-l" class="move-list" role="listbox" tabindex="0" aria-label="Fund from"${active ? ` aria-activedescendant="fd-${active.key}"` : ''}>${list.map((c, i) =>
+      `<li id="fd-${c.key}" role="option" data-fchoose="${i}" aria-selected="${c === active}"><span>${c.words}</span></li>`).join('')}</ul>
+    <div class="btnrow"><button class="btn" data-act="fundgo">Fund</button><button class="btn ghost" data-act="fundcancel">Cancel</button></div></div>`;
+}
+function closeFund(keepFocus) { state.fund = null; if (!keepFocus) state.refocus = '[data-act="fund"]'; }
+function doFund() {
+  const pick = fundChoicesOf()[state.fund.active];
+  if (!pick) return;
+  closeFund();
+  fundUnderfunded(pick.belowZero);
+}
+function placeFund() {
+  const box = $('.fund-box'), btn = $('[data-act="fund"]'); if (!box) return;
+  if (!btn) { state.fund = null; box.remove(); return; }
+  const r = btn.getBoundingClientRect(), b = box.getBoundingClientRect();
+  box.style.top = (r.bottom + 6) + 'px';
+  box.style.left = Math.max(8, Math.min(r.left, innerWidth - b.width - 8)) + 'px';
+  box.style.visibility = '';
+  if (document.activeElement !== $('#fd-l')) $('#fd-l').focus();
 }
 /* Undo and redo for allocations: the last 5 changes, each with the words for what it did. */
 const undoStack = [], redoStack = [], KEEP = 5;
@@ -509,6 +549,7 @@ function render() {
   ['.inner > section', '.inner > .detail'].forEach((q, i) => { if ($(q)) { $(q).scrollTop = pos[i][0]; $(q).scrollLeft = pos[i][1]; } });
   const inp = $('input.alloc'); if (inp) { inp.focus(); inp.select(); }
   if (state.move) { $('#app').insertAdjacentHTML('beforeend', moveBox()); placeMove(); }
+  if (state.fund) { $('#app').insertAdjacentHTML('beforeend', fundBox()); placeFund(); }
   if (state.refocus) { const back = $(state.refocus); state.refocus = null; if (back) back.focus(); }
   const rn = $('input.rowrename');
   if (rn) { rn.focus(); if (renaming.select) { rn.select(); renaming.select = false; } else rn.setSelectionRange(rn.value.length, rn.value.length); }
@@ -526,6 +567,16 @@ document.addEventListener('click', e => {
     else if (m.dataset.act === 'movecancel') closeMove();
     return render();
   }
+  /* The Fund box: a choice is chosen by pointing at it; Fund confirms (a second click of a double click does nothing). */
+  if (e.target.closest('.fund-box')) {
+    const f = e.target.closest('[data-fchoose],[data-act]');
+    if (!f) return;
+    if (f.dataset.fchoose) state.fund.active = Number(f.dataset.fchoose);
+    else if (f.dataset.act === 'fundgo') { if (e.detail > 1) return; doFund(); }
+    else if (f.dataset.act === 'fundcancel') closeFund();
+    return render();
+  }
+  if (state.fund && !e.target.closest('[data-act="fund"]')) closeFund(true);
   const mv = e.target.closest('[data-move]');
   if (mv) { openMove(mv.dataset.move, mv.dataset.where); return render(); }
   const closed = !!state.move;
@@ -539,7 +590,7 @@ document.addEventListener('click', e => {
   else if (d.dir) { dir = d.dir; history.replaceState(null, '', '#' + dir); }
   else if (d.twist) state.open[d.twist] = !state.open[d.twist];
   else if (d.gtwist) toggleGroup(d.gtwist);   /* the selection and every figure stay as they are */
-  else if (d.act === 'fund') fundUnderfunded();
+  else if (d.act === 'fund') pressFund();
   else if (d.act === 'undo') restore(undoStack, redoStack, 'Undo');
   else if (d.act === 'redo') restore(redoStack, undoStack, 'Redo');
   else if (d.act) return toast('Not built in the mock-up');
@@ -559,8 +610,23 @@ document.addEventListener('keydown', e => {
   }
   /* A held Enter or Space never opens, advances or sends: on a figure or anywhere in the move box, a repeat is dropped
      (stopping its default also stops the click a button would make of it). */
-  if (e.repeat && (e.key === 'Enter' || e.key === ' ') && (e.target.closest('.move-box') || e.target.closest('[data-move]'))
+  if (e.repeat && (e.key === 'Enter' || e.key === ' ') && (e.target.closest('.move-box') || e.target.closest('[data-move]') || e.target.closest('[data-act="fund"]'))
       && (e.key === 'Enter' || e.target.matches('button'))) { e.preventDefault(); return; }
+  if (state.fund && e.target.closest('.fund-box')) {
+    if (e.key === 'Escape') { e.preventDefault(); closeFund(); return render(); }
+    if (e.key === 'Tab') {   /* focus stays inside the box */
+      const stops = [...$('.fund-box').querySelectorAll('[tabindex="0"], button')], i = stops.indexOf(e.target);
+      if (e.shiftKey && i === 0) { e.preventDefault(); stops[stops.length - 1].focus(); }
+      else if (!e.shiftKey && i === stops.length - 1) { e.preventDefault(); stops[0].focus(); }
+      return;
+    }
+    if (e.target.id === 'fd-l') {
+      const n = fundChoicesOf().length;
+      if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); state.fund.active = Math.min(n - 1, Math.max(0, state.fund.active + (e.key === 'ArrowDown' ? 1 : -1))); return render(); }
+      if (e.key === 'Enter') { e.preventDefault(); if (!e.repeat) doFund(); return render(); }
+    }
+    return;
+  }
   if (state.move && e.target.closest('.move-box')) {
     const m = state.move;
     if (e.key === 'Escape') { closeMove(); return render(); }

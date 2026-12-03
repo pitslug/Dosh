@@ -128,7 +128,17 @@ public sealed record BudgetMonthView(
 
     /// <summary>The monthly buffer for the viewed month (docs/SPEC.md 4.9), or null when no category is nominated.</summary>
     public BufferView? Buffer { get; init; }
+
+    /// <summary>The headline's Fund figures over visible leaves (docs/SPEC.md 4.6), from fund underfunded's own plan.</summary>
+    public FundView Fund { get; init; } = new(0, 0);
 }
+
+/// <summary>
+/// Fund underfunded for the viewed month over visible leaves (SPEC 4.6): <c>UnderfundedCents</c> is the total underfunded,
+/// what <c>belowZero</c> would add; <c>FromUnallocatedCents</c> what the default press would add, from the smaller of the
+/// month's and today's Unallocated. Both from <see cref="UnderfundedFunding"/>; the client works neither out.
+/// </summary>
+public sealed record FundView(long UnderfundedCents, long FromUnallocatedCents);
 
 /// <summary>
 /// The monthly buffer for the viewed month (docs/SPEC.md 2.2, 4.9). <c>MonthCents</c> is BufferFor(m), signed: positive
@@ -159,7 +169,11 @@ public sealed record BufferOutlookView(string Month, long ChangeCents, long Hold
 
 public sealed record AllocationInput(long? AllocatedCents);
 
-public sealed record FundUnderfundedInput(List<Guid>? CategoryIds);
+/// <summary>
+/// Fund underfunded (SPEC 4.6): <c>categoryIds</c> narrows it; <c>belowZero</c> (default false) funds every target in full
+/// and lets Unallocated go below zero, by the person's choice.
+/// </summary>
+public sealed record FundUnderfundedInput(List<Guid>? CategoryIds, bool? BelowZero = null);
 
 /// <summary>A move in one month (SPEC 4.6): a null side is Unallocated; never both, never the same category twice.</summary>
 public sealed record MoveInput(Guid? FromCategoryId, Guid? ToCategoryId, long? AmountCents);
