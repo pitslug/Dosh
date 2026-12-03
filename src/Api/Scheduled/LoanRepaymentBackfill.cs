@@ -21,7 +21,7 @@ namespace Budgeting.Api.Scheduled;
 public static class LoanRepaymentBackfill
 {
     /// <summary>Runs over every budget and answers how many repayments it made.</summary>
-    public static async Task<int> RunAsync(IServiceProvider services, ILogger? logger = null, CancellationToken cancellationToken = default)
+    public static async Task<int> RunAsync(IServiceProvider services, ILogger logger, CancellationToken cancellationToken = default)
     {
         List<Guid> budgets;
         await using (var scope = services.CreateAsyncScope())
@@ -40,7 +40,7 @@ public static class LoanRepaymentBackfill
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
-                if (logger is not null) AppEvents.LoanRepaymentBackfillFailed(logger, budgetId, ex.GetType().Name);
+                AppEvents.LoanRepaymentBackfillFailed(logger, budgetId, ex.GetType().Name);
             }
         }
         return made;

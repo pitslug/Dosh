@@ -74,7 +74,8 @@ public sealed class BudgetSnapshot
             };
         }
         foreach (var (categoryId, bill) in BillByCategory)
-            needs.TryAdd(categoryId, new BillNeed(Money.FromCents(bill.AmountCents), ScheduleMapping.ToEngine(bill), bill.StartDate, Today, bill.Mode));
+            if (ScheduleMapping.TryToEngine(bill) is { } schedule)
+                needs.TryAdd(categoryId, new BillNeed(Money.FromCents(bill.AmountCents), schedule, bill.StartDate, Today, bill.Mode));
 
         // The monthly buffer's need, synthesised only while it is in effect (docs/SPEC.md 2.2). In effect means it has no
         // stored need, so nothing above is replaced.

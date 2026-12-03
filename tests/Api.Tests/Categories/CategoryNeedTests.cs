@@ -1255,7 +1255,7 @@ public class CategoryNeedTests
             return;
         }
         var start = bill.StartDate > DateOnly.Parse(Today, System.Globalization.CultureInfo.InvariantCulture) ? bill.StartDate : DateOnly.Parse(Today, System.Globalization.CultureInfo.InvariantCulture);
-        Assert.Equal(ScheduleMapping.ToEngine(bill).Occurrences(start, new DateOnly(2999, 12, 31)).Take(4).ToList(), dates);
+        Assert.Equal(ScheduleMapping.TryToEngine(bill)!.Occurrences(start, new DateOnly(2999, 12, 31)).Take(4).ToList(), dates);
         Assert.Equal(4, dates.Count);
         var after = await Read(app, category);
         if (after.GetProperty("byDate").Str("repeat") == "months")

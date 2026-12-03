@@ -109,6 +109,5 @@ export function whyText(c: BudgetCategory, ctx: TextContext, monthNeededCents: C
   if (need.kind === 'fortnightly') return `Half of ${needMoney(need.amountCents)} a fortnight × ${ctx.weeksInMonth} ${weekdayPlural(ctx.weekCountWeekday)}${equals}` + left;
   if (need.kind === 'monthly') return `${needMoney(need.amountCents)} every month.` + left;
 
-
   return c.bill ? assignedText(c.bill, ctx.month) : 'Not active.';
 }

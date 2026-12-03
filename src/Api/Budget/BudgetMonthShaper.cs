@@ -57,7 +57,8 @@ public static class BudgetMonthShaper
             .Select(p => new PayView(p.Id, p.Name, p.AmountCents, ScheduledRules.NextDue(p, s.Today)))
             .OrderBy(p => p.NextDate ?? DateOnly.MaxValue).ThenBy(p => p.Name, StringComparer.OrdinalIgnoreCase).ThenBy(p => p.ScheduledItemId)
             .ToList();
-        var planPay = s.ActivePays.Aggregate(Money.Zero, (sum, p) => sum + new Pay(Money.FromCents(p.AmountCents), ScheduleMapping.ToEngine(p)).PlanFigure(scale));
+        var planPay = s.ActivePays.Aggregate(Money.Zero, (sum, p) =>
+            ScheduleMapping.TryToEngine(p) is { } schedule ? sum + new Pay(Money.FromCents(p.AmountCents), schedule).PlanFigure(scale) : sum);
 
         var r = c.MonthResult;
         return new BudgetMonthView(

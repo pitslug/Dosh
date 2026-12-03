@@ -7,6 +7,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 
 namespace Budgeting.Api.Tests.Accounts;
 
@@ -46,7 +47,7 @@ public class LoanRepaymentBackfillTests
         await AsFromBeforeTheChange(app, loan, category);
         Assert.Empty(await BillsOf(app.Api, category));
 
-        var made = await LoanRepaymentBackfill.RunAsync(app.Services);
+        var made = await LoanRepaymentBackfill.RunAsync(app.Services, NullLogger.Instance);
 
         Assert.Equal(1, made);
         var bill = Assert.Single(await BillsOf(app.Api, category));
@@ -67,7 +68,7 @@ public class LoanRepaymentBackfillTests
         var (_, category) = await NewLoan(app.Api);
         await app.Api.Ok(app.Api.Put($"/api/categories/{category}/need", new { kind = "none" }));
 
-        var made = await LoanRepaymentBackfill.RunAsync(app.Services);
+        var made = await LoanRepaymentBackfill.RunAsync(app.Services, NullLogger.Instance);
 
         Assert.Equal(0, made);
         Assert.Empty(await BillsOf(app.Api, category));
@@ -80,8 +81,8 @@ public class LoanRepaymentBackfillTests
         var (loan, category) = await NewLoan(app.Api);
         await AsFromBeforeTheChange(app, loan, category);
 
-        Assert.Equal(1, await LoanRepaymentBackfill.RunAsync(app.Services));
-        Assert.Equal(0, await LoanRepaymentBackfill.RunAsync(app.Services));
+        Assert.Equal(1, await LoanRepaymentBackfill.RunAsync(app.Services, NullLogger.Instance));
+        Assert.Equal(0, await LoanRepaymentBackfill.RunAsync(app.Services, NullLogger.Instance));
 
         Assert.Single(await BillsOf(app.Api, category));
     }
@@ -94,7 +95,7 @@ public class LoanRepaymentBackfillTests
         await AsFromBeforeTheChange(app, loan, category);
         await app.Api.Ok(app.Api.Put($"/api/categories/{category}/need", new { kind = "monthly", amountCents = 300000, mode = "topUp" }));
 
-        Assert.Equal(0, await LoanRepaymentBackfill.RunAsync(app.Services));
+        Assert.Equal(0, await LoanRepaymentBackfill.RunAsync(app.Services, NullLogger.Instance));
 
         Assert.Empty(await BillsOf(app.Api, category));
         await app.WithDbAsync(async db => Assert.True((await db.Set<LoanTerms>().SingleAsync(t => t.AccountId == loan)).RepaymentNeedMade));
@@ -116,7 +117,7 @@ public class LoanRepaymentBackfillTests
             await db.SaveChangesAsync();
         });
 
-        Assert.Equal(2, await LoanRepaymentBackfill.RunAsync(app.Services));
+        Assert.Equal(2, await LoanRepaymentBackfill.RunAsync(app.Services, NullLogger.Instance));
 
         Assert.Single(await BillsOf(otherApi, category));
         var off = Assert.Single(await BillsOf(app.Api, closedCategory));
@@ -156,7 +157,7 @@ public class LoanRepaymentBackfillTests
         var (loan, category) = await NewLoan(app.Api, terms: Terms(250000, "monthly", "2026-10-04"));
         await AsFromBeforeTheChange(app, loan, category);
 
-        Assert.Equal(1, await LoanRepaymentBackfill.RunAsync(app.Services));
+        Assert.Equal(1, await LoanRepaymentBackfill.RunAsync(app.Services, NullLogger.Instance));
 
         var bill = Assert.Single(await BillsOf(app.Api, category));
         Assert.Equal("2026-12-04", bill.Str("startDate"));
@@ -177,7 +178,13 @@ public class LoanRepaymentBackfillTests
         var (loan, category) = await NewLoan(app.Api, "Working loan");
         await AsFromBeforeTheChange(app, loan, category);
         race.When = db => db.ChangeTracker.Entries<ScheduledItem>().Any(e => e.State == EntityState.Added && e.Entity.CategoryId == failingCategory);
-        race.Race = () => throw new InvalidOperationException("the database is unhappy");
+        // The save reaches the database and fails there: the loan's terms, which the save marks, are gone by then, so the
+        // database changes no row for them and the save is refused.
+        race.Race = () => app.WithDbAsync(async db =>
+        {
+            db.Remove(await db.Set<LoanTerms>().SingleAsync(t => t.AccountId == failing));
+            await db.SaveChangesAsync();
+        }, other);
         var logs = new Budgeting.Api.Tests.Auth.LogCapture();
         using var factory = LoggerFactory.Create(b => b.AddProvider(logs));
 
@@ -189,8 +196,8 @@ public class LoanRepaymentBackfillTests
         Assert.Empty(await BillsOf(app.Api.ForBudget(other), failingCategory));
         var line = Assert.Single(logs.Lines, l => l.StartsWith("Error ", StringComparison.Ordinal));
         Assert.Contains(other.ToString(), line, StringComparison.Ordinal);
-        Assert.Contains(nameof(InvalidOperationException), line, StringComparison.Ordinal);
-        Assert.DoesNotContain("unhappy", line, StringComparison.Ordinal);
+        Assert.Contains(nameof(DbUpdateConcurrencyException), line, StringComparison.Ordinal);
+        Assert.DoesNotContain("expected to affect", line, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -235,7 +242,7 @@ public class LoanRepaymentBackfillTests
             await db.SaveChangesAsync();
         });
 
-        Assert.Equal(0, await LoanRepaymentBackfill.RunAsync(app.Services));
+        Assert.Equal(0, await LoanRepaymentBackfill.RunAsync(app.Services, NullLogger.Instance));
 
         await app.WithDbAsync(async db =>
         {

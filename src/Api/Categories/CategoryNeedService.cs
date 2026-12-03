@@ -215,12 +215,14 @@ public sealed class CategoryNeedService(AppDbContext db, TimeProvider clock)
         var monthEnd = wanted.NextDue.Day == DateTime.DaysInMonth(wanted.NextDue.Year, wanted.NextDue.Month);
         if (day != wanted.NextDue.Day && !(monthEnd && day > wanted.NextDue.Day))
             throw Invalid($"The day must be the day of the date chosen ({wanted.NextDue.Day}), or leave it out.");
-        var dropsRule = bill.WeekendRule != WeekendRule.None;
-        var dropsOffset = bill.OffsetDays != 0;
+        // What a rebuild drops is said only of a schedule that could be read: an unknown rule is no rule to speak of.
+        var readable = StoredShapes.IsReadable(bill);
+        var dropsRule = readable && bill.WeekendRule != WeekendRule.None;
+        var dropsOffset = readable && bill.OffsetDays != 0;
         ScheduleMapping.Apply(bill, new ScheduleDto(SchedulePatternKind.MonthlyOnDay, wanted.NextDue, wanted.EveryMonths, day, null, null, null, 0, WeekendRule.None));
         bill.StartDate = wanted.NextDue;
         // The schedule is built from the date, so its first date is the date; anything else is refused, never stored.
-        if (ScheduleMapping.ToEngine(bill).NextOnOrAfter(wanted.NextDue) != wanted.NextDue)
+        if (ScheduleMapping.TryToEngine(bill)?.NextOnOrAfter(wanted.NextDue) != wanted.NextDue)
             throw Invalid($"The date chosen ({wanted.NextDue.ToString("d MMMM yyyy", CultureInfo.InvariantCulture)}) does not fall on day {day} every {wanted.EveryMonths} months.");
         return new Applied(bill, true, dropsRule, dropsOffset);
     }
@@ -234,7 +236,8 @@ public sealed class CategoryNeedService(AppDbContext db, TimeProvider clock)
     /// </summary>
     private static bool IsEcho(ScheduledItem bill, Wanted wanted, DateOnly today)
     {
-        if (!IsMonths(bill) || bill.EveryN != wanted.EveryMonths) return false;
+        // What is stored cannot be read, so nothing echoes it: setting the need again rebuilds it.
+        if (!StoredShapes.IsReadable(bill) || !IsMonths(bill) || bill.EveryN != wanted.EveryMonths) return false;
         if (wanted.DayOfMonth is { } sent && sent != bill.DayOfMonth) return false;
         return ReadNextDue(bill, today) is { } read
             ? wanted.NextDue <= read && ScheduledRules.IsOccurrence(bill, wanted.NextDue)
@@ -248,7 +251,7 @@ public sealed class CategoryNeedService(AppDbContext db, TimeProvider clock)
     private static DateOnly? ReadNextDue(ScheduledItem bill, DateOnly today)
     {
         var from = ScheduledRules.ClipToStart(bill, today);
-        return from > DateBounds.Max ? null : ScheduleMapping.ToEngine(bill).Occurrences(from, DateBounds.Max).Cast<DateOnly?>().FirstOrDefault();
+        return from > DateBounds.Max ? null : ScheduleMapping.TryToEngine(bill)?.Occurrences(from, DateBounds.Max).Cast<DateOnly?>().FirstOrDefault();
     }
 
     /// <summary>True for the only pattern the window builds: monthly on a day, every 1 to 120 months, no weekend rule, no offset.</summary>
@@ -294,7 +297,6 @@ public sealed class CategoryNeedService(AppDbContext db, TimeProvider clock)
     private async Task<CategoryNeedView> ViewAsync(Category category, Need? row, ScheduledItem? bill, bool unreadable)
     {
         var revision = NeedStamp.Of(row, bill, category.Priority);
-
         var refusal = await OneNeed.WhyCannotTakeAsync(db, category);
         var mayHold = refusal is null;
         if (unreadable)
@@ -329,7 +331,7 @@ public sealed class CategoryNeedService(AppDbContext db, TimeProvider clock)
         var next = ReadNextDue(bill, today);
         var nextDue = next ?? bill.StartDate;
         var ended = next is null;
-        var baseDue = next is { } due ? ScheduleMapping.ToEngine(bill).BaseOf(due) ?? due : nextDue;
+        var baseDue = next is { } due ? ScheduleMapping.TryToEngine(bill)?.BaseOf(due) ?? due : nextDue;
         var rule = bill.WeekendRule == WeekendRule.None ? (WeekendRule?)null : bill.WeekendRule;
         if (IsMonths(bill))
             return new NeedByDateView(bill.Id, nextDue, NeedRepeat.Months, bill.EveryN, bill.DayOfMonth, bill.IsActive, new NeedStoredRepeat(true, null, null, 0), ended, baseDue);

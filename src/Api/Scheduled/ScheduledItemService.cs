@@ -46,7 +46,8 @@ public static class SchedulePreviewer
         var item = new ScheduledItem { Name = "preview", StartDate = start };
         ScheduleMapping.Apply(item, input.Schedule);
         var count = Math.Clamp(input.Count ?? DefaultCount, 1, MaxCount);
-        return new SchedulePreview(ScheduleMapping.ToEngine(item).Occurrences(start, DateOnly.MaxValue).Take(count).ToList());
+        // Apply checked the schedule, so it reads.
+        return new SchedulePreview(ScheduleMapping.TryToEngine(item)?.Occurrences(start, DateOnly.MaxValue).Take(count).ToList() ?? []);
     }
 }
 
@@ -168,7 +169,7 @@ public sealed class ScheduledItemService(AppDbContext db, TimeProvider clock, IL
         i.Id, i.BudgetId, i.Kind,
         i.Kind == ScheduledKind.Bill && i.CategoryId is Guid categoryId && categoryNames.TryGetValue(categoryId, out var name) ? name : i.Name,
         i.AmountCents, i.CategoryId, i.StartDate, ScheduleMapping.ToDto(i), i.IsActive,
-        i.Kind == ScheduledKind.Pay ? null : i.Mode, StoredShapes.IsReadable(i) ? ScheduledRules.NextDue(i, today) : null);
+        i.Kind == ScheduledKind.Pay ? null : i.Mode, ScheduledRules.NextDue(i, today));
 
     private static ApiProblem NoModeOnPay() => ApiProblem.BadInput("A pay has no mode.");
 

@@ -14,7 +14,6 @@ namespace Budgeting.Api.Scheduled;
 /// be read, and setting the need again replaces it. Unknown text reaches here as an out-of-range value through
 /// <see cref="Data.StoredWordConverter{TEnum}"/>; every reader that builds a schedule or an engine need from a stored row
 /// checks <see cref="IsReadable(ScheduledItem)"/> first.
-
 /// </summary>
 public static class StoredShapes
 {

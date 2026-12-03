@@ -237,6 +237,8 @@ public class NeedStampAndCoverTests
     // A word a later version may write: read as an unknown kind, never as another kind's figure.
     [InlineData("Yearly", "TopUp")]
     [InlineData("Weekly", "Halfway")]
+    // A list of words is a flags OR, never a value stored here.
+    [InlineData("Weekly, Monthly", "TopUp")]
     [InlineData("Bill", "TopUp")]
     [InlineData("Weekly", "9")]
     public async Task A_need_row_with_an_unknown_kind_or_mode_leaves_the_budget_readable_and_reads_as_unreadable(string kind, string mode)
@@ -292,6 +294,63 @@ public class NeedStampAndCoverTests
         Assert.Equal(0, month.Figures(category).Cents("monthNeededCents"));
         Assert.DoesNotContain(list.EnumerateArray(), i => i.Id() == odd);
         Assert.True((await Read(app, category)).GetProperty("unreadable").GetBoolean());
+    }
+
+    [Fact]
+    public async Task A_stored_word_in_another_case_reads_as_that_word_as_the_framework_reads_it()
+    {
+        using var app = new FixedDateApp(Today);
+        var category = await app.Category(BudgetKit.Name("Lower case"));
+        await StoreNeedRow(app, category, "weekly", "setAside");
+
+        var read = await Read(app, category);
+
+        Assert.False(read.GetProperty("unreadable").GetBoolean());
+        Assert.Equal("weekly", read.Str("kind"));
+        Assert.Equal("setAside", read.Str("mode"));
+        var month = await app.Month("2026-12");
+        Assert.Equal(2_500 * month.GetProperty("weeksInMonth").GetInt32(), month.Figures(category).Cents("monthNeededCents"));
+    }
+
+    [Fact]
+    public async Task Setting_again_a_need_whose_nth_week_is_unknown_replaces_it_even_with_the_date_the_old_schedule_would_echo()
+    {
+        using var app = new FixedDateApp(Today);
+        var category = await app.Category(BudgetKit.Name("Odd nth"));
+        var odd = await CategoryNeedTests.StoreBill(app, category, b => { b.Pattern = SchedulePatternKind.MonthlyOnDay; b.DayOfMonth = 5; b.EveryN = 1; b.StartDate = new DateOnly(2026, 6, 5); });
+        await app.WithDbAsync(db => db.Database.ExecuteSqlRawAsync("UPDATE \"ScheduledItems\" SET \"Nth\" = {0} WHERE \"Id\" = {1}", "Fifth", odd));
+        Assert.True((await Read(app, category)).GetProperty("unreadable").GetBoolean());
+
+        // The months, day and date the stored schedule would echo: still a rebuild, since what is stored cannot be read.
+        var answer = await app.Api.Ok(app.Api.Put(Path(category), new
+        {
+            kind = "byDate", amountCents = 5_000, mode = "topUp",
+            byDate = new { scheduledItemId = odd, repeat = "months", nextDue = "2027-01-05", everyMonths = 1, dayOfMonth = 5, isActive = true },
+        }));
+
+        Assert.False(answer.GetProperty("unreadable").GetBoolean());
+        Assert.Equal("2027-01-05", answer.GetProperty("byDate").Str("nextDue"));
+        var bill = Assert.Single(await CategoryNeedTests.BillsAsync(app, category));
+        Assert.Null(bill.Nth);
+        Assert.Equal(new DateOnly(2027, 1, 5), bill.StartDate);
+    }
+
+    [Fact]
+    public async Task The_preview_says_no_weekend_rule_is_dropped_when_the_stored_rule_is_a_word_the_app_does_not_know()
+    {
+        using var app = new FixedDateApp(Today);
+        var category = await app.Category(BudgetKit.Name("Odd rule"));
+        var odd = await CategoryNeedTests.StoreBill(app, category, b => { b.Pattern = SchedulePatternKind.MonthlyOnDay; b.DayOfMonth = 5; b.EveryN = 1; b.StartDate = new DateOnly(2026, 6, 5); });
+        await app.WithDbAsync(db => db.Database.ExecuteSqlRawAsync("UPDATE \"ScheduledItems\" SET \"WeekendRule\" = {0} WHERE \"Id\" = {1}", "Nearest", odd));
+
+        var preview = await app.Api.Ok(app.Api.Post(Path(category) + "/preview", new
+        {
+            kind = "byDate", amountCents = 5_000, mode = "topUp",
+            byDate = new { scheduledItemId = odd, repeat = "months", nextDue = "2027-01-07", everyMonths = 1, isActive = true },
+        }));
+
+        Assert.True(preview.GetProperty("rebuilds").GetBoolean());
+        Assert.False(preview.GetProperty("dropsWeekendRule").GetBoolean());
     }
 
     // ---- Every reader of a stored schedule leaves an unreadable one alone ----
@@ -430,7 +489,6 @@ public class NeedStampAndCoverTests
 
     [Fact]
     public void Leaving_out_an_unreadable_row_logs_its_type_and_id_and_nothing_else()
-
     {
         var logs = new Budgeting.Api.Tests.Auth.LogCapture();
         using var factory = Microsoft.Extensions.Logging.LoggerFactory.Create(b => b.AddProvider(logs));

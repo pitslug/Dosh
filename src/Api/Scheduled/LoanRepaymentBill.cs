@@ -103,7 +103,6 @@ public static class LoanRepaymentBill
     {
         if (account.Group != AccountGroup.Loan || account.PaymentCategoryId is not Guid categoryId) return;
         if (await FindAsync(db, categoryId) is not { } bill || !StoredShapes.IsReadable(bill)) return;
-
         if (!active)
         {
             if (!bill.IsActive) return;
@@ -121,7 +120,7 @@ public static class LoanRepaymentBill
     private static void StartNoEarlierThan(ScheduledItem bill, DateOnly today)
     {
         if (bill.StartDate >= today) return;
-        bill.StartDate = ScheduleMapping.ToEngine(bill).Occurrences(today, DateBounds.Max).Cast<DateOnly?>().FirstOrDefault() ?? bill.StartDate;
+        bill.StartDate = ScheduleMapping.TryToEngine(bill)?.Occurrences(today, DateBounds.Max).Cast<DateOnly?>().FirstOrDefault() ?? bill.StartDate;
     }
 
     /// <summary>
