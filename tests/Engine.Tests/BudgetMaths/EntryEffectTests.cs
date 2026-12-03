@@ -125,6 +125,65 @@ public class EntryEffectTests
     }
 
     [Fact]
+    public void A_cash_transfer_to_a_tracking_account_with_a_category_is_cash_activity_on_that_category()
+    {
+        // Money put into an investment, categorised: it is spent from the category, not lost from the budget.
+        var month = new Scenario()
+            .StartingBalance(Cash, Nov1, 1000)
+            .Allocate(Nov, Groceries, 300)
+            .Transfer(Cash, House, Nov15, 300, category: Groceries)
+            .Run(Nov, Nov).Month(Nov);
+
+        Assert.Equal(D(-300), month.Category(Groceries).Activity);
+        Assert.Equal(Money.Zero, month.Category(Groceries).Available);
+        Assert.Equal(Money.Zero, month.Category(BudgetCalculator.UncategorisedId).Available);
+        Assert.Equal(D(700), month.Unallocated);
+    }
+
+    [Fact]
+    public void A_sale_from_a_tracking_account_into_cash_flagged_as_income_is_income()
+    {
+        var month = new Scenario()
+            .Transfer(House, Cash, Nov15, 5000, isIncome: true)
+            .Run(Nov, Nov).Month(Nov);
+
+        Assert.Equal(D(5000), month.Income);
+        Assert.Equal(D(5000), month.Unallocated);
+        Assert.Equal(Money.Zero, month.Category(BudgetCalculator.UncategorisedId).Available);
+    }
+
+    [Fact]
+    public void A_categorised_card_starting_balance_is_credit_activity_on_that_category_because_the_category_row_comes_first()
+    {
+        // The table's "has a category" row is above "starting balance, or no category", and the first match wins. The API
+        // never stores a categorised starting balance; this pins what the engine does if one arrives.
+        var s = new Scenario().StartingBalance(Cash, Nov1, 1000).Allocate(Nov, Groceries, 200);
+        s.Entries.Add(new LedgerEntry(Nov1, CardA, D(-200), Groceries, IsStartingBalance: true));
+        var month = s.Run(Nov, Nov).Month(Nov);
+
+        Assert.Equal(D(-200), month.Category(Groceries).Activity);
+        Assert.Equal(Money.Zero, month.Category(Groceries).Available);
+        Assert.Equal(D(200), month.Category(CardAPayment).Available);
+        Assert.Equal(D(800), month.Unallocated);
+    }
+
+    [Fact]
+    public void A_cash_to_card_transfer_arriving_as_the_cash_leg_alone_has_no_effect_so_the_cash_leaves_the_budget_unnoticed()
+    {
+        // The engine trusts that transfer legs arrive in equal and opposite pairs; it does not check. Pinned as it is today:
+        // no throw, no budget figure moves, and conservation no longer holds (the bank is 100.00 lower than the budget says).
+        var s = new Scenario().StartingBalance(Cash, Nov1, 1000);
+        s.Entries.Add(new LedgerEntry(Nov15, Cash, D(-100), TransferAccountId: CardA));
+        var inputs = s.Inputs();
+        var result = BudgetCalculator.Calculate(inputs, Nov, Nov);
+        var month = result.Month(Nov);
+
+        Assert.All(month.Categories, c => Assert.Equal(Money.Zero, c.Available));
+        Assert.Equal(D(1000), month.Unallocated);
+        Assert.ThrowsAny<Xunit.Sdk.XunitException>(() => Conservation.AssertHolds(inputs, result));
+    }
+
+    [Fact]
     public void Income_on_a_card_throws()
     {
         var s = new Scenario();

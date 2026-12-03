@@ -77,18 +77,6 @@ public class BillNeedTests
         Assert.True(need.DueInPeriod(new DatePeriod(D(2026, 12, 14), D(2026, 12, 20)), Friday) <= covering);
     }
 
-    [Fact]
-    public void Netflix_week_figure_is_7_and_fortnight_14_before_allocating_and_0_after()
-    {
-        var reference = D(2026, 12, 2);
-        var week = ScaleMaths.PeriodFor(Scale.Week, reference);
-        var fortnight = ScaleMaths.PeriodFor(Scale.Fortnight, reference);
-        Assert.Equal(Dollars(7), ScaleMaths.StillToAssignInPeriod(Dollars(28), Money.Zero, Dec, reference, week, Friday));
-        Assert.Equal(Dollars(14), ScaleMaths.StillToAssignInPeriod(Dollars(28), Money.Zero, Dec, reference, fortnight, Friday));
-        Assert.Equal(Money.Zero, ScaleMaths.StillToAssignInPeriod(Dollars(28), Dollars(28), Dec, reference, week, Friday));
-        Assert.Equal(Money.Zero, ScaleMaths.StillToAssignInPeriod(Dollars(28), Dollars(28), Dec, reference, fortnight, Friday));
-    }
-
     // ---- Worked example 2 and the 2.2 quarterly tests ----
 
     private static BillNeed QuarterlyNeed(DateOnly today) => new(Dollars(420), Quarterly19th(), D(2026, 10, 19), today);
@@ -224,8 +212,6 @@ public class BillNeedTests
             Assert.Equal(Money.Zero, need.NeededForMonth(m, Friday, history));
         Assert.Equal(Money.Zero, AvailableAt(s, Feb));
     }
-
-    // ---- Worked example 9 lives in ScaleTests (StillToAssignInPeriod) ----
 
     // ---- SPEC 2.2 required tests ----
 
