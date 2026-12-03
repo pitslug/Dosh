@@ -49,7 +49,7 @@ export function BudgetPage() {
   const { data: accounts = [] } = useAccounts(budgetId);
   const [selected, setSelected] = useState<string | null>(null);
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
-  // Collapsed groups are display only: the selection, Fund it all and every figure are untouched.
+  // Collapsed groups are display only: the selection, Fund it and every figure are untouched.
   const [shutGroups, onToggleGroup] = useCollapsedGroups(budgetId);
   const [open, setOpen] = useState<Open>(null);
 

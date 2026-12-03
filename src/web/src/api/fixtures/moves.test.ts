@@ -54,7 +54,7 @@ describe('moves in the fixtures', () => {
 
   it('bound a move and a typed allocation as the server does, the bound itself accepted', async () => {
     const h = home();
-    const beyond = 'amountCents is beyond the largest amount the app can hold.';
+    const beyond = 'That amount is beyond the largest amount the app can hold.';
     await expect(h.moveMoney(FIXTURE_MONTH, { fromCategoryId: null, toCategoryId: 'fuel', amountCents: 1_000_000_000_001 }))
       .rejects.toMatchObject({ status: 400, message: beyond });
     await expect(h.moveMoney(FIXTURE_MONTH, { fromCategoryId: null, toCategoryId: 'fuel', amountCents: 1_000_000_000_000 })).resolves.toBeTruthy();

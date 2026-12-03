@@ -441,6 +441,35 @@ public class PayeeManagementTests(TestHost host) : IClassFixture<TestHost>
     }
 
     [Fact]
+    public async Task Delete_unused_removes_every_name_of_the_payees_itself_in_its_one_save()
+    {
+        // The database's cascade would take the names anyway, so the save itself is watched: every name of the payee is
+        // removed by the delete, not left to the cascade.
+        var watch = new Budgeting.Api.Tests.Ingest.RaceBeforeSave();
+        using var own = new TestHost();
+        own.Interceptors.Add(watch);
+        var api = new TestApi(own.CreateClient());
+        var cash = await api.CreateAccount("Watched Cash");
+        var gone = await UnusedPayeeAsync(api, cash, "Watched Wren");
+        await api.Ok(api.Patch($"/api/payees/{gone}", new { name = "Watched Wren Woods" }));
+        var names = new List<Guid>();
+        await own.WithDbAsync(async db => names = await db.Set<PayeeName>().Where(n => n.PayeeId == gone).Select(n => n.Id).ToListAsync());
+        Assert.NotEmpty(names);
+        var removed = new List<Guid>();
+        watch.When = db =>
+        {
+            if (db.ChangeTracker.Entries<Payee>().Any(e => e.State == EntityState.Deleted))
+                removed.AddRange(db.ChangeTracker.Entries<PayeeName>().Where(e => e.State == EntityState.Deleted).Select(e => e.Entity.Id));
+            return false;
+        };
+        watch.Race = () => Task.CompletedTask; // never run: When only watches
+
+        Assert.Equal(1, (await api.Ok(api.Post("/api/payees/delete-unused", null))).GetProperty("deletedCount").GetInt32());
+
+        Assert.Equal(names.Order(), removed.Order());
+    }
+
+    [Fact]
     public async Task Delete_unused_with_nothing_unused_deletes_nothing_and_says_none()
     {
         var api = _api.ForBudget(await BudgetKit.CreateBudgetAsync(_api.Client, BudgetKit.Name("Nothing Unused")));

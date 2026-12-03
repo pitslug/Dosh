@@ -79,6 +79,9 @@ describe('undo and redo on the budget page', () => {
     fireEvent.keyDown(within(await screen.findByRole('dialog', { name: /^Fund / })).getByRole('listbox'), { key: 'Enter' });
     await waitFor(() => expect(undoButton().title).toMatch(/^Undo funded \d+ categor(y|ies) in December \(Ctrl\+Z\)$/));
     await waitFor(() => expect(unallocated()).not.toBe(before));
+    // Fund it's own toast is the last thing it does, after every refresh it waits for has landed (accounts and the
+    // category panel's reads too, not only the month). Undo before it, and that late toast replaces the "Undone" one.
+    await waitFor(() => expect(toastText()).toMatch(/^Allocated \$[\d,.]+ across \d+ categor(y|ies)/));
     fireEvent.click(undoButton());
     await waitFor(() => expect(toastText()).toMatch(/^Undone: funded \d+ categor(y|ies) in December$/));
     await waitFor(() => expect(unallocated()).toBe(before));

@@ -2,7 +2,9 @@ namespace Budgeting.Api.Tests.Budget;
 
 /// <summary>
 /// SPEC 4.6: a hand allocation is never refused for want of money (owner, 1 December 2026); Unallocated may go below
-/// zero and that figure is the warning. Fund underfunded still never takes Unallocated below zero. Invented figures.
+/// zero and that figure is the warning. Fund underfunded by default still never takes Unallocated below zero, in the viewed
+/// month or today's: its purse is the smaller of the two. Only by choice (<c>belowZero: true</c>, owner 3 December 2026) does
+/// it go below zero; that is <see cref="FundBelowZeroTests"/>. Invented figures.
 /// </summary>
 public class AllocationLimitTests
 {
@@ -50,7 +52,7 @@ public class AllocationLimitTests
         using var _ = app;
         await app.Allocate("2026-12", groceries, 20000);
 
-        Assert.Equal("amountCents is beyond the largest amount the app can hold.",
+        Assert.Equal("That amount is beyond the largest amount the app can hold.",
             await TestApi.Problem(await app.Api.Put($"/api/budget/2026-12/categories/{groceries}", new { allocatedCents = cents }), System.Net.HttpStatusCode.BadRequest));
         Assert.Equal(20000, (await app.Month("2026-12")).Figures(groceries).Cents("allocatedCents"));
     }
@@ -162,6 +164,25 @@ public class AllocationLimitTests
         Assert.Equal(0, result.Cents("allocatedCents"));
         var shortfall = result.GetProperty("leftShort").EnumerateArray().Single(s => s.GetProperty("categoryId").GetGuid() == groceries);
         Assert.Equal(5000, shortfall.Cents("amountCents"));
+        Assert.Equal(-20000, (await app.Month("2026-12")).Cents("unallocatedCents"));
+    }
+
+    [Fact]
+    public async Task Fund_underfunded_on_a_past_month_with_money_in_hand_hands_out_nothing_while_todays_Unallocated_is_negative()
+    {
+        // November's Unallocated is 100.00 and December's (today's) -200.00: the purse is the smaller, so nothing.
+        using var app = await WithTodaysUnallocatedNegative();
+        Assert.Equal(10000, (await app.Month("2026-11")).Cents("unallocatedCents"));
+        var rates = await app.Category("Rates");
+        await app.SetNeed(rates, "monthly", 5000);
+
+        var result = await app.Api.Ok(app.Api.Post("/api/budget/2026-11/fund-underfunded", new { }));
+
+        Assert.Equal(0, result.Cents("allocatedCents"));
+        Assert.Empty(result.GetProperty("funded").EnumerateArray());
+        var shortfall = result.GetProperty("leftShort").EnumerateArray().Single(s => s.GetProperty("categoryId").GetGuid() == rates);
+        Assert.Equal(5000, shortfall.Cents("amountCents"));
+        Assert.Equal(0, (await app.Month("2026-11")).Figures(rates).Cents("allocatedCents"));
         Assert.Equal(-20000, (await app.Month("2026-12")).Cents("unallocatedCents"));
     }
 

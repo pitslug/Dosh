@@ -55,7 +55,7 @@ const fail = (status: number, detail: string, freshSignIn: FreshSignIn | null = 
 
 /** The server's bound on a move and on an allocation either way (SPEC 4.6), and its words. */
 const MAX_CENTS = 1_000_000_000_000;
-const BEYOND_LARGEST = 'amountCents is beyond the largest amount the app can hold.';
+const BEYOND_LARGEST = 'That amount is beyond the largest amount the app can hold.';
 /** The monthly buffer's refusal codes (SPEC 4.9). */
 const BUFFER_NOT_ALLOWED = 'buffer_not_allowed';
 const BUFFER_TAKES_NO_NEED = 'buffer_takes_no_need';
@@ -850,7 +850,9 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
       const monthNeed = isBuffer ? bufferNeeded(l, month) : l.monthNeed;
       // The buffer's allocation target is BufferFor, signed: below zero in a long month, which is never underfunded. Any
       // other need is judged on what it holds for the month, so its target is Needed less the surplus carried in.
-      const underfunded = isBuffer ? (bufferFor(month, l.id) <= 0 ? 0 : Math.max(0, monthNeed - allocated)) : Math.max(0, targetOf(l) - allocated);
+      // A leaf with no need is never underfunded, whatever is allocated (the server reads it only from a need's target).
+      const underfunded = isBuffer ? (bufferFor(month, l.id) <= 0 ? 0 : Math.max(0, monthNeed - allocated))
+        : needOf(l) ? Math.max(0, targetOf(l) - allocated) : 0;
       return {
         neededCents: monthNeed,
         monthNeededCents: monthNeed,
@@ -1743,6 +1745,11 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
         });
         refuseCategoryWithoutEffect(from.id, to, body.categoryId, body.isIncome);
         if (to) {
+          // As TransactionShape.Check for a new row by hand: a transfer between cash and a loan or tracking account carries
+          // a budget effect on its cash leg, so it needs a category or income, from whichever side it is entered.
+          if (!withoutEffect(from.group, to.group) && !body.categoryId && !body.isIncome) {
+            throw new ApiError(400, 'Choose a category for this transaction.');
+          }
           // As the server's NewLeg: the other leg starts uncleared, with an empty memo and no payee. The category or
           // income sits only on the leg that carries the budget effect.
           const rowCarries = carriesEffect(from.group, to.group);
@@ -1776,7 +1783,7 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
       updateTransaction: (id, body) => requireSignIn(() => {
         const { result, undoStepId } = recordRegister((): Transaction => {
         const t = findTx(id);
-        if ('approveIfReady' in body && body.approveIfReady && 'state' in body) {
+        if ('approveIfReady' in body && body.approveIfReady && ('state' in body || 'cleared' in body)) {
           throw new ApiError(400, 'Send approveIfReady without cleared or state: it decides the state itself.');
         }
         if ('unlock' in body) {

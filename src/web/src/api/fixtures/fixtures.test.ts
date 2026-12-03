@@ -9,6 +9,14 @@ function must<T>(v: T | undefined): T {
 const signedIn = () => createFixtureApi({ signedIn: true });
 /** The household budget of a signed-in fixture server. */
 const home = () => signedIn().forBudget(FIXTURE_BUDGET_ID);
+/**
+ * The household budget with a transfer from Bills account to the home loan that an import brought across with no
+ * category: hand entry refuses one (TransactionShape), so an import is the only way such a row arrives.
+ */
+const homeWithLoanTransfer = () => createFixtureApi({
+  signedIn: true,
+  importedTransfers: [{ budgetId: FIXTURE_BUDGET_ID, accountId: 'bills', transferAccountId: 'mortgage', date: '2026-12-10', amountCents: -40000 }],
+}).forBudget(FIXTURE_BUDGET_ID);
 
 describe('fixture api', () => {
   it('refuses data calls before sign-in and asks the app to redirect', async () => {
@@ -91,8 +99,8 @@ describe('fixture api', () => {
   });
 
   it('flags a transfer with a loan that has no category on both legs, as the server does, and not a transfer between cash accounts', async () => {
-    const api = home();
-    const leg = await api.createTransaction({ accountId: 'bills', date: '2026-12-10', amountCents: -40000, transferAccountId: 'mortgage' });
+    const api = homeWithLoanTransfer();
+    const leg = must((await api.getRegister('bills', {})).transactions.find((t) => t.transferAccountId === 'mortgage'));
     expect([leg.needsCategory, leg.needsAttention]).toEqual([true, true]);
     const loanLeg = must((await api.getRegister('mortgage', {})).transactions.find((t) => t.transferAccountId === 'bills'));
     expect([loanLeg.needsCategory, loanLeg.needsAttention]).toEqual([true, true]);
@@ -101,8 +109,7 @@ describe('fixture api', () => {
   });
 
   it('gives each account an attentionCount equal to the rows its register flags, with every kind of row', async () => {
-    const api = home();
-    await api.createTransaction({ accountId: 'bills', date: '2026-12-10', amountCents: -40000, transferAccountId: 'mortgage' });
+    const api = homeWithLoanTransfer();
     await api.createTransaction({ accountId: 'bills', date: '2026-12-10', amountCents: -1000, transferAccountId: 'offset' });
     await api.reconcileAccount('card', { bankBalanceCents: -100000, addBalancingTransaction: true });
     const accounts = await api.listAccounts();

@@ -4,21 +4,18 @@ Open items found during the build that were not fixed in the slice that found th
 
 - Funded ahead, week 0 starts on Monday and includes days already gone for weekly and monthly needs, so it understates slightly (the safe direction); needs by a date count from today (`docs/SPEC.md` 4.15). `src/Engine/Needs/FundedAhead.cs:50`.
 - A ledger entry with a default date (0001-01-01) is accepted and stretches the month range to tens of thousands of months; reject it. `src/Engine/BudgetMaths/BudgetModel.cs:96`.
-- The engine trusts that transfer legs arrive in equal and opposite pairs; a single leg silently removes cash from the budget. Check the pairing in the engine or guarantee it in the API with a test. `src/Engine/BudgetMaths/EntryEffects.cs:72`.
+- The engine trusts that transfer legs arrive in equal and opposite pairs; a single leg silently removes cash from the budget. Check the pairing in the engine or guarantee it in the API with a test. `src/Engine/BudgetMaths/EntryEffects.cs:72`. An engine test now pins today's behaviour (`A_cash_to_card_transfer_arriving_as_the_cash_leg_alone...`); the fix rewrites it.
 - **owner** A later month "has data" even if its only entries have no budget effect (loan interest), which can change an earlier month's Unallocated after the fact. Follows the spec wording. `src/Engine/BudgetMaths/BudgetCalculator.cs:59`.
 - **owner** One card spending while another refunds in the same category can show the first card's payment category higher than the cash set aside for it; totals still conserve. `docs/SPEC.md` 2.4 step 4.
-- Missing engine tests: cash-to-Tracking transfer with a category, Tracking sale flagged income, categorised card starting balance, single-leg cash-to-card transfer. `tests/Engine.Tests/BudgetMaths`.
 - A sign-in settings save can still commit between the single-sign-on callback's read of the settings version and the callback's own save, so that one round trip completes under the old settings. The database check of `docs/SPEC.md` 4.1d only narrows the window; the deeper fix is to make the callback's own save conditional on the version row. `src/Api/Auth/OidcSetup.cs`.
 - Two own-password changes made at once from two sessions of the same person sign both sessions out: each re-issues with its own stamp and the later stamp wins. Fail-safe (the person signs in again), but surprising. `src/Api/Auth/AuthEndpoints.cs`.
 - A password sign-in whose stored hash needs a re-hash also writes `PasswordHash`, so if an admin resets that password between the sign-in's read and its save, the old password's re-hash overwrites the reset (the session itself still dies on the stamp). Predates the sign-in hardening. Write the re-hash only if the hash read is still the stored one. `src/Api/Auth/AuthEndpoints.cs`.
 - Session pruning reads every `Session` row in the instance after each sign-in. Fine for a household; filter by age and user in SQL (narrowing only, ages still compared in memory) if instances grow. `src/Api/Auth/SessionStore.cs`.
 - Shared API helpers (`ApiProblem`, `ApiErrorFilter`, `PatchBody`, `CentsText`) live in `src/Api/Accounts`; move them to `src/Api/Infrastructure`.
-- Database atomicity of an ingest batch relies on a single `SaveChanges` and has no failure-injection test. `tests/Api.Tests/Ingest`.
 - Deployment note: if the app ever listens on a Unix socket, the forwarded-headers middleware trusts the first hop; only safe behind a proxy that appends the client address. `src/Api/Auth/ForwardedHeadersSetup.cs`.
 - Payment category groups are found by name; renaming "Credit card payments" makes the next card create a duplicate group. Mark them with a system kind. `src/Api/Categories/CategoryRules.cs:72`.
 - Fund underfunded checks only the viewed month and today's month, so funding a past month can still push a month strictly between them below zero (`BudgetService.FundUnderfundedInTransactionAsync`).
 - No test races two fund underfunded runs against each other; it is now the only money rule that rests on the serialisable transaction (a Postgres test).
-- `AllocationLimitTests`: the fund underfunded test with a negative Unallocated posts only to today's month; add the viewed-month-positive, today-negative case. The rewritten undo race test in `UndoPostgresTests` should also assert the code is not `undo_stale`.
 - The import writes allocations in its own transaction at default isolation, so it is the one allocation writer that can race fund underfunded.
 - On a loan closed here that was imported before plain loan rows stopped needing a category, each old Uncleared-and-waiting row is listed as "skipped: the account is closed here" on every import re-run until it is ticked (`ImportPlanner.LandPlain`). True, nothing is written, but it repeats.
 - No endpoint deletes a category group. `src/Api/Categories`.
@@ -61,9 +58,8 @@ Open items found during the build that were not fixed in the slice that found th
 - **owner** Register: the edit row cannot empty a stored loan or tracking transfer's Category box (it is required, as on every row), though `PATCH` with `categoryId: null` from either leg clears it while uncleared. Decide whether the web should offer that. Undo step words ("transfer to Home loan") still say transfer for a payment. `src/web/src/register/undo.ts`.
 - **owner** Register: a new payee whose name starts "Payment:" or "Transfer:" cannot be made from the register (bank-style names such as "Payment: BPAY"); the row refuses it as a mistyped account. `src/web/src/register/entry.ts` (`looksLikeTransfer`).
 - **owner** Register: a redraw reads "Transfer from {loan}" in the list but "Payment: {loan}" in the edit row's Payee box, and undo labels still say "transfer" for a payment. `src/web/src/pages/account/RegisterRows.tsx`, `src/web/src/register/undo.ts`.
-- `approveIfReady`: the fixture refuses the flag only beside `state` (the server also beside `cleared`) and no fixture test pins it; the toast can say "approved" when another tab approved the row; `ShapeFacts.LoadAsync` runs twice on a flagged save; no test that a flag-only save on an uncategorised waiting row records no undo step, nor an undo round trip for a split or transfer-leg approve; the ingest guard test was not proven by removal. `src/Api/Transactions`, `src/web/src/api/fixtures/index.ts`, `src/web/src/pages/account/EntryRow.tsx`.
+- `approveIfReady`: the toast can say "approved" when another tab approved the row; `ShapeFacts.LoadAsync` runs twice on a flagged save. `src/Api/Transactions`, `src/web/src/pages/account/EntryRow.tsx`.
 - The approve decision for a loan-side leg can rest on the other leg's category, which is not held against a concurrent edit (same as the tick). `src/Api/Transactions/TransactionWriter.cs`.
-- The web fixtures accept a hand-entered transfer between cash and a loan or tracking account with no category (`createTransaction`), which the server refuses ("Choose a category for this transaction."). Several fixture tests create such rows that way to seed a row needing a category; move them to `importedTransfers` and make the fixture refuse as the server does. The register's own row refuses it first, so the client never sends one.
 - **owner** Needs by a date, top up: a payment still outstanding when the next cycle begins leaves its money counted towards the new cycle, so that month asks too little (for a cycle longer than a month, the whole cycle asks nothing and shows covered) and the line goes short when both land; the forward figures do not show it. Cannot be fixed without tying payments to occurrences, which `docs/SPEC.md` 4.15 removed. Watch it in the parallel-run month.
 - **owner** Covering money for a need by a date (funded ahead, Runway) excludes all spending on the line in the cycle, not only the payment, so a line that also pays for other things looks better covered ahead than its cash is. `docs/SPEC.md` 2.2.
 - **owner** Today a hidden category that still holds money leaves the budget page (its row is dropped; Fund underfunded, the Underfunded headline, the Runway and the coming-up strip skip it) while its figures stay in its group's totals and in Unallocated. Payment categories are guarded (no hide while one holds money in any month from today's on); the general rule is the "Hidden categories" idea below. `src/web/src/budget/logic.ts` (`visibleGroups`).
@@ -84,7 +80,6 @@ Open items found during the build that were not fixed in the slice that found th
 - A bulk delete of one row is labelled "deleted 1"; it could name the row.
 - `IsUndone` cannot see an undo and a redo that both finish inside another undo of the same allocation step; Postgres's serialisable transaction catches that, sqlite cannot interleave it.
 - Undo by hand not yet tried for a reconcile, or at phone width against the real server.
-- Step 5 refuses undoing a change on an account closed since; a hand tick on a transfer whose other account closed is allowed, undo of it is too (context rows are exempt), but this pair has no test.
 
 ## Updating and versions (owner, 1 December 2026)
 - Take a database snapshot automatically before a new version applies a migration, so a one-click update is safe without a manual backup first.
@@ -111,7 +106,6 @@ Open items found during the build that were not fixed in the slice that found th
 ## Left after the split and move batch (2 December 2026)
 - **owner decision, 2 December 2026**: phone width gets its own interface later. Do not patch the register's or budget page's phone-width rough edges one by one, and do not raise them as review findings.
 - The move box re-derives Move or Cover each render, so a background change taking Available across zero while the box is open turns a typed "20 to Fuel" into "Cover: 20 from Fuel". Pin the direction when the box opens, or close on a sign change (`src/web/src/pages/budget/MoveBox.tsx`).
-- The allocation PUT's over-the-limit refusal says "amountCents is beyond..." though its field is `allocatedCents` (`BudgetService.BeyondLargest`); SPEC documents the same words.
 
 ## Left after the fortnightly need (2 December 2026)
 - `docs/SPEC.md` section 4 says a request that will not bind answers exactly the one constant, but the import body is read by hand and answers its own words (`src/Api/Import/ImportFeature.cs`), and malformed JSON to a PATCH body answers "must be a JSON object". Name the exceptions or use the constant there.
@@ -124,11 +118,9 @@ Open items found during the build that were not fixed in the slice that found th
 
 ## Left after the one-name rule (2 December 2026)
 - A card or loan may be named like an ordinary category, which makes its payment category a twin; SPEC 4.9 says the exemption is because no person types the name, which is untrue for an account's name. Decide whether an account name is refused when a category has it. **owner**
-- Untested SPEC claims: which twin a refusal names when several exist, and five rows of the Moving a category table (unknown parent, parent is a line item, group mismatch, `groupId: null`, unknown group).
 - A moved category keeps its `sortOrder` number, so it may not land where expected in its new place; the tree breaks ties by name. Put it last in its new place.
 - A category add or rename now runs in a serialisable transaction, so on Postgres it can answer the clash 409 against a concurrent allocation write. Names differing only by runs of inner spaces are not twins.
 - Name what is there (built 3 December 2026, SPEC 4.9) is not an undo step, like every category change; it is put back by hand (SPEC 4.9 says how). The ask's words say "transactions, allocations or a need" rather than the proposed "transactions", because a need alone also triggers it: confirm the words. A hidden category with history is refused rather than asked about. **owner**
-- `docs/SPEC.md` 4.13 (register rows) still says "a reconciled row asks to unlock first"; the client now opens one with only its category (`categoryOnly`, `src/web/src/register/logic.ts`). Bring the sentence in line.
 - Bulk `clear` decides with `CanClearAsync` (`TransactionRules.StoredRowHasCategory`), not `TransactionShape.Check`, unlike bulk `setCategory` since 2 December 2026; it skips rather than refuses. Bring it under the one shape function, or record why it stays apart.
 
 ## Left after the budget windows (2 December 2026)
@@ -142,16 +134,12 @@ Open items found during the build that were not fixed in the slice that found th
 
 - **A transfer found through its open leg counts with that leg's sign.** When a transfer's cash account is closed, a category filter finds it by its other leg, and the totals add that leg's own amount: a $300 loan repayment under its category then reads as $300 in, not out. One rule for which leg stands for a transfer and what signed amount its effect adds would fix both; at least say so in `docs/SPEC.md` 4.4 and pin it with a totals assertion.
 - **One uncategorised cash-to-loan transfer counts as two to categorise**, because both legs are rows, though one choice clears both. **Owner**: count it once?
-- **Tests still missing**: `category=income` on a transfer's income effect; the closed-cash-leg rule for a card payment; `transfers=hide` with `attention=true` and with `category=none`.
 - **`RegisterRows.LoadAsync` tracks every category** on the non-search path (it lost `AsNoTracking`). Select id and name only.
-- **The split-line income clause cannot fire**: no write path stores income on a split line. Trim the code or the SPEC's words.
 - **`FullCategoryName` throws if called on rows loaded without `forSearch`.** Not reachable today; make it impossible by type, not by a flag.
 - **Every request reads the whole budget.** Fine at household size. If it grows: narrow by date in SQL when no attention or none filter is set (with the comparison test `AGENTS.md` asks for).
 - **Starting balances do not match `category=income`**, though the register shows them as Unallocated. Left as built.
 ## Left after fund a period (2 December 2026)
-- `ScaleMaths.StillToAssignInPeriod` (`src/Engine/Needs/Scale.cs`) is read by nothing but engine tests; remove it and them.
 - Fund to Plan leaves a weekly need a cent short every third month (108.33 x 3 = 324.99 against 325.00), which shows as 0.01 overspent, and 8.34 short in a five-Friday month after only one four-Friday month (December 2027). Rounding the Plan month figure up for funding (108.34) would end the year 0.08 over instead. Decide. **owner**
-- **No test presses Fund to Plan week by week through a month** and checks it ends on the Plan figure (108.33; in a five-Friday month 21.67 x 3 + 21.66 x 2). True by construction today; a change to per-week shares would drift by cents unnoticed.
 - **`PeriodFunding.Run` rebuilds the history for the Plan path**, which no longer reads it for weekly, fortnightly and monthly needs. Wasted work only.
 - **The year example in `docs/SPEC.md` 2.3** should say its figure is Available at each month's end.
 
@@ -160,11 +148,9 @@ Open items found during the build that were not fixed in the slice that found th
 - **A bonus allocated to the buffer in a long month is offered for release again.** Accepted for now (owner, 2 December 2026); the release reads allocation less the month's figure and keeps no record of what was released.
 - **"Takes no funding" lives in two places**: the sign guard in `PeriodFunding.Run` and `BufferNeed.Underfunded`. One predicate on `Need` that both read would be the deeper form.
 - **A month whose buffer figure is exactly zero** (no weekly or fortnightly needs) treats a hand allocation below zero as Underfunded, like any need whose Needed is zero.
-- **`docs/SPEC.md` 2.2 says Fund to Plan adds nothing to the buffer**; in a short month with a hand allocation below zero `planAddCents` is what was taken out. Reword.
 - **No database backstop for one buffer per budget.** The serialisable transaction and the rule's `several` answer cover it; a partial unique index would make it unreachable.
 - **The buffer nomination race test** (Postgres-only) passes in CI but has not been proven by removing the guard once there.
 - **A year with 53 of the nominated weekday draws a week more than it puts in** (2027 for Friday). The outlook shows it; nothing tops the buffer up for it.
-- **The `RunRange` summary comment in `BudgetComputation.cs`** does not mention the buffer's longer run.
 
 ## Left after All accounts (screen side)
 
@@ -173,8 +159,7 @@ Open items found during the build that were not fixed in the slice that found th
 - **The side-panel dot on All accounts has no number**, because the client adds up no counts; the server could send one.
 - **At 5,000 rows every write re-reads and re-renders 5,000 unvirtualised rows.** Fine at household size; virtualise if it is ever felt.
 - **A write's wait is per budget, not per key**, so writes coming quickly can wait on each other's refreshes.
-- **Four web tests failed once in a full run while another build was running on the machine, then passed in five further runs** (3 December 2026): `BudgetUndo.test.tsx` ("push a typed allocation as set to", "push Fund it all as one step") and `SaveApproves.test.tsx` ("on a row entered by hand does not send the flag", "give a waiting row a category without approving it"). Treated as sensitive to load, not proven. If they fail in CI, find which wait they depend on before raising any timeout.
-- **The fixture-leak check relies on a hand-kept list of words** (`MARKERS`), so invented category names reached production builds from 30 November 2026 until the seed became a function. Make the check independent of the list: for example fail the build if the fixtures module, or any chunk only it imports, is in the production graph at all.
+- **Two of the four load-sensitive web tests now wait on the right thing** (3 December 2026, round 1): "push Fund it" waits for Fund it's own toast before undoing, and "give a waiting row a category" waits for the option before choosing it. The other two never failed under injected delays: "push a typed allocation as set to" shows no dependency, and "on a row entered by hand" fails only if start-up (`listAccounts` then `getRegister`) takes over 3 s. Left as they are; if either fails in CI, look at start-up time before any timeout.
 
 ## Left after the budget table became month only (owner, 3 December 2026)
 
@@ -206,24 +191,19 @@ Open items found during the build that were not fixed in the slice that found th
 - **The loan warning is confirmed by pressing Save again**, policed with `detail` and a timer. Deeper form: its own confirm state with its own control, so no press aimed at Save can land on the confirm. A quick deliberate second press within the double-click interval is ignored with no feedback.
 - **A preview refusal about the amount can sit beside a corrected amount** for one round trip, because ready answers are matched without the amount. Key refused answers on the whole body.
 - **The fixture answers `need_invalid` where the server gives the general bind refusal** for a malformed date or a non-integer months. The window cannot send these.
-- **The arming timer for the loan warning has no test of its own.**
 
 ## Held for the month (review of 3 December 2026, advisories)
 
 - **A need by a date asks for the whole shortfall in one month once its cycle was over-covered**, but spreads it over the months left otherwise. As briefed; a discontinuity the owner may notice.
 - **The fixture's allocation target is simplified** (`targetOf` in `src/web/src/api/fixtures/index.ts`): a need by a date uses its amount, not amount times dates in the month; a set-aside need by a date never gets a surplus; seeded top up leaves with a large carry keep a canned Needed the server would show as 0. No seeded figure differs at seed state.
 - **`BillNeed.AllocationTarget` builds the cycle twice per call** (cost only).
-- **No test funds a period across a month end with a need by a date in a no-cycle month.** By hand it is right (28.00 by the 15th from 15 January, today 28 December, 100.00 carried in, -130.00 allocated: the fortnight adds 30.00 to December, then 11.20 to January), but a change that read January's history before December's add would pass every `BillNeed` test.
 - **The Plan box can show its tick with nothing ever allocated** (`FundingPair.tsx`, `met = adds <= 0`): a category holding more than the month figure plus Plan now has a Plan add of 0. The Now box already did this with a surplus. Against the rule that a tick is shown only when the figures prove the act happened; owner may notice.
-- **A need of 0.00 with money carried in** now has a surplus, so Fund to Plan puts back only what was taken out beyond the carry (as Fund to Needed does). No test and no SPEC line.
 
 ## Payees: Delete unused (review of 3 December 2026, advisories)
 
 - **The question's count is the list's, not what the server deletes**: a row deleted on another device meanwhile makes it delete one more. The toast says the true number. Deeper fix: send `expectedCount` and refuse on a difference, as the bulk filter does.
-- **Delete unused makes an earlier transaction delete impossible to undo** (`UndoService.RequireValidTargetAsync` refuses a restore whose payee is gone). The single delete had this; the button makes it routine. Worth a line in the question or SPEC 4.12. It is also the reason unused payees are not removed automatically (owner asked, 3 December 2026); the other is that a payee's other names and suggested category go with it.
 - **A payee set up with other names or a suggested category and no rows is swept too.** Owner's call whether the question should say so or leave those out.
 - **The payee panel decides 'used' from `transactionCount > 0`**, which leaves split lines out and pre-empts the server; not reachable through the app (a line's payee always equals its parent's). Reading `unused` needs new words in three places.
-- **Two assertions are weaker than they look** in the new API tests: 'names gone' passes through the cascade alone, and the entry race's 'not deleted' passes if the delete runs first.
 
 ## Bulk category change on past rows (owner, 3 December 2026: not critical)
 
@@ -234,23 +214,32 @@ Open items found during the build that were not fixed in the slice that found th
 - **The 200-row cap gives a false opening line**: with more than 200 changes to one category in one month, the oldest shown row's before figure reads as 'before this list began'. Fix: read cap + 1 and, when the extra row exists, show no opening (or 'older changes not shown'); the fixture's `slice(0, 200)` mirrors it. No test covers the cap.
 - **Order rests on the wall clock** (`AtTicks`): a clock stepped backwards between two writes shows false gap lines for a fully recorded history. Deeper fix: order by a database sequence.
 - **The read's one snapshot is untested** (`RepeatableRead` in `AllocationMoves.ReadAsync`); sqlite cannot show it. A Postgres test that interleaves a write between the two reads would pin it.
-- **Untested claims**: fund a period over two months writes a row per month; a row is written when no undo step is stored; the guard refuses an `AllocationChange` in a register step or one Modified or Deleted (not proven by removal); fund underfunded with several categories.
-- **Mock-up differs from the port** in two words: `mockups/budget.html` shows 'Thu 3 Dec' and words an opening as 'Changed outside this list, from ... to ...'; the client shows '3 Dec' and '... before this list began'.
 
 ## Fund it, below zero (review of 3 December 2026, advisories)
 
 - **`belowZero` can write an allocation above `MaxMoveCents`**, which the PUT, the move and fund a period refuse. Not reachable with sane needs; use the fund-period refusal for consistency.
-- **The server funds what is underfunded at the press, not the total the box showed**: on a stale read 'All of it' may take Unallocated lower than shown. Accept and say so in SPEC 4.6, or send an expected total and answer 409.
-- **Untested**: a refresh that removes From Unallocated leaves nothing chosen; a non-boolean `belowZero` answers 400; a parent id in `categoryIds` with `belowZero`.
 - **Focus drops to the body** after a press that funds everything (Fund it is unmounted at 0). **A double click on Fund it** opens the box and closes it again; ignore `detail > 1` in `press`, with a test.
-- **Stale words**: `mockups/buffer.html` still draws the old Fund button; comments in `BudgetPage.tsx`, `useCollapsedGroups.ts` and `AllocationLimitTests.cs`; SPEC 4.6 says `leftShort` is empty a sentence before introducing it; `.fund-box .move-list li[role="option"] span:last-child` matches every option's only span.
-- **Fixture quirk**: a leaf with no need and a negative allocation reads that amount as underfunded; the server reads 0.
+- **`.fund-box .move-list li[role="option"] span:last-child`** matches every option's only span, so every option is weight 500; probably meant for a two-span row. Harmless.
 
 ## Fund it from a category (review of 3 December 2026, advisories)
 
 - **Taking spare from a month can make the source underfunded in a later month** (**owner**): spare is judged against the viewed month's target only; the forward cap protects later Available, not later Underfunded. Worked case: 25.00 a week top up, November 700.00 allocated and unspent, December -600.00; view November, spare 100.00; take it and December reads Underfunded 100.00. Deeper fix: cap spare so no later data month's `Need.Underfunded` rises.
 - **A top up need treats everything carried beyond the month figure as spare** (**owner**): a savings category set up as top up offers its whole built-up balance; set aside never does; a need by a date before its first cycle offers everything carried. Worth one line in the box or the need window.
 - **A stale press can answer 'Nothing was underfunded.'** when the chosen source has itself become the only underfunded category since the read.
-- **Untested**: a later change to the source makes the undo stale; the `MaxMoveCents` refusal on the source; a second press after a partial take. `SpareTests.A_need_without_a_history_is_refused` passes with the null check removed.
 - **Cost with a far-future date**: the run now always reaches the last data month, so one transaction dated decades ahead makes every read walk those months for each need.
 - **The fixtures' spare reads December's figures in every month** and only the buffer has later months, so no web test sees a forward cap on another category.
+
+## Fixtures (review of 3 December 2026, round 1, advisories)
+
+- **A fixture PATCH judges only the edited leg's state**; the server judges the stricter of the two legs (`TransactionShape.cs`). A cash leg uncleared with a cleared loan leg, PATCH `{ categoryId: null }`: the server refuses, the fixture accepts.
+- **The fixture checks `approveIfReady` before `unlock`** and lacks the server's 'Send unlock on its own' refusal, so `{ unlock, approveIfReady, cleared }` answers different words.
+- **Deleting a need by a date in the fixtures leaves its Needed** (`deleteScheduledItem` keeps `monthNeed`), so the leaf shows Needed above allocated while reading covered; the server reads 0.
+- **The fixture's create skips the server's category checks** (income with a category, unknown category, a category with line items, a payment category on a card).
+- **A test of Delete unused's names** catches the names not being loaded, not `RemoveRange` dropped: EF marks tracked rows on a cascade key Deleted as soon as the parent is removed, so the behaviour is the same either way. Its 'in its one save' is not checked as such.
+
+## Web tests and fixture guard (review of 3 December 2026, round 1, advisories)
+
+- **An Undo pressed straight after Fund it, before its refresh lands, can be followed by Fund it's 'Allocated…' toast**, because that toast comes after `await invalidate`. Cosmetic; the toast should not outlive an undo of its own write.
+- **The fixture guard misses helper modules that import each other** and are reachable only from fixtures (the importer closure finds the least fixed point). A reachability check from the entries would close it; `MARKERS` is the backstop.
+- **The guard measures `renderedLength` before minification**: the 332 bytes it found in `seed.ts` were not shown to survive into `dist`. The fix stands either way.
+- **The need window's arming-timer test** leaves the toast and close after the confirming press to resolve after the test body; a `waitFor` on the window closing would avoid stray act warnings.

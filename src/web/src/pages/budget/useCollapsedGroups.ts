@@ -12,7 +12,7 @@ function load(key: string): Set<string> {
 
 /**
  * Which category groups are collapsed on the budget page, remembered in this browser for each budget and shared by the
- * three layouts. Display only: collapsing never changes a figure, the selection or what Fund it all does.
+ * three layouts. Display only: collapsing never changes a figure, the selection or what Fund it does.
  */
 export function useCollapsedGroups(budgetId: string): [ReadonlySet<string>, (groupId: string) => void] {
   const key = budgetGroupsKey(budgetId);

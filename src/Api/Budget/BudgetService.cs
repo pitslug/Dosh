@@ -111,7 +111,7 @@ public sealed class BudgetService(AppDbContext db, BudgetSnapshotLoader loader, 
     /// </summary>
     public const long MaxMoveCents = Import.ImportPlanner.MaxCents;
 
-    private const string BeyondLargest = "amountCents is beyond the largest amount the app can hold.";
+    private const string BeyondLargest = "That amount is beyond the largest amount the app can hold.";
 
     /// <summary>A category in this budget that may be allocated to: it exists and holds no line items.</summary>
     private async Task<Category> LeafForAllocationAsync(Guid categoryId)

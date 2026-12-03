@@ -116,6 +116,8 @@ describe('the quick category pick and the bulk bar', () => {
   it('give a waiting row a category without approving it', async () => {
     open();
     const pick = await screen.findByRole('combobox', { name: 'Category for Harvest Lane Grocer' });
+    // Rows draw before the categories query answers, and a change to a value the select does not offer yet sends nothing.
+    await waitFor(() => expect(pick.querySelector('option[value="groceries"]')).not.toBeNull());
     fireEvent.change(pick, { target: { value: 'groceries' } });
 
     await waitFor(() => expect(writes).toHaveLength(1));

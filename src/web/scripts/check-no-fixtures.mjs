@@ -1,6 +1,7 @@
 // Run after `vite build` (part of `npm run build`): fails if anything from the
 // invented fixtures reached the production bundle. Fixtures are development data
-// with no real sign-in, so they must never ship.
+// with no real sign-in, so they must never ship. The first guard is the `no-fixtures-in-build` plugin in vite.config.ts,
+// which reads the module graph; this word list is the second.
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 

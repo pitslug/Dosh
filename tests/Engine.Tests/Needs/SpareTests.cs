@@ -202,8 +202,11 @@ public class SpareTests
     }
 
     [Fact]
-    public void A_need_without_a_history_is_refused()
+    public void A_need_without_a_history_is_refused_even_one_whose_target_reads_no_history()
     {
-        Assert.Throws<ArgumentNullException>(() => Spare.For(new MonthlyNeed(Dollars(80)), Dec, Friday, null, Money.Zero, Money.Zero));
+        // The monthly buffer's target is BufferFor(m), which reads no history, so only Spare's own check refuses this.
+        var buffer = new BufferNeed([new WeeklyNeed(Dollars(25))]);
+        var refused = Assert.Throws<ArgumentNullException>(() => Spare.For(buffer, Dec, Friday, null, Money.Zero, Money.Zero));
+        Assert.Equal("history", refused.ParamName);
     }
 }

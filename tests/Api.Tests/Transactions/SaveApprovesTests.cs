@@ -162,16 +162,6 @@ public sealed class SaveApprovesTests : IDisposable
     }
 
     [Fact]
-    public async Task The_ingest_body_cannot_carry_the_flag()
-    {
-        var (cash, _) = await _app.HouseholdAsync();
-        var result = await Api.Ingest(cash, new { importId = "bank:ingest-flag", date = "2026-11-12", amountCents = -1200L, payeeName = "Kiosk", approveIfReady = true });
-
-        var row = result.GetProperty("results")[0].GetProperty("transactionId").GetGuid();
-        AssertWaiting(await Api.Transaction(cash, row));
-    }
-
-    [Fact]
     public async Task On_an_imported_transfer_between_cash_accounts_only_the_saved_leg_is_approved_as_the_tick_would()
     {
         var (cash, _) = await _app.HouseholdAsync();

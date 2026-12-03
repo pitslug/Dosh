@@ -309,8 +309,8 @@ function placeMove() {
 /* "Changes this month" (owner, 3 December 2026): what was done to this month's allocation, newest first. Where the list
    cannot explain a change (an import, or before the list began) a plain line says so with the figure. Invented rows. */
 function changesList(it) {
-  const rows = { groceries: [['Thu 3 Dec', 'Moved to Eating out', -4000], ['Tue 1 Dec', 'Funded', 30000], ['', 'Changed outside this list, from $0.00 to $350.00', 35000]],
-    eating: [['Thu 3 Dec', 'Moved from Groceries', 4000], ['Mon 30 Nov', 'Set to $400.00', 40000]] }[it.id];
+  const rows = { groceries: [['3 Dec', 'Moved to Eating out', -4000], ['1 Dec', 'Funded', 30000], ['', '$350.00 before this list began', 35000]],
+    eating: [['3 Dec', 'Moved from Groceries', 4000], ['30 Nov', 'Set to $400.00', 40000]] }[it.id];
   if (!rows) return '<p class="sub">No changes recorded for this month.</p>';
   const signed = c => (c > 0 ? '+' : '') + fmt(c);
   return `<ul class="changes">${rows.map(r => `<li${r[0] ? '' : ' class="gap"'}><span class="when">${r[0]}</span><span>${r[1]}</span><span>${signed(r[2])}</span></li>`).join('')}</ul>`;
