@@ -4,7 +4,7 @@ import type { Transaction } from '../api/types';
 
 const tx = (over: Partial<Transaction>): Transaction => ({
   id: 'x', budgetId: 'b1', accountId: 'a', date: '2026-12-01', amountCents: -100, payeeId: null, payeeName: 'Shop', categoryId: 'groceries', categoryName: 'Groceries',
-  memo: '', state: 'uncleared', needsApproval: false, needsAttention: false, needsCategory: false, isIncome: false, isStartingBalance: false, transferAccountId: null, splits: [], runningBalanceCents: 0,
+  memo: '', state: 'uncleared', needsApproval: false, needsAttention: false, needsCategory: false, countsToCategorise: false, countsForAttention: false, isIncome: false, isStartingBalance: false, transferAccountId: null, splits: [], runningBalanceCents: 0,
   undoStepId: null, transferCategory: null, ...over,
 });
 const names = (id: string) => ({ bills: 'Bills account', loan: 'Home loan', card: 'Credit card', a: 'Everyday', other: 'Other card', home: 'Home' }[id]);
@@ -25,9 +25,11 @@ describe('isTodo and tickCheck read the flags the server sends', () => {
   it('cannot change a reconciled row', () => {
     expect(tickCheck(tx({ state: 'reconciled' }))).toBe('reconciled');
   });
-  it('a row is on the to-do list exactly when the server says it needs attention', () => {
-    expect(isTodo(tx({ needsApproval: true, needsAttention: true }))).toBe(true);
-    expect(isTodo(tx({ categoryId: null, transferAccountId: 'mortgage', needsCategory: true, needsAttention: true }))).toBe(true);
+  it('a row is on the to-do list exactly when the server counts it as waiting', () => {
+    expect(isTodo(tx({ needsApproval: true, needsAttention: true, countsForAttention: true }))).toBe(true);
+    expect(isTodo(tx({ categoryId: null, transferAccountId: 'mortgage', needsCategory: true, needsAttention: true, countsForAttention: true }))).toBe(true);
+    // A loan leg asks for the category but is counted on its cash leg (owner, 3 December 2026).
+    expect(isTodo(tx({ categoryId: null, transferAccountId: 'everyday', needsCategory: true, needsAttention: true, countsForAttention: false }))).toBe(false);
     expect(isTodo(tx({}))).toBe(false);
   });
 });

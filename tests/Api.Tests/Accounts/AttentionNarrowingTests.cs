@@ -20,7 +20,7 @@ public class AttentionNarrowingTests
         var result = default((Dictionary<Guid, int>, Dictionary<Guid, int>, int, int));
         await host.WithDbAsync(async db =>
         {
-            var groups = await db.Set<Account>().ToDictionaryAsync(a => a.Id, a => a.Group);
+            var groups = await db.Set<Account>().ToDictionaryAsync(a => a.Id, a => new AttentionAccount(a.Group, a.IsClosed));
             var ids = accountIds.ToList();
             var narrowed = AccountAttention.Candidates(db, groups, ids);
             var all = db.Set<Transaction>().Where(t => t.SplitParentId == null && ids.Contains(t.AccountId));
@@ -99,11 +99,23 @@ public class AttentionNarrowingTests
             }
         }
 
-        var accounts = new[] { cashA, cashB, cardC, cardD, balancedCard, loan, tracking, loan2, tracking2 };
+        // An uncategorised transfer between a loan and a cash account since closed waits on its loan leg instead.
+        var closedCash = await api.CreateAccount("Kind Closed Cash", openingCents: 1000);
+        await AddAsync(host.Services, Transfer(closedCash, Id(), loan, Id(), -1000, state: TransactionState.Uncleared, otherNeedsApproval: false));
+        await api.Ok(api.Post($"/api/accounts/{closedCash}/close", null));
+
+        var accounts = new[] { cashA, cashB, cardC, cardD, balancedCard, loan, tracking, loan2, tracking2, closedCash };
         var (narrowed, unnarrowed, narrowedRows, allRows) = await CompareAsync(host, accounts);
 
         Assert.Equal(Sorted(unnarrowed), Sorted(narrowed));
         Assert.True(Sorted(unnarrowed).Sum(kv => kv.Value) > 10, "the fixture should hold plenty of rows that count");
+        // A transfer between cash and a loan counts once, on its cash leg (owner, 3 December 2026): a loan counts rows waiting
+        // for approval, and the one transfer whose cash account is closed.
+        var loansWaiting = 0;
+        await host.WithDbAsync(async db => loansWaiting = await db.Set<Transaction>()
+            .CountAsync(t => t.SplitParentId == null && (t.AccountId == loan || t.AccountId == loan2) && t.NeedsApproval));
+        Assert.Equal(loansWaiting + 1, unnarrowed.GetValueOrDefault(loan) + unnarrowed.GetValueOrDefault(loan2));
+        Assert.Equal(1, unnarrowed.GetValueOrDefault(closedCash));
         Assert.True(narrowedRows < allRows, $"read {narrowedRows} of {allRows} rows");
     }
 
@@ -136,7 +148,7 @@ public class AttentionNarrowingTests
     }
 
     [Fact]
-    public async Task On_a_loan_only_rows_waiting_for_approval_or_transfer_legs_with_cash_are_read_never_an_approved_plain_row()
+    public async Task On_a_loan_only_rows_waiting_for_approval_are_read_never_an_approved_plain_row_or_a_transfer_leg_with_cash()
     {
         using var host = new TestHost();
         var api = new TestApi(host.CreateClient());
@@ -150,8 +162,9 @@ public class AttentionNarrowingTests
         var (narrowed, unnarrowed, narrowedRows, _) = await CompareAsync(host, [loan]);
 
         Assert.Equal(Sorted(unnarrowed), Sorted(narrowed));
-        Assert.Equal(2, narrowed.GetValueOrDefault(loan));
-        Assert.Equal(2, narrowedRows);
+        // The uncategorised repayment counts on its cash leg only (owner, 3 December 2026).
+        Assert.Equal(1, narrowed.GetValueOrDefault(loan));
+        Assert.Equal(1, narrowedRows);
     }
 
     [Fact]
@@ -168,7 +181,7 @@ public class AttentionNarrowingTests
 
         await host.WithDbAsync(async db =>
         {
-            var groups = await db.Set<Account>().ToDictionaryAsync(a => a.Id, a => a.Group);
+            var groups = await db.Set<Account>().ToDictionaryAsync(a => a.Id, a => new AttentionAccount(a.Group, a.IsClosed));
             var read = await AccountAttention.Candidates(db, groups, [mine]).Select(t => t.AccountId).ToListAsync();
             Assert.All(read, id => Assert.Equal(mine, id));
             var account = await db.Set<Account>().SingleAsync(a => a.Id == mine);

@@ -732,8 +732,9 @@ public class CategoryNeedTests
     }
 
     [Fact]
-    public async Task None_on_a_loans_repayment_is_undone_by_the_next_save_of_its_terms()
+    public async Task None_on_a_loans_repayment_sticks_when_its_terms_are_saved_and_the_need_window_can_add_it_back()
     {
+        // Owner, 3 December 2026: deleting a loan's repayment need sticks.
         using var app = new FixedDateApp(Today);
         var (loan, repayment) = await LoanAsync(app);
         await app.Api.Ok(Put(app, repayment, Body("none")));
@@ -741,8 +742,12 @@ public class CategoryNeedTests
 
         await app.Api.Ok(app.Api.Patch($"/api/accounts/{loan}", Terms(50_000, "2026-12-15")));
 
+        Assert.Empty(await BillsAsync(app, repayment));
+        Assert.Equal("none", (await Read(app, repayment)).Str("kind"));
+
+        // The need window adds it back as any need by a date.
+        await app.Api.Ok(Put(app, repayment, Body("byDate")));
         Assert.Single(await BillsAsync(app, repayment));
-        Assert.Equal("byDate", (await Read(app, repayment)).Str("kind"));
     }
 
     [Fact]

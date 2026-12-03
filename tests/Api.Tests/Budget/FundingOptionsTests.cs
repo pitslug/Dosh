@@ -88,7 +88,25 @@ public class FundingOptionsTests
     }
 
     [Fact]
-    public async Task A_cards_payment_category_has_no_spent_last_month_because_what_left_it_was_paid_to_the_card()
+    public async Task A_loans_rows_in_an_earlier_month_add_no_empty_months_to_the_averages_because_they_have_no_budget_effect()
+    {
+        // Owner, 3 December 2026: only entries with a budget effect make a month have data. The loan's starting balance and
+        // interest in October and November have none, so December is the budget's first month and there is nothing to average.
+        using var app = new FixedDateApp("2026-12-10");
+        var loan = await app.Api.CreateAccount("Car loan", group: "loan", openingCents: -1000000, asAt: "2026-10-01",
+            loan: new { rateBasisPoints = 700, repaymentCents = 20000, frequency = "monthly", nextDue = "2026-12-20" });
+        await app.Api.CreateTransaction(new { accountId = loan, date = "2026-11-01", amountCents = -5000, payeeName = "Interest" });
+        await app.Api.CreateAccount("Everyday", openingCents: 100000, asAt: "2026-12-01");
+        var groceries = await app.Category("Groceries");
+
+        var funding = Funding(await app.Month("2026-12"), groceries);
+
+        Assert.Equal(0, funding.GetProperty("averageMonths").GetInt32());
+        Assert.Equal(JsonValueKind.Null, funding.GetProperty("lastMonthAllocatedCents").ValueKind);
+    }
+
+    [Fact]
+    public async Task A_cards_payment_category_has_no_spent_last_month_or_average_spent_because_what_left_it_was_paid_to_the_card()
     {
         using var app = new FixedDateApp("2026-12-10");
         var cash = await app.Api.CreateAccount("Everyday", openingCents: 1000000, asAt: "2026-11-01");
@@ -101,7 +119,10 @@ public class FundingOptionsTests
         var month = await app.Month("2026-12");
 
         Assert.Equal(JsonValueKind.Null, Funding(month, payment).GetProperty("lastMonthSpentCents").ValueKind);
+        // Nor an average of it (review of 3 December 2026).
+        Assert.Equal(JsonValueKind.Null, Funding(month, payment).GetProperty("averageSpentCents").ValueKind);
         Assert.Equal(20000, Funding(month, groceries).Cents("lastMonthSpentCents"));
+        Assert.Equal(20000, Funding(month, groceries).Cents("averageSpentCents"));
     }
 
     [Fact]

@@ -57,11 +57,12 @@ public sealed class BudgetComputation
     public static BudgetComputation Run(BudgetSnapshot snapshot, YearMonth month)
     {
         var current = snapshot.CurrentMonth;
-        var first = FirstMonth(snapshot);
-        // The averages count months from the budget's own first month: a tracking row is outside the budget.
-        var earlierCount = FirstBudgetMonth(snapshot) is { } known ? Math.Clamp(month - known, 0, AverageMonths) : 0;
+        var (first, last) = DataMonths(snapshot);
+        // The averages count months from the budget's own first month. Only rows with a budget effect make data, so a
+        // tracking row or loan interest is outside it and adds no empty months to them.
+        var earlierCount = first is { } known ? Math.Clamp(month - known, 0, AverageMonths) : 0;
         var earlier = Enumerable.Range(1, earlierCount).Select(i => month.AddMonths(-i)).ToList();
-        var (from, to) = RunRange(snapshot, month, first, earlier.Count > 0 ? earlier[^1] : month);
+        var (from, to) = RunRange(snapshot, month, first, last, earlier.Count > 0 ? earlier[^1] : month);
         var result = Calculate(snapshot, from, to);
 
         var monthResult = result.Month(month);
@@ -81,7 +82,7 @@ public sealed class BudgetComputation
                 .ToList(),
             _result = result,
             _firstDataMonth = first,
-            _lastDataMonth = LastMonth(snapshot),
+            _lastDataMonth = last,
         };
 
         // Funded ahead is about today: covering money and needs as they stand now, whatever month is viewed (SPEC 2.6).
@@ -104,7 +105,7 @@ public sealed class BudgetComputation
     /// before the budget's first data month; to the latest of the viewed month, today's month, the strip's last month and
     /// the last month with data.
     /// </summary>
-    private static (YearMonth From, YearMonth To) RunRange(BudgetSnapshot snapshot, YearMonth month, YearMonth? first, YearMonth averagesFrom)
+    private static (YearMonth From, YearMonth To) RunRange(BudgetSnapshot snapshot, YearMonth month, YearMonth? first, YearMonth? last, YearMonth averagesFrom)
     {
         var current = snapshot.CurrentMonth;
         var from = Earliest(Earliest(month, current), averagesFrom);
@@ -120,7 +121,7 @@ public sealed class BudgetComputation
         // Every category's spare money and the monthly buffer's release cap read each month from the viewed one to the
         // last with data (LowestAvailableFromMonth). The calculator always works over all data months, so returning more
         // of them changes no figure.
-        if (LastMonth(snapshot) is { } last) to = Latest(to, last);
+        if (last is { } lastData) to = Latest(to, lastData);
         return (from, to);
     }
 
@@ -228,46 +229,32 @@ public sealed class BudgetComputation
             LowestAvailableFromMonth(categoryId), through);
     }
 
-    /// <summary>The month of the latest transaction or allocation, or null for an empty budget.</summary>
-    private static YearMonth? LastMonth(BudgetSnapshot snapshot)
-    {
-        YearMonth? last = null;
-        foreach (var month in snapshot.Transactions.Select(t => YearMonth.From(t.Date)).Concat(snapshot.Allocations.Select(a => YearMonth.FromKey(a.Month))))
-            if (last is not { } known || month > known) last = month;
-        return last;
-    }
-
-    /// <summary>The month of the earliest transaction or allocation, or null for an empty budget.</summary>
-    private static YearMonth? FirstMonth(BudgetSnapshot snapshot)
-    {
-        YearMonth? first = null;
-        foreach (var month in snapshot.Transactions.Select(t => YearMonth.From(t.Date)).Concat(snapshot.Allocations.Select(a => YearMonth.FromKey(a.Month))))
-            if (first is not { } known || month < known) first = month;
-        return first;
-    }
-
     /// <summary>
-    /// The month of the earliest allocation or transaction on an account that is not tracking, or null if there is none: the
-    /// budget's own first month, from which the funding averages count. A tracking row is outside the budget, so an older
-    /// one adds no empty months to them.
+    /// The budget's first and last data months: months with an allocation or an entry that has a budget effect, from the
+    /// engine (<see cref="E.BudgetCalculator.DataMonths"/>; owner, 3 December 2026). Loan interest, a tracking row or any
+    /// other row with no effect never makes a month a data month, so the run range, each need's history and the funding
+    /// averages agree with the calculator. Null for a budget with none.
+    /// Cost, recorded and left (review of 3 December 2026): this and <see cref="Calculate"/> each build the engine inputs
+    /// (<see cref="BudgetSnapshot.ToEngineInputs"/>) and each classify every entry, so a read does both twice. Both are
+    /// linear; caching the inputs on the snapshot, or returning the data months from the calculation, would halve it.
     /// </summary>
-    private static YearMonth? FirstBudgetMonth(BudgetSnapshot snapshot)
+    private static (YearMonth? First, YearMonth? Last) DataMonths(BudgetSnapshot snapshot)
     {
-        var tracking = snapshot.Accounts.Where(a => a.Group == Accounts.AccountGroup.Tracking).Select(a => a.Id).ToHashSet();
-        YearMonth? first = null;
-        foreach (var month in snapshot.Transactions.Where(t => !tracking.Contains(t.AccountId)).Select(t => YearMonth.From(t.Date))
-                     .Concat(snapshot.Allocations.Select(a => YearMonth.FromKey(a.Month))))
-            if (first is not { } known || month < known) first = month;
-        return first;
+        try
+        {
+            return E.BudgetCalculator.DataMonths(snapshot.ToEngineInputs());
+        }
+        catch (ArgumentException e)
+        {
+            throw ApiProblem.Conflict($"The budget could not be worked out from the stored data: {e.Message}");
+        }
     }
 
     /// <summary>Each category's first non-zero Available from today's month to the last month with data (see <see cref="MoneyAhead"/>).</summary>
     public static MoneyAhead CalculateMoneyAhead(BudgetSnapshot snapshot)
     {
         var current = snapshot.CurrentMonth;
-        var last = current;
-        foreach (var month in snapshot.Transactions.Select(t => YearMonth.From(t.Date)).Concat(snapshot.Allocations.Select(a => YearMonth.FromKey(a.Month))))
-            if (month > last) last = month;
+        var last = DataMonths(snapshot).Last is { } lastData && lastData > current ? lastData : current;
         var result = Calculate(snapshot, current, last);
         var firstHeld = new Dictionary<Guid, (YearMonth, long)>();
         for (var m = current; m <= last; m = m.AddMonths(1))

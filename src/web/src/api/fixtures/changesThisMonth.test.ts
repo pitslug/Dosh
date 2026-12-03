@@ -56,15 +56,19 @@ describe('the moves list in the fixtures', () => {
   });
 
   it('with more than 200 changes shows the newest 200 and an older line instead of an opening line, as the server does', async () => {
-    const h = home();
-    const held = await allocated(h, 'groceries');
-    for (let i = 1; i <= 201; i++) await h.setAllocation(FIXTURE_MONTH, 'groceries', held + i * 100);
+    // The 201 rows are seeded (FixtureOptions.seededMoves), ending at what the seed holds, with one write on top.
+    const held = await allocated(home(), 'groceries');
+    const from = held - 20100;
+    const seededMoves = Array.from({ length: 201 }, (_, i) =>
+      ({ budgetId: FIXTURE_BUDGET_ID, month: FIXTURE_MONTH, categoryId: 'groceries', before: from + i * 100, after: from + (i + 1) * 100 }));
+    const h = createFixtureApi({ signedIn: true, seededMoves }).forBudget(FIXTURE_BUDGET_ID);
+    await h.setAllocation(FIXTURE_MONTH, 'groceries', held + 100);
     const shown = await lines(h, 'groceries');
     expect(shown).toHaveLength(201);
     expect(shown.filter((l) => l.line === 'change')).toHaveLength(200);
-    expect(shown.slice(199).map(text)).toEqual([`change set ${held + 100}>${held + 200} 100`, `older - 0>${held + 100} ${held + 100}`]);
-    // 201 fixture writes take a few seconds.
-  }, 30_000);
+    expect(shown[0] && text(shown[0])).toBe(`change set ${held}>${held + 100} 100`);
+    expect(shown.slice(199).map(text)).toEqual([`change set ${from + 200}>${from + 300} 100`, `older - 0>${from + 200} ${from + 200}`]);
+  });
 
   it('answers an unknown category with the server’s 404 words', async () => {
     await expect(home().categoryMoves(FIXTURE_MONTH, 'no-such')).rejects.toEqual(new ApiError(404, 'There is no category with id no-such.'));

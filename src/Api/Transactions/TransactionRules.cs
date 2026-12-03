@@ -47,15 +47,40 @@ public static class TransactionRules
     /// <summary>
     /// Whether a stored top-level row waits for a category (<see cref="StoredRowHasCategory"/>). Nothing on a
     /// tracking account does, since a tracking account has no budget, and nor does a plain row on a loan
-    /// (<see cref="TakesNoCategory"/>).
+    /// (<see cref="TakesNoCategory"/>). This is the row's own flag (<c>needsCategory</c>): each leg of a transfer between
+    /// cash and a loan with no category asks for one. What counts it is <see cref="CountsToCategorise"/>.
     /// </summary>
     public static bool NeedsCategory(StoredCategoryFacts f) => !TakesNoCategory(f.Group, f.OtherGroup) && !StoredRowHasCategory(f);
 
     /// <summary>
+    /// The loan leg of a transfer with an open cash account: the transfer is counted on its cash leg, where its category
+    /// sits. With the cash account closed (its rows are left out of the lists) the loan leg is counted instead, so the
+    /// transfer is still found.
+    /// </summary>
+    public static bool CountedOnItsCashLeg(StoredCategoryFacts f) =>
+        f.Group == AccountGroup.Loan && f.OtherGroup == AccountGroup.Cash && !f.OtherAccountClosed;
+
+    /// <summary>
+    /// The one counting rule for what is left to categorise (owner, 3 December 2026): a row that <see cref="NeedsCategory"/>,
+    /// except the loan leg of a transfer counted on its cash leg (<see cref="CountedOnItsCashLeg"/>), so an uncategorised
+    /// transfer between cash and a loan counts once. Every figure and filter that counts reads it (an account's
+    /// <c>attentionCount</c>, the register's banner and its to-do filter, All accounts' <c>toCategoriseCount</c> and its
+    /// <c>none</c> filter); the row's flags stay as <see cref="NeedsCategory"/> and <see cref="NeedsAttention"/> say.
+    /// </summary>
+    public static bool CountsToCategorise(StoredCategoryFacts f) => NeedsCategory(f) && !CountedOnItsCashLeg(f);
+
+    /// <summary>
+    /// What counts as waiting for the person (<c>attentionCount</c>, the to-do filters): waiting for approval, or counted to
+    /// categorise (<see cref="CountsToCategorise"/>). Never on a tracking account.
+    /// </summary>
+    public static bool CountsForAttention(bool needsApproval, StoredCategoryFacts f) =>
+        f.Group != AccountGroup.Tracking && (needsApproval || CountsToCategorise(f));
+
+    /// <summary>
     /// Whether a stored top-level row waits for the person: it needs approval, or it needs a category
     /// (<see cref="NeedsCategory"/>). Nothing on a tracking account does; a row on a loan does only while it waits
-    /// for approval or is the loan leg of a transfer with cash that has no category. The register's flags and each
-    /// account's <c>attentionCount</c> both come from here (SPEC 4.2, 4.4).
+    /// for approval or is the loan leg of a transfer with cash that has no category. The register's flags come from here;
+    /// the counts from <see cref="CountsForAttention"/> (SPEC 4.2, 4.4).
     /// </summary>
     public static bool NeedsAttention(bool needsApproval, StoredCategoryFacts f) =>
         f.Group != AccountGroup.Tracking && (needsApproval || NeedsCategory(f));
@@ -93,11 +118,11 @@ public static class TransactionRules
 /// <summary>
 /// What <see cref="TransactionRules.StoredRowHasCategory"/> needs to know about a stored top-level row.
 /// <see cref="OtherGroup"/> is the other account's group for a transfer leg, null otherwise; the other-leg fields
-/// are that leg's category and income flag.
+/// are that leg's category and income flag, and <see cref="OtherAccountClosed"/> whether the other account is closed.
 /// </summary>
 public readonly record struct StoredCategoryFacts(
     Guid? CategoryId, bool IsIncome, bool IsSplit, bool MayBeUncategorised, AccountGroup Group, AccountGroup? OtherGroup,
-    Guid? OtherLegCategoryId, bool OtherLegIsIncome);
+    Guid? OtherLegCategoryId, bool OtherLegIsIncome, bool OtherAccountClosed);
 
 /// <summary>The register's default order and its running total (brief 5.2, SPEC 4.4).</summary>
 public static class RegisterOrder

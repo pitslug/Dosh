@@ -4,8 +4,11 @@ import type { RegisterLayout } from './columns';
 import { L } from '../labels';
 import { isPaymentPair } from './entry';
 
-/** On the to-do banner: the server says it waits for approval or a category. */
-export const isTodo = (t: TransactionBase): boolean => t.needsAttention;
+/**
+ * On the to-do list: the server counts it as waiting for approval or a category (`countsForAttention`), so a transfer
+ * between cash and a loan with no category is listed once, on its cash leg (owner, 3 December 2026).
+ */
+export const isTodo = (t: TransactionBase): boolean => t.countsForAttention;
 
 export type TickCheck = 'ok' | 'reconciled' | 'needsCategory';
 

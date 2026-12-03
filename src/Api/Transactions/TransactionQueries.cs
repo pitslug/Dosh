@@ -57,7 +57,7 @@ public sealed class TransactionQueries(AppDbContext db)
     /// The All accounts list (docs/SPEC.md 4.4): the top-level rows of every open account, newest first, narrowed by the
     /// filters, one page of them, with totals over everything the filters match and the counts of what waits for the
     /// person across every open account. Every row of the budget is read once: the attention and category filters and the
-    /// banner's counts apply the register's own rule (<see cref="TransactionRules.NeedsAttention"/>) to every row, with no
+    /// banner's counts apply the counting rule (<see cref="TransactionRules.CountsForAttention"/>) to every row, with no
     /// narrowing in SQL in front of it.
     /// </summary>
     public async Task<AllAccountsList> AllAccountsAsync(AllAccountsQuery raw)
@@ -74,7 +74,7 @@ public sealed class TransactionQueries(AppDbContext db)
         return new AllAccountsList(
             page, matched.Count, outCents, inCents,
             open.Count(t => t.NeedsApproval && rowsOf.NeedsAttention(t)),
-            open.Count(rowsOf.NeedsCategory),
+            open.Count(rowsOf.CountsToCategorise),
             next);
     }
 
@@ -110,10 +110,10 @@ public sealed class TransactionQueries(AppDbContext db)
         if (q.PayeeId is Guid payeeId && t.PayeeId != payeeId) return false;
         if (q.From is DateOnly from && t.Date < from) return false;
         if (q.To is DateOnly to && t.Date > to) return false;
-        if (q.NoCategory && !rowsOf.NeedsCategory(t)) return false;
+        if (q.NoCategory && !rowsOf.CountsToCategorise(t)) return false;
         if (q.IncomeOnly && !rowsOf.IsIncomeRow(t)) return false;
         if (q.CategoryId is Guid categoryId && !rowsOf.IsInCategory(t, categoryId)) return false;
-        if (q.AttentionOnly && !rowsOf.NeedsAttention(t)) return false;
+        if (q.AttentionOnly && !rowsOf.CountsForAttention(t)) return false;
         if (q.Search is string search && !rowsOf.SearchText(t).Any(s => s.Contains(search, StringComparison.OrdinalIgnoreCase))) return false;
         return true;
     }
@@ -267,12 +267,18 @@ public sealed class TransactionQueries(AppDbContext db)
             return new StoredCategoryFacts(
                 t.CategoryId, t.IsIncome, _linesByParent[t.Id].Any(), TransactionRules.MayBeUncategorised(t), _accounts[t.AccountId].Group,
                 t.TransferAccountId is Guid otherId && _accounts.TryGetValue(otherId, out var otherAccount) ? otherAccount.Group : null,
-                other?.CategoryId, other?.IsIncome ?? false);
+                other?.CategoryId, other?.IsIncome ?? false,
+                t.TransferAccountId is Guid closedId && _accounts.TryGetValue(closedId, out var closedAccount) && closedAccount.IsClosed);
         }
 
         public bool NeedsAttention(Transaction t) => TransactionRules.NeedsAttention(t.NeedsApproval, Facts(t));
 
         public bool NeedsCategory(Transaction t) => TransactionRules.NeedsCategory(Facts(t));
+
+        /// <summary>The counting rule (<see cref="TransactionRules.CountsToCategorise"/>): a transfer between cash and a loan counts once.</summary>
+        public bool CountsToCategorise(Transaction t) => TransactionRules.CountsToCategorise(Facts(t));
+
+        public bool CountsForAttention(Transaction t) => TransactionRules.CountsForAttention(t.NeedsApproval, Facts(t));
 
         private string? PayeeName(Guid? id) => id is Guid key ? _payeeNames.GetValueOrDefault(key) : null;
 
@@ -352,7 +358,11 @@ public sealed class TransactionQueries(AppDbContext db)
                 t.IsIncome, t.IsStartingBalance, t.TransferAccountId,
                 TransferCategory(t),
                 _linesByParent[t.Id].Select(l => new SplitView(l.Id, l.CategoryId, CategoryName(l.CategoryId), l.AmountCents, l.Memo)).ToList(),
-                runningBalanceCents);
+                runningBalanceCents)
+            {
+                CountsToCategorise = TransactionRules.CountsToCategorise(facts),
+                CountsForAttention = TransactionRules.CountsForAttention(t.NeedsApproval, facts),
+            };
         }
 
         public AllAccountsRow LedgerRow(Transaction t) => AllAccountsRow.From(View(t, 0), _accounts[t.AccountId].Name);

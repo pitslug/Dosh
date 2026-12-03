@@ -21,7 +21,9 @@ public static class LoanRepaymentBill
     /// <summary>
     /// Brings the loan's bill in step with its terms.
     /// <list type="bullet">
-    /// <item>No bill and no other need on the category: the bill is created from the terms.</item>
+    /// <item>No bill and no other need on the category, with the loan's first terms (<paramref name="before"/> null): the
+    /// bill is created from the terms. Later, a missing bill is one the owner deleted, and it is never made again here
+    /// (owner, 3 December 2026); the need window can add a need back.</item>
     /// <item>The owner gave the category a weekly, fortnightly or monthly need instead: nothing is done.</item>
     /// <item>A bill exists: its schedule follows the terms only while it is still the plain schedule of the old
     /// frequency and the terms really changed (the same frequency with a next-due date that is one of the bill's
@@ -42,9 +44,11 @@ public static class LoanRepaymentBill
         // (OneNeed.ShownByCategory), so nothing is created or followed.
         if (await db.Set<Budgeting.Api.Categories.Need>().AnyAsync(n => n.CategoryId == categoryId)) return;
         var bill = await FindAsync(db, categoryId);
-        var stale = before is { } was && was.NextDue == now.NextDue && bill is not { IsActive: true };
         if (bill is null)
         {
+            // Made only with the loan's first terms. A loan with terms and no need had it deleted, or replaced and then
+            // removed, by the owner, and that sticks (owner, 3 December 2026): the need window can add one back.
+            if (before is not null) return;
             bill = new ScheduledItem
             {
                 Kind = ScheduledKind.Bill,
@@ -56,11 +60,13 @@ public static class LoanRepaymentBill
                 // Off only because the loan is closed, so reopening it switches the repayment on.
                 SwitchedOffByClose = account.IsClosed,
             };
-            ApplySchedule(bill, now, stale, today);
+            // The owner has just given these first terms, so the date is taken as given.
+            ApplySchedule(bill, now, rollForward: false, today);
             db.Add(bill);
             return;
         }
         if (before is not { } old) return;
+        var stale = old.NextDue == now.NextDue && !bill.IsActive;
 
         // The same frequency and date as before is never a schedule change, whatever the owner did to the bill since.
         var sameSchedule = now.Frequency == old.Frequency && (now.NextDue == old.NextDue || ScheduledRules.IsOccurrence(bill, now.NextDue));

@@ -23,15 +23,6 @@ let writes: Write[] = [];
 /** What payee searches have been answered, in this test: a payee's suggestions arrive with the search. */
 let searched: string[] = [];
 const WRITES = new Set(['createTransaction', 'updateTransaction', 'bulkTransactions', 'deleteTransaction']);
-/**
- * Stands in for the server's `approvedNow` (SPEC 4.4), which the fixtures do not send yet: on the answer to a PATCH that
- * sent `approveIfReady` (sent only for a waiting row), true when the row came back no longer waiting. An answer that carries it is left as it is.
- */
-function withApprovedNow(k: string, args: unknown[], answer: unknown): unknown {
-  const body = args[1] as { approveIfReady?: boolean } | undefined;
-  if (k !== 'updateTransaction' || !body?.approveIfReady) return answer;
-  return (answer as Promise<{ needsApproval: boolean; approvedNow?: boolean | null }>).then((t) => (t.approvedNow == null ? { ...t, approvedNow: !t.needsApproval } : t));
-}
 function recording(api: Api): Api {
   return new Proxy(api, {
     get(target, key: string) {
@@ -46,7 +37,7 @@ function recording(api: Api): Api {
               return async (...args: unknown[]) => { const list = searched; const r = await (fn as (...a: unknown[]) => Promise<unknown>).apply(t, args); list.push(String(args[0])); return r; };
             }
             if (!WRITES.has(k) || typeof fn !== 'function') return fn;
-            return (...args: unknown[]) => { writes.push({ method: k, args }); return withApprovedNow(k, args, (fn as (...a: unknown[]) => unknown).apply(t, args)); };
+            return (...args: unknown[]) => { writes.push({ method: k, args }); return (fn as (...a: unknown[]) => unknown).apply(t, args); };
           },
         });
       };

@@ -101,7 +101,8 @@ function Register({ account, accounts }: { account: Account; accounts: Account[]
   const all = register.data?.transactions ?? [];
   const rows = all.filter((t) => (!onlyTodo || isTodo(t)) && matchesSearch(t, search, accountName, accountGroup, nameOf));
   const toApprove = all.filter((t) => t.needsApproval).length;
-  const toCategorise = all.filter((t) => t.needsCategory).length;
+  // Counted by the server's rule: a transfer between cash and a loan counts once, on its cash leg (owner, 3 December 2026).
+  const toCategorise = all.filter((t) => t.countsToCategorise).length;
 
   // The rows, ticks, menu, Delete, edit and add rows, undo and keys both registers share; R opens Reconcile here.
   // Rows borrowed from the last read while a new range loads cannot be acted on until the real rows land.

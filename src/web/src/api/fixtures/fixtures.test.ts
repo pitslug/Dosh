@@ -100,27 +100,30 @@ describe('fixture api', () => {
     expect((await api.updateTransaction(typed.id, { memo: 'milk', approveIfReady: true })).state).toBe('uncleared');
   });
 
-  it('flags a transfer with a loan that has no category on both legs, as the server does, and not a transfer between cash accounts', async () => {
+  it('flags a transfer with a loan that has no category on both legs and counts it on its cash leg, as the server does, and not a transfer between cash accounts', async () => {
     const api = homeWithLoanTransfer();
     const leg = must((await api.getRegister('bills', {})).transactions.find((t) => t.transferAccountId === 'mortgage'));
     expect([leg.needsCategory, leg.needsAttention]).toEqual([true, true]);
     const loanLeg = must((await api.getRegister('mortgage', {})).transactions.find((t) => t.transferAccountId === 'bills'));
+    // Each leg asks for it; it is counted once, where its category sits (owner, 3 December 2026).
     expect([loanLeg.needsCategory, loanLeg.needsAttention]).toEqual([true, true]);
+    expect([leg.countsToCategorise, loanLeg.countsToCategorise, loanLeg.countsForAttention]).toEqual([true, false, false]);
     const cashOnly = await api.createTransaction({ accountId: 'bills', date: '2026-12-10', amountCents: -1000, transferAccountId: 'offset' });
     expect([cashOnly.needsCategory, cashOnly.needsAttention]).toEqual([false, false]);
   });
 
-  it('gives each account an attentionCount equal to the rows its register flags, with every kind of row', async () => {
+  it('gives each account an attentionCount equal to the rows its register counts, with every kind of row', async () => {
     const api = homeWithLoanTransfer();
     await api.createTransaction({ accountId: 'bills', date: '2026-12-10', amountCents: -1000, transferAccountId: 'offset' });
     await api.reconcileAccount('card', { bankBalanceCents: -100000, addBalancingTransaction: true });
     const accounts = await api.listAccounts();
     for (const a of accounts.filter((x) => x.group !== 'tracking')) {
-      const flagged = (await api.getRegister(a.id, {})).transactions.filter((t) => t.needsAttention).length;
-      expect(a.attentionCount, a.name).toBe(flagged);
+      const counted = (await api.getRegister(a.id, {})).transactions.filter((t) => t.countsForAttention).length;
+      expect(a.attentionCount, a.name).toBe(counted);
     }
     expect(must(accounts.find((a) => a.id === 'bills')).attentionCount).toBe(1);
-    expect(must(accounts.find((a) => a.id === 'mortgage')).attentionCount).toBe(1);
+    // The uncategorised repayment is counted on its cash leg only (owner, 3 December 2026).
+    expect(must(accounts.find((a) => a.id === 'mortgage')).attentionCount).toBe(0);
     expect(must(accounts.find((a) => a.id === 'card')).attentionCount).toBe(0);
   });
 
