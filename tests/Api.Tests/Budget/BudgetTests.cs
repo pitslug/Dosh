@@ -181,15 +181,15 @@ public class BudgetTests
         await app.MonthlyBill("Power", power, 40000, 14, "2026-12-14");
 
         var week = await app.Month("2026-12", "?scale=week");
-        var fortnight = await app.Month("2026-12", "?scale=fortnight");
 
         Assert.Equal(10000, week.Figures(phone).Cents("neededCents"));
         Assert.Equal(10000, week.Figures(power).Cents("neededCents"));
         Assert.Equal(40000, week.Figures(power).Cents("monthNeededCents"));
-        Assert.Equal(20000, fortnight.Figures(phone).Cents("neededCents"));
-        Assert.Equal(20000, fortnight.Figures(power).Cents("neededCents"));
         // January 2027 has five Fridays: 80.00 a week.
         Assert.Equal(8000, (await app.Month("2027-01", "?scale=week")).Figures(phone).Cents("neededCents"));
+        // The fortnight is no longer a read scale (owner, 3 December 2026): funding the fortnight adds what it showed.
+        Assert.Equal(20000, (await app.Api.Ok(app.Api.Post("/api/budget/2026-12/fund-period", new { categoryId = phone, scale = "fortnight" }))).Cents("allocatedCents"));
+        Assert.Equal(20000, (await app.Api.Ok(app.Api.Post("/api/budget/2026-12/fund-period", new { categoryId = power, scale = "fortnight" }))).Cents("allocatedCents"));
     }
 
     [Fact]
@@ -402,6 +402,26 @@ public class BudgetTests
         await TestApi.Problem(await app.Api.GetResponse("/api/budget/2026-13"), HttpStatusCode.BadRequest);
         await TestApi.Problem(await app.Api.GetResponse("/api/budget/2026-11?scale=day"), HttpStatusCode.BadRequest);
         await TestApi.Problem(await app.Api.GetResponse("/api/budget/2026-11?mode=later"), HttpStatusCode.BadRequest);
+    }
+
+    [Fact]
+    public async Task The_budget_read_and_the_writes_that_answer_with_it_take_only_the_month_and_week_scales()
+    {
+        // Owner, 3 December 2026: the table is the month; the week stays only for the Runway's Plan read.
+        using var app = new FixedDateApp("2026-11-30");
+        await app.Api.CreateAccount("Everyday", openingCents: 100000, asAt: "2026-11-01");
+        var food = await app.Category("Food");
+        const string words = "scale must be month or week.";
+        foreach (var scale in new[] { "fortnight", "year", "Year" })
+        {
+            Assert.Equal(words, await TestApi.Problem(await app.Api.GetResponse($"/api/budget/2026-11?scale={scale}"), HttpStatusCode.BadRequest));
+            Assert.Equal(words, await TestApi.Problem(await app.Api.Put($"/api/budget/2026-11/categories/{food}?scale={scale}", new { allocatedCents = 100 }), HttpStatusCode.BadRequest));
+            Assert.Equal(words, await TestApi.Problem(await app.Api.Post($"/api/budget/2026-11/fund-underfunded?scale={scale}", new { }), HttpStatusCode.BadRequest));
+        }
+        // Refused before anything was saved.
+        Assert.Equal(0, (await app.Month("2026-11")).Figures(food).Cents("allocatedCents"));
+        Assert.Equal("week", (await app.Month("2026-11", "?scale=week")).Str("scale"));
+        Assert.Equal("month", (await app.Month("2026-11", "?scale=MONTH")).Str("scale"));
     }
 
     [Fact]

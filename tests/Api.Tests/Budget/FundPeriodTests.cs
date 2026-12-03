@@ -46,32 +46,36 @@ public class FundPeriodTests
     [InlineData("week", 2_500)]
     [InlineData("fortnight", 5_000)]
     [InlineData("month", 10_000)]
-    [InlineData("year", 10_000)]
-    public async Task Each_leaf_carries_what_funding_the_period_at_the_scale_would_add(string scale, long expected)
+    public async Task Each_leaf_carries_what_funding_the_period_at_the_scale_would_add_and_the_write_adds_it(string scale, long expected)
     {
         var (app, food) = await WeeklyAsync("2026-12-02");
         using var _ = app;
 
-        var funding = Funding(await app.Month("2026-12", $"?scale={scale}"), food);
-
-        Assert.Equal(expected, funding.Cents("periodAddCents"));
-        Assert.Equal(new[] { ("2026-12", expected) }, Parts(funding.GetProperty("periodParts")));
+        // The read is at the month or the week (owner, 3 December 2026); the fortnight is only fund a period's.
+        if (scale != "fortnight")
+        {
+            var funding = Funding(await app.Month("2026-12", $"?scale={scale}"), food);
+            Assert.Equal(expected, funding.Cents("periodAddCents"));
+            Assert.Equal(new[] { ("2026-12", expected) }, Parts(funding.GetProperty("periodParts")));
+        }
+        var answer = await app.Api.Ok(FundPeriod(app.Api, "2026-12", food, scale));
+        Assert.Equal(new[] { ("2026-12", expected) }, Parts(answer.GetProperty("parts")));
     }
 
     [Fact]
-    public async Task At_Month_and_Year_the_figure_is_what_Fund_to_Needed_adds()
+    public async Task At_Month_the_figure_is_what_Fund_to_Needed_adds_and_the_year_is_not_read()
     {
         var (app, food) = await WeeklyAsync("2026-12-02");
         using var _ = app;
         await app.Allocate("2026-12", food, 1_700);
 
-        foreach (var scale in new[] { "month", "year" })
-        {
-            var month = await app.Month("2026-12", $"?scale={scale}");
-            var funding = Funding(month, food);
-            Assert.Equal(funding.Cents("toNeededCents") - month.Figures(food).Cents("allocatedCents"), funding.Cents("periodAddCents"));
-            Assert.Equal(8_300, funding.Cents("periodAddCents"));
-        }
+        var month = await app.Month("2026-12", "?scale=month");
+        var funding = Funding(month, food);
+        Assert.Equal(funding.Cents("toNeededCents") - month.Figures(food).Cents("allocatedCents"), funding.Cents("periodAddCents"));
+        Assert.Equal(8_300, funding.Cents("periodAddCents"));
+        // The year scale is gone from the read and from fund a period (owner, 3 December 2026).
+        await TestApi.Problem(await app.Api.GetResponse("/api/budget/2026-12?scale=year"), HttpStatusCode.BadRequest);
+        await TestApi.Problem(await FundPeriod(app.Api, "2026-12", food, "year"), HttpStatusCode.BadRequest);
     }
 
     [Fact]
@@ -113,7 +117,7 @@ public class FundPeriodTests
     // ---- The write ----
 
     [Fact]
-    public async Task Funding_the_fortnight_adds_its_figure_to_the_month_and_the_button_then_reads_zero()
+    public async Task Funding_the_fortnight_adds_its_figure_to_the_month_and_the_week_it_holds_then_reads_zero()
     {
         var (app, food) = await WeeklyAsync("2026-12-02");
         using var _ = app;
@@ -123,11 +127,15 @@ public class FundPeriodTests
         Assert.Equal(5_000, answer.Cents("allocatedCents"));
         Assert.Equal(new[] { ("2026-12", 5_000L) }, Parts(answer.GetProperty("parts")));
         Assert.Equal(JsonValueKind.String, answer.GetProperty("undoStepId").ValueKind);
+        // The answer is the month as the table reads it (owner, 3 December 2026): the rest of the month is still to add,
+        // and the week the fortnight holds reads zero.
         var month = answer.GetProperty("month");
-        Assert.Equal("fortnight", month.Str("scale"));
+        Assert.Equal("month", month.Str("scale"));
         Assert.Equal(5_000, month.Figures(food).Cents("allocatedCents"));
-        Assert.Equal(0, Funding(month, food).Cents("periodAddCents"));
-        Assert.Equal(0, Funding(month, food).GetProperty("periodParts").GetArrayLength());
+        Assert.Equal(5_000, Funding(month, food).Cents("periodAddCents"));
+        var week = await app.Month("2026-12", "?scale=week");
+        Assert.Equal(0, Funding(week, food).Cents("periodAddCents"));
+        Assert.Equal(0, Funding(week, food).GetProperty("periodParts").GetArrayLength());
     }
 
     [Fact]
@@ -137,9 +145,8 @@ public class FundPeriodTests
         using var _ = app;
         await app.Allocate("2026-12", food, 5_000);
 
-        var read = Funding(await app.Month("2026-12", "?scale=fortnight"), food);
-        Assert.Equal(10_000, read.Cents("periodAddCents"));
-        Assert.Equal(new[] { ("2026-12", 5_000L), ("2027-01", 5_000L) }, Parts(read.GetProperty("periodParts")));
+        // The fortnight is not a read scale (owner, 3 December 2026), so only the write says what it adds.
+        await TestApi.Problem(await app.Api.GetResponse("/api/budget/2026-12?scale=fortnight"), HttpStatusCode.BadRequest);
         var steps = await StepCountAsync(app);
 
         var answer = await app.Api.Ok(FundPeriod(app.Api, "2026-12", food, "fortnight"));
@@ -149,7 +156,8 @@ public class FundPeriodTests
         Assert.Equal(steps + 1, await StepCountAsync(app));
         Assert.Equal(10_000, (await app.Month("2026-12")).Figures(food).Cents("allocatedCents"));
         Assert.Equal(5_000, (await app.Month("2027-01")).Figures(food).Cents("allocatedCents"));
-        Assert.Equal(0, Funding(await app.Month("2026-12", "?scale=fortnight"), food).Cents("periodAddCents"));
+        Assert.Equal(0, (await app.Api.Ok(FundPeriod(app.Api, "2026-12", food, "fortnight"))).Cents("allocatedCents"));
+        Assert.Equal(0, Funding(await app.Month("2026-12", "?scale=week"), food).Cents("periodAddCents"));
     }
 
     [Fact]
@@ -202,14 +210,15 @@ public class FundPeriodTests
     }
 
     [Fact]
-    public async Task The_month_answered_is_at_the_bodys_scale_and_the_querys_mode()
+    public async Task The_month_answered_is_at_the_month_scale_and_the_querys_mode()
     {
         var (app, food) = await WeeklyAsync("2026-12-02");
         using var _ = app;
 
         var month = (await app.Api.Ok(FundPeriod(app.Api, "2026-12", food, "week", "?mode=plan"))).GetProperty("month");
 
-        Assert.Equal(("week", "plan"), (month.Str("scale"), month.Str("mode")));
+        // The table is the month (owner, 3 December 2026), whatever period was funded.
+        Assert.Equal(("month", "plan"), (month.Str("scale"), month.Str("mode")));
     }
 
     [Fact]
@@ -246,8 +255,9 @@ public class FundPeriodTests
         var unknown = Guid.NewGuid();
 
         Assert.Equal("categoryId is required.", await TestApi.Problem(await FundPeriod(app.Api, "2026-12", null, "week"), HttpStatusCode.BadRequest));
-        Assert.Equal("scale is required: week, fortnight, month or year.", await TestApi.Problem(await FundPeriod(app.Api, "2026-12", food, null), HttpStatusCode.BadRequest));
-        Assert.Equal("scale must be week, fortnight, month or year.", await TestApi.Problem(await FundPeriod(app.Api, "2026-12", food, "daily"), HttpStatusCode.BadRequest));
+        Assert.Equal("scale is required: week, fortnight or month.", await TestApi.Problem(await FundPeriod(app.Api, "2026-12", food, null), HttpStatusCode.BadRequest));
+        Assert.Equal("scale must be week, fortnight or month.", await TestApi.Problem(await FundPeriod(app.Api, "2026-12", food, "daily"), HttpStatusCode.BadRequest));
+        Assert.Equal("scale must be week, fortnight or month.", await TestApi.Problem(await FundPeriod(app.Api, "2026-12", food, "year"), HttpStatusCode.BadRequest));
         Assert.Equal("'December' is not a month written yyyy-MM.", await TestApi.Problem(await FundPeriod(app.Api, "December", food, "week"), HttpStatusCode.BadRequest));
         Assert.Equal($"There is no category with id {unknown}.", await TestApi.Problem(await FundPeriod(app.Api, "2026-12", unknown, "week"), HttpStatusCode.NotFound));
         // A scale sent as a number is not a word, so the body does not bind.
@@ -263,18 +273,22 @@ public class FundPeriodTests
     [InlineData("2026-12-02", "fortnight", 5_000)]
     [InlineData("2026-12-28", "week", 7_500)]
     [InlineData("2026-12-28", "fortnight", 10_000)]
-    public async Task The_Week_and_Fortnight_Needed_figure_is_what_funding_the_period_adds_and_reads_zero_after_it(string today, string scale, long expected)
+    public async Task The_Week_Needed_figure_is_what_funding_the_period_adds_and_reads_zero_after_it(string today, string scale, long expected)
     {
         var (app, food) = await WeeklyAsync(today, mode: "setAside");
         using var _ = app;
         if (today == "2026-12-28") await app.Allocate("2026-12", food, 5_000);
 
-        var before = await app.Month("2026-12", $"?scale={scale}");
-        Assert.Equal(expected, before.Figures(food).Cents("neededCents"));
-        Assert.Equal(expected, Funding(before, food).Cents("periodAddCents"));
+        // The fortnight is no longer a read scale (owner, 3 December 2026): its figure is what the write adds.
+        if (scale == "week")
+        {
+            var before = await app.Month("2026-12", "?scale=week");
+            Assert.Equal(expected, before.Figures(food).Cents("neededCents"));
+            Assert.Equal(expected, Funding(before, food).Cents("periodAddCents"));
+        }
 
-        var after = (await app.Api.Ok(FundPeriod(app.Api, "2026-12", food, scale))).GetProperty("month");
-        Assert.Equal(0, after.Figures(food).Cents("neededCents"));
+        Assert.Equal(expected, (await app.Api.Ok(FundPeriod(app.Api, "2026-12", food, scale))).Cents("allocatedCents"));
+        Assert.Equal(0, (await app.Month("2026-12", "?scale=week")).Figures(food).Cents("neededCents"));
     }
 
     // ---- Fund to Plan ----
@@ -283,16 +297,20 @@ public class FundPeriodTests
     [InlineData("week", 2_709)]
     [InlineData("fortnight", 5_418)]
     [InlineData("month", 10_834)] // the Plan rounded up for funding (owner, 3 December 2026); 108.33 is shown
-    [InlineData("year", 10_834)]
-    public async Task Each_leaf_carries_what_funding_to_Plan_through_the_period_would_add(string scale, long expected)
+    public async Task Each_leaf_carries_what_funding_to_Plan_through_the_period_would_add_and_the_write_adds_it(string scale, long expected)
     {
         var (app, food) = await WeeklyAsync("2026-12-02");
         using var _ = app;
 
-        var funding = Funding(await app.Month("2026-12", $"?scale={scale}"), food);
-
-        Assert.Equal(expected, funding.Cents("planAddCents"));
-        Assert.Equal(new[] { ("2026-12", expected) }, Parts(funding.GetProperty("planParts")));
+        // The read is at the month or the week (owner, 3 December 2026); the fortnight is only fund a period's.
+        if (scale != "fortnight")
+        {
+            var funding = Funding(await app.Month("2026-12", $"?scale={scale}"), food);
+            Assert.Equal(expected, funding.Cents("planAddCents"));
+            Assert.Equal(new[] { ("2026-12", expected) }, Parts(funding.GetProperty("planParts")));
+        }
+        var answer = await app.Api.Ok(FundPlan(app.Api, "2026-12", food, scale));
+        Assert.Equal(new[] { ("2026-12", expected) }, Parts(answer.GetProperty("parts")));
     }
 
     [Fact]

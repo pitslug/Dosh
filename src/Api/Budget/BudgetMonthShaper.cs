@@ -16,11 +16,9 @@ public static class BudgetMonthShaper
     {
         var s = c.Snapshot;
         var month = c.Month;
-        // The Now figure at the week, fortnight or year scale is for the period holding today when today is in the
-        // month being viewed, otherwise the period holding the month's first day.
-        var reference = c.Reference;
-
-        var leafFigures = c.Leaves.ToDictionary(id => id, id => LeafFigures(c, id, scale, reference));
+        // The read is at the month or the week (BudgetQuery.ReadScale). The week's Now figure is for the week holding today
+        // when today is in the month being viewed, otherwise the week holding the month's first day (BudgetComputation.Reference).
+        var leafFigures = c.Leaves.ToDictionary(id => id, id => LeafFigures(c, id, scale));
         var parentOf = s.Categories.ToDictionary(cat => cat.Id, cat => cat.ParentId ?? cat.GroupId);
         var rolled = CategoryRollup.Rollup(c.Leaves.Select(c.Row), parentOf);
 
@@ -169,7 +167,7 @@ public static class BudgetMonthShaper
             .ThenBy(e => e.Kind == ScheduledKind.Pay ? 0 : 1).ThenBy(e => e.ScheduledItemId).ToList();
     }
 
-    private static FiguresView LeafFigures(BudgetComputation c, Guid id, Scale scale, DateOnly reference)
+    private static FiguresView LeafFigures(BudgetComputation c, Guid id, Scale scale)
     {
         var row = c.Row(id);
         long needed = 0, monthNeeded = 0, plan = 0, underfunded = 0;
@@ -178,14 +176,13 @@ public static class BudgetMonthShaper
             // The month's own figure: the need as set up and figures from before the month (SPEC 2.2).
             var month = need.NeededForMonth(c.Month, c.Weekday, c.History(id));
             monthNeeded = month.Cents;
-            var period = ScaleMaths.PeriodFor(scale, reference);
             needed = (scale switch
             {
                 Scale.Month => month,
-                // What "Fund this week / fortnight" adds, so the column reads zero once it is pressed (SPEC 2.3).
-                Scale.Week or Scale.Fortnight => c.PeriodParts(id, scale).Aggregate(Money.Zero, (sum, p) => sum + p.Add),
-                // The year is what still falls due, from today.
-                _ => need.DueInPeriod(period, c.Weekday),
+                // What "Fund this week" adds, so the figure reads zero once it is pressed (SPEC 2.3). The read takes no
+                // other scale (BudgetQuery.ReadScale).
+                Scale.Week => c.PeriodParts(id, scale).Aggregate(Money.Zero, (sum, p) => sum + p.Add),
+                _ => throw new ArgumentOutOfRangeException(nameof(scale), scale, "The budget read is at the month or the week."),
             }).Cents;
             plan = need.PlanFigure(scale).Cents;
             // Against the need's allocation target, so money carried in beyond the need counts and a released buffer is

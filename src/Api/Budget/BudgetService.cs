@@ -76,12 +76,10 @@ public sealed class BudgetService(AppDbContext db, BudgetSnapshotLoader loader, 
     /// add saves and records nothing. Never refused for want of money; an allocation it would raise beyond
     /// <see cref="MaxMoveCents"/> is refused before anything is saved.
     /// </summary>
-    public async Task<(long Total, List<PeriodPartView> Parts, Scale Scale)> FundPeriodAsync(YearMonth month, FundPeriodInput input)
+    public async Task<(long Total, List<PeriodPartView> Parts)> FundPeriodAsync(YearMonth month, FundPeriodInput input)
     {
         var categoryId = input.CategoryId ?? throw ApiProblem.BadInput("categoryId is required.");
-        var scale = string.IsNullOrEmpty(input.Scale)
-            ? throw ApiProblem.BadInput("scale is required: week, fortnight, month or year.")
-            : BudgetQuery.Scale(input.Scale);
+        var scale = BudgetQuery.PeriodScale(input.Scale);
 
         var parts = await SerialisableAsync(async () =>
         {
@@ -102,7 +100,7 @@ public sealed class BudgetService(AppDbContext db, BudgetSnapshotLoader loader, 
             return added;
         });
         await journal.PruneAsync();
-        return (parts.Sum(p => p.Add.Cents), parts.Select(p => new PeriodPartView(p.Month.ToString(), p.Add.Cents)).ToList(), scale);
+        return (parts.Sum(p => p.Add.Cents), parts.Select(p => new PeriodPartView(p.Month.ToString(), p.Add.Cents)).ToList());
     }
 
     /// <summary>
