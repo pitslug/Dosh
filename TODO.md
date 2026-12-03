@@ -148,11 +148,7 @@ Open items found during the build that were not fixed in the slice that found th
 
 ## Owner decisions, 3 December 2026 (being built)
 
-- **A transfer arriving as one leg only counts as uncategorised spending**, so it shows up and asks for a category; the engine does not throw. Rewrites `A_cash_to_card_transfer_arriving_as_the_cash_leg_alone...`.
-- **Spare is capped so no later month becomes more underfunded** (the source's `Need.Underfunded` in any later data month must not rise).
-- **Fund it on a past month checks every month from the viewed one to today** and funds only what all of them can afford. Rewrites `FundUnderfundedEdgeTests.Funding_a_past_month_is_held_to_...`.
 - **Hiding a category that holds money asks to return its Available to Unallocated** (an ordinary move this month, undoable) and then hides it; an overspent category must be covered first; a hidden category still shows on the budget page while its month is not zero, so the payment-category hide guard can go.
-- **Fund to Plan rounds the Plan month figure up for funding** (108.34 for 25.00 a week): the year ends a few cents over instead of showing 0.01 overspent.
 
 ## Owner decisions, 3 December 2026 (settled, nothing to build)
 
@@ -193,4 +189,9 @@ Open items found during the build that were not fixed in the slice that found th
 - **A card or loan may not take a name a category already has** (create and rename), with words naming which.
 - **The Plan box reads "Covered" when money held already covers Plan** without an allocation, instead of the Funded tick.
 - **Remove the Week, Fortnight and Year scales from the budget read**, keeping only what the Runway (`RUNWAY_SCALE`) and fund a period use.
-- **The panel's Plan box shows the figure pressing it gives** (being built in the money-rules package).
+
+## Money rules (reviews of 3 December 2026, advisories)
+
+- **A lone transfer leg is not flagged in the register** (owner, 3 December 2026: a flag was built and backed out after two blocked reviews, because it offered a category the server refused). Its money shows in Uncategorised. For the refactor night: one rule for "lone" shared by the engine (which pairs by date, accounts and amount, `TransferPairing`) and the server (`TransferPairId`), for example `TransferPairId` on `LedgerEntry`, and a category written on a lone leg turning it into a plain row. Two card-leg gaps remain (a lone card leg to cash or to another card is still payment activity).
+- **Spare's search scans every month to a far-future data month per step** (`Spare.LargestTakeLeavingLaterMonths`): one allocation dated decades ahead makes every budget read slow. Cap or memoise.
+- **`planFundCents` is described as "the month figure Fund to Plan funds to"**, which is untrue for a need by a date (its Fund to Plan is Fund to Needed); the box is drawn only for weekly and fortnightly needs, so nothing on screen is wrong.
