@@ -194,6 +194,9 @@ public static class AuthEndpoints
                 {
                     // Lost every try: nothing was saved by this request, so say so rather than fail with a 500.
                     db.ChangeTracker.Clear();
+                    // Every lost try was a password change, which ended every session, this browser's included: its cookie
+                    // goes too, so the next step is the sign-in page rather than a second try that can only answer 401.
+                    await http.SignOutAsync(AuthNames.CookieScheme);
                     return User.PasswordChangedMeanwhile("Your password kept changing while this was signing you out everywhere. Nothing was saved; try again.");
                 }
                 // The password changed after the row was read. This only takes access away, so the row is read again and

@@ -394,6 +394,27 @@ public class SignInRaceTests
         Assert.True(listed.Single(i => i.DisplayName == "Survived").CreatorLapsed);
     }
 
+    [Fact]
+    public async Task An_invite_whose_creator_is_disabled_but_still_an_administrator_is_listed_as_lapsed_in_the_same_term()
+    {
+        var (app, admin) = await AdminAppAsync();
+        await using var _ = app;
+        var twoId = await CreateUserAsync(admin, "admin.two", TwoPassword, isAdmin: true);
+        var two = app.Client();
+        Assert.Equal(HttpStatusCode.NoContent, (await AuthTestKit.Login(two, "admin.two", TwoPassword)).StatusCode);
+        await CreateInviteFromAsync(two, "Disabled maker");
+        // Only the disabled clause: admin.two keeps the admin role and the term never moved, but is disabled.
+        await app.Db(async db =>
+        {
+            (await db.Set<User>().SingleAsync(u => u.Id == twoId)).IsDisabled = true;
+            await db.SaveChangesAsync();
+        });
+
+        var listed = (await admin.GetFromJsonAsync<List<InviteEndpoints.InviteResponse>>("/api/users/invites"))!;
+
+        Assert.True(listed.Single(i => i.DisplayName == "Disabled maker").CreatorLapsed);
+    }
+
     // ---- An invite is only as good as its creator's current term as an administrator ----
 
     [Fact]

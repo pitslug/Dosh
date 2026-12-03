@@ -257,7 +257,7 @@ internal sealed class AuthApp : IAsyncDisposable
             }
             await db.SaveChangesAsync();
         });
-        Service<OidcSchemeManager>().Apply(Service<SignInSettingsService>().Reload());
+        Service<OidcSchemeManager>().ReloadAndApply(Service<SignInSettingsService>());
     }
 
     /// <summary>Runs first-run setup on <paramref name="client"/>, leaving it signed in as the admin.</summary>
