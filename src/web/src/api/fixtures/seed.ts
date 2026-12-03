@@ -84,14 +84,17 @@ const BILL_PAYEE: Record<string, string> = { streaming: 'Reelhouse', internet: '
  * A need by a date stored in a shape the need window no longer builds as it is: monthly with a weekend rule (offered,
  * keeping its rule until the date or repeat changes). The trial budget's Storage unit is the other kept state.
  */
-const STORED_BEFORE: Record<string, Partial<SeedScheduledItem>> = {
+// A function, not a constant: a production build keeps a top-level call as a side effect, so its data would ship
+// (AGENTS.md). The production build's fixture guard caught this one on 3 December 2026.
+const storedBefore = (): Record<string, Partial<SeedScheduledItem>> => ({
   internet: { schedule: sched({ anchor: '2026-12-01', everyN: 1, dayOfMonth: 18, weekendRule: 'nextWeekday' }) },
-};
+});
 
 /** A scheduled item as the invented server stores it; it gains its budget's id when it is handed out. */
 export type SeedScheduledItem = Omit<ScheduledItem, 'budgetId'>;
 
 export function seedScheduledItems(): SeedScheduledItem[] {
+  const STORED_BEFORE = storedBefore();
   const bills: SeedScheduledItem[] = seedGroups().flatMap((g) => g.categories.flatMap((c) => c.items ?? (c.leaf ? [c.leaf] : [])))
     .flatMap((l) => l.need?.kind === 'bill' ? [{
       id: 'si-' + l.id, kind: 'bill' as const, name: BILL_PAYEE[l.id] ?? l.name, amountCents: l.need.amount, categoryId: l.id,
