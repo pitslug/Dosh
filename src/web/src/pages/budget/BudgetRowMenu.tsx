@@ -136,24 +136,43 @@ export function useBudgetRowMenu({ data, mayAllocate, mover, onSelect, onNeed, l
   // Gone for good when the month, mode or budget on screen changes, the category leaves the page, or there is nothing
   // left to ask (its Available became zero meanwhile).
   const hidingLive = hiding && hidingAsk && hidingAsk.kind !== 'now' && hiding.key === targetKey ? { ...hiding, ask: hidingAsk } : null;
+  /**
+   * A refusal of Return and hide, shown in the box. A box that goes before the person reads it (a refresh after
+   * `return_changed` leaves nothing to return, or a click elsewhere closed it while the move was on its way) hands the words
+   * to a toast, so a refusal is never lost; nothing is hidden either way.
+   */
+  const [hideError, setHideError] = useState('');
+  const hidingOpenId = useRef<string | null>(null);
+  hidingOpenId.current = hidingLive?.id ?? null;
   const hidingGone = !!hiding && !hidingLive;
-  useEffect(() => { if (hidingGone) setHiding(null); }, [hidingGone]);
+  useEffect(() => {
+    if (!hidingGone) return;
+    if (hideError) toast(hideError);
+    setHideError('');
+    setHiding(null);
+  }, [hidingGone, hideError, toast]);
   function closeHiding(keepFocus?: boolean) {
     const h = hiding;
+    setHideError('');
     setHiding(null);
     if (h && !keepFocus && h.back.isConnected) h.back.focus();
   }
 
   /**
-   * Return and hide: an ordinary move of exactly the server's returnable figure (`funding.returnableCents`, what no later
-   * month needs) from the category to Unallocated in the month on screen (one undo step), then the hide. Two requests: a refused move hides nothing (its words show in the box); if the
+   * Return and hide: an ordinary move of exactly the server's returnable figure (`funding.returnableCents`, what can come out
+   * without overspending a later month) from the category to Unallocated in the month on screen (one undo step), then the hide. Two requests: a refused move hides nothing (its words show in the box); if the
    * move lands and the hide is then refused, the money stays returned (undo puts it back) and the refusal is shown.
    */
   async function returnAndHide(c: BudgetCategory, cents: number): Promise<string | null> {
     const budgetId = mover.target?.budgetId;
+    if (!budgetId) return 'Wait for the month to load, then try again.';
     // The server checks the figure again in its transaction: changed since it was read, nothing moves (return_changed).
+    setHideError('');
     const refused = await mover.moveOnly({ id: c.id, name: c.name }, UNALLOCATED_SIDE, cents, cents);
-    if (refused || !budgetId) return refused ?? 'Wait for the month to load, then try again.';
+    if (refused) {
+      if (hidingOpenId.current === c.id) setHideError(refused); else toast(refused);
+      return refused;
+    }
     setHiding(null);
     await setHidden(c, true, budgetId);
     return null;
@@ -243,7 +262,7 @@ export function useBudgetRowMenu({ data, mayAllocate, mover, onSelect, onNeed, l
           onAction={act} onRefused={(why) => toast(why)} onClose={close} />
       )}
       {hidingLive && hidingCat && (
-        <HideBox key={hidingLive.id} name={hidingCat.name} ask={hidingLive.ask} anchor={hidingLive.back} onClose={closeHiding}
+        <HideBox key={hidingLive.id} name={hidingCat.name} ask={hidingLive.ask} error={hideError} anchor={hidingLive.back} onClose={closeHiding}
           onReturn={() => {
             const ask = hidingLive.ask;
             return ask.kind === 'return' ? returnAndHide(hidingCat, ask.cents) : Promise.resolve(null);

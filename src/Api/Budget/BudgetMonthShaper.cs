@@ -233,7 +233,7 @@ public static class BudgetMonthShaper
             c.Spare(id).Cents,
             // The month figure Fund to Plan funds to, which the Plan box shows (owner, 3 December 2026).
             c.Needs.GetValueOrDefault(id) is { } need ? PeriodFunding.PlanMonthForFunding(need).Cents : 0,
-            // What Return and hide may move to Unallocated without leaving a later month short (SPEC 4.9).
+            // What Return and hide may move to Unallocated without overspending a later month (SPEC 4.9).
             c.Returnable(id).Cents);
     }
 

@@ -326,25 +326,25 @@ describe('Hide on a category that holds money', () => {
       patch(await send(month, { fromCategoryId: body.fromCategoryId, toCategoryId: body.toCategoryId, amountCents: body.amountCents }, ...rest)));
   }
 
-  it('returns only what no later month needs: the question says how much and why, and the move sends that figure as expected', async () => {
+  it('returns only what can come out without overspending a later month: the question says how much and why, and the move sends that figure as expected', async () => {
     const holds = await figure('fuel');
     const move = laterMonthNeeds('fuel', 5000);
     const update = vi.spyOn(home(), 'updateCategory');
     open('list', thisMonth());
     const box = await hide('Fuel');
-    expect(within(box).getByText(`Fuel holds ${formatMoney(holds)}, of which $50.00 can be returned without leaving a later month short. Return that and hide it?`)).toBeTruthy();
+    expect(within(box).getByText(`Fuel holds ${formatMoney(holds)}, of which $50.00 can be returned without overspending a later month. Return that and hide it?`)).toBeTruthy();
     fireEvent.click(within(box).getByRole('button', { name: 'Return and hide' }), { detail: 1 });
     await waitFor(() => expect(update).toHaveBeenCalledWith('fuel', { isHidden: true }));
     expect(move).toHaveBeenCalledWith(thisMonth(), { fromCategoryId: 'fuel', toCategoryId: null, amountCents: 5000, expectReturnableCents: 5000 }, 'month', 'now');
   });
 
-  it('when a later month needs all of it (the Fuel case), Hide explains and hides nothing', async () => {
+  it('when returning any of it would overspend a later month (the Fuel case), Hide explains and hides nothing', async () => {
     const holds = await figure('fuel');
     const move = laterMonthNeeds('fuel', 0);
     const update = vi.spyOn(home(), 'updateCategory');
     open('list', thisMonth());
     const box = await hide('Fuel');
-    expect(within(box).getByText(`Fuel holds ${formatMoney(holds)}, but a later month needs all of it, so none can be returned. It stays shown.`)).toBeTruthy();
+    expect(within(box).getByText(`Fuel holds ${formatMoney(holds)}, but returning any of it would overspend a later month, so none can be returned. It stays shown.`)).toBeTruthy();
     expect(within(box).queryByRole('button', { name: 'Return and hide' })).toBeNull();
     fireEvent.click(within(box).getByRole('button', { name: 'Cancel' }));
     expect(move).not.toHaveBeenCalled();
@@ -364,6 +364,35 @@ describe('Hide on a category that holds money', () => {
     expect(update).not.toHaveBeenCalled();
     expect(await figure('fuel')).toBe(holds + 1000);
     expect(await within(ask()).findByText(`Fuel holds ${formatMoney(holds + 1000)}. Return it to Unallocated and hide it?`)).toBeTruthy();
+  });
+
+  it('when the money changed and Fuel now holds nothing, the box closes, the server’s words show, and nothing is hidden', async () => {
+    const update = vi.spyOn(home(), 'updateCategory');
+    open('list', thisMonth());
+    const box = await hide('Fuel');
+    const f = must(findCategory((await home().getBudget(thisMonth(), 'month', 'now')).groups, 'fuel')).figures;
+    await home().setAllocation(thisMonth(), 'fuel', f.allocatedCents - f.availableCents);
+    fireEvent.click(within(box).getByRole('button', { name: 'Return and hide' }), { detail: 1 });
+    await waitFor(() => expect(toast()).toBe('The money in Fuel has changed. Look again before returning it.'));
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: /^Hide / })).toBeNull());
+    expect(update).not.toHaveBeenCalled();
+    expect((await rowOf('Fuel')).querySelector('.tag.hid')).toBeNull();
+  });
+
+  it('a refusal arriving after the box was closed by a click elsewhere shows as a toast', async () => {
+    const h = home();
+    let release: () => void = () => undefined;
+    const held = new Promise<void>((r) => { release = r; });
+    vi.spyOn(h, 'moveMoney').mockImplementation(async () => { await held; throw new ApiError(409, 'Someone else changed this month. Try again.'); });
+    const update = vi.spyOn(h, 'updateCategory');
+    open('list', thisMonth());
+    const box = await hide('Fuel');
+    fireEvent.click(within(box).getByRole('button', { name: 'Return and hide' }), { detail: 1 });
+    fireEvent.mouseDown(document.body);
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: /^Hide / })).toBeNull());
+    release();
+    await waitFor(() => expect(toast()).toBe('Someone else changed this month. Try again.'));
+    expect(update).not.toHaveBeenCalled();
   });
 
   it('Undo and Redo wait while the question is open', async () => {

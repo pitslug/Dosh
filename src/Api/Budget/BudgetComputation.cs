@@ -194,7 +194,7 @@ public sealed class BudgetComputation
     }
 
     /// <summary>
-    /// What the category can return to Unallocated in the viewed month without leaving any later month short (owner,
+    /// What the category can return to Unallocated in the viewed month without overspending any later month (owner,
     /// 3 December 2026; SPEC 4.9, "Hiding a category"): its lowest Available from the viewed month through the end of the
     /// run, which reaches the later of the last month with data and today's month, never below zero. The same cap as the
     /// monthly buffer's release, from <see cref="LowestAvailableFromMonth"/>; there is no second rule.

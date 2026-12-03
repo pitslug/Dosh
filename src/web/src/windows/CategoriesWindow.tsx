@@ -312,8 +312,9 @@ export function CategoriesWindow({ budgetId, at }: { budgetId: string; at: strin
    * to return it to Unallocated first; an overspent category, or one whose line items hold money, gets the words under its
    * row and is not hidden. A payment category and the monthly buffer are sent straight on; the server answers as before.
    */
-  async function startHide(item: CategoryItem) {
-    setErr(null);
+  async function startHide(item: CategoryItem, changed?: string) {
+    // After a refused return (`changed`, the server's words), those words stay under the row until this answer replaces them.
+    setErr(changed ? { at: item.id, text: changed } : null);
     setFound(null);
     setConfirm(null);
     const month = toIsoMonth(today());
@@ -326,7 +327,9 @@ export function CategoriesWindow({ budgetId, at }: { budgetId: string; at: strin
     }
     const c = findCategory(read.groups, item.id);
     const ask = c ? hideAsk(c, read.buffer?.categoryId === c.id) : { kind: 'now' as const };
-    if (ask.kind === 'now') { await run(() => b.updateCategory(item.id, { isHidden: true }), `${item.name} hidden`, item.id); return; }
+    // A return refused because the money changed never turns into a hide: with nothing left to return, the words stay and
+    // the row stays shown, as on the budget page; Hide again hides it at once.
+    if (ask.kind === 'now') { if (!changed) await run(() => b.updateCategory(item.id, { isHidden: true }), `${item.name} hidden`, item.id); return; }
     if (ask.kind !== 'return') { setErr({ at: item.id, text: hideWords(item.name, ask) }); return; }
     setHiding({ id: item.id, ask, month: read.month });
     focusLater(sel('cat-return', item.id));
@@ -345,7 +348,7 @@ export function CategoriesWindow({ budgetId, at }: { budgetId: string; at: strin
     if (e.key === 'Escape') { e.preventDefault(); if (hidingRef.current) closeHide(hidingRef.current.id); } else if (e.key === 'Enter' && e.repeat) e.preventDefault();
   }
   /**
-   * Return and hide: an ordinary move of exactly the returnable figure asked about (what no later month needs) from the category to Unallocated in that month
+   * Return and hide: an ordinary move of exactly the returnable figure asked about (what can come out without overspending a later month) from the category to Unallocated in that month
    * (`POST /budget/{month}/moves`, one undo step on the budget page's history), then the hide (never an undo step). Two
    * requests: a refused move hides nothing and its words show under the row; if the move lands and the hide is then
    * refused, the money stays returned and the hide's refusal shows under the row.
@@ -365,9 +368,12 @@ export function CategoriesWindow({ budgetId, at }: { budgetId: string; at: strin
     } catch (e) {
       hideSending.current.delete(item.id);
       closeHide(item.id);
-      // The figure changed since it was read: read this month again and ask again, with the server's words under the row.
-      if (e instanceof ApiError && e.code === HIDE_TEXT.changedCode) await startHide(item);
-      setErr({ at: item.id, text: errorText(e) });
+      // The server's words first. If the figure changed since it was read, read this month again and let that answer take
+      // over the row: an explanation (overspent, nothing returnable) replaces the words, a new question keeps them beside it.
+      const text = errorText(e);
+      setErr({ at: item.id, text });
+      // Another row's question opened meanwhile keeps its place: this row only gets the words.
+      if (e instanceof ApiError && e.code === HIDE_TEXT.changedCode && !hidingRef.current) await startHide(item, text);
       await invalidate(budgetId);
       return;
     }

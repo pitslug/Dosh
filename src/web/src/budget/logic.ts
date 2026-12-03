@@ -39,9 +39,9 @@ export function visibleGroups(groups: BudgetGroup[]): BudgetGroup[] {
 
 /**
  * What Hide does first with a category (owner, 3 December 2026), judged from the server's figures for the month on screen:
- * `now`, hide at once (Available zero); `return`, ask to return `cents` (the server's `funding.returnableCents`: what no
- * later month needs, which may be less than Available) to Unallocated and then hide it; `needed`, it holds money a later
- * month needs, so nothing can be returned and it is not hidden;
+ * `now`, hide at once (Available zero); `return`, ask to return `cents` (the server's `funding.returnableCents`: what can
+ * come out without overspending a later month, which may be less than Available) to Unallocated and then hide it;
+ * `needed`, returning any of what it holds would overspend a later month, so nothing can be returned and it is not hidden;
  * `overspent`, say to cover `cents` first; `items`, a category holding line items while any of them holds money or is
  * overspent (each is hidden, and asked about, on its own; their sum is not judged, since money in one does not cover
  * another). A payment category and the monthly buffer (`isBuffer`, flagged whether or not in effect) go straight to the
@@ -51,7 +51,7 @@ export function visibleGroups(groups: BudgetGroup[]): BudgetGroup[] {
 export type HideAsk = { kind: 'now' }
   /** Return `cents` (the server's `returnableCents`, at most `availableCents`) to Unallocated, then hide. */
   | { kind: 'return'; cents: Cents; availableCents: Cents }
-  /** It holds money, but a later month needs all of it: nothing can be returned, so it is not hidden. */
+  /** It holds money, but returning any would overspend a later month: nothing can be returned, so it is not hidden. */
   | { kind: 'needed'; availableCents: Cents }
   | { kind: 'overspent'; cents: Cents } | { kind: 'items' }
   /** A line item already hidden still holds money (`cents` above zero) or is overspent (below): it is named, since asking to hide it means nothing. */
@@ -67,8 +67,8 @@ export function hideAsk(c: BudgetCategory, isBuffer: boolean): HideAsk {
   const a = c.figures.availableCents;
   if (a < 0) return { kind: 'overspent', cents: -a };
   if (a === 0) return { kind: 'now' };
-  // Only what no later month needs may be returned (the server's figure, never the month's Available alone), so
-  // returning it never leaves a later month short and then hides that.
+  // Only what can come out without overspending a later month may be returned (the server's figure, never the month's Available alone), so
+  // returning it never overspends a later month and then hides that.
   const returnable = Math.min(a, Math.max(0, c.funding?.returnableCents ?? 0));
   return returnable > 0 ? { kind: 'return', cents: returnable, availableCents: a } : { kind: 'needed', availableCents: a };
 }

@@ -51,6 +51,9 @@ public sealed class BudgetService(AppDbContext db, BudgetSnapshotLoader loader, 
         if (input.FromCategoryId == input.ToCategoryId) throw ApiProblem.BadInput("Money cannot be moved from a category to itself.");
         if (input.ExpectReturnableCents is not null && input.FromCategoryId is null)
             throw ApiProblem.BadInput("expectReturnableCents needs a category to return money from.");
+        // A return moves exactly the figure it expects, so the guarantee that no later month is overspent holds here.
+        if (input.ExpectReturnableCents is long expect && expect != amount)
+            throw ApiProblem.BadInput("The amount to return must be the amount that can be returned.");
 
         await SerialisableAsync(async () =>
         {

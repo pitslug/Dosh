@@ -56,11 +56,13 @@ describe('moves in the fixtures', () => {
     const h = home();
     const before = await figuresOf(h, 'fuel');
     const read = returnableOf(before.month, 'fuel');
-    await expect(h.moveMoney(FIXTURE_MONTH, { fromCategoryId: 'fuel', toCategoryId: null, amountCents: read, expectReturnableCents: read + 1 }))
+    await expect(h.moveMoney(FIXTURE_MONTH, { fromCategoryId: 'fuel', toCategoryId: null, amountCents: read + 1, expectReturnableCents: read + 1 }))
       .rejects.toMatchObject({ status: 409, code: 'return_changed', message: 'The money in Fuel has changed. Look again before returning it.' });
     expect((await figuresOf(h, 'fuel')).f.allocatedCents).toBe(before.f.allocatedCents);
     await expect(h.moveMoney(FIXTURE_MONTH, { fromCategoryId: null, toCategoryId: 'fuel', amountCents: 100, expectReturnableCents: 100 }))
       .rejects.toMatchObject({ status: 400, message: 'expectReturnableCents needs a category to return money from.' });
+    await expect(h.moveMoney(FIXTURE_MONTH, { fromCategoryId: 'fuel', toCategoryId: null, amountCents: read - 1, expectReturnableCents: read }))
+      .rejects.toMatchObject({ status: 400, message: 'The amount to return must be the amount that can be returned.' });
     // An overspent category has nothing to return.
     expect(returnableOf(before.month, 'eating')).toBe(0);
   });

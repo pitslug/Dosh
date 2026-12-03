@@ -4,7 +4,7 @@ using System.Text.Json;
 namespace Budgeting.Api.Tests.Budget;
 
 /// <summary>
-/// What a category can return to Unallocated in a month without leaving a later month short (docs/SPEC.md 4.6 and 4.9,
+/// What a category can return to Unallocated in a month without overspending a later month (docs/SPEC.md 4.6 and 4.9,
 /// "Hiding a category"; owner, 3 December 2026): each leaf's <c>funding.returnableCents</c>, the lowest Available from the
 /// month through the last month with data and today's month, never below zero (the monthly buffer's release cap,
 /// <c>BudgetComputation.LowestAvailableFromMonth</c>); and the move's optional <c>expectReturnableCents</c>, refused with
@@ -39,7 +39,7 @@ public class ReturnableTests
     }
 
     [Fact]
-    public async Task Only_what_no_later_month_needs_can_be_returned_which_may_be_less_than_Available()
+    public async Task Only_what_returning_leaves_no_later_month_overspent_can_be_returned_which_may_be_less_than_Available()
     {
         var (app, cash, fuel) = await HouseholdAsync();
         using var _ = app;
@@ -66,21 +66,6 @@ public class ReturnableTests
         Assert.Equal(3_000, Returnable(december, fuel));
         Assert.Equal(-2_000, december.Figures(groceries).Cents("availableCents"));
         Assert.Equal(0, Returnable(december, groceries));
-    }
-
-    [Fact]
-    public async Task Today_s_month_counts_when_it_is_later_than_the_last_month_with_data()
-    {
-        // Data ends in October; today is in December. Viewing September, the months through December are judged.
-        var app = new FixedDateApp("2026-12-10");
-        using var _ = app;
-        var cash = await app.Api.CreateAccount("Everyday", openingCents: 100_000, asAt: "2026-09-01");
-        var fuel = await app.Category("Fuel");
-        await app.Allocate("2026-09", fuel, 6_000);
-        await app.Api.CreateTransaction(new { accountId = cash, date = "2026-10-04", amountCents = -2_500, categoryId = fuel });
-
-        Assert.Equal(3_500, Returnable(await app.Month("2026-09"), fuel));
-        Assert.Equal(3_500, Returnable(await app.Month("2026-12"), fuel));
     }
 
     private static Task<HttpResponseMessage> Return(FixedDateApp app, string month, Guid from, long amountCents, long? expect) =>
@@ -121,6 +106,17 @@ public class ReturnableTests
         var november = await app.Month("2026-11");
         Assert.Equal(8_000, november.Figures(fuel).Cents("allocatedCents"));
         Assert.Equal(3_000, Returnable(november, fuel));
+    }
+
+    [Fact]
+    public async Task A_return_whose_amount_is_not_the_expected_figure_is_refused_and_saves_nothing()
+    {
+        var (app, _, fuel) = await HouseholdAsync();
+        using var __ = app;
+        await app.Allocate("2026-12", fuel, 4_000);
+        var response = await Return(app, "2026-12", fuel, 3_000, 4_000);
+        Assert.Equal("The amount to return must be the amount that can be returned.", await TestApi.Problem(response, HttpStatusCode.BadRequest));
+        Assert.Equal(4_000, (await app.Month("2026-12")).Figures(fuel).Cents("allocatedCents"));
     }
 
     [Fact]

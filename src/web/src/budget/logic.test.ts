@@ -86,17 +86,17 @@ describe('hideAsk', () => {
   // The figure returned is the server's `returnableCents`, never the month's Available alone (owner, 3 December 2026).
   const holding = (available: number, returnable: number) =>
     cat('a', { figures: fig({ availableCents: available }), funding: { returnableCents: returnable } as Funding });
-  it('asks to return what a category holds when no later month needs any of it', () => {
+  it('asks to return what a category holds when returning all of it overspends no later month', () => {
     expect(hideAsk(holding(1234, 1234), false)).toEqual({ kind: 'return', cents: 1234, availableCents: 1234 });
   });
-  it('asks to return only what no later month needs, which may be less than Available', () => {
+  it('asks to return only what can come out without overspending a later month, which may be less than Available', () => {
     expect(hideAsk(holding(1234, 500), false)).toEqual({ kind: 'return', cents: 500, availableCents: 1234 });
     expect(HIDE_TEXT.holdsPart('Fuel', '$12.34', '$5.00'))
-      .toBe('Fuel holds $12.34, of which $5.00 can be returned without leaving a later month short. Return that and hide it?');
+      .toBe('Fuel holds $12.34, of which $5.00 can be returned without overspending a later month. Return that and hide it?');
   });
-  it('explains and hides nothing when a later month needs all of what it holds', () => {
+  it('explains and hides nothing when returning any of it would overspend a later month', () => {
     expect(hideAsk(holding(1234, 0), false)).toEqual({ kind: 'needed', availableCents: 1234 });
-    expect(HIDE_TEXT.needed('Fuel', '$12.34')).toBe('Fuel holds $12.34, but a later month needs all of it, so none can be returned. It stays shown.');
+    expect(HIDE_TEXT.needed('Fuel', '$12.34')).toBe('Fuel holds $12.34, but returning any of it would overspend a later month, so none can be returned. It stays shown.');
   });
   it('asks to cover an overspent category first', () => {
     expect(hideAsk(cat('a', { figures: fig({ availableCents: -4550 }) }), false)).toEqual({ kind: 'overspent', cents: 4550 });

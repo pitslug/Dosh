@@ -1,4 +1,4 @@
-import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react';
+import { useEffect, useId, useLayoutEffect, useRef, type KeyboardEvent } from 'react';
 import { createPortal } from 'react-dom';
 import { hideWords, type HideAsk } from '../../budget/logic';
 import { HIDE_TEXT } from '../../labels';
@@ -11,12 +11,14 @@ function holdRepeat(e: KeyboardEvent<HTMLElement>) {
 /**
  * Hide's question on the budget page (owner, 3 December 2026; mockups/budget.html `hideBox`): a small box under the row,
  * as the move and Fund boxes are. A category that holds money: "Return and hide" (`onReturn`, which resolves to a
- * refusal's words, shown here, or null once done) or Cancel. An overspent one: Cover overspending (`onCover`, the move box
+ * refusal's words, shown here as `error`, or null once done) or Cancel. An overspent one: Cover overspending (`onCover`, the move box
  * in Cover) or Cancel. A category holding line items with money: the words and Cancel. Escape or Cancel closes it with the
  * focus back on the row; a click elsewhere closes it and leaves the focus where that click put it.
  */
-export function HideBox({ name, ask, anchor, onClose, onReturn, onCover }: {
+export function HideBox({ name, ask, error, anchor, onClose, onReturn, onCover }: {
   name: string;
+  /** A refusal of Return and hide, in the server's words (kept by the row menu, which toasts it if the box has gone). */
+  error: string;
   ask: Exclude<HideAsk, { kind: 'now' }>;
   anchor: HTMLElement;
   onClose: (keepFocus?: boolean) => void;
@@ -25,7 +27,6 @@ export function HideBox({ name, ask, anchor, onClose, onReturn, onCover }: {
 }) {
   const id = useId();
   const box = useRef<HTMLDivElement>(null);
-  const [error, setError] = useState('');
   // Two clicks before a render both see the box open; this ref sees the first. Cleared again by a refusal.
   const sending = useRef(false);
 
@@ -53,9 +54,8 @@ export function HideBox({ name, ask, anchor, onClose, onReturn, onCover }: {
   async function go() {
     if (sending.current) return;
     sending.current = true;
-    setError('');
     const refused = await onReturn();
-    if (refused) { sending.current = false; setError(refused); }
+    if (refused) sending.current = false;
   }
 
   function onKeyDown(e: KeyboardEvent<HTMLDivElement>) {

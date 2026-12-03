@@ -583,7 +583,7 @@ export interface Funding {
    * fortnightly need the Plan rounded up to the cent, otherwise the Plan; 0 with no need. The Plan column keeps `planCents`.
    */
   planFundCents: Cents;
-  /** What Return and hide may move to Unallocated without leaving a later month short (SPEC 4.9): the lowest Available from the month on, never below zero. */
+  /** What Return and hide may move to Unallocated without overspending a later month (SPEC 4.9): the lowest Available from the month on, never below zero. */
   returnableCents: Cents;
 }
 

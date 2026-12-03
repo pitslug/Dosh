@@ -2183,6 +2183,7 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
         if (body.fromCategoryId === null && body.toCategoryId === null) throw new ApiError(400, 'Choose a category to move money from or to.');
         if (body.fromCategoryId === body.toCategoryId) throw new ApiError(400, 'Money cannot be moved from a category to itself.');
         if (body.expectReturnableCents !== undefined && body.fromCategoryId === null) throw new ApiError(400, 'expectReturnableCents needs a category to return money from.');
+        if (body.expectReturnableCents !== undefined && body.expectReturnableCents !== amount) throw new ApiError(400, 'The amount to return must be the amount that can be returned.');
         const sides = [[body.fromCategoryId, -amount], [body.toCategoryId, amount]] as const;
         const leaves = sides.flatMap(([id, change]) => {
           if (id === null) return [];

@@ -61,7 +61,7 @@ public sealed record BillView(
 /// the month figure Fund to Plan funds to (<c>PeriodFunding.PlanMonthForFunding</c>: for a weekly or fortnightly need the
 /// Plan rounded up, 108.34 where <c>planCents</c> shows 108.33; for any other need its Plan; zero with no need), which the
 /// panel's Plan box shows (owner, 3 December 2026); the Plan column keeps <c>planCents</c>. <c>ReturnableCents</c> is what
-/// the category can return to Unallocated in the month without leaving a later month short (its lowest Available from the
+/// the category can return to Unallocated in the month without overspending a later month (its lowest Available from the
 /// month on, never below zero; <c>BudgetComputation.Returnable</c>), what Hide's Return and hide moves (SPEC 4.9).
 /// </summary>
 public sealed record FundingView(

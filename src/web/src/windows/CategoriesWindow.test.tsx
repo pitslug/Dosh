@@ -734,26 +734,26 @@ describe('Hide in the window', () => {
       patch(await send(month, { fromCategoryId: body.fromCategoryId, toCategoryId: body.toCategoryId, amountCents: body.amountCents }, ...rest)));
   }
 
-  it('returns only what no later month needs, saying how much and why', async () => {
+  it('returns only what can come out without overspending a later month, saying how much and why', async () => {
     const holds = await available('fuel');
     const move = laterMonthNeeds('fuel', 5000);
     const update = vi.spyOn(home(), 'updateCategory');
     await categories();
     fireEvent.click(win().getByRole('button', { name: 'Hide Fuel' }));
     expect((await row('Fuel').findByRole('alert')).textContent)
-      .toBe(`Fuel holds ${formatMoney(holds)}, of which $50.00 can be returned without leaving a later month short. Return that and hide it?`);
+      .toBe(`Fuel holds ${formatMoney(holds)}, of which $50.00 can be returned without overspending a later month. Return that and hide it?`);
     fireEvent.click(row('Fuel').getByRole('button', { name: 'Return and hide' }), { detail: 1 });
     await waitFor(() => expect(update).toHaveBeenCalledWith('fuel', { isHidden: true }));
     expect(move).toHaveBeenCalledWith(thisMonth(), { fromCategoryId: 'fuel', toCategoryId: null, amountCents: 5000, expectReturnableCents: 5000 }, 'month', 'now');
   });
 
-  it('when a later month needs all of it (the Fuel case), says so under the row and hides nothing', async () => {
+  it('when returning any of it would overspend a later month (the Fuel case), says so under the row and hides nothing', async () => {
     const holds = await available('fuel');
     const move = laterMonthNeeds('fuel', 0);
     const update = vi.spyOn(home(), 'updateCategory');
     await categories();
     fireEvent.click(win().getByRole('button', { name: 'Hide Fuel' }));
-    expect((await row('Fuel').findByRole('alert')).textContent).toBe(`Fuel holds ${formatMoney(holds)}, but a later month needs all of it, so none can be returned. It stays shown.`);
+    expect((await row('Fuel').findByRole('alert')).textContent).toBe(`Fuel holds ${formatMoney(holds)}, but returning any of it would overspend a later month, so none can be returned. It stays shown.`);
     expect(row('Fuel').queryByRole('button', { name: 'Return and hide' })).toBeNull();
     expect(move).not.toHaveBeenCalled();
     expect(update).not.toHaveBeenCalled();
@@ -772,6 +772,35 @@ describe('Hide in the window', () => {
     expect(await row('Fuel').findByText(`Fuel holds ${formatMoney(holds + 1000)}. Return it to Unallocated and hide it?`)).toBeTruthy();
     expect(update).not.toHaveBeenCalled();
     expect(await available('fuel')).toBe(holds + 1000);
+  });
+
+  it('when the money changed and Fuel now holds nothing, the server’s words stay under the row and nothing is hidden', async () => {
+    const update = vi.spyOn(home(), 'updateCategory');
+    await categories();
+    fireEvent.click(win().getByRole('button', { name: 'Hide Fuel' }));
+    const go = await row('Fuel').findByRole('button', { name: 'Return and hide' });
+    const f = must(findCategory((await home().getBudget(thisMonth(), 'month', 'now')).groups, 'fuel')).figures;
+    await home().setAllocation(thisMonth(), 'fuel', f.allocatedCents - f.availableCents);
+    fireEvent.click(go, { detail: 1 });
+    await waitFor(() => expect(row('Fuel').getByRole('alert').textContent).toBe('The money in Fuel has changed. Look again before returning it.'));
+    await new Promise((r) => setTimeout(r, 50));
+    expect(win().getByRole('button', { name: 'Hide Fuel' })).toBeTruthy();
+    expect(update).not.toHaveBeenCalled();
+  });
+
+  it('when the money changed and Fuel is now overspent, the row says to cover it first, not to look again', async () => {
+    const update = vi.spyOn(home(), 'updateCategory');
+    await categories();
+    fireEvent.click(win().getByRole('button', { name: 'Hide Fuel' }));
+    const go = await row('Fuel').findByRole('button', { name: 'Return and hide' });
+    const f = must(findCategory((await home().getBudget(thisMonth(), 'month', 'now')).groups, 'fuel')).figures;
+    await home().setAllocation(thisMonth(), 'fuel', f.allocatedCents - f.availableCents - 1000);
+    fireEvent.click(go, { detail: 1 });
+    await waitFor(() => expect(row('Fuel').getByRole('alert').textContent).toBe('Fuel is overspent by $10.00. Cover it first.'));
+    // It stays: nothing arriving after it puts the server's words back over it.
+    await new Promise((r) => setTimeout(r, 100));
+    expect(row('Fuel').getByRole('alert').textContent).toBe('Fuel is overspent by $10.00. Cover it first.');
+    expect(update).not.toHaveBeenCalled();
   });
 
   it('Cancel and Escape put the row back with the focus on Hide; Escape does not close the window', async () => {
