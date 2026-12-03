@@ -104,6 +104,59 @@ public class FundFromCategoryTests
     }
 
     [Fact]
+    public async Task Spare_never_makes_a_later_month_more_underfunded_and_the_write_takes_the_same_figure()
+    {
+        // Owner, 3 December 2026. Groceries 25.00 a week, top up (Friday weeks; December has four Fridays, so 100.00).
+        // November: 700.00 allocated, unspent. December: 500.00 moved out, so it holds 200.00, 100.00 above its need. Viewing
+        // November, only 100.00 is spare (once 200.00, the lowest Available from November on); with 600.00 moved out of
+        // December instead, nothing is.
+        using var app = new FixedDateApp("2026-11-20");
+        await app.Api.Ok(app.Api.Put("/api/settings", new { weekCountWeekday = "friday" }));
+        await app.Api.CreateAccount("Everyday", openingCents: 200_000, asAt: "2026-11-01");
+        var groceries = await app.Category("Groceries");
+        var rent = await app.Category("Rent");
+        await app.SetNeed(groceries, "weekly", 2_500);
+        await app.SetNeed(rent, "monthly", 90_000);
+        var fruit = await app.Category("Fruit");
+        await app.SetNeed(fruit, "weekly", 2_500);
+        await app.Allocate("2026-11", groceries, 70_000);
+        await app.Allocate("2026-12", groceries, -50_000);
+        await app.Allocate("2026-11", fruit, 70_000);
+        await app.Allocate("2026-12", fruit, -60_000);
+
+        var november = await app.Month("2026-11");
+        Assert.Equal(0, SpareOf(november, fruit));
+        Assert.Equal(10_000, SpareOf(november, groceries));
+        var result = await app.Api.Ok(FundFrom(app.Api, groceries, month: "2026-11"));
+        Assert.Equal([(rent, 10_000L)], Pairs(result.GetProperty("funded")));
+        Assert.Equal(0, (await app.Month("2026-12")).Figures(groceries).Cents("underfundedCents"));
+        Assert.Equal(0, SpareOf(await app.Month("2026-11"), groceries));
+    }
+
+    [Fact]
+    public async Task Spare_never_leaves_todays_month_underfunded_even_with_no_data_in_it()
+    {
+        // Today Thursday 3 December 2026, nothing in December. Groceries 25.00 a week, top up: November 700.00 allocated and
+        // 100.00 spent, so 600.00 carries into December against its 100.00 (four Fridays). Viewing November, 600.00 is above
+        // November's target, but taking more than 500.00 would leave December short, so 500.00 is spare (owner, 3 December
+        // 2026: no later month goes short, and today's month is the one on screen).
+        using var app = new FixedDateApp("2026-12-03");
+        await app.Api.Ok(app.Api.Put("/api/settings", new { weekCountWeekday = "friday" }));
+        var cash = await app.Api.CreateAccount("Everyday", openingCents: 200_000, asAt: "2026-11-01");
+        var groceries = await app.Category("Groceries");
+        var rent = await app.Category("Rent");
+        await app.SetNeed(groceries, "weekly", 2_500);
+        await app.SetNeed(rent, "monthly", 90_000);
+        await app.Allocate("2026-11", groceries, 70_000);
+        await app.Api.CreateTransaction(new { accountId = cash, date = "2026-11-10", amountCents = -10_000, categoryId = groceries });
+
+        Assert.Equal(50_000, SpareOf(await app.Month("2026-11"), groceries));
+        var result = await app.Api.Ok(FundFrom(app.Api, groceries, month: "2026-11"));
+        Assert.Equal([(rent, 50_000L)], Pairs(result.GetProperty("funded")));
+        Assert.Equal(0, (await app.Month("2026-12")).Figures(groceries).Cents("underfundedCents"));
+    }
+
+    [Fact]
     public async Task A_need_offers_only_what_its_allocation_is_above_its_target()
     {
         var (app, _, rent, power) = await HouseholdAsync(holidayCents: 0);
@@ -366,6 +419,38 @@ public class FundFromCategoryTests
             Assert.Equal((savings, (Guid?)null), rows.Where(r => r.Kind == AllocationChangeKind.FundedOthers).Select(r => (r.CategoryId, r.OtherCategoryId)).Single());
             Assert.Equal((food, (Guid?)savings), rows.Where(r => r.Kind == AllocationChangeKind.FundedUnderfunded).Select(r => (r.CategoryId, r.OtherCategoryId)).Single());
         });
+    }
+
+    /// <summary>
+    /// A stale press (TODO.md, "A stale press can answer 'Nothing was underfunded.'"): the source has become the only
+    /// underfunded category since the read, so nothing is funded and nothing is left short. The answer carries the source's
+    /// own Underfunded as the write read it, so the client can say the source is short itself.
+    /// </summary>
+    [Fact]
+    public async Task When_the_source_is_itself_the_only_underfunded_category_the_answer_says_how_short_it_is()
+    {
+        using var app = new FixedDateApp(Today);
+        await app.Api.CreateAccount("Everyday", openingCents: 50_000, asAt: "2026-12-01");
+        var groceries = await app.Category("Groceries");
+        await app.SetNeed(groceries, "monthly", 40_000);
+        await app.Allocate("2026-12", groceries, 10_000);
+
+        var result = await app.Api.Ok(FundFrom(app.Api, groceries));
+
+        Assert.Equal(0, result.Cents("allocatedCents"));
+        Assert.Empty(result.GetProperty("funded").EnumerateArray());
+        Assert.Empty(result.GetProperty("leftShort").EnumerateArray());
+        Assert.Equal(30_000, result.Cents("sourceUnderfundedCents"));
+    }
+
+    [Fact]
+    public async Task A_source_that_is_not_underfunded_answers_zero_and_funding_from_Unallocated_answers_null()
+    {
+        var (app, holiday, _, _) = await HouseholdAsync();
+        using var _ = app;
+
+        Assert.Equal(0, (await app.Api.Ok(FundFrom(app.Api, holiday))).Cents("sourceUnderfundedCents"));
+        Assert.Equal(JsonValueKind.Null, (await app.Api.Ok(FundFrom(app.Api, null))).GetProperty("sourceUnderfundedCents").ValueKind);
     }
 
     [Fact]

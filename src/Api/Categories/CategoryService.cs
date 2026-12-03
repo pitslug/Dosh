@@ -204,7 +204,11 @@ public sealed class CategoryService(AppDbContext db, BudgetSnapshotLoader budget
         category.IsMonthlyBuffer = true;
     }
 
-    /// <summary>Moves a category to another group, under a category, or back to the top level.</summary>
+    /// <summary>
+    /// Moves a category to another group, under a category, or back to the top level. A move to a new place puts it last
+    /// there (one after the highest sort order beside it), unless the patch sends its own <c>sortOrder</c>; a patch that
+    /// leaves the place as it was keeps the number.
+    /// </summary>
     private async Task MoveAsync(Category category, PatchBody<PatchCategoryInput> patch)
     {
         var parentId = patch.Has("parentId") ? patch.Value.ParentId : category.ParentId;
@@ -226,9 +230,28 @@ public sealed class CategoryService(AppDbContext db, BudgetSnapshotLoader budget
         }
 
         await RequireGroupAsync(groupId);
+        var moved = parentId != category.ParentId || groupId != category.GroupId;
         category.ParentId = parentId;
         category.GroupId = groupId;
         foreach (var item in await db.Set<Category>().Where(c => c.ParentId == category.Id).ToListAsync()) item.GroupId = groupId;
+        if (moved && !patch.Has("sortOrder")) category.SortOrder = await LastOrderAsync(category) + 1;
+    }
+
+    /// <summary>
+    /// The highest sort order of the categories beside <paramref name="category"/> in its place as the unit of work leaves
+    /// it (a parent made by Name what is there, and its held line item, are not saved yet), or -1 if there are none.
+    /// </summary>
+    private async Task<int> LastOrderAsync(Category category)
+    {
+        var (groupId, parentId, id) = (category.GroupId, category.ParentId, category.Id);
+        var local = db.Set<Category>().Local;
+        // A tracked row counts by its tracked place; a saved one the unit of work has not touched, by its saved place.
+        var saved = await db.Set<Category>().Where(c => c.GroupId == groupId && c.ParentId == parentId && c.Id != id)
+            .Select(c => new { c.Id, c.SortOrder }).ToListAsync();
+        var orders = saved.Where(r => local.All(l => l.Id != r.Id)).Select(r => r.SortOrder)
+            .Concat(local.Where(c => c.GroupId == groupId && c.ParentId == parentId && c.Id != id).Select(c => c.SortOrder))
+            .ToList();
+        return orders.Count == 0 ? -1 : orders.Max();
     }
 
     /// <summary>The sort order of the line item that holds what was there: first under its new parent.</summary>
@@ -264,14 +287,18 @@ public sealed class CategoryService(AppDbContext db, BudgetSnapshotLoader budget
         return parent;
     }
 
+    /// <summary>The one-name rule (<see cref="RequireNameFreeAsync(AppDbContext, string, Guid?)"/>) for this service's adds and renames.</summary>
+    private Task RequireNameFreeAsync(string name, Guid? selfId) => RequireNameFreeAsync(db, name, selfId);
+
     /// <summary>
     /// One name, one category (owner, 2 December 2026; docs/SPEC.md 4.9): a name a person types for a new or renamed category
     /// or line item must not be any other category's or line item's in the budget, hidden ones and payment categories
     /// included, compared trimmed with case ignored. Compared here in memory, never by database collation, so sqlite and
-    /// Postgres agree. Group names are not counted. Only a person's add or rename comes here: the importer and a card's or
-    /// loan's payment category (created or renamed with its account) write names without it.
+    /// Postgres agree. Group names are not counted. Only a person's add or rename comes here, and a person's add, rename or
+    /// change of kind of a card or loan, whose name is its payment category's (owner, 3 December 2026; the account's own
+    /// payment category is <paramref name="selfId"/>). The importer writes names without it.
     /// </summary>
-    private async Task RequireNameFreeAsync(string name, Guid? selfId)
+    public static async Task RequireNameFreeAsync(AppDbContext db, string name, Guid? selfId)
     {
         var categories = await db.Set<Category>().AsNoTracking()
             .Select(c => new { c.Id, c.GroupId, c.ParentId, c.Name, c.IsHidden, c.SortOrder })

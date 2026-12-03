@@ -11,10 +11,14 @@ const signed = (cents: number) => (cents > 0 ? '+' : '') + formatMoney(cents);
 const otherName = (line: MoveLine) =>
   line.otherCategoryId === null ? L.unallocated : line.otherCategoryName ?? MOVES_TEXT.deleted;
 
+/** The older line (more changes than one read shows): what the changes not shown add up to. */
+const olderWords = (total: string) => `${total} from older changes not shown`;
+
 /** A line's words, from its kind and the server's figures. */
 function moveWords(line: MoveLine): string {
   if (line.line === 'gap') return MOVES_TEXT.gap(formatMoney(line.beforeCents), formatMoney(line.afterCents));
   if (line.line === 'opening') return MOVES_TEXT.opening(formatMoney(line.afterCents));
+  if (line.line === 'older') return olderWords(formatMoney(line.afterCents));
   switch (line.kind) {
     case 'set': return MOVES_TEXT.set(formatMoney(line.afterCents));
     case 'movedOut': return MOVES_TEXT.movedOut(otherName(line));

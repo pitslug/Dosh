@@ -150,7 +150,7 @@ describe('loanNeedWarnings', () => {
 
 describe('fundingChoices', () => {
   const need = { kind: 'monthly' as const, amountCents: 40000, mode: 'topUp' as const, scheduledItemId: null };
-  const funding = { toNeededCents: 40000, overfundedCents: 0, lastMonthAllocatedCents: 50000, lastMonthSpentCents: 60000, averageAllocatedCents: 40000, averageSpentCents: 30000, averageMonths: 3, toCoverShortfallCents: 40000, periodAddCents: 0, periodParts: [], planAddCents: 0, planParts: [], spareCents: 0 };
+  const funding = { toNeededCents: 40000, overfundedCents: 0, lastMonthAllocatedCents: 50000, lastMonthSpentCents: 60000, averageAllocatedCents: 40000, averageSpentCents: 30000, averageMonths: 3, toCoverShortfallCents: 40000, periodAddCents: 0, periodParts: [], planAddCents: 0, planParts: [], spareCents: 0, planFundCents: 0 };
   it('has no Fund to Needed choice: the Now box funds the period on screen (SPEC 2.3)', () =>
     expect(Object.keys(fundingChoices(cat('g', { need, funding, figures: fig({ allocatedCents: 10000, availableCents: 10000 }) })))).toEqual(['shortfall', 'earlier', 'takeBack']));
   it('copies earlier months as the new allocation', () => {
@@ -162,6 +162,10 @@ describe('fundingChoices', () => {
   it('takes money back: the part over Needed, what is left, or all of it', () => {
     const { takeBack } = fundingChoices(cat('g', { need, funding: { ...funding, overfundedCents: 15000 }, figures: fig({ allocatedCents: 55000, availableCents: 20000 }) }));
     expect(takeBack.map((o) => [o.key, o.showCents, o.setTo, o.enabled])).toEqual([['trim', 15000, 40000, true], ['left', 20000, 35000, true], ['clear', 55000, 0, true]]);
+  });
+  it('names the month in Trim, since the panel beside it also shows a Plan figure and the trim is to the month\'s Needed', () => {
+    const { takeBack } = fundingChoices(cat('g', { need, funding: { ...funding, overfundedCents: 15000 }, figures: fig({ allocatedCents: 55000, availableCents: 20000 }) }));
+    expect(takeBack.find((o) => o.key === 'trim')?.label).toBe("Trim back to this month's Needed");
   });
   it('funds the shortfall by what it adds, sending the figure the server gave', () => {
     // Need 200.00, allocated 100.00, spent 250.00: the server says 250.00, which adds 150.00.
@@ -182,7 +186,7 @@ describe('fundingChoices', () => {
 });
 
 describe('fundingChoices without a need or with money carried in', () => {
-  const funding = { toNeededCents: 4000, overfundedCents: 0, lastMonthAllocatedCents: null, lastMonthSpentCents: null, averageAllocatedCents: null, averageSpentCents: null, averageMonths: 0, toCoverShortfallCents: 4000, periodAddCents: 0, periodParts: [], planAddCents: 0, planParts: [], spareCents: 0 };
+  const funding = { toNeededCents: 4000, overfundedCents: 0, lastMonthAllocatedCents: null, lastMonthSpentCents: null, averageAllocatedCents: null, averageSpentCents: null, averageMonths: 0, toCoverShortfallCents: 4000, periodAddCents: 0, periodParts: [], planAddCents: 0, planParts: [], spareCents: 0, planFundCents: 0 };
   it('offers no Needed choices for a category with no need', () => {
     const { takeBack } = fundingChoices(cat('g', { funding, figures: fig({ allocatedCents: 4000, availableCents: 4000 }) }));
     expect(takeBack.map((o) => o.key)).toEqual(['left', 'clear']);

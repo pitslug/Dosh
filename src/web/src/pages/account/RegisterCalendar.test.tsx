@@ -3,7 +3,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-li
 import { MemoryRouter } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import type { Api, BudgetApi } from '../../api/api';
-import { numericDate } from '../../dates';
+import { numericDate, toIso } from '../../dates';
 import { today } from '../../clock';
 
 // The Date box (owner, 1 December 2026; mockups/register.html): a text box with the register's own calendar, Monday
@@ -251,11 +251,25 @@ describe('Enter in the Date box', () => {
     expect(date.value).toBe('09/12/2026');
   });
 
-  it('takes today on an empty box', async () => {
+  it('takes today on an empty box, the day the open calendar marks, and moves to Payee', async () => {
     const date = await openOnDate();
     fireEvent.change(date, { target: { value: '' } });
+    expect(active(date)).toBe(toIso(today()));
     key(date, 'Enter');
     expect(date.value).toBe(numericDate(today()));
+    await waitFor(() => expect(document.activeElement?.getAttribute('aria-label')).toMatch(/^Payee, Corner Fruit Shop/));
+  });
+
+  it('takes today on an empty box with the calendar closed too, and moves to Payee', async () => {
+    const date = await openOnDate();
+    key(date, 'Escape');
+    fireEvent.change(date, { target: { value: '' } });
+    expect(date.getAttribute('aria-expanded')).toBe('false');
+    expect(key(date, 'Enter')).toBe(false);
+    expect(date.value).toBe(numericDate(today()));
+    expect(screen.queryByRole('alert')).toBeNull();
+    await waitFor(() => expect(document.activeElement?.getAttribute('aria-label')).toMatch(/^Payee, Corner Fruit Shop/));
+    expect(writes).toHaveLength(0);
   });
 
   it('types + and - as characters while the text is not yet a whole date, and steps a whole one', async () => {

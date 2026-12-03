@@ -339,7 +339,7 @@
   function pyFootHtml() {
     const n = PAYEES.filter(p => !p.count).length, words = n === 1 ? '1 payee' : `${n} payees`;
     return `<div class="pyfoot">${Y.unusedAsk
-      ? `<div class="warnbox" role="group" aria-label="Confirm deleting unused payees"><p><b>Delete ${words} that no transaction uses?</b> They and their names are removed. This cannot be undone.</p>
+      ? `<div class="warnbox" role="group" aria-label="Confirm deleting unused payees"><p><b>Delete ${words} that no transaction uses?</b> They are removed, and their other names and suggested categories go with them. This cannot be undone.</p>
           <div class="btnrow"><button type="button" class="btn blue sm" data-w="py-unused-yes">Delete</button><button type="button" class="btn ghost sm" data-w="py-unused-no">Cancel</button></div></div>`
       : `<div class="btnrow"><button type="button" class="btn ghost sm" data-w="py-unused" ${n ? '' : 'disabled aria-describedby="py-unused-none"'}>Delete unused (${n})</button></div>${n ? '' : '<small id="py-unused-none">Every payee is used by a transaction.</small>'}`}</div>`;
   }

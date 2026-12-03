@@ -119,15 +119,34 @@ public class LoanRepaymentBillTests
     }
 
     [Fact]
-    public async Task Saving_a_loan_that_has_no_need_at_all_gives_it_its_repayment_bill()
+    public async Task A_deleted_repayment_need_stays_deleted_when_the_loan_is_saved()
     {
+        // Owner, 3 December 2026: deleting a loan's repayment need sticks; the need window can add one back.
         using var app = new FixedDateApp("2026-11-30");
         var (loan, repayment) = await NewLoan(app);
         await app.Api.Ok(app.Api.Delete($"/api/scheduled-items/{(await BillOf(app, repayment))!.Value.Id()}"));
 
         await app.Api.Ok(app.Api.Patch($"/api/accounts/{loan}", new { loan = Terms() }));
+        await app.Api.Ok(app.Api.Patch($"/api/accounts/{loan}", new { loan = Terms(330000, "fortnightly", "2026-12-15") }));
 
-        Assert.Equal(320000, (await BillOf(app, repayment))!.Value.Cents("amountCents"));
+        Assert.Null(await BillOf(app, repayment));
+        Assert.Equal(0, (await app.Month("2026-12")).Figures(repayment).Cents("neededCents"));
+        // With no repayment need the account reports the date the owner gave.
+        Assert.Equal("2026-12-15", (await app.Api.Account(loan)).GetProperty("loan").Str("nextDue"));
+    }
+
+    [Fact]
+    public async Task A_replacement_need_the_owner_later_removed_is_not_replaced_by_the_repayment_when_the_loan_is_saved()
+    {
+        using var app = new FixedDateApp("2026-11-30");
+        var (loan, repayment) = await NewLoan(app);
+        await app.Api.Ok(app.Api.Delete($"/api/scheduled-items/{(await BillOf(app, repayment))!.Value.Id()}"));
+        await app.SetNeed(repayment, "monthly", 50000);
+        await app.Api.Ok(app.Api.Put($"/api/categories/{repayment}/need", new { kind = "none" }));
+
+        await app.Api.Ok(app.Api.Patch($"/api/accounts/{loan}", new { loan = Terms(330000) }));
+
+        Assert.Null(await BillOf(app, repayment));
     }
 
     [Fact]
@@ -185,6 +204,83 @@ public class LoanRepaymentBillTests
     }
 
     [Fact]
+    public async Task A_repayment_the_owner_switched_off_before_closing_stays_off_when_the_loan_is_reopened()
+    {
+        using var app = new FixedDateApp("2026-11-30");
+        var (loan, repayment) = await NewLoan(app, openingCents: 0);
+        var id = (await BillOf(app, repayment))!.Value.Id();
+        await app.Api.Ok(app.Api.Patch($"/api/scheduled-items/{id}", new { isActive = false }));
+        await app.Api.Ok(app.Api.Post($"/api/accounts/{loan}/close", null));
+
+        await app.Api.Ok(app.Api.Post($"/api/accounts/{loan}/reopen", null));
+
+        Assert.False((await BillOf(app, repayment))!.Value.GetProperty("isActive").GetBoolean());
+        Assert.Equal(0, (await app.Month("2026-12")).Figures(repayment).Cents("neededCents"));
+    }
+
+    [Fact]
+    public async Task A_repayment_the_owner_switched_off_while_the_loan_was_closed_stays_off_when_it_is_reopened()
+    {
+        using var app = new FixedDateApp("2026-11-30");
+        var (loan, repayment) = await NewLoan(app, openingCents: 0);
+        var id = (await BillOf(app, repayment))!.Value.Id();
+        await app.Api.Ok(app.Api.Post($"/api/accounts/{loan}/close", null));
+        // On while closed, then off again: the owner's last word is off.
+        await app.Api.Ok(app.Api.Patch($"/api/scheduled-items/{id}", new { isActive = true }));
+        await app.Api.Ok(app.Api.Patch($"/api/scheduled-items/{id}", new { isActive = false }));
+
+        await app.Api.Ok(app.Api.Post($"/api/accounts/{loan}/reopen", null));
+
+        Assert.False((await BillOf(app, repayment))!.Value.GetProperty("isActive").GetBoolean());
+    }
+
+    [Fact]
+    public async Task A_repayment_made_while_the_loan_was_closed_comes_on_when_it_is_reopened()
+    {
+        using var app = new FixedDateApp("2026-11-30");
+        // A closed account with no transactions becomes a loan: its first terms make its repayment, switched off while it
+        // is closed. (A deleted repayment is never made again by saving the terms.)
+        var account = await app.Api.CreateAccount("Old jar", openingCents: 0, asAt: "2026-11-01");
+        await app.Api.Ok(app.Api.Post($"/api/accounts/{account}/close", null));
+        await app.Api.Ok(app.Api.Patch($"/api/accounts/{account}", new { group = "loan", loan = Terms(330000) }));
+        var repayment = (await app.Api.Account(account)).GetProperty("paymentCategoryId").GetGuid();
+        Assert.False((await BillOf(app, repayment))!.Value.GetProperty("isActive").GetBoolean());
+
+        await app.Api.Ok(app.Api.Post($"/api/accounts/{account}/reopen", null));
+
+        Assert.True((await BillOf(app, repayment))!.Value.GetProperty("isActive").GetBoolean());
+    }
+
+    [Fact]
+    public async Task The_upgrade_marks_the_off_repayments_of_closed_loans_only_so_reopening_them_works_as_before()
+    {
+        using var app = new FixedDateApp("2026-11-30");
+        var (closed, closedRepayment) = await NewLoan(app, openingCents: 0);
+        var open = await app.Api.CreateAccount("Ute loan", group: "loan", openingCents: 0, asAt: "2026-11-01", loan: Terms());
+        var openRepayment = (await app.Api.Account(open)).GetProperty("paymentCategoryId").GetGuid();
+        await app.Api.Ok(app.Api.Patch($"/api/scheduled-items/{(await BillOf(app, openRepayment))!.Value.Id()}", new { isActive = false }));
+        await app.Api.Ok(app.Api.Post($"/api/accounts/{closed}/close", null));
+        // As the data stood before this change: nothing recorded why a repayment was off.
+        await app.WithDbAsync(async db =>
+        {
+            foreach (var bill in await db.Set<Budgeting.Api.Scheduled.ScheduledItem>().ToListAsync()) bill.SwitchedOffByClose = false;
+            await db.SaveChangesAsync();
+        });
+
+        await app.WithDbAsync(db => db.Database.ExecuteSqlRawAsync(Budgeting.Api.Data.Migrations.LoanRepaymentOffByClose.MarkSql));
+
+        var marked = new Dictionary<Guid, bool>();
+        await app.WithDbAsync(async db =>
+        {
+            foreach (var bill in await db.Set<Budgeting.Api.Scheduled.ScheduledItem>().AsNoTracking().ToListAsync()) marked[bill.CategoryId!.Value] = bill.SwitchedOffByClose;
+        });
+        Assert.True(marked[closedRepayment]);
+        Assert.False(marked[openRepayment]);
+        await app.Api.Ok(app.Api.Post($"/api/accounts/{closed}/reopen", null));
+        Assert.True((await BillOf(app, closedRepayment))!.Value.GetProperty("isActive").GetBoolean());
+    }
+
+    [Fact]
     public async Task Renaming_a_loan_renames_what_its_bill_is_called_and_changing_its_kind_removes_the_bill()
     {
         using var app = new FixedDateApp("2026-11-30");
@@ -216,7 +312,7 @@ public class LoanRepaymentBillTests
     }
 
     [Fact]
-    public async Task A_bill_made_again_from_an_old_next_due_date_starts_from_today_not_with_months_of_arrears()
+    public async Task A_deleted_bill_is_not_made_again_from_an_old_next_due_date_and_asks_for_nothing()
     {
         using var app = new FixedDateApp("2027-06-10");
         var (loan, repayment) = await NewLoan(app);
@@ -226,12 +322,10 @@ public class LoanRepaymentBillTests
 
         await app.Api.Ok(app.Api.Patch($"/api/accounts/{loan}", new { loan = Terms(330000) }));
 
-        var bill = (await BillOf(app, repayment))!.Value;
-        Assert.Equal("2027-07-01", bill.Str("startDate"));
-        Assert.Equal("2027-07-01", (await app.Api.Account(loan)).GetProperty("loan").Str("nextDue"));
-        // One repayment, due next month: not seven months of arrears. June is before its cycle (July), so it asks nothing.
+        // Deleting it sticks (owner, 3 December 2026), so no months of arrears and nothing next month either.
+        Assert.Null(await BillOf(app, repayment));
         Assert.Equal(0, (await app.Month("2027-06")).Figures(repayment).Cents("neededCents"));
-        Assert.Equal(330000, (await app.Month("2027-07")).Figures(repayment).Cents("neededCents"));
+        Assert.Equal(0, (await app.Month("2027-07")).Figures(repayment).Cents("neededCents"));
     }
 
     [Fact]

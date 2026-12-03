@@ -367,6 +367,13 @@ export interface TransactionBase {
   needsAttention: boolean;
   /** No category in the sense of SPEC 3; a transfer leg counts its other leg's category. */
   needsCategory: boolean;
+  /**
+   * Counted in what is left to categorise (SPEC 4.4): `needsCategory`, except the loan leg of a transfer with cash, counted
+   * on its cash leg (owner, 3 December 2026). The register's banner counts it; the client works it out from nothing.
+   */
+  countsToCategorise: boolean;
+  /** Counted as waiting for the person (SPEC 4.4): the to-do filter shows these and `attentionCount` counts them. */
+  countsForAttention: boolean;
   isIncome: boolean;
   isStartingBalance: boolean;
   transferAccountId: Id | null;
@@ -379,6 +386,11 @@ export interface TransactionBase {
   splits: SplitLine[];
   /** On the answer to POST and PATCH: the undo step that write recorded, or null (SPEC 4.14). Always null in lists. */
   undoStepId: Id | null;
+  /**
+   * On the answer to a PATCH that sent `approveIfReady` (SPEC 4.4): true when this request approved the row, false when
+   * it did not; null (or absent) on every other answer and in lists. The client says "approved" only on true.
+   */
+  approvedNow?: boolean | null;
 }
 
 /** A row of an account's register: with its running total. */
@@ -431,6 +443,8 @@ export interface EditTransactionRequest {
   isIncome?: boolean;
   transferAccountId?: Id | null;
   splits?: SplitRequest[];
+  /** Clears or un-clears the row with the edit, judged by the shape rule as the edit leaves it (SPEC 4.4). */
+  cleared?: boolean;
   /**
    * Sent only by the edit row's Save on a row waiting for approval: the server also approves and clears it if it may
    * then be cleared, and otherwise saves it still waiting. The client never decides which.
@@ -578,6 +592,11 @@ export interface Funding {
    * not a source (a payment category, a hidden one).
    */
   spareCents: Cents;
+  /**
+   * The month figure Fund to Plan funds to, which the Plan box shows (owner, 3 December 2026): for a weekly or
+   * fortnightly need the Plan rounded up to the cent, otherwise the Plan; 0 with no need. The Plan column keeps `planCents`.
+   */
+  planFundCents: Cents;
 }
 
 /** What funding a period adds to one month. */
@@ -682,11 +701,12 @@ export type AllocationChangeKind = 'set' | 'movedOut' | 'movedIn' | 'fundedUnder
  * One line of a category's moves list, newest first. A `fundedUnderfunded` change names the category the money came from
  * (null: Unallocated); `fundedOthers` is that category's own change, naming none. Every line carries the server's figures before and after and the
  * difference. A `change` is a recorded change; a `gap` is a change the list cannot explain (an import, or something before
- * the list began, between two rows or after the newest); `opening` is what the category held before the list began.
+ * the list began, between two rows or after the newest); `opening` is what the category held before the list began;
+ * `older`, in place of `opening` when there are more changes than are shown, is what the older changes (not shown) add up to.
  * On a change, a null `otherCategoryId` is Unallocated, and an id with a null `otherCategoryName` a category since deleted.
  */
 export interface MoveLine {
-  line: 'change' | 'gap' | 'opening';
+  line: 'change' | 'gap' | 'opening' | 'older';
   id: Id | null; at: string | null; kind: AllocationChangeKind | null;
   beforeCents: Cents; afterCents: Cents; deltaCents: Cents;
   otherCategoryId: Id | null; otherCategoryName: string | null;
@@ -705,6 +725,11 @@ export interface FundUnderfundedResult {
   /** Categories it could not fund in full, and by how much they are still short. */
   leftShort: { categoryId: Id; amountCents: Cents }[];
   month: BudgetMonth;
+  /**
+   * With `fromCategoryId`: the source's own `underfundedCents` in the month as the write read it (0 when it is not short);
+   * null (or absent) without one (SPEC 4.6).
+   */
+  sourceUnderfundedCents?: Cents | null;
 }
 
 export interface RunwayPay { scheduledItemId: Id; name: string; amountCents: Cents }

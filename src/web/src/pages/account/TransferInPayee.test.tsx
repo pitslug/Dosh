@@ -192,7 +192,7 @@ describe('a loan payment from cash', () => {
     expect(writes).toHaveLength(0);
   });
 
-  it('switches the untouched fill to Unallocated for a redraw and back, and reads as a transfer from the loan', async () => {
+  it('switches the untouched fill to Unallocated for a redraw and back, and reads as a payment from the loan (owner, 3 December 2026)', async () => {
     const { payee, out, inn } = await startAdding();
     type(payee, 'Payment: Home loan');
     const value = () => (categoryBox() as HTMLInputElement).value;
@@ -208,7 +208,7 @@ describe('a loan payment from cash', () => {
     await waitFor(() => expect(writes).toHaveLength(1));
     expect(at(writes, 0).args[0]).toMatchObject({ amountCents: 20000, transferAccountId: 'mortgage', isIncome: true });
     expect(at(writes, 0).args[0]).not.toHaveProperty('categoryId');
-    await waitFor(() => expect(registerRows().some((r) => r.includes('Transfer from Home loan') && r.includes('Unallocated'))).toBe(true));
+    await waitFor(() => expect(registerRows().some((r) => r.includes('Payment from Home loan') && r.includes('Unallocated'))).toBe(true));
   });
 
   it('never changes a category the person chose', async () => {

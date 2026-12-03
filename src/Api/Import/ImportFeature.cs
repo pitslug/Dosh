@@ -46,6 +46,29 @@ public sealed class ImportFeature : IFeature
     public const string BusyCode = "import-busy";
     public const string TryAgainCode = "try-again";
 
+    /// <summary>
+    /// The unique indexes an apply can race a person's write on: a payee name the plan creates, entered by hand after the
+    /// plan was read (the writer never looks a planned name up again). Never widen it to an index a fresh preview would
+    /// not get past.
+    /// </summary>
+    public static readonly IReadOnlyList<(string Index, string Columns)> RacedIndexes =
+        [("IX_PayeeNames_BudgetId_NormalisedName", "PayeeNames.BudgetId, PayeeNames.NormalisedName")];
+
+    /// <summary>
+    /// True when one of <see cref="RacedIndexes"/> refused the save. Postgres names the index (SQLSTATE 23505); sqlite names
+    /// the columns in its message. The whole chain of inner exceptions is searched, since EF Core and the provider each wrap it.
+    /// </summary>
+    public static bool IsRacedUnique(Exception? e)
+    {
+        for (; e is not null; e = e.InnerException)
+        {
+            if (e is Npgsql.PostgresException { SqlState: "23505" } postgres && RacedIndexes.Any(i => i.Index == postgres.ConstraintName)) return true;
+            if (e is Microsoft.Data.Sqlite.SqliteException { SqliteExtendedErrorCode: 2067 } sqlite
+                && RacedIndexes.Any(i => sqlite.Message.Contains(i.Columns, StringComparison.Ordinal))) return true;
+        }
+        return false;
+    }
+
     public void AddServices(IServiceCollection services, IConfiguration configuration)
     {
         services.AddSingleton<YnabHttpHandlerFactory>();
@@ -160,7 +183,11 @@ public sealed class ImportFeature : IFeature
             logger.LogError("An import could not be planned ({FailureType}).", notPlanned.InnerType);
             return Problem(StatusCodes.Status500InternalServerError, "Import failed", CannotBePlanned);
         }
-        catch (DbUpdateException clash)
+        // Only a clash with another change is worth trying again: a held row changed under it, the database could not
+        // serialise it (SQLSTATE 40001, searched through the inner exceptions as BudgetService does), or a unique index the
+        // apply can race a person's write on refused it (IsRacedUnique). Any other database failure (a value too long, say)
+        // is the 500 below.
+        catch (Exception clash) when (clash is DbUpdateConcurrencyException || Budget.BudgetService.IsSerialisationClash(clash) || IsRacedUnique(clash))
         {
             logger.LogWarning("An import clashed with another change ({FailureType}).", clash.GetType().Name);
             return Problem(StatusCodes.Status409Conflict, "Not allowed", TryAgain, TryAgainCode);

@@ -100,6 +100,22 @@ public sealed record TransactionView(
 {
     /// <summary>The undo step the write that returned this recorded (docs/SPEC.md 4.14); always null in lists.</summary>
     public Guid? UndoStepId { get; init; }
+
+    /// <summary>
+    /// On the answer to a PATCH that sent <c>approveIfReady: true</c>: true when this request approved the row, false when it
+    /// did not (it could not be cleared yet, or it was no longer waiting, say approved from another tab). Null on any other
+    /// answer and always in lists (docs/SPEC.md 4.4).
+    /// </summary>
+    public bool? ApprovedNow { get; init; }
+
+    /// <summary>
+    /// Whether the row is counted in what is left to categorise (<see cref="TransactionRules.CountsToCategorise"/>): its
+    /// flag, except the loan leg of a transfer counted on its cash leg (docs/SPEC.md 4.4). The register's banner counts it.
+    /// </summary>
+    public bool CountsToCategorise { get; init; }
+
+    /// <summary>Whether the row is counted as waiting for the person (<see cref="TransactionRules.CountsForAttention"/>); the to-do filter shows these.</summary>
+    public bool CountsForAttention { get; init; }
 }
 
 /// <summary>What a delete answers: the undo step it recorded.</summary>
@@ -143,9 +159,18 @@ public sealed record AllAccountsRow(
     TransferCategoryView? TransferCategory,
     IReadOnlyList<SplitView> Splits)
 {
+    /// <summary>As on <see cref="TransactionView"/>.</summary>
+    public bool CountsToCategorise { get; init; }
+
+    /// <summary>As on <see cref="TransactionView"/>.</summary>
+    public bool CountsForAttention { get; init; }
+
     public static AllAccountsRow From(TransactionView v, string accountName) => new(
         v.Id, v.BudgetId, v.AccountId, accountName, v.Date, v.AmountCents, v.PayeeId, v.PayeeName, v.CategoryId, v.CategoryName, v.Memo, v.State,
-        v.NeedsApproval, v.NeedsAttention, v.NeedsCategory, v.IsIncome, v.IsStartingBalance, v.TransferAccountId, v.TransferCategory, v.Splits);
+        v.NeedsApproval, v.NeedsAttention, v.NeedsCategory, v.IsIncome, v.IsStartingBalance, v.TransferAccountId, v.TransferCategory, v.Splits)
+    {
+        CountsToCategorise = v.CountsToCategorise, CountsForAttention = v.CountsForAttention,
+    };
 }
 
 /// <summary>

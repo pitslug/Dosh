@@ -53,10 +53,14 @@ public sealed record BillView(
 /// <c>PeriodAddCents</c> is what "Fund this week / fortnight / month" would add at the read's scale (SPEC 2.3, "Funding
 /// a period"), and <c>PeriodParts</c> the months it adds to, each more than zero, the viewed month first; it is applied
 /// only with <c>POST /budget/{month}/fund-period</c>, never with the PUT. <c>PlanAddCents</c> and <c>PlanParts</c> are the
-/// same for Fund to Plan (<c>to: plan</c>): the Plan figure's share through the period, never capped by Needed and reduced
+/// same for Fund to Plan (<c>to: plan</c>): the share through the period of the Plan month figure for funding (for a weekly
+/// or fortnightly need the Plan rounded up to the cent, 108.34 where 108.33 is shown; owner, 3 December 2026), never capped by Needed and reduced
 /// only by money held beyond the whole month's Need (the Plan less that surplus, as a whole when below zero); for a need
 /// by a date they equal the Needed pair. <c>SpareCents</c> is what fund underfunded may take from the category for others
-/// (SPEC 2.2, "Spare"; <c>fromCategoryId</c>, 4.6): zero for a category that is not a source.
+/// (SPEC 2.2, "Spare"; <c>fromCategoryId</c>, 4.6): zero for a category that is not a source. <c>PlanFundCents</c> is
+/// the month figure Fund to Plan funds to (<c>PeriodFunding.PlanMonthForFunding</c>: for a weekly or fortnightly need the
+/// Plan rounded up, 108.34 where <c>planCents</c> shows 108.33; for any other need its Plan; zero with no need), which the
+/// panel's Plan box shows (owner, 3 December 2026); the Plan column keeps <c>planCents</c>.
 /// </summary>
 public sealed record FundingView(
     long ToNeededCents,
@@ -71,7 +75,8 @@ public sealed record FundingView(
     IReadOnlyList<PeriodPartView> PeriodParts,
     long PlanAddCents,
     IReadOnlyList<PeriodPartView> PlanParts,
-    long SpareCents);
+    long SpareCents,
+    long PlanFundCents);
 
 /// <summary>What funding a period adds to one month: the month written yyyy-MM and an amount more than zero.</summary>
 public sealed record PeriodPartView(string Month, long AddCents);
@@ -137,8 +142,8 @@ public sealed record BudgetMonthView(
 
 /// <summary>
 /// Fund underfunded for the viewed month over visible leaves (SPEC 4.6): <c>UnderfundedCents</c> is the total underfunded,
-/// what <c>belowZero</c> would add; <c>FromUnallocatedCents</c> what the default press would add, from the smaller of the
-/// month's and today's Unallocated. Both from <see cref="UnderfundedFunding"/>; the client works neither out.
+/// what <c>belowZero</c> would add; <c>FromUnallocatedCents</c> what the default press would add, from the lowest
+/// Unallocated of every month from the viewed month to today's (owner, 3 December 2026). Both from <see cref="UnderfundedFunding"/>; the client works neither out.
 /// </summary>
 public sealed record FundView(long UnderfundedCents, long FromUnallocatedCents);
 
@@ -198,9 +203,14 @@ public sealed record FundPeriodInput(Guid? CategoryId, string? Scale, FundTarget
 /// </summary>
 public sealed record FundPeriodResult(long AllocatedCents, IReadOnlyList<PeriodPartView> Parts, BudgetMonthView Month, Guid? UndoStepId);
 
-/// <summary>What fund underfunded did. <c>LeftShort</c> lists every category it could not fund in full, with the amount still missing.</summary>
+/// <summary>
+/// What fund underfunded did. <c>LeftShort</c> lists every category it could not fund in full, with the amount still missing.
+/// <c>SourceUnderfundedCents</c>, only with <c>fromCategoryId</c> (null otherwise): the source's own Underfunded in the month
+/// as the write read it, zero when it is not short. The source is never a target, so when it is the only short category
+/// nothing is funded and nothing is left short; this says why (docs/SPEC.md 4.6).
+/// </summary>
 public sealed record FundUnderfundedResult(long AllocatedCents, IReadOnlyList<FundedCategory> Funded, IReadOnlyList<FundedCategory> LeftShort, BudgetMonthView Month,
-    Guid? UndoStepId = null);
+    Guid? UndoStepId = null, long? SourceUnderfundedCents = null);
 
 /// <summary>A pay landing in a runway period: its amount times its occurrences in the period.</summary>
 public sealed record RunwayPay(Guid ScheduledItemId, string Name, long AmountCents);

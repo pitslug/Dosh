@@ -1,8 +1,9 @@
-import { useCallback, useEffect, useState, type KeyboardEvent } from 'react';
+import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from 'react';
 import { Link } from 'react-router-dom';
 import { api, errorText } from '../../api';
 import type { BudgetCategory, BudgetMonth, IsoMonth, Mode } from '../../api/types';
-import { findCategory, fundMessage, nextPay, uncategorisedSpend } from '../../budget/logic';
+import { findCategory, nextPay, uncategorisedSpend } from '../../budget/logic';
+import { fundAnswerMessage } from './fundFrom';
 import { fullCategoryName } from '../../register/lists';
 import { addMonths, dayText, monthName, monthTitle } from '../../dates';
 import { FUND_TOOLTIP, L, UNDO_TEXT } from '../../labels';
@@ -11,7 +12,8 @@ import { useUndoHistory } from '../../shell/UndoProvider';
 import type { UndoControls } from '../../shell/useUndoControls';
 import { UndoButtons } from '../../ui/UndoButtons';
 import { formatMoney } from '../../money';
-import { useInvalidateMoney } from '../../queries';
+import { keys, useInvalidateMoney } from '../../queries';
+import { useQueryClient } from '@tanstack/react-query';
 import { budgetPath } from '../../budgets/paths';
 import { useOpenWindow } from '../../windows/BudgetWindows';
 import { Seg } from '../../ui/Seg';
@@ -68,12 +70,29 @@ function Underfunded({ data, target }: { data: BudgetMonth; target: WriteTarget 
     if (!keepFocus) box?.anchor.focus();
     setBox(null);
   }, [box]);
+  // A press that funds everything takes Fund it away with the focus on it: the focus then goes to this fact, which now
+  // says nothing is underfunded, rather than to the page. Only when the focus was lost; never taken from elsewhere.
+  const nothingFact = useRef<HTMLDivElement>(null);
+  // Set when a run's refresh has landed showing nothing underfunded; acted on once the figures on screen say so too.
+  const qc = useQueryClient();
+  const [refocus, setRefocus] = useState(false);
+  useEffect(() => {
+    if (!refocus || totalCents) return;
+    setRefocus(false);
+    const lost = !document.activeElement || document.activeElement === document.body;
+    if (lost) nothingFact.current?.focus();
+  }, [refocus, totalCents]);
   if (!totalCents) {
-    return <div className="fact"><span>{L.underfunded}</span><b style={{ color: 'var(--ok)' }}>Nothing</b><span>every need is met</span></div>;
+    return (
+      <div className="fact" ref={nothingFact} tabIndex={-1}>
+        <span>{L.underfunded}</span><b style={{ color: 'var(--ok)' }}>Nothing</b><span>every need is met</span>
+      </div>
+    );
   }
   const label = 'Fund it';
   function press(anchor: HTMLElement) {
     if (!target || busy) return;
+    setRefocus(false);
     if (openBox) return closeBox();
     // Unallocated covers it all: funded at once, as before. Otherwise the box asks.
     if (fromUnallocatedCents === totalCents) void fund({ belowZero: false });
@@ -90,8 +109,15 @@ function Underfunded({ data, target }: { data: BudgetMonth; target: WriteTarget 
       const r = await history.track(budgetUndoPage(budgetId),
         () => (source ? forBudget.fundUnderfunded(month, undefined, scale, mode, belowZero, source.id) : forBudget.fundUnderfunded(month, undefined, scale, mode, belowZero)),
         (answer) => ({ id: answer.undoStepId, label: UNDO_TEXT.funded(answer.funded.length, monthName(month), source?.name) }));
-      const message = fundMessage(r, (id) => findCategory(r.month.groups, id)?.name ?? 'a category', source?.name);
+      const message = fundAnswerMessage(r, (id) => findCategory(r.month.groups, id)?.name ?? 'a category', source?.name);
       await invalidate(target.budgetId);
+      // Judged on the refresh that has just landed in the cache (the screen draws it next), never on the write's answer:
+      // if an undo or another change left something underfunded, nothing waits to take the focus later.
+      const landed = qc.getQueryData<BudgetMonth>(keys.budget(budgetId, month, scale, mode));
+      setRefocus(landed?.fund.underfundedCents === 0);
+      // An undo of this very step, accepted while the refresh was on its way, has had its say: these words would follow
+      // it and describe a funding that is no longer there.
+      if (r.undoStepId && history.wasUndone(r.undoStepId)) return;
       toast(message);
       if (r.leftShort.length) setNote(message);
     } catch (e) {
@@ -108,7 +134,9 @@ function Underfunded({ data, target }: { data: BudgetMonth; target: WriteTarget 
           underfunded: with too little unallocated, the box asks before going below zero. aria-disabled while a run is
           in flight, so the focus the box gives back stays on it. */}
       <button type="button" className="linkbtn" aria-disabled={busy || !target || undefined}
-        aria-haspopup="dialog" aria-expanded={!!openBox} onKeyDown={holdRepeat} onClick={(e) => press(e.currentTarget)}
+        aria-haspopup="dialog" aria-expanded={!!openBox} onKeyDown={holdRepeat}
+        // The second click of a double click would close the box the first opened (or fund again): ignored.
+        onClick={(e) => { if (e.detail > 1) return; press(e.currentTarget); }}
         aria-label={label} title={FUND_TOOLTIP}>{label}</button>
       {openBox && (
         <FundBox totalCents={totalCents} fromUnallocatedCents={fromUnallocatedCents} sources={fundSources(data)} anchor={openBox.anchor}

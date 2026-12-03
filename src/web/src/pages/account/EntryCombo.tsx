@@ -3,7 +3,7 @@ import {
   type ChangeEvent, type InputHTMLAttributes, type KeyboardEvent, type MouseEvent,
 } from 'react';
 import { createPortal } from 'react-dom';
-import { placeUnder, useCloseOnScroll } from './floating';
+import { placeUnder, useCloseOnScroll } from '../../ui/floating';
 import { formatMoney } from '../../money';
 import { defaultHighlight, optionsOf, type ListOption, type ListSection } from '../../register/lists';
 

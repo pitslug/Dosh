@@ -7,7 +7,7 @@ import {
   calendarWeeks, FIRST_DATE, isCompleteDateEntry, LAST_DATE, monthYear, numericDate, parseDateEntry, parseIso, shiftMonthKeepingDay, stepDay, toIso,
 } from '../../dates';
 import type { IsoDate } from '../../api/types';
-import { placeUnder, useCloseOnScroll } from './floating';
+import { placeUnder, useCloseOnScroll } from '../../ui/floating';
 
 const WEEK = [['Mo', 'Monday'], ['Tu', 'Tuesday'], ['We', 'Wednesday'], ['Th', 'Thursday'], ['Fr', 'Friday'], ['Sa', 'Saturday'], ['Su', 'Sunday']] as const;
 const within = (d: Date): Date => { const iso = toIso(d); return iso < FIRST_DATE ? parseIso(FIRST_DATE) : iso > LAST_DATE ? parseIso(LAST_DATE) : d; };
@@ -30,7 +30,7 @@ export interface DateBoxProps extends Omit<InputHTMLAttributes<HTMLInputElement>
  * day, Up and Down a week, Page Up and Page Down a month; Enter or a click takes the day and moves to Payee; Escape closes
  * it and Down opens it again. Enter takes the calendar's day only when it reflects the box (the box is empty, or its whole
  * text reads as that day) or an arrow, Page key or click moved it there since the text was last edited; text the box
- * cannot read is refused (`onUnreadable`) and never replaced. + and - step the date a day, as keys or as typed
+ * cannot read is refused (`onUnreadable`) and never replaced. An empty box takes today on Enter, open or closed. + and - step the date a day, as keys or as typed
  * characters, only while the box is empty or holds a whole date (`isCompleteDateEntry`); otherwise they are typed. The box
  * keeps the focus, and the calendar's day under the keyboard is its `aria-activedescendant`. Only the picker does date
  * arithmetic; the row reads the text with `parseDateEntry`.
@@ -86,6 +86,8 @@ export const DateBox = forwardRef<HTMLInputElement, DateBoxProps>(function DateB
     if (!open) {
       if (e.key === 'ArrowDown' && plain) { e.preventDefault(); start(); }
       // With the calendar closed, Enter on a date it can read moves on as Tab does (the row's key); text it cannot read stays.
+      // An empty box takes today, as it does with the calendar open (where today is the day it marks), and moves to Payee.
+      else if (e.key === 'Enter' && plain && !e.shiftKey && !value.trim()) { e.preventDefault(); if (!e.repeat) pick(today); }
       else if (e.key === 'Enter' && plain && !e.shiftKey && !chosen) { e.preventDefault(); onUnreadable(); }
       return;
     }

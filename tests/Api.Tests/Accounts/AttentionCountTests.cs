@@ -88,14 +88,15 @@ public class AttentionCountTests(TestHost host) : IClassFixture<TestHost>
     }
 
     [Fact]
-    public async Task A_transfer_with_a_loan_needs_a_category_and_counts_on_both_legs_until_it_has_one()
+    public async Task A_transfer_with_a_loan_needs_a_category_and_counts_once_on_its_cash_leg_until_it_has_one()
     {
         var cash = await _api.CreateAccount("Repaying Cash");
         var loan = await _api.CreateAccount("Att Loan", group: "loan", openingCents: -1000000, loan: Loan);
         await AddAsync(host.Services, Transfer(cash, "att:repay", loan, "att:repay-loan", state: TransactionState.Uncleared, otherNeedsApproval: false));
 
+        // Owner, 3 December 2026: the category sits on the cash leg, so the transfer counts there only.
         Assert.Equal(1, await Count(cash));
-        Assert.Equal(1, await Count(loan));
+        Assert.Equal(0, await Count(loan));
     }
 
     [Fact]

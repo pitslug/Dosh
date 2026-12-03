@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { ApiError } from '../api';
-import { createFixtureApi, FIXTURE_BUDGET_ID } from '.';
+import { createFixtureApi, FIXTURE_BUDGET_ID, FIXTURE_SECOND_BUDGET_ID } from '.';
 
 const home = () => createFixtureApi({ signedIn: true }).forBudget(FIXTURE_BUDGET_ID);
 
@@ -33,6 +33,15 @@ describe('category names in the fixtures', () => {
     await h.updateCategory('fuel', { isHidden: true });
     expect(await refusal(h.updateCategory('holiday', { name: ' fuel ' })))
       .toEqual([409, 'There is already a category called Fuel (in Living). Names are used once. It is hidden.']);
+  });
+
+  // The mock-up's hidden Gym, in the second budget so the household's list stays as asserted elsewhere.
+  it('start the second budget with a hidden Gym, so the hidden refusal shows without hiding one first', async () => {
+    const h = createFixtureApi({ signedIn: true }).forBudget(FIXTURE_SECOND_BUDGET_ID);
+    const gym = (await h.listCategories()).flatMap((g) => g.categories).find((c) => c.name === 'Gym');
+    expect(gym).toMatchObject({ id: 'tr-gym', isHidden: true });
+    expect(await refusal(h.createCategory({ groupId: 'tr-day', name: 'gym' })))
+      .toEqual([409, 'There is already a category called Gym (in Day to day). Names are used once. It is hidden.']);
   });
 
   it('allow a category to change only the case of its own name, and do not count groups', async () => {

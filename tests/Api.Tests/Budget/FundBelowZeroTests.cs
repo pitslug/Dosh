@@ -258,6 +258,29 @@ public class FundBelowZeroTests
         Assert.Equal(-40_000, again.GetProperty("month").Cents("unallocatedCents"));
     }
 
+    /// <summary>
+    /// A weekly need of the largest amount asks for four or five times it in a month, above the largest allocation: below
+    /// zero refuses it with fund a period's words, as the PUT, the move and fund a period do, and saves nothing.
+    /// </summary>
+    [Fact]
+    public async Task Below_zero_that_would_take_an_allocation_beyond_the_largest_amount_is_refused_and_saves_nothing()
+    {
+        using var app = new FixedDateApp("2026-12-10");
+        await app.Api.CreateAccount("Everyday", openingCents: 0, asAt: "2026-12-01");
+        var huge = await app.Category("Huge weekly");
+        var small = await app.Category("Small monthly");
+        await app.SetNeed(huge, "weekly", BudgetService.MaxMoveCents);
+        await app.SetNeed(small, "monthly", 1_000);
+
+        var response = await app.Api.Post("/api/budget/2026-12/fund-underfunded", new { belowZero = true });
+
+        Assert.Equal("This would take an allocation beyond the largest amount the app can hold.",
+            await TestApi.Problem(response, System.Net.HttpStatusCode.BadRequest));
+        var month = await app.Month("2026-12");
+        Assert.Equal(0, month.Figures(huge).Cents("allocatedCents"));
+        Assert.Equal(0, month.Figures(small).Cents("allocatedCents"));
+    }
+
     // ---- The plan itself, a pure function ----
 
     private static readonly Guid A = Guid.Parse("00000000-0000-0000-0000-00000000000a");

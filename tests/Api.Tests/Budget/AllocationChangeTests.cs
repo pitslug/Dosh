@@ -234,6 +234,94 @@ public class AllocationChangeTests
     private static async Task<List<string>> TextsAsync(TestApi api, Guid categoryId, string month) =>
         Lines(await Moves(api, categoryId, month)).Select(Text).ToList();
 
+    /// <summary>Stores <paramref name="count"/> rows of 1.00 each from <paramref name="from"/> cents up, and the allocation they end at.</summary>
+    private static Task StoreRowsAsync(FixedDateApp app, Guid category, int count, long from = 0)
+    {
+        var first = new DateTimeOffset(2026, 11, 1, 9, 0, 0, TimeSpan.Zero).Ticks;
+        return app.WithDbAsync(async db =>
+        {
+            for (var i = 1; i <= count; i++)
+                db.Add(new AllocationChange
+                {
+                    Month = 202611, CategoryId = category, BeforeCents = from + (i - 1) * 100L, AfterCents = from + i * 100L,
+                    Kind = Budgeting.Api.Budget.AllocationChangeKind.Set, AtTicks = first + i,
+                });
+            db.Add(new Allocation { Month = 202611, CategoryId = category, AmountCents = from + count * 100L });
+            await db.SaveChangesAsync();
+        });
+    }
+
+    [Fact]
+    public async Task With_more_than_200_rows_the_read_shows_the_newest_200_and_an_older_line_instead_of_an_opening_line()
+    {
+        // The 201st row is read only to learn that older changes exist: the oldest shown row's before figure is then
+        // explained by rows not shown, so no opening line claims it came before the list began (TODO.md, "The 200-row cap
+        // gives a false opening line").
+        using var app = NewApp();
+        var groceries = await app.Api.NewCategory("Groceries");
+        await StoreRowsAsync(app, groceries, 201);
+
+        var texts = await TextsAsync(app.Api, groceries);
+
+        Assert.Equal(201, texts.Count);
+        Assert.Equal(200, texts.Count(t => t.StartsWith("change ", StringComparison.Ordinal)));
+        Assert.Equal("change set 20000>20100 100", texts[0]);
+        Assert.Equal("change set 100>200 100", texts[199]);
+        Assert.Equal("older - 0>100 100", texts[200]);
+        Assert.DoesNotContain(texts, t => t.StartsWith("opening ", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task With_exactly_200_rows_the_read_still_ends_in_an_opening_line_when_the_oldest_does_not_start_from_zero()
+    {
+        using var app = NewApp();
+        var groceries = await app.Api.NewCategory("Groceries");
+        await StoreRowsAsync(app, groceries, 200, from: 5_000);
+
+        var texts = await TextsAsync(app.Api, groceries);
+
+        Assert.Equal(201, texts.Count);
+        Assert.Equal("change set 5000>5100 100", texts[199]);
+        Assert.Equal("opening - 0>5000 5000", texts[200]);
+    }
+
+    [Fact]
+    public async Task With_more_than_200_rows_an_older_line_is_shown_even_when_the_oldest_shown_row_starts_from_zero()
+    {
+        using var app = NewApp();
+        var groceries = await app.Api.NewCategory("Groceries");
+        // 201 rows starting at -1.00, so the oldest shown row (the 200th from the top) starts at zero.
+        await StoreRowsAsync(app, groceries, 201, from: -100);
+
+        var texts = await TextsAsync(app.Api, groceries);
+
+        Assert.Equal("change set 0>100 100", texts[199]);
+        Assert.Equal("older - 0>0 0", texts[200]);
+    }
+
+    [Fact]
+    public async Task With_more_than_200_rows_a_201st_row_that_does_not_join_the_oldest_shown_row_gives_a_gap_line_above_the_older_line()
+    {
+        // The 201st row is read anyway, so it is checked against the oldest shown row like any other pair (review of
+        // 3 December 2026): here it ends at 0.50, while the oldest shown row starts from 1.00.
+        using var app = NewApp();
+        var groceries = await app.Api.NewCategory("Groceries");
+        await StoreRowsAsync(app, groceries, 201);
+        await app.WithDbAsync(async db =>
+        {
+            var oldest = (await db.Set<AllocationChange>().Where(c => c.CategoryId == groceries).ToListAsync()).MinBy(c => c.AtTicks)!;
+            oldest.AfterCents = 50;
+            await db.SaveChangesAsync();
+        });
+
+        var texts = await TextsAsync(app.Api, groceries);
+
+        Assert.Equal(202, texts.Count);
+        Assert.Equal("change set 100>200 100", texts[199]);
+        Assert.Equal("gap - 50>100 50", texts[200]);
+        Assert.Equal("older - 0>50 50", texts[201]);
+    }
+
     [Fact]
     public async Task Set_100_then_200_then_100_and_undoing_the_first_reads_as_one_unbroken_chain()
     {

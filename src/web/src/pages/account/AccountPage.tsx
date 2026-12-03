@@ -50,7 +50,7 @@ export function FirstAccountRedirect() {
   if (!first) return <div className="col"><p className="pane pad">No accounts yet. Add one from the side panel.</p></div>;
   if (todo) {
     if (registers.some((r) => r.isPending)) return <div className="col" aria-busy="true" />;
-    const at = registers.findIndex((r) => r.data?.transactions.some((t) => t.needsCategory));
+    const at = registers.findIndex((r) => r.data?.transactions.some((t) => t.countsToCategorise));
     const target = candidates[at] ?? first;
     return <Navigate to={accountPath(target.budgetId, target.id) + (at >= 0 ? '?todo=1' : '')} replace />;
   }
@@ -83,7 +83,7 @@ function Register({ account, accounts }: { account: Account; accounts: Account[]
   const { data: categoryGroups = [] } = useCategories(budgetId);
   const accountName = (id: string) => accounts.find((a) => a.id === id)?.name;
   const accountGroup = (id: string) => accounts.find((a) => a.id === id)?.group;
-  const actions = useRegisterActions(budgetId, account.id, accountName);
+  const actions = useRegisterActions(budgetId, account.id, accountName, accountGroup);
 
   const [search, setSearch] = useState('');
   const [onlyTodo, setOnlyTodo] = useState(params.get('todo') === '1');
@@ -101,7 +101,8 @@ function Register({ account, accounts }: { account: Account; accounts: Account[]
   const all = register.data?.transactions ?? [];
   const rows = all.filter((t) => (!onlyTodo || isTodo(t)) && matchesSearch(t, search, accountName, accountGroup, nameOf));
   const toApprove = all.filter((t) => t.needsApproval).length;
-  const toCategorise = all.filter((t) => t.needsCategory).length;
+  // Counted by the server's rule: a transfer between cash and a loan counts once, on its cash leg (owner, 3 December 2026).
+  const toCategorise = all.filter((t) => t.countsToCategorise).length;
 
   // The rows, ticks, menu, Delete, edit and add rows, undo and keys both registers share; R opens Reconcile here.
   // Rows borrowed from the last read while a new range loads cannot be acted on until the real rows land.

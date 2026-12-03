@@ -153,6 +153,26 @@ export function EntryRow({ accountId: givenAccountId, accounts, groups, options:
   // The Payee answer (its label) that made the auto-fill, while there is one.
   const filledBy = useRef<string | null>(null);
   const untouched = (form: EntryForm) => autoFilled.current !== null && form.category === autoFilled.current;
+  // The labels the row's category was given as the row opened, which may be before the categories have arrived (when it
+  // has no full name yet): in the Category box, or on line 1 when it opened as a split (the row menu's Split). While a box
+  // still holds the label it opened with, it takes the category's full name once the categories arrive, so a box is never
+  // left naming no answer and a save never refuses for want of a category the row has.
+  const opened = useRef({ row: f.category, line: openAsSplit ? f.lines[0]?.category ?? '' : null, last: lastCategory.current });
+  const categoryId = source?.categoryId ?? null;
+  useEffect(() => {
+    if (!categoryId) return;
+    const fresh = labelFor(options, { kind: 'category', id: categoryId });
+    const was = opened.current;
+    if (!fresh || (fresh === was.row && fresh === was.line && fresh === was.last)) return;
+    if (lastCategory.current === was.last) lastCategory.current = fresh;
+    setF((prev) => {
+      const first = prev.lines[0];
+      const row = was.line === null && prev.category === was.row ? fresh : prev.category;
+      const line = was.line !== null && first && first.category === was.line ? { ...first, category: fresh } : first;
+      return row === prev.category && line === first ? prev : { ...prev, category: row, lines: line ? [line, ...prev.lines.slice(1)] : prev.lines };
+    });
+    opened.current = { row: was.line === null ? fresh : was.row, line: was.line === null ? null : fresh, last: fresh };
+  }, [options, categoryId]);
   const id = useId();
   // What each box says is found among its answers, whose labels are unique: no payee name can be read as a transfer
   // and no category name as Split.
@@ -335,9 +355,10 @@ export function EntryRow({ accountId: givenAccountId, accounts, groups, options:
     setProblem(null);
     saving.current = true;
     const refused = (text: string) => setProblem({ text });
-    // Save on a row waiting for approval also asks the server to approve it if it then has a category (it decides).
+    // Save on a row waiting for approval also asks the server to approve it if it then has a category (it decides), and
+    // its answer says whether this request approved it (`approvedNow`): a row approved elsewhere first is only saved.
     const waiting = !!transaction?.needsApproval;
-    const approved = (t: TransactionBase) => waiting && !t.needsApproval;
+    const approved = (t: TransactionBase) => t.approvedNow === true;
     const saved = transaction
       ? await actions.run(() => actions.api.updateTransaction(transaction.id, { ...editBody(transaction, entry), ...(waiting && { approveIfReady: true }) }),
         (t) => (locked ? 'Category changed. The row stays reconciled.' : approved(t) ? 'Saved and approved' : 'Saved'), refused,

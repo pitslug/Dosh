@@ -90,6 +90,17 @@ describe('Changes this month', () => {
     ]);
   });
 
+  it('says older changes are not shown, with their total, when the list holds more than it shows', async () => {
+    show('groceries');
+    await answer('groceries', [
+      change({ kind: 'set', beforeCents: 10_000, afterCents: 45_000, deltaCents: 35_000 }),
+      { ...unexplained('gap', 0, 10_000), line: 'older' },
+    ]);
+    expect(await screen.findByRole('list', { name: 'Changes this month' })).toBeTruthy();
+    expect(rows()).toEqual(['3 DecSet to $450.00+$350.00', '$100.00 from older changes not shown+$100.00']);
+    expect(screen.queryByText(/before this list began/)).toBeNull();
+  });
+
   it('says when nothing is recorded', async () => {
     show('groceries');
     await answer('groceries', []);

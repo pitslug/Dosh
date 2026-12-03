@@ -129,7 +129,8 @@ const CATS = CAT_NAMES.map(fullCat);
      (money in from a loan is a redraw); Split is not. Any split lines are kept hidden and come back if Payee changes back;
    - a loan payment fills in the loan's repayment category, which the person can change. Until they do it follows the direction:
      money coming out of the loan (an amount In here, a redraw) makes it Unallocated, and back.
-   In the list, money into a card or loan reads "Payment to Home loan"; money out of one (a redraw, a refund) reads "Transfer from Home loan".
+   In the list, any transfer between cash and a card or loan is a payment, either way (owner, 3 December 2026): money into a card or loan reads
+   "Payment to Home loan"; money out of one (a redraw, a refund) reads "Payment from Home loan". Every other pair is "Transfer to" or "Transfer from".
    A remembered payee fills in its category; a transfer never does. A split's lines offer leaf categories only: no Unallocated.
    Every answer in the Category box has its own words: a category named like Unallocated, Split or another category
    shows its group too, as "Split (Bills)". A line on a hidden category shows it as "Name (hidden)". */
@@ -260,8 +261,8 @@ function saveEntry() {
     if (sum !== total) return (e.problem = `The split lines add up to ${serverMoney(sum)} but the transaction is ${serverMoney(total)}.`);
   }
   const known = findPayee(e.payee);
-  /* Money into a card or loan is a payment; money out of one (a redraw, a refund) is still a transfer. */
-  const pairWords = !to ? '' : isPayment(to) && total < 0 ? `Payment to ${to.name}` : `Transfer ${total < 0 ? 'to' : 'from'} ${to.name}`;
+  /* Money into a card or loan is a payment, and so is money out of one (a redraw, a refund): "Payment from" (owner, 3 December 2026). */
+  const pairWords = !to ? '' : `${isPayment(to) ? 'Payment' : 'Transfer'} ${total < 0 ? 'to' : 'from'} ${to.name}`;
   /* Saving a row from the bank approves it, which clears it. */
   const was = e.at >= 0 ? TXNS[e.at] : null, approving = !!(was && was.fresh);
   const t = {
@@ -407,7 +408,7 @@ function selBar() {
 const caps = (...keys) => keys.map(c => `<kbd>${c}</kbd>`).join('');
 const TIPS_REGISTER = [[caps('&uarr;', '&darr;'), 'move'], [caps('Space'), 'select'], [caps('E'), 'edit'], [caps('N'), 'new'], [caps('A'), 'approve'], [caps('C'), 'clear'],
   [caps('D'), 'duplicate'], [caps('Del'), 'delete'], [caps('R'), 'reconcile'], [caps('Ctrl', 'Z'), 'undo'], [caps('/'), 'search'], ['Right-click', 'menu']];
-const TIPS_EDITING = [[caps('Enter') + ' ' + caps('Tab'), 'next'], [caps('Shift', 'Tab'), 'back'], [caps('Enter'), 'on an amount saves'], [caps('Ctrl', 'Enter'), 'save'],
+const TIPS_EDITING = [[caps('Enter') + ' ' + caps('Tab'), 'next'], [caps('Shift', 'Tab'), 'back'], [caps('Enter'), 'on an amount saves (in a split, on the last line)'], [caps('Ctrl', 'Enter'), 'save'],
   [caps('Esc'), 'cancel'], [caps('+', '&minus;'), 'day']];
 const tipSet = (list, on, label) => `<div class="tipset${on ? '' : ' off'}"${on ? ` role="note" aria-label="${label}"` : ' aria-hidden="true"'}>${list.map(([keys, words]) => `<span>${keys} ${words}</span>`).join('')}</div>`;
 const tips = editing => tipSet(TIPS_REGISTER, !editing, 'Register keys') + tipSet(TIPS_EDITING, editing, 'Keys in the row being edited');

@@ -135,6 +135,21 @@ describe('the words for a step', () => {
     expect(aboutTransaction({ payeeName: null, amountCents: 100, transferAccountId: null }, names)).toBe('a transaction, $1.00');
   });
 
+  it('name a transfer between cash and a card or loan a payment, either way and from either side (owner, 3 December 2026)', () => {
+    const named = (id: string) => ({ everyday: 'Everyday', savings: 'Savings', visa: 'Visa', home: 'Home loan', shares: 'Shares', other: 'Other card' }[id]);
+    const groups = (id: string) => ({ everyday: 'cash', savings: 'cash', visa: 'credit', home: 'loan', shares: 'tracking', other: 'credit' } as const)[id];
+    const about = (accountId: string, transferAccountId: string, amountCents: number) =>
+      aboutTransaction({ accountId, payeeName: null, amountCents, transferAccountId }, named, groups);
+    expect(about('everyday', 'visa', -5000)).toBe('a payment to Visa, $50.00');
+    expect(about('everyday', 'visa', 900)).toBe('a payment from Visa, $9.00');
+    expect(about('visa', 'everyday', 5000)).toBe('a payment from Everyday, $50.00');
+    expect(about('home', 'everyday', -2000)).toBe('a payment to Everyday, $20.00');
+    expect(about('everyday', 'home', -150000)).toBe('a payment to Home loan, $1,500.00');
+    expect(about('everyday', 'savings', -100)).toBe('a transfer to Savings, $1.00');
+    expect(about('everyday', 'shares', -100)).toBe('a transfer to Shares, $1.00');
+    expect(about('visa', 'other', -100)).toBe('a transfer to Other card, $1.00');
+  });
+
   it('use the spec’s wording for allocations, with the server’s count', () => {
     expect(UNDO_TEXT.setTo('Groceries', '$450.00', 'December')).toBe('Groceries set to $450.00 in December');
     expect(UNDO_TEXT.funded(4, 'December')).toBe('funded 4 categories in December');

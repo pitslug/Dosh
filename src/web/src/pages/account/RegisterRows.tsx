@@ -64,7 +64,7 @@ export function TransactionRow({ t, current, picked, accountName, accountGroup, 
       <tr className={[t.needsApproval && 'fresh', picked && 'picked', current && 'cur'].filter(Boolean).join(' ')} onClick={click} onContextMenu={onMenu}>
         <td>
           <input type="checkbox" checked={picked} aria-label={`Select ${payee}, ${formatMoney(t.amountCents)}`}
-            aria-disabled={inert || undefined}
+            aria-disabled={inert || undefined} data-row={t.id}
             onClick={(e: MouseEvent<HTMLInputElement>) => { e.stopPropagation(); if (inert) { e.preventDefault(); return; } onRow(); onPick(e.shiftKey); }} onChange={() => undefined} />
         </td>
         <td>{numericDate(t.date)}</td>
@@ -156,7 +156,7 @@ export function KeysLegend({ editing = false, layout = 'account' }: { editing?: 
     [caps('D'), 'duplicate'], [caps('Del'), 'delete'], all ? [caps('G'), 'category'] : [caps('R'), 'reconcile'], [caps(mod, 'Z'), UNDO_TEXT.keyLegend], [caps('/'), 'search'], ['Right-click', 'menu'],
   ];
   const row: [ReactNode, string][] = [
-    [<>{caps('Enter')} {caps('Tab')}</>, 'next'], [caps('Shift', 'Tab'), 'back'], [caps('Enter'), 'on an amount saves'], [caps(mod, 'Enter'), 'save'],
+    [<>{caps('Enter')} {caps('Tab')}</>, 'next'], [caps('Shift', 'Tab'), 'back'], [caps('Enter'), 'on an amount saves (in a split, on the last line)'], [caps(mod, 'Enter'), 'save'],
     [caps('Esc'), 'cancel'], [caps('+', '−'), 'day'],
   ];
   return (

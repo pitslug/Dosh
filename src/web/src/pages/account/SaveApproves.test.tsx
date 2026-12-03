@@ -89,6 +89,24 @@ describe('Save in the edit row', () => {
     expect([t.state, t.needsApproval]).toEqual(['cleared', false]);
   });
 
+  it('says Saved, not approved, when the server answers that this request did not approve the row', async () => {
+    // The row was approved elsewhere first: the answer no longer waits, but approvedNow is false (SPEC 4.4).
+    const real = budget().updateTransaction.bind(budget());
+    vi.spyOn(budget(), 'updateTransaction').mockImplementation(async (id, body) => {
+      await real(id, { ...body, approveIfReady: undefined } as typeof body);
+      return { ...(await real(id, { state: 'cleared' })), approvedNow: false };
+    });
+    open();
+    await clickTwice(/^Select Harvest Lane Grocer, −\$167\.30/);
+    const category = await screen.findByRole('combobox', { name: /^Category, Harvest Lane Grocer/ });
+    await waitFor(() => expect(listOf(category)).toContain('Living: Groceries'));
+    type(category, 'Living: Groceries');
+    save();
+    await waitFor(() => expect(writes).toHaveLength(1));
+    await waitFor(() => expect(document.getElementById('toast')?.textContent).toBe('Saved'));
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Undo' }).title).toMatch(/^Undo changed Harvest Lane Grocer/));
+  });
+
   it('with nothing changed on a waiting row still sends a request carrying only the flag', async () => {
     open();
     await clickTwice(/^Select Evergas, −\$171\.30/);

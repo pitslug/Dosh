@@ -677,7 +677,8 @@ describe('a loan’s repayment', () => {
   it('arms a loan warning only after a timer turn once it is drawn: a press before that confirms nothing, one after it saves', async () => {
     await followsLoan();
     const put = vi.spyOn(home(), 'setNeed');
-    await open(await category('homeloan'));
+    const closed = vi.fn();
+    await open(await category('homeloan'), closed);
     fireEvent.change(input('Amount'), { target: { value: '3000' } });
     // From here time moves only when the test moves it, so the arming timer is still pending after the warning is drawn.
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
@@ -690,9 +691,13 @@ describe('a loan’s repayment', () => {
       act(() => { vi.advanceTimersByTime(0); });
       fireEvent.click(screen.getByRole('button', { name: 'Save anyway' }), { detail: 1 });
       expect(put).toHaveBeenCalledTimes(1);
+      // The invented server answers on a timer, which is fake here: run it, so the save's answer, its toast and the close
+      // land inside the test rather than after it.
+      await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
     } finally {
       vi.useRealTimers();
     }
+    await waitFor(() => expect(closed).toHaveBeenCalled());
   });
 
   it('takes no held Enter or Space on the Save button itself, which would confirm a loan warning', async () => {

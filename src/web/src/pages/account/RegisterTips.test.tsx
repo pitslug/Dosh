@@ -52,7 +52,7 @@ describe('the keyboard tips', () => {
     ]);
     expect(row?.className).toBe('tipset off');
     expect(row?.getAttribute('aria-hidden')).toBe('true');
-    expect(words(row as Element)).toEqual(['Enter Tab next', 'ShiftTab back', 'Enter on an amount saves', 'CtrlEnter save', 'Esc cancel', '+− day']);
+    expect(words(row as Element)).toEqual(['Enter Tab next', 'ShiftTab back', 'Enter on an amount saves (in a split, on the last line)', 'CtrlEnter save', 'Esc cancel', '+− day']);
 
     fireEvent.click(screen.getByRole('button', { name: /Add transaction/ }));
     await screen.findByRole('button', { name: 'Save' });

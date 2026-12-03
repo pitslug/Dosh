@@ -68,6 +68,9 @@ public sealed record NeedPreview(IReadOnlyList<DateOnly> NextDates, NeedPreviewS
 /// </summary>
 public sealed class CategoryNeedService(AppDbContext db, TimeProvider clock)
 {
+    /// <summary>The refusal of an amount above <c>ImportPlanner.MaxCents</c>, for a need and for a scheduled item alike.</summary>
+    public const string AmountTooLarge = "The amount is larger than the app can hold.";
+
     /// <summary>How many dates the preview lists.</summary>
     public const int PreviewDates = 4;
 
@@ -178,7 +181,7 @@ public sealed class CategoryNeedService(AppDbContext db, TimeProvider clock)
         }
         bill.AmountCents = wanted.AmountCents;
         bill.Mode = wanted.Mode;
-        bill.IsActive = wanted.IsActive;
+        bill.SetActiveByOwner(wanted.IsActive);
         if (wanted.Repeat == NeedRepeat.Keep || IsEcho(bill, wanted, clock.Today())) return new Applied(bill, false, false, false);
 
         // Only a rebuild derives the day from the date, when it was left out. A day sent is the date's own, or a later day
@@ -243,7 +246,7 @@ public sealed class CategoryNeedService(AppDbContext db, TimeProvider clock)
         var amount = input.AmountCents ?? throw Invalid("Enter an amount.");
         if (amount < 0) throw Invalid("The amount cannot be negative.");
         // Bounded as allocations and moves are, so one absurd figure cannot make the engine's checked arithmetic throw on every read.
-        if (amount > Import.ImportPlanner.MaxCents) throw Invalid("The amount is larger than the app can hold.");
+        if (amount > Import.ImportPlanner.MaxCents) throw Invalid(AmountTooLarge);
         if (kind != NeedChoice.ByDate) return new Wanted(kind, amount, mode, input.Priority, null);
 
         var byDate = input.ByDate ?? throw Invalid("Choose the date it is next due and how often it repeats.");

@@ -129,6 +129,22 @@ public class SignInIconTests
     }
 
     [Fact]
+    public async Task A_body_with_no_length_that_never_ends_is_refused_without_reading_it_to_the_end()
+    {
+        // The memory bound: a server that read the whole body before judging it would never answer this one, so the
+        // answer itself shows the read stopped. The test's own wait only keeps a failure from hanging the run.
+        var (app, admin) = await StartAsync();
+        await using var _ = app;
+        using var wait = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+
+        var response = await admin.PutAsync(IconPath, new StreamContent(new EndlessStream(ImageKindsTests.Png)), wait.Token);
+
+        Assert.Equal(HttpStatusCode.RequestEntityTooLarge, response.StatusCode);
+        // The endpoint's own words, not a framework limit's: the endpoint itself stopped reading.
+        Assert.Contains(SignInIconEndpoints.TooLargeDetail, await response.Content.ReadAsStringAsync());
+    }
+
+    [Fact]
     public async Task The_icon_response_carries_nosniff_a_sandboxing_content_policy_and_an_inline_disposition()
     {
         var (app, admin) = await StartAsync();
@@ -295,5 +311,29 @@ public class SignInIconTests
     private sealed class UnknownLengthStream(byte[] bytes) : MemoryStream(bytes)
     {
         public override bool CanSeek => false;
+    }
+
+    /// <summary>A body with no length that never ends: the given start, then zero bytes for ever.</summary>
+    private sealed class EndlessStream(byte[] start) : Stream
+    {
+        private long _position;
+
+        public override bool CanRead => true;
+        public override bool CanSeek => false;
+        public override bool CanWrite => false;
+        public override long Length => throw new NotSupportedException();
+        public override long Position { get => _position; set => throw new NotSupportedException(); }
+
+        public override int Read(byte[] buffer, int offset, int count)
+        {
+            for (var i = 0; i < count; i++, _position++)
+                buffer[offset + i] = _position < start.Length ? start[_position] : (byte)0;
+            return count;
+        }
+
+        public override void Flush() { }
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+        public override void SetLength(long value) => throw new NotSupportedException();
+        public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
     }
 }

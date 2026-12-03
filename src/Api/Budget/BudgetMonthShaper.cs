@@ -16,11 +16,9 @@ public static class BudgetMonthShaper
     {
         var s = c.Snapshot;
         var month = c.Month;
-        // The Now figure at the week, fortnight or year scale is for the period holding today when today is in the
-        // month being viewed, otherwise the period holding the month's first day.
-        var reference = c.Reference;
-
-        var leafFigures = c.Leaves.ToDictionary(id => id, id => LeafFigures(c, id, scale, reference));
+        // The read is at the month or the week (BudgetQuery.ReadScale). The week's Now figure is for the week holding today
+        // when today is in the month being viewed, otherwise the week holding the month's first day (BudgetComputation.Reference).
+        var leafFigures = c.Leaves.ToDictionary(id => id, id => LeafFigures(c, id, scale));
         var parentOf = s.Categories.ToDictionary(cat => cat.Id, cat => cat.ParentId ?? cat.GroupId);
         var rolled = CategoryRollup.Rollup(c.Leaves.Select(c.Row), parentOf);
 
@@ -45,7 +43,7 @@ public static class BudgetMonthShaper
                 return new BudgetCategoryView(cat.Id, cat.Name, cat.Kind, cat.IsHidden, cat.Priority, null, null, Combined(cat.Id, leafIds), null, items);
             }
             var (need, bill) = NeedDetails(c, cat.Id);
-            return new BudgetCategoryView(cat.Id, cat.Name, cat.Kind, cat.IsHidden, cat.Priority, need, bill, leafFigures[cat.Id], Funding(c, cat.Id, leafFigures[cat.Id], scale), []);
+            return new BudgetCategoryView(cat.Id, cat.Name, cat.Kind, cat.IsHidden, cat.Priority, need, bill, leafFigures[cat.Id], Funding(c, cat.Id, cat.Kind, leafFigures[cat.Id], scale), []);
         }
 
         var groups = BudgetOrder.Groups(s).Select(g =>
@@ -169,7 +167,7 @@ public static class BudgetMonthShaper
             .ThenBy(e => e.Kind == ScheduledKind.Pay ? 0 : 1).ThenBy(e => e.ScheduledItemId).ToList();
     }
 
-    private static FiguresView LeafFigures(BudgetComputation c, Guid id, Scale scale, DateOnly reference)
+    private static FiguresView LeafFigures(BudgetComputation c, Guid id, Scale scale)
     {
         var row = c.Row(id);
         long needed = 0, monthNeeded = 0, plan = 0, underfunded = 0;
@@ -178,14 +176,13 @@ public static class BudgetMonthShaper
             // The month's own figure: the need as set up and figures from before the month (SPEC 2.2).
             var month = need.NeededForMonth(c.Month, c.Weekday, c.History(id));
             monthNeeded = month.Cents;
-            var period = ScaleMaths.PeriodFor(scale, reference);
             needed = (scale switch
             {
                 Scale.Month => month,
-                // What "Fund this week / fortnight" adds, so the column reads zero once it is pressed (SPEC 2.3).
-                Scale.Week or Scale.Fortnight => c.PeriodParts(id, scale).Aggregate(Money.Zero, (sum, p) => sum + p.Add),
-                // The year is what still falls due, from today.
-                _ => need.DueInPeriod(period, c.Weekday),
+                // What "Fund this week" adds, so the figure reads zero once it is pressed (SPEC 2.3). The read takes no
+                // other scale (BudgetQuery.ReadScale).
+                Scale.Week => c.PeriodParts(id, scale).Aggregate(Money.Zero, (sum, p) => sum + p.Add),
+                _ => throw new ArgumentOutOfRangeException(nameof(scale), scale, "The budget read is at the month or the week."),
             }).Cents;
             plan = need.PlanFigure(scale).Cents;
             // Against the need's allocation target, so money carried in beyond the need counts and a released buffer is
@@ -202,7 +199,7 @@ public static class BudgetMonthShaper
     }
 
     /// <summary>The allocation each quick funding option would set, from this month's figures and the months before it.</summary>
-    private static FundingView Funding(BudgetComputation c, Guid id, FiguresView f, Scale scale)
+    private static FundingView Funding(BudgetComputation c, Guid id, CategoryKind kind, FiguresView f, Scale scale)
     {
         var period = c.PeriodParts(id, scale).Select(p => new PeriodPartView(p.Month.ToString(), p.Add.Cents)).ToList();
         var plan = c.PeriodParts(id, scale, FundTarget.Plan).Select(p => new PeriodPartView(p.Month.ToString(), p.Add.Cents)).ToList();
@@ -215,9 +212,11 @@ public static class BudgetMonthShaper
             f.AllocatedCents + f.UnderfundedCents,
             c.Needs.ContainsKey(id) ? Math.Max(0, f.AllocatedCents - f.MonthNeededCents) : 0,
             earlier.Count == 0 ? null : earlier[0].Allocated.Cents,
-            earlier.Count == 0 ? null : Spent(earlier[0]).Cents,
+            // A payment category's money leaves it by paying the card or loan, which is not spending: no Spent last month.
+            earlier.Count == 0 || kind != CategoryKind.Normal ? null : Spent(earlier[0]).Cents,
             Average(row => row.Allocated),
-            Average(Spent),
+            // Nor an average of it (review of 3 December 2026).
+            kind != CategoryKind.Normal ? null : Average(Spent),
             earlier.Count,
             // Fund shortfall: the larger of what the need still asks and the overspend, so both are met. On a card
             // overspend Available is negative too (SPEC 2.4); covering it moves the whole card spend to the payment category.
@@ -229,7 +228,9 @@ public static class BudgetMonthShaper
             plan.Sum(p => p.AddCents),
             plan,
             // What fund underfunded may take from it for others (SPEC 2.2, "Spare").
-            c.Spare(id).Cents);
+            c.Spare(id).Cents,
+            // The month figure Fund to Plan funds to, which the Plan box shows (owner, 3 December 2026).
+            c.Needs.GetValueOrDefault(id) is { } need ? PeriodFunding.PlanMonthForFunding(need).Cents : 0);
     }
 
     private static (NeedView? Need, BillView? Bill) NeedDetails(BudgetComputation c, Guid categoryId)

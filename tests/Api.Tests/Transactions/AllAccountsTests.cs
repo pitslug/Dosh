@@ -77,6 +77,7 @@ public class AllAccountsTests(TestHost host) : IClassFixture<TestHost>
             var inRegister = JsonNode.Parse((await api.Transaction(accountId, row.Id())).GetRawText())!.AsObject();
             inRegister.Remove("runningBalanceCents");
             inRegister.Remove("undoStepId"); // a write's answer only; always null in a list
+            inRegister.Remove("approvedNow"); // likewise
             var here = JsonNode.Parse(row.GetRawText())!.AsObject();
             Assert.False(here.ContainsKey("runningBalanceCents"));
             Assert.Equal((await api.Account(accountId)).Str("name"), here["accountName"]!.GetValue<string>());
@@ -169,6 +170,56 @@ public class AllAccountsTests(TestHost host) : IClassFixture<TestHost>
         var narrowed = await List(api, $"?accountId={loan}&limit=1");
         Assert.Equal(3, narrowed.GetProperty("toApproveCount").GetInt32()); // waiting, bare, the loan fee; the tracking leg never counts
         Assert.Equal(uncategorised.Count, narrowed.GetProperty("toCategoriseCount").GetInt32());
+    }
+
+    [Fact]
+    public async Task An_uncategorised_transfer_between_cash_and_a_loan_counts_once_in_the_figures_to_categorise()
+    {
+        // Owner, 3 December 2026: both legs ask for the category, and the transfer is counted once, on its cash leg.
+        var api = await NewBudget();
+        var cash = await api.CreateAccount("Once Cash", openingCents: 100000);
+        var loan = await api.CreateAccount("Once Loan", group: "loan", openingCents: -500000, loan: Loan);
+        await ImportKit.AddAsync(host.Services,
+            ImportKit.Transfer(cash, "once-1", loan, "once-1-loan", -30000, state: Budgeting.Api.Transactions.TransactionState.Uncleared, otherNeedsApproval: false),
+            budgetId: api.BudgetId);
+        JsonElement Leg(JsonElement rows) => rows.EnumerateArray().Single(t => t.GetProperty("transferAccountId").ValueKind != JsonValueKind.Null);
+        var cashLeg = Leg(await api.Transactions(cash));
+        var loanLeg = Leg(await api.Transactions(loan));
+        Assert.True(cashLeg.GetProperty("needsCategory").GetBoolean());
+        Assert.True(loanLeg.GetProperty("needsCategory").GetBoolean());
+        Assert.True(loanLeg.GetProperty("needsAttention").GetBoolean());
+        Assert.False(loanLeg.GetProperty("countsToCategorise").GetBoolean());
+        Assert.True(cashLeg.GetProperty("countsToCategorise").GetBoolean());
+
+        Assert.Equal(1, (await api.Account(cash)).GetProperty("attentionCount").GetInt32());
+        Assert.Equal(0, (await api.Account(loan)).GetProperty("attentionCount").GetInt32());
+        var list = await List(api);
+        Assert.Equal(1, list.GetProperty("toCategoriseCount").GetInt32());
+        Assert.Equal(0, list.GetProperty("toApproveCount").GetInt32());
+        // The lists the banner opens hold what it counts.
+        Assert.Equal([cashLeg.Id()], Ids(await List(api, "?category=none")));
+        Assert.Equal([cashLeg.Id()], Ids(await List(api, "?attention=true")));
+    }
+
+    [Fact]
+    public async Task An_uncategorised_transfer_whose_cash_account_is_closed_counts_on_its_open_loan_leg()
+    {
+        var api = await NewBudget();
+        var jar = await api.CreateAccount("Once Jar", openingCents: 30000);
+        var loan = await api.CreateAccount("Once Loan Two", group: "loan", openingCents: -500000, loan: Loan);
+        await ImportKit.AddAsync(host.Services,
+            ImportKit.Transfer(jar, "once-2", loan, "once-2-loan", -30000, state: Budgeting.Api.Transactions.TransactionState.Uncleared, otherNeedsApproval: false),
+            budgetId: api.BudgetId);
+        await api.Ok(api.Post($"/api/accounts/{jar}/close", null));
+        var loanRow = (await api.Transactions(loan)).EnumerateArray().Single(t => t.GetProperty("transferAccountId").ValueKind != JsonValueKind.Null);
+        var loanLeg = loanRow.Id();
+        Assert.True(loanRow.GetProperty("needsCategory").GetBoolean());
+        Assert.True(loanRow.GetProperty("countsToCategorise").GetBoolean());
+        Assert.Equal(1, (await api.Account(loan)).GetProperty("attentionCount").GetInt32());
+
+        var list = await List(api);
+        Assert.Equal(1, list.GetProperty("toCategoriseCount").GetInt32());
+        Assert.Equal([loanLeg], Ids(await List(api, "?category=none")));
     }
 
     [Fact]
@@ -329,7 +380,10 @@ public class AllAccountsTests(TestHost host) : IClassFixture<TestHost>
     public async Task The_word_income_matches_income_rows_only()
     {
         var api = await NewBudget();
-        var cash = await api.CreateAccount("Income Cash");
+        // A starting balance is income to the budget, but it is not an income row (left as built, TODO.md "Starting
+        // balances do not match category=income"), so it is not matched.
+        var cash = await api.CreateAccount("Income Cash", openingCents: 50000);
+        Assert.Contains((await api.Transactions(cash)).EnumerateArray(), t => t.GetProperty("isStartingBalance").GetBoolean());
         var pay = (await api.CreateTransaction(new { accountId = cash, date = "2026-11-05", amountCents = 300000, payeeName = "Employer Co", isIncome = true })).Id();
         await Add(api, cash, "2026-11-06", -2000, await api.Spending(), "Corner Shop");
 
@@ -351,7 +405,9 @@ public class AllAccountsTests(TestHost host) : IClassFixture<TestHost>
         var loanLeg = (await api.Transactions(loan)).EnumerateArray().Single(t => t.GetProperty("transferAccountId").ValueKind != JsonValueKind.Null).Id();
 
         // Both legs open: the cash leg alone carries the category.
-        Assert.Equal([cashLeg], Ids(await List(api, $"?category={food}")));
+        var bothOpen = await List(api, $"?category={food}");
+        Assert.Equal([cashLeg], Ids(bothOpen));
+        Assert.Equal((30000L, 0L), (bothOpen.Cents("outCents"), bothOpen.Cents("inCents")));
 
         await api.Ok(api.Post($"/api/accounts/{cash}/close", null));
 
@@ -359,6 +415,9 @@ public class AllAccountsTests(TestHost host) : IClassFixture<TestHost>
         var list = await List(api, $"?category={food}");
         Assert.Equal([loanLeg], Ids(list));
         Assert.Equal(1, list.GetProperty("totalCount").GetInt32());
+        // Today's behaviour, pinned (TODO.md, "A transfer found through its open leg counts with that leg's sign"): the
+        // totals add the loan leg's own amount, so the 300.00 repayment reads as 300.00 in under its category.
+        Assert.Equal((0L, 30000L), (list.Cents("outCents"), list.Cents("inCents")));
     }
 
     [Fact]
@@ -529,5 +588,44 @@ public class RegisterReadsNoGroupsTests
         await api.Ok(api.Patch($"/api/transactions/{id}", new { memo = "changed" }));
 
         Assert.Equal(0, reads.Count);
+    }
+}
+
+/// <summary>
+/// An account's register reads each category's id and name only, untracked: never whole category rows (TODO.md,
+/// "RegisterRows.LoadAsync tracks every category").
+/// </summary>
+public class RegisterReadsCategoryNamesOnlyTests
+{
+    private sealed class WholeCategoryReads : DbCommandInterceptor
+    {
+        public int Count { get; set; }
+
+        public override ValueTask<InterceptionResult<DbDataReader>> ReaderExecutingAsync(DbCommand command, CommandEventData eventData,
+            InterceptionResult<DbDataReader> result, CancellationToken cancellationToken = default)
+        {
+            // A whole row lists every column; IsMonthlyBuffer is one no register figure reads.
+            if (command.CommandText.Contains("FROM \"Categories\"", StringComparison.Ordinal)
+                && command.CommandText.Contains("\"IsMonthlyBuffer\"", StringComparison.Ordinal)) Count++;
+            return ValueTask.FromResult(result);
+        }
+    }
+
+    [Fact]
+    public async Task Reading_a_register_reads_no_whole_category_rows()
+    {
+        var reads = new WholeCategoryReads();
+        using var host = new TestHost();
+        host.Interceptors.Add(reads);
+        var api = new TestApi(host.CreateClient());
+        var cash = await api.CreateAccount("Names Cash");
+        var spending = await api.Spending();
+        await api.CreateTransaction(new { accountId = cash, date = "2026-11-05", amountCents = -100, categoryId = spending });
+
+        reads.Count = 0;
+        var rows = await api.Transactions(cash);
+
+        Assert.Equal(0, reads.Count);
+        Assert.Contains(rows.EnumerateArray(), r => r.GetProperty("categoryName").GetString()?.StartsWith("General spending", StringComparison.Ordinal) == true);
     }
 }

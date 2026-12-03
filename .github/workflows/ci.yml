@@ -35,7 +35,8 @@ jobs:
   postgres:
     name: API on Postgres
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    # The Postgres run took 16.5 minutes on 3 December 2026 (it was 9 to 12 a day earlier) as the suite grew.
+    timeout-minutes: 30
     env:
       TEST_POSTGRES: Host=localhost;Port=5432;Username=budget;Password=ci-only-password;Database=budget
     steps:

@@ -4,8 +4,11 @@ import type { RegisterLayout } from './columns';
 import { L } from '../labels';
 import { isPaymentPair } from './entry';
 
-/** On the to-do banner: the server says it waits for approval or a category. */
-export const isTodo = (t: TransactionBase): boolean => t.needsAttention;
+/**
+ * On the to-do list: the server counts it as waiting for approval or a category (`countsForAttention`), so a transfer
+ * between cash and a loan with no category is listed once, on its cash leg (owner, 3 December 2026).
+ */
+export const isTodo = (t: TransactionBase): boolean => t.countsForAttention;
 
 export type TickCheck = 'ok' | 'reconciled' | 'needsCategory';
 
@@ -63,19 +66,17 @@ export function categoryText(t: TransactionBase, nameOf: CategoryNameOf = () => 
 type GroupOf = (id: string) => Account['group'] | undefined;
 
 /**
- * The payee column's text for a row. Transfers name the other account when they have no payee: money going into a card
- * or loan from cash is "Payment to Home loan" on the cash side and "Payment from Everyday" on the card's or loan's;
- * money coming out of one (a redraw, a refund) and every other pair is "Transfer to" or "Transfer from". The direction is
- * the stored amount's sign; without the accounts' groups nothing is called a payment.
+ * The payee column's text for a row. Transfers name the other account when they have no payee: any transfer between
+ * cash and a card or loan, either way, is a payment (owner, 3 December 2026), "Payment to Home loan" or "Payment from
+ * Everyday"; every other pair is "Transfer to" or "Transfer from". The direction is the stored amount's sign; without
+ * the accounts' groups nothing is called a payment.
  */
 export function payeeText(t: TransactionBase, accountName: (id: string) => string | undefined, groupOf: GroupOf = () => undefined): string {
   if (t.payeeName) return t.payeeName;
   if (t.transferAccountId) {
     const other = accountName(t.transferAccountId) ?? 'another account';
-    const here = groupOf(t.accountId);
-    const intoCardOrLoan = isPaymentPair(here, groupOf(t.transferAccountId)) && (here === 'cash' ? t.amountCents < 0 : t.amountCents > 0);
-    if (intoCardOrLoan) return here === 'cash' ? `Payment to ${other}` : `Payment from ${other}`;
-    return t.amountCents < 0 ? `Transfer to ${other}` : `Transfer from ${other}`;
+    const word = isPaymentPair(groupOf(t.accountId), groupOf(t.transferAccountId)) ? 'Payment' : 'Transfer';
+    return `${word} ${t.amountCents < 0 ? 'to' : 'from'} ${other}`;
   }
   if (t.isStartingBalance) return L.startingBalance;
   return '';

@@ -76,6 +76,34 @@ describe('the fixture need read and write', () => {
       .rejects.toMatchObject({ status: 400, code: 'need_invalid', message: 'Enter an amount.' });
   });
 
+  // As the server: a body that will not bind (a word the write does not take, a date that is not a date, a number that is
+  // not a whole number) is the general refusal (RequestLog.UnreadableDetail), with no code, before any rule of the need.
+  it.each([
+    ['a kind the write does not take', { kind: 'bill', amountCents: 100 }],
+    ['a repeat the write does not take', { kind: 'byDate', amountCents: 100, byDate: { repeat: 'weeks', nextDue: '2027-01-07' } }],
+    ['a date that is not a date', { kind: 'byDate', amountCents: 100, byDate: { repeat: 'months', nextDue: '2027-02-30', everyMonths: 1 } }],
+    ['a date in another shape', { kind: 'byDate', amountCents: 100, byDate: { repeat: 'months', nextDue: '7 January 2027', everyMonths: 1 } }],
+    ['months that are not a whole number', { kind: 'byDate', amountCents: 100, byDate: { repeat: 'months', nextDue: '2027-01-07', everyMonths: 1.5 } }],
+    ['a day that is not a whole number', { kind: 'byDate', amountCents: 100, byDate: { repeat: 'months', nextDue: '2027-01-07', everyMonths: 1, dayOfMonth: 7.5 } }],
+    ['an amount that is not a whole number', { kind: 'monthly', amountCents: 100.5 }],
+    ['a mode the write does not take', { kind: 'monthly', amountCents: 100, mode: 'often' }],
+  ])('refuses %s with the general bind refusal, not need_invalid', async (_, body) => {
+    const h = fresh().forBudget(FIXTURE_BUDGET_ID);
+    const unreadable = 'The request could not be read: something is missing, has the wrong type, or is not one of the choices its field takes.';
+    for (const send of [() => h.setNeed('rego', body as unknown as NeedWrite), () => h.previewNeed('rego', body as unknown as NeedWrite)]) {
+      const refusal = await send().then(() => null, (e: unknown) => e);
+      expect(refusal).toMatchObject({ status: 400, message: unreadable });
+      expect((refusal as { code?: unknown }).code ?? null).toBeNull();
+    }
+    expect((await h.getNeed('rego')).kind).toBe('byDate');
+  });
+
+  it('takes a choice word in any letter case, as the server binds it (EnumWordsConverter ignores case)', async () => {
+    const h = fresh().forBudget(FIXTURE_BUDGET_ID);
+    await h.setNeed('rego', { kind: 'Monthly', amountCents: 100, mode: 'TOPUP' } as unknown as NeedWrite);
+    expect((await h.getNeed('rego')).kind).toBe('monthly');
+  });
+
   it('reads a moved date with its base date, and the loan’s terms and which of them still hold', async () => {
     const api = fresh(), h = api.forBudget(FIXTURE_BUDGET_ID);
     const internet = await h.getNeed('internet');

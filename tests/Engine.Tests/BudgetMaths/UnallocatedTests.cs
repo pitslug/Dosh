@@ -1,3 +1,4 @@
+using Budgeting.Engine.BudgetMaths;
 using static Budgeting.Engine.Tests.BudgetMaths.Scenario;
 
 namespace Budgeting.Engine.Tests.BudgetMaths;
@@ -178,5 +179,58 @@ public class UnallocatedTests
         Assert.Contains(MortgagePayment, ids);
         Assert.Contains(Power, ids);
         Assert.DoesNotContain(Utilities, ids); // a parent is a rollup, not a calculated row
+    }
+
+    [Fact]
+    public void A_later_month_holding_only_loan_interest_does_not_move_an_earlier_months_unallocated()
+    {
+        // 1,000.00 held from November; 50.00 spent uncategorised in December (cash overspending); in January only loan
+        // interest, which has no budget effect (owner, 3 December 2026). January is not a data month, so December's
+        // overspending reaches Unallocated only from January itself, never November's FutureDraw.
+        var result = new Scenario()
+            .StartingBalance(Cash, Nov1, 1000)
+            .Spend(Cash, Dec10, 50, null)
+            .Spend(Mortgage, Jan10, 20, null)
+            .Run(Nov, Jan);
+
+        Assert.Equal(Money.Zero, result.Month(Nov).FutureDraw);
+        Assert.Equal(D(1000), result.Month(Nov).Unallocated);
+        Assert.Equal(D(1000), result.Month(Dec).Unallocated);
+        Assert.Equal(D(950), result.Month(Jan).Unallocated);
+    }
+
+    [Fact]
+    public void A_later_month_holding_only_a_transfer_between_cash_accounts_does_not_move_an_earlier_months_unallocated()
+    {
+        var result = new Scenario()
+            .StartingBalance(Cash, Nov1, 1000)
+            .Spend(Cash, Dec10, 50, null)
+            .Transfer(Cash, Savings, Jan10, 100)
+            .Run(Nov, Jan);
+
+        Assert.Equal(D(1000), result.Month(Nov).Unallocated);
+    }
+
+    [Fact]
+    public void Only_entries_with_a_budget_effect_and_allocations_make_the_first_and_last_data_months()
+    {
+        var inputs = new Scenario()
+            .Spend(Mortgage, Nov15, 20, null)          // loan interest: no effect
+            .StartingBalance(CardA, Nov1, -300)         // a card's starting debt: no effect
+            .Spend(Cash, Dec10, 50, Groceries)
+            .Transfer(Cash, Savings, Feb1, 100)         // cash to cash: no effect
+            .Spend(House, Feb1, 5, null)                // a tracking row: no effect
+            .Inputs();
+
+        var range = BudgetCalculator.DataMonths(inputs);
+        Assert.Equal(Dec, range.First);
+        Assert.Equal(Dec, range.Last);
+
+        var withAllocation = new Scenario().Spend(Mortgage, Nov15, 20, null).Allocate(Jan, Groceries, 10).Inputs();
+        Assert.Equal(Jan, BudgetCalculator.DataMonths(withAllocation).First);
+
+        var empty = new Scenario().Spend(Mortgage, Nov15, 20, null).Inputs();
+        Assert.Null(BudgetCalculator.DataMonths(empty).First);
+        Assert.Null(BudgetCalculator.DataMonths(empty).Last);
     }
 }

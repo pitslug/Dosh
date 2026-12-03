@@ -82,6 +82,8 @@ internal sealed class BudgetModel
 
     private void CheckEntry(LedgerEntry entry)
     {
+        if (entry.Date == default)
+            throw new ArgumentException($"An entry on account {entry.AccountId} has no date.", nameof(entry));
         Account(entry.AccountId);
         if (entry.TransferAccountId is Guid other)
         {

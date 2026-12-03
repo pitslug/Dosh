@@ -82,11 +82,15 @@ public static partial class RequestLog
             }
             catch (BadHttpRequestException bad) when (!http.Response.HasStarted)
             {
-                // A body or request the server could not read: the client's fault, answered with its own status.
+                // A body or request the server could not read: the client's fault, answered with its own status. A bind
+                // failure arrives here only in Development (elsewhere the framework answers a bare 400, worded above); a body
+                // the server could not read (too large, or the client gone mid-body) arrives here in any environment, except on the YNAB
+                // import, whose own handler catches it first and answers 500.
                 http.Response.Clear();
                 http.Response.StatusCode = bad.StatusCode;
-                // Never the exception's message, which can quote what was sent. A 400 is a request that will not bind; another
-                // status (413, too large) gets plainer words.
+                // Never the exception's message, which can quote what was sent. Any 400 gets the bind words, though not every
+                // one is a bind failure (a client that drops mid-body gets them too, harmlessly); another status (413, too
+                // large) gets plainer words.
                 await WriteProblemAsync(http, bad.StatusCode, "Bad request",
                     bad.StatusCode == StatusCodes.Status400BadRequest ? UnreadableDetail : "The request could not be read.");
             }

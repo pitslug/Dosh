@@ -76,12 +76,10 @@ public sealed class BudgetService(AppDbContext db, BudgetSnapshotLoader loader, 
     /// add saves and records nothing. Never refused for want of money; an allocation it would raise beyond
     /// <see cref="MaxMoveCents"/> is refused before anything is saved.
     /// </summary>
-    public async Task<(long Total, List<PeriodPartView> Parts, Scale Scale)> FundPeriodAsync(YearMonth month, FundPeriodInput input)
+    public async Task<(long Total, List<PeriodPartView> Parts)> FundPeriodAsync(YearMonth month, FundPeriodInput input)
     {
         var categoryId = input.CategoryId ?? throw ApiProblem.BadInput("categoryId is required.");
-        var scale = string.IsNullOrEmpty(input.Scale)
-            ? throw ApiProblem.BadInput("scale is required: week, fortnight, month or year.")
-            : BudgetQuery.Scale(input.Scale);
+        var scale = BudgetQuery.PeriodScale(input.Scale);
 
         var parts = await SerialisableAsync(async () =>
         {
@@ -93,7 +91,7 @@ public sealed class BudgetService(AppDbContext db, BudgetSnapshotLoader loader, 
             {
                 var row = await db.Set<Allocation>().FirstOrDefaultAsync(a => a.Month == part.Month.Key && a.CategoryId == categoryId);
                 var amount = checked((row?.AmountCents ?? 0) + part.Add.Cents);
-                if (amount > MaxMoveCents) throw ApiProblem.BadInput("This would take an allocation beyond the largest amount the app can hold.");
+                if (amount > MaxMoveCents) throw ApiProblem.BadInput(BeyondLargestAllocation);
                 Put(row, part.Month, categoryId, amount);
             }
             log.WriteForSave(AllocationChangeKind.FundedPeriod);
@@ -102,7 +100,7 @@ public sealed class BudgetService(AppDbContext db, BudgetSnapshotLoader loader, 
             return added;
         });
         await journal.PruneAsync();
-        return (parts.Sum(p => p.Add.Cents), parts.Select(p => new PeriodPartView(p.Month.ToString(), p.Add.Cents)).ToList(), scale);
+        return (parts.Sum(p => p.Add.Cents), parts.Select(p => new PeriodPartView(p.Month.ToString(), p.Add.Cents)).ToList());
     }
 
     /// <summary>
@@ -112,6 +110,9 @@ public sealed class BudgetService(AppDbContext db, BudgetSnapshotLoader loader, 
     public const long MaxMoveCents = Import.ImportPlanner.MaxCents;
 
     private const string BeyondLargest = "That amount is beyond the largest amount the app can hold.";
+
+    /// <summary>The refusal of a write that would take an allocation beyond <see cref="MaxMoveCents"/> either way.</summary>
+    private const string BeyondLargestAllocation = "This would take an allocation beyond the largest amount the app can hold.";
 
     /// <summary>A category in this budget that may be allocated to: it exists and holds no line items.</summary>
     private async Task<Category> LeafForAllocationAsync(Guid categoryId)
@@ -123,7 +124,7 @@ public sealed class BudgetService(AppDbContext db, BudgetSnapshotLoader loader, 
     }
 
     /// <summary>Fund underfunded, read and saved in one serialisable database transaction, with its undo step; prunes after.</summary>
-    public async Task<(long Total, List<FundedCategory> Funded, List<FundedCategory> LeftShort)> FundUnderfundedAsync(YearMonth month, FundUnderfundedInput? input)
+    public async Task<(long Total, List<FundedCategory> Funded, List<FundedCategory> LeftShort, long? SourceUnderfunded)> FundUnderfundedAsync(YearMonth month, FundUnderfundedInput? input)
     {
         if (input is { FromCategoryId: not null, BelowZero: true })
             throw ApiProblem.BadInput("Choose a category to fund from or below zero, not both.");
@@ -195,7 +196,8 @@ public sealed class BudgetService(AppDbContext db, BudgetSnapshotLoader loader, 
     /// that category's spare money (SPEC 2.2, "Spare"), checked as a move's side before anything is read; it is never a
     /// target, and its allocation goes down by the total in the same save, so Unallocated does not move.
     /// </summary>
-    private async Task<(long Total, List<FundedCategory> Funded, List<FundedCategory> LeftShort)> FundUnderfundedInTransactionAsync(YearMonth month, FundUnderfundedInput? input)
+    /// <returns>Also, with a source, the source's own Underfunded as read here (zero when not short); null without one.</returns>
+    private async Task<(long Total, List<FundedCategory> Funded, List<FundedCategory> LeftShort, long? SourceUnderfunded)> FundUnderfundedInTransactionAsync(YearMonth month, FundUnderfundedInput? input)
     {
         var source = input?.FromCategoryId;
         if (source is Guid checkedSource) await LeafForAllocationAsync(checkedSource);
@@ -222,9 +224,9 @@ public sealed class BudgetService(AppDbContext db, BudgetSnapshotLoader loader, 
             {
                 var row = rows.GetValueOrDefault(id);
                 var amount = checked((row?.AmountCents ?? 0) + change);
-                // The source's lowered allocation is bounded as a move's is (SPEC 4.6).
-                if (id == source && amount < -MaxMoveCents)
-                    throw ApiProblem.BadInput("This would take an allocation beyond the largest amount the app can hold.");
+                // Every allocation it writes is bounded as a move's is (SPEC 4.6): a target raised by below zero, and the
+                // source's lowered one.
+                if (amount > MaxMoveCents || amount < -MaxMoveCents) throw ApiProblem.BadInput(BeyondLargestAllocation);
                 Put(row, month, id, amount);
             }
             if (source is Guid named) log.WriteForFundFrom(named);
@@ -232,7 +234,8 @@ public sealed class BudgetService(AppDbContext db, BudgetSnapshotLoader loader, 
             await journal.RecordAsync(UndoKind.Allocation);
             await db.SaveChangesAsync();
         }
-        return (plan.TotalCents, funded, plan.LeftShort.ToList());
+        long? sourceShort = source is Guid s ? Math.Max(0, underfunded.GetValueOrDefault(s)) : null;
+        return (plan.TotalCents, funded, plan.LeftShort.ToList(), sourceShort);
     }
 
     /// <summary>Sets one allocation; zero removes the row, so an empty month never counts as a month with data.</summary>

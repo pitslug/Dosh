@@ -163,10 +163,16 @@ public class FortnightlyNeedTests
         Assert.Equal("The amount is larger than the app can hold.", detail);
         await app.WithDbAsync(async db => Assert.Empty(await db.Set<NeedRow>().IgnoreQueryFilters().Where(n => n.CategoryId == rent).ToListAsync()));
 
-        // The largest amount is kept and every scale still reads: the engine's checked sums do not overflow.
+        // The largest amount is kept and every scale still reads: the engine's checked sums do not overflow. The budget read
+        // is at the month or the week (owner, 3 December 2026); the Runway and fund a period still take the others.
         await app.SetNeed(rent, kind, ImportPlanner.MaxCents);
-        foreach (var query in new[] { "?scale=week", "?scale=fortnight", "?scale=month", "?scale=year", "?scale=year&mode=plan" })
+        foreach (var query in new[] { "?scale=week", "?scale=month", "?scale=week&mode=plan", "?scale=month&mode=plan" })
             Assert.True((await app.Month("2027-01", query)).Figures(rent).Cents("planCents") > 0);
-        await app.Api.Get("/api/budget/2026-11/runway?scale=year");
+        foreach (var scale in new[] { "week", "fortnight", "month", "year" })
+            await app.Api.Get($"/api/budget/2026-11/runway?scale={scale}");
+        // Fund a period works the figure out too; adding it may be refused as beyond the largest allocation, never a 500.
+        foreach (var scale in new[] { "week", "fortnight", "month" })
+            Assert.Contains((await app.Api.Post("/api/budget/2027-01/fund-period", new { categoryId = rent, scale })).StatusCode,
+                new[] { HttpStatusCode.OK, HttpStatusCode.BadRequest });
     }
 }

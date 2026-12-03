@@ -43,18 +43,21 @@ public class NeedsByDateTests
     }
 
     [Fact]
-    public async Task Netflix_shows_7_a_week_and_14_a_fortnight_until_it_is_allocated_and_0_after()
+    public async Task Netflix_shows_7_a_week_and_funding_its_fortnight_adds_14_until_it_is_allocated_and_0_after()
     {
+        // The read is at the month or the week (owner, 3 December 2026); the fortnight is what fund a period adds.
         using var app = new FixedDateApp("2026-12-02");
         await app.Api.CreateAccount("Everyday", openingCents: 100000, asAt: "2026-11-01");
         var netflix = await app.Category("Streaming");
         await Need(app, netflix, 2800, "2026-11-15", Monthly(15));
+        var fortnight = await app.Category("Streaming fortnight");
+        await Need(app, fortnight, 2800, "2026-11-15", Monthly(15));
 
         Assert.Equal(700, (await app.Month("2026-12", "?scale=week")).Figures(netflix).Cents("neededCents"));
-        Assert.Equal(1400, (await app.Month("2026-12", "?scale=fortnight")).Figures(netflix).Cents("neededCents"));
+        Assert.Equal(1400, (await app.Api.Ok(app.Api.Post("/api/budget/2026-12/fund-period", new { categoryId = fortnight, scale = "fortnight" }))).Cents("allocatedCents"));
         await app.Allocate("2026-12", netflix, 2800);
         Assert.Equal(0, (await app.Month("2026-12", "?scale=week")).Figures(netflix).Cents("neededCents"));
-        Assert.Equal(0, (await app.Month("2026-12", "?scale=fortnight")).Figures(netflix).Cents("neededCents"));
+        Assert.Equal(0, (await app.Api.Ok(app.Api.Post("/api/budget/2026-12/fund-period", new { categoryId = netflix, scale = "fortnight" }))).Cents("allocatedCents"));
         Assert.Equal(2800, (await app.Month("2026-12", "?scale=week")).Figures(netflix).Cents("monthNeededCents"));
     }
 
@@ -335,7 +338,7 @@ public class NeedsByDateTests
         await app.Api.Ok(app.Api.Patch($"/api/transactions/{id}", new { categoryId = fed }));
 
         Assert.Equal(itemsBefore, (await app.Api.Get("/api/scheduled-items")).GetRawText());
-        foreach (var query in new[] { "", "?scale=week", "?scale=year" })
+        foreach (var query in new[] { "", "?scale=week", "?scale=week&mode=plan" })
         {
             var month = await app.Month("2026-12", query);
             Assert.Equal(month.Figures(byHand).GetRawText(), month.Figures(fed).GetRawText());
