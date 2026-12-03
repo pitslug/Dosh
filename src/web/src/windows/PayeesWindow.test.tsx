@@ -661,6 +661,21 @@ describe('Payees', () => {
     expect(document.activeElement?.id).toBe('py-filter');
   });
 
+  it('after Delete unused, the list on screen drops the deleted payees at once, before any refresh lands', async () => {
+    await addUnused('Jolly Jabiru Joinery');
+    const before = (await home().listAllPayees()).filter((p) => p.unused).length;
+    open();
+    await loaded();
+    expect(unusedButton().textContent).toBe(`Delete unused (${before})`);
+    // Every read from here is held unanswered, so only the answer to the delete can change the list.
+    vi.spyOn(home(), 'listAllPayees').mockImplementation(() => new Promise(() => undefined));
+    fireEvent.click(unusedButton());
+    fireEvent.click(question().getByRole('button', { name: 'Delete' }));
+    await waitFor(() => expect(unusedButton().textContent).toBe('Delete unused (0)'));
+    expect(unusedButton().disabled).toBe(true);
+    expect(table().queryByRole('button', { name: 'Jolly Jabiru Joinery' })).toBeNull();
+  });
+
   it('Delete unused asks in the singular for one payee, and Cancel sends nothing', async () => {
     const sent = vi.spyOn(home(), 'deleteUnusedPayees');
     open();

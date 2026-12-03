@@ -241,3 +241,15 @@ Open items found during the build that were not fixed in the slice that found th
 - **No test funds a period across a month end with a need by a date in a no-cycle month.** By hand it is right (28.00 by the 15th from 15 January, today 28 December, 100.00 carried in, -130.00 allocated: the fortnight adds 30.00 to December, then 11.20 to January), but a change that read January's history before December's add would pass every `BillNeed` test.
 - **The Plan box can show its tick with nothing ever allocated** (`FundingPair.tsx`, `met = adds <= 0`): a category holding more than the month figure plus Plan now has a Plan add of 0. The Now box already did this with a surplus. Against the rule that a tick is shown only when the figures prove the act happened; owner may notice.
 - **A need of 0.00 with money carried in** now has a surplus, so Fund to Plan puts back only what was taken out beyond the carry (as Fund to Needed does). No test and no SPEC line.
+
+## Payees: Delete unused (review of 3 December 2026, advisories)
+
+- **The question's count is the list's, not what the server deletes**: a row deleted on another device meanwhile makes it delete one more. The toast says the true number. Deeper fix: send `expectedCount` and refuse on a difference, as the bulk filter does.
+- **Delete unused makes an earlier transaction delete impossible to undo** (`UndoService.RequireValidTargetAsync` refuses a restore whose payee is gone). The single delete had this; the button makes it routine. Worth a line in the question or SPEC 4.12. It is also the reason unused payees are not removed automatically (owner asked, 3 December 2026); the other is that a payee's other names and suggested category go with it.
+- **A payee set up with other names or a suggested category and no rows is swept too.** Owner's call whether the question should say so or leave those out.
+- **The payee panel decides 'used' from `transactionCount > 0`**, which leaves split lines out; not reachable through the app (a line's payee always equals its parent's). Reading `unused` needs new words in three places.
+- **Two assertions are weaker than they look** in the new API tests: 'names gone' passes through the cascade alone, and the entry race's 'not deleted' passes if the delete runs first.
+
+## Bulk category change on past rows (owner, 3 December 2026: not critical)
+
+- Moving past months' transactions to another category leaves their allocations behind, so the new category is overspent in each past month (taken from Unallocated) and the old one holds the money. An offer to move the allocations with them (per past month, the spending moved) would leave every month's Available and Unallocated as they were. Open: what counts as 'bulk' (any change to a row dated before this month would do it, one row included).

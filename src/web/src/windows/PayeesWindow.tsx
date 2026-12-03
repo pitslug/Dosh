@@ -130,6 +130,7 @@ const payeeWords = (n: number) => (n === 1 ? '1 payee' : `${n} payees`);
 function DeleteUnused({ budget, payees, onDeleted }: { budget: Budget; payees: PayeeDetail[]; onDeleted: () => void }) {
   const toast = useToast();
   const refresh = useInvalidatePayees();
+  const qc = useQueryClient();
   const [asking, setAsking] = useState(false);
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState('');
@@ -161,10 +162,13 @@ function DeleteUnused({ budget, payees, onDeleted }: { budget: Budget; payees: P
     setProblem('');
     try {
       const r = await api.forBudget(budget.id).deleteUnusedPayees();
+      // The list on screen loses them at once, as a single delete's does, so the count never invites a second press
+      // while the refresh is on its way.
+      qc.setQueryData<PayeeDetail[]>(keys.payeeList(budget.id), (old) => old?.filter((x) => !x.unused));
       setAsking(false);
       onDeleted();
       toast(`Deleted ${payeeWords(r.deletedCount)}`);
-      // The question and its buttons are gone, and the button that asked is now disabled.
+      // The question and its buttons are gone, and the button that asked is disabled: nothing is left to delete.
       document.getElementById('py-filter')?.focus();
       void refresh(budget.id);
     } catch (err) {
