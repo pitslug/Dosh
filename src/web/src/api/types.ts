@@ -573,6 +573,11 @@ export interface Funding {
   /** The same for Fund to Plan (`to: plan`). */
   planAddCents: Cents;
   planParts: PeriodPart[];
+  /**
+   * What fund underfunded may take from this category for others (SPEC 2.2, "Spare"; `fromCategoryId`, 4.6): 0 when it is
+   * not a source (a payment category, a hidden one).
+   */
+  spareCents: Cents;
 }
 
 /** What funding a period adds to one month. */
@@ -672,9 +677,10 @@ export interface FundPeriodRequest { categoryId: Id; scale: Scale; to: 'needed' 
 export interface FundPeriodResult { allocatedCents: Cents; parts: PeriodPart[]; month: BudgetMonth; undoStepId: Id | null }
 
 /** What made a change to a month's allocation (SPEC 4.6, "Changes this month"). */
-export type AllocationChangeKind = 'set' | 'movedOut' | 'movedIn' | 'fundedUnderfunded' | 'fundedPeriod' | 'undone' | 'redone';
+export type AllocationChangeKind = 'set' | 'movedOut' | 'movedIn' | 'fundedUnderfunded' | 'fundedPeriod' | 'undone' | 'redone' | 'fundedOthers';
 /**
- * One line of a category's moves list, newest first. Every line carries the server's figures before and after and the
+ * One line of a category's moves list, newest first. A `fundedUnderfunded` change names the category the money came from
+ * (null: Unallocated); `fundedOthers` is that category's own change, naming none. Every line carries the server's figures before and after and the
  * difference. A `change` is a recorded change; a `gap` is a change the list cannot explain (an import, or something before
  * the list began, between two rows or after the newest); `opening` is what the category held before the list began.
  * On a change, a null `otherCategoryId` is Unallocated, and an id with a null `otherCategoryName` a category since deleted.

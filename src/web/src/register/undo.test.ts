@@ -139,6 +139,7 @@ describe('the words for a step', () => {
     expect(UNDO_TEXT.setTo('Groceries', '$450.00', 'December')).toBe('Groceries set to $450.00 in December');
     expect(UNDO_TEXT.funded(4, 'December')).toBe('funded 4 categories in December');
     expect(UNDO_TEXT.funded(1, 'December')).toBe('funded 1 category in December');
+    expect(UNDO_TEXT.funded(2, 'December', 'Holiday')).toBe('funded 2 categories from Holiday in December');
     expect(UNDO_TEXT.bulkCategory(3)).toBe('gave 3 a category');
     expect(UNDO_TEXT.markedIncome('Pay, Alex, $7,900.00')).toBe('marked Pay, Alex, $7,900.00 as income');
   });

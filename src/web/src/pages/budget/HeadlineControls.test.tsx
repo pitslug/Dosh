@@ -68,6 +68,10 @@ describe('the headline controls', () => {
     expect(facts.queryByText('Nothing unallocated to fund it from')).toBeNull();
     fireEvent.click(fund);
     const box = await screen.findByRole('dialog', { name: /^Fund / });
-    expect(within(box).getAllByRole('option').map((o) => o.textContent)).toEqual(['All of it: takes Unallocated below zero']);
+    // No From Unallocated; the categories with spare money (Groceries now among them), then All of it last.
+    const options = within(box).getAllByRole('option').map((o) => o.textContent ?? '');
+    expect(options.some((o) => o.startsWith('From Unallocated'))).toBe(false);
+    expect(options[0]?.startsWith('From Living: Groceries: ')).toBe(true);
+    expect(options[options.length - 1]).toBe('All of it: takes Unallocated below zero');
   });
 });

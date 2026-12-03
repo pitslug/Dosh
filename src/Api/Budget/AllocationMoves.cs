@@ -12,8 +12,8 @@ public enum MoveLineKind { Change, Gap, Opening }
 
 /// <summary>
 /// One line of the moves list, newest first. Every line has the figure before, the figure after and the difference, all the
-/// server's. A <see cref="MoveLineKind.Change"/> also has its id, when, kind, the other category of a move (null id:
-/// Unallocated; an id with a null name: a category since deleted).
+/// server's. A <see cref="MoveLineKind.Change"/> also has its id, when, kind, the other category of a move or of fund
+/// underfunded from a category (null id: Unallocated; an id with a null name: a category since deleted).
 /// </summary>
 public sealed record MoveLineView(MoveLineKind Line, Guid? Id, DateTimeOffset? At, AllocationChangeKind? Kind,
     long BeforeCents, long AfterCents, long DeltaCents, Guid? OtherCategoryId, string? OtherCategoryName);

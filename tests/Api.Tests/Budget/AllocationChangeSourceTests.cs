@@ -25,7 +25,7 @@ public partial class AllocationChangeSourceTests
             .ToList();
     }
 
-    [GeneratedRegex(@"\.WriteFor(?:Save|Move|Step)\(")]
+    [GeneratedRegex(@"\.WriteFor(?:Save|Move|FundFrom|Step)\(")]
     private static partial Regex WriteCall();
 
     [Fact]
@@ -34,8 +34,9 @@ public partial class AllocationChangeSourceTests
         var files = Code("src/Api").Where(f => !f.Relative.StartsWith("Data/Migrations/", StringComparison.Ordinal)).ToList();
         var calls = files.Select(f => (f.Relative, Count: WriteCall().Matches(f.Text).Count)).Where(f => f.Count > 0)
             .OrderBy(f => f.Relative, StringComparer.Ordinal).ToList();
-        // BudgetService: set an allocation, a move, fund a period, fund underfunded. UndoService: an allocation step's undo and redo.
-        Assert.Equal([("Budget/BudgetService.cs", 4), ("Undo/UndoService.cs", 1)], calls);
+        // BudgetService: set an allocation, a move, fund a period, fund underfunded (from Unallocated, or from a category).
+        // UndoService: an allocation step's undo and redo.
+        Assert.Equal([("Budget/BudgetService.cs", 5), ("Undo/UndoService.cs", 1)], calls);
         // Only those two take the writer.
         Assert.Equal(["Budget/BudgetService.cs", "Undo/UndoService.cs"],
             files.Where(f => f.Text.Contains("AllocationLog log", StringComparison.Ordinal)).Select(f => f.Relative).Order(StringComparer.Ordinal));

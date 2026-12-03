@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useState, type KeyboardEvent } from 'react';
 import { Link } from 'react-router-dom';
 import { api, errorText } from '../../api';
-import type { BudgetMonth, IsoMonth, Mode } from '../../api/types';
+import type { BudgetCategory, BudgetMonth, IsoMonth, Mode } from '../../api/types';
 import { findCategory, fundMessage, nextPay, uncategorisedSpend } from '../../budget/logic';
+import { fullCategoryName } from '../../register/lists';
 import { addMonths, dayText, monthName, monthTitle } from '../../dates';
 import { FUND_TOOLTIP, L, UNDO_TEXT } from '../../labels';
 import { budgetUndoPage } from '../../register/undo';
@@ -17,7 +18,7 @@ import { Seg } from '../../ui/Seg';
 import { useToast } from '../../ui/Toast';
 import type { WriteTarget } from '../../budget/target';
 import { LAYOUTS, type BudgetView } from './useBudgetView';
-import { FundBox } from './FundBox';
+import { FundBox, type FundPick, type FundSource } from './FundBox';
 
 /** A held Enter or Space on Fund it neither opens the box again nor funds again; stopping its default stops the click. */
 function holdRepeat(e: KeyboardEvent<HTMLElement>) {
@@ -27,6 +28,24 @@ function holdRepeat(e: KeyboardEvent<HTMLElement>) {
 const MODES = [['now', L.now], ['plan', L.plan]] as const satisfies readonly (readonly [Mode, string])[];
 
 const targetKey = (t: WriteTarget | null) => (t ? `${t.budgetId}|${t.month}|${t.scale}|${t.mode}` : null);
+
+/**
+ * Every leaf the server says has spare money (`funding.spareCents` above zero), in display order, from the unfiltered
+ * data: a collapsed group or a filter on screen never hides a source. The figures are the server's; nothing is summed.
+ */
+function fundSources(data: BudgetMonth): FundSource[] {
+  const sources: FundSource[] = [];
+  for (const g of data.groups) {
+    for (const c of g.categories) {
+      const leaves: [BudgetCategory, string | undefined][] = c.items.length ? c.items.map((i) => [i, c.name]) : [[c, undefined]];
+      for (const [leaf, parent] of leaves) {
+        const spareCents = leaf.funding?.spareCents ?? 0;
+        if (spareCents > 0) sources.push({ id: leaf.id, name: leaf.name, fullName: fullCategoryName(g.name, leaf.name, parent, leaf.kind), spareCents });
+      }
+    }
+  }
+  return sources;
+}
 
 function Underfunded({ data, target }: { data: BudgetMonth; target: WriteTarget | null }) {
   const toast = useToast();
@@ -56,19 +75,21 @@ function Underfunded({ data, target }: { data: BudgetMonth; target: WriteTarget 
     if (!target || busy) return;
     if (openBox) return closeBox();
     // Unallocated covers it all: funded at once, as before. Otherwise the box asks.
-    if (fromUnallocatedCents === totalCents) void fund(false);
+    if (fromUnallocatedCents === totalCents) void fund({ belowZero: false });
     else setBox({ key, anchor });
   }
-  async function fund(belowZero: boolean) {
+  async function fund({ belowZero, source }: FundPick) {
     if (!target) return;
     setBusy(true);
     setNote('');
     try {
       const { budgetId, month, scale, mode } = target;
-      // One step for the whole call, named by the server's count of categories it funded (SPEC 4.14).
-      const r = await history.track(budgetUndoPage(budgetId), () => api.forBudget(budgetId).fundUnderfunded(month, undefined, scale, mode, belowZero),
-        (answer) => ({ id: answer.undoStepId, label: UNDO_TEXT.funded(answer.funded.length, monthName(month)) }));
-      const message = fundMessage(r, (id) => findCategory(r.month.groups, id)?.name ?? 'a category');
+      const forBudget = api.forBudget(budgetId);
+      // One step for the whole call, named by the server's count of categories it funded and the source (SPEC 4.14).
+      const r = await history.track(budgetUndoPage(budgetId),
+        () => (source ? forBudget.fundUnderfunded(month, undefined, scale, mode, belowZero, source.id) : forBudget.fundUnderfunded(month, undefined, scale, mode, belowZero)),
+        (answer) => ({ id: answer.undoStepId, label: UNDO_TEXT.funded(answer.funded.length, monthName(month), source?.name) }));
+      const message = fundMessage(r, (id) => findCategory(r.month.groups, id)?.name ?? 'a category', source?.name);
       await invalidate(target.budgetId);
       toast(message);
       if (r.leftShort.length) setNote(message);
@@ -89,8 +110,8 @@ function Underfunded({ data, target }: { data: BudgetMonth; target: WriteTarget 
         aria-haspopup="dialog" aria-expanded={!!openBox} onKeyDown={holdRepeat} onClick={(e) => press(e.currentTarget)}
         aria-label={label} title={FUND_TOOLTIP}>{label}</button>
       {openBox && (
-        <FundBox totalCents={totalCents} fromUnallocatedCents={fromUnallocatedCents} anchor={openBox.anchor}
-          onClose={closeBox} onConfirm={(belowZero) => { closeBox(); void fund(belowZero); }} />
+        <FundBox totalCents={totalCents} fromUnallocatedCents={fromUnallocatedCents} sources={fundSources(data)} anchor={openBox.anchor}
+          onClose={closeBox} onConfirm={(pick) => { closeBox(); void fund(pick); }} />
       )}
       {note && <small className="fundnote" role="status">{note}</small>}
     </div>

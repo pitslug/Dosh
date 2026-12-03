@@ -151,7 +151,8 @@ export const UNDO_TEXT = {
   reconciled: (account: string) => `reconciled ${account}`,
   reconciledBalancing: (account: string) => `reconciled ${account} with a balancing transaction`,
   setTo: (category: string, money: string, month: string) => `${category} set to ${money} in ${month}`,
-  funded: (n: number, month: string) => `funded ${n} ${n === 1 ? 'category' : 'categories'} in ${month}`,
+  /** Fund underfunded; `from` names the category the money came from (SPEC 4.6), none for Unallocated. */
+  funded: (n: number, month: string, from?: string) => `funded ${n} ${n === 1 ? 'category' : 'categories'}${from ? ` from ${from}` : ''} in ${month}`,
   moved: (money: string, from: string, to: string, month: string) => `moved ${money} from ${from} to ${to} in ${month}`,
   /** Funding a period (the Now or Plan box): what it added, to which months. */
   fundedPeriod: (money: string, category: string, months: string) => `added ${money} to ${category} in ${months}`,
@@ -219,6 +220,10 @@ export const MOVES_TEXT = {
   movedOut: (name: string) => `Moved to ${name}`,
   movedIn: (name: string) => `Moved from ${name}`,
   funded: 'Funded',
+  /** Fund underfunded from a category: the funded category's change, naming where the money came from. */
+  fundedFrom: (name: string) => `Funded from ${name}`,
+  /** Fund underfunded from a category: that category's own change. */
+  fundedOthers: 'Used to fund underfunded categories',
   undone: 'Undone',
   redone: 'Redone',
   /** The other side of a move whose category was deleted since. */
@@ -266,7 +271,7 @@ export const PRIORITY_LINE = {
   important: 'Important: funded after critical categories.',
   flexible: 'Flexible: funded last when money is short.',
 } as const;
-export const FUND_TOOLTIP = 'Tops up underfunded categories, most critical first. Asks before taking Unallocated below zero.';
+export const FUND_TOOLTIP = 'Tops up underfunded categories, most critical first, from Unallocated or from a category’s spare money. Asks before taking Unallocated below zero.';
 
 /** Messages for the codes the server puts on /login?error= when single sign-on is refused (SPEC 4.1, 4.1d). */
 export const SIGN_IN_ERROR: Record<string, string> = {

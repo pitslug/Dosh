@@ -158,7 +158,7 @@ button.pill:hover { box-shadow: inset 0 0 0 1px currentColor; }
 .move-err { color: var(--over); margin: 8px 0 0; font-size: 13.5px; }
 .move-box .btnrow { margin-top: 12px; }
 /* The Fund box (owner, 3 December 2026): the move box's frame, with a short list of where the money comes from. */
-.fund-box .move-list { margin-top: 10px; max-height: none; }
+.fund-box .move-list { margin-top: 10px; max-height: min(60vh, 360px); }
 .fund-box .move-list li[role="option"] span:last-child { font-weight: 500; }
 .ask { padding: 20px; }
 .ask h2 { font-size: 26px; letter-spacing: -0.02em; margin-bottom: 4px; }
