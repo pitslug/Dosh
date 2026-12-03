@@ -336,7 +336,7 @@ public class FundPeriodTests
     public async Task Weekly_25_top_up_with_12_carried_into_a_five_Friday_month_Needed_takes_off_the_carry_and_Plan_does_not()
     {
         // January 2027 has five Fridays. December's 12.00 is unspent and carries in, so January needs 125.00 - 12.00 =
-        // 113.00; Plan asks its 108.33 whatever is carried in. Nothing allocated in January; today Friday 1 January.
+        // 113.00; Plan asks its 108.33, the carry being within the month figure. Nothing allocated in January; today Friday 1 January.
         var (app, food) = await WeeklyAsync("2027-01-01");
         using var _ = app;
         await app.Allocate("2026-12", food, 1_200);

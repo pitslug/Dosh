@@ -804,15 +804,22 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
       const bill = billOf(l);
       let target: number;
       if (bufferInEffect() === l.id) target = to === 'plan' ? 0 : sharesThrough(bufferNeeded(l, month), month, through);
-      // A surplus carried in: funded to the target as a whole, so it adds only what was taken out beyond the surplus. Plan
-      // keeps its own target, except for a need by a date, whose Plan is its Needed.
+      // A surplus carried in: funded to the target as a whole, so it adds only what was taken out beyond the surplus. A
+      // need by a date's Plan is its Needed; any other Plan has its own rule below.
       else if ((to === 'needed' || bill) && needOf(l) && targetOf(l) < 0) target = targetOf(l);
       else if (bill) {
         // A need by a date: its even share, or every date in the period in full, never more than Needed. To Plan is to Needed.
         const due = bill.amountCents * occurrences(bill).filter((d) => d >= first && d <= through).length;
         target = Math.min(l.monthNeed, Math.max(sharesThrough(l.monthNeed, month, through), due));
       } else if (!needOf(l)) target = 0;
-      else target = sharesThrough(to === 'plan' ? roundDiv(annual(l), 12) : l.monthNeed, month, through);
+      else if (to === 'plan') {
+        // Like the server's PlanThrough (SPEC 2.3): Plan less the money held beyond the whole month's Need (the surplus, the
+        // carry above the month figure, so never below zero); with no surplus, the Plan's shares as before; below zero, the
+        // aim as a whole; otherwise the shares, never above the aim.
+        const plan = roundDiv(annual(l), 12), surplus = Math.max(0, -targetOf(l)), shares = sharesThrough(plan, month, through);
+        const aim = plan - surplus;
+        target = surplus === 0 ? shares : aim < 0 ? aim : Math.min(shares, aim);
+      } else target = sharesThrough(l.monthNeed, month, through);
       return Math.max(0, target - allocIn(l, month));
     };
     const partsOf = (month: string, add: number) => (add > 0 ? [{ month, addCents: add }] : []);
