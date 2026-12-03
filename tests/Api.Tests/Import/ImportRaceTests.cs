@@ -1,4 +1,6 @@
 using System.Net;
+using System.Text.Json;
+using Budgeting.Api.Import;
 using Budgeting.Api.Accounts;
 using Budgeting.Api.Import.Ynab;
 using Budgeting.Api.Transactions;
@@ -88,6 +90,39 @@ public class ImportRaceTests
 
         Assert.Equal("edited here meanwhile", (await RowAsync(app, cashSide)).Memo);
         Assert.Equal("", (await RowAsync(app, savingsSide)).Memo);
+    }
+
+    /// <summary>
+    /// A person enters a row under a payee name the apply plans to create, after the plan was read: the payee name's unique
+    /// index refuses the import's save. That is a clash like any other, so it answers <c>try-again</c>, and a fresh preview
+    /// then applies (review of 3 December 2026).
+    /// </summary>
+    [Fact]
+    public async Task An_import_racing_a_hand_entry_that_creates_the_payee_it_plans_answers_try_again_and_a_fresh_preview_applies()
+    {
+        using var app = new ImportApp();
+        app.X = ExportBuilder.Household();
+        await app.ImportOk();
+        Guid cash = Guid.Empty;
+        await app.WithDbAsync(async db => cash = (await db.Set<Account>().SingleAsync(a => a.ExternalId == "acct-everyday")).Id);
+        app.X.Tx("acct-everyday", -700, "2026-11-16", payee: "Racing Kiosk", categoryId: "cat-fun", id: "tx-racing-kiosk");
+        var preview = await app.PreviewOk();
+        Func<Task> race = async () => await app.Api.CreateTransaction(new
+        {
+            accountId = cash, date = "2026-11-17", amountCents = -300, payeeName = "racing kiosk", categoryId = await app.Api.Spending(),
+        });
+        // When the writer's transaction starts: the plan, with the payee as a new name, was read before it.
+        app.BeforeTransaction.Race = race;
+
+        var response = await app.Apply(preview.Str("planHash")!);
+
+        Assert.True(app.BeforeTransaction.Ran);
+        Assert.Equal(ImportFeature.TryAgain, await TestApi.Problem(response, HttpStatusCode.Conflict));
+        Assert.Equal(ImportFeature.TryAgainCode, JsonDocument.Parse(await response.Content.ReadAsStringAsync()).RootElement.GetProperty("code").GetString());
+        await app.WithDbAsync(async db => Assert.False(await db.Set<Transaction>().AnyAsync(t => t.ImportId == "ynab:tx-racing-kiosk")));
+
+        await app.ImportOk();
+        await app.WithDbAsync(async db => Assert.True(await db.Set<Transaction>().AnyAsync(t => t.ImportId == "ynab:tx-racing-kiosk")));
     }
 
     /// <summary>Replacing a split's lines changes only the lines; holding every line notices it.</summary>
