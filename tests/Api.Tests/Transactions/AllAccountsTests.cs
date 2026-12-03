@@ -329,7 +329,10 @@ public class AllAccountsTests(TestHost host) : IClassFixture<TestHost>
     public async Task The_word_income_matches_income_rows_only()
     {
         var api = await NewBudget();
-        var cash = await api.CreateAccount("Income Cash");
+        // A starting balance is income to the budget, but it is not an income row (left as built, TODO.md "Starting
+        // balances do not match category=income"), so it is not matched.
+        var cash = await api.CreateAccount("Income Cash", openingCents: 50000);
+        Assert.Contains((await api.Transactions(cash)).EnumerateArray(), t => t.GetProperty("isStartingBalance").GetBoolean());
         var pay = (await api.CreateTransaction(new { accountId = cash, date = "2026-11-05", amountCents = 300000, payeeName = "Employer Co", isIncome = true })).Id();
         await Add(api, cash, "2026-11-06", -2000, await api.Spending(), "Corner Shop");
 
@@ -351,7 +354,9 @@ public class AllAccountsTests(TestHost host) : IClassFixture<TestHost>
         var loanLeg = (await api.Transactions(loan)).EnumerateArray().Single(t => t.GetProperty("transferAccountId").ValueKind != JsonValueKind.Null).Id();
 
         // Both legs open: the cash leg alone carries the category.
-        Assert.Equal([cashLeg], Ids(await List(api, $"?category={food}")));
+        var bothOpen = await List(api, $"?category={food}");
+        Assert.Equal([cashLeg], Ids(bothOpen));
+        Assert.Equal((30000L, 0L), (bothOpen.Cents("outCents"), bothOpen.Cents("inCents")));
 
         await api.Ok(api.Post($"/api/accounts/{cash}/close", null));
 
@@ -359,6 +364,9 @@ public class AllAccountsTests(TestHost host) : IClassFixture<TestHost>
         var list = await List(api, $"?category={food}");
         Assert.Equal([loanLeg], Ids(list));
         Assert.Equal(1, list.GetProperty("totalCount").GetInt32());
+        // Today's behaviour, pinned (TODO.md, "A transfer found through its open leg counts with that leg's sign"): the
+        // totals add the loan leg's own amount, so the 300.00 repayment reads as 300.00 in under its category.
+        Assert.Equal((0L, 30000L), (list.Cents("outCents"), list.Cents("inCents")));
     }
 
     [Fact]

@@ -513,4 +513,17 @@ describe('the account dialog', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
     await waitFor(() => expect(update).toHaveBeenCalledWith(created.id, { name: 'Family car', trackingKind: 'other' }));
   });
+
+  // A save that sends `loan` brings the repayment need back in step with the terms (LoanRepaymentBill.SyncAsync), so it
+  // would undo a deliberate change to that need: a plain rename of a loan sends its name alone (TODO.md, "A deliberate
+  // `none` on a loan's payment category").
+  it('renames a loan with its name alone, sending no loan terms', async () => {
+    const update = vi.spyOn(server.api.forBudget(FIXTURE_BUDGET_ID), 'updateAccount');
+    open(`/b/${FIXTURE_BUDGET_ID}/accounts/mortgage`);
+    fireEvent.click(await screen.findByRole('button', { name: 'Edit Home loan' }));
+    fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'House loan' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
+    await waitFor(() => expect(update).toHaveBeenCalledTimes(1));
+    expect(update.mock.calls[0]).toEqual(['mortgage', { name: 'House loan' }]);
+  });
 });
