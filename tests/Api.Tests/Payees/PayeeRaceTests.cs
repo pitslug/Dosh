@@ -213,8 +213,15 @@ public class PayeeRaceTests
         var ibis = await app.PayeeIdAsync("Idle Ibis");
         var ibex = await app.PayeeIdAsync("Idle Ibex");
         // The entry leaves the payee's Revision as it was (it changes at most the suggested category), so only the foreign key catches it.
-        app.BeforeSave(Deletes<Payee>, async () => await app.Api.Ok(app.Api.Post("/api/transactions",
-            new { accountId = account, date = "2026-11-07", amountCents = -1000, payeeName = "Idle Ibis", memo = "entered meanwhile", categoryId = spending })));
+        // The order is pinned: delete unused has chosen both payees and not yet saved, and the entry lands on Idle Ibis while
+        // it is still stored. A delete that saved first would fail the check inside the race.
+        Guid? entered = null;
+        app.BeforeSave(db => DeletedPayees(db).SetEquals([ibis, ibex]), async () =>
+        {
+            Assert.NotNull(await app.PayeeAsync(ibis));
+            entered = (await app.Api.CreateTransaction(
+                new { accountId = account, date = "2026-11-07", amountCents = -1000, payeeName = "Idle Ibis", memo = "entered meanwhile", categoryId = spending })).Id();
+        });
 
         var response = await app.Api.Post("/api/payees/delete-unused", null);
 
@@ -222,7 +229,19 @@ public class PayeeRaceTests
         await TestApi.Problem(response, HttpStatusCode.Conflict);
         Assert.NotNull(await app.PayeeAsync(ibis));
         Assert.NotNull(await app.PayeeAsync(ibex));
-        Assert.Contains((await app.Api.Transactions(account)).EnumerateArray(), t => t.Str("memo") == "entered meanwhile" && t.Str("payeeName") == "Idle Ibis");
+        // The entry named the payee delete unused had chosen, by id, not a new payee of the same name.
+        Assert.Equal(ibis, (await app.RowAsync(entered!.Value)).PayeeId);
+        Assert.Equal(2, await NameCountAsync(app, ibis, ibex));
+    }
+
+    private static HashSet<Guid> DeletedPayees(Microsoft.EntityFrameworkCore.DbContext db) =>
+        db.ChangeTracker.Entries<Payee>().Where(e => e.State == EntityState.Deleted).Select(e => e.Entity.Id).ToHashSet();
+
+    private static async Task<int> NameCountAsync(App app, params Guid[] payees)
+    {
+        var n = 0;
+        await app.Host.WithDbAsync(async db => n = await db.Set<PayeeName>().CountAsync(p => payees.Contains(p.PayeeId)));
+        return n;
     }
 
     [Fact]

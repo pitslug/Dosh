@@ -50,6 +50,9 @@ public class UndoPostgresTests
         Assert.True(app.Race.Ran);
         Assert.Equal(HttpStatusCode.OK, raced);
         Assert.Equal(HttpStatusCode.Conflict, undo.StatusCode);
+        // The clash, not the staleness check: the PUT landed after that check passed.
+        var body = System.Text.Json.JsonDocument.Parse(await undo.Content.ReadAsStringAsync()).RootElement;
+        Assert.NotEqual(UndoService.StaleCode, body.TryGetProperty("code", out var code) ? code.GetString() : null);
         Assert.Equal(70_000, (await app.Api.Get("/api/budget/2026-11")).Figures(food).Cents("allocatedCents"));
     }
 }
