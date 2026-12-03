@@ -227,7 +227,9 @@ public static class BudgetMonthShaper
             period,
             // Fund to Plan, following the view the same way.
             plan.Sum(p => p.AddCents),
-            plan);
+            plan,
+            // What fund underfunded may take from it for others (SPEC 2.2, "Spare").
+            c.Spare(id).Cents);
     }
 
     private static (NeedView? Need, BillView? Bill) NeedDetails(BudgetComputation c, Guid categoryId)

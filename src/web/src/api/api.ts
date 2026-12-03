@@ -140,8 +140,11 @@ export interface BudgetApi {
   setAllocation(month: IsoMonth, categoryId: Id, allocatedCents: number, scale?: Scale, mode?: Mode): Promise<BudgetMonth>;
   /** Moves money between two categories, or one and Unallocated, in the month named: one undo step. Never refused for want of money. */
   moveMoney(month: IsoMonth, body: MoveRequest, scale?: Scale, mode?: Mode): Promise<BudgetMonth>;
-  /** `belowZero` funds every target in full and lets Unallocated go below zero, by the person's choice (SPEC 4.6). */
-  fundUnderfunded(month: IsoMonth, categoryIds?: Id[], scale?: Scale, mode?: Mode, belowZero?: boolean): Promise<FundUnderfundedResult>;
+  /**
+   * `belowZero` funds every target in full and lets Unallocated go below zero, by the person's choice; `fromCategoryId`
+   * takes the money from that category's spare instead of Unallocated (SPEC 4.6). Never both.
+   */
+  fundUnderfunded(month: IsoMonth, categoryIds?: Id[], scale?: Scale, mode?: Mode, belowZero?: boolean, fromCategoryId?: Id): Promise<FundUnderfundedResult>;
   /** Funds the period on screen (SPEC 4.6): `month` and `body.scale` are the read's; the server works the parts out. One undo step. */
   fundPeriod(month: IsoMonth, body: FundPeriodRequest, mode?: Mode): Promise<FundPeriodResult>;
   getRunway(month: IsoMonth, scale: Scale): Promise<Runway>;

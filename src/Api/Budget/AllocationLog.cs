@@ -24,6 +24,13 @@ public sealed class AllocationLog(AppDbContext db, TimeProvider time, UndoJourna
     public void WriteForMove(Guid? from, Guid? to) =>
         Write(journal.PendingAllocations(), e => e.CategoryId == from ? (AllocationChangeKind.MovedOut, to) : (AllocationChangeKind.MovedIn, from));
 
+    /// <summary>
+    /// Fund underfunded from a category: each target's row is <see cref="AllocationChangeKind.FundedUnderfunded"/>, naming the
+    /// source, and the source's one row <see cref="AllocationChangeKind.FundedOthers"/>, naming no other category.
+    /// </summary>
+    public void WriteForFundFrom(Guid source) =>
+        Write(journal.PendingAllocations(), e => e.CategoryId == source ? (AllocationChangeKind.FundedOthers, null) : (AllocationChangeKind.FundedUnderfunded, source));
+
     /// <summary>Undoing (the step's entries reversed) or redoing (as they are) an allocation step.</summary>
     public void WriteForStep(IEnumerable<AllocationEntry> entries, bool undo) =>
         Write(entries.Select(e => undo ? e with { Before = e.After, After = e.Before } : e).Where(e => e.Before != e.After),

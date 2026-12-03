@@ -6,7 +6,8 @@ import type { Api } from '../../api/api';
 import { budgetViewKey } from '../../budgets/paths';
 
 // The headline's Fund (owner, 3 December 2026; SPEC 4.6): the whole app against the invented server, fresh for each test.
-// The invented December starts with $342.00 unallocated against $361.67 underfunded.
+// The invented December starts with $342.00 unallocated against $361.67 underfunded; Holiday has $1,540.00 spare and
+// Christmas and gifts $385.20 (SPEC 2.2, "Spare").
 const server = vi.hoisted(() => ({ api: null as unknown as Api }));
 vi.mock('../../api', async (importOriginal) => {
   const real = await importOriginal<typeof import('../../api')>();
@@ -43,6 +44,9 @@ const headline = () => screen.findByRole('region', { name: 'Headline figures' })
 const fundButton = async () => within(await headline()).findByRole('button', { name: 'Fund it' });
 const spyFund = () => vi.spyOn(home(), 'fundUnderfunded');
 const optionTexts = (d: HTMLElement) => within(d).getAllByRole('option').map((o) => o.textContent);
+const HOLIDAY = 'From Later: Holiday: $1,540.00 spare';
+const GIFTS = 'From Later: Christmas and gifts: $385.20 spare';
+const ALL = 'All of it: takes Unallocated below zero';
 const selected = (d: HTMLElement) => within(d).getAllByRole('option').filter((o) => o.getAttribute('aria-selected') === 'true').map((o) => o.textContent);
 
 async function openBox() {
@@ -72,12 +76,12 @@ describe('the headline Fund', () => {
     expect(screen.queryByRole('dialog')).toBeNull();
   });
 
-  it('otherwise asks, headed by the total, with From Unallocated chosen and All of it after', async () => {
+  it('otherwise asks, headed by the total, with From Unallocated chosen, each category with spare money, and All of it last', async () => {
     const fund = spyFund();
     open();
     const d = await openBox();
     expect(within(d).getByRole('heading').textContent).toBe('Fund $361.67 underfunded');
-    expect(optionTexts(d)).toEqual(['From Unallocated: funds $342.00', 'All of it: takes Unallocated below zero']);
+    expect(optionTexts(d)).toEqual(['From Unallocated: funds $342.00', HOLIDAY, GIFTS, ALL]);
     expect(selected(d)).toEqual(['From Unallocated: funds $342.00']);
     expect(document.activeElement).toBe(within(d).getByRole('listbox'));
     expect(fund).not.toHaveBeenCalled();
@@ -100,7 +104,12 @@ describe('the headline Fund', () => {
     const d = await openBox();
     const list = within(d).getByRole('listbox');
     fireEvent.keyDown(list, { key: 'ArrowDown' });
-    expect(selected(d)).toEqual(['All of it: takes Unallocated below zero']);
+    fireEvent.keyDown(list, { key: 'ArrowDown' });
+    expect(selected(d)).toEqual([GIFTS]);
+    fireEvent.keyDown(list, { key: 'ArrowDown' });
+    expect(selected(d)).toEqual([ALL]);
+    fireEvent.keyDown(list, { key: 'ArrowDown' });
+    expect(selected(d)).toEqual([ALL]);
     fireEvent.keyDown(list, { key: 'Enter' });
     await waitFor(() => expect(fund).toHaveBeenCalledWith('2026-12', undefined, 'month', 'now', true));
     expect(fund).toHaveBeenCalledTimes(1);
@@ -116,12 +125,12 @@ describe('the headline Fund', () => {
     await waitFor(() => expect(fund).toHaveBeenCalledWith('2026-12', undefined, 'month', 'now', true));
   });
 
-  it('with nothing unallocated offers only All of it, chooses nothing, and Enter and Fund wait for a choice', async () => {
+  it('with nothing unallocated offers no From Unallocated, chooses nothing, and Enter and Fund wait for a choice', async () => {
     await setUnallocated(-5_000);
     const fund = spyFund();
     open();
     const d = await openBox();
-    expect(optionTexts(d)).toEqual(['All of it: takes Unallocated below zero']);
+    expect(optionTexts(d)).toEqual([HOLIDAY, GIFTS, ALL]);
     expect(selected(d)).toEqual([]);
     const list = within(d).getByRole('listbox');
     fireEvent.keyDown(list, { key: 'Enter' });
@@ -129,9 +138,49 @@ describe('the headline Fund', () => {
     expect(fund).not.toHaveBeenCalled();
     expect(screen.getByRole('dialog')).toBe(d);
     fireEvent.keyDown(list, { key: 'ArrowDown' });
-    expect(selected(d)).toEqual(['All of it: takes Unallocated below zero']);
+    expect(selected(d)).toEqual([HOLIDAY]);
+    fireEvent.keyDown(list, { key: 'ArrowDown' });
+    fireEvent.keyDown(list, { key: 'ArrowDown' });
+    expect(selected(d)).toEqual([ALL]);
     fireEvent.keyDown(list, { key: 'Enter' });
     await waitFor(() => expect(fund).toHaveBeenCalledWith('2026-12', undefined, 'month', 'now', true));
+  });
+
+  it('sends fromCategoryId for a category chosen by arrow, and names it in the toast and the undo label', async () => {
+    const fund = spyFund();
+    open();
+    const d = await openBox();
+    const list = within(d).getByRole('listbox');
+    fireEvent.keyDown(list, { key: 'ArrowDown' });
+    expect(selected(d)).toEqual([HOLIDAY]);
+    fireEvent.keyDown(list, { key: 'Enter' });
+    await waitFor(() => expect(fund).toHaveBeenCalledWith('2026-12', undefined, 'month', 'now', false, 'holiday'));
+    expect(fund).toHaveBeenCalledTimes(1);
+    expect(await screen.findByText(/^Allocated \$361\.67 across \d+ categories from Holiday\.$/)).toBeTruthy();
+    const head = within(await headline());
+    await waitFor(() => expect(head.getByRole('button', { name: 'Undo' }).getAttribute('title')).toContain('from Holiday in December'));
+  });
+
+  it('sends fromCategoryId for a category pointed to when Fund is pressed', async () => {
+    const fund = spyFund();
+    open();
+    const d = await openBox();
+    fireEvent.click(within(d).getByRole('option', { name: GIFTS }));
+    fireEvent.click(within(d).getByRole('button', { name: 'Fund' }), { detail: 1 });
+    await waitFor(() => expect(fund).toHaveBeenCalledWith('2026-12', undefined, 'month', 'now', false, 'gifts'));
+  });
+
+  it('a held Enter on a category chosen sends nothing, and Escape closes the box', async () => {
+    const fund = spyFund();
+    open();
+    const d = await openBox();
+    const list = within(d).getByRole('listbox');
+    fireEvent.keyDown(list, { key: 'ArrowDown' });
+    expect(fireEvent.keyDown(list, { key: 'Enter', repeat: true })).toBe(false);
+    expect(fund).not.toHaveBeenCalled();
+    expect(fireEvent.keyDown(list, { key: 'Escape' })).toBe(false);
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(fund).not.toHaveBeenCalled();
   });
 
   it('does nothing on a held Enter, in the box or on Fund it', async () => {

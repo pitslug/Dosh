@@ -20,7 +20,9 @@ const MARKERS = ['has been reconciled again since, so this cannot be','Harvest L
   'before making it the monthly buffer.', 'Storage unit', 'Gym locker', 'Read the need again before saving.', 'need by a date needs the id it was read with.',
   'scale is required: week, fortnight, month or year.', 'This would take an allocation beyond',
   // The bulk filter form's refusals the fixtures answer as the server does.
-  'Narrow the filters first.', 'Check it again before changing them.', 'Tick the rows instead.', 'expectedCount is required with filter'];
+  'Narrow the filters first.', 'Check it again before changing them.', 'Tick the rows instead.', 'expectedCount is required with filter',
+  // Fund underfunded from a category: the refusal the fixtures answer as the server does.
+  'or below zero, not both.'];
 const dist = new URL('../dist/', import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1');
 
 function files(dir) {

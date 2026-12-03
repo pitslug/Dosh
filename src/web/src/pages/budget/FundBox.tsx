@@ -2,14 +2,27 @@ import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent
 import { createPortal } from 'react-dom';
 import { formatMoney } from '../../money';
 
-/** Where the money for Fund comes from (SPEC 4.6): Unallocated as far as it goes, or all of it, below zero. */
-type FundKey = 'unallocated' | 'all';
-interface FundChoice { key: FundKey; words: string; belowZero: boolean }
+/**
+ * Where the money for Fund comes from (SPEC 4.6): Unallocated as far as it goes, a category's spare money, or all of it,
+ * below zero. A category's key is `c:` and its id.
+ */
+type FundKey = 'unallocated' | 'all' | `c:${string}`;
+interface FundChoice { key: FundKey; words: string; belowZero: boolean; source?: FundSource }
 
-/** The choices, from the server's figures: From Unallocated only while it would fund something. */
-function choicesFor(fromUnallocatedCents: number): FundChoice[] {
+/** A category with spare money (`funding.spareCents` above zero), by its full name. */
+export interface FundSource { id: string; name: string; fullName: string; spareCents: number }
+
+/** What the person chose: below zero or not, and the category the money comes from, if any. */
+export interface FundPick { belowZero: boolean; source?: FundSource }
+
+/**
+ * The choices, from the server's figures: From Unallocated only while it would fund something, then each category with
+ * spare money in the order given, then All of it last.
+ */
+function choicesFor(fromUnallocatedCents: number, sources: FundSource[]): FundChoice[] {
   return [
     ...(fromUnallocatedCents > 0 ? [{ key: 'unallocated' as const, words: `From Unallocated: funds ${formatMoney(fromUnallocatedCents)}`, belowZero: false }] : []),
+    ...sources.map((s) => ({ key: `c:${s.id}` as const, words: `From ${s.fullName}: ${formatMoney(s.spareCents)} spare`, belowZero: false, source: s })),
     { key: 'all', words: 'All of it: takes Unallocated below zero', belowZero: true },
   ];
 }
@@ -23,20 +36,24 @@ const FOCUSABLE = 'button, [tabindex="0"]';
 
 /**
  * The Fund box (owner, 3 December 2026): opened from the headline's Fund it when Unallocated does not cover everything
- * underfunded. Below zero is never the default: with something unallocated From Unallocated is chosen, otherwise
- * nothing is, and Enter waits for a choice made by arrow or pointer. The choice is held by its key, so a refresh that
- * takes From Unallocated away leaves nothing chosen rather than All of it. One request on confirm.
+ * underfunded. It offers From Unallocated, each category with spare money (fund from a category, the same day), and All
+ * of it. Below zero is never the default: with something unallocated From Unallocated is chosen, otherwise nothing is,
+ * and Enter waits for a choice made by arrow or pointer. The choice is held by its key, so a refresh that takes the chosen
+ * option away leaves nothing chosen rather than another. One request on confirm.
  */
-export function FundBox({ totalCents, fromUnallocatedCents, anchor, onClose, onConfirm }: {
-  totalCents: number; fromUnallocatedCents: number; anchor: HTMLElement;
+export function FundBox({ totalCents, fromUnallocatedCents, sources, anchor, onClose, onConfirm }: {
+  totalCents: number; fromUnallocatedCents: number;
+  /** Categories with spare money, in display order, from the server's unfiltered data. */
+  sources: FundSource[];
+  anchor: HTMLElement;
   /** Closes the box; focus goes back to Fund it unless `keepFocus` (a click elsewhere put it there). */
   onClose: (keepFocus?: boolean) => void;
-  onConfirm: (belowZero: boolean) => void;
+  onConfirm: (pick: FundPick) => void;
 }) {
   const id = useId();
   const box = useRef<HTMLDivElement>(null);
   const listRef = useRef<HTMLUListElement>(null);
-  const choices = choicesFor(fromUnallocatedCents);
+  const choices = choicesFor(fromUnallocatedCents, sources);
   const [active, setActive] = useState<FundKey | null>(fromUnallocatedCents > 0 ? 'unallocated' : null);
   const chosen = choices.find((c) => c.key === active);
   // Two clicks before a render both see the box open; this ref sees the first.
@@ -67,7 +84,7 @@ export function FundBox({ totalCents, fromUnallocatedCents, anchor, onClose, onC
   function confirm() {
     if (!chosen || sent.current) return;
     sent.current = true;
-    onConfirm(chosen.belowZero);
+    onConfirm({ belowZero: chosen.belowZero, source: chosen.source });
   }
 
   function step(by: 1 | -1) {
@@ -92,7 +109,7 @@ export function FundBox({ totalCents, fromUnallocatedCents, anchor, onClose, onC
     else if (e.key === 'Enter') { e.preventDefault(); confirm(); }
   }
 
-  const optionId = (c: FundChoice) => `${id}-o-${c.key}`;
+  const optionId = (c: FundChoice) => `${id}-o-${c.key.replace(/[^\w-]/g, '-')}`;
   return createPortal(
     <div ref={box} className="move-box fund-box" role="dialog" aria-modal="true" aria-labelledby={`${id}-t`} onKeyDown={onKeyDown}
       onKeyDownCapture={holdRepeat} style={{ visibility: 'hidden' }}>

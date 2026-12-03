@@ -5,8 +5,11 @@ using Microsoft.EntityFrameworkCore.Metadata.Builders;
 
 namespace Budgeting.Api.Budget;
 
-/// <summary>What made a change to a month's allocation (docs/SPEC.md 4.6, "Changes this month"). Stored by name.</summary>
-public enum AllocationChangeKind { Set, MovedOut, MovedIn, FundedUnderfunded, FundedPeriod, Undone, Redone }
+/// <summary>
+/// What made a change to a month's allocation (docs/SPEC.md 4.6, "Changes this month"). Stored by name in a column of 20
+/// characters, so no name may be longer. <see cref="FundedOthers"/> is the source of fund underfunded from a category.
+/// </summary>
+public enum AllocationChangeKind { Set, MovedOut, MovedIn, FundedUnderfunded, FundedPeriod, Undone, Redone, FundedOthers }
 
 /// <summary>
 /// One change to one category's allocation in one month, as the moves list shows it (owner, 3 December 2026). Budget data,
@@ -28,7 +31,8 @@ public sealed class AllocationChange : IBudgetOwned
     public AllocationChangeKind Kind { get; set; }
 
     /// <summary>
-    /// For a move, the category on the other side; null means Unallocated and nothing else. No foreign key and never nulled:
+    /// For a move, the category on the other side; for fund underfunded from a category, on each funded row, the category
+    /// the money came from. Null means Unallocated, or no other side. No foreign key and never nulled:
     /// a category deleted since is read as one.
     /// </summary>
     public Guid? OtherCategoryId { get; set; }

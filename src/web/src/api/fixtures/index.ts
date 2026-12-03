@@ -770,6 +770,20 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
     };
     /** The buffer's Needed: max(0, BufferFor), never reduced by money carried in. */
     const bufferNeeded = (l: SeedLeaf, month: string) => Math.max(0, bufferFor(month, l.id));
+    /**
+     * As the server's spare money (SPEC 2.2, "Spare"): only a shown leaf of the ordinary kind is a source. The lowest
+     * Available from the month through the last later month the invented server keeps, never below zero; with a need (the
+     * buffer's included, whose target is BufferFor), no more than the allocation is above the need's allocation target.
+     */
+    const spareOf = (l: SeedLeaf, month: string): number => {
+      if (!shown(l.id) || l.kind !== 'normal') return 0;
+      const later = buffers.has(l.id) ? [...laterBufferAlloc.keys()].filter((m) => m > month) : [];
+      const forward = Math.max(0, Math.min(availableIn(l, month), ...later.map((m) => availableIn(l, m))));
+      const isBuffer = bufferInEffect() === l.id;
+      if (!isBuffer && !needOf(l)) return forward;
+      const target = isBuffer ? bufferFor(month, l.id) : targetOf(l);
+      return Math.min(forward, Math.max(0, allocIn(l, month) - target));
+    };
 
     // ---------- funding a period (SPEC 2.3), the simple way ----------
     // Simplified: only the viewed month is funded. The fixtures' today (Thursday 10 December) never reaches a second month.
@@ -896,9 +910,9 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
     // Invented history: last month a little under this month's need, averages either side of it.
     const fundingOf = (m: Figures, l: SeedLeaf, month: string): Funding => {
       const periodAddCents = periodAdd(l, month, 'month', 'needed'), planAddCents = periodAdd(l, month, 'month', 'plan');
-      return { ...monthFunding(m), periodAddCents, periodParts: partsOf(month, periodAddCents), planAddCents, planParts: partsOf(month, planAddCents) };
+      return { ...monthFunding(m), periodAddCents, periodParts: partsOf(month, periodAddCents), planAddCents, planParts: partsOf(month, planAddCents), spareCents: spareOf(l, month) };
     };
-    const monthFunding = (m: Figures): Omit<Funding, 'periodAddCents' | 'periodParts' | 'planAddCents' | 'planParts'> => ({
+    const monthFunding = (m: Figures): Omit<Funding, 'periodAddCents' | 'periodParts' | 'planAddCents' | 'planParts' | 'spareCents'> => ({
       toNeededCents: m.allocatedCents + m.underfundedCents,
       overfundedCents: m.monthNeededCents > 0 ? Math.max(0, m.allocatedCents - m.monthNeededCents) : 0,
       lastMonthAllocatedCents: m.monthNeededCents, lastMonthSpentCents: Math.max(0, -m.activityCents),
@@ -946,10 +960,11 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
       .reduce((t, s) => { const [n, d] = occurrencesPerYear(s); return t + roundDiv(s.amountCents * n, d * planDivisor); }, 0);
     const PLAN_DIVISOR: Record<Scale, number> = { week: 52, fortnight: 26, month: 12, year: 1 };
     // Like the server's UnderfundedFunding (SPEC 4.6): the read's fund figures and the write share one plan. The purse is
-    // the smaller of the month's and today's Unallocated, never below zero, or unlimited (null) for belowZero.
+    // the smaller of the month's and today's Unallocated, never below zero, unlimited (null) for belowZero, or a category's
+    // spare money, the category then never a target.
     const monthUnallocated = (month: string) => (month >= FIXTURE_MONTH ? unallocated : 0);
     const fundPurse = (month: string) => Math.max(0, Math.min(monthUnallocated(month), unallocated));
-    const fundPlan = (month: string, purse: number | null, categoryIds?: string[]) => {
+    const fundPlan = (month: string, purse: number | null, categoryIds?: string[], source?: string) => {
       let left = purse;
       const funded: { categoryId: string; amountCents: number }[] = [];
       const leftShort: { categoryId: string; amountCents: number }[] = [];
@@ -959,7 +974,7 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
         // As the server: a hidden leaf, or a line item of a hidden category, is skipped; categoryIds may name a parent.
         const parent = groups.flatMap((g) => g.categories).find((c) => c.items?.some((i) => i.id === l.id))?.id;
         if (categoryIds && !categoryIds.includes(l.id) && !(parent && categoryIds.includes(parent))) continue;
-        if (hidden.has(l.id) || (parent && hidden.has(parent))) continue;
+        if (hidden.has(l.id) || (parent && hidden.has(parent)) || l.id === source) continue;
         // The month's underfunded figure, the buffer's included (its allocation target, SPEC 2.2).
         const short = leafFigures(l, month).underfundedCents;
         if (short <= 0) continue;
@@ -2010,7 +2025,28 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
         }
         return { ...budget(month, scale, mode), undoStepId };
       }),
-      fundUnderfunded: (month, categoryIds, scale = 'month', mode = 'now', belowZero = false) => requireSignIn(() => {
+      fundUnderfunded: (month, categoryIds, scale = 'month', mode = 'now', belowZero = false, fromCategoryId) => requireSignIn(() => {
+        // Like the server (SPEC 4.6): a source with belowZero is refused first, then the source is checked as a move's side.
+        if (fromCategoryId && belowZero) throw new ApiError(400, 'Choose a category to fund from or below zero, not both.');
+        if (fromCategoryId) {
+          const source = leafById(fromCategoryId);
+          if (!source) {
+            const found = findCat(fromCategoryId);
+            throw found ? new ApiError(409, `${found.c.name} holds line items. Allocate to its line items instead.`) : new ApiError(404, `There is no category with id ${fromCategoryId}.`);
+          }
+          const plan = fundPlan(month, spareOf(source, month), categoryIds, source.id);
+          if (allocIn(source, month) - plan.totalCents < -MAX_CENTS) throw new ApiError(400, 'This would take an allocation beyond the largest amount the app can hold.');
+          const changes = plan.funded.flatMap((f) => { const l = leafById(f.categoryId); return l ? [{ l, change: f.amountCents }] : []; });
+          if (changes.length) changes.push({ l: source, change: -plan.totalCents });
+          const undoStepId = recordAllocation(month, changes.map(({ l, change }) => ({ id: l.id, before: allocIn(l, month), after: allocIn(l, month) + change })),
+            (c) => (c.id === source.id ? { kind: 'fundedOthers', other: null } : { kind: 'fundedUnderfunded', other: source.id }));
+          // Unallocated does not move: the source gives what the targets take (writeAlloc's own change to it is put back).
+          for (const { l, change } of changes) {
+            if (keeps(l, month) && month !== FIXTURE_MONTH) { writeAlloc(l, month, allocIn(l, month) + change); unallocated += change; }
+            else { l.allocated += change; l.available += change; }
+          }
+          return { undoStepId, allocatedCents: plan.totalCents, funded: plan.funded, leftShort: plan.leftShort, month: budget(month, scale, mode) };
+        }
         const plan = fundPlan(month, belowZero ? null : fundPurse(month), categoryIds);
         const changes: { id: string; before: number; after: number }[] = [];
         for (const f of plan.funded) {

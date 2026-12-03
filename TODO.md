@@ -263,7 +263,6 @@ Open items found during the build that were not fixed in the slice that found th
 
 ## Fund it, below zero (review of 3 December 2026, advisories)
 
-- **Fund from a category** (owner, 3 December 2026: agreed, not built): a category offers only what it has spare, what it holds beyond its own allocation target without sending any month from the viewed one to the last with data below zero. No exception for the monthly buffer: in a long month its spare is its release amount. A new purse in `UnderfundedFunding`, the source skipped as a target, one `Put` on the source, target rows 'Funded from {name}' and one source row of a new kind (at most 20 characters).
 - **`belowZero` can write an allocation above `MaxMoveCents`**, which the PUT, the move and fund a period refuse. Not reachable with sane needs; use the fund-period refusal for consistency.
 - **The server funds what is underfunded at the press, not the total the box showed**: on a stale read 'All of it' may take Unallocated lower than shown. Accept and say so in SPEC 4.6, or send an expected total and answer 409.
 - **Untested**: a refresh that removes From Unallocated leaves nothing chosen; a non-boolean `belowZero` answers 400; a parent id in `categoryIds` with `belowZero`.

@@ -3,8 +3,9 @@ namespace Budgeting.Api.Budget;
 /// <summary>
 /// Fund underfunded's plan (docs/SPEC.md 4.6): which leaves it tops up, in what order, and by how much from a purse. One
 /// pure function that the write (<see cref="BudgetService"/>) and the read's <c>fund</c> figures both call, so the
-/// figure the page shows is what the press does. The purse is a parameter: today Unallocated (<see cref="FromUnallocated"/>)
-/// or unlimited (below zero by choice); later perhaps a category.
+/// figure the page shows is what the press does. The purse is a parameter: Unallocated (<see cref="FromUnallocated"/>),
+/// unlimited (below zero by choice), or a category's spare money (<see cref="FromCategory"/>), the category itself then
+/// never a target.
 /// </summary>
 public static class UnderfundedFunding
 {
@@ -20,15 +21,16 @@ public static class UnderfundedFunding
     /// <summary>
     /// The leaves fund underfunded covers, in its order: critical first, then important, then flexible, and within a
     /// priority in display order. Hidden leaves (or line items of a hidden category) are skipped. With <paramref name="only"/>,
-    /// only those leaves, or the line items of those categories. Leaves with nothing underfunded are left out.
+    /// only those leaves, or the line items of those categories. Leaves with nothing underfunded are left out, and so is
+    /// <paramref name="source"/>, the category the money comes from, whatever <paramref name="only"/> names.
     /// </summary>
-    public static IReadOnlyList<Target> Targets(BudgetSnapshot snapshot, IReadOnlyDictionary<Guid, long> underfunded, IReadOnlySet<Guid>? only)
+    public static IReadOnlyList<Target> Targets(BudgetSnapshot snapshot, IReadOnlyDictionary<Guid, long> underfunded, IReadOnlySet<Guid>? only, Guid? source = null)
     {
         var targets = new List<Target>();
         // OrderBy is stable, so display order holds within each priority.
         foreach (var (leaf, hidden) in BudgetOrder.Leaves(snapshot).OrderBy(l => l.Leaf.Priority))
         {
-            if (hidden) continue;
+            if (hidden || leaf.Id == source) continue;
             if (only is not null && !only.Contains(leaf.Id) && !(leaf.ParentId is Guid p && only.Contains(p))) continue;
             var need = underfunded.GetValueOrDefault(leaf.Id);
             if (need > 0) targets.Add(new Target(leaf.Id, need));
@@ -42,6 +44,12 @@ public static class UnderfundedFunding
     /// </summary>
     public static long FromUnallocated(BudgetComputation computation) =>
         Math.Max(0, Math.Min(computation.MonthResult.Unallocated.Cents, computation.CurrentResult.Unallocated.Cents));
+
+    /// <summary>
+    /// The purse when the money comes from a category: its spare money in the month (SPEC 2.2, "Spare"), zero for a
+    /// category that is not a source. Taking it sends none of the category's months below zero and moves no Unallocated.
+    /// </summary>
+    public static long FromCategory(BudgetComputation computation, Guid categoryId) => computation.Spare(categoryId).Cents;
 
     /// <summary>
     /// Funds the targets in the order given from the purse, each up to its underfunded figure; the last may be partly

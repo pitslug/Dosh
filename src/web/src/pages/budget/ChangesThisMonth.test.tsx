@@ -73,6 +73,23 @@ describe('Changes this month', () => {
     ]);
   });
 
+  it('names the category fund underfunded took the money from, and says what the source gave', async () => {
+    show('groceries');
+    await answer('groceries', [
+      change({ kind: 'fundedUnderfunded', otherCategoryId: 'holiday', otherCategoryName: 'Holiday', deltaCents: 6_000 }),
+      change({ kind: 'fundedUnderfunded', otherCategoryId: 'gone', otherCategoryName: null, deltaCents: 1_000 }),
+      change({ kind: 'fundedOthers', deltaCents: -7_000 }),
+      change({ kind: 'fundedUnderfunded', deltaCents: 2_000 }),
+    ]);
+    expect(await screen.findByRole('list', { name: 'Changes this month' })).toBeTruthy();
+    expect(rows()).toEqual([
+      '3 DecFunded from Holiday+$60.00',
+      '3 DecFunded from a category since deleted+$10.00',
+      '3 DecUsed to fund underfunded categories−$70.00',
+      '3 DecFunded+$20.00',
+    ]);
+  });
+
   it('says when nothing is recorded', async () => {
     show('groceries');
     await answer('groceries', []);

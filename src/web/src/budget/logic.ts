@@ -75,13 +75,16 @@ export function nextPay(pays: BudgetPay[]): (BudgetPay & { nextDate: string }) |
 export function fundMessage(
   r: { allocatedCents: Cents; funded: { categoryId: string }[]; leftShort: { categoryId: string; amountCents: Cents }[] },
   nameOf: (id: string) => string,
+  /** The category the money came from (SPEC 4.6, `fromCategoryId`); none for Unallocated. */
+  source?: string,
 ): string {
   const n = r.funded.length;
   // Chosen from the whole answer, never a zero amount alone: nothing funded with nothing left short means there was
   // nothing to fund (another device funded it first), which is not Unallocated running out.
   let text = r.allocatedCents
-    ? `Allocated ${formatMoney(r.allocatedCents)} across ${n} ${n === 1 ? 'category' : 'categories'}.`
-    : r.leftShort.length ? 'Nothing left in Unallocated to give.' : 'Nothing was underfunded.';
+    ? `Allocated ${formatMoney(r.allocatedCents)} across ${n} ${n === 1 ? 'category' : 'categories'}${source ? ` from ${source}` : ''}.`
+    : !r.leftShort.length ? 'Nothing was underfunded.'
+    : source ? `Nothing spare in ${source} to give.` : 'Nothing left in Unallocated to give.';
   if (r.leftShort.length) {
     const named = r.leftShort.slice(0, 3).map((s) => `${nameOf(s.categoryId)} by ${formatMoney(s.amountCents)}`);
     const more = r.leftShort.length - named.length;

@@ -42,24 +42,39 @@ function emptyNote() {
 
 /* ---------- shared parts ---------- */
 /* Underfunded: what each line still needs this month. Fund tops them up, most critical first. When Unallocated covers it
-   all it funds at once; otherwise it asks: what Unallocated holds, or all of it, taking Unallocated below zero. The app
-   takes both figures from the server (fund.underfundedCents and fund.fromUnallocatedCents). */
-function shortfalls() { return allItems().flatMap(leaves).map(l => ({ l, short: Math.max(0, l.need - l.allocated) })).filter(x => x.short > 0); }
+   all it funds at once; otherwise it asks: what Unallocated holds, a category's spare money, or all of it, taking
+   Unallocated below zero. The app takes every figure from the server (fund.underfundedCents, fund.fromUnallocatedCents
+   and each category's funding.spareCents). */
+function shortfalls() { return allItems().flatMap(leaves).map(l => ({ l, short: Math.max(0, targetOf(l) - l.allocated) })).filter(x => x.short > 0); }
 const fundFigures = () => { const total = shortfalls().reduce((t, x) => t + x.short, 0); return { total, can: Math.min(total, Math.max(0, state.unallocated)) }; };
 function underfundedButton() {
   const { total } = fundFigures();
   if (!total) return `<div class="fact"><span>Underfunded</span><b style="color:var(--ok)">Nothing</b><span>every need is met</span></div>`;
   return `<div class="fact"><span>Underfunded</span><b>${fmt(total)}</b>
-    <button class="linkbtn" data-act="fund" aria-haspopup="dialog" aria-expanded="${!!state.fund}" title="Tops up underfunded categories, most critical first. Asks before taking Unallocated below zero.">Fund it</button></div>`;
+    <button class="linkbtn" data-act="fund" aria-haspopup="dialog" aria-expanded="${!!state.fund}" title="Tops up underfunded categories, most critical first, from Unallocated or from a category’s spare money. Asks before taking Unallocated below zero.">Fund it</button></div>`;
 }
-function fundUnderfunded(belowZero) {
-  let left = belowZero ? Infinity : Math.max(0, state.unallocated), n = 0, moved = 0;
+/* Spare money: what a category can give without dropping below what it needs or below zero. The app takes it from the
+   server (funding.spareCents); here, simplified: Available, and with a need no more than what is allocated above its
+   target (the month's need less what was carried in beyond it, for top up). Only shown categories of the ordinary kind. */
+const targetOf = l => { const carry = Math.max(0, l.available + l.spent - l.allocated); return l.kind !== 'bill' && l.mode !== 'setAside' && carry > l.need ? l.need - carry : l.need; };
+function spares() {
+  return GROUPS.flatMap(g => g.items.flatMap(c => c.children ? c.children.map(k => ({ l: k, name: `${g.name}: ${c.name}: ${k.name}`, hidden: c.hidden || k.hidden }))
+    : [{ l: c, name: `${g.name}: ${c.name}`, hidden: c.hidden }]))
+    .filter(x => !x.hidden && x.l.kind !== 'system')
+    .map(x => ({ ...x, spare: Math.max(0, x.l.need ? Math.min(x.l.available, x.l.allocated - targetOf(x.l)) : x.l.available) }))
+    .filter(x => x.spare > 0);
+}
+/* From Unallocated, or from one category's spare money (source); belowZero takes Unallocated below zero by choice. */
+function fundUnderfunded(belowZero, source) {
+  let left = source ? source.spare : belowZero ? Infinity : Math.max(0, state.unallocated), n = 0, moved = 0;
   const before = snapAlloc();
-  for (const { l, short } of shortfalls()) { if (!left) break; const give = Math.min(short, left); l.allocated += give; l.available += give; left -= give; moved += give; n++; }
-  state.unallocated -= moved;
+  for (const { l, short } of shortfalls()) { if (!left) break; if (source && l === source.l) continue; const give = Math.min(short, left); l.allocated += give; l.available += give; left -= give; moved += give; n++; }
+  if (source) { source.l.allocated -= moved; source.l.available -= moved; } else state.unallocated -= moved;
+  const from = source ? ` from ${source.l.name}` : '';
   /* The words use the count of categories funded, as the server gives it. */
-  if (n) rememberFrom(before, `funded ${n} ${n === 1 ? 'category' : 'categories'} in ${MONTH_NAME}`);
-  toast(moved ? `Allocated ${fmt(moved)} across ${n} ${n === 1 ? 'category' : 'categories'}` : shortfalls().length ? 'Nothing left in Unallocated to give' : 'Nothing was underfunded');
+  if (n) rememberFrom(before, `funded ${n} ${n === 1 ? 'category' : 'categories'}${from} in ${MONTH_NAME}`);
+  toast(moved ? `Allocated ${fmt(moved)} across ${n} ${n === 1 ? 'category' : 'categories'}${from}` : !shortfalls().length ? 'Nothing was underfunded'
+    : source ? `Nothing spare in ${source.l.name} to give` : 'Nothing left in Unallocated to give');
 }
 /* The Fund button: at once when Unallocated covers it all, otherwise the box. */
 function pressFund() {
@@ -72,9 +87,11 @@ function pressFund() {
 function fundChoicesOf() {
   const { can } = fundFigures();
   return [...(can > 0 ? [{ key: 'unallocated', words: `From Unallocated: funds ${fmt(can)}`, belowZero: false }] : []),
+    ...spares().map(x => ({ key: 'c-' + x.l.id, words: `From ${x.name}: ${fmt(x.spare)} spare`, belowZero: false, source: x })),
     { key: 'all', words: 'All of it: takes Unallocated below zero', belowZero: true }];
 }
-function fundBox() {
+/* Named apart from the category panel's fundBox(it), which would otherwise replace it. */
+function fundUnderfundedBox() {
   if (!state.fund) return '';
   const { total } = fundFigures(), list = fundChoicesOf(), active = list[state.fund.active];
   return `<div class="move-box fund-box" role="dialog" aria-modal="true" aria-labelledby="fd-t" style="visibility:hidden">
@@ -88,7 +105,7 @@ function doFund() {
   const pick = fundChoicesOf()[state.fund.active];
   if (!pick) return;
   closeFund();
-  fundUnderfunded(pick.belowZero);
+  fundUnderfunded(pick.belowZero, pick.source);
 }
 function placeFund() {
   const box = $('.fund-box'), btn = $('[data-act="fund"]'); if (!box) return;
@@ -549,7 +566,7 @@ function render() {
   ['.inner > section', '.inner > .detail'].forEach((q, i) => { if ($(q)) { $(q).scrollTop = pos[i][0]; $(q).scrollLeft = pos[i][1]; } });
   const inp = $('input.alloc'); if (inp) { inp.focus(); inp.select(); }
   if (state.move) { $('#app').insertAdjacentHTML('beforeend', moveBox()); placeMove(); }
-  if (state.fund) { $('#app').insertAdjacentHTML('beforeend', fundBox()); placeFund(); }
+  if (state.fund) { $('#app').insertAdjacentHTML('beforeend', fundUnderfundedBox()); placeFund(); }
   if (state.refocus) { const back = $(state.refocus); state.refocus = null; if (back) back.focus(); }
   const rn = $('input.rowrename');
   if (rn) { rn.focus(); if (renaming.select) { rn.select(); renaming.select = false; } else rn.setSelectionRange(rn.value.length, rn.value.length); }
