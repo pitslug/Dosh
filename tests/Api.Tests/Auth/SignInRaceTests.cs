@@ -5,6 +5,7 @@ using System.Text.Json.Nodes;
 using Budgeting.Api.Auth;
 using Budgeting.Api.Data;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
 using static Budgeting.Api.Tests.Auth.AuthTestKit;
 using static Budgeting.Api.Tests.Auth.SessionKit;
 
@@ -102,7 +103,120 @@ public class SignInRaceTests
         Assert.Equal(HttpStatusCode.OK, (await InviteKit.Lookup(app.Client(), token)).StatusCode);
     }
 
+    [Fact]
+    public async Task The_settings_version_row_exists_from_start_up_before_any_save()
+    {
+        await using var app = AuthApp.Start(settings: AuthApp.EnvOidc());
+
+        var row = await app.Db(db => db.Set<Setting>().AsNoTracking().SingleOrDefaultAsync(s => s.Key == AuthSettingKeys.SettingsVersion));
+
+        Assert.Equal("0", row?.Value);
+    }
+
+    [Fact]
+    public async Task Start_up_keeps_a_settings_version_row_that_is_already_there()
+    {
+        await using var app = AuthApp.Start(settings: AuthApp.EnvOidc());
+        await app.SetRowsAsync((AuthSettingKeys.SettingsVersion, "7"));
+
+        var restarted = app.Restart(new LogCapture());
+        await using var scope = restarted.Services.CreateAsyncScope();
+        var rows = await scope.ServiceProvider.GetRequiredService<AppDbContext>().Set<Setting>().AsNoTracking()
+            .Where(s => s.Key == AuthSettingKeys.SettingsVersion).Select(s => s.Value).ToListAsync();
+
+        Assert.Equal(["7"], rows);
+    }
+
+    [Fact]
+    public async Task Two_sign_in_callbacks_at_once_on_an_instance_whose_settings_were_never_saved_both_complete()
+    {
+        var (app, _) = await AdminAppAsync(AuthApp.EnvOidc());
+        await using var _ = app;
+        await AddUserAsync(app, "linked.one", oidcSubject: "subject-1");
+        await AddUserAsync(app, "linked.two", oidcSubject: "subject-2");
+        var second = app.Client();
+        HttpResponseMessage? inner = null;
+        // The first callback has checked the version and is about to save; the second runs whole in that instant.
+        var hook = new SaveHook(SaveHook.AddsASession, async () => inner = await app.RoundTripAsync(second, "/api/auth/oidc/start", "subject-2"));
+        app.Host.Interceptors.Add(hook);
+        var first = app.Client();
+
+        var outer = await app.RoundTripAsync(first, "/api/auth/oidc/start", "subject-1");
+
+        Assert.True(hook.Ran);
+        Assert.Equal("/", inner!.Headers.Location!.OriginalString);
+        Assert.Equal("/", outer.Headers.Location!.OriginalString);
+        Assert.Equal(HttpStatusCode.OK, (await first.GetAsync("/api/auth/me")).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await second.GetAsync("/api/auth/me")).StatusCode);
+    }
+
+    [Fact]
+    public async Task A_settings_save_committing_just_before_a_re_authentication_finishes_refuses_it()
+    {
+        var clock = new ManualClock();
+        await using var app = AuthApp.Start(clock: clock, settings: AuthApp.EnvOidc(("AUTH_PASSWORD_ENABLED", "false")));
+        var admin = app.Client();
+        Assert.Equal("/", (await app.RoundTripAsync(admin, "/api/auth/oidc/start", "admin-subject")).Headers.Location!.OriginalString);
+        var hook = new SaveHook(db => db.ChangeTracker.Entries<Setting>().Any(e => e.Entity.Key == AuthSettingKeys.SettingsVersion && e.State == EntityState.Modified),
+            () => BumpSettingsVersionAsync(app));
+        app.Host.Interceptors.Add(hook);
+
+        var reauth = await app.RoundTripAsync(admin, "/api/auth/oidc/reauth/start?returnUrl=/settings", "admin-subject", authTime: clock.Now);
+
+        Assert.True(hook.Ran);
+        Assert.Equal("/settings?error=oidc_settings_changed", reauth.Headers.Location!.OriginalString);
+        Assert.Equal(HttpStatusCode.Forbidden, (await AuthTestKit.PutSettings(admin, new { oidc = new { autoCreate = true } })).StatusCode);
+    }
+
     // ---- A password write lands only on the hash it read ----
+
+    [Fact]
+    public async Task An_admin_rename_racing_a_sign_in_that_re_hashes_an_old_hash_saves()
+    {
+        var (app, admin) = await AdminAppAsync();
+        await using var _ = app;
+        var memberId = await CreateUserAsync(admin, "member.one", MemberPassword);
+        var oldHash = new PasswordHasher(new Argon2Parameters(MemoryKiB: 8192, Iterations: 1, Parallelism: 1)).Hash(MemberPassword);
+        await app.Db(async db =>
+        {
+            (await db.Set<User>().SingleAsync(u => u.Id == memberId)).PasswordHash = oldHash;
+            await db.SaveChangesAsync();
+        });
+        // The rename has read the row and is about to save; the sign-in and its re-hash run whole in that instant.
+        var hook = new SaveHook(db => db.ChangeTracker.Entries<User>().Any(e => e.Entity.Id == memberId && e.Property(u => u.DisplayName).IsModified),
+            async () => Assert.Equal(HttpStatusCode.NoContent, (await Login(app, "member.one", MemberPassword)).StatusCode));
+        app.Host.Interceptors.Add(hook);
+
+        var rename = await admin.PatchAsJsonAsync($"/api/users/{memberId}", new { displayName = "Member Renamed" });
+
+        Assert.True(hook.Ran);
+        Assert.Equal(HttpStatusCode.OK, rename.StatusCode);
+        Assert.False(app.Service<PasswordHasher>().NeedsRehash((await StoredHashAsync(app, memberId))!));
+        Assert.Equal("Member Renamed", await app.Db(db => db.Set<User>().Where(u => u.Id == memberId).Select(u => u.DisplayName).SingleAsync()));
+    }
+
+    [Fact]
+    public async Task Sign_out_everywhere_racing_a_password_change_still_writes_a_stamp_of_its_own()
+    {
+        var (app, admin) = await AdminAppAsync();
+        await using var _ = app;
+        var memberId = await CreateUserAsync(admin, "member.one", MemberPassword);
+        var here = await CookieAsync(app, "member.one", MemberPassword);
+        string? stampAfterReset = null;
+        var hook = new SaveHook(db => db.ChangeTracker.Entries<User>().Any(e => e.Entity.Id == memberId && e.State == EntityState.Modified),
+            async () =>
+            {
+                Assert.Equal(HttpStatusCode.OK,
+                    (await admin.PatchAsJsonAsync($"/api/users/{memberId}", new { password = "member-password-2", currentPassword = AdminPassword })).StatusCode);
+                stampAfterReset = await app.Db(db => db.Set<User>().Where(u => u.Id == memberId).Select(u => u.SessionStamp).SingleAsync());
+            });
+        app.Host.Interceptors.Add(hook);
+
+        Assert.Equal(HttpStatusCode.NoContent, (await Post(app, here, "/api/auth/logout/everywhere")).StatusCode);
+
+        Assert.True(hook.Ran);
+        Assert.NotEqual(stampAfterReset, await app.Db(db => db.Set<User>().Where(u => u.Id == memberId).Select(u => u.SessionStamp).SingleAsync()));
+    }
 
     [Fact]
     public async Task A_sign_in_that_re_hashes_an_old_hash_never_overwrites_a_password_reset_saved_meanwhile()
@@ -232,7 +346,16 @@ public class SignInRaceTests
 
         Assert.Equal(HttpStatusCode.NotFound, (await InviteKit.Lookup(app.Client(), missed)).StatusCode);
         Assert.Equal(HttpStatusCode.NotFound, (await InviteKit.Accept(app.Client(), missed, "too.late")).StatusCode);
+        // The list says so, rather than showing it as waiting to be used.
+        var listed = (await admin.GetFromJsonAsync<List<InviteEndpoints.InviteResponse>>("/api/users/invites"))!;
+        var dead = Assert.Single(listed, i => i.DisplayName == "Made meanwhile");
+        Assert.True(dead.CreatorLapsed);
         var made = await CreateInviteFromAsync(two, "Made after");
+        Assert.False((await admin.GetFromJsonAsync<List<InviteEndpoints.InviteResponse>>("/api/users/invites"))!.Single(i => i.DisplayName == "Made after").CreatorLapsed);
+        // Renewing it is unchanged: the renewing admin's link, in their term, which works.
+        var renewed = await InviteKit.RenewAsync(admin, dead.Id);
+        Assert.False((await admin.GetFromJsonAsync<List<InviteEndpoints.InviteResponse>>("/api/users/invites"))!.Single(i => i.Id == dead.Id).CreatorLapsed);
+        Assert.Equal(HttpStatusCode.NoContent, (await InviteKit.Accept(app.Client(), renewed, "renewed.one")).StatusCode);
         Assert.Equal(HttpStatusCode.NoContent, (await InviteKit.Accept(app.Client(), made, "in.time")).StatusCode);
     }
 
@@ -254,6 +377,15 @@ public class SignInRaceTests
         Assert.Equal(HttpStatusCode.OK, (await PatchJson(admin, $"/api/users/{twoId}", new { isDisabled = false, currentPassword = AdminPassword })).StatusCode);
 
         Assert.Equal(HttpStatusCode.NotFound, (await InviteKit.Accept(app.Client(), missed, "too.late")).StatusCode);
+    }
+
+    [Fact]
+    public async Task The_first_administrator_starts_a_term_as_an_administrator()
+    {
+        var (app, _) = await AdminAppAsync();
+        await using var _ = app;
+
+        Assert.Equal(1, await app.Db(db => db.Set<User>().Where(u => u.NormalisedUsername == UsernameRules.Normalise(AdminUsername)).Select(u => u.InviteEpoch).SingleAsync()));
     }
 
     private static async Task<string> CreateInviteFromAsync(HttpClient two, string displayName)

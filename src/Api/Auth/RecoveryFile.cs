@@ -71,9 +71,8 @@ public sealed class RecoveryFile(IOptions<AuthSettings> environment, AppDbContex
             return Outcome.Invalid;
         }
 
-        user.PasswordHash = newHash;
+        user.ChangePassword(newHash);
         user.ChangeAdminStanding(isAdmin: true, isDisabled: false); // a new term if they were not one: earlier invites stay dead
-        user.EndAllSessions();
         await UpsertAsync(AuthSettingKeys.RecoveryFileHash, hash, ct);
         // Also turn password sign-in on in the app's own settings, so the next start does not lock the admin out again.
         await UpsertAsync(AuthSettingKeys.PasswordEnabled, "true", ct);
@@ -115,6 +114,8 @@ public sealed class SignInStartup(IServiceScopeFactory scopes, SignInSettingsSer
 
         await using (var scope = scopes.CreateAsyncScope())
         {
+            // Before any request: the settings version row every settings save and callback updates conditionally.
+            await SettingsVersionHold.EnsureRowAsync(scope.ServiceProvider.GetRequiredService<AppDbContext>(), cancellationToken);
             var outcome = await scope.ServiceProvider.GetRequiredService<RecoveryFile>().ApplyAsync(cancellationToken);
             if (outcome == RecoveryFile.Outcome.Applied) settings.ForcePasswordSignInForThisRun();
         }

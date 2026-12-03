@@ -122,8 +122,7 @@ public static class UserEndpoints
         var others = ownPassword ? await AuthEndpoints.OtherSessionIdsAsync(http, db, user.Id, ct) : null;
         if (newHash is not null)
         {
-            user.PasswordHash = newHash;
-            user.EndAllSessions();
+            user.ChangePassword(newHash);
         }
         if (body.IsDisabled == true && !user.IsDisabled) user.EndAllSessions();
         // Starting or ending a term as an enabled administrator moves the invite epoch, so no invite from an earlier term works.

@@ -488,7 +488,7 @@ export function InvitePanel({ inv, token, onRenewed, onCancelled }: {
     });
   }
 
-  const tags = <>{inv.isAdmin && <span className="tag">Administrator</span>}{inv.isExpired ? <span className="tag off">Invite expired</span> : <span className="tag wait">Invited, not yet joined</span>}</>;
+  const tags = <>{inv.isAdmin && <span className="tag">Administrator</span>}{inv.isExpired ? <span className="tag off">Invite expired</span> : inv.creatorLapsed ? <span className="tag off">Invite no longer works</span> : <span className="tag wait">Invited, not yet joined</span>}</>;
   return (
     <>
       <PanelTitle avatar={<Avatar name={inv.displayName} kind="invited" />} title={inv.displayName} tags={tags} sub={expiry} />
@@ -506,7 +506,9 @@ export function InvitePanel({ inv, token, onRenewed, onCancelled }: {
           </div>
         ) : (
           <p className="note">
-            {inv.isExpired ? 'The link has expired. Make a new link to invite them again.' : 'The link was shown once, when it was made, and is not kept here. If it was lost, make a new link.'}
+            {inv.isExpired ? 'The link has expired. Make a new link to invite them again.'
+              : inv.creatorLapsed ? 'Whoever made this link is no longer an administrator, so it no longer works. Make a new link to invite them again.'
+              : 'The link was shown once, when it was made, and is not kept here. If it was lost, make a new link.'}
           </p>
         )}
       </Row>

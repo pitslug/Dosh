@@ -13,7 +13,7 @@ public sealed class SettingsChangedDuringCallbackException(Exception? inner = nu
 /// settings save can never commit between the check and the save and leave a round trip completed under the old settings.
 /// One per request. The callback calls <see cref="Expect"/> after its check; every save the callback's services make then
 /// goes through <see cref="SaveAsync"/>, which writes the version row unchanged in the same save with the version read in
-/// its <c>WHERE</c> (<see cref="Setting.Value"/> is a concurrency token), or inserts it when no save has made one yet. A
+/// its <c>WHERE</c> (<see cref="Setting.Value"/> is a concurrency token); the row always exists (<see cref="EnsureRowAsync"/>). A
 /// settings save claims the next version with a conditional update of that same row, so of the two only one can win.
 /// With nothing expected (every other request) it is a plain save.
 /// </summary>
@@ -54,17 +54,33 @@ public sealed class SettingsVersionHold
         var text = expected.ToString(CultureInfo.InvariantCulture);
         var row = db.ChangeTracker.Entries<Setting>().Select(e => e.Entity).SingleOrDefault(s => s.Key == AuthSettingKeys.SettingsVersion)
             ?? await db.Set<Setting>().SingleOrDefaultAsync(s => s.Key == AuthSettingKeys.SettingsVersion, ct);
-        if (row is null)
-        {
-            // No save has stored a version yet: claim version 0 by inserting it. A settings save inserting its first
-            // version at the same time fails one of the two on the unique key.
-            db.Add(new Setting { Key = AuthSettingKeys.SettingsVersion, Value = text });
-            return;
-        }
+        // The row always exists (the migration and start-up seed it; nothing deletes it). Without it there is nothing to
+        // hold the save to, so the round trip is refused rather than completed unheld.
+        if (row is null) throw new SettingsChangedDuringCallbackException();
         var entry = db.Entry(row);
-        if (entry.State == EntityState.Added) return;
         entry.Property(s => s.Value).OriginalValue = text;
         entry.Property(s => s.Value).IsModified = true; // rewritten unchanged, so the version read is in the WHERE
+    }
+
+    /// <summary>
+    /// Seeds the settings version row at version 0 when it is missing (a database built from the model, or one that
+    /// predates the migration that seeds it), so every later write to it is one conditional update. Idempotent; run at
+    /// start-up before any request.
+    /// </summary>
+    public static async Task EnsureRowAsync(DbContext db, CancellationToken ct)
+    {
+        if (await db.Set<Setting>().AnyAsync(s => s.Key == AuthSettingKeys.SettingsVersion, ct)) return;
+        db.Add(new Setting { Key = AuthSettingKeys.SettingsVersion, Value = "0" });
+        try
+        {
+            await db.SaveChangesAsync(ct);
+        }
+        catch (DbUpdateException)
+        {
+            db.ChangeTracker.Clear();
+            // Another start-up on the same database seeded it first; anything else is a real fault.
+            if (!await db.Set<Setting>().AsNoTracking().AnyAsync(s => s.Key == AuthSettingKeys.SettingsVersion, ct)) throw;
+        }
     }
 
     private static async Task<int> StoredAsync(DbContext db, CancellationToken ct)

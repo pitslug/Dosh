@@ -12,7 +12,7 @@ using Npgsql.EntityFrameworkCore.PostgreSQL.Metadata;
 namespace Budgeting.Api.Data.Migrations
 {
     [DbContext(typeof(AppDbContext))]
-    [Migration("20261203215923_SignInRaces")]
+    [Migration("20261203224523_SignInRaces")]
     partial class SignInRaces
     {
         /// <inheritdoc />
@@ -356,9 +356,12 @@ namespace Budgeting.Api.Data.Migrations
                         .HasColumnType("character varying(255)");
 
                     b.Property<string>("PasswordHash")
-                        .IsConcurrencyToken()
                         .HasMaxLength(200)
                         .HasColumnType("character varying(200)");
+
+                    b.Property<int>("PasswordRevision")
+                        .IsConcurrencyToken()
+                        .HasColumnType("integer");
 
                     b.Property<string>("SessionStamp")
                         .IsRequired()

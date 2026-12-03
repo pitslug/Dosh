@@ -70,12 +70,14 @@ export function lastSignedInText(iso: string | null, now: Date): string {
 export function inviteStatusText(inv: Invite): string {
   const d = readDate(inv.expiresAt);
   if (inv.isExpired) return 'Invite expired';
+  if (inv.creatorLapsed) return 'Invite no longer works';
   return d ? `Invited, expires ${shortDate(d)}` : 'Invited';
 }
 
 /** The line under an invited person's name in the panel. */
 export function inviteExpiryLine(inv: Invite): string {
   const d = readDate(inv.expiresAt);
+  if (!inv.isExpired && inv.creatorLapsed) return 'Invite link no longer works: whoever made it is no longer an administrator';
   if (!d) return inv.isExpired ? 'Invite link expired' : 'Invite link not yet used';
   return inv.isExpired ? `Invite link expired on ${longDate(d)}` : `Invite link expires ${WEEKDAY_LONG[d.getDay()]} ${d.getDate()} ${MONTH_LONG[d.getMonth()]}`;
 }

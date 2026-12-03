@@ -77,7 +77,8 @@ export interface Budget {
 export interface UpdateMeRequest { displayName?: string; password?: string; currentPassword?: string }
 
 /** An invite is not a user: it has no username until it is accepted. Dates are UTC. */
-export interface Invite { id: Id; displayName: string; isAdmin: boolean; expiresAt: string; createdAt: string; isExpired: boolean; budgetIds: Id[] }
+/** `creatorLapsed`: whoever made (or last renewed) the link is no longer an administrator in the term it was made in, so it cannot be used; making a new link revives it. */
+export interface Invite { id: Id; displayName: string; isAdmin: boolean; expiresAt: string; createdAt: string; isExpired: boolean; creatorLapsed: boolean; budgetIds: Id[] }
 export interface CreateInviteRequest { displayName: string; isAdmin: boolean; currentPassword?: string; budgetIds?: Id[] }
 /** The token is given once, straight after creating or renewing, and never again. */
 export interface InviteWithToken { invite: Invite; token: string }

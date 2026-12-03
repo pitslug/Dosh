@@ -567,6 +567,10 @@ describe('fixture api', () => {
     expect((await api.getSignInSettings()).oidc.label.value).toBe('First');
     // A save that changes nothing moves no version, as on the server.
     expect((await api.updateSignInSettings({ version: opened + 1, oidc: { label: 'First' } })).version).toBe(opened + 1);
+    // Judged on the values in effect, as the server judges it: clearing the scopes to their default, or naming the default
+    // label, changes nothing in effect, though it changes what is stored.
+    expect((await api.updateSignInSettings({ version: opened + 1, oidc: { scopes: 'openid profile email' } })).version).toBe(opened + 1);
+    expect((await api.updateSignInSettings({ version: opened + 1, oidc: { scopes: null } })).version).toBe(opened + 1);
   });
 
   it('refuses to turn password sign-in off before your own account is connected', async () => {

@@ -180,16 +180,22 @@ public static class AuthEndpoints
         if (user is null) return Results.Unauthorized();
 
         var ids = await SessionStore.IdsOfAsync(db, user.Id, except: null, ct);
-        user.EndAllSessions();
-        try
+        for (var attempt = 1; ; attempt++)
         {
-            await db.SaveChangesAsync(ct);
-        }
-        catch (DbUpdateConcurrencyException ex) when (User.ClashedOnAUser(ex))
-        {
-            // The password changed after the row was read, and every password change ends every session: the stamp this
-            // save meant to change has already moved. The rows read before are still removed below.
-            db.ChangeTracker.Clear();
+            user.EndAllSessions();
+            try
+            {
+                await db.SaveChangesAsync(ct);
+                break;
+            }
+            catch (DbUpdateConcurrencyException ex) when (User.ClashedOnAUser(ex) && attempt < 5)
+            {
+                // The password changed after the row was read. This only takes access away, so the row is read again and
+                // a stamp of its own saved, and the 204 means every session at that moment has ended.
+                db.ChangeTracker.Clear();
+                user = await db.Set<User>().SingleOrDefaultAsync(u => u.Id == user.Id, ct);
+                if (user is null) return Results.Unauthorized();
+            }
         }
         var removed = await sessions.RemoveAsync(ids);
         await http.SignOutAsync(AuthNames.CookieScheme);
@@ -239,8 +245,7 @@ public static class AuthEndpoints
         if (newHash is not null)
         {
             others = await OtherSessionIdsAsync(http, db, user.Id, ct); // read before the stamp save
-            user.PasswordHash = newHash;
-            user.EndAllSessions();
+            user.ChangePassword(newHash);
         }
         try
         {

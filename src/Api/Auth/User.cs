@@ -20,12 +20,26 @@ public sealed class User
     public required string DisplayName { get; set; }
 
     /// <summary>
-    /// An Argon2id string in PHC format (see <see cref="PasswordHasher"/>), or null for an OIDC-only user. A concurrency
-    /// token: every save of the row carries the hash it was loaded with, so a write decided on a password read (a sign-in
-    /// and its re-hash, a password change) never lands over a password changed since; it fails, and the endpoint answers
-    /// <see cref="PasswordChangedMeanwhile"/>.
+    /// An Argon2id string in PHC format (see <see cref="PasswordHasher"/>), or null for an OIDC-only user. Set directly only
+    /// on a new user and by a sign-in's re-hash of the same password; a real change goes through <see cref="ChangePassword"/>.
     /// </summary>
     public string? PasswordHash { get; set; }
+
+    /// <summary>
+    /// Raised by every real password change (<see cref="ChangePassword"/>) and by nothing else: not a sign-in's re-hash. A
+    /// concurrency token: every save of the row carries the value it was loaded with, so a write decided on an earlier read
+    /// (a sign-in and its re-hash, another password change, a rename) never lands over a password changed since; it fails,
+    /// and the endpoint answers <see cref="PasswordChangedMeanwhile"/>.
+    /// </summary>
+    public int PasswordRevision { get; private set; }
+
+    /// <summary>A real change of password: the new hash, a new <see cref="PasswordRevision"/>, and every session ended.</summary>
+    public void ChangePassword(string hash)
+    {
+        PasswordHash = hash;
+        PasswordRevision++;
+        EndAllSessions();
+    }
 
     public string? OidcIssuer { get; set; }
     public string? OidcSubject { get; set; }
@@ -78,7 +92,7 @@ public sealed class User
 
     public const string PasswordChangedCode = "password_changed";
 
-    /// <summary>True when a failed save failed on a user row, which only a password changed since it was read can do.</summary>
+    /// <summary>True when a failed save failed on a user row, which only a password changed since it was read can do (<see cref="PasswordRevision"/>).</summary>
     public static bool ClashedOnAUser(DbUpdateConcurrencyException ex) => ex.Entries.Any(e => e.Entity is User);
 
     public void SetUsername(string username)
@@ -97,7 +111,8 @@ public sealed class UserConfiguration : IEntityTypeConfiguration<User>
         builder.Property(u => u.Username).HasMaxLength(UsernameRules.MaxLength).IsRequired();
         builder.Property(u => u.NormalisedUsername).HasMaxLength(UsernameRules.MaxLength).IsRequired();
         builder.Property(u => u.DisplayName).HasMaxLength(UsernameRules.MaxDisplayNameLength).IsRequired();
-        builder.Property(u => u.PasswordHash).HasMaxLength(200).IsConcurrencyToken();
+        builder.Property(u => u.PasswordHash).HasMaxLength(200);
+        builder.Property(u => u.PasswordRevision).IsConcurrencyToken();
         builder.Property(u => u.OidcIssuer).HasMaxLength(500);
         builder.Property(u => u.OidcSubject).HasMaxLength(255);
         builder.Property(u => u.SessionStamp).HasMaxLength(64).IsRequired();

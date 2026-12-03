@@ -7,7 +7,7 @@ const DEAD = { status: 404, message: 'This invite link is not valid. Ask for a n
 describe('fixture invites', () => {
   it('lists the invited people, newest first, with the server saying which have expired', async () => {
     const list = await admin().listInvites();
-    expect(list.map((i) => [i.displayName, i.isExpired])).toEqual([['Sam', false], ['Casey', true]]);
+    expect(list.map((i) => [i.displayName, i.isExpired, i.creatorLapsed])).toEqual([['Sam', false, false], ['Casey', true, false]]);
   });
 
   it('asks for a fresh sign-in before creating an invite, then gives the token once', async () => {

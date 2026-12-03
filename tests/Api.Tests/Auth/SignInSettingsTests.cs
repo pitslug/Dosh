@@ -238,6 +238,30 @@ public class SignInSettingsTests
     }
 
     [Fact]
+    public async Task A_save_refused_because_the_settings_in_memory_are_stale_reloads_them_so_the_next_save_works()
+    {
+        await using var app = AuthApp.Start();
+        var admin = app.Client();
+        await AuthApp.SetUpAdminAsync(admin);
+        // A save committed its version and then failed to reload: the row moved, the snapshot did not.
+        await app.Db(async db =>
+        {
+            var row = await db.Set<Setting>().SingleOrDefaultAsync(s => s.Key == AuthSettingKeys.SettingsVersion);
+            var next = (int.Parse(row?.Value ?? "0", System.Globalization.CultureInfo.InvariantCulture) + 1).ToString(System.Globalization.CultureInfo.InvariantCulture);
+            if (row is null) db.Add(new Setting { Key = AuthSettingKeys.SettingsVersion, Value = next });
+            else row.Value = next;
+            await db.SaveChangesAsync();
+        });
+
+        var refused = await Put(admin, new { oidc = new { label = "First try" } });
+        Assert.Equal(HttpStatusCode.Conflict, refused.StatusCode);
+        Assert.Equal("settings_changed", (string?)JsonNode.Parse(await refused.Content.ReadAsStringAsync())!["code"]);
+
+        Assert.Equal(HttpStatusCode.OK, (await Put(admin, new { oidc = new { label = "Second try" } })).StatusCode);
+        Assert.Equal("Second try", app.Service<SignInSettingsService>().Current.Label.Value);
+    }
+
+    [Fact]
     public async Task A_stale_save_that_would_change_nothing_is_refused_too()
     {
         await using var app = AuthApp.Start();

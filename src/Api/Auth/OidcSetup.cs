@@ -237,6 +237,9 @@ public static class OidcSetup
                 var result = await services.GetRequiredService<OidcReauthService>()
                     .ConfirmAsync(new OidcReauthAttempt(OidcFlow.StartedBy(context.Properties), current, identity, AuthTime(token)), ct);
                 if (result.User is null) { Refuse(context, mode, returnUrl, result.Refusal!.Value); return null; }
+                // Re-authentication writes nothing of its own, so it makes a held save of the version row alone: a
+                // settings save that committed after the check refuses it, as it refuses every other mode.
+                await services.GetRequiredService<SettingsVersionHold>().SaveAsync(services.GetRequiredService<AppDbContext>(), ct);
                 principal = AuthPrincipal.Create(result.User, sessionId, result.ReauthAt);
                 break;
             }
@@ -279,7 +282,7 @@ public static class OidcSetup
     }
 
     /// <summary>Swaps in the settings in force and re-applies the scheme, as a save does. A failure is logged by type; the refusal stands.</summary>
-    private static void ReloadSettings(IServiceProvider services)
+    internal static void ReloadSettings(IServiceProvider services)
     {
         try
         {

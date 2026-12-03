@@ -173,6 +173,9 @@ public static class SignInSettingsEndpoints
             if (!await ClaimNextVersionAsync(db, current.Version, ct))
             {
                 await tx.RollbackAsync(ct);
+                // The settings in memory may be stale (a save committed and its reload failed): read them again and
+                // re-apply the scheme, as the callback does, so the next read gives the version in force.
+                OidcSetup.ReloadSettings(http.RequestServices);
                 return SettingsChangedMeanwhile();
             }
 
@@ -213,7 +216,7 @@ public static class SignInSettingsEndpoints
             catch (DbUpdateException)
             {
                 await tx.RollbackAsync(ct);
-                return SettingsChangedMeanwhile(); // a concurrent first save inserted the version row, or a callback claimed it
+                return SettingsChangedMeanwhile();
             }
             await tx.CommitAsync(ct);
         }
@@ -258,11 +261,7 @@ public static class SignInSettingsEndpoints
     {
         var inv = System.Globalization.CultureInfo.InvariantCulture;
         var next = (expected + 1).ToString(inv);
-        if (expected == 0 && !await db.Set<Setting>().AnyAsync(s => s.Key == AuthSettingKeys.SettingsVersion, ct))
-        {
-            db.Add(new Setting { Key = AuthSettingKeys.SettingsVersion, Value = next }); // a concurrent insert fails on the unique key
-            return true;
-        }
+        // The row always exists (the migration and start-up seed it), so this is the one write: a conditional update.
         var old = expected.ToString(inv);
         var updated = await db.Set<Setting>()
             .Where(s => s.Key == AuthSettingKeys.SettingsVersion && s.Value == old)

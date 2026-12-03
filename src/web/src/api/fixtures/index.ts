@@ -192,7 +192,7 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
 
   // ---------- invites (SPEC 4.1b) ----------
   // Only a token's owner ever sees it; the invented server keeps token -> invite id, standing in for the stored hash.
-  type FixtureInvite = Omit<Invite, 'isExpired'> & { createdBy: string };
+  type FixtureInvite = Omit<Invite, 'isExpired' | 'creatorLapsed'> & { createdBy: string };
   const INVITE_DAYS = 7;
   let invites: FixtureInvite[] = [
     { id: 'inv1', displayName: 'Sam', isAdmin: false, createdAt: daysFromNow(-2), expiresAt: daysFromNow(INVITE_DAYS - 2), createdBy: 'u1', budgetIds: [FIXTURE_BUDGET_ID] },
@@ -200,7 +200,10 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
   ];
   const tokens = new Map<string, string>([[FIXTURE_INVITE_TOKEN, 'inv1'], [FIXTURE_EXPIRED_INVITE_TOKEN, 'inv2']]);
   const DEAD_INVITE = 'This invite link is not valid. Ask for a new one.';
-  const inviteView = ({ createdBy: _by, ...i }: FixtureInvite): Invite => { void _by; return { ...i, isExpired: new Date(i.expiresAt) <= fixtureNow() }; };
+  // As the server: an invite whose creator is no longer an enabled administrator is listed as no longer working.
+  const inviteView = ({ createdBy, ...i }: FixtureInvite): Invite => ({
+    ...i, isExpired: new Date(i.expiresAt) <= fixtureNow(), creatorLapsed: !users.some((u) => u.id === createdBy && u.isAdmin && !u.isDisabled),
+  });
   const newToken = (): string => {
     const bytes = new Uint8Array(32);
     crypto.getRandomValues(bytes);
@@ -298,7 +301,10 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
       throw new ApiError(409, 'The sign-in settings were changed by someone else while you were editing them. Reload and try again.', null, 'settings_changed');
     }
     const cur = signInView();
-    const before = JSON.stringify(signIn);
+    // As the server judges it: by the values in effect (a cleared field is its default), and a secret sent always counts.
+    const effective = (s: SignInSettings) => JSON.stringify([s.passwordEnabled.value, s.oidc.issuer.value, s.oidc.clientId.value, s.oidc.scopes.value,
+      s.oidc.label.value, s.oidc.autoCreate.value, s.oidc.secretSet]);
+    const before = effective(cur);
     const o = body.oidc ?? {};
     const fixed: [boolean, boolean, string][] = [
       ['passwordEnabled' in body, cur.passwordEnabled.fromEnvironment, 'Password sign-in'], ['issuer' in o, cur.oidc.issuer.fromEnvironment, 'The issuer'],
@@ -328,7 +334,7 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
     if ('scopes' in o) signIn.scopes = o.scopes ?? null;
     if ('label' in o) signIn.label = o.label ?? null;
     if (o.autoCreate !== undefined) signIn.autoCreate = o.autoCreate;
-    if (JSON.stringify(signIn) !== before) signInVersion++;
+    if (effective(signInView()) !== before || !!o.clientSecret) signInVersion++;
     reauthed = false;
     return signInView();
   };

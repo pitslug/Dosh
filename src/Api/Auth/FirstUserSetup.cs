@@ -24,8 +24,7 @@ public sealed class FirstUserSetup(AppDbContext db, SettingsVersionHold hold)
     /// </summary>
     public async Task<bool> TryCreateFirstAdminAsync(User user, CancellationToken ct = default)
     {
-        user.IsAdmin = true;
-        user.IsDisabled = false;
+        user.ChangeAdminStanding(isAdmin: true, isDisabled: false); // the first administrator's first term
 
         DbUpdateException failure;
         await using (var tx = await db.Database.BeginTransactionAsync(ct))
