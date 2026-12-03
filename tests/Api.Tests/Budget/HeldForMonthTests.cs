@@ -76,22 +76,22 @@ public class HeldForMonthTests
     [Fact]
     public async Task Fund_to_Plan_counts_the_surplus_so_the_read_and_the_write_agree_and_a_second_press_adds_nothing()
     {
-        // Plan is 108.33; 600.00 is held beyond December's 100.00, so the month aims at -491.67: with 580.00 moved out it
-        // adds 88.33, not 688.33 (owner, 3 December 2026).
+        // Plan is 108.33, funded as 108.34 (owner, 3 December 2026); 600.00 is held beyond December's 100.00, so the month
+        // aims at -491.66: with 580.00 moved out it adds 88.34, not 688.34 (owner, 3 December 2026).
         var (app, pocket) = await CarriedInAsync(-58_000);
         using var _ = app;
 
         var month = await app.Month("2026-12");
-        Assert.Equal(8_833, Funding(month, pocket).Cents("planAddCents"));
+        Assert.Equal(8_834, Funding(month, pocket).Cents("planAddCents"));
         var result = await app.Api.Ok(app.Api.Post("/api/budget/2026-12/fund-period", new { categoryId = pocket, scale = "month", to = "plan" }));
-        Assert.Equal(8_833, result.Cents("allocatedCents"));
+        Assert.Equal(8_834, result.Cents("allocatedCents"));
 
         var after = await app.Month("2026-12");
-        Assert.Equal(-49_167, after.Figures(pocket).Cents("allocatedCents"));
+        Assert.Equal(-49_166, after.Figures(pocket).Cents("allocatedCents"));
         Assert.Equal(0, Funding(after, pocket).Cents("planAddCents"));
         var again = await app.Api.Ok(app.Api.Post("/api/budget/2026-12/fund-period", new { categoryId = pocket, scale = "month", to = "plan" }));
         Assert.Equal(0, again.Cents("allocatedCents"));
-        Assert.Equal(-49_167, (await app.Month("2026-12")).Figures(pocket).Cents("allocatedCents"));
+        Assert.Equal(-49_166, (await app.Month("2026-12")).Figures(pocket).Cents("allocatedCents"));
     }
 
     // ---- Needs by a date ----

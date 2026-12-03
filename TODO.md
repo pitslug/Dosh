@@ -2,8 +2,6 @@
 
 Open items found during the build that were not fixed in the slice that found them. One line each. Decisions that need the owner are marked **owner**.
 
-- **owner** A later month "has data" even if its only entries have no budget effect (loan interest), which can change an earlier month's Unallocated after the fact. Follows the spec wording. `src/Engine/BudgetMaths/BudgetCalculator.cs:59`.
-- **owner** One card spending while another refunds in the same category can show the first card's payment category higher than the cash set aside for it; totals still conserve. `docs/SPEC.md` 2.4 step 4.
 - A sign-in settings save can still commit between the single-sign-on callback's read of the settings version and the callback's own save, so that one round trip completes under the old settings. The database check of `docs/SPEC.md` 4.1d only narrows the window; the deeper fix is to make the callback's own save conditional on the version row. `src/Api/Auth/OidcSetup.cs`.
 - Two own-password changes made at once from two sessions of the same person sign both sessions out: each re-issues with its own stamp and the later stamp wins. Fail-safe (the person signs in again), but surprising. `src/Api/Auth/AuthEndpoints.cs`.
 - A password sign-in whose stored hash needs a re-hash also writes `PasswordHash`, so if an admin resets that password between the sign-in's read and its save, the old password's re-hash overwrites the reset (the session itself still dies on the stamp). Predates the sign-in hardening. Write the re-hash only if the hash read is still the stored one. `src/Api/Auth/AuthEndpoints.cs`.
@@ -14,10 +12,8 @@ Open items found during the build that were not fixed in the slice that found th
 - No endpoint deletes a category group. `src/Api/Categories`.
 - The rule "a plain row outside the budget takes no category" is written in six places: `TransactionRules.TakesNoCategory`, `TransactionShape.Check`, `TransactionWriter.CanClearAsync`, the SQL narrowing in `AccountAttention.Candidates`, `ImportPlanner.AddPlain`, and on the web `plainRowTakesNoCategory` and the fixtures. Give it one predicate the shape check, bulk clear and the planner all call (the SQL narrowing and the client can only mirror it). `src/Api/Transactions/TransactionRules.cs`.
 - Balancing rows on card and loan accounts created before `IsBalancing` existed are not marked, and uncategorised cleared rows from before the category rule can still be reconciled. Backfill by memo and account kind. `src/Api/Accounts/Reconciler.cs`.
-- A line item funds by its own priority; a parent category has none. Decide whether a parent should set a default for its items. **owner**
 - A sign-in settings form left open while another admin saves will overwrite their change; only two saves at the same instant are refused. Return a version from `GET /auth/settings` and require it on save. `src/Api/Auth/SignInSettingsEndpoints.cs`, `src/web`.
 - Existing loans get their repayment bill only when the loan is next saved (open the account, Save). Add a one-off backfill at start-up if anyone else has loans from before this change. `src/Api/Scheduled/LoanRepaymentBill.cs`.
-- A loan deleted of its bill on purpose, with no other need, gets the bill back the next time the loan is saved. Decide whether "no need at all" should stick. **owner**
 - A loan's `nextDue` is stored once and also sent back by the account window on every save, so the server has to work out whether it was really changed. Send it only when the owner edits it, or keep it only on the bill. `src/Api/Accounts/AccountService.cs`, `src/web/src/shell/AccountDialog.tsx`.
 - The need window's loan warning does not work out whether a different schedule's yearly total still covers the repayments; it asks for a check. `src/web/src/budget/logic.ts`.
 - A loan's schedule is held twice (`LoanTerms.NextDue` and its repayment need). Let the need be the only holder. `src/Api/Scheduled`, `src/Api/Accounts/LoanTerms.cs`.
@@ -33,12 +29,9 @@ Open items found during the build that were not fixed in the slice that found th
 - An import's Apply is tied to its request: it runs only while the request is open, and the person sees nothing (no progress, and no outcome if the answer is lost) until it answers. A separate later piece: progress and outcome, without changing what the apply writes. `src/Api/Import/ImportFeature.cs`, `src/web`.
 - **owner** A tracking account whose transactions do not add up is listed on the run that creates it, though its balance here is YNAB's figure and nothing needs correcting. Drop it from the list if it is only noise. `src/Api/Import/ImportPlanner.cs` (`ListUnbalanced`).
 - `useBudgetGone` keeps its own set of budgets already handled and clears an entry when `GET /budgets` lists it again; deriving "already handled" from the list's contents would leave one source of truth. `src/web/src/shell/useBudgetGone.ts`.
-- **owner** Register column resizing: Payee can be narrowed to 80 px, below what "Transfer: Home loan" needs, and Out and In to 80 px, where a six-figure amount is cut short with an ellipsis (its whole figure is the cell's title). The state column (152 px with the running total hidden) and Note have no handle. Decide whether any floor should be higher.
 - **owner** Register: above phone width the columns are fixed by the header (owner, 1 December 2026: edit mode never changes column widths). With the running total hidden, the running-total column keeps no width and the state column widens to 152 px in every state, idle included, so an edit row's buttons fit there; check the look. At phone width (up to 760 px) the table still lays out from its contents and scrolls sideways, so entering edit mode there still moves columns (Date about 64 to 138 px). `mockups/assets/dosh.css`.
 - **owner** Register at phone width: the split lines' Category boxes are narrow and the row's buttons sit off to the right, as for any edit row; the whole register table (about 616 px at a 375 px screen) scrolls sideways, editing or not. A clean fix is a phone layout for the register (stacked rows, or editing in a sheet), which needs a design decision first. `mockups/register.html`.
 - **owner** Register: the edit row cannot empty a stored loan or tracking transfer's Category box (it is required, as on every row), though `PATCH` with `categoryId: null` from either leg clears it while uncleared. Decide whether the web should offer that. Undo step words ("transfer to Home loan") still say transfer for a payment. `src/web/src/register/undo.ts`.
-- **owner** Register: a new payee whose name starts "Payment:" or "Transfer:" cannot be made from the register (bank-style names such as "Payment: BPAY"); the row refuses it as a mistyped account. `src/web/src/register/entry.ts` (`looksLikeTransfer`).
-- **owner** Register: a redraw reads "Transfer from {loan}" in the list but "Payment: {loan}" in the edit row's Payee box, and undo labels still say "transfer" for a payment. `src/web/src/pages/account/RegisterRows.tsx`, `src/web/src/register/undo.ts`.
 - The approve decision for a loan-side leg can rest on the other leg's category, which is not held against a concurrent edit (same as the tick). `src/Api/Transactions/TransactionWriter.cs`.
 - **owner** Needs by a date, top up: a payment still outstanding when the next cycle begins leaves its money counted towards the new cycle, so that month asks too little (for a cycle longer than a month, the whole cycle asks nothing and shows covered) and the line goes short when both land; the forward figures do not show it. Cannot be fixed without tying payments to occurrences, which `docs/SPEC.md` 4.15 removed. Watch it in the parallel-run month.
 - **owner** Covering money for a need by a date (funded ahead, Runway) excludes all spending on the line in the cycle, not only the payment, so a line that also pays for other things looks better covered ahead than its cash is. `docs/SPEC.md` 2.2.
@@ -46,7 +39,6 @@ Open items found during the build that were not fixed in the slice that found th
 - A hand hide of a payment category racing a reopen of its account can leave an open account's payment category hidden: `Category` has no concurrency token, so the hide's check (account closed) can be stale when it saves. `src/Api/Categories/CategoryService.cs`, `src/Api/Accounts/AccountService.cs`.
 - After a payment category is hidden, an allocation, an undo, or an edit on its closed account can still put money into it, out of sight; the money check runs only at hide time. `src/Api/Budget/BudgetService.cs`, `src/Api/Undo`, `src/Api/Transactions`.
 
-- **owner** Register: Split (row menu, 2 December 2026) has the letter S inside the menu only, not as a register key like E, A, C and D: the keys line at 1440 px has about 50 px to spare and "S split" needs about 63 px, so it would wrap. Decide whether S should be a register key (and what leaves the line for it). `src/web/src/pages/account/RegisterRows.tsx` (`KeysLegend`).
 - The register's "Last reconciled 30 Nov" in the account header is not a transaction's date and keeps its short form; say if it should carry the year too. `src/web/src/pages/account/AccountHeader.tsx`.
 
 ## Undo and redo (4.14), left after review
@@ -73,7 +65,6 @@ Open items found during the build that were not fixed in the slice that found th
 - A person cannot change only the letter case of a twin category's name while the other twin exists (it is refused as a clash); rename the other first. Decide if that matters. **owner**
 
 ## Left after the one-name rule (2 December 2026)
-- A card or loan may be named like an ordinary category, which makes its payment category a twin (the one-name rule never checks an account's name). Decide whether an account name is refused when a category has it. **owner**
 - Name what is there (built 3 December 2026, SPEC 4.9) is not an undo step, like every category change; it is put back by hand (SPEC 4.9 says how). The ask's words say "transactions, allocations or a need" rather than the proposed "transactions", because a need alone also triggers it: confirm the words. A hidden category with history is refused rather than asked about. **owner**
 
 ## Left after the budget windows (2 December 2026)
@@ -81,7 +72,6 @@ Open items found during the build that were not fixed in the slice that found th
 ## Left after All accounts (server side)
 
 - **A transfer found through its open leg counts with that leg's sign.** When a transfer's cash account is closed, a category filter finds it by its other leg, and the totals add that leg's own amount: a $300 loan repayment under its category then reads as $300 in, not out. One rule for which leg stands for a transfer and what signed amount its effect adds would fix both; SPEC 4.4 says so, and `AllAccountsTests.A_transfer_whose_cash_leg_is_on_a_closed_account_is_found_by_its_open_leg` and `AllAccountsTransferFilterTests` pin it; the fix rewrites them.
-- **One uncategorised cash-to-loan transfer counts as two to categorise**, because both legs are rows, though one choice clears both. **Owner**: count it once?
 - **`FullCategoryName` throws if called on rows loaded without `forSearch`.** Not reachable today; make it impossible by type, not by a flag.
 ## Left after fund a period (2 December 2026)
 
@@ -98,7 +88,6 @@ Open items found during the build that were not fixed in the slice that found th
 
 ## Left after the budget table became month only (owner, 3 December 2026)
 
-- **The Week, Fortnight and Year views of the budget table are removed from the screen.** Three definitions of the Week column in three days showed the table should not re-derive monthly figures per period. The server still reads those scales and `POST /budget/{month}/fund-period` still takes week and fortnight; nothing on screen uses them. Remove them from the API, or revive them for the idea below.
 - **Fund by pay period** (idea, owner): someone paid weekly or fortnightly wants "how much do I put in from this pay". Not a table view and not a separate cadence setting: tie one funding button to the pays already set up in Income ("Fund until next pay"), which have real dates, so "which fortnight" is known. A 4-weekly cadence would need an anchor date of its own. Not built.
 
 ## Left after select everything matching (3 December 2026)
@@ -122,12 +111,10 @@ Open items found during the build that were not fixed in the slice that found th
 
 - **A need by a date asks for the whole shortfall in one month once its cycle was over-covered**, but spreads it over the months left otherwise. As briefed; a discontinuity the owner may notice.
 - **`BillNeed.AllocationTarget` builds the cycle twice per call** (cost only).
-- **The Plan box can show its tick with nothing ever allocated** (`FundingPair.tsx`, `met = adds <= 0`): a category holding more than the month figure plus Plan now has a Plan add of 0. The Now box already did this with a surplus. Against the rule that a tick is shown only when the figures prove the act happened; owner may notice.
 
 ## Payees: Delete unused (review of 3 December 2026, advisories)
 
 - **The question's count is the list's, not what the server deletes**: a row deleted on another device meanwhile makes it delete one more. The toast says the true number. Deeper fix: send `expectedCount` and refuse on a difference, as the bulk filter does.
-- **A payee set up with other names or a suggested category and no rows is swept too.** Owner's call whether the question should say so or leave those out.
 
 ## Bulk category change on past rows (owner, 3 December 2026: not critical)
 
@@ -142,7 +129,6 @@ Open items found during the build that were not fixed in the slice that found th
 
 ## Fund it from a category (review of 3 December 2026, advisories)
 
-- **A top up need treats everything carried beyond the month figure as spare** (**owner**): a savings category set up as top up offers its whole built-up balance; set aside never does; a need by a date before its first cycle offers everything carried. Worth one line in the box or the need window.
 - **Cost with a far-future date**: the run now always reaches the last data month, so one transaction dated decades ahead makes every read walk those months for each need.
 - **The fixtures' spare reads December's figures in every month** and only the buffer has later months, so no web test sees a forward cap on another category.
 
@@ -162,13 +148,17 @@ Open items found during the build that were not fixed in the slice that found th
 
 ## Owner decisions, 3 December 2026 (being built)
 
-- **A transfer arriving as one leg only counts as uncategorised spending**, so it shows up and asks for a category; the engine does not throw. Rewrites `A_cash_to_card_transfer_arriving_as_the_cash_leg_alone...`.
-- **Spare is capped so no later month becomes more underfunded** (the source's `Need.Underfunded` in any later data month must not rise).
-- **Fund it on a past month checks every month from the viewed one to today** and funds only what all of them can afford. Rewrites `FundUnderfundedEdgeTests.Funding_a_past_month_is_held_to_...`.
 - **Hiding a category that holds money asks to return its Available to Unallocated** (an ordinary move this month, undoable) and then hides it; an overspent category must be covered first; a hidden category still shows on the budget page while its month is not zero, so the payment-category hide guard can go.
-- **Fund to Plan rounds the Plan month figure up for funding** (108.34 for 25.00 a week): the year ends a few cents over instead of showing 0.01 overspent.
 
 ## Owner decisions, 3 December 2026 (settled, nothing to build)
+
+- **Card refunds across cards stay as they are**: one card spending while another refunds in the same category can show the first card's payment category above the cash set aside; totals conserve (owner).
+- **A top up need's built-up balance counts as spare, by design**: a real savings category is set aside, never top up (owner).
+- **A parent category sets no priority for its line items** (owner).
+- **"Payment:" and "Transfer:" stay refused as new payee names in the register**; name such a payee "BPAY Payment" (owner).
+- **Split stays in the row menu only**, not on the keys line (owner).
+- **Register column floors stay at 80 px** (owner). Widths are remembered per budget in the browser on that device.
+- **Hide in the Categories window judges this month** (owner).
 
 - **A need due on the 1st stays asked for in its own month.** Asking in the month before would make a need due on the 14th appear on the 14th; topping up on the 3rd or 4th covers the next 1st (owner).
 - **No database backstop for one buffer per budget.** It would need two saves; the serialisable rule is enough (owner).
@@ -188,3 +178,20 @@ Open items found during the build that were not fixed in the slice that found th
 
 - **Save-on-blur boxes are hand-rolled in each window** (`saving`, queue, refused name, closing, mounted flag). The Categories window drops a leave that arrives while its rename request is still in flight (Payees queues it). Deeper fix: one shared hook both windows use, whose replay asks the box open now what to send. Its review found: a queued save must not run after unmount, nor be dropped when another row's save succeeds.
 - **An arrow from a tick box that is not the current row's** moves relative to the current row, not the focused box.
+
+## Owner decisions, 3 December 2026 (to build in the closing packages)
+
+- **Only entries with a budget effect make a month "have data"**, so loan interest and other no-effect rows never move an earlier month's Unallocated. `src/Engine/BudgetMaths/BudgetCalculator.cs`.
+- **An uncategorised transfer between cash and a loan counts once** in the "to categorise" figures and the side-panel dots.
+- **Deleting a loan's repayment need sticks**: saving the loan does not recreate it (`LoanRepaymentBill.SyncAsync`); the owner can add it back in the need window.
+- **A payment (cash with a card or loan) reads "Payment" everywhere**: the register list, the edit row and undo labels; "Transfer" only between cash or tracking accounts.
+- **Delete unused deletes set-up payees too**, and its question says their other names and suggested categories go with them.
+- **A card or loan may not take a name a category already has** (create and rename), with words naming which.
+- **The Plan box reads "Covered" when money held already covers Plan** without an allocation, instead of the Funded tick.
+- **Remove the Week, Fortnight and Year scales from the budget read**, keeping only what the Runway (`RUNWAY_SCALE`) and fund a period use.
+
+## Money rules (reviews of 3 December 2026, advisories)
+
+- **A lone transfer leg is not flagged in the register** (owner, 3 December 2026: a flag was built and backed out after two blocked reviews, because it offered a category the server refused). Its money shows in Uncategorised. For the refactor night: one rule for "lone" shared by the engine (which pairs by date, accounts and amount, `TransferPairing`) and the server (`TransferPairId`), for example `TransferPairId` on `LedgerEntry`, and a category written on a lone leg turning it into a plain row. Two card-leg gaps remain (a lone card leg to cash or to another card is still payment activity).
+- **Spare's search scans every month to a far-future data month per step** (`Spare.LargestTakeLeavingLaterMonths`): one allocation dated decades ahead makes every budget read slow. Cap or memoise.
+- **`planFundCents` is described as "the month figure Fund to Plan funds to"**, which is untrue for a need by a date (its Fund to Plan is Fund to Needed); the box is drawn only for weekly and fortnightly needs, so nothing on screen is wrong.

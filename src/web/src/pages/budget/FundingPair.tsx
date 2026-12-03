@@ -49,7 +49,9 @@ export function FundingPair({ category: c, ready, onFund }: {
           <div className="n"><small>{FUND_BOX.nowLabel}</small><b>{formatMoney(f.monthNeededCents, true)}</b><small>{L.actual}</small></div>
         )}
         {funding && onFund && weekPaced ? (
-          <FundBox cls="p" label={FUND_BOX.planLabel} figure={f.planCents} adds={funding.planAddCents}
+          // The box shows what pressing it gives (owner, 3 December 2026): the server's planFundCents, the Plan rounded up
+          // for funding; the Plan column keeps planCents.
+          <FundBox cls="p" label={FUND_BOX.planLabel} figure={funding.planFundCents} adds={funding.planAddCents}
             what={FUND_BOX.planWhat} ready={ready} onFund={() => onFund('plan')} />
         ) : (
           <div className="p"><small>{FUND_BOX.planLabel}</small><b>{formatMoney(f.planCents, true)}</b><small>{L.averaged}</small></div>
