@@ -175,7 +175,7 @@ public class AllAccountsTests(TestHost host) : IClassFixture<TestHost>
     [Fact]
     public async Task An_uncategorised_transfer_between_cash_and_a_loan_counts_once_in_the_figures_to_categorise()
     {
-        // Owner, 3 December 2026: the transfer is counted on its cash leg, where the category sits; both legs keep their flags.
+        // Owner, 3 December 2026: the transfer waits on its cash leg, where the category sits, and is counted there only.
         var api = await NewBudget();
         var cash = await api.CreateAccount("Once Cash", openingCents: 100000);
         var loan = await api.CreateAccount("Once Loan", group: "loan", openingCents: -500000, loan: Loan);
@@ -186,7 +186,8 @@ public class AllAccountsTests(TestHost host) : IClassFixture<TestHost>
         var cashLeg = Leg(await api.Transactions(cash));
         var loanLeg = Leg(await api.Transactions(loan));
         Assert.True(cashLeg.GetProperty("needsCategory").GetBoolean());
-        Assert.True(loanLeg.GetProperty("needsCategory").GetBoolean());
+        Assert.False(loanLeg.GetProperty("needsCategory").GetBoolean());
+        Assert.False(loanLeg.GetProperty("needsAttention").GetBoolean());
 
         Assert.Equal(1, (await api.Account(cash)).GetProperty("attentionCount").GetInt32());
         Assert.Equal(0, (await api.Account(loan)).GetProperty("attentionCount").GetInt32());
@@ -208,7 +209,10 @@ public class AllAccountsTests(TestHost host) : IClassFixture<TestHost>
             ImportKit.Transfer(jar, "once-2", loan, "once-2-loan", -30000, state: Budgeting.Api.Transactions.TransactionState.Uncleared, otherNeedsApproval: false),
             budgetId: api.BudgetId);
         await api.Ok(api.Post($"/api/accounts/{jar}/close", null));
-        var loanLeg = (await api.Transactions(loan)).EnumerateArray().Single(t => t.GetProperty("transferAccountId").ValueKind != JsonValueKind.Null).Id();
+        var loanRow = (await api.Transactions(loan)).EnumerateArray().Single(t => t.GetProperty("transferAccountId").ValueKind != JsonValueKind.Null);
+        var loanLeg = loanRow.Id();
+        Assert.True(loanRow.GetProperty("needsCategory").GetBoolean());
+        Assert.Equal(1, (await api.Account(loan)).GetProperty("attentionCount").GetInt32());
 
         var list = await List(api);
         Assert.Equal(1, list.GetProperty("toCategoriseCount").GetInt32());

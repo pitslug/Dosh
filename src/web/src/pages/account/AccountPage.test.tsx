@@ -62,12 +62,15 @@ describe('the register\'s to-do banner and filter', () => {
     expect(registerRows().some((r) => r.includes('Starting balance'))).toBe(false);
   });
 
-  it('count the same transfer on the loan side, matching the side panel dot', async () => {
+  it('do not count the same transfer again on the loan side, and the side panel dot agrees', async () => {
+    // It waits once, on its cash leg, where its category sits (owner, 3 December 2026).
     withImportedLoanTransfer();
     open(`/b/${FIXTURE_BUDGET_ID}/accounts/mortgage`);
 
-    expect((await todoBanner()).textContent).toContain('1 to categorise');
-    expect(await screen.findByRole('link', { name: 'Home loan', description: '1 transaction to approve or categorise' })).toBeTruthy();
+    await waitFor(() => expect(registerRows().some((r) => r.includes('Bills account'))).toBe(true));
+    expect(document.querySelector('.todo')?.textContent ?? '').not.toContain('to categorise');
+    expect(await screen.findByRole('link', { name: 'Bills account', description: '1 transaction to approve or categorise' })).toBeTruthy();
+    expect(screen.getByRole('link', { name: 'Home loan' }).getAttribute('aria-describedby')).toBeNull();
   });
 });
 

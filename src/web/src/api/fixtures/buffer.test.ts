@@ -77,9 +77,9 @@ describe('funding a period in the fixtures (SPEC 2.3)', () => {
     const h = home();
     await expect(h.fundPeriod(FIXTURE_MONTH, { categoryId: '', scale: 'week', to: 'needed' })).rejects.toMatchObject({ status: 400, message: 'categoryId is required.' });
     await expect(h.fundPeriod(FIXTURE_MONTH, { categoryId: 'fuel', scale: '' as Scale, to: 'needed' }))
-      .rejects.toMatchObject({ status: 400, message: 'scale is required: week, fortnight, month or year.' });
+      .rejects.toMatchObject({ status: 400, message: 'scale is required: week, fortnight or month.' });
     await expect(h.fundPeriod(FIXTURE_MONTH, { categoryId: 'fuel', scale: 'day' as Scale, to: 'needed' }))
-      .rejects.toMatchObject({ status: 400, message: 'scale must be week, fortnight, month or year.' });
+      .rejects.toMatchObject({ status: 400, message: 'scale must be week, fortnight or month.' });
     await expect(h.fundPeriod(FIXTURE_MONTH, { categoryId: 'nope', scale: 'week', to: 'needed' })).rejects.toMatchObject({ status: 404, message: 'There is no category with id nope.' });
     await expect(h.fundPeriod(FIXTURE_MONTH, { categoryId: 'utilities', scale: 'week', to: 'needed' }))
       .rejects.toMatchObject({ status: 409, message: 'Utilities holds line items. Allocate to its line items instead.' });

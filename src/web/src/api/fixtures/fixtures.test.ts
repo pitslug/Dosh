@@ -100,12 +100,13 @@ describe('fixture api', () => {
     expect((await api.updateTransaction(typed.id, { memo: 'milk', approveIfReady: true })).state).toBe('uncleared');
   });
 
-  it('flags a transfer with a loan that has no category on both legs, as the server does, and not a transfer between cash accounts', async () => {
+  it('flags a transfer with a loan that has no category on its cash leg only, as the server does, and not a transfer between cash accounts', async () => {
     const api = homeWithLoanTransfer();
     const leg = must((await api.getRegister('bills', {})).transactions.find((t) => t.transferAccountId === 'mortgage'));
     expect([leg.needsCategory, leg.needsAttention]).toEqual([true, true]);
     const loanLeg = must((await api.getRegister('mortgage', {})).transactions.find((t) => t.transferAccountId === 'bills'));
-    expect([loanLeg.needsCategory, loanLeg.needsAttention]).toEqual([true, true]);
+    // It waits once, where its category sits (owner, 3 December 2026).
+    expect([loanLeg.needsCategory, loanLeg.needsAttention]).toEqual([false, false]);
     const cashOnly = await api.createTransaction({ accountId: 'bills', date: '2026-12-10', amountCents: -1000, transferAccountId: 'offset' });
     expect([cashOnly.needsCategory, cashOnly.needsAttention]).toEqual([false, false]);
   });
@@ -120,7 +121,8 @@ describe('fixture api', () => {
       expect(a.attentionCount, a.name).toBe(flagged);
     }
     expect(must(accounts.find((a) => a.id === 'bills')).attentionCount).toBe(1);
-    expect(must(accounts.find((a) => a.id === 'mortgage')).attentionCount).toBe(1);
+    // The uncategorised repayment waits on its cash leg only (owner, 3 December 2026).
+    expect(must(accounts.find((a) => a.id === 'mortgage')).attentionCount).toBe(0);
     expect(must(accounts.find((a) => a.id === 'card')).attentionCount).toBe(0);
   });
 

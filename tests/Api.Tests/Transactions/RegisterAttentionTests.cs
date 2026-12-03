@@ -61,15 +61,16 @@ public class RegisterAttentionTests(TestHost host) : IClassFixture<TestHost>
     }
 
     [Fact]
-    public async Task A_transfer_with_a_loan_and_no_category_is_flagged_on_both_legs_until_the_cash_leg_has_one()
+    public async Task A_transfer_with_a_loan_and_no_category_is_flagged_on_its_cash_leg_only_until_the_cash_leg_has_one()
     {
         var cash = await _api.CreateAccount("Flags Repaying Cash");
         var loan = await _api.CreateAccount("Flags Loan", group: "loan", openingCents: -1000000, loan: Loan);
         var cashLeg = await Add(Transfer(cash, "flags:repay", loan, "flags:repay-loan", state: TransactionState.Uncleared, otherNeedsApproval: false));
         var loanLeg = (await _api.Transactions(loan)).EnumerateArray().Single(t => t.GetProperty("transferAccountId").ValueKind != JsonValueKind.Null).Id();
 
+        // It waits once, where its category sits (owner, 3 December 2026).
         Assert.Equal((true, true), Flags(await Row(cash, cashLeg)));
-        Assert.Equal((true, true), Flags(await Row(loan, loanLeg)));
+        Assert.Equal((false, false), Flags(await Row(loan, loanLeg)));
 
         await _api.Ok(_api.Patch($"/api/transactions/{cashLeg}", new { categoryId = await _api.Spending() }));
 
@@ -78,7 +79,7 @@ public class RegisterAttentionTests(TestHost host) : IClassFixture<TestHost>
     }
 
     [Fact]
-    public async Task An_accounts_attention_count_is_the_number_of_rows_its_register_flags_but_a_loan_leg_with_cash_counts_on_its_cash_leg()
+    public async Task An_accounts_attention_count_is_the_number_of_rows_its_register_flags_and_a_loan_leg_with_cash_waits_on_its_cash_leg()
     {
         var cash = await _api.CreateAccount("Tally Cash", openingCents: 100000);
         var loan = await _api.CreateAccount("Tally Loan", group: "loan", openingCents: -1000000, loan: Loan);
@@ -107,9 +108,9 @@ public class RegisterAttentionTests(TestHost host) : IClassFixture<TestHost>
         foreach (var id in new[] { cash, loan, card })
         {
             var flagged = (await _api.Transactions(id)).EnumerateArray().Count(t => t.GetProperty("needsAttention").GetBoolean());
-            // The uncategorised repayment is flagged on both legs but counted once, on its cash leg (owner, 3 December 2026).
-            Assert.Equal(id == loan ? flagged - 1 : flagged, (await _api.Account(id)).GetProperty("attentionCount").GetInt32());
+            Assert.Equal(flagged, (await _api.Account(id)).GetProperty("attentionCount").GetInt32());
         }
+        // The uncategorised repayment waits once, on its cash leg (owner, 3 December 2026): nothing on the loan.
         Assert.Equal(0, (await _api.Account(loan)).GetProperty("attentionCount").GetInt32());
         Assert.Equal(5, (await _api.Account(cash)).GetProperty("attentionCount").GetInt32());
         Assert.Equal(1, (await _api.Account(card)).GetProperty("attentionCount").GetInt32());

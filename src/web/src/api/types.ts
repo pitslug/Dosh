@@ -436,6 +436,8 @@ export interface EditTransactionRequest {
   isIncome?: boolean;
   transferAccountId?: Id | null;
   splits?: SplitRequest[];
+  /** Clears or un-clears the row with the edit, judged by the shape rule as the edit leaves it (SPEC 4.4). */
+  cleared?: boolean;
   /**
    * Sent only by the edit row's Save on a row waiting for approval: the server also approves and clears it if it may
    * then be cleared, and otherwise saves it still waiting. The client never decides which.

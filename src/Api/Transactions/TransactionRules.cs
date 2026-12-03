@@ -47,35 +47,28 @@ public static class TransactionRules
     /// <summary>
     /// Whether a stored top-level row waits for a category (<see cref="StoredRowHasCategory"/>). Nothing on a
     /// tracking account does, since a tracking account has no budget, and nor does a plain row on a loan
-    /// (<see cref="TakesNoCategory"/>).
+    /// (<see cref="TakesNoCategory"/>). A transfer between cash and a loan with no category waits once, on its cash leg,
+    /// where the category sits (<see cref="WaitsOnItsCashLeg"/>; owner, 3 December 2026), so every figure that counts
+    /// what is left to categorise counts it once. Whether the row may be cleared is still <see cref="StoredRowHasCategory"/>.
     /// </summary>
-    public static bool NeedsCategory(StoredCategoryFacts f) => !TakesNoCategory(f.Group, f.OtherGroup) && !StoredRowHasCategory(f);
+    public static bool NeedsCategory(StoredCategoryFacts f) =>
+        !TakesNoCategory(f.Group, f.OtherGroup) && !StoredRowHasCategory(f) && !WaitsOnItsCashLeg(f);
+
+    /// <summary>
+    /// The loan leg of a transfer with an open cash account: what it waits for is shown, and counted, on the cash leg. With
+    /// the cash account closed (its rows are left out of the lists) the loan leg waits instead, so the transfer is still found.
+    /// </summary>
+    public static bool WaitsOnItsCashLeg(StoredCategoryFacts f) =>
+        f.Group == AccountGroup.Loan && f.OtherGroup == AccountGroup.Cash && !f.OtherAccountClosed;
 
     /// <summary>
     /// Whether a stored top-level row waits for the person: it needs approval, or it needs a category
     /// (<see cref="NeedsCategory"/>). Nothing on a tracking account does; a row on a loan does only while it waits
-    /// for approval or is the loan leg of a transfer with cash that has no category. The register's flags and each
-    /// account's <c>attentionCount</c> both come from here (SPEC 4.2, 4.4).
+    /// for approval or is the loan leg of a transfer with a closed cash account that has no category. The register's flags,
+    /// each account's <c>attentionCount</c> and the All accounts banner all come from here (SPEC 4.2, 4.4).
     /// </summary>
     public static bool NeedsAttention(bool needsApproval, StoredCategoryFacts f) =>
         f.Group != AccountGroup.Tracking && (needsApproval || NeedsCategory(f));
-
-    /// <summary>
-    /// Whether a stored top-level row counts in the figures of what is left to categorise: an account's
-    /// <c>attentionCount</c>, the All accounts banner's <c>toCategoriseCount</c> and the lists it opens (SPEC 4.2, 4.4). A
-    /// row that <see cref="NeedsCategory"/>, except the loan leg of a transfer with cash while its cash leg is counted
-    /// (<paramref name="cashLegCounted"/>): the category sits on the cash leg, so the transfer counts once there (owner,
-    /// 3 December 2026). The row's own flag (<c>needsCategory</c>) is unchanged.
-    /// </summary>
-    public static bool CountsToCategorise(StoredCategoryFacts f, bool cashLegCounted) =>
-        NeedsCategory(f) && !(cashLegCounted && f.Group == AccountGroup.Loan && f.OtherGroup == AccountGroup.Cash);
-
-    /// <summary>
-    /// Whether a stored top-level row counts towards what waits for the person: waiting for approval, or counted to
-    /// categorise (<see cref="CountsToCategorise"/>). Never on a tracking account.
-    /// </summary>
-    public static bool CountsForAttention(bool needsApproval, StoredCategoryFacts f, bool cashLegCounted) =>
-        f.Group != AccountGroup.Tracking && (needsApproval || CountsToCategorise(f, cashLegCounted));
 
     /// <summary>True when neither leg of a transfer between these accounts carries a budget effect.</summary>
     public static bool IsTransferWithoutBudgetEffect(AccountGroup leg, AccountGroup otherLeg) =>
@@ -110,11 +103,11 @@ public static class TransactionRules
 /// <summary>
 /// What <see cref="TransactionRules.StoredRowHasCategory"/> needs to know about a stored top-level row.
 /// <see cref="OtherGroup"/> is the other account's group for a transfer leg, null otherwise; the other-leg fields
-/// are that leg's category and income flag.
+/// are that leg's category and income flag, and <see cref="OtherAccountClosed"/> whether the other account is closed.
 /// </summary>
 public readonly record struct StoredCategoryFacts(
     Guid? CategoryId, bool IsIncome, bool IsSplit, bool MayBeUncategorised, AccountGroup Group, AccountGroup? OtherGroup,
-    Guid? OtherLegCategoryId, bool OtherLegIsIncome);
+    Guid? OtherLegCategoryId, bool OtherLegIsIncome, bool OtherAccountClosed);
 
 /// <summary>The register's default order and its running total (brief 5.2, SPEC 4.4).</summary>
 public static class RegisterOrder
