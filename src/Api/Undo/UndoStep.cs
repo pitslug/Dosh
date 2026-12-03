@@ -32,8 +32,15 @@ public sealed class UndoStep : IBudgetOwned
     public UndoKind Kind { get; set; }
     public int Format { get; set; } = CurrentFormat;
 
-    /// <summary>A concurrency token: flips on every undo and redo, so two undos of one step cannot both land.</summary>
+    /// <summary>Whether the step is undone now; flips on every undo and redo.</summary>
     public bool IsUndone { get; set; }
+
+    /// <summary>
+    /// A concurrency token that rises by one on every undo and redo (only <c>UndoService</c> raises it), so an undo or redo
+    /// that read the step lands only if no other undo or redo of it landed since. <see cref="IsUndone"/> alone could not tell:
+    /// an undo and a redo that both finish inside another undo leave it as that undo read it.
+    /// </summary>
+    public int Version { get; set; }
 
     public string Rows { get; set; } = "";
 }
@@ -45,7 +52,7 @@ public sealed class UndoStepConfiguration : IEntityTypeConfiguration<UndoStep>
         builder.ToTable("UndoSteps");
         builder.HasKey(s => s.Id);
         builder.Property(s => s.Kind).HasConversion<string>().HasMaxLength(20);
-        builder.Property(s => s.IsUndone).IsConcurrencyToken();
+        builder.Property(s => s.Version).IsConcurrencyToken();
         builder.HasIndex(s => new { s.BudgetId, s.UserId, s.CreatedTicks });
     }
 }

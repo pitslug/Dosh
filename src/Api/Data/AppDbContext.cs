@@ -55,16 +55,39 @@ public sealed class AppDbContext : DbContext
         DetectChangesIfManual();
         StampBudget();
         BumpRevisions();
-        return base.SaveChanges(acceptAllChangesOnSuccess);
+        var saved = base.SaveChanges(acceptAllChangesOnSuccess);
+        HeldUnchanged.Clear();
+        return saved;
     }
 
-    public override Task<int> SaveChangesAsync(bool acceptAllChangesOnSuccess, CancellationToken cancellationToken = default)
+    public override async Task<int> SaveChangesAsync(bool acceptAllChangesOnSuccess, CancellationToken cancellationToken = default)
     {
         DetectChangesIfManual();
         StampBudget();
         BumpRevisions();
-        return base.SaveChangesAsync(acceptAllChangesOnSuccess, cancellationToken);
+        var saved = await base.SaveChangesAsync(acceptAllChangesOnSuccess, cancellationToken);
+        HeldUnchanged.Clear();
+        return saved;
     }
+
+    /// <summary>
+    /// Rows held for the next save only to check and lock them (<see cref="Revisions.HoldUnchanged"/>). One whose only changed
+    /// property is its revision keeps its revision; the set empties after each successful save, so a later change to the row
+    /// in the same unit of work rises as usual. Compared by reference.
+    /// </summary>
+    public HashSet<IRevisioned> HeldUnchanged { get; } = new(ReferenceEqualityComparer.Instance);
+
+    /// <summary>The revision the coming save stores for a changed row: unchanged for a hold alone, otherwise one above the revision it was read at.</summary>
+    public int RevisionAfterSave(Microsoft.EntityFrameworkCore.ChangeTracking.EntityEntry entry)
+    {
+        var revision = entry.Property(nameof(IRevisioned.Revision));
+        var original = (int)revision.OriginalValue!;
+        return IsHoldAlone(entry) ? original : original + 1;
+    }
+
+    private bool IsHoldAlone(Microsoft.EntityFrameworkCore.ChangeTracking.EntityEntry entry) =>
+        entry.Entity is IRevisioned held && HeldUnchanged.Contains(held)
+        && entry.Properties.Where(p => p.IsModified).All(p => p.Metadata.Name == nameof(IRevisioned.Revision));
 
     /// <summary>
     /// With automatic change detection off (the importer turns it off while it writes, SPEC 4.11 "Cost"), nothing below
@@ -87,14 +110,16 @@ public sealed class AppDbContext : DbContext
     /// Every changed <see cref="IRevisioned"/> row goes up by one from the revision it was loaded with (or the one a
     /// caller set as its original value). The update is sent with that original value, so if another writer changed
     /// or deleted the row in between, nothing matches and the save fails. A deleted row is checked the same way. A
-    /// transaction added back by undo starts above its last revision (<see cref="RestoredRevisions"/>).
+    /// transaction added back by undo starts above its last revision (<see cref="RestoredRevisions"/>). A row held only to be
+    /// checked (<see cref="HeldUnchanged"/>) is sent with its revision unchanged, which still checks and locks it.
     /// </summary>
     private void BumpRevisions()
     {
         foreach (var entry in ChangeTracker.Entries<IRevisioned>().Where(e => e.State == EntityState.Modified))
         {
             var revision = entry.Property(e => e.Revision);
-            revision.CurrentValue = revision.OriginalValue + 1;
+            revision.CurrentValue = RevisionAfterSave(entry);
+            revision.IsModified = true;
         }
         if (RestoredRevisions.Count == 0) return;
         foreach (var entry in ChangeTracker.Entries<Transactions.Transaction>().Where(e => e.State == EntityState.Added))

@@ -677,10 +677,10 @@ public static class ImportPlanner
                     Note = note,
                 });
             }
-            OfferChoices(pairings);
-            ListPayments(pairings);
-
-            // A category id that transactions use but the export does not list becomes a hidden "Removed category".
+            // A category id that transactions use but the export does not list becomes a hidden "Removed category". Like any
+            // category that would be created, it is offered as a new card's or loan's payment category, under the name it
+            // would have; chosen, it maps there and is not created. Its number is kept either way, so the names offered stay
+            // the names made.
             var listed = live.Select(c => c.Id!).ToHashSet(StringComparer.Ordinal);
             var missing = Live(x.Transactions, t => t.Deleted).Select(t => t.CategoryId)
                 .Concat(Live(x.Subtransactions, t => t.Deleted).Select(t => t.CategoryId))
@@ -699,19 +699,31 @@ public static class ImportPlanner
                     _catMap[id] = new CatMap(MapKind.Category, CategoryRef.Existing(here.Id));
                     continue;
                 }
+                number++;
+                var name = $"Removed category {number}";
+                _plan.PaymentCandidates.Add(new PaymentCandidate(id, name, RemovedGroupName, true));
+                if (_choiceByCategory.TryGetValue(id, out var chosenId) && _accts.TryGetValue(chosenId, out var chosenFor)
+                    && chosenFor is { Here: null, PaymentRef: { } chosenPay })
+                {
+                    _catMap[id] = new CatMap(MapKind.Category, chosenPay);
+                    chosenFor.Chosen = new YnabCategory { Id = id, Name = name };
+                    pairings.Add((chosenFor.Chosen, chosenFor, true));
+                    continue;
+                }
                 var groupRef = SyntheticGroup(RemovedGroupSourceId, RemovedGroupName, 0);
                 var order = orderInGroup.TryGetValue(groupRef.Key, out var n) ? n : BaseOrderIn(groupRef);
                 orderInGroup[groupRef.Key] = order + 1;
-                number++;
                 AddNewCategory(new NewCat
                 {
                     Src = id,
                     Group = groupRef,
-                    Name = $"Removed category {number}",
+                    Name = name,
                     SortOrder = order,
                     Hidden = true,
                 });
             }
+            OfferChoices(pairings);
+            ListPayments(pairings);
         }
 
         /// <summary>
@@ -1347,7 +1359,8 @@ public static class ImportPlanner
             if (w.A.ClosedHere)
             {
                 Claim(ex);
-                if (ex is not null && ex.TransferPairId is null && DiffPlain(ex, w).Count == 0) return;
+                if (ex is not null && ex.TransferPairId is null && DiffPlain(ex, w) is var diff
+                    && (diff.Count == 0 || LeftWaitingByAnOlderRule(ex, w, diff))) return;
                 SkipClosed(w);
                 return;
             }
@@ -1406,6 +1419,18 @@ public static class ImportPlanner
                     return;
             }
         }
+
+        /// <summary>
+        /// A plain row on an account closed here that differs from the source only in its state and approval because an
+        /// older import left it Uncleared and waiting for a category its account does not take (a plain loan row, before
+        /// 1 December 2026; <see cref="TransactionRules.TakesNoCategory"/>), while the source has it approved. Nothing is
+        /// written to a closed account, so such a row is neither written nor listed: listing it would repeat on every run.
+        /// </summary>
+        private static bool LeftWaitingByAnOlderRule(Transaction ex, Want w, List<string> diff) =>
+            diff.All(d => d is "state" or "approval")
+            && ex is { State: TransactionState.Uncleared, NeedsApproval: true, CategoryId: null, IsIncome: false }
+            && !w.NeedsApproval
+            && TransactionRules.TakesNoCategory(w.A.Group, null);
 
         /// <summary>Why the export does not justify removing or unlinking a row here; <see cref="None"/> when it does.</summary>
         private enum Refusal { None, RowAccountNotInExport, PairAccountNotInExport, ClosedHere, DoesNotAddUp, Reconciled, Edited }

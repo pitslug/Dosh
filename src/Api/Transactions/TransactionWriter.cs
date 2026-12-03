@@ -116,6 +116,10 @@ public sealed class TransactionWriter(AppDbContext db, PayeeDirectory payees, Un
         if (row.IsStartingBalance && StartingBalanceChange(input, patch) is string field)
             throw ApiProblem.Conflict($"A starting balance has only a date, an amount and a memo, so its {field} cannot be set.");
         var pair = await OtherLegAsync(row);
+        // The edit is judged with the other leg as read here (its category, its state: approving or ticking a loan leg rests
+        // on the cash leg's category), so the save holds that leg at the revision read: a change to it since fails the save.
+        // A leg the edit leaves alone keeps its revision.
+        if (pair is not null) Revisions.HoldUnchanged(db, pair, pair.Revision);
         var draft = await DraftFromRowAsync(row, pair, children);
         var originalCategoryId = draft.CategoryId;
         var locked = reconciled ? ReconciledFields.Of(row, children) : null;
@@ -295,6 +299,8 @@ public sealed class TransactionWriter(AppDbContext db, PayeeDirectory payees, Un
                         skippedNoCategory++;
                         continue;
                     }
+                    // The decision read the other leg (its category and state), so the save holds it at the revision read.
+                    if (OtherLegIn(row, facts!) is { } leg) Revisions.HoldUnchanged(db, leg, leg.Revision);
                     SetState(row, children, TransactionState.Cleared);
                     changed++;
                     break;
@@ -672,10 +678,14 @@ public sealed class TransactionWriter(AppDbContext db, PayeeDirectory payees, Un
     /// either leg carries, and its other leg kept with its state. Bulk clear skips a row this refuses rather than refusing
     /// the request; only a missing category can stop a row saved through the rules.
     /// </summary>
+    /// <summary>The other leg of a transfer row among the bulk facts' tracked legs, or null.</summary>
+    private static Transaction? OtherLegIn(Transaction row, BulkShapeFacts facts) =>
+        row.TransferAccountId is null || row.TransferPairId is not Guid pairId ? null
+            : facts.Legs[pairId].FirstOrDefault(t => !ReferenceEquals(t, row));
+
     private static bool MayClearStored(Transaction row, IReadOnlyList<Transaction> children, BulkShapeFacts facts)
     {
-        var pair = row.TransferAccountId is null || row.TransferPairId is not Guid pairId ? null
-            : facts.Legs[pairId].FirstOrDefault(t => !ReferenceEquals(t, row));
+        var pair = OtherLegIn(row, facts);
         var draft = new ShapeDraft(row.AccountId, row.TransferAccountId, row.AmountCents, row.CategoryId ?? pair?.CategoryId,
             row.IsIncome || (pair?.IsIncome ?? false), TransactionState.Cleared,
             children.Count == 0 ? null : children.Select(c => new SplitInput(c.CategoryId, c.AmountCents, c.Memo)).ToList(), row.IsStartingBalance)

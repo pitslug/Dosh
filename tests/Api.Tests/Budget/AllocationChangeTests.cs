@@ -244,11 +244,35 @@ public class AllocationChangeTests
                 db.Add(new AllocationChange
                 {
                     Month = 202611, CategoryId = category, BeforeCents = from + (i - 1) * 100L, AfterCents = from + i * 100L,
-                    Kind = Budgeting.Api.Budget.AllocationChangeKind.Set, AtTicks = first + i,
+                    Kind = Budgeting.Api.Budget.AllocationChangeKind.Set, AtTicks = first + i, Sequence = i,
                 });
             db.Add(new Allocation { Month = 202611, CategoryId = category, AmountCents = from + count * 100L });
             await db.SaveChangesAsync();
         });
+    }
+
+    /// <summary>
+    /// The list is ordered by the order the writes were saved in (a sequence per category and month), never by the clock: a
+    /// clock stepped backwards between two writes shows them in the order they happened, with no false gap line, and each
+    /// line still says the time its write read from the clock.
+    /// </summary>
+    [Fact]
+    public async Task Two_writes_with_the_clock_stepped_backwards_between_them_read_in_the_order_they_were_saved_with_no_gap()
+    {
+        var clock = new SteppingClock(new DateTimeOffset(2026, 11, 20, 9, 0, 0, TimeSpan.Zero));
+        using var app = new FixedDateApp(clock);
+        var groceries = await app.Api.NewCategory("Groceries");
+        await Put(app.Api, groceries, 10_000);
+        clock.Advance(TimeSpan.FromHours(-1));
+        await Put(app.Api, groceries, 30_000);
+
+        var moves = await Moves(app.Api, groceries);
+
+        Assert.Equal(["change set 10000>30000 20000", "change set 0>10000 10000"], Lines(moves).Select(Text).ToList());
+        var times = Changes(moves).Select(l => l.GetProperty("at").GetDateTimeOffset()).ToList();
+        Assert.True(times[0] < times[1], "Each line keeps the time its write read, even when the clock went backwards.");
+        await app.WithDbAsync(async db => Assert.Equal([1L, 2L],
+            (await db.Set<AllocationChange>().Where(c => c.CategoryId == groceries).ToListAsync()).OrderBy(c => c.AfterCents).Select(c => c.Sequence).ToList()));
     }
 
     [Fact]

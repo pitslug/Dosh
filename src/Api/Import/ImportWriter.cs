@@ -10,15 +10,15 @@ using BudgetRow = Budgeting.Api.Budgets.Budget;
 namespace Budgeting.Api.Import;
 
 /// <summary>
-/// The only code that writes an import (SPEC 4.11). Applies a plan as it is, in one database transaction: groups,
+/// The only code that writes an import (SPEC 4.11). Applies a plan as it is, in one serialisable database transaction: groups,
 /// categories and accounts, then every row through <see cref="TransactionWriter"/> and <see cref="IngestService"/> (so every
 /// write-path rule holds), then reconciliations and allocations, then closes. It saves more than once inside the transaction,
 /// which is this operation's stated exception to one SaveChanges; any refusal or clash rolls all of it back.
 /// <para>
 /// The plan's reads are held to: every row the plan changes or deletes (both legs, every split line) is loaded once, before
 /// the transaction, and written with the revision the plan saw as its original value, so an edit or reconcile committed at
-/// any moment after the snapshot makes the save fail. Held rows are marked changed so even a row the writes leave as it is
-/// is checked.
+/// any moment after the snapshot makes the save fail. Held rows are written at the first save so even a row the writes leave
+/// as it is is checked; such a row keeps its revision (<see cref="Revisions.HoldUnchanged"/>).
 /// </para>
 /// <para>
 /// Its cost grows with the plan, not the plan squared (SPEC 4.11, "Cost"): after the first save change detection is manual,
@@ -41,7 +41,10 @@ public sealed class ImportWriter(AppDbContext db, IngestService ingest, Transact
     {
         var loaded = await LoadAndHoldAsync(plan, ct);
 
-        await using var transaction = await db.Database.BeginTransactionAsync(ct);
+        // Serialisable, as every other allocation writer is (BudgetService): the apply reads every allocation and writes some,
+        // and reads which categories hold line items before landing rows on them, so a fund underfunded run, any other
+        // allocation write or a line item added meanwhile cannot interleave with it. A clash is the import's "try again".
+        await using var transaction = await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable, ct);
         await CheckTargetAsync(plan, ct);
         var today = clock.Today();
 
@@ -228,12 +231,9 @@ public sealed class ImportWriter(AppDbContext db, IngestService ingest, Transact
         var rows = await db.Set<Transaction>().TagWith(LoadTag).Where(t => ids.Contains(t.Id)).ToListAsync(ct);
         if (rows.Count != ids.Count) throw ApiProblem.Conflict(Changed);
         var byId = rows.ToDictionary(r => r.Id);
-        foreach (var h in held)
-        {
-            var row = byId[h.Id];
-            Revisions.Hold(db, row, h.Revision);
-            db.Entry(row).Property(r => r.Revision).IsModified = true;
-        }
+        // Written at the first save with the plan's revision as the condition and as the value: that checks and locks every
+        // held row, and one the apply then leaves as it is keeps its revision; one it changes rises once, at a later save.
+        foreach (var h in held) Revisions.HoldUnchanged(db, byId[h.Id], h.Revision);
         return byId;
     }
 

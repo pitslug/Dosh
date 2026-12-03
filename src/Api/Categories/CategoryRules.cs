@@ -165,7 +165,9 @@ public static class PaymentCategories
     /// <summary>
     /// Refuses to hide a payment category while its account is open, or while it holds money (or is overspent) in any month
     /// from today's to the last month with data: a hidden category leaves the budget page, so its money would be out of
-    /// sight. A category with no account is ordinary in this respect.
+    /// sight. A category with no account is ordinary in this respect. The decision rests on the account being closed, so the
+    /// account is held for the coming save (written with <see cref="Account.IsClosed"/> as its condition): a reopen landing
+    /// before the save makes it fail, and an open account's payment category never ends hidden.
     /// </summary>
     public static async Task RequireCanHideAsync(AppDbContext db, Category category, BudgetSnapshotLoader budget)
     {
@@ -173,6 +175,7 @@ public static class PaymentCategories
         if (account is null) return;
         if (!account.IsClosed)
             throw ApiProblem.Conflict($"{category.Name} is the payment category of {account.Name}. Close the account to hide it.");
+        db.Entry(account).Property(a => a.IsClosed).IsModified = true;
         var money = await budget.MoneyAheadAsync();
         if (money.FirstHeld(category.Id) is not var (month, cents)) return;
         var when = month == money.CurrentMonth ? "this month" : "in " + month.First.ToString("MMMM yyyy", CultureInfo.InvariantCulture);
@@ -193,9 +196,15 @@ public static class PaymentCategories
         category.IsHidden = true;
     }
 
-    /// <summary>Reopening a card or loan shows its payment category: an open account's must be in sight. Changes the unit of work only.</summary>
+    /// <summary>
+    /// Reopening a card or loan shows its payment category: an open account's must be in sight. The flag is written even when
+    /// it reads as shown, so a hide that lands after this read and before the save is overwritten, not kept. Changes the unit
+    /// of work only.
+    /// </summary>
     public static async Task ShowOnReopenAsync(AppDbContext db, Account account)
     {
-        if (account.PaymentCategoryId is Guid id && await db.Set<Category>().FindAsync(id) is { } category) category.IsHidden = false;
+        if (account.PaymentCategoryId is not Guid id || await db.Set<Category>().FindAsync(id) is not { } category) return;
+        category.IsHidden = false;
+        db.Entry(category).Property(c => c.IsHidden).IsModified = true;
     }
 }

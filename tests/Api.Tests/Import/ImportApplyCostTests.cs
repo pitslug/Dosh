@@ -97,11 +97,11 @@ public class ImportApplyCostTests
     }
 
     /// <summary>
-    /// A held row is written at the apply's first save (the hold is checked there, before any row is written) and again with
-    /// its change at the next, so its revision rises by two, as it did before change detection became manual.
+    /// A held row is written at the apply's first save (the hold is checked there, before any row is written) with its revision
+    /// unchanged, and again with its change at the next, so its revision rises once (4 December 2026; until then twice).
     /// </summary>
     [Fact]
-    public async Task An_import_update_raises_the_rows_revision_by_one_per_save_that_writes_it_and_leaves_rows_it_does_not_change_alone()
+    public async Task An_import_update_raises_the_rows_revision_once_and_leaves_rows_it_does_not_change_alone()
     {
         using var app = new ImportApp();
         app.X = ExportBuilder.Household();
@@ -115,7 +115,7 @@ public class ImportApplyCostTests
 
         Assert.Equal((1, 1), (report.Count("transactions", "updated"), report.Count("transactions", "created")));
         var after = await RowAsync(app, "tx-bakery");
-        Assert.Equal(("from the source", bakery.Revision + 2), (after.Memo, after.Revision));
+        Assert.Equal(("from the source", bakery.Revision + 1), (after.Memo, after.Revision));
         Assert.Equal(pay.Revision, (await RowAsync(app, "tx-pay")).Revision);
         Assert.Equal(0, (await RowAsync(app, "tx-new-after")).Revision);
     }

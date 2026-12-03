@@ -71,6 +71,46 @@ public class ImportRerunTests
         AssertNothingPlannedOrListed(await app.PreviewOk());
     }
 
+    /// <summary>Closes the loan straight in the database: its balance is not zero, which a close by hand refuses.</summary>
+    private static Task CloseLoanHereAsync(ImportApp app) => app.WithDbAsync(async db =>
+    {
+        var loan = await db.Set<Account>().SingleAsync(a => a.ExternalId == "acct-loan");
+        loan.IsClosed = true;
+        await db.SaveChangesAsync();
+    });
+
+    /// <summary>
+    /// A loan closed here keeps a row an older import left waiting for a category it no longer needs. Nothing is written to
+    /// a closed account, so a re-run neither plans nor lists it, rather than listing it as skipped on every run.
+    /// </summary>
+    [Fact]
+    public async Task A_loan_row_an_older_import_left_waiting_on_a_loan_closed_here_is_neither_written_nor_listed_on_a_rerun()
+    {
+        using var app = await ImportedAsync(WithLoanInterest);
+        await AsAnOlderImportLeftItAsync(app, "tx-loan-interest");
+        await CloseLoanHereAsync(app);
+        var before = (await RowAsync(app, "tx-loan-interest"))!;
+
+        AssertNothingPlannedOrListed(await app.PreviewOk());
+        AssertNothingPlannedOrListed(await app.ImportOk());
+        var after = (await RowAsync(app, "tx-loan-interest"))!;
+        Assert.Equal((TransactionState.Uncleared, true, before.Revision), (after.State, after.NeedsApproval, after.Revision));
+    }
+
+    /// <summary>The exemption is for that difference alone: a closed loan's row the source changed in another field is still listed as skipped.</summary>
+    [Fact]
+    public async Task A_waiting_loan_row_on_a_loan_closed_here_that_the_source_changed_otherwise_is_still_listed_as_skipped()
+    {
+        using var app = await ImportedAsync(WithLoanInterest);
+        await AsAnOlderImportLeftItAsync(app, "tx-loan-interest");
+        await CloseLoanHereAsync(app);
+        app.X.Set("tx-loan-interest", nameof(YnabTransaction.Memo), "changed in the source");
+
+        var report = await app.PreviewOk();
+
+        Assert.Contains(report.Items("skipped-account-closed-here"), i => i.Str("sourceId") == "tx-loan-interest");
+    }
+
     [Fact]
     public async Task A_reconciled_loan_row_with_no_category_is_left_untouched_and_unlisted()
     {

@@ -41,6 +41,7 @@ namespace Budgeting.Api.Data.Migrations
                         .HasColumnType("character varying(20)");
 
                     b.Property<bool>("IsClosed")
+                        .IsConcurrencyToken()
                         .HasColumnType("boolean");
 
                     b.Property<string>("Name")
@@ -403,11 +404,15 @@ namespace Budgeting.Api.Data.Migrations
                     b.Property<Guid?>("OtherCategoryId")
                         .HasColumnType("uuid");
 
+                    b.Property<long>("Sequence")
+                        .HasColumnType("bigint");
+
                     b.HasKey("Id");
 
                     b.HasIndex("BudgetId");
 
-                    b.HasIndex("CategoryId", "Month", "AtTicks");
+                    b.HasIndex("CategoryId", "Month", "Sequence")
+                        .IsUnique();
 
                     b.ToTable("AllocationChanges", (string)null);
                 });
@@ -957,7 +962,6 @@ namespace Budgeting.Api.Data.Migrations
                         .HasColumnType("integer");
 
                     b.Property<bool>("IsUndone")
-                        .IsConcurrencyToken()
                         .HasColumnType("boolean");
 
                     b.Property<string>("Kind")
@@ -971,6 +975,10 @@ namespace Budgeting.Api.Data.Migrations
 
                     b.Property<Guid>("UserId")
                         .HasColumnType("uuid");
+
+                    b.Property<int>("Version")
+                        .IsConcurrencyToken()
+                        .HasColumnType("integer");
 
                     b.HasKey("Id");
 
