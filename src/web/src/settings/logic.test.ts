@@ -68,9 +68,9 @@ describe('invites', () => {
     expect(inviteExpiryLine(invite())).toBe('Invite link expires Tuesday 15 December');
     expect(inviteExpiryLine(invite({ isExpired: true }))).toBe('Invite link expired on 15 December 2026');
   });
-  it('say so when whoever made the link is no longer an administrator, by the server’s word', () => {
+  it('say so when the link’s maker can no longer invite or made it in an earlier term, by the server’s word, in words true of both', () => {
     expect(inviteStatusText(invite({ creatorLapsed: true }))).toBe('Invite no longer works');
-    expect(inviteExpiryLine(invite({ creatorLapsed: true }))).toBe('Invite link no longer works: whoever made it is no longer an administrator');
+    expect(inviteExpiryLine(invite({ creatorLapsed: true }))).toBe('Invite link no longer works: made by someone who can no longer invite, or in an earlier term as administrator');
     // Expired says expired, whatever else is true.
     expect(inviteStatusText(invite({ creatorLapsed: true, isExpired: true }))).toBe('Invite expired');
   });

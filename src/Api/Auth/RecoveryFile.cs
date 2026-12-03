@@ -115,18 +115,25 @@ public sealed class SignInStartup(IServiceScopeFactory scopes, SignInSettingsSer
         await using (var scope = scopes.CreateAsyncScope())
         {
             // Before any request: the settings version row every settings save and callback updates conditionally.
-            await SettingsVersionHold.EnsureRowAsync(scope.ServiceProvider.GetRequiredService<AppDbContext>(), cancellationToken);
+            try
+            {
+                await SettingsVersionHold.EnsureRowAsync(scope.ServiceProvider.GetRequiredService<AppDbContext>(), cancellationToken);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                Logging.AppEvents.SettingsVersionSeedFailed(logger, ex.GetType().Name); // the type only, never the message
+                throw;
+            }
             var outcome = await scope.ServiceProvider.GetRequiredService<RecoveryFile>().ApplyAsync(cancellationToken);
             if (outcome == RecoveryFile.Outcome.Applied) settings.ForcePasswordSignInForThisRun();
         }
-        var current = settings.Reload();
+        var current = schemes.ReloadAndApply(settings);
         // Single sign-on counts when the issuer and client id are set, even if a stored secret cannot be read.
         if (!current.PasswordEnabled.Value && !current.OidcEnabled)
         {
             Logging.AppEvents.NoWayToSignIn(logger);
             throw new InvalidOperationException("No way to sign in: password sign-in is off and single sign-on is not set up.");
         }
-        schemes.Apply(current);
     }
 
     public Task StopAsync(CancellationToken cancellationToken) => Task.CompletedTask;

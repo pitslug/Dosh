@@ -23,9 +23,17 @@ describe('lastReconciledText', () => {
   it('carries the year for a day in a later year too', () => {
     expect(lastReconciledText('2027-01-02', today)).toBe('Last reconciled 2 Jan 2027');
   });
-  it('reads a timestamp as its local calendar day', () => {
-    const at = new Date(2025, 10, 30, 12, 0).toISOString();
-    expect(lastReconciledText(at, today)).toBe('Last reconciled 30 Nov 2025');
+  it('reads a timestamp as its local calendar day, not its UTC one', () => {
+    vi.stubEnv('TZ', 'Australia/Brisbane');
+    try {
+      // 8 pm UTC on 30 November is 6 am on 1 December in Brisbane.
+      expect(lastReconciledText('2025-11-30T20:00:00Z', new Date(2026, 11, 4, 12))).toBe('Last reconciled 1 Dec 2025');
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+  it('never rolls an impossible plain date into another month', () => {
+    expect(lastReconciledText('2025-02-30', today)).toBe('Last reconciled 2025-02-30');
   });
   it.each(['America/Los_Angeles', 'Pacific/Auckland', 'UTC'])('reads a plain date as that day in %s', (zone) => {
     // Node reads TZ again when it changes, so this runs the dates under that zone.

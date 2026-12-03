@@ -6,10 +6,17 @@ import { parseIso, shortDate, toIso } from '../../dates';
  */
 export function lastReconciledText(at: string | null, today: Date): string {
   if (!at) return 'Not reconciled yet';
-  // A plain date is that day wherever this runs (new Date would read it as UTC midnight, the day before west of
-  // Greenwich). A timestamp, often in UTC: the local calendar day is the one to show.
-  const parsed = /^\d{4}-\d{2}-\d{2}$/.test(at) ? parseIso(at) : new Date(at);
-  const day = Number.isNaN(parsed.getTime()) ? at.slice(0, 10) : toIso(parsed);
+  let day: string;
+  if (/^\d{4}-\d{2}-\d{2}$/.test(at)) {
+    // A plain date is that day wherever this runs (new Date would read it as UTC midnight, the day before west of
+    // Greenwich). One that is not a real day (30 February) is shown as given, never rolled into the next month.
+    if (toIso(parseIso(at)) !== at) return `Last reconciled ${at}`;
+    day = at;
+  } else {
+    // A timestamp, often in UTC: the local calendar day is the one to show.
+    const parsed = new Date(at);
+    day = Number.isNaN(parsed.getTime()) ? at.slice(0, 10) : toIso(parsed);
+  }
   if (day === toIso(today)) return 'Last reconciled today';
   const date = parseIso(day);
   const sameYear = date.getFullYear() === today.getFullYear();

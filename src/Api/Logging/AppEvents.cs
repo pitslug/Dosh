@@ -57,6 +57,9 @@ public static partial class AppEvents
     [LoggerMessage(Level = LogLevel.Error, Message = "TRUSTED_PROXIES has an entry that is neither an address nor a CIDR range; start-up stopped")]
     public static partial void TrustedProxiesMalformed(ILogger logger);
 
+    [LoggerMessage(Level = LogLevel.Error, Message = "The sign-in settings version could not be stored in the database ({FailureType}); start-up stopped")]
+    public static partial void SettingsVersionSeedFailed(ILogger logger, string failureType);
+
     // People and who may see which budget.
 
     [LoggerMessage(Level = LogLevel.Information, Message = "Person created {UserId} {Admin} {By}")]

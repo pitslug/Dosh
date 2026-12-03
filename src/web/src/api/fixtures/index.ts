@@ -200,7 +200,8 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
   ];
   const tokens = new Map<string, string>([[FIXTURE_INVITE_TOKEN, 'inv1'], [FIXTURE_EXPIRED_INVITE_TOKEN, 'inv2']]);
   const DEAD_INVITE = 'This invite link is not valid. Ask for a new one.';
-  // As the server: an invite whose creator is no longer an enabled administrator is listed as no longer working.
+  // As the server: an invite whose creator is no longer an enabled administrator is listed as no longer working. The
+  // fixtures model only that clause of the rule; they keep no administrator terms, so the epoch clause never applies here.
   const inviteView = ({ createdBy, ...i }: FixtureInvite): Invite => ({
     ...i, isExpired: new Date(i.expiresAt) <= fixtureNow(), creatorLapsed: !users.some((u) => u.id === createdBy && u.isAdmin && !u.isDisabled),
   });

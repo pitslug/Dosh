@@ -507,7 +507,7 @@ export function InvitePanel({ inv, token, onRenewed, onCancelled }: {
         ) : (
           <p className="note">
             {inv.isExpired ? 'The link has expired. Make a new link to invite them again.'
-              : inv.creatorLapsed ? 'Whoever made this link is no longer an administrator, so it no longer works. Make a new link to invite them again.'
+              : inv.creatorLapsed ? 'This link was made by someone who can no longer invite, or in an earlier term as administrator, so it no longer works. Make a new link to invite them again.'
               : 'The link was shown once, when it was made, and is not kept here. If it was lost, make a new link.'}
           </p>
         )}

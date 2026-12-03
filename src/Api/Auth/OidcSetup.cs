@@ -274,7 +274,7 @@ public static class OidcSetup
         return principal;
     }
 
-    /// <summary>The settings version as stored, read with no tracking. A missing row is version 0.</summary>
+    /// <summary>The settings version as stored, read with no tracking. The row always exists; were it missing this reads 0, and the held save that follows refuses the round trip.</summary>
     private static async Task<int> StoredSettingsVersionAsync(AppDbContext db, CancellationToken ct)
     {
         var value = await db.Set<Setting>().AsNoTracking().Where(s => s.Key == AuthSettingKeys.SettingsVersion).Select(s => s.Value).SingleOrDefaultAsync(ct);
@@ -286,7 +286,7 @@ public static class OidcSetup
     {
         try
         {
-            services.GetRequiredService<OidcSchemeManager>().Apply(services.GetRequiredService<SignInSettingsService>().Reload());
+            services.GetRequiredService<OidcSchemeManager>().ReloadAndApply(services.GetRequiredService<SignInSettingsService>());
         }
         catch (Exception ex)
         {

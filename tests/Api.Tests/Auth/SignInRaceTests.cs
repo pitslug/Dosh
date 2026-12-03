@@ -37,10 +37,8 @@ public class SignInRaceTests
     /// <summary>Moves the stored settings version on by one, as another admin's save commits it; the snapshot is left alone.</summary>
     private static Task BumpSettingsVersionAsync(AuthApp app) => app.Db(async db =>
     {
-        var row = await db.Set<Setting>().SingleOrDefaultAsync(s => s.Key == AuthSettingKeys.SettingsVersion);
-        var next = (int.Parse(row?.Value ?? "0", CultureInfo.InvariantCulture) + 1).ToString(CultureInfo.InvariantCulture);
-        if (row is null) db.Add(new Setting { Key = AuthSettingKeys.SettingsVersion, Value = next });
-        else row.Value = next;
+        var row = await db.Set<Setting>().SingleAsync(s => s.Key == AuthSettingKeys.SettingsVersion); // seeded at start-up
+        row.Value = (int.Parse(row.Value, CultureInfo.InvariantCulture) + 1).ToString(CultureInfo.InvariantCulture);
         await db.SaveChangesAsync();
     });
 
@@ -322,6 +320,78 @@ public class SignInRaceTests
         Assert.Equal(HttpStatusCode.NoContent, response.StatusCode);
         Assert.Equal(HttpStatusCode.Unauthorized, (await Get(app, other)).StatusCode);
         Assert.Empty(await SessionIdsOfAsync(app, memberId));
+    }
+
+    [Fact]
+    public async Task Sign_out_everywhere_that_keeps_losing_to_password_changes_answers_409_and_not_500()
+    {
+        var (app, admin) = await AdminAppAsync();
+        await using var _ = app;
+        var memberId = await CreateUserAsync(admin, "member.one", MemberPassword);
+        var here = await CookieAsync(app, "member.one", MemberPassword);
+        var hasher = app.Service<PasswordHasher>();
+        // Before every one of its stamp saves, the password changes once more.
+        var clashes = new EveryStampSave(memberId, () => app.Db(async db =>
+        {
+            (await db.Set<User>().SingleAsync(u => u.Id == memberId)).ChangePassword(hasher.Hash("changed-again-" + Guid.NewGuid().ToString("N")));
+            await db.SaveChangesAsync();
+        }));
+        app.Host.Interceptors.Add(clashes);
+
+        var response = await Post(app, here, "/api/auth/logout/everywhere");
+
+        Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
+        Assert.Equal("password_changed", await CodeOf(response));
+        Assert.True(clashes.Runs >= 5);
+    }
+
+    /// <summary>Runs an action before every save that changes this user's session stamp, never inside its own saves.</summary>
+    private sealed class EveryStampSave(Guid userId, Func<Task> action) : Microsoft.EntityFrameworkCore.Diagnostics.SaveChangesInterceptor
+    {
+        private readonly AsyncLocal<bool> _inside = new();
+        public int Runs;
+
+        public override async ValueTask<Microsoft.EntityFrameworkCore.Diagnostics.InterceptionResult<int>> SavingChangesAsync(
+            Microsoft.EntityFrameworkCore.Diagnostics.DbContextEventData eventData, Microsoft.EntityFrameworkCore.Diagnostics.InterceptionResult<int> result,
+            CancellationToken cancellationToken = default)
+        {
+            if (!_inside.Value && eventData.Context is { } db
+                && db.ChangeTracker.Entries<User>().Any(e => e.Entity.Id == userId && e.State == EntityState.Modified && e.Property(u => u.SessionStamp).IsModified))
+            {
+                _inside.Value = true;
+                try
+                {
+                    Runs++;
+                    await action();
+                }
+                finally
+                {
+                    _inside.Value = false;
+                }
+            }
+            return result;
+        }
+    }
+
+    [Fact]
+    public async Task An_invite_whose_creator_is_no_longer_an_administrator_is_listed_as_lapsed_even_in_the_same_term()
+    {
+        var (app, admin) = await AdminAppAsync();
+        await using var _ = app;
+        var twoId = await CreateUserAsync(admin, "admin.two", TwoPassword, isAdmin: true);
+        var two = app.Client();
+        Assert.Equal(HttpStatusCode.NoContent, (await AuthTestKit.Login(two, "admin.two", TwoPassword)).StatusCode);
+        await CreateInviteFromAsync(two, "Survived");
+        // Only the role clause: admin.two is no longer an administrator, but the term was never moved and the invite survived.
+        await app.Db(async db =>
+        {
+            (await db.Set<User>().SingleAsync(u => u.Id == twoId)).IsAdmin = false;
+            await db.SaveChangesAsync();
+        });
+
+        var listed = (await admin.GetFromJsonAsync<List<InviteEndpoints.InviteResponse>>("/api/users/invites"))!;
+
+        Assert.True(listed.Single(i => i.DisplayName == "Survived").CreatorLapsed);
     }
 
     // ---- An invite is only as good as its creator's current term as an administrator ----

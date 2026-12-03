@@ -221,8 +221,7 @@ public static class SignInSettingsEndpoints
             await tx.CommitAsync(ct);
         }
 
-        var updated = settings.Reload();
-        schemes.Apply(updated);
+        var updated = schemes.ReloadAndApply(settings);
         logger.LogInformation("Sign-in settings changed by user {UserId}: {Fields}. Sessions ended: {SessionsEnded}.",
             acting.Id, string.Join(", ", changed), sessionsEnded);
 

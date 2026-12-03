@@ -246,10 +246,8 @@ public class SignInSettingsTests
         // A save committed its version and then failed to reload: the row moved, the snapshot did not.
         await app.Db(async db =>
         {
-            var row = await db.Set<Setting>().SingleOrDefaultAsync(s => s.Key == AuthSettingKeys.SettingsVersion);
-            var next = (int.Parse(row?.Value ?? "0", System.Globalization.CultureInfo.InvariantCulture) + 1).ToString(System.Globalization.CultureInfo.InvariantCulture);
-            if (row is null) db.Add(new Setting { Key = AuthSettingKeys.SettingsVersion, Value = next });
-            else row.Value = next;
+            var row = await db.Set<Setting>().SingleAsync(s => s.Key == AuthSettingKeys.SettingsVersion); // seeded at start-up
+            row.Value = (int.Parse(row.Value, System.Globalization.CultureInfo.InvariantCulture) + 1).ToString(System.Globalization.CultureInfo.InvariantCulture);
             await db.SaveChangesAsync();
         });
 

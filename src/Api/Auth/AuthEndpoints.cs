@@ -120,8 +120,8 @@ public static class AuthEndpoints
         var sessionId = SessionStore.Start(db, user, time.GetUtcNow());
         try
         {
-            // Stores the session, the sign-in time and a re-hash if one was made, only while the hash checked is still the
-            // stored one (PasswordHash is a concurrency token): a password changed meanwhile wins, and this sign-in fails.
+            // Stores the session, the sign-in time and a re-hash if one was made, only while the password checked is still the
+            // stored one (PasswordRevision is a concurrency token): a password changed meanwhile wins, and this sign-in fails.
             await db.SaveChangesAsync(ct);
         }
         catch (DbUpdateConcurrencyException ex) when (User.ClashedOnAUser(ex))
@@ -188,8 +188,14 @@ public static class AuthEndpoints
                 await db.SaveChangesAsync(ct);
                 break;
             }
-            catch (DbUpdateConcurrencyException ex) when (User.ClashedOnAUser(ex) && attempt < 5)
+            catch (DbUpdateConcurrencyException ex) when (User.ClashedOnAUser(ex))
             {
+                if (attempt == 5)
+                {
+                    // Lost every try: nothing was saved by this request, so say so rather than fail with a 500.
+                    db.ChangeTracker.Clear();
+                    return User.PasswordChangedMeanwhile("Your password kept changing while this was signing you out everywhere. Nothing was saved; try again.");
+                }
                 // The password changed after the row was read. This only takes access away, so the row is read again and
                 // a stamp of its own saved, and the 204 means every session at that moment has ended.
                 db.ChangeTracker.Clear();
@@ -249,7 +255,7 @@ public static class AuthEndpoints
         }
         try
         {
-            // Only while the password read at the start is still stored (PasswordHash is a concurrency token): of two changes
+            // Only while the password read at the start is still stored (PasswordRevision is a concurrency token): of two changes
             // made at once the second to save is refused, and the first, which ended every other session, stands.
             await db.SaveChangesAsync(ct);
         }

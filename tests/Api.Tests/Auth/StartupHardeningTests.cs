@@ -32,6 +32,40 @@ public sealed class StartupHardeningTests : IDisposable
     }
 
     [Fact]
+    public async Task Start_up_that_cannot_store_the_settings_version_stops_with_a_fixed_event_and_never_the_failure_message()
+    {
+        using var app = new LoggedApp(false);
+        app.Host.Interceptors.Add(new FailingVersionSeed());
+
+        if (Environment.GetEnvironmentVariable("TEST_POSTGRES") is { Length: > 0 })
+        {
+            // On Postgres the migration seeded the row, so start-up writes nothing and starts.
+            Assert.Equal(HttpStatusCode.OK, (await app.Client().GetAsync("/api/auth/config")).StatusCode);
+            return;
+        }
+        Assert.ThrowsAny<Exception>(() => app.Client());
+
+        AssertRefusedJustAboveTheFinalLine(app.Logs, "The sign-in settings version could not be stored in the database (DbUpdateException); start-up stopped");
+        // What the formatters write: an exception object the logger is handed is never written with its message (6.1).
+        Assert.DoesNotContain(FailingVersionSeed.Message, string.Join("\n", app.Logs.Records.Select(r => r.Formatted + "\n" + r.Json)), StringComparison.Ordinal);
+    }
+
+    /// <summary>Every save that adds the settings version row fails as a database fault other than the unique key would.</summary>
+    private sealed class FailingVersionSeed : Microsoft.EntityFrameworkCore.Diagnostics.SaveChangesInterceptor
+    {
+        public const string Message = "synthetic-seed-failure-5c2e";
+
+        public override ValueTask<Microsoft.EntityFrameworkCore.Diagnostics.InterceptionResult<int>> SavingChangesAsync(
+            Microsoft.EntityFrameworkCore.Diagnostics.DbContextEventData eventData, Microsoft.EntityFrameworkCore.Diagnostics.InterceptionResult<int> result,
+            CancellationToken cancellationToken = default)
+        {
+            if (eventData.Context?.ChangeTracker.Entries<Setting>().Any(e => e.State == Microsoft.EntityFrameworkCore.EntityState.Added && e.Entity.Key == AuthSettingKeys.SettingsVersion) == true)
+                throw new Microsoft.EntityFrameworkCore.DbUpdateException(Message);
+            return ValueTask.FromResult(result);
+        }
+    }
+
+    [Fact]
     public void Start_up_stops_with_password_sign_in_off_and_single_sign_on_not_set_up()
     {
         using var app = new LoggedApp(false, ("AUTH_PASSWORD_ENABLED", "false"));
