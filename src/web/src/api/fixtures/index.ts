@@ -2146,12 +2146,15 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
       getRunway: (month, scale) => requireSignIn(() => runway(month, scale)),
       categoryMoves: (month, id) => requireSignIn(() => {
         // Like the server: newest first, at most 200, with a gap line wherever two rows do not join, one on top when the
-        // newest does not end at the stored figure, and an opening line when the oldest shown does not start from zero.
+        // newest does not end at the stored figure, and an opening line when the oldest shown does not start from zero, or
+        // an older line in its place, always, when there are more than 200 (one more is read to find out).
         if (!findCat(id)) throw new ApiError(404, `There is no category with id ${id}.`);
         const leaf = leafById(id);
         const stored = leaf && keeps(leaf, month) ? allocIn(leaf, month) : 0;
-        const rows = moveLog.filter((r) => r.month === month && r.categoryId === id).reverse().slice(0, 200);
-        const unexplained = (line: 'gap' | 'opening', before: number, after: number): MoveLine =>
+        const read = moveLog.filter((r) => r.month === month && r.categoryId === id).reverse().slice(0, 201);
+        const older = read.length > 200;
+        const rows = read.slice(0, 200);
+        const unexplained = (line: 'gap' | 'opening' | 'older', before: number, after: number): MoveLine =>
           ({ line, id: null, at: null, kind: null, beforeCents: before, afterCents: after, deltaCents: after - before, otherCategoryId: null, otherCategoryName: null });
         const lines: MoveLine[] = [];
         let above = stored;
@@ -2161,7 +2164,8 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
             otherCategoryId: r.other, otherCategoryName: r.other === null ? null : findCat(r.other)?.c.name ?? null });
           above = r.before;
         }
-        if (above !== 0) lines.push(unexplained('opening', 0, above));
+        if (older) lines.push(unexplained('older', 0, above));
+        else if (above !== 0) lines.push(unexplained('opening', 0, above));
         return { month, categoryId: id, allocatedCents: stored, lines };
       }),
 

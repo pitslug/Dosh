@@ -77,6 +77,7 @@ public class AllAccountsTests(TestHost host) : IClassFixture<TestHost>
             var inRegister = JsonNode.Parse((await api.Transaction(accountId, row.Id())).GetRawText())!.AsObject();
             inRegister.Remove("runningBalanceCents");
             inRegister.Remove("undoStepId"); // a write's answer only; always null in a list
+            inRegister.Remove("approvedNow"); // likewise
             var here = JsonNode.Parse(row.GetRawText())!.AsObject();
             Assert.False(here.ContainsKey("runningBalanceCents"));
             Assert.Equal((await api.Account(accountId)).Str("name"), here["accountName"]!.GetValue<string>());
