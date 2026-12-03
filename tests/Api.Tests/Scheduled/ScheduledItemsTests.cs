@@ -89,6 +89,25 @@ public class ScheduledItemsTests
     }
 
     [Fact]
+    public async Task An_amount_above_what_the_app_can_hold_is_refused_with_the_words_a_needs_bound_uses_and_the_largest_is_kept()
+    {
+        using var app = new FixedDateApp("2026-11-30");
+        var rates = await app.Category("Council rates");
+        var tooMuch = Budgeting.Api.Import.ImportPlanner.MaxCents + 1;
+        object Bill(long cents) => new { kind = "bill", name = "Rates", amountCents = cents, categoryId = rates, startDate = "2026-12-01", schedule = Monthly(1) };
+
+        Assert.Equal("The amount is larger than the app can hold.",
+            await TestApi.Problem(await app.Api.Post("/api/scheduled-items", Bill(tooMuch)), HttpStatusCode.BadRequest));
+        Assert.Equal("The amount is larger than the app can hold.", await TestApi.Problem(await app.Api.Post("/api/scheduled-items",
+            new { kind = "pay", name = "Pay", amountCents = tooMuch, startDate = "2026-12-01", schedule = Monthly(1) }), HttpStatusCode.BadRequest));
+
+        var bill = await app.CreateScheduled(Bill(Budgeting.Api.Import.ImportPlanner.MaxCents));
+        Assert.Equal("The amount is larger than the app can hold.",
+            await TestApi.Problem(await app.Api.Patch($"/api/scheduled-items/{bill.Id()}", new { amountCents = tooMuch }), HttpStatusCode.BadRequest));
+        Assert.Equal(Budgeting.Api.Import.ImportPlanner.MaxCents, Assert.Single((await app.Api.Get("/api/scheduled-items")).EnumerateArray()).Cents("amountCents"));
+    }
+
+    [Fact]
     public async Task Monthly_anchor_is_stored_as_the_first_of_its_month()
     {
         using var app = new FixedDateApp("2026-11-30");

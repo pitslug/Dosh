@@ -149,6 +149,8 @@ public sealed class ScheduledItemService(AppDbContext db, TimeProvider clock)
         DateBounds.Check(item.StartDate, "startDate");
         if (item.AmountCents < 0)
             throw ApiProblem.BadInput("amountCents cannot be negative. A need by a date is money out and a pay money in by its kind.");
+        // Bounded as a need's amount is, so one absurd figure cannot make the engine's checked arithmetic throw on every read.
+        if (item.AmountCents > Import.ImportPlanner.MaxCents) throw ApiProblem.BadInput(CategoryNeedService.AmountTooLarge);
         if (item.Kind == ScheduledKind.Bill)
         {
             var categoryId = item.CategoryId ?? throw ApiProblem.BadInput("A need by a date needs a categoryId: the category whose need it is.");

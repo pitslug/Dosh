@@ -57,7 +57,8 @@ public sealed class BudgetComputation
     {
         var current = snapshot.CurrentMonth;
         var first = FirstMonth(snapshot);
-        var earlierCount = first is { } known ? Math.Clamp(month - known, 0, AverageMonths) : 0;
+        // The averages count months from the budget's own first month: a tracking row is outside the budget.
+        var earlierCount = FirstBudgetMonth(snapshot) is { } known ? Math.Clamp(month - known, 0, AverageMonths) : 0;
         var earlier = Enumerable.Range(1, earlierCount).Select(i => month.AddMonths(-i)).ToList();
         var (from, to) = RunRange(snapshot, month, first, earlier.Count > 0 ? earlier[^1] : month);
         var result = Calculate(snapshot, from, to);
@@ -222,6 +223,21 @@ public sealed class BudgetComputation
     {
         YearMonth? first = null;
         foreach (var month in snapshot.Transactions.Select(t => YearMonth.From(t.Date)).Concat(snapshot.Allocations.Select(a => YearMonth.FromKey(a.Month))))
+            if (first is not { } known || month < known) first = month;
+        return first;
+    }
+
+    /// <summary>
+    /// The month of the earliest allocation or transaction on an account that is not tracking, or null if there is none: the
+    /// budget's own first month, from which the funding averages count. A tracking row is outside the budget, so an older
+    /// one adds no empty months to them.
+    /// </summary>
+    private static YearMonth? FirstBudgetMonth(BudgetSnapshot snapshot)
+    {
+        var tracking = snapshot.Accounts.Where(a => a.Group == Accounts.AccountGroup.Tracking).Select(a => a.Id).ToHashSet();
+        YearMonth? first = null;
+        foreach (var month in snapshot.Transactions.Where(t => !tracking.Contains(t.AccountId)).Select(t => YearMonth.From(t.Date))
+                     .Concat(snapshot.Allocations.Select(a => YearMonth.FromKey(a.Month))))
             if (first is not { } known || month < known) first = month;
         return first;
     }

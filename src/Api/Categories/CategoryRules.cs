@@ -117,9 +117,11 @@ public static class PaymentCategories
 
     /// <summary>
     /// Adds the payment category for a card or loan to the unit of work and links the account to it. Only an import passes
-    /// <paramref name="externalId"/>: the source category the owner chose as this payment category.
+    /// <paramref name="externalId"/>: the source category the owner chose as this payment category. With
+    /// <paramref name="hidden"/> (a closed account changed into a card or loan) it starts hidden, as a close would have left
+    /// it: a new category holds nothing, so the money rule of <see cref="HideOnCloseAsync"/> is met.
     /// </summary>
-    public static async Task CreateForAsync(AppDbContext db, Account account, string? externalId = null)
+    public static async Task CreateForAsync(AppDbContext db, Account account, string? externalId = null, bool hidden = false)
     {
         var kind = KindFor(account.Group) ?? throw new InvalidOperationException($"{account.Group} accounts have no payment category.");
         // Found by its system kind, never by name: the owner may rename the group (docs/SPEC.md 4.9).
@@ -141,7 +143,7 @@ public static class PaymentCategories
             db.Set<Category>().Local.Where(c => c.GroupId == group.Id).Select(c => (int?)c.SortOrder).Max() ?? -1);
         // A loan's repayment is funded first by default (brief 5.6); the owner can lower it.
         var priority = kind == CategoryKind.LoanPayment ? CategoryPriority.Critical : CategoryPriority.Important;
-        var category = new Category { GroupId = group.Id, Name = account.Name, Kind = kind, Priority = priority, SortOrder = nextOrder + 1, ExternalId = externalId };
+        var category = new Category { GroupId = group.Id, Name = account.Name, Kind = kind, Priority = priority, SortOrder = nextOrder + 1, ExternalId = externalId, IsHidden = hidden };
         db.Add(category);
         account.PaymentCategoryId = category.Id;
     }

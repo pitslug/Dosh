@@ -45,7 +45,7 @@ public static class BudgetMonthShaper
                 return new BudgetCategoryView(cat.Id, cat.Name, cat.Kind, cat.IsHidden, cat.Priority, null, null, Combined(cat.Id, leafIds), null, items);
             }
             var (need, bill) = NeedDetails(c, cat.Id);
-            return new BudgetCategoryView(cat.Id, cat.Name, cat.Kind, cat.IsHidden, cat.Priority, need, bill, leafFigures[cat.Id], Funding(c, cat.Id, leafFigures[cat.Id], scale), []);
+            return new BudgetCategoryView(cat.Id, cat.Name, cat.Kind, cat.IsHidden, cat.Priority, need, bill, leafFigures[cat.Id], Funding(c, cat.Id, cat.Kind, leafFigures[cat.Id], scale), []);
         }
 
         var groups = BudgetOrder.Groups(s).Select(g =>
@@ -202,7 +202,7 @@ public static class BudgetMonthShaper
     }
 
     /// <summary>The allocation each quick funding option would set, from this month's figures and the months before it.</summary>
-    private static FundingView Funding(BudgetComputation c, Guid id, FiguresView f, Scale scale)
+    private static FundingView Funding(BudgetComputation c, Guid id, CategoryKind kind, FiguresView f, Scale scale)
     {
         var period = c.PeriodParts(id, scale).Select(p => new PeriodPartView(p.Month.ToString(), p.Add.Cents)).ToList();
         var plan = c.PeriodParts(id, scale, FundTarget.Plan).Select(p => new PeriodPartView(p.Month.ToString(), p.Add.Cents)).ToList();
@@ -215,7 +215,8 @@ public static class BudgetMonthShaper
             f.AllocatedCents + f.UnderfundedCents,
             c.Needs.ContainsKey(id) ? Math.Max(0, f.AllocatedCents - f.MonthNeededCents) : 0,
             earlier.Count == 0 ? null : earlier[0].Allocated.Cents,
-            earlier.Count == 0 ? null : Spent(earlier[0]).Cents,
+            // A payment category's money leaves it by paying the card or loan, which is not spending: no Spent last month.
+            earlier.Count == 0 || kind != CategoryKind.Normal ? null : Spent(earlier[0]).Cents,
             Average(row => row.Allocated),
             Average(Spent),
             earlier.Count,

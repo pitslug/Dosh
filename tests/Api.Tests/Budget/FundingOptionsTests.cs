@@ -88,6 +88,49 @@ public class FundingOptionsTests
     }
 
     [Fact]
+    public async Task A_cards_payment_category_has_no_spent_last_month_because_what_left_it_was_paid_to_the_card()
+    {
+        using var app = new FixedDateApp("2026-12-10");
+        var cash = await app.Api.CreateAccount("Everyday", openingCents: 1000000, asAt: "2026-11-01");
+        var card = await app.Api.CreateAccount("Waratah card", group: "credit", asAt: "2026-11-01");
+        var payment = (await app.Api.Account(card)).GetProperty("paymentCategoryId").GetGuid();
+        var groceries = await app.Category("Groceries");
+        await app.Api.CreateTransaction(new { accountId = card, date = "2026-11-05", amountCents = -20000, categoryId = groceries });
+        await app.Api.CreateTransaction(new { accountId = cash, date = "2026-11-20", amountCents = -20000, transferAccountId = card });
+
+        var month = await app.Month("2026-12");
+
+        Assert.Equal(JsonValueKind.Null, Funding(month, payment).GetProperty("lastMonthSpentCents").ValueKind);
+        Assert.Equal(20000, Funding(month, groceries).Cents("lastMonthSpentCents"));
+    }
+
+    [Fact]
+    public async Task The_averages_count_months_from_the_budgets_own_first_month_not_from_an_older_tracking_row()
+    {
+        using var app = new FixedDateApp("2026-12-10");
+        // A tracking row (outside the budget) from June, months before the budget's own data.
+        var super = await app.Api.CreateAccount("Super", group: "tracking", trackingKind: "super", openingCents: 0, asAt: "2026-06-01");
+        // Only an import lands rows on a tracking account, so the row is stored directly.
+        await app.WithDbAsync(async db =>
+        {
+            db.Add(new Budgeting.Api.Transactions.Transaction
+            {
+                AccountId = super, Date = new DateOnly(2026, 6, 15), AmountCents = 120000, ImportId = "ynab:super-june",
+                State = Budgeting.Api.Transactions.TransactionState.Cleared, CreatedAt = DateTimeOffset.UtcNow,
+            });
+            await db.SaveChangesAsync();
+        });
+        var groceries = await ThreeMonthsOfGroceries(app);
+
+        var october = Funding(await app.Month("2026-10"), groceries);
+
+        Assert.Equal(1, october.GetProperty("averageMonths").GetInt32());
+        Assert.Equal(30000, october.Cents("averageAllocatedCents"));
+        Assert.Equal(10000, october.Cents("averageSpentCents"));
+        Assert.Equal(JsonValueKind.Null, Funding(await app.Month("2026-09"), groceries).GetProperty("lastMonthAllocatedCents").ValueKind);
+    }
+
+    [Fact]
     public async Task A_category_that_holds_line_items_has_no_funding_options_of_its_own()
     {
         using var app = new FixedDateApp("2026-12-10");

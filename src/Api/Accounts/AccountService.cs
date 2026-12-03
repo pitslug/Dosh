@@ -127,7 +127,8 @@ public sealed class AccountService(AppDbContext db, TimeProvider time, Budget.Bu
                 db.RemoveRange(await db.Set<ScheduledItem>().Where(s => s.CategoryId == oldCategoryId).ToListAsync());
             await PaymentCategories.RemoveForAsync(db, account);
             account.Group = group;
-            if (PaymentCategories.KindFor(group) is not null) await PaymentCategories.CreateForAsync(db, account);
+            // A closed account's payment category starts hidden, as closing it would have left it; reopening shows it.
+            if (PaymentCategories.KindFor(group) is not null) await PaymentCategories.CreateForAsync(db, account, hidden: account.IsClosed);
         }
         if (group != AccountGroup.Loan)
         {
