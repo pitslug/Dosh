@@ -208,7 +208,7 @@ public sealed class IngestService(AppDbContext db, PayeeDirectory payees, Transa
         if (payee?.LastCategoryId is Guid last && await LastCategoryFitsAsync(last, account)) categoryId = last;
 
         var shape = new ShapeDraft(account.Id, null, row.AmountCents!.Value, categoryId, false, TransactionState.Uncleared, null) { OtherLeg = OtherLeg.None };
-        (await ShapeFacts.LoadAsync(db, shape)).Require(shape, ShapeMode.Ingest, existing: null);
+        (await ShapeFacts.LoadAsync(db, shape, holdLeaves: true)).Require(shape, ShapeMode.Ingest, existing: null);
 
         var transaction = new Transaction
         {

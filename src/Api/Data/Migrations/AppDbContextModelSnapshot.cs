@@ -405,7 +405,10 @@ namespace Budgeting.Api.Data.Migrations
                         .HasColumnType("uuid");
 
                     b.Property<long>("Sequence")
+                        .ValueGeneratedOnAdd()
                         .HasColumnType("bigint");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<long>("Sequence"));
 
                     b.HasKey("Id");
 
@@ -552,6 +555,10 @@ namespace Budgeting.Api.Data.Migrations
 
                     b.Property<bool>("IsMonthlyBuffer")
                         .HasColumnType("boolean");
+
+                    b.Property<int>("ItemsVersion")
+                        .IsConcurrencyToken()
+                        .HasColumnType("integer");
 
                     b.Property<string>("Kind")
                         .IsRequired()

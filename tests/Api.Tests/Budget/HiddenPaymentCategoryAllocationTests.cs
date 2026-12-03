@@ -68,12 +68,31 @@ public sealed class HiddenPaymentCategoryAllocationTests : IDisposable
     }
 
     [Fact]
-    public async Task Funding_a_period_on_a_hidden_payment_category_is_refused()
+    public async Task Funding_a_period_that_would_add_money_to_a_hidden_payment_category_is_refused()
+    {
+        var (payment, _) = await HiddenPaymentAsync();
+        // A Needed stored straight in the database (the need window does not offer one on a payment category), so the
+        // period has something to add.
+        await _app.WithDbAsync(async db =>
+        {
+            db.Add(new Need { CategoryId = payment, Kind = NeedKind.Monthly, AmountCents = 10_000 });
+            await db.SaveChangesAsync();
+        });
+
+        Assert.Equal(Refusal, await TestApi.Problem(
+            await Api.Post($"/api/budget/{Month}/fund-period", new { categoryId = payment, scale = "month", to = "needed" }), HttpStatusCode.Conflict));
+        Assert.Equal(0, await AllocatedAsync(payment));
+    }
+
+    [Fact]
+    public async Task Funding_a_period_that_adds_nothing_to_a_hidden_payment_category_answers_as_any_period_with_nothing_to_add()
     {
         var (payment, _) = await HiddenPaymentAsync();
 
-        Assert.Equal(Refusal, await TestApi.Problem(
-            await Api.Post($"/api/budget/{Month}/fund-period", new { categoryId = payment, scale = "week", to = "needed" }), HttpStatusCode.Conflict));
+        var answer = await Api.Ok(Api.Post($"/api/budget/{Month}/fund-period", new { categoryId = payment, scale = "month", to = "needed" }));
+
+        Assert.Equal(0, answer.Cents("allocatedCents"));
+        Assert.Empty(answer.GetProperty("parts").EnumerateArray());
     }
 
     [Fact]

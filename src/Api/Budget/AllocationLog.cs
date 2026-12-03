@@ -10,8 +10,8 @@ namespace Budgeting.Api.Budget;
 /// before its one <c>SaveChanges</c>, inside its serialisable transaction, so a row lands with its change or not at all.
 /// Rows are built from the same diff the undo step is (<see cref="UndoJournal.PendingAllocations"/>), or for undo and redo
 /// from the step's own entries reversed; a write that changes nothing adds nothing. Rows are written whether or not an undo
-/// step is stored. Each row takes the next <see cref="AllocationChange.Sequence"/> of its category and month, read once per
-/// write inside the transaction (the list's order; the clock's time is for display only). Nothing is logged.
+/// step is stored. Each row's <see cref="AllocationChange.Sequence"/> (the list's order; the clock's time is for display only)
+/// comes from the database on Postgres, with nothing read; on sqlite it is the next of its category and month. Nothing is logged.
 /// </summary>
 public sealed class AllocationLog(AppDbContext db, TimeProvider time, UndoJournal journal)
 {
@@ -43,26 +43,40 @@ public sealed class AllocationLog(AppDbContext db, TimeProvider time, UndoJourna
         var entries = source.ToList();
         if (entries.Count == 0) return;
         var at = time.GetUtcNow().UtcTicks;
-        var months = entries.Select(e => e.Month).Distinct().ToList();
-        var categoryIds = entries.Select(e => e.CategoryId).Distinct().ToList();
-        // The last sequence of each category and month the write touches, read in its serialisable transaction, so two writes
-        // to one category and month cannot take the same number (and the unique index would refuse it if they did).
-        var last = (await db.Set<AllocationChange>()
-                .Where(c => months.Contains(c.Month) && categoryIds.Contains(c.CategoryId))
-                .GroupBy(c => new { c.CategoryId, c.Month })
-                .Select(g => new { g.Key.CategoryId, g.Key.Month, Last = g.Max(c => c.Sequence) })
-                .ToListAsync())
-            .ToDictionary(x => (x.CategoryId, x.Month), x => x.Last);
+        var last = db.Database.IsSqlite() ? await LastSequencesAsync(entries) : null;
         foreach (var e in entries)
         {
             var (kind, other) = describe(e);
-            var sequence = last.GetValueOrDefault((e.CategoryId, e.Month)) + 1;
-            last[(e.CategoryId, e.Month)] = sequence;
+            // On Postgres the row is added with no sequence and the database assigns one (an identity column), so nothing of
+            // this table is read inside the write's serialisable transaction and writes to other categories cannot clash
+            // over it. On sqlite, one more than the last of its category and month.
+            long sequence = 0;
+            if (last is not null)
+            {
+                sequence = last.GetValueOrDefault((e.CategoryId, e.Month)) + 1;
+                last[(e.CategoryId, e.Month)] = sequence;
+            }
             db.Add(new AllocationChange
             {
                 Month = e.Month, CategoryId = e.CategoryId, BeforeCents = e.Before, AfterCents = e.After,
                 Kind = kind, OtherCategoryId = other, AtTicks = at, Sequence = sequence,
             });
         }
+    }
+
+    /// <summary>
+    /// sqlite only, which has no sequence for a column that is not the key: the last sequence of each category and month the
+    /// write touches. sqlite runs one writer at a time, so this read cannot make two writes clash.
+    /// </summary>
+    private async Task<Dictionary<(Guid CategoryId, int Month), long>> LastSequencesAsync(List<AllocationEntry> entries)
+    {
+        var months = entries.Select(e => e.Month).Distinct().ToList();
+        var categoryIds = entries.Select(e => e.CategoryId).Distinct().ToList();
+        return (await db.Set<AllocationChange>()
+                .Where(c => months.Contains(c.Month) && categoryIds.Contains(c.CategoryId))
+                .GroupBy(c => new { c.CategoryId, c.Month })
+                .Select(g => new { g.Key.CategoryId, g.Key.Month, Last = g.Max(c => c.Sequence) })
+                .ToListAsync())
+            .ToDictionary(x => (x.CategoryId, x.Month), x => x.Last);
     }
 }

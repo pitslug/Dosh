@@ -271,8 +271,11 @@ public class AllocationChangeTests
         Assert.Equal(["change set 10000>30000 20000", "change set 0>10000 10000"], Lines(moves).Select(Text).ToList());
         var times = Changes(moves).Select(l => l.GetProperty("at").GetDateTimeOffset()).ToList();
         Assert.True(times[0] < times[1], "Each line keeps the time its write read, even when the clock went backwards.");
-        await app.WithDbAsync(async db => Assert.Equal([1L, 2L],
-            (await db.Set<AllocationChange>().Where(c => c.CategoryId == groceries).ToListAsync()).OrderBy(c => c.AfterCents).Select(c => c.Sequence).ToList()));
+        await app.WithDbAsync(async db =>
+        {
+            var sequences = (await db.Set<AllocationChange>().Where(c => c.CategoryId == groceries).ToListAsync()).OrderBy(c => c.AfterCents).Select(c => c.Sequence).ToList();
+            Assert.True(sequences[0] > 0 && sequences[1] > sequences[0], $"Sequences rise in save order: {string.Join(", ", sequences)}");
+        });
     }
 
     [Fact]

@@ -88,10 +88,13 @@ public sealed class BudgetService(AppDbContext db, BudgetSnapshotLoader loader, 
 
         var parts = await SerialisableAsync(async () =>
         {
-            RequireInSightToReceive(await LeafForAllocationAsync(categoryId));
+            var category = await LeafForAllocationAsync(categoryId);
             var computation = BudgetComputation.Run(await loader.LoadAsync(), month);
             var added = computation.PeriodParts(categoryId, scale, input.To ?? FundTarget.Needed);
             if (added.Count == 0) return added;
+            // Refused only when it would add money (every part adds more than zero): with nothing to add it answers as any
+            // period with nothing to add does.
+            RequireInSightToReceive(category);
             foreach (var part in added)
             {
                 var row = await db.Set<Allocation>().FirstOrDefaultAsync(a => a.Month == part.Month.Key && a.CategoryId == categoryId);

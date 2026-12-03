@@ -50,6 +50,40 @@ public class AllocationMovesSnapshotTests
         Assert.Equal([IsolationLevel.RepeatableRead], levels.Seen);
     }
 
+    /// <summary>Counts the queries that read the moves list's table.</summary>
+    private sealed class MovesListReads : DbCommandInterceptor
+    {
+        public int Count { get; set; }
+
+        public override ValueTask<InterceptionResult<DbDataReader>> ReaderExecutingAsync(DbCommand command, CommandEventData eventData,
+            InterceptionResult<DbDataReader> result, CancellationToken cancellationToken = default)
+        {
+            if (command.CommandText.TrimStart().StartsWith("SELECT", StringComparison.OrdinalIgnoreCase)
+                && command.CommandText.Contains("\"AllocationChanges\"", StringComparison.Ordinal)) Count++;
+            return ValueTask.FromResult(result);
+        }
+    }
+
+    /// <summary>
+    /// Recording a write in the moves list reads nothing of the list inside the write's serialisable transaction on Postgres,
+    /// where the database gives the sequence, so allocation writes to other categories or budgets cannot clash over it. On
+    /// sqlite, which has no sequence for a column that is not the key and runs one writer at a time, the write reads the last
+    /// sequence of its category and month once.
+    /// </summary>
+    [Fact]
+    public async Task Recording_a_change_reads_the_moves_list_only_on_sqlite()
+    {
+        var reads = new MovesListReads();
+        using var app = new FixedDateApp("2026-11-20", reads);
+        var groceries = await app.Api.NewCategory("Groceries");
+        reads.Count = 0;
+
+        await app.Api.Ok(app.Api.Put($"/api/budget/2026-11/categories/{groceries}", new { allocatedCents = 1_000 }));
+
+        var postgres = !string.IsNullOrEmpty(Environment.GetEnvironmentVariable("TEST_POSTGRES"));
+        Assert.Equal(postgres ? 0 : 1, reads.Count);
+    }
+
     [PostgresFact]
     public async Task A_write_landing_between_the_rows_read_and_the_allocation_read_shows_neither_half_and_no_gap()
     {

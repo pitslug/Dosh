@@ -99,6 +99,7 @@ public sealed class CategoryService(AppDbContext db, BudgetSnapshotLoader budget
                 parentIdToUse = (await HoldExistingAsync(parent, input.HoldExistingAs, name)).Id;
                 holdingOrder = HeldItemOrder + 1;
             }
+            else await CategoryRules.MarkGainingItemAsync(db, parent);
         }
 
         var sortOrder = input.SortOrder ?? holdingOrder
@@ -110,12 +111,18 @@ public sealed class CategoryService(AppDbContext db, BudgetSnapshotLoader budget
     }
 
     /// <summary>
-    /// A patch that renames or nominates the monthly buffer runs in one serialisable transaction, from the check to the save
-    /// (two names, or two buffers, cannot both pass); any other patch runs as before.
+    /// A patch that renames, nominates the monthly buffer, moves under a parent (or to the top level) or hides a payment
+    /// category runs in one serialisable transaction, from the check to the save: two names or two buffers cannot both pass, a
+    /// category gaining a line item cannot race a row or an import landing on it, and a payment category cannot be hidden
+    /// while a write puts money into it or its account reopens. Any other patch runs as before.
     /// </summary>
-    public Task<CategoryView> UpdateAsync(Guid id, PatchBody<PatchCategoryInput> patch) =>
-        patch.Has("name") || patch.Has("isMonthlyBuffer") || patch.Value.HoldExistingAs is not null
-            ? SerialisableAsync(() => UpdateInTransactionAsync(id, patch)) : UpdateInTransactionAsync(id, patch);
+    public async Task<CategoryView> UpdateAsync(Guid id, PatchBody<PatchCategoryInput> patch)
+    {
+        var serialisable = patch.Has("name") || patch.Has("isMonthlyBuffer") || patch.Has("parentId") || patch.Value.HoldExistingAs is not null
+            || (patch.Has("isHidden") && patch.Value.IsHidden == true
+                && await db.Set<Category>().AnyAsync(c => c.Id == id && c.Kind != CategoryKind.Normal));
+        return serialisable ? await SerialisableAsync(() => UpdateInTransactionAsync(id, patch)) : await UpdateInTransactionAsync(id, patch);
+    }
 
     private async Task<CategoryView> UpdateInTransactionAsync(Guid id, PatchBody<PatchCategoryInput> patch)
     {
@@ -227,6 +234,7 @@ public sealed class CategoryService(AppDbContext db, BudgetSnapshotLoader budget
                 throw ApiProblem.BadInput("A line item must be in the same group as the category that holds it.");
             groupId = parent.GroupId;
             if (hold is not null) parentId = (await HoldExistingAsync(parent, hold, category.Name)).Id;
+            else if (parent.Id != category.ParentId) await CategoryRules.MarkGainingItemAsync(db, parent);
         }
 
         await RequireGroupAsync(groupId);

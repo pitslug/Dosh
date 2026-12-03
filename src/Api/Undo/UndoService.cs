@@ -221,10 +221,13 @@ public sealed class UndoService(AppDbContext db, UndoJournal journal, BudgetServ
         var payeeIds = writtenTargets.Select(i => i.PayeeId).OfType<Guid>().Distinct().ToList();
         var accounts = (await db.Set<Account>().AsNoTracking().Where(a => accountIds.Contains(a.Id)).ToListAsync())
             .ToDictionary(a => a.Id, ShapeAccount.From);
+        // The categories first, then which hold line items: each is held for the save at the version read before that check,
+        // so a line item gained after it fails the undo or redo (Category.ItemsVersion).
+        var categoryRows = await db.Set<Category>().Where(c => categoryIds.Contains(c.Id)).ToListAsync();
+        foreach (var c in categoryRows) CategoryRules.HoldAsLeaf(db, c);
         var withItems = (await db.Set<Category>().AsNoTracking().Where(c => c.ParentId != null && categoryIds.Contains(c.ParentId.Value))
             .Select(c => c.ParentId!.Value).Distinct().ToListAsync()).ToHashSet();
-        var categories = (await db.Set<Category>().AsNoTracking().Where(c => categoryIds.Contains(c.Id)).ToListAsync())
-            .ToDictionary(c => c.Id, c => ShapeCategory.From(c, withItems.Contains(c.Id)));
+        var categories = categoryRows.ToDictionary(c => c.Id, c => ShapeCategory.From(c, withItems.Contains(c.Id)));
         if (writtenTargets.Any(i => !accounts.ContainsKey(i.AccountId) || (i.TransferAccountId is Guid other && !accounts.ContainsKey(other))
                 || (i.CategoryId is Guid category && !categories.ContainsKey(category)))
             || await db.Set<Payee>().CountAsync(p => payeeIds.Contains(p.Id)) != payeeIds.Count)

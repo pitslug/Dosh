@@ -102,13 +102,29 @@ public sealed class AccountService(AppDbContext db, TimeProvider time, Budget.Bu
         await db.SaveChangesAsync();
     }
 
+    /// <summary>
+    /// Closes the account (SPEC 4.8). The balance, the money ahead in its payment category (whether to hide it) and the save
+    /// run in one serialisable transaction, so a write putting money into the payment category meanwhile makes one of the two
+    /// fail. A close that loses to another close of the same account answers as the no-op it would have been.
+    /// </summary>
     public async Task CloseAsync(Guid id)
     {
         var account = await FindAsync(id);
-        await AccountCreation.CloseAsync(db, account, Today(), new Budget.MoneyAheadOnce(budget));
-        await db.SaveChangesAsync();
+        if (account.IsClosed) return;
+        try
+        {
+            await using var transaction = await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable);
+            await AccountCreation.CloseAsync(db, account, Today(), new Budget.MoneyAheadOnce(budget));
+            await db.SaveChangesAsync();
+            await transaction.CommitAsync();
+        }
+        catch (Exception e) when (e is DbUpdateConcurrencyException || Budget.BudgetService.IsSerialisationClash(e))
+        {
+            await AnswerClashAsync(id, closed: true);
+        }
     }
 
+    /// <summary>Reopens the account; a reopen that loses to another reopen answers as the no-op it would have been.</summary>
     public async Task ReopenAsync(Guid id)
     {
         var account = await FindAsync(id);
@@ -118,7 +134,26 @@ public sealed class AccountService(AppDbContext db, TimeProvider time, Budget.Bu
         account.IsClosed = false;
         await LoanRepaymentBill.SetActiveAsync(db, account, true, Today());
         await PaymentCategories.ShowOnReopenAsync(db, account);
-        await db.SaveChangesAsync();
+        try
+        {
+            await db.SaveChangesAsync();
+        }
+        catch (DbUpdateConcurrencyException)
+        {
+            await AnswerClashAsync(id, closed: false);
+        }
+    }
+
+    /// <summary>
+    /// After a close or reopen failed on a clash (<see cref="Account.IsClosed"/> is a concurrency token): when the account
+    /// is now in the state asked for, another request did the same thing, so this one is the no-op it would have been (a
+    /// state change already in that state does nothing); otherwise the 409 "try again". Nothing of this request was saved.
+    /// </summary>
+    private async Task AnswerClashAsync(Guid id, bool closed)
+    {
+        db.ChangeTracker.Clear();
+        if (await db.Set<Account>().AsNoTracking().AnyAsync(a => a.Id == id && a.IsClosed == closed)) return;
+        throw ApiProblem.Conflict("This change clashed with another change made at the same time. Nothing was saved; try again.");
     }
 
     /// <summary>

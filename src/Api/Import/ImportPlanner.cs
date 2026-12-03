@@ -690,7 +690,10 @@ public static class ImportPlanner
                 .Order(StringComparer.Ordinal)
                 .ToList();
             var removedHere = _b.Groups.FirstOrDefault(g => g.ExternalId == RemovedGroupSourceId);
-            var number = removedHere is null ? 0 : _b.Categories.Count(c => c.GroupId == removedHere.Id);
+            // Above the highest number already used in the group, not its count: a category moved out of the group, or renamed,
+            // must never let a later run make a second category of a name still in use.
+            var number = removedHere is null ? 0 : _b.Categories.Where(c => c.GroupId == removedHere.Id)
+                .Select(c => RemovedNumber(c.Name)).DefaultIfEmpty(0).Max();
             foreach (var id in missing)
             {
                 var here = _b.Categories.FirstOrDefault(e => e.ExternalId == id);
@@ -700,7 +703,7 @@ public static class ImportPlanner
                     continue;
                 }
                 number++;
-                var name = $"Removed category {number}";
+                var name = RemovedCategoryPrefix + number.ToString(System.Globalization.CultureInfo.InvariantCulture);
                 _plan.PaymentCandidates.Add(new PaymentCandidate(id, name, RemovedGroupName, true));
                 if (_choiceByCategory.TryGetValue(id, out var chosenId) && _accts.TryGetValue(chosenId, out var chosenFor)
                     && chosenFor is { Here: null, PaymentRef: { } chosenPay })
@@ -725,6 +728,14 @@ public static class ImportPlanner
             OfferChoices(pairings);
             ListPayments(pairings);
         }
+
+        private const string RemovedCategoryPrefix = "Removed category ";
+
+        /// <summary>N for a name "Removed category N" (N a positive whole number), otherwise 0.</summary>
+        private static int RemovedNumber(string name) =>
+            name.StartsWith(RemovedCategoryPrefix, StringComparison.Ordinal)
+            && int.TryParse(name.AsSpan(RemovedCategoryPrefix.Length), System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var n)
+                ? n : 0;
 
         /// <summary>
         /// The card or loan a category in the payment group pays: the one account of its name (trimmed, any case), or, when
@@ -1421,10 +1432,11 @@ public static class ImportPlanner
         }
 
         /// <summary>
-        /// A plain row on an account closed here that differs from the source only in its state and approval because an
-        /// older import left it Uncleared and waiting for a category its account does not take (a plain loan row, before
-        /// 1 December 2026; <see cref="TransactionRules.TakesNoCategory"/>), while the source has it approved. Nothing is
-        /// written to a closed account, so such a row is neither written nor listed: listing it would repeat on every run.
+        /// A plain row on an account closed here that is Uncleared and waiting for approval, with no category or income, on an
+        /// account that takes no category (<see cref="TransactionRules.TakesNoCategory"/>), whose source row is approved and
+        /// which differs from it only in its state and approval. That is the shape an import before 1 December 2026 left plain
+        /// loan rows in, though this cannot tell how the row came to be so. Nothing is written to a closed account, so such a
+        /// row is neither written nor listed: listing it would repeat on every run.
         /// </summary>
         private static bool LeftWaitingByAnOlderRule(Transaction ex, Want w, List<string> diff) =>
             diff.All(d => d is "state" or "approval")

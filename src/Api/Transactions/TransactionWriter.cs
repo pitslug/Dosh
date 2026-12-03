@@ -167,7 +167,7 @@ public sealed class TransactionWriter(AppDbContext db, PayeeDirectory payees, Un
         var approvedNow = false;
         if (approveIfReady && row.NeedsApproval && draft.State == TransactionState.Uncleared)
         {
-            facts = await ShapeFacts.LoadAsync(db, ToShape(draft, ShapeMode.HandEdit, pair), Lookups?.CategoriesWithItems);
+            facts = await ShapeFacts.LoadAsync(db, ToShape(draft, ShapeMode.HandEdit, pair), Lookups?.CategoriesWithItems, holdLeaves: true);
             if (MayClear(draft, row, pair, facts))
             {
                 draft.State = TransactionState.Cleared;
@@ -260,7 +260,11 @@ public sealed class TransactionWriter(AppDbContext db, PayeeDirectory payees, Un
             throw ApiProblem.BadInput("expectedCount is required with filter: the number of transactions the list showed.");
         Category? category = null;
         if (action == BulkAction.SetCategory)
+        {
             category = await CategoryRules.RequireLeafAsync(db, input.CategoryId ?? throw ApiProblem.BadInput("categoryId is required for setCategory."));
+            // Judged a leaf here, so held for the save: a line item it gains before then fails the save.
+            CategoryRules.HoldAsLeaf(db, category);
+        }
 
         var matched = input.Filter is { } filter ? await MatchingNowAsync(filter, input.ExpectedCount!.Value) : null;
         var wanted = matched?.Keys.ToList() ?? input.Ids!.Distinct().ToList();
@@ -619,7 +623,7 @@ public sealed class TransactionWriter(AppDbContext db, PayeeDirectory payees, Un
     {
         DateBounds.Check(draft.Date, "date");
         var shape = ToShape(draft, mode, pair);
-        var facts = loaded ?? await ShapeFacts.LoadAsync(db, shape, Lookups?.CategoriesWithItems);
+        var facts = loaded ?? await ShapeFacts.LoadAsync(db, shape, Lookups?.CategoriesWithItems, holdLeaves: mode is not (ShapeMode.Import or ShapeMode.Ingest));
         facts.Require(shape, mode, existing is null ? null : ShapeExisting.From(existing));
         var account = facts.AccountRows[draft.AccountId];
         var other = draft.TransferAccountId is Guid otherId ? facts.AccountRows[otherId] : null;
@@ -673,16 +677,19 @@ public sealed class TransactionWriter(AppDbContext db, PayeeDirectory payees, Un
     }
 
     /// <summary>
-    /// Whether a stored row may be cleared, by <see cref="TransactionShape.Check"/> as a hand edit to Cleared, as the tick
-    /// judges it (<see cref="MayClear"/>). A transfer leg is judged as the whole transfer: the category or income
-    /// either leg carries, and its other leg kept with its state. Bulk clear skips a row this refuses rather than refusing
-    /// the request; only a missing category can stop a row saved through the rules.
+    /// The other leg of a transfer row among the bulk facts' tracked legs, or null for a row that is not a transfer or whose
+    /// other leg is not there. Bulk clear holds it at the revision read when it clears the row.
     /// </summary>
-    /// <summary>The other leg of a transfer row among the bulk facts' tracked legs, or null.</summary>
     private static Transaction? OtherLegIn(Transaction row, BulkShapeFacts facts) =>
         row.TransferAccountId is null || row.TransferPairId is not Guid pairId ? null
             : facts.Legs[pairId].FirstOrDefault(t => !ReferenceEquals(t, row));
 
+    /// <summary>
+    /// Whether a stored row may be cleared, by <see cref="TransactionShape.Check"/> as a hand edit to Cleared, as the tick
+    /// judges it (<see cref="MayClear"/>). A transfer leg is judged as the whole transfer: the category or income
+    /// either leg carries, and its other leg (<see cref="OtherLegIn"/>) kept with its state. Bulk clear skips a row this
+    /// refuses rather than refusing the request; only a missing category can stop a row saved through the rules.
+    /// </summary>
     private static bool MayClearStored(Transaction row, IReadOnlyList<Transaction> children, BulkShapeFacts facts)
     {
         var pair = OtherLegIn(row, facts);

@@ -67,6 +67,32 @@ public class ImportSerialisableTests
     }
 
     [PostgresFact]
+    public async Task A_category_moved_under_another_while_the_apply_lands_a_row_on_that_one_makes_the_apply_answer_try_again()
+    {
+        var race = new RaceBeforeSave();
+        using var app = new ImportApp(extra: [race]);
+        app.X = ExportBuilder.Household();
+        var spending = app.X.Groups.Single(g => g.Name == "Spending").Id!;
+        app.X.Category(spending, "Hobbies", id: "cat-hobbies");
+        app.X.Category(spending, "Model kits", id: "cat-kits");
+        await app.ImportOk();
+        var hobbies = await CategoryAsync(app, "cat-hobbies");
+        var kits = await CategoryAsync(app, "cat-kits");
+        app.X.Tx("acct-everyday", -1_200, "2026-11-14", payee: "Craft Shop", categoryId: "cat-hobbies", id: "tx-hobby");
+        var preview = await app.PreviewOk();
+        HttpStatusCode? moved = null;
+        race.When = db => db.ChangeTracker.Entries<Transaction>().Any(e => e.State == EntityState.Added && e.Entity.CategoryId == hobbies);
+        race.Race = async () => moved = (await app.Api.Patch($"/api/categories/{kits}", new { parentId = hobbies })).StatusCode;
+
+        var apply = await app.Apply(preview.Str("planHash")!);
+
+        Assert.True(race.Ran);
+        Assert.Equal(HttpStatusCode.OK, moved);
+        Assert.Equal(ImportFeature.TryAgain, await TestApi.Problem(apply, HttpStatusCode.Conflict));
+        await app.WithDbAsync(async db => Assert.False(await db.Set<Transaction>().AnyAsync(t => t.CategoryId == hobbies)));
+    }
+
+    [PostgresFact]
     public async Task A_line_item_added_under_a_category_while_the_apply_lands_a_row_on_it_makes_the_apply_answer_try_again()
     {
         var race = new RaceBeforeSave();

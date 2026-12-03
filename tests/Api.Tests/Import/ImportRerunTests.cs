@@ -71,6 +71,31 @@ public class ImportRerunTests
         AssertNothingPlannedOrListed(await app.PreviewOk());
     }
 
+    /// <summary>
+    /// A later run numbers a new "Removed category" above the highest number already in the group, not by how many the group
+    /// holds: one moved out of the group must not let the next run repeat a number still in use.
+    /// </summary>
+    [Fact]
+    public async Task A_removed_category_made_on_a_later_run_takes_a_number_above_the_highest_in_its_group()
+    {
+        using var app = await ImportedAsync(x => x.Tx("acct-everyday", -700, "2026-11-13", payee: "Kiosk", categoryId: "cat-gone-two", id: "tx-gone-two"));
+        Guid spending = Guid.Empty, first = Guid.Empty;
+        await app.WithDbAsync(async db =>
+        {
+            var removed = await db.Set<Category>().Where(c => c.Name.StartsWith("Removed category")).ToListAsync();
+            Assert.Equal(["Removed category 1", "Removed category 2"], removed.Select(c => c.Name).Order(StringComparer.Ordinal));
+            first = removed.Single(c => c.Name == "Removed category 1").Id;
+            spending = (await db.Set<Category>().SingleAsync(c => c.ExternalId == "cat-groceries")).GroupId;
+        });
+        await app.Api.Ok(app.Api.Patch($"/api/categories/{first}", new { groupId = spending }));
+        app.X.Tx("acct-everyday", -800, "2026-11-14", payee: "Kiosk", categoryId: "cat-gone-three", id: "tx-gone-three");
+
+        await app.ImportOk();
+
+        await app.WithDbAsync(async db => Assert.Equal("Removed category 3",
+            (await db.Set<Category>().SingleAsync(c => c.ExternalId == "cat-gone-three")).Name));
+    }
+
     /// <summary>Closes the loan straight in the database: its balance is not zero, which a close by hand refuses.</summary>
     private static Task CloseLoanHereAsync(ImportApp app) => app.WithDbAsync(async db =>
     {
