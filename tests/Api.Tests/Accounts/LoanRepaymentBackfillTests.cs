@@ -1,0 +1,157 @@
+using System.Text.Json;
+using Budgeting.Api.Accounts;
+using Budgeting.Api.Scheduled;
+using Budgeting.Api.Tests.Budget;
+using Budgeting.Api.Tests.Budgets;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
+
+namespace Budgeting.Api.Tests.Accounts;
+
+/// <summary>
+/// The one-off start-up step that gives a loan from before repayments were made automatically its repayment need
+/// (`LoanRepaymentBackfill`), and never brings back one the owner deleted (owner, 3 December 2026).
+/// </summary>
+public class LoanRepaymentBackfillTests
+{
+    private static object Terms(long repaymentCents = 320000, string frequency = "monthly", string nextDue = "2026-12-01") =>
+        new { rateBasisPoints = 550, repaymentCents, frequency, nextDue };
+
+    private static async Task<(Guid Loan, Guid Category)> NewLoan(TestApi api, string name = "Home loan", object? terms = null)
+    {
+        var loan = await api.CreateAccount(name, group: "loan", openingCents: -40000000, asAt: "2026-11-01", loan: terms ?? Terms());
+        return (loan, (await api.Account(loan)).GetProperty("paymentCategoryId").GetGuid());
+    }
+
+    private static async Task<List<JsonElement>> BillsOf(TestApi api, Guid category) =>
+        (await api.Get("/api/scheduled-items")).EnumerateArray()
+            .Where(i => i.Str("kind") == "bill" && i.GetProperty("categoryId").GetGuid() == category).ToList();
+
+    /// <summary>Makes the loan look as one saved before repayments were made: its repayment row gone and never marked made.</summary>
+    private static Task AsFromBeforeTheChange(FixedDateApp app, Guid loan, Guid category, Guid? budgetId = null) =>
+        app.WithDbAsync(async db =>
+        {
+            db.RemoveRange(await db.Set<ScheduledItem>().Where(s => s.CategoryId == category).ToListAsync());
+            (await db.Set<LoanTerms>().SingleAsync(t => t.AccountId == loan)).RepaymentNeedMade = false;
+            await db.SaveChangesAsync();
+        }, budgetId);
+
+    [Fact]
+    public async Task A_loan_from_before_the_change_gets_its_repayment_from_its_terms_at_start_up()
+    {
+        using var app = new FixedDateApp("2026-11-30");
+        var (loan, category) = await NewLoan(app.Api, terms: Terms(250000, "fortnightly", "2026-12-04"));
+        await AsFromBeforeTheChange(app, loan, category);
+        Assert.Empty(await BillsOf(app.Api, category));
+
+        var made = await LoanRepaymentBackfill.RunAsync(app.Services);
+
+        Assert.Equal(1, made);
+        var bill = Assert.Single(await BillsOf(app.Api, category));
+        Assert.Equal(250000, bill.GetProperty("amountCents").GetInt64());
+        Assert.Equal("topUp", bill.Str("mode"));
+        Assert.Equal("2026-12-04", bill.Str("startDate"));
+        Assert.Equal("everyNWeeks", bill.GetProperty("schedule").Str("pattern"));
+        Assert.Equal(2, bill.GetProperty("schedule").GetProperty("everyN").GetInt32());
+        // 4 and 18 December.
+        Assert.Equal(500000, (await app.Month("2026-12")).Figures(category).Cents("neededCents"));
+        await app.WithDbAsync(async db => Assert.True((await db.Set<LoanTerms>().SingleAsync(t => t.AccountId == loan)).RepaymentNeedMade));
+    }
+
+    [Fact]
+    public async Task A_repayment_the_owner_deleted_stays_deleted_at_start_up()
+    {
+        using var app = new FixedDateApp("2026-11-30");
+        var (_, category) = await NewLoan(app.Api);
+        await app.Api.Ok(app.Api.Put($"/api/categories/{category}/need", new { kind = "none" }));
+
+        var made = await LoanRepaymentBackfill.RunAsync(app.Services);
+
+        Assert.Equal(0, made);
+        Assert.Empty(await BillsOf(app.Api, category));
+    }
+
+    [Fact]
+    public async Task Running_it_again_makes_nothing_more()
+    {
+        using var app = new FixedDateApp("2026-11-30");
+        var (loan, category) = await NewLoan(app.Api);
+        await AsFromBeforeTheChange(app, loan, category);
+
+        Assert.Equal(1, await LoanRepaymentBackfill.RunAsync(app.Services));
+        Assert.Equal(0, await LoanRepaymentBackfill.RunAsync(app.Services));
+
+        Assert.Single(await BillsOf(app.Api, category));
+    }
+
+    [Fact]
+    public async Task A_loan_whose_category_has_another_need_is_left_alone_and_marked()
+    {
+        using var app = new FixedDateApp("2026-11-30");
+        var (loan, category) = await NewLoan(app.Api);
+        await AsFromBeforeTheChange(app, loan, category);
+        await app.Api.Ok(app.Api.Put($"/api/categories/{category}/need", new { kind = "monthly", amountCents = 300000, mode = "topUp" }));
+
+        Assert.Equal(0, await LoanRepaymentBackfill.RunAsync(app.Services));
+
+        Assert.Empty(await BillsOf(app.Api, category));
+        await app.WithDbAsync(async db => Assert.True((await db.Set<LoanTerms>().SingleAsync(t => t.AccountId == loan)).RepaymentNeedMade));
+    }
+
+    [Fact]
+    public async Task Every_budget_is_backfilled_and_a_closed_loan_gets_its_repayment_switched_off()
+    {
+        using var app = new FixedDateApp("2026-11-30");
+        var other = await BudgetKit.CreateBudgetAsync(app.Api.Client, "Backfill second");
+        var otherApi = app.Api.ForBudget(other);
+        var (loan, category) = await NewLoan(otherApi, "Car loan");
+        await AsFromBeforeTheChange(app, loan, category, other);
+        var (closedLoan, closedCategory) = await NewLoan(app.Api, "Old loan", Terms(10000));
+        await AsFromBeforeTheChange(app, closedLoan, closedCategory);
+        await app.WithDbAsync(async db =>
+        {
+            (await db.Set<Account>().SingleAsync(a => a.Id == closedLoan)).IsClosed = true;
+            await db.SaveChangesAsync();
+        });
+
+        Assert.Equal(2, await LoanRepaymentBackfill.RunAsync(app.Services));
+
+        Assert.Single(await BillsOf(otherApi, category));
+        var off = Assert.Single(await BillsOf(app.Api, closedCategory));
+        Assert.False(off.GetProperty("isActive").GetBoolean());
+    }
+
+    [Fact]
+    public async Task The_migration_marks_only_loans_whose_category_holds_a_need()
+    {
+        using var app = new FixedDateApp("2026-11-30");
+        var (withBill, _) = await NewLoan(app.Api, "With bill");
+        var (withNeed, needCategory) = await NewLoan(app.Api, "With need");
+        await app.Api.Ok(app.Api.Put($"/api/categories/{needCategory}/need", new { kind = "monthly", amountCents = 300000, mode = "topUp" }));
+        var (without, withoutCategory) = await NewLoan(app.Api, "Without");
+        await AsFromBeforeTheChange(app, without, withoutCategory);
+        await app.WithDbAsync(async db =>
+        {
+            foreach (var t in await db.Set<LoanTerms>().ToListAsync()) t.RepaymentNeedMade = false;
+            await db.SaveChangesAsync();
+        });
+
+        await app.WithDbAsync(db => db.Database.ExecuteSqlRawAsync(Budgeting.Api.Data.Migrations.LoanRepaymentNeedMade.MarkSql));
+
+        await app.WithDbAsync(async db =>
+        {
+            var made = await db.Set<LoanTerms>().ToDictionaryAsync(t => t.AccountId, t => t.RepaymentNeedMade);
+            Assert.True(made[withBill]);
+            Assert.True(made[withNeed]);
+            Assert.False(made[without]);
+        });
+    }
+
+    [Fact]
+    public void It_runs_at_start_up()
+    {
+        using var app = new FixedDateApp("2026-11-30");
+        Assert.Contains(app.Services.GetServices<IHostedService>(), s => s.GetType().Name == "LoanRepaymentStartup");
+    }
+}

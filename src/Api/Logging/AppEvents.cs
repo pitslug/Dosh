@@ -10,6 +10,7 @@ public static partial class AppEvents
     public const string PeopleCategory = "Budgeting.Api.People";
     public const string BudgetsCategory = "Budgeting.Api.Budgets";
     public const string ImportCategory = "Budgeting.Api.Import";
+    public const string BudgetCategory = "Budgeting.Api.Budget";
 
     public static ILogger Logger(HttpContext http, string category) =>
         http.RequestServices.GetRequiredService<ILoggerFactory>().CreateLogger(category);
@@ -105,4 +106,12 @@ public static partial class AppEvents
 
     [LoggerMessage(Level = LogLevel.Information, Message = "Import refused {Status} {Code} {By}")]
     public static partial void ImportRefused(ILogger logger, int status, string? code, Guid? by);
+
+    // Budget data. Counts and ids only: never an amount, a name or a stored value.
+
+    [LoggerMessage(Level = LogLevel.Information, Message = "Loan repayments made at start-up {Count}")]
+    public static partial void LoanRepaymentsBackfilled(ILogger logger, int count);
+
+    [LoggerMessage(Level = LogLevel.Error, Message = "Stored row could not be read and was left out {Type} {Id}")]
+    public static partial void UnreadableStoredRow(ILogger logger, string type, Guid id);
 }
