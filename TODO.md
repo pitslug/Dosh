@@ -12,7 +12,6 @@ Open items found during the build that were not fixed in the slice that found th
 - A password sign-in whose stored hash needs a re-hash also writes `PasswordHash`, so if an admin resets that password between the sign-in's read and its save, the old password's re-hash overwrites the reset (the session itself still dies on the stamp). Predates the sign-in hardening. Write the re-hash only if the hash read is still the stored one. `src/Api/Auth/AuthEndpoints.cs`.
 - Session pruning reads every `Session` row in the instance after each sign-in. Fine for a household; filter by age and user in SQL (narrowing only, ages still compared in memory) if instances grow. `src/Api/Auth/SessionStore.cs`.
 - Shared API helpers (`ApiProblem`, `ApiErrorFilter`, `PatchBody`, `CentsText`) live in `src/Api/Accounts`; move them to `src/Api/Infrastructure`.
-- Database atomicity of an ingest batch relies on a single `SaveChanges` and has no failure-injection test. `tests/Api.Tests/Ingest`.
 - Deployment note: if the app ever listens on a Unix socket, the forwarded-headers middleware trusts the first hop; only safe behind a proxy that appends the client address. `src/Api/Auth/ForwardedHeadersSetup.cs`.
 - Payment category groups are found by name; renaming "Credit card payments" makes the next card create a duplicate group. Mark them with a system kind. `src/Api/Categories/CategoryRules.cs:72`.
 - Fund underfunded checks only the viewed month and today's month, so funding a past month can still push a month strictly between them below zero (`BudgetService.FundUnderfundedInTransactionAsync`).
@@ -59,7 +58,7 @@ Open items found during the build that were not fixed in the slice that found th
 - **owner** Register: the edit row cannot empty a stored loan or tracking transfer's Category box (it is required, as on every row), though `PATCH` with `categoryId: null` from either leg clears it while uncleared. Decide whether the web should offer that. Undo step words ("transfer to Home loan") still say transfer for a payment. `src/web/src/register/undo.ts`.
 - **owner** Register: a new payee whose name starts "Payment:" or "Transfer:" cannot be made from the register (bank-style names such as "Payment: BPAY"); the row refuses it as a mistyped account. `src/web/src/register/entry.ts` (`looksLikeTransfer`).
 - **owner** Register: a redraw reads "Transfer from {loan}" in the list but "Payment: {loan}" in the edit row's Payee box, and undo labels still say "transfer" for a payment. `src/web/src/pages/account/RegisterRows.tsx`, `src/web/src/register/undo.ts`.
-- `approveIfReady`: the toast can say "approved" when another tab approved the row; `ShapeFacts.LoadAsync` runs twice on a flagged save; no test that a flag-only save on an uncategorised waiting row records no undo step, nor an undo round trip for a split or transfer-leg approve; the ingest guard test was not proven by removal. `src/Api/Transactions`, `src/web/src/api/fixtures/index.ts`, `src/web/src/pages/account/EntryRow.tsx`.
+- `approveIfReady`: the toast can say "approved" when another tab approved the row; `ShapeFacts.LoadAsync` runs twice on a flagged save. `src/Api/Transactions`, `src/web/src/pages/account/EntryRow.tsx`.
 - The approve decision for a loan-side leg can rest on the other leg's category, which is not held against a concurrent edit (same as the tick). `src/Api/Transactions/TransactionWriter.cs`.
 - **owner** Needs by a date, top up: a payment still outstanding when the next cycle begins leaves its money counted towards the new cycle, so that month asks too little (for a cycle longer than a month, the whole cycle asks nothing and shows covered) and the line goes short when both land; the forward figures do not show it. Cannot be fixed without tying payments to occurrences, which `docs/SPEC.md` 4.15 removed. Watch it in the parallel-run month.
 - **owner** Covering money for a need by a date (funded ahead, Runway) excludes all spending on the line in the cycle, not only the payment, so a line that also pays for other things looks better covered ahead than its cash is. `docs/SPEC.md` 2.2.
@@ -81,7 +80,6 @@ Open items found during the build that were not fixed in the slice that found th
 - A bulk delete of one row is labelled "deleted 1"; it could name the row.
 - `IsUndone` cannot see an undo and a redo that both finish inside another undo of the same allocation step; Postgres's serialisable transaction catches that, sqlite cannot interleave it.
 - Undo by hand not yet tried for a reconcile, or at phone width against the real server.
-- Step 5 refuses undoing a change on an account closed since; a hand tick on a transfer whose other account closed is allowed, undo of it is too (context rows are exempt), but this pair has no test.
 
 ## Updating and versions (owner, 1 December 2026)
 - Take a database snapshot automatically before a new version applies a migration, so a one-click update is safe without a manual backup first.
@@ -120,7 +118,6 @@ Open items found during the build that were not fixed in the slice that found th
 
 ## Left after the one-name rule (2 December 2026)
 - A card or loan may be named like an ordinary category, which makes its payment category a twin; SPEC 4.9 says the exemption is because no person types the name, which is untrue for an account's name. Decide whether an account name is refused when a category has it. **owner**
-- Untested SPEC claims: which twin a refusal names when several exist, and five rows of the Moving a category table (unknown parent, parent is a line item, group mismatch, `groupId: null`, unknown group).
 - A moved category keeps its `sortOrder` number, so it may not land where expected in its new place; the tree breaks ties by name. Put it last in its new place.
 - A category add or rename now runs in a serialisable transaction, so on Postgres it can answer the clash 409 against a concurrent allocation write. Names differing only by runs of inner spaces are not twins.
 - Name what is there (built 3 December 2026, SPEC 4.9) is not an undo step, like every category change; it is put back by hand (SPEC 4.9 says how). The ask's words say "transactions, allocations or a need" rather than the proposed "transactions", because a need alone also triggers it: confirm the words. A hidden category with history is refused rather than asked about. **owner**
@@ -137,7 +134,6 @@ Open items found during the build that were not fixed in the slice that found th
 
 - **A transfer found through its open leg counts with that leg's sign.** When a transfer's cash account is closed, a category filter finds it by its other leg, and the totals add that leg's own amount: a $300 loan repayment under its category then reads as $300 in, not out. One rule for which leg stands for a transfer and what signed amount its effect adds would fix both; at least say so in `docs/SPEC.md` 4.4 and pin it with a totals assertion.
 - **One uncategorised cash-to-loan transfer counts as two to categorise**, because both legs are rows, though one choice clears both. **Owner**: count it once?
-- **Tests still missing**: `category=income` on a transfer's income effect; the closed-cash-leg rule for a card payment; `transfers=hide` with `attention=true` and with `category=none`.
 - **`RegisterRows.LoadAsync` tracks every category** on the non-search path (it lost `AsNoTracking`). Select id and name only.
 - **`FullCategoryName` throws if called on rows loaded without `forSearch`.** Not reachable today; make it impossible by type, not by a flag.
 - **Every request reads the whole budget.** Fine at household size. If it grows: narrow by date in SQL when no attention or none filter is set (with the comparison test `AGENTS.md` asks for).

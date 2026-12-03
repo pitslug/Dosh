@@ -88,7 +88,9 @@ public class IngestBatchAtomicityTests
 
         // The save reached the database and the database refused it.
         Assert.True(corrupter.Corrupted > 0, "The corrupted insert never reached the database.");
-        Assert.False(response.IsSuccessStatusCode, await response.Content.ReadAsStringAsync());
+        // The database's refusal, through the clash mapping (ApiErrorFilter), not an earlier check's 400.
+        Assert.Equal(System.Net.HttpStatusCode.Conflict, response.StatusCode);
+        Assert.Contains("clashed with another change", await response.Content.ReadAsStringAsync());
 
         await host.WithDbAsync(async db =>
         {

@@ -44,7 +44,7 @@ public sealed class UndoApproveIfReadyTests : IDisposable
         var fuel = await Api.NewCategory("Fuel");
         var row = await Waiting(cash, "bank:approve-split", -6000, "Service station");
 
-        await _app.RoundTripAsync(() => Save(row, new
+        var step = await _app.RoundTripAsync(() => Save(row, new
         {
             splits = new[] { new { categoryId = food, amountCents = -1500L }, new { categoryId = fuel, amountCents = -4500L } },
             approveIfReady = true,
@@ -53,6 +53,12 @@ public sealed class UndoApproveIfReadyTests : IDisposable
         var stored = (await _app.RowAsync(row))!;
         Assert.Equal((TransactionState.Uncleared, true), (stored.State, stored.NeedsApproval));
         Assert.Empty((await Api.Transaction(cash, row)).GetProperty("splits").EnumerateArray());
+
+        // The round trip ends undone: what the write itself did is read after redoing it.
+        await _app.Redo(step);
+        var redone = (await _app.RowAsync(row))!;
+        Assert.Equal((TransactionState.Cleared, false), (redone.State, redone.NeedsApproval));
+        Assert.Equal(2, (await Api.Transaction(cash, row)).GetProperty("splits").GetArrayLength());
     }
 
     [Fact]
@@ -64,10 +70,15 @@ public sealed class UndoApproveIfReadyTests : IDisposable
             Transfer(cash, "bank:leg-out", savings, "bank:leg-in", -20000, state: TransactionState.Uncleared) with { NeedsApproval = true });
         var leg = added.TransactionId!.Value;
 
-        await _app.RoundTripAsync(() => Save(leg, new { memo = "to savings", approveIfReady = true }));
+        var step = await _app.RoundTripAsync(() => Save(leg, new { memo = "to savings", approveIfReady = true }));
 
         var stored = (await _app.RowAsync(leg))!;
         Assert.Equal((TransactionState.Uncleared, true, ""), (stored.State, stored.NeedsApproval, stored.Memo));
+
+        // The round trip ends undone: the other leg's state is read after redoing the write, when it could have changed.
+        await _app.Redo(step);
+        var redone = (await _app.RowAsync(leg))!;
+        Assert.Equal((TransactionState.Cleared, false, "to savings"), (redone.State, redone.NeedsApproval, redone.Memo));
         var other = (await _app.RowAsync(added.OtherTransactionId!.Value))!;
         Assert.Equal((TransactionState.Uncleared, true), (other.State, other.NeedsApproval));
     }
