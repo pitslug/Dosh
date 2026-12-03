@@ -351,9 +351,10 @@ public sealed class TransactionWriter(AppDbContext db, PayeeDirectory payees, Un
         {
             await SaveRecordedAsync();
         }
-        catch (DbUpdateConcurrencyException) when (matched is not null)
+        catch (DbUpdateConcurrencyException clash) when (matched is not null && clash.Entries.All(e => e.Entity is Transaction))
         {
-            // A matched row changed or went after the filter was read: the list is no longer the one counted.
+            // A matched row changed or went after the filter was read: the list is no longer the one counted. Any other clash
+            // (the category's hold, Category.ItemsVersion) is the general 409, whose words do not say the list changed.
             throw ListChanged();
         }
         return new BulkResult(changed, skippedReconciled, skippedNoCategory, journal.LastStepId)

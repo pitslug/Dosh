@@ -689,11 +689,10 @@ public static class ImportPlanner
                 .Distinct(StringComparer.Ordinal)
                 .Order(StringComparer.Ordinal)
                 .ToList();
-            var removedHere = _b.Groups.FirstOrDefault(g => g.ExternalId == RemovedGroupSourceId);
-            // Above the highest number already used in the group, not its count: a category moved out of the group, or renamed,
-            // must never let a later run make a second category of a name still in use.
-            var number = removedHere is null ? 0 : _b.Categories.Where(c => c.GroupId == removedHere.Id)
-                .Select(c => RemovedNumber(c.Name)).DefaultIfEmpty(0).Max();
+            // Above the highest number any category in the budget already has in such a name, not a count: one moved out of the
+            // group, or renamed, must never let a later run make a second category of a name still in use. A long, so a name a
+            // person gave with the largest whole number cannot overflow the next.
+            long number = _b.Categories.Select(c => RemovedNumber(c.Name)).DefaultIfEmpty(0).Max();
             foreach (var id in missing)
             {
                 var here = _b.Categories.FirstOrDefault(e => e.ExternalId == id);
@@ -731,10 +730,17 @@ public static class ImportPlanner
 
         private const string RemovedCategoryPrefix = "Removed category ";
 
-        /// <summary>N for a name "Removed category N" (N a positive whole number), otherwise 0.</summary>
-        private static int RemovedNumber(string name) =>
+        /// <summary>
+        /// Numbers above this in a "Removed category N" name are ignored: the importer's own numbers never get near it (it is
+        /// far above any count of categories), so it can never make one of those names, and the next number cannot overflow.
+        /// </summary>
+        private const long MaxRemovedNumber = 1_000_000_000_000_000;
+
+        /// <summary>N for a name "Removed category N" (N a whole number up to <see cref="MaxRemovedNumber"/>), otherwise 0.</summary>
+        private static long RemovedNumber(string name) =>
             name.StartsWith(RemovedCategoryPrefix, StringComparison.Ordinal)
-            && int.TryParse(name.AsSpan(RemovedCategoryPrefix.Length), System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var n)
+            && long.TryParse(name.AsSpan(RemovedCategoryPrefix.Length), System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var n)
+            && n <= MaxRemovedNumber
                 ? n : 0;
 
         /// <summary>

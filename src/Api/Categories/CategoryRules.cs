@@ -12,10 +12,6 @@ namespace Budgeting.Api.Categories;
 public static class CategoryRules
 {
     /// <summary>
-    /// Money is allocated and spent only on leaves. Returns the category, or refuses one that is missing or
-    /// that holds line items.
-    /// </summary>
-    /// <summary>
     /// Holds a category a write judged to be a leaf, at the <see cref="Category.ItemsVersion"/> it was read with: the coming
     /// save writes the category with that version as its condition (and as its value, so nothing changes), so a line item it
     /// gained since makes the save fail with nothing saved. Call with the tracked row the leaf check read.
@@ -24,15 +20,18 @@ public static class CategoryRules
         db.Entry(category).Property(c => c.ItemsVersion).IsModified = true;
 
     /// <summary>
-    /// Raises <see cref="Category.ItemsVersion"/> when <paramref name="parent"/> is about to gain its first line item, so a
-    /// write holding it as a leaf fails. Only <c>CategoryService</c> calls it (a line item created under it, a category moved
-    /// under it); a category made by Name what is there is new, and the category with the history becomes a line item.
+    /// Raises <see cref="Category.ItemsVersion"/> on every change to which line items <paramref name="parent"/> holds: one
+    /// created under it, moved under it or away from it, or deleted. A write holding it as a leaf then fails whatever it read
+    /// about its line items, and two such changes at once write the same row, so one of them fails too. Only
+    /// <c>CategoryService</c> calls it. A category made by Name what is there is new, and the category with the history
+    /// becomes a line item, so that path raises nothing.
     /// </summary>
-    public static async Task MarkGainingItemAsync(AppDbContext db, Category parent)
-    {
-        if (!await HasItemsAsync(db, parent.Id)) parent.ItemsVersion++;
-    }
+    public static void RaiseItemsVersion(Category parent) => parent.ItemsVersion++;
 
+    /// <summary>
+    /// Money is allocated and spent only on leaves. Returns the category, or refuses one that is missing or
+    /// that holds line items.
+    /// </summary>
     public static async Task<Category> RequireLeafAsync(AppDbContext db, Guid categoryId)
     {
         var category = await db.Set<Category>().FindAsync(categoryId)

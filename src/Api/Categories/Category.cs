@@ -65,8 +65,8 @@ public sealed class Category : IBudgetOwned
     public string? ExternalId { get; set; }
 
     /// <summary>
-    /// A concurrency token raised only by <c>CategoryService</c>, when the category gains its first line item (a line item
-    /// created under it, or a category moved under it). A write that judged the category a leaf and gives a row this
+    /// A concurrency token raised only by <c>CategoryService</c>, on every change to which line items the category holds (one
+    /// created under it, moved under it or away, or deleted). A write that judged the category a leaf and gives a row this
     /// category holds it at the version read (<see cref="CategoryRules.HoldAsLeaf"/>), so a line item gained before its save
     /// makes it fail: a row never lands on a category with line items. Nothing else raises it, so routine writes never clash.
     /// </summary>

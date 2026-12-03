@@ -62,22 +62,66 @@ public sealed class LineItemRaceTests : IDisposable
     }
 
     [Fact]
-    public async Task Gaining_a_first_line_item_raises_the_version_and_a_second_or_an_ordinary_entry_does_not()
+    public async Task Every_change_to_a_categorys_line_items_raises_its_version_and_an_ordinary_entry_does_not()
     {
         var (cash, target, group, other) = await ArrangeAsync();
         Assert.Equal(0, await ItemsVersionAsync(target));
         await Api.CreateTransaction(new { accountId = cash, date = "2026-11-10", amountCents = -1_000, categoryId = other });
         Assert.Equal(0, await ItemsVersionAsync(other));
 
-        await Api.CreateCategory(group, "Model kits", parentId: target);
+        // Created under it: the first and every later one.
+        var kits = await Api.CreateCategory(group, "Model kits", parentId: target);
         Assert.Equal(1, await ItemsVersionAsync(target));
-        await Api.CreateCategory(group, "Paints", parentId: target);
-        Assert.Equal(1, await ItemsVersionAsync(target));
+        var paints = await Api.CreateCategory(group, "Paints", parentId: target);
+        Assert.Equal(2, await ItemsVersionAsync(target));
 
-        var second = await Api.CreateCategory(group, "Garden");
-        var moved = await Api.CreateCategory(group, "Seeds");
-        await Api.Ok(Api.Patch($"/api/categories/{moved}", new { parentId = second }));
-        Assert.Equal(1, await ItemsVersionAsync(second));
+        // Moved under another parent: both parents rise.
+        var garden = await Api.CreateCategory(group, "Garden");
+        await Api.Ok(Api.Patch($"/api/categories/{paints}", new { parentId = garden }));
+        Assert.Equal((3, 1), (await ItemsVersionAsync(target), await ItemsVersionAsync(garden)));
+
+        // Moved to the top level, and deleted: the parent it leaves rises.
+        await Api.Ok(Api.Patch($"/api/categories/{paints}", new { parentId = (Guid?)null }));
+        Assert.Equal(2, await ItemsVersionAsync(garden));
+        await Api.Ok(Api.Delete($"/api/categories/{kits}"));
+        Assert.Equal(4, await ItemsVersionAsync(target));
+
+        // A patch that leaves the parent as it is raises nothing.
+        var seeds = await Api.CreateCategory(group, "Seeds", parentId: garden);
+        Assert.Equal(3, await ItemsVersionAsync(garden));
+        await Api.Ok(Api.Patch($"/api/categories/{seeds}", new { parentId = garden, sortOrder = 4 }));
+        Assert.Equal(3, await ItemsVersionAsync(garden));
+    }
+
+    [Fact]
+    public async Task Saving_a_waiting_row_with_a_category_that_gains_a_line_item_before_the_save_answers_409()
+    {
+        var (cash, target, group, _) = await ArrangeAsync();
+        var waiting = (await Api.Ingest(cash, new { importId = "bank:approve-race", date = "2026-11-12", amountCents = -2_500, payeeName = "Craft Shop" }))
+            .GetProperty("results")[0].GetProperty("transactionId").GetGuid();
+        HttpStatusCode? added = null;
+        AddLineItemAtTheSave(target, group, s => added = s);
+
+        var response = await Api.Patch($"/api/transactions/{waiting}", new { categoryId = target, approveIfReady = true });
+
+        await AssertRefusedAndNothingLandedAsync(response, added, target);
+        var row = (await _app.RowAsync(waiting))!;
+        Assert.Equal((TransactionState.Uncleared, true), (row.State, row.NeedsApproval));
+    }
+
+    [Fact]
+    public async Task An_undo_that_puts_a_row_back_on_a_category_that_gains_a_line_item_before_the_save_answers_409()
+    {
+        var (cash, target, group, _) = await ArrangeAsync();
+        var row = (await Api.CreateTransaction(new { accountId = cash, date = "2026-11-10", amountCents = -1_000, categoryId = target })).Id();
+        // Deleting the only row leaves the target with no history, so it may take line items again.
+        var delete = UndoApp.StepOf(await Api.Ok(Api.Delete($"/api/transactions/{row}")));
+        HttpStatusCode? added = null;
+        AddLineItemAtTheSave(target, group, s => added = s);
+
+        var response = await _app.UndoResponse(delete);
+
+        await AssertRefusedAndNothingLandedAsync(response, added, target);
     }
 
     [Fact]
@@ -116,6 +160,30 @@ public sealed class LineItemRaceTests : IDisposable
         var response = await Api.Post("/api/transactions/bulk", new { action = "setCategory", ids = new[] { row }, categoryId = target });
 
         await AssertRefusedAndNothingLandedAsync(response, added, target);
+    }
+
+    /// <summary>
+    /// The filter form of the bulk change answers <c>bulk_count_changed</c> only when a matched row changed; a clash on the
+    /// category's hold is the general 409, whose words do not say the list changed.
+    /// </summary>
+    [Fact]
+    public async Task Giving_rows_matched_by_a_filter_a_category_that_gains_a_line_item_answers_the_general_409_not_list_changed()
+    {
+        var (cash, target, group, other) = await ArrangeAsync();
+        await Api.CreateTransaction(new { accountId = cash, date = "2026-11-10", amountCents = -1_000, categoryId = other });
+        HttpStatusCode? added = null;
+        AddLineItemAtTheSave(target, group, s => added = s);
+
+        var response = await Api.Post("/api/transactions/bulk",
+            new { action = "setCategory", categoryId = target, filter = new { category = other.ToString() }, expectedCount = 1 });
+
+        Assert.True(_app.Race.Ran);
+        Assert.Equal(HttpStatusCode.OK, added);
+        var body = System.Text.Json.JsonDocument.Parse(await response.Content.ReadAsStringAsync()).RootElement;
+        Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
+        Assert.False(body.TryGetProperty("code", out var code) && code.GetString() == TransactionWriter.BulkCountChangedCode, body.GetRawText());
+        Assert.Equal("This change clashed with another change saved at the same time. Nothing was saved; try again.", body.GetProperty("detail").GetString());
+        Assert.False(await AnyRowOnAsync(target));
     }
 
     [Fact]

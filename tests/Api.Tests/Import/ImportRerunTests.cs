@@ -84,7 +84,8 @@ public class ImportRerunTests
         {
             var removed = await db.Set<Category>().Where(c => c.Name.StartsWith("Removed category")).ToListAsync();
             Assert.Equal(["Removed category 1", "Removed category 2"], removed.Select(c => c.Name).Order(StringComparer.Ordinal));
-            first = removed.Single(c => c.Name == "Removed category 1").Id;
+            // The highest one moved out of the group: the number is taken over the whole budget, not the group.
+            first = removed.Single(c => c.Name == "Removed category 2").Id;
             spending = (await db.Set<Category>().SingleAsync(c => c.ExternalId == "cat-groceries")).GroupId;
         });
         await app.Api.Ok(app.Api.Patch($"/api/categories/{first}", new { groupId = spending }));
@@ -94,6 +95,22 @@ public class ImportRerunTests
 
         await app.WithDbAsync(async db => Assert.Equal("Removed category 3",
             (await db.Set<Category>().SingleAsync(c => c.ExternalId == "cat-gone-three")).Name));
+    }
+
+    /// <summary>A category a person named "Removed category" with the largest whole number does not overflow the next one.</summary>
+    [Fact]
+    public async Task A_removed_category_after_one_named_with_the_largest_number_takes_the_next_number_without_overflowing()
+    {
+        using var app = await ImportedAsync();
+        Guid removed = Guid.Empty;
+        await app.WithDbAsync(async db => removed = (await db.Set<Category>().SingleAsync(c => c.ExternalId == "cat-gone")).Id);
+        await app.Api.Ok(app.Api.Patch($"/api/categories/{removed}", new { name = "Removed category 2147483647" }));
+        app.X.Tx("acct-everyday", -800, "2026-11-14", payee: "Kiosk", categoryId: "cat-gone-big", id: "tx-gone-big");
+
+        await app.ImportOk();
+
+        await app.WithDbAsync(async db => Assert.Equal("Removed category 2147483648",
+            (await db.Set<Category>().SingleAsync(c => c.ExternalId == "cat-gone-big")).Name));
     }
 
     /// <summary>Closes the loan straight in the database: its balance is not zero, which a close by hand refuses.</summary>

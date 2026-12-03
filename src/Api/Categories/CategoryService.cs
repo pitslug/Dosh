@@ -99,7 +99,7 @@ public sealed class CategoryService(AppDbContext db, BudgetSnapshotLoader budget
                 parentIdToUse = (await HoldExistingAsync(parent, input.HoldExistingAs, name)).Id;
                 holdingOrder = HeldItemOrder + 1;
             }
-            else await CategoryRules.MarkGainingItemAsync(db, parent);
+            else CategoryRules.RaiseItemsVersion(parent);
         }
 
         var sortOrder = input.SortOrder ?? holdingOrder
@@ -173,6 +173,10 @@ public sealed class CategoryService(AppDbContext db, BudgetSnapshotLoader budget
         foreach (var payee in await db.Set<Payee>().Where(p => p.LastCategoryId == id).ToListAsync()) payee.LastCategoryId = null;
         var need = await db.Set<Need>().FirstOrDefaultAsync(n => n.CategoryId == id);
         if (need is not null) db.Remove(need);
+        // A line item's parent loses it: the parent's version rises in the same save, so a line item created or moved under
+        // that parent at the same moment, or a write that judged the parent, cannot pass on what it read (Category.ItemsVersion).
+        if (category.ParentId is Guid parentId && await db.Set<Category>().FindAsync(parentId) is { } parent)
+            CategoryRules.RaiseItemsVersion(parent);
         db.Remove(category);
         await db.SaveChangesAsync();
     }
@@ -234,10 +238,13 @@ public sealed class CategoryService(AppDbContext db, BudgetSnapshotLoader budget
                 throw ApiProblem.BadInput("A line item must be in the same group as the category that holds it.");
             groupId = parent.GroupId;
             if (hold is not null) parentId = (await HoldExistingAsync(parent, hold, category.Name)).Id;
-            else if (parent.Id != category.ParentId) await CategoryRules.MarkGainingItemAsync(db, parent);
+            else if (parent.Id != category.ParentId) CategoryRules.RaiseItemsVersion(parent);
         }
 
         await RequireGroupAsync(groupId);
+        // The parent it leaves loses a line item: its version rises too, so a change racing this on that parent fails.
+        if (category.ParentId is Guid leaving && leaving != parentId && await db.Set<Category>().FindAsync(leaving) is { } former)
+            CategoryRules.RaiseItemsVersion(former);
         var moved = parentId != category.ParentId || groupId != category.GroupId;
         category.ParentId = parentId;
         category.GroupId = groupId;

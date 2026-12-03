@@ -102,7 +102,7 @@ public sealed class PaymentCategoryHideRaceTests : IDisposable
         _app.Levels.Clear();
         await Api.Ok(Api.Post($"/api/accounts/{second}/close", null));
         Assert.Equal([IsolationLevel.Serializable], _app.Levels.Seen);
-        Assert.True((await Api.Account(card)).GetProperty("isClosed").GetBoolean());
+        Assert.True((await Api.Account(second)).GetProperty("isClosed").GetBoolean());
     }
 
     [PostgresFact]

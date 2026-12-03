@@ -66,7 +66,7 @@ public sealed class AccountCloseRaceTests : IDisposable
 
         Assert.True(_app.Race.Ran);
         Assert.Equal(HttpStatusCode.OK, closed);
-        await TestApi.Problem(rename, HttpStatusCode.Conflict);
+        Assert.Equal("This change clashed with another change saved at the same time. Nothing was saved; try again.", await TestApi.Problem(rename, HttpStatusCode.Conflict));
         Assert.True(await ClosedAsync(account));
     }
 }
