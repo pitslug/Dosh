@@ -40,6 +40,22 @@ describe('a surplus carried in, in the fixtures', () => {
     expect(p.allocatedCents).toBe(6000);
   });
 
+  // Fund to Plan counts money held beyond the whole month's Need (owner, 3 December 2026): Plan 300.00 less the 1,240.00
+  // surplus aims the month at -940.00, as a whole whatever the period.
+  it('funds to Plan only to the Plan less the surplus, and a second press adds nothing', async () => {
+    const h = home();
+    const c = find(await h.setAllocation(FIXTURE_MONTH, 'holiday', -120000), 'holiday');
+    expect(c.funding).toMatchObject({ planAddCents: 26000, planParts: [{ month: FIXTURE_MONTH, addCents: 26000 }] });
+    const p = await h.fundPeriod(FIXTURE_MONTH, { categoryId: 'holiday', scale: 'week', to: 'plan' });
+    expect(p.allocatedCents).toBe(26000);
+    expect(find(p.month, 'holiday').figures.allocatedCents).toBe(-94000);
+    expect(find(p.month, 'holiday').funding).toMatchObject({ planAddCents: 0, planParts: [] });
+    const again = await h.fundPeriod(FIXTURE_MONTH, { categoryId: 'holiday', scale: 'month', to: 'plan' });
+    expect(again.allocatedCents).toBe(0);
+    // Nothing moved out: the surplus already pays more than the Plan.
+    expect(find(await h.setAllocation(FIXTURE_MONTH, 'holiday', 0), 'holiday').funding).toMatchObject({ planAddCents: 0 });
+  });
+
   // The rule's second clause alone: funded to Plan (not to Needed), a need by a date with a surplus is funded to its target
   // as a whole, because its Plan is its Needed. Gym locker, in the second budget: 50.00 by the 18th, 300.00 carried in.
   it('funds a need by a date to Plan only by what was moved out beyond its surplus', async () => {

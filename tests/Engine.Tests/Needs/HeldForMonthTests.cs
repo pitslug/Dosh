@@ -265,12 +265,102 @@ public class HeldForMonthTests
         Assert.Equal(new[] { new PeriodPart(Dec, Money.FromCents(decemberAdd)), new PeriodPart(Jan, Money.FromCents(januaryAdd)) }, parts);
     }
 
-    [Fact]
-    public void Fund_to_Plan_keeps_its_own_target_never_reduced_by_money_carried_in()
+    // ---- 7. Fund to Plan counts money held beyond the whole month's Need (owner, 3 December 2026) ----
+
+    private static IReadOnlyList<PeriodPart> PlanDecember(Need need, Scenario s, DateOnly today, Scale scale) =>
+        PeriodFunding.PlanThrough(need, History(s), Dec, ScaleMaths.FundedThrough(scale, today), Friday);
+
+    [Theory]
+    [InlineData(-580, 8_833)]  // -491.67 less -580.00 allocated
+    [InlineData(-650, 15_833)] // -491.67 less -650.00 allocated
+    [InlineData(-400, 0)]      // allocated -400.00 is already above -491.67
+    [InlineData(0, 0)]         // nothing moved out: the surplus already pays more than the Plan
+    public void Fund_to_Plan_is_reduced_by_money_held_beyond_the_whole_months_Need(long december, long add)
     {
-        // Plan for 25.00 a week is 108.33 a month whatever is carried in, so with 580.00 taken out it adds 688.33.
-        var parts = PeriodFunding.PlanThrough(new WeeklyNeed(Dollars(25)), History(Budget(700, -580)), Dec, Dec.Last, Friday);
-        Assert.Equal(new[] { new PeriodPart(Dec, Money.FromCents(68_833)) }, parts);
+        // 25.00 a week: 100.00 in December, Plan 108.33; 700.00 carried in, so 600.00 is held beyond the month's Need and
+        // Fund to Plan aims the month's allocation at 108.33 - 600.00 = -491.67, as a whole whatever the period.
+        foreach (var scale in new[] { Scale.Week, Scale.Fortnight, Scale.Month, Scale.Year })
+            Assert.Equal(new[] { new PeriodPart(Dec, Money.FromCents(add)) }, PlanDecember(new WeeklyNeed(Dollars(25)), Budget(700, december), D(2026, 12, 9), scale));
+    }
+
+    [Theory]
+    [InlineData(-580)]
+    [InlineData(-650)]
+    public void After_Fund_to_Plan_with_a_surplus_a_second_press_adds_nothing(long december)
+    {
+        var s = Budget(700, december);
+        var need = new WeeklyNeed(Dollars(25));
+        var add = PlanDecember(need, s, D(2026, 12, 9), Scale.Month).Single().Add;
+        s.Allocations.Add(new Budgeting.Engine.BudgetMaths.Allocation(Dec, Line, add));
+        foreach (var scale in new[] { Scale.Week, Scale.Fortnight, Scale.Month })
+            Assert.Equal(Money.Zero, PlanDecember(need, s, D(2026, 12, 9), scale).Single().Add);
+        // It holds the month's Need plus the Plan: 100.00 + 108.33.
+        Assert.Equal(Money.FromCents(20_833), History(s).CarryInto(Jan));
+        Assert.Equal(Money.Zero, UnderfundedInDecember(need, s));
+    }
+
+    [Theory]
+    [InlineData(1, -500, 30_000)] // 120.00 a fortnight: 240.00 in December, Plan 260.00; surplus 460.00, so L = -200.00
+    [InlineData(2, -650, 11_000)] // 80.00 a month: Plan 80.00; surplus 620.00, so L = -540.00
+    public void Fund_to_Plan_counts_the_surplus_for_fortnightly_and_monthly_needs_too(int kind, long december, long add)
+    {
+        Assert.Equal(add, PlanDecember(TopUp(kind), Budget(700, december), D(2026, 12, 9), Scale.Month).Sum(p => p.Add.Cents));
+    }
+
+    [Theory]
+    [InlineData(60, 0)]
+    [InlineData(60, 30)]
+    [InlineData(0, 0)]
+    [InlineData(0, -20)]
+    [InlineData(100, -10)] // carried in exactly the month figure: no surplus
+    [InlineData(100, 0)]
+    public void With_carry_no_more_than_the_month_figure_Fund_to_Plan_is_the_Plan_shares_less_allocated_as_before(long november, long december)
+    {
+        var need = new WeeklyNeed(Dollars(25));
+        foreach (var today in new[] { D(2026, 12, 2), D(2026, 12, 9), D(2026, 12, 16), D(2026, 12, 23) })
+        foreach (var scale in new[] { Scale.Week, Scale.Fortnight, Scale.Month })
+        {
+            var through = ScaleMaths.FundedThrough(scale, today);
+            var share = ScaleMaths.MonthShareInPeriod(need.PlanFigure(Scale.Month), Dec, new DatePeriod(Dec.First, through < Dec.Last ? through : Dec.Last), Friday);
+            var expected = (share - Dollars(december)).ClampToZero();
+            Assert.Equal(expected, PlanDecember(need, Budget(november, december), today, scale).First().Add);
+        }
+    }
+
+    [Fact]
+    public void Set_aside_Fund_to_Plan_still_counts_nothing_carried_in()
+    {
+        // Set aside never counts what is carried in, so there is no surplus: 108.33 + 580.00.
+        Assert.Equal(68_833, PlanDecember(new WeeklyNeed(Dollars(25), NeedMode.SetAside), Budget(700, -580), D(2026, 12, 9), Scale.Month).Sum(p => p.Add.Cents));
+    }
+
+    [Fact]
+    public void Weekly_presses_to_Plan_with_a_small_surplus_add_up_to_the_Plan_less_the_surplus()
+    {
+        // 150.00 carried in: 50.00 beyond December's 100.00, so the month aims at 108.33 - 50.00 = 58.33. The Plan's weekly
+        // shares are 27.09, 27.08, 27.08, 27.08: the first two weeks take theirs, the third only what is left.
+        var s = Budget(150, 0);
+        var need = new WeeklyNeed(Dollars(25));
+        var adds = new List<long>();
+        foreach (var today in new[] { D(2026, 12, 2), D(2026, 12, 9), D(2026, 12, 16), D(2026, 12, 23) })
+        {
+            var add = PlanDecember(need, s, today, Scale.Week).Single().Add;
+            adds.Add(add.Cents);
+            if (!add.IsZero) s.Allocations.Add(new Budgeting.Engine.BudgetMaths.Allocation(Dec, Line, add));
+        }
+        Assert.Equal(new long[] { 2_709, 2_708, 416, 0 }, adds);
+        Assert.Equal(5_833, adds.Sum());
+    }
+
+    [Fact]
+    public void Fund_to_Plan_over_a_month_end_reads_Januarys_surplus_after_Decembers_add()
+    {
+        // Monday 28 December 2026, fortnight to Sunday 10 January 2027 (two of January's five Fridays). December adds 88.33,
+        // so 208.33 carries into January against its 125.00: 83.33 beyond it, and January aims at 108.33 - 83.33 = 25.00,
+        // below its two Plan shares of 43.34. Read before December's add, January would carry 120.00 and take 43.34.
+        var parts = PeriodFunding.PlanThrough(new WeeklyNeed(Dollars(25)), History(Budget(700, -580)), Dec,
+            ScaleMaths.FundedThrough(Scale.Fortnight, D(2026, 12, 28)), Friday);
+        Assert.Equal(new[] { new PeriodPart(Dec, Money.FromCents(8_833)), new PeriodPart(Jan, Money.FromCents(2_500)) }, parts);
     }
 
     [Fact]

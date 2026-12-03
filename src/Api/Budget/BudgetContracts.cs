@@ -53,7 +53,9 @@ public sealed record BillView(
 /// <c>PeriodAddCents</c> is what "Fund this week / fortnight / month" would add at the read's scale (SPEC 2.3, "Funding
 /// a period"), and <c>PeriodParts</c> the months it adds to, each more than zero, the viewed month first; it is applied
 /// only with <c>POST /budget/{month}/fund-period</c>, never with the PUT. <c>PlanAddCents</c> and <c>PlanParts</c> are the
-/// same for Fund to Plan (<c>to: plan</c>): the Plan figure's share through the period, never capped by Needed; for a need by a date they equal the Needed pair.
+/// same for Fund to Plan (<c>to: plan</c>): the Plan figure's share through the period, never capped by Needed and reduced
+/// only by money held beyond the whole month's Need (the Plan less that surplus, as a whole when below zero); for a need
+/// by a date they equal the Needed pair.
 /// </summary>
 public sealed record FundingView(
     long ToNeededCents,

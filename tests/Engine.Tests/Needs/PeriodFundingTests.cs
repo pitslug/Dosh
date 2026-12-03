@@ -278,7 +278,7 @@ public class PeriodFundingTests
     [Fact]
     public void Weekly_25_top_up_with_12_carried_into_a_five_Friday_month_Needed_takes_off_the_carry_and_Plan_does_not()
     {
-        // January 2027: Needed 125.00 - 12.00 = 113.00, shares of 22.60. Plan is 108.33 whatever is carried in, shares of
+        // January 2027: Needed 125.00 - 12.00 = 113.00, shares of 22.60. Plan is 108.33, the 12.00 carried in being within the month figure, shares of
         // 21.67, 21.67, 21.67, 21.66 and 21.66. Nothing allocated in January; today Friday 1 January, whose week holds
         // January's first Friday.
         var history = History(Alloc(Budget(), Dec, 1_200));
@@ -366,7 +366,7 @@ public class PeriodFundingTests
     }
 
     [Fact]
-    public void Plan_is_never_reduced_by_money_carried_in_so_the_second_month_takes_its_own_Plan_share()
+    public void Plan_is_not_reduced_by_money_carried_in_within_the_month_figure_so_the_second_month_takes_its_own_Plan_share()
     {
         // Monthly 80.00, top up, Monday 28 December: December to 80.00 and January's shares of 16.00 through 10 January,
         // although December's unspent 80.00 will carry in. (Fund to Needed adds nothing to January here.)

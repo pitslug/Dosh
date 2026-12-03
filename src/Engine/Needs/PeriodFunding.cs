@@ -39,17 +39,30 @@ public static class PeriodFunding
         });
 
     /// <summary>
-    /// Fund to Plan through a date (SPEC 2.3). For a weekly, fortnightly or monthly need, target(m) = the Plan figure at the
-    /// Month scale (the annual amount / 12, as Plan mode shows it) in weekly shares through the date: never reduced by money
-    /// carried in, so the months average out over the year, and never capped by Needed. For a need by a date it is exactly
-    /// <see cref="Through"/>: Needed already spreads a date over its cycle and catches up.
+    /// Fund to Plan through a date (SPEC 2.3). For a weekly, fortnightly or monthly need, with P the Plan figure at the Month
+    /// scale (the annual amount / 12, as Plan mode shows it) and the surplus the money held beyond the whole month's Need
+    /// (Needed less the allocation target: for top up the carry above the month figure, for set aside zero), the month aims
+    /// at L = P - surplus (owner, 3 December 2026). With no surplus, target(m) is P in weekly shares through the date, so
+    /// carry within the month figure is never taken off and the months average out over the year; never capped by Needed.
+    /// With a surplus, L below zero is the target as a whole whatever the period; otherwise target(m) = min(P's shares, L),
+    /// so the presses add up to L. Both read only figures fixed before the month, so a second press adds nothing. For a
+    /// need by a date it is exactly <see cref="Through"/>: Needed already spreads a date over its cycle and catches up.
     /// </summary>
     /// <inheritdoc cref="Through" path="/param"/>
     public static IReadOnlyList<PeriodPart> PlanThrough(Need need, NeedHistory history, YearMonth firstMonth, DateOnly through, DayOfWeek nominatedWeekday) =>
         need is BillNeed
             ? Through(need, history, firstMonth, through, nominatedWeekday)
-            : Run(need, history, firstMonth, through, nominatedWeekday, (month, span, _) =>
-                ScaleMaths.MonthShareInPeriod(need.PlanFigure(Scale.Month), month, span, nominatedWeekday));
+            : Run(need, history, firstMonth, through, nominatedWeekday, (month, span, h) =>
+            {
+                var plan = need.PlanFigure(Scale.Month);
+                var shares = ScaleMaths.MonthShareInPeriod(plan, month, span, nominatedWeekday);
+                // The monthly buffer has a Plan of zero and its own funding rule; it reads no surplus.
+                if (need is BufferNeed) return shares;
+                var surplus = need.NeededForMonth(month, nominatedWeekday, h) - need.AllocationTarget(month, nominatedWeekday, h);
+                if (!surplus.IsPositive) return shares;
+                var aim = plan - surplus;
+                return aim.IsNegative ? aim : Money.Min(shares, aim);
+            });
 
     private static IReadOnlyList<PeriodPart> Run(Need need, NeedHistory history, YearMonth firstMonth, DateOnly through, DayOfWeek nominatedWeekday,
         Func<YearMonth, DatePeriod, NeedHistory, Money> target)
