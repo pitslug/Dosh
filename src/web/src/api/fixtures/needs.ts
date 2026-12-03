@@ -109,7 +109,7 @@ function occurrencesFrom(b: ScheduledItem, from: IsoDate, count: number): { date
     return { date: toIso(x), base: toIso(d) };
   }).filter((o) => o.date >= start).slice(0, count);
 }
-const datesFrom = (b: ScheduledItem, from: IsoDate, count: number): IsoDate[] => occurrencesFrom(b, from, count).map((o) => o.date);
+export const datesFrom = (b: ScheduledItem, from: IsoDate, count: number): IsoDate[] => occurrencesFrom(b, from, count).map((o) => o.date);
 
 /** As CategoryNeedService.Words: a stored repeat the window no longer offers. */
 function words(b: ScheduledItem): string {
@@ -144,7 +144,7 @@ function byDateView(b: ScheduledItem, today: IsoDate): NeedByDate {
 }
 
 /** Whether the date is one of the stored schedule's own dates on or after its start date. */
-function isOccurrence(b: ScheduledItem, date: IsoDate): boolean {
+export function isOccurrence(b: ScheduledItem, date: IsoDate): boolean {
   return date >= b.startDate && datesFrom(b, date, 1)[0] === date;
 }
 

@@ -174,3 +174,46 @@ describe('the fixtures answer as the server does, round two', () => {
     expect(after.figures).toMatchObject({ neededCents: 0, monthNeededCents: 0, underfundedCents: 0, planCents: 0 });
   });
 });
+
+// Round three: an edit is judged on the state it asks for (TransactionShape's HandEdit rule reads
+// Stricter(draft state, other leg)), never on the stored state alone; the words still come from the stored state.
+describe('the fixtures judge an edit on the state it asks for', () => {
+  const rowOf = async (api: ReturnType<typeof home>, payeeName: string) => {
+    const row = (await api.getRegister('everyday', {})).transactions.find((t) => t.payeeName === payeeName);
+    if (!row) throw new Error('missing');
+    return row;
+  };
+  const edit = (body: Record<string, unknown>) => body as unknown as UpdateTransactionRequest;
+
+  it('refuses clearing an uncleared row while removing its category, and changes nothing', async () => {
+    const api = home();
+    const row = await rowOf(api, 'Corner Fruit Shop');
+    await expect(api.updateTransaction(row.id, edit({ cleared: true, categoryId: null })))
+      .rejects.toMatchObject({ status: 409, message: 'Choose a category before clearing this transaction.' });
+    const after = await rowOf(api, 'Corner Fruit Shop');
+    expect([after.state, after.categoryId]).toEqual(['uncleared', 'groceries']);
+  });
+
+  it('clears a row whose edit asks for it with cleared', async () => {
+    const api = home();
+    const row = await rowOf(api, 'Corner Fruit Shop');
+    expect(await api.updateTransaction(row.id, edit({ cleared: true, memo: 'checked' }))).toMatchObject({ state: 'cleared', memo: 'checked' });
+  });
+
+  it('refuses state cleared on an uncategorised row in the server’s status and words', async () => {
+    const api = home();
+    const row = await rowOf(api, 'EFTPOS 4471 Bayside News');
+    await expect(api.updateTransaction(row.id, { state: 'cleared' }))
+      .rejects.toMatchObject({ status: 409, message: 'Choose a category before clearing this transaction.' });
+    expect((await rowOf(api, 'EFTPOS 4471 Bayside News')).state).toBe('uncleared');
+  });
+
+  it('judges an approveIfReady save on the edited row: a category removed keeps it waiting, a category given clears it', async () => {
+    const api = home();
+    const evergas = await rowOf(api, 'Evergas');
+    expect(await api.updateTransaction(evergas.id, { categoryId: null, approveIfReady: true }))
+      .toMatchObject({ state: 'uncleared', needsApproval: true, categoryId: null });
+    expect(await api.updateTransaction(evergas.id, { categoryId: 'gas', approveIfReady: true }))
+      .toMatchObject({ state: 'cleared', needsApproval: false, categoryId: 'gas' });
+  });
+});

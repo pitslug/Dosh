@@ -190,6 +190,8 @@ export interface BudgetSeed {
   unusedPayees?: [string, string | null][];
   /** Categories flagged as the monthly buffer (SPEC 4.9); more than one puts none in effect. */
   bufferIds?: string[];
+  /** Categories that start hidden. */
+  hiddenIds?: string[];
 }
 
 /** The household from the mock-ups. */
@@ -221,6 +223,8 @@ export function trialSeed(): BudgetSeed {
         single(bill('tr-storage', 'Storage unit', 9500, 1, '2026-12-18', 9500, 9500, 9500, 2)),
         // 300.00 carried into December against 50.00 by the 18th: a need by a date with a surplus, so its target is -250.00.
         single(bill('tr-locker', 'Gym locker', 5000, 1, '2026-12-18', 0, 0, 30000, 6)),
+        // The mock-up's hidden Gym (mockups/assets/common.js): a name already used, by a category that is hidden.
+        single({ id: 'tr-gym', name: 'Gym', kind: 'normal', need: null, monthNeed: 0, allocated: 0, spent: 0, available: 0, cover: 0 }),
       ] },
       { id: 'tr-debt', name: 'Cards', categories: [
         single({ id: 'tr-cardpay', name: 'Store card payment', kind: 'cardPayment', need: null, monthNeed: 0, allocated: 0, spent: 0, available: 2400, cover: 2 }),
@@ -246,7 +250,7 @@ export function trialSeed(): BudgetSeed {
       { id: 'tr-spending', name: 'Spending', group: 'cash', trackingKind: null, isClosed: false, paymentCategoryId: null, lastReconciledAt: null, loan: null },
       { id: 'tr-card', name: 'Store card', group: 'credit', trackingKind: null, isClosed: false, paymentCategoryId: 'tr-cardpay', lastReconciledAt: null, loan: null },
     ],
-    unallocated: 61000, weekCountWeekday: 'thursday', debtGroupId: 'tr-debt', priorities: [],
+    unallocated: 61000, weekCountWeekday: 'thursday', debtGroupId: 'tr-debt', priorities: [], hiddenIds: ['tr-gym'],
   };
 }
 
