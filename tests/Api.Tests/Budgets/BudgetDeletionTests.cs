@@ -97,6 +97,7 @@ public class BudgetDeletionTests
             await Check<Transaction>();
             await Check<ImportTombstone>();
             await Check<Budgeting.Api.Undo.UndoStep>();
+            await Check<Budgeting.Api.Budget.AllocationChange>();
         });
         return any;
     }
@@ -121,6 +122,9 @@ public class BudgetDeletionTests
         });
         var before = await FiguresAsync(app.Api, keepEveryday);
         Assert.True(await AnyRowOfAsync(app, doomed));
+        // The allocation made a row of the moves list, so its removal below is tested, not assumed.
+        await app.WithDbAsync(async db =>
+            Assert.True(await db.Set<Budgeting.Api.Budget.AllocationChange>().IgnoreQueryFilters().AnyAsync(c => c.BudgetId == doomed)));
 
         var admin = app.ClientAs(adminId);
         await TestApi.Problem(await DeleteBudget(admin, doomed, "doomed", BudgetKit.Password), HttpStatusCode.BadRequest);

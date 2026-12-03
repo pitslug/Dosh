@@ -162,6 +162,7 @@ export function createHttpApi(options: HttpOptions = {}): Api {
         post(`/budget/${enc(month)}/fund-underfunded` + qs({ scale, mode }), categoryIds ? { categoryIds } : {}),
       fundPeriod: (month, body, mode) => post(`/budget/${enc(month)}/fund-period` + qs({ mode }), body),
       getRunway: (month, scale) => get(`/budget/${enc(month)}/runway` + qs({ scale })),
+      categoryMoves: (month, id) => get(`/budget/${enc(month)}/categories/${enc(id)}/moves`),
 
       getSettings: () => get('/settings'),
       updateSettings: (body) => put('/settings', body),

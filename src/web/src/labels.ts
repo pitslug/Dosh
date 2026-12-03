@@ -208,6 +208,25 @@ export const BUFFER_TEXT = {
   chooserRule: 'Only categories with no Need and no line items can be the buffer.',
 } as const;
 
+/**
+ * A category's moves list (owner, 3 December 2026; SPEC 4.6, "Changes this month"): the words around the server's lines.
+ * Every figure is the server's; nothing here adds up.
+ */
+export const MOVES_TEXT = {
+  heading: 'Changes this month',
+  empty: 'No changes recorded for this month.',
+  set: (after: string) => `Set to ${after}`,
+  movedOut: (name: string) => `Moved to ${name}`,
+  movedIn: (name: string) => `Moved from ${name}`,
+  funded: 'Funded',
+  undone: 'Undone',
+  redone: 'Redone',
+  /** The other side of a move whose category was deleted since. */
+  deleted: 'a category since deleted',
+  gap: (before: string, after: string) => `Changed outside this list, from ${before} to ${after}`,
+  opening: (held: string) => `${held} before this list began`,
+} as const;
+
 /** The Now and Plan boxes as funding buttons (owner, 2 December 2026); the table is the month only (3 December). */
 export const FUND_BOX = {
   nowLabel: `${L.now}, this month`,

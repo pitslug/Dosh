@@ -666,6 +666,23 @@ export interface FundPeriodRequest { categoryId: Id; scale: Scale; to: 'needed' 
 /** `undoStepId` is null and `parts` empty when there was nothing to add. */
 export interface FundPeriodResult { allocatedCents: Cents; parts: PeriodPart[]; month: BudgetMonth; undoStepId: Id | null }
 
+/** What made a change to a month's allocation (SPEC 4.6, "Changes this month"). */
+export type AllocationChangeKind = 'set' | 'movedOut' | 'movedIn' | 'fundedUnderfunded' | 'fundedPeriod' | 'undone' | 'redone';
+/**
+ * One line of a category's moves list, newest first. Every line carries the server's figures before and after and the
+ * difference. A `change` is a recorded change; a `gap` is a change the list cannot explain (an import, or something before
+ * the list began, between two rows or after the newest); `opening` is what the category held before the list began.
+ * On a change, a null `otherCategoryId` is Unallocated, and an id with a null `otherCategoryName` a category since deleted.
+ */
+export interface MoveLine {
+  line: 'change' | 'gap' | 'opening';
+  id: Id | null; at: string | null; kind: AllocationChangeKind | null;
+  beforeCents: Cents; afterCents: Cents; deltaCents: Cents;
+  otherCategoryId: Id | null; otherCategoryName: string | null;
+}
+/** GET /budget/{month}/categories/{id}/moves: at most 200 changes, with the allocation as stored now. */
+export interface CategoryMoves { month: IsoMonth; categoryId: Id; allocatedCents: Cents; lines: MoveLine[] }
+
 /** POST /budget/{month}/moves (SPEC 4.6): a null side is Unallocated. */
 export interface MoveRequest { fromCategoryId: Id | null; toCategoryId: Id | null; amountCents: Cents }
 

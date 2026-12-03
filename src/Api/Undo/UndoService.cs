@@ -15,7 +15,7 @@ namespace Budgeting.Api.Undo;
 /// expects is ever overwritten: staleness is judged on content, never on revisions. A register step is one save; an
 /// allocation step runs inside <see cref="BudgetService"/>'s serialisable transaction. An undo or redo records no new step.
 /// </summary>
-public sealed class UndoService(AppDbContext db, UndoJournal journal, BudgetService budget)
+public sealed class UndoService(AppDbContext db, UndoJournal journal, BudgetService budget, AllocationLog log)
 {
     public const string GoneCode = "undo_step_gone";
     public const string StaleCode = "undo_stale";
@@ -285,6 +285,8 @@ public sealed class UndoService(AppDbContext db, UndoJournal journal, BudgetServ
         var targets = rows.Allocations.Select(e => (Month: YearMonth.FromKey(e.Month), e.CategoryId, AmountCents: undo ? e.Before : e.After)).ToList();
         foreach (var ((_, row), t) in stored.Zip(targets))
             budget.Put(row, t.Month, t.CategoryId, t.AmountCents);
+        // The moves list, from the step's own entries: written only when the step changes state, so a repeat adds none.
+        log.WriteForStep(rows.Allocations, undo);
         step.IsUndone = undo;
         await db.SaveChangesAsync();
         return Answer(step, rows, undo);

@@ -2,6 +2,7 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using Budgeting.Api.Accounts;
 using Budgeting.Api.Auth;
+using Budgeting.Api.Budget;
 using Budgeting.Api.Categories;
 using Budgeting.Api.Data;
 using Budgeting.Api.Payees;
@@ -131,6 +132,8 @@ public sealed class UndoJournal(AppDbContext db, TimeProvider time, IHttpContext
             {
                 Transaction or ImportTombstone or Reconciliation => kind == UndoKind.Register,
                 Allocation => kind == UndoKind.Allocation,
+                // The moves list's rows, written in the same save as the allocations they describe.
+                AllocationChange when entry.State == EntityState.Added => kind == UndoKind.Allocation,
                 Payee or PayeeName when entry.State == EntityState.Added => kind == UndoKind.Register,
                 Payee when OnlyModified(entry, nameof(Payee.LastCategoryId)) => kind == UndoKind.Register,
                 Account when OnlyModified(entry, nameof(Account.ReconcileRevision)) => kind == UndoKind.Register,
@@ -146,7 +149,18 @@ public sealed class UndoJournal(AppDbContext db, TimeProvider time, IHttpContext
 
     private StepRows? AllocationRows()
     {
-        var entries = db.ChangeTracker.Entries<Allocation>()
+        var entries = PendingAllocations();
+        return entries.Count == 0 ? null : new StepRows { Allocations = entries };
+    }
+
+    /// <summary>
+    /// Each allocation the coming save changes: month, category, the amount before and after (a missing row is zero), only
+    /// where the two differ. The one diff an allocation step and the moves list (<c>AllocationLog</c>) are both built from.
+    /// </summary>
+    public List<AllocationEntry> PendingAllocations()
+    {
+        db.ChangeTracker.DetectChanges();
+        return db.ChangeTracker.Entries<Allocation>()
             .Where(e => e.State is EntityState.Added or EntityState.Modified or EntityState.Deleted)
             .Select(e => new AllocationEntry(
                 e.Entity.Month,
@@ -156,7 +170,6 @@ public sealed class UndoJournal(AppDbContext db, TimeProvider time, IHttpContext
             .Where(a => a.Before != a.After)
             .OrderBy(a => a.Month).ThenBy(a => a.CategoryId)
             .ToList();
-        return entries.Count == 0 ? null : new StepRows { Allocations = entries };
     }
 
     /// <summary>A row of a whole transaction as the change found and left it.</summary>

@@ -5,6 +5,7 @@ import { monthName, monthTitle, weekdayPlural } from '../../dates';
 import { BUFFER_TEXT, L } from '../../labels';
 import { formatMoney } from '../../money';
 import { AllocCell } from './AllocCell';
+import { ChangesThisMonth } from './ChangesThisMonth';
 import { MoveFigure } from './MoveBox';
 import type { Allocate } from './useAllocate';
 import type { Mover } from './useMove';
@@ -139,6 +140,7 @@ export function BufferPanel({ category: c, buffer: b, data, allocate, mover }: {
         <dt>{L.available}</dt>
         <dd className={f.availableCents < 0 ? 'neg' : undefined}><MoveFigure category={c} mover={mover} className="edit move">{formatMoney(f.availableCents)}</MoveFigure></dd>
       </dl>
+      {allocate.mayAllocate(c) && <ChangesThisMonth budgetId={data.budgetId} month={data.month} categoryId={c.id} />}
     </aside>
   );
 }

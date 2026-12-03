@@ -7,6 +7,7 @@ using Budgeting.Api.Scheduled;
 using Budgeting.Api.Transactions;
 using Budgeting.Api.Undo;
 using Microsoft.EntityFrameworkCore;
+using AllocationChange = Budgeting.Api.Budget.AllocationChange;
 
 namespace Budgeting.Api.Budgets;
 
@@ -26,7 +27,7 @@ public sealed class BudgetRemoval(AppDbContext db, CurrentBudget current, ILogge
     public static readonly IReadOnlyList<Type> Deletes =
     [
         typeof(Transaction), typeof(ImportTombstone), typeof(Reconciliation), typeof(Valuation), typeof(LoanRate),
-        typeof(LoanTerms), typeof(ScheduledItem), typeof(Allocation), typeof(Need), typeof(PayeeName), typeof(Payee), typeof(Account),
+        typeof(LoanTerms), typeof(ScheduledItem), typeof(Allocation), typeof(AllocationChange), typeof(Need), typeof(PayeeName), typeof(Payee), typeof(Account),
         typeof(Category), typeof(CategoryGroup), typeof(UndoStep),
     ];
 
@@ -51,6 +52,7 @@ public sealed class BudgetRemoval(AppDbContext db, CurrentBudget current, ILogge
             await db.Set<LoanTerms>().ExecuteDeleteAsync(ct);
             await db.Set<ScheduledItem>().ExecuteDeleteAsync(ct);
             await db.Set<Allocation>().ExecuteDeleteAsync(ct);
+            await db.Set<AllocationChange>().ExecuteDeleteAsync(ct);
             await db.Set<Need>().ExecuteDeleteAsync(ct);
             await db.Set<PayeeName>().ExecuteDeleteAsync(ct);
             await db.Set<Payee>().ExecuteDeleteAsync(ct);
