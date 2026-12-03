@@ -85,6 +85,8 @@ tr.child td:first-child { padding-left: 40px; }
 .pill { display: inline-block; min-width: 92px; text-align: right; padding: 3px 10px; border-radius: 999px; font-weight: 600; }
 .pill.ok { background: var(--now-bg); color: var(--ok); } .pill.short { background: var(--short-bg); color: var(--short); }
 .pill.over { background: var(--over-bg); color: var(--over); } .pill.none { color: var(--muted); }
+/* A category that holds nothing, with nothing wrong: grey, because $0.00 is neither good nor bad news (owner, 3 December 2026). */
+.pill.zero { background: #e3e9e7; color: #4a5a60; }
 .tag { font-size: 12px; padding: 1px 7px; border-radius: 4px; background: var(--mode-bg); color: var(--mode); font-weight: 600; white-space: nowrap; }
 .tag.now { background: var(--now-bg); color: var(--now); } .tag.plan { background: var(--plan-bg); color: var(--plan); }
 
@@ -848,9 +850,7 @@ details.igroup ul { margin: 0; padding: 8px 12px 10px 30px; display: grid; gap: 
    the column: the box takes a percentage width and the refusal no width of its own (width 0, at least the cell's). */
 .rowrename { width: 100%; max-width: 260px; padding: 2px 6px; border: 1px solid var(--mode); border-radius: 6px; background: #fff; font: inherit; font-weight: 500; }
 .name .twist + .rowrename { width: calc(100% - 26px); }
-.rowrename:focus-visible { outline: 2px solid var(--mode); outline-offset: 1px; }
 .rowrename[aria-invalid="true"] { border-color: var(--over); box-shadow: 0 0 0 1px var(--over); }
-.rowrename[aria-invalid="true"]:focus-visible { outline-color: var(--over); }
 .name .renameerr, .tile .renameerr { display: block; width: 0; min-width: 100%; margin-top: 2px; color: var(--over); font-size: 12.5px; white-space: normal; }
 
 /* Monthly buffer and the funding boxes (owner, 2 December 2026; mockups/buffer.html). The Now and Plan boxes in the side
@@ -926,3 +926,9 @@ details.igroup ul { margin: 0; padding: 8px 12px 10px 30px; display: grid; gap: 
 /* If money is short: label and chooser on one line. */
 .field.oneline { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 12px; align-items: center; }
 .field.oneline label { margin: 0; }
+
+/* A box you type in never takes the page's focus ring: a ring round a box that has its own border reads as a heavy double
+   box (owner, 3 December 2026). Its border takes the colour instead; a box marked wrong keeps its red one. Buttons, links
+   and rows keep the ring. These rules stay last in the file, so no later border or ring wins over them. */
+input:not([type=checkbox], [type=radio], [type=file], [type=range]):focus-visible, select:focus-visible, textarea:focus-visible { outline: none; }
+input:not([type=checkbox], [type=radio], [type=file], [type=range]):not([aria-invalid="true"]):focus-visible, select:not([aria-invalid="true"]):focus-visible, textarea:not([aria-invalid="true"]):focus-visible { border-color: var(--mode); }

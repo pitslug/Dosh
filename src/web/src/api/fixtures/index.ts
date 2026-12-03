@@ -785,18 +785,41 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
       const each = Math.floor(total / days.length), extra = total % days.length;
       return days.reduce((t, d, k) => (d <= through ? t + each + (k < extra ? 1 : 0) : t), 0);
     };
+    /**
+     * As the server's allocation target (SPEC 2.2, "Underfunded"): Needed less the surplus, the money carried in beyond what
+     * a top up need asks, so below zero when more was carried in than the month needs. Simplified: the carry is what the
+     * canned figures imply (Available + spent - allocated), the canned month Needed stands for a weekly, fortnightly or
+     * monthly need's month figure, and a need by a date's cycle is its month alone (one date, Counted = the carry).
+     */
+    const targetOf = (l: SeedLeaf): number => {
+      const need = needOf(l);
+      if (!need || need.mode !== 'topUp') return l.monthNeed;
+      const carry = Math.max(0, l.available + l.spent - l.allocated);
+      const figure = need.kind === 'bill' ? need.amountCents : l.monthNeed;
+      return carry > figure ? figure - carry : l.monthNeed;
+    };
     /** What funding the period would add to the viewed month, to Needed or to Plan. */
     const periodAdd = (l: SeedLeaf, month: string, scale: Scale, to: 'needed' | 'plan'): number => {
       const through = periodThrough(month, scale), first = parseIso(month + '-01');
       const bill = billOf(l);
       let target: number;
       if (bufferInEffect() === l.id) target = to === 'plan' ? 0 : sharesThrough(bufferNeeded(l, month), month, through);
+      // A surplus carried in: funded to the target as a whole, so it adds only what was taken out beyond the surplus. A
+      // need by a date's Plan is its Needed; any other Plan has its own rule below.
+      else if ((to === 'needed' || bill) && needOf(l) && targetOf(l) < 0) target = targetOf(l);
       else if (bill) {
         // A need by a date: its even share, or every date in the period in full, never more than Needed. To Plan is to Needed.
         const due = bill.amountCents * occurrences(bill).filter((d) => d >= first && d <= through).length;
         target = Math.min(l.monthNeed, Math.max(sharesThrough(l.monthNeed, month, through), due));
       } else if (!needOf(l)) target = 0;
-      else target = sharesThrough(to === 'plan' ? roundDiv(annual(l), 12) : l.monthNeed, month, through);
+      else if (to === 'plan') {
+        // Like the server's PlanThrough (SPEC 2.3): Plan less the money held beyond the whole month's Need (the surplus, the
+        // carry above the month figure, so never below zero); with no surplus, the Plan's shares as before; below zero, the
+        // aim as a whole; otherwise the shares, never above the aim.
+        const plan = roundDiv(annual(l), 12), surplus = Math.max(0, -targetOf(l)), shares = sharesThrough(plan, month, through);
+        const aim = plan - surplus;
+        target = surplus === 0 ? shares : aim < 0 ? aim : Math.min(shares, aim);
+      } else target = sharesThrough(l.monthNeed, month, through);
       return Math.max(0, target - allocIn(l, month));
     };
     const partsOf = (month: string, add: number) => (add > 0 ? [{ month, addCents: add }] : []);
@@ -808,8 +831,9 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
       const isBuffer = bufferInEffect() === l.id;
       const allocated = allocIn(l, month), available = availableIn(l, month);
       const monthNeed = isBuffer ? bufferNeeded(l, month) : l.monthNeed;
-      // The buffer's allocation target is BufferFor, signed: below zero in a long month, which is never underfunded.
-      const underfunded = isBuffer && bufferFor(month, l.id) <= 0 ? 0 : Math.max(0, monthNeed - allocated);
+      // The buffer's allocation target is BufferFor, signed: below zero in a long month, which is never underfunded. Any
+      // other need is judged on what it holds for the month, so its target is Needed less the surplus carried in.
+      const underfunded = isBuffer ? (bufferFor(month, l.id) <= 0 ? 0 : Math.max(0, monthNeed - allocated)) : Math.max(0, targetOf(l) - allocated);
       return {
         neededCents: monthNeed,
         monthNeededCents: monthNeed,

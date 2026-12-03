@@ -34,22 +34,26 @@ public abstract record Need
     public abstract Money DueInPeriod(DatePeriod period, DayOfWeek nominatedWeekday);
 
     /// <summary>
-    /// What funding aims the month's allocation at (fund underfunded, the to-Needed figures, funding a period, Fund to Plan):
-    /// for every need but the monthly buffer, the month's Needed. The buffer's is <c>BufferFor(m)</c>, signed, so in a long
-    /// month it is below zero and a released allocation already meets it. A month whose target is below zero takes no
-    /// funding at all (<see cref="PeriodFunding"/>).
+    /// What the month's allocation must reach for the category to hold what the month asks (SPEC 2.2, "Underfunded"):
+    /// Needed less the surplus, the counted money carried in beyond what the need asks for, so it is below zero when more
+    /// was carried in than the month needs. Funding is judged on what the category holds for the month (carried in plus
+    /// allocated), not on the allocation alone (owner, 3 December 2026): money moved out of a category that still holds
+    /// its month figure leaves it covered. Top up: the month figure less the carry (floored at zero); set aside: the
+    /// month figure; a need by a date: T - Counted(m) when Counted is above T, otherwise Needed, and minus the carry in a
+    /// month with no cycle. Like Needed it reads only figures from before the month. The monthly buffer's is <c>BufferFor(m)</c>, signed, and a buffer month below zero
+    /// takes no funding at all (<see cref="BufferNeed"/>, <see cref="PeriodFunding"/>).
     /// </summary>
-    public virtual Money AllocationTarget(YearMonth month, DayOfWeek nominatedWeekday, NeedHistory history) =>
-        NeededForMonth(month, nominatedWeekday, history);
+    public abstract Money AllocationTarget(YearMonth month, DayOfWeek nominatedWeekday, NeedHistory history);
 
     /// <summary>
-    /// How much more the month needs allocated: the allocation target less allocated, never below zero. The figure behind
-    /// Underfunded, the status, the totals, fund underfunded and the to-Needed funding figures.
+    /// How much more the month needs allocated: the allocation target less allocated, never below zero, which is Needed less
+    /// allocated less the surplus. The figure behind Underfunded, the status, the totals, fund underfunded and the
+    /// to-Needed funding figures.
     /// </summary>
     public virtual Money Underfunded(YearMonth month, DayOfWeek nominatedWeekday, NeedHistory history, Money allocatedInMonth) =>
         Underfunded(AllocationTarget(month, nominatedWeekday, history), allocatedInMonth);
 
-    /// <summary>Needed less allocated in the month, never below zero.</summary>
+    /// <summary>The allocation target less allocated in the month, never below zero.</summary>
     public static Money Underfunded(Money needed, Money allocatedInMonth) => (needed - allocatedInMonth).ClampToZero();
 
     private protected static Money RequireNotNegative(Money amount, string paramName) =>
@@ -63,7 +67,14 @@ public abstract record Need
     /// asks for the whole figure whatever is carried in.
     /// </summary>
     private protected static Money ApplyMode(NeedMode mode, Money monthFigure, Money carryIn) =>
-        mode == NeedMode.TopUp ? (monthFigure - carryIn.ClampToZero()).ClampToZero() : monthFigure;
+        TargetForMode(mode, monthFigure, carryIn).ClampToZero();
+
+    /// <summary>
+    /// The allocation target of a weekly, fortnightly or monthly need: top up, the month's figure less the carry-over
+    /// floored at zero, signed (below zero by the surplus); set aside, the whole figure, since carried money never counts.
+    /// </summary>
+    private protected static Money TargetForMode(NeedMode mode, Money monthFigure, Money carryIn) =>
+        mode == NeedMode.TopUp ? monthFigure - carryIn.ClampToZero() : monthFigure;
 }
 
 /// <summary>How a need treats money carried in (SPEC 2.2).</summary>
@@ -99,6 +110,10 @@ public sealed record WeeklyNeed : Need
     /// <inheritdoc />
     public override Money NeededForMonth(YearMonth month, DayOfWeek nominatedWeekday, NeedHistory history) =>
         ApplyMode(Mode, PerWeek * Weekdays.CountInMonth(month, nominatedWeekday), Required(history).CarryInto(month));
+
+    /// <inheritdoc />
+    public override Money AllocationTarget(YearMonth month, DayOfWeek nominatedWeekday, NeedHistory history) =>
+        TargetForMode(Mode, PerWeek * Weekdays.CountInMonth(month, nominatedWeekday), Required(history).CarryInto(month));
 
     /// <inheritdoc />
     public override Money PlanFigure(Scale scale) => ScaleMaths.PlanFigure(PerWeek, new Fraction(52, 1), scale);
@@ -140,6 +155,10 @@ public sealed record FortnightlyNeed : Need
         ApplyMode(Mode, MonthFigure(month, nominatedWeekday), WeeklyNeed.Required(history).CarryInto(month));
 
     /// <inheritdoc />
+    public override Money AllocationTarget(YearMonth month, DayOfWeek nominatedWeekday, NeedHistory history) =>
+        TargetForMode(Mode, MonthFigure(month, nominatedWeekday), WeeklyNeed.Required(history).CarryInto(month));
+
+    /// <inheritdoc />
     public override Money PlanFigure(Scale scale) => ScaleMaths.PlanFigure(PerFortnight, new Fraction(26, 1), scale);
 
     /// <summary>
@@ -175,6 +194,10 @@ public sealed record MonthlyNeed : Need
     /// <inheritdoc />
     public override Money NeededForMonth(YearMonth month, DayOfWeek nominatedWeekday, NeedHistory history) =>
         ApplyMode(Mode, Amount, WeeklyNeed.Required(history).CarryInto(month));
+
+    /// <inheritdoc />
+    public override Money AllocationTarget(YearMonth month, DayOfWeek nominatedWeekday, NeedHistory history) =>
+        TargetForMode(Mode, Amount, WeeklyNeed.Required(history).CarryInto(month));
 
     /// <inheritdoc />
     public override Money PlanFigure(Scale scale) => ScaleMaths.PlanFigure(Amount, new Fraction(12, 1), scale);
@@ -295,6 +318,19 @@ public sealed record BillNeed : Need
     /// <summary>max(0, ceiling((T - Counted(m)) / months left)), or zero when the month is in no cycle.</summary>
     public override Money NeededForMonth(YearMonth month, DayOfWeek nominatedWeekday, NeedHistory history) =>
         CycleFor(month, history) is { } c ? (c.Target - c.Counted).ClampToZero().DivideCeiling(c.MonthsLeft) : Money.Zero;
+
+    /// <summary>
+    /// Needed less the surplus max(0, Counted(m) - T): T - Counted(m) when the cycle is over-covered (below zero), otherwise
+    /// Needed. With no cycle (before the start date) the need asks for nothing, so everything
+    /// carried in is surplus, in either mode: minus the carry into the month (floored at zero). It never reads the month's
+    /// own allocation.
+    /// </summary>
+    public override Money AllocationTarget(YearMonth month, DayOfWeek nominatedWeekday, NeedHistory history)
+    {
+        ArgumentNullException.ThrowIfNull(history);
+        if (CycleFor(month, history) is not { } c) return -history.CarryInto(month);
+        return c.Counted > c.Target ? c.Target - c.Counted : NeededForMonth(month, nominatedWeekday, history);
+    }
 
     /// <inheritdoc />
     public override Money PlanFigure(Scale scale) => ScaleMaths.PlanFigure(Amount, Schedule.OccurrencesPerYear, scale);

@@ -13,7 +13,7 @@ import { FundingOptions } from './FundingOptions';
 import { FundingPair } from './FundingPair';
 import { MoveFigure } from './MoveBox';
 import type { Allocate } from './useAllocate';
-import { PILL } from './ListLayout';
+import { PILL } from './pill';
 import type { BudgetView } from './useBudgetView';
 import type { Mover } from './useMove';
 import { useFundPeriod } from './useFundPeriod';

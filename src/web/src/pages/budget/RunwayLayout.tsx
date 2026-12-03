@@ -11,7 +11,7 @@ import { keys, useRunway } from '../../queries';
 import type { RowMenuHooks } from './BudgetRowMenu';
 import { EmptyCategories } from './EmptyCategories';
 import { GroupTwist, type GroupFolding } from './GroupTwist';
-import { PILL } from './ListLayout';
+import { availableClass } from './pill';
 import type { BudgetView } from './useBudgetView';
 
 /** The Runway's own columns: it always shows weeks (owner, 3 December 2026), whatever the budget table shows. */
@@ -74,7 +74,7 @@ function Row({ c, child, ...shared }: Shared & { c: BudgetCategory; child?: bool
           )}
           {rowMenu.name(c)}
         </td>
-        <td className="num"><span className={'pill ' + PILL[f.status]}>{formatMoney(f.availableCents, true)}</span></td>
+        <td className="num"><span className={'pill ' + availableClass(f)}>{formatMoney(f.availableCents, true)}</span></td>
         <Cells c={c} {...shared} />
       </tr>
       {open && c.items.map((item) => <Row key={item.id} c={item} child {...shared} />)}

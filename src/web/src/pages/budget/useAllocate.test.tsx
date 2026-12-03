@@ -53,3 +53,26 @@ describe('a refused allocation', () => {
     expect(setAllocation).not.toHaveBeenCalled();
   });
 });
+
+describe('an emptied allocation box', () => {
+  it('saves as nothing allocated: an empty box is 0, not an amount that cannot be read (owner, 3 December 2026)', () => {
+    setAllocation.mockReturnValue(new Promise(() => {}));
+    const { result } = setup();
+    act(() => result.current.commit(groceries, ''));
+    expect(setAllocation).toHaveBeenCalledWith('2026-12', 'groceries', 0, 'month', 'now');
+    expect(document.getElementById('toast')?.textContent ?? '').not.toContain('Could not read');
+  });
+
+  it('reads a box of spaces the same way', () => {
+    setAllocation.mockReturnValue(new Promise(() => {}));
+    const { result } = setup();
+    act(() => result.current.commit(groceries, '   '));
+    expect(setAllocation).toHaveBeenCalledWith('2026-12', 'groceries', 0, 'month', 'now');
+  });
+
+  it('still refuses text that is not an amount', () => {
+    const { result } = setup();
+    act(() => result.current.commit(groceries, 'abc'));
+    expect(setAllocation).not.toHaveBeenCalled();
+  });
+});

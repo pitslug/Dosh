@@ -9,7 +9,7 @@ import { formatMoney } from '../../money';
 import type { RowMenuHooks } from './BudgetRowMenu';
 import { EmptyCategories } from './EmptyCategories';
 import { GroupTwist, type GroupFolding } from './GroupTwist';
-import { PILL } from './ListLayout';
+import { PILL } from './pill';
 import type { BudgetView } from './useBudgetView';
 
 /** The strip of pays and needs falling due in the next three weeks, above the Board's tiles: the server's list as sent. */

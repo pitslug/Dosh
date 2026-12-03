@@ -36,7 +36,8 @@ export function useAllocate(target: WriteTarget | null, mayAllocate: (category: 
   function commit(c: BudgetCategory, text: string) {
     setEditing(null);
     if (!target) return toast('Wait for the month to load, then try again.');
-    const next = parseAmountEntry(text, c.figures.allocatedCents);
+    // An emptied box means nothing allocated, not an amount that cannot be read (owner, 3 December 2026).
+    const next = text.trim() ? parseAmountEntry(text, c.figures.allocatedCents) : 0;
     if (next === null) return toast('Could not read that amount');
     setTo(c, next);
   }

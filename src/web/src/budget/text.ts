@@ -20,7 +20,10 @@ const billOf = (c: BudgetCategory, ctx: TextContext): ScheduledItem | undefined 
 
 const PERIODS_A_YEAR = { weekly: 52, fortnightly: 26, monthly: 12 } as const;
 
-/** "$400 a week", "$420.00 every 3 months", "4 line items". */
+/** A need's amount in words: whole dollars when it is whole, cents when it has any, so $25.20 never reads as $25. */
+const needMoney = (cents: Cents): string => formatMoney(cents, cents % 100 === 0);
+
+/** "$400 a week", "$25.20 a week", "$420.00 every 3 months", "4 line items". */
 export function cadenceText(c: BudgetCategory, ctx: TextContext): string {
   if (c.items.length) return c.items.length === 1 ? '1 line item' : `${c.items.length} line items`;
   const need = c.need;
@@ -30,9 +33,9 @@ export function cadenceText(c: BudgetCategory, ctx: TextContext): string {
     const release = ctx.buffer?.categoryId === c.id ? ctx.buffer.releaseCents ?? 0 : 0;
     return release > 0 ? BUFFER_TEXT.releasesSub(formatMoney(release), monthName(ctx.month)) : BUFFER_TEXT.shortSub;
   }
-  if (need.kind === 'weekly') return `${formatMoney(need.amountCents, true)} a week`;
-  if (need.kind === 'fortnightly') return `${formatMoney(need.amountCents, true)} a fortnight`;
-  if (need.kind === 'monthly') return `${formatMoney(need.amountCents, true)} a month`;
+  if (need.kind === 'weekly') return `${needMoney(need.amountCents)} a week`;
+  if (need.kind === 'fortnightly') return `${needMoney(need.amountCents)} a fortnight`;
+  if (need.kind === 'monthly') return `${needMoney(need.amountCents)} a month`;
   const bill = billOf(c, ctx);
   return bill ? `${formatMoney(need.amountCents)} ${scheduleText(bill)}` : `${formatMoney(need.amountCents)} by a date`;
 }
@@ -97,18 +100,17 @@ export function whyText(c: BudgetCategory, ctx: TextContext, monthNeededCents: C
   if (need.kind === 'buffer') return BUFFER_TEXT.about;
   if (need.kind === 'weekly') {
     const figure = need.amountCents * ctx.weeksInMonth;
-    return `${formatMoney(need.amountCents, true)} a week × ${ctx.weeksInMonth} ${weekdayPlural(ctx.weekCountWeekday)} = ${formatMoney(figure, true)}.` +
+    return `${needMoney(need.amountCents)} a week × ${ctx.weeksInMonth} ${weekdayPlural(ctx.weekCountWeekday)} = ${needMoney(figure)}.` +
       modeText(need.mode, figure, monthNeededCents);
   }
   if (need.kind === 'fortnightly') {
     // Half the amount for each week, a half cent rounded up, as the server works it (SPEC 2.2). Cents are shown when
     // there are any, since the rounding is part of the figure.
-    const money = (cents: Cents) => formatMoney(cents, cents % 100 === 0);
     const figure = Math.ceil((need.amountCents * ctx.weeksInMonth) / 2);
-    return `Half of ${money(need.amountCents)} a fortnight × ${ctx.weeksInMonth} ${weekdayPlural(ctx.weekCountWeekday)} = ${money(figure)}.` +
+    return `Half of ${needMoney(need.amountCents)} a fortnight × ${ctx.weeksInMonth} ${weekdayPlural(ctx.weekCountWeekday)} = ${needMoney(figure)}.` +
       modeText(need.mode, figure, monthNeededCents);
   }
-  if (need.kind === 'monthly') return `${formatMoney(need.amountCents, true)} every month.` + modeText(need.mode, need.amountCents, monthNeededCents);
+  if (need.kind === 'monthly') return `${needMoney(need.amountCents)} every month.` + modeText(need.mode, need.amountCents, monthNeededCents);
 
   return c.bill ? assignedText(c.bill, ctx.month) : 'Not active.';
 }

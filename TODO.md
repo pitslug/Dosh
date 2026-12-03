@@ -233,3 +233,11 @@ Open items found during the build that were not fixed in the slice that found th
 - **The fixture answers `need_invalid` where the server gives the general bind refusal** for a malformed date or a non-integer months. The window cannot send these.
 - **The arming timer for the loan warning has no test of its own.**
 
+## Held for the month (review of 3 December 2026, advisories)
+
+- **A need by a date asks for the whole shortfall in one month once its cycle was over-covered**, but spreads it over the months left otherwise. As briefed; a discontinuity the owner may notice.
+- **The fixture's allocation target is simplified** (`targetOf` in `src/web/src/api/fixtures/index.ts`): a need by a date uses its amount, not amount times dates in the month; a set-aside need by a date never gets a surplus; seeded top up leaves with a large carry keep a canned Needed the server would show as 0. No seeded figure differs at seed state.
+- **`BillNeed.AllocationTarget` builds the cycle twice per call** (cost only).
+- **No test funds a period across a month end with a need by a date in a no-cycle month.** By hand it is right (28.00 by the 15th from 15 January, today 28 December, 100.00 carried in, -130.00 allocated: the fortnight adds 30.00 to December, then 11.20 to January), but a change that read January's history before December's add would pass every `BillNeed` test.
+- **The Plan box can show its tick with nothing ever allocated** (`FundingPair.tsx`, `met = adds <= 0`): a category holding more than the month figure plus Plan now has a Plan add of 0. The Now box already did this with a surplus. Against the rule that a tick is shown only when the figures prove the act happened; owner may notice.
+- **A need of 0.00 with money carried in** now has a surplus, so Fund to Plan puts back only what was taken out beyond the carry (as Fund to Needed does). No test and no SPEC line.

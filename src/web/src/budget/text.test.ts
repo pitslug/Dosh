@@ -100,3 +100,24 @@ describe('whyText', () => {
     expect(whyText(cat({ items: [cat({}), cat({})] }), ctx, 0)).toBe('Adds up its 2 line items. Money is allocated to the line items, not here.');
   });
 });
+
+describe('a need with cents', () => {
+  const need = (kind: 'weekly' | 'fortnightly' | 'monthly', amountCents: number) => cat({ need: { kind, amountCents, mode: 'topUp', scheduledItemId: null } });
+
+  it('shows them under the name: $25.20 a week is never shortened to $25 (owner, 3 December 2026)', () => {
+    expect(cadenceText(need('weekly', 2520), ctx)).toBe('$25.20 a week');
+    expect(cadenceText(need('fortnightly', 5099), ctx)).toBe('$50.99 a fortnight');
+    expect(cadenceText(need('monthly', 12605), ctx)).toBe('$126.05 a month');
+  });
+
+  it('keeps a whole amount short', () => {
+    expect(cadenceText(need('fortnightly', 20000), ctx)).toBe('$200 a fortnight');
+    expect(cadenceText(need('monthly', 12600), ctx)).toBe('$126 a month');
+  });
+
+  it('shows them in the explanation too, each figure on its own: $25.20 a week over 5 weeks is $126', () => {
+    expect(whyText(need('weekly', 2520), { ...ctx, weeksInMonth: 5 }, 12600)).toBe('$25.20 a week × 5 Fridays = $126.');
+    expect(whyText(need('weekly', 2515), ctx, 10060)).toBe('$25.15 a week × 4 Fridays = $100.60.');
+    expect(whyText(need('monthly', 12605), ctx, 12605)).toBe('$126.05 every month.');
+  });
+});

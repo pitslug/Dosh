@@ -44,7 +44,7 @@ public sealed record BillView(
 
 /// <summary>
 /// What each quick way of funding a leaf category would set its allocation to in the month viewed (brief 5.4).
-/// <c>ToNeededCents</c> covers the month's Needed. <c>OverfundedCents</c> is how far the allocation is above the
+/// <c>ToNeededCents</c> covers the month's Needed, counting the surplus carried in (allocated + underfunded). <c>OverfundedCents</c> is how far the allocation is above the
 /// month's Needed (zero for a category with no need). The last-month and average figures look at up to
 /// <c>AverageMonths</c> months before the month viewed, never earlier than the budget's first month; they are null
 /// when there is no earlier month. Spent is money out of the category, never negative. <c>ToCoverShortfallCents</c>
@@ -53,7 +53,9 @@ public sealed record BillView(
 /// <c>PeriodAddCents</c> is what "Fund this week / fortnight / month" would add at the read's scale (SPEC 2.3, "Funding
 /// a period"), and <c>PeriodParts</c> the months it adds to, each more than zero, the viewed month first; it is applied
 /// only with <c>POST /budget/{month}/fund-period</c>, never with the PUT. <c>PlanAddCents</c> and <c>PlanParts</c> are the
-/// same for Fund to Plan (<c>to: plan</c>): the Plan figure's share through the period, never capped by Needed; for a need by a date they equal the Needed pair.
+/// same for Fund to Plan (<c>to: plan</c>): the Plan figure's share through the period, never capped by Needed and reduced
+/// only by money held beyond the whole month's Need (the Plan less that surplus, as a whole when below zero); for a need
+/// by a date they equal the Needed pair.
 /// </summary>
 public sealed record FundingView(
     long ToNeededCents,
