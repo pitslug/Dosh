@@ -29,6 +29,32 @@ public sealed class SteppingClock(DateTimeOffset start) : TimeProvider
     public void Advance(TimeSpan by) => Interlocked.Add(ref _ticks, by.Ticks);
 }
 
+/// <summary>Records the isolation level of every database transaction the app begins.</summary>
+public sealed class TransactionLevels : DbTransactionInterceptor
+{
+    private readonly List<System.Data.IsolationLevel> _seen = [];
+
+    public IReadOnlyList<System.Data.IsolationLevel> Seen
+    {
+        get
+        {
+            lock (_seen) return _seen.ToList();
+        }
+    }
+
+    public void Clear()
+    {
+        lock (_seen) _seen.Clear();
+    }
+
+    public override ValueTask<InterceptionResult<DbTransaction>> TransactionStartingAsync(DbConnection connection, TransactionStartingEventData eventData,
+        InterceptionResult<DbTransaction> result, CancellationToken cancellationToken = default)
+    {
+        lock (_seen) _seen.Add(eventData.IsolationLevel);
+        return ValueTask.FromResult(result);
+    }
+}
+
 /// <summary>Makes every statement that deletes undo steps fail, as a database fault during pruning would.</summary>
 public sealed class FailingPrune : DbCommandInterceptor
 {
@@ -74,6 +100,8 @@ public sealed class UndoApp : IDisposable
     {
         _host.Interceptors.Add(Race);
         _host.Interceptors.Add(Prune);
+        _host.Interceptors.Add(BeforeTransaction);
+        _host.Interceptors.Add(Levels);
         _factory = _host.WithWebHostBuilder(b => b.ConfigureServices(s => s.AddSingleton<TimeProvider>(Clock)));
         Api = new TestApi(_factory.CreateClient());
     }
@@ -81,6 +109,12 @@ public sealed class UndoApp : IDisposable
     public SteppingClock Clock { get; } = new(new DateTimeOffset(2026, 11, 20, 9, 0, 0, TimeSpan.Zero).AddTicks(1234567));
     public RaceBeforeSave Race { get; } = new();
     public FailingPrune Prune { get; } = new();
+
+    /// <summary>Runs another request once, when the next database transaction starts (an allocation write's or an allocation undo's serialisable one).</summary>
+    internal Import.RaceBeforeTransaction BeforeTransaction { get; } = new();
+
+    /// <summary>The isolation level of every database transaction the app began, for tests whose race rests on one.</summary>
+    public TransactionLevels Levels { get; } = new();
     public TestApi Api { get; }
     public IServiceProvider Services => _factory.Services;
 

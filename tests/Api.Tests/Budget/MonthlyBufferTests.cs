@@ -580,6 +580,28 @@ public class MonthlyBufferTests
 
     // ---- A race ----
 
+    /// <summary>
+    /// The race below can only be shown on Postgres; what it rests on can be shown anywhere: a nomination, and clearing the
+    /// flag, ask for a serialisable transaction, and a patch that touches neither asks for none.
+    /// </summary>
+    [Fact]
+    public async Task A_nomination_and_clearing_the_flag_run_in_a_serialisable_transaction()
+    {
+        using var app = new UndoApp();
+        var a = await app.Api.NewCategory("Serial buffer");
+
+        app.Levels.Clear();
+        await app.Api.Ok(app.Api.Patch($"/api/categories/{a}", new { priority = "critical" }));
+        Assert.DoesNotContain(System.Data.IsolationLevel.Serializable, app.Levels.Seen);
+
+        await app.Api.Ok(app.Api.Patch($"/api/categories/{a}", new { isMonthlyBuffer = true }));
+        Assert.Equal([System.Data.IsolationLevel.Serializable], app.Levels.Seen);
+
+        app.Levels.Clear();
+        await app.Api.Ok(app.Api.Patch($"/api/categories/{a}", new { isMonthlyBuffer = false }));
+        Assert.Equal([System.Data.IsolationLevel.Serializable], app.Levels.Seen);
+    }
+
     [PostgresFact]
     public async Task Two_nominations_at_once_leave_exactly_one_buffer()
     {
@@ -591,10 +613,14 @@ public class MonthlyBufferTests
         HttpStatusCode? raced = null;
         app.Race.When = db => db.ChangeTracker.Entries<Category>().Any(e => e.Entity.Id == a && e.Entity.IsMonthlyBuffer && e.State == EntityState.Modified);
         app.Race.Race = async () => raced = (await app.Api.Patch($"/api/categories/{b}", new { isMonthlyBuffer = true })).StatusCode;
+        app.Levels.Clear();
 
         var first = await app.Api.Patch($"/api/categories/{a}", new { isMonthlyBuffer = true });
 
         Assert.True(app.Race.Ran);
+        // What the outcome rests on, checked first so the test fails here, plainly, if the guard is ever taken away: both
+        // nominations (the raced one inside the first) ran in serialisable transactions.
+        Assert.Equal([System.Data.IsolationLevel.Serializable, System.Data.IsolationLevel.Serializable], app.Levels.Seen);
         Assert.Equal(HttpStatusCode.OK, raced);
         Assert.Equal(HttpStatusCode.Conflict, first.StatusCode);
         var flagged = 0;

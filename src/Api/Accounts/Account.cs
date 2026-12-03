@@ -24,7 +24,13 @@ public sealed class Account : IBudgetOwned
     /// <summary>The system-owned payment category of a card or loan; null for other groups.</summary>
     public Guid? PaymentCategoryId { get; set; }
 
+    /// <summary>
+    /// A concurrency token: every update of the account carries the value it was read with, so a write that decided on
+    /// whether the account is closed (a hand hide of its payment category, <c>PaymentCategories.RequireCanHideAsync</c>)
+    /// fails if a close or reopen landed since.
+    /// </summary>
     public bool IsClosed { get; set; }
+
     public int SortOrder { get; set; }
 
     /// <summary>The id the account has in the source it was imported from, or null. Unique within a budget when set.</summary>
@@ -48,6 +54,7 @@ public sealed class AccountConfiguration : IEntityTypeConfiguration<Account>
         builder.Property(a => a.TrackingKind).HasConversion<string>().HasMaxLength(20);
         builder.Property(a => a.ExternalId).HasMaxLength(FieldLimits.ExternalId);
         builder.Property(a => a.ReconcileRevision).IsConcurrencyToken();
+        builder.Property(a => a.IsClosed).IsConcurrencyToken();
         // Nulls are distinct in a unique index on sqlite and Postgres, so only ids that are set must differ.
         builder.HasIndex(a => new { a.BudgetId, a.ExternalId }).IsUnique();
         builder.HasOne<Category>().WithMany().HasForeignKey(a => a.PaymentCategoryId).OnDelete(DeleteBehavior.Restrict);

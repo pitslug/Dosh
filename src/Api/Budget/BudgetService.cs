@@ -41,7 +41,8 @@ public sealed class BudgetService(AppDbContext db, BudgetSnapshotLoader loader, 
     /// Moves money between two categories, or between one and Unallocated (a null side), in the month named, any month
     /// (SPEC 4.6). It is two ordinary allocation changes in one save and one undo step, inside the serialisable
     /// transaction, so a move is never half done. Never refused for want of money; an allocation may go below zero as a
-    /// hand allocation may. Hidden and payment categories are allowed on either side, as on the allocation PUT.
+    /// hand allocation may. Hidden and payment categories are allowed on either side, as on the allocation PUT, except that
+    /// nothing is moved into a hidden payment category (<see cref="RequireInSightToReceive"/>).
     /// </summary>
     public async Task MoveAsync(YearMonth month, MoveInput input)
     {
@@ -55,13 +56,17 @@ public sealed class BudgetService(AppDbContext db, BudgetSnapshotLoader loader, 
             var sides = new List<(Guid Id, long Change)>();
             if (input.FromCategoryId is Guid from) sides.Add((from, -amount));
             if (input.ToCategoryId is Guid to) sides.Add((to, amount));
-            foreach (var (id, _) in sides) await LeafForAllocationAsync(id);
+            foreach (var (id, change) in sides)
+            {
+                var category = await LeafForAllocationAsync(id);
+                if (change > 0) RequireInSightToReceive(category);
+            }
             foreach (var (id, change) in sides)
             {
                 var row = await db.Set<Allocation>().FirstOrDefaultAsync(a => a.Month == month.Key && a.CategoryId == id);
                 Put(row, month, id, checked((row?.AmountCents ?? 0) + change));
             }
-            log.WriteForMove(input.FromCategoryId, input.ToCategoryId);
+            await log.WriteForMoveAsync(input.FromCategoryId, input.ToCategoryId);
             await journal.RecordAsync(UndoKind.Allocation);
             await db.SaveChangesAsync();
             return true;
@@ -83,10 +88,13 @@ public sealed class BudgetService(AppDbContext db, BudgetSnapshotLoader loader, 
 
         var parts = await SerialisableAsync(async () =>
         {
-            await LeafForAllocationAsync(categoryId);
+            var category = await LeafForAllocationAsync(categoryId);
             var computation = BudgetComputation.Run(await loader.LoadAsync(), month);
             var added = computation.PeriodParts(categoryId, scale, input.To ?? FundTarget.Needed);
             if (added.Count == 0) return added;
+            // Refused only when it would add money (every part adds more than zero): with nothing to add it answers as any
+            // period with nothing to add does.
+            RequireInSightToReceive(category);
             foreach (var part in added)
             {
                 var row = await db.Set<Allocation>().FirstOrDefaultAsync(a => a.Month == part.Month.Key && a.CategoryId == categoryId);
@@ -94,7 +102,7 @@ public sealed class BudgetService(AppDbContext db, BudgetSnapshotLoader loader, 
                 if (amount > MaxMoveCents) throw ApiProblem.BadInput(BeyondLargestAllocation);
                 Put(row, part.Month, categoryId, amount);
             }
-            log.WriteForSave(AllocationChangeKind.FundedPeriod);
+            await log.WriteForSaveAsync(AllocationChangeKind.FundedPeriod);
             await journal.RecordAsync(UndoKind.Allocation);
             await db.SaveChangesAsync();
             return added;
@@ -121,6 +129,17 @@ public sealed class BudgetService(AppDbContext db, BudgetSnapshotLoader loader, 
         if (await CategoryRules.HasItemsAsync(db, categoryId))
             throw ApiProblem.Conflict($"{category.Name} holds line items. Allocate to its line items instead.");
         return category;
+    }
+
+    /// <summary>
+    /// Refuses a write that puts money into a hidden payment category (a card's or loan's, hidden only while its account is
+    /// closed and it holds nothing): its money would be out of sight. Taking money out, and undo or redo, which restore what
+    /// was there, are not refused. Fund underfunded already skips hidden categories.
+    /// </summary>
+    private static void RequireInSightToReceive(Category category)
+    {
+        if (category.IsHidden && category.Kind != CategoryKind.Normal)
+            throw ApiProblem.Conflict($"{category.Name} is hidden. Show it before putting money into it.");
     }
 
     /// <summary>Fund underfunded, read and saved in one serialisable database transaction, with its undo step; prunes after.</summary>
@@ -175,13 +194,14 @@ public sealed class BudgetService(AppDbContext db, BudgetSnapshotLoader loader, 
     private async Task SetAllocationInTransactionAsync(YearMonth month, Guid categoryId, AllocationInput input)
     {
         var amount = input.AllocatedCents ?? throw ApiProblem.BadInput("allocatedCents is required.");
-        await LeafForAllocationAsync(categoryId);
+        var category = await LeafForAllocationAsync(categoryId);
 
         // SPEC 4.6 (owner, 1 December 2026): never refused for want of money. Unallocated may go below zero; that
         // figure is the warning.
         var row = await db.Set<Allocation>().FirstOrDefaultAsync(a => a.Month == month.Key && a.CategoryId == categoryId);
+        if (amount > (row?.AmountCents ?? 0)) RequireInSightToReceive(category);
         Put(row, month, categoryId, amount);
-        log.WriteForSave(AllocationChangeKind.Set);
+        await log.WriteForSaveAsync(AllocationChangeKind.Set);
         await journal.RecordAsync(UndoKind.Allocation);
         await db.SaveChangesAsync();
     }
@@ -229,8 +249,8 @@ public sealed class BudgetService(AppDbContext db, BudgetSnapshotLoader loader, 
                 if (amount > MaxMoveCents || amount < -MaxMoveCents) throw ApiProblem.BadInput(BeyondLargestAllocation);
                 Put(row, month, id, amount);
             }
-            if (source is Guid named) log.WriteForFundFrom(named);
-            else log.WriteForSave(AllocationChangeKind.FundedUnderfunded);
+            if (source is Guid named) await log.WriteForFundFromAsync(named);
+            else await log.WriteForSaveAsync(AllocationChangeKind.FundedUnderfunded);
             await journal.RecordAsync(UndoKind.Allocation);
             await db.SaveChangesAsync();
         }

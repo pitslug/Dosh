@@ -37,8 +37,16 @@ public sealed class AllocationChange : IBudgetOwned
     /// </summary>
     public Guid? OtherCategoryId { get; set; }
 
-    /// <summary>UTC time as ticks from the injected clock, so the list orders in SQL on both databases (then by id).</summary>
+    /// <summary>UTC time as ticks from the injected clock, for display only: the list is ordered by <see cref="Sequence"/>.</summary>
     public long AtTicks { get; set; }
+
+    /// <summary>
+    /// The row's place in the order changes were saved: on Postgres an identity column the database assigns (rising across
+    /// the whole table, read-free for the write); on sqlite one more than the last of its category and month, set by
+    /// <see cref="AllocationLog"/>. Unique per category and month. The list is ordered by it, never by the clock, so a clock
+    /// stepped backwards between two writes cannot reorder them.
+    /// </summary>
+    public long Sequence { get; set; }
 }
 
 public sealed class AllocationChangeConfiguration : IEntityTypeConfiguration<AllocationChange>
@@ -50,6 +58,9 @@ public sealed class AllocationChangeConfiguration : IEntityTypeConfiguration<All
         builder.Property(c => c.Kind).HasConversion<string>().HasMaxLength(20);
         // A category's history goes with it, as its need does.
         builder.HasOne<Category>().WithMany().HasForeignKey(c => c.CategoryId).OnDelete(DeleteBehavior.Cascade);
-        builder.HasIndex(c => new { c.CategoryId, c.Month, c.AtTicks });
+        // On Postgres the database gives it (an identity column), so the write reads nothing of this table; sqlite has no
+        // sequence for a column that is not the key, and AllocationLog sets it there (one writer at a time, so no clash).
+        builder.Property(c => c.Sequence).UseIdentityByDefaultColumn();
+        builder.HasIndex(c => new { c.CategoryId, c.Month, c.Sequence }).IsUnique();
     }
 }

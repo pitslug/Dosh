@@ -16,10 +16,13 @@ public sealed record ShapeFacts(
 {
     /// <summary>
     /// Accounts are found with <c>FindAsync</c>, so one added earlier in the unit of work counts. Whether a category
-    /// holds line items is read from the database, so line items must be saved before rows that use their parent; an import
-    /// passes <paramref name="categoriesWithItems"/>, read once for its whole apply, instead.
+    /// holds line items is read from the database, so line items must be saved before rows that use their parent, and each
+    /// category so judged is held for the coming save (<see cref="CategoryRules.HoldAsLeaf"/>); an import passes
+    /// <paramref name="categoriesWithItems"/>, read once for its whole apply, instead.
     /// </summary>
-    public static async Task<ShapeFacts> LoadAsync(AppDbContext db, ShapeDraft draft, IReadOnlySet<Guid>? categoriesWithItems = null)
+    /// <param name="holdLeaves">A hand write or the ingest endpoint: hold each category judged here for the coming save. Never
+    /// an importer path, which changes nothing in the unit of work until it writes.</param>
+    public static async Task<ShapeFacts> LoadAsync(AppDbContext db, ShapeDraft draft, IReadOnlySet<Guid>? categoriesWithItems = null, bool holdLeaves = false)
     {
         var accounts = new Dictionary<Guid, Account>();
         foreach (var id in new[] { draft.AccountId, draft.TransferAccountId }.OfType<Guid>().Distinct())
@@ -28,8 +31,13 @@ public sealed record ShapeFacts(
         var categoryIds = (draft.Splits ?? []).Select(l => l.CategoryId).Prepend(draft.CategoryId).OfType<Guid>().Distinct();
         var categories = new Dictionary<Guid, ShapeCategory>();
         foreach (var id in categoryIds)
-            if (await db.Set<Category>().FindAsync(id) is { } category)
-                categories[id] = ShapeCategory.From(category, categoriesWithItems?.Contains(id) ?? await CategoryRules.HasItemsAsync(db, id));
+        {
+            if (await db.Set<Category>().FindAsync(id) is not { } category) continue;
+            categories[id] = ShapeCategory.From(category, categoriesWithItems?.Contains(id) ?? await CategoryRules.HasItemsAsync(db, id));
+            // The write that follows holds each category judged here as read, so a line item gained before its save fails it
+            // (Category.ItemsVersion). The importer does not: its apply is serialisable.
+            if (holdLeaves) CategoryRules.HoldAsLeaf(db, category);
+        }
 
         return new ShapeFacts(accounts, accounts.ToDictionary(a => a.Key, a => ShapeAccount.From(a.Value)), categories);
     }

@@ -677,10 +677,10 @@ public static class ImportPlanner
                     Note = note,
                 });
             }
-            OfferChoices(pairings);
-            ListPayments(pairings);
-
-            // A category id that transactions use but the export does not list becomes a hidden "Removed category".
+            // A category id that transactions use but the export does not list becomes a hidden "Removed category". Like any
+            // category that would be created, it is offered as a new card's or loan's payment category, under the name it
+            // would have; chosen, it maps there and is not created. Its number is kept either way, so the names offered stay
+            // the names made.
             var listed = live.Select(c => c.Id!).ToHashSet(StringComparer.Ordinal);
             var missing = Live(x.Transactions, t => t.Deleted).Select(t => t.CategoryId)
                 .Concat(Live(x.Subtransactions, t => t.Deleted).Select(t => t.CategoryId))
@@ -689,8 +689,10 @@ public static class ImportPlanner
                 .Distinct(StringComparer.Ordinal)
                 .Order(StringComparer.Ordinal)
                 .ToList();
-            var removedHere = _b.Groups.FirstOrDefault(g => g.ExternalId == RemovedGroupSourceId);
-            var number = removedHere is null ? 0 : _b.Categories.Count(c => c.GroupId == removedHere.Id);
+            // Above the highest number any category in the budget already has in such a name, not a count: one moved out of the
+            // group, or renamed, must never let a later run make a second category of a name still in use. A long, so a name a
+            // person gave with the largest whole number cannot overflow the next.
+            long number = _b.Categories.Select(c => RemovedNumber(c.Name)).DefaultIfEmpty(0).Max();
             foreach (var id in missing)
             {
                 var here = _b.Categories.FirstOrDefault(e => e.ExternalId == id);
@@ -699,20 +701,47 @@ public static class ImportPlanner
                     _catMap[id] = new CatMap(MapKind.Category, CategoryRef.Existing(here.Id));
                     continue;
                 }
+                number++;
+                var name = RemovedCategoryPrefix + number.ToString(System.Globalization.CultureInfo.InvariantCulture);
+                _plan.PaymentCandidates.Add(new PaymentCandidate(id, name, RemovedGroupName, true));
+                if (_choiceByCategory.TryGetValue(id, out var chosenId) && _accts.TryGetValue(chosenId, out var chosenFor)
+                    && chosenFor is { Here: null, PaymentRef: { } chosenPay })
+                {
+                    _catMap[id] = new CatMap(MapKind.Category, chosenPay);
+                    chosenFor.Chosen = new YnabCategory { Id = id, Name = name };
+                    pairings.Add((chosenFor.Chosen, chosenFor, true));
+                    continue;
+                }
                 var groupRef = SyntheticGroup(RemovedGroupSourceId, RemovedGroupName, 0);
                 var order = orderInGroup.TryGetValue(groupRef.Key, out var n) ? n : BaseOrderIn(groupRef);
                 orderInGroup[groupRef.Key] = order + 1;
-                number++;
                 AddNewCategory(new NewCat
                 {
                     Src = id,
                     Group = groupRef,
-                    Name = $"Removed category {number}",
+                    Name = name,
                     SortOrder = order,
                     Hidden = true,
                 });
             }
+            OfferChoices(pairings);
+            ListPayments(pairings);
         }
+
+        private const string RemovedCategoryPrefix = "Removed category ";
+
+        /// <summary>
+        /// Numbers above this in a "Removed category N" name are ignored: the importer's own numbers never get near it (it is
+        /// far above any count of categories), so it can never make one of those names, and the next number cannot overflow.
+        /// </summary>
+        private const long MaxRemovedNumber = 1_000_000_000_000_000;
+
+        /// <summary>N for a name "Removed category N" (N a whole number up to <see cref="MaxRemovedNumber"/>), otherwise 0.</summary>
+        private static long RemovedNumber(string name) =>
+            name.StartsWith(RemovedCategoryPrefix, StringComparison.Ordinal)
+            && long.TryParse(name.AsSpan(RemovedCategoryPrefix.Length), System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var n)
+            && n <= MaxRemovedNumber
+                ? n : 0;
 
         /// <summary>
         /// The card or loan a category in the payment group pays: the one account of its name (trimmed, any case), or, when
@@ -1347,7 +1376,8 @@ public static class ImportPlanner
             if (w.A.ClosedHere)
             {
                 Claim(ex);
-                if (ex is not null && ex.TransferPairId is null && DiffPlain(ex, w).Count == 0) return;
+                if (ex is not null && ex.TransferPairId is null && DiffPlain(ex, w) is var diff
+                    && (diff.Count == 0 || LeftWaitingByAnOlderRule(ex, w, diff))) return;
                 SkipClosed(w);
                 return;
             }
@@ -1406,6 +1436,19 @@ public static class ImportPlanner
                     return;
             }
         }
+
+        /// <summary>
+        /// A plain row on an account closed here that is Uncleared and waiting for approval, with no category or income, on an
+        /// account that takes no category (<see cref="TransactionRules.TakesNoCategory"/>), whose source row is approved and
+        /// which differs from it only in its state and approval. That is the shape an import before 1 December 2026 left plain
+        /// loan rows in, though this cannot tell how the row came to be so. Nothing is written to a closed account, so such a
+        /// row is neither written nor listed: listing it would repeat on every run.
+        /// </summary>
+        private static bool LeftWaitingByAnOlderRule(Transaction ex, Want w, List<string> diff) =>
+            diff.All(d => d is "state" or "approval")
+            && ex is { State: TransactionState.Uncleared, NeedsApproval: true, CategoryId: null, IsIncome: false }
+            && !w.NeedsApproval
+            && TransactionRules.TakesNoCategory(w.A.Group, null);
 
         /// <summary>Why the export does not justify removing or unlinking a row here; <see cref="None"/> when it does.</summary>
         private enum Refusal { None, RowAccountNotInExport, PairAccountNotInExport, ClosedHere, DoesNotAddUp, Reconciled, Edited }

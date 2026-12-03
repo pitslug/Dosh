@@ -500,9 +500,14 @@ public class NameWhatIsThereTests
         var tyres = await api.CreateCategory(group, BudgetKit.Name("Tyres"));
         var plain = await api.CreateCategory(group, BudgetKit.Name("Plain"));
 
+        // A patch that touches no name, parent or flag runs as before. Since 4 December 2026 every patch that sends parentId
+        // is serialisable too (a category gaining a line item must not race a row landing on it), so a plain move is.
         lock (levels.Seen) levels.Seen.Clear();
-        await api.Ok(api.Patch($"/api/categories/{tyres}", new { parentId = plain }));
+        await api.Ok(api.Patch($"/api/categories/{tyres}", new { sortOrder = 5 }));
         Assert.DoesNotContain(System.Data.IsolationLevel.Serializable, levels.Seen);
+        await api.Ok(api.Patch($"/api/categories/{tyres}", new { parentId = plain }));
+        Assert.Contains(System.Data.IsolationLevel.Serializable, levels.Seen);
+        lock (levels.Seen) levels.Seen.Clear();
 
         await api.Ok(api.Patch($"/api/categories/{fuel}", new { parentId = car, holdExistingAs = BudgetKit.Name("Running") }));
         Assert.Contains(System.Data.IsolationLevel.Serializable, levels.Seen);
