@@ -220,9 +220,12 @@ public sealed class BudgetComputation
             .Select(l => l.Leaf.Id).ToHashSet();
         if (!_sources.Contains(categoryId)) return Money.Zero;
         var need = Needs.GetValueOrDefault(categoryId);
-        // The later months it checks run to the last month with data, which the engine run always reaches (RunRange).
+        // The later months it checks run to the last month with data or today's month, whichever is later (owner, 3 December
+        // 2026: no later month may go short, and today's month is the one on screen even with no data in it). The engine run
+        // always reaches both (RunRange).
+        var through = _lastDataMonth is { } last && last > Snapshot.CurrentMonth ? last : Snapshot.CurrentMonth;
         return Engine.Needs.Spare.For(need, Month, Weekday, need is null ? null : History(categoryId), Row(categoryId).Allocated,
-            LowestAvailableFromMonth(categoryId), _lastDataMonth ?? Month);
+            LowestAvailableFromMonth(categoryId), through);
     }
 
     /// <summary>The month of the latest transaction or allocation, or null for an empty budget.</summary>

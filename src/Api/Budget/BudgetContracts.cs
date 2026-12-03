@@ -57,7 +57,10 @@ public sealed record BillView(
 /// or fortnightly need the Plan rounded up to the cent, 108.34 where 108.33 is shown; owner, 3 December 2026), never capped by Needed and reduced
 /// only by money held beyond the whole month's Need (the Plan less that surplus, as a whole when below zero); for a need
 /// by a date they equal the Needed pair. <c>SpareCents</c> is what fund underfunded may take from the category for others
-/// (SPEC 2.2, "Spare"; <c>fromCategoryId</c>, 4.6): zero for a category that is not a source.
+/// (SPEC 2.2, "Spare"; <c>fromCategoryId</c>, 4.6): zero for a category that is not a source. <c>PlanFundCents</c> is
+/// the month figure Fund to Plan funds to (<c>PeriodFunding.PlanMonthForFunding</c>: for a weekly or fortnightly need the
+/// Plan rounded up, 108.34 where <c>planCents</c> shows 108.33; for any other need its Plan; zero with no need), which the
+/// panel's Plan box shows (owner, 3 December 2026); the Plan column keeps <c>planCents</c>.
 /// </summary>
 public sealed record FundingView(
     long ToNeededCents,
@@ -72,7 +75,8 @@ public sealed record FundingView(
     IReadOnlyList<PeriodPartView> PeriodParts,
     long PlanAddCents,
     IReadOnlyList<PeriodPartView> PlanParts,
-    long SpareCents);
+    long SpareCents,
+    long PlanFundCents);
 
 /// <summary>What funding a period adds to one month: the month written yyyy-MM and an amount more than zero.</summary>
 public sealed record PeriodPartView(string Month, long AddCents);

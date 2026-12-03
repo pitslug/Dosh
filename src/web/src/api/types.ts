@@ -578,6 +578,11 @@ export interface Funding {
    * not a source (a payment category, a hidden one).
    */
   spareCents: Cents;
+  /**
+   * The month figure Fund to Plan funds to, which the Plan box shows (owner, 3 December 2026): for a weekly or
+   * fortnightly need the Plan rounded up to the cent, otherwise the Plan; 0 with no need. The Plan column keeps `planCents`.
+   */
+  planFundCents: Cents;
 }
 
 /** What funding a period adds to one month. */

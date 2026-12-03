@@ -30,10 +30,15 @@ public static class AccountAttention
         var cash = Of(AccountGroup.Cash);
         var loans = Of(AccountGroup.Loan);
         var loansAndTracking = Of(AccountGroup.Loan, AccountGroup.Tracking);
+        var cashAndCards = Of(AccountGroup.Cash, AccountGroup.Credit);
         var transactions = db.Set<Transaction>();
         return transactions
             .Where(t => t.SplitParentId == null && ids.Contains(t.AccountId))
             .Where(t => t.NeedsApproval
+                // A cash leg to cash or a card whose other leg is missing, whatever it stores
+                // (TransactionRules.IsLoneLegCountedUncategorised).
+                || (t.TransferAccountId != null && cash.Contains(t.AccountId) && cashAndCards.Contains(t.TransferAccountId.Value)
+                    && !transactions.Any(p => t.TransferPairId != null && p.TransferPairId == t.TransferPairId && p.Id != t.Id))
                 || (t.CategoryId == null && !t.IsIncome
                     // MayBeUncategorised: starting balances and balancing rows.
                     && !t.IsStartingBalance && !t.IsBalancing
@@ -67,6 +72,8 @@ public static class AccountAttention
                 OtherLegCategoryId = transactions.Where(p => t.TransferPairId != null && p.TransferPairId == t.TransferPairId && p.Id != t.Id)
                     .Select(p => p.CategoryId).FirstOrDefault(),
                 OtherLegIsIncome = transactions.Any(p => t.TransferPairId != null && p.TransferPairId == t.TransferPairId && p.Id != t.Id && p.IsIncome),
+                OtherLegMissing = t.TransferAccountId != null
+                    && !transactions.Any(p => t.TransferPairId != null && p.TransferPairId == t.TransferPairId && p.Id != t.Id),
             })
             .ToListAsync();
 
@@ -74,7 +81,7 @@ public static class AccountAttention
             .Where(c => TransactionRules.NeedsAttention(c.NeedsApproval, new StoredCategoryFacts(
                 c.CategoryId, c.IsIncome, c.IsSplit, TransactionRules.MayBeUncategorised(c.IsStartingBalance, c.IsBalancing), groups[c.AccountId],
                 c.TransferAccountId is Guid otherId && groups.TryGetValue(otherId, out var otherGroup) ? otherGroup : null,
-                c.OtherLegCategoryId, c.OtherLegIsIncome)))
+                c.OtherLegCategoryId, c.OtherLegIsIncome, c.OtherLegMissing)))
             .GroupBy(c => c.AccountId)
             .ToDictionary(g => g.Key, g => g.Count());
     }

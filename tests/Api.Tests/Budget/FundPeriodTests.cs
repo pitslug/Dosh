@@ -296,6 +296,25 @@ public class FundPeriodTests
     }
 
     [Fact]
+    public async Task The_read_says_the_month_figure_Fund_to_Plan_funds_to_beside_the_Plan_shown()
+    {
+        // Owner, 3 December 2026: the Plan box shows what pressing it gives. 25.00 a week: Plan 108.33 shown, 108.34 funded.
+        var (app, food) = await WeeklyAsync("2026-12-02");
+        using var _ = app;
+        var rent = await app.Category("Rent");
+        await app.SetNeed(rent, "monthly", 80_000);
+
+        var month = await app.Month("2026-12");
+        Assert.Equal((10_833L, 10_834L), (month.Figures(food).Cents("planCents"), Funding(month, food).Cents("planFundCents")));
+        Assert.Equal((80_000L, 80_000L), (month.Figures(rent).Cents("planCents"), Funding(month, rent).Cents("planFundCents")));
+
+        // Pressing it leaves the allocation on that figure.
+        var after = (await app.Api.Ok(FundPlan(app.Api, "2026-12", food, "month"))).GetProperty("month");
+        Assert.Equal(10_834, after.Figures(food).Cents("allocatedCents"));
+        Assert.Equal(10_834, Funding(after, food).Cents("planFundCents"));
+    }
+
+    [Fact]
     public async Task Funding_to_Plan_adds_above_Needed_in_one_step_and_then_reads_zero()
     {
         var (app, food) = await WeeklyAsync("2026-12-02");

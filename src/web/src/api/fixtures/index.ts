@@ -851,6 +851,16 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
       const figure = need.kind === 'bill' ? need.amountCents : l.monthNeed;
       return carry > figure ? figure - carry : l.monthNeed;
     };
+    /**
+     * As the server's PeriodFunding.PlanMonthForFunding (the read's `planFundCents`): the month figure Fund to Plan funds
+     * to. A weekly or fortnightly need's annual amount / 12 rounded up to the cent (owner, 3 December 2026), any other need's
+     * Plan as shown, the buffer's 0 and 0 with no need.
+     */
+    const planFundOf = (l: SeedLeaf): number => {
+      if (bufferInEffect() === l.id || !needOf(l)) return 0;
+      const weekPaced = !billOf(l) && (l.need?.kind === 'weekly' || l.need?.kind === 'fortnightly');
+      return weekPaced ? Math.ceil(annual(l) / 12) : roundDiv(annual(l), 12);
+    };
     /** What funding the period would add to the viewed month, to Needed or to Plan. */
     const periodAdd = (l: SeedLeaf, month: string, scale: Scale, to: 'needed' | 'plan'): number => {
       const through = periodThrough(month, scale), first = parseIso(month + '-01');
@@ -868,10 +878,8 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
       else if (to === 'plan') {
         // Like the server's PlanThrough (SPEC 2.3): Plan less the money held beyond the whole month's Need (the surplus, the
         // carry above the month figure, so never below zero); with no surplus, the Plan's shares as before; below zero, the
-        // aim as a whole; otherwise the shares, never above the aim. The Plan it funds is PlanMonthForFunding's: a weekly or
-        // fortnightly need's annual amount / 12 rounded up to the cent (owner, 3 December 2026), any other the Plan shown.
-        const weekPaced = l.need?.kind === 'weekly' || l.need?.kind === 'fortnightly';
-        const plan = weekPaced ? Math.ceil(annual(l) / 12) : roundDiv(annual(l), 12), surplus = Math.max(0, -targetOf(l)), shares = sharesThrough(plan, month, through);
+        // aim as a whole; otherwise the shares, never above the aim. The Plan it funds is planFundOf's.
+        const plan = planFundOf(l), surplus = Math.max(0, -targetOf(l)), shares = sharesThrough(plan, month, through);
         const aim = plan - surplus;
         target = surplus === 0 ? shares : aim < 0 ? aim : Math.min(shares, aim);
       } else target = sharesThrough(l.monthNeed, month, through);
@@ -950,9 +958,9 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
     // Invented history: last month a little under this month's need, averages either side of it.
     const fundingOf = (m: Figures, l: SeedLeaf, month: string): Funding => {
       const periodAddCents = periodAdd(l, month, 'month', 'needed'), planAddCents = periodAdd(l, month, 'month', 'plan');
-      return { ...monthFunding(m), periodAddCents, periodParts: partsOf(month, periodAddCents), planAddCents, planParts: partsOf(month, planAddCents), spareCents: spareOf(l, month) };
+      return { ...monthFunding(m), periodAddCents, periodParts: partsOf(month, periodAddCents), planAddCents, planParts: partsOf(month, planAddCents), spareCents: spareOf(l, month), planFundCents: planFundOf(l) };
     };
-    const monthFunding = (m: Figures): Omit<Funding, 'periodAddCents' | 'periodParts' | 'planAddCents' | 'planParts' | 'spareCents'> => ({
+    const monthFunding = (m: Figures): Omit<Funding, 'periodAddCents' | 'periodParts' | 'planAddCents' | 'planParts' | 'spareCents' | 'planFundCents'> => ({
       toNeededCents: m.allocatedCents + m.underfundedCents,
       overfundedCents: m.monthNeededCents > 0 ? Math.max(0, m.allocatedCents - m.monthNeededCents) : 0,
       lastMonthAllocatedCents: m.monthNeededCents, lastMonthSpentCents: Math.max(0, -m.activityCents),

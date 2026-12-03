@@ -25,7 +25,10 @@ public static class Spare
     /// </param>
     /// <param name="allocatedInMonth">The category's allocation in the month.</param>
     /// <param name="lowestAvailableFromMonth">The lowest Available the category has from the month through the last month with data.</param>
-    /// <param name="lastDataMonth">The budget's last month with a transaction or allocation: the last later month checked.</param>
+    /// <param name="lastDataMonth">
+    /// The last later month checked: the API passes the later of the budget's last month with a transaction or allocation and
+    /// today's month (owner, 3 December 2026).
+    /// </param>
     public static Money For(Need? need, YearMonth month, DayOfWeek nominatedWeekday, NeedHistory? history, Money allocatedInMonth, Money lowestAvailableFromMonth, YearMonth lastDataMonth)
     {
         var forward = lowestAvailableFromMonth.ClampToZero();
@@ -58,6 +61,10 @@ public static class Spare
             return true;
         }
 
+        // Cost, recorded and not fixed (review of 3 December 2026): every step copies the history and judges each month to
+        // lastDataMonth, and the read does this for every source leaf, so one far-future allocation or transaction (years
+        // ahead) makes each step scan every month to it, up to about 40 steps a leaf when the cap binds. The first check
+        // below passes in the common case, so most leaves pay one scan.
         if (Leaves(upTo.Cents)) return upTo;
         long low = 0, high = upTo.Cents; // Leaves(low) holds; Leaves(high) does not.
         while (high - low > 1)

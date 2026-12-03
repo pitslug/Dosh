@@ -241,16 +241,15 @@ public class EntryEffectTests
     [Fact]
     public void A_leg_is_paired_only_with_a_leg_on_the_same_date_for_the_opposite_amount()
     {
-        // A card leg on another day, and one for another amount, are not this leg's pair: all three count on their own.
+        // A Savings leg on another day, and one for another amount, are not this leg's pair: all three are lone and count on
+        // their own, -100.00 + 100.00 + 90.00 in the Uncategorised bucket.
         var s = new Scenario().StartingBalance(Cash, Nov1, 1000);
-        s.Entries.Add(new LedgerEntry(Nov15, Cash, D(-100), TransferAccountId: CardA));
-        s.Entries.Add(new LedgerEntry(new DateOnly(2026, 11, 16), CardA, D(100), TransferAccountId: Cash));
-        s.Entries.Add(new LedgerEntry(Nov15, CardA, D(90), TransferAccountId: Cash));
-        var inputs = s.Inputs();
-        var month = BudgetCalculator.Calculate(inputs, Nov, Nov).Month(Nov);
+        s.Entries.Add(new LedgerEntry(Nov15, Cash, D(-100), TransferAccountId: Savings));
+        s.Entries.Add(new LedgerEntry(new DateOnly(2026, 11, 16), Savings, D(100), TransferAccountId: Cash));
+        s.Entries.Add(new LedgerEntry(Nov15, Savings, D(90), TransferAccountId: Cash));
+        var month = s.Run(Nov, Nov).Month(Nov);
 
-        Assert.Equal(D(-100), month.Category(BudgetCalculator.UncategorisedId).Available);
-        Assert.Equal(D(-190), month.Category(CardAPayment).Available);
+        Assert.Equal(D(90), month.Category(BudgetCalculator.UncategorisedId).Available);
     }
 
     [Fact]

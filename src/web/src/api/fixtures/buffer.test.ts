@@ -36,6 +36,7 @@ describe('funding a period in the fixtures (SPEC 2.3)', () => {
     // allocated.
     const groceries = (await read(h, 'groceries')).c;
     expect(groceries.figures.planCents).toBe(173333);
+    expect(groceries.funding?.planFundCents).toBe(173334);
     expect(groceries.funding).toMatchObject({ periodAddCents: 0, planAddCents: 13334, planParts: [{ month: FIXTURE_MONTH, addCents: 13334 }] });
     const water = (await read(h, 'water')).c;
     expect(water.funding?.planAddCents).toBe(water.funding?.periodAddCents);

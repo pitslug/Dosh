@@ -32,6 +32,10 @@ public static class TransactionRules
     {
         if (f.MayBeUncategorised) return true;
         if (f.OtherGroup is not AccountGroup otherGroup) return HasCategory(f.CategoryId, f.IsIncome, f.IsSplit, isTransferWithoutBudgetEffect: false);
+        // A cash leg to cash or a card whose other leg is missing (owner, 3 December 2026): the budget counts it as
+        // uncategorised spending (SPEC 2.4), whatever it stores, so it asks for a category. Only making it a plain row with
+        // a category answers it.
+        if (IsLoneLegCountedUncategorised(f.Group, otherGroup, f.OtherLegMissing)) return false;
         if (IsTransferWithoutBudgetEffect(f.Group, otherGroup)) return true;
         return HasCategory(f.CategoryId ?? f.OtherLegCategoryId, f.IsIncome || f.OtherLegIsIncome, f.IsSplit, false);
     }
@@ -59,6 +63,13 @@ public static class TransactionRules
     /// </summary>
     public static bool NeedsAttention(bool needsApproval, StoredCategoryFacts f) =>
         f.Group != AccountGroup.Tracking && (needsApproval || NeedsCategory(f));
+
+    /// <summary>
+    /// A transfer leg the budget engine counts as uncategorised cash activity (SPEC 2.4): a leg on a cash account to a cash
+    /// account or a card whose other leg is missing.
+    /// </summary>
+    public static bool IsLoneLegCountedUncategorised(AccountGroup leg, AccountGroup otherLeg, bool otherLegMissing) =>
+        otherLegMissing && leg == AccountGroup.Cash && otherLeg is AccountGroup.Cash or AccountGroup.Credit;
 
     /// <summary>True when neither leg of a transfer between these accounts carries a budget effect.</summary>
     public static bool IsTransferWithoutBudgetEffect(AccountGroup leg, AccountGroup otherLeg) =>
@@ -93,11 +104,12 @@ public static class TransactionRules
 /// <summary>
 /// What <see cref="TransactionRules.StoredRowHasCategory"/> needs to know about a stored top-level row.
 /// <see cref="OtherGroup"/> is the other account's group for a transfer leg, null otherwise; the other-leg fields
-/// are that leg's category and income flag.
+/// are that leg's category and income flag. <see cref="OtherLegMissing"/> is true for a transfer leg with no stored other
+/// leg: no row of another account shares its <c>TransferPairId</c>, or it has none.
 /// </summary>
 public readonly record struct StoredCategoryFacts(
     Guid? CategoryId, bool IsIncome, bool IsSplit, bool MayBeUncategorised, AccountGroup Group, AccountGroup? OtherGroup,
-    Guid? OtherLegCategoryId, bool OtherLegIsIncome);
+    Guid? OtherLegCategoryId, bool OtherLegIsIncome, bool OtherLegMissing);
 
 /// <summary>The register's default order and its running total (brief 5.2, SPEC 4.4).</summary>
 public static class RegisterOrder

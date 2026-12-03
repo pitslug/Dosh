@@ -267,7 +267,9 @@ public sealed class TransactionQueries(AppDbContext db)
             return new StoredCategoryFacts(
                 t.CategoryId, t.IsIncome, _linesByParent[t.Id].Any(), TransactionRules.MayBeUncategorised(t), _accounts[t.AccountId].Group,
                 t.TransferAccountId is Guid otherId && _accounts.TryGetValue(otherId, out var otherAccount) ? otherAccount.Group : null,
-                other?.CategoryId, other?.IsIncome ?? false);
+                other?.CategoryId, other?.IsIncome ?? false,
+                // Its absence by the stored pair (no other row shares its TransferPairId), never by amounts.
+                OtherLegMissing: t.TransferAccountId is not null && other is null);
         }
 
         public bool NeedsAttention(Transaction t) => TransactionRules.NeedsAttention(t.NeedsApproval, Facts(t));
