@@ -1,0 +1,76 @@
+using System.Data;
+using Budgeting.Api.Accounts;
+using Budgeting.Api.Categories;
+using Budgeting.Api.Data;
+using Budgeting.Engine;
+using Microsoft.EntityFrameworkCore;
+
+namespace Budgeting.Api.Budget;
+
+/// <summary>What a line of the moves list is: a recorded change, a gap the list cannot explain, or what it opened on.</summary>
+public enum MoveLineKind { Change, Gap, Opening }
+
+/// <summary>
+/// One line of the moves list, newest first. Every line has the figure before, the figure after and the difference, all the
+/// server's. A <see cref="MoveLineKind.Change"/> also has its id, when, kind, the other category of a move (null id:
+/// Unallocated; an id with a null name: a category since deleted).
+/// </summary>
+public sealed record MoveLineView(MoveLineKind Line, Guid? Id, DateTimeOffset? At, AllocationChangeKind? Kind,
+    long BeforeCents, long AfterCents, long DeltaCents, Guid? OtherCategoryId, string? OtherCategoryName);
+
+/// <summary><c>GET /budget/{month}/categories/{id}/moves</c>: the lines, and the allocation as stored now.</summary>
+public sealed record MovesView(string Month, Guid CategoryId, long AllocatedCents, IReadOnlyList<MoveLineView> Lines);
+
+/// <summary>
+/// Reads the moves list of one category in one month (owner, 3 December 2026). The list proves itself: the importer, ingest
+/// and anything from before the upgrade write no rows, so wherever the recorded figures do not join up the read says so, with
+/// the server's figures, rather than letting the rows imply a history they do not have.
+/// </summary>
+public sealed class AllocationMoves(AppDbContext db)
+{
+    /// <summary>The most rows one read returns, newest first.</summary>
+    public const int MaxRows = 200;
+
+    /// <summary>
+    /// The newest <see cref="MaxRows"/> rows, newest first, with a gap line wherever two rows do not join (a row's before
+    /// figure is not the after figure of the row beneath it), a gap line on top when the newest row does not end at the stored
+    /// allocation, and an opening line at the bottom when the oldest shown row does not start from zero; with no rows, only
+    /// the opening line, when something is allocated. The rows and the stored allocation are read in one snapshot. A category
+    /// not in this budget is the same 404 as one that does not exist.
+    /// </summary>
+    public async Task<MovesView> ReadAsync(YearMonth month, Guid categoryId)
+    {
+        // One snapshot for the rows and the allocation, so a write landing between the two reads cannot show as a gap.
+        await using var transaction = await db.Database.BeginTransactionAsync(IsolationLevel.RepeatableRead);
+        if (!await db.Set<Category>().AnyAsync(c => c.Id == categoryId))
+            throw ApiProblem.NotFound($"There is no category with id {categoryId}.");
+        // Rows of one write share a tick, and their order within it is arbitrary; one write changes a category's allocation
+        // in a month at most once, so that never reorders one category's list.
+        var rows = await db.Set<AllocationChange>().AsNoTracking()
+            .Where(c => c.CategoryId == categoryId && c.Month == month.Key)
+            .OrderByDescending(c => c.AtTicks).ThenByDescending(c => c.Id)
+            .Take(MaxRows)
+            .ToListAsync();
+        var stored = await db.Set<Allocation>().Where(a => a.CategoryId == categoryId && a.Month == month.Key)
+            .Select(a => (long?)a.AmountCents).SingleOrDefaultAsync() ?? 0;
+        var otherIds = rows.Select(r => r.OtherCategoryId).OfType<Guid>().Distinct().ToList();
+        var names = await db.Set<Category>().Where(c => otherIds.Contains(c.Id)).ToDictionaryAsync(c => c.Id, c => c.Name);
+        await transaction.CommitAsync();
+
+        var lines = new List<MoveLineView>();
+        long above = stored; // what the line above this row starts from: the stored figure for the newest row
+        foreach (var row in rows)
+        {
+            if (row.AfterCents != above) lines.Add(Unexplained(MoveLineKind.Gap, row.AfterCents, above));
+            lines.Add(new MoveLineView(MoveLineKind.Change, row.Id, new DateTimeOffset(row.AtTicks, TimeSpan.Zero), row.Kind,
+                row.BeforeCents, row.AfterCents, row.AfterCents - row.BeforeCents, row.OtherCategoryId,
+                row.OtherCategoryId is Guid other ? names.GetValueOrDefault(other) : null));
+            above = row.BeforeCents;
+        }
+        if (above != 0) lines.Add(Unexplained(MoveLineKind.Opening, 0, above));
+        return new MovesView(month.ToString(), categoryId, stored, lines);
+    }
+
+    private static MoveLineView Unexplained(MoveLineKind line, long before, long after) =>
+        new(line, null, null, null, before, after, after - before, null, null);
+}

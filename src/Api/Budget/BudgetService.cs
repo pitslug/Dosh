@@ -11,7 +11,7 @@ using Microsoft.EntityFrameworkCore;
 namespace Budgeting.Api.Budget;
 
 /// <summary>The budget endpoints of SPEC 4.6: read a month, allocate, fund underfunded, runway.</summary>
-public sealed class BudgetService(AppDbContext db, BudgetSnapshotLoader loader, CurrentBudget current, UndoJournal journal)
+public sealed class BudgetService(AppDbContext db, BudgetSnapshotLoader loader, CurrentBudget current, UndoJournal journal, AllocationLog log)
 {
     public async Task<BudgetMonthView> MonthAsync(YearMonth month, Scale scale, BudgetMode mode) =>
         BudgetMonthShaper.Shape(BudgetComputation.Run(await loader.LoadAsync(), month), scale, mode) with { BudgetId = current.Required };
@@ -61,6 +61,7 @@ public sealed class BudgetService(AppDbContext db, BudgetSnapshotLoader loader, 
                 var row = await db.Set<Allocation>().FirstOrDefaultAsync(a => a.Month == month.Key && a.CategoryId == id);
                 Put(row, month, id, checked((row?.AmountCents ?? 0) + change));
             }
+            log.WriteForMove(input.FromCategoryId, input.ToCategoryId);
             await journal.RecordAsync(UndoKind.Allocation);
             await db.SaveChangesAsync();
             return true;
@@ -95,6 +96,7 @@ public sealed class BudgetService(AppDbContext db, BudgetSnapshotLoader loader, 
                 if (amount > MaxMoveCents) throw ApiProblem.BadInput("This would take an allocation beyond the largest amount the app can hold.");
                 Put(row, part.Month, categoryId, amount);
             }
+            log.WriteForSave(AllocationChangeKind.FundedPeriod);
             await journal.RecordAsync(UndoKind.Allocation);
             await db.SaveChangesAsync();
             return added;
@@ -176,6 +178,7 @@ public sealed class BudgetService(AppDbContext db, BudgetSnapshotLoader loader, 
         // figure is the warning.
         var row = await db.Set<Allocation>().FirstOrDefaultAsync(a => a.Month == month.Key && a.CategoryId == categoryId);
         Put(row, month, categoryId, amount);
+        log.WriteForSave(AllocationChangeKind.Set);
         await journal.RecordAsync(UndoKind.Allocation);
         await db.SaveChangesAsync();
     }
@@ -224,6 +227,7 @@ public sealed class BudgetService(AppDbContext db, BudgetSnapshotLoader loader, 
                 var row = rows.GetValueOrDefault(f.CategoryId);
                 Put(row, month, f.CategoryId, (row?.AmountCents ?? 0) + f.AmountCents);
             }
+            log.WriteForSave(AllocationChangeKind.FundedUnderfunded);
             await journal.RecordAsync(UndoKind.Allocation);
             await db.SaveChangesAsync();
         }

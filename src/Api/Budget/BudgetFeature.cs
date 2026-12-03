@@ -21,6 +21,8 @@ public sealed class BudgetFeature : IFeature
         services.AddDefaultClock();
         services.AddScoped<BudgetSnapshotLoader>();
         services.AddScoped<BudgetService>();
+        services.AddScoped<AllocationLog>();
+        services.AddScoped<AllocationMoves>();
     }
 
     public void MapEndpoints(IEndpointRouteBuilder api)
@@ -71,6 +73,9 @@ public sealed class BudgetFeature : IFeature
 
         group.MapGet("/budget/{month}/runway", (string month, string? scale, BudgetService budget) =>
             budget.RunwayAsync(BudgetQuery.Month(month), BudgetQuery.Scale(scale)));
+
+        group.MapGet("/budget/{month}/categories/{id:guid}/moves", (string month, Guid id, AllocationMoves moves) =>
+            moves.ReadAsync(BudgetQuery.Month(month), id));
 
         group.MapGet("/categories/{id:guid}/transactions", (Guid id, int? limit, AppDbContext db) => CategoryTransactionsAsync(db, id, limit));
     }

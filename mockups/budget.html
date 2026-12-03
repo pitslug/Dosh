@@ -249,6 +249,15 @@ function placeMove() {
   if (document.activeElement !== f) { f.focus(); if (state.move.focus === 'amount' && !state.move.typed) f.select(); else f.setSelectionRange(f.value.length, f.value.length); }
 }
 
+/* "Changes this month" (owner, 3 December 2026): what was done to this month's allocation, newest first. Where the list
+   cannot explain a change (an import, or before the list began) a plain line says so with the figure. Invented rows. */
+function changesList(it) {
+  const rows = { groceries: [['Thu 3 Dec', 'Moved to Eating out', -4000], ['Tue 1 Dec', 'Funded', 30000], ['', 'Changed outside this list, from $0.00 to $350.00', 35000]],
+    eating: [['Thu 3 Dec', 'Moved from Groceries', 4000], ['Mon 30 Nov', 'Set to $400.00', 40000]] }[it.id];
+  if (!rows) return '<p class="sub">No changes recorded for this month.</p>';
+  const signed = c => (c > 0 ? '+' : '') + fmt(c);
+  return `<ul class="changes">${rows.map(r => `<li${r[0] ? '' : ' class="gap"'}><span class="when">${r[0]}</span><span>${r[1]}</span><span>${signed(r[2])}</span></li>`).join('')}</ul>`;
+}
 function detail() {
   const it = find(state.sel) || find('groceries') || allItems()[0];
   if (!it) return '';
@@ -271,6 +280,7 @@ function detail() {
       <dt>${LABELS.available} now</dt><dd class="${f.available < 0 ? 'neg' : ''}">${moveFig(it, 'edit move', 'detail')}</dd>${perWeek}
       <dt>Funded for</dt><dd>${Math.min(...leaves(it).map(l => l.cover))} weeks</dd></dl>
     ${txns.length ? `<h3 style="font-size:14px">Latest spending</h3><ul class="mini">${txns.map(t => `<li><span>${t[0]}, ${t[1]}</span><span>${fmt(t[2])}</span></li>`).join('')}</ul>` : ''}
+    <h3 style="font-size:14px">Changes this month</h3>${changesList(it)}
     <div class="btnrow">
       <button class="btn ghost" data-act="edit">Edit schedule</button></div>
   </aside>`;

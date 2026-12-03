@@ -9,7 +9,7 @@ import type {
   Payee, PayeeDetail, DeleteUnusedPayeesResult, UpdatePayeeRequest, ProviderTest, ReconcileRequest, SchedulePreview, SchedulePreviewRequest, SignInSettings, SignInSettingsUpdate, ReconcileResult, Register, RegisterQuery, Runway, Scale, ScheduledItem, ScheduledItemRequest,
   Settings, SetupRequest, Transaction, UpdateAccountRequest, UpdateCategoryRequest, UpdateTransactionRequest,
   UpdateUserRequest, UserSummary, Valuation, ValuationRequest,
-  FundPeriodRequest, FundPeriodResult,
+  FundPeriodRequest, FundPeriodResult, CategoryMoves,
   CategoryNeed, NeedPreview,
   FreshSignIn, ImportApplyRequest, ImportPlanChoice, ImportPreviewRequest, ImportReport, ProblemDetails, AcceptInviteRequest, CreateInviteRequest, Invite, InviteLookup, InviteOidcStartRequest, InviteWithToken, UpdateMeRequest,
 } from './types';
@@ -144,6 +144,8 @@ export interface BudgetApi {
   /** Funds the period on screen (SPEC 4.6): `month` and `body.scale` are the read's; the server works the parts out. One undo step. */
   fundPeriod(month: IsoMonth, body: FundPeriodRequest, mode?: Mode): Promise<FundPeriodResult>;
   getRunway(month: IsoMonth, scale: Scale): Promise<Runway>;
+  /** The changes made to one category's allocation in the month, newest first, with the lines that prove the chain. */
+  categoryMoves(month: IsoMonth, categoryId: Id): Promise<CategoryMoves>;
 
   // 4.7 Settings
   getSettings(): Promise<Settings>;
