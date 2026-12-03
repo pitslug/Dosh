@@ -755,4 +755,16 @@ describe('fixture payees (SPEC 4.12)', () => {
     await api.deletePayee(unused.id);
     expect((await api.listAllPayees()).some((p) => p.id === unused.id)).toBe(false);
   });
+
+  it('marks the payees no row names, and Delete unused deletes exactly those and says how many', async () => {
+    const api = home();
+    const before = await api.listAllPayees();
+    const unused = before.filter((p) => p.unused);
+    expect(unused.map((p) => p.name)).toContain('Driftwood Picture Framers');
+    expect(before.find((p) => p.name === 'Harvest Lane Grocer')?.unused).toBe(false);
+    expect(await api.deleteUnusedPayees()).toEqual({ deletedCount: unused.length });
+    const after = await api.listAllPayees();
+    expect(after.map((p) => p.id)).toEqual(before.filter((p) => !p.unused).map((p) => p.id));
+    expect(await api.deleteUnusedPayees()).toEqual({ deletedCount: 0 });
+  });
 });

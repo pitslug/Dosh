@@ -97,6 +97,7 @@ export function PayeesWindow({ budget }: { budget: Budget }) {
           )}
           {payees.length > 0 && shown.length === 0 && <p className="emptynote">No payee matches that search.</p>}
         </div>
+        {list.data && <DeleteUnused budget={budget} payees={list.data} onDeleted={() => { if (selected?.unused) setSel(null); }} />}
       </div>
       <section className="pydetail" id="py-panel" ref={panelRef} aria-label="Chosen payee">
         {selected
@@ -116,6 +117,86 @@ export function PayeesWindow({ budget }: { budget: Budget }) {
           </>}
       </section>
     </>
+  );
+}
+
+const payeeWords = (n: number) => (n === 1 ? '1 payee' : `${n} payees`);
+
+/**
+ * Delete unused (SPEC 4.12): deletes every payee the server marks `unused` in one request, after one question in the
+ * window. The count is the server's flag counted over the whole list. Escape closes the question first; a held Enter or
+ * the second click of a double-click on Delete sends nothing. A refusal shows the server's words.
+ */
+function DeleteUnused({ budget, payees, onDeleted }: { budget: Budget; payees: PayeeDetail[]; onDeleted: () => void }) {
+  const toast = useToast();
+  const refresh = useInvalidatePayees();
+  const [asking, setAsking] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [problem, setProblem] = useState('');
+  // Set as the request starts, so a second press before React re-renders sends nothing.
+  const inFlight = useRef(false);
+  const opener = useRef<HTMLButtonElement>(null);
+  const yes = useRef<HTMLButtonElement>(null);
+  const count = payees.filter((p) => p.unused).length;
+
+  // Set when the question closes without deleting, so the focus goes back to the button that asked once it is drawn again.
+  const backToOpener = useRef(false);
+  useEffect(() => {
+    if (asking) yes.current?.focus();
+    else if (backToOpener.current) { backToOpener.current = false; opener.current?.focus(); }
+  }, [asking]);
+
+  function close() {
+    backToOpener.current = true;
+    setAsking(false);
+  }
+  function questionKeys(e: KeyboardEvent<HTMLDivElement>) {
+    if (e.key === 'Escape') { e.preventDefault(); if (!busy) close(); }
+    else if (e.key === 'Enter' && e.repeat) e.preventDefault();
+  }
+  async function send(e: MouseEvent) {
+    if (e.detail > 1 || inFlight.current) return;
+    inFlight.current = true;
+    setBusy(true);
+    setProblem('');
+    try {
+      const r = await api.forBudget(budget.id).deleteUnusedPayees();
+      setAsking(false);
+      onDeleted();
+      toast(`Deleted ${payeeWords(r.deletedCount)}`);
+      // The question and its buttons are gone, and the button that asked is now disabled.
+      document.getElementById('py-filter')?.focus();
+      void refresh(budget.id);
+    } catch (err) {
+      setProblem(errorText(err));
+      void refresh(budget.id);
+    } finally {
+      inFlight.current = false;
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="pyfoot">
+      {problem && <p className="err" role="alert">{problem}</p>}
+      {asking ? (
+        <div className="warnbox" role="group" aria-label="Confirm deleting unused payees" onKeyDown={questionKeys}>
+          <p><b>Delete {payeeWords(count)} that no transaction uses?</b> They and their names are removed. This cannot be undone.</p>
+          <div className="btnrow">
+            <button type="button" ref={yes} className="btn blue sm" disabled={busy} onClick={(e) => void send(e)}>Delete</button>
+            <button type="button" className="btn ghost sm" disabled={busy} onClick={close}>Cancel</button>
+          </div>
+        </div>
+      ) : (
+        <>
+          <div className="btnrow">
+            <button type="button" ref={opener} className="btn ghost sm" disabled={count === 0} aria-describedby={count === 0 ? 'py-unused-none' : undefined}
+              onClick={() => { setProblem(''); setAsking(true); }}>Delete unused ({count})</button>
+          </div>
+          {count === 0 && <small id="py-unused-none">Every payee is used by a transaction.</small>}
+        </>
+      )}
+    </div>
   );
 }
 

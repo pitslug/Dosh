@@ -6,7 +6,7 @@ import type {
   Account, AllAccountsList, AllAccountsQuery, AuthConfig, Budget, BudgetMonth, BulkRequest, BulkResult, CategoryGroup, CategoryGroupRequest, CategoryGroupSummary,
   CategorySummary, CategoryTransaction, CreateAccountRequest, CreateCategoryRequest, CreateTransactionRequest,
   CreateUserRequest, DeleteResult, FundUnderfundedResult, MoveRequest, UndoResult, Id, IngestRequest, IngestResult, IsoMonth, LoginRequest, Me, Mode, NeedRequest,
-  Payee, PayeeDetail, UpdatePayeeRequest, ProviderTest, ReconcileRequest, SchedulePreview, SchedulePreviewRequest, SignInSettings, SignInSettingsUpdate, ReconcileResult, Register, RegisterQuery, Runway, Scale, ScheduledItem, ScheduledItemRequest,
+  Payee, PayeeDetail, DeleteUnusedPayeesResult, UpdatePayeeRequest, ProviderTest, ReconcileRequest, SchedulePreview, SchedulePreviewRequest, SignInSettings, SignInSettingsUpdate, ReconcileResult, Register, RegisterQuery, Runway, Scale, ScheduledItem, ScheduledItemRequest,
   Settings, SetupRequest, Transaction, UpdateAccountRequest, UpdateCategoryRequest, UpdateTransactionRequest,
   UpdateUserRequest, UserSummary, Valuation, ValuationRequest,
   FundPeriodRequest, FundPeriodResult,
@@ -127,6 +127,8 @@ export interface BudgetApi {
   mergePayee(id: Id, intoId: Id): Promise<PayeeDetail>;
   /** Refused (409) while any transaction uses it. */
   deletePayee(id: Id): Promise<void>;
+  /** Deletes every payee the server marks `unused`, with its names, in one save; a clash (409) deletes nothing. */
+  deleteUnusedPayees(): Promise<DeleteUnusedPayeesResult>;
   /** Refused (409) for the payee's own name. */
   removePayeeName(id: Id, nameId: Id): Promise<PayeeDetail>;
 

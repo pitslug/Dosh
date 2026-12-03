@@ -660,9 +660,12 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
         .map(([categoryId, u]) => ({ categoryId, count: u.count }));
     };
     const payeeView = (p: FixturePayee): Payee => ({ id: p.id, name: p.name, lastCategoryId: p.lastCategoryId, usedCategories: usedCategories(p) });
+    /** As the server's one rule for delete: no row names the payee (the fixtures keep a split's payee on its parent). */
+    const payeeUnused = (p: FixturePayee) => !txns.some((t) => t.payeeId === p.id);
     const payeeDetail = (p: FixturePayee): PayeeDetail => ({
       id: p.id, name: p.name, lastCategoryId: p.lastCategoryId,
       transactionCount: txns.filter((t) => t.payeeId === p.id).length,
+      unused: payeeUnused(p),
       otherNames: p.names.filter((n) => normName(n.name) !== normName(p.name)).sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' })).map((n) => ({ ...n })),
     });
     const findPayee = (id: string) => {
@@ -1888,8 +1891,13 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
       }),
       deletePayee: (id) => requireSignIn(() => {
         const p = findPayee(id);
-        if (txns.some((t) => t.payeeId === id)) throw new ApiError(409, `${p.name} is used by transactions, so it cannot be deleted. Merge it into another payee instead.`);
+        if (!payeeUnused(p)) throw new ApiError(409, `${p.name} is used by transactions, so it cannot be deleted. Merge it into another payee instead.`);
         payees = payees.filter((x) => x !== p);
+      }),
+      deleteUnusedPayees: () => requireSignIn(() => {
+        const before = payees.length;
+        payees = payees.filter((p) => !payeeUnused(p));
+        return { deletedCount: before - payees.length };
       }),
       removePayeeName: (id, nameId) => requireSignIn(() => {
         const p = findPayee(id);
