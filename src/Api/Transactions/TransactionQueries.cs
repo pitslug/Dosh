@@ -120,10 +120,12 @@ public sealed class TransactionQueries(AppDbContext db)
 
     /// <summary>
     /// What a matched row adds to the totals: its amount, or with a category id or <c>income</c> filter only its split
-    /// lines in that category, or income.
+    /// lines in that category, or income; and with either filter a transfer adds what its budget effect adds, whichever
+    /// leg stands for it (<see cref="RegisterRows.TransferEffectCents"/>).
     /// </summary>
     private static IEnumerable<long> CountedAmounts(Transaction t, ReadQuery q, RegisterRows rowsOf)
     {
+        if (t.TransferAccountId is not null && (q.CategoryId is not null || q.IncomeOnly)) return [rowsOf.TransferEffectCents(t)];
         var lines = rowsOf.LinesOf(t);
         if (lines.Count == 0) return [t.AmountCents];
         if (q.CategoryId is Guid categoryId) return lines.Where(l => l.CategoryId == categoryId).Select(l => l.AmountCents);
@@ -332,6 +334,13 @@ public sealed class TransactionQueries(AppDbContext db)
         private bool ShowsTransferEffect(Transaction t) =>
             _accounts[t.AccountId].Group == AccountGroup.Cash
             || (t.TransferAccountId is Guid otherId && _accounts.TryGetValue(otherId, out var other) && other.Group == AccountGroup.Cash && other.IsClosed);
+
+        /// <summary>
+        /// What a transfer's budget effect adds to a category or income total: the cash leg's amount, whichever leg stands
+        /// for it (<see cref="ShowsTransferEffect"/>). Found through its other leg (the cash account closed), that leg's
+        /// amount turned round, so a 300.00 loan repayment under its category reads 300.00 out from either leg.
+        /// </summary>
+        public long TransferEffectCents(Transaction t) => _accounts[t.AccountId].Group == AccountGroup.Cash ? t.AmountCents : -t.AmountCents;
 
         /// <summary>
         /// What the search reads: the payee, the other account of a transfer, the row's own account, the memo, and the

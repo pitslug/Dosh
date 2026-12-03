@@ -415,9 +415,9 @@ public class AllAccountsTests(TestHost host) : IClassFixture<TestHost>
         var list = await List(api, $"?category={food}");
         Assert.Equal([loanLeg], Ids(list));
         Assert.Equal(1, list.GetProperty("totalCount").GetInt32());
-        // Today's behaviour, pinned (TODO.md, "A transfer found through its open leg counts with that leg's sign"): the
-        // totals add the loan leg's own amount, so the 300.00 repayment reads as 300.00 in under its category.
-        Assert.Equal((0L, 30000L), (list.Cents("outCents"), list.Cents("inCents")));
+        // Whichever leg stands for the transfer, its budget effect adds the cash leg's amount: the 300.00 repayment reads
+        // 300.00 out under its category, as it did before the close.
+        Assert.Equal((30000L, 0L), (list.Cents("outCents"), list.Cents("inCents")));
     }
 
     [Fact]
