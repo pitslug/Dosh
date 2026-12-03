@@ -38,8 +38,9 @@ public partial class NeedsSourceTests
     }
 
     [Fact]
-    public void Under_Budget_only_the_snapshot_the_computation_and_the_feature_refer_to_transactions()
+    public void Under_Budget_only_the_snapshot_and_the_feature_refer_to_transactions()
     {
-        Assert.Equal(["BudgetComputation.cs", "BudgetFeature.cs", "BudgetSnapshot.cs"], FilesReferringToTransactions("Budget"));
+        // The computation takes the data months from the engine (owner, 3 December 2026), never from the rows.
+        Assert.Equal(["BudgetFeature.cs", "BudgetSnapshot.cs"], FilesReferringToTransactions("Budget"));
     }
 }

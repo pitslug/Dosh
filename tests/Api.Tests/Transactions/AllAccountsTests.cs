@@ -173,6 +173,49 @@ public class AllAccountsTests(TestHost host) : IClassFixture<TestHost>
     }
 
     [Fact]
+    public async Task An_uncategorised_transfer_between_cash_and_a_loan_counts_once_in_the_figures_to_categorise()
+    {
+        // Owner, 3 December 2026: the transfer is counted on its cash leg, where the category sits; both legs keep their flags.
+        var api = await NewBudget();
+        var cash = await api.CreateAccount("Once Cash", openingCents: 100000);
+        var loan = await api.CreateAccount("Once Loan", group: "loan", openingCents: -500000, loan: Loan);
+        await ImportKit.AddAsync(host.Services,
+            ImportKit.Transfer(cash, "once-1", loan, "once-1-loan", -30000, state: Budgeting.Api.Transactions.TransactionState.Uncleared, otherNeedsApproval: false),
+            budgetId: api.BudgetId);
+        JsonElement Leg(JsonElement rows) => rows.EnumerateArray().Single(t => t.GetProperty("transferAccountId").ValueKind != JsonValueKind.Null);
+        var cashLeg = Leg(await api.Transactions(cash));
+        var loanLeg = Leg(await api.Transactions(loan));
+        Assert.True(cashLeg.GetProperty("needsCategory").GetBoolean());
+        Assert.True(loanLeg.GetProperty("needsCategory").GetBoolean());
+
+        Assert.Equal(1, (await api.Account(cash)).GetProperty("attentionCount").GetInt32());
+        Assert.Equal(0, (await api.Account(loan)).GetProperty("attentionCount").GetInt32());
+        var list = await List(api);
+        Assert.Equal(1, list.GetProperty("toCategoriseCount").GetInt32());
+        Assert.Equal(0, list.GetProperty("toApproveCount").GetInt32());
+        // The lists the banner opens hold what it counts.
+        Assert.Equal([cashLeg.Id()], Ids(await List(api, "?category=none")));
+        Assert.Equal([cashLeg.Id()], Ids(await List(api, "?attention=true")));
+    }
+
+    [Fact]
+    public async Task An_uncategorised_transfer_whose_cash_account_is_closed_counts_on_its_open_loan_leg()
+    {
+        var api = await NewBudget();
+        var jar = await api.CreateAccount("Once Jar", openingCents: 30000);
+        var loan = await api.CreateAccount("Once Loan Two", group: "loan", openingCents: -500000, loan: Loan);
+        await ImportKit.AddAsync(host.Services,
+            ImportKit.Transfer(jar, "once-2", loan, "once-2-loan", -30000, state: Budgeting.Api.Transactions.TransactionState.Uncleared, otherNeedsApproval: false),
+            budgetId: api.BudgetId);
+        await api.Ok(api.Post($"/api/accounts/{jar}/close", null));
+        var loanLeg = (await api.Transactions(loan)).EnumerateArray().Single(t => t.GetProperty("transferAccountId").ValueKind != JsonValueKind.Null).Id();
+
+        var list = await List(api);
+        Assert.Equal(1, list.GetProperty("toCategoriseCount").GetInt32());
+        Assert.Equal([loanLeg], Ids(await List(api, "?category=none")));
+    }
+
+    [Fact]
     public async Task Payee_account_dates_and_search_narrow_together()
     {
         var api = await NewBudget();

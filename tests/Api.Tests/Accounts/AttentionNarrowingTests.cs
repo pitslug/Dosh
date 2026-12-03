@@ -104,6 +104,12 @@ public class AttentionNarrowingTests
 
         Assert.Equal(Sorted(unnarrowed), Sorted(narrowed));
         Assert.True(Sorted(unnarrowed).Sum(kv => kv.Value) > 10, "the fixture should hold plenty of rows that count");
+        // A transfer between cash and a loan counts once, on its cash leg (owner, 3 December 2026): a loan counts only rows
+        // waiting for approval.
+        var loansWaiting = 0;
+        await host.WithDbAsync(async db => loansWaiting = await db.Set<Transaction>()
+            .CountAsync(t => t.SplitParentId == null && (t.AccountId == loan || t.AccountId == loan2) && t.NeedsApproval));
+        Assert.Equal(loansWaiting, unnarrowed.GetValueOrDefault(loan) + unnarrowed.GetValueOrDefault(loan2));
         Assert.True(narrowedRows < allRows, $"read {narrowedRows} of {allRows} rows");
     }
 
@@ -136,7 +142,7 @@ public class AttentionNarrowingTests
     }
 
     [Fact]
-    public async Task On_a_loan_only_rows_waiting_for_approval_or_transfer_legs_with_cash_are_read_never_an_approved_plain_row()
+    public async Task On_a_loan_only_rows_waiting_for_approval_are_read_never_an_approved_plain_row_or_a_transfer_leg_with_cash()
     {
         using var host = new TestHost();
         var api = new TestApi(host.CreateClient());
@@ -150,8 +156,9 @@ public class AttentionNarrowingTests
         var (narrowed, unnarrowed, narrowedRows, _) = await CompareAsync(host, [loan]);
 
         Assert.Equal(Sorted(unnarrowed), Sorted(narrowed));
-        Assert.Equal(2, narrowed.GetValueOrDefault(loan));
-        Assert.Equal(2, narrowedRows);
+        // The uncategorised repayment counts on its cash leg only (owner, 3 December 2026).
+        Assert.Equal(1, narrowed.GetValueOrDefault(loan));
+        Assert.Equal(1, narrowedRows);
     }
 
     [Fact]

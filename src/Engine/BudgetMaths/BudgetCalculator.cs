@@ -78,6 +78,20 @@ public static class BudgetCalculator
         return new BudgetResult(result);
     }
 
+    /// <summary>
+    /// The first and last months with data: an allocation, or an entry with a budget effect (owner, 3 December 2026). A
+    /// row with no effect (loan interest, a tracking row, a transfer between cash accounts, a card's starting debt) never
+    /// makes a month a data month, so it never moves an earlier month's Unallocated. Both null when there is none.
+    /// </summary>
+    /// <exception cref="ArgumentException">The inputs are invalid, as for <see cref="Calculate"/>.</exception>
+    public static (YearMonth? First, YearMonth? Last) DataMonths(BudgetInputs inputs)
+    {
+        var model = BudgetModel.Create(inputs);
+        var months = SumAllocations(inputs.Allocations, model).Keys.Select(k => k.Month)
+            .Concat(ClassifyEntries(inputs.Entries, model).Keys).ToList();
+        return months.Count == 0 ? (null, null) : (months.Min(), months.Max());
+    }
+
     // ---- Inputs into per-month sums -------------------------------------------------------------------------
 
     private static Dictionary<(YearMonth Month, Guid CategoryId), Money> SumAllocations(
@@ -93,16 +107,21 @@ public static class BudgetCalculator
         return sums;
     }
 
-    /// <summary>Applies the effect table to every entry and sums the effects by month.</summary>
+    /// <summary>
+    /// Applies the effect table to every entry and sums the effects by month. Only a month with an entry that has an effect
+    /// gets a key, so the keys are the entries' data months.
+    /// </summary>
     private static Dictionary<YearMonth, MonthActivity> ClassifyEntries(IReadOnlyList<LedgerEntry> entries, BudgetModel model)
     {
         var byMonth = new Dictionary<YearMonth, MonthActivity>();
         var pairing = new TransferPairing(entries);
         foreach (var entry in entries)
         {
+            var effect = EntryEffects.Classify(entry, model, pairing.TakeLone(entry));
+            if (effect.Kind == EffectKind.None) continue;
             var month = YearMonth.From(entry.Date);
             if (!byMonth.TryGetValue(month, out var sums)) byMonth[month] = sums = new MonthActivity();
-            sums.Add(EntryEffects.Classify(entry, model, pairing.TakeLone(entry)));
+            sums.Add(effect);
         }
         return byMonth;
     }

@@ -34,6 +34,7 @@ internal sealed class Scenario
     public static readonly DateOnly Dec10 = new(2026, 12, 10);
     public static readonly DateOnly Dec20 = new(2026, 12, 20);
     public static readonly DateOnly Jan10 = new(2027, 1, 10);
+    public static readonly DateOnly Feb1 = new(2027, 2, 1);
 
     public List<Account> Accounts { get; } = new()
     {

@@ -78,7 +78,7 @@ public class RegisterAttentionTests(TestHost host) : IClassFixture<TestHost>
     }
 
     [Fact]
-    public async Task An_accounts_attention_count_is_the_number_of_rows_its_register_flags()
+    public async Task An_accounts_attention_count_is_the_number_of_rows_its_register_flags_but_a_loan_leg_with_cash_counts_on_its_cash_leg()
     {
         var cash = await _api.CreateAccount("Tally Cash", openingCents: 100000);
         var loan = await _api.CreateAccount("Tally Loan", group: "loan", openingCents: -1000000, loan: Loan);
@@ -107,8 +107,10 @@ public class RegisterAttentionTests(TestHost host) : IClassFixture<TestHost>
         foreach (var id in new[] { cash, loan, card })
         {
             var flagged = (await _api.Transactions(id)).EnumerateArray().Count(t => t.GetProperty("needsAttention").GetBoolean());
-            Assert.Equal(flagged, (await _api.Account(id)).GetProperty("attentionCount").GetInt32());
+            // The uncategorised repayment is flagged on both legs but counted once, on its cash leg (owner, 3 December 2026).
+            Assert.Equal(id == loan ? flagged - 1 : flagged, (await _api.Account(id)).GetProperty("attentionCount").GetInt32());
         }
+        Assert.Equal(0, (await _api.Account(loan)).GetProperty("attentionCount").GetInt32());
         Assert.Equal(5, (await _api.Account(cash)).GetProperty("attentionCount").GetInt32());
         Assert.Equal(1, (await _api.Account(card)).GetProperty("attentionCount").GetInt32());
     }

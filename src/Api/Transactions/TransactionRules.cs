@@ -60,6 +60,23 @@ public static class TransactionRules
     public static bool NeedsAttention(bool needsApproval, StoredCategoryFacts f) =>
         f.Group != AccountGroup.Tracking && (needsApproval || NeedsCategory(f));
 
+    /// <summary>
+    /// Whether a stored top-level row counts in the figures of what is left to categorise: an account's
+    /// <c>attentionCount</c>, the All accounts banner's <c>toCategoriseCount</c> and the lists it opens (SPEC 4.2, 4.4). A
+    /// row that <see cref="NeedsCategory"/>, except the loan leg of a transfer with cash while its cash leg is counted
+    /// (<paramref name="cashLegCounted"/>): the category sits on the cash leg, so the transfer counts once there (owner,
+    /// 3 December 2026). The row's own flag (<c>needsCategory</c>) is unchanged.
+    /// </summary>
+    public static bool CountsToCategorise(StoredCategoryFacts f, bool cashLegCounted) =>
+        NeedsCategory(f) && !(cashLegCounted && f.Group == AccountGroup.Loan && f.OtherGroup == AccountGroup.Cash);
+
+    /// <summary>
+    /// Whether a stored top-level row counts towards what waits for the person: waiting for approval, or counted to
+    /// categorise (<see cref="CountsToCategorise"/>). Never on a tracking account.
+    /// </summary>
+    public static bool CountsForAttention(bool needsApproval, StoredCategoryFacts f, bool cashLegCounted) =>
+        f.Group != AccountGroup.Tracking && (needsApproval || CountsToCategorise(f, cashLegCounted));
+
     /// <summary>True when neither leg of a transfer between these accounts carries a budget effect.</summary>
     public static bool IsTransferWithoutBudgetEffect(AccountGroup leg, AccountGroup otherLeg) =>
         !LegCarriesBudgetEffect(leg, otherLeg) && !LegCarriesBudgetEffect(otherLeg, leg);

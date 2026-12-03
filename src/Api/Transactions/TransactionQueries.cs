@@ -57,8 +57,8 @@ public sealed class TransactionQueries(AppDbContext db)
     /// The All accounts list (docs/SPEC.md 4.4): the top-level rows of every open account, newest first, narrowed by the
     /// filters, one page of them, with totals over everything the filters match and the counts of what waits for the
     /// person across every open account. Every row of the budget is read once: the attention and category filters and the
-    /// banner's counts apply the register's own rule (<see cref="TransactionRules.NeedsAttention"/>) to every row, with no
-    /// narrowing in SQL in front of it.
+    /// banner's counts apply the counting rule (<see cref="TransactionRules.CountsForAttention"/>, over the register's own
+    /// <see cref="TransactionRules.NeedsAttention"/>) to every row, with no narrowing in SQL in front of it.
     /// </summary>
     public async Task<AllAccountsList> AllAccountsAsync(AllAccountsQuery raw)
     {
@@ -74,7 +74,7 @@ public sealed class TransactionQueries(AppDbContext db)
         return new AllAccountsList(
             page, matched.Count, outCents, inCents,
             open.Count(t => t.NeedsApproval && rowsOf.NeedsAttention(t)),
-            open.Count(rowsOf.NeedsCategory),
+            open.Count(rowsOf.CountsToCategorise),
             next);
     }
 
@@ -110,10 +110,10 @@ public sealed class TransactionQueries(AppDbContext db)
         if (q.PayeeId is Guid payeeId && t.PayeeId != payeeId) return false;
         if (q.From is DateOnly from && t.Date < from) return false;
         if (q.To is DateOnly to && t.Date > to) return false;
-        if (q.NoCategory && !rowsOf.NeedsCategory(t)) return false;
+        if (q.NoCategory && !rowsOf.CountsToCategorise(t)) return false;
         if (q.IncomeOnly && !rowsOf.IsIncomeRow(t)) return false;
         if (q.CategoryId is Guid categoryId && !rowsOf.IsInCategory(t, categoryId)) return false;
-        if (q.AttentionOnly && !rowsOf.NeedsAttention(t)) return false;
+        if (q.AttentionOnly && !rowsOf.CountsForAttention(t)) return false;
         if (q.Search is string search && !rowsOf.SearchText(t).Any(s => s.Contains(search, StringComparison.OrdinalIgnoreCase))) return false;
         return true;
     }
@@ -273,6 +273,17 @@ public sealed class TransactionQueries(AppDbContext db)
         public bool NeedsAttention(Transaction t) => TransactionRules.NeedsAttention(t.NeedsApproval, Facts(t));
 
         public bool NeedsCategory(Transaction t) => TransactionRules.NeedsCategory(Facts(t));
+
+        /// <summary>
+        /// Whether All accounts counts the row to categorise (<see cref="TransactionRules.CountsToCategorise"/>): a transfer
+        /// between cash and a loan counts on its cash leg, or on its loan leg when the cash account is closed and its row
+        /// is left out, as a transfer's budget effect is matched.
+        /// </summary>
+        public bool CountsToCategorise(Transaction t) => TransactionRules.CountsToCategorise(Facts(t), CashLegShown(t));
+
+        public bool CountsForAttention(Transaction t) => TransactionRules.CountsForAttention(t.NeedsApproval, Facts(t), CashLegShown(t));
+
+        private bool CashLegShown(Transaction t) => t.TransferAccountId is not Guid otherId || IsOpen(otherId);
 
         private string? PayeeName(Guid? id) => id is Guid key ? _payeeNames.GetValueOrDefault(key) : null;
 
