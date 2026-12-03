@@ -6,16 +6,16 @@ import { ApiError, BUDGET_NOT_FOUND, type Api, type BudgetApi } from '../api';
 import type {
   Account, AuthConfig, Budget, FreshSignIn, SignInSettings, SignInSettingsUpdate, BudgetBill, BudgetCategory, BudgetGroup, BudgetMonth, CategoryGroup, CategoryItem, CategorySummary, Figures, Funding, Mode,
   BudgetBuffer, BufferNotInEffect, ComingUpEntry, Need, Payee, PayeeDetail, PayeeOtherName, UsedCategory, Priority, ProblemDetails, Runway, Scale, Schedule, ScheduledItem, Transaction, UndoResult, UpdateTransactionRequest, UserSummary, Valuation, Invite, Me, Weekday,
-  AllAccountsList, AllAccountsQuery, BulkFilter, BulkResult, AllocationChangeKind, MoveLine,
+  AllAccountsList, AllAccountsQuery, BulkFilter, BulkResult, AllocationChangeKind, MoveLine, LoanFrequency, LoanTerms, TransactionState,
 } from '../types';
 import { fixtureYnabImport } from './ynabImport';
-import { needEndpoints } from './needs';
+import { datesFrom, isOccurrence, needEndpoints } from './needs';
 import { orderRegister } from '../../register/logic';
 import { addDays, countWeekday, parseIso, shortDate, startOfWeek, toIso } from '../../dates';
 import { formatMoney } from '../../money';
 import {
   emptySeed, FIXTURE_FUNDED_WEEKS, FIXTURE_MONTH, FIXTURE_TODAY, FIXTURE_WEEKS_IN_MONTH, householdSeed, trialSeed,
-  type BudgetSeed, type SeedCategory, type SeedGroup, type SeedLeaf, type SeedTransaction,
+  type BudgetSeed, type SeedAccount, type SeedCategory, type SeedGroup, type SeedLeaf, type SeedTransaction,
 } from './seed';
 
 /** Integer division rounded half away from zero. */
@@ -351,7 +351,7 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
     let scheduled: ScheduledItem[] = seed.scheduled.map((s) => ({ ...s, budgetId }));
     let txns: SeedTransaction[] = seed.txns;
     const accounts = seed.accounts;
-    const hidden = new Set<string>();
+    const hidden = new Set<string>(seed.hiddenIds ?? []);
     // Priority of each category; anything not listed is important (the default).
     const priorities = new Map<string, Priority>(seed.priorities);
     const priorityOf = (id: string): Priority => priorities.get(id) ?? 'important';
@@ -432,7 +432,9 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
         isClosed: a.isClosed, hasTransactions: rows.length > 0,
         // Like the server: rows waiting for approval or a category, none on a tracking account.
         attentionCount: rows.filter(needsAttention).length,
-        paymentCategoryId: a.paymentCategoryId, lastReconciledAt: a.lastReconciledAt, loan: a.loan,
+        paymentCategoryId: a.paymentCategoryId, lastReconciledAt: a.lastReconciledAt,
+        // Like AccountService: while the loan's repayment need is active, its next due date is the loan's; otherwise the stored one.
+        loan: a.loan && { ...a.loan, nextDue: activeRepaymentDue(a.paymentCategoryId) ?? a.loan.nextDue },
       };
     };
     const txView = (stored: SeedTransaction): Omit<Transaction, 'runningBalanceCents'> => {
@@ -599,6 +601,21 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
       }
     };
     const needsAttention = (t: SeedTransaction): boolean => groupOf(t.accountId) !== 'tracking' && (t.needsApproval || needsCategory(t));
+    const STATE_RANK = { uncleared: 0, cleared: 1, reconciled: 2 } as const;
+    /**
+     * TransactionShape's category rule for a hand edit: a row with no category is refused when the state the edit asks
+     * for, or a kept other leg's if more settled (a transfer is as settled as its more settled leg), is not uncleared,
+     * unless it is a starting balance or a balancing row. The words come from the stored state, as the server's do.
+     */
+    const refuseUncategorised = (t: SeedTransaction, state: TransactionState, keptLeg: SeedTransaction | undefined, hasCategory: boolean) => {
+      if (hasCategory || t.isStartingBalance || t.isBalancing) return;
+      const settled = keptLeg && STATE_RANK[keptLeg.state] > STATE_RANK[state] ? keptLeg.state : state;
+      if (settled === 'uncleared') return;
+      throw new ApiError(409, t.state === 'cleared' ? 'This transaction is cleared, so it needs a category. Un-clear it before removing its category.'
+        : t.state === 'reconciled' ? 'This transaction is reconciled, so it needs a category.'
+        : keptLeg && keptLeg.state !== 'uncleared' ? `The other side of this transfer is ${keptLeg.state}, so it needs a category.`
+        : 'Choose a category before clearing this transaction.');
+    };
     /**
      * Like the server's TransactionQueries (SPEC 4.4): a transfer's budget effect on both legs. A card payment shows the
      * card's payment category, fixed; a transfer between cash and a loan or tracking account the category or income on
@@ -1510,6 +1527,84 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
       },
     });
 
+    // ---------- a loan's repayment need (LoanRepaymentBill) ----------
+    const repaymentOf = (categoryId: string | null) =>
+      categoryId ? scheduled.find((s) => s.kind === 'bill' && s.categoryId === categoryId) : undefined;
+    const activeRepaymentDue = (categoryId: string | null) => {
+      const bill = repaymentOf(categoryId);
+      return bill?.isActive ? bill.nextDue : null;
+    };
+    /** The schedule the terms give: monthly on the next-due date's day, or every one or two weeks from it. */
+    const loanSchedule = (t: LoanTerms): Schedule => t.frequency === 'monthly'
+      ? { pattern: 'monthlyOnDay', anchor: null, everyN: 1, dayOfMonth: Number(t.nextDue.slice(8, 10)), secondDayOfMonth: null, nth: null, weekday: null, offsetDays: 0, weekendRule: 'none' }
+      : { pattern: 'everyNWeeks', anchor: t.nextDue, everyN: t.frequency === 'weekly' ? 1 : 2, dayOfMonth: null, secondDayOfMonth: null, nth: null, weekday: null, offsetDays: 0, weekendRule: 'none' };
+    /** True while the need still has the plain schedule of the frequency, counted so its start date is one of its dates. */
+    const isPlainScheduleOf = (bill: ScheduledItem, frequency: LoanFrequency) => {
+      const s = bill.schedule;
+      if ((s.offsetDays ?? 0) !== 0 || (s.weekendRule ?? 'none') !== 'none' || !isOccurrence(bill, bill.startDate)) return false;
+      return frequency === 'monthly'
+        ? s.pattern === 'monthlyOnDay' && (s.everyN ?? 1) === 1
+        : s.pattern === 'everyNWeeks' && s.everyN === (frequency === 'weekly' ? 1 : 2);
+    };
+    /** Moves a start date that has passed to the need's first date on or after today; its pattern stays. */
+    const startNoEarlierThanToday = (bill: ScheduledItem) => {
+      if (bill.startDate >= FIXTURE_TODAY) return;
+      bill.startDate = datesFrom(bill, FIXTURE_TODAY, 1)[0] ?? bill.startDate;
+    };
+    /** The terms' schedule from their next-due date; rolled forward, it starts at its first date from today and the stored date follows. */
+    const applyLoanSchedule = (bill: ScheduledItem, terms: LoanTerms, rollForward: boolean) => {
+      bill.startDate = terms.nextDue;
+      bill.schedule = loanSchedule(terms);
+      if (!rollForward) return;
+      startNoEarlierThanToday(bill);
+      terms.nextDue = bill.startDate;
+    };
+    /** The need's next due date and the viewed month's Needed: each repayment in the month asks for its amount; off asks nothing. */
+    const settleRepayment = (bill: ScheduledItem) => {
+      bill.nextDue = bill.isActive ? firstDue(bill.startDate, bill.schedule) : null;
+      const leaf = bill.categoryId ? leafById(bill.categoryId) : undefined;
+      if (leaf) leaf.monthNeed = bill.isActive ? bill.amountCents * occurrences(bill).filter((d) => toIso(d).startsWith(FIXTURE_MONTH)).length : 0;
+    };
+    /**
+     * As LoanRepaymentBill.SyncAsync: no need creates one from the terms; a weekly, fortnightly or monthly need the
+     * owner gave wins and nothing is done; an existing need's schedule follows only while it is still the plain schedule
+     * of the old frequency and the terms really changed, and its amount only while it still equals the old repayment
+     * (not when the frequency changed under a schedule that stayed put). With no active need, an unchanged stored
+     * next-due date is stale, so a schedule built from it starts from today.
+     */
+    const syncRepayment = (a: SeedAccount, before: LoanTerms | null, now: LoanTerms) => {
+      if (!a.paymentCategoryId) return;
+      const leaf = leafById(a.paymentCategoryId);
+      if (leaf?.need && leaf.need.kind !== 'bill') return;
+      const bill = repaymentOf(a.paymentCategoryId);
+      const stale = !!before && before.nextDue === now.nextDue && !bill?.isActive;
+      if (!bill) {
+        const created: ScheduledItem = {
+          // Stored under the account's name only because the field needs a value: a need by a date is named after its category.
+          id: newId('si'), budgetId, kind: 'bill', name: a.name, amountCents: now.repaymentCents, categoryId: a.paymentCategoryId,
+          startDate: now.nextDue, schedule: loanSchedule(now), isActive: !a.isClosed, mode: 'topUp', nextDue: null,
+        };
+        applyLoanSchedule(created, now, stale);
+        scheduled.push(created);
+        settleRepayment(created);
+        return;
+      }
+      if (!before) return;
+      const sameSchedule = now.frequency === before.frequency && (now.nextDue === before.nextDue || isOccurrence(bill, now.nextDue));
+      const scheduleFollows = !sameSchedule && isPlainScheduleOf(bill, before.frequency);
+      if (bill.amountCents === before.repaymentCents && (scheduleFollows || now.frequency === before.frequency)) bill.amountCents = now.repaymentCents;
+      if (scheduleFollows) applyLoanSchedule(bill, now, stale);
+      settleRepayment(bill);
+    };
+    /** As LoanRepaymentBill.SetActiveAsync: off on close; on at reopen, never asking for the time it was closed. */
+    const setRepaymentActive = (a: SeedAccount, active: boolean) => {
+      const bill = a.group === 'loan' ? repaymentOf(a.paymentCategoryId) : undefined;
+      if (!bill) return;
+      bill.isActive = active;
+      if (active) startNoEarlierThanToday(bill);
+      settleRepayment(bill);
+    };
+
     return {
       budgetId,
       // ---------- 4.2 ----------
@@ -1527,27 +1622,14 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
         }
         accounts.push({
           id, name: body.name, group: body.group, trackingKind: body.trackingKind ?? null, isClosed: false, paymentCategoryId,
-          lastReconciledAt: null, loan: body.loan ?? null,
+          lastReconciledAt: null, loan: body.loan ? { ...body.loan } : null,
         });
         if (body.group === 'loan' && paymentCategoryId) {
           // As CategoryRules: a loan's payment category starts Critical.
           priorities.set(paymentCategoryId, 'critical');
-          const terms = body.loan;
-          if (terms) {
-            // As LoanRepaymentBill.SyncAsync for a new loan: a top up need by a date from the terms, starting on the
-            // next-due date, monthly on its day or every one or two weeks from it; stored under the account's name.
-            const schedule: Schedule = terms.frequency === 'monthly'
-              ? { pattern: 'monthlyOnDay', anchor: null, everyN: 1, dayOfMonth: Number(terms.nextDue.slice(8, 10)), secondDayOfMonth: null, nth: null, weekday: null, offsetDays: 0, weekendRule: 'none' }
-              : { pattern: 'everyNWeeks', anchor: terms.nextDue, everyN: terms.frequency === 'weekly' ? 1 : 2, dayOfMonth: null, secondDayOfMonth: null, nth: null, weekday: null, offsetDays: 0, weekendRule: 'none' };
-            const bill: ScheduledItem = {
-              id: newId('si'), budgetId, kind: 'bill', name: body.name, amountCents: terms.repaymentCents, categoryId: paymentCategoryId,
-              startDate: terms.nextDue, schedule, isActive: true, mode: 'topUp', nextDue: firstDue(terms.nextDue, schedule),
-            };
-            scheduled.push(bill);
-            // Each repayment in the viewed month asks for its amount (the invented server's month is its cycle).
-            const leaf = leafById(paymentCategoryId);
-            if (leaf) leaf.monthNeed = terms.repaymentCents * occurrences(bill).filter((d) => toIso(d).startsWith(FIXTURE_MONTH)).length;
-          }
+          // As LoanRepaymentBill.SyncAsync for a new loan.
+          const a = seedAccount(id);
+          if (a.loan) syncRepayment(a, null, a.loan);
         }
         if (body.group === 'tracking') valuations.push({ id: newId('v'), accountId: id, date: body.asAt, amountCents: body.openingCents });
         else if (body.openingCents !== 0) {
@@ -1561,7 +1643,12 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
         if (body.name !== undefined) a.name = body.name;
         if (body.group) a.group = body.group;
         if (body.trackingKind !== undefined) a.trackingKind = body.trackingKind;
-        if (body.loan) a.loan = body.loan;
+        if (body.loan) {
+          // As AccountService: the terms before the edit are the stored ones, and the repayment need follows (SyncAsync).
+          const before = a.loan ? { ...a.loan } : null;
+          a.loan = { ...body.loan };
+          if (a.group === 'loan') syncRepayment(a, before, a.loan);
+        }
         return accountView(id);
       }),
       closeAccount: (id) => requireSignIn(() => {
@@ -1571,6 +1658,7 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
         const view = accountView(id);
         if (view.group !== 'tracking' && view.balanceCents !== 0) throw new ApiError(409, 'Bring the balance to zero first.');
         a.isClosed = true;
+        setRepaymentActive(a, false);
         // As the server: the payment category is hidden unless it holds money this month.
         const payment = a.paymentCategoryId ? findCat(a.paymentCategoryId)?.c.leaf : undefined;
         if (payment && payment.available === 0) hidden.add(payment.id);
@@ -1580,6 +1668,7 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
         const a = seedAccount(id);
         if (!a.isClosed) return accountView(id);
         a.isClosed = false;
+        setRepaymentActive(a, true);
         if (a.paymentCategoryId) hidden.delete(a.paymentCategoryId);
         return accountView(id);
       }),
@@ -1841,9 +1930,10 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
           // As ReconciledLock: a reconciled row takes a change to its category, income or its lines' categories only.
           throw new ApiError(409, 'This transaction is reconciled. Unlock it before changing it.');
         } else if ('state' in body) {
-          if (body.state === 'cleared' && needsCategory(t)) throw new ApiError(400, 'Choose a category before approving this transaction.');
+          // The state asked for is judged with the stored other leg, as for any other edit (TransactionShape).
+          refuseUncategorised(t, body.state, t.transferAccountId ? otherLeg(t) : undefined, !needsCategory(t));
           t.state = body.state;
-          if (body.state === 'cleared') t.needsApproval = false;
+          if (body.state !== 'uncleared') t.needsApproval = false;
         } else {
           // What the row would be, worked out as the server's PATCH does (TransactionWriter.EditAsync), checked before
           // anything changes. A stored transfer's category or income may sit on either leg, as the server drafts it.
@@ -1861,16 +1951,14 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
           // loan (TransactionShape).
           const hasCategory = !!categoryId || isIncome || splits.length > 0 || (!!to && withoutEffect(groupOf(t.accountId), to.group))
             || plainLoanRow(t.accountId, to?.id);
-          // A transfer is as settled as its more settled leg, whichever leg the request names (TransactionShape): a kept
-          // other leg counts with its own state.
           const keptLeg = to && pair && pair.accountId === to.id ? pair : undefined;
-          const rank = { uncleared: 0, cleared: 1, reconciled: 2 } as const;
-          const settled = keptLeg && rank[keptLeg.state] > rank[t.state] ? keptLeg.state : t.state;
-          if (!hasCategory && settled !== 'uncleared' && !t.isStartingBalance && !t.isBalancing) {
-            throw new ApiError(409, t.state === 'cleared' ? 'This transaction is cleared, so it needs a category. Un-clear it before removing its category.'
-              : t.state === 'reconciled' ? 'This transaction is reconciled, so it needs a category.'
-              : `The other side of this transfer is ${settled}, so it needs a category.`);
-          }
+          // The state the edit asks for (cleared), and Save on a row waiting for approval clearing it when the edited row may
+          // then be cleared (TransactionWriter.EditAsync: MayClearAsync), both before the check, which judges that state.
+          const cleared = (body as { cleared?: boolean }).cleared;
+          let state: TransactionState = cleared === undefined ? t.state : cleared ? 'cleared' : 'uncleared';
+          if ('approveIfReady' in body && body.approveIfReady && t.needsApproval && state === 'uncleared'
+            && (hasCategory || t.isStartingBalance || t.isBalancing)) state = 'cleared';
+          refuseUncategorised(t, state, keptLeg, hasCategory);
           // The other leg stays only while the transfer stays with the same account; a leg that goes is deleted as a
           // person's delete (with its tombstone). A reconciled leg refuses being removed, and refuses any change to its
           // date, amount, category or income (ApplyOtherLegAsync).
@@ -1889,6 +1977,8 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
           if (body.date !== undefined) t.date = body.date;
           if (body.amountCents !== undefined) t.amountCents = body.amountCents;
           if (body.memo !== undefined) t.memo = body.memo;
+          t.state = state;
+          if (state !== 'uncleared') t.needsApproval = false;
           t.categoryId = categoryId;
           t.isIncome = isIncome;
           t.transferAccountId = to?.id ?? null;
@@ -1912,11 +2002,6 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
           if (body.splits !== undefined) {
             t.splits = body.splits.map((s) => ({ id: newId('s'), categoryId: s.categoryId, categoryName: null, amountCents: s.amountCents, memo: s.memo ?? '' }));
             if (t.splits.length) t.categoryId = null;
-          }
-          // Save on a row waiting for approval approves and clears it if it may then be cleared; otherwise it stays waiting.
-          if ('approveIfReady' in body && body.approveIfReady && t.needsApproval && t.state === 'uncleared' && !needsCategory(t)) {
-            t.state = 'cleared';
-            t.needsApproval = false;
           }
         }
         return withRunning(t);

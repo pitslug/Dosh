@@ -23,7 +23,9 @@ const MARKERS = ['has been reconciled again since, so this cannot be','Harvest L
   // The bulk filter form's refusals the fixtures answer as the server does.
   'Narrow the filters first.', 'Check it again before changing them.', 'Tick the rows instead.', 'expectedCount is required with filter',
   // Fund underfunded from a category: the refusal the fixtures answer as the server does.
-  'or below zero, not both.'];
+  'or below zero, not both.',
+  // The second budget's hidden category (the mock-up's Gym).
+  'tr-gym'];
 const dist = new URL('../dist/', import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1');
 
 function files(dir) {

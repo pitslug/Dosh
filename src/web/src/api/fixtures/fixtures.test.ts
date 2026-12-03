@@ -54,7 +54,9 @@ describe('fixture api', () => {
     const api = home();
     const { transactions } = await api.getRegister('everyday', {});
     const nocat = must(transactions.find((t) => t.payeeName === 'EFTPOS 4471 Bayside News'));
-    await expect(api.updateTransaction(nocat.id, { state: 'cleared' })).rejects.toMatchObject({ status: 400 });
+    // As TransactionShape's hand-edit rule: 409 in the server's words (the fixture once answered an invented 400).
+    await expect(api.updateTransaction(nocat.id, { state: 'cleared' }))
+      .rejects.toMatchObject({ status: 409, message: 'Choose a category before clearing this transaction.' });
     const reconciled = must(transactions.find((t) => t.state === 'reconciled'));
     const evergas = must(transactions.find((t) => t.payeeName === 'Evergas'));
     const result = await api.bulkTransactions({ ids: [nocat.id, reconciled.id, evergas.id], action: 'clear' });
