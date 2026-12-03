@@ -23,7 +23,6 @@ Open items found during the build that were not fixed in the slice that found th
 - Existing loans get their repayment bill only when the loan is next saved (open the account, Save). Add a one-off backfill at start-up if anyone else has loans from before this change. `src/Api/Scheduled/LoanRepaymentBill.cs`.
 - A loan deleted of its bill on purpose, with no other need, gets the bill back the next time the loan is saved. Decide whether "no need at all" should stick. **owner**
 - Reopening a closed loan switches its repayment bill on even if the owner had switched it off before closing. `src/Api/Accounts/AccountService.cs`.
-- The web fixtures create a new loan's repayment need, but do not keep it in step when loan terms are edited, or on close and reopen, as `LoanRepaymentBill.SyncAsync` does. `src/web/src/api/fixtures/index.ts`.
 - A loan's `nextDue` is stored once and also sent back by the account window on every save, so the server has to work out whether it was really changed. Send it only when the owner edits it, or keep it only on the bill. `src/Api/Accounts/AccountService.cs`, `src/web/src/shell/AccountDialog.tsx`.
 - The need window's loan warning does not work out whether a different schedule's yearly total still covers the repayments; it asks for a check. `src/web/src/budget/logic.ts`.
 - A loan's schedule is held twice (`LoanTerms.NextDue` and its repayment need). Let the need be the only holder. `src/Api/Scheduled`, `src/Api/Accounts/LoanTerms.cs`.
@@ -105,7 +104,6 @@ Open items found during the build that were not fixed in the slice that found th
 - Bulk `clear` decides with `CanClearAsync` (`TransactionRules.StoredRowHasCategory`), not `TransactionShape.Check`, unlike bulk `setCategory` since 2 December 2026; it skips rather than refuses. Bring it under the one shape function, or record why it stays apart.
 
 ## Left after the budget windows (2 December 2026)
-- The web fixtures do not have the mock-up's hidden Gym category (`mockups/assets/common.js`), so the "It is hidden." refusal shows in fixtures mode only after hiding a category first.
 - A payee rename the server refused is sent again when the name box is left (the mock-up does the same); a refused category rename in the window does too. Harmless, but a second identical request.
 - `src/web/src/ui/ContextMenu.tsx` imports `useCloseOnScroll` from `pages/account/floating.ts`; the floating helpers could move to `ui/`.
 - A category moved with Move to lands last in its new place in the web fixtures, but the server keeps its `sortOrder` (ties broken by name); the two differ until the server puts a moved category last.
@@ -200,4 +198,10 @@ Open items found during the build that were not fixed in the slice that found th
 
 ## Round two (review of 3 December 2026, advisories)
 
-- **A fixture edit judges the stored state, not the state the edit asks for**: the server judges `Stricter(draft.State, otherLeg)`, so `{ cleared: true, categoryId: null }` on an uncleared plain row is 409 "Choose a category before clearing this transaction." on the server and accepted by the fixture.
+## Fixtures, leftovers (review of 3 December 2026, advisories; for the closing fixture package)
+
+- **The fixture's `{ state }` path asks `needsCategory`, not the shape rule**, so a plain tracking row with no category clears there; the server answers 409 "Choose a category before clearing this transaction." Work out the stored row's shape `hasCategory` once and feed both paths.
+- **`settleRepayment` takes the next due date from `firstDue`**, ignoring a weekend rule or offset (`datesFrom` applies them, as `ScheduledRules.NextDue` does); it also sets `monthNeed` as amount times repayments, ignoring a need the owner set aside.
+- **`loan.nextDue` can go stale**: `updateScheduledItem` never recomputes `bill.nextDue` (or `monthNeed`).
+- **Changing an account's kind to loan** in the fixtures creates no payment category and stores `loan` on a non-loan silently; the server creates the category and need, and refuses `loan` on a non-loan with 400.
+- **The fixture's close refusal words** ("Bring the balance to zero first.") differ from the server's ("{name} has a balance of {amount}. An account can only be closed at zero."). `EditTransactionRequest` in `src/web/src/api/types.ts` lacks `cleared`, which the server accepts.
