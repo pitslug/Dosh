@@ -37,6 +37,8 @@ public sealed class AccountService(AppDbContext db, TimeProvider time, Budget.Bu
         if (group == AccountGroup.Loan && input.Loan is null)
             throw ApiProblem.BadInput("A loan needs its terms: rateBasisPoints, repaymentCents, frequency and nextDue.");
         if (group != AccountGroup.Loan && input.Loan is not null) throw ApiProblem.BadInput("Only a loan account takes loan terms.");
+        // A card's or loan's name is its payment category's, so it is held to one name, one category (owner, 3 December 2026).
+        if (PaymentCategories.KindFor(group) is not null) await CategoryService.RequireNameFreeAsync(db, name, selfId: null);
 
         var account = await AccountCreation.AddAsync(db,
             new NewAccount(name, group, trackingKind) { AsAt = asAt, OpeningCents = opening, Loan = input.Loan }, Today());
@@ -60,9 +62,19 @@ public sealed class AccountService(AppDbContext db, TimeProvider time, Budget.Bu
     {
         var account = await FindAsync(id);
 
-        if (input.Name is not null)
+        // A card's or loan's name is its payment category's: a new name, or a kind that gives the account a payment category
+        // under its name, is held to one name, one category before anything changes (owner, 3 December 2026). Its own
+        // payment category does not count against it.
+        var newName = input.Name is null ? null : RequireName(input.Name);
+        var newGroup = input.Group ?? account.Group;
+        if (PaymentCategories.KindFor(newGroup) is not null
+            && ((newName is not null && !string.Equals(newName, account.Name, StringComparison.Ordinal))
+                || PaymentCategories.KindFor(newGroup) != PaymentCategories.KindFor(account.Group)))
+            await CategoryService.RequireNameFreeAsync(db, newName ?? account.Name, account.PaymentCategoryId);
+
+        if (newName is not null)
         {
-            account.Name = RequireName(input.Name);
+            account.Name = newName;
             // The loan's repayment need is named after this category when read, so nothing else is renamed.
             if (account.PaymentCategoryId is Guid paymentId && await db.Set<Category>().FindAsync(paymentId) is Category payment)
                 payment.Name = account.Name;

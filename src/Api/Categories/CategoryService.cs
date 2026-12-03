@@ -287,14 +287,18 @@ public sealed class CategoryService(AppDbContext db, BudgetSnapshotLoader budget
         return parent;
     }
 
+    /// <summary>The one-name rule (<see cref="RequireNameFreeAsync(AppDbContext, string, Guid?)"/>) for this service's adds and renames.</summary>
+    private Task RequireNameFreeAsync(string name, Guid? selfId) => RequireNameFreeAsync(db, name, selfId);
+
     /// <summary>
     /// One name, one category (owner, 2 December 2026; docs/SPEC.md 4.9): a name a person types for a new or renamed category
     /// or line item must not be any other category's or line item's in the budget, hidden ones and payment categories
     /// included, compared trimmed with case ignored. Compared here in memory, never by database collation, so sqlite and
-    /// Postgres agree. Group names are not counted. Only a person's add or rename comes here: the importer and a card's or
-    /// loan's payment category (created or renamed with its account) write names without it.
+    /// Postgres agree. Group names are not counted. Only a person's add or rename comes here, and a person's add, rename or
+    /// change of kind of a card or loan, whose name is its payment category's (owner, 3 December 2026; the account's own
+    /// payment category is <paramref name="selfId"/>). The importer writes names without it.
     /// </summary>
-    private async Task RequireNameFreeAsync(string name, Guid? selfId)
+    public static async Task RequireNameFreeAsync(AppDbContext db, string name, Guid? selfId)
     {
         var categories = await db.Set<Category>().AsNoTracking()
             .Select(c => new { c.Id, c.GroupId, c.ParentId, c.Name, c.IsHidden, c.SortOrder })

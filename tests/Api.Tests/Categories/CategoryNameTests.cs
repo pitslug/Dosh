@@ -261,28 +261,62 @@ public class CategoryNameTests(TestHost host) : IClassFixture<TestHost>
     }
 
     [Fact]
-    public async Task A_card_named_like_a_category_gets_a_payment_category_of_that_name()
+    public async Task A_card_or_loan_named_like_a_category_is_refused_naming_where_and_nothing_is_saved()
     {
+        // Owner, 3 December 2026: a card's or loan's name is its payment category's, so it is held to the one-name rule.
         var group = await _api.CreateGroup("Mine seventeen");
         await _api.CreateCategory(group, "Opal seventeen");
+        var accountsBefore = (await _api.Get("/api/accounts")).GetArrayLength();
 
-        var card = await _api.CreateAccount("Opal seventeen", group: "credit");
+        var card = await _api.Post("/api/accounts", new { name = "opal seventeen ", group = "credit", openingCents = 0, asAt = "2026-11-01" });
+        Assert.Equal(Taken("Opal seventeen", "Mine seventeen"), await TestApi.Problem(card, HttpStatusCode.Conflict));
+        var loan = await _api.Post("/api/accounts", new
+        {
+            name = "Opal seventeen", group = "loan", openingCents = 0, asAt = "2026-11-01",
+            loan = new { rateBasisPoints = 700, repaymentCents = 20000, frequency = "monthly", nextDue = "2026-12-01" },
+        });
+        Assert.Equal(Taken("Opal seventeen", "Mine seventeen"), await TestApi.Problem(loan, HttpStatusCode.Conflict));
 
-        Assert.Equal("Opal seventeen", (await Category(await PaymentCategoryOf(card))).Str("name"));
-        Assert.Equal(2, await Named("Opal seventeen"));
+        Assert.Equal(1, await Named("Opal seventeen"));
+        Assert.Equal(accountsBefore, (await _api.Get("/api/accounts")).GetArrayLength());
+        // A cash or tracking account has no payment category, so its name is free.
+        await _api.CreateAccount("Opal seventeen", group: "cash");
     }
 
     [Fact]
-    public async Task Renaming_an_account_renames_its_payment_category_even_to_a_name_a_category_has()
+    public async Task Renaming_a_card_to_a_name_a_category_has_is_refused_and_its_own_name_in_another_case_is_allowed()
     {
         var group = await _api.CreateGroup("Mine eighteen");
         await _api.CreateCategory(group, "Jade eighteen");
         var card = await _api.CreateAccount("Ruby eighteen", group: "credit");
 
-        await _api.Ok(_api.Patch($"/api/accounts/{card}", new { name = "Jade eighteen" }));
+        var detail = await TestApi.Problem(await _api.Patch($"/api/accounts/{card}", new { name = "Jade eighteen" }), HttpStatusCode.Conflict);
 
-        Assert.Equal("Jade eighteen", (await Category(await PaymentCategoryOf(card))).Str("name"));
-        Assert.Equal(2, await Named("Jade eighteen"));
+        Assert.Equal(Taken("Jade eighteen", "Mine eighteen"), detail);
+        Assert.Equal("Ruby eighteen", (await _api.Account(card)).Str("name"));
+        Assert.Equal("Ruby eighteen", (await Category(await PaymentCategoryOf(card))).Str("name"));
+        // Its own payment category does not count against it.
+        await _api.Ok(_api.Patch($"/api/accounts/{card}", new { name = "RUBY eighteen" }));
+        Assert.Equal("RUBY eighteen", (await Category(await PaymentCategoryOf(card))).Str("name"));
+        // Nor does another card's name escape the rule.
+        var other = await _api.CreateAccount("Garnet eighteen", group: "credit");
+        Assert.Equal(Taken("RUBY eighteen", PaymentCategories.CardGroupName),
+            await TestApi.Problem(await _api.Patch($"/api/accounts/{other}", new { name = "ruby eighteen" }), HttpStatusCode.Conflict));
+    }
+
+    [Fact]
+    public async Task An_account_becoming_a_card_with_a_name_a_category_has_is_refused_and_a_cash_rename_is_not()
+    {
+        var group = await _api.CreateGroup("Mine eighteen b");
+        await _api.CreateCategory(group, "Topaz eighteen");
+        var cash = await _api.CreateAccount("Topaz eighteen", group: "cash");
+
+        var detail = await TestApi.Problem(await _api.Patch($"/api/accounts/{cash}", new { group = "credit" }), HttpStatusCode.Conflict);
+
+        Assert.Equal(Taken("Topaz eighteen", "Mine eighteen b"), detail);
+        Assert.Equal("cash", (await _api.Account(cash)).Str("group"));
+        var other = await _api.CreateAccount("Agate eighteen", group: "cash");
+        await _api.Ok(_api.Patch($"/api/accounts/{other}", new { name = "Topaz eighteen" }));
     }
 
     [Fact]
