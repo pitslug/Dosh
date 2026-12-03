@@ -1,8 +1,10 @@
 /// <reference types="vitest/config" />
 import { defineConfig, type Plugin } from 'vite';
 import react from '@vitejs/plugin-react';
+import { fileURLToPath } from 'node:url';
 
-const FIXTURES_DIR = '/src/api/fixtures/';
+// Anchored to this project's own folder, so a checkout whose parent path happens to contain the same words is not caught.
+const FIXTURES_DIR = fileURLToPath(new URL('./src/api/fixtures/', import.meta.url)).replace(/\\/g, '/');
 
 /**
  * Fails a production build when any code from the fixtures reaches the output: a module under src/api/fixtures/, or a
@@ -18,7 +20,7 @@ function noFixturesInBuild(): Plugin {
     generateBundle(_options, bundle) {
       const norm = (id: string) => id.replace(/\\/g, '/');
       const ids = Array.from(this.getModuleIds());
-      const fixtureOnly = new Set(ids.filter((id) => norm(id).includes(FIXTURES_DIR)));
+      const fixtureOnly = new Set(ids.filter((id) => norm(id).startsWith(FIXTURES_DIR)));
       for (let grew = true; grew;) {
         grew = false;
         for (const id of ids) {

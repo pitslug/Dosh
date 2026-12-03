@@ -159,8 +159,7 @@ Open items found during the build that were not fixed in the slice that found th
 - **The side-panel dot on All accounts has no number**, because the client adds up no counts; the server could send one.
 - **At 5,000 rows every write re-reads and re-renders 5,000 unvirtualised rows.** Fine at household size; virtualise if it is ever felt.
 - **A write's wait is per budget, not per key**, so writes coming quickly can wait on each other's refreshes.
-- **Four web tests failed once in a full run while another build was running on the machine, then passed in five further runs** (3 December 2026): `BudgetUndo.test.tsx` ("push a typed allocation as set to", "push Fund it all as one step") and `SaveApproves.test.tsx` ("on a row entered by hand does not send the flag", "give a waiting row a category without approving it"). Treated as sensitive to load, not proven. If they fail in CI, find which wait they depend on before raising any timeout.
-- **The fixture-leak check relies on a hand-kept list of words** (`MARKERS`), so invented category names reached production builds from 30 November 2026 until the seed became a function. Make the check independent of the list: for example fail the build if the fixtures module, or any chunk only it imports, is in the production graph at all.
+- **Two of the four load-sensitive web tests now wait on the right thing** (3 December 2026, round 1): "push Fund it" waits for Fund it's own toast before undoing, and "give a waiting row a category" waits for the option before choosing it. The other two never failed under injected delays: "push a typed allocation as set to" shows no dependency, and "on a row entered by hand" fails only if start-up (`listAccounts` then `getRegister`) takes over 3 s. Left as they are; if either fails in CI, look at start-up time before any timeout.
 
 ## Left after the budget table became month only (owner, 3 December 2026)
 
@@ -192,7 +191,6 @@ Open items found during the build that were not fixed in the slice that found th
 - **The loan warning is confirmed by pressing Save again**, policed with `detail` and a timer. Deeper form: its own confirm state with its own control, so no press aimed at Save can land on the confirm. A quick deliberate second press within the double-click interval is ignored with no feedback.
 - **A preview refusal about the amount can sit beside a corrected amount** for one round trip, because ready answers are matched without the amount. Key refused answers on the whole body.
 - **The fixture answers `need_invalid` where the server gives the general bind refusal** for a malformed date or a non-integer months. The window cannot send these.
-- **The arming timer for the loan warning has no test of its own.**
 
 ## Held for the month (review of 3 December 2026, advisories)
 
@@ -220,7 +218,6 @@ Open items found during the build that were not fixed in the slice that found th
 ## Fund it, below zero (review of 3 December 2026, advisories)
 
 - **`belowZero` can write an allocation above `MaxMoveCents`**, which the PUT, the move and fund a period refuse. Not reachable with sane needs; use the fund-period refusal for consistency.
-- **Untested**: a refresh that removes From Unallocated leaves nothing chosen.
 - **Focus drops to the body** after a press that funds everything (Fund it is unmounted at 0). **A double click on Fund it** opens the box and closes it again; ignore `detail > 1` in `press`, with a test.
 - **`.fund-box .move-list li[role="option"] span:last-child`** matches every option's only span, so every option is weight 500; probably meant for a two-span row. Harmless.
 
@@ -239,3 +236,10 @@ Open items found during the build that were not fixed in the slice that found th
 - **Deleting a need by a date in the fixtures leaves its Needed** (`deleteScheduledItem` keeps `monthNeed`), so the leaf shows Needed above allocated while reading covered; the server reads 0.
 - **The fixture's create skips the server's category checks** (income with a category, unknown category, a category with line items, a payment category on a card).
 - **A test of Delete unused's names** catches the names not being loaded, not `RemoveRange` dropped: EF marks tracked rows on a cascade key Deleted as soon as the parent is removed, so the behaviour is the same either way. Its 'in its one save' is not checked as such.
+
+## Web tests and fixture guard (review of 3 December 2026, round 1, advisories)
+
+- **An Undo pressed straight after Fund it, before its refresh lands, can be followed by Fund it's 'Allocated…' toast**, because that toast comes after `await invalidate`. Cosmetic; the toast should not outlive an undo of its own write.
+- **The fixture guard misses helper modules that import each other** and are reachable only from fixtures (the importer closure finds the least fixed point). A reachability check from the entries would close it; `MARKERS` is the backstop.
+- **The guard measures `renderedLength` before minification**: the 332 bytes it found in `seed.ts` were not shown to survive into `dist`. The fix stands either way.
+- **The need window's arming-timer test** leaves the toast and close after the confirming press to resolve after the test body; a `waitFor` on the window closing would avoid stray act warnings.
