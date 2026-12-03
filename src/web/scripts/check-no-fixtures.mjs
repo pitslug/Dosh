@@ -25,7 +25,9 @@ const MARKERS = ['has been reconciled again since, so this cannot be','Harvest L
   // Fund underfunded from a category: the refusal the fixtures answer as the server does.
   'or below zero, not both.',
   // The second budget's hidden category (the mock-up's Gym).
-  'tr-gym'];
+  'tr-gym',
+  // The sign-in settings save's version refusals the fixtures answer as the server does.
+  'the whole number the settings were read with.', 'while you were editing them. Reload and try again.'];
 const dist = new URL('../dist/', import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1');
 
 function files(dir) {

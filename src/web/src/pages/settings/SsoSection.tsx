@@ -1,12 +1,12 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, errorText } from '../../api';
-import type { ProviderTest, SignInSettings, SignInSettingsUpdate, UserSummary } from '../../api/types';
+import type { ProviderTest, SignInSettings, UserSummary } from '../../api/types';
 import { SignInSetupPreview } from '../../dev/preview';
 import { keys } from '../../queries';
 import { strandedPeople, wizardStart, type WizardStart } from '../../settings/logic';
 import { FreshProof, settingsReturnUrl } from '../../shell/FreshSignIn';
-import { changedFields, changesIssuer, DRAFT_KEY, draftOf, formFromSettings, isStaleSettings, withDraft, type SignInForm } from '../../shell/signInSettings';
+import { changedFields, changesIssuer, DRAFT_KEY, draftOf, formFromSettings, isStaleSettings, settingsRequest, withDraft, type SignInForm, type SignInSettingsChange } from '../../shell/signInSettings';
 import { SsoButtonPreview } from '../../ui/SsoButton';
 import { useToast } from '../../ui/Toast';
 import { SectionHead, type SectionProps } from './SectionHead';
@@ -98,8 +98,12 @@ function SsoBody({ settings, users, meLinked, mode, setMode, go, draft, returned
     }
   }
 
-  /** Sends a change; the held copy (typed secret included) is what Confirm resends, although the secret box was emptied. */
-  async function send(body: SignInSettingsUpdate, done: (s: SignInSettings) => void) {
+  /**
+   * Sends a change with the version the form was filled from; the held copy (typed secret included) is what Confirm
+   * resends, although the secret box was emptied. Someone else's save meanwhile is refused by the server and reloads the form.
+   */
+  async function send(change: SignInSettingsChange, done: (s: SignInSettings) => void) {
+    const body = settingsRequest(f, change);
     await save.act((pw) => api.updateSignInSettings(pw ? { ...body, currentPassword: pw } : body), (saved) => {
       setUnderstood(false);
       setF(formFromSettings(saved));
@@ -134,7 +138,7 @@ function SsoBody({ settings, users, meLinked, mode, setMode, go, draft, returned
   const offPanel = (where: 'step' | 'sum') => (
     <OffPanel where={where} settings={settings} users={users} meLinked={meLinked}
       onFinish={where === 'step' ? () => { setMode({ kind: 'summary', panel: 'none' }); toast('Single sign-on is set up. Passwords still work.'); } : () => setMode({ kind: 'summary', panel: 'none' })}
-      onTurnedOff={() => setMode({ kind: 'summary', panel: 'none' })} />
+      onTurnedOff={() => setMode({ kind: 'summary', panel: 'none' })} onStale={onStale} />
   );
 
   if (mode.kind === 'wizard') {
@@ -455,8 +459,9 @@ function ProviderFields({ prefix, settings, f, set, locked }: {
 }
 
 /** Turning off password sign-in: what must be true first, who would be stranded, and the recovery file. */
-function OffPanel({ where, settings, users, meLinked, onFinish, onTurnedOff }: {
+function OffPanel({ where, settings, users, meLinked, onFinish, onTurnedOff, onStale }: {
   where: 'step' | 'sum'; settings: SignInSettings; users: UserSummary[]; meLinked: boolean; onFinish: () => void; onTurnedOff: () => void;
+  onStale: (message: string) => void;
 }) {
   const qc = useQueryClient();
   const toast = useToast();
@@ -472,12 +477,14 @@ function OffPanel({ where, settings, users, meLinked, onFinish, onTurnedOff }: {
   const fixedOn = settings.passwordEnabled.fromEnvironment;
 
   async function turnOff() {
-    await g.act((pw) => api.updateSignInSettings(pw ? { passwordEnabled: false, currentPassword: pw } : { passwordEnabled: false }), (saved) => {
+    // The version of the settings on screen, which the person judged the checks above from.
+    const body = { version: settings.version, passwordEnabled: false };
+    await g.act((pw) => api.updateSignInSettings(pw ? { ...body, currentPassword: pw } : body), (saved) => {
       qc.setQueryData(keys.signInSettings, saved);
       void qc.invalidateQueries({ queryKey: keys.authConfig });
       toast(`Password sign-in is off. Everyone signs in with ${label}.`);
       onTurnedOff();
-    });
+    }, (e) => { if (isStaleSettings(e)) onStale(e.message); });
   }
 
   return (

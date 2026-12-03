@@ -38,7 +38,8 @@ const approvalHint = (t: TransactionBase) => (t.needsCategory ? 'From the bank. 
 /**
  * A click on the row (or one of a split's lines) goes to onRowClick, which selects it or, on the current row, opens it
  * with the box under the clicked cell ready to type in (owner, 1 December 2026). The row's own controls stop the
- * click: the box and tick make the row current through onRow and never open it. There is no double-click handler; a
+ * click: the box and tick make the row current through onRow and never open it. Focusing the box (by Tab, or after a
+ * question closes) makes its row current too, so every key the register acts on from a box acts on that box's row. There is no double-click handler; a
  * double click is those two clicks. On All accounts (`layout` 'all') an Account cell follows Date and there is no running total,
  * so the row keeps the header's nine columns.
  */
@@ -64,7 +65,7 @@ export function TransactionRow({ t, current, picked, accountName, accountGroup, 
       <tr className={[t.needsApproval && 'fresh', picked && 'picked', current && 'cur'].filter(Boolean).join(' ')} onClick={click} onContextMenu={onMenu}>
         <td>
           <input type="checkbox" checked={picked} aria-label={`Select ${payee}, ${formatMoney(t.amountCents)}`}
-            aria-disabled={inert || undefined} data-row={t.id}
+            aria-disabled={inert || undefined} onFocus={() => { if (!inert) onRow(); }}
             onClick={(e: MouseEvent<HTMLInputElement>) => { e.stopPropagation(); if (inert) { e.preventDefault(); return; } onRow(); onPick(e.shiftKey); }} onChange={() => undefined} />
         </td>
         <td>{numericDate(t.date)}</td>

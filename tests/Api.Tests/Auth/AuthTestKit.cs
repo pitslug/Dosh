@@ -1,5 +1,7 @@
 using System.Net;
 using System.Net.Http.Json;
+using System.Text.Json;
+using System.Text.Json.Nodes;
 using Budgeting.Api.Auth;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.DependencyInjection;
@@ -44,6 +46,21 @@ internal static class AuthTestKit
 
     public static Task<HttpResponseMessage> Login(HttpClient client, string username, string password) =>
         PostJson(client, "/api/auth/login", new { username, password });
+
+    /// <summary>
+    /// <c>PUT /auth/settings</c> as the web form sends it: with the <c>version</c> the settings were just read with, unless
+    /// <paramref name="body"/> names one itself. A client that cannot read the settings sends none.
+    /// </summary>
+    public static async Task<HttpResponseMessage> PutSettings(HttpClient client, object body)
+    {
+        var node = JsonSerializer.SerializeToNode(body, new JsonSerializerOptions(JsonSerializerDefaults.Web))!.AsObject();
+        if (!node.ContainsKey("version"))
+        {
+            var read = await client.GetAsync("/api/auth/settings");
+            if (read.IsSuccessStatusCode) node["version"] = JsonNode.Parse(await read.Content.ReadAsStringAsync())!["version"]?.DeepClone();
+        }
+        return await client.PutAsJsonAsync("/api/auth/settings", node);
+    }
 
     public static async Task<T> InScopeAsync<T>(TestHost host, Func<IServiceProvider, Task<T>> action)
     {

@@ -15,12 +15,21 @@ export interface SignInForm {
   clientSecret: string;
   /** Remove the saved secret. */
   clearSecret: boolean;
+  /**
+   * The settings version the form was filled from. It travels with what was typed and is what the save sends, so a
+   * refresh landing underneath an open form never lets the form save over someone else's change.
+   */
+  version: number;
 }
+
+/** A change to the settings, before the version is added: only the fields being changed. */
+export type SignInSettingsChange = Omit<SignInSettingsUpdate, 'version'>;
 
 export function formFromSettings(s: SignInSettings): SignInForm {
   return {
     passwordEnabled: s.passwordEnabled.value, issuer: s.oidc.issuer.value ?? '', clientId: s.oidc.clientId.value ?? '',
     scopes: s.oidc.scopes.value, label: s.oidc.label.value, autoCreate: s.oidc.autoCreate.value, clientSecret: '', clearSecret: false,
+    version: s.version,
   };
 }
 
@@ -31,9 +40,9 @@ const text = (v: string): string | null => (v.trim() ? v.trim() : null);
  * Returns null when nothing changed. A blank text field clears it (the server
  * falls back to the default).
  */
-export function changedFields(s: SignInSettings, f: SignInForm): SignInSettingsUpdate | null {
-  const body: SignInSettingsUpdate = {};
-  const oidc: NonNullable<SignInSettingsUpdate['oidc']> = {};
+export function changedFields(s: SignInSettings, f: SignInForm): SignInSettingsChange | null {
+  const body: SignInSettingsChange = {};
+  const oidc: NonNullable<SignInSettingsChange['oidc']> = {};
   if (!s.passwordEnabled.fromEnvironment && f.passwordEnabled !== s.passwordEnabled.value) body.passwordEnabled = f.passwordEnabled;
   const o = s.oidc;
   if (!o.issuer.fromEnvironment && text(f.issuer) !== (o.issuer.value ?? null)) oidc.issuer = text(f.issuer);
@@ -50,8 +59,11 @@ export function changedFields(s: SignInSettings, f: SignInForm): SignInSettingsU
   return Object.keys(body).length ? body : null;
 }
 
+/** The PUT body for a change made in a form: the change with the version the form was filled from, never another. */
+export const settingsRequest = (f: SignInForm, change: SignInSettingsChange): SignInSettingsUpdate => ({ version: f.version, ...change });
+
 /** Whether the body changes the issuer, which stops every existing connection working. */
-export const changesIssuer = (body: SignInSettingsUpdate | null): boolean => body?.oidc !== undefined && 'issuer' in body.oidc;
+export const changesIssuer = (body: SignInSettingsChange | null): boolean => body?.oidc !== undefined && 'issuer' in body.oidc;
 
 /** What may be kept in session storage across the single-sign-on round trip: never the secret. */
 export type SignInDraft = Omit<SignInForm, 'clientSecret'>;
@@ -64,25 +76,30 @@ export function draftOf(f: SignInForm): SignInDraft {
   return rest;
 }
 
-/** A stored draft laid over the server's values, if it is well formed; otherwise the server's values. */
+/**
+ * A stored draft laid over the server's values, if it is well formed; otherwise the server's values. The draft keeps
+ * the version it was typed against: if someone else saved during the round trip, its save is refused and the form
+ * reloads, rather than laying the draft over their change. A draft with no whole version is ignored.
+ */
 export function withDraft(base: SignInForm, stored: string | null): SignInForm {
   if (!stored) return base;
   try {
     const d = JSON.parse(stored) as Partial<SignInDraft>;
+    if (typeof d.version !== 'number' || !Number.isInteger(d.version) || d.version < 0) return base;
     const bool = (v: unknown, fallback: boolean) => (typeof v === 'boolean' ? v : fallback);
     const str = (v: unknown, fallback: string) => (typeof v === 'string' ? v : fallback);
     return {
       passwordEnabled: bool(d.passwordEnabled, base.passwordEnabled), issuer: str(d.issuer, base.issuer), clientId: str(d.clientId, base.clientId),
       scopes: str(d.scopes, base.scopes), label: str(d.label, base.label), autoCreate: bool(d.autoCreate, base.autoCreate),
-      clearSecret: bool(d.clearSecret, base.clearSecret), clientSecret: '',
+      clearSecret: bool(d.clearSecret, base.clearSecret), clientSecret: '', version: d.version,
     };
   } catch {
     return base;
   }
 }
 
-/**
- * The server's 409 when someone else saved the settings after this form loaded them. The server marks it only in
- * its wording ("... Reload and try again."), so other 409s, which are about the change itself, keep what was typed.
- */
-export const isStaleSettings = (e: unknown): e is ApiError => e instanceof ApiError && e.status === 409 && /reload and try again/i.test(e.message);
+/** The problem code of the server's 409 when someone else saved the settings after this form loaded them. */
+export const SETTINGS_CHANGED = 'settings_changed';
+
+/** That 409. Other 409s are about the change itself, and keep what was typed. */
+export const isStaleSettings = (e: unknown): e is ApiError => e instanceof ApiError && e.status === 409 && e.code === SETTINGS_CHANGED;

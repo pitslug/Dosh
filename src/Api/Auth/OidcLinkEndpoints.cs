@@ -82,7 +82,15 @@ public static class OidcLinkEndpoints
         user.OidcIssuer = null;
         user.OidcSubject = null;
         user.EndAllSessions();
-        await db.SaveChangesAsync(ct);
+        try
+        {
+            await db.SaveChangesAsync(ct);
+        }
+        catch (DbUpdateConcurrencyException ex) when (User.ClashedOnAUser(ex))
+        {
+            db.ChangeTracker.Clear();
+            return User.PasswordChangedMeanwhile("Your password was changed by another request while this was being saved. Nothing was saved.");
+        }
         await AuthEndpoints.ReissueAsync(http, user, sessions, others); // this browser stays signed in; every other session ends
         logger.LogInformation("User {UserId} disconnected their account from single sign-on.", user.Id);
         return Results.NoContent();

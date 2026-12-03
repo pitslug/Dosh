@@ -77,7 +77,8 @@ export interface Budget {
 export interface UpdateMeRequest { displayName?: string; password?: string; currentPassword?: string }
 
 /** An invite is not a user: it has no username until it is accepted. Dates are UTC. */
-export interface Invite { id: Id; displayName: string; isAdmin: boolean; expiresAt: string; createdAt: string; isExpired: boolean; budgetIds: Id[] }
+/** `creatorLapsed`: whoever made (or last renewed) the link can no longer invite, or made it in an earlier term as administrator, so it cannot be used; making a new link revives it. */
+export interface Invite { id: Id; displayName: string; isAdmin: boolean; expiresAt: string; createdAt: string; isExpired: boolean; creatorLapsed: boolean; budgetIds: Id[] }
 export interface CreateInviteRequest { displayName: string; isAdmin: boolean; currentPassword?: string; budgetIds?: Id[] }
 /** The token is given once, straight after creating or renewing, and never again. */
 export interface InviteWithToken { invite: Invite; token: string }
@@ -110,10 +111,16 @@ export interface SignInSettings {
   warnings: string[];
   /** The single sign-on button's icon, the same address as `oidcIconUrl` in the sign-in config; null when there is none. */
   iconUrl: string | null;
+  /** The settings version these values were read at. A save sends it back and is refused (`settings_changed`) if someone else saved since. */
+  version: number;
 }
 
-/** PUT /auth/settings: only the fields being changed. Null clears a field back to its default. */
+/**
+ * PUT /auth/settings: only the fields being changed. Null clears a field back to its default. `version` is the one the
+ * form was read with; a 409 with code `settings_changed` means someone else saved since.
+ */
 export interface SignInSettingsUpdate {
+  version: number;
   currentPassword?: string;
   passwordEnabled?: boolean;
   oidc?: {

@@ -10,7 +10,7 @@ const user = (over: Partial<UserSummary> = {}): UserSummary => ({
   id: 'u', username: 'u', displayName: 'U', isAdmin: false, isDisabled: false, hasPassword: true, hasOidc: false, lastSignedInAt: null, budgetIds: [], ...over,
 });
 const invite = (over: Partial<Invite> = {}): Invite => ({
-  id: 'i', displayName: 'Sam', isAdmin: false, createdAt: at(2026, 12, 8).toISOString(), expiresAt: at(2026, 12, 15, 9).toISOString(), isExpired: false, budgetIds: [], ...over,
+  id: 'i', displayName: 'Sam', isAdmin: false, createdAt: at(2026, 12, 8).toISOString(), expiresAt: at(2026, 12, 15, 9).toISOString(), isExpired: false, creatorLapsed: false, budgetIds: [], ...over,
 });
 
 describe('settings sections', () => {
@@ -67,6 +67,12 @@ describe('invites', () => {
     expect(inviteStatusText(invite({ isExpired: true }))).toBe('Invite expired');
     expect(inviteExpiryLine(invite())).toBe('Invite link expires Tuesday 15 December');
     expect(inviteExpiryLine(invite({ isExpired: true }))).toBe('Invite link expired on 15 December 2026');
+  });
+  it('say so when the link’s maker can no longer invite or made it in an earlier term, by the server’s word, in words true of both', () => {
+    expect(inviteStatusText(invite({ creatorLapsed: true }))).toBe('Invite no longer works');
+    expect(inviteExpiryLine(invite({ creatorLapsed: true }))).toBe('Invite link no longer works: made by someone who can no longer invite, or in an earlier term as administrator');
+    // Expired says expired, whatever else is true.
+    expect(inviteStatusText(invite({ creatorLapsed: true, isExpired: true }))).toBe('Invite expired');
   });
   it('put the token after # so it never reaches the server', () => {
     expect(inviteLink('https://budget.example.test', 'abc_DEF-123')).toBe('https://budget.example.test/join#abc_DEF-123');

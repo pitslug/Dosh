@@ -117,9 +117,20 @@ public static class AuthEndpoints
             return Problem(StatusCodes.Status401Unauthorized, "Sign-in failed", LoginFailedDetail); // the reservation stands as the failure
         }
 
-        throttle.RecordSuccess(normalised, address);
         var sessionId = SessionStore.Start(db, user, time.GetUtcNow());
-        await db.SaveChangesAsync(ct); // stores the session, the sign-in time, and a re-hash if one was made
+        try
+        {
+            // Stores the session, the sign-in time and a re-hash if one was made, only while the password checked is still the
+            // stored one (PasswordRevision is a concurrency token): a password changed meanwhile wins, and this sign-in fails.
+            await db.SaveChangesAsync(ct);
+        }
+        catch (DbUpdateConcurrencyException ex) when (User.ClashedOnAUser(ex))
+        {
+            db.ChangeTracker.Clear();
+            AppEvents.SignInFailed(logger, address);
+            return Problem(StatusCodes.Status401Unauthorized, "Sign-in failed", LoginFailedDetail); // the reservation stands as the failure
+        }
+        throttle.RecordSuccess(normalised, address);
         await SignInAsync(http, user, sessionId);
         AppEvents.SignInSucceeded(logger, user.Id);
         return Results.NoContent();
@@ -169,8 +180,29 @@ public static class AuthEndpoints
         if (user is null) return Results.Unauthorized();
 
         var ids = await SessionStore.IdsOfAsync(db, user.Id, except: null, ct);
-        user.EndAllSessions();
-        await db.SaveChangesAsync(ct);
+        for (var attempt = 1; ; attempt++)
+        {
+            user.EndAllSessions();
+            try
+            {
+                await db.SaveChangesAsync(ct);
+                break;
+            }
+            catch (DbUpdateConcurrencyException ex) when (User.ClashedOnAUser(ex))
+            {
+                if (attempt == 5)
+                {
+                    // Lost every try: nothing was saved by this request, so say so rather than fail with a 500.
+                    db.ChangeTracker.Clear();
+                    return User.PasswordChangedMeanwhile("Your password kept changing while this was signing you out everywhere. Nothing was saved; try again.");
+                }
+                // The password changed after the row was read. This only takes access away, so the row is read again and
+                // a stamp of its own saved, and the 204 means every session at that moment has ended.
+                db.ChangeTracker.Clear();
+                user = await db.Set<User>().SingleOrDefaultAsync(u => u.Id == user.Id, ct);
+                if (user is null) return Results.Unauthorized();
+            }
+        }
         var removed = await sessions.RemoveAsync(ids);
         await http.SignOutAsync(AuthNames.CookieScheme);
         AppEvents.SignedOutEverywhere(AppEvents.Logger(http, AppEvents.SignInCategory), user.Id, removed);
@@ -219,10 +251,19 @@ public static class AuthEndpoints
         if (newHash is not null)
         {
             others = await OtherSessionIdsAsync(http, db, user.Id, ct); // read before the stamp save
-            user.PasswordHash = newHash;
-            user.EndAllSessions();
+            user.ChangePassword(newHash);
         }
-        await db.SaveChangesAsync(ct);
+        try
+        {
+            // Only while the password read at the start is still stored (PasswordRevision is a concurrency token): of two changes
+            // made at once the second to save is refused, and the first, which ended every other session, stands.
+            await db.SaveChangesAsync(ct);
+        }
+        catch (DbUpdateConcurrencyException ex) when (User.ClashedOnAUser(ex))
+        {
+            db.ChangeTracker.Clear();
+            return User.PasswordChangedMeanwhile("Your password was changed by another request while this was being saved. Nothing was saved.");
+        }
         if (others is not null) await ReissueAsync(http, user, sessions, others); // this browser stays signed in; every other session ends
         return Results.Ok(MeResponse.From(user, settings.Current));
     }

@@ -152,7 +152,7 @@ function AdminPeople({ me, titleRef, notice, go }: SectionProps) {
                     <td className="dim">{NA}</td>
                     <td className="dim">{NA}</td>
                     <td className="dim">Never</td>
-                    <td><span className={'tag ' + (i.isExpired ? 'off' : 'wait')}>{inviteStatusText(i)}</span></td>
+                    <td><span className={'tag ' + (i.isExpired || i.creatorLapsed ? 'off' : 'wait')}>{inviteStatusText(i)}</span></td>
                   </tr>
                 );
               })}
