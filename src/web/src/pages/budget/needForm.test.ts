@@ -52,6 +52,5 @@ describe('the need window’s body', () => {
     const read = readOf({});
     expect(needBody(read, { ...initialValues(read, today), kind: 'none', priority: 'critical' }, today))
       .toEqual({ kind: 'none', amountCents: 0, mode: 'topUp', byDate: null, revision: 'stamp-1' });
-
   });
 });

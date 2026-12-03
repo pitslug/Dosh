@@ -301,7 +301,6 @@ export interface NeedPreview {
 }
 
 
-
 /** GET /categories/{id}/transactions: recent rows and split lines in a category, newest first. */
 export interface CategoryTransaction { id: Id; budgetId: Id; date: IsoDate; payeeName: string | null; amountCents: Cents; accountId: Id }
 

@@ -49,6 +49,13 @@ public static class LoanRepaymentBill
             return;
         }
         var bill = await FindAsync(db, categoryId);
+        // A repayment holding a word the app does not know (StoredShapes) is the owner's to set again in the need window;
+        // nothing here reads or follows it.
+        if (bill is not null && !StoredShapes.IsReadable(bill))
+        {
+            now.RepaymentNeedMade = true;
+            return;
+        }
         if (bill is null)
         {
             // Made only while the category never had a need. A loan that had one and has none now had it deleted, or
@@ -95,7 +102,8 @@ public static class LoanRepaymentBill
     public static async Task SetActiveAsync(AppDbContext db, Account account, bool active, DateOnly today)
     {
         if (account.Group != AccountGroup.Loan || account.PaymentCategoryId is not Guid categoryId) return;
-        if (await FindAsync(db, categoryId) is not { } bill) return;
+        if (await FindAsync(db, categoryId) is not { } bill || !StoredShapes.IsReadable(bill)) return;
+
         if (!active)
         {
             if (!bill.IsActive) return;

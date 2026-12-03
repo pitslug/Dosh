@@ -157,7 +157,6 @@ describe('loanNeedWarnings', () => {
   });
 });
 
-
 describe('fundingChoices', () => {
   const need = { kind: 'monthly' as const, amountCents: 40000, mode: 'topUp' as const, scheduledItemId: null };
   const funding = { toNeededCents: 40000, overfundedCents: 0, lastMonthAllocatedCents: 50000, lastMonthSpentCents: 60000, averageAllocatedCents: 40000, averageSpentCents: 30000, averageMonths: 3, toCoverShortfallCents: 40000, periodAddCents: 0, periodParts: [], planAddCents: 0, planParts: [], spareCents: 0, planFundCents: 0 };

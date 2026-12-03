@@ -1,4 +1,5 @@
 using Budgeting.Api.Accounts;
+using Budgeting.Api.Categories;
 using Budgeting.Api.Data;
 using Budgeting.Api.Logging;
 using Microsoft.EntityFrameworkCore;
@@ -10,13 +11,17 @@ namespace Budgeting.Api.Scheduled;
 /// The one-off start-up step for loans saved before repayments were made automatically (docs/SPEC.md 4.9, "Loans"): every
 /// loan with terms whose payment category never had a need (<see cref="LoanTerms.RepaymentNeedMade"/> false) gets its
 /// repayment through <see cref="LoanRepaymentBill.SyncAsync"/>'s own creation path; a repayment the owner deleted stays
-/// deleted. Idempotent: what it makes, or a need it finds, marks the loan, so the next start finds nothing to do. Each budget
-/// is worked in its own scope, under its own current budget, with one <c>SaveChanges</c>. Logged by count only.
+/// deleted. Idempotent: what it makes, or a need it finds, marks the loan, and so do terms with nothing to make a repayment
+/// on (no payment category, or an account that is not a loan), so the next start finds nothing to do. Each budget is worked
+/// in its own scope, under its own current budget, with one <c>SaveChanges</c>. A budget that fails is logged by its id and
+/// the exception's type and left for the next start; the others carry on, and the app starts. A clash on the one-need index
+/// (another instance starting at the same time made the same repayment) is let go: that instance's save stands.
+/// Logged by count only.
 /// </summary>
 public static class LoanRepaymentBackfill
 {
     /// <summary>Runs over every budget and answers how many repayments it made.</summary>
-    public static async Task<int> RunAsync(IServiceProvider services, CancellationToken cancellationToken = default)
+    public static async Task<int> RunAsync(IServiceProvider services, ILogger? logger = null, CancellationToken cancellationToken = default)
     {
         List<Guid> budgets;
         await using (var scope = services.CreateAsyncScope())
@@ -25,25 +30,48 @@ public static class LoanRepaymentBackfill
         var made = 0;
         foreach (var budgetId in budgets)
         {
-            await using var scope = services.CreateAsyncScope();
-            scope.ServiceProvider.GetRequiredService<CurrentBudget>().Set(budgetId);
-            var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
-            var today = scope.ServiceProvider.GetRequiredService<TimeProvider>().Today();
-            var waiting = await db.Set<LoanTerms>().Where(t => !t.RepaymentNeedMade).ToListAsync(cancellationToken);
-            if (waiting.Count == 0) continue;
-            var accountIds = waiting.Select(t => t.AccountId).ToList();
-            var accounts = await db.Set<Account>().Where(a => accountIds.Contains(a.Id) && a.Group == AccountGroup.Loan).ToDictionaryAsync(a => a.Id, cancellationToken);
-            foreach (var terms in waiting)
+            try
             {
-                if (!accounts.TryGetValue(terms.AccountId, out var account)) continue;
-                var before = db.ChangeTracker.Entries<ScheduledItem>().Count(e => e.State == EntityState.Added);
-                // The terms as stored are not a date the owner has just given, so a stored next-due date that has passed
-                // starts the repayment at its first date on or after today.
-                await LoanRepaymentBill.SyncAsync(db, account, new LoanRepaymentBill.Terms(terms.RepaymentCents, terms.Frequency, terms.NextDue), terms, today);
-                made += db.ChangeTracker.Entries<ScheduledItem>().Count(e => e.State == EntityState.Added) - before;
+                made += await RunBudgetAsync(services, budgetId, cancellationToken);
             }
-            await db.SaveChangesAsync(cancellationToken);
+            catch (Exception ex) when (ex is not OperationCanceledException && OneNeed.IsUniqueClash(ex))
+            {
+                // Another instance saved the same repayment first; its marker stands.
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                if (logger is not null) AppEvents.LoanRepaymentBackfillFailed(logger, budgetId, ex.GetType().Name);
+            }
         }
+        return made;
+    }
+
+    private static async Task<int> RunBudgetAsync(IServiceProvider services, Guid budgetId, CancellationToken cancellationToken)
+    {
+        await using var scope = services.CreateAsyncScope();
+        scope.ServiceProvider.GetRequiredService<CurrentBudget>().Set(budgetId);
+        var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        var today = scope.ServiceProvider.GetRequiredService<TimeProvider>().Today();
+        var waiting = await db.Set<LoanTerms>().Where(t => !t.RepaymentNeedMade).ToListAsync(cancellationToken);
+        if (waiting.Count == 0) return 0;
+        var accountIds = waiting.Select(t => t.AccountId).ToList();
+        var accounts = await db.Set<Account>().Where(a => accountIds.Contains(a.Id)).ToDictionaryAsync(a => a.Id, cancellationToken);
+        var made = 0;
+        foreach (var terms in waiting)
+        {
+            // Nothing to make a repayment on: marked, so no start reads these terms again.
+            if (!accounts.TryGetValue(terms.AccountId, out var account) || account.Group != AccountGroup.Loan || account.PaymentCategoryId is null)
+            {
+                terms.RepaymentNeedMade = true;
+                continue;
+            }
+            var before = db.ChangeTracker.Entries<ScheduledItem>().Count(e => e.State == EntityState.Added);
+            // The terms as stored are not a date the owner has just given, so a stored next-due date that has passed
+            // starts the repayment at its first date on or after today.
+            await LoanRepaymentBill.SyncAsync(db, account, new LoanRepaymentBill.Terms(terms.RepaymentCents, terms.Frequency, terms.NextDue), terms, today);
+            made += db.ChangeTracker.Entries<ScheduledItem>().Count(e => e.State == EntityState.Added) - before;
+        }
+        await db.SaveChangesAsync(cancellationToken);
         return made;
     }
 }
@@ -53,8 +81,9 @@ public sealed class LoanRepaymentStartup(IServiceProvider services, ILoggerFacto
 {
     public async Task StartAsync(CancellationToken cancellationToken)
     {
-        var made = await LoanRepaymentBackfill.RunAsync(services, cancellationToken);
-        if (made > 0) AppEvents.LoanRepaymentsBackfilled(loggers.CreateLogger(AppEvents.BudgetCategory), made);
+        var logger = loggers.CreateLogger(AppEvents.BudgetCategory);
+        var made = await LoanRepaymentBackfill.RunAsync(services, logger, cancellationToken);
+        if (made > 0) AppEvents.LoanRepaymentsBackfilled(logger, made);
     }
 
     public Task StopAsync(CancellationToken cancellationToken) => Task.CompletedTask;

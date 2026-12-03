@@ -814,5 +814,4 @@ describe('fixture payees (SPEC 4.12)', () => {
       `The unused payees changed since the list was read: ${count} are unused now, not ${count + 1}. Nothing was deleted; check the list and try again.`);
     expect((await api.listAllPayees()).map((p) => p.id)).toEqual(before.map((p) => p.id));
   });
-
 });

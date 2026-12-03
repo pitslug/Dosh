@@ -234,6 +234,9 @@ public class NeedStampAndCoverTests
 
     [Theory]
     [InlineData("7", "TopUp")]
+    // A word a later version may write: read as an unknown kind, never as another kind's figure.
+    [InlineData("Yearly", "TopUp")]
+    [InlineData("Weekly", "Halfway")]
     [InlineData("Bill", "TopUp")]
     [InlineData("Weekly", "9")]
     public async Task A_need_row_with_an_unknown_kind_or_mode_leaves_the_budget_readable_and_reads_as_unreadable(string kind, string mode)
@@ -260,6 +263,9 @@ public class NeedStampAndCoverTests
 
     [Theory]
     [InlineData("Pattern", "9")]
+    [InlineData("Pattern", "Fortnightly")]
+    [InlineData("Kind", "Yearly")]
+    [InlineData("WeekendRule", "Nearest")]
     [InlineData("Mode", "4")]
     [InlineData("Kind", "5")]
     [InlineData("WeekendRule", "8")]
@@ -288,8 +294,143 @@ public class NeedStampAndCoverTests
         Assert.True((await Read(app, category)).GetProperty("unreadable").GetBoolean());
     }
 
+    // ---- Every reader of a stored schedule leaves an unreadable one alone ----
+
+    private static async Task<(Guid Loan, Guid Category)> LoanWithOddRepayment(FixedDateApp app)
+    {
+        var loan = await app.Api.CreateAccount(BudgetKit.Name("Odd loan"), group: "loan", openingCents: 0, asAt: "2026-11-01",
+            loan: new { rateBasisPoints = 500, repaymentCents = 320_000, frequency = "monthly", nextDue = "2026-12-15" });
+        var category = (await app.Api.Account(loan)).GetProperty("paymentCategoryId").GetGuid();
+        await app.WithDbAsync(db => db.Database.ExecuteSqlRawAsync("UPDATE \"ScheduledItems\" SET \"Pattern\" = {0} WHERE \"CategoryId\" = {1}", "Fortnightly", category));
+        return (loan, category);
+    }
+
+    private static async Task<string> RawPatternAsync(FixedDateApp app, Guid category)
+    {
+        var raw = "";
+        await app.WithDbAsync(async db => raw = await db.Database.SqlQueryRaw<string>("SELECT \"Pattern\" AS \"Value\" FROM \"ScheduledItems\" WHERE \"CategoryId\" = {0}", category).SingleAsync());
+        return raw;
+    }
+
+    [Fact]
+    public async Task The_accounts_list_reads_a_loan_whose_repayment_cannot_be_read_by_its_stored_date()
+    {
+        using var app = new FixedDateApp(Today);
+        var (loan, _) = await LoanWithOddRepayment(app);
+
+        var accounts = await app.Api.Get("/api/accounts");
+
+        Assert.Equal("2026-12-15", accounts.EnumerateArray().Single(a => a.Id() == loan).GetProperty("loan").Str("nextDue"));
+    }
+
+    [Fact]
+    public async Task Saving_a_loans_terms_and_closing_and_reopening_it_leave_an_unreadable_repayment_alone()
+    {
+        using var app = new FixedDateApp(Today);
+        var (loan, category) = await LoanWithOddRepayment(app);
+
+        await app.Api.Ok(app.Api.Patch($"/api/accounts/{loan}", new { loan = new { rateBasisPoints = 500, repaymentCents = 330_000, frequency = "fortnightly", nextDue = "2026-12-20" } }));
+        Assert.Equal("Fortnightly", await RawPatternAsync(app, category));
+
+        // Opened at nothing owed, so it may close.
+        await app.Api.Ok(app.Api.Post($"/api/accounts/{loan}/close", null));
+        await app.Api.Ok(app.Api.Post($"/api/accounts/{loan}/reopen", null));
+
+        Assert.Equal("Fortnightly", await RawPatternAsync(app, category));
+        Assert.True((await Read(app, category)).GetProperty("unreadable").GetBoolean());
+    }
+
+    [Fact]
+    public async Task A_scheduled_item_that_cannot_be_read_can_be_renamed_and_deleted()
+    {
+        using var app = new FixedDateApp(Today);
+        var category = await app.Category(BudgetKit.Name("Odd single"));
+        var odd = await CategoryNeedTests.StoreBill(app, category, b => { b.Pattern = SchedulePatternKind.MonthlyOnDay; b.DayOfMonth = 20; b.EveryN = 1; b.StartDate = new DateOnly(2026, 6, 20); });
+        await app.WithDbAsync(db => db.Database.ExecuteSqlRawAsync("UPDATE \"ScheduledItems\" SET \"Pattern\" = {0} WHERE \"Id\" = {1}", "Fortnightly", odd));
+
+        var renamed = await app.Api.Ok(app.Api.Patch($"/api/scheduled-items/{odd}", new { name = "Renamed" }));
+
+        Assert.Equal(JsonValueKind.Null, renamed.GetProperty("nextDue").ValueKind);
+        Assert.Equal("Fortnightly", await RawPatternAsync(app, category));
+        Assert.Equal(HttpStatusCode.NoContent, (await app.Api.Delete($"/api/scheduled-items/{odd}")).StatusCode);
+    }
+
+    [Fact]
+    public async Task A_readable_need_beside_a_stray_unreadable_item_reads_as_itself()
+    {
+        using var app = new FixedDateApp(Today);
+        var category = await app.Category(BudgetKit.Name("Stray odd"));
+        await app.SetNeed(category, "weekly", 2_500);
+        await app.WithDbAsync(async db =>
+        {
+            db.Add(new ScheduledItem { Kind = ScheduledKind.Pay, Name = "Stray", AmountCents = 100, StartDate = new DateOnly(2026, 6, 1), Pattern = SchedulePatternKind.MonthlyOnDay, DayOfMonth = 1, EveryN = 1 });
+            await db.SaveChangesAsync();
+        });
+        await app.WithDbAsync(db => db.Database.ExecuteSqlRawAsync("UPDATE \"ScheduledItems\" SET \"Kind\" = 'Yearly', \"CategoryId\" = {0} WHERE \"Name\" = 'Stray'", category));
+
+        var read = await Read(app, category);
+
+        Assert.False(read.GetProperty("unreadable").GetBoolean());
+        Assert.Equal("weekly", read.Str("kind"));
+    }
+
+    [Fact]
+    public async Task A_priority_changed_elsewhere_makes_the_window_stale()
+    {
+        using var app = new FixedDateApp(Today);
+        var category = await app.Category(BudgetKit.Name("Stale priority"));
+        await app.Api.Ok(app.Api.Put(Path(category), new { kind = "monthly", amountCents = 2_000, mode = "topUp", priority = "important" }));
+        var stale = await Read(app, category);
+        await app.Api.Ok(app.Api.Patch($"/api/categories/{category}", new { priority = "critical" }));
+
+        await UndoApp.Refused(await Send(app, category, Edited(stale, n => n["amountCents"] = 2_500)), HttpStatusCode.Conflict, OneNeed.ChangedCode);
+
+        Assert.Equal("critical", (await Read(app, category)).Str("priority"));
+    }
+
+    [Fact]
+    public async Task Twice_a_month_counts_24_dates_a_year_and_a_kept_fortnightly_schedule_of_the_loans_own_covers()
+    {
+        using var app = new FixedDateApp(Today);
+        var monthly = await LoanCategory(app, 320_000, "monthly");
+        await app.WithDbAsync(async db =>
+        {
+            var bill = await db.Set<ScheduledItem>().SingleAsync(s => s.CategoryId == monthly);
+            bill.Pattern = SchedulePatternKind.TwiceMonthly;
+            bill.DayOfMonth = 1;
+            bill.SecondDayOfMonth = 15;
+            bill.EveryN = 1;
+            bill.AmountCents = 160_000;
+            await db.SaveChangesAsync();
+        });
+        // 1,600.00 twice a month is 38,400.00 a year: it covers; 1,599.99 does not.
+        var read = await Read(app, monthly);
+        Assert.True((await app.Api.Ok(app.Api.Send(HttpMethod.Post, Path(monthly) + "/preview", read.GetRawText()))).GetProperty("coversLoan").GetBoolean());
+        var less = Edited(read, n => n["amountCents"] = 159_999);
+        Assert.False((await app.Api.Ok(app.Api.Send(HttpMethod.Post, Path(monthly) + "/preview", less))).GetProperty("coversLoan").GetBoolean());
+
+        // The loan's own fortnightly repayment, kept: every 2 weeks at 1,000.00 covers 26,000.00 a year.
+        var fortnightly = await LoanCategory(app, 100_000, "fortnightly");
+        var own = await Read(app, fortnightly);
+        Assert.True((await app.Api.Ok(app.Api.Send(HttpMethod.Post, Path(fortnightly) + "/preview", own.GetRawText()))).GetProperty("coversLoan").GetBoolean());
+    }
+
+    [Fact]
+    public void Leaving_out_the_same_unreadable_row_again_logs_it_once()
+    {
+        var logs = new Budgeting.Api.Tests.Auth.LogCapture();
+        using var factory = Microsoft.Extensions.Logging.LoggerFactory.Create(b => b.AddProvider(logs));
+        var bad = new NeedRow { CategoryId = Guid.NewGuid(), Kind = (NeedKind)(-1), AmountCents = 1, Mode = NeedMode.TopUp };
+
+        StoredShapes.Readable([bad], factory.CreateLogger("test"));
+        StoredShapes.Readable([bad], factory.CreateLogger("test"));
+
+        Assert.Single(logs.Lines);
+    }
+
     [Fact]
     public void Leaving_out_an_unreadable_row_logs_its_type_and_id_and_nothing_else()
+
     {
         var logs = new Budgeting.Api.Tests.Auth.LogCapture();
         using var factory = Microsoft.Extensions.Logging.LoggerFactory.Create(b => b.AddProvider(logs));

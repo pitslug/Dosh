@@ -532,7 +532,6 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
         // As RegisterRows.TransferEffectCents: with a category or income filter a transfer adds the cash leg's amount, whichever leg stands for it.
         const amounts = t.transferAccountId && (categoryId || income) ? [onCash(t) ? t.amountCents : -t.amountCents]
           : categoryId && t.splits.length ? t.splits.filter((l) => l.categoryId === categoryId).map((l) => l.amountCents) : [t.amountCents];
-
         for (const a of amounts) { if (a < 0) outCents -= a; else inCents += a; }
       }
       const list: AllAccountsList = {
@@ -1031,10 +1030,9 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
       // As BudgetMonthShaper.NeedDetails: a weekly, fortnightly or monthly need says its month figure before money left over.
       const weeks = weeksIn(month);
       const withFigure: Need = stored && (stored.kind === 'weekly' || stored.kind === 'fortnightly' || stored.kind === 'monthly')
-        ? { ...stored, monthFigureCents: stored.kind === 'weekly' ? stored.amountCents * weeks : stored.kind === 'fortnightly' ? Math.ceil((stored.amountCents * weeks) / 2) : stored.amountCents }
+        ? { ...stored, monthFigureCents: stored.kind === 'weekly' ? stored.amountCents * weeks : stored.kind === 'fortnightly' ? fortnightMonthFigure(stored.amountCents, weeks) : stored.amountCents }
         : stored;
       const need: Need = bufferInEffect() === l.id ? { kind: 'buffer', amountCents: figures.monthNeededCents, mode: null, scheduledItemId: null } : withFigure;
-
       return {
         id: l.id, name: l.name, kind: l.kind, isHidden: hidden.has(l.id), priority: priorityOf(l.id), need,
         bill: bill ? billView(l, bill, month) : null,

@@ -6,6 +6,7 @@ using Budgeting.Api.Tests.Budgets;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
 
 namespace Budgeting.Api.Tests.Accounts;
 
@@ -145,6 +146,101 @@ public class LoanRepaymentBackfillTests
             Assert.True(made[withBill]);
             Assert.True(made[withNeed]);
             Assert.False(made[without]);
+        });
+    }
+
+    [Fact]
+    public async Task A_stored_next_due_date_that_has_passed_starts_the_repayment_at_its_first_date_from_today_and_moves_the_stored_date()
+    {
+        using var app = new FixedDateApp("2026-11-30");
+        var (loan, category) = await NewLoan(app.Api, terms: Terms(250000, "monthly", "2026-10-04"));
+        await AsFromBeforeTheChange(app, loan, category);
+
+        Assert.Equal(1, await LoanRepaymentBackfill.RunAsync(app.Services));
+
+        var bill = Assert.Single(await BillsOf(app.Api, category));
+        Assert.Equal("2026-12-04", bill.Str("startDate"));
+        Assert.Equal("monthlyOnDay", bill.GetProperty("schedule").Str("pattern"));
+        await app.WithDbAsync(async db => Assert.Equal(new DateOnly(2026, 12, 4), (await db.Set<LoanTerms>().SingleAsync(t => t.AccountId == loan)).NextDue));
+        // November asks nothing for the dates before today that were never owed.
+        Assert.Equal(0, (await app.Month("2026-11")).Figures(category).Cents("monthNeededCents"));
+    }
+
+    [Fact]
+    public async Task A_budget_whose_backfill_fails_is_logged_by_type_and_id_and_the_others_still_get_theirs()
+    {
+        var race = new Budgeting.Api.Tests.Ingest.RaceBeforeSave();
+        using var app = new FixedDateApp("2026-11-30", race);
+        var other = await BudgetKit.CreateBudgetAsync(app.Api.Client, "Backfill fails");
+        var (failing, failingCategory) = await NewLoan(app.Api.ForBudget(other), "Failing loan");
+        await AsFromBeforeTheChange(app, failing, failingCategory, other);
+        var (loan, category) = await NewLoan(app.Api, "Working loan");
+        await AsFromBeforeTheChange(app, loan, category);
+        race.When = db => db.ChangeTracker.Entries<ScheduledItem>().Any(e => e.State == EntityState.Added && e.Entity.CategoryId == failingCategory);
+        race.Race = () => throw new InvalidOperationException("the database is unhappy");
+        var logs = new Budgeting.Api.Tests.Auth.LogCapture();
+        using var factory = LoggerFactory.Create(b => b.AddProvider(logs));
+
+        var made = await LoanRepaymentBackfill.RunAsync(app.Services, factory.CreateLogger("test"));
+
+        Assert.True(race.Ran);
+        Assert.Equal(1, made);
+        Assert.Single(await BillsOf(app.Api, category));
+        Assert.Empty(await BillsOf(app.Api.ForBudget(other), failingCategory));
+        var line = Assert.Single(logs.Lines, l => l.StartsWith("Error ", StringComparison.Ordinal));
+        Assert.Contains(other.ToString(), line, StringComparison.Ordinal);
+        Assert.Contains(nameof(InvalidOperationException), line, StringComparison.Ordinal);
+        Assert.DoesNotContain("unhappy", line, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_second_instance_making_the_same_repayment_at_once_is_a_clash_the_backfill_lets_go()
+    {
+        var race = new Budgeting.Api.Tests.Ingest.RaceBeforeSave();
+        using var app = new FixedDateApp("2026-11-30", race);
+        var (loan, category) = await NewLoan(app.Api);
+        await AsFromBeforeTheChange(app, loan, category);
+        race.When = db => db.ChangeTracker.Entries<ScheduledItem>().Any(e => e.State == EntityState.Added && e.Entity.CategoryId == category);
+        // The other instance's backfill saves the same repayment first.
+        race.Race = () => app.WithDbAsync(async db =>
+        {
+            db.Add(new ScheduledItem { Kind = ScheduledKind.Bill, Name = "Other instance", CategoryId = category, AmountCents = 320000, StartDate = new DateOnly(2026, 12, 1),
+                Pattern = SchedulePatternKind.MonthlyOnDay, DayOfMonth = 1, EveryN = 1 });
+            (await db.Set<LoanTerms>().SingleAsync(t => t.AccountId == loan)).RepaymentNeedMade = true;
+            await db.SaveChangesAsync();
+        });
+        var logs = new Budgeting.Api.Tests.Auth.LogCapture();
+        using var factory = LoggerFactory.Create(b => b.AddProvider(logs));
+
+        var made = await LoanRepaymentBackfill.RunAsync(app.Services, factory.CreateLogger("test"));
+
+        Assert.True(race.Ran);
+        Assert.Equal(0, made);
+        Assert.Single(await BillsOf(app.Api, category));
+        Assert.DoesNotContain(logs.Lines, l => l.StartsWith("Error ", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task Terms_with_nothing_to_make_a_repayment_on_are_marked_so_no_start_reads_them_again()
+    {
+        using var app = new FixedDateApp("2026-11-30");
+        var (noCategory, noCategoryPayment) = await NewLoan(app.Api, "No category loan");
+        var (notLoan, notLoanPayment) = await NewLoan(app.Api, "Not a loan");
+        await AsFromBeforeTheChange(app, noCategory, noCategoryPayment);
+        await AsFromBeforeTheChange(app, notLoan, notLoanPayment);
+        await app.WithDbAsync(async db =>
+        {
+            (await db.Set<Account>().SingleAsync(a => a.Id == noCategory)).PaymentCategoryId = null;
+            (await db.Set<Account>().SingleAsync(a => a.Id == notLoan)).Group = AccountGroup.Cash;
+            await db.SaveChangesAsync();
+        });
+
+        Assert.Equal(0, await LoanRepaymentBackfill.RunAsync(app.Services));
+
+        await app.WithDbAsync(async db =>
+        {
+            Assert.True((await db.Set<LoanTerms>().SingleAsync(t => t.AccountId == noCategory)).RepaymentNeedMade);
+            Assert.True((await db.Set<LoanTerms>().SingleAsync(t => t.AccountId == notLoan)).RepaymentNeedMade);
         });
     }
 

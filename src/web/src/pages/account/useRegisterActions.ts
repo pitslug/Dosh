@@ -102,7 +102,6 @@ export function useRegisterActions(
           return only ? UNDO_TEXT.deleted(about(only)) : BULK_STEP[action](r.changed);
         }));
     },
-
     /**
      * setCategory on every row the list's filter matches (SPEC 4.4), sent with the count the person was shown. Any refusal
      * (a changed count above all) shows the server's words and reads the list and its count again.

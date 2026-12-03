@@ -10,7 +10,6 @@ import { addDays, parseIso, toIso } from '../../dates';
 const INVALID = 'need_invalid';
 const STALE = 'need_by_date_stale';
 const CHANGED = 'need_changed';
-
 const MAX_CENTS = 1_000_000_000_000;
 const MAX_MONTHS = 120;
 const KINDS = ['none', 'weekly', 'fortnightly', 'monthly', 'byDate'] as const;
@@ -197,13 +196,13 @@ export function needEndpoints(store: NeedStore) {
     return c;
   };
 
-  /** As NeedStamp.Of: a stamp of what the read shows as stored, from its content only, never an id. */
+  /** As NeedStamp.Of: a stamp of what the read shows as stored and the category's priority, from content only, never an id. */
   const stamp = (id: string): string => {
     const amount = store.amountNeed(id);
-    if (amount) return `need|${amount.kind}|${amount.amountCents}|${amount.mode}`;
-    const b = store.bill(id);
-    if (!b) return 'none';
-    return `bill|${b.amountCents}|${b.mode ?? 'topUp'}|${b.isActive}|${b.startDate}|${JSON.stringify(b.schedule)}`;
+    const b = amount ? undefined : store.bill(id);
+    const need = amount ? `need|${amount.kind}|${amount.amountCents}|${amount.mode}`
+      : b ? `bill|${b.amountCents}|${b.mode ?? 'topUp'}|${b.isActive}|${b.startDate}|${JSON.stringify(b.schedule)}` : 'none';
+    return `${need}|priority|${store.priorityOf(id)}`;
   };
 
   const view = (id: string): CategoryNeed => {

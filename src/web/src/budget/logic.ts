@@ -3,7 +3,6 @@
 import { formatMoney } from '../money';
 import type { BudgetBuffer, BudgetCategory, BudgetGroup, BudgetMonth, BudgetPay, Cents, LoanFrequency, NeedChoice, Priority, ScheduledItem } from '../api/types';
 
-
 /** Leaf categories (the ones money is allocated to) in display order. */
 export function leaves(groups: BudgetGroup[]): BudgetCategory[] {
   return groups.flatMap((g) => g.categories.flatMap((c) => (c.items.length ? c.items : [c])));

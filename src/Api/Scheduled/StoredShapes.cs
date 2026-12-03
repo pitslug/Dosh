@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using Budgeting.Api.Categories;
 using Budgeting.Api.Logging;
 using Budgeting.Engine.Needs;
@@ -9,8 +10,11 @@ namespace Budgeting.Api.Scheduled;
 /// Whether a stored need or scheduled item holds only words the app knows (docs/SPEC.md 4.9). A row stored before enums had
 /// to be words can hold a number outside its enum (a <c>Needs</c> row of kind 7), and a word from a later version can be
 /// unknown here; such a row is left out of every budget read and of the scheduled items' list, with an Error event naming
-/// its type and id only, so one bad row never breaks the budget. The need read says it could not be read, and setting the
-/// need again replaces it.
+/// its type and id only (once per row in a process), so one bad row never breaks the budget. The need read says it could not
+/// be read, and setting the need again replaces it. Unknown text reaches here as an out-of-range value through
+/// <see cref="Data.StoredWordConverter{TEnum}"/>; every reader that builds a schedule or an engine need from a stored row
+/// checks <see cref="IsReadable(ScheduledItem)"/> first.
+
 /// </summary>
 public static class StoredShapes
 {
@@ -31,13 +35,16 @@ public static class StoredShapes
     /// <summary>The readable items, in their order; each one left out is logged by type and id.</summary>
     public static List<ScheduledItem> Readable(IEnumerable<ScheduledItem> items, ILogger logger) => Keep(items, IsReadable, i => i.Id, "ScheduledItem", logger);
 
+    /// <summary>The rows already logged in this process: each is logged once, not on every read.</summary>
+    private static readonly ConcurrentDictionary<Guid, byte> Logged = new();
+
     private static List<T> Keep<T>(IEnumerable<T> rows, Func<T, bool> readable, Func<T, Guid> id, string type, ILogger logger)
     {
         var kept = new List<T>();
         foreach (var row in rows)
         {
             if (readable(row)) kept.Add(row);
-            else AppEvents.UnreadableStoredRow(logger, type, id(row));
+            else if (Logged.TryAdd(id(row), 0)) AppEvents.UnreadableStoredRow(logger, type, id(row));
         }
         return kept;
     }

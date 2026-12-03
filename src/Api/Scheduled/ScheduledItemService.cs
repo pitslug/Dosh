@@ -168,7 +168,7 @@ public sealed class ScheduledItemService(AppDbContext db, TimeProvider clock, IL
         i.Id, i.BudgetId, i.Kind,
         i.Kind == ScheduledKind.Bill && i.CategoryId is Guid categoryId && categoryNames.TryGetValue(categoryId, out var name) ? name : i.Name,
         i.AmountCents, i.CategoryId, i.StartDate, ScheduleMapping.ToDto(i), i.IsActive,
-        i.Kind == ScheduledKind.Pay ? null : i.Mode, ScheduledRules.NextDue(i, today));
+        i.Kind == ScheduledKind.Pay ? null : i.Mode, StoredShapes.IsReadable(i) ? ScheduledRules.NextDue(i, today) : null);
 
     private static ApiProblem NoModeOnPay() => ApiProblem.BadInput("A pay has no mode.");
 

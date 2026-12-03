@@ -88,8 +88,11 @@ public sealed class CategoryNeedService(AppDbContext db, TimeProvider clock)
         var category = await FindAsync(id);
         var row = await db.Set<Need>().AsNoTracking().FirstOrDefaultAsync(n => n.CategoryId == id);
         var bill = row is null ? await OneNeed.BillAsync(db, id) : null;
-        var unreadable = (row is not null && !StoredShapes.IsReadable(row))
-            || (await db.Set<ScheduledItem>().AsNoTracking().Where(s => s.CategoryId == id).ToListAsync()).Any(s => !StoredShapes.IsReadable(s));
+        // Unreadable is judged on what the read would show: the Need row, else the need by a date, and only with neither on
+        // anything else stored for the category (an item whose kind is unknown is no need by a date the read can find).
+        var unreadable = row is not null ? !StoredShapes.IsReadable(row)
+            : bill is not null ? !StoredShapes.IsReadable(bill)
+            : (await db.Set<ScheduledItem>().AsNoTracking().Where(s => s.CategoryId == id).ToListAsync()).Any(s => !StoredShapes.IsReadable(s));
         return await ViewAsync(category, row, bill, unreadable);
     }
 
@@ -140,7 +143,7 @@ public sealed class CategoryNeedService(AppDbContext db, TimeProvider clock)
         var bill = await OneNeed.BillForWriteAsync(db, id);
         // A window read before another change sends the stamp of what it read: whatever this body says, it was decided on
         // a need that is no longer the stored one.
-        if (input?.Revision is { } read && read != NeedStamp.Of(row, bill))
+        if (input?.Revision is { } read && read != NeedStamp.Of(row, bill, category.Priority))
             throw Stale($"{category.Name}'s need was changed after this window read it.", OneNeed.ChangedCode);
         if (wanted.Kind != NeedChoice.None) await OneNeed.RequireCanTakeAsync(db, category, wanted.Kind == NeedChoice.ByDate);
         // Setting the need again replaces anything stored for the category that holds a word the app does not know.
@@ -290,7 +293,8 @@ public sealed class CategoryNeedService(AppDbContext db, TimeProvider clock)
 
     private async Task<CategoryNeedView> ViewAsync(Category category, Need? row, ScheduledItem? bill, bool unreadable)
     {
-        var revision = NeedStamp.Of(row, bill);
+        var revision = NeedStamp.Of(row, bill, category.Priority);
+
         var refusal = await OneNeed.WhyCannotTakeAsync(db, category);
         var mayHold = refusal is null;
         if (unreadable)
@@ -400,5 +404,4 @@ public sealed class CategoryNeedService(AppDbContext db, TimeProvider clock)
 
     private static ApiProblem Stale(string detail, string code = OneNeed.StaleCode) =>
         ApiProblem.Conflict(detail + " Read the need again before saving.", code);
-
 }

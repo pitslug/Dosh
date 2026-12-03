@@ -98,7 +98,6 @@ export function needBody(read: CategoryNeed, v: NeedFormValues, today: Date, amo
     byDate: { ...(b ? { scheduledItemId: b.scheduledItemId } : {}), nextDue: date, repeat: 'months', everyMonths, ...day, isActive: v.active },
     revision,
   };
-
 }
 
 /** Whether saving this body removes the stored need by a date: worked out from the read. */

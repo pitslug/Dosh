@@ -445,7 +445,6 @@ describe('the preview', () => {
   });
 
   it('shows the server’s refusal where the sentence would be, and typing goes on', async () => {
-
     const preview = vi.spyOn(home(), 'previewNeed').mockRejectedValue(new ApiError(400, 'Every how many months must be from 1 to 120.', null, 'need_invalid'));
     await open(await category('water'));
     fireEvent.change(select('Repeats'), { target: { value: 'custom' } });
@@ -660,6 +659,20 @@ describe('Save sends one PUT', () => {
     expect(within(screen.getByRole('dialog')).getByText('This need could not be read; set it again.')).toBeTruthy();
     expect(select('Needed').value).toBe('none');
     expect(Array.from(select('Needed').options).map((o) => o.value)).toEqual(['none', 'weekly', 'fortnightly', 'monthly', 'byDate']);
+    // An unedited Save would remove it: the window says so before Save, from the read and the form.
+    expect(screen.getByText('Saving Nothing removes the need that could not be read.')).toBeTruthy();
+    fireEvent.change(select('Needed'), { target: { value: 'weekly' } });
+    expect(screen.queryByText('Saving Nothing removes the need that could not be read.')).toBeNull();
+  });
+
+  it('refuses a Save from a window read before the priority was changed elsewhere', async () => {
+    await home().setNeed('groceries', { kind: 'weekly', amountCents: 20000, mode: 'topUp', priority: 'important' });
+    await open(await category('groceries'));
+    await home().updateCategory('groceries', { priority: 'critical' });
+    fireEvent.change(input('Amount a week'), { target: { value: '210' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    expect(await screen.findByRole('button', { name: 'Read it again' })).toBeTruthy();
+    expect((await home().getNeed('groceries')).priority).toBe('critical');
   });
 
   it('shows the read’s own words above the form and offers only Nothing where the category may hold no need', async () => {
@@ -808,5 +821,4 @@ describe('a loan’s repayment', () => {
     expect(await screen.findByText(SHORT)).toBeTruthy();
     expect(put).not.toHaveBeenCalled();
   });
-
 });

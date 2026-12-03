@@ -325,7 +325,6 @@ function NeedForm({ budgetId, category: c, read, onClose, onReread }: {
         <h2>What {c.name} needs</h2>
         {!mayHold && <p className="warnbox">{read.mayHoldDetail ?? `${c.name} cannot hold a need. Choose Nothing to remove it.`}</p>}
         {read.unreadable && <p className="warnbox">This need could not be read; set it again.</p>}
-
         <Field id="nd-kind" label={L.needed}>
           <select id="nd-kind" value={kind} onChange={(e) => set('kind', e.target.value as NeedChoice)}>
             {kinds.map((k) => <option key={k} value={k}>{KIND_TEXT[k]}</option>)}
@@ -410,6 +409,8 @@ function NeedForm({ budgetId, category: c, read, onClose, onReread }: {
         )}
         {dropWords && <p className="quiet">{dropWords}</p>}
         {removeWords && <p className="quiet">{removeWords}</p>}
+        {/* What cannot be read reads as Nothing, so an unedited Save removes it: said before Save, from the read and the form. */}
+        {read.unreadable && kind === 'none' && <p className="quiet">Saving Nothing removes the need that could not be read.</p>}
         {error && <p className="err" role="alert">{error}</p>}
         {warnings.length > 0 && (
           <div className="warnbox" role="alert">

@@ -112,6 +112,9 @@ public static partial class AppEvents
     [LoggerMessage(Level = LogLevel.Information, Message = "Loan repayments made at start-up {Count}")]
     public static partial void LoanRepaymentsBackfilled(ILogger logger, int count);
 
+    [LoggerMessage(Level = LogLevel.Error, Message = "Loan repayments not made at start-up for a budget {BudgetId} {ExceptionType}")]
+    public static partial void LoanRepaymentBackfillFailed(ILogger logger, Guid budgetId, string exceptionType);
+
     [LoggerMessage(Level = LogLevel.Error, Message = "Stored row could not be read and was left out {Type} {Id}")]
     public static partial void UnreadableStoredRow(ILogger logger, string type, Guid id);
 }
