@@ -300,6 +300,29 @@ public class AllocationChangeTests
     }
 
     [Fact]
+    public async Task With_more_than_200_rows_a_201st_row_that_does_not_join_the_oldest_shown_row_gives_a_gap_line_above_the_older_line()
+    {
+        // The 201st row is read anyway, so it is checked against the oldest shown row like any other pair (review of
+        // 3 December 2026): here it ends at 0.50, while the oldest shown row starts from 1.00.
+        using var app = NewApp();
+        var groceries = await app.Api.NewCategory("Groceries");
+        await StoreRowsAsync(app, groceries, 201);
+        await app.WithDbAsync(async db =>
+        {
+            var oldest = (await db.Set<AllocationChange>().Where(c => c.CategoryId == groceries).ToListAsync()).MinBy(c => c.AtTicks)!;
+            oldest.AfterCents = 50;
+            await db.SaveChangesAsync();
+        });
+
+        var texts = await TextsAsync(app.Api, groceries);
+
+        Assert.Equal(202, texts.Count);
+        Assert.Equal("change set 100>200 100", texts[199]);
+        Assert.Equal("gap - 50>100 50", texts[200]);
+        Assert.Equal("older - 0>50 50", texts[201]);
+    }
+
+    [Fact]
     public async Task Set_100_then_200_then_100_and_undoing_the_first_reads_as_one_unbroken_chain()
     {
         using var app = NewApp();

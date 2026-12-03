@@ -39,8 +39,9 @@ public sealed class AllocationMoves(AppDbContext db)
     /// figure is not the after figure of the row beneath it), a gap line on top when the newest row does not end at the stored
     /// allocation, and an opening line at the bottom when the oldest shown row does not start from zero; with no rows, only
     /// the opening line, when something is allocated. When more rows exist than are shown (one more is read to find out),
-    /// the bottom line is an older line instead, always, with the same figures an opening line would have (zero to the
-    /// oldest shown row's before figure): those rows explain it, so nothing is called unexplained. The rows and the stored
+    /// the bottom line is an older line instead, always, from zero to what the newest row not shown ended at: those rows
+    /// explain it, so nothing is called unexplained. That row is checked against the oldest shown row, and a gap line
+    /// stands between them when the two do not join. The rows and the stored
     /// allocation are read in one snapshot. A category not in this budget is the same 404 as one that does not exist.
     /// </summary>
     public async Task<MovesView> ReadAsync(YearMonth month, Guid categoryId)
@@ -56,8 +57,9 @@ public sealed class AllocationMoves(AppDbContext db)
             .OrderByDescending(c => c.AtTicks).ThenByDescending(c => c.Id)
             .Take(MaxRows + 1)
             .ToListAsync();
-        var older = rows.Count > MaxRows;
-        if (older) rows.RemoveAt(MaxRows);
+        // The row past the cap is read only to learn that older rows exist, and what it ended at.
+        var beyond = rows.Count > MaxRows ? rows[MaxRows] : null;
+        if (beyond is not null) rows.RemoveAt(MaxRows);
         var stored = await db.Set<Allocation>().Where(a => a.CategoryId == categoryId && a.Month == month.Key)
             .Select(a => (long?)a.AmountCents).SingleOrDefaultAsync() ?? 0;
         var otherIds = rows.Select(r => r.OtherCategoryId).OfType<Guid>().Distinct().ToList();
@@ -74,7 +76,13 @@ public sealed class AllocationMoves(AppDbContext db)
                 row.OtherCategoryId is Guid other ? names.GetValueOrDefault(other) : null));
             above = row.BeforeCents;
         }
-        if (older) lines.Add(Unexplained(MoveLineKind.Older, 0, above));
+        if (beyond is not null)
+        {
+            // The row past the cap is checked against the oldest shown row like any other pair (review of 3 December 2026);
+            // the older line then runs to what it ended at.
+            if (beyond.AfterCents != above) lines.Add(Unexplained(MoveLineKind.Gap, beyond.AfterCents, above));
+            lines.Add(Unexplained(MoveLineKind.Older, 0, beyond.AfterCents));
+        }
         else if (above != 0) lines.Add(Unexplained(MoveLineKind.Opening, 0, above));
         return new MovesView(month.ToString(), categoryId, stored, lines);
     }
