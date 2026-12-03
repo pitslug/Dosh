@@ -148,7 +148,7 @@ Open items found during the build that were not fixed in the slice that found th
 
 ## Owner decisions, 3 December 2026 (being built)
 
-- **Hiding a category that holds money asks to return its Available to Unallocated** (an ordinary move this month, undoable) and then hides it; an overspent category must be covered first; a hidden category still shows on the budget page while its month is not zero, so the payment-category hide guard can go.
+- **Hiding a category that holds money asks to return its Available to Unallocated** (owner decision): built on branch `r4-hide-returns` (b6ae078, not merged) and backed out after its third blocked review, as agreed with the owner (two blocked reviews on the same package: stop patching). What it holds: a server `returnableCents` (the lowest Available from the month on, the buffer release's cap), a move refused with `return_changed` when that figure changed, the question and its words on the budget page and in the Categories window, the safety net showing hidden rows whose month is not zero, no funding on a hidden row's panel. The last review's blocker: a refusal's words live apart from the question's state, so a path that drops the question (Cover overspending, Show, another Hide) leaves them to appear under another category's box. Deeper fix before merging: keep the refusal inside the question's own state (`{ id, back, key, error }`). Its other notes: the window rechecks no other row's question after its re-read; Cancel leaves the words; window tests use fixed sleeps.
 
 ## Owner decisions, 3 December 2026 (settled, nothing to build)
 
