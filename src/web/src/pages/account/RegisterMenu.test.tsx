@@ -142,16 +142,18 @@ describe('the row menu', () => {
     let release: () => void = () => undefined;
     const gate = new Promise<void>((r) => { release = r; });
     vi.spyOn(scoped, 'listCategories').mockImplementation(async () => { await gate; return real(); });
-    open();
-    fireEvent.contextMenu((await rowOf(/^Select Coastline Fuel/)).cells[2] as HTMLElement);
-    fireEvent.click(within(menu()).getByRole('menuitem', { name: /Split/ }));
-    const lines = () => screen.getAllByRole('combobox', { name: /^Category, line/ }) as HTMLInputElement[];
-    await waitFor(() => expect(lines()).toHaveLength(2));
-    // Until the categories arrive the row's category has no full name to show.
-    expect(lines()[0]?.value).not.toBe('Living: Fuel');
-    await act(async () => { release(); await gate; });
-    await waitFor(() => expect(lines().map((b) => b.value)).toEqual(['Living: Fuel', '']));
-    expect(writes).toHaveLength(0);
+    try {
+      open();
+      fireEvent.contextMenu((await rowOf(/^Select Coastline Fuel/)).cells[2] as HTMLElement);
+      fireEvent.click(within(menu()).getByRole('menuitem', { name: /Split/ }));
+      const lines = () => screen.getAllByRole('combobox', { name: /^Category, line/ }) as HTMLInputElement[];
+      await waitFor(() => expect(lines()).toHaveLength(2));
+      // Until the categories arrive the row's category has no full name to show.
+      expect(lines()[0]?.value).not.toBe('Living: Fuel');
+      await act(async () => { release(); await gate; });
+      await waitFor(() => expect(lines().map((b) => b.value)).toEqual(['Living: Fuel', '']));
+      expect(writes).toHaveLength(0);
+    } finally { release(); }
   });
 
   it('Edit opened before the categories have arrived shows the row\'s category by its full name when they do', async () => {
@@ -160,15 +162,17 @@ describe('the row menu', () => {
     let release: () => void = () => undefined;
     const gate = new Promise<void>((r) => { release = r; });
     vi.spyOn(scoped, 'listCategories').mockImplementation(async () => { await gate; return real(); });
-    open();
-    fireEvent.contextMenu((await rowOf(/^Select Coastline Fuel/)).cells[2] as HTMLElement);
-    key('e');
-    const box = await screen.findByRole('combobox', { name: /^Category, Coastline Fuel/ }) as HTMLInputElement;
-    await act(async () => { release(); await gate; });
-    await waitFor(() => expect(box.value).toBe('Living: Fuel'));
-    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
-    await waitFor(() => expect(screen.queryByRole('button', { name: 'Save' })).toBeNull());
-    expect(screen.queryByRole('alert')).toBeNull();
+    try {
+      open();
+      fireEvent.contextMenu((await rowOf(/^Select Coastline Fuel/)).cells[2] as HTMLElement);
+      key('e');
+      const box = await screen.findByRole('combobox', { name: /^Category, Coastline Fuel/ }) as HTMLInputElement;
+      await act(async () => { release(); await gate; });
+      await waitFor(() => expect(box.value).toBe('Living: Fuel'));
+      fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+      await waitFor(() => expect(screen.queryByRole('button', { name: 'Save' })).toBeNull());
+      expect(screen.queryByRole('alert')).toBeNull();
+    } finally { release(); }
   });
 
   it('is not offered while a row is being edited', async () => {
@@ -328,6 +332,24 @@ describe('Delete', () => {
     for (const k of ['n', 'e', 'ArrowDown', 'ArrowUp', 'Delete', 'Escape', 'a', 'c', 'd']) expect(fireEvent.keyDown(box, { key: k })).toBe(true);
     expect(screen.getByRole('combobox', { name: /^Date, new transaction/ })).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Save' })).toBeTruthy();
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+    expect(document.activeElement).toBe(box);
+    expect(writes).toHaveLength(0);
+  });
+
+  it('leaves every key on a tick box alone while a row is being edited, with nothing being added', async () => {
+    open();
+    const fuel = await rowOf(/^Select Coastline Fuel/);
+    const fruit = await rowOf(/^Select Corner Fruit Shop/);
+    fireEvent.click(fruit.cells[2] as HTMLElement);
+    fireEvent.click(fruit.cells[2] as HTMLElement);
+    await screen.findByRole('combobox', { name: /^Payee, Corner Fruit Shop/ });
+    expect(screen.queryByRole('combobox', { name: /^Date, new transaction/ })).toBeNull();
+    const box = within(fuel).getByRole('checkbox');
+    box.focus();
+    for (const k of ['n', 'e', 'ArrowDown', 'ArrowUp', 'Delete', 'Escape', 'a', 'c', 'd']) expect(fireEvent.keyDown(box, { key: k })).toBe(true);
+    expect(screen.getByRole('combobox', { name: /^Payee, Corner Fruit Shop/ })).toBeTruthy();
+    expect(screen.queryByRole('combobox', { name: /^Date, new transaction/ })).toBeNull();
     expect(screen.queryByRole('alertdialog')).toBeNull();
     expect(document.activeElement).toBe(box);
     expect(writes).toHaveLength(0);

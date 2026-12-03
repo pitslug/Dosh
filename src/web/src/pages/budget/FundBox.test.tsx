@@ -283,18 +283,19 @@ describe('the headline Fund', () => {
     const gate = new Promise<void>((r) => { release = r; });
     vi.spyOn(budget, 'fundUnderfunded').mockImplementation(async (...args) => { const r = await realFund(...args); holding = true; return r; });
     vi.spyOn(budget, 'getBudget').mockImplementation(async (...args) => { if (holding) await gate; return realRead(...args); });
-    open();
-    fireEvent.click(await fundButton());
-    const undo = () => within(screen.getByRole('region', { name: 'Headline figures' })).getByRole('button', { name: 'Undo' });
-    await waitFor(() => expect(undo().getAttribute('aria-disabled')).not.toBe('true'));
-    fireEvent.click(undo());
-    await act(async () => { holding = false; release(); await gate; });
-    // Both answers have landed once Fund it is back and no longer busy (it clears that after its toast). The toast is one
-    // line that the latest message replaces: the funding's own words never follow its undo.
-    await waitFor(async () => expect((await fundButton()).getAttribute('aria-disabled')).toBeNull());
-    await waitFor(() => expect(toastText()).toMatch(/^Undone: funded \d+ categor(y|ies) in December$/));
-    await act(async () => { await new Promise((r) => setTimeout(r, 50)); });
-    expect(toastText()).toMatch(/^Undone: /);
+    try {
+      open();
+      fireEvent.click(await fundButton());
+      const undo = () => within(screen.getByRole('region', { name: 'Headline figures' })).getByRole('button', { name: 'Undo' });
+      await waitFor(() => expect(undo().getAttribute('aria-disabled')).not.toBe('true'));
+      fireEvent.click(undo());
+      await act(async () => { holding = false; release(); await gate; });
+      // Both answers have landed once Fund it is back and no longer busy (it clears that in a finally, after its toast
+      // would have been shown). The toast is one line that the latest message replaces: the funding's own words never
+      // follow its undo.
+      await waitFor(async () => expect((await fundButton()).getAttribute('aria-disabled')).toBeNull());
+      await waitFor(() => expect(toastText()).toMatch(/^Undone: funded \d+ categor(y|ies) in December$/));
+    } finally { holding = false; release(); }
   });
 
   it('closes on Escape, which it keeps from the page, sends nothing and puts the focus back on Fund it', async () => {

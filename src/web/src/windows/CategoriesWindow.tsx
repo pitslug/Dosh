@@ -127,42 +127,34 @@ export function CategoriesWindow({ budgetId, at }: { budgetId: string; at: strin
     setConfirm(null);
     focusLater('#cw-rename', true);
   }
-  // A leave or Enter that arrived while a rename was being sent: run once that one is answered, dropped if it was saved
-  // (the box has closed).
-  const queuedRename = useRef<{ then?: () => void } | null>(null);
   /**
    * Saves the open rename: nothing to send when the name is unchanged, nor when the box is left (`left`) still holding the
    * name the server just refused (Enter, a deliberate press, sends it again). The refused name is marked on any failure,
-   * a request lost in transit included, so such a save is not retried on leaving the box; only Enter retries it. A save
-   * asked for while another is being sent waits for it (`queuedRename`) and is never lost. Resolves to whether the box
-   * can close.
+   * a request lost in transit included, so such a save is not retried on leaving the box; only Enter retries it. A leave
+   * or Enter while the request itself is still being sent does nothing (as before; a shared save-on-blur hook is the
+   * later fix). Resolves to whether the box can close.
    */
   async function saveRename(then?: () => void, left = false): Promise<boolean> {
     const r = renamingRef.current;
-    if (!r) return false;
-    if (saving.current) { queuedRename.current = { then }; return false; }
+    if (!r || saving.current) return false;
     const name = tidy(r.draft);
     if (!name || name === r.name) { then?.(); setRenaming(null); setErr(null); return true; }
     if (left && name === r.refused) return false;
     saving.current = true;
-    // The box closes as soon as the rename is saved, before the categories are read again; anything queued is dropped.
+    // The box closes as soon as the rename is saved, before the categories are read again.
     const close = () => {
       saving.current = false;
-      queuedRename.current = null;
       if (renamingRef.current?.id === r.id) renamingRef.current = null;
       then?.();
       setRenaming((cur) => (cur?.id === r.id ? null : cur));
     };
-    // A refusal is marked and the box is free again as soon as it is known, before the refresh; then what waited is sent.
+    // A refusal is marked and the box is free again as soon as it is known, before the refresh, so a name edited and
+    // left while the refresh is on its way is sent.
     const refused = () => {
       saving.current = false;
       const mark = (cur: Rename | null) => (cur?.id === r.id ? { ...cur, refused: name } : cur);
       renamingRef.current = mark(renamingRef.current);
       setRenaming(mark);
-      const next = queuedRename.current;
-      queuedRename.current = null;
-      // As a leave: a press made before this answer never sends the name it refused again; an edited name is sent.
-      if (next && renamingRef.current?.id === r.id) void saveRename(next.then, true);
     };
     return run(() => (r.group ? b.updateCategoryGroup(r.id, { name }) : b.updateCategory(r.id, { name })), `Renamed to ${name}`, r.id, close, undefined, refused);
   }
