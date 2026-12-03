@@ -109,6 +109,10 @@ public class InvalidInputTests
         AssertRejected(new Scenario().Allocate(default, Groceries, 10));
 
     [Fact]
+    public void A_ledger_entry_with_an_unset_date_throws() =>
+        AssertRejected(new Scenario().Spend(Cash, default, 10, Groceries));
+
+    [Fact]
     public void Paying_a_loan_with_a_credit_card_throws() =>
         AssertRejected(new Scenario().StartingBalance(Cash, Nov1, 1000).Transfer(CardA, Mortgage, Nov15, 200));
 

@@ -12,6 +12,12 @@ public enum CategoryKind { Normal, CardPayment, LoanPayment }
 /// </summary>
 public enum CategoryPriority { Critical, Important, Flexible }
 
+/// <summary>
+/// The system kind of a group that holds payment categories. Payment groups are found only by this, never by name, so the
+/// owner may rename them (docs/SPEC.md 4.9).
+/// </summary>
+public enum PaymentGroupKind { CardPayments, LoanPayments }
+
 /// <summary>A heading in the budget that holds categories.</summary>
 public sealed class CategoryGroup : IBudgetOwned
 {
@@ -19,6 +25,12 @@ public sealed class CategoryGroup : IBudgetOwned
     public Guid BudgetId { get; set; }
     public required string Name { get; set; }
     public int SortOrder { get; set; }
+
+    /// <summary>
+    /// Set only on the group <c>PaymentCategories</c> creates to hold card or loan payment categories; null on every
+    /// other group. Never set or cleared through the API.
+    /// </summary>
+    public PaymentGroupKind? SystemKind { get; set; }
 
     /// <summary>The id the group has in the source it was imported from, or null. Unique within a budget when set.</summary>
     public string? ExternalId { get; set; }
@@ -61,6 +73,7 @@ public sealed class CategoryGroupConfiguration : IEntityTypeConfiguration<Catego
         builder.HasKey(g => g.Id);
         builder.Property(g => g.Name).HasMaxLength(200);
         builder.Property(g => g.ExternalId).HasMaxLength(Accounts.FieldLimits.ExternalId);
+        builder.Property(g => g.SystemKind).HasConversion<string>().HasMaxLength(20);
         builder.HasIndex(g => new { g.BudgetId, g.ExternalId }).IsUnique();
     }
 }

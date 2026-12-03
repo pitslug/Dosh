@@ -204,7 +204,11 @@ public sealed class CategoryService(AppDbContext db, BudgetSnapshotLoader budget
         category.IsMonthlyBuffer = true;
     }
 
-    /// <summary>Moves a category to another group, under a category, or back to the top level.</summary>
+    /// <summary>
+    /// Moves a category to another group, under a category, or back to the top level. A move to a new place puts it last
+    /// there (one after the highest sort order beside it), unless the patch sends its own <c>sortOrder</c>; a patch that
+    /// leaves the place as it was keeps the number.
+    /// </summary>
     private async Task MoveAsync(Category category, PatchBody<PatchCategoryInput> patch)
     {
         var parentId = patch.Has("parentId") ? patch.Value.ParentId : category.ParentId;
@@ -226,9 +230,28 @@ public sealed class CategoryService(AppDbContext db, BudgetSnapshotLoader budget
         }
 
         await RequireGroupAsync(groupId);
+        var moved = parentId != category.ParentId || groupId != category.GroupId;
         category.ParentId = parentId;
         category.GroupId = groupId;
         foreach (var item in await db.Set<Category>().Where(c => c.ParentId == category.Id).ToListAsync()) item.GroupId = groupId;
+        if (moved && !patch.Has("sortOrder")) category.SortOrder = await LastOrderAsync(category) + 1;
+    }
+
+    /// <summary>
+    /// The highest sort order of the categories beside <paramref name="category"/> in its place as the unit of work leaves
+    /// it (a parent made by Name what is there, and its held line item, are not saved yet), or -1 if there are none.
+    /// </summary>
+    private async Task<int> LastOrderAsync(Category category)
+    {
+        var (groupId, parentId, id) = (category.GroupId, category.ParentId, category.Id);
+        var local = db.Set<Category>().Local;
+        // A tracked row counts by its tracked place; a saved one the unit of work has not touched, by its saved place.
+        var saved = await db.Set<Category>().Where(c => c.GroupId == groupId && c.ParentId == parentId && c.Id != id)
+            .Select(c => new { c.Id, c.SortOrder }).ToListAsync();
+        var orders = saved.Where(r => local.All(l => l.Id != r.Id)).Select(r => r.SortOrder)
+            .Concat(local.Where(c => c.GroupId == groupId && c.ParentId == parentId && c.Id != id).Select(c => c.SortOrder))
+            .ToList();
+        return orders.Count == 0 ? -1 : orders.Max();
     }
 
     /// <summary>The sort order of the line item that holds what was there: first under its new parent.</summary>

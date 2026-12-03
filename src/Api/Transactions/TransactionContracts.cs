@@ -100,6 +100,13 @@ public sealed record TransactionView(
 {
     /// <summary>The undo step the write that returned this recorded (docs/SPEC.md 4.14); always null in lists.</summary>
     public Guid? UndoStepId { get; init; }
+
+    /// <summary>
+    /// On the answer to a PATCH that sent <c>approveIfReady: true</c>: true when this request approved the row, false when it
+    /// did not (it could not be cleared yet, or it was no longer waiting, say approved from another tab). Null on any other
+    /// answer and always in lists (docs/SPEC.md 4.4).
+    /// </summary>
+    public bool? ApprovedNow { get; init; }
 }
 
 /// <summary>What a delete answers: the undo step it recorded.</summary>

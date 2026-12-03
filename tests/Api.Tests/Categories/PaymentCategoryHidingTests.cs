@@ -49,6 +49,34 @@ public class PaymentCategoryHidingTests
         Assert.False(await IsHidden(app, category));
     }
 
+    [Theory]
+    [InlineData("credit", "Old jar card")]
+    [InlineData("loan", "Old jar loan")]
+    public async Task A_closed_account_changed_into_a_card_or_loan_gets_its_payment_category_hidden_and_reopening_shows_it(string group, string name)
+    {
+        using var app = new FixedDateApp("2026-12-05");
+        var account = await app.Api.CreateAccount(name, asAt: "2026-11-01");
+        await Close(app, account);
+
+        await app.Api.Ok(app.Api.Patch($"/api/accounts/{account}", new { group, loan = group == "loan" ? LoanTerms : null }));
+
+        var category = (await app.Api.Account(account)).GetProperty("paymentCategoryId").GetGuid();
+        Assert.True(await IsHidden(app, category));
+        await Reopen(app, account);
+        Assert.False(await IsHidden(app, category));
+    }
+
+    [Fact]
+    public async Task An_open_account_changed_into_a_card_gets_its_payment_category_shown()
+    {
+        using var app = new FixedDateApp("2026-12-05");
+        var account = await app.Api.CreateAccount("New jar card", asAt: "2026-11-01");
+
+        await app.Api.Ok(app.Api.Patch($"/api/accounts/{account}", new { group = "credit" }));
+
+        Assert.False(await IsHidden(app, (await app.Api.Account(account)).GetProperty("paymentCategoryId").GetGuid()));
+    }
+
     [Fact]
     public async Task A_repeated_close_changes_nothing_and_does_not_hide_again_what_the_owner_showed_by_hand()
     {

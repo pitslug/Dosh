@@ -604,6 +604,10 @@ namespace Budgeting.Api.Data.Migrations
                     b.Property<int>("SortOrder")
                         .HasColumnType("integer");
 
+                    b.Property<string>("SystemKind")
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)");
+
                     b.HasKey("Id");
 
                     b.HasIndex("BudgetId");
@@ -796,6 +800,9 @@ namespace Budgeting.Api.Data.Migrations
 
                     b.Property<DateOnly>("StartDate")
                         .HasColumnType("date");
+
+                    b.Property<bool>("SwitchedOffByClose")
+                        .HasColumnType("boolean");
 
                     b.Property<string>("Weekday")
                         .HasMaxLength(20)

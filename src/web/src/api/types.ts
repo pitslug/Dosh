@@ -682,11 +682,12 @@ export type AllocationChangeKind = 'set' | 'movedOut' | 'movedIn' | 'fundedUnder
  * One line of a category's moves list, newest first. A `fundedUnderfunded` change names the category the money came from
  * (null: Unallocated); `fundedOthers` is that category's own change, naming none. Every line carries the server's figures before and after and the
  * difference. A `change` is a recorded change; a `gap` is a change the list cannot explain (an import, or something before
- * the list began, between two rows or after the newest); `opening` is what the category held before the list began.
+ * the list began, between two rows or after the newest); `opening` is what the category held before the list began;
+ * `older`, in place of `opening` when there are more changes than are shown, is what the older changes (not shown) add up to.
  * On a change, a null `otherCategoryId` is Unallocated, and an id with a null `otherCategoryName` a category since deleted.
  */
 export interface MoveLine {
-  line: 'change' | 'gap' | 'opening';
+  line: 'change' | 'gap' | 'opening' | 'older';
   id: Id | null; at: string | null; kind: AllocationChangeKind | null;
   beforeCents: Cents; afterCents: Cents; deltaCents: Cents;
   otherCategoryId: Id | null; otherCategoryName: string | null;

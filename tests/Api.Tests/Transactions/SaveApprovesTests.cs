@@ -207,4 +207,84 @@ public sealed class SaveApprovesTests : IDisposable
         var other = await _app.RowAsync(added.OtherTransactionId!.Value);
         Assert.Equal(TransactionState.Reconciled, other!.State);
     }
+
+    // ---- approvedNow: whether this request approved the row (TODO.md, "approveIfReady: the toast can say 'approved'") ----
+
+    private static JsonValueKind ApprovedNowKind(JsonElement t) => t.GetProperty("approvedNow").ValueKind;
+
+    [Fact]
+    public async Task The_answer_says_approved_now_only_when_this_save_approved_the_row()
+    {
+        var (cash, food) = await _app.HouseholdAsync();
+        var ready = await Waiting(cash, "bank:now-1");
+        var bare = await Waiting(cash, "bank:now-2");
+
+        Assert.Equal(JsonValueKind.True, ApprovedNowKind(await Save(ready, new { categoryId = food, approveIfReady = true })));
+        Assert.Equal(JsonValueKind.False, ApprovedNowKind(await Save(bare, new { memo = "still no category", approveIfReady = true })));
+    }
+
+    [Fact]
+    public async Task A_row_another_tab_approved_first_answers_approved_now_false_though_it_reads_approved()
+    {
+        var (cash, food) = await _app.HouseholdAsync();
+        var row = await Waiting(cash, "bank:now-3");
+        // Another tab approves it first (the tick), then this tab's Save arrives with the flag.
+        await Save(row, new { categoryId = food, cleared = true });
+
+        var saved = await Save(row, new { memo = "from the slower tab", approveIfReady = true });
+
+        AssertApproved(saved);
+        Assert.Equal(JsonValueKind.False, ApprovedNowKind(saved));
+    }
+
+    [Fact]
+    public async Task Without_the_flag_approved_now_is_null_and_it_is_null_in_lists()
+    {
+        var (cash, food) = await _app.HouseholdAsync();
+        var row = await Waiting(cash, "bank:now-4");
+
+        Assert.Equal(JsonValueKind.Null, ApprovedNowKind(await Save(row, new { categoryId = food })));
+        Assert.Equal(JsonValueKind.Null, ApprovedNowKind(await Api.Transaction(cash, row)));
+    }
+}
+
+/// <summary>A flagged save reads the shape facts once, not once for the approve decision and again for the check.</summary>
+public class SaveApprovesReadsFactsOnceTests
+{
+    private sealed class CategoryReads : Microsoft.EntityFrameworkCore.Diagnostics.DbCommandInterceptor
+    {
+        public int Count { get; set; }
+
+        public override ValueTask<Microsoft.EntityFrameworkCore.Diagnostics.InterceptionResult<System.Data.Common.DbDataReader>> ReaderExecutingAsync(
+            System.Data.Common.DbCommand command, Microsoft.EntityFrameworkCore.Diagnostics.CommandEventData eventData,
+            Microsoft.EntityFrameworkCore.Diagnostics.InterceptionResult<System.Data.Common.DbDataReader> result, CancellationToken cancellationToken = default)
+        {
+            if (command.CommandText.Contains("FROM \"Categories\"", StringComparison.Ordinal)) Count++;
+            return ValueTask.FromResult(result);
+        }
+    }
+
+    [Fact]
+    public async Task A_flagged_save_reads_categories_as_often_as_the_same_save_without_the_flag()
+    {
+        var reads = new CategoryReads();
+        using var host = new TestHost();
+        host.Interceptors.Add(reads);
+        var api = new TestApi(host.CreateClient());
+        var cash = await api.CreateAccount("Facts Cash");
+        var food = await api.NewCategory("Facts Food");
+        async Task<Guid> Waiting(string importId) =>
+            (await api.Ingest(cash, new { importId, date = "2026-11-12", amountCents = -900, payeeName = "Facts Shop" }))
+                .GetProperty("results")[0].GetProperty("transactionId").GetGuid();
+        var plain = await Waiting("facts-1");
+        var flagged = await Waiting("facts-2");
+
+        reads.Count = 0;
+        await api.Ok(api.Patch($"/api/transactions/{plain}", new { categoryId = food }));
+        var unflagged = reads.Count;
+        reads.Count = 0;
+        await api.Ok(api.Patch($"/api/transactions/{flagged}", new { categoryId = food, approveIfReady = true }));
+
+        Assert.Equal(unflagged, reads.Count);
+    }
 }

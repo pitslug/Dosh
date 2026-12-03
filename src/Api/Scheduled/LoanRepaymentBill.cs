@@ -53,6 +53,8 @@ public static class LoanRepaymentBill
                 CategoryId = categoryId,
                 AmountCents = now.RepaymentCents,
                 IsActive = !account.IsClosed,
+                // Off only because the loan is closed, so reopening it switches the repayment on.
+                SwitchedOffByClose = account.IsClosed,
             };
             ApplySchedule(bill, now, stale, today);
             db.Add(bill);
@@ -70,16 +72,26 @@ public static class LoanRepaymentBill
     }
 
     /// <summary>
-    /// Switches the loan's bill on or off with the account. Coming back on never creates arrears for the time it
-    /// was off: a closed loan owed nothing, so a start date that has passed moves to the bill's first occurrence
-    /// on or after today.
+    /// Switches the loan's bill off when the account closes and back on when it reopens. Only an off the close made is
+    /// undone: a bill the owner had switched off (before closing, or while closed) stays off. Coming back on never creates
+    /// arrears for the time it was off: a closed loan owed nothing, so a start date that has passed moves to the bill's
+    /// first occurrence on or after today.
     /// </summary>
     public static async Task SetActiveAsync(AppDbContext db, Account account, bool active, DateOnly today)
     {
         if (account.Group != AccountGroup.Loan || account.PaymentCategoryId is not Guid categoryId) return;
         if (await FindAsync(db, categoryId) is not { } bill) return;
-        bill.IsActive = active;
-        if (active) StartNoEarlierThan(bill, today);
+        if (!active)
+        {
+            if (!bill.IsActive) return;
+            bill.IsActive = false;
+            bill.SwitchedOffByClose = true;
+            return;
+        }
+        if (!bill.IsActive && !bill.SwitchedOffByClose) return;
+        bill.IsActive = true;
+        bill.SwitchedOffByClose = false;
+        StartNoEarlierThan(bill, today);
     }
 
     /// <summary>Moves a start date that has passed to the bill's first occurrence on or after today; its pattern stays.</summary>

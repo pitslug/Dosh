@@ -368,6 +368,38 @@ public class FundFromCategoryTests
         });
     }
 
+    /// <summary>
+    /// A stale press (TODO.md, "A stale press can answer 'Nothing was underfunded.'"): the source has become the only
+    /// underfunded category since the read, so nothing is funded and nothing is left short. The answer carries the source's
+    /// own Underfunded as the write read it, so the client can say the source is short itself.
+    /// </summary>
+    [Fact]
+    public async Task When_the_source_is_itself_the_only_underfunded_category_the_answer_says_how_short_it_is()
+    {
+        using var app = new FixedDateApp(Today);
+        await app.Api.CreateAccount("Everyday", openingCents: 50_000, asAt: "2026-12-01");
+        var groceries = await app.Category("Groceries");
+        await app.SetNeed(groceries, "monthly", 40_000);
+        await app.Allocate("2026-12", groceries, 10_000);
+
+        var result = await app.Api.Ok(FundFrom(app.Api, groceries));
+
+        Assert.Equal(0, result.Cents("allocatedCents"));
+        Assert.Empty(result.GetProperty("funded").EnumerateArray());
+        Assert.Empty(result.GetProperty("leftShort").EnumerateArray());
+        Assert.Equal(30_000, result.Cents("sourceUnderfundedCents"));
+    }
+
+    [Fact]
+    public async Task A_source_that_is_not_underfunded_answers_zero_and_funding_from_Unallocated_answers_null()
+    {
+        var (app, holiday, _, _) = await HouseholdAsync();
+        using var _ = app;
+
+        Assert.Equal(0, (await app.Api.Ok(FundFrom(app.Api, holiday))).Cents("sourceUnderfundedCents"));
+        Assert.Equal(JsonValueKind.Null, (await app.Api.Ok(FundFrom(app.Api, null))).GetProperty("sourceUnderfundedCents").ValueKind);
+    }
+
     [Fact]
     public void Every_change_kind_fits_its_column_of_twenty_characters()
     {

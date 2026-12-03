@@ -58,16 +58,45 @@ public class ImportRefusalCodeTests
         Assert.Equal(HttpStatusCode.OK, (await running).StatusCode);
     }
 
-    [Fact]
-    public async Task A_database_clash_during_apply_is_refused_with_the_code_try_again()
+    /// <summary>A provider's refusal with an SQLSTATE, as Npgsql raises it.</summary>
+    private sealed class FakeDbException(string state) : System.Data.Common.DbException("invented refusal")
+    {
+        public override string SqlState => state;
+    }
+
+    public static TheoryData<string> Clashes => new() { "concurrency", "serialisation in a save", "serialisation at commit" };
+
+    private static Exception Clash(string kind) => kind switch
+    {
+        "concurrency" => new DbUpdateConcurrencyException("invented clash"),
+        "serialisation in a save" => new DbUpdateException("invented clash", new InvalidOperationException("wrapped", new FakeDbException("40001"))),
+        _ => new FakeDbException("40001"),
+    };
+
+    [Theory]
+    [MemberData(nameof(Clashes))]
+    public async Task A_database_clash_during_apply_is_refused_with_the_code_try_again(string kind)
     {
         using var app = new ImportApp();
         app.X = ExportBuilder.Household();
         var preview = await app.PreviewOk();
-        app.Thrower.Exception = new DbUpdateException("invented clash");
+        app.Thrower.Exception = Clash(kind);
         app.Thrower.Armed = true;
 
         Assert.Equal((HttpStatusCode.Conflict, "try-again", ImportFeature.TryAgain), await RefusalAsync(await app.Apply(preview.Str("planHash")!)));
+    }
+
+    /// <summary>A failure a retry cannot fix (a value too long, say) is not a clash: it is a 500 with no code.</summary>
+    [Fact]
+    public async Task Any_other_database_failure_during_apply_is_a_500_not_try_again()
+    {
+        using var app = new ImportApp();
+        app.X = ExportBuilder.Household();
+        var preview = await app.PreviewOk();
+        app.Thrower.Exception = new DbUpdateException("invented failure", new FakeDbException("22001"));
+        app.Thrower.Armed = true;
+
+        Assert.Equal((HttpStatusCode.InternalServerError, (string?)null, ImportFeature.Failed), await RefusalAsync(await app.Apply(preview.Str("planHash")!)));
     }
 
     [Fact]

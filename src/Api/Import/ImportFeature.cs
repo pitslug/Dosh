@@ -160,7 +160,10 @@ public sealed class ImportFeature : IFeature
             logger.LogError("An import could not be planned ({FailureType}).", notPlanned.InnerType);
             return Problem(StatusCodes.Status500InternalServerError, "Import failed", CannotBePlanned);
         }
-        catch (DbUpdateException clash)
+        // Only a clash with another change is worth trying again: a held row changed under it, or the database could not
+        // serialise it (SQLSTATE 40001, searched through the inner exceptions as BudgetService does). Any other database
+        // failure (a value too long, say) is the 500 below.
+        catch (Exception clash) when (clash is DbUpdateConcurrencyException || Budget.BudgetService.IsSerialisationClash(clash))
         {
             logger.LogWarning("An import clashed with another change ({FailureType}).", clash.GetType().Name);
             return Problem(StatusCodes.Status409Conflict, "Not allowed", TryAgain, TryAgainCode);

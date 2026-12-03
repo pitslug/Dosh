@@ -198,9 +198,14 @@ public sealed record FundPeriodInput(Guid? CategoryId, string? Scale, FundTarget
 /// </summary>
 public sealed record FundPeriodResult(long AllocatedCents, IReadOnlyList<PeriodPartView> Parts, BudgetMonthView Month, Guid? UndoStepId);
 
-/// <summary>What fund underfunded did. <c>LeftShort</c> lists every category it could not fund in full, with the amount still missing.</summary>
+/// <summary>
+/// What fund underfunded did. <c>LeftShort</c> lists every category it could not fund in full, with the amount still missing.
+/// <c>SourceUnderfundedCents</c>, only with <c>fromCategoryId</c> (null otherwise): the source's own Underfunded in the month
+/// as the write read it, zero when it is not short. The source is never a target, so when it is the only short category
+/// nothing is funded and nothing is left short; this says why (docs/SPEC.md 4.6).
+/// </summary>
 public sealed record FundUnderfundedResult(long AllocatedCents, IReadOnlyList<FundedCategory> Funded, IReadOnlyList<FundedCategory> LeftShort, BudgetMonthView Month,
-    Guid? UndoStepId = null);
+    Guid? UndoStepId = null, long? SourceUnderfundedCents = null);
 
 /// <summary>A pay landing in a runway period: its amount times its occurrences in the period.</summary>
 public sealed record RunwayPay(Guid ScheduledItemId, string Name, long AmountCents);

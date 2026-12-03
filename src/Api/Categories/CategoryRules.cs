@@ -102,7 +102,10 @@ public static class CategoryRules
 /// </summary>
 public static class PaymentCategories
 {
+    /// <summary>The name a new card payments group starts with; the group is found by <see cref="PaymentGroupKind"/>.</summary>
     public const string CardGroupName = "Credit card payments";
+
+    /// <summary>The name a new loan repayments group starts with; the group is found by <see cref="PaymentGroupKind"/>.</summary>
     public const string LoanGroupName = "Loan repayments";
 
     public static CategoryKind? KindFor(AccountGroup group) => group switch
@@ -114,18 +117,23 @@ public static class PaymentCategories
 
     /// <summary>
     /// Adds the payment category for a card or loan to the unit of work and links the account to it. Only an import passes
-    /// <paramref name="externalId"/>: the source category the owner chose as this payment category.
+    /// <paramref name="externalId"/>: the source category the owner chose as this payment category. With
+    /// <paramref name="hidden"/> (a closed account changed into a card or loan) it starts hidden, as a close would have left
+    /// it: a new category holds nothing, so the money rule of <see cref="HideOnCloseAsync"/> is met.
     /// </summary>
-    public static async Task CreateForAsync(AppDbContext db, Account account, string? externalId = null)
+    public static async Task CreateForAsync(AppDbContext db, Account account, string? externalId = null, bool hidden = false)
     {
         var kind = KindFor(account.Group) ?? throw new InvalidOperationException($"{account.Group} accounts have no payment category.");
-        var groupName = kind == CategoryKind.CardPayment ? CardGroupName : LoanGroupName;
-        var group = db.Set<CategoryGroup>().Local.FirstOrDefault(g => g.Name == groupName)
-            ?? await db.Set<CategoryGroup>().FirstOrDefaultAsync(g => g.Name == groupName);
+        // Found by its system kind, never by name: the owner may rename the group (docs/SPEC.md 4.9).
+        var (groupKind, groupName) = kind == CategoryKind.CardPayment
+            ? (PaymentGroupKind.CardPayments, CardGroupName)
+            : (PaymentGroupKind.LoanPayments, LoanGroupName);
+        var group = db.Set<CategoryGroup>().Local.FirstOrDefault(g => g.SystemKind == groupKind)
+            ?? await db.Set<CategoryGroup>().Where(g => g.SystemKind == groupKind).OrderBy(g => g.SortOrder).ThenBy(g => g.Id).FirstOrDefaultAsync();
         if (group is null)
         {
             var nextGroupOrder = await db.Set<CategoryGroup>().MaxAsync(g => (int?)g.SortOrder) ?? -1;
-            group = new CategoryGroup { Name = groupName, SortOrder = nextGroupOrder + 1 };
+            group = new CategoryGroup { Name = groupName, SortOrder = nextGroupOrder + 1, SystemKind = groupKind };
             db.Add(group);
         }
 
@@ -135,7 +143,7 @@ public static class PaymentCategories
             db.Set<Category>().Local.Where(c => c.GroupId == group.Id).Select(c => (int?)c.SortOrder).Max() ?? -1);
         // A loan's repayment is funded first by default (brief 5.6); the owner can lower it.
         var priority = kind == CategoryKind.LoanPayment ? CategoryPriority.Critical : CategoryPriority.Important;
-        var category = new Category { GroupId = group.Id, Name = account.Name, Kind = kind, Priority = priority, SortOrder = nextOrder + 1, ExternalId = externalId };
+        var category = new Category { GroupId = group.Id, Name = account.Name, Kind = kind, Priority = priority, SortOrder = nextOrder + 1, ExternalId = externalId, IsHidden = hidden };
         db.Add(category);
         account.PaymentCategoryId = category.Id;
     }
