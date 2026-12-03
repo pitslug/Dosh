@@ -690,9 +690,9 @@ public static class ImportPlanner
                 .Order(StringComparer.Ordinal)
                 .ToList();
             // Above the highest number any category in the budget already has in such a name, not a count: one moved out of the
-            // group, or renamed, must never let a later run make a second category of a name still in use. A long, so a name a
-            // person gave with the largest whole number cannot overflow the next.
-            long number = _b.Categories.Select(c => RemovedNumber(c.Name)).DefaultIfEmpty(0).Max();
+            // group, or renamed, must never let a later run make a second category of a name still in use. A BigInteger, so no
+            // number a person gave, however long, can overflow the next or be left out of the next run's highest.
+            var number = _b.Categories.Select(c => RemovedNumber(c.Name)).DefaultIfEmpty(System.Numerics.BigInteger.Zero).Max();
             foreach (var id in missing)
             {
                 var here = _b.Categories.FirstOrDefault(e => e.ExternalId == id);
@@ -731,17 +731,13 @@ public static class ImportPlanner
         private const string RemovedCategoryPrefix = "Removed category ";
 
         /// <summary>
-        /// Numbers above this in a "Removed category N" name are ignored: the importer's own numbers never get near it (it is
-        /// far above any count of categories), so it can never make one of those names, and the next number cannot overflow.
+        /// N for a name "Removed category N" (N any whole number, however many digits), otherwise 0. No cap, so a number the
+        /// importer made is always counted on the next run and a name is never made twice.
         /// </summary>
-        private const long MaxRemovedNumber = 1_000_000_000_000_000;
-
-        /// <summary>N for a name "Removed category N" (N a whole number up to <see cref="MaxRemovedNumber"/>), otherwise 0.</summary>
-        private static long RemovedNumber(string name) =>
+        private static System.Numerics.BigInteger RemovedNumber(string name) =>
             name.StartsWith(RemovedCategoryPrefix, StringComparison.Ordinal)
-            && long.TryParse(name.AsSpan(RemovedCategoryPrefix.Length), System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var n)
-            && n <= MaxRemovedNumber
-                ? n : 0;
+            && System.Numerics.BigInteger.TryParse(name.AsSpan(RemovedCategoryPrefix.Length), System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var n)
+                ? n : System.Numerics.BigInteger.Zero;
 
         /// <summary>
         /// The card or loan a category in the payment group pays: the one account of its name (trimmed, any case), or, when

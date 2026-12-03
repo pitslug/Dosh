@@ -72,11 +72,11 @@ public class ImportRerunTests
     }
 
     /// <summary>
-    /// A later run numbers a new "Removed category" above the highest number already in the group, not by how many the group
-    /// holds: one moved out of the group must not let the next run repeat a number still in use.
+    /// A later run numbers a new "Removed category" above the highest number any category in the budget already has, not by
+    /// how many the group holds: one moved out of the group must not let the next run repeat a number still in use.
     /// </summary>
     [Fact]
-    public async Task A_removed_category_made_on_a_later_run_takes_a_number_above_the_highest_in_its_group()
+    public async Task A_removed_category_made_on_a_later_run_takes_a_number_above_the_highest_in_the_budget()
     {
         using var app = await ImportedAsync(x => x.Tx("acct-everyday", -700, "2026-11-13", payee: "Kiosk", categoryId: "cat-gone-two", id: "tx-gone-two"));
         Guid spending = Guid.Empty, first = Guid.Empty;
@@ -111,6 +111,26 @@ public class ImportRerunTests
 
         await app.WithDbAsync(async db => Assert.Equal("Removed category 2147483648",
             (await db.Set<Category>().SingleAsync(c => c.ExternalId == "cat-gone-big")).Name));
+    }
+
+    /// <summary>A number far beyond any whole-number type is still counted, so the next run never makes a name twice.</summary>
+    [Fact]
+    public async Task A_removed_category_after_one_named_with_a_very_long_number_takes_the_next_and_a_later_run_counts_it()
+    {
+        using var app = await ImportedAsync();
+        Guid removed = Guid.Empty;
+        await app.WithDbAsync(async db => removed = (await db.Set<Category>().SingleAsync(c => c.ExternalId == "cat-gone")).Id);
+        await app.Api.Ok(app.Api.Patch($"/api/categories/{removed}", new { name = "Removed category 99999999999999999999999" }));
+        app.X.Tx("acct-everyday", -800, "2026-11-14", payee: "Kiosk", categoryId: "cat-gone-long", id: "tx-gone-long");
+        await app.ImportOk();
+        app.X.Tx("acct-everyday", -900, "2026-11-15", payee: "Kiosk", categoryId: "cat-gone-longer", id: "tx-gone-longer");
+        await app.ImportOk();
+
+        await app.WithDbAsync(async db =>
+        {
+            Assert.Equal("Removed category 100000000000000000000000", (await db.Set<Category>().SingleAsync(c => c.ExternalId == "cat-gone-long")).Name);
+            Assert.Equal("Removed category 100000000000000000000001", (await db.Set<Category>().SingleAsync(c => c.ExternalId == "cat-gone-longer")).Name);
+        });
     }
 
     /// <summary>Closes the loan straight in the database: its balance is not zero, which a close by hand refuses.</summary>

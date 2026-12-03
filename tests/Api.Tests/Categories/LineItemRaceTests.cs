@@ -10,9 +10,9 @@ namespace Budgeting.Api.Tests.Categories;
 
 /// <summary>
 /// A row never lands on a category that holds line items (docs/SPEC.md 4.9). A write that judged a category to be a leaf
-/// holds it at its <see cref="Category.ItemsVersion"/>, which only <c>CategoryService</c> raises, when the category gains
-/// its first line item; so a line item added (or a category moved) under it between that judgement and the save makes the
-/// write answer 409 with nothing saved. Interleaved by hand at the write's save. Each test has its own database. All names
+/// holds it at its <see cref="Category.ItemsVersion"/>, which only <c>CategoryService</c> raises, on every change to which
+/// line items the category holds (created under it, moved under or away, deleted); so such a change between that judgement
+/// and the save makes the write answer 409 with nothing saved. Interleaved by hand at the write's save. Each test has its own database. All names
 /// and figures are invented.
 /// </summary>
 public sealed class LineItemRaceTests : IDisposable
