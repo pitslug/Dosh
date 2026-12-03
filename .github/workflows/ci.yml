@@ -12,6 +12,9 @@ concurrency:
 permissions:
   contents: read
 
+env:
+  DOTNET_hostBuilder__reloadConfigOnChange: "false"
+
 jobs:
   dotnet:
     name: Engine and API
@@ -23,6 +26,10 @@ jobs:
           dotnet-version: 8.0.x
       - run: dotnet restore Budgeting.sln
       - run: dotnet build Budgeting.sln --no-restore -c Release
+      # Every test host watches its settings files, and the suite keeps many hosts alive at once: the runner's limit of
+      # 128 inotify instances was reached on 3 December 2026 (28 tests failed with that IOException). No test reloads a
+      # settings file, so the watch is switched off, and the limit raised in case anything else watches.
+      - run: sudo sysctl -w fs.inotify.max_user_instances=1024
       - run: dotnet test Budgeting.sln --no-build -c Release --logger "trx;LogFileName=results.trx"
 
   postgres:
@@ -57,6 +64,7 @@ jobs:
           done
           docker logs postgres
           exit 1
+      - run: sudo sysctl -w fs.inotify.max_user_instances=1024
       - run: dotnet test tests/Api.Tests --no-build -c Release
       - name: Postgres log
         if: failure()
