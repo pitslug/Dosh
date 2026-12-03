@@ -8,12 +8,49 @@ export function leaves(groups: BudgetGroup[]): BudgetCategory[] {
   return groups.flatMap((g) => g.categories.flatMap((c) => (c.items.length ? c.items : [c])));
 }
 
-/** The budget without hidden categories and line items (a hidden category hides its line items too). */
+/** Whether a leaf's row in the month is not zero, from the server's figures (Allocated, Activity or Available). */
+function monthNotZero(c: BudgetCategory): boolean {
+  const f = c.figures;
+  return f.allocatedCents !== 0 || f.activityCents !== 0 || f.availableCents !== 0;
+}
+
+/**
+ * The budget as the page shows it: hidden categories and line items left out (a hidden category hides its line items too),
+ * except that a hidden one still shows while its month is not zero, so spending that lands after it was hidden is never
+ * out of sight (owner, 3 December 2026). A hidden category holding line items shows with only those of its line items
+ * whose month is not zero, and not at all when none is. A row kept this way keeps its own `isHidden`; a line item kept under
+ * a hidden category is hidden through its parent. Nothing else changes: the server leaves hidden categories out of Fund it
+ * and of spare money, so a row shown here is not funded by Fund it.
+ */
 export function visibleGroups(groups: BudgetGroup[]): BudgetGroup[] {
+  const keep = (c: BudgetCategory, hidden: boolean) => !hidden || monthNotZero(c);
   return groups.map((g) => ({
     ...g,
-    categories: g.categories.filter((c) => !c.isHidden).map((c) => (c.items.length ? { ...c, items: c.items.filter((i) => !i.isHidden) } : c)),
+    categories: g.categories.flatMap((c) => {
+      if (!c.items.length) return keep(c, c.isHidden) ? [c] : [];
+      const items = c.items.filter((i) => keep(i, c.isHidden || i.isHidden));
+      // A hidden category shows only for a line item whose month is not zero.
+      if (c.isHidden && !items.length) return [];
+      return [{ ...c, items }];
+    }),
   }));
+}
+
+/**
+ * What Hide does first with a category (owner, 3 December 2026), judged from the server's figures for the month on screen:
+ * `now`, hide at once (Available zero); `return`, ask to return `cents` (its Available) to Unallocated and then hide it;
+ * `overspent`, say to cover `cents` first; `items`, a category holding line items while any of them holds money or is
+ * overspent (each is hidden, and asked about, on its own; their sum is not judged, since money in one does not cover
+ * another). A payment category and the monthly buffer (`isBuffer`, flagged whether or not in effect) go straight to the
+ * server, which refuses or allows their hide by its own rules (SPEC 4.8, 4.9); asking first would move their money for a
+ * hide that may then be refused. This is a question before sending, never a refusal of a rule the server holds.
+ */
+export type HideAsk = { kind: 'now' } | { kind: 'return'; cents: Cents } | { kind: 'overspent'; cents: Cents } | { kind: 'items' };
+export function hideAsk(c: BudgetCategory, isBuffer: boolean): HideAsk {
+  if (c.kind !== 'normal' || isBuffer) return { kind: 'now' };
+  if (c.items.length) return c.items.some((i) => i.figures.availableCents !== 0) ? { kind: 'items' } : { kind: 'now' };
+  const a = c.figures.availableCents;
+  return a > 0 ? { kind: 'return', cents: a } : a < 0 ? { kind: 'overspent', cents: -a } : { kind: 'now' };
 }
 
 /** Why the budget page has no category to show, from the budget as the server sent it (hidden ones included). */

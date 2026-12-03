@@ -234,8 +234,9 @@ function moveChoices(selfId) {
   const out = [{ head: false, id: null, name: LABELS.unallocated, available: state.unallocated }];
   for (const g of GROUPS) {
     out.push({ head: 'group', name: g.name });
-    for (const it of g.items) {
-      if (it.children) { out.push({ head: 'parent', name: it.name }); it.children.forEach(k => { if (k.id !== selfId) out.push({ head: false, id: k.id, name: k.name, available: k.available, item: true }); }); }
+    /* Hidden categories are never offered, even one the safety net still shows. */
+    for (const it of g.items.filter(i => !i.hidden)) {
+      if (it.children) { out.push({ head: 'parent', name: it.name }); it.children.forEach(k => { if (k.id !== selfId && !k.hidden) out.push({ head: false, id: k.id, name: k.name, available: k.available, item: true }); }); }
       else if (it.id !== selfId) out.push({ head: false, id: it.id, name: it.name, available: it.available });
     }
   }
@@ -343,11 +344,15 @@ function detail() {
   </aside>`;
 }
 
-/* Hidden categories and line items leave the budget page; their money stays in every total. */
-const shownOf = list => list.filter(i => !i.hidden);
+/* Hidden categories and line items leave the budget page; their money stays in every total. Owner, 3 December 2026: a
+   hidden one still shows, marked hidden, while its month is not zero (Allocated, Spent or Available), so spending that
+   lands after it was hidden is never out of sight. A hidden category's line items are hidden with it. */
+const monthNotZero = it => leaves(it).some(l => l.allocated || l.spent || l.available);
+const shownOf = (list, parentHidden) => list.filter(i => !(i.hidden || parentHidden) || monthNotZero(i));
+const hiddenTag = it => it.hidden ? ' <span class="tag hid">hidden</span>' : '';
 /* A category's name, or the box Rename puts in its place. */
 function nameOrBox(it) {
-  if (!renaming || renaming.id !== it.id) return esc(it.name);
+  if (!renaming || renaming.id !== it.id) return esc(it.name) + hiddenTag(it);
   return `<input class="rowrename" data-rename="${it.id}" value="${esc(renaming.draft)}" autocomplete="off" aria-label="Name of ${esc(it.name)}. Enter saves, Escape puts it back."${renaming.err ? ' aria-invalid="true" aria-describedby="rn-err"' : ''}>${renaming.err ? `<span class="renameerr" id="rn-err" role="alert">${esc(renaming.err)}</span>` : ''}`;
 }
 
@@ -361,7 +366,7 @@ function rowA(it, child) {
   let h = `<tr class="row${child ? ' child' : ''}${state.sel === it.id ? ' sel' : ''}" data-sel="${it.id}" tabindex="0">
     <td class="name">${twist}${nameOrBox(it)}<small>${cadence(it)}${it.due ? ', ' + dueText(it).replace(/^./, c => c.toLowerCase()) : ''}</small></td>${cols}
     <td class="num">${moveFig(it, 'pill ' + st, 'row')}</td></tr>`;
-  if (kids && state.open[it.id]) h += shownOf(kids).map(k => rowA(k, true)).join('');
+  if (kids && state.open[it.id]) h += shownOf(kids, it.hidden).map(k => rowA(k, true)).join('');
   return h;
 }
 function viewA() {
@@ -409,7 +414,7 @@ function rowB(it, ps, child) {
   const twist = kids ? `<button class="twist" data-twist="${it.id}" aria-expanded="${!!state.open[it.id]}" aria-label="Show line items">${state.open[it.id] ? '▾' : '▸'}</button>` : '';
   let h = `<tr class="row${child ? ' child' : ''}${state.sel === it.id ? ' sel' : ''}" data-sel="${it.id}" tabindex="0"><td class="name">${twist}${nameOrBox(it)}</td>
     <td class="num"><span class="pill ${st}">${fmt(f.available, true)}</span></td>${ps.map(p => cellB(it, p)).join('')}</tr>`;
-  if (kids && state.open[it.id]) h += shownOf(kids).map(k => rowB(k, ps, true)).join('');
+  if (kids && state.open[it.id]) h += shownOf(kids, it.hidden).map(k => rowB(k, ps, true)).join('');
   return h;
 }
 function viewB() {
@@ -444,7 +449,7 @@ function coming() {
 function tile(it) {
   const f = figures(it), st = status(it), pct = f.monthNeed ? Math.min(100, Math.round(f.monthAllocated / f.monthNeed * 100)) : 100;
   const line = state.mode === 'now' ? `${fmt(f.allocated, true)} of ${fmt(f.need, true)} ${LABELS.needed.toLowerCase()}` : `Averages ${fmt(f.plan, true)} a ${per()}`;
-  const kids = it.children ? `<span class="kids">${shownOf(it.children).map(k => `<span class="kid"><span>${esc(k.name)}</span><span>${fmt(k.available, true)}</span></span>`).join('')}</span>` : '';
+  const kids = it.children ? `<span class="kids">${shownOf(it.children, it.hidden).map(k => `<span class="kid"><span>${esc(k.name)}</span><span>${fmt(k.available, true)}</span></span>`).join('')}</span>` : '';
   /* While Rename's box is in it, the tile is not a button: a box cannot sit inside one. */
   const tag = renaming && renaming.id === it.id ? 'div' : 'button';
   return `<${tag} class="tile ${st}${it.children ? ' wide' : ''}${state.sel === it.id ? ' sel' : ''}" data-sel="${it.id}">
@@ -478,7 +483,8 @@ function rmenuItems(it) {
       : card ? `${it.name} is a card's payment category; it fills itself as you spend on the card, so it takes no Needed amount.` : '' },
     { go: 'move', label: figures(it).available < 0 ? 'Cover overspending' : 'Move money', key: 'M', off: kids ? `${it.name} holds line items. Move money from one of its line items.` : '' },
     { go: 'rename', label: 'Rename', key: 'R', off: '' },
-    { go: 'hide', label: 'Hide', key: 'H', off: '' },
+    /* A hidden category the safety net still shows offers Show in Hide's place. */
+    it.hidden ? { go: 'show', label: 'Show', key: 'S', off: '' } : { go: 'hide', label: 'Hide', key: 'H', off: '' },
     { sep: true },
     { go: 'cats', label: 'Edit categories', key: 'E', off: '' },
   ];
@@ -513,17 +519,67 @@ function openRmenu(id, x, y) {
 function closeRmenu(refocus) { if (!rmenu) return; const back = rmenu.back; rmenu = null; drawRmenu(); if (refocus && back && back.isConnected) back.focus(); }
 function rmenuGo(b) {
   if (b.getAttribute('aria-disabled')) return toast(b.title);
-  const go = b.dataset.ctx, id = rmenu.id, it = find(id); closeRmenu(go !== 'rename' && go !== 'move' && go !== 'cats');
+  const ask = go === 'hide' ? hideAskOf(it) : null;
+  closeRmenu(go !== 'rename' && go !== 'move' && go !== 'cats' && !(ask && ask.kind !== 'now'));
   if (go === 'needs') return toast(`The need window opens here for ${it.name}. Not built in the mock-up.`);
   if (go === 'move') { openMove(id, dir === 'a' ? 'row' : 'detail'); return render(); }
   if (go === 'rename') { renaming = { id, draft: it.name, err: '', select: true }; return render(); }
+  if (go === 'show') { it.hidden = false; toast(`${it.name} shown`); return render(); }
   if (go === 'hide') {
-    /* The server's answer: a payment category is hidden only by closing its account. */
-    if (it.kind === 'system') return toast(`${it.name} is the payment category of ${id === 'cardpay' ? 'Credit card' : 'Home loan'}. Close the account to hide it.`);
-    it.hidden = true; if (state.sel === id) state.sel = null;
-    toast(`${it.name} hidden. Show it again in Categories.`); return render();
+    if (ask.kind !== 'now') { state.hide = { id, ...ask }; return render(); }
+    return hideNow(it);
   }
   if (go === 'cats') openWin('categories', { at: id, back: `[data-sel="${id}"]` });
+}
+
+/* ---------- Hide (owner, 3 December 2026) ----------
+   Hiding a category that holds money first asks to return its Available to Unallocated: an ordinary move this month (one
+   undo step), then the hide (not an undo step; category changes never are). An overspent one is covered first. A parent is
+   judged by its line items: while any holds money or is overspent, hide those one by one first. A payment category and the
+   monthly buffer go straight to the server, which answers as before. Mock-up flag: budget.html?hide=money asks on
+   Groceries; ?hide=over asks on Eating out. */
+function hideAskOf(it) {
+  if (it.kind === 'system') return { kind: 'now' };
+  if (it.children) return it.children.some(k => k.available) ? { kind: 'items' } : { kind: 'now' };
+  return it.available > 0 ? { kind: 'return', cents: it.available } : it.available < 0 ? { kind: 'over', cents: -it.available } : { kind: 'now' };
+}
+function hideNow(it) {
+  /* The server's answer: a payment category is hidden only by closing its account. */
+  if (it.kind === 'system') return toast(`${it.name} is the payment category of ${it.id === 'cardpay' ? 'Credit card' : 'Home loan'}. Close the account to hide it.`);
+  it.hidden = true;
+  state.refocus = `[data-sel="${it.id}"]`;
+  toast(`${it.name} hidden. Show it again in Categories.`); return render();
+}
+function hideBox() {
+  const h = state.hide; if (!h) return '';
+  const it = find(h.id);
+  const q = h.kind === 'return' ? `${esc(it.name)} holds ${fmt(h.cents)}. Return it to Unallocated and hide it?`
+    : h.kind === 'over' ? `${esc(it.name)} is overspent by ${fmt(h.cents)}. Cover it first.`
+    : `${esc(it.name)} has line items holding money. Hide each line item first.`;
+  const go = h.kind === 'return' ? '<button class="btn" data-act="hidego">Return and hide</button>'
+    : h.kind === 'over' ? '<button class="btn" data-act="hidecover">Cover overspending</button>' : '';
+  return `<div class="move-box hide-box" role="dialog" aria-modal="true" aria-labelledby="hd-t" aria-describedby="hd-q" style="visibility:hidden">
+    <h2 id="hd-t">Hide ${esc(it.name)}</h2><p class="sub" id="hd-q">${q}</p>
+    <div class="btnrow">${go}<button class="btn ghost" data-act="hidecancel">Cancel</button></div></div>`;
+}
+function closeHide(keepFocus) { const h = state.hide; state.hide = null; if (h && !keepFocus) state.refocus = `[data-sel="${h.id}"]`; }
+function doHide() {
+  const h = state.hide, it = find(h.id); state.hide = null;
+  const before = snapAlloc();
+  /* An ordinary move to Unallocated for exactly the Available on screen. */
+  it.allocated -= h.cents; it.available -= h.cents; state.unallocated += h.cents;
+  rememberFrom(before, `moved ${fmt(h.cents)} from ${it.name} to ${LABELS.unallocated} in ${MONTH_NAME}`);
+  hideNow(it);
+}
+function placeHide() {
+  const box = $('.hide-box'); if (!box) return;
+  const row = $(`[data-sel="${state.hide.id}"]`); if (!row) { state.hide = null; box.remove(); return; }
+  row.scrollIntoView({ block: 'nearest' });
+  const r =(row.querySelector('td.name') || row).getBoundingClientRect(), b = box.getBoundingClientRect();
+  box.style.top = (r.bottom + 6 + b.height > innerHeight ? Math.max(8, r.top - 6 - b.height) : r.bottom + 6) + 'px';
+  box.style.left = Math.max(8, Math.min(r.left, innerWidth - b.width - 8)) + 'px';
+  box.style.visibility = '';
+  const f = box.querySelector('.btn'); if (document.activeElement !== f) f.focus();
 }
 function rmenuKey(e) {
   const items = [...$('#ctx').querySelectorAll('[role=menuitem]')], at = items.indexOf(document.activeElement), n = items.length;
@@ -567,6 +623,7 @@ function render() {
   const inp = $('input.alloc'); if (inp) { inp.focus(); inp.select(); }
   if (state.move) { $('#app').insertAdjacentHTML('beforeend', moveBox()); placeMove(); }
   if (state.fund) { $('#app').insertAdjacentHTML('beforeend', fundUnderfundedBox()); placeFund(); }
+  if (state.hide) { $('#app').insertAdjacentHTML('beforeend', hideBox()); placeHide(); }
   if (state.refocus) { const back = $(state.refocus); state.refocus = null; if (back) back.focus(); }
   const rn = $('input.rowrename');
   if (rn) { rn.focus(); if (renaming.select) { rn.select(); renaming.select = false; } else rn.setSelectionRange(rn.value.length, rn.value.length); }
@@ -575,6 +632,15 @@ function render() {
 window.pageRefresh = () => { const a = document.activeElement; render(); if (a && a.isConnected) a.focus({ preventScroll: true }); };
 document.addEventListener('click', e => {
   if (e.target.matches('input.alloc, input.rowrename')) return;
+  /* Hide's question: Return and hide confirms (a second click of a double click does nothing); a click elsewhere closes it. */
+  if (e.target.closest('.hide-box')) {
+    const h = e.target.closest('[data-act]');
+    if (!h) return;
+    if (h.dataset.act === 'hidego') { if (e.detail > 1) return; return doHide(); }
+    if (h.dataset.act === 'hidecover') { const id = state.hide.id; closeHide(true); openMove(id, dir === 'a' ? 'row' : 'detail'); return render(); }
+    closeHide(); return render();
+  }
+  if (state.hide) closeHide(true);
   /* The move box: a click inside it acts on it; a click anywhere else closes it, and that click still does its own thing. */
   if (e.target.closest('.move-box')) {
     const m = e.target.closest('[data-mchoose],[data-act]');
@@ -629,6 +695,16 @@ document.addEventListener('keydown', e => {
      (stopping its default also stops the click a button would make of it). */
   if (e.repeat && (e.key === 'Enter' || e.key === ' ') && (e.target.closest('.move-box') || e.target.closest('[data-move]') || e.target.closest('[data-act="fund"]'))
       && (e.key === 'Enter' || e.target.matches('button'))) { e.preventDefault(); return; }
+  if (state.hide && e.target.closest('.hide-box')) {
+    if (e.key === 'Escape') { e.preventDefault(); closeHide(); return render(); }
+    if (e.repeat && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); return; }
+    if (e.key === 'Tab') {   /* focus stays inside the box */
+      const stops = [...$('.hide-box').querySelectorAll('button')], i = stops.indexOf(e.target);
+      if (e.shiftKey && i === 0) { e.preventDefault(); stops[stops.length - 1].focus(); }
+      else if (!e.shiftKey && i === stops.length - 1) { e.preventDefault(); stops[0].focus(); }
+    }
+    return;
+  }
   if (state.fund && e.target.closest('.fund-box')) {
     if (e.key === 'Escape') { e.preventDefault(); closeFund(); return render(); }
     if (e.key === 'Tab') {   /* focus stays inside the box */
@@ -688,6 +764,8 @@ render();
   if (q.get('rename') === 'row') { renaming = { id: 'groceries', draft: 'Groceries', err: '', select: true }; render(); }
   else if (q.get('rename') === 'refused') { renaming = { id: 'groceries', draft: 'Fuel', err: window.categoryNameRefusal('Fuel', 'groceries') }; render(); }
   if (q.get('menu') === 'row') openRmenuByKey('groceries');
+  if (q.get('hide') === 'money') { state.hide = { id: 'groceries', ...hideAskOf(find('groceries')) }; render(); }
+  else if (q.get('hide') === 'over') { state.hide = { id: 'eating', ...hideAskOf(find('eating')) }; render(); }
 }
 </script>
 </body>

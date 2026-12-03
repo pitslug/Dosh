@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  aboutDollars, canAllocate, emptyReason, fundingChoices, fundMessage, leaves, loanNeedWarnings, nextPay, scheduleText, shareOfPay, splitRepayment, uncategorisedSpend, visibleGroups,
+  aboutDollars, canAllocate, emptyReason, fundingChoices, fundMessage, hideAsk, leaves, loanNeedWarnings, nextPay, scheduleText, shareOfPay, splitRepayment, uncategorisedSpend, visibleGroups,
 } from './logic';
 import type { BudgetCategory, BudgetGroup, Figures, ScheduledItem } from '../api/types';
 
@@ -51,6 +51,52 @@ describe('hidden categories', () => {
   ])];
   it('drops hidden categories and line items, and the line items of a hidden category', () => {
     expect(leaves(visibleGroups(groups)).map((c) => c.id)).toEqual(['power', 'rates']);
+  });
+
+  // Owner, 3 December 2026: a hidden category still shows while its month is not zero (the safety net).
+  for (const [figure, over] of [['Available', { availableCents: 5 }], ['Activity', { activityCents: -5 }], ['Allocated', { allocatedCents: 5 }]] as const) {
+    it(`keeps a hidden leaf whose ${figure} in the month is not zero, and only that clause`, () => {
+      const shown = visibleGroups([group('g', [cat('old', { isHidden: true, figures: fig(over) }), cat('gone', { isHidden: true })])]);
+      expect(leaves(shown).map((c) => c.id)).toEqual(['old']);
+    });
+  }
+  it('keeps a hidden line item whose month is not zero, under a shown parent', () => {
+    const shown = visibleGroups([group('g', [cat('utilities', { items: [cat('power'), cat('gas', { isHidden: true, figures: fig({ activityCents: -100 }) }), cat('water', { isHidden: true })] })])]);
+    expect(leaves(shown).map((c) => c.id)).toEqual(['power', 'gas']);
+  });
+  it('keeps a hidden parent with only those of its line items whose month is not zero; one with none is dropped', () => {
+    const shown = visibleGroups([group('g', [
+      cat('old', { isHidden: true, items: [cat('x', { figures: fig({ availableCents: -50 }) }), cat('y')] }),
+      cat('older', { isHidden: true, items: [cat('z')] }),
+    ])]);
+    expect(shown[0]?.categories.map((c) => c.id)).toEqual(['old']);
+    expect(leaves(shown).map((c) => c.id)).toEqual(['x']);
+  });
+  it('a budget whose only categories are hidden but not zero is not empty', () => {
+    expect(emptyReason([group('g', [cat('old', { isHidden: true, figures: fig({ availableCents: 1 }) })])])).toBeNull();
+    expect(emptyReason([group('g', [cat('old', { isHidden: true })])])).toBe('allHidden');
+  });
+});
+
+describe('hideAsk', () => {
+  it('hides at once a category whose Available is zero, whatever else it holds', () => {
+    expect(hideAsk(cat('a', { figures: fig({ allocatedCents: 500, activityCents: -500 }) }), false)).toEqual({ kind: 'now' });
+  });
+  it('asks to return what a category holds', () => {
+    expect(hideAsk(cat('a', { figures: fig({ availableCents: 1234 }) }), false)).toEqual({ kind: 'return', cents: 1234 });
+  });
+  it('asks to cover an overspent category first', () => {
+    expect(hideAsk(cat('a', { figures: fig({ availableCents: -4550 }) }), false)).toEqual({ kind: 'overspent', cents: 4550 });
+  });
+  it('judges a category holding line items by its line items, not their sum', () => {
+    const items = [cat('x', { figures: fig({ availableCents: 500 }) }), cat('y', { figures: fig({ availableCents: -500 }) })];
+    expect(hideAsk(cat('p', { items, figures: fig() }), false)).toEqual({ kind: 'items' });
+    expect(hideAsk(cat('p', { items: [cat('x'), cat('y', { figures: fig({ activityCents: -5 }) })] }), false)).toEqual({ kind: 'now' });
+  });
+  it('sends a payment category and the monthly buffer straight to the server, which answers as before', () => {
+    expect(hideAsk(cat('a', { kind: 'cardPayment', figures: fig({ availableCents: 900 }) }), false)).toEqual({ kind: 'now' });
+    expect(hideAsk(cat('a', { kind: 'loanPayment', figures: fig({ availableCents: -900 }) }), false)).toEqual({ kind: 'now' });
+    expect(hideAsk(cat('a', { figures: fig({ availableCents: 900 }) }), true)).toEqual({ kind: 'now' });
   });
 });
 

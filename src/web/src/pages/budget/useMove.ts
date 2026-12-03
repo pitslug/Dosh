@@ -33,6 +33,8 @@ export interface Mover {
   close: (keepFocus?: boolean) => void;
   /** Sends the move; resolves to the words of a refusal, or null when it was saved and the box closed. */
   send: (from: MoveSide, to: MoveSide, amountCents: number) => Promise<string | null>;
+  /** The same move with no box: nothing closes and nothing is said. Hide's Return and hide uses it. */
+  moveOnly: (from: MoveSide, to: MoveSide, amountCents: number) => Promise<string | null>;
 }
 
 export const UNALLOCATED_SIDE: MoveSide = { id: null, name: L.unallocated };
@@ -66,7 +68,8 @@ export function useMove(target: WriteTarget | null, mayMove: (category: BudgetCa
     setState({ categoryId: category.id, anchor, key });
   }
 
-  async function send(from: MoveSide, to: MoveSide, amountCents: number): Promise<string | null> {
+  /** The move itself, to the month on screen, tracked as one undo step; resolves to a refusal's words or null. */
+  async function moveOnly(from: MoveSide, to: MoveSide, amountCents: number): Promise<string | null> {
     if (!target) return 'Wait for the month to load, then try again.';
     const { budgetId, month, scale, mode } = target;
     const money = formatMoney(amountCents);
@@ -76,8 +79,6 @@ export function useMove(target: WriteTarget | null, mayMove: (category: BudgetCa
         (answer) => ({ id: answer.undoStepId, label: UNDO_TEXT.moved(money, from.name, to.name, monthName(month)) }));
       // As after an allocation: show the month as it now stands, its step id kept out of the cache.
       qc.setQueryData(keys.budget(updated.budgetId, updated.month, updated.scale, updated.mode), { ...updated, undoStepId: null });
-      close();
-      toast(`Moved ${money} from ${from.name} to ${to.name}`);
       void invalidate(updated.budgetId);
       return null;
     } catch (e) {
@@ -85,5 +86,13 @@ export function useMove(target: WriteTarget | null, mayMove: (category: BudgetCa
     }
   }
 
-  return { target, open, mayMove, toggle, close, send };
+  async function send(from: MoveSide, to: MoveSide, amountCents: number): Promise<string | null> {
+    const refused = await moveOnly(from, to, amountCents);
+    if (refused) return refused;
+    close();
+    toast(`Moved ${formatMoney(amountCents)} from ${from.name} to ${to.name}`);
+    return null;
+  }
+
+  return { target, open, mayMove, toggle, close, send, moveOnly };
 }

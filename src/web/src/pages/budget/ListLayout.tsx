@@ -81,7 +81,7 @@ function Row({ c, child, view, ctx, payCents, selectedId, onSelect, collapsed, o
   );
 }
 
-/** The List layout. `data.groups` should already have hidden categories taken out. A collapsed group keeps its totals row. */
+/** The List layout. `data.groups` is `visibleGroups`: hidden categories out, unless their month is not zero. A collapsed group keeps its totals row. */
 export function ListLayout({ shutGroups, onToggleGroup, ...props }: Omit<RowProps, 'c' | 'child' | 'payCents'> & GroupFolding & { data: BudgetMonth; empty: EmptyReason | null }) {
   const { data, view, empty } = props;
   const payCents = data.planPayCents;

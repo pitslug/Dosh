@@ -18,6 +18,10 @@ const { createFixtureApi, FIXTURE_BUDGET_ID, FIXTURE_SECOND_BUDGET_ID } = await 
 const { reportBudgetGone } = await import('../api/budgetGone');
 const { App } = await import('../App');
 const { ApiError } = await import('../api/api');
+const { findCategory } = await import('../budget/logic');
+const { formatMoney } = await import('../money');
+const { today } = await import('../clock');
+const { toIsoMonth } = await import('../dates');
 
 function open(url: string) {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -111,7 +115,9 @@ describe('the Categories window', () => {
     fireEvent.click(day().getByRole('button', { name: 'Move Food and drink down' }));
     await waitFor(() => expect(update).toHaveBeenCalledWith('tr-food', expect.objectContaining({ sortOrder: expect.any(Number) })));
 
+    // Hobbies holds money this month: Hide asks to return it first (below), then hides.
     fireEvent.click(day().getByRole('button', { name: 'Hide Hobbies' }));
+    fireEvent.click(await day().findByRole('button', { name: 'Return and hide' }), { detail: 1 });
     await waitFor(() => expect(update).toHaveBeenCalledWith('tr-hobbies', { isHidden: true }));
     expect(await day().findByRole('button', { name: 'Show Hobbies' })).toBeTruthy();
 
@@ -685,6 +691,82 @@ describe('Name what is there (a line item under a category with history)', () =>
     });
     await waitFor(() => expect(itemsOf('Groceries')).toEqual(['Weekly shop', 'Fuel card']));
     expect(create.mock.calls.filter(([body]) => body.holdExistingAs !== undefined)).toHaveLength(1);
+  });
+});
+
+// Owner, 3 December 2026: Hide on a category that holds money this month asks to return it to Unallocated first.
+describe('Hide in the window', () => {
+  const thisMonth = () => toIsoMonth(today());
+  const available = async (id: string) => must(findCategory((await home().getBudget(thisMonth(), 'month', 'now')).groups, id)).figures.availableCents;
+
+  it('asks in the row, with this month’s Available from the server; Return and hide moves it to Unallocated, then hides', async () => {
+    const holds = await available('fuel');
+    expect(holds).toBeGreaterThan(0);
+    const move = vi.spyOn(home(), 'moveMoney');
+    const update = vi.spyOn(home(), 'updateCategory');
+    await categories();
+    fireEvent.click(win().getByRole('button', { name: 'Hide Fuel' }));
+    const question = await row('Fuel').findByRole('alert');
+    expect(question.textContent).toBe(`Fuel holds ${formatMoney(holds)}. Return it to Unallocated and hide it?`);
+    const go = row('Fuel').getByRole('button', { name: 'Return and hide' });
+    await waitFor(() => expect(document.activeElement).toBe(go));
+    expect(move).not.toHaveBeenCalled();
+    expect(fireEvent.keyDown(go, { key: 'Enter', repeat: true })).toBe(false);
+    fireEvent.click(go, { detail: 2 });
+    expect(move).not.toHaveBeenCalled();
+    fireEvent.click(go, { detail: 1 });
+    await waitFor(() => expect(update).toHaveBeenCalledWith('fuel', { isHidden: true }));
+    expect(move).toHaveBeenCalledTimes(1);
+    expect(move).toHaveBeenCalledWith(thisMonth(), { fromCategoryId: 'fuel', toCategoryId: null, amountCents: holds }, 'month', 'now');
+    const show = await win().findByRole('button', { name: 'Show Fuel' });
+    await waitFor(() => expect(document.activeElement).toBe(show));
+    expect(await available('fuel')).toBe(0);
+  });
+
+  it('Cancel and Escape put the row back with the focus on Hide; Escape does not close the window', async () => {
+    const move = vi.spyOn(home(), 'moveMoney');
+    const update = vi.spyOn(home(), 'updateCategory');
+    await categories();
+    fireEvent.click(win().getByRole('button', { name: 'Hide Fuel' }));
+    fireEvent.click(await row('Fuel').findByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(document.activeElement).toBe(win().getByRole('button', { name: 'Hide Fuel' })));
+    fireEvent.click(win().getByRole('button', { name: 'Hide Fuel' }));
+    const go = await row('Fuel').findByRole('button', { name: 'Return and hide' });
+    expect(fireEvent.keyDown(go, { key: 'Escape' })).toBe(false);
+    await waitFor(() => expect(document.activeElement).toBe(win().getByRole('button', { name: 'Hide Fuel' })));
+    expect(screen.getByRole('dialog', { name: 'Categories' })).toBeTruthy();
+    expect(move).not.toHaveBeenCalled();
+    expect(update).not.toHaveBeenCalled();
+  });
+
+  it('an overspent category is not hidden: the row says to cover it first', async () => {
+    const over = await available('eating');
+    expect(over).toBeLessThan(0);
+    const update = vi.spyOn(home(), 'updateCategory');
+    await categories();
+    fireEvent.click(win().getByRole('button', { name: 'Hide Eating out' }));
+    expect((await row('Eating out').findByRole('alert')).textContent).toBe(`Eating out is overspent by ${formatMoney(-over)}. Cover it first.`);
+    expect(update).not.toHaveBeenCalled();
+  });
+
+  it('a category whose Available is zero hides at once, as before', async () => {
+    await home().createCategory({ groupId: 'living', name: 'Spare' });
+    const move = vi.spyOn(home(), 'moveMoney');
+    await categories();
+    fireEvent.click(await win().findByRole('button', { name: 'Hide Spare' }));
+    expect(await win().findByRole('button', { name: 'Show Spare' })).toBeTruthy();
+    expect(move).not.toHaveBeenCalled();
+  });
+
+  it('a refused move hides nothing and shows the server’s words under the row', async () => {
+    vi.spyOn(home(), 'moveMoney').mockRejectedValue(new ApiError(409, 'Someone else changed this month. Try again.'));
+    const update = vi.spyOn(home(), 'updateCategory');
+    await categories();
+    fireEvent.click(win().getByRole('button', { name: 'Hide Fuel' }));
+    fireEvent.click(await row('Fuel').findByRole('button', { name: 'Return and hide' }), { detail: 1 });
+    await waitFor(() => expect(row('Fuel').getByRole('alert').textContent).toBe('Someone else changed this month. Try again.'));
+    expect(update).not.toHaveBeenCalled();
+    expect(win().getByRole('button', { name: 'Hide Fuel' })).toBeTruthy();
   });
 });
 

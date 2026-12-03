@@ -504,6 +504,8 @@ tr.row.off td.name b { color: var(--muted); }
 .tag.you { background: var(--ink); color: #fff; }
 .tag.off { background: var(--over-bg); color: var(--over); }
 .tag.wait { background: var(--short-bg); color: var(--short); }
+/* A hidden category the budget page still shows while its month is not zero (owner, 3 December 2026). */
+.tag.hid { margin-left: 6px; font-weight: 500; }
 /* Wide screens: the table and the panel each scroll on their own, inside the fixed frame. */
 @media (min-width: 1001px) {
   body.app .setpane.fill { height: 100%; overflow: hidden; display: flex; flex-direction: column; }

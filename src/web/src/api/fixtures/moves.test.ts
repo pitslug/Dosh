@@ -26,6 +26,25 @@ describe('moves in the fixtures', () => {
     expect(m.undoStepId).not.toBeNull();
   });
 
+  it('answer Return and hide as the server does: the move to Unallocated is one undo step, the hide is none, and the hidden category keeps its figures', async () => {
+    const h = home();
+    const before = await figuresOf(h, 'fuel');
+    const m = await h.moveMoney(FIXTURE_MONTH, { fromCategoryId: 'fuel', toCategoryId: null, amountCents: before.f.availableCents });
+    expect(m.unallocatedCents).toBe(before.month.unallocatedCents + before.f.availableCents);
+    await h.updateCategory('fuel', { isHidden: true });
+    const after = await figuresOf(h, 'fuel');
+    expect(after.f.availableCents).toBe(0);
+    // Not zero, so the budget page's safety net still shows it (Activity from its spending, Allocated what is left).
+    expect(after.f.activityCents).toBe(before.f.activityCents);
+    expect(after.f.allocatedCents).toBe(before.f.allocatedCents - before.f.availableCents);
+    expect(after.month.groups.flatMap((g) => g.categories).find((c) => c.id === 'fuel')?.isHidden).toBe(true);
+    // Undoing the move gives the money back and leaves the hide as it is.
+    await h.undoStep(must(m.undoStepId));
+    const undone = await figuresOf(h, 'fuel');
+    expect(undone.f.availableCents).toBe(before.f.availableCents);
+    expect(undone.month.groups.flatMap((g) => g.categories).find((c) => c.id === 'fuel')?.isHidden).toBe(true);
+  });
+
   it('cover an overspend from Unallocated, and undo it as one step', async () => {
     const h = home();
     const before = await figuresOf(h, 'eating');

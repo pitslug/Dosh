@@ -44,18 +44,22 @@ interface Choice extends MoveSide { key: string; availableCents: number; item: b
 type Line = { kind: 'head'; key: string; name: string; item: boolean } | { kind: 'choice'; choice: Choice };
 
 /**
- * Unallocated, then each group's categories under its heading, line items under their category. Never `self`, and never
- * a category that may not be allocated to (one whose line items are all hidden looks like a leaf in `data`).
+ * Unallocated, then each group's categories under its heading, line items under their category. Never `self`, never
+ * a category that may not be allocated to (one whose line items are all hidden looks like a leaf in `data`), and never a
+ * hidden category or line item, even one the page still shows because its month is not zero (`visibleGroups`).
  */
 function linesOf(data: BudgetMonth, selfId: string, mayMove: (c: BudgetCategory) => boolean): Line[] {
   const lines: Line[] = [{ kind: 'choice', choice: { ...UNALLOCATED_SIDE, key: 'unallocated', availableCents: data.unallocatedCents, item: false } }];
   for (const g of data.groups) {
-    if (!g.categories.length) continue;
+    const shown = g.categories.filter((c) => !c.isHidden);
+    if (!shown.length) continue;
     lines.push({ kind: 'head', key: 'g-' + g.id, name: g.name, item: false });
-    for (const c of g.categories) {
+    for (const c of shown) {
       if (c.items.length) {
+        const items = c.items.filter((i) => !i.isHidden);
+        if (!items.length) continue;
         lines.push({ kind: 'head', key: 'p-' + c.id, name: c.name, item: true });
-        for (const i of c.items) if (i.id !== selfId) lines.push({ kind: 'choice', choice: { id: i.id, name: i.name, key: i.id, availableCents: i.figures.availableCents, item: true } });
+        for (const i of items) if (i.id !== selfId) lines.push({ kind: 'choice', choice: { id: i.id, name: i.name, key: i.id, availableCents: i.figures.availableCents, item: true } });
       } else if (c.id !== selfId && mayMove(c)) lines.push({ kind: 'choice', choice: { id: c.id, name: c.name, key: c.id, availableCents: c.figures.availableCents, item: false } });
     }
   }

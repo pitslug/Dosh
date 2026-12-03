@@ -233,6 +233,23 @@ export const MOVES_TEXT = {
   opening: (held: string) => `${held} before this list began`,
 } as const;
 
+/**
+ * Hide on a category that holds money (owner, 3 December 2026; mockups/budget.html `hideBox`, windows.js `cat-return`).
+ * Amounts are the server's Available, already formatted.
+ */
+export const HIDE_TEXT = {
+  title: (name: string) => `Hide ${name}`,
+  holds: (name: string, amount: string) => `${name} holds ${amount}. Return it to Unallocated and hide it?`,
+  overspent: (name: string, amount: string) => `${name} is overspent by ${amount}. Cover it first.`,
+  items: (name: string) => `${name} has line items holding money. Hide each line item first.`,
+  go: 'Return and hide',
+  cover: 'Cover overspending',
+  /** The mark beside a hidden category's name while the budget page still shows it. */
+  mark: 'hidden',
+  hidden: (name: string) => `${name} hidden. Show it again in Categories.`,
+  shown: (name: string) => `${name} shown`,
+} as const;
+
 /** The Now and Plan boxes as funding buttons (owner, 2 December 2026); the table is the month only (3 December). */
 export const FUND_BOX = {
   nowLabel: `${L.now}, this month`,
