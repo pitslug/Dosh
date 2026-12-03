@@ -140,4 +140,35 @@ public class FundUnderfundedEdgeTests
         var month = third.GetProperty("month");
         Assert.Equal((0L, 20_000L, 10_000L), (month.Figures(holiday).Cents("allocatedCents"), month.Figures(rent).Cents("allocatedCents"), month.Figures(power).Cents("allocatedCents")));
     }
+
+    // ---- Which months hold it back ----
+
+    [Fact]
+    public async Task Funding_a_past_month_is_held_to_that_months_and_todays_Unallocated_only_so_a_month_between_can_go_below_zero()
+    {
+        // Today's behaviour, pinned (TODO.md, "Fund underfunded checks only the viewed month and today's month"): 1,000.00 in
+        // the bank in September and 300.00 overspent on Repairs there, which comes off October's Unallocated and later ones;
+        // 100.00 more in November. September holds 1,000.00 unallocated, October 700.00, today's November 800.00. Rent needs
+        // 900.00 in September: the press takes the smaller of September's and today's, 800.00, which leaves October 100.00
+        // below zero. A fix that checks every month between rewrites this test.
+        using var app = new FixedDateApp("2026-11-20");
+        var cash = await app.Api.CreateAccount("Everyday", openingCents: 100_000, asAt: "2026-09-01");
+        var repairs = await app.Category("Repairs");
+        await app.Api.CreateTransaction(new { accountId = cash, date = "2026-09-15", amountCents = -30_000, categoryId = repairs });
+        await app.Api.CreateTransaction(new { accountId = cash, date = "2026-11-05", amountCents = 10_000, payeeName = "Bonus", isIncome = true });
+        var rent = await app.Category("Rent");
+        await app.SetNeed(rent, "monthly", 90_000);
+        Assert.Equal((100_000L, 70_000L, 80_000L), await UnallocatedAsync(app));
+
+        var result = await app.Api.Ok(app.Api.Post("/api/budget/2026-09/fund-underfunded", new { categoryIds = new[] { rent } }));
+
+        Assert.Equal([(rent, 80_000L)], Pairs(result.GetProperty("funded")));
+        Assert.Equal([(rent, 10_000L)], Pairs(result.GetProperty("leftShort")));
+        Assert.Equal((20_000L, -10_000L, 0L), await UnallocatedAsync(app));
+    }
+
+    /// <summary>Unallocated in September, October and November 2026.</summary>
+    private static async Task<(long, long, long)> UnallocatedAsync(FixedDateApp app) =>
+        ((await app.Month("2026-09")).Cents("unallocatedCents"), (await app.Month("2026-10")).Cents("unallocatedCents"),
+            (await app.Month("2026-11")).Cents("unallocatedCents"));
 }

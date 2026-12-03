@@ -55,3 +55,122 @@ describe('the fixtures answer as the server does', () => {
     expect(c.figures).toMatchObject({ allocatedCents: -5000, underfundedCents: 0, status: 'covered' });
   });
 });
+
+// Round two (review of 3 December 2026, fixtures advisories): four more places the invented server answered differently.
+describe('the fixtures answer as the server does, round two', () => {
+  const grocerRow = async (api: ReturnType<typeof home>) => {
+    const t = (await api.getRegister('everyday', {})).transactions.find((x) => x.payeeName === 'Harvest Lane Grocer');
+    if (!t) throw new Error('missing');
+    return t;
+  };
+
+  // TransactionWriter.UpdateAsync: unlock is read before anything else, so it is refused beside any other field in its own
+  // words, ahead of approveIfReady's refusal.
+  it.each([
+    ['beside approveIfReady and cleared', { unlock: true, approveIfReady: true, cleared: true }],
+    ['beside a memo', { unlock: true, memo: 'later' }],
+  ])('refuses unlock sent %s with the server’s words, and changes nothing', async (_, body) => {
+    const api = home();
+    const before = await grocerRow(api);
+    await expect(api.updateTransaction(before.id, body as unknown as UpdateTransactionRequest))
+      .rejects.toMatchObject({ status: 400, message: 'Send unlock on its own: unlock first, then make the change.' });
+    const after = await grocerRow(api);
+    expect([after.state, after.memo, after.needsApproval]).toEqual([before.state, before.memo, before.needsApproval]);
+  });
+
+  it('refuses an unlock that is not true with the server’s words', async () => {
+    const api = home();
+    const row = await grocerRow(api);
+    await expect(api.updateTransaction(row.id, { unlock: false } as unknown as UpdateTransactionRequest))
+      .rejects.toMatchObject({ status: 400, message: 'unlock can only be true.' });
+  });
+
+  // TransactionShape.CheckCategoryPresent: a transfer is as settled as its more settled leg, whichever leg the request names.
+  it.each([
+    ['cash', 'mortgage'],
+    ['loan', 'bills'],
+  ])('refuses taking the category off a transfer from its uncleared %s leg while the other leg is cleared', async (_, cleared) => {
+    const api = home();
+    await api.createTransaction({ accountId: 'bills', date: '2026-12-12', amountCents: -40000, transferAccountId: 'mortgage', categoryId: 'homeloan' });
+    const legOn = async (accountId: string, other: string) => {
+      const t = (await api.getRegister(accountId, {})).transactions.find((x) => x.transferAccountId === other && x.date === '2026-12-12');
+      if (!t) throw new Error('missing');
+      return t;
+    };
+    const [clearedLeg, editedLeg] = cleared === 'mortgage'
+      ? [await legOn('mortgage', 'bills'), await legOn('bills', 'mortgage')]
+      : [await legOn('bills', 'mortgage'), await legOn('mortgage', 'bills')];
+    await api.updateTransaction(clearedLeg.id, { state: 'cleared' });
+    expect(editedLeg.state).toBe('uncleared');
+    await expect(api.updateTransaction(editedLeg.id, { categoryId: null }))
+      .rejects.toMatchObject({ status: 409, message: 'The other side of this transfer is cleared, so it needs a category.' });
+    expect((await legOn('bills', 'mortgage')).categoryId).toBe('homeloan');
+  });
+
+  // TransactionShape.Check on a new row by hand: the category is checked (income, exists, a leaf, not a payment category on
+  // a card) before the transfer rules, and only a cash account receives income.
+  it.each([
+    ['income with a category', { accountId: 'everyday', categoryId: 'groceries', isIncome: true }, 'Income goes to Unallocated, so it takes no category.'],
+    ['an unknown category', { accountId: 'everyday', categoryId: 'no-such-category' }, 'There is no category with id no-such-category.'],
+    ['a category that holds line items', { accountId: 'everyday', categoryId: 'utilities' }, 'Utilities holds line items. Choose one of its line items instead.'],
+    ['a payment category on a card', { accountId: 'card', categoryId: 'homeloan' }, 'Home loan repayment is a payment category. Spending on a card must use a normal category.'],
+    ['income on a card', { accountId: 'card', isIncome: true }, 'Only a cash account receives income.'],
+  ])('refuses a new row with %s in the server’s words, and saves nothing', async (_, fields, message) => {
+    const api = home();
+    const before = (await api.getRegister(fields.accountId, {})).transactions.length;
+    await expect(api.createTransaction({ date: '2026-12-10', amountCents: -1000, payeeName: 'Parity Shop', ...fields }))
+      .rejects.toMatchObject({ status: 400, message });
+    expect((await api.getRegister(fields.accountId, {})).transactions.length).toBe(before);
+  });
+
+  it('refuses an edit to an unknown category or one that holds line items in the server’s words', async () => {
+    const api = home();
+    const row = await grocerRow(api);
+    await expect(api.updateTransaction(row.id, { categoryId: 'no-such-category' }))
+      .rejects.toMatchObject({ status: 400, message: 'There is no category with id no-such-category.' });
+    await expect(api.updateTransaction(row.id, { categoryId: 'utilities' }))
+      .rejects.toMatchObject({ status: 400, message: 'Utilities holds line items. Choose one of its line items instead.' });
+    expect((await grocerRow(api)).categoryId).toBe(row.categoryId);
+  });
+
+  // LoanRepaymentBill.SyncAsync on a new loan: its payment category (Critical, CategoryRules) gets a top up need by a date
+  // from the terms, monthly on the next-due date's day or every one or two weeks from it, starting on that date.
+  it('gives a new loan’s payment category its repayment as a need by a date, and makes it Critical', async () => {
+    const api = home();
+    const loan = await api.createAccount({
+      name: 'Car loan', group: 'loan', openingCents: -1500000, asAt: '2026-12-01',
+      loan: { rateBasisPoints: 750, repaymentCents: 45000, frequency: 'monthly', nextDue: '2026-12-20', offsetAccountId: null },
+    });
+    const categoryId = loan.paymentCategoryId ?? '';
+    const need = await api.getNeed(categoryId);
+    expect(need).toMatchObject({
+      kind: 'byDate', amountCents: 45000, mode: 'topUp', priority: 'critical',
+      byDate: { nextDue: '2026-12-20', repeat: 'months', everyMonths: 1, dayOfMonth: 20, isActive: true },
+      loan: { isRepayment: true, followsLoan: true, amountFollows: true, scheduleFollows: true },
+    });
+    const item = (await api.listScheduledItems()).find((s) => s.categoryId === categoryId);
+    expect(item).toMatchObject({ kind: 'bill', name: 'Car loan', amountCents: 45000, startDate: '2026-12-20', mode: 'topUp', nextDue: '2026-12-20' });
+    expect(find(await api.getBudget(FIXTURE_MONTH, 'month', 'now'), categoryId).figures).toMatchObject({ monthNeededCents: 45000, underfundedCents: 45000 });
+  });
+
+  it('gives a new fortnightly loan a need by a date every two weeks from its next-due date', async () => {
+    const api = home();
+    const loan = await api.createAccount({
+      name: 'Boat loan', group: 'loan', openingCents: -800000, asAt: '2026-12-01',
+      loan: { rateBasisPoints: 900, repaymentCents: 12000, frequency: 'fortnightly', nextDue: '2026-12-12', offsetAccountId: null },
+    });
+    const item = (await api.listScheduledItems()).find((s) => s.categoryId === loan.paymentCategoryId);
+    expect(item).toMatchObject({ amountCents: 12000, startDate: '2026-12-12', nextDue: '2026-12-12', schedule: { pattern: 'everyNWeeks', anchor: '2026-12-12', everyN: 2 } });
+    expect((await api.getNeed(loan.paymentCategoryId ?? '')).byDate).toMatchObject({ repeat: 'keep', stored: { offered: false, words: 'Every 2 weeks' } });
+  });
+
+  // BudgetSnapshot.BuildNeeds: a category whose need by a date is deleted has no need, so its Needed reads 0.
+  it('reads Needed 0 once a category’s need by a date is deleted', async () => {
+    const api = home();
+    expect(find(await api.getBudget(FIXTURE_MONTH, 'month', 'now'), 'streaming').figures.monthNeededCents).toBe(2299);
+    await api.deleteScheduledItem('si-streaming');
+    const after = find(await api.getBudget(FIXTURE_MONTH, 'month', 'now'), 'streaming');
+    expect(after.need).toBeNull();
+    expect(after.figures).toMatchObject({ neededCents: 0, monthNeededCents: 0, underfundedCents: 0, planCents: 0 });
+  });
+});

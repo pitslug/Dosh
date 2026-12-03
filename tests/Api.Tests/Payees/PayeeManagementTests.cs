@@ -441,10 +441,12 @@ public class PayeeManagementTests(TestHost host) : IClassFixture<TestHost>
     }
 
     [Fact]
-    public async Task Delete_unused_removes_every_name_of_the_payees_itself_in_its_one_save()
+    public async Task Delete_unused_marks_every_name_of_its_payees_deleted_in_the_same_save_as_the_payee()
     {
         // The database's cascade would take the names anyway, so the save itself is watched: every name of the payee is
-        // removed by the delete, not left to the cascade.
+        // deleted in the save that deletes the payee, not left to the database. What this shows is that the names are loaded
+        // and tracked before that save; EF Core marks a tracked name Deleted as soon as its payee is removed (cascade
+        // timing Immediate), so whether the code also removes them itself (RemoveRange) cannot be seen from outside.
         var watch = new Budgeting.Api.Tests.Ingest.RaceBeforeSave();
         using var own = new TestHost();
         own.Interceptors.Add(watch);

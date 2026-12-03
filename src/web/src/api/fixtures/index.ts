@@ -619,6 +619,28 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
       const abs = Math.abs(c);
       return `${c < 0 ? '-' : ''}$${String(Math.floor(abs / 100)).replace(/\B(?=(\d{3})+(?!\d))/g, ',')}.${String(abs % 100).padStart(2, '0')}`;
     };
+    /** Like the server's TransactionShape.CheckCategory: a category must exist, be a leaf, and never be a payment category on card spending. */
+    const checkCategory = (categoryId: string, accountId: string) => {
+      const found = findCat(categoryId);
+      if (!found) throw new ApiError(400, `There is no category with id ${categoryId}.`);
+      if (found.c.items?.length) throw new ApiError(400, `${found.c.name} holds line items. Choose one of its line items instead.`);
+      if (groupOf(accountId) === 'credit' && found.c.leaf && found.c.leaf.kind !== 'normal') {
+        throw new ApiError(400, `${found.c.name} is a payment category. Spending on a card must use a normal category.`);
+      }
+    };
+    /**
+     * Like the server's TransactionShape.Check after the splits, in its order and words: income takes no category, the
+     * category itself (checkCategory), then, after the transfer rule (refuseCategoryWithoutEffect), only a cash account
+     * receives income. `to` is the transfer's other account, or null.
+     */
+    const checkCategoryAndIncome = (accountId: string, to: { group: string } | null, categoryId: string | null | undefined, isIncome: boolean | undefined) => {
+      if (categoryId) {
+        if (isIncome) throw new ApiError(400, 'Income goes to Unallocated, so it takes no category.');
+        checkCategory(categoryId, accountId);
+      }
+      refuseCategoryWithoutEffect(accountId, to, categoryId, isIncome);
+      if (!to && isIncome && groupOf(accountId) !== 'cash') throw new ApiError(400, 'Only a cash account receives income.');
+    };
     /** Like the server's TransactionShape.CheckSplits: the same checks in the same order, with its status and words. */
     const checkSplits = (d: {
       accountId: string; transferAccountId: string | null; amountCents: number; categoryId: string | null; isIncome: boolean;
@@ -631,12 +653,7 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
       let total = 0;
       for (const line of d.splits) {
         if (!line.categoryId) throw new ApiError(400, 'Every split line needs a categoryId.');
-        const found = findCat(line.categoryId);
-        if (!found) throw new ApiError(400, `There is no category with id ${line.categoryId}.`);
-        if (found.c.items?.length) throw new ApiError(400, `${found.c.name} holds line items. Choose one of its line items instead.`);
-        if (groupOf(d.accountId) === 'credit' && found.c.leaf && found.c.leaf.kind !== 'normal') {
-          throw new ApiError(400, `${found.c.name} is a payment category. Spending on a card must use a normal category.`);
-        }
+        checkCategory(line.categoryId, d.accountId);
         if ((line.memo?.trim().length ?? 0) > 1000) throw new ApiError(400, 'A split line\'s memo is too long: it can be at most 1000 characters.');
         if (line.amountCents === null || line.amountCents === undefined) throw new ApiError(400, 'Every split line needs an amountCents.');
         total += line.amountCents;
@@ -1512,6 +1529,26 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
           id, name: body.name, group: body.group, trackingKind: body.trackingKind ?? null, isClosed: false, paymentCategoryId,
           lastReconciledAt: null, loan: body.loan ?? null,
         });
+        if (body.group === 'loan' && paymentCategoryId) {
+          // As CategoryRules: a loan's payment category starts Critical.
+          priorities.set(paymentCategoryId, 'critical');
+          const terms = body.loan;
+          if (terms) {
+            // As LoanRepaymentBill.SyncAsync for a new loan: a top up need by a date from the terms, starting on the
+            // next-due date, monthly on its day or every one or two weeks from it; stored under the account's name.
+            const schedule: Schedule = terms.frequency === 'monthly'
+              ? { pattern: 'monthlyOnDay', anchor: null, everyN: 1, dayOfMonth: Number(terms.nextDue.slice(8, 10)), secondDayOfMonth: null, nth: null, weekday: null, offsetDays: 0, weekendRule: 'none' }
+              : { pattern: 'everyNWeeks', anchor: terms.nextDue, everyN: terms.frequency === 'weekly' ? 1 : 2, dayOfMonth: null, secondDayOfMonth: null, nth: null, weekday: null, offsetDays: 0, weekendRule: 'none' };
+            const bill: ScheduledItem = {
+              id: newId('si'), budgetId, kind: 'bill', name: body.name, amountCents: terms.repaymentCents, categoryId: paymentCategoryId,
+              startDate: terms.nextDue, schedule, isActive: true, mode: 'topUp', nextDue: firstDue(terms.nextDue, schedule),
+            };
+            scheduled.push(bill);
+            // Each repayment in the viewed month asks for its amount (the invented server's month is its cycle).
+            const leaf = leafById(paymentCategoryId);
+            if (leaf) leaf.monthNeed = terms.repaymentCents * occurrences(bill).filter((d) => toIso(d).startsWith(FIXTURE_MONTH)).length;
+          }
+        }
         if (body.group === 'tracking') valuations.push({ id: newId('v'), accountId: id, date: body.asAt, amountCents: body.openingCents });
         else if (body.openingCents !== 0) {
           txns.push({ ...blankTx(id, body.asAt, body.openingCents), payeeName: 'Starting balance', state: 'cleared', isStartingBalance: true });
@@ -1710,7 +1747,11 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
       }),
       deleteScheduledItem: (id) => requireSignIn(() => {
         // Like the server: no transaction is ever linked to an item, so deleting one touches none.
+        const gone = scheduled.find((s) => s.id === id);
         scheduled = scheduled.filter((s) => s.id !== id);
+        // A category left with no need asks for nothing (BudgetSnapshot.BuildNeeds), so its Needed reads 0.
+        const leaf = gone?.kind === 'bill' && gone.categoryId ? leafById(gone.categoryId) : undefined;
+        if (leaf && !billOf(leaf) && (!leaf.need || leaf.need.kind === 'bill')) leaf.monthNeed = 0;
       }),
       previewSchedule: (body) => requireSignIn(() => {
         if (body.schedule.pattern === 'monthlyOnDay' && !body.schedule.dayOfMonth) throw new ApiError(400, 'The schedule is not valid: Monthly on a day needs dayOfMonth.');
@@ -1743,7 +1784,7 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
           accountId: body.accountId, transferAccountId: body.transferAccountId ?? null, amountCents: body.amountCents,
           categoryId: body.categoryId ?? null, isIncome: body.isIncome ?? false, splits: body.splits ?? [],
         });
-        refuseCategoryWithoutEffect(from.id, to, body.categoryId, body.isIncome);
+        checkCategoryAndIncome(from.id, to, body.categoryId, body.isIncome);
         if (to) {
           // As TransactionShape.Check for a new row by hand: a transfer between cash and a loan or tracking account carries
           // a budget effect on its cash leg, so it needs a category or income, from whichever side it is entered.
@@ -1783,6 +1824,12 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
       updateTransaction: (id, body) => requireSignIn(() => {
         const { result, undoStepId } = recordRegister((): Transaction => {
         const t = findTx(id);
+        // As TransactionWriter.UpdateAsync: unlock is read first, on its own, before any other field is looked at.
+        if ('unlock' in body) {
+          if ((body as { unlock?: unknown }).unlock !== true) throw new ApiError(400, 'unlock can only be true.');
+          // The fields a request sends: a key left undefined is not sent (JSON drops it).
+          if (Object.values(body).filter((v) => v !== undefined).length > 1) throw new ApiError(400, 'Send unlock on its own: unlock first, then make the change.');
+        }
         if ('approveIfReady' in body && body.approveIfReady && ('state' in body || 'cleared' in body)) {
           throw new ApiError(400, 'Send approveIfReady without cleared or state: it decides the state itself.');
         }
@@ -1807,13 +1854,20 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
           const to = transferTarget(t.accountId, transferAccountId, t.transferAccountId);
           const splits = body.splits ?? t.splits;
           checkSplits({ accountId: t.accountId, transferAccountId, amountCents: body.amountCents ?? t.amountCents, categoryId, isIncome, splits });
-          refuseCategoryWithoutEffect(t.accountId, to, categoryId, isIncome);
+          checkCategoryAndIncome(t.accountId, to, categoryId, isIncome);
           // A hand edit never leaves a cleared row without a category, unless it is a system row or a plain row on a
           // loan (TransactionShape).
           const hasCategory = !!categoryId || isIncome || splits.length > 0 || (!!to && withoutEffect(groupOf(t.accountId), to.group))
             || plainLoanRow(t.accountId, to?.id);
-          if (!hasCategory && t.state !== 'uncleared' && !t.isStartingBalance && !t.isBalancing) {
-            throw new ApiError(409, 'This transaction is cleared, so it needs a category. Un-clear it before removing its category.');
+          // A transfer is as settled as its more settled leg, whichever leg the request names (TransactionShape): a kept
+          // other leg counts with its own state.
+          const keptLeg = to && pair && pair.accountId === to.id ? pair : undefined;
+          const rank = { uncleared: 0, cleared: 1, reconciled: 2 } as const;
+          const settled = keptLeg && rank[keptLeg.state] > rank[t.state] ? keptLeg.state : t.state;
+          if (!hasCategory && settled !== 'uncleared' && !t.isStartingBalance && !t.isBalancing) {
+            throw new ApiError(409, t.state === 'cleared' ? 'This transaction is cleared, so it needs a category. Un-clear it before removing its category.'
+              : t.state === 'reconciled' ? 'This transaction is reconciled, so it needs a category.'
+              : `The other side of this transfer is ${settled}, so it needs a category.`);
           }
           // The other leg stays only while the transfer stays with the same account; a leg that goes is deleted as a
           // person's delete (with its tombstone). A reconciled leg refuses being removed, and refuses any change to its

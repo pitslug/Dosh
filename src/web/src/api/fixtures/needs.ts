@@ -1,7 +1,8 @@
 // The invented server's one read, one write and one preview of a category's need (SPEC 4.9, "A category's need"), in
 // the server's shapes, statuses, codes and words (CategoryNeedService). The echo rule holds: a PUT of an unedited GET
 // changes nothing stored. Simplified: dates are worked out only for the patterns the fixtures store (monthly on a day,
-// every n weeks), and a body is checked for the rules the window can break, not for every bind refusal.
+// every n weeks). A body that will not bind (a word, date or whole number its field does not take) is the server's general
+// refusal (refuseUnreadable); anything else that will not bind is not checked.
 import { ApiError } from '../api';
 import type { CategoryNeed, CategoryKind, IsoDate, LoanFrequency, NeedByDate, NeedMode, NeedPreview, NeedRequest, Priority, Schedule, ScheduledItem } from '../types';
 import { addDays, parseIso, toIso } from '../../dates';
@@ -33,6 +34,25 @@ export interface NeedStore {
 }
 
 const invalid = (detail: string) => new ApiError(400, detail, null, INVALID);
+/** The server's general refusal of a body that will not bind (RequestLog.UnreadableDetail), with no code. */
+const UNREADABLE = 'The request could not be read: something is missing, has the wrong type, or is not one of the choices its field takes.';
+
+/**
+ * As the server binds the body, before the handler runs (so before a 404 or any need_invalid): a word its field does not
+ * take, a date that is not a real yyyy-MM-dd, or a number that is not whole is the general refusal. Null leaves a field out.
+ */
+function refuseUnreadable(input: NeedRequest): void {
+  if (input === null) return;
+  const left = (v: unknown) => v === undefined || v === null;
+  const word = (v: unknown, words: readonly string[]) => left(v) || (typeof v === 'string' && words.includes(v));
+  const whole = (v: unknown) => left(v) || Number.isInteger(v);
+  const date = (v: unknown) => left(v) || (typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v) && toIso(parseIso(v)) === v);
+  const b = input as unknown as Record<string, unknown>;
+  const d = (b.byDate ?? null) as Record<string, unknown> | null;
+  const binds = word(b.kind, KINDS) && word(b.mode, ['topUp', 'setAside']) && word(b.priority, ['critical', 'important', 'flexible']) && whole(b.amountCents)
+    && (!d || (word(d.repeat, ['months', 'keep']) && date(d.nextDue) && whole(d.everyMonths) && whole(d.dayOfMonth)));
+  if (!binds) throw new ApiError(400, UNREADABLE);
+}
 const stale = (detail: string) => new ApiError(409, detail + ' Read the need again before saving.', null, STALE);
 const monthLength = (y: number, m0: number) => new Date(y, m0 + 1, 0).getDate();
 const ordinal = (n: number) => `${n}${n % 100 >= 11 && n % 100 <= 13 ? 'th' : ['th', 'st', 'nd', 'rd'][n % 10] ?? 'th'}`;
@@ -180,6 +200,7 @@ export function needEndpoints(store: NeedStore) {
 
   /** As CategoryNeedService.ApplyAsync: the body read and bounded (400s), then the category's rules (409s), then the need by a date. */
   const plan = (id: string, input: NeedRequest): Plan => {
+    refuseUnreadable(input);
     const c = found(id);
     const none = (priority?: Priority): Plan => ({ kind: 'none', amountCents: 0, mode: 'topUp', priority, bill: null, rebuilt: false, dropsWeekendRule: false, dropsDaysAfter: false });
     if (input === null) return none();

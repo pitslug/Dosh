@@ -235,6 +235,35 @@ public class AllocationChangeTests
         Lines(await Moves(api, categoryId, month)).Select(Text).ToList();
 
     [Fact]
+    public async Task The_read_shows_the_newest_200_rows_and_reads_the_201st_rows_start_as_an_opening_line()
+    {
+        // Today's behaviour, pinned (TODO.md, "The 200-row cap gives a false opening line"): the oldest row beyond the cap
+        // is not read, so the oldest shown row's before figure reads as "before this list began". A fix rewrites this test.
+        using var app = NewApp();
+        var groceries = await app.Api.NewCategory("Groceries");
+        var first = new DateTimeOffset(2026, 11, 1, 9, 0, 0, TimeSpan.Zero).Ticks;
+        await app.WithDbAsync(async db =>
+        {
+            for (var i = 1; i <= 201; i++)
+                db.Add(new AllocationChange
+                {
+                    Month = 202611, CategoryId = groceries, BeforeCents = (i - 1) * 100L, AfterCents = i * 100L,
+                    Kind = Budgeting.Api.Budget.AllocationChangeKind.Set, AtTicks = first + i,
+                });
+            db.Add(new Allocation { Month = 202611, CategoryId = groceries, AmountCents = 20_100 });
+            await db.SaveChangesAsync();
+        });
+
+        var texts = await TextsAsync(app.Api, groceries);
+
+        Assert.Equal(201, texts.Count);
+        Assert.Equal(200, texts.Count(t => t.StartsWith("change ", StringComparison.Ordinal)));
+        Assert.Equal("change set 20000>20100 100", texts[0]);
+        Assert.Equal("change set 100>200 100", texts[199]);
+        Assert.Equal("opening - 0>100 100", texts[200]);
+    }
+
+    [Fact]
     public async Task Set_100_then_200_then_100_and_undoing_the_first_reads_as_one_unbroken_chain()
     {
         using var app = NewApp();
