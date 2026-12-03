@@ -169,6 +169,10 @@ public static class OidcSetup
             return;
         }
 
+        // The check above only narrows the window: the save this callback makes is also conditional on the version just
+        // read, so a settings save that commits after the check refuses the round trip rather than letting it complete.
+        services.GetRequiredService<SettingsVersionHold>().Expect(stored);
+
         var token = context.SecurityToken;
         if (string.IsNullOrEmpty(token?.Subject) || !string.Equals(token.Issuer, settings.Issuer.Value, StringComparison.Ordinal))
         {
@@ -180,6 +184,31 @@ public static class OidcSetup
             PreferredUsername: context.Principal?.FindFirstValue("preferred_username"),
             Name: context.Principal?.FindFirstValue("name"));
 
+        ClaimsPrincipal? principal;
+        try
+        {
+            principal = await ResolvePrincipalAsync(context, services, mode, returnUrl, identity, token, ct);
+        }
+        catch (SettingsChangedDuringCallbackException)
+        {
+            Refuse(context, mode, returnUrl, OidcRefusal.SettingsChanged);
+            ReloadSettings(services);
+            return;
+        }
+        if (principal is null) return; // refused already
+
+        context.Principal = principal;
+        context.Properties ??= new AuthenticationProperties();
+        context.Properties.IsPersistent = true;
+    }
+
+    /// <summary>
+    /// Hands the identity to the service for this kind of round trip and returns this app's own session principal, or
+    /// null once the round trip has been refused. Every save made here is held to the settings version the callback read.
+    /// </summary>
+    private static async Task<ClaimsPrincipal?> ResolvePrincipalAsync(TokenValidatedContext context, IServiceProvider services, OidcFlowMode mode,
+        string? returnUrl, OidcIdentity identity, System.IdentityModel.Tokens.Jwt.JwtSecurityToken token, CancellationToken ct)
+    {
         ClaimsPrincipal principal;
         switch (mode)
         {
@@ -190,11 +219,11 @@ public static class OidcSetup
                 var cookie = (await context.HttpContext.AuthenticateAsync(AuthNames.CookieScheme)).Principal;
                 var current = OidcFlow.FromPrincipal(cookie);
                 var sessionId = AuthPrincipal.SessionId(cookie);
-                if (current is null || sessionId is null) { Refuse(context, mode, returnUrl, OidcRefusal.SessionMismatch); return; }
+                if (current is null || sessionId is null) { Refuse(context, mode, returnUrl, OidcRefusal.SessionMismatch); return null; }
                 var others = await SessionStore.IdsOfAsync(services.GetRequiredService<AppDbContext>(), current.UserId, sessionId, ct);
                 var result = await services.GetRequiredService<OidcLinkService>()
                     .LinkAsync(new OidcLinkAttempt(OidcFlow.StartedBy(context.Properties), current, identity), ct);
-                if (result.User is null) { Refuse(context, mode, returnUrl, result.Refusal!.Value); return; }
+                if (result.User is null) { Refuse(context, mode, returnUrl, result.Refusal!.Value); return null; }
                 principal = AuthPrincipal.Create(result.User, sessionId);
                 await services.GetRequiredService<SessionStore>().RemoveAsync(others);
                 break;
@@ -204,17 +233,17 @@ public static class OidcSetup
                 var cookie = (await context.HttpContext.AuthenticateAsync(AuthNames.CookieScheme)).Principal;
                 var current = OidcFlow.FromPrincipal(cookie);
                 var sessionId = AuthPrincipal.SessionId(cookie);
-                if (current is null || sessionId is null) { Refuse(context, mode, returnUrl, OidcRefusal.SessionMismatch); return; }
+                if (current is null || sessionId is null) { Refuse(context, mode, returnUrl, OidcRefusal.SessionMismatch); return null; }
                 var result = await services.GetRequiredService<OidcReauthService>()
                     .ConfirmAsync(new OidcReauthAttempt(OidcFlow.StartedBy(context.Properties), current, identity, AuthTime(token)), ct);
-                if (result.User is null) { Refuse(context, mode, returnUrl, result.Refusal!.Value); return; }
+                if (result.User is null) { Refuse(context, mode, returnUrl, result.Refusal!.Value); return null; }
                 principal = AuthPrincipal.Create(result.User, sessionId, result.ReauthAt);
                 break;
             }
             case OidcFlowMode.Join:
             {
                 var join = OidcFlow.JoinOf(context.Properties);
-                if (join is null) { Refuse(context, mode, returnUrl, OidcRefusal.Failed); return; }
+                if (join is null) { Refuse(context, mode, returnUrl, OidcRefusal.Failed); return null; }
                 var result = await services.GetRequiredService<InviteService>()
                     .CreateAccountAsync(join.InviteId, join.TokenHash, join.Username, join.DisplayName, passwordHash: null, identity, ct);
                 if (result.User is null)
@@ -226,7 +255,7 @@ public static class OidcSetup
                         _ => OidcRefusal.InviteInvalid,
                     };
                     Refuse(context, mode, returnUrl, refusal);
-                    return;
+                    return null;
                 }
                 principal = AuthPrincipal.Create(result.User, result.SessionId);
                 break;
@@ -234,15 +263,12 @@ public static class OidcSetup
             default:
             {
                 var result = await services.GetRequiredService<OidcAccountService>().ResolveAsync(identity, ct);
-                if (result.User is null) { Refuse(context, mode, returnUrl, result.Refusal ?? OidcRefusal.NoAccount); return; }
+                if (result.User is null) { Refuse(context, mode, returnUrl, result.Refusal ?? OidcRefusal.NoAccount); return null; }
                 principal = AuthPrincipal.Create(result.User, result.SessionId);
                 break;
             }
         }
-
-        context.Principal = principal;
-        context.Properties ??= new AuthenticationProperties();
-        context.Properties.IsPersistent = true;
+        return principal;
     }
 
     /// <summary>The settings version as stored, read with no tracking. A missing row is version 0.</summary>

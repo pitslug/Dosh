@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { changedFields, changesIssuer, draftOf, formFromSettings, isStaleSettings, withDraft, type SignInForm } from './signInSettings';
+import { changedFields, changesIssuer, draftOf, formFromSettings, isStaleSettings, settingsRequest, withDraft, type SignInForm } from './signInSettings';
 import { ApiError } from '../api/api';
 import type { SignInSettings } from '../api/types';
 
@@ -10,7 +10,7 @@ const settings = (over: Partial<SignInSettings['oidc']> = {}, passwordFromEnv = 
     issuer: v<string | null>('https://id.example.test'), clientId: v<string | null>('budget'), scopes: v('openid profile email'), label: v('Single sign-on'),
     autoCreate: v(false), secretSet: true, secretFromEnvironment: false, callbackUrl: 'https://budget.example.test/signin-oidc', linkedUsers: 2, ...over,
   },
-  keysInDataDir: true, warnings: [], iconUrl: null,
+  keysInDataDir: true, warnings: [], iconUrl: null, version: 4,
 });
 const form = (s: SignInSettings, over: Partial<SignInForm>): SignInForm => ({ ...formFromSettings(s), ...over });
 
@@ -55,14 +55,39 @@ describe('the draft kept across the single-sign-on round trip', () => {
   it('ignores a damaged draft', () => {
     const s = settings();
     expect(withDraft(formFromSettings(s), '{not json')).toEqual(formFromSettings(s));
-    expect(withDraft(formFromSettings(s), JSON.stringify({ label: 7, clientSecret: 'x' }))).toEqual(formFromSettings(s));
+    expect(withDraft(formFromSettings(s), JSON.stringify({ label: 7, clientSecret: 'x', version: 4 }))).toEqual(formFromSettings(s));
+  });
+  it('keeps the version it was typed against, so a save after someone else saved meanwhile is refused, never laid over theirs', () => {
+    const s = settings();
+    const stored = JSON.stringify(draftOf(form(s, { label: 'Kept' })));
+    const newer = { ...s, version: 5 };
+    expect(withDraft(formFromSettings(newer), stored)).toMatchObject({ label: 'Kept', version: 4 });
+  });
+  it('ignores a draft that carries no version', () => {
+    const s = settings();
+    expect(withDraft(formFromSettings(s), JSON.stringify({ label: 'Old draft' }))).toEqual(formFromSettings(s));
+  });
+});
+
+describe('settingsRequest', () => {
+  it('sends the version the form was read with, not the version of settings refreshed underneath it', () => {
+    const s = settings();
+    const f = form(s, { label: 'Household sign-in' });
+    const refreshed = { ...s, version: 9 };
+    expect(settingsRequest(f, changedFields(refreshed, f) ?? {})).toEqual({ version: 4, oidc: { label: 'Household sign-in' } });
+  });
+  it('sends what the form holds and nothing kept from elsewhere', () => {
+    const s = settings();
+    expect(settingsRequest(formFromSettings(s), { passwordEnabled: false })).toEqual({ version: 4, passwordEnabled: false });
   });
 });
 
 describe('isStaleSettings', () => {
-  it('knows the 409 for settings changed by someone else, and only that one', () => {
-    expect(isStaleSettings(new ApiError(409, 'The sign-in settings were changed by someone else while you were editing them. Reload and try again.'))).toBe(true);
+  it('knows the 409 for settings changed by someone else by its code, and only that one', () => {
+    const words = 'The sign-in settings were changed by someone else while you were editing them. Reload and try again.';
+    expect(isStaleSettings(new ApiError(409, words, null, 'settings_changed'))).toBe(true);
+    expect(isStaleSettings(new ApiError(409, words))).toBe(false);
     expect(isStaleSettings(new ApiError(409, 'Password sign-in cannot be turned off until single sign-on is set up.'))).toBe(false);
-    expect(isStaleSettings(new ApiError(400, 'Reload and try again.'))).toBe(false);
+    expect(isStaleSettings(new ApiError(400, 'Reload and try again.', null, 'settings_changed'))).toBe(false);
   });
 });

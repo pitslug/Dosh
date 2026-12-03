@@ -115,7 +115,6 @@ public static class UserEndpoints
 
         var (wasAdmin, wasDisabled) = (user.IsAdmin, user.IsDisabled);
         if (body.DisplayName is not null) user.DisplayName = body.DisplayName.Trim();
-        if (body.IsAdmin is not null) user.IsAdmin = body.IsAdmin.Value;
 
         // A new password or disabling the user ends every session the user already has. An admin setting their own
         // password keeps this browser's session: the ids of their other rows are read before the stamp save.
@@ -127,7 +126,8 @@ public static class UserEndpoints
             user.EndAllSessions();
         }
         if (body.IsDisabled == true && !user.IsDisabled) user.EndAllSessions();
-        if (body.IsDisabled is not null) user.IsDisabled = body.IsDisabled.Value;
+        // Starting or ending a term as an enabled administrator moves the invite epoch, so no invite from an earlier term works.
+        user.ChangeAdminStanding(body.IsAdmin, body.IsDisabled);
 
         // An invite is only as good as the admin who made it: someone who is no longer an enabled admin has every
         // invite they made deleted in this same save, so a link they kept is dead.
@@ -135,6 +135,11 @@ public static class UserEndpoints
         {
             if (!user.IsAdmin || user.IsDisabled) await InviteService.SaveRemovingInvitesOfAsync(db, user.Id, ct);
             else await db.SaveChangesAsync(ct);
+        }
+        catch (DbUpdateConcurrencyException ex) when (User.ClashedOnAUser(ex))
+        {
+            db.ChangeTracker.Clear(); // the person's password changed after this request read it
+            return User.PasswordChangedMeanwhile("This person's password was changed while you were doing that. Nothing was saved; try again.");
         }
         catch (DbUpdateConcurrencyException) when (holds)
         {

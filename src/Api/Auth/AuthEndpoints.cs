@@ -117,9 +117,20 @@ public static class AuthEndpoints
             return Problem(StatusCodes.Status401Unauthorized, "Sign-in failed", LoginFailedDetail); // the reservation stands as the failure
         }
 
-        throttle.RecordSuccess(normalised, address);
         var sessionId = SessionStore.Start(db, user, time.GetUtcNow());
-        await db.SaveChangesAsync(ct); // stores the session, the sign-in time, and a re-hash if one was made
+        try
+        {
+            // Stores the session, the sign-in time and a re-hash if one was made, only while the hash checked is still the
+            // stored one (PasswordHash is a concurrency token): a password changed meanwhile wins, and this sign-in fails.
+            await db.SaveChangesAsync(ct);
+        }
+        catch (DbUpdateConcurrencyException ex) when (User.ClashedOnAUser(ex))
+        {
+            db.ChangeTracker.Clear();
+            AppEvents.SignInFailed(logger, address);
+            return Problem(StatusCodes.Status401Unauthorized, "Sign-in failed", LoginFailedDetail); // the reservation stands as the failure
+        }
+        throttle.RecordSuccess(normalised, address);
         await SignInAsync(http, user, sessionId);
         AppEvents.SignInSucceeded(logger, user.Id);
         return Results.NoContent();
@@ -170,7 +181,16 @@ public static class AuthEndpoints
 
         var ids = await SessionStore.IdsOfAsync(db, user.Id, except: null, ct);
         user.EndAllSessions();
-        await db.SaveChangesAsync(ct);
+        try
+        {
+            await db.SaveChangesAsync(ct);
+        }
+        catch (DbUpdateConcurrencyException ex) when (User.ClashedOnAUser(ex))
+        {
+            // The password changed after the row was read, and every password change ends every session: the stamp this
+            // save meant to change has already moved. The rows read before are still removed below.
+            db.ChangeTracker.Clear();
+        }
         var removed = await sessions.RemoveAsync(ids);
         await http.SignOutAsync(AuthNames.CookieScheme);
         AppEvents.SignedOutEverywhere(AppEvents.Logger(http, AppEvents.SignInCategory), user.Id, removed);
@@ -222,7 +242,17 @@ public static class AuthEndpoints
             user.PasswordHash = newHash;
             user.EndAllSessions();
         }
-        await db.SaveChangesAsync(ct);
+        try
+        {
+            // Only while the password read at the start is still stored (PasswordHash is a concurrency token): of two changes
+            // made at once the second to save is refused, and the first, which ended every other session, stands.
+            await db.SaveChangesAsync(ct);
+        }
+        catch (DbUpdateConcurrencyException ex) when (User.ClashedOnAUser(ex))
+        {
+            db.ChangeTracker.Clear();
+            return User.PasswordChangedMeanwhile("Your password was changed by another request while this was being saved. Nothing was saved.");
+        }
         if (others is not null) await ReissueAsync(http, user, sessions, others); // this browser stays signed in; every other session ends
         return Results.Ok(MeResponse.From(user, settings.Current));
     }

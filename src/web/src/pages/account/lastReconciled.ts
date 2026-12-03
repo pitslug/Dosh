@@ -1,0 +1,16 @@
+import { parseIso, shortDate, toIso } from '../../dates';
+
+/**
+ * The account header's "Last reconciled ...": today, a day in today's year as "30 Nov", and a day in any other year with
+ * its year, "30 Nov 2025" (owner, 4 December 2026).
+ */
+export function lastReconciledText(at: string | null, today: Date): string {
+  if (!at) return 'Not reconciled yet';
+  // A timestamp, often in UTC: the local calendar day is the one to show.
+  const parsed = new Date(at);
+  const day = Number.isNaN(parsed.getTime()) ? at.slice(0, 10) : toIso(parsed);
+  if (day === toIso(today)) return 'Last reconciled today';
+  const date = parseIso(day);
+  const sameYear = date.getFullYear() === today.getFullYear();
+  return `Last reconciled ${shortDate(date)}${sameYear ? '' : ` ${date.getFullYear()}`}`;
+}

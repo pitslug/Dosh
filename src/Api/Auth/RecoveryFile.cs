@@ -72,8 +72,7 @@ public sealed class RecoveryFile(IOptions<AuthSettings> environment, AppDbContex
         }
 
         user.PasswordHash = newHash;
-        user.IsAdmin = true;
-        user.IsDisabled = false;
+        user.ChangeAdminStanding(isAdmin: true, isDisabled: false); // a new term if they were not one: earlier invites stay dead
         user.EndAllSessions();
         await UpsertAsync(AuthSettingKeys.RecoveryFileHash, hash, ct);
         // Also turn password sign-in on in the app's own settings, so the next start does not lock the admin out again.

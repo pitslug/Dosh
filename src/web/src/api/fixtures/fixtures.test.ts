@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { createFixtureApi, FIXTURE_BUDGET_ID, fixtureImageKind } from '.';
-import type { ScheduledItemRequest } from '../types';
+import type { Api } from '../api';
+import type { ScheduledItemRequest, SignInSettingsUpdate } from '../types';
 
 function must<T>(v: T | undefined): T {
   if (v === undefined) throw new Error('missing fixture row');
@@ -539,30 +540,48 @@ describe('fixture api', () => {
     expect((await api.getBudget('2026-12', 'month', 'now')).unallocatedCents).toBe(0);
   });
 
+  /** A sign-in settings save as the form makes it: with the version just read. */
+  const putSignIn = async (api: Api, body: Omit<SignInSettingsUpdate, 'version'>) =>
+    api.updateSignInSettings({ ...body, version: (await api.getSignInSettings()).version });
+
   it('asks for the current password before a sign-in change, and keeps the secret write-only', async () => {
     const api = signedIn();
-    await expect(api.updateSignInSettings({ oidc: { issuer: 'https://id.example.test', clientId: 'budget', clientSecret: 's3cret' } }))
+    await expect(putSignIn(api, { oidc: { issuer: 'https://id.example.test', clientId: 'budget', clientSecret: 's3cret' } }))
       .rejects.toMatchObject({ status: 403, freshSignIn: 'password' });
-    const saved = await api.updateSignInSettings({ currentPassword: 'right', oidc: { issuer: 'https://id.example.test', clientId: 'budget', clientSecret: 's3cret' } });
+    const saved = await putSignIn(api, { currentPassword: 'right', oidc: { issuer: 'https://id.example.test', clientId: 'budget', clientSecret: 's3cret' } });
     expect(saved.oidc.secretSet).toBe(true);
     expect(JSON.stringify(saved)).not.toContain('s3cret');
     // A label is not sensitive: no password needed.
-    await expect(api.updateSignInSettings({ oidc: { label: 'Household sign-in' } })).resolves.toMatchObject({ oidc: { label: { value: 'Household sign-in' } } });
+    await expect(putSignIn(api, { oidc: { label: 'Household sign-in' } })).resolves.toMatchObject({ oidc: { label: { value: 'Household sign-in' } } });
+  });
+
+  it('refuses a sign-in settings save made from settings someone else has saved over, as the server does', async () => {
+    const api = signedIn();
+    const opened = (await api.getSignInSettings()).version;
+    const saved = await api.updateSignInSettings({ version: opened, oidc: { label: 'First' } });
+    expect(saved.version).toBe(opened + 1);
+    await expect(api.updateSignInSettings({ version: opened, oidc: { label: 'Second' } })).rejects.toMatchObject({
+      status: 409, code: 'settings_changed',
+      message: 'The sign-in settings were changed by someone else while you were editing them. Reload and try again.',
+    });
+    expect((await api.getSignInSettings()).oidc.label.value).toBe('First');
+    // A save that changes nothing moves no version, as on the server.
+    expect((await api.updateSignInSettings({ version: opened + 1, oidc: { label: 'First' } })).version).toBe(opened + 1);
   });
 
   it('refuses to turn password sign-in off before your own account is connected', async () => {
     const api = signedIn();
-    await api.updateSignInSettings({ currentPassword: 'right', oidc: { issuer: 'https://id.example.test', clientId: 'budget' } });
-    await expect(api.updateSignInSettings({ currentPassword: 'right', passwordEnabled: false })).rejects.toMatchObject({ status: 409 });
+    await putSignIn(api, { currentPassword: 'right', oidc: { issuer: 'https://id.example.test', clientId: 'budget' } });
+    await expect(putSignIn(api, { currentPassword: 'right', passwordEnabled: false })).rejects.toMatchObject({ status: 409 });
     await api.startOidcLink({ currentPassword: 'right', returnUrl: '/budget?settings=me' });
-    await expect(api.updateSignInSettings({ currentPassword: 'right', passwordEnabled: false })).resolves.toMatchObject({ passwordEnabled: { value: false } });
+    await expect(putSignIn(api, { currentPassword: 'right', passwordEnabled: false })).resolves.toMatchObject({ passwordEnabled: { value: false } });
     // Now single sign-on is the way in: a change needs the provider round trip instead of a password.
-    await expect(api.updateSignInSettings({ oidc: { autoCreate: true } })).rejects.toMatchObject({ status: 403, freshSignIn: 'oidc' });
+    await expect(putSignIn(api, { oidc: { autoCreate: true } })).rejects.toMatchObject({ status: 403, freshSignIn: 'oidc' });
   });
 
   it('refuses to disconnect when it would leave no way in', async () => {
     const api = signedIn();
-    await api.updateSignInSettings({ currentPassword: 'right', oidc: { issuer: 'https://id.example.test', clientId: 'budget' } });
+    await putSignIn(api, { currentPassword: 'right', oidc: { issuer: 'https://id.example.test', clientId: 'budget' } });
     await api.startOidcLink({ currentPassword: 'right', returnUrl: '/' });
     await expect(api.unlinkOidc({})).rejects.toMatchObject({ status: 403, freshSignIn: 'password' });
     await expect(api.unlinkOidc({ currentPassword: 'right' })).resolves.toBeUndefined();

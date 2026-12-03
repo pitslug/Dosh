@@ -110,10 +110,16 @@ export interface SignInSettings {
   warnings: string[];
   /** The single sign-on button's icon, the same address as `oidcIconUrl` in the sign-in config; null when there is none. */
   iconUrl: string | null;
+  /** The settings version these values were read at. A save sends it back and is refused (`settings_changed`) if someone else saved since. */
+  version: number;
 }
 
-/** PUT /auth/settings: only the fields being changed. Null clears a field back to its default. */
+/**
+ * PUT /auth/settings: only the fields being changed. Null clears a field back to its default. `version` is the one the
+ * form was read with; a 409 with code `settings_changed` means someone else saved since.
+ */
 export interface SignInSettingsUpdate {
+  version: number;
   currentPassword?: string;
   passwordEnabled?: boolean;
   oidc?: {

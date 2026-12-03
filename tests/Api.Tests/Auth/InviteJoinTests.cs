@@ -126,7 +126,7 @@ public class InviteJoinTests
         var (_, token) = await CreateInviteAsync(admin);
 
         var callback = await app.JoinAsync(app.Client(), token, "late.joiner", "late-subject",
-            beforeCallback: () => admin.PutAsJsonAsync("/api/auth/settings", new { oidc = new { label = "Changed meanwhile" } }));
+            beforeCallback: () => AuthTestKit.PutSettings(admin, new { oidc = new { label = "Changed meanwhile" } }));
 
         Assert.Equal("/join?error=oidc_settings_changed", callback.Headers.Location!.OriginalString);
         await app.Db(async db => Assert.False(await db.Set<User>().AnyAsync(u => u.Username == "late.joiner")));

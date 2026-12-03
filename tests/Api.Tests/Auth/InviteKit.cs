@@ -80,7 +80,7 @@ internal static class InviteKit
         await using var scope = app.Factory.Services.CreateAsyncScope();
         var options = scope.ServiceProvider.GetRequiredService<DbContextOptions<AppDbContext>>();
         await using var db = new AppDbContext(new DbContextOptionsBuilder<AppDbContext>(options).AddInterceptors(new BeforeFirstSave(race)).Options);
-        var service = new InviteService(db, scope.ServiceProvider.GetRequiredService<TimeProvider>(), NullLogger<InviteService>.Instance);
+        var service = new InviteService(db, scope.ServiceProvider.GetRequiredService<TimeProvider>(), NullLogger<InviteService>.Instance, new SettingsVersionHold());
         return await act(service, db);
     }
 

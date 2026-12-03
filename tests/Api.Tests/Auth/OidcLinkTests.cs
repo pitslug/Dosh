@@ -15,7 +15,7 @@ namespace Budgeting.Api.Tests.Auth;
 /// <summary>Connecting and disconnecting single sign-on, and the re-authentication round trip.</summary>
 public class OidcLinkTests
 {
-    private static Task<HttpResponseMessage> Put(HttpClient client, object body) => client.PutAsJsonAsync("/api/auth/settings", body);
+    private static Task<HttpResponseMessage> Put(HttpClient client, object body) => AuthTestKit.PutSettings(client, body);
 
     private static async Task<string> SessionCookieAsync(AuthApp app, string username, string password)
     {

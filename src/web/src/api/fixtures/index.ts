@@ -251,6 +251,8 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
   const signIn = { passwordEnabled: true, issuer: null as string | null, clientId: null as string | null, scopes: null as string | null,
     label: null as string | null, autoCreate: false, secretSet: false };
   const ENV = { passwordEnabled: true, issuer: 'https://id.example.test', clientId: 'household-budget', secretSet: true };
+  // The settings version, moved on by every save that changes something, as on the server.
+  let signInVersion = 0;
   let reauthed = false;
   const me = (): UserSummary => {
     const u = users.find((x) => x.id === currentUserId);
@@ -274,6 +276,7 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
       keysInDataDir: !env,
       warnings: signIn.autoCreate ? ['Automatic account creation is on: anyone the provider lets use this client will get an account here.'] : [],
       iconUrl: storedIcon(),
+      version: signInVersion,
     };
   };
   /** The fresh sign-in rule: the current password while it is usable, otherwise a recent single-sign-on round trip. */
@@ -287,7 +290,15 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
     if (!reauthed) throw new ApiError(403, 'Sign in again with single sign-on to make this change.', 'oidc');
   };
   const updateSignIn = (body: SignInSettingsUpdate): SignInSettings => {
+    // The server's words and order: a version that is not a whole number is unreadable; one that is not current is stale.
+    if (typeof body.version !== 'number' || !Number.isInteger(body.version) || body.version < 0) {
+      throw new ApiError(400, 'The field version must be the whole number the settings were read with.');
+    }
+    if (body.version !== signInVersion) {
+      throw new ApiError(409, 'The sign-in settings were changed by someone else while you were editing them. Reload and try again.', null, 'settings_changed');
+    }
     const cur = signInView();
+    const before = JSON.stringify(signIn);
     const o = body.oidc ?? {};
     const fixed: [boolean, boolean, string][] = [
       ['passwordEnabled' in body, cur.passwordEnabled.fromEnvironment, 'Password sign-in'], ['issuer' in o, cur.oidc.issuer.fromEnvironment, 'The issuer'],
@@ -317,6 +328,7 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
     if ('scopes' in o) signIn.scopes = o.scopes ?? null;
     if ('label' in o) signIn.label = o.label ?? null;
     if (o.autoCreate !== undefined) signIn.autoCreate = o.autoCreate;
+    if (JSON.stringify(signIn) !== before) signInVersion++;
     reauthed = false;
     return signInView();
   };

@@ -22,7 +22,7 @@ public sealed record OidcUserResult(User? User, OidcRefusal? Refusal, DateTimeOf
 /// began. On success the user's session stamp changes (ending their other sessions) and the caller re-issues
 /// the current session.
 /// </summary>
-public sealed class OidcLinkService(AppDbContext db, SignInSettingsService settings, ILogger<OidcLinkService> logger)
+public sealed class OidcLinkService(AppDbContext db, SignInSettingsService settings, SettingsVersionHold hold, ILogger<OidcLinkService> logger)
 {
     public async Task<OidcUserResult> LinkAsync(OidcLinkAttempt attempt, CancellationToken ct = default)
     {
@@ -40,7 +40,12 @@ public sealed class OidcLinkService(AppDbContext db, SignInSettingsService setti
         user.EndAllSessions();
         try
         {
-            await db.SaveChangesAsync(ct);
+            await hold.SaveAsync(db, ct);
+        }
+        catch (DbUpdateConcurrencyException ex) when (User.ClashedOnAUser(ex))
+        {
+            db.ChangeTracker.Clear();
+            return OidcUserResult.Refuse(OidcRefusal.SessionMismatch); // the password changed meanwhile, which ended this session
         }
         catch (DbUpdateException)
         {

@@ -19,7 +19,12 @@ public sealed class User
 
     public required string DisplayName { get; set; }
 
-    /// <summary>An Argon2id string in PHC format (see <see cref="PasswordHasher"/>), or null for an OIDC-only user.</summary>
+    /// <summary>
+    /// An Argon2id string in PHC format (see <see cref="PasswordHasher"/>), or null for an OIDC-only user. A concurrency
+    /// token: every save of the row carries the hash it was loaded with, so a write decided on a password read (a sign-in
+    /// and its re-hash, a password change) never lands over a password changed since; it fails, and the endpoint answers
+    /// <see cref="PasswordChangedMeanwhile"/>.
+    /// </summary>
     public string? PasswordHash { get; set; }
 
     public string? OidcIssuer { get; set; }
@@ -44,6 +49,38 @@ public sealed class User
 
     private static string NewStamp() => Guid.NewGuid().ToString("N");
 
+    /// <summary>
+    /// The user's current term as an enabled administrator. Raised (by <see cref="ChangeAdminStanding"/>) whenever they stop
+    /// or start being one. An invite records its creator's epoch when made or renewed and works only while they still match,
+    /// so an invite that slipped past a demotion's clean-up never comes back to life when its creator is made an admin again.
+    /// </summary>
+    public int InviteEpoch { get; private set; }
+
+    /// <summary>True while the user is an administrator and not disabled.</summary>
+    public bool IsEnabledAdmin => IsAdmin && !IsDisabled;
+
+    /// <summary>
+    /// Applies a change to <see cref="IsAdmin"/> and <see cref="IsDisabled"/> (null leaves one as it is), raising
+    /// <see cref="InviteEpoch"/> when it changes whether the user is an enabled administrator.
+    /// </summary>
+    public void ChangeAdminStanding(bool? isAdmin, bool? isDisabled)
+    {
+        var was = IsEnabledAdmin;
+        if (isAdmin is { } admin) IsAdmin = admin;
+        if (isDisabled is { } disabled) IsDisabled = disabled;
+        if (IsEnabledAdmin != was) InviteEpoch++;
+    }
+
+    /// <summary>The 409 for a save refused because the person's password changed after it was read.</summary>
+    public static IResult PasswordChangedMeanwhile(string detail) =>
+        Results.Problem(title: "Password changed", detail: detail, statusCode: StatusCodes.Status409Conflict,
+            extensions: new Dictionary<string, object?> { ["code"] = PasswordChangedCode });
+
+    public const string PasswordChangedCode = "password_changed";
+
+    /// <summary>True when a failed save failed on a user row, which only a password changed since it was read can do.</summary>
+    public static bool ClashedOnAUser(DbUpdateConcurrencyException ex) => ex.Entries.Any(e => e.Entity is User);
+
     public void SetUsername(string username)
     {
         Username = username.Trim();
@@ -60,7 +97,7 @@ public sealed class UserConfiguration : IEntityTypeConfiguration<User>
         builder.Property(u => u.Username).HasMaxLength(UsernameRules.MaxLength).IsRequired();
         builder.Property(u => u.NormalisedUsername).HasMaxLength(UsernameRules.MaxLength).IsRequired();
         builder.Property(u => u.DisplayName).HasMaxLength(UsernameRules.MaxDisplayNameLength).IsRequired();
-        builder.Property(u => u.PasswordHash).HasMaxLength(200);
+        builder.Property(u => u.PasswordHash).HasMaxLength(200).IsConcurrencyToken();
         builder.Property(u => u.OidcIssuer).HasMaxLength(500);
         builder.Property(u => u.OidcSubject).HasMaxLength(255);
         builder.Property(u => u.SessionStamp).HasMaxLength(64).IsRequired();

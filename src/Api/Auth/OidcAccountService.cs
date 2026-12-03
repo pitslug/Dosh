@@ -64,7 +64,7 @@ public sealed record OidcSignInResult(User? User, OidcRefusal? Refusal, Guid? Se
 /// <item>Otherwise create a non-admin account only if <c>OIDC_AUTO_CREATE</c> is true; if not, refuse.</item>
 /// </list>
 /// </summary>
-public sealed class OidcAccountService(AppDbContext db, FirstUserSetup firstUser, SignInSettingsService settings, TimeProvider time, ILogger<OidcAccountService> logger)
+public sealed class OidcAccountService(AppDbContext db, FirstUserSetup firstUser, SignInSettingsService settings, SettingsVersionHold hold, TimeProvider time, ILogger<OidcAccountService> logger)
 {
     /// <summary>
     /// Resolves the identity to a user who may sign in. Every successful result starts a session through
@@ -107,7 +107,7 @@ public sealed class OidcAccountService(AppDbContext db, FirstUserSetup firstUser
         var sessionId = SessionStore.Start(db, user, time.GetUtcNow());
         try
         {
-            await db.SaveChangesAsync(ct);
+            await hold.SaveAsync(db, ct);
         }
         catch (DbUpdateException)
         {
@@ -125,7 +125,16 @@ public sealed class OidcAccountService(AppDbContext db, FirstUserSetup firstUser
     {
         if (user.IsDisabled) return OidcSignInResult.Refuse(OidcRefusal.Disabled);
         var sessionId = SessionStore.Start(db, user, time.GetUtcNow());
-        await db.SaveChangesAsync(ct);
+        try
+        {
+            await hold.SaveAsync(db, ct);
+        }
+        catch (DbUpdateConcurrencyException ex) when (User.ClashedOnAUser(ex))
+        {
+            // The person's password changed after their row was read: that ended every session, so this one is not started.
+            db.ChangeTracker.Clear();
+            return OidcSignInResult.Refuse(OidcRefusal.Failed);
+        }
         return OidcSignInResult.SignIn(user, sessionId);
     }
 

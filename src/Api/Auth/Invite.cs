@@ -23,6 +23,12 @@ public sealed class Invite
 
     /// <summary>The administrator who made (or last renewed) the link. The invite is only as good as this user.</summary>
     public Guid CreatedByUserId { get; set; }
+
+    /// <summary>
+    /// The creator's <see cref="User.InviteEpoch"/> when they made or last renewed the link. The invite is usable only
+    /// while it still equals the creator's, so one made in the instant of a demotion stays dead after a re-promotion.
+    /// </summary>
+    public int CreatorEpoch { get; set; }
 }
 
 public sealed class InviteConfiguration : IEntityTypeConfiguration<Invite>

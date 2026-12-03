@@ -66,6 +66,8 @@ public static class InviteEndpoints
         if (await Budgets.BudgetsFeature.UnknownBudgetAsync(db, budgetIds, ct) is { } unknown) return unknown;
         if (await UserEndpoints.RequireFreshSignInAsync(http, db, settings, fresh, body.CurrentPassword, ct) is { } refused) return refused;
         if (AuthPrincipal.UserId(http.User) is not { } actingId) return Results.Unauthorized();
+        // Read from the row now, so an invite made in the instant of a demotion records the term that demotion ends.
+        if (await invites.CreatorEpochAsync(actingId, ct) is not { } epoch) return Results.Unauthorized();
 
         var token = InviteService.NewToken();
         var now = invites.Now();
@@ -77,6 +79,7 @@ public static class InviteEndpoints
             CreatedAt = now,
             ExpiresAt = now + InviteService.Lifetime,
             CreatedByUserId = actingId,
+            CreatorEpoch = epoch,
         };
         await invites.RemoveLongExpiredAsync(keep: null, ct);
         db.Add(invite);
@@ -105,13 +108,15 @@ public static class InviteEndpoints
         if (invite is null) return NoSuchInvite();
         if (await UserEndpoints.RequireFreshSignInAsync(http, db, settings, fresh, body?.CurrentPassword, ct) is { } refused) return refused;
         if (AuthPrincipal.UserId(http.User) is not { } actingId) return Results.Unauthorized();
+        if (await invites.CreatorEpochAsync(actingId, ct) is not { } epoch) return Results.Unauthorized();
 
         var token = InviteService.NewToken();
         var now = invites.Now();
         invite.TokenHash = InviteService.HashToken(token)!;
         invite.ExpiresAt = now + InviteService.Lifetime;
-        // The renewing admin now holds the only live link, so the invite is as good as they are.
+        // The renewing admin now holds the only live link, so the invite is as good as they are, in their current term.
         invite.CreatedByUserId = actingId;
+        invite.CreatorEpoch = epoch;
         await invites.RemoveLongExpiredAsync(keep: invite.Id, ct);
         var cutoff = now - InviteService.KeepAfterExpiry;
         try

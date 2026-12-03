@@ -21,7 +21,9 @@ public sealed class SettingConfiguration : IEntityTypeConfiguration<Setting>
         builder.ToTable("Settings");
         builder.HasKey(s => s.Id);
         builder.Property(s => s.Key).HasMaxLength(100);
-        builder.Property(s => s.Value).HasMaxLength(4000);
+        // A concurrency token, so a save that read a value writes only while it is still stored: the single-sign-on
+        // callback's save holds the settings version this way (Auth/SettingsVersionHold).
+        builder.Property(s => s.Value).HasMaxLength(4000).IsConcurrencyToken();
         builder.HasIndex(s => s.Key).IsUnique();
     }
 }

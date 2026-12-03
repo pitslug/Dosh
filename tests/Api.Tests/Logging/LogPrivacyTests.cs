@@ -81,7 +81,7 @@ public class LogPrivacyTests
         var client = app.Client(cookies: true);
         await AuthTestKit.SetUpAdminAsync(client);
         await AuthTestKit.CreateUserAsync(client, "numbat.parlour", "quibble-password-ok");
-        var settings = await client.PutAsJsonAsync("/api/auth/settings", new { currentPassword = AuthTestKit.AdminPassword, oidc = new { label = "Sign in here" } });
+        var settings = await AuthTestKit.PutSettings(client, new { currentPassword = AuthTestKit.AdminPassword, oidc = new { label = "Sign in here" } });
         Assert.True(settings.IsSuccessStatusCode, await settings.Content.ReadAsStringAsync());
         Assert.Contains(app.Logs.Records, r => r.Text.StartsWith("Sign-in settings changed", StringComparison.Ordinal));
         await client.PostAsync("/api/auth/logout", null);
