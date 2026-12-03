@@ -674,6 +674,27 @@ describe('a loan’s repayment', () => {
     await waitFor(() => expect(put).toHaveBeenCalledTimes(1));
   });
 
+  it('arms a loan warning only after a timer turn once it is drawn: a press before that confirms nothing, one after it saves', async () => {
+    await followsLoan();
+    const put = vi.spyOn(home(), 'setNeed');
+    await open(await category('homeloan'));
+    fireEvent.change(input('Amount'), { target: { value: '3000' } });
+    // From here time moves only when the test moves it, so the arming timer is still pending after the warning is drawn.
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      fireEvent.click(screen.getByRole('button', { name: 'Save' }), { detail: 1 });
+      expect(screen.getByText("$3,000.00 is less than the loan's repayment of $3,200.00.")).toBeTruthy();
+      // On screen, but the timer has not run: a single deliberate press is not yet a confirmation.
+      fireEvent.click(screen.getByRole('button', { name: 'Save anyway' }), { detail: 1 });
+      expect(put).not.toHaveBeenCalled();
+      act(() => { vi.advanceTimersByTime(0); });
+      fireEvent.click(screen.getByRole('button', { name: 'Save anyway' }), { detail: 1 });
+      expect(put).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('takes no held Enter or Space on the Save button itself, which would confirm a loan warning', async () => {
     await followsLoan();
     const put = vi.spyOn(home(), 'setNeed');
