@@ -50,7 +50,7 @@ export function FirstAccountRedirect() {
   if (!first) return <div className="col"><p className="pane pad">No accounts yet. Add one from the side panel.</p></div>;
   if (todo) {
     if (registers.some((r) => r.isPending)) return <div className="col" aria-busy="true" />;
-    const at = registers.findIndex((r) => r.data?.transactions.some((t) => t.needsCategory));
+    const at = registers.findIndex((r) => r.data?.transactions.some((t) => t.countsToCategorise));
     const target = candidates[at] ?? first;
     return <Navigate to={accountPath(target.budgetId, target.id) + (at >= 0 ? '?todo=1' : '')} replace />;
   }

@@ -8,7 +8,7 @@ namespace Budgeting.Api.Tests.Accounts;
 
 /// <summary>
 /// The attention count reads only rows that could count (SPEC 4.2), and that narrowing never drops a row the rule
-/// (<see cref="TransactionRules.NeedsAttention"/>) would count. Each test uses a fresh database. All data is invented.
+/// (<see cref="TransactionRules.CountsForAttention"/>) would count. Each test uses a fresh database. All data is invented.
 /// </summary>
 public class AttentionNarrowingTests
 {

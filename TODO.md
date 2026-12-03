@@ -140,12 +140,6 @@ Open items found during the build that were not fixed in the slice that found th
 
 ## Fixtures, leftovers (review of 3 December 2026, advisories; for the closing fixture package)
 
-- **The fixture's `{ state }` path asks `needsCategory`, not the shape rule**, so a plain tracking row with no category clears there; the server answers 409 "Choose a category before clearing this transaction." Work out the stored row's shape `hasCategory` once and feed both paths.
-- **`settleRepayment` takes the next due date from `firstDue`**, ignoring a weekend rule or offset (`datesFrom` applies them, as `ScheduledRules.NextDue` does); it also sets `monthNeed` as amount times repayments, ignoring a need the owner set aside.
-- **`loan.nextDue` can go stale**: `updateScheduledItem` never recomputes `bill.nextDue` (or `monthNeed`).
-- **Changing an account's kind to loan** in the fixtures creates no payment category and stores `loan` on a non-loan silently; the server creates the category and need, and refuses `loan` on a non-loan with 400.
-- **The fixture's close refusal words** ("Bring the balance to zero first.") differ from the server's ("{name} has a balance of {amount}. An account can only be closed at zero."). `EditTransactionRequest` in `src/web/src/api/types.ts` lacks `cleared`, which the server accepts.
-
 ## Owner decisions, 3 December 2026 (being built)
 
 - **Hiding a category that holds money asks to return its Available to Unallocated** (owner decision): built on branch `r4-hide-returns` (b6ae078, not merged) and backed out after its third blocked review, as agreed with the owner (two blocked reviews on the same package: stop patching). What it holds: a server `returnableCents` (the lowest Available from the month on, the buffer release's cap), a move refused with `return_changed` when that figure changed, the question and its words on the budget page and in the Categories window, the safety net showing hidden rows whose month is not zero, no funding on a hidden row's panel. The last review's blocker: a refusal's words live apart from the question's state, so a path that drops the question (Cover overspending, Show, another Hide) leaves them to appear under another category's box. Deeper fix before merging: keep the refusal inside the question's own state (`{ id, back, key, error }`). Its other notes: the window rechecks no other row's question after its re-read; Cancel leaves the words; window tests use fixed sleeps.
@@ -165,12 +159,6 @@ Open items found during the build that were not fixed in the slice that found th
 
 ## Server leftovers (review of 3 December 2026, advisories)
 
-- **A unique-index race in an import now answers 500**, where a fresh preview would succeed (a hand entry creating payee X while an apply plans payee X): treat a unique violation on the indexes an apply can race on as a clash (`try-again`).
-- **The `older` line can hide a gap**: the 201st row is dropped without checking that it joins the oldest shown row; emit a gap line when it does not.
-- **`averageSpentCents` is still offered on payment categories**, and the fixture does not null `lastMonthSpentCents` there.
-- **Bulk clear makes one query per transfer leg** (`OtherLegAsync`); preload pairs by `TransferPairId`.
-- **`skippedNoCategory` counts every shape refusal**, including rows already cleared; do the already-cleared check first and word SPEC to match.
-- **The 201-write fixture test adds about 12 s to the web suite**; seed the move log in tests (as `importedTransfers` seeds transfers) or turn the fixture latency off for it.
 - **The 'deleted 1' undo label** appears only when several rows were sent and the server deleted one (others reconciled or gone); naming it needs the bulk answer to return the deleted ids. The scheduled-item amount bound and the item-9 differences in the fixtures (a move to the place already held; `sortOrder` with a move) are not mirrored.
 
 ## Web leftovers (review of 3 December 2026, advisories)
@@ -178,12 +166,6 @@ Open items found during the build that were not fixed in the slice that found th
 - **Save-on-blur boxes are hand-rolled in each window** (`saving`, queue, refused name, closing, mounted flag). The Categories window drops a leave that arrives while its rename request is still in flight (Payees queues it). Deeper fix: one shared hook both windows use, whose replay asks the box open now what to send. Its review found: a queued save must not run after unmount, nor be dropped when another row's save succeeds.
 
 ## Owner decisions, 3 December 2026 (to build in the closing packages)
-
-- **Only entries with a budget effect make a month "have data"**, so loan interest and other no-effect rows never move an earlier month's Unallocated. `src/Engine/BudgetMaths/BudgetCalculator.cs`.
-- **An uncategorised transfer between cash and a loan counts once** in the "to categorise" figures and the side-panel dots.
-- **Deleting a loan's repayment need sticks**: saving the loan does not recreate it (`LoanRepaymentBill.SyncAsync`); the owner can add it back in the need window.
-- **A card or loan may not take a name a category already has** (create and rename), with words naming which.
-- **Remove the Week, Fortnight and Year scales from the budget read**, keeping only what the Runway (`RUNWAY_SCALE`) and fund a period use.
 
 ## Money rules (reviews of 3 December 2026, advisories)
 
@@ -195,5 +177,10 @@ Open items found during the build that were not fixed in the slice that found th
 
 - **The Now box shows its Funded tick whenever nothing is left to add**, including a top up need whose carry covers the month with nothing allocated (no press happened). The owner decided Covered for the Plan box; ask whether the Now box gets the same. **owner**
 - **Keys on a tick box reached by Tab act on the current row**, not the box's row (A, C, D, E, Enter, Delete); only the arrows read the box's row (`data-row`). Deeper fix: focusing a row's tick box makes it current (`onFocus` sets `cur`), one rule for every key, and the `data-row` read goes.
-- **The fixtures send neither `approvedNow` nor `sourceUnderfundedCents`**; three tests (RegisterKeys, SaveApproves, SplitEntry) stand in with a `withApprovedNow` wrapper that rebuilds the old client rule. Add both fields to the fixtures, then delete the wrappers.
-- **Mock-ups lag the words**: `mockups/register.html` still says money out of a card or loan reads "Transfer from Home loan"; `mockups/buffer.html` (`pairBox`) has no Covered state.
+
+## Server closing package (review of 4 December 2026, advisories)
+
+- **One imported cash-loan transfer waiting for approval still lights two dots** (**owner**): the cash account for its category and the loan account for its approval, though approving waits on the category. Should approval on the loan leg of an uncategorised cash-loan transfer also be counted on the cash leg? The same two-dot case arises when the cash account is closed (its leg still counts on the closed account).
+- **No test approves the loan leg end to end** after a category is picked on it (`approveIfReady` or the tick), through the API or the fixtures.
+- **Each budget read classifies every entry twice** (`DataMonths` and `Calculate`) and builds `ToEngineInputs()` twice; correct, slower on large budgets.
+- **`FortnightlyNeedTests`' fund-period loop accepts 200 or 400**, failing only on a 500.
