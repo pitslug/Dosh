@@ -6,10 +6,10 @@ import type {
   Account, AllAccountsList, AllAccountsQuery, AuthConfig, Budget, BudgetMonth, BulkRequest, BulkResult, CategoryGroup, CategoryGroupRequest, CategoryGroupSummary,
   CategorySummary, CategoryTransaction, CreateAccountRequest, CreateCategoryRequest, CreateTransactionRequest,
   CreateUserRequest, DeleteResult, FundUnderfundedResult, MoveRequest, UndoResult, Id, IngestRequest, IngestResult, IsoMonth, LoginRequest, Me, Mode, NeedRequest,
-  Payee, PayeeDetail, UpdatePayeeRequest, ProviderTest, ReconcileRequest, SchedulePreview, SchedulePreviewRequest, SignInSettings, SignInSettingsUpdate, ReconcileResult, Register, RegisterQuery, Runway, Scale, ScheduledItem, ScheduledItemRequest,
+  Payee, PayeeDetail, DeleteUnusedPayeesResult, UpdatePayeeRequest, ProviderTest, ReconcileRequest, SchedulePreview, SchedulePreviewRequest, SignInSettings, SignInSettingsUpdate, ReconcileResult, Register, RegisterQuery, Runway, Scale, ScheduledItem, ScheduledItemRequest,
   Settings, SetupRequest, Transaction, UpdateAccountRequest, UpdateCategoryRequest, UpdateTransactionRequest,
   UpdateUserRequest, UserSummary, Valuation, ValuationRequest,
-  FundPeriodRequest, FundPeriodResult,
+  FundPeriodRequest, FundPeriodResult, CategoryMoves,
   CategoryNeed, NeedPreview,
   FreshSignIn, ImportApplyRequest, ImportPlanChoice, ImportPreviewRequest, ImportReport, ProblemDetails, AcceptInviteRequest, CreateInviteRequest, Invite, InviteLookup, InviteOidcStartRequest, InviteWithToken, UpdateMeRequest,
 } from './types';
@@ -127,6 +127,8 @@ export interface BudgetApi {
   mergePayee(id: Id, intoId: Id): Promise<PayeeDetail>;
   /** Refused (409) while any transaction uses it. */
   deletePayee(id: Id): Promise<void>;
+  /** Deletes every payee the server marks `unused`, with its names, in one save; a clash (409) deletes nothing. */
+  deleteUnusedPayees(): Promise<DeleteUnusedPayeesResult>;
   /** Refused (409) for the payee's own name. */
   removePayeeName(id: Id, nameId: Id): Promise<PayeeDetail>;
 
@@ -138,10 +140,16 @@ export interface BudgetApi {
   setAllocation(month: IsoMonth, categoryId: Id, allocatedCents: number, scale?: Scale, mode?: Mode): Promise<BudgetMonth>;
   /** Moves money between two categories, or one and Unallocated, in the month named: one undo step. Never refused for want of money. */
   moveMoney(month: IsoMonth, body: MoveRequest, scale?: Scale, mode?: Mode): Promise<BudgetMonth>;
-  fundUnderfunded(month: IsoMonth, categoryIds?: Id[], scale?: Scale, mode?: Mode): Promise<FundUnderfundedResult>;
+  /**
+   * `belowZero` funds every target in full and lets Unallocated go below zero, by the person's choice; `fromCategoryId`
+   * takes the money from that category's spare instead of Unallocated (SPEC 4.6). Never both.
+   */
+  fundUnderfunded(month: IsoMonth, categoryIds?: Id[], scale?: Scale, mode?: Mode, belowZero?: boolean, fromCategoryId?: Id): Promise<FundUnderfundedResult>;
   /** Funds the period on screen (SPEC 4.6): `month` and `body.scale` are the read's; the server works the parts out. One undo step. */
   fundPeriod(month: IsoMonth, body: FundPeriodRequest, mode?: Mode): Promise<FundPeriodResult>;
   getRunway(month: IsoMonth, scale: Scale): Promise<Runway>;
+  /** The changes made to one category's allocation in the month, newest first, with the lines that prove the chain. */
+  categoryMoves(month: IsoMonth, categoryId: Id): Promise<CategoryMoves>;
 
   // 4.7 Settings
   getSettings(): Promise<Settings>;

@@ -473,6 +473,28 @@ describe('fixture api', () => {
     expect(r.month.unallocatedCents).toBe(0);
   });
 
+  it('reads the fund figures from the same plan the write follows, and funds everything below zero by choice', async () => {
+    const api = home();
+    const before = await api.getBudget('2026-12', 'month', 'now');
+    expect(before.fund).toEqual({ underfundedCents: 36167, fromUnallocatedCents: 34200 });
+    const r = await api.fundUnderfunded('2026-12', undefined, 'month', 'now', true);
+    expect(r.allocatedCents).toBe(before.fund.underfundedCents);
+    expect(r.leftShort).toEqual([]);
+    expect(r.month.unallocatedCents).toBe(34200 - 36167);
+    expect(r.month.fund).toEqual({ underfundedCents: 0, fromUnallocatedCents: 0 });
+    // A second press funds nothing and records no step.
+    const again = await api.fundUnderfunded('2026-12', undefined, 'month', 'now', true);
+    expect([again.allocatedCents, again.undoStepId]).toEqual([0, null]);
+  });
+
+  it('leaves hidden categories and the line items of a hidden category out of the fund figures', async () => {
+    const api = home();
+    const before = (await api.getBudget('2026-12', 'month', 'now')).fund.underfundedCents;
+    await api.updateCategory('utilities', { isHidden: true });
+    // Water (43.34 short) is a line item of Utilities.
+    expect((await api.getBudget('2026-12', 'month', 'now')).fund.underfundedCents).toBe(before - 4334);
+  });
+
   it('allocates more than is unallocated, like the server, and Unallocated reads below zero', async () => {
     const api = home();
     await expect(api.setAllocation('2026-12', 'household', 10000 + 34201)).resolves.toMatchObject({ unallocatedCents: -1 });
@@ -754,5 +776,17 @@ describe('fixture payees (SPEC 4.12)', () => {
     const unused = await named(api, 'Driftwood Picture Framers');
     await api.deletePayee(unused.id);
     expect((await api.listAllPayees()).some((p) => p.id === unused.id)).toBe(false);
+  });
+
+  it('marks the payees no row names, and Delete unused deletes exactly those and says how many', async () => {
+    const api = home();
+    const before = await api.listAllPayees();
+    const unused = before.filter((p) => p.unused);
+    expect(unused.map((p) => p.name)).toContain('Driftwood Picture Framers');
+    expect(before.find((p) => p.name === 'Harvest Lane Grocer')?.unused).toBe(false);
+    expect(await api.deleteUnusedPayees()).toEqual({ deletedCount: unused.length });
+    const after = await api.listAllPayees();
+    expect(after.map((p) => p.id)).toEqual(before.filter((p) => !p.unused).map((p) => p.id));
+    expect(await api.deleteUnusedPayees()).toEqual({ deletedCount: 0 });
   });
 });

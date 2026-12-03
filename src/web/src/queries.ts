@@ -26,6 +26,9 @@ export const keys = {
   budgetAll: (budgetId: string) => ['b', budgetId, 'budget'] as const,
   /** Under the budget key, so anything that refreshes the budget refreshes the runway too. */
   runway: (budgetId: string, month: IsoMonth, scale: Scale) => ['b', budgetId, 'budget', 'runway', month, scale] as const,
+  /** A category's moves list in a month. Under the budget key, so every allocation write's refresh reaches it. */
+  moves: (budgetId: string, month: IsoMonth, categoryId: string) => ['b', budgetId, 'budget', 'moves', month, categoryId] as const,
+  movesAll: (budgetId: string) => ['b', budgetId, 'budget', 'moves'] as const,
   register: (budgetId: string, accountId: string, q: RegisterQuery) => ['b', budgetId, 'register', accountId, q] as const,
   registerAll: (budgetId: string) => ['b', budgetId, 'register'] as const,
   /** All accounts' one read, for its filters and row count. Under 'register', so every register refresh reaches it. */
@@ -74,6 +77,12 @@ export const useAllTransactions = (b: string, q: AllAccountsQuery) =>
   useQuery({ ...allTransactionsQuery(b, q), placeholderData: sameBudgetPlaceholder(b) });
 export const useCategoryTransactions = (b: string, id: string) =>
   useQuery({ queryKey: keys.categoryTransactions(b, id), queryFn: () => api.forBudget(b).categoryTransactions(id, 5) });
+/**
+ * A category's moves list (SPEC 4.6, "Changes this month"). No placeholder data: another category's or month's lines are
+ * never shown under this one's heading while it loads.
+ */
+export const useCategoryMoves = (b: string, month: IsoMonth, categoryId: string) =>
+  useQuery({ queryKey: keys.moves(b, month, categoryId), queryFn: () => api.forBudget(b).categoryMoves(month, categoryId) });
 export const useValuations = (b: string, accountId: string) =>
   useQuery({ queryKey: keys.valuations(b, accountId), queryFn: () => api.forBudget(b).listValuations(accountId) });
 
@@ -82,22 +91,23 @@ const refreshes = new WeakMap<QueryClient, Map<string, { generation: number; don
 
 /**
  * The one way register data is refreshed after a write (owner, 3 December 2026). First every register read still running
- * for the budget is cancelled (both registers' lists), so a read begun before the write can neither be joined by the
- * refresh nor land afterwards as if current: a cancelled read goes back to its state before it began (`revert`: its data,
+ * for the budget is cancelled (both registers' lists), and every moves list read (the budget page's allocation writes and
+ * undo come through here too), so a read begun before the write can neither be joined by the refresh nor land afterwards
+ * as if current: a cancelled read goes back to its state before it began (`revert`: its data,
  * or none, never an error), and the invalidation that follows reads an active list again from the start. Then `stale`
  * is invalidated and its active reads awaited.
  *
  * The wait ends only when the LATEST refresh for the budget has landed: a later write's refresh cancels this one's reads
  * part way, so this one then waits for that one (a per-budget refresh generation), and a row never opens on rows from
- * before a write. Only register reads are cancelled: the budget page writes its answer into the cache before it refreshes
- * (`useAllocate`, `useMove`), and a cancel's revert there would put back figures from before that write.
+ * before a write. Only register and moves list reads are cancelled: the budget page writes its month into the cache before it
+ * refreshes (`useAllocate`, `useMove`), and a cancel's revert there would put back figures from before that write.
  */
 export async function refreshAfterWrite(qc: QueryClient, budgetId: string, stale: readonly QueryKey[]): Promise<void> {
   const byBudget = refreshes.get(qc) ?? new Map<string, { generation: number; done: Promise<unknown> }>();
   refreshes.set(qc, byBudget);
   const generation = (byBudget.get(budgetId)?.generation ?? 0) + 1;
   const done = (async () => {
-    await qc.cancelQueries({ queryKey: keys.registerAll(budgetId) });
+    await Promise.all([qc.cancelQueries({ queryKey: keys.registerAll(budgetId) }), qc.cancelQueries({ queryKey: keys.movesAll(budgetId) })]);
     await Promise.all(stale.map((queryKey) => qc.invalidateQueries({ queryKey })));
   })();
   byBudget.set(budgetId, { generation, done });

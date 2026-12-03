@@ -98,7 +98,8 @@ public sealed class BudgetComputation
     /// <summary>
     /// The months the engine runs over (SPEC 2.2): from the earliest of the viewed month, today's month, the funding
     /// averages' first month and the cycle start of every need by a date in the viewed month and today's month, but never
-    /// before the budget's first data month; to the latest of the viewed month, today's month and the strip's last month.
+    /// before the budget's first data month; to the latest of the viewed month, today's month, the strip's last month and
+    /// the last month with data.
     /// </summary>
     private static (YearMonth From, YearMonth To) RunRange(BudgetSnapshot snapshot, YearMonth month, YearMonth? first, YearMonth averagesFrom)
     {
@@ -113,9 +114,10 @@ public sealed class BudgetComputation
         }
         var stripEnd = YearMonth.From(snapshot.Today.AddDays(ComingUpDays));
         var to = Latest(Latest(month, current), stripEnd);
-        // The monthly buffer's release cap reads every month from the viewed one to the last with data. The calculator
-        // always works over all data months, so returning more of them changes no figure.
-        if (snapshot.Buffer is { InEffect: true } && LastMonth(snapshot) is { } last) to = Latest(to, last);
+        // Every category's spare money and the monthly buffer's release cap read each month from the viewed one to the
+        // last with data (LowestAvailableFromMonth). The calculator always works over all data months, so returning more
+        // of them changes no figure.
+        if (LastMonth(snapshot) is { } last) to = Latest(to, last);
         return (from, to);
     }
 
@@ -168,17 +170,42 @@ public sealed class BudgetComputation
     public Money StripCovering(Guid categoryId, BillNeed bill, DateOnly date) =>
         bill.CoveringMoney(History(categoryId), CurrentRow(categoryId).Available, date);
 
+    private Dictionary<Guid, Money>? _lowestAvailable;
+
     /// <summary>
-    /// The lowest Available the category has from the viewed month through the end of the run (which reaches the last
-    /// month with data while a buffer is in effect); after the last data month nothing changes, so no later month is lower.
+    /// The lowest Available the category has from the viewed month through the end of the run, which reaches the last month
+    /// with data; after the last data month nothing changes, so no later month is lower. Worked out for every category in
+    /// one pass over the run, the first time any is asked for.
     /// </summary>
     public Money LowestAvailableFromMonth(Guid categoryId)
     {
-        var lowest = Row(categoryId).Available;
-        foreach (var m in _result.Months.Where(m => m.Month > Month))
-            if ((m.Categories.FirstOrDefault(r => r.CategoryId == categoryId)?.Available ?? Money.Zero) is var available && available < lowest)
-                lowest = available;
-        return lowest;
+        if (_lowestAvailable is null)
+        {
+            var lowest = Rows.ToDictionary(r => r.Key, r => r.Value.Available);
+            foreach (var m in _result.Months.Where(m => m.Month > Month))
+                foreach (var row in m.Categories)
+                    lowest[row.CategoryId] = lowest.TryGetValue(row.CategoryId, out var known) && known <= row.Available ? known : row.Available;
+            _lowestAvailable = lowest;
+        }
+        return _lowestAvailable.TryGetValue(categoryId, out var value) ? value : Money.Zero;
+    }
+
+    private HashSet<Guid>? _sources;
+
+    /// <summary>
+    /// What fund underfunded may take from the category for others in the viewed month (SPEC 2.2, "Spare"; engine
+    /// <see cref="Engine.Needs.Spare"/>). Only a shown leaf of an ordinary kind is a source; a card's or loan's payment
+    /// category, a hidden leaf (or a line item of a hidden category) and anything that is not a leaf have none.
+    /// </summary>
+    public Money Spare(Guid categoryId)
+    {
+        _sources ??= BudgetOrder.Leaves(Snapshot)
+            .Where(l => !l.Hidden && l.Leaf.Kind == Categories.CategoryKind.Normal)
+            .Select(l => l.Leaf.Id).ToHashSet();
+        if (!_sources.Contains(categoryId)) return Money.Zero;
+        var need = Needs.GetValueOrDefault(categoryId);
+        return Engine.Needs.Spare.For(need, Month, Weekday, need is null ? null : History(categoryId), Row(categoryId).Allocated,
+            LowestAvailableFromMonth(categoryId));
     }
 
     /// <summary>The month of the latest transaction or allocation, or null for an empty budget.</summary>

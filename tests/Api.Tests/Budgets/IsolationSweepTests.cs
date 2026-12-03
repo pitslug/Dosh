@@ -50,6 +50,7 @@ public class IsolationSweepTests
         ["POST /budget/{month}/moves"] = new(Shape.Neither, Why: "Moves within the current budget; fromCategoryId and toCategoryId are checked in CrossBudgetBodyTests."),
         ["POST /budget/{month}/fund-period"] = new(Shape.Neither, Why: "Funds the current budget only; categoryId is checked in CrossBudgetBodyTests."),
         ["GET /budget/{month}/runway"] =new(Shape.List, "/budget/{month}/runway"),
+        ["GET /budget/{month}/categories/{id:guid}/moves"] = new(Shape.IdInPath, "/budget/{month}/categories/{id}/moves", w => w.Category),
         ["GET /categories/{id:guid}/transactions"] = new(Shape.IdInPath, "/categories/{id}/transactions", w => w.Category),
         ["GET /categories"] = new(Shape.List, "/categories"),
         ["POST /category-groups"] = new(Shape.Neither, Why: "Creates in the current budget and takes no id."),
@@ -71,6 +72,7 @@ public class IsolationSweepTests
         ["PATCH /payees/{id:guid}"] = new(Shape.IdInPath, "/payees/{id}", w => w.Payee, new { name = "Renamed" }),
         ["POST /payees/{id:guid}/merge"] = new(Shape.IdInPath, "/payees/{id}/merge", w => w.Payee, new { intoId = Guid.Parse("00000000-0000-0000-0000-00000000abcd") }),
         ["DELETE /payees/{id:guid}"] = new(Shape.IdInPath, "/payees/{id}", w => w.Payee),
+        ["POST /payees/delete-unused"] = new(Shape.Neither, Why: "Deletes only the current budget's payees and takes no id; another budget's unused payee stays: PayeeManagementTests."),
         // The payee in the path is budget B's own, so the answer is about the name id alone.
         ["DELETE /payees/{id:guid}/names/{nameId:guid}"] = new(Shape.IdInPath, "/payees/{bPayee}/names/{id}", w => w.OtherName),
         ["GET /scheduled-items"] = new(Shape.List, "/scheduled-items"),

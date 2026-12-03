@@ -11,7 +11,7 @@ using Microsoft.EntityFrameworkCore;
 namespace Budgeting.Api.Budget;
 
 /// <summary>The budget endpoints of SPEC 4.6: read a month, allocate, fund underfunded, runway.</summary>
-public sealed class BudgetService(AppDbContext db, BudgetSnapshotLoader loader, CurrentBudget current, UndoJournal journal)
+public sealed class BudgetService(AppDbContext db, BudgetSnapshotLoader loader, CurrentBudget current, UndoJournal journal, AllocationLog log)
 {
     public async Task<BudgetMonthView> MonthAsync(YearMonth month, Scale scale, BudgetMode mode) =>
         BudgetMonthShaper.Shape(BudgetComputation.Run(await loader.LoadAsync(), month), scale, mode) with { BudgetId = current.Required };
@@ -61,6 +61,7 @@ public sealed class BudgetService(AppDbContext db, BudgetSnapshotLoader loader, 
                 var row = await db.Set<Allocation>().FirstOrDefaultAsync(a => a.Month == month.Key && a.CategoryId == id);
                 Put(row, month, id, checked((row?.AmountCents ?? 0) + change));
             }
+            log.WriteForMove(input.FromCategoryId, input.ToCategoryId);
             await journal.RecordAsync(UndoKind.Allocation);
             await db.SaveChangesAsync();
             return true;
@@ -95,6 +96,7 @@ public sealed class BudgetService(AppDbContext db, BudgetSnapshotLoader loader, 
                 if (amount > MaxMoveCents) throw ApiProblem.BadInput("This would take an allocation beyond the largest amount the app can hold.");
                 Put(row, part.Month, categoryId, amount);
             }
+            log.WriteForSave(AllocationChangeKind.FundedPeriod);
             await journal.RecordAsync(UndoKind.Allocation);
             await db.SaveChangesAsync();
             return added;
@@ -123,6 +125,8 @@ public sealed class BudgetService(AppDbContext db, BudgetSnapshotLoader loader, 
     /// <summary>Fund underfunded, read and saved in one serialisable database transaction, with its undo step; prunes after.</summary>
     public async Task<(long Total, List<FundedCategory> Funded, List<FundedCategory> LeftShort)> FundUnderfundedAsync(YearMonth month, FundUnderfundedInput? input)
     {
+        if (input is { FromCategoryId: not null, BelowZero: true })
+            throw ApiProblem.BadInput("Choose a category to fund from or below zero, not both.");
         var result = await SerialisableAsync(() => FundUnderfundedInTransactionAsync(month, input));
         await journal.PruneAsync();
         return result;
@@ -176,58 +180,59 @@ public sealed class BudgetService(AppDbContext db, BudgetSnapshotLoader loader, 
         // figure is the warning.
         var row = await db.Set<Allocation>().FirstOrDefaultAsync(a => a.Month == month.Key && a.CategoryId == categoryId);
         Put(row, month, categoryId, amount);
+        log.WriteForSave(AllocationChangeKind.Set);
         await journal.RecordAsync(UndoKind.Allocation);
         await db.SaveChangesAsync();
     }
 
     /// <summary>
-    /// Tops up each underfunded leaf category, critical first, then important, then flexible, and within a priority
-    /// in display order, until Unallocated reaches zero; the last one may be partly funded and Unallocated never goes
-    /// below zero. Hidden categories are skipped. With <c>categoryIds</c>, only those leaves (or the line items of
-    /// those categories) are funded. Every candidate not funded in full is reported as left short.
+    /// Tops up each underfunded leaf category in <see cref="UnderfundedFunding"/>'s order (critical first, then important,
+    /// then flexible, within a priority in display order). By default the purse is Unallocated: it stops when that
+    /// reaches zero, the last one may be partly funded and Unallocated never goes below zero. With <c>belowZero</c> the
+    /// purse is unlimited, by the person's choice: every target is funded in full and Unallocated may go below zero.
+    /// Hidden categories are skipped. With <c>categoryIds</c>, only those leaves (or the line items of those categories)
+    /// are funded. Every candidate not funded in full is reported as left short. With <c>fromCategoryId</c> the purse is
+    /// that category's spare money (SPEC 2.2, "Spare"), checked as a move's side before anything is read; it is never a
+    /// target, and its allocation goes down by the total in the same save, so Unallocated does not move.
     /// </summary>
     private async Task<(long Total, List<FundedCategory> Funded, List<FundedCategory> LeftShort)> FundUnderfundedInTransactionAsync(YearMonth month, FundUnderfundedInput? input)
     {
+        var source = input?.FromCategoryId;
+        if (source is Guid checkedSource) await LeafForAllocationAsync(checkedSource);
         var snapshot = await loader.LoadAsync();
         var computation = BudgetComputation.Run(snapshot, month);
         var view = BudgetMonthShaper.Shape(computation, Scale.Month, BudgetMode.Now);
         var underfunded = view.Groups.SelectMany(g => g.Categories).SelectMany(c => c.Items.Count == 0 ? [c] : c.Items)
             .ToDictionary(c => c.Id, c => c.Figures.UnderfundedCents);
 
-        var filter = input?.CategoryIds?.ToHashSet();
-        // Allocating in the month also comes off today's Unallocated, which already counts the viewed month's own
-        // cash overspending (a month's overspending reduces Unallocated from the next month). So the money in hand
-        // is the smaller of the two, never below zero. Unlike a hand allocation (SPEC 4.6), this button never takes
-        // Unallocated below zero.
-        var remaining = Math.Max(0, Math.Min(computation.MonthResult.Unallocated.Cents, computation.CurrentResult.Unallocated.Cents));
-        var funded = new List<FundedCategory>();
-        var leftShort = new List<FundedCategory>();
-        // OrderBy is stable, so display order holds within each priority.
-        foreach (var (leaf, hidden) in BudgetOrder.Leaves(snapshot).OrderBy(l => l.Leaf.Priority))
-        {
-            if (hidden) continue;
-            if (filter is not null && !filter.Contains(leaf.Id) && !(leaf.ParentId is Guid p && filter.Contains(p))) continue;
-            var need = underfunded.GetValueOrDefault(leaf.Id);
-            if (need <= 0) continue;
-            var amount = Math.Max(0, Math.Min(need, remaining));
-            remaining -= amount;
-            if (amount > 0) funded.Add(new FundedCategory(leaf.Id, amount));
-            if (amount < need) leftShort.Add(new FundedCategory(leaf.Id, need - amount));
-        }
+        var targets = UnderfundedFunding.Targets(snapshot, underfunded, input?.CategoryIds?.ToHashSet(), source);
+        long? purse = source is Guid from ? UnderfundedFunding.FromCategory(computation, from)
+            : input?.BelowZero == true ? null
+            : UnderfundedFunding.FromUnallocated(computation);
+        var plan = UnderfundedFunding.Plan(targets, purse);
+        var funded = plan.Funded.ToList();
 
         if (funded.Count > 0)
         {
-            var ids = funded.Select(f => f.CategoryId).ToList();
+            var changes = funded.Select(f => (f.CategoryId, Change: f.AmountCents)).ToList();
+            if (source is Guid taken) changes.Add((taken, -plan.TotalCents));
+            var ids = changes.Select(c => c.CategoryId).ToList();
             var rows = await db.Set<Allocation>().Where(a => a.Month == month.Key && ids.Contains(a.CategoryId)).ToDictionaryAsync(a => a.CategoryId);
-            foreach (var f in funded)
+            foreach (var (id, change) in changes)
             {
-                var row = rows.GetValueOrDefault(f.CategoryId);
-                Put(row, month, f.CategoryId, (row?.AmountCents ?? 0) + f.AmountCents);
+                var row = rows.GetValueOrDefault(id);
+                var amount = checked((row?.AmountCents ?? 0) + change);
+                // The source's lowered allocation is bounded as a move's is (SPEC 4.6).
+                if (id == source && amount < -MaxMoveCents)
+                    throw ApiProblem.BadInput("This would take an allocation beyond the largest amount the app can hold.");
+                Put(row, month, id, amount);
             }
+            if (source is Guid named) log.WriteForFundFrom(named);
+            else log.WriteForSave(AllocationChangeKind.FundedUnderfunded);
             await journal.RecordAsync(UndoKind.Allocation);
             await db.SaveChangesAsync();
         }
-        return (funded.Sum(f => f.AmountCents), funded, leftShort);
+        return (plan.TotalCents, funded, plan.LeftShort.ToList());
     }
 
     /// <summary>Sets one allocation; zero removes the row, so an empty month never counts as a month with data.</summary>

@@ -110,6 +110,11 @@ tr.child td:first-child { padding-left: 40px; }
 .btnrow { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
 .mini { list-style: none; padding: 0; margin: 8px 0 0; }
 .mini li { display: flex; justify-content: space-between; gap: 8px; padding: 5px 0; border-top: 1px solid var(--line); font-size: 14px; }
+/* A category's moves list: date, words, signed amount; a line the list cannot explain is set apart. */
+.changes { list-style: none; padding: 0; margin: 8px 0 0; }
+.changes li { display: grid; grid-template-columns: auto 1fr auto; gap: 8px; align-items: baseline; padding: 5px 0; border-top: 1px solid var(--line); font-size: 14px; }
+.changes .when { color: var(--muted); font-size: 13px; }
+.changes li.gap { color: var(--muted); font-style: italic; }
 
 /* allocate by typing a sum */
 .edit { border: 0; background: none; padding: 2px 4px; margin: -2px -4px; border-radius: 4px; border-bottom: 1px dashed var(--muted); font-weight: inherit; cursor: text; }
@@ -155,6 +160,9 @@ button.pill:hover { box-shadow: inset 0 0 0 1px currentColor; }
 .move-list .item { padding-left: 26px; }
 .move-err { color: var(--over); margin: 8px 0 0; font-size: 13.5px; }
 .move-box .btnrow { margin-top: 12px; }
+/* The Fund box (owner, 3 December 2026): the move box's frame, with a short list of where the money comes from. */
+.fund-box .move-list { margin-top: 10px; max-height: min(60vh, 360px); }
+.fund-box .move-list li[role="option"] span:last-child { font-weight: 500; }
 .ask { padding: 20px; }
 .ask h2 { font-size: 26px; letter-spacing: -0.02em; margin-bottom: 4px; }
 .ask h2 b { color: var(--now); }
@@ -396,7 +404,7 @@ th { z-index: 3; }
    in line whether or not it has one. */
 .acct-list .acct .att { display: inline-block; position: absolute; left: 8px; top: 50%; margin-top: -3.5px; }
 .addacct { width: calc(100% - 16px); margin: 12px 8px 2px; padding: 6px 10px; }
-@media (hover: none) { .pen { opacity: 1; } }
+@media (any-hover: none) { .pen { opacity: 1; } }
 
 /* Floating window for adding and editing an account */
 .veil { position: fixed; inset: 0; background: rgba(20, 38, 45, .38); display: grid; place-items: center; z-index: 50; padding: 16px; }
@@ -745,6 +753,13 @@ details.igroup ul { margin: 0; padding: 8px 12px 10px 30px; display: grid; gap: 
    tinted with its own clear button while it filters. The selection bar stays one line too; the reconciled note gives way first. */
 .acct-list .acct.all { padding-left: 20px; margin-bottom: 4px; font-weight: 600; }
 .acct-list .acct.all + .grp { border-top: 1px solid var(--line); padding-top: 10px; }
+/* The edit pencil sits in the row's left gutter, before the name, so the pencils line up and the name runs to the
+   balance (owner, 3 December 2026). Where anything can point (a mouse or trackpad, a touch laptop included) it shows
+   while the row is pointed at, in the dot's place; on a touch-only screen, where it is always shown, the gutter widens to hold the pencil and then the dot. */
+.acct-list .acct .pen { position: absolute; left: 1px; top: 50%; transform: translateY(-50%); }
+.acct-list .acct .pen:focus-visible { background: #fff; }
+@media (any-hover: hover) { .acct-list .acct:hover .att { visibility: hidden; } }
+@media (any-hover: none) { .acct-list .acct, .acct-list .acct.all { padding-left: 36px; } .acct-list .acct .pen { left: 2px; } .acct-list .acct .att { left: 24px; } }
 .fbar { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; min-width: 0; }
 .fbar .fbox { position: relative; flex: none; display: block; }
 .fbar .fbox input { display: block; width: 100%; height: 32px; padding: 0 9px; border: 1px solid var(--line); border-radius: 8px; background: #fff; font-size: 13.5px; text-overflow: ellipsis; }
@@ -829,7 +844,7 @@ details.igroup ul { margin: 0; padding: 8px 12px 10px 30px; display: grid; gap: 
 .moveto .opt[aria-disabled="true"]:hover { background: none; }
 /* Payees: the list with its search on the left, the chosen payee on the right, each scrolling on its own. */
 .winbody.split { padding: 0; gap: 0; overflow: hidden; align-content: stretch; grid-template-columns: minmax(240px, 2fr) minmax(0, 3fr); }
-.pyside { display: grid; grid-template-rows: auto minmax(0, 1fr); min-height: 0; border-right: 1px solid var(--line); }
+.pyside { display: grid; grid-template-rows: auto minmax(0, 1fr) auto; min-height: 0; border-right: 1px solid var(--line); }
 .pyside .pyfilter { max-width: none; padding: 14px 16px 10px; border-bottom: 1px solid var(--line); }
 .pylist { list-style: none; margin: 0; padding: 0; overflow: auto; }
 .pylist button { display: block; width: 100%; padding: 8px 16px; border: 0; border-bottom: 1px solid var(--line); background: none; color: inherit; text-align: left; }
@@ -837,6 +852,8 @@ details.igroup ul { margin: 0; padding: 8px 12px 10px 30px; display: grid; gap: 
 .pylist button[aria-current="true"] { background: var(--mode-bg); box-shadow: inset 4px 0 0 var(--mode); }
 .pylist b { display: block; font-weight: 600; overflow-wrap: anywhere; }
 .pylist small { display: block; overflow-wrap: anywhere; }
+/* Delete unused, under the payee list. */
+.pyfoot { display: grid; gap: 6px; padding: 10px 16px 12px; border-top: 1px solid var(--line); }
 .pydetail { overflow: auto; min-height: 0; padding: 16px 22px 22px; display: grid; gap: 0; align-content: start; }
 .pydetail .ptitle h3 { font-size: 20px; overflow-wrap: anywhere; }
 .pydetail .ptitle h3:focus { outline: none; }

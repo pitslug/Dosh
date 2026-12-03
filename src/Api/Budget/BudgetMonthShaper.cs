@@ -83,7 +83,17 @@ public static class BudgetMonthShaper
             groups)
         {
             Buffer = Buffer(c),
+            Fund = Fund(c, leafFigures),
         };
+    }
+
+    /// <summary>The headline's Fund figures: every visible leaf funded in full, and what the default purse would add.</summary>
+    private static FundView Fund(BudgetComputation c, IReadOnlyDictionary<Guid, FiguresView> leafFigures)
+    {
+        var targets = UnderfundedFunding.Targets(c.Snapshot, leafFigures.ToDictionary(f => f.Key, f => f.Value.UnderfundedCents), only: null);
+        return new FundView(
+            UnderfundedFunding.Plan(targets, purseCents: null).TotalCents,
+            UnderfundedFunding.Plan(targets, UnderfundedFunding.FromUnallocated(c)).TotalCents);
     }
 
     /// <summary>The monthly buffer for the viewed month (docs/SPEC.md 4.9), every figure from the engine.</summary>
@@ -217,7 +227,9 @@ public static class BudgetMonthShaper
             period,
             // Fund to Plan, following the view the same way.
             plan.Sum(p => p.AddCents),
-            plan);
+            plan,
+            // What fund underfunded may take from it for others (SPEC 2.2, "Spare").
+            c.Spare(id).Cents);
     }
 
     private static (NeedView? Need, BillView? Bill) NeedDetails(BudgetComputation c, Guid categoryId)

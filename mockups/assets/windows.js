@@ -286,7 +286,7 @@
     { id: 'p7', name: 'Southern Mobile', cat: 'phones', count: 12, other: [{ id: 'n4', name: 'STHN MOBILE PTY' }] },
     { id: 'p8', name: 'Driftwood Picture Framers', cat: 'household', count: 0, other: [] },
   ];
-  const Y = { sel: null, filter: '', draft: null, into: '', confirm: null, problem: '' };
+  const Y = { sel: null, filter: '', draft: null, into: '', confirm: null, problem: '', unusedAsk: false };
   const norm = s => s.trim().replace(/\s+/g, ' ').toUpperCase();
   const txWords = n => n === 1 ? '1 transaction' : `${n} transactions`;
   const byName = (a, b) => a.name.localeCompare(b.name, 'en-AU', { sensitivity: 'base' });
@@ -335,9 +335,17 @@
       <div class="prow"><span class="lbl"><label for="py-into">Merge into</label></span><div>${mergeBody}</div></div>
       <div class="prow"><span class="lbl">Other names</span><div>${nameList}${removeBox}<small>Other names are names this payee also answers to, such as the one on a bank statement.</small></div></div>${delRow}`;
   }
+  /* Delete unused: every payee no transaction uses, after one question. */
+  function pyFootHtml() {
+    const n = PAYEES.filter(p => !p.count).length, words = n === 1 ? '1 payee' : `${n} payees`;
+    return `<div class="pyfoot">${Y.unusedAsk
+      ? `<div class="warnbox" role="group" aria-label="Confirm deleting unused payees"><p><b>Delete ${words} that no transaction uses?</b> They and their names are removed. This cannot be undone.</p>
+          <div class="btnrow"><button type="button" class="btn blue sm" data-w="py-unused-yes">Delete</button><button type="button" class="btn ghost sm" data-w="py-unused-no">Cancel</button></div></div>`
+      : `<div class="btnrow"><button type="button" class="btn ghost sm" data-w="py-unused" ${n ? '' : 'disabled aria-describedby="py-unused-none"'}>Delete unused (${n})</button></div>${n ? '' : '<small id="py-unused-none">Every payee is used by a transaction.</small>'}`}</div>`;
+  }
   function pyBody() {
     return `<div class="pyside"><div class="field sm pyfilter"><label for="py-filter">Search payees</label><input id="py-filter" type="search" placeholder="Name or other name" value="${esc(Y.filter)}" data-py-filter="1" autocomplete="off"></div>
-        <div style="overflow:auto;min-height:0" id="py-listwrap">${pyListHtml()}</div></div>
+        <div style="overflow:auto;min-height:0" id="py-listwrap">${pyListHtml()}</div>${pyFootHtml()}</div>
       <section class="pydetail" id="py-panel" aria-label="Chosen payee">${pyDetailHtml()}</section>`;
   }
   /* The invented server's answers. */
@@ -450,6 +458,14 @@
       case 'py-name-ask': Y.confirm = { name: id }; Y.problem = ''; focus = `[data-w="py-name-yes"][data-id="${id}"]`; break;
       case 'py-name-yes': pyAct('name', id); focus = '#py-title'; break;
       case 'py-cancel': Y.confirm = null; focus = '#py-title'; break;
+      case 'py-unused': Y.unusedAsk = true; focus = '[data-w="py-unused-yes"]'; break;
+      case 'py-unused-no': Y.unusedAsk = false; focus = '[data-w="py-unused"]'; break;
+      case 'py-unused-yes': {
+        const gone = PAYEES.filter(p => !p.count);
+        for (const p of gone) PAYEES.splice(PAYEES.indexOf(p), 1);
+        if (gone.some(p => p.id === Y.sel)) Object.assign(Y, { sel: null, confirm: null });
+        Y.unusedAsk = false; toast(`Deleted ${gone.length === 1 ? '1 payee' : `${gone.length} payees`}`); focus = '#py-filter'; break;
+      }
       default: return;
     }
     draw(focus);

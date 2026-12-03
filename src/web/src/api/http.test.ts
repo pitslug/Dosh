@@ -135,6 +135,15 @@ describe('http api client', () => {
     expect(f.mock.calls[2]?.[0]).toBe('/api/budgets/b1/categories/c1/transactions?limit=5');
   });
 
+  it('sends fromCategoryId only when funding from a category', async () => {
+    const f = fakeFetch(200, {});
+    const api = createHttpApi({ fetch: f }).forBudget('b1');
+    await api.fundUnderfunded('2026-12', undefined, 'month', 'now', false, 'c9');
+    await api.fundUnderfunded('2026-12', undefined, 'month', 'now', true);
+    expect(f.mock.calls[0]?.[1]?.body).toBe(JSON.stringify({ fromCategoryId: 'c9' }));
+    expect(f.mock.calls[1]?.[1]?.body).toBe(JSON.stringify({ belowZero: true }));
+  });
+
   it('reads what proof a 403 asks for, and nothing else', async () => {
     const asked = createHttpApi({ fetch: fakeFetch(403, { detail: 'Enter your current password to make this change.', freshSignIn: 'password' }) });
     await expect(asked.updateSignInSettings({ passwordEnabled: false })).rejects.toMatchObject({ status: 403, freshSignIn: 'password' });

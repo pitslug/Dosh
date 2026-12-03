@@ -1,8 +1,9 @@
-import { useState } from 'react';
+import { useCallback, useEffect, useState, type KeyboardEvent } from 'react';
 import { Link } from 'react-router-dom';
 import { api, errorText } from '../../api';
-import type { BudgetMonth, IsoMonth, Mode } from '../../api/types';
-import { findCategory, fundMessage, nextPay, uncategorisedSpend, underfundedSummary } from '../../budget/logic';
+import type { BudgetCategory, BudgetMonth, IsoMonth, Mode } from '../../api/types';
+import { findCategory, fundMessage, nextPay, uncategorisedSpend } from '../../budget/logic';
+import { fullCategoryName } from '../../register/lists';
 import { addMonths, dayText, monthName, monthTitle } from '../../dates';
 import { FUND_TOOLTIP, L, UNDO_TEXT } from '../../labels';
 import { budgetUndoPage } from '../../register/undo';
@@ -17,8 +18,35 @@ import { Seg } from '../../ui/Seg';
 import { useToast } from '../../ui/Toast';
 import type { WriteTarget } from '../../budget/target';
 import { LAYOUTS, type BudgetView } from './useBudgetView';
+import { FundBox, type FundPick, type FundSource } from './FundBox';
+
+/** A held Enter or Space on Fund it neither opens the box again nor funds again; stopping its default stops the click. */
+function holdRepeat(e: KeyboardEvent<HTMLElement>) {
+  if (e.repeat && (e.key === 'Enter' || e.key === ' ')) e.preventDefault();
+}
 
 const MODES = [['now', L.now], ['plan', L.plan]] as const satisfies readonly (readonly [Mode, string])[];
+
+const targetKey = (t: WriteTarget | null) => (t ? `${t.budgetId}|${t.month}|${t.scale}|${t.mode}` : null);
+
+/**
+ * Every leaf the server says has spare money (`funding.spareCents` above zero), in display order. It is handed the
+ * budget with hidden categories already removed, which is right only because the server gives a hidden leaf a spare of
+ * zero and a category with line items no funding at all. The figures are the server's; nothing is summed.
+ */
+function fundSources(data: BudgetMonth): FundSource[] {
+  const sources: FundSource[] = [];
+  for (const g of data.groups) {
+    for (const c of g.categories) {
+      const leaves: [BudgetCategory, string | undefined][] = c.items.length ? c.items.map((i) => [i, c.name]) : [[c, undefined]];
+      for (const [leaf, parent] of leaves) {
+        const spareCents = leaf.funding?.spareCents ?? 0;
+        if (spareCents > 0) sources.push({ id: leaf.id, name: leaf.name, fullName: fullCategoryName(g.name, leaf.name, parent, leaf.kind), spareCents });
+      }
+    }
+  }
+  return sources;
+}
 
 function Underfunded({ data, target }: { data: BudgetMonth; target: WriteTarget | null }) {
   const toast = useToast();
@@ -27,21 +55,42 @@ function Underfunded({ data, target }: { data: BudgetMonth; target: WriteTarget 
   const [busy, setBusy] = useState(false);
   // What the last run left short stays on screen, since a toast is gone before a list can be read.
   const [note, setNote] = useState('');
-  const { totalCents, canFundCents } = underfundedSummary(data.groups, data.unallocatedCents);
+  // Both figures are the server's (SPEC 4.6): the client sums and caps nothing.
+  const { underfundedCents: totalCents, fromUnallocatedCents } = data.fund;
+  // The open Fund box and the button that opened it (focus goes back to it), only while the write target is the one it
+  // was opened on and something is still underfunded; otherwise it is gone for good, as the move box is.
+  const [box, setBox] = useState<{ key: string | null; anchor: HTMLElement } | null>(null);
+  const key = targetKey(target);
+  const stale = box !== null && (box.key !== key || !totalCents);
+  const openBox = box && !stale ? box : null;
+  useEffect(() => { if (stale) setBox(null); }, [stale]);
+  const closeBox = useCallback((keepFocus = false) => {
+    if (!keepFocus) box?.anchor.focus();
+    setBox(null);
+  }, [box]);
   if (!totalCents) {
     return <div className="fact"><span>{L.underfunded}</span><b style={{ color: 'var(--ok)' }}>Nothing</b><span>every need is met</span></div>;
   }
-  const label = canFundCents < totalCents ? `Fund ${formatMoney(canFundCents)} of it` : 'Fund it all';
-  async function fund() {
+  const label = 'Fund it';
+  function press(anchor: HTMLElement) {
+    if (!target || busy) return;
+    if (openBox) return closeBox();
+    // Unallocated covers it all: funded at once, as before. Otherwise the box asks.
+    if (fromUnallocatedCents === totalCents) void fund({ belowZero: false });
+    else setBox({ key, anchor });
+  }
+  async function fund({ belowZero, source }: FundPick) {
     if (!target) return;
     setBusy(true);
     setNote('');
     try {
       const { budgetId, month, scale, mode } = target;
-      // One step for the whole call, named by the server's count of categories it funded (SPEC 4.14).
-      const r = await history.track(budgetUndoPage(budgetId), () => api.forBudget(budgetId).fundUnderfunded(month, undefined, scale, mode),
-        (answer) => ({ id: answer.undoStepId, label: UNDO_TEXT.funded(answer.funded.length, monthName(month)) }));
-      const message = fundMessage(r, (id) => findCategory(r.month.groups, id)?.name ?? 'a category');
+      const forBudget = api.forBudget(budgetId);
+      // One step for the whole call, named by the server's count of categories it funded and the source (SPEC 4.14).
+      const r = await history.track(budgetUndoPage(budgetId),
+        () => (source ? forBudget.fundUnderfunded(month, undefined, scale, mode, belowZero, source.id) : forBudget.fundUnderfunded(month, undefined, scale, mode, belowZero)),
+        (answer) => ({ id: answer.undoStepId, label: UNDO_TEXT.funded(answer.funded.length, monthName(month), source?.name) }));
+      const message = fundMessage(r, (id) => findCategory(r.month.groups, id)?.name ?? 'a category', source?.name);
       await invalidate(target.budgetId);
       toast(message);
       if (r.leftShort.length) setNote(message);
@@ -54,9 +103,17 @@ function Underfunded({ data, target }: { data: BudgetMonth; target: WriteTarget 
   return (
     <div className="fact">
       <span>{L.underfunded}</span><b>{formatMoney(totalCents)}</b>
-      {/* The accessible name is the visible label; the tooltip is only a description. */}
-      <button type="button" className="btn blue fund" disabled={!canFundCents || busy || !target} onClick={() => void fund()}
+      {/* A line of the fact, as the other facts' links are, so every fact is one height (owner, 3 December 2026). The
+          accessible name is the visible label; the tooltip is only a description. A button whenever anything is
+          underfunded: with too little unallocated, the box asks before going below zero. aria-disabled while a run is
+          in flight, so the focus the box gives back stays on it. */}
+      <button type="button" className="linkbtn" aria-disabled={busy || !target || undefined}
+        aria-haspopup="dialog" aria-expanded={!!openBox} onKeyDown={holdRepeat} onClick={(e) => press(e.currentTarget)}
         aria-label={label} title={FUND_TOOLTIP}>{label}</button>
+      {openBox && (
+        <FundBox totalCents={totalCents} fromUnallocatedCents={fromUnallocatedCents} sources={fundSources(data)} anchor={openBox.anchor}
+          onClose={closeBox} onConfirm={(pick) => { closeBox(); void fund(pick); }} />
+      )}
       {note && <small className="fundnote" role="status">{note}</small>}
     </div>
   );
@@ -75,17 +132,18 @@ function Uncategorised({ budgetId, cents }: { budgetId: string; cents: number })
 }
 
 /**
- * Previous and next month, and back to this month: beside the other controls, in
+ * Back to this month, then previous and next month: beside the other controls, in
  * the same style. It steps from the month asked for (the URL), not the month
  * still on screen while the next loads, so two quick clicks move two months.
  */
 function MonthNav({ month, current, onMonth }: { month: IsoMonth; current: IsoMonth; onMonth: (m: IsoMonth) => void }) {
   return (
     <div className="seg monthnav" role="group" aria-label="Month">
+      {/* Before the arrows, so they stay where they are whichever month is on screen (owner, 3 December 2026). */}
+      {month !== current && <button type="button" onClick={() => onMonth(current)}>This month</button>}
       <button type="button" aria-label="Previous month" onClick={() => onMonth(addMonths(month, -1))}>‹</button>
       <span className="m" aria-live="polite">{monthTitle(month)}</span>
       <button type="button" aria-label="Next month" onClick={() => onMonth(addMonths(month, 1))}>›</button>
-      {month !== current && <button type="button" onClick={() => onMonth(current)}>This month</button>}
     </div>
   );
 }

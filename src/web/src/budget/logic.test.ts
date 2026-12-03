@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  aboutDollars, canAllocate, emptyReason, fundingChoices, fundMessage, leaves, loanNeedWarnings, nextPay, scheduleText, shareOfPay, splitRepayment, uncategorisedSpend, underfundedSummary, visibleGroups,
+  aboutDollars, canAllocate, emptyReason, fundingChoices, fundMessage, leaves, loanNeedWarnings, nextPay, scheduleText, shareOfPay, splitRepayment, uncategorisedSpend, visibleGroups,
 } from './logic';
 import type { BudgetCategory, BudgetGroup, Figures, ScheduledItem } from '../api/types';
 
@@ -23,27 +23,6 @@ describe('leaves', () => {
   it('lists line items in place of their parent, in display order', () => {
     const groups = [group('bills', [cat('utilities', { items: [cat('power'), cat('gas')] }), cat('rates')]), group('living', [cat('groceries')])];
     expect(leaves(groups).map((c) => c.id)).toEqual(['power', 'gas', 'rates', 'groceries']);
-  });
-});
-
-describe('underfundedSummary', () => {
-  const groups = [group('g', [
-    cat('utilities', { figures: fig({ underfundedCents: 99999 }), items: [cat('water', { figures: fig({ underfundedCents: 4334 }) })] }),
-    cat('rego', { figures: fig({ underfundedCents: 6500 }) }),
-    cat('household', { figures: fig({ underfundedCents: 5000 }) }),
-  ])];
-  it('adds the leaves only, never a parent total as well', () => {
-    expect(underfundedSummary(groups, 100000).totalCents).toBe(15834);
-  });
-  it('can fund all of it when Unallocated covers it', () => {
-    expect(underfundedSummary(groups, 100000).canFundCents).toBe(15834);
-  });
-  it('can fund only what Unallocated holds', () => {
-    expect(underfundedSummary(groups, 10000).canFundCents).toBe(10000);
-  });
-  it('can fund nothing when Unallocated is zero or below', () => {
-    expect(underfundedSummary(groups, 0).canFundCents).toBe(0);
-    expect(underfundedSummary(groups, -500).canFundCents).toBe(0);
   });
 });
 
@@ -73,9 +52,6 @@ describe('hidden categories', () => {
   it('drops hidden categories and line items, and the line items of a hidden category', () => {
     expect(leaves(visibleGroups(groups)).map((c) => c.id)).toEqual(['power', 'rates']);
   });
-  it('leaves hidden categories out of Underfunded, as Fund underfunded skips them', () => {
-    expect(underfundedSummary(groups, 10000).totalCents).toBe(900);
-  });
 });
 
 describe('nextPay', () => {
@@ -95,6 +71,9 @@ describe('fundMessage', () => {
     expect(fundMessage({ allocatedCents: 15834, funded: [{ categoryId: 'w' }, { categoryId: 'r' }], leftShort: [] }, name))
       .toBe('Allocated $158.34 across 2 categories.');
   });
+  it('says nothing was underfunded when nothing was funded and nothing is left short, whatever the money came from', () => {
+    expect(fundMessage({ allocatedCents: 0, funded: [], leftShort: [] }, name)).toBe('Nothing was underfunded.');
+  });
   it('names what is still short, up to three, then how many more', () => {
     expect(fundMessage({ allocatedCents: 34200, funded: [{ categoryId: 'g' }], leftShort: short('g') }, name))
       .toBe('Allocated $342.00 across 1 category. Still short: Gifts by $10.00.');
@@ -102,6 +81,19 @@ describe('fundMessage', () => {
       .toBe('Allocated $342.00 across 1 category. Still short: Gifts by $10.00, Water by $20.00 and Car registration by $30.00.');
     expect(fundMessage({ allocatedCents: 0, funded: [], leftShort: short('g', 'w', 'r', 'h', 's') }, name))
       .toBe('Nothing left in Unallocated to give. Still short: Gifts by $10.00, Water by $20.00 and Car registration by $30.00, and 2 more.');
+  });
+});
+
+describe('fundMessage from a category', () => {
+  const name = (id: string) => ({ g: 'Gifts', w: 'Water' }[id] ?? id);
+  it('names the category the money came from', () => {
+    expect(fundMessage({ allocatedCents: 15834, funded: [{ categoryId: 'w' }, { categoryId: 'g' }], leftShort: [] }, name, 'Holiday'))
+      .toBe('Allocated $158.34 across 2 categories from Holiday.');
+  });
+  it('says the category had nothing spare, not that Unallocated ran out', () => {
+    expect(fundMessage({ allocatedCents: 0, funded: [], leftShort: [{ categoryId: 'g', amountCents: 1000 }] }, name, 'Holiday'))
+      .toBe('Nothing spare in Holiday to give. Still short: Gifts by $10.00.');
+    expect(fundMessage({ allocatedCents: 0, funded: [], leftShort: [] }, name, 'Holiday')).toBe('Nothing was underfunded.');
   });
 });
 
@@ -158,7 +150,7 @@ describe('loanNeedWarnings', () => {
 
 describe('fundingChoices', () => {
   const need = { kind: 'monthly' as const, amountCents: 40000, mode: 'topUp' as const, scheduledItemId: null };
-  const funding = { toNeededCents: 40000, overfundedCents: 0, lastMonthAllocatedCents: 50000, lastMonthSpentCents: 60000, averageAllocatedCents: 40000, averageSpentCents: 30000, averageMonths: 3, toCoverShortfallCents: 40000, periodAddCents: 0, periodParts: [], planAddCents: 0, planParts: [] };
+  const funding = { toNeededCents: 40000, overfundedCents: 0, lastMonthAllocatedCents: 50000, lastMonthSpentCents: 60000, averageAllocatedCents: 40000, averageSpentCents: 30000, averageMonths: 3, toCoverShortfallCents: 40000, periodAddCents: 0, periodParts: [], planAddCents: 0, planParts: [], spareCents: 0 };
   it('has no Fund to Needed choice: the Now box funds the period on screen (SPEC 2.3)', () =>
     expect(Object.keys(fundingChoices(cat('g', { need, funding, figures: fig({ allocatedCents: 10000, availableCents: 10000 }) })))).toEqual(['shortfall', 'earlier', 'takeBack']));
   it('copies earlier months as the new allocation', () => {
@@ -190,7 +182,7 @@ describe('fundingChoices', () => {
 });
 
 describe('fundingChoices without a need or with money carried in', () => {
-  const funding = { toNeededCents: 4000, overfundedCents: 0, lastMonthAllocatedCents: null, lastMonthSpentCents: null, averageAllocatedCents: null, averageSpentCents: null, averageMonths: 0, toCoverShortfallCents: 4000, periodAddCents: 0, periodParts: [], planAddCents: 0, planParts: [] };
+  const funding = { toNeededCents: 4000, overfundedCents: 0, lastMonthAllocatedCents: null, lastMonthSpentCents: null, averageAllocatedCents: null, averageSpentCents: null, averageMonths: 0, toCoverShortfallCents: 4000, periodAddCents: 0, periodParts: [], planAddCents: 0, planParts: [], spareCents: 0 };
   it('offers no Needed choices for a category with no need', () => {
     const { takeBack } = fundingChoices(cat('g', { funding, figures: fig({ allocatedCents: 4000, availableCents: 4000 }) }));
     expect(takeBack.map((o) => o.key)).toEqual(['left', 'clear']);

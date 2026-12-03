@@ -485,8 +485,14 @@ export interface UsedCategory { categoryId: Id | null; count: number }
 export interface Payee { id: Id; name: string; lastCategoryId: Id | null; usedCategories: UsedCategory[] }
 /** One of a payee's other names: a name it also answers to, besides the one shown (SPEC 4.12). */
 export interface PayeeOtherName { id: Id; name: string }
-/** GET /payees/all: a payee as Budget settings shows it. A split counts once in `transactionCount`. */
-export interface PayeeDetail { id: Id; name: string; lastCategoryId: Id | null; transactionCount: number; otherNames: PayeeOtherName[] }
+/**
+ * GET /payees/all: a payee as Budget settings shows it. A split counts once in `transactionCount`. `unused` is the server's
+ * rule for delete (no row of any kind names it, split lines included), never worked out from `transactionCount`.
+ */
+export interface PayeeDetail { id: Id; name: string; lastCategoryId: Id | null; transactionCount: number; unused: boolean; otherNames: PayeeOtherName[] }
+
+/** POST /payees/delete-unused: how many payees were deleted. */
+export interface DeleteUnusedPayeesResult { deletedCount: number }
 /** PATCH /payees/{id}: an omitted field is left as it is; `lastCategoryId: null` clears the suggestion. */
 export interface UpdatePayeeRequest { name?: string; lastCategoryId?: Id | null }
 
@@ -567,6 +573,11 @@ export interface Funding {
   /** The same for Fund to Plan (`to: plan`). */
   planAddCents: Cents;
   planParts: PeriodPart[];
+  /**
+   * What fund underfunded may take from this category for others (SPEC 2.2, "Spare"; `fromCategoryId`, 4.6): 0 when it is
+   * not a source (a payment category, a hidden one).
+   */
+  spareCents: Cents;
 }
 
 /** What funding a period adds to one month. */
@@ -629,6 +640,11 @@ export interface BudgetMonth {
   undoStepId: Id | null;
   /** The monthly buffer for the viewed month (SPEC 4.9), or null when no category is nominated. */
   buffer: BudgetBuffer | null;
+  /**
+   * Fund underfunded over visible leaves (SPEC 4.6): the total underfunded, which `belowZero` would add, and what the
+   * default press would add from Unallocated (the smaller of the month's and today's). The client works neither out.
+   */
+  fund: { underfundedCents: Cents; fromUnallocatedCents: Cents };
 }
 
 // ---------- 4.9 The monthly buffer ----------
@@ -659,6 +675,24 @@ export interface BudgetBuffer {
 export interface FundPeriodRequest { categoryId: Id; scale: Scale; to: 'needed' | 'plan' }
 /** `undoStepId` is null and `parts` empty when there was nothing to add. */
 export interface FundPeriodResult { allocatedCents: Cents; parts: PeriodPart[]; month: BudgetMonth; undoStepId: Id | null }
+
+/** What made a change to a month's allocation (SPEC 4.6, "Changes this month"). */
+export type AllocationChangeKind = 'set' | 'movedOut' | 'movedIn' | 'fundedUnderfunded' | 'fundedPeriod' | 'undone' | 'redone' | 'fundedOthers';
+/**
+ * One line of a category's moves list, newest first. A `fundedUnderfunded` change names the category the money came from
+ * (null: Unallocated); `fundedOthers` is that category's own change, naming none. Every line carries the server's figures before and after and the
+ * difference. A `change` is a recorded change; a `gap` is a change the list cannot explain (an import, or something before
+ * the list began, between two rows or after the newest); `opening` is what the category held before the list began.
+ * On a change, a null `otherCategoryId` is Unallocated, and an id with a null `otherCategoryName` a category since deleted.
+ */
+export interface MoveLine {
+  line: 'change' | 'gap' | 'opening';
+  id: Id | null; at: string | null; kind: AllocationChangeKind | null;
+  beforeCents: Cents; afterCents: Cents; deltaCents: Cents;
+  otherCategoryId: Id | null; otherCategoryName: string | null;
+}
+/** GET /budget/{month}/categories/{id}/moves: at most 200 changes, with the allocation as stored now. */
+export interface CategoryMoves { month: IsoMonth; categoryId: Id; allocatedCents: Cents; lines: MoveLine[] }
 
 /** POST /budget/{month}/moves (SPEC 4.6): a null side is Unallocated. */
 export interface MoveRequest { fromCategoryId: Id | null; toCategoryId: Id | null; amountCents: Cents }

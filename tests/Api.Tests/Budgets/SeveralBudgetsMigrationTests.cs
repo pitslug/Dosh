@@ -25,7 +25,7 @@ public class SeveralBudgetsMigrationTests
     private static readonly string[] BudgetDataTables =
     [
         "Accounts", "LoanTerms", "LoanRates", "Valuations", "Reconciliations", "CategoryGroups", "Categories",
-        "Allocations", "Needs", "Payees", "PayeeNames", "ScheduledItems", "Transactions", "ImportTombstones", "UndoSteps",
+        "Allocations", "Needs", "Payees", "PayeeNames", "ScheduledItems", "Transactions", "ImportTombstones", "UndoSteps", "AllocationChanges",
     ];
 
     internal sealed class ThrowawayDatabase : IAsyncDisposable

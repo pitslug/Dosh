@@ -9,6 +9,7 @@ import { useCategoryTransactions } from '../../queries';
 import { accountPath } from '../../budgets/paths';
 import { AllocCell } from './AllocCell';
 import { BufferPanel } from './BufferPanel';
+import { ChangesThisMonth } from './ChangesThisMonth';
 import { FundingOptions } from './FundingOptions';
 import { FundingPair } from './FundingPair';
 import { MoveFigure } from './MoveBox';
@@ -92,6 +93,7 @@ function CategoryPanel({ category: c, data, ctx, allocate, mover, onEditNeed }: 
         <>
           <h3 className="minihead">Latest spending</h3>
           <LatestSpending budgetId={data.budgetId} categoryId={c.id} ctx={ctx} />
+          <ChangesThisMonth budgetId={data.budgetId} month={data.month} categoryId={c.id} />
         </>
       )}
       <div className="btnrow">
