@@ -241,15 +241,26 @@ public class EntryEffectTests
     [Fact]
     public void A_leg_is_paired_only_with_a_leg_on_the_same_date_for_the_opposite_amount()
     {
-        // A Savings leg on another day, and one for another amount, are not this leg's pair: all three are lone and count on
-        // their own, -100.00 + 100.00 + 90.00 in the Uncategorised bucket.
+        // Cash to cash: a Savings leg on another day, and one for another amount, are not this leg's pair, so all three are
+        // lone and count on their own, -100.00 + 100.00 + 90.00 in the Uncategorised bucket, and conservation holds.
         var s = new Scenario().StartingBalance(Cash, Nov1, 1000);
         s.Entries.Add(new LedgerEntry(Nov15, Cash, D(-100), TransferAccountId: Savings));
         s.Entries.Add(new LedgerEntry(new DateOnly(2026, 11, 16), Savings, D(100), TransferAccountId: Cash));
         s.Entries.Add(new LedgerEntry(Nov15, Savings, D(90), TransferAccountId: Cash));
-        var month = s.Run(Nov, Nov).Month(Nov);
+        Assert.Equal(D(90), s.Run(Nov, Nov).Month(Nov).Category(BudgetCalculator.UncategorisedId).Available);
 
-        Assert.Equal(D(90), month.Category(BudgetCalculator.UncategorisedId).Available);
+        // Cash to a card, where pairing shows: the cash leg's would-be partners are a card leg on another day and one for
+        // another amount. Paired with either, the cash leg would have no effect; unpaired it is uncategorised spending, -100.00.
+        // The two card legs are lone card legs, still payment activity (the gap SPEC 2.4 names), so the budget holds 190.00
+        // less than the bank and conservation is asserted to fail; Scenario.Run says so.
+        var card = new Scenario().StartingBalance(Cash, Nov1, 1000);
+        card.Entries.Add(new LedgerEntry(Nov15, Cash, D(-100), TransferAccountId: CardA));
+        card.Entries.Add(new LedgerEntry(new DateOnly(2026, 11, 16), CardA, D(100), TransferAccountId: Cash));
+        card.Entries.Add(new LedgerEntry(Nov15, CardA, D(90), TransferAccountId: Cash));
+        Assert.ThrowsAny<Xunit.Sdk.XunitException>(() => card.Run(Nov, Nov));
+        var month = BudgetCalculator.Calculate(card.Inputs(), Nov, Nov).Month(Nov);
+        Assert.Equal(D(-100), month.Category(BudgetCalculator.UncategorisedId).Available);
+        Assert.Equal(D(-190), month.Category(CardAPayment).Available);
     }
 
     [Fact]

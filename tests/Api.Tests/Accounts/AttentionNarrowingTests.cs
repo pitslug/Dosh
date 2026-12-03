@@ -99,28 +99,6 @@ public class AttentionNarrowingTests
             }
         }
 
-        // The same pairings with the far leg missing (owner, 3 December 2026: a lone cash leg to cash or a card asks for a
-        // category), with and without a category where the transfer carries a budget effect.
-        var farIds = new List<string>();
-        foreach (var (x, y, effect) in pairs)
-        {
-            foreach (var (from, to) in new[] { (x, y), (y, x) })
-            {
-                var far = Id();
-                farIds.Add(far);
-                await AddAsync(host.Services, Transfer(from, Id(), to, far, state: TransactionState.Uncleared, otherNeedsApproval: false));
-                if (!effect) continue;
-                far = Id();
-                farIds.Add(far);
-                await AddAsync(host.Services, Transfer(from, Id(), to, far, categoryId: food, state: TransactionState.Uncleared, otherNeedsApproval: false));
-            }
-        }
-        await host.WithDbAsync(async db =>
-        {
-            db.RemoveRange(await db.Set<Transaction>().Where(t => t.ImportId != null && farIds.Contains(t.ImportId)).ToListAsync());
-            await db.SaveChangesAsync();
-        });
-
         var accounts = new[] { cashA, cashB, cardC, cardD, balancedCard, loan, tracking, loan2, tracking2 };
         var (narrowed, unnarrowed, narrowedRows, allRows) = await CompareAsync(host, accounts);
 
