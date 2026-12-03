@@ -243,12 +243,13 @@ function bufferPanel(it) {
 
 /* ---------- side panel: an ordinary category ---------- */
 /* The Now and Plan boxes fund the category to their figure for the month (owner, 3 December 2026: the budget table is the month only).
-   A box already met is aria-disabled and shows a tick. */
-function pairBox(cls, label, figure, it, what, adds) {
-  const met = adds <= 0;
-  const name = `${what}: ${fmt(figure)}` + (met ? ', funded' : adds !== figure ? `, adds ${fmt(adds)}` : '');
+   A box already met is aria-disabled and shows a tick. The Plan box reads Covered instead when money held covers Plan with nothing
+   allocated this month (heldCovers): it claims money held, never a press (owner, 3 December 2026). */
+function pairBox(cls, label, figure, it, what, adds, heldCovers = false) {
+  const met = adds <= 0, covered = met && heldCovers;
+  const name = `${what}: ${fmt(figure)}` + (covered ? ', covered' : met ? ', funded' : adds !== figure ? `, adds ${fmt(adds)}` : '');
   return `<button class="${cls}" ${met ? 'aria-disabled="true"' : `data-fund="${it.id}:${adds}"`} aria-label="${name}" title="${name}">
-    <small>${label}</small><b>${fmt(figure)}</b><span class="act" aria-hidden="true">${met ? '✓ Funded' : 'Fund →'}</span></button>`;
+    <small>${label}</small><b>${fmt(figure)}</b><span class="act" aria-hidden="true">${covered ? 'Covered' : met ? '✓ Funded' : 'Fund →'}</span></button>`;
 }
 function categoryPanel(it) {
   const st = statusOf(it), need = needOf(it), plan = planFor(it), alloc = allocOf(it), avail = availOf(it);
@@ -264,7 +265,7 @@ function categoryPanel(it) {
     <span class="pill ${st}" style="text-align:left">${STATUS_TEXT[st]}</span>
     <div class="pair">
       ${pairBox('n', 'Now, this month', need, it, 'Fund this month', short)}
-      ${pairBox('p', 'Plan, a month', plan, it, 'Fund to Plan', toPlan)}
+      ${pairBox('p', 'Plan, a month', plan, it, 'Fund to Plan', toPlan, alloc <= 0)}
     </div>
     ${wk ? `<small class="hint">Plan’s extra ${fmt(plan - need)} carries over in ${esc(it.name)} for the long months.</small>` : ''}
     <div class="fund">
