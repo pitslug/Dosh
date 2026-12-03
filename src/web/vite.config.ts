@@ -1,6 +1,45 @@
 /// <reference types="vitest/config" />
-import { defineConfig } from 'vite';
+import { defineConfig, type Plugin } from 'vite';
 import react from '@vitejs/plugin-react';
+
+const FIXTURES_DIR = '/src/api/fixtures/';
+
+/**
+ * Fails a production build when any code from the fixtures reaches the output: a module under src/api/fixtures/, or a
+ * module that only fixture modules import, rendered into any chunk (a dynamic import's chunk included). It reads the
+ * build's own module graph, so it needs no word list; `scripts/check-no-fixtures.mjs` (MARKERS) stays as a second guard.
+ * `src/api/index.ts` imports the fixtures statically, so they are in the graph; only code that survives tree-shaking
+ * counts, which is what ships.
+ */
+function noFixturesInBuild(): Plugin {
+  return {
+    name: 'no-fixtures-in-build',
+    apply: 'build',
+    generateBundle(_options, bundle) {
+      const norm = (id: string) => id.replace(/\\/g, '/');
+      const ids = Array.from(this.getModuleIds());
+      const fixtureOnly = new Set(ids.filter((id) => norm(id).includes(FIXTURES_DIR)));
+      for (let grew = true; grew;) {
+        grew = false;
+        for (const id of ids) {
+          if (fixtureOnly.has(id)) continue;
+          const info = this.getModuleInfo(id);
+          if (!info || info.isEntry) continue;
+          const importers = [...info.importers, ...info.dynamicImporters];
+          if (importers.length > 0 && importers.every((i) => fixtureOnly.has(i))) { fixtureOnly.add(id); grew = true; }
+        }
+      }
+      const found: string[] = [];
+      for (const chunk of Object.values(bundle)) {
+        if (chunk.type !== 'chunk') continue;
+        for (const [id, m] of Object.entries(chunk.modules)) {
+          if (fixtureOnly.has(id) && m.renderedLength > 0) found.push(`${chunk.fileName}: ${norm(id)} (${m.renderedLength} bytes)`);
+        }
+      }
+      if (found.length) this.error('Fixture code reached the production build:\n' + found.join('\n'));
+    },
+  };
+}
 
 // `vite --mode fixtures` (npm run dev:fixtures) runs the client against the
 // in-memory fixtures instead of the API. Setting VITE_USE_FIXTURES=true in the
@@ -12,7 +51,7 @@ export default defineConfig(({ mode, command }) => {
     throw new Error('Refusing to build with VITE_USE_FIXTURES=true: fixtures are for development only.');
   }
   return {
-    plugins: [react()],
+    plugins: [react(), noFixturesInBuild()],
     server: {
       port: 5173,
       // API_PROXY points the dev server at an API on another port; the default is the documented 5080.
