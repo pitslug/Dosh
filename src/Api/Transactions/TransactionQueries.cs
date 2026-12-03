@@ -244,7 +244,8 @@ public sealed class TransactionQueries(AppDbContext db)
                 .ToDictionaryAsync(a => a.Id, a => new AccountFacts(a.Name, a.Group, a.PaymentCategoryId, a.IsClosed));
             var payeeNames = await db.Set<Payee>().ToDictionaryAsync(p => p.Id, p => p.Name);
             if (!forSearch)
-                return new RegisterRows(accounts, payeeNames, await db.Set<Category>().ToDictionaryAsync(c => c.Id, c => c.Name), null, lines, otherLeg);
+                return new RegisterRows(accounts, payeeNames,
+                    await db.Set<Category>().AsNoTracking().Select(c => new { c.Id, c.Name }).ToDictionaryAsync(c => c.Id, c => c.Name), null, lines, otherLeg);
 
             var categories = await db.Set<Category>().AsNoTracking().ToDictionaryAsync(c => c.Id);
             var groupNames = await db.Set<CategoryGroup>().ToDictionaryAsync(g => g.Id, g => g.Name);

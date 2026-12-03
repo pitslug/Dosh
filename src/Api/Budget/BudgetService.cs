@@ -93,7 +93,7 @@ public sealed class BudgetService(AppDbContext db, BudgetSnapshotLoader loader, 
             {
                 var row = await db.Set<Allocation>().FirstOrDefaultAsync(a => a.Month == part.Month.Key && a.CategoryId == categoryId);
                 var amount = checked((row?.AmountCents ?? 0) + part.Add.Cents);
-                if (amount > MaxMoveCents) throw ApiProblem.BadInput("This would take an allocation beyond the largest amount the app can hold.");
+                if (amount > MaxMoveCents) throw ApiProblem.BadInput(BeyondLargestAllocation);
                 Put(row, part.Month, categoryId, amount);
             }
             log.WriteForSave(AllocationChangeKind.FundedPeriod);
@@ -112,6 +112,9 @@ public sealed class BudgetService(AppDbContext db, BudgetSnapshotLoader loader, 
     public const long MaxMoveCents = Import.ImportPlanner.MaxCents;
 
     private const string BeyondLargest = "That amount is beyond the largest amount the app can hold.";
+
+    /// <summary>The refusal of a write that would take an allocation beyond <see cref="MaxMoveCents"/> either way.</summary>
+    private const string BeyondLargestAllocation = "This would take an allocation beyond the largest amount the app can hold.";
 
     /// <summary>A category in this budget that may be allocated to: it exists and holds no line items.</summary>
     private async Task<Category> LeafForAllocationAsync(Guid categoryId)
@@ -222,9 +225,9 @@ public sealed class BudgetService(AppDbContext db, BudgetSnapshotLoader loader, 
             {
                 var row = rows.GetValueOrDefault(id);
                 var amount = checked((row?.AmountCents ?? 0) + change);
-                // The source's lowered allocation is bounded as a move's is (SPEC 4.6).
-                if (id == source && amount < -MaxMoveCents)
-                    throw ApiProblem.BadInput("This would take an allocation beyond the largest amount the app can hold.");
+                // Every allocation it writes is bounded as a move's is (SPEC 4.6): a target raised by below zero, and the
+                // source's lowered one.
+                if (amount > MaxMoveCents || amount < -MaxMoveCents) throw ApiProblem.BadInput(BeyondLargestAllocation);
                 Put(row, month, id, amount);
             }
             if (source is Guid named) log.WriteForFundFrom(named);

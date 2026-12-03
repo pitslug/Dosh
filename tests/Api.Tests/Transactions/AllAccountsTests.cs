@@ -539,3 +539,42 @@ public class RegisterReadsNoGroupsTests
         Assert.Equal(0, reads.Count);
     }
 }
+
+/// <summary>
+/// An account's register reads each category's id and name only, untracked: never whole category rows (TODO.md,
+/// "RegisterRows.LoadAsync tracks every category").
+/// </summary>
+public class RegisterReadsCategoryNamesOnlyTests
+{
+    private sealed class WholeCategoryReads : DbCommandInterceptor
+    {
+        public int Count { get; set; }
+
+        public override ValueTask<InterceptionResult<DbDataReader>> ReaderExecutingAsync(DbCommand command, CommandEventData eventData,
+            InterceptionResult<DbDataReader> result, CancellationToken cancellationToken = default)
+        {
+            // A whole row lists every column; IsMonthlyBuffer is one no register figure reads.
+            if (command.CommandText.Contains("FROM \"Categories\"", StringComparison.Ordinal)
+                && command.CommandText.Contains("\"IsMonthlyBuffer\"", StringComparison.Ordinal)) Count++;
+            return ValueTask.FromResult(result);
+        }
+    }
+
+    [Fact]
+    public async Task Reading_a_register_reads_no_whole_category_rows()
+    {
+        var reads = new WholeCategoryReads();
+        using var host = new TestHost();
+        host.Interceptors.Add(reads);
+        var api = new TestApi(host.CreateClient());
+        var cash = await api.CreateAccount("Names Cash");
+        var spending = await api.Spending();
+        await api.CreateTransaction(new { accountId = cash, date = "2026-11-05", amountCents = -100, categoryId = spending });
+
+        reads.Count = 0;
+        var rows = await api.Transactions(cash);
+
+        Assert.Equal(0, reads.Count);
+        Assert.Contains(rows.EnumerateArray(), r => r.GetProperty("categoryName").GetString()?.StartsWith("General spending", StringComparison.Ordinal) == true);
+    }
+}

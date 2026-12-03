@@ -64,6 +64,63 @@ public class CategoryMoveTests
     }
 
     [Fact]
+    public async Task A_moved_category_lands_last_in_its_new_place_whatever_its_old_sort_order()
+    {
+        using var app = new FixedDateApp(Today);
+        var api = app.Api;
+        var from = await api.CreateGroup("Garden");
+        await api.CreateCategory(from, "Mulch");
+        await api.CreateCategory(from, "Seeds");
+        var tools = await api.CreateCategory(from, "Tools");
+        var to = await api.CreateGroup("Shed");
+        var oil = await api.CreateCategory(to, "Oil");
+        var bolts = await api.CreateCategory(to, "Bolts");
+        Assert.Equal(2, (await api.Ok(Move(api, tools, new { sortOrder = 2 }))).GetProperty("sortOrder").GetInt32());
+
+        var moved = await api.Ok(Move(api, tools, new { groupId = to }));
+
+        Assert.Equal(2, moved.GetProperty("sortOrder").GetInt32());
+        // Under a parent: last among its line items.
+        await api.CreateCategory(to, "Spanners", oil);
+        await api.CreateCategory(to, "Sockets", oil);
+        var item = await api.Ok(Move(api, bolts, new { parentId = oil }));
+        Assert.Equal(2, item.GetProperty("sortOrder").GetInt32());
+    }
+
+    [Fact]
+    public async Task A_category_moved_to_the_end_of_a_group_whose_last_sort_order_is_low_still_lands_after_every_sibling()
+    {
+        using var app = new FixedDateApp(Today);
+        var api = app.Api;
+        var from = await api.CreateGroup("Hobbies");
+        var golf = await api.CreateCategory(from, "Golf");
+        await Move(api, golf, new { sortOrder = 9 });
+        var to = await api.CreateGroup("Fun");
+        await api.CreateCategory(to, "Movies");
+        await api.CreateCategory(to, "Zoo");
+
+        var moved = await api.Ok(Move(api, golf, new { groupId = to }));
+
+        // Kept at 9 it would sort after Zoo only by accident of the number; last means one after the highest sibling.
+        Assert.Equal(2, moved.GetProperty("sortOrder").GetInt32());
+    }
+
+    [Fact]
+    public async Task A_move_that_sends_its_own_sort_order_keeps_it_and_a_patch_that_leaves_the_place_alone_keeps_the_number()
+    {
+        using var app = new FixedDateApp(Today);
+        var api = app.Api;
+        var group = await api.CreateGroup("Travel");
+        var flights = await api.CreateCategory(group, "Flights");
+        await api.CreateCategory(group, "Hotels");
+        var other = await api.CreateGroup("Holidays");
+        await api.CreateCategory(other, "Camping");
+
+        Assert.Equal(0, (await api.Ok(Move(api, flights, new { groupId = group }))).GetProperty("sortOrder").GetInt32());
+        Assert.Equal(0, (await api.Ok(Move(api, flights, new { groupId = other, sortOrder = 0 }))).GetProperty("sortOrder").GetInt32());
+    }
+
+    [Fact]
     public async Task A_line_item_becomes_a_category_in_a_group_with_a_null_parent_and_a_group_id()
     {
         using var app = new FixedDateApp(Today);
