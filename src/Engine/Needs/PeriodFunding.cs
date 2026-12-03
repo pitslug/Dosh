@@ -59,6 +59,7 @@ public static class PeriodFunding
                 // The monthly buffer has a Plan of zero and its own funding rule; it reads no surplus.
                 if (need is BufferNeed) return shares;
                 var surplus = need.NeededForMonth(month, nominatedWeekday, h) - need.AllocationTarget(month, nominatedWeekday, h);
+                // For clarity only: the surplus is never below zero, and at zero the lines below give the shares anyway.
                 if (!surplus.IsPositive) return shares;
                 var aim = plan - surplus;
                 return aim.IsNegative ? aim : Money.Min(shares, aim);
