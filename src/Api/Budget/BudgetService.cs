@@ -49,6 +49,8 @@ public sealed class BudgetService(AppDbContext db, BudgetSnapshotLoader loader, 
         if (amount > MaxMoveCents) throw ApiProblem.BadInput(BeyondLargest);
         if (input.FromCategoryId is null && input.ToCategoryId is null) throw ApiProblem.BadInput("Choose a category to move money from or to.");
         if (input.FromCategoryId == input.ToCategoryId) throw ApiProblem.BadInput("Money cannot be moved from a category to itself.");
+        if (input.ExpectReturnableCents is not null && input.FromCategoryId is null)
+            throw ApiProblem.BadInput("expectReturnableCents needs a category to return money from.");
 
         await SerialisableAsync(async () =>
         {
@@ -56,6 +58,17 @@ public sealed class BudgetService(AppDbContext db, BudgetSnapshotLoader loader, 
             if (input.FromCategoryId is Guid from) sides.Add((from, -amount));
             if (input.ToCategoryId is Guid to) sides.Add((to, amount));
             foreach (var (id, _) in sides) await LeafForAllocationAsync(id);
+            // Return and hide (SPEC 4.9): the figure the client asked about is checked again here, inside the transaction,
+            // so a stale one (spending elsewhere since it was read) moves nothing.
+            if (input.ExpectReturnableCents is long expected && input.FromCategoryId is Guid source)
+            {
+                var returnable = BudgetComputation.Run(await loader.LoadAsync(), month).Returnable(source).Cents;
+                if (returnable != expected)
+                {
+                    var name = (await db.Set<Category>().FindAsync(source))!.Name;
+                    throw ApiProblem.Conflict($"The money in {name} has changed. Look again before returning it.", ReturnChanged);
+                }
+            }
             foreach (var (id, change) in sides)
             {
                 var row = await db.Set<Allocation>().FirstOrDefaultAsync(a => a.Month == month.Key && a.CategoryId == id);
@@ -110,6 +123,9 @@ public sealed class BudgetService(AppDbContext db, BudgetSnapshotLoader loader, 
     /// (10,000,000,000.00). Undo and redo restore stored figures and are not checked against it.
     /// </summary>
     public const long MaxMoveCents = Import.ImportPlanner.MaxCents;
+
+    /// <summary>The refusal code of a return whose returnable figure changed since the client read it (SPEC 4.6).</summary>
+    public const string ReturnChanged = "return_changed";
 
     private const string BeyondLargest = "That amount is beyond the largest amount the app can hold.";
 

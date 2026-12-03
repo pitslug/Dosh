@@ -47,7 +47,8 @@
     const acts = C.confirm === it.id
       ? `<span role="alert">Delete ${esc(it.name)}?</span><button type="button" class="btn sm" data-w="cat-delete" data-id="${it.id}">Yes, delete</button><button type="button" class="btn ghost sm" data-w="cat-keep" data-id="${it.id}">Keep</button>`
       : C.hide && C.hide.id === it.id
-      ? `<span role="alert">${esc(it.name)} holds ${fmt(C.hide.cents)}. Return it to Unallocated and hide it?</span><button type="button" class="btn sm" data-w="cat-return" data-id="${it.id}">Return and hide</button><button type="button" class="btn ghost sm" data-w="cat-hidekeep" data-id="${it.id}">Cancel</button>`
+      ? `<span role="alert">${C.hide.cents === C.hide.available ? `${esc(it.name)} holds ${fmt(C.hide.cents)}. Return it to Unallocated and hide it?`
+          : `${esc(it.name)} holds ${fmt(C.hide.available)}, of which ${fmt(C.hide.cents)} can be returned without leaving a later month short. Return that and hide it?`}</span><button type="button" class="btn sm" data-w="cat-return" data-id="${it.id}">Return and hide</button><button type="button" class="btn ghost sm" data-w="cat-hidekeep" data-id="${it.id}">Cancel</button>`
       : `<button type="button" class="btn ghost sm" aria-label="Move ${esc(it.name)} up" data-w="cat-up" data-id="${it.id}" ${i === 0 ? 'disabled' : ''}>↑</button>
          <button type="button" class="btn ghost sm" aria-label="Move ${esc(it.name)} down" data-w="cat-down" data-id="${it.id}" ${i === list.length - 1 ? 'disabled' : ''}>↓</button>
          <button type="button" class="btn ghost sm" aria-label="Rename ${esc(it.name)}" data-w="rename" data-id="${it.id}">Rename</button>
@@ -228,7 +229,12 @@
         if (hid) { C.err = { at: id, text: hid.available > 0 ? `${hid.name}, a hidden line item of ${it.name}, still holds ${fmt(hid.available)}. Show it and return its money first.` : `${hid.name}, a hidden line item of ${it.name}, is overspent by ${fmt(-hid.available)}. Show it and cover it first.` }; return; }
         if (it.children && it.children.some(k => k.available)) { C.err = { at: id, text: `${it.name} has line items holding money. Hide each line item first.` }; return; }
         if (over) { C.err = { at: id, text: `${it.name} is overspent by ${fmt(-over.available)}. Cover it first.` }; return; }
-        if (it.available > 0) { C.hide = { id, cents: it.available }; return; }
+        if (it.available > 0) {
+          /* Only what no later month needs (the server's funding.returnableCents); it.returnable stands in for it here. */
+          const r = Math.max(0, Math.min(it.available, it.returnable ?? it.available));
+          if (!r) { C.err = { at: id, text: `${it.name} holds ${fmt(it.available)}, but a later month needs all of it, so none can be returned. It stays shown.` }; return; }
+          C.hide = { id, cents: r, available: it.available }; return;
+        }
       }
       if (what === 'cat-return') {
         const cents = C.hide.cents; C.hide = null;

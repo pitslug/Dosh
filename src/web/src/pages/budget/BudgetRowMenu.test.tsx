@@ -3,6 +3,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-li
 import { MemoryRouter } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import type { Api } from '../../api/api';
+import type { BudgetMonth } from '../../api/types';
 import { budgetViewKey } from '../../budgets/paths';
 
 // The budget page's row menu (owner, 2 December 2026; mockups/budget.html): the register's row menu in look and keys, on
@@ -194,7 +195,7 @@ describe('Hide on a category that holds money', () => {
     fireEvent.click(within(box).getByRole('button', { name: 'Return and hide' }), { detail: 1 });
     await waitFor(() => expect(update).toHaveBeenCalledWith('fuel', { isHidden: true }));
     expect(move).toHaveBeenCalledTimes(1);
-    expect(move).toHaveBeenCalledWith(thisMonth(), { fromCategoryId: 'fuel', toCategoryId: null, amountCents: holds }, 'month', 'now');
+    expect(move).toHaveBeenCalledWith(thisMonth(), { fromCategoryId: 'fuel', toCategoryId: null, amountCents: holds, expectReturnableCents: holds }, 'month', 'now');
     expect(move.mock.invocationCallOrder[0]).toBeLessThan(update.mock.invocationCallOrder[0] as number);
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
     // The safety net: Fuel's month is not zero (it was spent from), so it still shows, marked hidden.
@@ -309,6 +310,60 @@ describe('Hide on a category that holds money', () => {
     const list = within(box).getByRole('listbox');
     expect(within(list).queryByText('Household')).toBeNull();
     expect(within(list).getByText('Groceries')).toBeTruthy();
+  });
+
+  /**
+   * Reads Fuel's `returnableCents` as `cents` (the invented server keeps no later months, so it cannot make a later month
+   * need Fuel's money itself) and lets the move through without the expected figure, which the invented server would judge
+   * against its own. Returns the move spy.
+   */
+  function laterMonthNeeds(id: string, cents: number) {
+    const h = home();
+    const read = h.getBudget.bind(h), send = h.moveMoney.bind(h);
+    const patch = (m: BudgetMonth): BudgetMonth => ({ ...m, groups: m.groups.map((g) => ({ ...g, categories: g.categories.map((c) => (c.id === id && c.funding ? { ...c, funding: { ...c.funding, returnableCents: cents } } : c)) })) });
+    vi.spyOn(h, 'getBudget').mockImplementation(async (...args) => patch(await read(...args)));
+    return vi.spyOn(h, 'moveMoney').mockImplementation(async (month, body, ...rest) =>
+      patch(await send(month, { fromCategoryId: body.fromCategoryId, toCategoryId: body.toCategoryId, amountCents: body.amountCents }, ...rest)));
+  }
+
+  it('returns only what no later month needs: the question says how much and why, and the move sends that figure as expected', async () => {
+    const holds = await figure('fuel');
+    const move = laterMonthNeeds('fuel', 5000);
+    const update = vi.spyOn(home(), 'updateCategory');
+    open('list', thisMonth());
+    const box = await hide('Fuel');
+    expect(within(box).getByText(`Fuel holds ${formatMoney(holds)}, of which $50.00 can be returned without leaving a later month short. Return that and hide it?`)).toBeTruthy();
+    fireEvent.click(within(box).getByRole('button', { name: 'Return and hide' }), { detail: 1 });
+    await waitFor(() => expect(update).toHaveBeenCalledWith('fuel', { isHidden: true }));
+    expect(move).toHaveBeenCalledWith(thisMonth(), { fromCategoryId: 'fuel', toCategoryId: null, amountCents: 5000, expectReturnableCents: 5000 }, 'month', 'now');
+  });
+
+  it('when a later month needs all of it (the Fuel case), Hide explains and hides nothing', async () => {
+    const holds = await figure('fuel');
+    const move = laterMonthNeeds('fuel', 0);
+    const update = vi.spyOn(home(), 'updateCategory');
+    open('list', thisMonth());
+    const box = await hide('Fuel');
+    expect(within(box).getByText(`Fuel holds ${formatMoney(holds)}, but a later month needs all of it, so none can be returned. It stays shown.`)).toBeTruthy();
+    expect(within(box).queryByRole('button', { name: 'Return and hide' })).toBeNull();
+    fireEvent.click(within(box).getByRole('button', { name: 'Cancel' }));
+    expect(move).not.toHaveBeenCalled();
+    expect(update).not.toHaveBeenCalled();
+  });
+
+  it('a figure that changed since it was read is refused: nothing moved, nothing hidden, and the question shows the new figure', async () => {
+    const holds = await figure('fuel');
+    const update = vi.spyOn(home(), 'updateCategory');
+    open('list', thisMonth());
+    const box = await hide('Fuel');
+    // Elsewhere, more is allocated to Fuel after the page read it.
+    const allocated = must(findCategory((await home().getBudget(thisMonth(), 'month', 'now')).groups, 'fuel')).figures.allocatedCents;
+    await home().setAllocation(thisMonth(), 'fuel', allocated + 1000);
+    fireEvent.click(within(box).getByRole('button', { name: 'Return and hide' }), { detail: 1 });
+    expect((await within(box).findByRole('alert')).textContent).toBe('The money in Fuel has changed. Look again before returning it.');
+    expect(update).not.toHaveBeenCalled();
+    expect(await figure('fuel')).toBe(holds + 1000);
+    expect(await within(ask()).findByText(`Fuel holds ${formatMoney(holds + 1000)}. Return it to Unallocated and hide it?`)).toBeTruthy();
   });
 
   it('Undo and Redo wait while the question is open', async () => {

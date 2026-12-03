@@ -145,13 +145,14 @@ export function useBudgetRowMenu({ data, mayAllocate, mover, onSelect, onNeed, l
   }
 
   /**
-   * Return and hide: an ordinary move of exactly the server's Available from the category to Unallocated in the month on
-   * screen (one undo step), then the hide. Two requests: a refused move hides nothing (its words show in the box); if the
+   * Return and hide: an ordinary move of exactly the server's returnable figure (`funding.returnableCents`, what no later
+   * month needs) from the category to Unallocated in the month on screen (one undo step), then the hide. Two requests: a refused move hides nothing (its words show in the box); if the
    * move lands and the hide is then refused, the money stays returned (undo puts it back) and the refusal is shown.
    */
   async function returnAndHide(c: BudgetCategory, cents: number): Promise<string | null> {
     const budgetId = mover.target?.budgetId;
-    const refused = await mover.moveOnly({ id: c.id, name: c.name }, UNALLOCATED_SIDE, cents);
+    // The server checks the figure again in its transaction: changed since it was read, nothing moves (return_changed).
+    const refused = await mover.moveOnly({ id: c.id, name: c.name }, UNALLOCATED_SIDE, cents, cents);
     if (refused || !budgetId) return refused ?? 'Wait for the month to load, then try again.';
     setHiding(null);
     await setHidden(c, true, budgetId);

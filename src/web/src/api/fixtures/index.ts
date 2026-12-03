@@ -811,10 +811,17 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
      * The server also caps it so no later month with data becomes more underfunded (owner, 3 December 2026); the only later
      * months the invented server keeps are the buffer's, whose target reads no carry, so that cap never binds here.
      */
+    /**
+     * As the server's `returnableCents` (`BudgetComputation.Returnable`, SPEC 4.9): the lowest Available from the month
+     * through the last later month the invented server keeps, never below zero. Spare starts from the same figure.
+     */
+    const returnableOf = (l: SeedLeaf, month: string): number => {
+      const later = buffers.has(l.id) ? [...laterBufferAlloc.keys()].filter((m) => m > month) : [];
+      return Math.max(0, Math.min(availableIn(l, month), ...later.map((m) => availableIn(l, m))));
+    };
     const spareOf = (l: SeedLeaf, month: string): number => {
       if (!shown(l.id) || l.kind !== 'normal') return 0;
-      const later = buffers.has(l.id) ? [...laterBufferAlloc.keys()].filter((m) => m > month) : [];
-      const forward = Math.max(0, Math.min(availableIn(l, month), ...later.map((m) => availableIn(l, m))));
+      const forward = returnableOf(l, month);
       const isBuffer = bufferInEffect() === l.id;
       if (!isBuffer && !needOf(l)) return forward;
       const target = isBuffer ? bufferFor(month, l.id) : targetOf(l);
@@ -958,9 +965,9 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
     // Invented history: last month a little under this month's need, averages either side of it.
     const fundingOf = (m: Figures, l: SeedLeaf, month: string): Funding => {
       const periodAddCents = periodAdd(l, month, 'month', 'needed'), planAddCents = periodAdd(l, month, 'month', 'plan');
-      return { ...monthFunding(m), periodAddCents, periodParts: partsOf(month, periodAddCents), planAddCents, planParts: partsOf(month, planAddCents), spareCents: spareOf(l, month), planFundCents: planFundOf(l) };
+      return { ...monthFunding(m), periodAddCents, periodParts: partsOf(month, periodAddCents), planAddCents, planParts: partsOf(month, planAddCents), spareCents: spareOf(l, month), planFundCents: planFundOf(l), returnableCents: returnableOf(l, month) };
     };
-    const monthFunding = (m: Figures): Omit<Funding, 'periodAddCents' | 'periodParts' | 'planAddCents' | 'planParts' | 'spareCents' | 'planFundCents'> => ({
+    const monthFunding = (m: Figures): Omit<Funding, 'periodAddCents' | 'periodParts' | 'planAddCents' | 'planParts' | 'spareCents' | 'planFundCents' | 'returnableCents'> => ({
       toNeededCents: m.allocatedCents + m.underfundedCents,
       overfundedCents: m.monthNeededCents > 0 ? Math.max(0, m.allocatedCents - m.monthNeededCents) : 0,
       lastMonthAllocatedCents: m.monthNeededCents, lastMonthSpentCents: Math.max(0, -m.activityCents),
@@ -2175,6 +2182,7 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
         if (amount > MAX_CENTS) throw new ApiError(400, BEYOND_LARGEST);
         if (body.fromCategoryId === null && body.toCategoryId === null) throw new ApiError(400, 'Choose a category to move money from or to.');
         if (body.fromCategoryId === body.toCategoryId) throw new ApiError(400, 'Money cannot be moved from a category to itself.');
+        if (body.expectReturnableCents !== undefined && body.fromCategoryId === null) throw new ApiError(400, 'expectReturnableCents needs a category to return money from.');
         const sides = [[body.fromCategoryId, -amount], [body.toCategoryId, amount]] as const;
         const leaves = sides.flatMap(([id, change]) => {
           if (id === null) return [];
@@ -2183,6 +2191,11 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
           const found = findCat(id);
           throw found ? new ApiError(409, `${found.c.name} holds line items. Allocate to its line items instead.`) : new ApiError(404, `There is no category with id ${id}.`);
         });
+        // Return and hide (SPEC 4.9): the returnable figure the client read must still be the server's.
+        const source = body.fromCategoryId === null ? undefined : leafById(body.fromCategoryId);
+        if (body.expectReturnableCents !== undefined && source && returnableOf(source, month) !== body.expectReturnableCents) {
+          throw new ApiError(409, `The money in ${source.name} has changed. Look again before returning it.`, null, 'return_changed');
+        }
         let undoStepId: string | null = null;
         // The invented server keeps one month of allocations, as for a typed allocation.
         if (month === FIXTURE_MONTH) {

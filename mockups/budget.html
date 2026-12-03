@@ -546,7 +546,12 @@ function hideAskOf(it) {
     const held = it.children.filter(k => k.available), hid = held.find(k => k.hidden);
     return hid ? { kind: 'hiddenItem', item: hid, cents: hid.available } : held.length ? { kind: 'items' } : { kind: 'now' };
   }
-  return it.available > 0 ? { kind: 'return', cents: it.available } : it.available < 0 ? { kind: 'over', cents: -it.available } : { kind: 'now' };
+  if (it.available < 0) return { kind: 'over', cents: -it.available };
+  if (!it.available) return { kind: 'now' };
+  /* Only what no later month needs may be returned (the server's funding.returnableCents; owner, 3 December 2026). The
+     mock-up keeps no later months: it.returnable, when set, stands in for one that needs some (flag ?hide=part, ?hide=needed). */
+  const r = Math.max(0, Math.min(it.available, it.returnable ?? it.available));
+  return r > 0 ? { kind: 'return', cents: r, available: it.available } : { kind: 'needed', available: it.available };
 }
 function hideNow(it) {
   /* The server's answer: a payment category is hidden only by closing its account. */
@@ -558,7 +563,9 @@ function hideNow(it) {
 function hideBox() {
   const h = state.hide; if (!h) return '';
   const it = find(h.id);
-  const q = h.kind === 'return' ? `${esc(it.name)} holds ${fmt(h.cents)}. Return it to Unallocated and hide it?`
+  const q = h.kind === 'return' ? (h.cents === h.available ? `${esc(it.name)} holds ${fmt(h.cents)}. Return it to Unallocated and hide it?`
+      : `${esc(it.name)} holds ${fmt(h.available)}, of which ${fmt(h.cents)} can be returned without leaving a later month short. Return that and hide it?`)
+    : h.kind === 'needed' ? `${esc(it.name)} holds ${fmt(h.available)}, but a later month needs all of it, so none can be returned. It stays shown.`
     : h.kind === 'over' ? `${esc(it.name)} is overspent by ${fmt(h.cents)}. Cover it first.`
     : h.kind === 'hiddenItem' ? (h.cents > 0 ? `${esc(h.item.name)}, a hidden line item of ${esc(it.name)}, still holds ${fmt(h.cents)}. Show it and return its money first.`
       : `${esc(h.item.name)}, a hidden line item of ${esc(it.name)}, is overspent by ${fmt(-h.cents)}. Show it and cover it first.`)
@@ -773,6 +780,7 @@ render();
   if (q.get('menu') === 'row') openRmenuByKey('groceries');
   if (q.get('hide') === 'money') { state.hide = { id: 'groceries', ...hideAskOf(find('groceries')) }; render(); }
   else if (q.get('hide') === 'over') { state.hide = { id: 'eating', ...hideAskOf(find('eating')) }; render(); }
+  else if (q.get('hide') === 'part' || q.get('hide') === 'needed') { find('fuel').returnable = q.get('hide') === 'part' ? 5000 : 0; state.hide = { id: 'fuel', ...hideAskOf(find('fuel')) }; render(); }
 }
 </script>
 </body>

@@ -583,6 +583,8 @@ export interface Funding {
    * fortnightly need the Plan rounded up to the cent, otherwise the Plan; 0 with no need. The Plan column keeps `planCents`.
    */
   planFundCents: Cents;
+  /** What Return and hide may move to Unallocated without leaving a later month short (SPEC 4.9): the lowest Available from the month on, never below zero. */
+  returnableCents: Cents;
 }
 
 /** What funding a period adds to one month. */
@@ -701,7 +703,11 @@ export interface MoveLine {
 export interface CategoryMoves { month: IsoMonth; categoryId: Id; allocatedCents: Cents; lines: MoveLine[] }
 
 /** POST /budget/{month}/moves (SPEC 4.6): a null side is Unallocated. */
-export interface MoveRequest { fromCategoryId: Id | null; toCategoryId: Id | null; amountCents: Cents }
+/**
+ * A move (SPEC 4.6). `expectReturnableCents`, sent by Return and hide only: the source's `funding.returnableCents` as read;
+ * the server refuses 409 `return_changed` when its figure for the month is no longer that.
+ */
+export interface MoveRequest { fromCategoryId: Id | null; toCategoryId: Id | null; amountCents: Cents; expectReturnableCents?: Cents }
 
 export interface FundUnderfundedResult {
   /** Null when nothing was allocated (SPEC 4.14). */

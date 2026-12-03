@@ -39,14 +39,21 @@ export function visibleGroups(groups: BudgetGroup[]): BudgetGroup[] {
 
 /**
  * What Hide does first with a category (owner, 3 December 2026), judged from the server's figures for the month on screen:
- * `now`, hide at once (Available zero); `return`, ask to return `cents` (its Available) to Unallocated and then hide it;
+ * `now`, hide at once (Available zero); `return`, ask to return `cents` (the server's `funding.returnableCents`: what no
+ * later month needs, which may be less than Available) to Unallocated and then hide it; `needed`, it holds money a later
+ * month needs, so nothing can be returned and it is not hidden;
  * `overspent`, say to cover `cents` first; `items`, a category holding line items while any of them holds money or is
  * overspent (each is hidden, and asked about, on its own; their sum is not judged, since money in one does not cover
  * another). A payment category and the monthly buffer (`isBuffer`, flagged whether or not in effect) go straight to the
  * server, which refuses or allows their hide by its own rules (SPEC 4.8, 4.9); asking first would move their money for a
  * hide that may then be refused. This is a question before sending, never a refusal of a rule the server holds.
  */
-export type HideAsk = { kind: 'now' } | { kind: 'return'; cents: Cents } | { kind: 'overspent'; cents: Cents } | { kind: 'items' }
+export type HideAsk = { kind: 'now' }
+  /** Return `cents` (the server's `returnableCents`, at most `availableCents`) to Unallocated, then hide. */
+  | { kind: 'return'; cents: Cents; availableCents: Cents }
+  /** It holds money, but a later month needs all of it: nothing can be returned, so it is not hidden. */
+  | { kind: 'needed'; availableCents: Cents }
+  | { kind: 'overspent'; cents: Cents } | { kind: 'items' }
   /** A line item already hidden still holds money (`cents` above zero) or is overspent (below): it is named, since asking to hide it means nothing. */
   | { kind: 'hiddenItem'; name: string; cents: Cents };
 export function hideAsk(c: BudgetCategory, isBuffer: boolean): HideAsk {
@@ -58,7 +65,12 @@ export function hideAsk(c: BudgetCategory, isBuffer: boolean): HideAsk {
     return held.length ? { kind: 'items' } : { kind: 'now' };
   }
   const a = c.figures.availableCents;
-  return a > 0 ? { kind: 'return', cents: a } : a < 0 ? { kind: 'overspent', cents: -a } : { kind: 'now' };
+  if (a < 0) return { kind: 'overspent', cents: -a };
+  if (a === 0) return { kind: 'now' };
+  // Only what no later month needs may be returned (the server's figure, never the month's Available alone), so
+  // returning it never leaves a later month short and then hides that.
+  const returnable = Math.min(a, Math.max(0, c.funding?.returnableCents ?? 0));
+  return returnable > 0 ? { kind: 'return', cents: returnable, availableCents: a } : { kind: 'needed', availableCents: a };
 }
 
 /** Whether a category is hidden, by itself or through the category holding it. */
@@ -74,7 +86,9 @@ export function isHiddenIn(groups: BudgetGroup[], id: string): boolean {
 /** The words of Hide's question or answer for a category, by what `hideAsk` found. */
 export function hideWords(name: string, ask: Exclude<HideAsk, { kind: 'now' }>): string {
   switch (ask.kind) {
-    case 'return': return HIDE_TEXT.holds(name, formatMoney(ask.cents));
+    case 'return': return ask.cents === ask.availableCents ? HIDE_TEXT.holds(name, formatMoney(ask.cents))
+      : HIDE_TEXT.holdsPart(name, formatMoney(ask.availableCents), formatMoney(ask.cents));
+    case 'needed': return HIDE_TEXT.needed(name, formatMoney(ask.availableCents));
     case 'overspent': return HIDE_TEXT.overspent(name, formatMoney(ask.cents));
     case 'items': return HIDE_TEXT.items(name);
     case 'hiddenItem': return HIDE_TEXT.hiddenItem(ask.name, name, formatMoney(Math.abs(ask.cents)), ask.cents > 0);

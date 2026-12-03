@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
 import { api, ApiError, errorText } from '../api';
 import type { Category, CategoryGroup, CategoryItem, IsoMonth } from '../api/types';
-import { findCategory, hideAsk, hideWords } from '../budget/logic';
+import { findCategory, hideAsk, hideWords, type HideAsk } from '../budget/logic';
 import { reorderChanges } from '../budget/reorder';
 import { today } from '../clock';
 import { monthName, toIsoMonth } from '../dates';
@@ -71,7 +71,7 @@ export function CategoriesWindow({ budgetId, at }: { budgetId: string; at: strin
   askRef.current = ask;
   const askSending = useRef(false);
   // Hide's question in a row: the category, the Available asked about and the month it was read for (this month).
-  const [hiding, setHidingState] = useState<{ id: string; cents: number; month: IsoMonth } | null>(null);
+  const [hiding, setHidingState] = useState<{ id: string; ask: Extract<HideAsk, { kind: 'return' }>; month: IsoMonth } | null>(null);
   const hidingRef = useRef<typeof hiding>(null);
   const setHiding = (h: typeof hiding) => { hidingRef.current = h; setHidingState(h); };
   const hideSending = useRef(new Set<string>());
@@ -328,7 +328,7 @@ export function CategoriesWindow({ budgetId, at }: { budgetId: string; at: strin
     const ask = c ? hideAsk(c, read.buffer?.categoryId === c.id) : { kind: 'now' as const };
     if (ask.kind === 'now') { await run(() => b.updateCategory(item.id, { isHidden: true }), `${item.name} hidden`, item.id); return; }
     if (ask.kind !== 'return') { setErr({ at: item.id, text: hideWords(item.name, ask) }); return; }
-    setHiding({ id: item.id, cents: ask.cents, month: read.month });
+    setHiding({ id: item.id, ask, month: read.month });
     focusLater(sel('cat-return', item.id));
   }
   /**
@@ -345,7 +345,7 @@ export function CategoriesWindow({ budgetId, at }: { budgetId: string; at: strin
     if (e.key === 'Escape') { e.preventDefault(); if (hidingRef.current) closeHide(hidingRef.current.id); } else if (e.key === 'Enter' && e.repeat) e.preventDefault();
   }
   /**
-   * Return and hide: an ordinary move of exactly the Available asked about from the category to Unallocated in that month
+   * Return and hide: an ordinary move of exactly the returnable figure asked about (what no later month needs) from the category to Unallocated in that month
    * (`POST /budget/{month}/moves`, one undo step on the budget page's history), then the hide (never an undo step). Two
    * requests: a refused move hides nothing and its words show under the row; if the move lands and the hide is then
    * refused, the money stays returned and the hide's refusal shows under the row.
@@ -355,14 +355,18 @@ export function CategoriesWindow({ budgetId, at }: { budgetId: string; at: strin
     // One send per row: a second press on this row's question sends nothing; another row's question is its own.
     if (!h || h.id !== item.id || hideSending.current.has(item.id)) return;
     hideSending.current.add(item.id);
-    const money = formatMoney(h.cents);
+    const cents = h.ask.cents;
+    const money = formatMoney(cents);
     try {
       await history.track(budgetUndoPage(budgetId),
-        () => b.moveMoney(h.month, { fromCategoryId: item.id, toCategoryId: null, amountCents: h.cents }, 'month', 'now'),
+        // The server checks the returnable figure again in its transaction (return_changed when it moved meanwhile).
+        () => b.moveMoney(h.month, { fromCategoryId: item.id, toCategoryId: null, amountCents: cents, expectReturnableCents: cents }, 'month', 'now'),
         (answer) => ({ id: answer.undoStepId, label: UNDO_TEXT.moved(money, item.name, L.unallocated, monthName(h.month)) }));
     } catch (e) {
       hideSending.current.delete(item.id);
       closeHide(item.id);
+      // The figure changed since it was read: read this month again and ask again, with the server's words under the row.
+      if (e instanceof ApiError && e.code === HIDE_TEXT.changedCode) await startHide(item);
       setErr({ at: item.id, text: errorText(e) });
       await invalidate(budgetId);
       return;
@@ -401,7 +405,7 @@ export function CategoriesWindow({ budgetId, at }: { budgetId: string; at: strin
         <span className="acts" onKeyDown={hiding?.id === item.id ? hideKeys : undefined}>
           {hiding?.id === item.id ? (
             <>
-              <span role="alert">{HIDE_TEXT.holds(item.name, formatMoney(hiding.cents))}</span>
+              <span role="alert">{hideWords(item.name, hiding.ask)}</span>
               <button type="button" className="btn sm" data-w="cat-return" data-id={item.id}
                 onClick={(e) => { if (e.detail > 1) return; void returnAndHide(item); }}>{HIDE_TEXT.go}</button>
               <button type="button" className="btn ghost sm" onClick={() => closeHide(item.id)}>Cancel</button>

@@ -3,6 +3,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import { MemoryRouter } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import type { Api } from '../api/api';
+import type { BudgetMonth } from '../api/types';
 
 // The Categories window (owner, 2 December 2026; mockups/assets/windows.js): what was the Categories section of Budget
 // settings, as a window over the page, saving every change as it is made, with Move to on every category and line item.
@@ -717,10 +718,60 @@ describe('Hide in the window', () => {
     fireEvent.click(go, { detail: 1 });
     await waitFor(() => expect(update).toHaveBeenCalledWith('fuel', { isHidden: true }));
     expect(move).toHaveBeenCalledTimes(1);
-    expect(move).toHaveBeenCalledWith(thisMonth(), { fromCategoryId: 'fuel', toCategoryId: null, amountCents: holds }, 'month', 'now');
+    expect(move).toHaveBeenCalledWith(thisMonth(), { fromCategoryId: 'fuel', toCategoryId: null, amountCents: holds, expectReturnableCents: holds }, 'month', 'now');
     const show = await win().findByRole('button', { name: 'Show Fuel' });
     await waitFor(() => expect(document.activeElement).toBe(show));
     expect(await available('fuel')).toBe(0);
+  });
+
+  /** As on the budget page's tests: Fuel's `returnableCents` read as `cents`, the move let through without the check. */
+  function laterMonthNeeds(id: string, cents: number) {
+    const h = home();
+    const read = h.getBudget.bind(h), send = h.moveMoney.bind(h);
+    const patch = (m: BudgetMonth): BudgetMonth => ({ ...m, groups: m.groups.map((g) => ({ ...g, categories: g.categories.map((c) => (c.id === id && c.funding ? { ...c, funding: { ...c.funding, returnableCents: cents } } : c)) })) });
+    vi.spyOn(h, 'getBudget').mockImplementation(async (...args) => patch(await read(...args)));
+    return vi.spyOn(h, 'moveMoney').mockImplementation(async (month, body, ...rest) =>
+      patch(await send(month, { fromCategoryId: body.fromCategoryId, toCategoryId: body.toCategoryId, amountCents: body.amountCents }, ...rest)));
+  }
+
+  it('returns only what no later month needs, saying how much and why', async () => {
+    const holds = await available('fuel');
+    const move = laterMonthNeeds('fuel', 5000);
+    const update = vi.spyOn(home(), 'updateCategory');
+    await categories();
+    fireEvent.click(win().getByRole('button', { name: 'Hide Fuel' }));
+    expect((await row('Fuel').findByRole('alert')).textContent)
+      .toBe(`Fuel holds ${formatMoney(holds)}, of which $50.00 can be returned without leaving a later month short. Return that and hide it?`);
+    fireEvent.click(row('Fuel').getByRole('button', { name: 'Return and hide' }), { detail: 1 });
+    await waitFor(() => expect(update).toHaveBeenCalledWith('fuel', { isHidden: true }));
+    expect(move).toHaveBeenCalledWith(thisMonth(), { fromCategoryId: 'fuel', toCategoryId: null, amountCents: 5000, expectReturnableCents: 5000 }, 'month', 'now');
+  });
+
+  it('when a later month needs all of it (the Fuel case), says so under the row and hides nothing', async () => {
+    const holds = await available('fuel');
+    const move = laterMonthNeeds('fuel', 0);
+    const update = vi.spyOn(home(), 'updateCategory');
+    await categories();
+    fireEvent.click(win().getByRole('button', { name: 'Hide Fuel' }));
+    expect((await row('Fuel').findByRole('alert')).textContent).toBe(`Fuel holds ${formatMoney(holds)}, but a later month needs all of it, so none can be returned. It stays shown.`);
+    expect(row('Fuel').queryByRole('button', { name: 'Return and hide' })).toBeNull();
+    expect(move).not.toHaveBeenCalled();
+    expect(update).not.toHaveBeenCalled();
+  });
+
+  it('a figure that changed since it was read is refused: nothing moved or hidden, the window reads again and asks with the new figure', async () => {
+    const holds = await available('fuel');
+    const update = vi.spyOn(home(), 'updateCategory');
+    await categories();
+    fireEvent.click(win().getByRole('button', { name: 'Hide Fuel' }));
+    const go = await row('Fuel').findByRole('button', { name: 'Return and hide' });
+    const allocated = must(findCategory((await home().getBudget(thisMonth(), 'month', 'now')).groups, 'fuel')).figures.allocatedCents;
+    await home().setAllocation(thisMonth(), 'fuel', allocated + 1000);
+    fireEvent.click(go, { detail: 1 });
+    await waitFor(() => expect(row('Fuel').getByText('The money in Fuel has changed. Look again before returning it.')).toBeTruthy());
+    expect(await row('Fuel').findByText(`Fuel holds ${formatMoney(holds + 1000)}. Return it to Unallocated and hide it?`)).toBeTruthy();
+    expect(update).not.toHaveBeenCalled();
+    expect(await available('fuel')).toBe(holds + 1000);
   });
 
   it('Cancel and Escape put the row back with the focus on Hide; Escape does not close the window', async () => {

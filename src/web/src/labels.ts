@@ -240,6 +240,11 @@ export const MOVES_TEXT = {
 export const HIDE_TEXT = {
   title: (name: string) => `Hide ${name}`,
   holds: (name: string, amount: string) => `${name} holds ${amount}. Return it to Unallocated and hide it?`,
+  holdsPart: (name: string, amount: string, returnable: string) =>
+    `${name} holds ${amount}, of which ${returnable} can be returned without leaving a later month short. Return that and hide it?`,
+  needed: (name: string, amount: string) => `${name} holds ${amount}, but a later month needs all of it, so none can be returned. It stays shown.`,
+  /** The server's refusal code when the returnable figure changed since it was read (SPEC 4.6). */
+  changedCode: 'return_changed',
   overspent: (name: string, amount: string) => `${name} is overspent by ${amount}. Cover it first.`,
   items: (name: string) => `${name} has line items holding money. Hide each line item first.`,
   /** A line item already hidden still holds money (`holds`) or is overspent: show it and deal with its money first. */

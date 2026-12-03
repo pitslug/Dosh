@@ -232,7 +232,9 @@ public static class BudgetMonthShaper
             // What fund underfunded may take from it for others (SPEC 2.2, "Spare").
             c.Spare(id).Cents,
             // The month figure Fund to Plan funds to, which the Plan box shows (owner, 3 December 2026).
-            c.Needs.GetValueOrDefault(id) is { } need ? PeriodFunding.PlanMonthForFunding(need).Cents : 0);
+            c.Needs.GetValueOrDefault(id) is { } need ? PeriodFunding.PlanMonthForFunding(need).Cents : 0,
+            // What Return and hide may move to Unallocated without leaving a later month short (SPEC 4.9).
+            c.Returnable(id).Cents);
     }
 
     private static (NeedView? Need, BillView? Bill) NeedDetails(BudgetComputation c, Guid categoryId)
