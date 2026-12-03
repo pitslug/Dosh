@@ -200,7 +200,7 @@ function fundChoices(it) {
   const shortfall = Math.max(short, Math.max(0, -it.available));
   return { short, shortfall,
     earlier: [['Allocated last month', last, last], ['Spent last month', spent, spent], ['Average allocated', Math.round(last * 0.97), Math.round(last * 0.97)], ['Average spent', Math.round(spent * 0.96), Math.round(spent * 0.96)]],
-    back: [['Trim back to Needed', over, it.allocated - over], ['Take back what is left', left, it.allocated - left], ["Clear this month's allocation", it.allocated, 0]] };
+    back: [["Trim back to this month's Needed", over, it.allocated - over], ['Take back what is left', left, it.allocated - left], ["Clear this month's allocation", it.allocated, 0]] };
 }
 function fundBox(it) {
   if (!canAlloc(it)) return '';

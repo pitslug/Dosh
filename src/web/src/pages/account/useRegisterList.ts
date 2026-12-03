@@ -125,10 +125,11 @@ export function useRegisterList<T extends TransactionBase>({ rows, inert = false
     if (!open.length) return actions.toast('Reconciled. Unlock it first to delete it.');
     setDeleting({ list: open, skipped: list.length - open.length });
   }
-  // When the Delete bar closes, the focus goes back to the current row (its Edit control), where the register's keys act.
+  // When the Delete bar closes, the focus goes back to the current row's tick box, where Space ticks the row (as it does
+  // anywhere in the list) and the register's keys act; never its keyboard-only Edit control, where Space would open it.
   const [backToRow, setBackToRow] = useState(0);
   useEffect(() => {
-    if (backToRow) scrollRef.current?.querySelector<HTMLElement>('tr.cur .rowedit')?.focus();
+    if (backToRow) scrollRef.current?.querySelector<HTMLElement>('tr.cur input[type=checkbox]')?.focus();
   }, [backToRow, scrollRef]);
   function keepDelete() {
     setDeleting(null);
@@ -249,7 +250,8 @@ export function useRegisterList<T extends TransactionBase>({ rows, inert = false
   // Undo and redo (SPEC 4.14). After one, the first of its rows on screen becomes the current row once the list has been
   // read again; the selection clears. Focus is left where it was.
   const [currentAfterUndo, setCurrentAfterUndo] = useState<string[] | null>(null);
-  const undo = useUndoControls(undoPage, adding || editing !== null ? UNDO_TEXT.rowOpen : null, (r) => {
+  // While Delete or the page asks in the bar above the list, undo and redo wait (buttons and keys) for the answer.
+  const undo = useUndoControls(undoPage, adding || editing !== null ? UNDO_TEXT.rowOpen : deleting || asking ? UNDO_TEXT.answerFirst : null, (r) => {
     setPicked(new Set());
     onUndone?.();
     setCurrentAfterUndo(r.transactionIds);
@@ -266,6 +268,8 @@ export function useRegisterList<T extends TransactionBase>({ rows, inert = false
   const latest = useRef({ order, cur, byId, pick, edit, targetsFor, askDelete, keepDelete, confirmDelete, toggleRows, duplicate, openMenu, menu, deleting, asking, adding, editing, pageKey, onEscape });
   latest.current = { order, cur, byId, pick, edit, targetsFor, askDelete, keepDelete, confirmDelete, toggleRows, duplicate, openMenu, menu, deleting, asking, adding, editing, pageKey, onEscape };
   useEffect(() => {
+    const isRowTick = (el: EventTarget | null) =>
+      el instanceof HTMLInputElement && el.type === 'checkbox' && !!el.closest('tbody') && !!scrollRef.current?.contains(el);
     function onKey(e: KeyboardEvent) {
       const s = latest.current;
       // The row menu has its own keys.
@@ -285,13 +289,17 @@ export function useRegisterList<T extends TransactionBase>({ rows, inert = false
         else if (e.key === 'Enter' && !(e.target instanceof HTMLButtonElement) && !e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey) { e.preventDefault(); void s.confirmDelete(); }
         return;
       }
+      // A row's tick box is not a box typed in: the register's keys act from it (the focus goes there after Delete asks),
+      // except Space, which the browser turns into a click on it that ticks the row.
+      const tick = isRowTick(e.target);
       if (e.key === 'Escape') {
         if (e.defaultPrevented) return;
-        if (isTyping(e.target) && e.target !== searchRef.current) return;
+        if (isTyping(e.target) && !tick && e.target !== searchRef.current) return;
         setAdding(false); setEditing(null); setUnlocking(null); s.onEscape?.(); setPicked(new Set());
         return;
       }
-      if (isTyping(e.target) || document.querySelector('.veil')) return;
+      if ((isTyping(e.target) && !tick) || document.querySelector('.veil')) return;
+      if (tick && e.key === ' ') return;
       if (e.target instanceof HTMLButtonElement && (e.key === 'Enter' || e.key === ' ')) return;
       // The Menu key or Shift+F10 opens the row menu on the current row, under its date.
       if ((e.key === 'ContextMenu' || (e.key === 'F10' && e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey)) && !s.adding && !s.editing && !s.deleting) {

@@ -163,6 +163,10 @@ describe('fundingChoices', () => {
     const { takeBack } = fundingChoices(cat('g', { need, funding: { ...funding, overfundedCents: 15000 }, figures: fig({ allocatedCents: 55000, availableCents: 20000 }) }));
     expect(takeBack.map((o) => [o.key, o.showCents, o.setTo, o.enabled])).toEqual([['trim', 15000, 40000, true], ['left', 20000, 35000, true], ['clear', 55000, 0, true]]);
   });
+  it('names the month in Trim, since the panel beside it also shows a Plan figure and the trim is to the month\'s Needed', () => {
+    const { takeBack } = fundingChoices(cat('g', { need, funding: { ...funding, overfundedCents: 15000 }, figures: fig({ allocatedCents: 55000, availableCents: 20000 }) }));
+    expect(takeBack.find((o) => o.key === 'trim')?.label).toBe("Trim back to this month's Needed");
+  });
   it('funds the shortfall by what it adds, sending the figure the server gave', () => {
     // Need 200.00, allocated 100.00, spent 250.00: the server says 250.00, which adds 150.00.
     const { shortfall } = fundingChoices(cat('g', { need, funding: { ...funding, toCoverShortfallCents: 25000 }, figures: fig({ allocatedCents: 10000, availableCents: -15000 }) }));

@@ -154,7 +154,7 @@ button.pill:hover { box-shadow: inset 0 0 0 1px currentColor; }
 .move-list li[role="option"] { cursor: pointer; }
 .move-list li[role="option"]:hover { background: var(--paper); }
 .move-list li[aria-selected="true"] { background: var(--mode-bg); box-shadow: inset 3px 0 0 var(--mode); }
-.move-list li[role="option"] span:last-child { font-weight: 600; }
+.move-list li[role="option"] span:last-child:not(:first-child) { font-weight: 600; }
 .move-list .mhead { color: var(--muted); font: 700 12.5px var(--display); padding-top: 8px; }
 .move-list .mhead.parent { padding-left: 16px; font: 600 12.5px var(--body); }
 .move-list .item { padding-left: 26px; }
@@ -162,7 +162,7 @@ button.pill:hover { box-shadow: inset 0 0 0 1px currentColor; }
 .move-box .btnrow { margin-top: 12px; }
 /* The Fund box (owner, 3 December 2026): the move box's frame, with a short list of where the money comes from. */
 .fund-box .move-list { margin-top: 10px; max-height: min(60vh, 360px); }
-.fund-box .move-list li[role="option"] span:last-child { font-weight: 500; }
+.fund-box .move-list li[role="option"] { font-weight: 500; }
 .ask { padding: 20px; }
 .ask h2 { font-size: 26px; letter-spacing: -0.02em; margin-bottom: 4px; }
 .ask h2 b { color: var(--now); }
@@ -215,7 +215,7 @@ body.plan .runway tr.payrow td { background: var(--plan-bg); color: var(--plan);
 .reg tr.split td { font-size: 12.5px; }
 .reg td, .reg th { padding: 6px 10px; }
 .reg th { font-size: 12.5px; }
-.reg td:nth-child(2) { white-space: nowrap; }
+.reg tr:not(.unlock) td:nth-child(2) { white-space: nowrap; }
 .shell.top { padding-top: 16px; }
 .acct-head { display: grid; gap: 12px; }
 .titlerow { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; }
@@ -294,7 +294,7 @@ body.plan .runway tr.payrow td { background: var(--plan-bg); color: var(--plan);
 .reg tr.editing .acts { display: flex; gap: 6px; justify-content: flex-end; }
 .reg tr.editing .btn { padding: 2px 10px; font-size: 13px; line-height: 20px; }
 .reg tr.editing.problem td { padding: 2px 10px 6px; white-space: normal; }
-@media (min-width: 761px) { .reg tbody tr.editing:not(.split):not(.problem) { height: 33px; } }
+@media (min-width: 761px) { .reg tbody tr.editing:not(.problem) { height: 33px; } }
 .st { display: inline-flex; align-items: center; justify-content: center; vertical-align: middle; width: 18px; height: 18px; line-height: 1; text-align: center; border-radius: 50%; border: 1.5px solid #b9c5c2; font-size: 10px; font-weight: 700; color: transparent; background: none; padding: 0; }
 .st.c { border-color: var(--ok); color: var(--ok); } .st.r { border: 1.5px solid var(--ok); color: var(--ok); line-height: 13px; }
 .reg .st svg { width: 12px; height: 12px; }

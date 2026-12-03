@@ -302,7 +302,8 @@ describe('the edit row', () => {
       '.reg input[type=text] { width: 100%; height: 26px; padding: 0 5px; border: 1px solid var(--line); border-radius: 4px; background: #fff; }',
       '.reg tr.editing input[type=text]:focus, .reg tr.editing input[type=text]:focus-visible { outline: none; }',
       '.reg tr.editing input.ring:focus { border-color: var(--now); }',
-      '@media (min-width: 761px) { .reg tbody tr.editing:not(.split):not(.problem) { height: 33px; } }',
+      // A split's lines included: every edit row but the refusal line beneath is 33 px.
+      '@media (min-width: 761px) { .reg tbody tr.editing:not(.problem) { height: 33px; } }',
     ]) expect(client).toContain(line);
     expect(app).not.toMatch(/\.reg tr\.editing input[^{]*\{[^}]*border: 1px solid var\(--now\)/);
     expect(app).not.toMatch(/\.reg tr\.editing td \{[^}]*vertical-align: top/);

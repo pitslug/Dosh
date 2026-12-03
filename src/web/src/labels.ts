@@ -122,6 +122,7 @@ export const UNDO_TEXT = {
   redo: 'Redo',
   nothingTo: (direction: 'undo' | 'redo') => `Nothing to ${direction}`,
   rowOpen: 'Save or cancel the row first',
+  answerFirst: 'Answer the question above the list first',
   amountOpen: 'Finish the amount first',
   done: (direction: 'undo' | 'redo', label: string) => `${direction === 'undo' ? 'Undone' : 'Redone'}: ${label}`,
   keyLegend: 'undo',

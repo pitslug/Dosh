@@ -247,6 +247,25 @@ describe('one name, one category (the server’s rule, shown in its words)', () 
     expect(row('Hobbies').queryByRole('alert')).toBeNull();
   });
 
+  it('a refused rename is not sent again when its box is left still holding it, but an edited one is', async () => {
+    const update = vi.spyOn(trial(), 'updateCategory');
+    await categories(FIXTURE_SECOND_BUDGET_ID, 'Day to day');
+    const box = renameTo('Hobbies', 'food and drink');
+    await row('Hobbies').findByRole('alert');
+    expect(update).toHaveBeenCalledTimes(1);
+    // The refusal's refresh lands first: a box left while its own save is still being answered sends nothing anyway.
+    await act(async () => { await new Promise((r) => setTimeout(r, 50)); });
+    fireEvent.blur(box);
+    expect(update).toHaveBeenCalledTimes(1);
+    expect(row('Hobbies').getByRole('alert').textContent).toBe('There is already a category called Food and drink (in Day to day). Names are used once.');
+    expect(win().getByLabelText('New name for Hobbies')).toBe(box);
+    fireEvent.change(box, { target: { value: 'Crafts' } });
+    fireEvent.blur(box);
+    expect(await win().findByText('Crafts')).toBeTruthy();
+    expect(update).toHaveBeenCalledTimes(2);
+    expect(update).toHaveBeenLastCalledWith('tr-hobbies', { name: 'Crafts' });
+  });
+
   it('a new category with a used name is refused under its add box, naming a line item’s place as Group: Category', async () => {
     await categories();
     const box = group('Later').getByLabelText('New category in Later');

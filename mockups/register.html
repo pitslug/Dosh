@@ -407,7 +407,7 @@ function selBar() {
 const caps = (...keys) => keys.map(c => `<kbd>${c}</kbd>`).join('');
 const TIPS_REGISTER = [[caps('&uarr;', '&darr;'), 'move'], [caps('Space'), 'select'], [caps('E'), 'edit'], [caps('N'), 'new'], [caps('A'), 'approve'], [caps('C'), 'clear'],
   [caps('D'), 'duplicate'], [caps('Del'), 'delete'], [caps('R'), 'reconcile'], [caps('Ctrl', 'Z'), 'undo'], [caps('/'), 'search'], ['Right-click', 'menu']];
-const TIPS_EDITING = [[caps('Enter') + ' ' + caps('Tab'), 'next'], [caps('Shift', 'Tab'), 'back'], [caps('Enter'), 'on an amount saves'], [caps('Ctrl', 'Enter'), 'save'],
+const TIPS_EDITING = [[caps('Enter') + ' ' + caps('Tab'), 'next'], [caps('Shift', 'Tab'), 'back'], [caps('Enter'), 'on an amount saves (in a split, on the last line)'], [caps('Ctrl', 'Enter'), 'save'],
   [caps('Esc'), 'cancel'], [caps('+', '&minus;'), 'day']];
 const tipSet = (list, on, label) => `<div class="tipset${on ? '' : ' off'}"${on ? ` role="note" aria-label="${label}"` : ' aria-hidden="true"'}>${list.map(([keys, words]) => `<span>${keys} ${words}</span>`).join('')}</div>`;
 const tips = editing => tipSet(TIPS_REGISTER, !editing, 'Register keys') + tipSet(TIPS_EDITING, editing, 'Keys in the row being edited');

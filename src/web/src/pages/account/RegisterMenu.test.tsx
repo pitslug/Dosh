@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import type { Api, BudgetApi } from '../../api/api';
@@ -53,7 +53,7 @@ function open() {
 
 let plain: Api;
 beforeEach(() => { sessionStorage.clear(); writes = []; plain = createFixtureApi({ signedIn: true }); server.api = recording(plain); });
-afterEach(() => { cleanup(); localStorage.clear(); });
+afterEach(() => { cleanup(); localStorage.clear(); vi.restoreAllMocks(); });
 
 const rowOf = async (label: RegExp) => (await screen.findByRole('checkbox', { name: label })).closest('tr') as HTMLTableRowElement;
 const menu = () => screen.getByRole('menu');
@@ -93,6 +93,16 @@ describe('the row menu', () => {
     await waitFor(() => expect(screen.getByRole('button', { name: /^Undo/ }).title).toBe('Undo approved Evergas, $171.30 (Ctrl+Z)'));
   });
 
+  it('offers Approve on a waiting row that still needs a category too, and leaves it to the server to say whether it can be approved', async () => {
+    // The client does not pre-empt a server rule (AGENTS.md): the mock-up's greyed-out Approve is not followed.
+    open();
+    fireEvent.contextMenu((await rowOf(/^Select Harvest Lane Grocer, −\$167\.30/)).cells[2] as HTMLElement);
+    expect(items()).toEqual(['Edit', 'Split', 'Approve', 'Mark cleared', 'Duplicate', 'Delete']);
+    fireEvent.click(within(menu()).getByRole('menuitem', { name: /Approve/ }));
+    await waitFor(() => expect(writes).toHaveLength(1));
+    expect(writes[0]).toMatchObject({ method: 'bulkTransactions', args: [{ action: 'clear', ids: [expect.any(String)] }] });
+  });
+
   it('on one of several ticked rows acts on them all, says how many, and offers both clear states when they differ', async () => {
     open();
     fireEvent.click(await screen.findByRole('checkbox', { name: /^Select Coastline Fuel/ }));
@@ -124,6 +134,41 @@ describe('the row menu', () => {
     expect(items()[0]).toBe('Edit');
     key('e');
     expect(await screen.findByRole('button', { name: 'Unlock and edit' })).toBeTruthy();
+  });
+
+  it('Split chosen before the categories have arrived fills line 1 with the row\'s category when they do', async () => {
+    const scoped = plain.forBudget(FIXTURE_BUDGET_ID);
+    const real = scoped.listCategories.bind(scoped);
+    let release: () => void = () => undefined;
+    const gate = new Promise<void>((r) => { release = r; });
+    vi.spyOn(scoped, 'listCategories').mockImplementation(async () => { await gate; return real(); });
+    open();
+    fireEvent.contextMenu((await rowOf(/^Select Coastline Fuel/)).cells[2] as HTMLElement);
+    fireEvent.click(within(menu()).getByRole('menuitem', { name: /Split/ }));
+    const lines = () => screen.getAllByRole('combobox', { name: /^Category, line/ }) as HTMLInputElement[];
+    await waitFor(() => expect(lines()).toHaveLength(2));
+    // Until the categories arrive the row's category has no full name to show.
+    expect(lines()[0]?.value).not.toBe('Living: Fuel');
+    await act(async () => { release(); await gate; });
+    await waitFor(() => expect(lines().map((b) => b.value)).toEqual(['Living: Fuel', '']));
+    expect(writes).toHaveLength(0);
+  });
+
+  it('Edit opened before the categories have arrived shows the row\'s category by its full name when they do', async () => {
+    const scoped = plain.forBudget(FIXTURE_BUDGET_ID);
+    const real = scoped.listCategories.bind(scoped);
+    let release: () => void = () => undefined;
+    const gate = new Promise<void>((r) => { release = r; });
+    vi.spyOn(scoped, 'listCategories').mockImplementation(async () => { await gate; return real(); });
+    open();
+    fireEvent.contextMenu((await rowOf(/^Select Coastline Fuel/)).cells[2] as HTMLElement);
+    key('e');
+    const box = await screen.findByRole('combobox', { name: /^Category, Coastline Fuel/ }) as HTMLInputElement;
+    await act(async () => { release(); await gate; });
+    await waitFor(() => expect(box.value).toBe('Living: Fuel'));
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Save' })).toBeNull());
+    expect(screen.queryByRole('alert')).toBeNull();
   });
 
   it('is not offered while a row is being edited', async () => {
@@ -229,11 +274,53 @@ describe('Delete', () => {
     expect(writes).toHaveLength(0);
     fireEvent.keyDown(document.body, { key: 'Escape' });
     expect(screen.queryByRole('alertdialog')).toBeNull();
-    await waitFor(() => expect(document.activeElement?.getAttribute('aria-label')).toMatch(/^Edit Coastline Fuel/));
+    // On the row's tick box, where Space ticks the row, never on its keyboard-only Edit control, where Space opens it.
+    await waitFor(() => expect(document.activeElement?.getAttribute('aria-label')).toMatch(/^Select Coastline Fuel/));
+    expect((document.activeElement as HTMLInputElement).type).toBe('checkbox');
     fireEvent.keyDown(document.body, { key: 'Delete' });
     fireEvent.keyDown(document.body, { key: 'Enter' });
     await waitFor(() => expect(writes).toEqual([{ method: 'deleteTransaction', args: [expect.any(String)] }]));
     await waitFor(() => expect(document.activeElement?.closest('tr')?.className).toContain('cur'));
+  });
+
+  it('leaves the register\'s keys working from the row\'s tick box once the question closes, and Space there is the tick box\'s own', async () => {
+    open();
+    fireEvent.click(await rowOf(/^Select Coastline Fuel/));
+    fireEvent.keyDown(document.body, { key: 'Delete' });
+    fireEvent.keyDown(document.body, { key: 'Escape' });
+    const box = await screen.findByRole('checkbox', { name: /^Select Coastline Fuel/ });
+    await waitFor(() => expect(document.activeElement).toBe(box));
+    // Space is left to the box (the browser turns it into a click on it), so the page does not tick the row a second time.
+    expect(fireEvent.keyDown(box, { key: ' ' })).toBe(true);
+    fireEvent.click(box);
+    expect((box as HTMLInputElement).checked).toBe(true);
+    expect(screen.queryByRole('button', { name: 'Save' })).toBeNull();
+    // The register's own keys still act from there.
+    const at = (await rowOf(/^Select Coastline Fuel/)).rowIndex;
+    expect(fireEvent.keyDown(box, { key: 'ArrowDown' })).toBe(false);
+    await waitFor(() => expect((document.querySelector('.reg tbody tr.cur') as HTMLTableRowElement | null)?.rowIndex).toBeGreaterThan(at));
+  });
+
+  it('leaves Ctrl+Z and Ctrl+Y alone while it asks', async () => {
+    const undo = vi.spyOn(plain.forBudget(FIXTURE_BUDGET_ID), 'undoStep');
+    const redo = vi.spyOn(plain.forBudget(FIXTURE_BUDGET_ID), 'redoStep');
+    open();
+    // A step to undo first: Corner Fruit Shop marked cleared with C.
+    fireEvent.click(await rowOf(/^Select Corner Fruit Shop/));
+    fireEvent.keyDown(document.body, { key: 'c' });
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Undo' }).getAttribute('aria-disabled')).not.toBe('true'));
+    fireEvent.keyDown(document.body, { key: 'Delete' });
+    expect(screen.getByRole('alertdialog')).toBeTruthy();
+    fireEvent.keyDown(document.body, { key: 'z', ctrlKey: true });
+    fireEvent.keyDown(document.body, { key: 'y', ctrlKey: true });
+    fireEvent.click(screen.getByRole('button', { name: 'Undo' }));
+    expect(undo).not.toHaveBeenCalled();
+    expect(redo).not.toHaveBeenCalled();
+    expect(screen.getByRole('alertdialog')).toBeTruthy();
+    // Once it closes, Ctrl+Z works again.
+    fireEvent.keyDown(document.body, { key: 'Escape' });
+    fireEvent.keyDown(document.body, { key: 'z', ctrlKey: true });
+    await waitFor(() => expect(undo).toHaveBeenCalledTimes(1));
   });
 
   it('ignores an Enter that is only a held key repeating, so a delete is never confirmed unread', async () => {

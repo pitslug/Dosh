@@ -41,6 +41,7 @@ async function setUnallocated(cents: number) {
 }
 
 const headline = () => screen.findByRole('region', { name: 'Headline figures' });
+const toastText = () => document.getElementById('toast')?.textContent ?? '';
 const fundButton = async () => within(await headline()).findByRole('button', { name: 'Fund it' });
 const spyFund = () => vi.spyOn(home(), 'fundUnderfunded');
 const optionTexts = (d: HTMLElement) => within(d).getAllByRole('option').map((o) => o.textContent);
@@ -223,6 +224,48 @@ describe('the headline Fund', () => {
     });
     await waitFor(() => expect(fund).toHaveBeenCalledTimes(1));
     expect(fund).toHaveBeenCalledWith('2026-12', undefined, 'month', 'now', false);
+  });
+
+  it('ignores the second click of a double click on Fund it, so the box it opened stays open', async () => {
+    open();
+    const d = await openBox();
+    fireEvent.click(await fundButton(), { detail: 2 });
+    expect(screen.getByRole('dialog')).toBe(d);
+  });
+
+  it('after a press that funds everything, puts the focus on the Underfunded fact rather than dropping it to the page', async () => {
+    await setUnallocated(100_000);
+    open();
+    const button = await fundButton();
+    button.focus();
+    fireEvent.click(button);
+    const fact = await within(await headline()).findByText('every need is met');
+    await waitFor(() => expect(document.activeElement).toBe(fact.closest('.fact')));
+    expect(document.activeElement).not.toBe(document.body);
+  });
+
+  it('says nothing of a funding that was undone before its refresh landed', async () => {
+    await setUnallocated(100_000);
+    const budget = home();
+    const realFund = budget.fundUnderfunded.bind(budget);
+    const realRead = budget.getBudget.bind(budget);
+    let holding = false;
+    let release: () => void = () => undefined;
+    const gate = new Promise<void>((r) => { release = r; });
+    vi.spyOn(budget, 'fundUnderfunded').mockImplementation(async (...args) => { const r = await realFund(...args); holding = true; return r; });
+    vi.spyOn(budget, 'getBudget').mockImplementation(async (...args) => { if (holding) await gate; return realRead(...args); });
+    open();
+    fireEvent.click(await fundButton());
+    const undo = () => within(screen.getByRole('region', { name: 'Headline figures' })).getByRole('button', { name: 'Undo' });
+    await waitFor(() => expect(undo().getAttribute('aria-disabled')).not.toBe('true'));
+    fireEvent.click(undo());
+    await act(async () => { holding = false; release(); await gate; });
+    // Both answers have landed once Fund it is back and no longer busy (it clears that after its toast). The toast is one
+    // line that the latest message replaces: the funding's own words never follow its undo.
+    await waitFor(async () => expect((await fundButton()).getAttribute('aria-disabled')).toBeNull());
+    await waitFor(() => expect(toastText()).toMatch(/^Undone: funded \d+ categor(y|ies) in December$/));
+    await act(async () => { await new Promise((r) => setTimeout(r, 50)); });
+    expect(toastText()).toMatch(/^Undone: /);
   });
 
   it('closes on Escape, which it keeps from the page, sends nothing and puts the focus back on Fund it', async () => {

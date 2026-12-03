@@ -514,7 +514,7 @@ const TIPS_LIST = [[caps('&uarr;', '&darr;'), 'move'], [caps('Space'), 'select']
   [caps('D'), 'duplicate'], [caps('Del'), 'delete'], [caps('G'), 'category'], [caps('Ctrl', 'Z'), 'undo'], [caps('/'), 'search'], ['Right-click', 'menu']];
 const TIPS_PICKED = [[caps('Space'), 'select'], ['Shift-click', 'a run'], [caps('G'), 'category for these'], [caps('A'), 'approve'], [caps('C'), 'clear'], [caps('Del'), 'delete'],
   [caps('Esc'), 'clear selection'], [caps('Ctrl', 'Z'), 'undo'], ['Right-click', 'menu']];
-const TIPS_EDITING = [[caps('Enter') + ' ' + caps('Tab'), 'next'], [caps('Shift', 'Tab'), 'back'], [caps('Enter'), 'on an amount saves'], [caps('Ctrl', 'Enter'), 'save'],
+const TIPS_EDITING = [[caps('Enter') + ' ' + caps('Tab'), 'next'], [caps('Shift', 'Tab'), 'back'], [caps('Enter'), 'on an amount saves (in a split, on the last line)'], [caps('Ctrl', 'Enter'), 'save'],
   [caps('Esc'), 'cancel'], [caps('+', '&minus;'), 'day']];
 const TIPS_REC = [[caps('Enter'), 'choose, then save'], [caps('Ctrl', 'Enter'), 'save'], [caps('Esc'), 'cancel'], [PADLOCK, 'only the category of a reconciled row can change']];
 const tipSet = (set, on, label) => `<div class="tipset${on ? '' : ' off'}"${on ? ` role="note" aria-label="${label}"` : ' aria-hidden="true"'}>${set.map(([keys, w]) => `<span>${keys} ${w}</span>`).join('')}</div>`;
