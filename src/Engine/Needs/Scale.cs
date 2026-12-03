@@ -88,43 +88,6 @@ public static class ScaleMaths
         amount.MultiplyRatio(perYear.Numerator, checked(perYear.Denominator * PeriodsPerYear(scale)));
 
     /// <summary>
-    /// The former Week and Fortnight Now figure (SPEC 2.3 until 2 December 2026; the API no longer reads it, the figure is
-    /// now what <see cref="PeriodFunding.Through"/> adds): what is still to allocate this month,
-    /// max(0, the month's Needed - the month's allocation), split into one share per nominated weekday of the month
-    /// on or after the Monday of the reference date's week (remainder cents one each to the earliest shares), and
-    /// the period's figure is the sum of the shares whose weekday falls in it. A period holding none of them shows the
-    /// first remaining share; when no share remains it shows all that is left.
-    /// </summary>
-    /// <param name="monthNeeded">The month's Needed (SPEC 2.2).</param>
-    /// <param name="allocatedInMonth">What is allocated to the line in the month.</param>
-    /// <param name="month">The month viewed.</param>
-    /// <param name="reference">Today when the month holds today, otherwise the month's first day.</param>
-    /// <param name="period">The week or fortnight shown.</param>
-    /// <param name="nominatedWeekday">The budget-wide weekday that counts weeks.</param>
-    public static Money StillToAssignInPeriod(Money monthNeeded, Money allocatedInMonth, YearMonth month, DateOnly reference, DatePeriod period, DayOfWeek nominatedWeekday)
-    {
-        Weekdays.ValidateWeekday(nominatedWeekday, nameof(nominatedWeekday));
-        var left = (monthNeeded - allocatedInMonth).ClampToZero();
-        var monday = Weekdays.MondayOf(reference);
-        var firstWeekday = month.First.AddDays(((int)nominatedWeekday - (int)month.First.DayOfWeek + 7) % 7);
-        var remaining = Enumerable.Range(0, Weekdays.CountInMonth(month, nominatedWeekday))
-            .Select(k => firstWeekday.AddDays(7 * k))
-            .Where(d => d >= monday)
-            .ToList();
-        if (remaining.Count == 0) return left;
-        var shares = left.Split(remaining.Count);
-        var total = Money.Zero;
-        var any = false;
-        for (var k = 0; k < remaining.Count; k++)
-        {
-            if (!period.Contains(remaining[k])) continue;
-            total += shares[k];
-            any = true;
-        }
-        return any ? total : shares[0];
-    }
-
-    /// <summary>
     /// The part of a month's figure that falls in a period (SPEC 2.3). The month is split into one equal share per
     /// time the nominated weekday falls in it (4 or 5), odd cents going to the earliest shares so they add up
     /// exactly; the answer is the sum of the shares whose weekday is in the period. Weekdays outside the month
