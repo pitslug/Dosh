@@ -331,9 +331,12 @@ export function useRegisterList<T extends TransactionBase>({ rows, inert = false
         e.preventDefault();
         return;
       }
-      // From a tick box the focus moves with the current row, onto its box, so Space ticks the row that is highlighted.
+      // From a tick box the focus moves with the current row, onto its box, so Space ticks the row that is highlighted. A
+      // box reached by Tab need not be the current row's: the arrow moves from the focused box's row.
       if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
-        setCur(s.order[e.key === 'ArrowDown' ? Math.min(s.order.length - 1, at + 1) : Math.max(0, at - 1)] ?? null);
+        const boxRow = tick && e.target instanceof HTMLElement ? e.target.dataset.row : undefined;
+        const from = boxRow !== undefined && s.order.includes(boxRow) ? s.order.indexOf(boxRow) : at;
+        setCur(s.order[e.key === 'ArrowDown' ? Math.min(s.order.length - 1, from + 1) : Math.max(0, from - 1)] ?? null);
         if (tick) setTickToCur((n) => n + 1);
       }
       else if (e.key === ' ') { const t = s.byId(s.cur); if (t) s.pick(t.id, e.shiftKey); }

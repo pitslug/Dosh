@@ -132,6 +132,8 @@ export const UNDO_TEXT = {
   aTransaction: 'a transaction',
   anotherAccount: 'another account',
   aTransfer: (to: boolean, account: string) => `a transfer ${to ? 'to' : 'from'} ${account}`,
+  /** A transfer between cash and a card or loan, either way (owner, 3 December 2026). */
+  aPayment: (to: boolean, account: string) => `a payment ${to ? 'to' : 'from'} ${account}`,
   added: (about: string) => `added ${about}`,
   changed: (about: string) => `changed ${about}`,
   /** Save in the edit row on a row waiting for approval, which the server approved. */
@@ -241,6 +243,8 @@ export const FUND_BOX = {
   planWhat: `Fund to ${L.plan}`,
   cue: 'Fund →',
   done: '✓ Funded',
+  /** The Plan box when money held covers Plan with nothing allocated this month (owner, 3 December 2026). */
+  covered: 'Covered',
   planHint: (name: string) => `${L.plan}’s extra carries over in ${name} for the long months.`,
 } as const;
 

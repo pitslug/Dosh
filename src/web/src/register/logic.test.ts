@@ -87,17 +87,17 @@ describe('row text', () => {
     expect(categoryText(tx({ transferAccountId: 'card', categoryId: null, categoryName: null, transferCategory: pay }))).toBe('Credit card payment');
     expect(categoryText(tx({ accountId: 'card', transferAccountId: 'a', categoryId: null, categoryName: null, transferCategory: pay }))).toBe('Credit card payment');
   });
-  it('calls money into a card or loan a payment, and money out of one a transfer, from either side', () => {
+  it('calls any transfer between cash and a card or loan a payment, either way and from either side (owner, 3 December 2026)', () => {
     const row = (accountId: string, transferAccountId: string, amountCents: number) =>
       payeeText(tx({ accountId, transferAccountId, amountCents, payeeName: null }), names, groups);
     expect(row('a', 'loan', -150000)).toBe('Payment to Home loan');
     expect(row('loan', 'a', 150000)).toBe('Payment from Everyday');
-    expect(row('a', 'loan', 20000)).toBe('Transfer from Home loan');
-    expect(row('loan', 'a', -20000)).toBe('Transfer to Everyday');
+    expect(row('a', 'loan', 20000)).toBe('Payment from Home loan');
+    expect(row('loan', 'a', -20000)).toBe('Payment to Everyday');
     expect(row('a', 'card', -5000)).toBe('Payment to Credit card');
     expect(row('card', 'a', 5000)).toBe('Payment from Everyday');
-    expect(row('a', 'card', 900)).toBe('Transfer from Credit card');
-    expect(row('card', 'a', -900)).toBe('Transfer to Everyday');
+    expect(row('a', 'card', 900)).toBe('Payment from Credit card');
+    expect(row('card', 'a', -900)).toBe('Payment to Everyday');
     expect(row('card', 'other', -900)).toBe('Transfer to Other card');
     expect(row('a', 'home', -900)).toBe('Transfer to Home');
     expect(row('a', 'bills', -900)).toBe('Transfer to Bills account');

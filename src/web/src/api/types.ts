@@ -379,6 +379,11 @@ export interface TransactionBase {
   splits: SplitLine[];
   /** On the answer to POST and PATCH: the undo step that write recorded, or null (SPEC 4.14). Always null in lists. */
   undoStepId: Id | null;
+  /**
+   * On the answer to a PATCH that sent `approveIfReady` (SPEC 4.4): true when this request approved the row, false when
+   * it did not; null (or absent) on every other answer and in lists. The client says "approved" only on true.
+   */
+  approvedNow?: boolean | null;
 }
 
 /** A row of an account's register: with its running total. */
@@ -711,6 +716,11 @@ export interface FundUnderfundedResult {
   /** Categories it could not fund in full, and by how much they are still short. */
   leftShort: { categoryId: Id; amountCents: Cents }[];
   month: BudgetMonth;
+  /**
+   * With `fromCategoryId`: the source's own `underfundedCents` in the month as the write read it (0 when it is not short);
+   * null (or absent) without one (SPEC 4.6).
+   */
+  sourceUnderfundedCents?: Cents | null;
 }
 
 export interface RunwayPay { scheduledItemId: Id; name: string; amountCents: Cents }

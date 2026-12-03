@@ -83,7 +83,7 @@ function Register({ account, accounts }: { account: Account; accounts: Account[]
   const { data: categoryGroups = [] } = useCategories(budgetId);
   const accountName = (id: string) => accounts.find((a) => a.id === id)?.name;
   const accountGroup = (id: string) => accounts.find((a) => a.id === id)?.group;
-  const actions = useRegisterActions(budgetId, account.id, accountName);
+  const actions = useRegisterActions(budgetId, account.id, accountName, accountGroup);
 
   const [search, setSearch] = useState('');
   const [onlyTodo, setOnlyTodo] = useState(params.get('todo') === '1');

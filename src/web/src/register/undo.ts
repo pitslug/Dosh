@@ -1,17 +1,27 @@
 // Undo and redo on the client (SPEC 4.14): the server keeps the journal; the client keeps only the ids of the steps it
 // may ask about, in memory, with the words to show for each. These are the pure parts: the stacks, the keys and the
 // button titles. The stacks live in `UndoProvider`.
-import type { Id, TransactionBase } from '../api/types';
+import type { Account, Id, TransactionBase } from '../api/types';
 import { UNDO_TEXT } from '../labels';
 import { formatMoney } from '../money';
+import { isPaymentPair } from './entry';
 
 /**
- * A transaction as a step names it, from what is on screen: "Woolworths, $45.20", or "a transfer to Savings, $200.00".
- * The amount is shown as the register shows it, in its Out or In column, without a sign.
+ * A transaction as a step names it, from what is on screen: "Woolworths, $45.20", "a transfer to Savings, $200.00", or
+ * "a payment to Visa, $50.00" between cash and a card or loan, either way (owner, 3 December 2026; the register's own
+ * rule, `isPaymentPair`). Without the accounts' groups nothing is called a payment. The amount is shown as the register
+ * shows it, in its Out or In column, without a sign.
  */
-export function aboutTransaction(t: Pick<TransactionBase, 'payeeName' | 'amountCents' | 'transferAccountId'>, accountName: (id: Id) => string | undefined): string {
+export function aboutTransaction(
+  t: Pick<TransactionBase, 'payeeName' | 'amountCents' | 'transferAccountId'> & { accountId?: Id },
+  accountName: (id: Id) => string | undefined, groupOf: (id: Id) => Account['group'] | undefined = () => undefined,
+): string {
   const money = formatMoney(Math.abs(t.amountCents));
-  if (t.transferAccountId) return UNDO_TEXT.about(UNDO_TEXT.aTransfer(t.amountCents < 0, accountName(t.transferAccountId) ?? UNDO_TEXT.anotherAccount), money);
+  if (t.transferAccountId) {
+    const other = accountName(t.transferAccountId) ?? UNDO_TEXT.anotherAccount;
+    const payment = t.accountId !== undefined && isPaymentPair(groupOf(t.accountId), groupOf(t.transferAccountId));
+    return UNDO_TEXT.about((payment ? UNDO_TEXT.aPayment : UNDO_TEXT.aTransfer)(t.amountCents < 0, other), money);
+  }
   return UNDO_TEXT.about(t.payeeName || UNDO_TEXT.aTransaction, money);
 }
 

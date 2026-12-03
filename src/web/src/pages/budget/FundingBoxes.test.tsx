@@ -3,7 +3,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import { MemoryRouter } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import type { Api } from '../../api/api';
-import type { BudgetMonth } from '../../api/types';
+import type { BudgetCategory, BudgetMonth } from '../../api/types';
 import { budgetViewKey } from '../../budgets/paths';
 
 // The whole app against the invented server (owner, 2 December 2026: the Now and Plan boxes are the funding buttons;
@@ -126,6 +126,38 @@ describe('the Plan box', () => {
     fireEvent.click(box);
     await waitFor(() => expect(spy).toHaveBeenCalledWith('2026-12', { categoryId: 'groceries', scale: 'month', to: 'plan' }, 'now'));
     expect(await within(panel).findByRole('button', { name: 'Fund to Plan: $1,733.34, funded' })).toBeTruthy();
+  });
+
+  /** Groceries as the server would send it with the month's allocation and the Plan box's add set to these figures. */
+  function groceriesWith(allocatedCents: number, planAddCents: number) {
+    const original = home().getBudget.bind(home());
+    const change = (c: BudgetCategory): BudgetCategory => (c.id !== 'groceries' || !c.funding ? { ...c, items: c.items.map(change) }
+      : { ...c, figures: { ...c.figures, allocatedCents }, funding: { ...c.funding, planAddCents, planParts: [] } });
+    vi.spyOn(home(), 'getBudget').mockImplementation(async (m, s, mode) => {
+      const b = await original(m, s, mode);
+      return { ...b, groups: b.groups.map((g) => ({ ...g, categories: g.categories.map(change) })) };
+    });
+  }
+
+  it('reads Covered, not Funded, when money held covers Plan with nothing allocated this month (owner, 3 December 2026)', async () => {
+    groceriesWith(0, 0);
+    const spy = vi.spyOn(home(), 'fundPeriod');
+    open();
+    const panel = await select('Groceries');
+    const box = await within(panel).findByRole('button', { name: 'Fund to Plan: $1,733.34, covered' });
+    expect(box.getAttribute('aria-disabled')).toBe('true');
+    expect(box.querySelector('.act')?.textContent).toBe('Covered');
+    expect(box.textContent).not.toContain('✓');
+    fireEvent.click(box);
+    expect(spy).not.toHaveBeenCalled();
+  });
+
+  it('keeps the Funded tick when the month has an allocation and Plan adds nothing', async () => {
+    groceriesWith(173334, 0);
+    open();
+    const panel = await select('Groceries');
+    const box = await within(panel).findByRole('button', { name: 'Fund to Plan: $1,733.34, funded' });
+    expect(box.querySelector('.act')?.textContent).toBe('✓ Funded');
   });
 
   it('is a button for a fortnightly Need too, with the hint beneath the pair', async () => {

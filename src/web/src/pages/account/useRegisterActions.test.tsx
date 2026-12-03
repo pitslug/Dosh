@@ -71,6 +71,15 @@ describe('the register’s undo steps', () => {
     expect(result.current.history.page(bills).pair.undo).toEqual([]);
   });
 
+  it('name a transfer between cash and a card a payment, from the accounts the page gives (owner, 3 December 2026)', () => {
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const wrapper = ({ children }: { children: ReactNode }) => <QueryClientProvider client={qc}><UndoProvider>{children}</UndoProvider></QueryClientProvider>;
+    const names = (id: string) => ({ cash: 'Daily', card: 'Rewards card' }[id]);
+    const groups = (id: string) => ({ cash: 'cash', card: 'credit' } as const)[id];
+    const { result } = renderHook(() => useRegisterActions(FIXTURE_BUDGET_ID, 'cash', names, groups), { wrapper });
+    expect(result.current.about({ accountId: 'card', transferAccountId: 'cash', payeeName: null, amountCents: -1200 })).toBe('a payment to Daily, $12.00');
+  });
+
   it('name choosing Unallocated in the list as marking it income', async () => {
     const { result } = onAccount('everyday');
     const { transactions } = await server.api.forBudget(FIXTURE_BUDGET_ID).getRegister('everyday', {});

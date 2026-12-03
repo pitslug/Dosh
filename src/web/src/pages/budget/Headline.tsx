@@ -2,7 +2,8 @@ import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from 're
 import { Link } from 'react-router-dom';
 import { api, errorText } from '../../api';
 import type { BudgetCategory, BudgetMonth, IsoMonth, Mode } from '../../api/types';
-import { findCategory, fundMessage, nextPay, uncategorisedSpend } from '../../budget/logic';
+import { findCategory, nextPay, uncategorisedSpend } from '../../budget/logic';
+import { fundAnswerMessage } from './fundFrom';
 import { fullCategoryName } from '../../register/lists';
 import { addMonths, dayText, monthName, monthTitle } from '../../dates';
 import { FUND_TOOLTIP, L, UNDO_TEXT } from '../../labels';
@@ -108,7 +109,7 @@ function Underfunded({ data, target }: { data: BudgetMonth; target: WriteTarget 
       const r = await history.track(budgetUndoPage(budgetId),
         () => (source ? forBudget.fundUnderfunded(month, undefined, scale, mode, belowZero, source.id) : forBudget.fundUnderfunded(month, undefined, scale, mode, belowZero)),
         (answer) => ({ id: answer.undoStepId, label: UNDO_TEXT.funded(answer.funded.length, monthName(month), source?.name) }));
-      const message = fundMessage(r, (id) => findCategory(r.month.groups, id)?.name ?? 'a category', source?.name);
+      const message = fundAnswerMessage(r, (id) => findCategory(r.month.groups, id)?.name ?? 'a category', source?.name);
       await invalidate(target.budgetId);
       // Judged on the refresh that has just landed in the cache (the screen draws it next), never on the write's answer:
       // if an undo or another change left something underfunded, nothing waits to take the focus later.

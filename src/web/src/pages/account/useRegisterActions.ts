@@ -1,5 +1,5 @@
 import { api, errorText } from '../../api';
-import type { Id } from '../../api/types';
+import type { Account, Id } from '../../api/types';
 import type { BulkAction, BulkFilter, BulkResult, TransactionBase } from '../../api/types';
 import { UNDO_TEXT } from '../../labels';
 import { tickCheck } from '../../register/logic';
@@ -39,13 +39,16 @@ const stepNamed = <T extends { undoStepId: Id | null }>(label: (r: T) => string)
  * goes through the page's undo history (`target`: the account's register, or a page's own, such as All accounts'), which
  * disables Undo while it waits and keeps the step its answer names.
  */
-export function useRegisterActions(budgetId: Id, target: Id | UndoPage, accountName: (id: Id) => string | undefined = () => undefined) {
+export function useRegisterActions(
+  budgetId: Id, target: Id | UndoPage, accountName: (id: Id) => string | undefined = () => undefined,
+  accountGroup: (id: Id) => Account['group'] | undefined = () => undefined,
+) {
   const toast = useToast();
   const invalidate = useInvalidateMoney();
   const history = useUndoHistory();
   const b = api.forBudget(budgetId);
   const page = typeof target === 'string' ? registerUndoPage(budgetId, target) : target;
-  const about = (t: Pick<TransactionBase, 'payeeName' | 'amountCents' | 'transferAccountId'>) => aboutTransaction(t, accountName);
+  const about = (t: Pick<TransactionBase, 'accountId' | 'payeeName' | 'amountCents' | 'transferAccountId'>) => aboutTransaction(t, accountName, accountGroup);
 
   /**
    * Runs a write. A refusal is shown in its own words: in the toast, or through `onRefused` where the form shows it.

@@ -21,6 +21,15 @@ interface Write { method: string; args: unknown[] }
 let writes: Write[] = [];
 const WRITES = new Set(['createTransaction', 'updateTransaction', 'bulkTransactions']);
 
+/**
+ * Stands in for the server's `approvedNow` (SPEC 4.4), which the fixtures do not send yet: on the answer to a PATCH that
+ * sent `approveIfReady` (sent only for a waiting row), true when the row came back no longer waiting. An answer that carries it is left as it is.
+ */
+function withApprovedNow(k: string, args: unknown[], answer: unknown): unknown {
+  const body = args[1] as { approveIfReady?: boolean } | undefined;
+  if (k !== 'updateTransaction' || !body?.approveIfReady) return answer;
+  return (answer as Promise<{ needsApproval: boolean; approvedNow?: boolean | null }>).then((t) => (t.approvedNow == null ? { ...t, approvedNow: !t.needsApproval } : t));
+}
 function recording(api: Api): Api {
   return new Proxy(api, {
     get(target, key: string) {
@@ -32,7 +41,7 @@ function recording(api: Api): Api {
           get(t, k: string) {
             const fn = (t as unknown as Record<string, unknown>)[k];
             if (!WRITES.has(k) || typeof fn !== 'function') return fn;
-            return (...args: unknown[]) => { writes.push({ method: k, args }); return (fn as (...a: unknown[]) => unknown).apply(t, args); };
+            return (...args: unknown[]) => { writes.push({ method: k, args }); return withApprovedNow(k, args, (fn as (...a: unknown[]) => unknown).apply(t, args)); };
           },
         });
       };
@@ -87,6 +96,24 @@ describe('Save in the edit row', () => {
     expect(await screen.findByText('Saved and approved')).toBeTruthy();
     const t = await stored('Harvest Lane Grocer');
     expect([t.state, t.needsApproval]).toEqual(['cleared', false]);
+  });
+
+  it('says Saved, not approved, when the server answers that this request did not approve the row', async () => {
+    // The row was approved elsewhere first: the answer no longer waits, but approvedNow is false (SPEC 4.4).
+    const real = budget().updateTransaction.bind(budget());
+    vi.spyOn(budget(), 'updateTransaction').mockImplementation(async (id, body) => {
+      await real(id, { ...body, approveIfReady: undefined } as typeof body);
+      return { ...(await real(id, { state: 'cleared' })), approvedNow: false };
+    });
+    open();
+    await clickTwice(/^Select Harvest Lane Grocer, −\$167\.30/);
+    const category = await screen.findByRole('combobox', { name: /^Category, Harvest Lane Grocer/ });
+    await waitFor(() => expect(listOf(category)).toContain('Living: Groceries'));
+    type(category, 'Living: Groceries');
+    save();
+    await waitFor(() => expect(writes).toHaveLength(1));
+    await waitFor(() => expect(document.getElementById('toast')?.textContent).toBe('Saved'));
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Undo' }).title).toMatch(/^Undo changed Harvest Lane Grocer/));
   });
 
   it('with nothing changed on a waiting row still sends a request carrying only the flag', async () => {

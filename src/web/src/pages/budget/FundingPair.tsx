@@ -11,18 +11,21 @@ function holdRepeat(e: KeyboardEvent<HTMLButtonElement>) {
 /**
  * One funding box (mockups/buffer.html, state weekly): the figure shown, and pressing it adds what the server says it
  * adds. When it adds nothing, or the month on screen cannot be written to, it is `aria-disabled` and does nothing, so
- * focus stays on it.
+ * focus stays on it. `heldCovers`: when it adds nothing, the money held covers it with nothing allocated this month, so
+ * it reads Covered; the Funded tick is only for a month whose allocation proves funding happened.
  */
-function FundBox({ cls, label, figure, adds, what, ready, onFund }: {
-  cls: 'n' | 'p'; label: string; figure: number; adds: number; what: string; ready: boolean; onFund: () => void;
+function FundBox({ cls, label, figure, adds, what, ready, onFund, heldCovers = false }: {
+  cls: 'n' | 'p'; label: string; figure: number; adds: number; what: string; ready: boolean; onFund: () => void; heldCovers?: boolean;
 }) {
   const met = adds <= 0;
-  const name = `${what}: ${formatMoney(figure)}` + (met ? ', funded' : adds !== figure ? `, adds ${formatMoney(adds)}` : '');
+  const covered = met && heldCovers;
+  const name = `${what}: ${formatMoney(figure)}` + (covered ? ', covered' : met ? ', funded' : adds !== figure ? `, adds ${formatMoney(adds)}` : '');
   const off = met || !ready;
   return (
     <button type="button" className={cls} aria-label={name} title={name} aria-disabled={off || undefined}
       onKeyDown={holdRepeat} onClick={() => { if (!off) onFund(); }}>
-      <small>{label}</small><b>{formatMoney(figure)}</b><span className="act" aria-hidden="true">{met ? FUND_BOX.done : FUND_BOX.cue}</span>
+      <small>{label}</small><b>{formatMoney(figure)}</b>
+      <span className="act" aria-hidden="true">{covered ? FUND_BOX.covered : met ? FUND_BOX.done : FUND_BOX.cue}</span>
     </button>
   );
 }
@@ -50,9 +53,10 @@ export function FundingPair({ category: c, ready, onFund }: {
         )}
         {funding && onFund && weekPaced ? (
           // The box shows what pressing it gives (owner, 3 December 2026): the server's planFundCents, the Plan rounded up
-          // for funding; the Plan column keeps planCents.
+          // for funding; the Plan column keeps planCents. It reads Covered when money held covers Plan with nothing
+          // allocated this month (owner, 3 December 2026): no press happened, so no tick.
           <FundBox cls="p" label={FUND_BOX.planLabel} figure={funding.planFundCents} adds={funding.planAddCents}
-            what={FUND_BOX.planWhat} ready={ready} onFund={() => onFund('plan')} />
+            what={FUND_BOX.planWhat} ready={ready} onFund={() => onFund('plan')} heldCovers={f.allocatedCents <= 0} />
         ) : (
           <div className="p"><small>{FUND_BOX.planLabel}</small><b>{formatMoney(f.planCents, true)}</b><small>{L.averaged}</small></div>
         )}
