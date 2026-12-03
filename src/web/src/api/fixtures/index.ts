@@ -808,6 +808,8 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
      * As the server's spare money (SPEC 2.2, "Spare"): only a shown leaf of the ordinary kind is a source. The lowest
      * Available from the month through the last later month the invented server keeps, never below zero; with a need (the
      * buffer's included, whose target is BufferFor), no more than the allocation is above the need's allocation target.
+     * The server also caps it so no later month with data becomes more underfunded (owner, 3 December 2026); the only later
+     * months the invented server keeps are the buffer's, whose target reads no carry, so that cap never binds here.
      */
     const spareOf = (l: SeedLeaf, month: string): number => {
       if (!shown(l.id) || l.kind !== 'normal') return 0;
@@ -849,6 +851,16 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
       const figure = need.kind === 'bill' ? need.amountCents : l.monthNeed;
       return carry > figure ? figure - carry : l.monthNeed;
     };
+    /**
+     * As the server's PeriodFunding.PlanMonthForFunding (the read's `planFundCents`): the month figure Fund to Plan funds
+     * to. A weekly or fortnightly need's annual amount / 12 rounded up to the cent (owner, 3 December 2026), any other need's
+     * Plan as shown, the buffer's 0 and 0 with no need.
+     */
+    const planFundOf = (l: SeedLeaf): number => {
+      if (bufferInEffect() === l.id || !needOf(l)) return 0;
+      const weekPaced = !billOf(l) && (l.need?.kind === 'weekly' || l.need?.kind === 'fortnightly');
+      return weekPaced ? Math.ceil(annual(l) / 12) : roundDiv(annual(l), 12);
+    };
     /** What funding the period would add to the viewed month, to Needed or to Plan. */
     const periodAdd = (l: SeedLeaf, month: string, scale: Scale, to: 'needed' | 'plan'): number => {
       const through = periodThrough(month, scale), first = parseIso(month + '-01');
@@ -866,8 +878,8 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
       else if (to === 'plan') {
         // Like the server's PlanThrough (SPEC 2.3): Plan less the money held beyond the whole month's Need (the surplus, the
         // carry above the month figure, so never below zero); with no surplus, the Plan's shares as before; below zero, the
-        // aim as a whole; otherwise the shares, never above the aim.
-        const plan = roundDiv(annual(l), 12), surplus = Math.max(0, -targetOf(l)), shares = sharesThrough(plan, month, through);
+        // aim as a whole; otherwise the shares, never above the aim. The Plan it funds is planFundOf's.
+        const plan = planFundOf(l), surplus = Math.max(0, -targetOf(l)), shares = sharesThrough(plan, month, through);
         const aim = plan - surplus;
         target = surplus === 0 ? shares : aim < 0 ? aim : Math.min(shares, aim);
       } else target = sharesThrough(l.monthNeed, month, through);
@@ -946,9 +958,9 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
     // Invented history: last month a little under this month's need, averages either side of it.
     const fundingOf = (m: Figures, l: SeedLeaf, month: string): Funding => {
       const periodAddCents = periodAdd(l, month, 'month', 'needed'), planAddCents = periodAdd(l, month, 'month', 'plan');
-      return { ...monthFunding(m), periodAddCents, periodParts: partsOf(month, periodAddCents), planAddCents, planParts: partsOf(month, planAddCents), spareCents: spareOf(l, month) };
+      return { ...monthFunding(m), periodAddCents, periodParts: partsOf(month, periodAddCents), planAddCents, planParts: partsOf(month, planAddCents), spareCents: spareOf(l, month), planFundCents: planFundOf(l) };
     };
-    const monthFunding = (m: Figures): Omit<Funding, 'periodAddCents' | 'periodParts' | 'planAddCents' | 'planParts' | 'spareCents'> => ({
+    const monthFunding = (m: Figures): Omit<Funding, 'periodAddCents' | 'periodParts' | 'planAddCents' | 'planParts' | 'spareCents' | 'planFundCents'> => ({
       toNeededCents: m.allocatedCents + m.underfundedCents,
       overfundedCents: m.monthNeededCents > 0 ? Math.max(0, m.allocatedCents - m.monthNeededCents) : 0,
       lastMonthAllocatedCents: m.monthNeededCents, lastMonthSpentCents: Math.max(0, -m.activityCents),
@@ -996,10 +1008,17 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
       .reduce((t, s) => { const [n, d] = occurrencesPerYear(s); return t + roundDiv(s.amountCents * n, d * planDivisor); }, 0);
     const PLAN_DIVISOR: Record<Scale, number> = { week: 52, fortnight: 26, month: 12, year: 1 };
     // Like the server's UnderfundedFunding (SPEC 4.6): the read's fund figures and the write share one plan. The purse is
-    // the smaller of the month's and today's Unallocated, never below zero, unlimited (null) for belowZero, or a category's
-    // spare money, the category then never a target.
+    // the lowest Unallocated of every month from the viewed month to today's (owner, 3 December 2026), never below zero,
+    // unlimited (null) for belowZero, or a category's spare money, the category then never a target.
     const monthUnallocated = (month: string) => (month >= FIXTURE_MONTH ? unallocated : 0);
-    const fundPurse = (month: string) => Math.max(0, Math.min(monthUnallocated(month), unallocated));
+    const fundPurse = (month: string) => {
+      const [from, to] = month <= FIXTURE_MONTH ? [month, FIXTURE_MONTH] : [FIXTURE_MONTH, month];
+      let lowest = monthUnallocated(month);
+      for (let d = parseIso(from + '-01'); toIso(d).slice(0, 7) <= to; d = new Date(d.getFullYear(), d.getMonth() + 1, 1)) {
+        lowest = Math.min(lowest, monthUnallocated(toIso(d).slice(0, 7)));
+      }
+      return Math.max(0, lowest);
+    };
     const fundPlan = (month: string, purse: number | null, categoryIds?: string[], source?: string) => {
       let left = purse;
       const funded: { categoryId: string; amountCents: number }[] = [];

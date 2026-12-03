@@ -230,7 +230,9 @@ public static class BudgetMonthShaper
             plan.Sum(p => p.AddCents),
             plan,
             // What fund underfunded may take from it for others (SPEC 2.2, "Spare").
-            c.Spare(id).Cents);
+            c.Spare(id).Cents,
+            // The month figure Fund to Plan funds to, which the Plan box shows (owner, 3 December 2026).
+            c.Needs.GetValueOrDefault(id) is { } need ? PeriodFunding.PlanMonthForFunding(need).Cents : 0);
     }
 
     private static (NeedView? Need, BillView? Bill) NeedDetails(BudgetComputation c, Guid categoryId)

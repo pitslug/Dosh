@@ -39,8 +39,8 @@ public static class PeriodFunding
         });
 
     /// <summary>
-    /// Fund to Plan through a date (SPEC 2.3). For a weekly, fortnightly or monthly need, with P the Plan figure at the Month
-    /// scale (the annual amount / 12, as Plan mode shows it) and the surplus the money held beyond the whole month's Need
+    /// Fund to Plan through a date (SPEC 2.3). For a weekly, fortnightly or monthly need, with P the Plan month figure for
+    /// funding (<see cref="PlanMonthForFunding"/>: the annual amount / 12, rounded up for a weekly or fortnightly need) and the surplus the money held beyond the whole month's Need
     /// (Needed less the allocation target: for top up the carry above the month figure, for set aside zero), the month aims
     /// at L = P - surplus (owner, 3 December 2026). With no surplus, target(m) is P in weekly shares through the date, so
     /// carry within the month figure is never taken off and the months average out over the year; never capped by Needed.
@@ -54,7 +54,7 @@ public static class PeriodFunding
             ? Through(need, history, firstMonth, through, nominatedWeekday)
             : Run(need, history, firstMonth, through, nominatedWeekday, (month, span, h) =>
             {
-                var plan = need.PlanFigure(Scale.Month);
+                var plan = PlanMonthForFunding(need);
                 var shares = ScaleMaths.MonthShareInPeriod(plan, month, span, nominatedWeekday);
                 // The monthly buffer has a Plan of zero and its own funding rule; it reads no surplus.
                 if (need is BufferNeed) return shares;
@@ -64,6 +64,19 @@ public static class PeriodFunding
                 var aim = plan - surplus;
                 return aim.IsNegative ? aim : Money.Min(shares, aim);
             });
+
+    /// <summary>
+    /// P, the Plan month figure Fund to Plan funds (owner, 3 December 2026): for a weekly or fortnightly need the annual
+    /// amount / 12 rounded up to the cent (108.34 for 25.00 a week, where Plan mode shows 108.33), so a year funded to Plan
+    /// ends a few cents over instead of a cent short; for any other need its Plan month figure as shown. Only funding reads
+    /// it: the Plan figure shown, Needed and the monthly buffer keep <see cref="Need.PlanFigure"/>.
+    /// </summary>
+    public static Money PlanMonthForFunding(Need need) => need switch
+    {
+        WeeklyNeed weekly => (weekly.PerWeek * 52).DivideCeiling(12),
+        FortnightlyNeed fortnightly => (fortnightly.PerFortnight * 26).DivideCeiling(12),
+        _ => need.PlanFigure(Scale.Month),
+    };
 
     private static IReadOnlyList<PeriodPart> Run(Need need, NeedHistory history, YearMonth firstMonth, DateOnly through, DayOfWeek nominatedWeekday,
         Func<YearMonth, DatePeriod, NeedHistory, Money> target)

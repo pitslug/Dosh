@@ -117,12 +117,15 @@ describe('the Plan box', () => {
     const spy = vi.spyOn(home(), 'fundPeriod');
     open();
     const panel = await select('Groceries');
-    const box = await within(panel).findByRole('button', { name: 'Fund to Plan: $1,733.33, adds $133.33' });
+    // The box shows what pressing it gives (owner, 3 December 2026): the server's planFundCents, the Plan rounded up for
+    // funding, 1,733.34, and adds that less the 1,600.00 allocated. The Plan column's average, 1,733.33, is not it.
+    const box = await within(panel).findByRole('button', { name: 'Fund to Plan: $1,733.34, adds $133.34' });
+    expect(box.textContent).toContain('$1,733.34');
     expect(box.textContent).toContain('Plan, a month');
     expect(fireEvent.keyDown(box, { key: 'Enter', repeat: true })).toBe(false);
     fireEvent.click(box);
     await waitFor(() => expect(spy).toHaveBeenCalledWith('2026-12', { categoryId: 'groceries', scale: 'month', to: 'plan' }, 'now'));
-    expect(await within(panel).findByRole('button', { name: 'Fund to Plan: $1,733.33, funded' })).toBeTruthy();
+    expect(await within(panel).findByRole('button', { name: 'Fund to Plan: $1,733.34, funded' })).toBeTruthy();
   });
 
   it('is a button for a fortnightly Need too, with the hint beneath the pair', async () => {

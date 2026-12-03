@@ -14,6 +14,7 @@ public sealed class BudgetComputation
     private readonly Dictionary<Guid, NeedHistory> _histories = new();
     private E.BudgetResult _result = null!;
     private YearMonth? _firstDataMonth;
+    private YearMonth? _lastDataMonth;
 
     private BudgetComputation(BudgetSnapshot snapshot, YearMonth month) => (Snapshot, Month) = (snapshot, month);
 
@@ -80,6 +81,7 @@ public sealed class BudgetComputation
                 .ToList(),
             _result = result,
             _firstDataMonth = first,
+            _lastDataMonth = LastMonth(snapshot),
         };
 
         // Funded ahead is about today: covering money and needs as they stand now, whatever month is viewed (SPEC 2.6).
@@ -191,6 +193,19 @@ public sealed class BudgetComputation
         return _lowestAvailable.TryGetValue(categoryId, out var value) ? value : Money.Zero;
     }
 
+    /// <summary>
+    /// The lowest Unallocated of every month from the viewed month to today's month, both included, whichever comes first
+    /// (owner, 3 December 2026; SPEC 4.6). The run covers both, and every month between, so none is missed.
+    /// </summary>
+    public Money LowestUnallocatedToToday()
+    {
+        var (from, to) = Month <= Snapshot.CurrentMonth ? (Month, Snapshot.CurrentMonth) : (Snapshot.CurrentMonth, Month);
+        var lowest = MonthResult.Unallocated;
+        foreach (var m in _result.Months)
+            if (m.Month >= from && m.Month <= to && m.Unallocated < lowest) lowest = m.Unallocated;
+        return lowest;
+    }
+
     private HashSet<Guid>? _sources;
 
     /// <summary>
@@ -205,8 +220,12 @@ public sealed class BudgetComputation
             .Select(l => l.Leaf.Id).ToHashSet();
         if (!_sources.Contains(categoryId)) return Money.Zero;
         var need = Needs.GetValueOrDefault(categoryId);
+        // The later months it checks run to the last month with data or today's month, whichever is later (owner, 3 December
+        // 2026: no later month may go short, and today's month is the one on screen even with no data in it). The engine run
+        // always reaches both (RunRange).
+        var through = _lastDataMonth is { } last && last > Snapshot.CurrentMonth ? last : Snapshot.CurrentMonth;
         return Engine.Needs.Spare.For(need, Month, Weekday, need is null ? null : History(categoryId), Row(categoryId).Allocated,
-            LowestAvailableFromMonth(categoryId));
+            LowestAvailableFromMonth(categoryId), through);
     }
 
     /// <summary>The month of the latest transaction or allocation, or null for an empty budget.</summary>

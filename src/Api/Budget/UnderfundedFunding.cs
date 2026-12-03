@@ -39,11 +39,13 @@ public static class UnderfundedFunding
     }
 
     /// <summary>
-    /// The default purse. Allocating in the month also comes off today's Unallocated, which already counts the viewed
-    /// month's own cash overspending, so the money in hand is the smaller of the two, never below zero.
+    /// The default purse: the lowest Unallocated of every month from the viewed month to today's month, never below zero
+    /// (owner, 3 December 2026). Allocating in a past month comes off every month from it on, today's included, which
+    /// already counts the viewed month's own cash overspending, so a month between can hold less than either end. (Until
+    /// then it was the smaller of the two ends, which could leave a month between below zero.)
     /// </summary>
     public static long FromUnallocated(BudgetComputation computation) =>
-        Math.Max(0, Math.Min(computation.MonthResult.Unallocated.Cents, computation.CurrentResult.Unallocated.Cents));
+        Math.Max(0, computation.LowestUnallocatedToToday().Cents);
 
     /// <summary>
     /// The purse when the money comes from a category: its spare money in the month (SPEC 2.2, "Spare"), zero for a

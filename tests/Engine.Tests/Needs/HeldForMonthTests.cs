@@ -271,14 +271,15 @@ public class HeldForMonthTests
         PeriodFunding.PlanThrough(need, History(s), Dec, ScaleMaths.FundedThrough(scale, today), Friday);
 
     [Theory]
-    [InlineData(-580, 8_833)]  // -491.67 less -580.00 allocated
-    [InlineData(-650, 15_833)] // -491.67 less -650.00 allocated
-    [InlineData(-400, 0)]      // allocated -400.00 is already above -491.67
+    [InlineData(-580, 8_834)]  // -491.66 less -580.00 allocated
+    [InlineData(-650, 15_834)] // -491.66 less -650.00 allocated
+    [InlineData(-400, 0)]      // allocated -400.00 is already above -491.66
     [InlineData(0, 0)]         // nothing moved out: the surplus already pays more than the Plan
     public void Fund_to_Plan_is_reduced_by_money_held_beyond_the_whole_months_Need(long december, long add)
     {
-        // 25.00 a week: 100.00 in December, Plan 108.33; 700.00 carried in, so 600.00 is held beyond the month's Need and
-        // Fund to Plan aims the month's allocation at 108.33 - 600.00 = -491.67, as a whole whatever the period.
+        // 25.00 a week: 100.00 in December, Plan 108.33, funded as 108.34 (owner, 3 December 2026); 700.00 carried in, so
+        // 600.00 is held beyond the month's Need and Fund to Plan aims the month's allocation at 108.34 - 600.00 = -491.66, as
+        // a whole whatever the period.
         foreach (var scale in new[] { Scale.Week, Scale.Fortnight, Scale.Month, Scale.Year })
             Assert.Equal(new[] { new PeriodPart(Dec, Money.FromCents(add)) }, PlanDecember(new WeeklyNeed(Dollars(25)), Budget(700, december), D(2026, 12, 9), scale));
     }
@@ -294,8 +295,8 @@ public class HeldForMonthTests
         s.Allocations.Add(new Budgeting.Engine.BudgetMaths.Allocation(Dec, Line, add));
         foreach (var scale in new[] { Scale.Week, Scale.Fortnight, Scale.Month })
             Assert.Equal(Money.Zero, PlanDecember(need, s, D(2026, 12, 9), scale).Single().Add);
-        // It holds the month's Need plus the Plan: 100.00 + 108.33.
-        Assert.Equal(Money.FromCents(20_833), History(s).CarryInto(Jan));
+        // It holds the month's Need plus the Plan as funded: 100.00 + 108.34.
+        Assert.Equal(Money.FromCents(20_834), History(s).CarryInto(Jan));
         Assert.Equal(Money.Zero, UnderfundedInDecember(need, s));
     }
 
@@ -321,7 +322,8 @@ public class HeldForMonthTests
         foreach (var scale in new[] { Scale.Week, Scale.Fortnight, Scale.Month })
         {
             var through = ScaleMaths.FundedThrough(scale, today);
-            var share = ScaleMaths.MonthShareInPeriod(need.PlanFigure(Scale.Month), Dec, new DatePeriod(Dec.First, through < Dec.Last ? through : Dec.Last), Friday);
+            // The Plan rounded up for funding (owner, 3 December 2026): 108.34, where 108.33 is shown.
+            var share = ScaleMaths.MonthShareInPeriod(Money.FromCents(10_834), Dec, new DatePeriod(Dec.First, through < Dec.Last ? through : Dec.Last), Friday);
             var expected = (share - Dollars(december)).ClampToZero();
             Assert.Equal(expected, PlanDecember(need, Budget(november, december), today, scale).First().Add);
         }
@@ -330,15 +332,15 @@ public class HeldForMonthTests
     [Fact]
     public void Set_aside_Fund_to_Plan_still_counts_nothing_carried_in()
     {
-        // Set aside never counts what is carried in, so there is no surplus: 108.33 + 580.00.
-        Assert.Equal(68_833, PlanDecember(new WeeklyNeed(Dollars(25), NeedMode.SetAside), Budget(700, -580), D(2026, 12, 9), Scale.Month).Sum(p => p.Add.Cents));
+        // Set aside never counts what is carried in, so there is no surplus: 108.34 + 580.00.
+        Assert.Equal(68_834, PlanDecember(new WeeklyNeed(Dollars(25), NeedMode.SetAside), Budget(700, -580), D(2026, 12, 9), Scale.Month).Sum(p => p.Add.Cents));
     }
 
     [Fact]
     public void Weekly_presses_to_Plan_with_a_small_surplus_add_up_to_the_Plan_less_the_surplus()
     {
-        // 150.00 carried in: 50.00 beyond December's 100.00, so the month aims at 108.33 - 50.00 = 58.33. The Plan's weekly
-        // shares are 27.09, 27.08, 27.08, 27.08: the first two weeks take theirs, the third only what is left.
+        // 150.00 carried in: 50.00 beyond December's 100.00, so the month aims at 108.34 - 50.00 = 58.34. The funded Plan's
+        // weekly shares are 27.09, 27.09, 27.08, 27.08: the first two weeks take theirs, the third only what is left.
         var s = Budget(150, 0);
         var need = new WeeklyNeed(Dollars(25));
         var adds = new List<long>();
@@ -348,19 +350,19 @@ public class HeldForMonthTests
             adds.Add(add.Cents);
             if (!add.IsZero) s.Allocations.Add(new Budgeting.Engine.BudgetMaths.Allocation(Dec, Line, add));
         }
-        Assert.Equal(new long[] { 2_709, 2_708, 416, 0 }, adds);
-        Assert.Equal(5_833, adds.Sum());
+        Assert.Equal(new long[] { 2_709, 2_709, 416, 0 }, adds);
+        Assert.Equal(5_834, adds.Sum());
     }
 
     [Fact]
     public void Fund_to_Plan_over_a_month_end_reads_Januarys_surplus_after_Decembers_add()
     {
-        // Monday 28 December 2026, fortnight to Sunday 10 January 2027 (two of January's five Fridays). December adds 88.33,
-        // so 208.33 carries into January against its 125.00: 83.33 beyond it, and January aims at 108.33 - 83.33 = 25.00,
+        // Monday 28 December 2026, fortnight to Sunday 10 January 2027 (two of January's five Fridays). December adds 88.34,
+        // so 208.34 carries into January against its 125.00: 83.34 beyond it, and January aims at 108.34 - 83.34 = 25.00,
         // below its two Plan shares of 43.34. Read before December's add, January would carry 120.00 and take 43.34.
         var parts = PeriodFunding.PlanThrough(new WeeklyNeed(Dollars(25)), History(Budget(700, -580)), Dec,
             ScaleMaths.FundedThrough(Scale.Fortnight, D(2026, 12, 28)), Friday);
-        Assert.Equal(new[] { new PeriodPart(Dec, Money.FromCents(8_833)), new PeriodPart(Jan, Money.FromCents(2_500)) }, parts);
+        Assert.Equal(new[] { new PeriodPart(Dec, Money.FromCents(8_834)), new PeriodPart(Jan, Money.FromCents(2_500)) }, parts);
     }
 
     [Fact]
