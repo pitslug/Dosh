@@ -84,6 +84,7 @@ public static class BudgetCalculator
     /// makes a month a data month, so it never moves an earlier month's Unallocated. Both null when there is none.
     /// </summary>
     /// <exception cref="ArgumentException">The inputs are invalid, as for <see cref="Calculate"/>.</exception>
+    /// <remarks>It classifies every entry, as <see cref="Calculate"/> does again; a caller running both pays for that twice.</remarks>
     public static (YearMonth? First, YearMonth? Last) DataMonths(BudgetInputs inputs)
     {
         var model = BudgetModel.Create(inputs);

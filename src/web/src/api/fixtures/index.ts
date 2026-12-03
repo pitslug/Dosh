@@ -140,7 +140,7 @@ export interface FixtureOptions {
    * Tests only: transfers already brought across by an import, with no category on either leg. Hand entry refuses a
    * transfer that needs a category; an import is the only way such a row arrives, so a test seeds it here.
    */
-  importedTransfers?: { budgetId: string; accountId: string; transferAccountId: string; date: string; amountCents: number }[];
+  importedTransfers?: { budgetId: string; accountId: string; transferAccountId: string; date: string; amountCents: number; otherNeedsApproval?: boolean }[];
   /**
    * Tests only: rows already in a category's moves list (SPEC 4.6, "Changes this month"), oldest first, each a set from
    * `before` to `after`, so a test of the list's cap need not make hundreds of writes.
@@ -436,7 +436,7 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
         id: a.id, budgetId, name: a.name, group: a.group, trackingKind: a.trackingKind, balanceCents: balance, clearedBalanceCents: cleared,
         isClosed: a.isClosed, hasTransactions: rows.length > 0,
         // Like the server: rows waiting for approval or a category, none on a tracking account.
-        attentionCount: rows.filter(needsAttention).length,
+        attentionCount: rows.filter(countsForAttention).length,
         paymentCategoryId: a.paymentCategoryId, lastReconciledAt: a.lastReconciledAt,
         // Like AccountService: while the loan's repayment need is active, its next due date is the loan's; otherwise the stored one.
         loan: a.loan && { ...a.loan, nextDue: activeRepaymentDue(a.paymentCategoryId) ?? a.loan.nextDue },
@@ -447,7 +447,8 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
       const t = { ...stored };
       delete t.isBalancing;
       return {
-        ...t, budgetId, categoryName: categoryName(t.categoryId), needsAttention: needsAttention(stored), needsCategory: needsCategory(stored), undoStepId: null,
+        ...t, budgetId, categoryName: categoryName(t.categoryId), needsAttention: needsAttention(stored), needsCategory: needsCategory(stored),
+        countsToCategorise: countsToCategorise(stored), countsForAttention: countsForAttention(stored), undoStepId: null,
         transferCategory: transferCategory(stored),
         splits: t.splits.map((s) => ({ ...s, categoryName: categoryName(s.categoryId) ?? s.categoryName })),
       };
@@ -519,8 +520,8 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
       const open = txns.filter((t) => accounts.some((a) => a.id === t.accountId && !a.isClosed))
         .sort((a, b) => b.date.localeCompare(a.date) || (order.get(b) ?? 0) - (order.get(a) ?? 0) || b.id.localeCompare(a.id));
       const matched = open.filter((t) => (!accountId || t.accountId === accountId) && (!payeeId || t.payeeId === payeeId)
-        && (!from || t.date >= from) && (!to || t.date <= to) && (!noCategory || needsCategory(t)) && (!income || isIncomeRow(t))
-        && (!categoryId || inCategory(t, categoryId)) && (!q.attention || needsAttention(t)) && (q.transfers !== 'hide' || !t.transferAccountId)
+        && (!from || t.date >= from) && (!to || t.date <= to) && (!noCategory || countsToCategorise(t)) && (!income || isIncomeRow(t))
+        && (!categoryId || inCategory(t, categoryId)) && (!q.attention || countsForAttention(t)) && (q.transfers !== 'hide' || !t.transferAccountId)
         && (!search || searchText(t).some((x) => x.toLowerCase().includes(search.toLowerCase()))));
       let outCents = 0, inCents = 0;
       for (const t of matched) {
@@ -531,7 +532,7 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
         transactions: matched.slice(offset, offset + limit).map((t) => ({ ...txView(t), accountName: nameOfAccount(t.accountId) })),
         totalCount: matched.length, outCents, inCents,
         toApproveCount: open.filter((t) => t.needsApproval && needsAttention(t)).length,
-        toCategoriseCount: open.filter(needsCategory).length,
+        toCategoriseCount: open.filter(countsToCategorise).length,
         nextOffset: offset + limit < matched.length ? offset + limit : null,
       };
       return { list, matched };
@@ -576,9 +577,6 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
       if (t.transferAccountId) {
         const other = groupOf(t.transferAccountId);
         if (!carriesEffect(group, other) && !carriesEffect(other, group)) return false;
-        // As TransactionRules.WaitsOnItsCashLeg (owner, 3 December 2026): it waits once, on its cash leg, unless the cash
-        // account is closed.
-        if (group === 'loan' && other === 'cash' && accounts.some((a) => a.id === t.transferAccountId && !a.isClosed)) return false;
         const o = otherLeg(t);
         return !(t.categoryId || o?.categoryId || t.isIncome || o?.isIncome);
       }
@@ -609,6 +607,15 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
       }
     };
     const needsAttention = (t: SeedTransaction): boolean => groupOf(t.accountId) !== 'tracking' && (t.needsApproval || needsCategory(t));
+    /**
+     * As TransactionRules.CountsToCategorise and CountsForAttention (owner, 3 December 2026): the one counting rule. A row
+     * that needs a category, except the loan leg of a transfer with an open cash account, counted on its cash leg. The
+     * rows' own flags stay as needsCategory and needsAttention say.
+     */
+    const countedOnItsCashLeg = (t: SeedTransaction) => groupOf(t.accountId) === 'loan' && !!t.transferAccountId
+      && groupOf(t.transferAccountId) === 'cash' && accounts.some((a) => a.id === t.transferAccountId && !a.isClosed);
+    const countsToCategorise = (t: SeedTransaction): boolean => needsCategory(t) && !countedOnItsCashLeg(t);
+    const countsForAttention = (t: SeedTransaction): boolean => groupOf(t.accountId) !== 'tracking' && (t.needsApproval || countsToCategorise(t));
     /**
      * TransactionShape's "has a category" for a hand edit, for both the field edit and { state }: a category, income, a
      * split, a transfer with no budget effect, or a plain row on a loan. A plain tracking row still needs one.
@@ -1394,7 +1401,7 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
     for (const t of options.importedTransfers ?? []) {
       if (t.budgetId !== budgetId) continue;
       txns.push({ ...blankTx(t.accountId, t.date, t.amountCents), transferAccountId: t.transferAccountId },
-        { ...blankTx(t.transferAccountId, t.date, -t.amountCents), transferAccountId: t.accountId });
+        { ...blankTx(t.transferAccountId, t.date, -t.amountCents), transferAccountId: t.accountId, needsApproval: t.otherNeedsApproval ?? false });
     }
 
     // ---------- 4.14 undo journal ----------

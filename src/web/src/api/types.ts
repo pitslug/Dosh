@@ -367,6 +367,13 @@ export interface TransactionBase {
   needsAttention: boolean;
   /** No category in the sense of SPEC 3; a transfer leg counts its other leg's category. */
   needsCategory: boolean;
+  /**
+   * Counted in what is left to categorise (SPEC 4.4): `needsCategory`, except the loan leg of a transfer with cash, counted
+   * on its cash leg (owner, 3 December 2026). The register's banner counts it; the client works it out from nothing.
+   */
+  countsToCategorise: boolean;
+  /** Counted as waiting for the person (SPEC 4.4): the to-do filter shows these and `attentionCount` counts them. */
+  countsForAttention: boolean;
   isIncome: boolean;
   isStartingBalance: boolean;
   transferAccountId: Id | null;

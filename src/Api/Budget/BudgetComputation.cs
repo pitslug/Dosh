@@ -234,6 +234,9 @@ public sealed class BudgetComputation
     /// engine (<see cref="E.BudgetCalculator.DataMonths"/>; owner, 3 December 2026). Loan interest, a tracking row or any
     /// other row with no effect never makes a month a data month, so the run range, each need's history and the funding
     /// averages agree with the calculator. Null for a budget with none.
+    /// Cost, recorded and left (review of 3 December 2026): this and <see cref="Calculate"/> each build the engine inputs
+    /// (<see cref="BudgetSnapshot.ToEngineInputs"/>) and each classify every entry, so a read does both twice. Both are
+    /// linear; caching the inputs on the snapshot, or returning the data months from the calculation, would halve it.
     /// </summary>
     private static (YearMonth? First, YearMonth? Last) DataMonths(BudgetSnapshot snapshot)
     {

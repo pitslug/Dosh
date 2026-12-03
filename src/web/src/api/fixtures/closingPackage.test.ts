@@ -37,6 +37,13 @@ describe('the closing package in the fixtures', () => {
     expect(await banner(seeded)).toBe(await banner(plain) + 1);
     const none = (await seeded.listAllTransactions({ category: 'none' })).transactions;
     expect(none.filter((t) => t.transferAccountId === 'mortgage' || t.transferAccountId === 'everyday').map((t) => t.accountId)).toEqual(['everyday']);
+    // Each leg still asks for the category; only the counting is once.
+    const loanLeg = (await seeded.getRegister('mortgage', {})).transactions.find((t) => t.transferAccountId === 'everyday');
+    expect([loanLeg?.needsCategory, loanLeg?.countsToCategorise]).toEqual([true, false]);
+    // With the cash account closed the loan leg is counted instead (the server's CountedOnItsCashLeg).
+    const closed = home({ importedTransfers: [{ ...transfer, accountId: 'oldsave' }] });
+    expect(await banner(closed)).toBe(await banner(plain) + 1);
+    expect((await closed.getRegister('mortgage', {})).transactions.find((t) => t.transferAccountId === 'oldsave')?.countsToCategorise).toBe(true);
   });
 
   it('leaves a deleted repayment need deleted when the loan is saved', async () => {

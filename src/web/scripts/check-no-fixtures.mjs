@@ -19,7 +19,7 @@ const MARKERS = ['has been reconciled again since, so this cannot be','Harvest L
   // The monthly buffer's and fund-period's refusals the fixtures answer as the server does, and the buffer's seed id.
   'monthly-buffer', 'so it takes no need by a date.', 'so it cannot hold line items.', 'or none, before hiding it.', 'so it cannot be the monthly buffer.',
   'before making it the monthly buffer.', 'Storage unit', 'Gym locker', 'Read the need again before saving.', 'need by a date needs the id it was read with.',
-  'scale is required: week, fortnight, month or year.', 'This would take an allocation beyond',
+  'scale is required: week, fortnight or month.', 'scale must be week, fortnight or month.', 'scale must be month or week.', 'This would take an allocation beyond',
   // The bulk filter form's refusals the fixtures answer as the server does.
   'Narrow the filters first.', 'Check it again before changing them.', 'Tick the rows instead.', 'expectedCount is required with filter',
   // Fund underfunded from a category: the refusal the fixtures answer as the server does.

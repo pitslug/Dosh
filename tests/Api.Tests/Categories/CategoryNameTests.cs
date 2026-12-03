@@ -378,6 +378,28 @@ public class CategoryNameOwnDatabaseTests
         Assert.Equal("There is already a category called Fun (in Spending). Names are used once.", fun);
     }
 
+    [Fact]
+    public async Task An_imported_card_named_like_a_category_here_is_accepted_because_the_importer_is_exempt_from_the_name_rule()
+    {
+        // A person may not give a card a category's name (owner, 3 December 2026); the importer still may.
+        using var app = new ImportApp();
+        app.X = ExportBuilder.Household();
+        await app.ImportOk();
+        var mine = await app.Api.CreateGroup("Mine");
+        await app.Api.CreateCategory(mine, "Opal");
+        app.X.Account("Opal", "creditCard", id: "acct-opal");
+
+        await app.ImportOk();
+
+        var card = (await app.Api.Get("/api/accounts")).EnumerateArray().Single(a => a.Str("name") == "Opal");
+        Assert.Equal("credit", card.Str("group"));
+        var named = (await app.Api.Get("/api/categories")).EnumerateArray()
+            .SelectMany(g => g.GetProperty("categories").EnumerateArray()).Count(c => c.Str("name") == "Opal");
+        Assert.Equal(2, named);
+        Assert.StartsWith("There is already a category called Opal (in ",
+            await TestApi.Problem(await app.Api.Post("/api/accounts", new { name = "opal", group = "credit", openingCents = 0, asAt = "2026-11-01" }), HttpStatusCode.Conflict));
+    }
+
     [PostgresFact]
     public async Task Two_people_adding_one_name_at_once_save_one_and_answer_the_other_409()
     {

@@ -41,10 +41,10 @@ beforeEach(() => { sessionStorage.clear(); server.api = createFixtureApi({ signe
  * A transfer from a cash account to a loan with no category. The server refuses that shape from hand entry; it arrives
  * only from an import, as a row brought across with no category, so the invented server is seeded with it that way.
  */
-const withImportedLoanTransfer = () => {
+const withImportedLoanTransfer = (loanLegWaiting = false) => {
   server.api = createFixtureApi({
     signedIn: true,
-    importedTransfers: [{ budgetId: FIXTURE_BUDGET_ID, accountId: 'bills', transferAccountId: 'mortgage', date: '2026-12-10', amountCents: -40000 }],
+    importedTransfers: [{ budgetId: FIXTURE_BUDGET_ID, accountId: 'bills', transferAccountId: 'mortgage', date: '2026-12-10', amountCents: -40000, otherNeedsApproval: loanLegWaiting }],
   });
 };
 afterEach(() => { cleanup(); localStorage.clear(); });
@@ -62,14 +62,27 @@ describe('the register\'s to-do banner and filter', () => {
     expect(registerRows().some((r) => r.includes('Starting balance'))).toBe(false);
   });
 
-  it('do not count the same transfer again on the loan side, and the side panel dot agrees', async () => {
-    // It waits once, on its cash leg, where its category sits (owner, 3 December 2026).
+  it('ask for the category on the loan side too, but count the transfer to categorise once, and the side panel dot agrees', async () => {
+    // The loan leg waits for approval, as an import leaves it. Each leg asks for the category; the figures count the
+    // transfer once, on its cash leg (owner, 3 December 2026).
+    withImportedLoanTransfer(true);
+    open(`/b/${FIXTURE_BUDGET_ID}/accounts/mortgage`);
+
+    expect(await screen.findByRole('combobox', { name: /^Category for Payment from Bills account/ })).toBeTruthy();
+    expect(screen.getByText('From the bank. Choose a category, then tick to approve.')).toBeTruthy();
+    const todo = await todoBanner();
+    expect(todo.textContent).toContain('1 to approve');
+    expect(todo.textContent).not.toContain('to categorise');
+    expect(await screen.findByRole('link', { name: 'Home loan', description: '1 transaction to approve or categorise' })).toBeTruthy();
+    expect(await screen.findByRole('link', { name: 'Bills account', description: '1 transaction to approve or categorise' })).toBeTruthy();
+  });
+
+  it('count the transfer once on the loan side when its loan leg is not waiting', async () => {
     withImportedLoanTransfer();
     open(`/b/${FIXTURE_BUDGET_ID}/accounts/mortgage`);
 
-    await waitFor(() => expect(registerRows().some((r) => r.includes('Bills account'))).toBe(true));
+    expect(await screen.findByRole('combobox', { name: /^Category for Payment from Bills account/ })).toBeTruthy();
     expect(document.querySelector('.todo')?.textContent ?? '').not.toContain('to categorise');
-    expect(await screen.findByRole('link', { name: 'Bills account', description: '1 transaction to approve or categorise' })).toBeTruthy();
     expect(screen.getByRole('link', { name: 'Home loan' }).getAttribute('aria-describedby')).toBeNull();
   });
 });

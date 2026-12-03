@@ -175,7 +175,7 @@ public class AllAccountsTests(TestHost host) : IClassFixture<TestHost>
     [Fact]
     public async Task An_uncategorised_transfer_between_cash_and_a_loan_counts_once_in_the_figures_to_categorise()
     {
-        // Owner, 3 December 2026: the transfer waits on its cash leg, where the category sits, and is counted there only.
+        // Owner, 3 December 2026: both legs ask for the category, and the transfer is counted once, on its cash leg.
         var api = await NewBudget();
         var cash = await api.CreateAccount("Once Cash", openingCents: 100000);
         var loan = await api.CreateAccount("Once Loan", group: "loan", openingCents: -500000, loan: Loan);
@@ -186,8 +186,10 @@ public class AllAccountsTests(TestHost host) : IClassFixture<TestHost>
         var cashLeg = Leg(await api.Transactions(cash));
         var loanLeg = Leg(await api.Transactions(loan));
         Assert.True(cashLeg.GetProperty("needsCategory").GetBoolean());
-        Assert.False(loanLeg.GetProperty("needsCategory").GetBoolean());
-        Assert.False(loanLeg.GetProperty("needsAttention").GetBoolean());
+        Assert.True(loanLeg.GetProperty("needsCategory").GetBoolean());
+        Assert.True(loanLeg.GetProperty("needsAttention").GetBoolean());
+        Assert.False(loanLeg.GetProperty("countsToCategorise").GetBoolean());
+        Assert.True(cashLeg.GetProperty("countsToCategorise").GetBoolean());
 
         Assert.Equal(1, (await api.Account(cash)).GetProperty("attentionCount").GetInt32());
         Assert.Equal(0, (await api.Account(loan)).GetProperty("attentionCount").GetInt32());
@@ -212,6 +214,7 @@ public class AllAccountsTests(TestHost host) : IClassFixture<TestHost>
         var loanRow = (await api.Transactions(loan)).EnumerateArray().Single(t => t.GetProperty("transferAccountId").ValueKind != JsonValueKind.Null);
         var loanLeg = loanRow.Id();
         Assert.True(loanRow.GetProperty("needsCategory").GetBoolean());
+        Assert.True(loanRow.GetProperty("countsToCategorise").GetBoolean());
         Assert.Equal(1, (await api.Account(loan)).GetProperty("attentionCount").GetInt32());
 
         var list = await List(api);
