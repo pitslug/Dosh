@@ -27,15 +27,10 @@ Open items found during the build that were not fixed in the slice that found th
 - Which categories hold line items is read once per import apply, so a line item another request adds under a category during the rows phase is not seen and a row may land on that category. The race existed before (the check was per row, not locked); the window is now the whole rows phase. `src/Api/Transactions/ImportLookups.cs`.
 - A held row the import leaves unchanged still rises one revision (it is written at the first save to check the hold; a changed row rises two). That can make an undo step for that row stale though its content did not change. Pre-existing. `src/Api/Import/ImportWriter.cs` (`LoadAndHoldAsync`).
 - An import's Apply is tied to its request: it runs only while the request is open, and the person sees nothing (no progress, and no outcome if the answer is lost) until it answers. A separate later piece: progress and outcome, without changing what the apply writes. `src/Api/Import/ImportFeature.cs`, `src/web`.
-- **owner** A tracking account whose transactions do not add up is listed on the run that creates it, though its balance here is YNAB's figure and nothing needs correcting. Drop it from the list if it is only noise. `src/Api/Import/ImportPlanner.cs` (`ListUnbalanced`).
 - `useBudgetGone` keeps its own set of budgets already handled and clears an entry when `GET /budgets` lists it again; deriving "already handled" from the list's contents would leave one source of truth. `src/web/src/shell/useBudgetGone.ts`.
-- **owner** Register: above phone width the columns are fixed by the header (owner, 1 December 2026: edit mode never changes column widths). With the running total hidden, the running-total column keeps no width and the state column widens to 152 px in every state, idle included, so an edit row's buttons fit there; check the look. At phone width (up to 760 px) the table still lays out from its contents and scrolls sideways, so entering edit mode there still moves columns (Date about 64 to 138 px). `mockups/assets/dosh.css`.
 - **owner** Register at phone width: the split lines' Category boxes are narrow and the row's buttons sit off to the right, as for any edit row; the whole register table (about 616 px at a 375 px screen) scrolls sideways, editing or not. A clean fix is a phone layout for the register (stacked rows, or editing in a sheet), which needs a design decision first. `mockups/register.html`.
-- **owner** Register: the edit row cannot empty a stored loan or tracking transfer's Category box (it is required, as on every row), though `PATCH` with `categoryId: null` from either leg clears it while uncleared. Decide whether the web should offer that. Undo step words ("transfer to Home loan") still say transfer for a payment. `src/web/src/register/undo.ts`.
 - The approve decision for a loan-side leg can rest on the other leg's category, which is not held against a concurrent edit (same as the tick). `src/Api/Transactions/TransactionWriter.cs`.
 - **owner** Needs by a date, top up: a payment still outstanding when the next cycle begins leaves its money counted towards the new cycle, so that month asks too little (for a cycle longer than a month, the whole cycle asks nothing and shows covered) and the line goes short when both land; the forward figures do not show it. Cannot be fixed without tying payments to occurrences, which `docs/SPEC.md` 4.15 removed. Watch it in the parallel-run month.
-- **owner** Covering money for a need by a date (funded ahead, Runway) excludes all spending on the line in the cycle, not only the payment, so a line that also pays for other things looks better covered ahead than its cash is. `docs/SPEC.md` 2.2.
-- **owner** The upgrade migration `HidePaymentCategoriesOfClosedAccounts` hid every closed account's payment category without the money check (SQL cannot work out Available); one that held money is still in the totals and can be shown again in Budget settings. Decide whether to look for any such category after upgrading. `src/Api/Data/Migrations`.
 - A hand hide of a payment category racing a reopen of its account can leave an open account's payment category hidden: `Category` has no concurrency token, so the hide's check (account closed) can be stale when it saves. `src/Api/Categories/CategoryService.cs`, `src/Api/Accounts/AccountService.cs`.
 - After a payment category is hidden, an allocation, an undo, or an edit on its closed account can still put money into it, out of sight; the money check runs only at hide time. `src/Api/Budget/BudgetService.cs`, `src/Api/Undo`, `src/Api/Transactions`.
 
@@ -54,18 +49,16 @@ Open items found during the build that were not fixed in the slice that found th
 ## Register entry (owner, 1 December 2026), left after the build
 
 ## Ideas from the owner (1 December 2026)
-- **Hidden categories, kept out of the way.** For something no longer needed (a cancelled subscription) that cannot be deleted because transactions use it. A category can already be hidden in Budget settings and keeps its transactions; what is wanted is a "Hidden" group that collects them and sits at the bottom of the budget page, collapsed by default, so they can be found and brought back. Decide what a hidden category with money still in it shows. The owner wants hiding offered as a button in the category's editing panel (1 December 2026): clicking a category's name opens a small panel with the name to edit and Hide, Delete, Cancel and OK; hidden categories then collect in the Hidden group at the bottom of the budget page. Dosh's own buttons and wording. Needs a mock-up.
-- **Update Payee Settings.** (owner, 2 December 2026) Once payees have their own window, decide what goes in it beyond today's rename, merge and delete: a category choice for each payee (follow its history, always use the owner's choice, or never fill), and renaming rules that turn text from the bank into a saved payee. Renaming rules have nothing to act on until bank sync or a bank file import brings raw text in. Dosh's own wording and look. Needs a mock-up. **owner**
+- **Hidden categories, kept out of the way.** For something no longer needed (a cancelled subscription) that cannot be deleted because transactions use it. A category can already be hidden in Budget settings and keeps its transactions; what is wanted is a "Hidden" group that collects them and sits at the bottom of the budget page, collapsed by default, so they can be found and brought back. Decide what a hidden category with money still in it shows. The owner wants hiding offered as a button in the category's editing panel (1 December 2026): clicking a category's name opens a small panel with the name to edit and Hide, Delete, Cancel and OK; hidden categories then collect in the Hidden group at the bottom of the budget page. Dosh's own buttons and wording. Needs a mock-up. Owner, 4 December 2026: build it straight after Return and hide.
+- **Update Payee Settings.** (owner, 2 December 2026) Once payees have their own window, decide what goes in it beyond today's rename, merge and delete: a category choice for each payee (follow its history, always use the owner's choice, or never fill), and renaming rules that turn text from the bank into a saved payee. Renaming rules have nothing to act on until bank sync or a bank file import brings raw text in. Dosh's own wording and look. Needs a mock-up. Owner, 4 December 2026: build the category choice and renaming rules together with bank sync or a bank file import.
 
 ## Left after the split and move batch (2 December 2026)
 
 ## Left after the fortnightly need (2 December 2026)
 - `whyText` in `src/web/src/budget/text.ts` works the weekly and fortnightly month figures out in the client, a second copy of the server's rounding rule; the server could supply the sentence's figures.
 - A row stored with an undefined kind or mode before enums had to be words (a `Needs` row whose `Kind` is not `Weekly`, `Fortnightly` or `Monthly`, or whose `Mode` is not `TopUp` or `SetAside`) still breaks every budget read of its budget (`BudgetSnapshot.BuildNeeds` throws). Find one with `SELECT "Id", "BudgetId", "Kind", "Mode" FROM "Needs" WHERE "Kind" NOT IN ('Weekly','Fortnightly','Monthly') OR "Mode" NOT IN ('TopUp','SetAside')`; the same holds for a scheduled item's `Mode` and `Pattern`, which the engine also reads.
-- A person cannot change only the letter case of a twin category's name while the other twin exists (it is refused as a clash); rename the other first. Decide if that matters. **owner**
 
 ## Left after the one-name rule (2 December 2026)
-- Name what is there (built 3 December 2026, SPEC 4.9) is not an undo step, like every category change; it is put back by hand (SPEC 4.9 says how). The ask's words say "transactions, allocations or a need" rather than the proposed "transactions", because a need alone also triggers it: confirm the words. A hidden category with history is refused rather than asked about. **owner**
 
 ## Left after the budget windows (2 December 2026)
 
@@ -146,6 +139,14 @@ Open items found during the build that were not fixed in the slice that found th
 
 ## Owner decisions, 3 December 2026 (settled, nothing to build)
 
+- **An imported cash-loan transfer waiting for approval keeps two dots** (cash account to categorise, loan account to approve): each account shows what its own row waits for (owner, 4 December 2026).
+- **The import keeps listing a tracking account whose transactions do not add up** (owner, 4 December 2026).
+- **Covering money for a need by a date stays as it is** (owner, 4 December 2026).
+- **No check for a payment category the old upgrade hid with money in it** (owner, 4 December 2026); show it again in Budget settings if noticed.
+- **The register's state column at 152 px with the running total hidden is accepted** (owner, 4 December 2026).
+- **A case-only rename beside a twin stays refused** until the other twin is renamed (owner, 4 December 2026).
+- **Name what is there stays as built**: not undoable, its words name every trigger, a hidden category with history is refused (owner, 4 December 2026).
+
 - **Card refunds across cards stay as they are**: one card spending while another refunds in the same category can show the first card's payment category above the cash set aside; totals conserve (owner).
 - **A top up need's built-up balance counts as spare, by design**: a real savings category is set aside, never top up (owner).
 - **A parent category sets no priority for its line items** (owner).
@@ -175,12 +176,16 @@ Open items found during the build that were not fixed in the slice that found th
 
 ## Web closing package (review of 3 December 2026, advisories)
 
-- **The Now box shows its Funded tick whenever nothing is left to add**, including a top up need whose carry covers the month with nothing allocated (no press happened). The owner decided Covered for the Plan box; ask whether the Now box gets the same. **owner**
 - **Keys on a tick box reached by Tab act on the current row**, not the box's row (A, C, D, E, Enter, Delete); only the arrows read the box's row (`data-row`). Deeper fix: focusing a row's tick box makes it current (`onFocus` sets `cur`), one rule for every key, and the `data-row` read goes.
 
 ## Server closing package (review of 4 December 2026, advisories)
 
-- **One imported cash-loan transfer waiting for approval still lights two dots** (**owner**): the cash account for its category and the loan account for its approval, though approving waits on the category. Should approval on the loan leg of an uncategorised cash-loan transfer also be counted on the cash leg? The same two-dot case arises when the cash account is closed (its leg still counts on the closed account).
 - **No test approves the loan leg end to end** after a category is picked on it (`approveIfReady` or the tick), through the API or the fixtures.
 - **Each budget read classifies every entry twice** (`DataMonths` and `Calculate`) and builds `ToEngineInputs()` twice; correct, slower on large budgets.
 - **`FortnightlyNeedTests`' fund-period loop accepts 200 or 400**, failing only on a 500.
+
+## Owner decisions, 4 December 2026 (to build)
+
+- **Return and hide, next session**: finish branch `r4-hide-returns` with the deeper fix (the refusal kept inside the question's own state), review, merge. Then the Hidden categories group.
+- **The Now box reads "Covered"** when nothing is left to add and nothing is allocated this month, as the Plan box does; the tick only when an allocation did it.
+- **The register's edit row may empty a stored transfer's Category box** between cash and a loan or tracking account while the row is uncleared, as the server allows (`PATCH categoryId: null` from either leg).
