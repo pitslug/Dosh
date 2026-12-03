@@ -7,7 +7,7 @@ const today = new Date(2026, 11, 10);
 const loan = { isRepayment: false, followsLoan: false, repaymentCents: null, frequency: null, amountFollows: false, scheduleFollows: false };
 function readOf(byDate: Partial<NeedByDate>): CategoryNeed {
   return {
-    kind: 'byDate', amountCents: 6500, mode: 'topUp', priority: 'important', loan, mayHold: true, mayHoldCode: null, mayHoldDetail: null,
+    kind: 'byDate', amountCents: 6500, mode: 'topUp', priority: 'important', loan, mayHold: true, mayHoldCode: null, mayHoldDetail: null, revision: 'stamp-1', unreadable: false,
     byDate: {
       scheduledItemId: 'si-1', nextDue: '2027-01-09', baseDue: '2027-01-09', ended: false, repeat: 'months', everyMonths: 1, dayOfMonth: 9, isActive: true,
       stored: { offered: true, words: null, weekendRule: null, daysAfter: 0 }, ...byDate,
@@ -21,8 +21,16 @@ describe('the need window’s body', () => {
   it('keeps the stored schedule when the date and repeat are as the form started, for a months read', () => {
     const read = readOf({});
     expect(needBody(read, initialValues(read, today), today)).toEqual({
-      kind: 'byDate', amountCents: 6500, mode: 'topUp', priority: 'important', byDate: { scheduledItemId: 'si-1', repeat: 'keep', isActive: true },
+      kind: 'byDate', amountCents: 6500, mode: 'topUp', priority: 'important', byDate: { scheduledItemId: 'si-1', repeat: 'keep', isActive: true }, revision: 'stamp-1',
     });
+  });
+
+  it('carries the read’s stamp in every body, so a write decided on a need since changed is refused', () => {
+    const read = readOf({});
+    const start = initialValues(read, today);
+    expect(needBody(read, { ...start, repeat: 'm3' }, today)).toMatchObject({ revision: 'stamp-1' });
+    expect(needBody(read, { ...start, kind: 'weekly' }, today)).toMatchObject({ revision: 'stamp-1' });
+    expect(needBody(read, { ...start, kind: 'none' }, today)).toMatchObject({ revision: 'stamp-1' });
   });
 
   it('starts a changed repeat on a kept read from its base date, with its day', () => {
@@ -43,6 +51,7 @@ describe('the need window’s body', () => {
   it('sends no priority with Nothing, so a priority changed elsewhere stands', () => {
     const read = readOf({});
     expect(needBody(read, { ...initialValues(read, today), kind: 'none', priority: 'critical' }, today))
-      .toEqual({ kind: 'none', amountCents: 0, mode: 'topUp', byDate: null });
+      .toEqual({ kind: 'none', amountCents: 0, mode: 'topUp', byDate: null, revision: 'stamp-1' });
+
   });
 });

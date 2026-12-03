@@ -34,11 +34,11 @@ async function category(id: string, b = home()): Promise<BudgetCategory> {
   return must(month.groups.flatMap((g) => g.categories.flatMap((c) => [c, ...c.items])).find((c) => c.id === id));
 }
 
-/** What an unedited Save sends: the read's amount, mode and priority, and its stored schedule kept by its id. */
+/** What an unedited Save sends: the read's amount, mode and priority, its stored schedule kept by its id, and the read's stamp. */
 function keepOf(n: CategoryNeed, over: Partial<NeedWrite> = {}, active = n.byDate?.isActive ?? true): NeedWrite {
   return {
     kind: 'byDate', amountCents: n.amountCents, mode: n.mode, priority: n.priority,
-    byDate: { scheduledItemId: must(n.byDate).scheduledItemId, repeat: 'keep', isActive: active }, ...over,
+    byDate: { scheduledItemId: must(n.byDate).scheduledItemId, repeat: 'keep', isActive: active }, revision: n.revision, ...over,
   };
 }
 
@@ -432,7 +432,20 @@ describe('the preview', () => {
     expect(await screen.findByText('$65.00 on the 9th of every month, next on Sat 9 Jan 2027.')).toBeTruthy();
   });
 
+  it('never shows a refusal about one amount beside a corrected amount while the corrected body is being checked', async () => {
+    await open(await category('rego'));
+    await screen.findByText('$780.00 every year, next on Mon 3 May 2027.');
+    fireEvent.change(input('Amount'), { target: { value: '99999999999' } });
+    expect(await screen.findByText('The amount is larger than the app can hold.')).toBeTruthy();
+    // The corrected amount's answer is held: until it comes, the window says it is checking, never the old refusal.
+    vi.spyOn(home(), 'previewNeed').mockImplementation(() => new Promise(() => undefined));
+    fireEvent.change(input('Amount'), { target: { value: '800' } });
+    expect(screen.queryByText('The amount is larger than the app can hold.')).toBeNull();
+    expect(screen.getByText('Checking the dates…')).toBeTruthy();
+  });
+
   it('shows the server’s refusal where the sentence would be, and typing goes on', async () => {
+
     const preview = vi.spyOn(home(), 'previewNeed').mockRejectedValue(new ApiError(400, 'Every how many months must be from 1 to 120.', null, 'need_invalid'));
     await open(await category('water'));
     fireEvent.change(select('Repeats'), { target: { value: 'custom' } });
@@ -520,7 +533,7 @@ describe('Save sends one PUT', () => {
     expect(screen.getByText('Saving this removes the amount by a date (Every 2 weeks, next Fri 18 Dec 2026).')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(closed).toHaveBeenCalled());
-    expect(sent(put)).toEqual({ kind: 'none', amountCents: 0, mode: 'topUp', byDate: null });
+    expect(sent(put)).toEqual({ kind: 'none', amountCents: 0, mode: 'topUp', byDate: null, revision: expect.any(String) });
   });
 
   it('keeps the form, the typed values and the server’s words after a refusal, and sends nothing more', async () => {
@@ -595,6 +608,7 @@ describe('Save sends one PUT', () => {
     await waitFor(() => expect(closed).toHaveBeenCalledTimes(1));
     expect(sent(put)).toEqual({
       kind: 'byDate', amountCents: 40000, mode: 'topUp', priority: 'important', byDate: { nextDue: '2027-01-15', repeat: 'months', everyMonths: 1, isActive: true },
+      revision: expect.any(String),
     });
     cleanup();
     await open(await category('groceries'), closed);
@@ -604,7 +618,8 @@ describe('Save sends one PUT', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(closed).toHaveBeenCalledTimes(2));
     expect(put).toHaveBeenCalledTimes(2);
-    expect(sent(put, 1)).toEqual({ kind: 'none', amountCents: 0, mode: 'topUp', byDate: null });
+    expect(sent(put, 1)).toEqual({ kind: 'none', amountCents: 0, mode: 'topUp', byDate: null, revision: expect.any(String) });
+
     expect((await home().getNeed('groceries')).kind).toBe('none');
   });
 
@@ -619,6 +634,32 @@ describe('Save sends one PUT', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Read it again' }));
     await waitFor(() => expect(select('Needed').value).toBe('monthly'));
     expect(input('Amount a month').value).toBe('50.00');
+  });
+
+  it('refuses an edited Save from a window read before another tab changed the need, and says to read it again', async () => {
+    await home().setNeed('groceries', { kind: 'weekly', amountCents: 20000, mode: 'topUp' });
+    const read = await home().getNeed('groceries');
+    await open(await category('groceries'));
+    // Another tab changes the amount after this window read it.
+    await home().setNeed('groceries', { kind: 'weekly', amountCents: 25000, mode: 'topUp' });
+    const put = vi.spyOn(home(), 'setNeed');
+    fireEvent.change(input('Amount a week'), { target: { value: '210' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    expect(await screen.findByText(/^Groceries's need was changed after this window read it\. Read the need again before saving\.$/)).toBeTruthy();
+    // The read's stamp went with the body; the other tab's amount stands.
+    expect(sent(put)).toMatchObject({ revision: read.revision });
+    expect((await home().getNeed('groceries')).amountCents).toBe(25000);
+    fireEvent.click(screen.getByRole('button', { name: 'Read it again' }));
+    await waitFor(() => expect(input('Amount a week').value).toBe('250.00'));
+  });
+
+  it('says a need it could not read, and starts on Nothing so it can be set again', async () => {
+    const original = home().getNeed.bind(home());
+    vi.spyOn(home(), 'getNeed').mockImplementation(async (id) => ({ ...(await original(id)), kind: 'none', amountCents: 0, byDate: null, unreadable: true }));
+    await open(await category('groceries'));
+    expect(within(screen.getByRole('dialog')).getByText('This need could not be read; set it again.')).toBeTruthy();
+    expect(select('Needed').value).toBe('none');
+    expect(Array.from(select('Needed').options).map((o) => o.value)).toEqual(['none', 'weekly', 'fortnightly', 'monthly', 'byDate']);
   });
 
   it('shows the read’s own words above the form and offers only Nothing where the category may hold no need', async () => {
@@ -641,6 +682,8 @@ describe('Save sends one PUT', () => {
 });
 
 describe('a loan’s repayment', () => {
+  /** The warning on the server's word that the need asks for less over a year than the loan's repayments. */
+  const SHORT = "Over a year this asks for less than the loan's repayments of $3,200.00 a month.";
   const followsLoan = () => home().setNeed('homeloan', {
     kind: 'byDate', amountCents: 320000, mode: 'topUp', priority: 'critical', byDate: { repeat: 'months', nextDue: '2026-12-21', everyMonths: 1 },
   });
@@ -665,7 +708,7 @@ describe('a loan’s repayment', () => {
     fireEvent.change(input('Amount'), { target: { value: '3000' } });
     const save = screen.getByRole('button', { name: 'Save' });
     act(() => { fireEvent.click(save, { detail: 1 }); fireEvent.click(save, { detail: 2 }); });
-    expect(await screen.findByText("$3,000.00 is less than the loan's repayment of $3,200.00.")).toBeTruthy();
+    expect(await screen.findByText(SHORT)).toBeTruthy();
     // A browser renders between the two clicks of a double-click: the second lands on Save anyway, and still confirms nothing.
     fireEvent.click(screen.getByRole('button', { name: 'Save anyway' }), { detail: 2 });
     await settle();
@@ -679,12 +722,16 @@ describe('a loan’s repayment', () => {
     const put = vi.spyOn(home(), 'setNeed');
     const closed = vi.fn();
     await open(await category('homeloan'), closed);
+    const preview = vi.spyOn(home(), 'previewNeed');
     fireEvent.change(input('Amount'), { target: { value: '3000' } });
+    // The server has answered for this body, so whether it covers the repayments is known when Save is pressed.
+    await waitFor(() => expect(preview).toHaveBeenCalledWith('homeloan', expect.objectContaining({ amountCents: 300000 })));
+    await act(async () => { await preview.mock.results.at(-1)?.value; });
     // From here time moves only when the test moves it, so the arming timer is still pending after the warning is drawn.
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     try {
       fireEvent.click(screen.getByRole('button', { name: 'Save' }), { detail: 1 });
-      expect(screen.getByText("$3,000.00 is less than the loan's repayment of $3,200.00.")).toBeTruthy();
+      expect(screen.getByText(SHORT)).toBeTruthy();
       // On screen, but the timer has not run: a single deliberate press is not yet a confirmation.
       fireEvent.click(screen.getByRole('button', { name: 'Save anyway' }), { detail: 1 });
       expect(put).not.toHaveBeenCalled();
@@ -713,22 +760,53 @@ describe('a loan’s repayment', () => {
     expect(put).not.toHaveBeenCalled();
   });
 
-  it('warns before lowering the repayment or moving it off the loan’s schedule, then saves on the second press', async () => {
+  it('warns before lowering the repayment or moving it to a schedule whose yearly total falls short, then saves on the second press', async () => {
     await followsLoan();
     const put = vi.spyOn(home(), 'setNeed');
     const closed = vi.fn();
     await open(await category('homeloan'), closed);
     fireEvent.change(input('Amount'), { target: { value: '3000' } });
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
-    expect(await screen.findByText("$3,000.00 is less than the loan's repayment of $3,200.00.")).toBeTruthy();
+    expect(await screen.findByText(SHORT)).toBeTruthy();
     expect(put).not.toHaveBeenCalled();
+    // 3,200.00 every 3 months is 12,800.00 a year, short of the loan's 38,400.00: the server says so.
     fireEvent.change(input('Amount'), { target: { value: '3200' } });
     fireEvent.change(select('Repeats'), { target: { value: 'm3' } });
     fireEvent.click(screen.getByRole('button', { name: 'Save anyway' }));
-    expect(await screen.findByText("This schedule is not the loan's own. Check it still covers the repayment of $3,200.00.")).toBeTruthy();
+    await settle();
+    expect(screen.getByText(SHORT)).toBeTruthy();
     expect(put).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole('button', { name: 'Save anyway' }));
     await waitFor(() => expect(closed).toHaveBeenCalled());
     expect(put).toHaveBeenCalledTimes(1);
   });
+
+  it('asks nothing when a different schedule’s yearly total still covers the repayments, by the server’s word', async () => {
+    await followsLoan();
+    const put = vi.spyOn(home(), 'setNeed');
+    const preview = vi.spyOn(home(), 'previewNeed');
+    const closed = vi.fn();
+    await open(await category('homeloan'), closed);
+    // 9,600.00 every 3 months is 38,400.00 a year, the loan's own yearly total.
+    fireEvent.change(input('Amount'), { target: { value: '9600' } });
+    fireEvent.change(select('Repeats'), { target: { value: 'm3' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(closed).toHaveBeenCalled());
+    expect(put).toHaveBeenCalledTimes(1);
+    expect(screen.queryByText(SHORT)).toBeNull();
+    // The word came from a preview of exactly the body saved.
+    expect(preview.mock.calls.some((c) => JSON.stringify(c[1]) === JSON.stringify(sent(put)))).toBe(true);
+  });
+
+  it('asks the server about the body being saved when its answer has not come yet, and warns on its word', async () => {
+    await followsLoan();
+    const put = vi.spyOn(home(), 'setNeed');
+    await open(await category('homeloan'));
+    fireEvent.change(input('Amount'), { target: { value: '3000' } });
+    // Pressed before the debounced preview could answer.
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    expect(await screen.findByText(SHORT)).toBeTruthy();
+    expect(put).not.toHaveBeenCalled();
+  });
+
 });

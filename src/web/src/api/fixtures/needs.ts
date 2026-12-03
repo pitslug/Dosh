@@ -9,6 +9,8 @@ import { addDays, parseIso, toIso } from '../../dates';
 
 const INVALID = 'need_invalid';
 const STALE = 'need_by_date_stale';
+const CHANGED = 'need_changed';
+
 const MAX_CENTS = 1_000_000_000_000;
 const MAX_MONTHS = 120;
 const KINDS = ['none', 'weekly', 'fortnightly', 'monthly', 'byDate'] as const;
@@ -61,7 +63,7 @@ function refuseUnreadable(input: NeedRequest): NeedRequest {
   if (d) out.byDate = { ...d, repeat: as(d.repeat, ['months', 'keep']) };
   return out as unknown as NeedRequest;
 }
-const stale = (detail: string) => new ApiError(409, detail + ' Read the need again before saving.', null, STALE);
+const stale = (detail: string, code = STALE) => new ApiError(409, detail + ' Read the need again before saving.', null, code);
 const monthLength = (y: number, m0: number) => new Date(y, m0 + 1, 0).getDate();
 const ordinal = (n: number) => `${n}${n % 100 >= 11 && n % 100 <= 13 ? 'th' : ['th', 'st', 'nd', 'rd'][n % 10] ?? 'th'}`;
 
@@ -174,11 +176,34 @@ function cannotHold(store: NeedStore, id: string, c: { name: string; kind: Categ
   return null;
 }
 
+/**
+ * As NeedCover.Covers: whether a need asks for at least the loan's repayments over a year (weekly 52, fortnightly 26,
+ * monthly 12; a need by a date by its pattern: every n weeks 52/n, twice a month 24/n, a monthly pattern 12/n; an inactive
+ * one or none nothing), cross-multiplied in whole numbers.
+ */
+function coversLoan(kind: string, amountCents: number, bill: ScheduledItem | null, loan: { repaymentCents: number; frequency: LoanFrequency }): boolean {
+  const n = Math.max(1, bill?.schedule.everyN ?? 1);
+  const [perYear, every] = kind === 'weekly' ? [52, 1] : kind === 'fortnightly' ? [26, 1] : kind === 'monthly' ? [12, 1]
+    : kind === 'byDate' && bill?.isActive ? (bill.schedule.pattern === 'everyNWeeks' ? [52, n] : bill.schedule.pattern === 'twiceMonthly' ? [24, n] : [12, n])
+    : [0, 1];
+  const loanPerYear = loan.frequency === 'weekly' ? 52 : loan.frequency === 'fortnightly' ? 26 : 12;
+  return amountCents * perYear >= loan.repaymentCents * loanPerYear * every;
+}
+
 export function needEndpoints(store: NeedStore) {
   const found = (id: string) => {
     const c = store.category(id);
     if (!c) throw new ApiError(404, `There is no category with id ${id}.`);
     return c;
+  };
+
+  /** As NeedStamp.Of: a stamp of what the read shows as stored, from its content only, never an id. */
+  const stamp = (id: string): string => {
+    const amount = store.amountNeed(id);
+    if (amount) return `need|${amount.kind}|${amount.amountCents}|${amount.mode}`;
+    const b = store.bill(id);
+    if (!b) return 'none';
+    return `bill|${b.amountCents}|${b.mode ?? 'topUp'}|${b.isActive}|${b.startDate}|${JSON.stringify(b.schedule)}`;
   };
 
   const view = (id: string): CategoryNeed => {
@@ -201,9 +226,11 @@ export function needEndpoints(store: NeedStore) {
       frequency: loanTerms?.frequency ?? null, amountFollows, scheduleFollows,
     };
     const priority = store.priorityOf(id);
-    if (amount) return { kind: amount.kind, amountCents: amount.amountCents, mode: amount.mode, priority, byDate: null, loan, ...hold };
-    if (!bill) return { kind: 'none', amountCents: 0, mode: 'topUp', priority, byDate: null, loan, ...hold };
-    return { kind: 'byDate', amountCents: bill.amountCents, mode: bill.mode ?? 'topUp', priority, byDate: byDateView(bill, store.today), loan, ...hold };
+    // The fixtures store only words they know, so nothing reads as unreadable here.
+    const read = { revision: stamp(id), unreadable: false };
+    if (amount) return { kind: amount.kind, amountCents: amount.amountCents, mode: amount.mode, priority, byDate: null, loan, ...hold, ...read };
+    if (!bill) return { kind: 'none', amountCents: 0, mode: 'topUp', priority, byDate: null, loan, ...hold, ...read };
+    return { kind: 'byDate', amountCents: bill.amountCents, mode: bill.mode ?? 'topUp', priority, byDate: byDateView(bill, store.today), loan, ...hold, ...read };
   };
 
   /** As CategoryNeedService.ApplyAsync: the body read and bounded (400s), then the category's rules (409s), then the need by a date. */
@@ -212,9 +239,13 @@ export function needEndpoints(store: NeedStore) {
     const c = found(id);
     const none = (priority?: Priority): Plan => ({ kind: 'none', amountCents: 0, mode: 'topUp', priority, bill: null, rebuilt: false, dropsWeekendRule: false, dropsDaysAfter: false });
     if (input === null) return none();
+    // As the server, after the body is read: a stamp that is not the stored need's was read before another change.
+    const current = () => {
+      if (input.revision !== undefined && input.revision !== null && input.revision !== stamp(id)) throw stale(`${c.name}'s need was changed after this window read it.`, CHANGED);
+    };
     if (input.kind === undefined || input.kind === null) throw invalid('Choose what this category needs: nothing, an amount each week, fortnight or month, or an amount by a date.');
     if (!KINDS.includes(input.kind)) throw invalid('Choose what this category needs: nothing, an amount each week, fortnight or month, or an amount by a date.');
-    if (input.kind === 'none') return none(input.priority);
+    if (input.kind === 'none') { current(); return none(input.priority); }
     const mode = input.mode ?? 'topUp';
     const amount = input.amountCents;
     if (amount === undefined || amount === null) throw invalid('Enter an amount.');
@@ -239,6 +270,7 @@ export function needEndpoints(store: NeedStore) {
         wanted = { repeat: 'months', nextDue: b.nextDue, everyMonths: b.everyMonths, day, isActive, sent };
       }
     }
+    current();
     const refused = cannotHold(store, id, c, byDate);
     if (refused) throw refused;
     const base = { kind: input.kind, amountCents: amount, mode, priority: input.priority };
@@ -293,11 +325,13 @@ export function needEndpoints(store: NeedStore) {
     },
     previewNeed: (id: string, body: NeedRequest): NeedPreview => {
       const p = plan(id, body);
-      if (!p.bill) return { nextDates: [], schedule: null, rebuilds: false, dropsWeekendRule: false, dropsDaysAfter: false };
+      const loan = store.loanOf(id);
+      const covers = loan ? coversLoan(p.kind, p.amountCents, p.kind === 'byDate' ? p.bill : null, loan) : null;
+      if (!p.bill) return { nextDates: [], schedule: null, rebuilds: false, dropsWeekendRule: false, dropsDaysAfter: false, coversLoan: covers };
       return {
         nextDates: datesFrom(p.bill, store.today, 4),
         schedule: isMonths(p.bill) ? { everyMonths: p.bill.schedule.everyN ?? 1, dayOfMonth: p.bill.schedule.dayOfMonth ?? 1 } : null,
-        rebuilds: p.rebuilt, dropsWeekendRule: p.dropsWeekendRule, dropsDaysAfter: p.dropsDaysAfter,
+        rebuilds: p.rebuilt, dropsWeekendRule: p.dropsWeekendRule, dropsDaysAfter: p.dropsDaysAfter, coversLoan: covers,
       };
     },
   };

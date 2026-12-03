@@ -1,7 +1,8 @@
 // Pure budget-page logic. Engine figures come from the API; this only adds up
 // and words what the page shows.
 import { formatMoney } from '../money';
-import type { BudgetBuffer, BudgetCategory, BudgetGroup, BudgetMonth, BudgetPay, Cents, NeedChoice, Priority, ScheduledItem } from '../api/types';
+import type { BudgetBuffer, BudgetCategory, BudgetGroup, BudgetMonth, BudgetPay, Cents, LoanFrequency, NeedChoice, Priority, ScheduledItem } from '../api/types';
+
 
 /** Leaf categories (the ones money is allocated to) in display order. */
 export function leaves(groups: BudgetGroup[]): BudgetCategory[] {
@@ -123,21 +124,27 @@ export function scheduleText(item: ScheduledItem): string {
   }
 }
 
+const PER: Record<LoanFrequency, string> = { weekly: 'a week', fortnightly: 'a fortnight', monthly: 'a month' };
+
 /**
  * Why a choice of need falls short of a loan's own repayment (brief 5.6). The owner may still save it, for a
- * loan from family say, but is shown these first. Empty when the choice covers the repayment at Critical.
+ * loan from family say, but is shown these first. Empty when the choice covers the repayment at Critical. Whether it covers
+ * the loan's yearly repayments is the server's word (`covers`, the preview's `coversLoan` for the body being saved): nothing
+ * is compared here.
  */
 export function loanNeedWarnings(
-  choice: { kind: NeedChoice; amountCents: Cents; active: boolean; priority: Priority; scheduleChanged?: boolean },
-  repaymentCents: Cents,
+  choice: { kind: NeedChoice; active: boolean; priority: Priority; covers: boolean | null },
+  loan: { repaymentCents: Cents; frequency: LoanFrequency },
 ): string[] {
-  const repayment = formatMoney(repaymentCents);
+  const repayment = formatMoney(loan.repaymentCents);
+  const short = `Over a year this asks for less than the loan's repayments of ${repayment} ${PER[loan.frequency]}.`;
   const out: string[] = [];
   if (choice.kind === 'none') out.push(`Nothing will be set aside for this loan. Its repayment is ${repayment}.`);
-  else if (choice.kind !== 'byDate') out.push(`A weekly, fortnightly or monthly amount replaces the loan's repayment of ${repayment}, so its due dates are no longer tracked.`);
-  else if (!choice.active) out.push(`An inactive need asks for nothing. The loan's repayment is ${repayment}.`);
-  else if (choice.scheduleChanged) out.push(`This schedule is not the loan's own. Check it still covers the repayment of ${repayment}.`);
-  else if (choice.amountCents < repaymentCents) out.push(`${formatMoney(choice.amountCents)} is less than the loan's repayment of ${repayment}.`);
+  else if (choice.kind === 'byDate' && !choice.active) out.push(`An inactive need asks for nothing. The loan's repayment is ${repayment}.`);
+  else {
+    if (choice.kind !== 'byDate') out.push(`A weekly, fortnightly or monthly amount replaces the loan's repayment of ${repayment}, so its due dates are no longer tracked.`);
+    if (choice.covers === false) out.push(short);
+  }
   if (choice.kind !== 'none' && choice.priority !== 'critical')
     out.push('A loan repayment is normally Critical. At a lower priority it is funded after the Critical categories when money is short.');
   return out;

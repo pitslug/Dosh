@@ -274,11 +274,14 @@ export interface NeedLoan {
 }
 /**
  * GET and PUT /categories/{id}/need. `loan` and the `mayHold` fields are read only. `mayHold: false` says the category may
- * hold no need but `none`: `mayHoldCode` is the code a write of another kind gets, `mayHoldDetail` its words.
+ * hold no need but `none`: `mayHoldCode` is the code a write of another kind gets, `mayHoldDetail` its words. `revision` is
+ * the server's stamp of what is stored, sent back with every PUT (a stale one is refused, `need_changed`). `unreadable`:
+ * what is stored holds a word the app does not know; the read says `none` and a write replaces it.
  */
 export interface CategoryNeed {
   kind: NeedChoice; amountCents: Cents; mode: NeedMode; priority: Priority; byDate: NeedByDate | null; loan: NeedLoan;
   mayHold: boolean; mayHoldCode: 'buffer_takes_no_need' | 'need_on_card_payment' | 'need_on_parent' | null; mayHoldDetail: string | null;
+  revision: string; unreadable: boolean;
 }
 /**
  * The need by a date in a write: `keep` echoes `scheduledItemId`. `dayOfMonth` left out means the stored day for an echo,
@@ -287,13 +290,16 @@ export interface CategoryNeed {
 export interface NeedByDateWrite {
   scheduledItemId?: Id | null; nextDue?: IsoDate | null; repeat: NeedRepeat; everyMonths?: number | null; dayOfMonth?: number | null; isActive?: boolean;
 }
-export interface NeedWrite { kind: NeedChoice; amountCents?: Cents; mode?: NeedMode; priority?: Priority; byDate?: NeedByDateWrite | null }
+export interface NeedWrite { kind: NeedChoice; amountCents?: Cents; mode?: NeedMode; priority?: Priority; byDate?: NeedByDateWrite | null; revision?: string }
 /** The PUT's body; null is `none`. */
 export type NeedRequest = NeedWrite | null;
 /** POST /categories/{id}/need/preview: what the write would store, worked out by the server. */
 export interface NeedPreview {
   nextDates: IsoDate[]; schedule: { everyMonths: number; dayOfMonth: number } | null; rebuilds: boolean; dropsWeekendRule: boolean; dropsDaysAfter: boolean;
+  /** On a loan's payment category with terms: whether the need asks for at least the loan's repayments over a year; null elsewhere. */
+  coversLoan: boolean | null;
 }
+
 
 
 /** GET /categories/{id}/transactions: recent rows and split lines in a category, newest first. */
