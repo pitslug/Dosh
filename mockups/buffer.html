@@ -158,7 +158,7 @@ function headline() {
   const u = unallocated(), uf = underfunded(), can = Math.min(uf, Math.max(0, u));
   return `<section class="headline">
     <div class="unalloc ${u === 0 ? 'zero' : u < 0 ? 'negv' : 'pos'}"><span>${LABELS.unallocated}</span><b>${fmt(u)}</b></div>
-    ${uf ? `<div class="fact"><span>Underfunded</span><b>${fmt(uf)}</b><button class="btn blue fund" data-act="fundall" ${can ? '' : 'disabled'} title="Tops up every underfunded category from Unallocated, in list order">${can < uf ? 'Fund ' + fmt(can) + ' of it' : 'Fund it all'}</button></div>`
+    ${uf ? `<div class="fact"><span>Underfunded</span><b>${fmt(uf)}</b><button class="linkbtn" data-act="fundall" ${can ? '' : 'disabled'} title="Tops up underfunded categories, most critical first. Asks before taking Unallocated below zero.">Fund it</button></div>`
       : `<div class="fact"><span>Underfunded</span><b style="color:var(--ok)">Nothing</b><span>every need is met</span></div>`}
     <div class="fact"><span>Funded ahead</span><b>${LONG ? '2 weeks' : '6 weeks'}</b><span>to ${LONG ? 'Mon 18 Jan' : 'Thu 21 Jan'}</span></div>
     <div class="fact hide-s"><span>Next pay</span><b>$2,450</b><span>Jordan, ${LONG ? 'Thu 14 Jan' : 'Thu 17 Dec'}</span></div>

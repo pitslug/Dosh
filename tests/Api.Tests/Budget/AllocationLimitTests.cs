@@ -52,7 +52,7 @@ public class AllocationLimitTests
         using var _ = app;
         await app.Allocate("2026-12", groceries, 20000);
 
-        Assert.Equal("amountCents is beyond the largest amount the app can hold.",
+        Assert.Equal("That amount is beyond the largest amount the app can hold.",
             await TestApi.Problem(await app.Api.Put($"/api/budget/2026-12/categories/{groceries}", new { allocatedCents = cents }), System.Net.HttpStatusCode.BadRequest));
         Assert.Equal(20000, (await app.Month("2026-12")).Figures(groceries).Cents("allocatedCents"));
     }

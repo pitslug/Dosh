@@ -108,7 +108,6 @@ Open items found during the build that were not fixed in the slice that found th
 ## Left after the split and move batch (2 December 2026)
 - **owner decision, 2 December 2026**: phone width gets its own interface later. Do not patch the register's or budget page's phone-width rough edges one by one, and do not raise them as review findings.
 - The move box re-derives Move or Cover each render, so a background change taking Available across zero while the box is open turns a typed "20 to Fuel" into "Cover: 20 from Fuel". Pin the direction when the box opens, or close on a sign change (`src/web/src/pages/budget/MoveBox.tsx`).
-- The allocation PUT's over-the-limit refusal says "amountCents is beyond..." though its field is `allocatedCents` (`BudgetService.BeyondLargest`); SPEC documents the same words.
 
 ## Left after the fortnightly need (2 December 2026)
 - `docs/SPEC.md` section 4 says a request that will not bind answers exactly the one constant, but the import body is read by hand and answers its own words (`src/Api/Import/ImportFeature.cs`), and malformed JSON to a PATCH body answers "must be a JSON object". Name the exceptions or use the constant there.
@@ -125,7 +124,6 @@ Open items found during the build that were not fixed in the slice that found th
 - A moved category keeps its `sortOrder` number, so it may not land where expected in its new place; the tree breaks ties by name. Put it last in its new place.
 - A category add or rename now runs in a serialisable transaction, so on Postgres it can answer the clash 409 against a concurrent allocation write. Names differing only by runs of inner spaces are not twins.
 - Name what is there (built 3 December 2026, SPEC 4.9) is not an undo step, like every category change; it is put back by hand (SPEC 4.9 says how). The ask's words say "transactions, allocations or a need" rather than the proposed "transactions", because a need alone also triggers it: confirm the words. A hidden category with history is refused rather than asked about. **owner**
-- `docs/SPEC.md` 4.13 (register rows) still says "a reconciled row asks to unlock first"; the client now opens one with only its category (`categoryOnly`, `src/web/src/register/logic.ts`). Bring the sentence in line.
 - Bulk `clear` decides with `CanClearAsync` (`TransactionRules.StoredRowHasCategory`), not `TransactionShape.Check`, unlike bulk `setCategory` since 2 December 2026; it skips rather than refuses. Bring it under the one shape function, or record why it stays apart.
 
 ## Left after the budget windows (2 December 2026)
@@ -141,7 +139,6 @@ Open items found during the build that were not fixed in the slice that found th
 - **One uncategorised cash-to-loan transfer counts as two to categorise**, because both legs are rows, though one choice clears both. **Owner**: count it once?
 - **Tests still missing**: `category=income` on a transfer's income effect; the closed-cash-leg rule for a card payment; `transfers=hide` with `attention=true` and with `category=none`.
 - **`RegisterRows.LoadAsync` tracks every category** on the non-search path (it lost `AsNoTracking`). Select id and name only.
-- **The split-line income clause cannot fire**: no write path stores income on a split line. Trim the code or the SPEC's words.
 - **`FullCategoryName` throws if called on rows loaded without `forSearch`.** Not reachable today; make it impossible by type, not by a flag.
 - **Every request reads the whole budget.** Fine at household size. If it grows: narrow by date in SQL when no attention or none filter is set (with the comparison test `AGENTS.md` asks for).
 - **Starting balances do not match `category=income`**, though the register shows them as Unallocated. Left as built.
@@ -155,11 +152,9 @@ Open items found during the build that were not fixed in the slice that found th
 - **A bonus allocated to the buffer in a long month is offered for release again.** Accepted for now (owner, 2 December 2026); the release reads allocation less the month's figure and keeps no record of what was released.
 - **"Takes no funding" lives in two places**: the sign guard in `PeriodFunding.Run` and `BufferNeed.Underfunded`. One predicate on `Need` that both read would be the deeper form.
 - **A month whose buffer figure is exactly zero** (no weekly or fortnightly needs) treats a hand allocation below zero as Underfunded, like any need whose Needed is zero.
-- **`docs/SPEC.md` 2.2 says Fund to Plan adds nothing to the buffer**; in a short month with a hand allocation below zero `planAddCents` is what was taken out. Reword.
 - **No database backstop for one buffer per budget.** The serialisable transaction and the rule's `several` answer cover it; a partial unique index would make it unreachable.
 - **The buffer nomination race test** (Postgres-only) passes in CI but has not been proven by removing the guard once there.
 - **A year with 53 of the nominated weekday draws a week more than it puts in** (2027 for Friday). The outlook shows it; nothing tops the buffer up for it.
-- **The `RunRange` summary comment in `BudgetComputation.cs`** does not mention the buffer's longer run.
 
 ## Left after All accounts (screen side)
 
@@ -213,7 +208,6 @@ Open items found during the build that were not fixed in the slice that found th
 ## Payees: Delete unused (review of 3 December 2026, advisories)
 
 - **The question's count is the list's, not what the server deletes**: a row deleted on another device meanwhile makes it delete one more. The toast says the true number. Deeper fix: send `expectedCount` and refuse on a difference, as the bulk filter does.
-- **Delete unused makes an earlier transaction delete impossible to undo** (`UndoService.RequireValidTargetAsync` refuses a restore whose payee is gone). The single delete had this; the button makes it routine. Worth a line in the question or SPEC 4.12. It is also the reason unused payees are not removed automatically (owner asked, 3 December 2026); the other is that a payee's other names and suggested category go with it.
 - **A payee set up with other names or a suggested category and no rows is swept too.** Owner's call whether the question should say so or leave those out.
 - **The payee panel decides 'used' from `transactionCount > 0`**, which leaves split lines out and pre-empts the server; not reachable through the app (a line's payee always equals its parent's). Reading `unused` needs new words in three places.
 
@@ -226,15 +220,13 @@ Open items found during the build that were not fixed in the slice that found th
 - **The 200-row cap gives a false opening line**: with more than 200 changes to one category in one month, the oldest shown row's before figure reads as 'before this list began'. Fix: read cap + 1 and, when the extra row exists, show no opening (or 'older changes not shown'); the fixture's `slice(0, 200)` mirrors it. No test covers the cap.
 - **Order rests on the wall clock** (`AtTicks`): a clock stepped backwards between two writes shows false gap lines for a fully recorded history. Deeper fix: order by a database sequence.
 - **The read's one snapshot is untested** (`RepeatableRead` in `AllocationMoves.ReadAsync`); sqlite cannot show it. A Postgres test that interleaves a write between the two reads would pin it.
-- **Mock-up differs from the port** in two words: `mockups/budget.html` shows 'Thu 3 Dec' and words an opening as 'Changed outside this list, from ... to ...'; the client shows '3 Dec' and '... before this list began'.
 
 ## Fund it, below zero (review of 3 December 2026, advisories)
 
 - **`belowZero` can write an allocation above `MaxMoveCents`**, which the PUT, the move and fund a period refuse. Not reachable with sane needs; use the fund-period refusal for consistency.
-- **The server funds what is underfunded at the press, not the total the box showed**: on a stale read 'All of it' may take Unallocated lower than shown. Accept and say so in SPEC 4.6, or send an expected total and answer 409.
 - **Untested**: a refresh that removes From Unallocated leaves nothing chosen.
 - **Focus drops to the body** after a press that funds everything (Fund it is unmounted at 0). **A double click on Fund it** opens the box and closes it again; ignore `detail > 1` in `press`, with a test.
-- **Stale words**: `mockups/buffer.html` still draws the old Fund button; comments in `BudgetPage.tsx`, `useCollapsedGroups.ts` and `AllocationLimitTests.cs`; SPEC 4.6 says `leftShort` is empty a sentence before introducing it; `.fund-box .move-list li[role="option"] span:last-child` matches every option's only span.
+- **`.fund-box .move-list li[role="option"] span:last-child`** matches every option's only span, so every option is weight 500; probably meant for a two-span row. Harmless.
 
 ## Fund it from a category (review of 3 December 2026, advisories)
 

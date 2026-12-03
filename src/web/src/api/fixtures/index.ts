@@ -55,7 +55,7 @@ const fail = (status: number, detail: string, freshSignIn: FreshSignIn | null = 
 
 /** The server's bound on a move and on an allocation either way (SPEC 4.6), and its words. */
 const MAX_CENTS = 1_000_000_000_000;
-const BEYOND_LARGEST = 'amountCents is beyond the largest amount the app can hold.';
+const BEYOND_LARGEST = 'That amount is beyond the largest amount the app can hold.';
 /** The monthly buffer's refusal codes (SPEC 4.9). */
 const BUFFER_NOT_ALLOWED = 'buffer_not_allowed';
 const BUFFER_TAKES_NO_NEED = 'buffer_takes_no_need';
