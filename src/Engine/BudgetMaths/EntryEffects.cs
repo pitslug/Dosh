@@ -35,12 +35,16 @@ internal readonly record struct EntryEffect(EffectKind Kind, Money Amount, Guid 
 /// </summary>
 internal static class EntryEffects
 {
-    public static EntryEffect Classify(LedgerEntry entry, BudgetModel model)
+    /// <summary>
+    /// The entry's effect. <paramref name="isLoneLeg"/> says the entry is a transfer leg whose other leg is missing
+    /// (<see cref="TransferPairing"/>); only a cash leg to cash or a card reads it.
+    /// </summary>
+    public static EntryEffect Classify(LedgerEntry entry, BudgetModel model, bool isLoneLeg = false)
     {
         var account = model.Account(entry.AccountId);
         return account.Kind switch
         {
-            AccountKind.Cash => ClassifyCash(entry, model),
+            AccountKind.Cash => ClassifyCash(entry, model, isLoneLeg),
             AccountKind.CreditCard => ClassifyCard(entry, account, model),
             _ => ClassifyLoanOrTracking(entry, account, model),
         };
@@ -58,7 +62,7 @@ internal static class EntryEffects
         return EntryEffect.None;
     }
 
-    private static EntryEffect ClassifyCash(LedgerEntry entry, BudgetModel model)
+    private static EntryEffect ClassifyCash(LedgerEntry entry, BudgetModel model, bool isLoneLeg)
     {
         // Cash | IsStartingBalance | income, whatever IsIncome says
         if (entry.IsStartingBalance) return EntryEffect.Income(entry.Amount);
@@ -68,6 +72,10 @@ internal static class EntryEffects
             var other = model.Account(otherId);
             switch (other.Kind)
             {
+                // Cash | transfer to or from Cash or CreditCard, the other leg missing | cash activity on the Uncategorised
+                // bucket (owner, 3 December 2026): with no other leg to carry it, the money would leave or enter unnoticed.
+                case AccountKind.Cash or AccountKind.CreditCard when isLoneLeg:
+                    return EntryEffect.Cash(BudgetCalculator.UncategorisedId, entry.Amount);
                 // Cash | transfer to or from Cash | none
                 case AccountKind.Cash:
                     return EntryEffect.None;
@@ -125,4 +133,39 @@ internal static class EntryEffects
         // CreditCard | starting balance, or no category | none (debt the budget has not covered)
         return EntryEffect.None;
     }
+}
+
+/// <summary>
+/// Which transfer legs arrive without their other leg (owner, 3 December 2026). A leg's pair is an entry on its other
+/// account that transfers back to its account, on the same date, for the opposite amount: the two legs a transfer is
+/// always written as. Legs are matched by count, so of several like legs only as many as lack a partner are lone; which
+/// of them does not matter, since a lone leg's effect reads only its amount. Pure and independent of input order.
+/// </summary>
+internal sealed class TransferPairing
+{
+    private readonly Dictionary<(DateOnly, Guid, Guid, long), int> _loneLeft = new();
+
+    public TransferPairing(IReadOnlyList<LedgerEntry> entries)
+    {
+        var counts = new Dictionary<(DateOnly, Guid, Guid, long), int>();
+        foreach (var entry in entries)
+            if (Key(entry) is { } key) counts[key] = counts.GetValueOrDefault(key) + 1;
+        foreach (var (key, count) in counts)
+        {
+            var (date, account, other, cents) = key;
+            var partners = counts.GetValueOrDefault((date, other, account, checked(-cents)));
+            if (count > partners) _loneLeft[key] = count - partners;
+        }
+    }
+
+    /// <summary>True for a transfer leg still counted as lone; each call for a like leg uses up one of the lone ones.</summary>
+    public bool TakeLone(LedgerEntry entry)
+    {
+        if (Key(entry) is not { } key || !_loneLeft.TryGetValue(key, out var left) || left == 0) return false;
+        _loneLeft[key] = left - 1;
+        return true;
+    }
+
+    private static (DateOnly, Guid, Guid, long)? Key(LedgerEntry entry) =>
+        entry.TransferAccountId is Guid other ? (entry.Date, entry.AccountId, other, entry.Amount.Cents) : null;
 }

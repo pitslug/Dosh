@@ -32,9 +32,11 @@ describe('funding a period in the fixtures (SPEC 2.3)', () => {
 
   it('funds to Plan with the Plan figure, not capped by Needed, and a need by a date as to Needed', async () => {
     const h = home();
-    // Groceries: 400.00 a week, Plan 1,733.33, 1,600.00 allocated.
+    // Groceries: 400.00 a week, Plan 1,733.33 shown and funded rounded up as 1,733.34 (owner, 3 December 2026), 1,600.00
+    // allocated.
     const groceries = (await read(h, 'groceries')).c;
-    expect(groceries.funding).toMatchObject({ periodAddCents: 0, planAddCents: 13333, planParts: [{ month: FIXTURE_MONTH, addCents: 13333 }] });
+    expect(groceries.figures.planCents).toBe(173333);
+    expect(groceries.funding).toMatchObject({ periodAddCents: 0, planAddCents: 13334, planParts: [{ month: FIXTURE_MONTH, addCents: 13334 }] });
     const water = (await read(h, 'water')).c;
     expect(water.funding?.planAddCents).toBe(water.funding?.periodAddCents);
   });
@@ -60,8 +62,9 @@ describe('funding a period in the fixtures (SPEC 2.3)', () => {
   it('funds to Plan with to: plan', async () => {
     const h = home();
     const r = await h.fundPeriod(FIXTURE_MONTH, { categoryId: 'groceries', scale: 'month', to: 'plan' });
-    expect(r.allocatedCents).toBe(13333);
-    expect(find(r.month, 'groceries').figures.allocatedCents).toBe(173333);
+    // The Plan rounded up for funding (owner, 3 December 2026): 1,733.34 less the 1,600.00 allocated.
+    expect(r.allocatedCents).toBe(13334);
+    expect(find(r.month, 'groceries').figures.allocatedCents).toBe(173334);
   });
 
   it('answers nothing to add with no parts and no step', async () => {

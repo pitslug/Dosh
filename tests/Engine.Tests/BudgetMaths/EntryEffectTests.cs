@@ -167,22 +167,90 @@ public class EntryEffectTests
         Assert.Equal(D(800), month.Unallocated);
     }
 
-    // Pins a known gap, not a rule: the engine does not check that transfer legs arrive in pairs (TODO.md, the entry on
-    // equal and opposite pairs). Whoever adds that check rewrites this test to expect the refusal; it is not deleted.
+    // ---- A transfer arriving as one leg only (owner, 3 December 2026) ----
+    // A cash leg whose other leg is missing counts as uncategorised spending (or money in), so the cash does not leave the
+    // budget unnoticed and the engine does not throw. Its pair is an entry on the other account, transferring back, on the
+    // same date, for the opposite amount. Every case runs through Scenario.Run, which checks conservation.
+
     [Fact]
-    public void A_cash_to_card_transfer_arriving_as_the_cash_leg_alone_has_no_effect_so_the_cash_leaves_the_budget_unnoticed()
+    public void A_cash_to_card_transfer_arriving_as_the_cash_leg_alone_counts_as_uncategorised_spending()
     {
-        // The engine trusts that transfer legs arrive in equal and opposite pairs; it does not check. Pinned as it is today:
-        // no throw, no budget figure moves, and conservation no longer holds (the bank is 100.00 lower than the budget says).
+        // Until 3 December 2026 this leg had no effect, so the bank was 100.00 lower than the budget said.
         var s = new Scenario().StartingBalance(Cash, Nov1, 1000);
         s.Entries.Add(new LedgerEntry(Nov15, Cash, D(-100), TransferAccountId: CardA));
-        var inputs = s.Inputs();
-        var result = BudgetCalculator.Calculate(inputs, Nov, Nov);
-        var month = result.Month(Nov);
+        var result = s.Run(Nov, Dec);
 
-        Assert.All(month.Categories, c => Assert.Equal(Money.Zero, c.Available));
+        var uncategorised = result.Month(Nov).Category(BudgetCalculator.UncategorisedId);
+        Assert.Equal(D(-100), uncategorised.Available);
+        Assert.Equal(D(100), uncategorised.CashOverspent);
+        Assert.Equal(Money.Zero, result.Month(Nov).Category(CardAPayment).Available);
+        Assert.Equal(D(900), result.Month(Dec).Unallocated);
+    }
+
+    [Fact]
+    public void A_cash_to_cash_transfer_arriving_as_one_leg_counts_as_uncategorised_activity_on_that_leg()
+    {
+        // The leg into Savings arrives alone: 250.00 in with no effect would leave the budget 250.00 short of the bank.
+        var s = new Scenario().StartingBalance(Cash, Nov1, 1000);
+        s.Entries.Add(new LedgerEntry(Nov15, Savings, D(250), TransferAccountId: Cash, CategoryId: Groceries));
+        var month = s.Run(Nov, Nov).Month(Nov);
+
+        Assert.Equal(D(250), month.Category(BudgetCalculator.UncategorisedId).Available);
+        Assert.Equal(Money.Zero, month.Category(Groceries).Available);
         Assert.Equal(D(1000), month.Unallocated);
-        Assert.ThrowsAny<Xunit.Sdk.XunitException>(() => Conservation.AssertHolds(inputs, result));
+    }
+
+    [Fact]
+    public void A_cash_to_loan_transfer_arriving_as_the_cash_leg_alone_keeps_its_own_effect()
+    {
+        // The cash side of a transfer with a loan already carries the budget effect, so nothing changes when it is alone.
+        var categorised = new Scenario().StartingBalance(Cash, Nov1, 3000).Allocate(Nov, MortgagePayment, 2000);
+        categorised.Entries.Add(new LedgerEntry(Nov15, Cash, D(-2000), MortgagePayment, Mortgage));
+        Assert.Equal(Money.Zero, categorised.Run(Nov, Nov).Month(Nov).Category(MortgagePayment).Available);
+
+        var bare = new Scenario().StartingBalance(Cash, Nov1, 3000);
+        bare.Entries.Add(new LedgerEntry(Nov15, Cash, D(-500), TransferAccountId: Mortgage));
+        Assert.Equal(D(-500), bare.Run(Nov, Nov).Month(Nov).Category(BudgetCalculator.UncategorisedId).Available);
+    }
+
+    [Fact]
+    public void A_cash_to_tracking_transfer_arriving_as_the_cash_leg_alone_keeps_its_own_effect()
+    {
+        var s = new Scenario().StartingBalance(Cash, Nov1, 1000).Allocate(Nov, Groceries, 300);
+        s.Entries.Add(new LedgerEntry(Nov15, Cash, D(-300), Groceries, House));
+        var month = s.Run(Nov, Nov).Month(Nov);
+
+        Assert.Equal(Money.Zero, month.Category(Groceries).Available);
+        Assert.Equal(Money.Zero, month.Category(BudgetCalculator.UncategorisedId).Available);
+        Assert.Equal(D(700), month.Unallocated);
+    }
+
+    [Fact]
+    public void Of_two_like_transfers_only_the_one_missing_its_other_leg_counts()
+    {
+        // Two 100.00 payments to the card on the same day, one of whose card legs is missing: one pair has no effect on its
+        // cash leg, and the lone cash leg is uncategorised spending.
+        var s = new Scenario().StartingBalance(Cash, Nov1, 1000).Transfer(Cash, CardA, Nov15, 100);
+        s.Entries.Add(new LedgerEntry(Nov15, Cash, D(-100), TransferAccountId: CardA));
+        var month = s.Run(Nov, Nov).Month(Nov);
+
+        Assert.Equal(D(-100), month.Category(BudgetCalculator.UncategorisedId).Available);
+        Assert.Equal(D(-100), month.Category(CardAPayment).Available);
+    }
+
+    [Fact]
+    public void A_leg_is_paired_only_with_a_leg_on_the_same_date_for_the_opposite_amount()
+    {
+        // A card leg on another day, and one for another amount, are not this leg's pair: all three count on their own.
+        var s = new Scenario().StartingBalance(Cash, Nov1, 1000);
+        s.Entries.Add(new LedgerEntry(Nov15, Cash, D(-100), TransferAccountId: CardA));
+        s.Entries.Add(new LedgerEntry(new DateOnly(2026, 11, 16), CardA, D(100), TransferAccountId: Cash));
+        s.Entries.Add(new LedgerEntry(Nov15, CardA, D(90), TransferAccountId: Cash));
+        var inputs = s.Inputs();
+        var month = BudgetCalculator.Calculate(inputs, Nov, Nov).Month(Nov);
+
+        Assert.Equal(D(-100), month.Category(BudgetCalculator.UncategorisedId).Available);
+        Assert.Equal(D(-190), month.Category(CardAPayment).Available);
     }
 
     [Fact]

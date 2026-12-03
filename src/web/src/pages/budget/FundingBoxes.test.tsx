@@ -117,7 +117,9 @@ describe('the Plan box', () => {
     const spy = vi.spyOn(home(), 'fundPeriod');
     open();
     const panel = await select('Groceries');
-    const box = await within(panel).findByRole('button', { name: 'Fund to Plan: $1,733.33, adds $133.33' });
+    // The box shows the Plan (1,733.33) and adds what the server says: the Plan rounded up for funding, 1,733.34, less the
+    // 1,600.00 allocated (owner, 3 December 2026).
+    const box = await within(panel).findByRole('button', { name: 'Fund to Plan: $1,733.33, adds $133.34' });
     expect(box.textContent).toContain('Plan, a month');
     expect(fireEvent.keyDown(box, { key: 'Enter', repeat: true })).toBe(false);
     fireEvent.click(box);

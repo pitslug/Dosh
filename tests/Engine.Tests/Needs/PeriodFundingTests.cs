@@ -276,9 +276,9 @@ public class PeriodFundingTests
     [Fact]
     public void Weekly_25_top_up_with_12_carried_into_a_five_Friday_month_Needed_takes_off_the_carry_and_Plan_does_not()
     {
-        // January 2027: Needed 125.00 - 12.00 = 113.00, shares of 22.60. Plan is 108.33, the 12.00 carried in being within the month figure, shares of
-        // 21.67, 21.67, 21.67, 21.66 and 21.66. Nothing allocated in January; today Friday 1 January, whose week holds
-        // January's first Friday.
+        // January 2027: Needed 125.00 - 12.00 = 113.00, shares of 22.60. Fund to Plan funds the Plan rounded up, 108.34 (owner,
+        // 3 December 2026), the 12.00 carried in being within the month figure, shares of 21.67, 21.67, 21.67, 21.67 and 21.66.
+        // Nothing allocated in January; today Friday 1 January, whose week holds January's first Friday.
         var history = History(Alloc(Budget(), Dec, 1_200));
         var need = new WeeklyNeed(Cents(2_500));
         var today = D(2027, 1, 1);
@@ -286,7 +286,7 @@ public class PeriodFundingTests
         Assert.Equal(Cents(11_300), need.NeededForMonth(Jan, Friday, history));
 
         AssertFigures(need, history, today, 2_260, 4_520, 11_300);
-        Assert.Equal((2_167L, 4_334L, 10_833L), (
+        Assert.Equal((2_167L, 4_334L, 10_834L), (
             Total(Plan(need, history, today, Scale.Week)),
             Total(Plan(need, history, today, Scale.Fortnight)),
             Total(Plan(need, history, today, Scale.Month))));
@@ -309,10 +309,12 @@ public class PeriodFundingTests
     [Fact]
     public void Plan_funds_the_yearly_average_in_weekly_shares_and_is_not_capped_by_Needed()
     {
-        // 25.00 a week is 108.33 a month on average; December needs 100.00. Shares 27.09, 27.08, 27.08, 27.08.
-        AssertPlan(new WeeklyNeed(Cents(2_500)), History(Budget()), D(2026, 12, 2), 2_709, 5_417, 10_833);
-        // With December's 100.00 Needed allocated, Fund to Plan adds the 8.33 above it.
-        AssertPlan(new WeeklyNeed(Cents(2_500)), History(Budget().Allocate(Dec, Line, 100)), D(2026, 12, 2), 0, 0, 833);
+        // 25.00 a week is 108.33 a month on average (the Plan shown); funding rounds it up to 108.34 (owner, 3 December 2026).
+        // December needs 100.00. Shares 27.09, 27.09, 27.08, 27.08.
+        AssertPlan(new WeeklyNeed(Cents(2_500)), History(Budget()), D(2026, 12, 2), 2_709, 5_418, 10_834);
+        Assert.Equal(Cents(10_833), new WeeklyNeed(Cents(2_500)).PlanFigure(Scale.Month));
+        // With December's 100.00 Needed allocated, Fund to Plan adds the 8.34 above it.
+        AssertPlan(new WeeklyNeed(Cents(2_500)), History(Budget().Allocate(Dec, Line, 100)), D(2026, 12, 2), 0, 0, 834);
     }
 
     public static TheoryData<int> BudgetsForDates() => new() { 0, 1, 2, 3, 4, 5 };
@@ -358,9 +360,9 @@ public class PeriodFundingTests
         var history = History(Budget().Allocate(Dec, Line, 50));
         var need = new WeeklyNeed(Cents(2_500), NeedMode.SetAside);
         var today = D(2026, 12, 28);
-        // December to its whole Plan (108.33 - 50.00); January's 108.33 in shares of 21.67, 21.67, 21.67, 21.66, 21.66.
-        Assert.Equal(new[] { new PeriodPart(Dec, Cents(5_833)), new PeriodPart(Jan, Cents(2_167)) }, Plan(need, history, today, Scale.Week));
-        Assert.Equal(new[] { new PeriodPart(Dec, Cents(5_833)), new PeriodPart(Jan, Cents(4_334)) }, Plan(need, history, today, Scale.Fortnight));
+        // December to its whole Plan rounded up (108.34 - 50.00); January's 108.34 in shares of 21.67, 21.67, 21.67, 21.67, 21.66.
+        Assert.Equal(new[] { new PeriodPart(Dec, Cents(5_834)), new PeriodPart(Jan, Cents(2_167)) }, Plan(need, history, today, Scale.Week));
+        Assert.Equal(new[] { new PeriodPart(Dec, Cents(5_834)), new PeriodPart(Jan, Cents(4_334)) }, Plan(need, history, today, Scale.Fortnight));
     }
 
     [Fact]
@@ -371,11 +373,11 @@ public class PeriodFundingTests
         var need = new MonthlyNeed(Cents(8_000));
         Assert.Equal(new[] { new PeriodPart(Dec, Cents(8_000)), new PeriodPart(Jan, Cents(3_200)) },
             Plan(need, History(Budget()), D(2026, 12, 28), Scale.Fortnight));
-        AssertPlan(new WeeklyNeed(Cents(2_500)), History(Budget().Allocate(Nov, Line, 60)), D(2026, 12, 2), 2_709, 5_417, 10_833);
+        AssertPlan(new WeeklyNeed(Cents(2_500)), History(Budget().Allocate(Nov, Line, 60)), D(2026, 12, 2), 2_709, 5_418, 10_834);
     }
 
     /// <summary>Presses Fund to Plan for the week holding each day, viewed in the month, allocating each add before the next press.</summary>
-    private static long[] PressPlanEachWeek(Need need, Scenario s, YearMonth month, params DateOnly[] days)
+    private static long[] PressPlanEachWeek(Need need, Scenario s, YearMonth month, Money endsOn, params DateOnly[] days)
     {
         var adds = new List<long>();
         foreach (var today in days)
@@ -385,24 +387,38 @@ public class PeriodFundingTests
             adds.Add(part.Add.Cents);
             if (!part.Add.IsZero) Alloc(s, month, part.Add.Cents);
         }
-        Assert.Equal(need.PlanFigure(Scale.Month), History(s).AllocatedIn(month));
+        Assert.Equal(endsOn, History(s).AllocatedIn(month));
         return adds.ToArray();
     }
 
     [Fact]
-    public void Fund_to_Plan_pressed_every_week_of_a_four_Friday_month_ends_exactly_on_the_Plan_month_figure()
+    public void Fund_to_Plan_pressed_every_week_of_a_four_Friday_month_ends_exactly_on_the_Plan_month_figure_rounded_up()
     {
-        // 25.00 a week: Plan 108.33, in shares of 27.09, 27.08, 27.08, 27.08 (Fridays 4, 11, 18 and 25 December).
-        var adds = PressPlanEachWeek(new WeeklyNeed(Cents(2_500)), Budget(), Dec, D(2026, 12, 2), D(2026, 12, 9), D(2026, 12, 16), D(2026, 12, 23));
-        Assert.Equal(new long[] { 2_709, 2_708, 2_708, 2_708 }, adds);
+        // 25.00 a week: Plan 108.33, funded as 108.34 (owner, 3 December 2026), in shares of 27.09, 27.09, 27.08, 27.08
+        // (Fridays 4, 11, 18 and 25 December).
+        var adds = PressPlanEachWeek(new WeeklyNeed(Cents(2_500)), Budget(), Dec, Cents(10_834), D(2026, 12, 2), D(2026, 12, 9), D(2026, 12, 16), D(2026, 12, 23));
+        Assert.Equal(new long[] { 2_709, 2_709, 2_708, 2_708 }, adds);
     }
 
     [Fact]
-    public void Fund_to_Plan_pressed_every_week_of_a_five_Friday_month_ends_exactly_on_the_Plan_month_figure()
+    public void Fund_to_Plan_pressed_every_week_of_a_five_Friday_month_ends_exactly_on_the_Plan_month_figure_rounded_up()
     {
-        // January 2027: 108.33 in shares of 21.67, 21.67, 21.67, 21.66, 21.66 (Fridays 1, 8, 15, 22 and 29).
-        var adds = PressPlanEachWeek(new WeeklyNeed(Cents(2_500)), Budget(), Jan, D(2027, 1, 1), D(2027, 1, 6), D(2027, 1, 13), D(2027, 1, 20), D(2027, 1, 27));
-        Assert.Equal(new long[] { 2_167, 2_167, 2_167, 2_166, 2_166 }, adds);
+        // January 2027: 108.34 in shares of 21.67, 21.67, 21.67, 21.67, 21.66 (Fridays 1, 8, 15, 22 and 29).
+        var adds = PressPlanEachWeek(new WeeklyNeed(Cents(2_500)), Budget(), Jan, Cents(10_834), D(2027, 1, 1), D(2027, 1, 6), D(2027, 1, 13), D(2027, 1, 20), D(2027, 1, 27));
+        Assert.Equal(new long[] { 2_167, 2_167, 2_167, 2_167, 2_166 }, adds);
+    }
+
+    [Fact]
+    public void Fund_to_Plan_rounds_a_weekly_or_fortnightly_Plan_up_and_funds_a_monthly_need_its_amount()
+    {
+        // 100.03 a fortnight: 2,600.78 a year, 216.731... a month, shown 216.73 and funded 216.74. 1.00 a week: 52.00 a year,
+        // 4.333... a month, shown 4.33 and funded 4.34. 100.00 a fortnight divides to 216.666..., which both round to 216.67.
+        // A monthly need funds its amount. Viewed in December with nothing allocated or carried in.
+        static long PlanMonth(Need need) => Total(PeriodFunding.PlanThrough(need, History(Budget()), Dec, Dec.Last, Friday));
+        Assert.Equal((21_674L, Cents(21_673)), (PlanMonth(new FortnightlyNeed(Cents(10_003))), new FortnightlyNeed(Cents(10_003)).PlanFigure(Scale.Month)));
+        Assert.Equal((434L, Cents(433)), (PlanMonth(new WeeklyNeed(Cents(100))), new WeeklyNeed(Cents(100)).PlanFigure(Scale.Month)));
+        Assert.Equal((21_667L, Cents(21_667)), (PlanMonth(new FortnightlyNeed(Cents(10_000))), new FortnightlyNeed(Cents(10_000)).PlanFigure(Scale.Month)));
+        Assert.Equal(8_000, PlanMonth(new MonthlyNeed(Cents(8_000))));
     }
 
     // ---- A need by a date, a period over the month end, and a December with no cycle ----
@@ -475,22 +491,23 @@ public class PeriodFundingTests
     }
 
     [Fact]
-    public void Funded_to_Plan_every_month_a_weekly_need_is_never_short_by_more_than_a_cent_once_the_short_months_come_first()
+    public void Funded_to_Plan_every_month_a_weekly_need_is_never_short_once_the_short_months_come_first()
     {
-        // Begun November 2026 (two four-Friday months before January's five): each five-Friday month ends a cent short,
-        // because 108.33 x 3 is 324.99, not 325.00.
-        Assert.Equal(new long[] { 833, 1_666, -1, 833, 1_666, -1, 833, 1_666, -1, 833, 1_666, -1 }, FundedToPlanForAYear(Scenario.Nov));
+        // Begun November 2026 (two four-Friday months before January's five). Fund to Plan funds 108.34 (owner, 3 December
+        // 2026), and 108.34 x 3 is 325.02, so each five-Friday month ends 0.02 more over than the last, where 108.33 left it a
+        // cent short. The year ends a few cents over, by design.
+        Assert.Equal(new long[] { 834, 1_668, 2, 836, 1_670, 4, 838, 1_672, 6, 840, 1_674, 8 }, FundedToPlanForAYear(Scenario.Nov));
     }
 
     [Fact]
     public void A_budget_begun_on_a_five_Friday_month_is_short_in_that_month_once_and_then_as_any_other()
     {
-        // Begun January 2027: 108.33 against 125.00, 16.67 short in January only; overspending never carries.
+        // Begun January 2027: 108.34 against 125.00, 16.66 short in January only; overspending never carries.
         var available = FundedToPlanForAYear(Jan);
-        Assert.Equal(-1_667, available[0]);
-        Assert.Equal(new long[] { 833, 1_666, -1, 833, 1_666, -1, 833, 1_666, -1, 833 }, available[1..11]);
-        // December 2027 follows only one four-Friday month (2027 holds 53 Fridays), so it ends 8.34 short.
-        Assert.Equal(-834, available[11]);
+        Assert.Equal(-1_666, available[0]);
+        Assert.Equal(new long[] { 834, 1_668, 2, 836, 1_670, 4, 838, 1_672, 6, 840 }, available[1..11]);
+        // December 2027 follows only one four-Friday month (2027 holds 53 Fridays), so it ends 8.26 short.
+        Assert.Equal(-826, available[11]);
     }
 
     [Theory]

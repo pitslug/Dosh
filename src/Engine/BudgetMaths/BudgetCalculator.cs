@@ -97,11 +97,12 @@ public static class BudgetCalculator
     private static Dictionary<YearMonth, MonthActivity> ClassifyEntries(IReadOnlyList<LedgerEntry> entries, BudgetModel model)
     {
         var byMonth = new Dictionary<YearMonth, MonthActivity>();
+        var pairing = new TransferPairing(entries);
         foreach (var entry in entries)
         {
             var month = YearMonth.From(entry.Date);
             if (!byMonth.TryGetValue(month, out var sums)) byMonth[month] = sums = new MonthActivity();
-            sums.Add(EntryEffects.Classify(entry, model));
+            sums.Add(EntryEffects.Classify(entry, model, pairing.TakeLone(entry)));
         }
         return byMonth;
     }

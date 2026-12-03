@@ -281,9 +281,9 @@ public class FundPeriodTests
 
     [Theory]
     [InlineData("week", 2_709)]
-    [InlineData("fortnight", 5_417)]
-    [InlineData("month", 10_833)]
-    [InlineData("year", 10_833)]
+    [InlineData("fortnight", 5_418)]
+    [InlineData("month", 10_834)] // the Plan rounded up for funding (owner, 3 December 2026); 108.33 is shown
+    [InlineData("year", 10_834)]
     public async Task Each_leaf_carries_what_funding_to_Plan_through_the_period_would_add(string scale, long expected)
     {
         var (app, food) = await WeeklyAsync("2026-12-02");
@@ -305,12 +305,12 @@ public class FundPeriodTests
 
         var answer = await app.Api.Ok(FundPlan(app.Api, "2026-12", food, "month"));
 
-        Assert.Equal(833, answer.Cents("allocatedCents"));
-        Assert.Equal(new[] { ("2026-12", 833L) }, Parts(answer.GetProperty("parts")));
+        Assert.Equal(834, answer.Cents("allocatedCents"));
+        Assert.Equal(new[] { ("2026-12", 834L) }, Parts(answer.GetProperty("parts")));
         Assert.Equal(JsonValueKind.String, answer.GetProperty("undoStepId").ValueKind);
         Assert.Equal(steps + 1, await StepCountAsync(app));
         var month = answer.GetProperty("month");
-        Assert.Equal(10_833, month.Figures(food).Cents("allocatedCents"));
+        Assert.Equal(10_834, month.Figures(food).Cents("allocatedCents"));
         Assert.Equal(0, Funding(month, food).Cents("planAddCents"));
 
         var again = await app.Api.Ok(FundPlan(app.Api, "2026-12", food, "month"));
@@ -336,13 +336,16 @@ public class FundPeriodTests
     public async Task Weekly_25_top_up_with_12_carried_into_a_five_Friday_month_Needed_takes_off_the_carry_and_Plan_does_not()
     {
         // January 2027 has five Fridays. December's 12.00 is unspent and carries in, so January needs 125.00 - 12.00 =
-        // 113.00; Plan asks its 108.33, the carry being within the month figure. Nothing allocated in January; today Friday 1 January.
+        // 113.00; Plan asks its 108.33 rounded up, 108.34 (owner, 3 December 2026), the carry being within the month figure.
+        // Nothing allocated in January; today Friday 1 January.
         var (app, food) = await WeeklyAsync("2027-01-01");
         using var _ = app;
         await app.Allocate("2026-12", food, 1_200);
 
         var month = await app.Month("2027-01", "?scale=month");
-        Assert.Equal((11_300L, 11_300L, 10_833L), (month.Figures(food).Cents("neededCents"), Funding(month, food).Cents("periodAddCents"), Funding(month, food).Cents("planAddCents")));
+        Assert.Equal((11_300L, 11_300L, 10_834L), (month.Figures(food).Cents("neededCents"), Funding(month, food).Cents("periodAddCents"), Funding(month, food).Cents("planAddCents")));
+        // The Plan shown is unchanged.
+        Assert.Equal(10_833, (await app.Month("2027-01", "?mode=plan")).Figures(food).Cents("planCents"));
         var week = await app.Month("2027-01", "?scale=week");
         Assert.Equal((2_260L, 2_260L, 2_167L), (week.Figures(food).Cents("neededCents"), Funding(week, food).Cents("periodAddCents"), Funding(week, food).Cents("planAddCents")));
     }
