@@ -138,9 +138,9 @@ Worked example (Friday weeks; December 2026 has four Fridays). 25.00 a week, top
 - a leaf with no need: max(0, its lowest Available from the viewed month through the last month with data);
 - a leaf with a need: the smaller of that and max(0, allocated in the viewed month - `AllocationTarget`). Not `overfundedCents`, which is allocated less Needed and ignores the surplus carried in;
 - no exception for the monthly buffer: in a long month its target is `BufferFor(m)`, below zero, so its spare is exactly `releaseCents`; in a short month, what it holds above its Needed;
-- a card's or loan's payment category, a hidden leaf (or a line item of a hidden category) and a category with line items are not sources: their `spareCents` is 0 and funding from one funds nothing.
+- a card's or loan's payment category, a hidden leaf (or a line item of a hidden category) and a category with line items are not sources: a payment category's and a hidden leaf's `spareCents` is 0 and funding from one funds nothing; a category with line items has no `funding` and is refused as a source (4.6).
 
-So a source with anything spare is not underfunded before or after the take, the take leaves no month from the viewed one on below zero for it, and no month's Unallocated falls (the money moves between allocations in one month). Worked examples (engine tests through `Scenario.Run`): a pot with 500.00 allocated in November and -400.00 in January offers 100.00 in November; a quarterly need by a date (420.00 by 19 January) with 140.00 allocated in December against December's 210.00 offers 0.00; 25.00 a week with 700.00 carried into December offers 600.00.
+So a source with anything spare is not underfunded in the viewed month before or after the take (a later month's Underfunded can rise: the take lowers what that month carries in), the take leaves no month from the viewed one on below zero for it, and no month's Unallocated falls (the money moves between allocations in one month). Worked examples (engine tests through `Scenario.Run`): a pot with 500.00 allocated in November and -400.00 in January offers 100.00 in November; a quarterly need by a date (420.00 by 19 January) with 140.00 allocated in December against December's 210.00 offers 0.00; 25.00 a week with 700.00 carried into December offers 600.00.
 
 ### 2.3 Scale (`Budgeting.Engine.Needs`)
 

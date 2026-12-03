@@ -90,7 +90,11 @@ export function FundBox({ totalCents, fromUnallocatedCents, sources, anchor, onC
   function step(by: 1 | -1) {
     const i = choices.findIndex((c) => c.key === active);
     const next = i < 0 ? 0 : Math.max(0, Math.min(choices.length - 1, i + by));
-    setActive(choices[next]?.key ?? null);
+    const to = choices[next];
+    setActive(to?.key ?? null);
+    // The list scrolls once it is long (every category holding spare money is a choice): keep the choice in sight, so
+    // what Enter will send is never out of view. The option is already drawn; only its highlight moves.
+    if (to) document.getElementById(optionId(to))?.scrollIntoView?.({ block: 'nearest' });
   }
 
   function onKeyDown(e: KeyboardEvent<HTMLDivElement>) {

@@ -245,3 +245,12 @@ Open items found during the build that were not fixed in the slice that found th
 - **Focus drops to the body** after a press that funds everything (Fund it is unmounted at 0). **A double click on Fund it** opens the box and closes it again; ignore `detail > 1` in `press`, with a test.
 - **Stale words**: `mockups/buffer.html` still draws the old Fund button; comments in `BudgetPage.tsx`, `useCollapsedGroups.ts` and `AllocationLimitTests.cs`; SPEC 4.6 says `leftShort` is empty a sentence before introducing it; `.fund-box .move-list li[role="option"] span:last-child` matches every option's only span.
 - **Fixture quirk**: a leaf with no need and a negative allocation reads that amount as underfunded; the server reads 0.
+
+## Fund it from a category (review of 3 December 2026, advisories)
+
+- **Taking spare from a month can make the source underfunded in a later month** (**owner**): spare is judged against the viewed month's target only; the forward cap protects later Available, not later Underfunded. Worked case: 25.00 a week top up, November 700.00 allocated and unspent, December -600.00; view November, spare 100.00; take it and December reads Underfunded 100.00. Deeper fix: cap spare so no later data month's `Need.Underfunded` rises.
+- **A top up need treats everything carried beyond the month figure as spare** (**owner**): a savings category set up as top up offers its whole built-up balance; set aside never does; a need by a date before its first cycle offers everything carried. Worth one line in the box or the need window.
+- **A stale press can answer 'Nothing was underfunded.'** when the chosen source has itself become the only underfunded category since the read.
+- **Untested**: a later change to the source makes the undo stale; the `MaxMoveCents` refusal on the source; a second press after a partial take. `SpareTests.A_need_without_a_history_is_refused` passes with the null check removed.
+- **Cost with a far-future date**: the run now always reaches the last data month, so one transaction dated decades ahead makes every read walk those months for each need.
+- **The fixtures' spare reads December's figures in every month** and only the buffer has later months, so no web test sees a forward cap on another category.

@@ -30,8 +30,9 @@ const MODES = [['now', L.now], ['plan', L.plan]] as const satisfies readonly (re
 const targetKey = (t: WriteTarget | null) => (t ? `${t.budgetId}|${t.month}|${t.scale}|${t.mode}` : null);
 
 /**
- * Every leaf the server says has spare money (`funding.spareCents` above zero), in display order, from the unfiltered
- * data: a collapsed group or a filter on screen never hides a source. The figures are the server's; nothing is summed.
+ * Every leaf the server says has spare money (`funding.spareCents` above zero), in display order. It is handed the
+ * budget with hidden categories already removed, which is right only because the server gives a hidden leaf a spare of
+ * zero and a category with line items no funding at all. The figures are the server's; nothing is summed.
  */
 function fundSources(data: BudgetMonth): FundSource[] {
   const sources: FundSource[] = [];

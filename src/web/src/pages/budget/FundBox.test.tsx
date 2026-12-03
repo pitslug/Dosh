@@ -115,6 +115,22 @@ describe('the headline Fund', () => {
     expect(fund).toHaveBeenCalledTimes(1);
   });
 
+  it('scrolls the list to the choice the arrow keys land on, so what Enter will send is always in sight', async () => {
+    const seen: string[] = [];
+    const original = Element.prototype.scrollIntoView;
+    Element.prototype.scrollIntoView = function scrollIntoView(this: Element) { seen.push(this.textContent ?? ''); };
+    try {
+      spyFund();
+      open();
+      const d = await openBox();
+      fireEvent.keyDown(within(d).getByRole('listbox'), { key: 'ArrowDown' });
+      fireEvent.keyDown(within(d).getByRole('listbox'), { key: 'ArrowDown' });
+      await waitFor(() => expect(seen[seen.length - 1]).toBe(GIFTS));
+    } finally {
+      Element.prototype.scrollIntoView = original;
+    }
+  });
+
   it('sends belowZero when the person points to All of it and presses Fund', async () => {
     const fund = spyFund();
     open();
