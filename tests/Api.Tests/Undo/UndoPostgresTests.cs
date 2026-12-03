@@ -53,6 +53,8 @@ public class UndoPostgresTests
         // The clash, not the staleness check: the PUT landed after that check passed.
         var body = System.Text.Json.JsonDocument.Parse(await undo.Content.ReadAsStringAsync()).RootElement;
         Assert.NotEqual(UndoService.StaleCode, body.TryGetProperty("code", out var code) ? code.GetString() : null);
+        // The serialisable transaction's own clash words (BudgetService), not any other 409 that carries no stale code.
+        Assert.Equal("This change clashed with another change made at the same time. Nothing was saved; try again.", body.GetProperty("detail").GetString());
         Assert.Equal(70_000, (await app.Api.Get("/api/budget/2026-11")).Figures(food).Cents("allocatedCents"));
     }
 }

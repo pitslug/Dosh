@@ -213,12 +213,11 @@ public class PayeeRaceTests
         var ibis = await app.PayeeIdAsync("Idle Ibis");
         var ibex = await app.PayeeIdAsync("Idle Ibex");
         // The entry leaves the payee's Revision as it was (it changes at most the suggested category), so only the foreign key catches it.
-        // The order is pinned: delete unused has chosen both payees and not yet saved, and the entry lands on Idle Ibis while
-        // it is still stored. A delete that saved first would fail the check inside the race.
+        // The order is pinned by the condition and Race.Ran: the race runs only inside delete unused's own save, once it has
+        // chosen exactly both payees and before that save reaches the database, so the entry lands on Idle Ibis while it is stored.
         Guid? entered = null;
         app.BeforeSave(db => DeletedPayees(db).SetEquals([ibis, ibex]), async () =>
         {
-            Assert.NotNull(await app.PayeeAsync(ibis));
             entered = (await app.Api.CreateTransaction(
                 new { accountId = account, date = "2026-11-07", amountCents = -1000, payeeName = "Idle Ibis", memo = "entered meanwhile", categoryId = spending })).Id();
         });

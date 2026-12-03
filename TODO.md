@@ -17,7 +17,6 @@ Open items found during the build that were not fixed in the slice that found th
 - Payment category groups are found by name; renaming "Credit card payments" makes the next card create a duplicate group. Mark them with a system kind. `src/Api/Categories/CategoryRules.cs:72`.
 - Fund underfunded checks only the viewed month and today's month, so funding a past month can still push a month strictly between them below zero (`BudgetService.FundUnderfundedInTransactionAsync`).
 - No test races two fund underfunded runs against each other; it is now the only money rule that rests on the serialisable transaction (a Postgres test).
-- `AllocationLimitTests`: the fund underfunded test with a negative Unallocated posts only to today's month; add the viewed-month-positive, today-negative case. The rewritten undo race test in `UndoPostgresTests` should also assert the code is not `undo_stale`.
 - The import writes allocations in its own transaction at default isolation, so it is the one allocation writer that can race fund underfunded.
 - On a loan closed here that was imported before plain loan rows stopped needing a category, each old Uncleared-and-waiting row is listed as "skipped: the account is closed here" on every import re-run until it is ticked (`ImportPlanner.LandPlain`). True, nothing is written, but it repeats.
 - No endpoint deletes a category group. `src/Api/Categories`.
@@ -217,7 +216,6 @@ Open items found during the build that were not fixed in the slice that found th
 - **Delete unused makes an earlier transaction delete impossible to undo** (`UndoService.RequireValidTargetAsync` refuses a restore whose payee is gone). The single delete had this; the button makes it routine. Worth a line in the question or SPEC 4.12. It is also the reason unused payees are not removed automatically (owner asked, 3 December 2026); the other is that a payee's other names and suggested category go with it.
 - **A payee set up with other names or a suggested category and no rows is swept too.** Owner's call whether the question should say so or leave those out.
 - **The payee panel decides 'used' from `transactionCount > 0`**, which leaves split lines out and pre-empts the server; not reachable through the app (a line's payee always equals its parent's). Reading `unused` needs new words in three places.
-- **Two assertions are weaker than they look** in the new API tests: 'names gone' passes through the cascade alone, and the entry race's 'not deleted' passes if the delete runs first.
 
 ## Bulk category change on past rows (owner, 3 December 2026: not critical)
 
@@ -228,14 +226,13 @@ Open items found during the build that were not fixed in the slice that found th
 - **The 200-row cap gives a false opening line**: with more than 200 changes to one category in one month, the oldest shown row's before figure reads as 'before this list began'. Fix: read cap + 1 and, when the extra row exists, show no opening (or 'older changes not shown'); the fixture's `slice(0, 200)` mirrors it. No test covers the cap.
 - **Order rests on the wall clock** (`AtTicks`): a clock stepped backwards between two writes shows false gap lines for a fully recorded history. Deeper fix: order by a database sequence.
 - **The read's one snapshot is untested** (`RepeatableRead` in `AllocationMoves.ReadAsync`); sqlite cannot show it. A Postgres test that interleaves a write between the two reads would pin it.
-- **Untested claims**: fund a period over two months writes a row per month; a row is written when no undo step is stored; the guard refuses an `AllocationChange` in a register step or one Modified or Deleted (not proven by removal); fund underfunded with several categories.
 - **Mock-up differs from the port** in two words: `mockups/budget.html` shows 'Thu 3 Dec' and words an opening as 'Changed outside this list, from ... to ...'; the client shows '3 Dec' and '... before this list began'.
 
 ## Fund it, below zero (review of 3 December 2026, advisories)
 
 - **`belowZero` can write an allocation above `MaxMoveCents`**, which the PUT, the move and fund a period refuse. Not reachable with sane needs; use the fund-period refusal for consistency.
 - **The server funds what is underfunded at the press, not the total the box showed**: on a stale read 'All of it' may take Unallocated lower than shown. Accept and say so in SPEC 4.6, or send an expected total and answer 409.
-- **Untested**: a refresh that removes From Unallocated leaves nothing chosen; a non-boolean `belowZero` answers 400; a parent id in `categoryIds` with `belowZero`.
+- **Untested**: a refresh that removes From Unallocated leaves nothing chosen.
 - **Focus drops to the body** after a press that funds everything (Fund it is unmounted at 0). **A double click on Fund it** opens the box and closes it again; ignore `detail > 1` in `press`, with a test.
 - **Stale words**: `mockups/buffer.html` still draws the old Fund button; comments in `BudgetPage.tsx`, `useCollapsedGroups.ts` and `AllocationLimitTests.cs`; SPEC 4.6 says `leftShort` is empty a sentence before introducing it; `.fund-box .move-list li[role="option"] span:last-child` matches every option's only span.
 
@@ -244,7 +241,6 @@ Open items found during the build that were not fixed in the slice that found th
 - **Taking spare from a month can make the source underfunded in a later month** (**owner**): spare is judged against the viewed month's target only; the forward cap protects later Available, not later Underfunded. Worked case: 25.00 a week top up, November 700.00 allocated and unspent, December -600.00; view November, spare 100.00; take it and December reads Underfunded 100.00. Deeper fix: cap spare so no later data month's `Need.Underfunded` rises.
 - **A top up need treats everything carried beyond the month figure as spare** (**owner**): a savings category set up as top up offers its whole built-up balance; set aside never does; a need by a date before its first cycle offers everything carried. Worth one line in the box or the need window.
 - **A stale press can answer 'Nothing was underfunded.'** when the chosen source has itself become the only underfunded category since the read.
-- **Untested**: a later change to the source makes the undo stale; the `MaxMoveCents` refusal on the source; a second press after a partial take.
 - **Cost with a far-future date**: the run now always reaches the last data month, so one transaction dated decades ahead makes every read walk those months for each need.
 - **The fixtures' spare reads December's figures in every month** and only the buffer has later months, so no web test sees a forward cap on another category.
 
@@ -254,3 +250,4 @@ Open items found during the build that were not fixed in the slice that found th
 - **The fixture checks `approveIfReady` before `unlock`** and lacks the server's 'Send unlock on its own' refusal, so `{ unlock, approveIfReady, cleared }` answers different words.
 - **Deleting a need by a date in the fixtures leaves its Needed** (`deleteScheduledItem` keeps `monthNeed`), so the leaf shows Needed above allocated while reading covered; the server reads 0.
 - **The fixture's create skips the server's category checks** (income with a category, unknown category, a category with line items, a payment category on a card).
+- **A test of Delete unused's names** catches the names not being loaded, not `RemoveRange` dropped: EF marks tracked rows on a cascade key Deleted as soon as the parent is removed, so the behaviour is the same either way. Its 'in its one save' is not checked as such.
