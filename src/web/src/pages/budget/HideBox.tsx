@@ -1,8 +1,7 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react';
 import { createPortal } from 'react-dom';
-import type { HideAsk } from '../../budget/logic';
+import { hideWords, type HideAsk } from '../../budget/logic';
 import { HIDE_TEXT } from '../../labels';
-import { formatMoney } from '../../money';
 
 /** A held Enter or Space never sends or opens anything; stopping its default also stops the click. */
 function holdRepeat(e: KeyboardEvent<HTMLElement>) {
@@ -69,8 +68,7 @@ export function HideBox({ name, ask, anchor, onClose, onReturn, onCover }: {
     else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first?.focus(); }
   }
 
-  const words = ask.kind === 'return' ? HIDE_TEXT.holds(name, formatMoney(ask.cents))
-    : ask.kind === 'overspent' ? HIDE_TEXT.overspent(name, formatMoney(ask.cents)) : HIDE_TEXT.items(name);
+  const words = hideWords(name, ask);
   return createPortal(
     <div ref={box} className="move-box hide-box" role="dialog" aria-modal="true" aria-labelledby={`${id}-t`} aria-describedby={`${id}-q`}
       onKeyDown={onKeyDown} onKeyDownCapture={holdRepeat} style={{ visibility: 'hidden' }}>

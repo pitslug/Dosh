@@ -3,6 +3,7 @@ import {
   aboutDollars, canAllocate, emptyReason, fundingChoices, fundMessage, hideAsk, leaves, loanNeedWarnings, nextPay, scheduleText, shareOfPay, splitRepayment, uncategorisedSpend, visibleGroups,
 } from './logic';
 import type { BudgetCategory, BudgetGroup, Figures, ScheduledItem } from '../api/types';
+import { HIDE_TEXT } from '../labels';
 
 const fig = (over: Partial<Figures> = {}): Figures => ({
   neededCents: 0, monthNeededCents: 0, planCents: 0, allocatedCents: 0, activityCents: 0, availableCents: 0, underfundedCents: 0,
@@ -92,6 +93,16 @@ describe('hideAsk', () => {
     const items = [cat('x', { figures: fig({ availableCents: 500 }) }), cat('y', { figures: fig({ availableCents: -500 }) })];
     expect(hideAsk(cat('p', { items, figures: fig() }), false)).toEqual({ kind: 'items' });
     expect(hideAsk(cat('p', { items: [cat('x'), cat('y', { figures: fig({ activityCents: -5 }) })] }), false)).toEqual({ kind: 'now' });
+  });
+  it('names a hidden line item that still holds money or is overspent, rather than asking to hide it', () => {
+    const held = cat('x', { isHidden: true, figures: fig({ availableCents: 700 }) });
+    expect(hideAsk(cat('p', { items: [cat('y', { figures: fig({ availableCents: 5 }) }), held] }), false)).toEqual({ kind: 'hiddenItem', name: 'x', cents: 700 });
+    const over = cat('x', { isHidden: true, figures: fig({ availableCents: -300 }) });
+    expect(hideAsk(cat('p', { items: [over] }), false)).toEqual({ kind: 'hiddenItem', name: 'x', cents: -300 });
+  });
+  it('words a hidden line item plainly, never asking to hide what is already hidden', () => {
+    expect(HIDE_TEXT.hiddenItem('Water', 'Utilities', '$7.00', true)).toBe('Water, a hidden line item of Utilities, still holds $7.00. Show it and return its money first.');
+    expect(HIDE_TEXT.hiddenItem('Water', 'Utilities', '$3.00', false)).toBe('Water, a hidden line item of Utilities, is overspent by $3.00. Show it and cover it first.');
   });
   it('sends a payment category and the monthly buffer straight to the server, which answers as before', () => {
     expect(hideAsk(cat('a', { kind: 'cardPayment', figures: fig({ availableCents: 900 }) }), false)).toEqual({ kind: 'now' });

@@ -224,6 +224,8 @@
          for exactly what it holds (one undo step), then the hide. */
       if (!it.hidden && what === 'cat-hide') {
         const over = (it.children || [it]).find(l => l.available < 0);
+        const hid = (it.children || []).find(k => k.hidden && k.available);
+        if (hid) { C.err = { at: id, text: hid.available > 0 ? `${hid.name}, a hidden line item of ${it.name}, still holds ${fmt(hid.available)}. Show it and return its money first.` : `${hid.name}, a hidden line item of ${it.name}, is overspent by ${fmt(-hid.available)}. Show it and cover it first.` }; return; }
         if (it.children && it.children.some(k => k.available)) { C.err = { at: id, text: `${it.name} has line items holding money. Hide each line item first.` }; return; }
         if (over) { C.err = { at: id, text: `${it.name} is overspent by ${fmt(-over.available)}. Cover it first.` }; return; }
         if (it.available > 0) { C.hide = { id, cents: it.available }; return; }

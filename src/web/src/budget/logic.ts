@@ -1,6 +1,7 @@
 // Pure budget-page logic. Engine figures come from the API; this only adds up
 // and words what the page shows.
 import { formatMoney } from '../money';
+import { HIDE_TEXT } from '../labels';
 import type { BudgetBuffer, BudgetCategory, BudgetGroup, BudgetMonth, BudgetPay, Cents, NeedChoice, Priority, ScheduledItem } from '../api/types';
 
 /** Leaf categories (the ones money is allocated to) in display order. */
@@ -45,12 +46,39 @@ export function visibleGroups(groups: BudgetGroup[]): BudgetGroup[] {
  * server, which refuses or allows their hide by its own rules (SPEC 4.8, 4.9); asking first would move their money for a
  * hide that may then be refused. This is a question before sending, never a refusal of a rule the server holds.
  */
-export type HideAsk = { kind: 'now' } | { kind: 'return'; cents: Cents } | { kind: 'overspent'; cents: Cents } | { kind: 'items' };
+export type HideAsk = { kind: 'now' } | { kind: 'return'; cents: Cents } | { kind: 'overspent'; cents: Cents } | { kind: 'items' }
+  /** A line item already hidden still holds money (`cents` above zero) or is overspent (below): it is named, since asking to hide it means nothing. */
+  | { kind: 'hiddenItem'; name: string; cents: Cents };
 export function hideAsk(c: BudgetCategory, isBuffer: boolean): HideAsk {
   if (c.kind !== 'normal' || isBuffer) return { kind: 'now' };
-  if (c.items.length) return c.items.some((i) => i.figures.availableCents !== 0) ? { kind: 'items' } : { kind: 'now' };
+  if (c.items.length) {
+    const held = c.items.filter((i) => i.figures.availableCents !== 0);
+    const hidden = held.find((i) => i.isHidden);
+    if (hidden) return { kind: 'hiddenItem', name: hidden.name, cents: hidden.figures.availableCents };
+    return held.length ? { kind: 'items' } : { kind: 'now' };
+  }
   const a = c.figures.availableCents;
   return a > 0 ? { kind: 'return', cents: a } : a < 0 ? { kind: 'overspent', cents: -a } : { kind: 'now' };
+}
+
+/** Whether a category is hidden, by itself or through the category holding it. */
+export function isHiddenIn(groups: BudgetGroup[], id: string): boolean {
+  for (const g of groups) for (const c of g.categories) {
+    if (c.id === id) return c.isHidden;
+    const item = c.items.find((i) => i.id === id);
+    if (item) return c.isHidden || item.isHidden;
+  }
+  return false;
+}
+
+/** The words of Hide's question or answer for a category, by what `hideAsk` found. */
+export function hideWords(name: string, ask: Exclude<HideAsk, { kind: 'now' }>): string {
+  switch (ask.kind) {
+    case 'return': return HIDE_TEXT.holds(name, formatMoney(ask.cents));
+    case 'overspent': return HIDE_TEXT.overspent(name, formatMoney(ask.cents));
+    case 'items': return HIDE_TEXT.items(name);
+    case 'hiddenItem': return HIDE_TEXT.hiddenItem(ask.name, name, formatMoney(Math.abs(ask.cents)), ask.cents > 0);
+  }
 }
 
 /** Why the budget page has no category to show, from the budget as the server sent it (hidden ones included). */

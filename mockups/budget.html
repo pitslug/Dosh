@@ -134,7 +134,7 @@ function restore(from, to, word) {
   state.unallocated = step.st.u; step.st.a.forEach(([id, al, av]) => { const l = find(id); if (l) { l.allocated = al; l.available = av; } });
   toast((word === 'Undo' ? 'Undone: ' : 'Redone: ') + step.label);
 }
-const stepTitle = (word, stack, keys) => state.editing ? 'Finish the amount first' : stack.length ? `${word} ${esc(stack[stack.length - 1].label)} (${keys})` : `Nothing to ${word.toLowerCase()}`;
+const stepTitle = (word, stack, keys) => state.editing || state.move ? 'Finish the amount first' : state.hide ? 'Answer the question first' : stack.length ? `${word} ${esc(stack[stack.length - 1].label)} (${keys})` : `Nothing to ${word.toLowerCase()}`;
 function undoButtons() {
   return `<span class="undo-pair"><button class="btn ghost ic" data-act="undo" ${undoStack.length && !state.editing ? '' : 'disabled'} title="${stepTitle('Undo', undoStack, 'Ctrl+Z')}">${UICON.undo}Undo</button>
       <button class="btn ghost ic" data-act="redo" ${redoStack.length && !state.editing ? '' : 'disabled'} title="${stepTitle('Redo', redoStack, 'Ctrl+Y')}">${UICON.redo}Redo</button></span>`;
@@ -331,7 +331,7 @@ function detail() {
       <div class="n"><small>Now, this ${per()}</small><b>${fmt(f.need, true)}</b><small>actual</small></div>
       <div class="p"><small>Plan, a ${per()}</small><b>${fmt(f.plan, true)}</b><small>averaged</small></div>
     </div>
-    ${fundBox(it)}
+    ${/* A hidden category still shown (its month is not zero) takes no funding: money may come out or cover it only. */ hiddenHere(it) ? '' : fundBox(it)}
     <p class="why">${why(it)}</p>
     <dl><dt>${LABELS.allocated} in December</dt><dd>${allocCell(it, 'detail')}</dd>
       <dt>${LABELS.needed} in December</dt><dd>${fmt(f.monthNeed)}</dd>
@@ -350,6 +350,7 @@ function detail() {
 const monthNotZero = it => leaves(it).some(l => l.allocated || l.spent || l.available);
 const shownOf = (list, parentHidden) => list.filter(i => !(i.hidden || parentHidden) || monthNotZero(i));
 const hiddenTag = it => it.hidden ? ' <span class="tag hid">hidden</span>' : '';
+const hiddenHere = it => it.hidden || allItems().some(c => c.hidden && (c.children || []).includes(it));
 /* A category's name, or the box Rename puts in its place. */
 function nameOrBox(it) {
   if (!renaming || renaming.id !== it.id) return esc(it.name) + hiddenTag(it);
@@ -519,6 +520,7 @@ function openRmenu(id, x, y) {
 function closeRmenu(refocus) { if (!rmenu) return; const back = rmenu.back; rmenu = null; drawRmenu(); if (refocus && back && back.isConnected) back.focus(); }
 function rmenuGo(b) {
   if (b.getAttribute('aria-disabled')) return toast(b.title);
+  const go = b.dataset.ctx, id = rmenu.id, it = find(id);
   const ask = go === 'hide' ? hideAskOf(it) : null;
   closeRmenu(go !== 'rename' && go !== 'move' && go !== 'cats' && !(ask && ask.kind !== 'now'));
   if (go === 'needs') return toast(`The need window opens here for ${it.name}. Not built in the mock-up.`);
@@ -540,7 +542,10 @@ function rmenuGo(b) {
    Groceries; ?hide=over asks on Eating out. */
 function hideAskOf(it) {
   if (it.kind === 'system') return { kind: 'now' };
-  if (it.children) return it.children.some(k => k.available) ? { kind: 'items' } : { kind: 'now' };
+  if (it.children) {
+    const held = it.children.filter(k => k.available), hid = held.find(k => k.hidden);
+    return hid ? { kind: 'hiddenItem', item: hid, cents: hid.available } : held.length ? { kind: 'items' } : { kind: 'now' };
+  }
   return it.available > 0 ? { kind: 'return', cents: it.available } : it.available < 0 ? { kind: 'over', cents: -it.available } : { kind: 'now' };
 }
 function hideNow(it) {
@@ -555,6 +560,8 @@ function hideBox() {
   const it = find(h.id);
   const q = h.kind === 'return' ? `${esc(it.name)} holds ${fmt(h.cents)}. Return it to Unallocated and hide it?`
     : h.kind === 'over' ? `${esc(it.name)} is overspent by ${fmt(h.cents)}. Cover it first.`
+    : h.kind === 'hiddenItem' ? (h.cents > 0 ? `${esc(h.item.name)}, a hidden line item of ${esc(it.name)}, still holds ${fmt(h.cents)}. Show it and return its money first.`
+      : `${esc(h.item.name)}, a hidden line item of ${esc(it.name)}, is overspent by ${fmt(-h.cents)}. Show it and cover it first.`)
     : `${esc(it.name)} has line items holding money. Hide each line item first.`;
   const go = h.kind === 'return' ? '<button class="btn" data-act="hidego">Return and hide</button>'
     : h.kind === 'over' ? '<button class="btn" data-act="hidecover">Cover overspending</button>' : '';
@@ -640,7 +647,7 @@ document.addEventListener('click', e => {
     if (h.dataset.act === 'hidecover') { const id = state.hide.id; closeHide(true); openMove(id, dir === 'a' ? 'row' : 'detail'); return render(); }
     closeHide(); return render();
   }
-  if (state.hide) closeHide(true);
+  if (state.hide && e.target.isConnected) closeHide(true);   /* the menu's own Hide click (its button is gone by now) opened it */
   /* The move box: a click inside it acts on it; a click anywhere else closes it, and that click still does its own thing. */
   if (e.target.closest('.move-box')) {
     const m = e.target.closest('[data-mchoose],[data-act]');
@@ -662,7 +669,7 @@ document.addEventListener('click', e => {
   if (state.fund && !e.target.closest('[data-act="fund"]')) closeFund(true);
   const mv = e.target.closest('[data-move]');
   if (mv) { openMove(mv.dataset.move, mv.dataset.where); return render(); }
-  const closed = !!state.move;
+  const closed = !!state.move && e.target.isConnected;   /* not the row menu's Move money click that opened it */
   if (closed) closeMove(true);
   const more = e.target.closest('.fundmore summary'); if (more) { state.fundOpen = !more.parentElement.open; return; }
   const t = e.target.closest('[data-fundset],[data-edit],[data-mode],[data-dir],[data-gtwist],[data-twist],[data-act],[data-sel]'); if (!t) return closed ? render() : undefined;

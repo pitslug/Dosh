@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
 import { api, ApiError, errorText } from '../api';
 import type { Category, CategoryGroup, CategoryItem, IsoMonth } from '../api/types';
-import { findCategory, hideAsk } from '../budget/logic';
+import { findCategory, hideAsk, hideWords } from '../budget/logic';
 import { reorderChanges } from '../budget/reorder';
 import { today } from '../clock';
 import { monthName, toIsoMonth } from '../dates';
@@ -74,7 +74,7 @@ export function CategoriesWindow({ budgetId, at }: { budgetId: string; at: strin
   const [hiding, setHidingState] = useState<{ id: string; cents: number; month: IsoMonth } | null>(null);
   const hidingRef = useRef<typeof hiding>(null);
   const setHiding = (h: typeof hiding) => { hidingRef.current = h; setHidingState(h); };
-  const hideSending = useRef(false);
+  const hideSending = useRef(new Set<string>());
   const history = useUndoHistory();
   // Draws again after a refresh, so a focus asked for then is placed on what the refresh drew.
   const [, redraw] = useState(0);
@@ -327,20 +327,22 @@ export function CategoriesWindow({ budgetId, at }: { budgetId: string; at: strin
     const c = findCategory(read.groups, item.id);
     const ask = c ? hideAsk(c, read.buffer?.categoryId === c.id) : { kind: 'now' as const };
     if (ask.kind === 'now') { await run(() => b.updateCategory(item.id, { isHidden: true }), `${item.name} hidden`, item.id); return; }
-    if (ask.kind === 'overspent') { setErr({ at: item.id, text: HIDE_TEXT.overspent(item.name, formatMoney(ask.cents)) }); return; }
-    if (ask.kind === 'items') { setErr({ at: item.id, text: HIDE_TEXT.items(item.name) }); return; }
+    if (ask.kind !== 'return') { setErr({ at: item.id, text: hideWords(item.name, ask) }); return; }
     setHiding({ id: item.id, cents: ask.cents, month: read.month });
     focusLater(sel('cat-return', item.id));
   }
-  function closeHide() {
-    const h = hidingRef.current;
-    hidingRef.current = null;
+  /**
+   * Closes the question in row `id` only, with the focus on its Hide (or Show) button: a Return still on its way for one
+   * row never closes another row's question or moves the focus there.
+   */
+  function closeHide(id: string) {
+    if (hidingRef.current?.id !== id) return;
     setHiding(null);
-    if (h) focusLater(sel('cat-hide', h.id));
+    focusLater(sel('cat-hide', id));
   }
   function hideKeys(e: KeyboardEvent<HTMLElement>) {
     // Escape puts the row back with the focus on Hide; the window closes on the next one. A held Enter sends nothing.
-    if (e.key === 'Escape') { e.preventDefault(); closeHide(); } else if (e.key === 'Enter' && e.repeat) e.preventDefault();
+    if (e.key === 'Escape') { e.preventDefault(); if (hidingRef.current) closeHide(hidingRef.current.id); } else if (e.key === 'Enter' && e.repeat) e.preventDefault();
   }
   /**
    * Return and hide: an ordinary move of exactly the Available asked about from the category to Unallocated in that month
@@ -350,22 +352,24 @@ export function CategoriesWindow({ budgetId, at }: { budgetId: string; at: strin
    */
   async function returnAndHide(item: CategoryItem) {
     const h = hidingRef.current;
-    if (!h || h.id !== item.id || hideSending.current) return;
-    hideSending.current = true;
+    // One send per row: a second press on this row's question sends nothing; another row's question is its own.
+    if (!h || h.id !== item.id || hideSending.current.has(item.id)) return;
+    hideSending.current.add(item.id);
     const money = formatMoney(h.cents);
     try {
       await history.track(budgetUndoPage(budgetId),
         () => b.moveMoney(h.month, { fromCategoryId: item.id, toCategoryId: null, amountCents: h.cents }, 'month', 'now'),
         (answer) => ({ id: answer.undoStepId, label: UNDO_TEXT.moved(money, item.name, L.unallocated, monthName(h.month)) }));
     } catch (e) {
-      hideSending.current = false;
-      closeHide();
+      hideSending.current.delete(item.id);
+      closeHide(item.id);
       setErr({ at: item.id, text: errorText(e) });
       await invalidate(budgetId);
       return;
     }
-    hideSending.current = false;
-    closeHide();
+    hideSending.current.delete(item.id);
+    closeHide(item.id);
+    // The refusal line and the found mark belong to the row last acted on; a later question elsewhere keeps its own.
     await run(() => b.updateCategory(item.id, { isHidden: true }), `${item.name} hidden`, item.id);
   }
 
@@ -400,7 +404,7 @@ export function CategoriesWindow({ budgetId, at }: { budgetId: string; at: strin
               <span role="alert">{HIDE_TEXT.holds(item.name, formatMoney(hiding.cents))}</span>
               <button type="button" className="btn sm" data-w="cat-return" data-id={item.id}
                 onClick={(e) => { if (e.detail > 1) return; void returnAndHide(item); }}>{HIDE_TEXT.go}</button>
-              <button type="button" className="btn ghost sm" onClick={() => closeHide()}>Cancel</button>
+              <button type="button" className="btn ghost sm" onClick={() => closeHide(item.id)}>Cancel</button>
             </>
           ) : confirm === item.id ? (
             <>

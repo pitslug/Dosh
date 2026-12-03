@@ -61,7 +61,7 @@ export interface RowMenuHooks {
 export function useBudgetRowMenu({ data, mayAllocate, mover, onSelect, onNeed, layout }: {
   data: BudgetMonth | undefined; mayAllocate: (c: BudgetCategory) => boolean; mover: Mover;
   onSelect: (id: string) => void; onNeed: (id: string) => void; layout: 'list' | 'runway' | 'board';
-}): { hooks: RowMenuHooks; menu: ReactNode } {
+}): { hooks: RowMenuHooks; menu: ReactNode; asking: boolean } {
   const [open, setOpen] = useState<Open | null>(null);
   const [renaming, setRenaming] = useState<Renaming | null>(null);
   const renamingRef = useRef(renaming);
@@ -72,8 +72,10 @@ export function useBudgetRowMenu({ data, mayAllocate, mover, onSelect, onNeed, l
   const openWindow = useOpenWindow();
   const category = (id: string) => (data ? findCategory(data.groups, id) : undefined);
   const rowOf = (id: string) => document.querySelector<HTMLElement>(`[data-cat="${id}"]`);
-  // The row to give the focus back to once Rename's box has gone: a Board tile is a button again only then.
-  const [refocus, setRefocus] = useState<string | null>(null);
+  // The row to give the focus back to once Rename's box has gone (a Board tile is a button again only then), or once a
+  // hide or show has landed. `group` names the row's group: when a hide took the row off the page, the focus goes to that
+  // group's fold button on its heading, or failing that to the first row on the page, never left on nothing.
+  const [refocus, setRefocus] = useState<{ id: string; group?: string } | null>(null);
   const renamingId = renaming?.id ?? null;
   // Only when no Rename box is open and the focus has not gone to something the person chose meanwhile.
   useEffect(() => {
@@ -82,7 +84,12 @@ export function useBudgetRowMenu({ data, mayAllocate, mover, onSelect, onNeed, l
     if (renamingId) return;
     const now = document.activeElement;
     if (now && now !== document.body) return;
-    rowOf(refocus)?.focus();
+    const row = rowOf(refocus.id);
+    if (row) { row.focus(); return; }
+    if (!refocus.group) return;
+    const heading = Array.from(document.querySelectorAll<HTMLElement>('button.twist[aria-label]'))
+      .find((b) => b.getAttribute('aria-label') === `Hide categories in ${refocus.group}` || b.getAttribute('aria-label') === `Show categories in ${refocus.group}`);
+    (heading ?? document.querySelector<HTMLElement>('[data-cat]'))?.focus();
   }, [refocus, renamingId]);
 
   function show(c: BudgetCategory, el: HTMLElement, x?: number, y?: number) {
@@ -111,8 +118,9 @@ export function useBudgetRowMenu({ data, mayAllocate, mover, onSelect, onNeed, l
     } catch (e) {
       toast(errorText(e));
     } finally {
+      const group = data?.groups.find((g) => g.categories.some((x) => x.id === c.id || x.items.some((i) => i.id === c.id)))?.name;
       await invalidate(budgetId);
-      setRefocus(c.id);
+      setRefocus({ id: c.id, group });
     }
   }
 
@@ -177,7 +185,7 @@ export function useBudgetRowMenu({ data, mayAllocate, mover, onSelect, onNeed, l
     const c = r && category(r.id);
     if (!r || !c || !data || saving.current) return;
     const name = r.draft.trim().split(/\s+/).filter(Boolean).join(' ');
-    if (!name || name === c.name) { renamingRef.current = null; setRenaming(null); if (refocusRow) setRefocus(r.id); return; }
+    if (!name || name === c.name) { renamingRef.current = null; setRenaming(null); if (refocusRow) setRefocus({ id: r.id }); return; }
     saving.current = true;
     const budgetId = data.budgetId;
     try {
@@ -185,7 +193,7 @@ export function useBudgetRowMenu({ data, mayAllocate, mover, onSelect, onNeed, l
       if (renamingRef.current?.id === r.id) renamingRef.current = null;
       setRenaming((cur) => (cur?.id === r.id ? null : cur));
       toast(`Renamed to ${name}`);
-      if (refocusRow) setRefocus(r.id);
+      if (refocusRow) setRefocus({ id: r.id });
     } catch (e) {
       const err = errorText(e);
       setRenaming((cur) => (cur?.id === r.id ? { ...cur, err } : cur));
@@ -199,7 +207,7 @@ export function useBudgetRowMenu({ data, mayAllocate, mover, onSelect, onNeed, l
     // Gone before the focus moves, so leaving the box does not save it.
     renamingRef.current = null;
     setRenaming(null);
-    if (r) setRefocus(r.id);
+    if (r) setRefocus({ id: r.id });
   }
 
   const hooks: RowMenuHooks = {
@@ -243,5 +251,6 @@ export function useBudgetRowMenu({ data, mayAllocate, mover, onSelect, onNeed, l
       )}
     </>
   );
-  return { hooks, menu };
+  // While Hide's question is open, Undo and Redo wait, as they do for the move box.
+  return { hooks, menu, asking: hidingLive !== null };
 }

@@ -758,6 +758,31 @@ describe('Hide in the window', () => {
     expect(move).not.toHaveBeenCalled();
   });
 
+  it('a Return still on its way for one row neither closes another row’s question nor moves the focus to it', async () => {
+    const h = home();
+    const original = h.moveMoney.bind(h);
+    let release: () => void = () => undefined;
+    const held = new Promise<void>((r) => { release = r; });
+    const move = vi.spyOn(h, 'moveMoney').mockImplementation(async (...args) => { await held; return original(...args); });
+    const update = vi.spyOn(h, 'updateCategory');
+    await categories();
+    fireEvent.click(win().getByRole('button', { name: 'Hide Fuel' }));
+    fireEvent.click(await row('Fuel').findByRole('button', { name: 'Return and hide' }), { detail: 1 });
+    await waitFor(() => expect(move).toHaveBeenCalledTimes(1));
+    fireEvent.click(win().getByRole('button', { name: 'Hide Household' }));
+    const goB = await row('Household').findByRole('button', { name: 'Return and hide' });
+    await waitFor(() => expect(document.activeElement).toBe(goB));
+    release();
+    await waitFor(() => expect(update).toHaveBeenCalledWith('fuel', { isHidden: true }));
+    expect(await win().findByRole('button', { name: 'Show Fuel' })).toBeTruthy();
+    await new Promise((r) => setTimeout(r, 50));
+    const stillB = row('Household').getByRole('button', { name: 'Return and hide' });
+    expect(document.activeElement).toBe(stillB);
+    // B's own Return is not held up by A's having been sent.
+    fireEvent.click(stillB, { detail: 1 });
+    await waitFor(() => expect(update).toHaveBeenCalledWith('household', { isHidden: true }));
+  });
+
   it('a refused move hides nothing and shows the server’s words under the row', async () => {
     vi.spyOn(home(), 'moveMoney').mockRejectedValue(new ApiError(409, 'Someone else changed this month. Try again.'));
     const update = vi.spyOn(home(), 'updateCategory');

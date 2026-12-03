@@ -242,6 +242,12 @@ export const HIDE_TEXT = {
   holds: (name: string, amount: string) => `${name} holds ${amount}. Return it to Unallocated and hide it?`,
   overspent: (name: string, amount: string) => `${name} is overspent by ${amount}. Cover it first.`,
   items: (name: string) => `${name} has line items holding money. Hide each line item first.`,
+  /** A line item already hidden still holds money (`holds`) or is overspent: show it and deal with its money first. */
+  hiddenItem: (item: string, parent: string, amount: string, holds: boolean) => holds
+    ? `${item}, a hidden line item of ${parent}, still holds ${amount}. Show it and return its money first.`
+    : `${item}, a hidden line item of ${parent}, is overspent by ${amount}. Show it and cover it first.`,
+  /** Undo and Redo while Hide's question is open. */
+  questionOpen: 'Answer the question first',
   go: 'Return and hide',
   cover: 'Cover overspending',
   /** The mark beside a hidden category's name while the budget page still shows it. */
