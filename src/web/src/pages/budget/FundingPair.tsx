@@ -54,7 +54,8 @@ export function FundingPair({ category: c, ready, onFund }: {
         {funding && onFund && weekPaced ? (
           // The box shows what pressing it gives (owner, 3 December 2026): the server's planFundCents, the Plan rounded up
           // for funding; the Plan column keeps planCents. It reads Covered when money held covers Plan with nothing
-          // allocated this month (owner, 3 December 2026): no press happened, so no tick.
+          // allocated this month or less (owner, 3 December 2026): it claims money held, never a press. A press that only
+          // put back what was moved out can leave the allocation below zero, so the box reads Covered after it too.
           <FundBox cls="p" label={FUND_BOX.planLabel} figure={funding.planFundCents} adds={funding.planAddCents}
             what={FUND_BOX.planWhat} ready={ready} onFund={() => onFund('plan')} heldCovers={f.allocatedCents <= 0} />
         ) : (
