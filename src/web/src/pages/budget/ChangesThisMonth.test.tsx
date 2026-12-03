@@ -19,7 +19,7 @@ const { ChangesThisMonth } = await import('./ChangesThisMonth');
 afterEach(() => { cleanup(); pending.clear(); });
 
 const change = (over: Partial<MoveLine>): MoveLine => ({
-  line: 'change', id: `mv-${Math.random()}`, at: '2026-12-03T01:00:00Z', kind: 'set', beforeCents: 0, afterCents: 0, deltaCents: 0,
+  line: 'change', id: `mv-${Math.random()}`, at: '2026-12-03T12:00:00Z', kind: 'set', beforeCents: 0, afterCents: 0, deltaCents: 0,
   otherCategoryId: null, otherCategoryName: null, ...over,
 });
 const unexplained = (line: 'gap' | 'opening', beforeCents: number, afterCents: number): MoveLine => ({

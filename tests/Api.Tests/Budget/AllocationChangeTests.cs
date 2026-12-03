@@ -291,7 +291,7 @@ public class AllocationChangeTests
         {
             groceries = (await db.Set<Category>().SingleAsync(c => c.ExternalId == "cat-groceries")).Id;
             Assert.Equal(35_000, (await db.Set<Allocation>().SingleAsync(a => a.CategoryId == groceries && a.Month == 202611)).AmountCents);
-            Assert.False(await db.Set<AllocationChange>().AnyAsync());
+            Assert.False(await db.Set<AllocationChange>().IgnoreQueryFilters().AnyAsync());
         });
     }
 
