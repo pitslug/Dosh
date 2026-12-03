@@ -71,6 +71,7 @@ public class IsolationSweepTests
         ["PATCH /payees/{id:guid}"] = new(Shape.IdInPath, "/payees/{id}", w => w.Payee, new { name = "Renamed" }),
         ["POST /payees/{id:guid}/merge"] = new(Shape.IdInPath, "/payees/{id}/merge", w => w.Payee, new { intoId = Guid.Parse("00000000-0000-0000-0000-00000000abcd") }),
         ["DELETE /payees/{id:guid}"] = new(Shape.IdInPath, "/payees/{id}", w => w.Payee),
+        ["POST /payees/delete-unused"] = new(Shape.Neither, Why: "Deletes only the current budget's payees and takes no id; another budget's unused payee stays: PayeeManagementTests."),
         // The payee in the path is budget B's own, so the answer is about the name id alone.
         ["DELETE /payees/{id:guid}/names/{nameId:guid}"] = new(Shape.IdInPath, "/payees/{bPayee}/names/{id}", w => w.OtherName),
         ["GET /scheduled-items"] = new(Shape.List, "/scheduled-items"),

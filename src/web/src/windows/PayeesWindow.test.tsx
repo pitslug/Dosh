@@ -621,6 +621,99 @@ describe('Payees', () => {
     await waitFor(() => expect(document.activeElement?.id).toBe('py-title'));
   });
 
+  // ---------------------------------------------------------------- Delete unused
+
+  const side = () => within(screen.getByRole('dialog', { name: 'Payees' }).querySelector('.pyside') as HTMLElement);
+  const unusedButton = () => side().getByRole('button', { name: /^Delete unused/ }) as HTMLButtonElement;
+  const question = () => within(side().getByRole('group', { name: 'Confirm deleting unused payees' }));
+  /** Adds an invented payee that no row names: a row is entered for it, then deleted. */
+  async function addUnused(name: string) {
+    const account = (await home().listAccounts()).find((a) => a.group === 'cash' && !a.isClosed);
+    if (!account) throw new Error('no open cash account in the fixtures');
+    const row = await home().createTransaction({ accountId: account.id, date: '2026-11-05', amountCents: 1000, payeeName: name, isIncome: true });
+    await home().deleteTransaction(row.id);
+  }
+
+  it('Delete unused counts the payees the server marks unused, asks once, and deletes them with the list refreshed', async () => {
+    await addUnused('Idle Ibis Imports');
+    const unused = (await home().listAllPayees()).filter((p) => p.unused);
+    expect(unused.length).toBe(2);
+    const sent = vi.spyOn(home(), 'deleteUnusedPayees');
+    const qc = open();
+    await loaded();
+    const refresh = vi.spyOn(qc, 'invalidateQueries');
+    expect(unusedButton().textContent).toBe('Delete unused (2)');
+    fireEvent.click(unusedButton());
+    expect(question().getByText('Delete 2 payees that no transaction uses?')).toBeTruthy();
+    expect(sent).not.toHaveBeenCalled();
+    const yes = question().getByRole('button', { name: 'Delete' }) as HTMLButtonElement;
+    act(() => { yes.click(); yes.click(); });
+    await waitFor(() => expect(table().queryByRole('button', { name: 'Idle Ibis Imports' })).toBeNull());
+    expect(table().queryByRole('button', { name: 'Driftwood Picture Framers' })).toBeNull();
+    expect(sent).toHaveBeenCalledTimes(1);
+    const refreshed = refresh.mock.calls.map((c) => c[0]?.queryKey);
+    expect(refreshed).toEqual(expect.arrayContaining([['b', FIXTURE_BUDGET_ID, 'payee-list'], ['b', FIXTURE_BUDGET_ID, 'payees']]));
+    await waitFor(() => expect(document.getElementById('toast')?.textContent).toBe('Deleted 2 payees'));
+    // Nothing is left to delete: the button says so and is disabled, and the focus has moved on to the search box.
+    await waitFor(() => expect(unusedButton().disabled).toBe(true));
+    expect(unusedButton().textContent).toBe('Delete unused (0)');
+    expect(side().getByText('Every payee is used by a transaction.')).toBeTruthy();
+    expect(document.activeElement?.id).toBe('py-filter');
+  });
+
+  it('Delete unused asks in the singular for one payee, and Cancel sends nothing', async () => {
+    const sent = vi.spyOn(home(), 'deleteUnusedPayees');
+    open();
+    await loaded();
+    fireEvent.click(unusedButton());
+    expect(question().getByText('Delete 1 payee that no transaction uses?')).toBeTruthy();
+    fireEvent.click(question().getByRole('button', { name: 'Cancel' }));
+    expect(side().queryByRole('group', { name: 'Confirm deleting unused payees' })).toBeNull();
+    expect(document.activeElement).toBe(unusedButton());
+    expect(sent).not.toHaveBeenCalled();
+  });
+
+  it('Escape closes the Delete unused question first and keeps the window; the next Escape closes the window', async () => {
+    const sent = vi.spyOn(home(), 'deleteUnusedPayees');
+    open();
+    await loaded();
+    fireEvent.click(unusedButton());
+    const yes = question().getByRole('button', { name: 'Delete' });
+    expect(document.activeElement).toBe(yes);
+    expect(fireEvent.keyDown(yes, { key: 'Escape' })).toBe(false);
+    expect(side().queryByRole('group', { name: 'Confirm deleting unused payees' })).toBeNull();
+    expect(screen.getByRole('dialog', { name: 'Payees' })).toBeTruthy();
+    expect(document.activeElement).toBe(unusedButton());
+    fireEvent.keyDown(unusedButton(), { key: 'Escape' });
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Payees' })).toBeNull());
+    expect(sent).not.toHaveBeenCalled();
+  });
+
+  it('a held Enter or the second click of a double-click on the question’s Delete sends nothing', async () => {
+    const sent = vi.spyOn(home(), 'deleteUnusedPayees');
+    open();
+    await loaded();
+    fireEvent.click(unusedButton());
+    const yes = question().getByRole('button', { name: 'Delete' });
+    expect(fireEvent.keyDown(yes, { key: 'Enter', repeat: true })).toBe(false);
+    fireEvent.click(yes, { detail: 2 });
+    await new Promise((r) => setTimeout(r, 50));
+    expect(sent).not.toHaveBeenCalled();
+    expect(question().getByText('Delete 1 payee that no transaction uses?')).toBeTruthy();
+  });
+
+  it('shows Delete unused refused in the server’s words and reads the list again', async () => {
+    vi.spyOn(home(), 'deleteUnusedPayees').mockRejectedValue(new ApiError(409, 'This change clashed with another change saved at the same time. Nothing was saved; try again.'));
+    const qc = open();
+    await loaded();
+    const refresh = vi.spyOn(qc, 'invalidateQueries');
+    fireEvent.click(unusedButton());
+    fireEvent.click(question().getByRole('button', { name: 'Delete' }));
+    expect((await side().findByRole('alert')).textContent).toBe('This change clashed with another change saved at the same time. Nothing was saved; try again.');
+    expect(refresh).toHaveBeenCalledWith({ queryKey: ['b', FIXTURE_BUDGET_ID, 'payee-list'] });
+    expect(table().getByRole('button', { name: 'Driftwood Picture Framers' })).toBeTruthy();
+  });
+
   it('shows nothing of one budget’s payees after switching to another', async () => {
     open();
     await loaded();

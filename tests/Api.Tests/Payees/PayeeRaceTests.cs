@@ -203,6 +203,46 @@ public class PayeeRaceTests
     }
 
     [Fact]
+    public async Task Delete_unused_racing_an_entry_that_names_one_of_its_payees_is_refused_and_deletes_nothing()
+    {
+        using var app = new App();
+        var account = await app.Api.CreateAccount("Race Cash");
+        var spending = await app.Api.Spending();
+        foreach (var name in new[] { "Idle Ibis", "Idle Ibex" })
+            Assert.Equal(HttpStatusCode.OK, (await app.Api.Delete($"/api/transactions/{await EntryAsync(app.Api, account, name, spending)}")).StatusCode);
+        var ibis = await app.PayeeIdAsync("Idle Ibis");
+        var ibex = await app.PayeeIdAsync("Idle Ibex");
+        // The entry leaves the payee's Revision as it was (it changes at most the suggested category), so only the foreign key catches it.
+        app.BeforeSave(Deletes<Payee>, async () => await app.Api.Ok(app.Api.Post("/api/transactions",
+            new { accountId = account, date = "2026-11-07", amountCents = -1000, payeeName = "Idle Ibis", memo = "entered meanwhile", categoryId = spending })));
+
+        var response = await app.Api.Post("/api/payees/delete-unused", null);
+
+        Assert.True(app.Race.Ran);
+        await TestApi.Problem(response, HttpStatusCode.Conflict);
+        Assert.NotNull(await app.PayeeAsync(ibis));
+        Assert.NotNull(await app.PayeeAsync(ibex));
+        Assert.Contains((await app.Api.Transactions(account)).EnumerateArray(), t => t.Str("memo") == "entered meanwhile" && t.Str("payeeName") == "Idle Ibis");
+    }
+
+    [Fact]
+    public async Task Delete_unused_racing_a_rename_of_one_of_its_payees_is_refused_and_deletes_nothing()
+    {
+        using var app = new App();
+        var account = await app.Api.CreateAccount("Race Cash");
+        var spending = await app.Api.Spending();
+        Assert.Equal(HttpStatusCode.OK, (await app.Api.Delete($"/api/transactions/{await EntryAsync(app.Api, account, "Idle Ibis", spending)}")).StatusCode);
+        var ibis = await app.PayeeIdAsync("Idle Ibis");
+        app.BeforeSave(Deletes<Payee>, async () => await app.Api.Ok(app.Api.Patch($"/api/payees/{ibis}", new { name = "Idle Ibis Renamed" })));
+
+        var response = await app.Api.Post("/api/payees/delete-unused", null);
+
+        Assert.True(app.Race.Ran);
+        await TestApi.Problem(response, HttpStatusCode.Conflict);
+        Assert.Equal("Idle Ibis Renamed", (await app.PayeeAsync(ibis))!.Name);
+    }
+
+    [Fact]
     public async Task A_rename_racing_another_payee_taking_the_same_new_name_is_refused()
     {
         using var app = new App();

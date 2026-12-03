@@ -23,6 +23,7 @@ public sealed class PayeesFeature : IFeature
         group.MapGet("/all", (PayeeService payees) => payees.AllAsync());
         group.MapPatch("/{id:guid}", async (Guid id, HttpRequest request, PayeeService payees) =>
             await payees.UpdateAsync(id, await PatchBody.ReadAsync<PatchPayeeInput>(request)));
+        group.MapPost("/delete-unused", (PayeeService payees) => payees.DeleteUnusedAsync());
         group.MapPost("/{id:guid}/merge", (Guid id, MergePayeeInput input, PayeeService payees) => payees.MergeAsync(id, input));
         group.MapDelete("/{id:guid}", async (Guid id, PayeeService payees) =>
         {

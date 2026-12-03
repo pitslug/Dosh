@@ -485,8 +485,14 @@ export interface UsedCategory { categoryId: Id | null; count: number }
 export interface Payee { id: Id; name: string; lastCategoryId: Id | null; usedCategories: UsedCategory[] }
 /** One of a payee's other names: a name it also answers to, besides the one shown (SPEC 4.12). */
 export interface PayeeOtherName { id: Id; name: string }
-/** GET /payees/all: a payee as Budget settings shows it. A split counts once in `transactionCount`. */
-export interface PayeeDetail { id: Id; name: string; lastCategoryId: Id | null; transactionCount: number; otherNames: PayeeOtherName[] }
+/**
+ * GET /payees/all: a payee as Budget settings shows it. A split counts once in `transactionCount`. `unused` is the server's
+ * rule for delete (no row of any kind names it, split lines included), never worked out from `transactionCount`.
+ */
+export interface PayeeDetail { id: Id; name: string; lastCategoryId: Id | null; transactionCount: number; unused: boolean; otherNames: PayeeOtherName[] }
+
+/** POST /payees/delete-unused: how many payees were deleted. */
+export interface DeleteUnusedPayeesResult { deletedCount: number }
 /** PATCH /payees/{id}: an omitted field is left as it is; `lastCategoryId: null` clears the suggestion. */
 export interface UpdatePayeeRequest { name?: string; lastCategoryId?: Id | null }
 

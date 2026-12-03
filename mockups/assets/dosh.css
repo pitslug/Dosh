@@ -826,7 +826,7 @@ details.igroup ul { margin: 0; padding: 8px 12px 10px 30px; display: grid; gap: 
 .moveto .opt[aria-disabled="true"]:hover { background: none; }
 /* Payees: the list with its search on the left, the chosen payee on the right, each scrolling on its own. */
 .winbody.split { padding: 0; gap: 0; overflow: hidden; align-content: stretch; grid-template-columns: minmax(240px, 2fr) minmax(0, 3fr); }
-.pyside { display: grid; grid-template-rows: auto minmax(0, 1fr); min-height: 0; border-right: 1px solid var(--line); }
+.pyside { display: grid; grid-template-rows: auto minmax(0, 1fr) auto; min-height: 0; border-right: 1px solid var(--line); }
 .pyside .pyfilter { max-width: none; padding: 14px 16px 10px; border-bottom: 1px solid var(--line); }
 .pylist { list-style: none; margin: 0; padding: 0; overflow: auto; }
 .pylist button { display: block; width: 100%; padding: 8px 16px; border: 0; border-bottom: 1px solid var(--line); background: none; color: inherit; text-align: left; }
@@ -834,6 +834,8 @@ details.igroup ul { margin: 0; padding: 8px 12px 10px 30px; display: grid; gap: 
 .pylist button[aria-current="true"] { background: var(--mode-bg); box-shadow: inset 4px 0 0 var(--mode); }
 .pylist b { display: block; font-weight: 600; overflow-wrap: anywhere; }
 .pylist small { display: block; overflow-wrap: anywhere; }
+/* Delete unused, under the payee list. */
+.pyfoot { display: grid; gap: 6px; padding: 10px 16px 12px; border-top: 1px solid var(--line); }
 .pydetail { overflow: auto; min-height: 0; padding: 16px 22px 22px; display: grid; gap: 0; align-content: start; }
 .pydetail .ptitle h3 { font-size: 20px; overflow-wrap: anywhere; }
 .pydetail .ptitle h3:focus { outline: none; }

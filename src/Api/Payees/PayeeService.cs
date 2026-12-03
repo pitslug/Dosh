@@ -8,8 +8,14 @@ namespace Budgeting.Api.Payees;
 
 public sealed record PayeeOtherName(Guid Id, string Name);
 
-/// <summary>A payee as Budget settings shows it: <see cref="TransactionCount"/> counts a split once and its lines not at all.</summary>
-public sealed record PayeeDetail(Guid Id, string Name, Guid? LastCategoryId, int TransactionCount, IReadOnlyList<PayeeOtherName> OtherNames);
+/// <summary>
+/// A payee as Budget settings shows it: <see cref="TransactionCount"/> counts a split once and its lines not at all.
+/// <see cref="Unused"/> is the rule delete goes by (<see cref="PayeeService"/>): no row of any kind names the payee.
+/// </summary>
+public sealed record PayeeDetail(Guid Id, string Name, Guid? LastCategoryId, int TransactionCount, bool Unused, IReadOnlyList<PayeeOtherName> OtherNames);
+
+/// <summary>What Delete unused removed: how many payees.</summary>
+public sealed record DeleteUnusedResult(int DeletedCount);
 
 public sealed record PatchPayeeInput(string? Name, Guid? LastCategoryId);
 
@@ -27,11 +33,12 @@ public sealed class PayeeService(AppDbContext db, TransactionWriter writer)
         var payees = await db.Set<Payee>().AsNoTracking().ToListAsync();
         var names = (await db.Set<PayeeName>().AsNoTracking().ToListAsync()).ToLookup(n => n.PayeeId);
         var counts = await CountsAsync(null);
+        var unused = (await Unused().Select(p => p.Id).ToListAsync()).ToHashSet();
         return payees
             .OrderBy(p => p.Name, StringComparer.OrdinalIgnoreCase)
             .ThenBy(p => p.Name, StringComparer.Ordinal)
             .ThenBy(p => p.Id)
-            .Select(p => Detail(p, names[p.Id], counts.GetValueOrDefault(p.Id)))
+            .Select(p => Detail(p, names[p.Id], counts.GetValueOrDefault(p.Id), unused.Contains(p.Id)))
             .ToList();
     }
 
@@ -73,13 +80,42 @@ public sealed class PayeeService(AppDbContext db, TransactionWriter writer)
     public async Task DeleteAsync(Guid id)
     {
         var payee = await FindAsync(id);
-        if (await db.Set<Transaction>().AnyAsync(t => t.PayeeId == id))
+        if (!await Unused().AnyAsync(p => p.Id == id))
             throw ApiProblem.Conflict($"{payee.Name} is used by transactions, so it cannot be deleted. Merge it into another payee instead.");
-        db.RemoveRange(await db.Set<PayeeName>().Where(n => n.PayeeId == id).ToListAsync());
-        payee.Revision++;
-        db.Remove(payee);
+        await RemoveAsync([payee]);
         await db.SaveChangesAsync();
     }
+
+    /// <summary>
+    /// Deletes every payee nothing uses, with their names, in one save, by the rule the single delete uses. A row that
+    /// names one of them meanwhile makes the save fail on the Restrict foreign key, and a rename or merge of one on its
+    /// <see cref="Payee.Revision"/>: either way a 409 and nothing is deleted.
+    /// </summary>
+    public async Task<DeleteUnusedResult> DeleteUnusedAsync()
+    {
+        var payees = await Unused().ToListAsync();
+        if (payees.Count > 0)
+        {
+            await RemoveAsync(payees);
+            await db.SaveChangesAsync();
+        }
+        return new DeleteUnusedResult(payees.Count);
+    }
+
+    /// <summary>Marks payees and their names deleted, raising each payee's token; the caller saves once.</summary>
+    private async Task RemoveAsync(List<Payee> payees)
+    {
+        var ids = payees.Select(p => p.Id).ToList();
+        db.RemoveRange(await db.Set<PayeeName>().Where(n => ids.Contains(n.PayeeId)).ToListAsync());
+        foreach (var payee in payees)
+        {
+            payee.Revision++;
+            db.Remove(payee);
+        }
+    }
+
+    /// <summary>The one rule for "nothing uses this payee": no transaction row names it (top-level, split line, any state or account).</summary>
+    private IQueryable<Payee> Unused() => db.Set<Payee>().Where(p => !db.Set<Transaction>().Any(t => t.PayeeId == p.Id));
 
     /// <summary>Removes one of a payee's other names, so a later row arriving with it makes a new payee. Its own name stays.</summary>
     public async Task<PayeeDetail> RemoveNameAsync(Guid id, Guid nameId)
@@ -127,7 +163,7 @@ public sealed class PayeeService(AppDbContext db, TransactionWriter writer)
         var names = db.Set<PayeeName>().Local.Where(n => n.PayeeId == payee.Id && db.Entry(n).State != EntityState.Deleted).ToList();
         var stored = await db.Set<PayeeName>().AsNoTracking().Where(n => n.PayeeId == payee.Id).ToListAsync();
         var all = names.Concat(stored.Where(s => names.All(n => n.Id != s.Id))).ToList();
-        return Detail(payee, all, (await CountsAsync(payee.Id)).GetValueOrDefault(payee.Id));
+        return Detail(payee, all, (await CountsAsync(payee.Id)).GetValueOrDefault(payee.Id), await Unused().AnyAsync(p => p.Id == payee.Id));
     }
 
     /// <summary>Transactions per payee, counting rows that are not split lines: a split counts once.</summary>
@@ -138,7 +174,7 @@ public sealed class PayeeService(AppDbContext db, TransactionWriter writer)
             .Select(g => new { g.Key, Count = g.Count() })
             .ToDictionaryAsync(g => g.Key, g => g.Count);
 
-    private static PayeeDetail Detail(Payee payee, IEnumerable<PayeeName> names, int count)
+    private static PayeeDetail Detail(Payee payee, IEnumerable<PayeeName> names, int count, bool unused)
     {
         var own = Payee.Normalise(payee.Name);
         var others = names
@@ -147,6 +183,6 @@ public sealed class PayeeService(AppDbContext db, TransactionWriter writer)
             .ThenBy(n => n.Id)
             .Select(n => new PayeeOtherName(n.Id, n.Name))
             .ToList();
-        return new PayeeDetail(payee.Id, payee.Name, payee.LastCategoryId, count, others);
+        return new PayeeDetail(payee.Id, payee.Name, payee.LastCategoryId, count, unused, others);
     }
 }

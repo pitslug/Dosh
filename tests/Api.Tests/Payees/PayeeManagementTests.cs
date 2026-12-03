@@ -382,6 +382,105 @@ public class PayeeManagementTests(TestHost host) : IClassFixture<TestHost>
         await TestApi.Problem(await _api.Delete($"/api/payees/{gecko}"), HttpStatusCode.Conflict);
     }
 
+    // ---------------------------------------------------------------- delete unused
+
+    /// <summary>A payee that a row named once and no longer does: the row is entered, then deleted.</summary>
+    private async Task<Guid> UnusedPayeeAsync(TestApi api, Guid account, string name)
+    {
+        var row = await EntryAsync(api, account, name);
+        Assert.Equal(HttpStatusCode.OK, (await api.Delete($"/api/transactions/{row}")).StatusCode);
+        return await PayeeIdAsync(api, name);
+    }
+
+    [Fact]
+    public async Task Delete_unused_removes_every_payee_no_row_names_with_its_names_and_says_how_many()
+    {
+        var api = _api.ForBudget(await BudgetKit.CreateBudgetAsync(_api.Client, BudgetKit.Name("Unused")));
+        var cash = await api.CreateAccount("Unused Cash");
+        var closed = await api.CreateAccount("Unused Closed Cash", openingCents: 1000);
+        var food = await api.NewCategory("Unused Food");
+
+        await EntryAsync(api, cash, "Kept Plain");
+        var reconciledRow = (await api.CreateTransaction(new { accountId = cash, date = "2026-11-05", amountCents = -2000, payeeName = "Kept Reconciled", categoryId = food, cleared = true })).Id();
+        await api.Ok(api.Post($"/api/accounts/{cash}/reconcile", new { bankBalanceCents = -2000 }));
+        await EntryAsync(api, closed, "Kept On Closed");
+        await api.Ok(api.Post($"/api/accounts/{closed}/close", null));
+        var lineParent = (await api.CreateTransaction(new
+        {
+            accountId = cash, date = "2026-11-06", amountCents = -3000, payeeName = "Kept By Line",
+            splits = new[] { new { categoryId = food, amountCents = -3000 } },
+        })).Id();
+        await host.WithDbAsync(async db =>
+        {
+            var row = await db.Set<Transaction>().SingleAsync(t => t.Id == lineParent);
+            row.PayeeId = null; // only the line still names the payee
+            await db.SaveChangesAsync();
+        }, api.BudgetId);
+        var keptByLine = await PayeeIdAsync(api, "Kept By Line");
+
+        var goneA = await UnusedPayeeAsync(api, cash, "Gone Galah");
+        await api.Ok(api.Patch($"/api/payees/{goneA}", new { name = "Gone Galah Garden" }));
+        var goneB = await UnusedPayeeAsync(api, cash, "Gone Gannet");
+
+        var other = _api.ForBudget(await BudgetKit.CreateBudgetAsync(_api.Client, BudgetKit.Name("Unused Other")));
+        var theirs = await UnusedPayeeAsync(other, await other.CreateAccount("Unused Other Cash"), "Gone Galah");
+
+        var answer = await api.Ok(api.Post("/api/payees/delete-unused", null));
+
+        Assert.Equal(2, answer.GetProperty("deletedCount").GetInt32());
+        var left = (await AllAsync(api)).EnumerateArray().Select(p => p.Str("name")).ToList();
+        Assert.Equal(["Kept By Line", "Kept On Closed", "Kept Plain", "Kept Reconciled"], left);
+        Assert.Contains(keptByLine, (await AllAsync(api)).EnumerateArray().Select(p => p.Id()));
+        Assert.Equal("reconciled", (await api.Transaction(cash, reconciledRow)).Str("state"));
+        await host.WithDbAsync(async db =>
+        {
+            Assert.False(await db.Set<Payee>().IgnoreQueryFilters().AnyAsync(p => p.Id == goneA || p.Id == goneB));
+            Assert.False(await db.Set<PayeeName>().IgnoreQueryFilters().AnyAsync(n => n.PayeeId == goneA || n.PayeeId == goneB));
+        });
+        Assert.Equal([theirs], await FoundByAsync(other, "Gone Galah"));
+    }
+
+    [Fact]
+    public async Task Delete_unused_with_nothing_unused_deletes_nothing_and_says_none()
+    {
+        var api = _api.ForBudget(await BudgetKit.CreateBudgetAsync(_api.Client, BudgetKit.Name("Nothing Unused")));
+        await EntryAsync(api, await api.CreateAccount("Nothing Unused Cash"), "Busy Bowerbird");
+
+        var answer = await api.Ok(api.Post("/api/payees/delete-unused", null));
+
+        Assert.Equal(0, answer.GetProperty("deletedCount").GetInt32());
+        Assert.Single((await AllAsync(api)).EnumerateArray());
+    }
+
+    [Fact]
+    public async Task The_payee_list_says_which_payees_no_row_names_by_the_rule_delete_uses()
+    {
+        var api = _api.ForBudget(await BudgetKit.CreateBudgetAsync(_api.Client, BudgetKit.Name("Unused Flag")));
+        var cash = await api.CreateAccount("Unused Flag Cash");
+        var food = await api.NewCategory("Unused Flag Food");
+        await EntryAsync(api, cash, "Flag Used");
+        var unused = await UnusedPayeeAsync(api, cash, "Flag Unused");
+        var lineParent = (await api.CreateTransaction(new
+        {
+            accountId = cash, date = "2026-11-06", amountCents = -3000, payeeName = "Flag Line",
+            splits = new[] { new { categoryId = food, amountCents = -3000 } },
+        })).Id();
+        await host.WithDbAsync(async db =>
+        {
+            var row = await db.Set<Transaction>().SingleAsync(t => t.Id == lineParent);
+            row.PayeeId = null;
+            await db.SaveChangesAsync();
+        }, api.BudgetId);
+
+        var all = (await AllAsync(api)).EnumerateArray().ToDictionary(p => p.Str("name")!);
+
+        Assert.False(all["Flag Used"].GetProperty("unused").GetBoolean());
+        Assert.True(all["Flag Unused"].GetProperty("unused").GetBoolean());
+        // The split's parent no longer names it, so it counts no transaction, yet its line still uses it.
+        Assert.Equal((0, false), (all["Flag Line"].GetProperty("transactionCount").GetInt32(), all["Flag Line"].GetProperty("unused").GetBoolean()));
+        Assert.True((await api.Ok(api.Patch($"/api/payees/{unused}", new { name = "Flag Unused Still" }))).GetProperty("unused").GetBoolean());
+    }
+
     [Fact]
     public async Task Removing_an_other_name_frees_it_to_make_a_new_payee_and_the_own_name_cannot_be_removed()
     {
