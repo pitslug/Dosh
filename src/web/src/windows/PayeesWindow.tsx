@@ -87,7 +87,7 @@ export function PayeesWindow({ budget }: { budget: Budget }) {
                       <b id={`py-${p.id}-n`}>{p.name}</b>
                       {/* A refusal that arrived after the person moved on to another payee: marked here, shown in full when chosen. */}
                       {refused?.payeeId === p.id && p.id !== sel && <small className="neg" id={`py-${p.id}-r`}>{refused.text}</small>}
-                      <small id={`py-${p.id}-d`}>{p.transactionCount ? txWords(p.transactionCount) : p.unused ? 'Not used' : 'Used by split lines'}{cat ? `, suggests ${cat}` : ''}</small>
+                      <small id={`py-${p.id}-d`}>{p.transactionCount ? txWords(p.transactionCount) : p.unused ? 'Not used' : 'Used only by split lines'}{cat ? `, suggests ${cat}` : ''}</small>
                       {p.otherNames.length > 0 && <small id={`py-${p.id}-o`}>Also {p.otherNames.map((n) => n.name).join(', ')}</small>}
                     </button>
                   </li>
@@ -304,7 +304,8 @@ function PayeePanel({ budget, p, payees, groups, names, initial, onGone, onRefus
     qc.setQueryData<PayeeDetail[]>(keys.payeeList(budget.id), (old) => old?.filter((x) => x.id !== removed).map((x) => (x.id === r.id ? r : x)));
 
   // The name the server last refused for this payee: leaving the box while it still holds that name sends nothing again
-  // (Enter, a deliberate press, still does).
+  // (Enter, a deliberate press, still does). It is marked on any failure, a request lost in transit included, so a save
+  // that failed in transit is not retried on leaving the box either; only Enter retries it.
   const refusedName = useRef<string | null>(initial?.draft ?? null);
   /**
    * Saves the name box: on Enter or on leaving it (`left`). Nothing is sent when it still says the payee's name, nor on

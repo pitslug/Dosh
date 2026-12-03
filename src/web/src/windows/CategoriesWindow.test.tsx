@@ -247,23 +247,86 @@ describe('one name, one category (the server’s rule, shown in its words)', () 
     expect(row('Hobbies').queryByRole('alert')).toBeNull();
   });
 
-  it('a refused rename is not sent again when its box is left still holding it, but an edited one is', async () => {
-    const update = vi.spyOn(trial(), 'updateCategory');
+  /**
+   * Holds the trial budget's answers by hand: the categories read that a refusal's refresh makes (`refresh`), and, when
+   * asked, the first rename's own answer (`answer`). Each is released by the test.
+   */
+  function holdRenameAndRefresh(holdAnswer = false) {
+    const t = trial();
+    const realUpdate = t.updateCategory.bind(t);
+    const realList = t.listCategories.bind(t);
+    let holdingRefresh = false;
+    let releaseRefresh: () => void = () => undefined;
+    const refreshGate = new Promise<void>((r) => { releaseRefresh = r; });
+    let releaseAnswer: () => void = () => undefined;
+    const answerGate = new Promise<void>((r) => { releaseAnswer = r; });
+    let refreshAsked = 0;
+    const update = vi.spyOn(t, 'updateCategory').mockImplementation(async (...args) => {
+      const first = update.mock.calls.length === 1;
+      if (first && holdAnswer) await answerGate;
+      try { return await realUpdate(...args); } finally { if (first) holdingRefresh = true; }
+    });
+    vi.spyOn(t, 'listCategories').mockImplementation(async () => {
+      if (holdingRefresh) { refreshAsked++; await refreshGate; }
+      return realList();
+    });
+    return {
+      update,
+      refreshAsked: () => refreshAsked,
+      releaseRefresh: () => act(async () => { holdingRefresh = false; releaseRefresh(); await refreshGate; }),
+      releaseAnswer: () => act(async () => { releaseAnswer(); await answerGate; }),
+    };
+  }
+  const REFUSED = 'There is already a category called Food and drink (in Day to day). Names are used once.';
+
+  it('a refused rename is not sent again when its box is left during the refresh, but an edited name left then is', async () => {
+    const hold = holdRenameAndRefresh();
+    await categories(FIXTURE_SECOND_BUDGET_ID, 'Day to day');
+    const box = renameTo('Hobbies', 'food and drink');
+    expect((await row('Hobbies').findByRole('alert')).textContent).toBe(REFUSED);
+    await waitFor(() => expect(hold.refreshAsked()).toBeGreaterThan(0));
+    // The refresh after the refusal is still held.
+    fireEvent.blur(box);
+    expect(hold.update).toHaveBeenCalledTimes(1);
+    fireEvent.change(box, { target: { value: 'Crafts' } });
+    fireEvent.blur(box);
+    await waitFor(() => expect(hold.update).toHaveBeenCalledTimes(2));
+    expect(hold.update).toHaveBeenLastCalledWith('tr-hobbies', { name: 'Crafts' });
+    await hold.releaseRefresh();
+    expect(await win().findByText('Crafts')).toBeTruthy();
+  });
+
+  it('a refused rename is not sent again when its box is left after the refresh, but an edited name left then is', async () => {
+    const hold = holdRenameAndRefresh();
     await categories(FIXTURE_SECOND_BUDGET_ID, 'Day to day');
     const box = renameTo('Hobbies', 'food and drink');
     await row('Hobbies').findByRole('alert');
-    expect(update).toHaveBeenCalledTimes(1);
-    // The refusal's refresh lands first: a box left while its own save is still being answered sends nothing anyway.
-    await act(async () => { await new Promise((r) => setTimeout(r, 50)); });
+    await waitFor(() => expect(hold.refreshAsked()).toBeGreaterThan(0));
+    await hold.releaseRefresh();
     fireEvent.blur(box);
-    expect(update).toHaveBeenCalledTimes(1);
-    expect(row('Hobbies').getByRole('alert').textContent).toBe('There is already a category called Food and drink (in Day to day). Names are used once.');
+    expect(hold.update).toHaveBeenCalledTimes(1);
+    expect(row('Hobbies').getByRole('alert').textContent).toBe(REFUSED);
     expect(win().getByLabelText('New name for Hobbies')).toBe(box);
     fireEvent.change(box, { target: { value: 'Crafts' } });
     fireEvent.blur(box);
     expect(await win().findByText('Crafts')).toBeTruthy();
-    expect(update).toHaveBeenCalledTimes(2);
-    expect(update).toHaveBeenLastCalledWith('tr-hobbies', { name: 'Crafts' });
+    expect(hold.update).toHaveBeenCalledTimes(2);
+    expect(hold.update).toHaveBeenLastCalledWith('tr-hobbies', { name: 'Crafts' });
+  });
+
+  it('an edited name left while a refused rename is still being answered is sent once the refusal comes', async () => {
+    const hold = holdRenameAndRefresh(true);
+    await categories(FIXTURE_SECOND_BUDGET_ID, 'Day to day');
+    const box = renameTo('Hobbies', 'food and drink');
+    await waitFor(() => expect(hold.update).toHaveBeenCalledTimes(1));
+    fireEvent.change(box, { target: { value: 'Crafts' } });
+    fireEvent.blur(box);
+    expect(hold.update).toHaveBeenCalledTimes(1);
+    await hold.releaseAnswer();
+    await waitFor(() => expect(hold.update).toHaveBeenCalledTimes(2));
+    expect(hold.update).toHaveBeenLastCalledWith('tr-hobbies', { name: 'Crafts' });
+    await hold.releaseRefresh();
+    expect(await win().findByText('Crafts')).toBeTruthy();
   });
 
   it('a new category with a used name is refused under its add box, naming a line item’s place as Group: Category', async () => {

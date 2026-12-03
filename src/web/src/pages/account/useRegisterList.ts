@@ -131,6 +131,11 @@ export function useRegisterList<T extends TransactionBase>({ rows, inert = false
   useEffect(() => {
     if (backToRow) scrollRef.current?.querySelector<HTMLElement>('tr.cur input[type=checkbox]')?.focus();
   }, [backToRow, scrollRef]);
+  // An arrow pressed on a tick box: the focus follows the current row onto its own tick box, once it is drawn.
+  const [tickToCur, setTickToCur] = useState(0);
+  useEffect(() => {
+    if (tickToCur) scrollRef.current?.querySelector<HTMLElement>('tr.cur input[type=checkbox]')?.focus();
+  }, [tickToCur, scrollRef]);
   function keepDelete() {
     setDeleting(null);
     setBackToRow((n) => n + 1);
@@ -290,8 +295,9 @@ export function useRegisterList<T extends TransactionBase>({ rows, inert = false
         return;
       }
       // A row's tick box is not a box typed in: the register's keys act from it (the focus goes there after Delete asks),
-      // except Space, which the browser turns into a click on it that ticks the row.
-      const tick = isRowTick(e.target);
+      // except Space, which the browser turns into a click on it that ticks the row. Only while no row is being added or
+      // edited: Tab from an open row reaches the next row's box, and no key there may act on the list or the open row.
+      const tick = isRowTick(e.target) && !s.adding && !s.editing;
       if (e.key === 'Escape') {
         if (e.defaultPrevented) return;
         if (isTyping(e.target) && !tick && e.target !== searchRef.current) return;
@@ -325,8 +331,11 @@ export function useRegisterList<T extends TransactionBase>({ rows, inert = false
         e.preventDefault();
         return;
       }
-      if (e.key === 'ArrowDown') setCur(s.order[Math.min(s.order.length - 1, at + 1)] ?? null);
-      else if (e.key === 'ArrowUp') setCur(s.order[Math.max(0, at - 1)] ?? null);
+      // From a tick box the focus moves with the current row, onto its box, so Space ticks the row that is highlighted.
+      if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+        setCur(s.order[e.key === 'ArrowDown' ? Math.min(s.order.length - 1, at + 1) : Math.max(0, at - 1)] ?? null);
+        if (tick) setTickToCur((n) => n + 1);
+      }
       else if (e.key === ' ') { const t = s.byId(s.cur); if (t) s.pick(t.id, e.shiftKey); }
       else if (k === 'a' && rowKey) { if (e.repeat || inertRef.current) return; actions.approve(targets()); }
       else if (k === 'c' && rowKey) { if (e.repeat) return; s.toggleRows(targets()); }

@@ -182,7 +182,7 @@ describe('Payees', () => {
       (await real()).map((p) => (p.name === 'Corner Fruit Shop' ? { ...p, transactionCount: 0, unused: false } : p)));
     open();
     await loaded();
-    expect(within(rowOf('Corner Fruit Shop')).getByText(/^Used by split lines/)).toBeTruthy();
+    expect(within(rowOf('Corner Fruit Shop')).getByText(/^Used only by split lines/)).toBeTruthy();
     await pick('Corner Fruit Shop');
     expect(panel().getByText('Used only by split lines')).toBeTruthy();
     expect(panel().getByText('Used only by split lines, so it cannot be deleted. Merge it into another payee instead.')).toBeTruthy();

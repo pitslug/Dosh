@@ -25,13 +25,15 @@ const home = () => server.api.forBudget(FIXTURE_BUDGET_ID);
 
 function open() {
   localStorage.setItem(budgetViewKey(FIXTURE_BUDGET_ID), JSON.stringify({ mode: 'now', layout: 'list' }));
+  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(
-    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+    <QueryClientProvider client={qc}>
       <MemoryRouter initialEntries={[`/b/${FIXTURE_BUDGET_ID}/budget?month=2026-12`]}>
         <App />
       </MemoryRouter>
     </QueryClientProvider>,
   );
+  return qc;
 }
 
 /** Leaves the month with exactly this much unallocated, by allocating to the card's payment category (it has no need). */
@@ -242,6 +244,33 @@ describe('the headline Fund', () => {
     const fact = await within(await headline()).findByText('every need is met');
     await waitFor(() => expect(document.activeElement).toBe(fact.closest('.fact')));
     expect(document.activeElement).not.toBe(document.body);
+  });
+
+  it('takes no focus later when the refresh after a run still shows something underfunded', async () => {
+    // The run's answer says everything was funded, but the refresh that lands after it (another change meanwhile) still
+    // shows $5.00 underfunded. Later still, an unrelated refresh shows nothing underfunded while the focus is on the page.
+    await setUnallocated(100_000);
+    const budget = home();
+    const realFund = budget.fundUnderfunded.bind(budget);
+    const realRead = budget.getBudget.bind(budget);
+    let stillShort = false;
+    vi.spyOn(budget, 'fundUnderfunded').mockImplementation(async (...args) => { const r = await realFund(...args); stillShort = true; return r; });
+    vi.spyOn(budget, 'getBudget').mockImplementation(async (...args) => {
+      const b = await realRead(...args);
+      return stillShort ? { ...b, fund: { underfundedCents: 500, fromUnallocatedCents: 500 } } : b;
+    });
+    const qc = open();
+    const button = await fundButton();
+    button.focus();
+    fireEvent.click(button);
+    await waitFor(() => expect(budget.fundUnderfunded).toHaveBeenCalledTimes(1));
+    await waitFor(async () => expect((await fundButton()).getAttribute('aria-disabled')).toBeNull());
+    (document.activeElement as HTMLElement | null)?.blur();
+    expect(document.activeElement).toBe(document.body);
+    stillShort = false;
+    await act(() => qc.invalidateQueries());
+    await within(await headline()).findByText('every need is met');
+    expect(document.activeElement).toBe(document.body);
   });
 
   it('says nothing of a funding that was undone before its refresh landed', async () => {

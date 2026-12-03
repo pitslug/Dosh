@@ -11,7 +11,8 @@ import { useUndoHistory } from '../../shell/UndoProvider';
 import type { UndoControls } from '../../shell/useUndoControls';
 import { UndoButtons } from '../../ui/UndoButtons';
 import { formatMoney } from '../../money';
-import { useInvalidateMoney } from '../../queries';
+import { keys, useInvalidateMoney } from '../../queries';
+import { useQueryClient } from '@tanstack/react-query';
 import { budgetPath } from '../../budgets/paths';
 import { useOpenWindow } from '../../windows/BudgetWindows';
 import { Seg } from '../../ui/Seg';
@@ -71,7 +72,8 @@ function Underfunded({ data, target }: { data: BudgetMonth; target: WriteTarget 
   // A press that funds everything takes Fund it away with the focus on it: the focus then goes to this fact, which now
   // says nothing is underfunded, rather than to the page. Only when the focus was lost; never taken from elsewhere.
   const nothingFact = useRef<HTMLDivElement>(null);
-  // Set when a run's answer says nothing is left underfunded; acted on once the figures on screen say so too.
+  // Set when a run's refresh has landed showing nothing underfunded; acted on once the figures on screen say so too.
+  const qc = useQueryClient();
   const [refocus, setRefocus] = useState(false);
   useEffect(() => {
     if (!refocus || totalCents) return;
@@ -107,8 +109,11 @@ function Underfunded({ data, target }: { data: BudgetMonth; target: WriteTarget 
         () => (source ? forBudget.fundUnderfunded(month, undefined, scale, mode, belowZero, source.id) : forBudget.fundUnderfunded(month, undefined, scale, mode, belowZero)),
         (answer) => ({ id: answer.undoStepId, label: UNDO_TEXT.funded(answer.funded.length, monthName(month), source?.name) }));
       const message = fundMessage(r, (id) => findCategory(r.month.groups, id)?.name ?? 'a category', source?.name);
-      if (r.month.fund.underfundedCents === 0) setRefocus(true);
       await invalidate(target.budgetId);
+      // Judged on the refresh that has just landed in the cache (the screen draws it next), never on the write's answer:
+      // if an undo or another change left something underfunded, nothing waits to take the focus later.
+      const landed = qc.getQueryData<BudgetMonth>(keys.budget(budgetId, month, scale, mode));
+      setRefocus(landed?.fund.underfundedCents === 0);
       // An undo of this very step, accepted while the refresh was on its way, has had its say: these words would follow
       // it and describe a funding that is no longer there.
       if (r.undoStepId && history.wasUndone(r.undoStepId)) return;

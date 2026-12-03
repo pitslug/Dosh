@@ -301,6 +301,38 @@ describe('Delete', () => {
     await waitFor(() => expect((document.querySelector('.reg tbody tr.cur') as HTMLTableRowElement | null)?.rowIndex).toBeGreaterThan(at));
   });
 
+  it('moves the focus with the current row when an arrow is pressed on a tick box, so Space ticks the row highlighted', async () => {
+    open();
+    fireEvent.click(await rowOf(/^Select Coastline Fuel/));
+    fireEvent.keyDown(document.body, { key: 'Delete' });
+    fireEvent.keyDown(document.body, { key: 'Escape' });
+    const box = await screen.findByRole('checkbox', { name: /^Select Coastline Fuel/ });
+    await waitFor(() => expect(document.activeElement).toBe(box));
+    fireEvent.keyDown(box, { key: 'ArrowDown' });
+    await waitFor(() => expect(document.activeElement).not.toBe(box));
+    const now = document.activeElement as HTMLInputElement;
+    expect(now.type).toBe('checkbox');
+    expect(now.closest('tr')?.className).toContain('cur');
+    fireEvent.keyDown(now, { key: 'ArrowUp' });
+    await waitFor(() => expect(document.activeElement).toBe(box));
+    expect(box.closest('tr')?.className).toContain('cur');
+  });
+
+  it('leaves every key on a tick box alone while a row is open, so Tab out of the open row cannot act on the list', async () => {
+    open();
+    const fuel = await rowOf(/^Select Coastline Fuel/);
+    fireEvent.click(await screen.findByRole('button', { name: /Add transaction/ }));
+    await screen.findByRole('button', { name: 'Save' });
+    const box = within(fuel).getByRole('checkbox');
+    box.focus();
+    for (const k of ['n', 'e', 'ArrowDown', 'ArrowUp', 'Delete', 'Escape', 'a', 'c', 'd']) expect(fireEvent.keyDown(box, { key: k })).toBe(true);
+    expect(screen.getByRole('combobox', { name: /^Date, new transaction/ })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Save' })).toBeTruthy();
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+    expect(document.activeElement).toBe(box);
+    expect(writes).toHaveLength(0);
+  });
+
   it('leaves Ctrl+Z and Ctrl+Y alone while it asks', async () => {
     const undo = vi.spyOn(plain.forBudget(FIXTURE_BUDGET_ID), 'undoStep');
     const redo = vi.spyOn(plain.forBudget(FIXTURE_BUDGET_ID), 'redoStep');
