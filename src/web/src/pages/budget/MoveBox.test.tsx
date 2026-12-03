@@ -23,13 +23,15 @@ const home = () => server.api.forBudget(FIXTURE_BUDGET_ID);
 
 function open(month = '2026-12', layout: 'list' | 'board' = 'list') {
   localStorage.setItem(budgetViewKey(FIXTURE_BUDGET_ID), JSON.stringify({ scale: 'month', mode: 'now', layout }));
+  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(
-    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+    <QueryClientProvider client={qc}>
       <MemoryRouter initialEntries={[`/b/${FIXTURE_BUDGET_ID}/budget?month=${month}`]}>
         <App />
       </MemoryRouter>
     </QueryClientProvider>,
   );
+  return qc;
 }
 const figure = (name: RegExp) => screen.findAllByRole('button', { name }).then((all) => all[0] as HTMLElement);
 const dialog = () => screen.findByRole('dialog');
@@ -219,6 +221,27 @@ describe('the move box', () => {
     // 1,167.20 available less the 600.00 taken back.
     await waitFor(() => expect(amountBox(d).value).toBe('567.20'));
     expect(within(d).getByRole('heading').textContent).toBe('Move');
+  });
+
+  it('keeps Move or Cover as it opened when a refresh takes Available across zero, so what was typed keeps its direction', async () => {
+    const qc = open();
+    const spy = vi.spyOn(home(), 'moveMoney');
+    fireEvent.click(await figure(/^Move money out of Groceries, \$1,167\.20 available$/));
+    const d = await dialog();
+    fireEvent.change(amountBox(d), { target: { value: '20' } });
+    fireEvent.change(chooser(d), { target: { value: 'fuel' } });
+    // Elsewhere, Groceries is taken below zero; the page reads it again with the box open.
+    await home().setAllocation('2026-12', 'groceries', -500_000, 'month', 'now');
+    await act(() => qc.invalidateQueries());
+    await figure(/^Cover Groceries, overspent by /);
+    expect(screen.getByRole('dialog')).toBe(d);
+    expect(within(d).getByRole('heading').textContent).toBe('Move');
+    expect(within(d).getByText('To')).toBeTruthy();
+    expect(within(d).queryByText('From')).toBeNull();
+    expect(amountBox(d).value).toBe('20');
+    fireEvent.keyDown(chooser(d), { key: 'Enter' });
+    await waitFor(() => expect(spy).toHaveBeenCalledTimes(1));
+    expect(spy.mock.calls[0]?.[1]).toEqual({ fromCategoryId: 'groceries', toCategoryId: 'fuel', amountCents: 2000 });
   });
 
   it('treats a category whose line items are all hidden as a parent: no move from it, none to it, no allocation box', async () => {

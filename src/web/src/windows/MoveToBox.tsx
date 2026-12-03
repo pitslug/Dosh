@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react';
 import type { CategoryGroup, CategoryItem } from '../api/types';
-import { useCloseOnScroll } from '../pages/account/floating';
+import { useCloseOnScroll } from '../ui/floating';
 import { destinations, matching, usualHighlight, type Destination } from './moveTo';
 
 /**

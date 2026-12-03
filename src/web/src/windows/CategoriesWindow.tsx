@@ -11,7 +11,8 @@ import { moveRequest, type Destination } from './moveTo';
 
 /** A refusal shown under the row or box it is about: a group or category id, or an add box's key. */
 interface Refusal { at: string; text: string }
-interface Rename { id: string; draft: string; group: boolean; name: string }
+/** An open rename; `refused`: the name the server last refused for it, which leaving the box does not send again. */
+interface Rename { id: string; draft: string; group: boolean; name: string; refused?: string }
 /**
  * Name what is there (SPEC 4.9): asked in place of a refusal with the code `category_has_history`. `at` is where it shows
  * (the add box's key, or the moved row's id), `parentId` the category with the history (its name is read from the data on
@@ -96,10 +97,10 @@ export function CategoriesWindow({ budgetId, at }: { budgetId: string; at: strin
 
   /**
    * Sends one change; true when it was saved. `saved` runs as soon as the server answers yes (a box closes or empties
-   * then, so nothing typed while the views refresh is lost). A refusal shows under `where`. Either way the budget's
-   * views refresh.
+   * then, so nothing typed while the views refresh is lost). A refusal shows under `where`, and `failed` runs as soon as
+   * it is known, before the refresh. Either way the budget's views refresh.
    */
-  async function run(work: () => Promise<unknown>, done: string, where: string, saved?: () => void, history?: () => void): Promise<boolean> {
+  async function run(work: () => Promise<unknown>, done: string, where: string, saved?: () => void, history?: () => void, failed?: () => void): Promise<boolean> {
     setErr(null);
     setFound(null);
     try {
@@ -111,6 +112,7 @@ export function CategoriesWindow({ budgetId, at }: { budgetId: string; at: strin
       // A line item under a category with history: ask for a name for what is there instead of showing the refusal.
       if (history && e instanceof ApiError && e.code === HAS_HISTORY) history();
       else setErr({ at: where, text: errorText(e) });
+      failed?.();
       return false;
     } finally {
       await invalidate(budgetId);
@@ -119,18 +121,25 @@ export function CategoriesWindow({ budgetId, at }: { budgetId: string; at: strin
 
   // ---------- rename ----------
   function startRename(id: string, name: string, group: boolean) {
-    if (renamingRef.current && renamingRef.current.id !== id) void saveRename();
+    if (renamingRef.current && renamingRef.current.id !== id) void saveRename(undefined, true);
     setRenaming({ id, draft: name, group, name });
     setErr(null);
     setConfirm(null);
     focusLater('#cw-rename', true);
   }
-  /** Saves the open rename: nothing to send when the name is unchanged. Resolves to whether the box can close. */
-  async function saveRename(then?: () => void): Promise<boolean> {
+  /**
+   * Saves the open rename: nothing to send when the name is unchanged, nor when the box is left (`left`) still holding the
+   * name the server just refused (Enter, a deliberate press, sends it again). The refused name is marked on any failure,
+   * a request lost in transit included, so such a save is not retried on leaving the box; only Enter retries it. A leave
+   * or Enter while the request itself is still being sent does nothing (as before; a shared save-on-blur hook is the
+   * later fix). Resolves to whether the box can close.
+   */
+  async function saveRename(then?: () => void, left = false): Promise<boolean> {
     const r = renamingRef.current;
     if (!r || saving.current) return false;
     const name = tidy(r.draft);
     if (!name || name === r.name) { then?.(); setRenaming(null); setErr(null); return true; }
+    if (left && name === r.refused) return false;
     saving.current = true;
     // The box closes as soon as the rename is saved, before the categories are read again.
     const close = () => {
@@ -139,9 +148,15 @@ export function CategoriesWindow({ budgetId, at }: { budgetId: string; at: strin
       then?.();
       setRenaming((cur) => (cur?.id === r.id ? null : cur));
     };
-    const ok = await run(() => (r.group ? b.updateCategoryGroup(r.id, { name }) : b.updateCategory(r.id, { name })), `Renamed to ${name}`, r.id, close);
-    saving.current = false;
-    return ok;
+    // A refusal is marked and the box is free again as soon as it is known, before the refresh, so a name edited and
+    // left while the refresh is on its way is sent.
+    const refused = () => {
+      saving.current = false;
+      const mark = (cur: Rename | null) => (cur?.id === r.id ? { ...cur, refused: name } : cur);
+      renamingRef.current = mark(renamingRef.current);
+      setRenaming(mark);
+    };
+    return run(() => (r.group ? b.updateCategoryGroup(r.id, { name }) : b.updateCategory(r.id, { name })), `Renamed to ${name}`, r.id, close, undefined, refused);
   }
   function renameKeys(e: KeyboardEvent<HTMLInputElement>) {
     const r = renamingRef.current;
@@ -167,7 +182,7 @@ export function CategoriesWindow({ budgetId, at }: { budgetId: string; at: strin
           onKeyDown={renameKeys}
           // Leaving the box saves it, as Enter does; a box already saved or put back has gone.
           // A window closing by Escape saves nothing (`useWindowClosing`).
-          onBlur={() => { if (renamingRef.current?.id === r.id && !closing()) void saveRename(); }} />
+          onBlur={() => { if (renamingRef.current?.id === r.id && !closing()) void saveRename(undefined, true); }} />
       </span>
     );
   }

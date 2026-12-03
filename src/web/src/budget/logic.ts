@@ -171,7 +171,7 @@ export function fundingChoices(c: BudgetCategory): { shortfall: FundingChoice | 
     ],
     takeBack: [
       // With no need there is nothing to trim back to.
-      ...(c.need ? [choice('trim', 'Trim back to Needed', f.overfundedCents, allocated - f.overfundedCents)] : []),
+      ...(c.need ? [choice('trim', "Trim back to this month's Needed", f.overfundedCents, allocated - f.overfundedCents)] : []),
       choice('left', 'Take back what is left', left, allocated - left),
       choice('clear', "Clear this month's allocation", allocated, 0),
     ],

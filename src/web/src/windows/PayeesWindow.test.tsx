@@ -156,6 +156,39 @@ describe('Payees', () => {
     expect(await problem()).toBe('Another payee already answers to HARVEST LANE GROCER 0417. Merge this payee into it instead.');
   });
 
+  it('does not send a refused name again when the box is left still holding it, but sends an edited one', async () => {
+    const update = vi.spyOn(home(), 'updatePayee');
+    open();
+    await loaded();
+    await pick('Evergas');
+    rename('HARVEST LANE GROCER 0417');
+    expect(await problem()).toBe('Another payee already answers to HARVEST LANE GROCER 0417. Merge this payee into it instead.');
+    expect(update).toHaveBeenCalledTimes(1);
+    fireEvent.blur(panel().getByLabelText('Name'));
+    expect(update).toHaveBeenCalledTimes(1);
+    expect(panel().getByRole('alert').textContent).toBe('Another payee already answers to HARVEST LANE GROCER 0417. Merge this payee into it instead.');
+    // An edited name is the person's new answer: leaving the box sends it.
+    fireEvent.change(panel().getByLabelText('Name'), { target: { value: 'Evergas Bottled Gas' } });
+    fireEvent.blur(panel().getByLabelText('Name'));
+    await panel().findByRole('heading', { name: 'Evergas Bottled Gas' });
+    expect(update).toHaveBeenCalledTimes(2);
+  });
+
+  it('reads whether a payee is used from the server\'s flag, with words for one used only by split lines', async () => {
+    // Not reachable through the fixtures (a line's payee is its parent's), so the list is stubbed.
+    const scoped = home();
+    const real = scoped.listAllPayees.bind(scoped);
+    vi.spyOn(scoped, 'listAllPayees').mockImplementation(async () =>
+      (await real()).map((p) => (p.name === 'Corner Fruit Shop' ? { ...p, transactionCount: 0, unused: false } : p)));
+    open();
+    await loaded();
+    expect(within(rowOf('Corner Fruit Shop')).getByText(/^Used only by split lines/)).toBeTruthy();
+    await pick('Corner Fruit Shop');
+    expect(panel().getByText('Used only by split lines')).toBeTruthy();
+    expect(panel().getByText('Used only by split lines, so it cannot be deleted. Merge it into another payee instead.')).toBeTruthy();
+    expect(panel().queryByRole('button', { name: 'Delete payee' })).toBeNull();
+  });
+
   it('sends a blank name to the server and shows its refusal, rather than judging it here', async () => {
     const update = vi.spyOn(home(), 'updatePayee');
     open();

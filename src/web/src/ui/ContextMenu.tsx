@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, type KeyboardEvent, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
-import { useCloseOnScroll } from '../pages/account/floating';
+import { useCloseOnScroll } from './floating';
 
 /** One choice in a row menu. `off` is why it cannot act ('' when it can); `key` the letter that chooses it, if any. */
 export interface MenuEntry<T extends string> { go: T; label: string; key: string; off: string; separatorBefore?: boolean }

@@ -21,6 +21,11 @@ export interface UndoHistory {
   begin(page: UndoPage): boolean;
   end(page: UndoPage): void;
   done(page: UndoPage, id: Id, direction: UndoDirection): void;
+  /**
+   * Whether the server accepted an undo of this step and no redo since: read at once, not from the next render, so a write
+   * still finishing (its refresh) can tell that its own step was undone meanwhile and say nothing more.
+   */
+  wasUndone(id: Id): boolean;
   drop(page: UndoPage, id: Id): void;
   /** Every page of a budget forgets its steps: the budget is gone or out of sight. */
   dropBudget(budgetId: Id): void;
@@ -41,6 +46,8 @@ export function UndoProvider({ children }: { children: ReactNode }) {
   const [pages, setPages] = useState<Record<string, PageHistory>>({});
   const order = useRef(0);
   const running = useRef(new Set<string>());
+  // Steps undone and not redone since, by id (the server's, unique); in memory with the rest.
+  const undone = useRef(new Set<Id>());
 
   const update = useCallback((page: UndoPage, change: (h: PageHistory) => PageHistory) =>
     setPages((all) => ({ ...all, [page.key]: change(all[page.key] ?? { ...EMPTY, budgetId: page.budgetId }) })), []);
@@ -80,7 +87,11 @@ export function UndoProvider({ children }: { children: ReactNode }) {
       running.current.delete(page.key);
       update(page, (h) => ({ ...h, running: false }));
     },
-    done: (page: UndoPage, id: Id, direction: UndoDirection) => update(page, (h) => ({ ...h, pair: stepDone(h.pair, id, direction) })),
+    done: (page: UndoPage, id: Id, direction: UndoDirection) => {
+      if (direction === 'undo') undone.current.add(id); else undone.current.delete(id);
+      update(page, (h) => ({ ...h, pair: stepDone(h.pair, id, direction) }));
+    },
+    wasUndone: (id: Id) => undone.current.has(id),
     drop: (page: UndoPage, id: Id) => update(page, (h) => ({ ...h, pair: dropStep(h.pair, id) })),
     dropBudget: (budgetId: Id) => {
       const g = generation.current.budget;
@@ -89,6 +100,7 @@ export function UndoProvider({ children }: { children: ReactNode }) {
     },
     clear: () => {
       generation.current.all++;
+      undone.current.clear();
       forget(() => true);
     },
   }), [track, update, forget]);

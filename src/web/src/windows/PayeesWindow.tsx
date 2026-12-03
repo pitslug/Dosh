@@ -87,7 +87,7 @@ export function PayeesWindow({ budget }: { budget: Budget }) {
                       <b id={`py-${p.id}-n`}>{p.name}</b>
                       {/* A refusal that arrived after the person moved on to another payee: marked here, shown in full when chosen. */}
                       {refused?.payeeId === p.id && p.id !== sel && <small className="neg" id={`py-${p.id}-r`}>{refused.text}</small>}
-                      <small id={`py-${p.id}-d`}>{p.transactionCount ? txWords(p.transactionCount) : 'Not used'}{cat ? `, suggests ${cat}` : ''}</small>
+                      <small id={`py-${p.id}-d`}>{p.transactionCount ? txWords(p.transactionCount) : p.unused ? 'Not used' : 'Used only by split lines'}{cat ? `, suggests ${cat}` : ''}</small>
                       {p.otherNames.length > 0 && <small id={`py-${p.id}-o`}>Also {p.otherNames.map((n) => n.name).join(', ')}</small>}
                     </button>
                   </li>
@@ -303,11 +303,19 @@ function PayeePanel({ budget, p, payees, groups, names, initial, onGone, onRefus
   const put = (r: PayeeDetail, removed?: string) =>
     qc.setQueryData<PayeeDetail[]>(keys.payeeList(budget.id), (old) => old?.filter((x) => x.id !== removed).map((x) => (x.id === r.id ? r : x)));
 
-  /** Saves the name box: on Enter or on leaving it. Nothing is sent when it still says the payee's name. */
-  function rename() {
-    if (draft === p.name) return;
+  // The name the server last refused for this payee: leaving the box while it still holds that name sends nothing again
+  // (Enter, a deliberate press, still does). It is marked on any failure, a request lost in transit included, so a save
+  // that failed in transit is not retried on leaving the box either; only Enter retries it.
+  const refusedName = useRef<string | null>(initial?.draft ?? null);
+  /**
+   * Saves the name box: on Enter or on leaving it (`left`). Nothing is sent when it still says the payee's name, nor on
+   * leaving it while it holds the name just refused.
+   */
+  function rename(left = false) {
+    if (draft === p.name || (left && draft === refusedName.current)) return;
     const name = draft;
-    void send(() => b.updatePayee(p.id, { name }), (r) => {
+    void send(() => b.updatePayee(p.id, { name }).catch((e: unknown) => { refusedName.current = name; throw e; }), (r) => {
+      refusedName.current = null;
       if (r) put(r);
       nameRef.current = r ? r.name : name;
       return `Renamed to ${nameRef.current}`;
@@ -352,14 +360,16 @@ function PayeePanel({ budget, p, payees, groups, names, initial, onGone, onRefus
   function ask(next: Confirm) { setProblem(''); setConfirm(next); }
 
   const into = others.find((x) => x.id === intoId);
-  const used = p.transactionCount > 0;
+  // The server's flag (SPEC 4.12), which counts split lines too; `transactionCount` counts whole transactions only.
+  const used = !p.unused;
+  const usedWords = p.transactionCount > 0 ? `Used by ${txWords(p.transactionCount)}` : 'Used only by split lines';
 
   return (
     <>
       <div className="ptitle">
         <div>
           <h3 id="py-title" tabIndex={-1}>{p.name}</h3>
-          <small>{used ? `Used by ${txWords(p.transactionCount)}` : 'Not used by any transaction'}</small>
+          <small>{used ? usedWords : 'Not used by any transaction'}</small>
         </div>
       </div>
       {problem && <p className="err" role="alert">{problem}</p>}
@@ -369,7 +379,7 @@ function PayeePanel({ budget, p, payees, groups, names, initial, onGone, onRefus
         <div>
           <input id="py-name" className="field-in" value={draft} autoComplete="off" onChange={(e) => setDraft(e.target.value)} onKeyDown={nameKeys}
             // Left because the window is closing by Escape: nothing is saved (`useWindowClosing`).
-            onBlur={() => { if (!closing()) rename(); }}
+            onBlur={() => { if (!closing()) rename(true); }}
             style={{ font: '500 15px var(--body)', padding: '7px 9px', border: '1px solid var(--line)', borderRadius: 8, width: '100%' }} />
           <small>Saved when you press Enter or leave the box. The old name stays as an other name, so rows that arrive with it still come to this payee.</small>
         </div>
@@ -453,7 +463,7 @@ function PayeePanel({ budget, p, payees, groups, names, initial, onGone, onRefus
         <span className="lbl">Delete</span>
         <div>
           {used ? (
-            <p className="note">Used by {txWords(p.transactionCount)}, so it cannot be deleted. Merge it into another payee instead.</p>
+            <p className="note">{usedWords}, so it cannot be deleted. Merge it into another payee instead.</p>
           ) : confirm?.kind === 'delete' ? (
             <div className="warnbox" role="group" aria-label="Confirm delete">
               <p><b>Delete {confirm.payee.name}?</b> It and its names are removed. This cannot be undone.</p>

@@ -85,7 +85,8 @@ const FOCUSABLE = 'input, button:not(:disabled), [tabindex="0"]';
 
 /**
  * The move box (SPEC 4.6, "Move"): opened from a category's Available figure. Positive or zero: Move, the whole
- * Available, To. Overspent: Cover, the overspend, From. One request; a refusal shows the server's words here.
+ * Available, To. Overspent: Cover, the overspend, From, judged when the box opens. One request; a refusal shows the
+ * server's words here.
  */
 export function MoveBox({ data, mover }: { data: BudgetMonth; mover: Mover }) {
   const { open } = mover;
@@ -99,8 +100,10 @@ export function MoveBox({ data, mover }: { data: BudgetMonth; mover: Mover }) {
 }
 
 function Box({ data, mover, category: c, anchor }: { data: BudgetMonth; mover: Mover; category: BudgetCategory; anchor: HTMLElement }) {
-  const cover = c.figures.availableCents < 0;
-  const prefill = Math.abs(c.figures.availableCents);
+  // Move or Cover is decided once, as the box opens: a refresh that takes Available across zero while it is open never
+  // turns what was typed ("20 to Fuel") round. The prefill still follows the figure, in the direction the box has.
+  const [cover] = useState(() => c.figures.availableCents < 0);
+  const prefill = Math.max(0, cover ? -c.figures.availableCents : c.figures.availableCents);
   const title = cover ? 'Cover' : 'Move';
   const id = useId();
   const box = useRef<HTMLDivElement>(null);

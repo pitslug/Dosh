@@ -8,10 +8,12 @@ const FIXTURES_DIR = fileURLToPath(new URL('./src/api/fixtures/', import.meta.ur
 
 /**
  * Fails a production build when any code from the fixtures reaches the output: a module under src/api/fixtures/, or a
- * module that only fixture modules import, rendered into any chunk (a dynamic import's chunk included). It reads the
- * build's own module graph, so it needs no word list; `scripts/check-no-fixtures.mjs` (MARKERS) stays as a second guard.
- * `src/api/index.ts` imports the fixtures statically, so they are in the graph; only code that survives tree-shaking
- * counts, which is what ships.
+ * module reached only through one, rendered into any chunk (a dynamic import's chunk included). A module counts as
+ * production code only if an entry reaches it, by static or dynamic imports, without passing through a fixture module;
+ * everything else in the graph is fixture-only, so helper modules that import each other and are reached only from the
+ * fixtures are caught too. It reads the build's own module graph, so it needs no word list;
+ * `scripts/check-no-fixtures.mjs` (MARKERS) stays as a second guard. `src/api/index.ts` imports the fixtures statically,
+ * so they are in the graph; only code that survives tree-shaking counts, which is what ships.
  */
 function noFixturesInBuild(): Plugin {
   return {
@@ -19,18 +21,20 @@ function noFixturesInBuild(): Plugin {
     apply: 'build',
     generateBundle(_options, bundle) {
       const norm = (id: string) => id.replace(/\\/g, '/');
+      const isFixture = (id: string) => norm(id).startsWith(FIXTURES_DIR);
       const ids = Array.from(this.getModuleIds());
-      const fixtureOnly = new Set(ids.filter((id) => norm(id).startsWith(FIXTURES_DIR)));
-      for (let grew = true; grew;) {
-        grew = false;
-        for (const id of ids) {
-          if (fixtureOnly.has(id)) continue;
-          const info = this.getModuleInfo(id);
-          if (!info || info.isEntry) continue;
-          const importers = [...info.importers, ...info.dynamicImporters];
-          if (importers.length > 0 && importers.every((i) => fixtureOnly.has(i))) { fixtureOnly.add(id); grew = true; }
+      // Reachable from an entry without entering the fixtures.
+      const production = new Set<string>();
+      const queue = ids.filter((id) => this.getModuleInfo(id)?.isEntry && !isFixture(id));
+      for (let id = queue.pop(); id !== undefined; id = queue.pop()) {
+        if (production.has(id)) continue;
+        production.add(id);
+        const info = this.getModuleInfo(id);
+        for (const next of [...(info?.importedIds ?? []), ...(info?.dynamicallyImportedIds ?? [])]) {
+          if (!production.has(next) && !isFixture(next)) queue.push(next);
         }
       }
+      const fixtureOnly = new Set(ids.filter((id) => !production.has(id)));
       const found: string[] = [];
       for (const chunk of Object.values(bundle)) {
         if (chunk.type !== 'chunk') continue;
