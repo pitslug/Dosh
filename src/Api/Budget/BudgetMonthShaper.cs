@@ -215,7 +215,8 @@ public static class BudgetMonthShaper
             // A payment category's money leaves it by paying the card or loan, which is not spending: no Spent last month.
             earlier.Count == 0 || kind != CategoryKind.Normal ? null : Spent(earlier[0]).Cents,
             Average(row => row.Allocated),
-            Average(Spent),
+            // Nor an average of it (review of 3 December 2026).
+            kind != CategoryKind.Normal ? null : Average(Spent),
             earlier.Count,
             // Fund shortfall: the larger of what the need still asks and the overspend, so both are met. On a card
             // overspend Available is negative too (SPEC 2.4); covering it moves the whole card spend to the payment category.

@@ -88,7 +88,7 @@ public class FundingOptionsTests
     }
 
     [Fact]
-    public async Task A_cards_payment_category_has_no_spent_last_month_because_what_left_it_was_paid_to_the_card()
+    public async Task A_cards_payment_category_has_no_spent_last_month_or_average_spent_because_what_left_it_was_paid_to_the_card()
     {
         using var app = new FixedDateApp("2026-12-10");
         var cash = await app.Api.CreateAccount("Everyday", openingCents: 1000000, asAt: "2026-11-01");
@@ -101,7 +101,10 @@ public class FundingOptionsTests
         var month = await app.Month("2026-12");
 
         Assert.Equal(JsonValueKind.Null, Funding(month, payment).GetProperty("lastMonthSpentCents").ValueKind);
+        // Nor an average of it (review of 3 December 2026).
+        Assert.Equal(JsonValueKind.Null, Funding(month, payment).GetProperty("averageSpentCents").ValueKind);
         Assert.Equal(20000, Funding(month, groceries).Cents("lastMonthSpentCents"));
+        Assert.Equal(20000, Funding(month, groceries).Cents("averageSpentCents"));
     }
 
     [Fact]
