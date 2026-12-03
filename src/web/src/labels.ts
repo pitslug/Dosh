@@ -266,7 +266,7 @@ export const PRIORITY_LINE = {
   important: 'Important: funded after critical categories.',
   flexible: 'Flexible: funded last when money is short.',
 } as const;
-export const FUND_TOOLTIP = 'Tops up underfunded categories from Unallocated, most critical first.';
+export const FUND_TOOLTIP = 'Tops up underfunded categories, most critical first. Asks before taking Unallocated below zero.';
 
 /** Messages for the codes the server puts on /login?error= when single sign-on is refused (SPEC 4.1, 4.1d). */
 export const SIGN_IN_ERROR: Record<string, string> = {

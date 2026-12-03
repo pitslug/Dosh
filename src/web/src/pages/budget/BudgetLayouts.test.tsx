@@ -413,19 +413,21 @@ describe('collapsing a category group', () => {
 
   it('names the Fund button by its visible label, and keeps the tooltip as its description only', async () => {
     open('list');
-    const button = await screen.findByRole('button', { name: /^Fund (it all|\$[\d,]+\.\d\d of it)$/ });
+    const button = await screen.findByRole('button', { name: 'Fund it' });
     expect(button.getAttribute('aria-label')).toBe(button.textContent);
     expect(button.title).toBe(FUND_TOOLTIP);
     expect(screen.queryByRole('button', { name: FUND_TOOLTIP })).toBeNull();
   });
 
-  it('leaves Fund it all funding every underfunded category, folded or not', async () => {
+  it('leaves Fund it funding every underfunded category, folded or not', async () => {
     // Held unanswered, so the shared fixture server's allocations stay as they are for the other tests.
     const fundAll = vi.spyOn(home(), 'fundUnderfunded').mockImplementation(() => new Promise(() => undefined));
     open('list');
     fireEvent.click(await fold('Living'));
-    fireEvent.click(within(await screen.findByRole('region', { name: 'Headline figures' })).getByRole('button', { name: /^Fund / }));
-    await waitFor(() => expect(fundAll).toHaveBeenCalledWith('2026-12', undefined, 'month', 'now'));
+    fireEvent.click(within(await screen.findByRole('region', { name: 'Headline figures' })).getByRole('button', { name: 'Fund it' }));
+    // Unallocated covers only part of it, so the box asks; Enter takes From Unallocated.
+    fireEvent.keyDown(within(await screen.findByRole('dialog', { name: /^Fund / })).getByRole('listbox'), { key: 'Enter' });
+    await waitFor(() => expect(fundAll).toHaveBeenCalledWith('2026-12', undefined, 'month', 'now', false));
   });
 
   it('in the Runway, hides the group’s rows and keeps its heading', async () => {

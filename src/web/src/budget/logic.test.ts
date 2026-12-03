@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  aboutDollars, canAllocate, emptyReason, fundingChoices, fundMessage, leaves, loanNeedWarnings, nextPay, scheduleText, shareOfPay, splitRepayment, uncategorisedSpend, underfundedSummary, visibleGroups,
+  aboutDollars, canAllocate, emptyReason, fundingChoices, fundMessage, leaves, loanNeedWarnings, nextPay, scheduleText, shareOfPay, splitRepayment, uncategorisedSpend, visibleGroups,
 } from './logic';
 import type { BudgetCategory, BudgetGroup, Figures, ScheduledItem } from '../api/types';
 
@@ -23,27 +23,6 @@ describe('leaves', () => {
   it('lists line items in place of their parent, in display order', () => {
     const groups = [group('bills', [cat('utilities', { items: [cat('power'), cat('gas')] }), cat('rates')]), group('living', [cat('groceries')])];
     expect(leaves(groups).map((c) => c.id)).toEqual(['power', 'gas', 'rates', 'groceries']);
-  });
-});
-
-describe('underfundedSummary', () => {
-  const groups = [group('g', [
-    cat('utilities', { figures: fig({ underfundedCents: 99999 }), items: [cat('water', { figures: fig({ underfundedCents: 4334 }) })] }),
-    cat('rego', { figures: fig({ underfundedCents: 6500 }) }),
-    cat('household', { figures: fig({ underfundedCents: 5000 }) }),
-  ])];
-  it('adds the leaves only, never a parent total as well', () => {
-    expect(underfundedSummary(groups, 100000).totalCents).toBe(15834);
-  });
-  it('can fund all of it when Unallocated covers it', () => {
-    expect(underfundedSummary(groups, 100000).canFundCents).toBe(15834);
-  });
-  it('can fund only what Unallocated holds', () => {
-    expect(underfundedSummary(groups, 10000).canFundCents).toBe(10000);
-  });
-  it('can fund nothing when Unallocated is zero or below', () => {
-    expect(underfundedSummary(groups, 0).canFundCents).toBe(0);
-    expect(underfundedSummary(groups, -500).canFundCents).toBe(0);
   });
 });
 
@@ -72,9 +51,6 @@ describe('hidden categories', () => {
   ])];
   it('drops hidden categories and line items, and the line items of a hidden category', () => {
     expect(leaves(visibleGroups(groups)).map((c) => c.id)).toEqual(['power', 'rates']);
-  });
-  it('leaves hidden categories out of Underfunded, as Fund underfunded skips them', () => {
-    expect(underfundedSummary(groups, 10000).totalCents).toBe(900);
   });
 });
 

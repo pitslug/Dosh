@@ -70,11 +70,13 @@ describe('undo and redo on the budget page', () => {
     expect(screen.getByRole('button', { name: 'Redo' }).title).toBe('Redo Groceries set to $450.00 in December (Ctrl+Y)');
   });
 
-  it('push Fund it all as one step naming the count of categories, and undo it', async () => {
+  it('push Fund it as one step naming the count of categories, and undo it', async () => {
     open('board');
     const head = await headline();
     const before = unallocated();
-    fireEvent.click(within(head).getByRole('button', { name: /^Fund/ }));
+    fireEvent.click(within(head).getByRole('button', { name: 'Fund it' }));
+    // Unallocated covers only part of it, so the box asks; Enter takes From Unallocated.
+    fireEvent.keyDown(within(await screen.findByRole('dialog', { name: /^Fund / })).getByRole('listbox'), { key: 'Enter' });
     await waitFor(() => expect(undoButton().title).toMatch(/^Undo funded \d+ categor(y|ies) in December \(Ctrl\+Z\)$/));
     await waitFor(() => expect(unallocated()).not.toBe(before));
     fireEvent.click(undoButton());

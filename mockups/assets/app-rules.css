@@ -29,3 +29,6 @@
 .mname input, .addline input { font: 500 15px var(--body); padding: 5px 8px; border: 1px solid var(--line); border-radius: 8px; background: #fff; }
 .addline { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 8px; }
 .addline input { flex: 1; min-width: 180px; }
+
+/* The headline's Fund line: a line of the fact, as the other facts' links are. */
+.fact .linkbtn { display: block; font: inherit; font-size: 13px; color: var(--muted); }
