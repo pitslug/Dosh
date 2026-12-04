@@ -1926,7 +1926,8 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
         return accountView(id);
       }),
       reconcileAccount: (id, body) => requireSignIn(() => {
-        if (seedAccount(id).group === 'tracking') throw new ApiError(409, 'A tracking account is not reconciled.');
+        // Reconciler's words and status.
+        { const a = seedAccount(id); if (a.group === 'tracking') throw new ApiError(409, `${a.name} is a tracking account; it is valued, not reconciled.`); }
         const { result, undoStepId } = recordRegister(() => {
           let cleared = accountView(id).clearedBalanceCents;
           let balanced = 0;

@@ -882,3 +882,14 @@ describe('the fixtures reconcile', () => {
     expect((await api.getRegister('bills', {})).transactions.map((t) => t.state)).toEqual(before);
   });
 });
+
+// A tracking account is valued, never reconciled (SPEC 4.2): refused with the server's status and words (Reconciler).
+describe('the fixtures reconcile of a tracking account', () => {
+  it('refuses with 409 and the server’s words naming the account', async () => {
+    const api = home();
+    const tracking = (await api.listAccounts()).find((a) => a.group === 'tracking');
+    if (!tracking) throw new Error('missing');
+    await expect(api.reconcileAccount(tracking.id, { bankBalanceCents: 0, addBalancingTransaction: false }))
+      .rejects.toMatchObject({ status: 409, message: `${tracking.name} is a tracking account; it is valued, not reconciled.` });
+  });
+});
