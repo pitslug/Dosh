@@ -34,7 +34,7 @@ function open(month = '2026-12') {
     </QueryClientProvider>,
   );
 }
-const nameCell = (name: string) => screen.findByText(name, { selector: 'td.name' });
+const nameCell = (name: string) => screen.findByText(name, { selector: 'td.name, td.name > button.nm' }).then((e) => e.closest('td') as HTMLElement);
 async function select(name: string) {
   fireEvent.click(await nameCell(name));
   return screen.findByRole('complementary', { name: `About ${name}` });

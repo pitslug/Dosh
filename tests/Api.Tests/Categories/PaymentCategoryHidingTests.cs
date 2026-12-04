@@ -232,10 +232,19 @@ public class PaymentCategoryHidingTests
         Assert.False(before.CategoryIn(repayment).GetProperty("isHidden").GetBoolean());
         foreach (var field in new[] { "unallocatedCents", "incomeCents", "futureDrawCents", "cashOverspentCents", "uncategorisedCents" })
             Assert.Equal(before.Cents(field), after.Cents(field));
-        // Every group's figures are the same, the repayment's group included: a hidden category stays in the totals.
-        Assert.Equal(Groups(before), Groups(after));
+        // Every other group's figures are the same. A group's heading adds up only what is shown in it (owner, 4 December
+        // 2026), so the repayment's group loses exactly the repayment's own figures; its Available, the money, was zero.
+        var group = after.GetProperty("groups").EnumerateArray().Single(g => g.GetProperty("categories").EnumerateArray().Any(c => c.Id() == repayment)).Str("name")!;
+        Assert.Equal(Groups(before).Where(g => !g.StartsWith(group + " ", StringComparison.Ordinal)), Groups(after).Where(g => !g.StartsWith(group + " ", StringComparison.Ordinal)));
+        var (was, now) = (Totals(before, group), Totals(after, group));
+        Assert.Equal(0, before.Figures(repayment).Cents("availableCents"));
+        foreach (var field in new[] { "allocatedCents", "activityCents", "availableCents" })
+            Assert.Equal(was.Cents(field) - before.Figures(repayment).Cents(field), now.Cents(field));
         Assert.Equal(before.Figures(repayment).GetRawText(), after.Figures(repayment).GetRawText());
     }
+
+    private static JsonElement Totals(JsonElement month, string group) =>
+        month.GetProperty("groups").EnumerateArray().Single(g => g.Str("name") == group).GetProperty("totals");
 
     private static List<string> Groups(JsonElement month) =>
         month.GetProperty("groups").EnumerateArray().Select(g => g.Str("name") + " " + g.GetProperty("totals").GetRawText()).ToList();

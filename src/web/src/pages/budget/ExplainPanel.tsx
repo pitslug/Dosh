@@ -1,6 +1,6 @@
 import { Link } from 'react-router-dom';
 import type { BudgetCategory, BudgetMonth } from '../../api/types';
-import { bufferInEffect, isHiddenIn } from '../../budget/logic';
+import { bufferInEffect } from '../../budget/logic';
 import { cadenceText, dueText, whyText, type TextContext } from '../../budget/text';
 import { monthName, shortDate } from '../../dates';
 import { BUFFER_TEXT, L, PRIORITY_LINE, STATUS_TEXT } from '../../labels';
@@ -59,12 +59,10 @@ function CategoryPanel({ category: c, data, ctx, allocate, mover, onEditNeed }: 
   const toPay = data.weeksToPay;
   // Week-paced needs (an amount each week or each fortnight) show what Available gives each week until pay.
   const weekly = (c.need?.kind === 'weekly' || c.need?.kind === 'fortnightly') && f.availableCents > 0 && toPay && toPay.weeks > 0;
-  // From the budget as sent: a category whose line items are all hidden shows none here but is still a parent.
+  // From the budget as sent: a category whose line items are all hidden shows none here but is still a parent. A hidden
+  // category is never here: the page shows none (owner, 4 December 2026).
   const leaf = allocate.mayAllocate(c);
-  // A hidden category the page still shows because its month is not zero (owner, 3 December 2026): money may come out of
-  // it (Move, from its Available) or cover it, never be funded into it, so no Fund box and no quick funding. Allocated stays
-  // editable: a typed allocation is the person's own choice.
-  const fundable = leaf && !isHiddenIn(data.groups, c.id);
+  const fundable = leaf;
 
   return (
     <aside className="pane pad detail" aria-live="polite" aria-label={`About ${c.name}`}>

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { createFixtureApi, FIXTURE_BUDGET_ID } from '.';
 import { FIXTURE_MONTH } from './seed';
+import { findCategory } from '../../budget/logic';
 
 function must<T>(v: T | null | undefined): T {
   if (v === null || v === undefined) throw new Error('missing');
@@ -13,8 +14,8 @@ const figuresOf = async (h: Home, id: string) => {
   for (const g of m.groups) for (const c of g.categories) for (const x of [c, ...c.items]) if (x.id === id) return { month: m, f: x.figures };
   throw new Error('no such category');
 };
-const returnableOf = (m: Awaited<ReturnType<Home['getBudget']>>, id: string): number => {
-  for (const g of m.groups) for (const c of g.categories) for (const x of [c, ...c.items]) if (x.id === id) return must(x.funding).returnableCents;
+const laterOf = (m: Awaited<ReturnType<Home['getBudget']>>, id: string): number => {
+  for (const g of m.groups) for (const c of g.categories) for (const x of [c, ...c.items]) if (x.id === id) return must(x.funding).laterAllocatedCents;
   throw new Error('no such category');
 };
 
@@ -30,41 +31,66 @@ describe('moves in the fixtures', () => {
     expect(m.undoStepId).not.toBeNull();
   });
 
-  it('answer Return and hide as the server does: the move to Unallocated is one undo step, the hide is none, and the hidden category keeps its figures', async () => {
-    const h = home();
+  it('answer a hide as the server does: the viewed month\'s Available and every later allocation go back in one undo step, the hide is none', async () => {
+    const h = createFixtureApi({ signedIn: true, laterAllocations: [{ budgetId: FIXTURE_BUDGET_ID, categoryId: 'fuel', month: '2027-01', cents: 30000 }] }).forBudget(FIXTURE_BUDGET_ID);
     const before = await figuresOf(h, 'fuel');
-    // No later month the invented server keeps needs Fuel's money, so all of it can be returned.
-    const returnable = returnableOf(before.month, 'fuel');
-    expect(returnable).toBe(before.f.availableCents);
-    const m = await h.moveMoney(FIXTURE_MONTH, { fromCategoryId: 'fuel', toCategoryId: null, amountCents: returnable, expectReturnableCents: returnable });
-    expect(m.unallocatedCents).toBe(before.month.unallocatedCents + before.f.availableCents);
-    await h.updateCategory('fuel', { isHidden: true });
+    expect(laterOf(before.month, 'fuel')).toBe(30000);
+    const answer = await h.hideCategory(FIXTURE_MONTH, 'fuel', 'month', 'now');
+    expect([answer.returnedCents, answer.laterCents]).toEqual([before.f.availableCents, 30000]);
+    expect(answer.month.unallocatedCents).toBe(before.month.unallocatedCents + before.f.availableCents);
     const after = await figuresOf(h, 'fuel');
     expect(after.f.availableCents).toBe(0);
-    // Not zero, so the budget page's safety net still shows it (Activity from its spending, Allocated what is left).
-    expect(after.f.activityCents).toBe(before.f.activityCents);
-    expect(after.f.allocatedCents).toBe(before.f.allocatedCents - before.f.availableCents);
+    expect(laterOf(after.month, 'fuel')).toBe(0);
     expect(after.month.groups.flatMap((g) => g.categories).find((c) => c.id === 'fuel')?.isHidden).toBe(true);
-    // Undoing the move gives the money back and leaves the hide as it is.
-    await h.undoStep(must(m.undoStepId));
+    const moves = await h.categoryMoves('2027-01', 'fuel');
+    expect(moves.lines[0]).toMatchObject({ kind: 'returnedOnHide', beforeCents: 30000, afterCents: 0 });
+    // Undoing gives every allocation back and leaves the hide as it is.
+    await h.undoStep(must(answer.undoStepId));
     const undone = await figuresOf(h, 'fuel');
     expect(undone.f.availableCents).toBe(before.f.availableCents);
+    expect(laterOf(undone.month, 'fuel')).toBe(30000);
     expect(undone.month.groups.flatMap((g) => g.categories).find((c) => c.id === 'fuel')?.isHidden).toBe(true);
   });
 
-  it('refuse a return whose returnable figure changed since it was read, as the server does, moving nothing', async () => {
+  it('judge a category\'s line items per row as the server does: later allocations adding up to zero still hold money', async () => {
+    const h = createFixtureApi({ signedIn: true, laterAllocations: [
+      { budgetId: FIXTURE_BUDGET_ID, categoryId: 'power', month: '2027-01', cents: 100 },
+      { budgetId: FIXTURE_BUDGET_ID, categoryId: 'power', month: '2027-02', cents: -100 },
+    ] }).forBudget(FIXTURE_BUDGET_ID);
+    const m = await h.getBudget(FIXTURE_MONTH, 'month', 'now');
+    const utilities = must(m.groups.flatMap((g) => g.categories).find((c) => c.id === 'utilities'));
+    for (const i of utilities.items) await h.setAllocation(FIXTURE_MONTH, i.id, i.figures.allocatedCents - i.figures.availableCents);
+    const power = must(findCategory((await h.getBudget(FIXTURE_MONTH, 'month', 'now')).groups, 'power'));
+    expect([power.figures.availableCents, must(power.funding).laterAllocatedCents, must(power.funding).hasLaterAllocations]).toEqual([0, 0, true]);
+    await expect(h.hideCategory(FIXTURE_MONTH, 'utilities', 'month', 'now'))
+      .rejects.toMatchObject({ status: 409, code: 'line_items_hold_money', message: 'Utilities has line items holding money. Hide each line item first.' });
+    await h.updateCategory('power', { isHidden: true });
+    await expect(h.hideCategory(FIXTURE_MONTH, 'utilities', 'month', 'now')).rejects.toMatchObject({
+      status: 409, code: 'line_items_hold_money', message: 'Electricity, a hidden line item of Utilities, has allocations in later months. Show it and hide it again to clear them.',
+    });
+  });
+
+  it('refuse a hide as the server does, in its words and codes, hiding nothing', async () => {
+    const h = home();
+    await expect(h.hideCategory(FIXTURE_MONTH, 'eating', 'month', 'now'))
+      .rejects.toMatchObject({ status: 409, code: 'category_overspent', message: expect.stringMatching(/^Eating out is overspent by \$[\d,.]+\. Cover it first\.$/) });
+    await expect(h.hideCategory(FIXTURE_MONTH, 'nope', 'month', 'now')).rejects.toMatchObject({ status: 404, message: 'There is no category with id nope.' });
+    const holding = must((await h.getBudget(FIXTURE_MONTH, 'month', 'now')).groups.flatMap((g) => g.categories).find((c) => c.items.some((i) => i.figures.availableCents !== 0)));
+    await expect(h.hideCategory(FIXTURE_MONTH, holding.id, 'month', 'now'))
+      .rejects.toMatchObject({ status: 409, code: 'line_items_hold_money', message: `${holding.name} has line items holding money. Hide each line item first.` });
+    const m = await h.getBudget(FIXTURE_MONTH, 'month', 'now');
+    expect(m.groups.flatMap((g) => g.categories).some((c) => c.isHidden)).toBe(false);
+  });
+
+  it('add up only what is shown in a group\'s heading, as the server does', async () => {
     const h = home();
     const before = await figuresOf(h, 'fuel');
-    const read = returnableOf(before.month, 'fuel');
-    await expect(h.moveMoney(FIXTURE_MONTH, { fromCategoryId: 'fuel', toCategoryId: null, amountCents: read + 1, expectReturnableCents: read + 1 }))
-      .rejects.toMatchObject({ status: 409, code: 'return_changed', message: 'The money in Fuel has changed. Look again before returning it.' });
-    expect((await figuresOf(h, 'fuel')).f.allocatedCents).toBe(before.f.allocatedCents);
-    await expect(h.moveMoney(FIXTURE_MONTH, { fromCategoryId: null, toCategoryId: 'fuel', amountCents: 100, expectReturnableCents: 100 }))
-      .rejects.toMatchObject({ status: 400, message: 'expectReturnableCents needs a category to return money from.' });
-    await expect(h.moveMoney(FIXTURE_MONTH, { fromCategoryId: 'fuel', toCategoryId: null, amountCents: read - 1, expectReturnableCents: read }))
-      .rejects.toMatchObject({ status: 400, message: 'The amount to return must be the amount that can be returned.' });
-    // An overspent category has nothing to return.
-    expect(returnableOf(before.month, 'eating')).toBe(0);
+    const group = must(before.month.groups.find((g) => g.categories.some((c) => c.id === 'fuel')));
+    await h.hideCategory(FIXTURE_MONTH, 'fuel', 'month', 'now');
+    const after = must((await h.getBudget(FIXTURE_MONTH, 'month', 'now')).groups.find((g) => g.id === group.id));
+    const fuelNow = (await figuresOf(h, 'fuel')).f;
+    expect(after.totals.allocatedCents).toBe(group.totals.allocatedCents - before.f.allocatedCents);
+    expect(after.totals.activityCents).toBe(group.totals.activityCents - fuelNow.activityCents);
   });
 
   it('refuse money into a hidden payment category as the server does, and allow taking money out of it', async () => {

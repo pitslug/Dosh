@@ -507,8 +507,6 @@ tr.row.off td.name b { color: var(--muted); }
 .tag.you { background: var(--ink); color: #fff; }
 .tag.off { background: var(--over-bg); color: var(--over); }
 .tag.wait { background: var(--short-bg); color: var(--short); }
-/* A hidden category the budget page still shows while its month is not zero (owner, 3 December 2026). */
-.tag.hid { margin-left: 6px; font-weight: 500; }
 /* Wide screens: the table and the panel each scroll on their own, inside the fixed frame. */
 @media (min-width: 1001px) {
   body.app .setpane.fill { height: 100%; overflow: hidden; display: flex; flex-direction: column; }
@@ -927,6 +925,37 @@ details.igroup ul { margin: 0; padding: 8px 12px 10px 30px; display: grid; gap: 
 .fund .hint { margin-top: -4px; }
 /* Budget settings: the name box and group chooser that Create a new category reveals. */
 .newcat { display: grid; gap: 10px; margin-top: 10px; padding-top: 10px; border-top: 1px dashed var(--line); }
+/* ---------- Hidden categories and the name panel (owner, 4 December 2026; mockups/hidden.html) ---------- */
+/* The name words of the selected row are a button; they underline on hover (only on the selected row). */
+.name .nm { border: 0; background: none; padding: 0; margin: 0; font: inherit; font-weight: inherit; color: inherit; text-align: left; cursor: pointer; border-radius: 3px; }
+tr.row.sel .nm:hover, tr.row.sel .nm.hov, tr.row.sel .nm[aria-expanded="true"] { text-decoration: underline; text-underline-offset: 3px; }
+.name .nm:focus-visible { outline: 3px solid var(--mode); outline-offset: 2px; }
+/* The name panel, in the move box's frame, under the row's name. */
+.name-box { width: 340px; }
+.name-box label { margin-top: 0; }
+.name-box .hint { display: block; color: var(--muted); font-size: 12.5px; margin-top: 4px; }
+.name-box .btnrow { align-items: center; }
+.name-box .btnrow .end { margin-left: auto; }
+.name-box .nplink { margin: 10px 0 0; padding-top: 8px; border-top: 1px solid var(--line); font-size: 13px; }
+.name-box .nplink a { color: var(--muted); }
+.name-box input[aria-invalid="true"] { border-color: var(--over); box-shadow: 0 0 0 1px var(--over); }
+.name-box .renameerr { display: block; margin-top: 4px; color: var(--over); font-size: 12.5px; }
+.name-box .sub + .sub { margin-top: 6px; }
+/* Hidden ({n}), a quiet control under the last group, and its list in the move box's frame. */
+.hidbar { padding: 8px 12px 10px; border-top: 1px solid var(--line); }
+.hidbar button { border: 0; background: none; padding: 2px 4px; margin-left: -4px; font: inherit; font-size: 13.5px; color: var(--muted); border-radius: 4px; cursor: pointer; }
+.hidbar button:hover, .hidbar button[aria-expanded="true"] { color: var(--ink); text-decoration: underline; text-underline-offset: 3px; }
+.hidbar button:focus-visible { outline: 3px solid var(--mode); outline-offset: 2px; }
+.hid-list { width: 300px; }
+.hid-list .move-list { max-height: min(50vh, 320px); }
+.hid-list .move-list li { padding: 0; }
+.hid-list .move-list li.mhead { padding: 8px 8px 2px; }
+.hid-list .move-list li.mhead.parent { padding-left: 16px; }
+.hid-list .hopt { display: flex; justify-content: space-between; gap: 10px; width: 100%; padding: 5px 8px; border: 0; border-radius: 6px; background: none; font: inherit; font-size: 14px; color: inherit; text-align: left; cursor: pointer; }
+.hid-list li.item .hopt { padding-left: 26px; }
+.hid-list .hopt:hover { background: var(--paper); }
+.hid-list .hopt:focus-visible { outline: 0; background: var(--mode-bg); box-shadow: inset 3px 0 0 var(--mode); }
+.hid-list .hopt b { font-weight: 600; }
 /* ---------- The need window (owner, 3 December 2026; mockups/need-window.html) ---------- */
 /* The date box with its calendar button inside the field. */
 .datebox { position: relative; }

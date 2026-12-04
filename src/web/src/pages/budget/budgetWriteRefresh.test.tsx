@@ -42,6 +42,8 @@ vi.mock('../../api', async (importOriginal) => {
       write(server.allocated + body.amountCents, (before) => ({ ...server.monthOf(month, before + body.amountCents), undoStepId: 'step' })),
     fundPeriod: (month: string) =>
       write(5_000, (before) => ({ month: server.monthOf(month, 5_000), allocatedCents: 5_000 - before, undoStepId: 'step' })),
+    hideCategory: (month: string) =>
+      write(5_000, (before) => ({ month: server.monthOf(month, 5_000), returnedCents: before - 5_000, laterCents: 0, undoStepId: 'step' })),
   });
   return { ...real, api: { forBudget } };
 });
@@ -50,6 +52,7 @@ const { keys, useBudget, useInvalidateMoney, useInvalidatePlan } = await import(
 const { useAllocate } = await import('./useAllocate');
 const { useMove, UNALLOCATED_SIDE } = await import('./useMove');
 const { useFundPeriod } = await import('./useFundPeriod');
+const { useHide } = await import('./useHide');
 
 const DEC: IsoMonth = '2026-12';
 const JAN: IsoMonth = '2027-01';
@@ -74,6 +77,7 @@ function setup(staleTime: number) {
       allocate: useAllocate(target),
       move: useMove(target, () => true),
       fund: useFundPeriod(target),
+      hide: useHide(),
       money: useInvalidateMoney(),
       plan: useInvalidatePlan(),
     };
@@ -105,8 +109,8 @@ const writers: [string, (h: Hook) => void][] = [
   ['an allocation', (h) => h.allocate.setTo(groceries, 5_000)],
   ['a move', (h) => void h.move.send(UNALLOCATED_SIDE, { id: 'groceries', name: 'Groceries' }, 4_000)],
   ['funding a period', (h) => h.fund(groceries, 'needed')],
-  // Hide's Return and hide (SPEC 4.9): the move with the figure it expects, sent without the move box.
-  ['a return before a hide', (h) => void h.move.moveOnly({ id: 'groceries', name: 'Groceries' }, UNALLOCATED_SIDE, 4_000, 4_000)],
+  // A hide (SPEC 4.6, "Hide"): the clear-out and the hide in one write, from the budget page or the Categories window.
+  ['a hide', (h) => void h.hide(target, { id: 'groceries', name: 'Groceries' })],
 ];
 
 describe('a budget read begun before a write', () => {

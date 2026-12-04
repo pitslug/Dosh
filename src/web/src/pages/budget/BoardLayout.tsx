@@ -58,7 +58,7 @@ function Tile({ c, view, ctx, selected, onSelect, rowMenu }: {
   );
 }
 
-/** The Board layout: each group's categories as tiles (brief 9.2). Also the phone layout. `data.groups` is `visibleGroups`: hidden categories out, unless their month is not zero. */
+/** The Board layout: each group's categories as tiles (brief 9.2). Also the phone layout. `data.groups` is `visibleGroups`: hidden categories out (owner, 4 December 2026). */
 export function BoardLayout({ data, empty, view, ctx, selectedId, onSelect, shutGroups, onToggleGroup, rowMenu }: GroupFolding & {
   data: BudgetMonth; empty: EmptyReason | null; view: BudgetView; ctx: TextContext; selectedId: string | null; onSelect: (id: string) => void;
   rowMenu: RowMenuHooks;

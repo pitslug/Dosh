@@ -6,7 +6,7 @@ import { ApiError, BUDGET_NOT_FOUND, type Api, type BudgetApi } from '../api';
 import type {
   Account, AuthConfig, Budget, FreshSignIn, SignInSettings, SignInSettingsUpdate, BudgetBill, BudgetCategory, BudgetGroup, BudgetMonth, CategoryGroup, CategoryItem, CategorySummary, Figures, Funding, Mode,
   BudgetBuffer, BufferNotInEffect, ComingUpEntry, Need, Payee, PayeeDetail, PayeeOtherName, UsedCategory, Priority, ProblemDetails, Runway, Scale, Schedule, ScheduledItem, Transaction, UndoResult, UpdateTransactionRequest, UserSummary, Valuation, Invite, Me, Weekday,
-  AllAccountsList, AllAccountsQuery, BulkFilter, BulkResult, AllocationChangeKind, MoveLine, LoanFrequency, LoanTerms, TransactionState,
+  AllAccountsList, AllAccountsQuery, BulkFilter, BulkResult, AllocationChangeKind, MoveLine, LoanFrequency, LoanTerms, TransactionState, HideResult,
 } from '../types';
 import { fixtureYnabImport } from './ynabImport';
 import { datesFrom, isOccurrence, needEndpoints } from './needs';
@@ -151,6 +151,12 @@ export interface FixtureOptions {
    * `before` to `after`, so a test of the list's cap need not make hundreds of writes.
    */
   seededMoves?: { budgetId: string; month: string; categoryId: string; before: number; after: number }[];
+  /**
+   * Tests only: allocations in months after the fixture month to categories the invented server otherwise keeps December
+   * for only, so Hide's question can name them (`funding.laterAllocatedCents`) and the hide can clear them (SPEC 4.6,
+   * "Hide"). Simplified: they never move Unallocated, here or when cleared.
+   */
+  laterAllocations?: { budgetId: string; categoryId: string; month: string; cents: number }[];
   /**
    * Tests only: answers the next undo or redo calls give instead of the real one, first first, each used once. The test
    * keeps the array and pushes to it. 'conflict' is the plain 409 of a clash at save; 'no-answer' a request that never
@@ -858,6 +864,14 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
     // long month can be released. The buffer's figures are worked from real weekday counts, as the server's are.
     const buffers = new Set<string>(seed.bufferIds ?? []);
     const laterBufferAlloc = new Map<string, Map<string, number>>();
+    /** FixtureOptions.laterAllocations: a leaf's allocations in later months, by month (never the buffer's, kept above). */
+    const laterAlloc = new Map<string, Map<string, number>>();
+    for (const a of options.laterAllocations ?? []) {
+      if (a.budgetId !== budgetId) continue;
+      const byMonth = laterAlloc.get(a.categoryId) ?? new Map<string, number>();
+      byMonth.set(a.month, a.cents);
+      laterAlloc.set(a.categoryId, byMonth);
+    }
     const weeksIn = (month: string) => {
       const first = parseIso(month + '-01');
       return countWeekday(first, new Date(first.getFullYear(), first.getMonth() + 1, 1), weekday());
@@ -923,17 +937,25 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
      * The server also caps it so no later month with data becomes more underfunded (owner, 3 December 2026); the only later
      * months the invented server keeps are the buffer's, whose target reads no carry, so that cap never binds here.
      */
-    /**
-     * As the server's `returnableCents` (`BudgetComputation.Returnable`, SPEC 4.9): the lowest Available from the month
-     * through the last later month the invented server keeps, never below zero. Spare starts from the same figure.
-     */
-    const returnableOf = (l: SeedLeaf, month: string): number => {
+    /** Spare's start: the lowest Available from the month through the last later month the invented server keeps, never below zero. */
+    const forwardOf = (l: SeedLeaf, month: string): number => {
       const later = buffers.has(l.id) ? [...laterBufferAlloc.keys()].filter((m) => m > month) : [];
       return Math.max(0, Math.min(availableIn(l, month), ...later.map((m) => availableIn(l, m))));
     };
+    /** As the server's `laterAllocatedCents` (`BudgetComputation.LaterAllocated`): every allocation after the month, added up. */
+    const laterOf = (l: SeedLeaf, month: string): number => {
+      let t = 0;
+      for (const [m, cents] of laterAlloc.get(l.id) ?? []) if (m > month) t += cents;
+      if (buffers.has(l.id)) for (const [m, byId] of laterBufferAlloc) if (m > month) t += byId.get(l.id) ?? 0;
+      return t;
+    };
+    /** As the server's `hasLaterAllocations`: any allocation after the month, judged per row (a sum of zero still counts). */
+    const hasLaterOf = (l: SeedLeaf, month: string): boolean =>
+      [...(laterAlloc.get(l.id) ?? [])].some(([m, cents]) => m > month && cents !== 0)
+      || (buffers.has(l.id) && [...laterBufferAlloc].some(([m, byId]) => m > month && (byId.get(l.id) ?? 0) !== 0));
     const spareOf = (l: SeedLeaf, month: string): number => {
       if (!shown(l.id) || l.kind !== 'normal') return 0;
-      const forward = returnableOf(l, month);
+      const forward = forwardOf(l, month);
       const isBuffer = bufferInEffect() === l.id;
       if (!isBuffer && !needOf(l)) return forward;
       const target = isBuffer ? bufferFor(month, l.id) : targetOf(l);
@@ -1077,9 +1099,9 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
     // Invented history: last month a little under this month's need, averages either side of it.
     const fundingOf = (m: Figures, l: SeedLeaf, month: string): Funding => {
       const periodAddCents = periodAdd(l, month, 'month', 'needed'), planAddCents = periodAdd(l, month, 'month', 'plan');
-      return { ...monthFunding(m, l.kind !== 'normal'), periodAddCents, periodParts: partsOf(month, periodAddCents), planAddCents, planParts: partsOf(month, planAddCents), spareCents: spareOf(l, month), planFundCents: planFundOf(l), returnableCents: returnableOf(l, month) };
+      return { ...monthFunding(m, l.kind !== 'normal'), periodAddCents, periodParts: partsOf(month, periodAddCents), planAddCents, planParts: partsOf(month, planAddCents), spareCents: spareOf(l, month), planFundCents: planFundOf(l), laterAllocatedCents: laterOf(l, month), hasLaterAllocations: hasLaterOf(l, month) };
     };
-    const monthFunding = (m: Figures, payment = false): Omit<Funding, 'periodAddCents' | 'periodParts' | 'planAddCents' | 'planParts' | 'spareCents' | 'planFundCents' | 'returnableCents'> => ({
+    const monthFunding = (m: Figures, payment = false): Omit<Funding, 'periodAddCents' | 'periodParts' | 'planAddCents' | 'planParts' | 'spareCents' | 'planFundCents' | 'laterAllocatedCents' | 'hasLaterAllocations'> => ({
       toNeededCents: m.allocatedCents + m.underfundedCents,
       overfundedCents: m.monthNeededCents > 0 ? Math.max(0, m.allocatedCents - m.monthNeededCents) : 0,
       // A payment category's money leaves it by paying the card or loan, which is not spending: no Spent, nor its average.
@@ -1128,7 +1150,9 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
     const budgetCategory = (c: SeedCategory, month: string, planDivisor: number): BudgetCategory => {
       if (c.leaf) return budgetLeaf(c.leaf, month, planDivisor);
       const items = (c.items ?? []).map((l) => budgetLeaf(l, month, planDivisor));
-      return { id: c.id, name: c.name, kind: 'normal', isHidden: hidden.has(c.id), priority: priorityOf(c.id), need: null, bill: null, figures: sumFigures(items.map((i) => i.figures)), funding: null, items };
+      // As the server: a category's row adds up only its shown line items, a hidden one all of them (hidden with it).
+      const counted = hidden.has(c.id) ? items : items.filter((i) => !i.isHidden);
+      return { id: c.id, name: c.name, kind: 'normal', isHidden: hidden.has(c.id), priority: priorityOf(c.id), need: null, bill: null, figures: sumFigures(counted.map((i) => i.figures)), funding: null, items };
     };
     const planPay = (planDivisor: number) => scheduled.filter((s) => s.kind === 'pay' && s.isActive)
       .reduce((t, s) => { const [n, d] = occurrencesPerYear(s); return t + roundDiv(s.amountCents * n, d * planDivisor); }, 0);
@@ -1177,7 +1201,8 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
     const budget = (month: string, scale: Scale, mode: Mode): BudgetMonth => {
       const bgroups: BudgetGroup[] = groups.map((g) => {
         const categories = g.categories.map((c) => budgetCategory(c, month, PLAN_DIVISOR[scale]));
-        return { id: g.id, name: g.name, totals: sumFigures(categories.map((c) => c.figures)), categories };
+        // As the server: a group's heading adds up only what is shown in it (owner, 4 December 2026).
+        return { id: g.id, name: g.name, totals: sumFigures(categories.filter((c) => !c.isHidden).map((c) => c.figures)), categories };
       });
       const pays = scheduled.filter((s) => s.kind === 'pay' && s.isActive && s.nextDue)
         .map((s) => ({ scheduledItemId: s.id, name: s.name, amountCents: s.amountCents, nextDate: s.nextDue }));
@@ -1512,7 +1537,16 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
       rec: { accountId: string; before: string | null; after: string | null }[];
       tombstones: { added: string[]; removed: string[] }; imported: { added: [string, string][]; removed: [string, string][] };
     };
-    type AllocationStep = { kind: 'allocation'; isUndone: boolean; month: string; changes: { id: string; before: number; after: number }[] };
+    /** A change names its own `month` only when it is not the step's (a hide's later months, kept in `laterAlloc`). */
+    type AllocationStep = { kind: 'allocation'; isUndone: boolean; month: string; changes: { id: string; before: number; after: number; month?: string }[] };
+    /** An allocation as an undo step reads and writes it: a hide's later month from `laterAlloc`, any other as kept. */
+    const stepAllocIn = (leaf: SeedLeaf, month: string, own?: string) => (own && own !== month ? laterAlloc.get(leaf.id)?.get(own) ?? 0 : allocIn(leaf, month));
+    const stepWrite = (leaf: SeedLeaf, month: string, own: string | undefined, to: number) => {
+      if (!own || own === month) { writeAlloc(leaf, month, to); return; }
+      const byMonth = laterAlloc.get(leaf.id) ?? new Map<string, number>();
+      if (to === 0) byMonth.delete(own); else byMonth.set(own, to);
+      laterAlloc.set(leaf.id, byMonth);
+    };
     const steps = new Map<string, RegisterStep | AllocationStep>();
     const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
     /** Runs a register write and records what it changed as one step; a write that changed nothing records none. */
@@ -1551,7 +1585,7 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
       const at = fixtureNow().toISOString();
       for (const c of changes.filter((x) => x.before !== x.after)) {
         const { kind, other } = describe(c);
-        moveLog.push({ id: newId('mv'), month, categoryId: c.id, at, kind, before: c.before, after: c.after, other });
+        moveLog.push({ id: newId('mv'), month: c.month ?? month, categoryId: c.id, at, kind, before: c.before, after: c.after, other });
       }
     };
     const recordAllocation = (month: string, changes: AllocationStep['changes'],
@@ -1596,14 +1630,14 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
         for (const c of s.changes) {
           const leaf = leafById(c.id);
           if (!leaf) throw undoRefused(d, GONE_REASON);
-          if (allocIn(leaf, s.month) !== (toUndone ? c.after : c.before)) throw undoStale(d);
+          if (stepAllocIn(leaf, s.month, c.month) !== (toUndone ? c.after : c.before)) throw undoStale(d);
         }
         for (const c of s.changes) {
           const leaf = leafById(c.id);
-          if (leaf) writeAlloc(leaf, s.month, toUndone ? c.before : c.after);
+          if (leaf) stepWrite(leaf, s.month, c.month, toUndone ? c.before : c.after);
         }
         // The step's own entries, reversed for an undo; only when the step changes state, so a repeat adds none.
-        logMoves(s.month, s.changes.map((c) => (toUndone ? { id: c.id, before: c.after, after: c.before } : c)),
+        logMoves(s.month, s.changes.map((c) => (toUndone ? { id: c.id, before: c.after, after: c.before, month: c.month } : c)),
           () => ({ kind: toUndone ? 'undone' : 'redone', other: null }));
       } else {
         const expected = toUndone ? s.after : s.before, target = toUndone ? s.before : s.after;
@@ -2397,8 +2431,6 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
         if (amount > MAX_CENTS) throw new ApiError(400, BEYOND_LARGEST);
         if (body.fromCategoryId === null && body.toCategoryId === null) throw new ApiError(400, 'Choose a category to move money from or to.');
         if (body.fromCategoryId === body.toCategoryId) throw new ApiError(400, 'Money cannot be moved from a category to itself.');
-        if (body.expectReturnableCents !== undefined && body.fromCategoryId === null) throw new ApiError(400, 'expectReturnableCents needs a category to return money from.');
-        if (body.expectReturnableCents !== undefined && body.expectReturnableCents !== amount) throw new ApiError(400, 'The amount to return must be the amount that can be returned.');
         const sides = [[body.fromCategoryId, -amount], [body.toCategoryId, amount]] as const;
         const leaves = sides.flatMap(([id, change]) => {
           if (id === null) return [];
@@ -2408,11 +2440,6 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
           throw found ? new ApiError(409, `${found.c.name} holds line items. Allocate to its line items instead.`) : new ApiError(404, `There is no category with id ${id}.`);
         });
         for (const { leaf, change } of leaves) if (change > 0) refuseIntoHiddenPayment(leaf);
-        // Return and hide (SPEC 4.9): the returnable figure the client read must still be the server's.
-        const source = body.fromCategoryId === null ? undefined : leafById(body.fromCategoryId);
-        if (body.expectReturnableCents !== undefined && source && returnableOf(source, month) !== body.expectReturnableCents) {
-          throw new ApiError(409, `The money in ${source.name} has changed. Look again before returning it.`, null, 'return_changed');
-        }
         let undoStepId: string | null = null;
         // The invented server keeps one month of allocations, as for a typed allocation.
         if (month === FIXTURE_MONTH) {
@@ -2421,6 +2448,47 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
           for (const { leaf, change } of leaves) writeAlloc(leaf, month, leaf.allocated + change);
         }
         return { ...budget(month, scale, mode), undoStepId };
+      }),
+      hideCategory: (month, categoryId, scale = 'month', mode = 'now') => requireSignIn((): HideResult => {
+        readScale(scale);
+        // As BudgetService.HideAsync (SPEC 4.6, "Hide"): the same checks in the same order, words and codes.
+        const f = findCat(categoryId);
+        if (!f) throw new ApiError(404, `There is no category with id ${categoryId}.`);
+        const answer = (returnedCents: number, laterCents: number, undoStepId: string | null): HideResult =>
+          ({ returnedCents, laterCents, month: { ...budget(month, scale, mode), undoStepId }, undoStepId });
+        if (hidden.has(categoryId)) return answer(0, 0, null);
+        if (buffers.has(categoryId)) {
+          throw new ApiError(409, `${f.c.name} is nominated as the monthly buffer. Choose another category as the buffer, or none, before hiding it.`, null, BUFFER_STAYS_SHOWN);
+        }
+        const leaf = f.c.leaf;
+        if (leaf && leaf.kind !== 'normal') { refusePaymentHide(f.c.name, leaf); hidden.add(categoryId); return answer(0, 0, null); }
+        if (!leaf) {
+          // As the server: per line item, a later allocation per row; a hidden one holding money is named.
+          const held = (f.c.items ?? []).filter((i) => leafFigures(i, month).availableCents !== 0 || hasLaterOf(i, month));
+          const hid = held.find((i) => hidden.has(i.id));
+          if (hid) {
+            const cents = leafFigures(hid, month).availableCents;
+            throw new ApiError(409, cents > 0 ? `${hid.name}, a hidden line item of ${f.c.name}, still holds ${formatMoney(cents)}. Show it and return its money first.`
+              : cents < 0 ? `${hid.name}, a hidden line item of ${f.c.name}, is overspent by ${formatMoney(-cents)}. Show it and cover it first.`
+              : `${hid.name}, a hidden line item of ${f.c.name}, has allocations in later months. Show it and hide it again to clear them.`, null, 'line_items_hold_money');
+          }
+          if (held.length) throw new ApiError(409, `${f.c.name} has line items holding money. Hide each line item first.`, null, 'line_items_hold_money');
+          hidden.add(categoryId);
+          return answer(0, 0, null);
+        }
+        const available = leafFigures(leaf, month).availableCents;
+        if (available < 0) throw new ApiError(409, `${leaf.name} is overspent by ${formatMoney(-available)}. Cover it first.`, null, 'category_overspent');
+        // Simplified: the invented server keeps December (and the tests' later months) only, so a return elsewhere returns nothing.
+        const returned = available > 0 && keeps(leaf, month) ? available : 0;
+        const later = [...(laterAlloc.get(leaf.id) ?? [])].filter(([m]) => m > month);
+        const changes: AllocationStep['changes'] = [
+          ...(returned ? [{ id: leaf.id, before: allocIn(leaf, month), after: allocIn(leaf, month) - returned }] : []),
+          ...later.map(([m, cents]) => ({ id: leaf.id, before: cents, after: 0, month: m })),
+        ];
+        const undoStepId = recordAllocation(month, changes, () => ({ kind: 'returnedOnHide', other: null }));
+        for (const c of changes) stepWrite(leaf, month, c.month, c.after);
+        hidden.add(categoryId);
+        return answer(returned, later.reduce((t, [, cents]) => t + cents, 0), undoStepId);
       }),
       fundUnderfunded: (month, categoryIds, scale = 'month', mode = 'now', belowZero = false, fromCategoryId) => requireSignIn(() => {
         readScale(scale);

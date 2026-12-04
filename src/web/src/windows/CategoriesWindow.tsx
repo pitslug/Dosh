@@ -2,16 +2,14 @@ import { useEffect, useLayoutEffect, useRef, useState, type FormEvent, type Keyb
 import { useQueryClient } from '@tanstack/react-query';
 import { api, ApiError, errorText } from '../api';
 import type { BudgetMonth, Category, CategoryGroup, CategoryItem } from '../api/types';
-import { beginReturn, endReturn, isReturnSending, useReturnsSending } from '../budget/hideSending';
-import { findCategory, hideAsk, hideWords, type HideAsk } from '../budget/logic';
+import { beginHide, endHide, isHideSending, useHidesSending } from '../budget/hideSending';
+import { findCategory, hideAsk, hideReturnedWords, hideWords, type HideAsk } from '../budget/logic';
 import { reorderChanges } from '../budget/reorder';
 import { today } from '../clock';
-import { monthName, toIsoMonth } from '../dates';
-import { HIDE_TEXT, L, UNDO_TEXT } from '../labels';
-import { formatMoney } from '../money';
-import { budgetUndoPage } from '../register/undo';
-import { useUndoHistory } from '../shell/UndoProvider';
-import { keys, useBudget, useCategories, useInvalidateMoney, useInvalidatePlan } from '../queries';
+import { toIsoMonth } from '../dates';
+import { HIDE_TEXT, L } from '../labels';
+import { keys, useBudget, useCategories, useInvalidatePlan } from '../queries';
+import { useHide } from '../pages/budget/useHide';
 import { useToast } from '../ui/Toast';
 import { useWindowClosing } from './BudgetWindows';
 import { MoveToBox } from './MoveToBox';
@@ -38,7 +36,7 @@ const NO_HISTORY = 'category_has_no_history';
 const withHold = (hold: string | undefined) => (hold === undefined ? {} : { holdExistingAs: hold });
 const ASK_ERR = 'cw-ask';
 /**
- * Hide's question in a row: only which category, a refusal of its Return and hide in the server's words (`error`), and
+ * Hide's question in a row: only which category, a refusal of its hide in the server's words (`error`), and
  * `n`, which names the press that opened it. What it asks is never held: it is judged on every render from the newest read
  * of this month (`hideAsk`), as the budget page judges its box, so no copy of a read can disagree with the server's figures.
  */
@@ -65,7 +63,7 @@ export function CategoriesWindow({ budgetId, at }: { budgetId: string; at: strin
   const { data: groups, error: loadError } = useCategories(budgetId);
   const b = api.forBudget(budgetId);
   const invalidate = useInvalidatePlan();
-  const invalidateMoney = useInvalidateMoney();
+  const hide = useHide();
   const qc = useQueryClient();
   const toast = useToast();
   // The window this is drawn in: its controls are found there by their data attributes.
@@ -92,18 +90,17 @@ export function CategoriesWindow({ budgetId, at }: { budgetId: string; at: strin
   const setHiding = (h: Hiding | null) => { hidingRef.current = h; setHidingState(h); };
   // The newest press of Hide: a read for an earlier press that lands later opens nothing.
   const asked = useRef(0);
-  // Rows whose Return and hide is on its way, kept for the whole budget (`hideSending`, shared with the budget page and
-  // with this window opened again): Return reads busy and Hide does nothing. Escape and Cancel close the question, saying
-  // the Return is still on its way.
-  const sendingIds = useReturnsSending(budgetId);
-  const sending = (id: string) => isReturnSending(budgetId, id);
+  // Rows whose hide is on its way, kept for the whole budget (`hideSending`, shared with the budget page and with this
+  // window opened again): the question's button reads busy and Hide does nothing. Escape and Cancel close the question,
+  // saying the hide is still on its way.
+  const sendingIds = useHidesSending(budgetId);
+  const sending = (id: string) => isHideSending(budgetId, id);
   // Whether the window is still open: an answer that lands after it closed only ever toasts.
   const mounted = useRef(true);
   useEffect(() => {
     mounted.current = true;
     return () => { mounted.current = false; hidingRef.current = null; };
   }, []);
-  const history = useUndoHistory();
   // Draws again after a refresh, so a focus asked for then is placed on what the refresh drew.
   const [, redraw] = useState(0);
 
@@ -358,7 +355,7 @@ export function CategoriesWindow({ budgetId, at }: { budgetId: string; at: strin
     hidingRef.current = null;
     setHidingState(null);
   }, [goneId, goneError, toast]);
-  // A question that changes kind on a newer read (its Return button gone, or come) keeps the focus in it: when the
+  // A question that changes kind on a newer read (its button gone, or come) keeps the focus in it: when the
   // focus was in its row or lost with a removed button, it goes to the question's first button.
   const liveId = hidingLive?.id ?? null, liveKind = hidingLive?.ask.kind ?? null;
   useEffect(() => {
@@ -389,14 +386,14 @@ export function CategoriesWindow({ budgetId, at }: { budgetId: string; at: strin
 
   /**
    * Hide on a category that is shown. The window shows no figures and no month, so it reads this month's budget when Hide
-   * is pressed and judges by that (`hideAsk`): Available zero hides at once; money that can be returned opens the row's
-   * question; anything else (overspent, nothing returnable, line items holding money) is explained under the row. A
-   * payment category and the monthly buffer are sent straight on; the server answers as before. Does nothing while this
-   * row's Return and hide is on its way, and a read for an earlier press opens nothing once Hide was pressed again.
+   * is pressed and judges by that (`hideAsk`): nothing held and nothing allocated later hides at once; money held, or
+   * allocated later, opens the row's question; anything else (overspent, line items holding money) is explained under the
+   * row. A payment category and the monthly buffer are sent straight on; the server answers as before. Does nothing while
+   * this row's hide is on its way, and a read for an earlier press opens nothing once Hide was pressed again.
    */
   async function startHide(item: CategoryItem) {
-    // Nothing while this row's Return and hide is on its way, and a toast says so.
-    if (sending(item.id)) { toast(HIDE_TEXT.stillOnWay); return; }
+    // Nothing while this row's hide is on its way, and a toast says so.
+    if (sending(item.id)) { toast(HIDE_TEXT.stillOnWay(item.name)); return; }
     setErr(null);
     setFound(null);
     setConfirm(null);
@@ -410,21 +407,21 @@ export function CategoriesWindow({ budgetId, at }: { budgetId: string; at: strin
     }
     if (!read || !mounted.current || asked.current !== n || sending(item.id)) return;
     const ask = askIn(read, item.id);
-    if (ask.kind === 'now') { await run(() => b.updateCategory(item.id, { isHidden: true }), `${item.name} hidden`, item.id); return; }
-    // As the mock-up has it: on the press an explanation (overspent, nothing returnable, line items) is the row's words, and
-    // only money that can be returned opens a question. A newer read can still turn an open question into one that explains.
-    if (ask.kind !== 'return') { setErr({ at: item.id, text: hideWords(item.name, ask) }); return; }
+    if (ask.kind === 'now') { await sendHide(item, null); return; }
+    // As the mock-up has it: on the press an explanation (overspent, line items) is the row's words, and only money to
+    // return opens a question. A newer read can still turn an open question into one that explains.
+    if (ask.kind !== 'return') { setErr({ at: item.id, text: hideWords(item.name, ask).main }); return; }
     setHiding({ id: item.id, error: '', n });
     focusLater(sel('cat-return', item.id));
   }
   /**
    * Closes question `n` only, with the focus on its row's Hide (or Show) button. Its words go with it. Closed while its
-   * Return is on its way, a toast says so; the Return completes and its outcome is a toast.
+   * hide is on its way, a toast says so; the hide completes and its outcome is a toast.
    */
   function closeHide(n: number) {
     const h = hidingRef.current;
     if (h?.n !== n) return;
-    if (sending(h.id)) toast(HIDE_TEXT.stillOnWay);
+    if (sending(h.id)) toast(HIDE_TEXT.stillOnWay(groups ? findItem(groups, h.id)?.name ?? '' : ''));
     setHiding(null);
     focusLater(sel('cat-hide', h.id));
   }
@@ -445,49 +442,34 @@ export function CategoriesWindow({ budgetId, at }: { budgetId: string; at: strin
     } else if (e.key === 'Enter' && e.repeat) e.preventDefault();
   }
   /**
-   * Return and hide: an ordinary move of exactly the returnable figure the question shows (what can come out without
-   * overspending a later month) from the category to Unallocated in this month (`POST /budget/{month}/moves`, one undo
-   * step on the budget page's history; its answer goes in through the money refresh, `useInvalidateMoney`), then the hide
-   * (never an undo step). Once sent it completes: Escape and Cancel wait. A move that lands closes any question on that
-   * row, whichever press opened it. A refusal goes into the question that sent it while it is open, otherwise (another
-   * question took its place, or the window closed) it is a toast; then the month is read again and every open question
-   * follows the new read. If the move lands and the hide is refused, the money stays returned and the refusal is shown.
+   * The hide (SPEC 4.6, "Hide"): one write that clears the category out from this month on (this month's Available and
+   * every later month's allocation back to Unallocated, one undo step on the budget page's history) and hides it; its answer
+   * goes in through the money refresh with the categories (`useInvalidateHidden`). Once sent it completes: Escape and Cancel
+   * wait. A hide that lands closes any question on that row, whichever press opened it. A refusal goes into the question
+   * that sent it while it is open, otherwise it is a toast; a hide at once (`n` null) shows it under its row, or as a toast
+   * once the window has closed. The month is then read again and every open question follows the new read.
    */
-  async function returnAndHide(item: CategoryItem, cents: number, n: number) {
-    if (!beginReturn(budgetId, item.id)) return;
-    const month = hideMonth;
-    const money = formatMoney(cents);
-    let answer: BudgetMonth;
+  async function sendHide(item: CategoryItem, n: number | null) {
+    if (!beginHide(budgetId, item.id)) return;
+    setErr(null);
+    setFound(null);
+    let done;
     try {
-      answer = await history.track(budgetUndoPage(budgetId),
-        // The server checks the returnable figure again in its transaction (return_changed when it moved meanwhile).
-        () => b.moveMoney(month, { fromCategoryId: item.id, toCategoryId: null, amountCents: cents, expectReturnableCents: cents }, 'month', 'now'),
-        (moved) => ({ id: moved.undoStepId, label: UNDO_TEXT.moved(money, item.name, L.unallocated, monthName(month)) }));
+      done = await hide({ budgetId, month: hideMonth, scale: 'month', mode: 'now' }, item);
     } catch (e) {
-      endReturn(budgetId, item.id);
+      endHide(budgetId, item.id);
       const text = errorText(e);
       const h = mounted.current ? hidingRef.current : null;
-      if (h?.n === n) setHiding({ ...h, error: text }); else toast(text);
-      await invalidateMoney(budgetId);
+      // A hide at once shows its refusal under its row; a question's goes into it while it is open, otherwise a toast.
+      if (n === null && mounted.current) setErr({ at: item.id, text });
+      else if (n !== null && h?.n === n) setHiding({ ...h, error: text });
+      else toast(text);
       return;
     }
-    endReturn(budgetId, item.id);
+    endHide(budgetId, item.id);
     if (mounted.current) closeRow(item.id);
-    void invalidateMoney(budgetId, answer);
-    if (mounted.current) {
-      // The refusal line and the found mark belong to the row last acted on; a later question elsewhere keeps its own.
-      await run(() => b.updateCategory(item.id, { isHidden: true }), `${item.name} hidden`, item.id);
-      return;
-    }
-    // The window closed while the move was on its way: the hide still goes, and only a toast says how it went.
-    try {
-      await b.updateCategory(item.id, { isHidden: true });
-      toast(`${item.name} hidden`);
-    } catch (e) {
-      toast(errorText(e));
-    } finally {
-      await invalidate(budgetId);
-    }
+    toast(`${hideReturnedWords(done.answer.returnedCents, done.answer.laterCents)}${item.name} hidden`);
+    await done.refreshed;
   }
 
   // ---------- move ----------
@@ -518,12 +500,12 @@ export function CategoriesWindow({ budgetId, at }: { budgetId: string; at: strin
         <span className="acts" onKeyDown={hidingLive?.id === item.id ? hideKeys : undefined}>
           {hidingLive?.id === item.id ? (
             <>
-              <span role="alert">{hideWords(item.name, hidingLive.ask)}</span>
+              <span role="alert">{(() => { const w = hideWords(item.name, hidingLive.ask); return w.later ? `${w.main} ${w.later}` : w.main; })()}</span>
               {hidingLive.ask.kind === 'return' && (() => {
-                const cents = hidingLive.ask.cents, n = hidingLive.n;
+                const n = hidingLive.n;
                 return (
                   <button type="button" className="btn sm" data-w="cat-return" data-id={item.id} aria-disabled={sendingIds.has(item.id) || undefined}
-                    onClick={(e) => { if (e.detail > 1 || sending(item.id)) return; void returnAndHide(item, cents, n); }}>{HIDE_TEXT.go}</button>
+                    onClick={(e) => { if (e.detail > 1 || sending(item.id)) return; void sendHide(item, n); }}>{HIDE_TEXT.go}</button>
                 );
               })()}
               <button type="button" className="btn ghost sm" data-w="cat-cancel" data-id={item.id}
@@ -563,7 +545,7 @@ export function CategoriesWindow({ budgetId, at }: { budgetId: string; at: strin
             </>
           )}
         </span>
-        {/* A refusal of the question's Return and hide is part of the question: it shows while the question does. */}
+        {/* A refusal of the question's hide is part of the question: it shows while the question does. */}
         {hidingLive?.id === item.id && hidingLive.error ? <p className="err" role="alert">{hidingLive.error}</p> : errLine(item.id)}
         {ask?.at === item.id && askLine(ask)}
       </li>
@@ -622,7 +604,7 @@ export function CategoriesWindow({ budgetId, at }: { budgetId: string; at: strin
   return (
     <>
       <p className="note">
-        The groups and categories money is allocated to. Money goes to a category, or to its line items when it has some. Hidden categories stay in the totals, and leave the budget page once their month is all zero. Each name is used once, by one category or line item.
+        The groups and categories money is allocated to. Money goes to a category, or to its line items when it has some. Hidden categories leave the budget page and its group totals; Show brings one back, as does Hidden under the budget table. Each name is used once, by one category or line item.
       </p>
       {loadError && <p className="err" role="alert">{loadError.message}</p>}
       {!groups && !loadError && <p aria-busy="true">Loading</p>}

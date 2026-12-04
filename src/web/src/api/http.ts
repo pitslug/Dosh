@@ -158,6 +158,7 @@ export function createHttpApi(options: HttpOptions = {}): Api {
       setAllocation: (month, id, allocatedCents, scale, mode) =>
         put(`/budget/${enc(month)}/categories/${enc(id)}` + qs({ scale, mode }), { allocatedCents }),
       moveMoney: (month, body, scale, mode) => post(`/budget/${enc(month)}/moves` + qs({ scale, mode }), body),
+      hideCategory: (month, categoryId, scale, mode) => post(`/budget/${enc(month)}/hide` + qs({ scale, mode }), { categoryId }),
       fundUnderfunded: (month, categoryIds, scale, mode, belowZero, fromCategoryId) =>
         post(`/budget/${enc(month)}/fund-underfunded` + qs({ scale, mode }), {
           ...(categoryIds ? { categoryIds } : {}), ...(belowZero ? { belowZero: true } : {}), ...(fromCategoryId ? { fromCategoryId } : {}),

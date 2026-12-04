@@ -53,6 +53,14 @@ public sealed class BudgetFeature : IFeature
             return await budget.MonthAsync(m, s, md) with { UndoStepId = journal.LastStepId };
         });
 
+        group.MapPost("/budget/{month}/hide", async (string month, string? scale, string? mode, HideInput input, BudgetService budget, UndoJournal journal) =>
+        {
+            var m = BudgetQuery.Month(month);
+            var (s, md) = (BudgetQuery.ReadScale(scale), BudgetQuery.Mode(mode));
+            var (returned, later) = await budget.HideAsync(m, input);
+            return new HideResult(returned, later, await budget.MonthAsync(m, s, md), journal.LastStepId);
+        });
+
         group.MapPost("/budget/{month}/fund-underfunded", async (string month, string? scale, string? mode,
             [FromBody(EmptyBodyBehavior = EmptyBodyBehavior.Allow)] FundUnderfundedInput? input, BudgetService budget, UndoJournal journal) =>
         {

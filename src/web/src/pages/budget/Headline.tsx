@@ -33,8 +33,8 @@ const targetKey = (t: WriteTarget | null) => (t ? `${t.budgetId}|${t.month}|${t.
 
 /**
  * Every leaf the server says has spare money (`funding.spareCents` above zero), in display order. It is handed the
- * budget as shown (`visibleGroups`, which keeps a hidden category whose month is not zero), which is right only because the server gives a hidden leaf a spare of
- * zero and a category with line items no funding at all. The figures are the server's; nothing is summed.
+ * budget as shown (`visibleGroups`, hidden categories left out), and the server also gives a hidden leaf a spare of zero
+ * and a category with line items no funding at all. The figures are the server's; nothing is summed.
  */
 function fundSources(data: BudgetMonth): FundSource[] {
   const sources: FundSource[] = [];

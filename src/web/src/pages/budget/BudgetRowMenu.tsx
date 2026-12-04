@@ -1,25 +1,29 @@
-import { useEffect, useRef, useState, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react';
+import { useCallback, useEffect, useRef, useState, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react';
 import { api, errorText } from '../../api';
 import type { BudgetCategory, BudgetMonth } from '../../api/types';
-import { beginReturn, endReturn, isReturnSending, useReturnsSending } from '../../budget/hideSending';
-import { findCategory, hideAsk, isHiddenIn } from '../../budget/logic';
+import { beginHide, endHide, isHideSending, useHidesSending } from '../../budget/hideSending';
+import { findCategory, hiddenEntries, hideAsk, hideReturnedWords } from '../../budget/logic';
 import { BUFFER_TEXT, HIDE_TEXT } from '../../labels';
 import { useInvalidatePlan } from '../../queries';
 import { ContextMenu, type MenuEntry } from '../../ui/ContextMenu';
 import { useToast } from '../../ui/Toast';
 import { useOpenWindow } from '../../windows/BudgetWindows';
-import { UNALLOCATED_SIDE, type Mover } from './useMove';
+import type { Mover } from './useMove';
 import { RenameBox, type Renaming } from './RenameBox';
 import { HideBox } from './HideBox';
+import { NamePanel, type NamePanelState } from './NamePanel';
+import { useHide } from './useHide';
 
-type Go = 'needs' | 'move' | 'rename' | 'hide' | 'show' | 'cats';
+type Go = 'needs' | 'move' | 'rename' | 'hide' | 'cats';
 
 /**
  * What the menu offers for a category (mockups/budget.html, rmenuItems). A choice that cannot act says why, in the
  * server's words: Set Needs and Move money on a category holding line items (judged from the budget as sent, hidden line
- * items included), Set Needs on a card's payment category and on the monthly buffer while it is in effect. There is no Delete: that stays in the Categories window.
+ * items included), Set Needs on a card's payment category and on the monthly buffer while it is in effect. There is no
+ * Delete: that stays in the Categories window. The page shows no hidden category, so there is no Show (owner, 4 December
+ * 2026: Hidden, under the table, shows one again).
  */
-function menuItems(c: BudgetCategory, holdsItems: boolean, isBuffer: boolean, hiddenParent: BudgetCategory | null): MenuEntry<Go>[] {
+function menuItems(c: BudgetCategory, holdsItems: boolean, isBuffer: boolean): MenuEntry<Go>[] {
   const card = c.kind === 'cardPayment';
   return [
     {
@@ -31,34 +35,37 @@ function menuItems(c: BudgetCategory, holdsItems: boolean, isBuffer: boolean, hi
     },
     { go: 'move', label: c.figures.availableCents < 0 ? 'Cover overspending' : 'Move money', key: 'M', off: holdsItems ? `${c.name} holds line items. Move money from one of its line items.` : '' },
     { go: 'rename', label: 'Rename', key: 'R', off: '' },
-    // A hidden category or line item the page still shows (its month is not zero, `visibleGroups`) offers Show in Hide's
-    // place. A line item hidden only through its parent names the parent: showing the line item alone would change nothing.
-    c.isHidden ? { go: 'show', label: 'Show', key: 'S', off: '' }
-      : hiddenParent ? { go: 'show', label: `Show ${hiddenParent.name}`, key: 'S', off: '' }
-        : { go: 'hide', label: 'Hide', key: 'H', off: '' },
+    { go: 'hide', label: 'Hide', key: 'H', off: '' },
     { go: 'cats', label: 'Edit categories', key: 'E', off: '', separatorBefore: true },
   ];
 }
 
 interface Open { id: string; x: number; y: number; back: HTMLElement }
 
-
 /** What a List or Runway row, or a Board tile, needs from the row menu: its handlers and its name (or Rename's box). */
 export interface RowMenuHooks {
   /** The row's or tile's right-click and keys (the Menu key, Shift+F10). */
   props: (c: BudgetCategory) => { 'data-cat': string; onContextMenu: (e: MouseEvent<HTMLElement>) => void; onKeyDown: (e: KeyboardEvent<HTMLElement>) => void };
-  /** The category's name, or the box Rename puts in its place. */
-  name: (c: BudgetCategory) => ReactNode;
+  /**
+   * The category's name, or the box Rename puts in its place. On the selected row of a table (`selected`; a List or Runway
+   * row, never a Board tile, which is a button itself) the name is a button that opens the name panel.
+   */
+  name: (c: BudgetCategory, selected?: boolean) => ReactNode;
   /** Whether Rename's box is in this category's row (a Board tile is then not a button). */
   renaming: (c: BudgetCategory) => boolean;
 }
 
+/** The name button of a category's row, if it is drawn. */
+const nameButtonOf = (id: string) => document.querySelector<HTMLElement>(`[data-cat="${id}"] button.nm`);
+
 /**
- * The budget page's row menu (owner, 2 December 2026; mockups/budget.html): right-click a category or line item (a List
- * or Runway row, or a Board tile), or press the Menu key or Shift+F10 on it. Set Needs opens the need window, Move money
- * (Cover overspending when overspent) the move box, Rename puts a box in place of the name, Hide hides it (asking first,
- * `HideBox`, when it holds money or is overspent; owner, 3 December 2026), Show (in Hide's place on a hidden category the
- * page still shows) shows it again, and Edit categories opens the Categories window at it. It is the register's row menu in look and keys (`ContextMenu`).
+ * The budget page's row menu (owner, 2 December 2026; mockups/budget.html) and the name panel (owner, 4 December 2026;
+ * mockups/hidden.html). Right-click a category or line item (a List or Runway row, or a Board tile), or press the Menu key
+ * or Shift+F10 on it: Set Needs opens the need window, Move money (Cover overspending when overspent) the move box, Rename
+ * puts a box in place of the name, Hide hides it (asking first, `HideBox`, when it holds money, has anything allocated
+ * later or is overspent), and Edit categories opens the Categories window at it. The selected row's name opens the name
+ * panel: rename, Hide (the same question and write) or Edit categories…. Hiding is one write (`POST /budget/{month}/hide`)
+ * that clears the category out from the month on screen; the row then leaves the page for the Hidden list.
  * `data` is the budget on screen (shown categories), whose budget every write goes to; `mayAllocate` judges from the
  * budget as sent whether a category holds line items.
  */
@@ -73,26 +80,28 @@ export function useBudgetRowMenu({ data, mayAllocate, mover, onSelect, onNeed, l
   const saving = useRef(false);
   const toast = useToast();
   const invalidate = useInvalidatePlan();
+  const hide = useHide();
   const openWindow = useOpenWindow();
-  const category = (id: string) => (data ? findCategory(data.groups, id) : undefined);
-  /** The category a line item sits under, while that category is hidden (the line item is then hidden through it). */
-  const hiddenParentOf = (id: string): BudgetCategory | null =>
-    data?.groups.flatMap((g) => g.categories).find((x) => x.isHidden && x.items.some((i) => i.id === id)) ?? null;
+  // The newest budget on screen, read when an answer lands (a rename's refresh), never the one a handler was made with.
+  const dataRef = useRef(data);
+  dataRef.current = data;
+  const category = (id: string) => (dataRef.current ? findCategory(dataRef.current.groups, id) : undefined);
   const rowOf = (id: string) => document.querySelector<HTMLElement>(`[data-cat="${id}"]`);
-  // The row to give the focus back to once Rename's box has gone (a Board tile is a button again only then), or once a
-  // hide or show has landed. `group` names the row's group: when a hide took the row off the page, the focus goes to that
-  // group's fold button on its heading, or failing that to the first row on the page, never left on nothing.
-  const [refocus, setRefocus] = useState<{ id: string; group?: string } | null>(null);
+  // Where the focus goes back once a box has gone: a row (a Board tile is a button again only once Rename's box has gone),
+  // a row's name button (the name panel closed), or the Hidden control (a hide took the row off the page; failing that, the
+  // row's group's fold button, then the first row). Only when no Rename box is open and the focus is on nothing.
+  const [refocus, setRefocus] = useState<{ id: string; name?: boolean; hidden?: boolean; group?: string } | null>(null);
   const renamingId = renaming?.id ?? null;
-  // Only when no Rename box is open and the focus has not gone to something the person chose meanwhile.
   useEffect(() => {
     if (!refocus) return;
     setRefocus(null);
     if (renamingId) return;
     const now = document.activeElement;
     if (now && now !== document.body) return;
-    const row = rowOf(refocus.id);
-    if (row) { row.focus(); return; }
+    const target = (refocus.name ? nameButtonOf(refocus.id) : null) ?? rowOf(refocus.id);
+    if (target) { target.focus(); return; }
+    const control = refocus.hidden ? document.querySelector<HTMLElement>('.hidbar button') : null;
+    if (control) { control.focus(); return; }
     if (!refocus.group) return;
     const heading = Array.from(document.querySelectorAll<HTMLElement>('button.twist[aria-label]'))
       .find((b) => b.getAttribute('aria-label') === `Hide categories in ${refocus.group}` || b.getAttribute('aria-label') === `Show categories in ${refocus.group}`);
@@ -102,6 +111,7 @@ export function useBudgetRowMenu({ data, mayAllocate, mover, onSelect, onNeed, l
   function show(c: BudgetCategory, el: HTMLElement, x?: number, y?: number) {
     if (mover.open) mover.close(true);
     setHiding(null);
+    setPanel(null);
     onSelect(c.id);
     if (x === undefined || y === undefined) {
       // From the keyboard: under the row's name.
@@ -117,47 +127,29 @@ export function useBudgetRowMenu({ data, mayAllocate, mover, onSelect, onNeed, l
     if (refocus && back?.isConnected) back.focus();
   }
 
-  /** Hides or shows a category; the row gets the focus back if it is still on the page. Never an undo step (SPEC 4.14). */
-  async function setHidden(c: BudgetCategory, isHidden: boolean, budgetId: string) {
-    try {
-      await api.forBudget(budgetId).updateCategory(c.id, { isHidden });
-      toast(isHidden ? HIDE_TEXT.hidden(c.name) : HIDE_TEXT.shown(c.name));
-    } catch (e) {
-      toast(errorText(e));
-    } finally {
-      const group = data?.groups.find((g) => g.categories.some((x) => x.id === c.id || x.items.some((i) => i.id === c.id)))?.name;
-      await invalidate(budgetId);
-      setRefocus({ id: c.id, group });
-    }
-  }
-
-  // ---------- Hide's question (owner, 3 December 2026) ----------
+  // ---------- Hide's question (owner, 3 and 4 December 2026) ----------
   /**
-   * The open question: which category and its row, the write target it was asked on, and a refusal of its Return and hide
-   * in the server's words (`error`). The words live only in the question, so whatever drops the question (Cancel, Escape,
-   * a click elsewhere, Cover overspending, opening the row menu for Show or another Hide) drops them with it, and they never
-   * show under another question. `n` tells this question from a later one on the same row. The category and what is
-   * asked are read from the data on screen each render, so the figure asked about and sent is always the server's current one.
+   * The open question: which category and its row, the write target it was asked on, whether it came from the name panel
+   * (Cancel then goes back there), and a refusal of its hide in the server's words (`error`). The words live only in the
+   * question, so whatever drops the question (Cancel, Escape, a click elsewhere, Cover overspending, opening the row menu or
+   * the name panel) drops them with it, and they never show under another question. `n` tells this question from a later
+   * one on the same row. What is asked is read from the data on screen each render, so the figures named are the server's.
    */
-  const [hiding, setHiding] = useState<{ id: string; back: HTMLElement; key: string | null; error: string; n: number } | null>(null);
+  const [hiding, setHiding] = useState<{ id: string; back: HTMLElement; key: string | null; error: string; n: number; fromPanel: boolean } | null>(null);
   const asked = useRef(0);
   /**
-   * Rows whose Return and hide is on its way, kept for the whole budget (`hideSending`, shared with the Categories window).
-   * Once sent a Return completes: its Return button reads busy, a click elsewhere leaves its box open, and Hide on that row
-   * does nothing. Escape and Cancel close the box, saying the Return is still on its way; its outcome is then a toast.
+   * Rows whose hide is on its way, kept for the whole budget (`hideSending`, shared with the Categories window). Once sent a
+   * hide completes: its button reads busy, a click elsewhere leaves its box open, and Hide on that row does nothing. Escape
+   * and Cancel close the box, saying the hide is still on its way; its outcome is then a toast.
    */
-  const sendingIds = useReturnsSending(data?.budgetId);
+  const sendingIds = useHidesSending(data?.budgetId);
   const targetKey = mover.target ? `${mover.target.budgetId}|${mover.target.month}|${mover.target.mode}` : null;
   const hidingCat = hiding ? category(hiding.id) : undefined;
   const hidingAsk = hidingCat && data ? hideAsk(hidingCat, data.buffer?.categoryId === hidingCat.id) : null;
   // Gone for good when the month, mode or budget on screen changes, the category leaves the page, or there is nothing
-  // left to ask (its Available became zero meanwhile).
+  // left to ask (it holds nothing now).
   const hidingLive = hiding && hidingAsk && hidingAsk.kind !== 'now' && hiding.key === targetKey ? { ...hiding, ask: hidingAsk } : null;
-  /**
-   * A question that goes by itself (a refresh after `return_changed` leaves nothing to return, or the month or the category
-   * left the screen) hands its refusal to a toast, so a refusal is never lost; nothing is hidden either way. A refusal that
-   * arrives after its question was closed is a toast too (`returnAndHide`).
-   */
+  /** A question that goes by itself hands its refusal to a toast, so a refusal is never lost; nothing is hidden. */
   const hidingGone = hiding !== null && !hidingLive;
   const goneError = hidingGone ? hiding.error : '';
   const goneBack = hidingGone ? hiding.back : null;
@@ -173,38 +165,58 @@ export function useBudgetRowMenu({ data, mayAllocate, mover, onSelect, onNeed, l
   hidingNow.current = hidingLive;
   function closeHiding(keepFocus?: boolean) {
     const h = hiding;
-    if (h && data && isReturnSending(data.budgetId, h.id)) toast(HIDE_TEXT.stillOnWay);
+    const sending = !!(h && data && isHideSending(data.budgetId, h.id));
+    if (sending && h) toast(HIDE_TEXT.stillOnWay(category(h.id)?.name ?? ''));
     setHiding(null);
+    // From the name panel, Cancel (or Escape) goes back to it with Hide in focus, unless the hide is already on its way.
+    if (h?.fromPanel && !sending && !keepFocus) {
+      const c = category(h.id);
+      if (c) { setPanel({ id: c.id, draft: c.name, err: '', focusHide: true }); return; }
+    }
     if (h && !keepFocus && h.back.isConnected) h.back.focus();
   }
 
   /**
-   * Return and hide: an ordinary move of exactly the server's returnable figure (`funding.returnableCents`, what can come out
-   * without overspending a later month) from the category to Unallocated in the month on screen (one undo step), then the hide. Two requests: a refused move hides nothing (its words show in the box); if the
-   * move lands and the hide is then refused, the money stays returned (undo puts it back) and the refusal is shown.
+   * The hide (SPEC 4.6, "Hide"): one write that clears the category out from the month on screen (that month's Available
+   * and every later month's allocation back to Unallocated, one undo step on the budget page's history) and hides it. Its
+   * answer goes in through the money refresh, so a read begun before it never lands as current. A refusal goes into the
+   * question that sent it while it is open (`n`), otherwise it is a toast; nothing is hidden then.
    */
-  async function returnAndHide(c: BudgetCategory, cents: number, n: number): Promise<string | null> {
-    const budgetId = mover.target?.budgetId;
-    if (!budgetId) return 'Wait for the month to load, then try again.';
-    if (!beginReturn(budgetId, c.id)) return null;
-    // The server checks the figure again in its transaction: changed since it was read, nothing moves (return_changed).
-    setHiding((cur) => (cur?.n === n ? { ...cur, error: '' } : cur));
-    let refused: string | null;
+  async function sendHide(c: BudgetCategory, n: number | null): Promise<string | null> {
+    const t = mover.target;
+    if (!t) return 'Wait for the month to load, then try again.';
+    const budgetId = t.budgetId;
+    if (!beginHide(budgetId, c.id)) return null;
+    setHiding((cur) => (n !== null && cur?.n === n ? { ...cur, error: '' } : cur));
+    const group = data?.groups.find((g) => g.categories.some((x) => x.id === c.id || x.items.some((i) => i.id === c.id)))?.name;
+    let done;
     try {
-      refused = await mover.moveOnly({ id: c.id, name: c.name }, UNALLOCATED_SIDE, cents, cents);
-    } finally {
-      endReturn(budgetId, c.id);
+      done = await hide(t, c);
+    } catch (e) {
+      endHide(budgetId, c.id);
+      const text = errorText(e);
+      // Something changed since the month was read: the question (refreshed by the hide) follows the newest read.
+      if (n !== null && hidingNow.current?.n === n) setHiding((cur) => (cur?.n === n ? { ...cur, error: text } : cur));
+      else toast(text);
+      return text;
     }
-    if (refused) {
-      // Into the question that sent it, while it is still open; otherwise the words are a toast.
-      if (hidingNow.current?.n === n) setHiding((cur) => (cur?.n === n ? { ...cur, error: refused } : cur));
-      else toast(refused);
-      return refused;
-    }
-    // A move that lands closes any question on its row, whichever press opened it.
+    endHide(budgetId, c.id);
+    // A hide that lands closes any question on its row, whichever press opened it.
     setHiding((cur) => (cur?.id === c.id ? null : cur));
-    await setHidden(c, true, budgetId);
+    const { answer } = done;
+    toast(hideReturnedWords(answer.returnedCents, answer.laterCents) + HIDE_TEXT.hidden(c.name, hiddenEntries(answer.month.groups).length));
+    await done.refreshed;
+    setRefocus({ id: c.id, hidden: true, group });
     return null;
+  }
+
+  /** Hide pressed (the row menu or the name panel): at once, or the question. Nothing while this row's hide is on its way. */
+  function startHide(c: BudgetCategory, back: HTMLElement, fromPanel: boolean) {
+    if (!data) return;
+    if (isHideSending(data.budgetId, c.id)) { toast(HIDE_TEXT.stillOnWay(c.name)); return; }
+    const ask = hideAsk(c, data.buffer?.categoryId === c.id);
+    if (ask.kind === 'now') void sendHide(c, null);
+    else setHiding({ id: c.id, back, key: targetKey, error: '', n: ++asked.current, fromPanel });
   }
 
   /** Where the move box opens for a row: the List's own figure, otherwise the explain panel's (the row is selected). */
@@ -216,20 +228,15 @@ export function useBudgetRowMenu({ data, mayAllocate, mover, onSelect, onNeed, l
     const c = o && category(o.id);
     if (!o || !c || !data) return close(false);
     const ask = go === 'hide' ? hideAsk(c, data.buffer?.categoryId === c.id) : null;
-    close(go === 'needs' || go === 'show' || (ask?.kind === 'now'));
+    close(go === 'needs' || (ask?.kind === 'now'));
     if (go === 'needs') onNeed(c.id);
     else if (go === 'move') mover.toggle(c, moveAnchor(o.back));
     else if (go === 'rename') setRenaming({ id: c.id, draft: c.name, err: '', select: true });
-    else if (go === 'show') void setHidden(c.isHidden ? c : hiddenParentOf(c.id) ?? c, false, data.budgetId);
-    else if (ask) {
-      // Nothing while this row's Return and hide is on its way, and a toast says so: it completes first.
-      if (isReturnSending(data.budgetId, c.id)) { toast(HIDE_TEXT.stillOnWay); return; }
-      if (ask.kind === 'now') void setHidden(c, true, data.budgetId);
-      else setHiding({ id: c.id, back: o.back, key: targetKey, error: '', n: ++asked.current });
-    } else openWindow({ kind: 'categories', at: c.id, back: o.back });
+    else if (go === 'hide') startHide(c, o.back, false);
+    else openWindow({ kind: 'categories', at: c.id, back: o.back });
   }
 
-  // ---------- Rename ----------
+  // ---------- Rename (the row menu's box in place of the name) ----------
   /** Saves Rename's box; after Enter the focus goes back to the row, after leaving the box it stays where it went. */
   async function save(refocusRow: boolean) {
     const r = renamingRef.current;
@@ -261,6 +268,51 @@ export function useBudgetRowMenu({ data, mayAllocate, mover, onSelect, onNeed, l
     if (r) setRefocus({ id: r.id });
   }
 
+  // ---------- The name panel (owner, 4 December 2026) ----------
+  const [panel, setPanelState] = useState<NamePanelState | null>(null);
+  const panelRef = useRef<NamePanelState | null>(null);
+  const setPanel = (p: NamePanelState | null) => { panelRef.current = p; setPanelState(p); };
+  const panelCat = panel ? category(panel.id) : undefined;
+  // A panel whose row left the page (another month, a hide) is gone.
+  const panelGone = panel !== null && !panelCat;
+  useEffect(() => { if (panelGone) setPanel(null); }, [panelGone]);
+  const panelSaving = useRef(false);
+  function closePanel(keepFocus?: boolean) {
+    const p = panelRef.current;
+    setPanel(null);
+    if (p && !keepFocus) setRefocus({ id: p.id, name: true });
+  }
+  /** Saves a typed name; the name it now has when there was nothing to save or it saved, null on a refusal (which stays under the box). */
+  async function savePanelName(): Promise<string | null> {
+    const p = panelRef.current;
+    const c = p && category(p.id);
+    if (!p || !c || !data || panelSaving.current) return null;
+    const name = p.draft.trim().split(/\s+/).filter(Boolean).join(' ');
+    if (!name || name === c.name) return c.name;
+    panelSaving.current = true;
+    const budgetId = data.budgetId;
+    try {
+      await api.forBudget(budgetId).updateCategory(c.id, { name });
+      toast(`Renamed to ${name}`);
+      return name;
+    } catch (e) {
+      const err = errorText(e);
+      if (panelRef.current?.id === p.id) setPanel({ ...panelRef.current, err });
+      return null;
+    } finally {
+      panelSaving.current = false;
+      await invalidate(budgetId);
+    }
+  }
+  function togglePanel(c: BudgetCategory) {
+    if (panelRef.current?.id === c.id) { closePanel(); return; }
+    setOpen(null);
+    setHiding(null);
+    if (mover.open) mover.close(true);
+    setPanel({ id: c.id, draft: c.name, err: '', focusHide: false });
+  }
+  const nameButton = useCallback(() => (panelRef.current ? nameButtonOf(panelRef.current.id) : null), []);
+
   const hooks: RowMenuHooks = {
     props: (c) => ({
       'data-cat': c.id,
@@ -278,27 +330,45 @@ export function useBudgetRowMenu({ data, mayAllocate, mover, onSelect, onNeed, l
         }
       },
     }),
-    name: (c) => (renaming?.id === c.id
+    name: (c, selected) => (renaming?.id === c.id
       ? <RenameBox key={c.id} c={c} r={renaming} onDraft={(draft) => setRenaming((cur) => (cur ? { ...cur, draft, err: '' } : cur))} onSave={(byEnter) => void save(byEnter)} onCancel={cancel} />
-      // A hidden category or line item the page still shows (its month is not zero) is marked so (owner, 3 December 2026),
-      // a line item under a hidden category included.
-      : data && isHiddenIn(data.groups, c.id) ? <><span>{c.name}</span><span className="tag hid">{HIDE_TEXT.mark}</span></> : c.name),
+      : selected
+        ? <button type="button" className="nm" aria-haspopup="dialog" aria-expanded={panel?.id === c.id} title={HIDE_TEXT.nameButton}
+            onClick={(e) => { e.stopPropagation(); togglePanel(c); }}>{c.name}</button>
+        : c.name),
     renaming: (c) => renaming?.id === c.id,
   };
 
   const shown = open && category(open.id);
+  const panelRow = panel ? rowOf(panel.id) : null;
   const menu = (
     <>
       {shown && open && (
-        <ContextMenu items={menuItems(shown, !mayAllocate(shown), !!data?.buffer?.inEffect && data.buffer.categoryId === shown.id, hiddenParentOf(shown.id))} label={`Actions for ${shown.name}`} x={open.x} y={open.y}
+        <ContextMenu items={menuItems(shown, !mayAllocate(shown), !!data?.buffer?.inEffect && data.buffer.categoryId === shown.id)} label={`Actions for ${shown.name}`} x={open.x} y={open.y}
           onAction={act} onRefused={(why) => toast(why)} onClose={close} />
+      )}
+      {panel && panelCat && panelRow && (
+        <NamePanel key={`${panel.id}|${panel.focusHide}`} name={panelCat.name} state={panel} anchor={panelRow} nameButton={nameButton}
+          onDraft={(draft) => panelRef.current && setPanel({ ...panelRef.current, draft, err: '' })}
+          onOk={() => void savePanelName().then((saved) => { if (saved !== null && panelRef.current?.id === panel.id) closePanel(); })}
+          onCancel={closePanel}
+          onHide={() => void savePanelName().then((saved) => {
+            const p = panelRef.current;
+            if (saved === null || p?.id !== panel.id) return;
+            // The newest figures, under the name just saved (the read on screen may not have caught up with the rename).
+            const c = category(p.id);
+            setPanel(null);
+            if (c) startHide({ ...c, name: saved }, rowOf(c.id) ?? panelRow, true);
+          })}
+          onEditCategories={() => {
+            const back = nameButtonOf(panel.id) ?? panelRow;
+            setPanel(null);
+            openWindow({ kind: 'categories', at: panel.id, back });
+          }} />
       )}
       {hidingLive && hidingCat && (
         <HideBox key={hidingLive.n} name={hidingCat.name} ask={hidingLive.ask} error={hidingLive.error} sending={sendingIds.has(hidingLive.id)} anchor={hidingLive.back} onClose={closeHiding}
-          onReturn={() => {
-            const ask = hidingLive.ask;
-            return ask.kind === 'return' ? returnAndHide(hidingCat, ask.cents, hidingLive.n) : Promise.resolve(null);
-          }}
+          onReturn={() => (hidingLive.ask.kind === 'return' ? sendHide(hidingCat, hidingLive.n) : Promise.resolve(null))}
           onCover={() => { setHiding(null); mover.toggle(hidingCat, moveAnchor(hidingLive.back)); }} />
       )}
     </>

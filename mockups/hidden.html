@@ -8,10 +8,9 @@
 <link rel="stylesheet" href="assets/dosh.css">
 <link rel="stylesheet" href="assets/app-rules.css">
 <style>
-/* ---------- Hidden categories and the name panel: a proposal (owner, 4 December 2026) ----------
-   Every rule for the proposal is here, in this page's own style block, not yet in assets/dosh.css. Once the owner
-   accepts it, the rules marked "For dosh.css" move there (and are then ported line for line to tokens-and-layout.css);
-   the state bar and the notes are this page's alone. */
+/* ---------- Hidden categories and the name panel (owner, 4 December 2026, approved) ----------
+   The page's rules are in assets/dosh.css ("Hidden categories and the name panel"), ported line for line to
+   tokens-and-layout.css; the state bar and the notes below are this page's alone. */
 
 /* This page only: the state bar and the notes. */
 .statebar { display: flex; flex-wrap: wrap; gap: 6px 14px; align-items: center; padding: 8px 20px; background: #fff8e6; border-bottom: 1px solid var(--line); font-size: 13.5px; position: relative; }
@@ -25,38 +24,6 @@
 .mocknotes ol { margin: 4px 0 8px; padding-left: 20px; }
 .mocknotes li { margin: 3px 0; }
 
-/* For dosh.css: the name words of the selected row are a button; they underline on hover (only on the selected row). */
-.name .nm { border: 0; background: none; padding: 0; margin: 0; font: inherit; font-weight: inherit; color: inherit; text-align: left; cursor: pointer; border-radius: 3px; }
-tr.row.sel .nm:hover, tr.row.sel .nm.hov, tr.row.sel .nm[aria-expanded="true"] { text-decoration: underline; text-underline-offset: 3px; }
-.name .nm:focus-visible { outline: 3px solid var(--mode); outline-offset: 2px; }
-
-/* For dosh.css: the name panel, in the move box's frame, under the row's name. */
-.name-box { width: 340px; }
-.name-box label { margin-top: 0; }
-.name-box .hint { display: block; color: var(--muted); font-size: 12.5px; margin-top: 4px; }
-.name-box .btnrow { align-items: center; }
-.name-box .btnrow .end { margin-left: auto; }
-.name-box .nplink { margin: 10px 0 0; padding-top: 8px; border-top: 1px solid var(--line); font-size: 13px; }
-.name-box .nplink a { color: var(--muted); }
-.name-box input[aria-invalid="true"] { border-color: var(--over); box-shadow: 0 0 0 1px var(--over); }
-.name-box .renameerr { display: block; margin-top: 4px; color: var(--over); font-size: 12.5px; }
-.name-box .sub + .sub { margin-top: 6px; }
-
-/* For dosh.css: Hidden ({n}), a quiet control under the last group, and its list in the move box's frame. */
-.hidbar { padding: 8px 12px 10px; border-top: 1px solid var(--line); }
-.hidbar button { border: 0; background: none; padding: 2px 4px; margin-left: -4px; font: inherit; font-size: 13.5px; color: var(--muted); border-radius: 4px; cursor: pointer; }
-.hidbar button:hover, .hidbar button[aria-expanded="true"] { color: var(--ink); text-decoration: underline; text-underline-offset: 3px; }
-.hidbar button:focus-visible { outline: 3px solid var(--mode); outline-offset: 2px; }
-.hid-list { width: 300px; }
-.hid-list .move-list { max-height: min(50vh, 320px); }
-.hid-list .move-list li { padding: 0; }
-.hid-list .move-list li.mhead { padding: 8px 8px 2px; }
-.hid-list .move-list li.mhead.parent { padding-left: 16px; }
-.hid-list .hopt { display: flex; justify-content: space-between; gap: 10px; width: 100%; padding: 5px 8px; border: 0; border-radius: 6px; background: none; font: inherit; font-size: 14px; color: inherit; text-align: left; cursor: pointer; }
-.hid-list li.item .hopt { padding-left: 26px; }
-.hid-list .hopt:hover { background: var(--paper); }
-.hid-list .hopt:focus-visible { outline: 0; background: var(--mode-bg); box-shadow: inset 3px 0 0 var(--mode); }
-.hid-list .hopt b { font-weight: 600; }
 </style>
 </head>
 <body class="app">
@@ -64,8 +31,8 @@ tr.row.sel .nm:hover, tr.row.sel .nm.hov, tr.row.sel .nm[aria-expanded="true"] {
 <script src="assets/common.js"></script>
 <script src="assets/windows.js"></script>
 <script>
-/* Hidden categories and the name panel (owner, 4 December 2026). A proposal: the List layout only, Now only. Every
-   figure is invented.
+/* Hidden categories and the name panel (owner, 4 December 2026, approved; the reference for both, beside budget.html).
+   The List layout only, Now only. Every figure is invented.
    States: hidden.html?state=closed | open | panel | hide-later | hide-money | hide-over | just-hidden. */
 const STATES = [['closed', '1. Hidden, closed'], ['open', '2. Hidden list open'], ['panel', '3. Name panel'],
   ['hide-later', '4. Hide: money and later allocations'], ['hide-money', '4b. Hide: money, none later'], ['hide-over', '4c. Hide: overspent'],
@@ -266,16 +233,16 @@ function notesHtml() {
   <ol>
     <li><b>Name panel</b>, as approved: on the selected row the name underlines on hover; clicking it opens the name box, OK, Cancel, Hide and Edit categories…. Hide saves a typed name first. The row menu is unchanged.</li>
     <li><b>Hide with money is one action</b>: Return to ${LABELS.unallocated}, then hide. It clears the category out: this month's Available and every later month's allocation go back to ${LABELS.unallocated}. A later month that then goes short is fixed then. Overspent: Cover overspending first. Nothing held and nothing later: hides at once (try Phones). Cancel goes back to the panel.</li>
-    <li><b>Hidden categories have no rows.</b> Under the last group, Hidden (n) opens a list of them under the group each came from (a line item under its category). Choosing one shows it at once, with a toast. An entry shows its Available only when it is not zero. Arrow keys move; Escape or a click elsewhere closes it.</li>
+    <li><b>Hidden categories have no rows.</b> Under the last group, Hidden (n) opens a list of them under the group each came from (a line item under its category). Choosing one shows it at once, with a toast. An entry shows its Available only when it is not zero. Arrow keys move; Escape or a click elsewhere closes it. The Runway has the same control under its last row; the Board has none (owner, 4 December 2026: phone width gets its own interface later, and the Categories window brings a category back there).</li>
   </ol>
-  <h2>Open question</h2>
+  <h2>Decided</h2>
   <ol>
-    <li>Viewing a past month, does Hide clear from the viewed month on, or from this month on? Expected: from the viewed month on.</li>
+    <li>Viewing a past month, Hide clears from the viewed month on.</li>
   </ol>
-  <p>Only the List layout and Now are drawn. The new rules are in this page's own style block, to move to dosh.css once accepted.</p></div>`;
+  <p>Only the List layout and Now are drawn. The rules are in dosh.css; budget.html leaves the name panel and the Hidden list out and points here.</p></div>`;
 }
 function stateBar() {
-  return `<div class="statebar"><b>Hidden categories, proposal:</b>${STATES.map(([v, t]) => `<a href="hidden.html?state=${v}"${v === S ? ' aria-current="page"' : ''}>${t}</a>`).join('')}
+  return `<div class="statebar"><b>Hidden categories:</b>${STATES.map(([v, t]) => `<a href="hidden.html?state=${v}"${v === S ? ' aria-current="page"' : ''}>${t}</a>`).join('')}
     <button class="btn ghost sm notesbtn" data-notes="1" aria-expanded="${notesOpen}" aria-controls="mocknotes">Notes</button>${notesOpen ? notesHtml() : ''}</div>`;
 }
 

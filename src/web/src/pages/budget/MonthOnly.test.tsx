@@ -58,13 +58,13 @@ describe('the budget page is the month only', () => {
     const read = vi.spyOn(home(), 'getBudget');
     open({ mode: 'now', layout: 'list' }, '?month=2026-12&scale=fortnight');
     await headline();
-    expect(await screen.findByText('Groceries', { selector: 'td.name' })).toBeTruthy();
+    expect(await screen.findByText('Groceries', { selector: 'td.name, td.name > button.nm' }).then((e) => e.closest('td') as HTMLElement)).toBeTruthy();
     expect(read.mock.calls.every(([, scale]) => scale === 'month')).toBe(true);
   });
 
   it('shows the month’s Needed in the Needed column, as a full column', async () => {
     open({ scale: 'year', mode: 'now', layout: 'list' });
-    const cell = await screen.findByText('Groceries', { selector: 'td.name' });
+    const cell = await screen.findByText('Groceries', { selector: 'td.name, td.name > button.nm' }).then((e) => e.closest('td') as HTMLElement);
     // 400.00 a week in a four-Friday December.
     expect((cell.closest('tr') as HTMLElement).querySelectorAll('td')[1]?.textContent).toBe('$1,600.00');
   });
