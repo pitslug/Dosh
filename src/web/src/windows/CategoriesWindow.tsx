@@ -392,8 +392,8 @@ export function CategoriesWindow({ budgetId, at }: { budgetId: string; at: strin
 
   /**
    * Hide on a category that is shown. The window shows no figures and no month, so it reads this month's budget when Hide
-   * is pressed and judges by that (`hideAsk`): Available zero hides at once; otherwise the row asks (money held: return it
-   * to Unallocated first) or explains (overspent, nothing returnable, line items holding money) and is not hidden. A
+   * is pressed and judges by that (`hideAsk`): Available zero hides at once; money that can be returned opens the row's
+   * question; anything else (overspent, nothing returnable, line items holding money) is explained under the row. A
    * payment category and the monthly buffer are sent straight on; the server answers as before. Does nothing while this
    * row's Return and hide is on its way, and a read for an earlier press opens nothing once Hide was pressed again.
    */
@@ -413,8 +413,11 @@ export function CategoriesWindow({ budgetId, at }: { budgetId: string; at: strin
     if (!read || !mounted.current || asked.current !== n || sendingRef.current.has(item.id)) return;
     const ask = askIn(read, item.id);
     if (ask.kind === 'now') { await run(() => b.updateCategory(item.id, { isHidden: true }), `${item.name} hidden`, item.id); return; }
+    // As the mock-up has it: on the press an explanation (overspent, nothing returnable, line items) is the row's words, and
+    // only money that can be returned opens a question. A newer read can still turn an open question into one that explains.
+    if (ask.kind !== 'return') { setErr({ at: item.id, text: hideWords(item.name, ask) }); return; }
     setHiding({ id: item.id, error: '', n });
-    focusLater(ask.kind === 'return' ? sel('cat-return', item.id) : sel('cat-cancel', item.id));
+    focusLater(sel('cat-return', item.id));
   }
   /** Closes question `n` only, with the focus on its row's Hide (or Show) button. Its words go with it. */
   function closeHide(n: number) {

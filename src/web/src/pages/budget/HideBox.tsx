@@ -13,10 +13,15 @@ function holdRepeat(e: KeyboardEvent<HTMLElement>) {
  * as the move and Fund boxes are. A category that holds money: "Return and hide" (`onReturn`, which resolves to a
  * refusal's words, shown here as `error`, or null once done) or Cancel. An overspent one: Cover overspending (`onCover`, the move box
  * in Cover) or Cancel. A category holding line items with money: the words and Cancel. Escape or Cancel closes it with the
- * focus back on the row; a click elsewhere closes it and leaves the focus where that click put it.
+ * focus back on the row; a click elsewhere closes it and leaves the focus where that click put it. While its Return and
+ * hide is on its way (`sending`) it waits: Escape, Cancel and a click elsewhere do nothing and its buttons read busy, since
+ * a sent Return completes. When what it asks changes kind (a newer read) and the focused button went, the focus goes to
+ * its first button.
  */
-export function HideBox({ name, ask, error, anchor, onClose, onReturn, onCover }: {
+export function HideBox({ name, ask, error, sending, anchor, onClose, onReturn, onCover }: {
   name: string;
+  /** Its Return and hide is on its way. */
+  sending: boolean;
   /** A refusal of this question's Return and hide, in the server's words: part of the question's own state, so it goes with it. */
   error: string;
   ask: Exclude<HideAsk, { kind: 'now' }>;
@@ -28,7 +33,7 @@ export function HideBox({ name, ask, error, anchor, onClose, onReturn, onCover }
   const id = useId();
   const box = useRef<HTMLDivElement>(null);
   // Two clicks before a render both see the box open; this ref sees the first. Cleared again by a refusal.
-  const sending = useRef(false);
+  const pressed = useRef(false);
 
   // Under the row's name, kept on screen; placed before it is shown, then its first button takes the focus.
   useLayoutEffect(() => {
@@ -42,25 +47,33 @@ export function HideBox({ name, ask, error, anchor, onClose, onReturn, onCover }
     el.querySelector<HTMLElement>('button')?.focus();
   }, [anchor]);
 
+  const sendingNow = useRef(sending);
+  sendingNow.current = sending;
   useEffect(() => {
     const down = (e: MouseEvent) => {
-      if (box.current?.contains(e.target as Node)) return;
+      if (box.current?.contains(e.target as Node) || sendingNow.current) return;
       onClose(true);
     };
     document.addEventListener('mousedown', down);
     return () => document.removeEventListener('mousedown', down);
   }, [onClose]);
 
+  // A newer read can change what is asked (an overspent answer has no Return button): the focus stays in the box.
+  useEffect(() => {
+    const el = box.current;
+    if (el && !el.contains(document.activeElement)) el.querySelector<HTMLElement>('button')?.focus();
+  }, [ask.kind]);
+
   async function go() {
-    if (sending.current) return;
-    sending.current = true;
+    if (pressed.current) return;
+    pressed.current = true;
     const refused = await onReturn();
-    if (refused) sending.current = false;
+    if (refused) pressed.current = false;
   }
 
   function onKeyDown(e: KeyboardEvent<HTMLDivElement>) {
     e.stopPropagation();
-    if (e.key === 'Escape') { e.preventDefault(); onClose(); return; }
+    if (e.key === 'Escape') { e.preventDefault(); if (!sendingNow.current) onClose(); return; }
     if (e.key !== 'Tab') return;
     const stops = Array.from(box.current?.querySelectorAll<HTMLElement>('button') ?? []);
     const first = stops[0], last = stops[stops.length - 1];
@@ -77,10 +90,10 @@ export function HideBox({ name, ask, error, anchor, onClose, onReturn, onCover }
       {error && <p className="move-err" role="alert">{error}</p>}
       <div className="btnrow">
         {ask.kind === 'return' && (
-          <button type="button" className="btn" onClick={(e) => { if (e.detail > 1) return; void go(); }}>{HIDE_TEXT.go}</button>
+          <button type="button" className="btn" aria-disabled={sending || undefined} onClick={(e) => { if (e.detail > 1) return; void go(); }}>{HIDE_TEXT.go}</button>
         )}
         {ask.kind === 'overspent' && <button type="button" className="btn" onClick={onCover}>{HIDE_TEXT.cover}</button>}
-        <button type="button" className="btn ghost" onClick={() => onClose()}>Cancel</button>
+        <button type="button" className="btn ghost" aria-disabled={sending || undefined} onClick={() => { if (!sendingNow.current) onClose(); }}>Cancel</button>
       </div>
     </div>,
     document.body,

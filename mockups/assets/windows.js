@@ -222,7 +222,9 @@
       if (!it.hidden && it.kind === 'system') { C.err = { at: id, text: `${it.name} is the payment category of ${it.id === 'cardpay' ? 'Credit card' : 'Home loan'}. Close the account to hide it.` }; return; }
       /* Owner, 3 December 2026: hiding asks first while the category holds money this month, and an overspent one is
          covered first; a category holding line items is judged by them. Return and hide is an ordinary move to Unallocated
-         for exactly what it holds (one undo step), then the hide. */
+         of exactly the returnable figure, what can come out without overspending a later month (the server's
+         funding.returnableCents; one undo step), then the hide. The app judges the question from the newest read of the
+         month on every render; this static page keeps the figure it asked about. */
       if (!it.hidden && what === 'cat-hide') {
         const over = (it.children || [it]).find(l => l.available < 0);
         const hid = (it.children || []).find(k => k.hidden && k.available);

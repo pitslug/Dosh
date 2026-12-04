@@ -126,7 +126,7 @@ public class ReturnableTests
         using var __ = app;
         await app.Allocate("2026-12", fuel, 1_000);
         var response = await app.Api.Post("/api/budget/2026-12/moves", new { fromCategoryId = (Guid?)null, toCategoryId = fuel, amountCents = 500, expectReturnableCents = 500 });
-        await TestApi.Problem(response, HttpStatusCode.BadRequest);
+        Assert.Equal("expectReturnableCents needs a category to return money from.", await TestApi.Problem(response, HttpStatusCode.BadRequest));
         Assert.Equal(1_000, (await app.Month("2026-12")).Figures(fuel).Cents("allocatedCents"));
     }
 }
