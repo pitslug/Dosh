@@ -79,13 +79,13 @@ public sealed class TransactionQueries(AppDbContext db)
     }
 
     /// <summary>
-    /// A reconciled row that bulk <c>setCategory</c> changes (docs/SPEC.md 4.4): not a transfer, a starting balance or a split,
-    /// which it leaves alone whatever their state (<see cref="TransactionWriter"/>'s skips). The read counts these among the
+    /// A reconciled row that bulk <c>setCategory</c> changes (docs/SPEC.md 4.4): one <see cref="TransactionRules.SkipForBulkCategory"/>
+    /// does not leave alone, the rule the bulk write counts its skips by. The read counts these among the
     /// rows matched (<c>reconciledCount</c>) so the confirm can say how many reconciled rows the change reaches (owner,
     /// 4 December 2026); a row already in the chosen category is among them, as it is in <c>totalCount</c>.
     /// </summary>
     private static bool ReconciledAndReachedByChangeOfCategory(Transaction t, RegisterRows rowsOf) =>
-        t.State == TransactionState.Reconciled && !t.IsTransfer && !t.IsStartingBalance && rowsOf.LinesOf(t).Count == 0;
+        t.State == TransactionState.Reconciled && TransactionRules.SkipForBulkCategory(t, rowsOf.LinesOf(t).Count > 0) is null;
 
     /// <summary>
     /// The ids, with the revision read, of every row the All accounts read matches with these filters, now, in its order: the bulk endpoint's filter form

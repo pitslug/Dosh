@@ -288,7 +288,9 @@ function openEdit(i, box) {
    the row with only its category to change (the mock-up opens the whole row) and leaves it reconciled; Unlock and edit puts it back to
    cleared first. The focus starts on the first choice. */
 let lockAsk = null;
-const catOnly = t => t.state === 'r' && !t.transfer && !t.start;
+/* As categoryOnly: a plain row, a split, or a transfer carrying a category of its own (to a loan or tracking account: its category is
+   neither "Transfer" nor a card's payment category); not a starting balance. */
+const catOnly = t => t.state === 'r' && !t.start && (!t.transfer || (!!t.cat && t.cat !== 'Transfer' && !TRANSFER_TO.some(a => a.group === 'credit' && a.payCat === t.cat)));
 function lockRow(t) {
   const cat = catOnly(t);
   const words = cat ? 'This transaction is reconciled with the bank. Its category can change and it stays reconciled. To change anything else, unlock it: it goes back to cleared, and the account will need reconciling again.'

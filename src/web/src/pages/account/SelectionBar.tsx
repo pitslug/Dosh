@@ -1,4 +1,4 @@
-import { forwardRef, useState, type ForwardedRef, type MouseEvent, type ReactElement, type Ref } from 'react';
+import { forwardRef, useEffect, useState, type ForwardedRef, type MouseEvent, type ReactElement, type Ref } from 'react';
 import type { CategoryGroup, TransactionBase } from '../../api/types';
 import { formatMoney } from '../../money';
 import { findOption, lineOptions, type EntryOption } from '../../register/entry';
@@ -7,6 +7,7 @@ import { CloseIcon, PadlockIcon } from '../../ui/icons';
 import type { CategoryOption } from './categoryOptions';
 import { EntryCombo } from './EntryCombo';
 import type { useRegisterActions } from './useRegisterActions';
+import { KEPT } from './useRegisterList';
 
 type Mode = 'idle' | 'category';
 
@@ -15,22 +16,28 @@ type Mode = 'idle' | 'category';
  * and so does Change category when a ticked row it reaches is reconciled (`onSetCategory`, `useRegisterList`'s
  * `changeCategoryOf`; owner, 4 December 2026).
  */
-export function SelectionBar<T extends TransactionBase>({ picked, onClear, onDelete, onSetCategory, actions, categories, inert = false }: {
+export function SelectionBar<T extends TransactionBase>({ picked, onClear, onDelete, onSetCategory, actions, categories, inert = false, hidden = false }: {
   picked: T[]; onClear: () => void; onDelete: (list: T[]) => void; actions: ReturnType<typeof useRegisterActions>; categories: CategoryOption[];
   /** Change category on the ticked rows: sends at once, or asks first; resolves truthy once a change was sent and accepted. */
   onSetCategory: (list: T[], categoryId: string, label: string) => Promise<unknown>;
   /** The rows on screen are borrowed while a new read loads: its actions do nothing until they land (`aria-disabled`). */
   inert?: boolean;
+  /** Out of sight while a question about its change of category is asked, so what was chosen survives Keep. */
+  hidden?: boolean;
 }) {
   const [mode, setMode] = useState<Mode>('idle');
   const [categoryId, setCategoryId] = useState('');
-  if (!picked.length) return null;
+  // A selection emptied (cleared, or a new search or filter) starts the next one on the bar's buttons.
+  const none = !picked.length;
+  useEffect(() => { if (none) setMode('idle'); }, [none]);
+  if (none) return null;
   const ids = picked.map((t) => t.id);
   const net = picked.reduce((s, t) => s + t.amountCents, 0);
-  const done = (r: unknown) => { if (r) setMode('idle'); };
+  // Back to its buttons once a change was sent and accepted; after Keep the chosen category stays.
+  const done = (r: unknown) => { if (r && r !== KEPT) setMode('idle'); };
 
   return (
-    <div className="selbar" role="toolbar" aria-label="Actions for selected transactions">
+    <div className="selbar" role="toolbar" aria-label="Actions for selected transactions" hidden={hidden || undefined}>
       <b>{picked.length} selected</b><span>adds up to {formatMoney(net)}</span>
       {mode === 'idle' && (
         <>
@@ -73,9 +80,11 @@ export function SelectionBar<T extends TransactionBase>({ picked, onClear, onDel
  * rows, and only its Category box acts, through `onChooseMatching` (the page asks first); the other actions work on ticked
  * rows only and are `aria-disabled`. Every count is the server's.
  */
-export const ManySelectionBar = forwardRef(function ManySelectionBar<T extends TransactionBase>({ picked, onClear, onDelete, onSetCategory, actions, groups, options, inert = false, matching }: {
+export const ManySelectionBar = forwardRef(function ManySelectionBar<T extends TransactionBase>({ picked, onClear, onDelete, onSetCategory, actions, groups, options, inert = false, matching, hidden = false }: {
   picked: T[]; onClear: () => void; onDelete: (list: T[]) => void; onSetCategory: (list: T[], categoryId: string, label: string) => Promise<unknown>;
   actions: ReturnType<typeof useRegisterActions>; groups: CategoryGroup[]; options: EntryOption[]; inert?: boolean; matching?: MatchingSelection;
+  /** Out of sight while a question about its change of category is asked, so the chosen category survives Keep. */
+  hidden?: boolean;
 }, ref: ForwardedRef<HTMLInputElement>) {
   const [text, setText] = useState('');
   if (!picked.length) return null;
@@ -92,13 +101,12 @@ export const ManySelectionBar = forwardRef(function ManySelectionBar<T extends T
     if (o?.choice.kind !== 'category') return;
     if (all) { all.onChooseMatching(o.choice.id, label); setText(''); return; }
     // Asks first, in the bar above the list, when a ticked row it reaches is reconciled (owner, 4 December 2026).
-    await onSetCategory(picked, o.choice.id, label);
-    setText('');
+    if (await onSetCategory(picked, o.choice.id, label) !== KEPT) setText('');
   }
   // With everything matching selected, the actions below work on ticked rows only.
   const held = all ? HELD_MANY : undefined;
   return (
-    <div className="selbar many" role="toolbar" aria-label="Actions for selected transactions">
+    <div className="selbar many" role="toolbar" aria-label="Actions for selected transactions" hidden={hidden || undefined}>
       {all
         ? <b title="Every transaction the filters match, loaded or not">All {all.total.toLocaleString('en-AU')} matching selected</b>
         : <b>{picked.length} selected</b>}
@@ -125,7 +133,7 @@ export const ManySelectionBar = forwardRef(function ManySelectionBar<T extends T
 }) as <T extends TransactionBase>(props: {
   picked: T[]; onClear: () => void; onDelete: (list: T[]) => void; onSetCategory: (list: T[], categoryId: string, label: string) => Promise<unknown>;
   actions: ReturnType<typeof useRegisterActions>;
-  groups: CategoryGroup[]; options: EntryOption[]; inert?: boolean; matching?: MatchingSelection; ref?: Ref<HTMLInputElement>;
+  groups: CategoryGroup[]; options: EntryOption[]; inert?: boolean; matching?: MatchingSelection; hidden?: boolean; ref?: Ref<HTMLInputElement>;
 }) => ReactElement | null;
 
 /** Why an action other than Change category does nothing while everything matching is selected. */

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { categoryOnly, categoryText, fieldAtColumn, isTodo, lineFieldAtColumn, matchesSearch, orderRegister, payeeText, rangeBetween, reconciledReached, tickCheck } from './logic';
+import { categoryOnly, categoryText, fieldAtColumn, isTodo, lineFieldAtColumn, matchesSearch, orderRegister, payeeText, rangeBetween, reconciledReached, bulkCategorySkip, takesBulkCategory, tickCheck } from './logic';
 import type { Transaction } from '../api/types';
 
 const tx = (over: Partial<Transaction>): Transaction => ({
@@ -145,6 +145,27 @@ describe('categoryOnly', () => {
     ['a row that is not reconciled', tx({}), false],
   ];
   for (const [name, t, want] of cases) it(`${want ? 'opens' : 'does not open'} ${name} on its category alone`, () => expect(categoryOnly(t)).toBe(want));
+});
+
+describe('bulkCategorySkip and takesBulkCategory: what bulk setCategory leaves alone', () => {
+  // Mirrors TransactionRules.SkipForBulkCategory: a transfer, a starting balance, a split, in that order, whatever the state.
+  const line = { id: 's1', categoryId: 'groceries', categoryName: 'Groceries', amountCents: -100, memo: '' };
+  const cases: [string, Transaction, 'transfer' | 'startingBalance' | 'split' | null][] = [
+    ['a plain row', tx({}), null],
+    ['a reconciled plain row', tx({ state: 'reconciled' }), null],
+    ['a transfer', tx({ transferAccountId: 'bills', categoryId: null }), 'transfer'],
+    ['a reconciled transfer with a category of its own', tx({ state: 'reconciled', transferAccountId: 'loan' }), 'transfer'],
+    ['a starting balance', tx({ isStartingBalance: true, categoryId: null }), 'startingBalance'],
+    ['a split', tx({ categoryId: null, splits: [line] }), 'split'],
+    ['a transfer that is a starting balance, as a transfer', tx({ transferAccountId: 'bills', isStartingBalance: true }), 'transfer'],
+    ['a starting balance with lines, as a starting balance', tx({ isStartingBalance: true, splits: [line] }), 'startingBalance'],
+  ];
+  for (const [name, t, want] of cases) {
+    it(`${want ? `leaves alone ${name} (${want})` : `reaches ${name}`}`, () => {
+      expect(bulkCategorySkip(t)).toBe(want);
+      expect(takesBulkCategory(t)).toBe(want === null);
+    });
+  }
 });
 
 describe('reconciledReached: what the change of category on ticked rows warns about', () => {

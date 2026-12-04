@@ -142,8 +142,11 @@ function AllAccounts({ budgetId, accounts }: { budgetId: string; accounts: Accou
 
   // A new filter starts a new selection, at the top of the list.
   const clearPicks = reg.clearPicks;
+  const dropQuestions = reg.dropQuestions;
   useEffect(() => {
     clearPicks();
+    // No question in the bar above the list outlives the filters it was asked under.
+    dropQuestions();
     if (scrollRef.current) scrollRef.current.scrollTop = 0;
   }, [filterKey]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -173,6 +176,11 @@ function AllAccounts({ budgetId, accounts }: { budgetId: string; accounts: Accou
     if (everything.filterKey !== filterKey || inert || rows.length !== everything.loaded) { setEverything(null); setConfirming(null); clearPicks(); }
     else if (total !== everything.total || !allPicked) { setEverything(null); setConfirming(null); }
   }, [everything, filterKey, inert, rows.length, total, allPicked]); // eslint-disable-line react-hooks/exhaustive-deps
+  // The question names the server's count of reconciled rows: when a read brings another count it closes, to be asked again.
+  const reconciledNow = head?.reconciledCount ?? 0;
+  useEffect(() => {
+    if (confirming && confirming.reconciled !== reconciledNow) setConfirming(null);
+  }, [confirming, reconciledNow]);
   const sending = useRef(false);
   async function changeMatching() {
     const c = confirming;
@@ -184,6 +192,8 @@ function AllAccounts({ budgetId, accounts }: { budgetId: string; accounts: Accou
       setEverything(null);
       return;
     }
+    // A reconciled count other than the one shown: ask again rather than send (the selection stands).
+    if (c.reconciled !== reconciledNow) return;
     sending.current = true;
     try {
       // The filters of the read on screen, and the count it showed: the server refuses if that count no longer holds.
@@ -241,10 +251,12 @@ function AllAccounts({ budgetId, accounts }: { budgetId: string; accounts: Accou
             onYes={() => void reg.confirmDelete()} onKeep={reg.keepDelete} />
           : confirming
             ? <ChangeMatchingBar count={confirming.count} reconciled={confirming.reconciled} label={confirming.label} onYes={() => void changeMatching()} onKeep={() => setConfirming(null)} />
-            : reg.categoryAsk
-              ? <CategoryAskBar question={reg.categoryAsk} onYes={reg.confirmCategory} onKeep={reg.keepCategory} />
-              : <ManySelectionBar ref={bulkRef} picked={reg.pickedRows} onClear={() => reg.setPicked(new Set())} onDelete={reg.askDelete} onSetCategory={reg.setCategoryOf}
-                actions={actions} groups={categoryGroups} options={options} inert={inert} matching={matching} />}
+            : <>
+              {reg.categoryAsk && <CategoryAskBar question={reg.categoryAsk} onYes={reg.confirmCategory} onKeep={reg.keepCategory} />}
+              {/* Kept, out of sight, while the category question asks, so its chosen category survives Keep. */}
+              <ManySelectionBar ref={bulkRef} picked={reg.pickedRows} onClear={() => reg.setPicked(new Set())} onDelete={reg.askDelete} onSetCategory={reg.setCategoryOf}
+                actions={actions} groups={categoryGroups} options={options} inert={inert} matching={matching} hidden={!!reg.categoryAsk} />
+            </>}
         <div className="scroll" ref={scrollRef} onScroll={onScroll} aria-busy={list.isFetching || undefined}>
           <table className={inert ? 'allacc inert' : 'allacc'} style={columnStyle(columns.widths, false, 'all') as CSSProperties}>
             <thead>

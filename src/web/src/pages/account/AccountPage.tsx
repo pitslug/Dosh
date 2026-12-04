@@ -135,10 +135,12 @@ function Register({ account, accounts }: { account: Account; accounts: Account[]
         {deleting
           ? <DeleteBar list={deleting.list} skipped={deleting.skipped} payeeOf={(t) => payeeText(t, accountName, accountGroup)}
             onYes={() => void list.confirmDelete()} onKeep={list.keepDelete} />
-          : list.categoryAsk
-            ? <CategoryAskBar question={list.categoryAsk} onYes={list.confirmCategory} onKeep={list.keepCategory} />
-            : <SelectionBar picked={list.pickedRows} onClear={() => list.setPicked(new Set())} onDelete={list.askDelete} onSetCategory={list.setCategoryOf}
-              actions={actions} categories={categories} inert={inert} />}
+          : <>
+            {list.categoryAsk && <CategoryAskBar question={list.categoryAsk} onYes={list.confirmCategory} onKeep={list.keepCategory} />}
+            {/* Kept, out of sight, while the category question asks, so its chosen category survives Keep. */}
+            <SelectionBar picked={list.pickedRows} onClear={() => list.setPicked(new Set())} onDelete={list.askDelete} onSetCategory={list.setCategoryOf}
+              actions={actions} categories={categories} inert={inert} hidden={!!list.categoryAsk} />
+          </>}
         <div className="scroll" ref={scrollRef} aria-busy={register.isFetching || undefined}>
           <table className={[!view.showRun && 'no-run', !view.showNote && 'no-note', inert && 'inert'].filter(Boolean).join(' ')} style={columnStyle(columns.widths, view.showRun) as CSSProperties}>
             <thead>

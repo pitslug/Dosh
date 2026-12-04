@@ -131,7 +131,21 @@ export const categoryOnly = (t: TransactionBase): boolean =>
  * this is above zero.
  */
 export const reconciledReached = (rows: TransactionBase[]): number =>
-  rows.filter((t) => t.state === 'reconciled' && !t.transferAccountId && !t.splits.length && !t.isStartingBalance).length;
+  rows.filter((t) => t.state === 'reconciled' && takesBulkCategory(t)).length;
+
+/** The fields the bulk category rule reads, so the fixtures' stored rows can be judged by it too. */
+type BulkCategoryFacts = Pick<TransactionBase, 'transferAccountId' | 'isStartingBalance'> & { splits: readonly unknown[] };
+
+/**
+ * Why bulk setCategory leaves a row alone, whatever its state, or null for a row it reaches: a transfer, a starting balance,
+ * a split, in that order. The client's copy of the server's one rule (`TransactionRules.SkipForBulkCategory`), used by
+ * `reconciledReached`, the category question's note and the fixtures' bulk write and `reconciledCount`.
+ */
+export const bulkCategorySkip = (t: BulkCategoryFacts): 'transfer' | 'startingBalance' | 'split' | null =>
+  t.transferAccountId ? 'transfer' : t.isStartingBalance ? 'startingBalance' : t.splits.length ? 'split' : null;
+
+/** Whether bulk setCategory reaches the row (`bulkCategorySkip` is null). */
+export const takesBulkCategory = (t: BulkCategoryFacts): boolean => bulkCategorySkip(t) === null;
 
 export function matchesSearch(t: TransactionBase, query: string, accountName: (id: string) => string | undefined, groupOf?: GroupOf, nameOf?: CategoryNameOf): boolean {
   if (!query) return true;

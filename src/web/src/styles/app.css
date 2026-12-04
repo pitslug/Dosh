@@ -11,6 +11,8 @@
 
 /* The selection bar's category picker and confirm text sit on the dark bar. */
 /* A select inherits its text colour, and the bar's is white: without this the box and its list are white on white. */
+/* A selection bar kept out of sight while a question about its change of category is asked (React only). */
+.selbar[hidden] { display: none; }
 .selbar .catpick { border-color: #fff; color: var(--ink); }
 .selbar .catpick option { color: var(--ink); background: #fff; }
 .selbar [role="alert"] { color: #fff; }
