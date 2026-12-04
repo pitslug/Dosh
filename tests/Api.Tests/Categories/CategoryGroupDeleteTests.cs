@@ -2,6 +2,7 @@ using System.Net;
 using System.Text.Json;
 using Budgeting.Api.Categories;
 using Budgeting.Api.Tests.Budget;
+using Budgeting.Api.Tests.Budgets;
 using Microsoft.EntityFrameworkCore;
 
 namespace Budgeting.Api.Tests.Categories;
@@ -122,6 +123,102 @@ public class CategoryGroupDeleteTests
         Assert.Equal(JsonValueKind.Null, groups.Single(g => g.Id() == plain).GetProperty("systemKind").ValueKind);
         Assert.Equal("cardPayments", groups.Single(g => g.Id() != plain).Str("systemKind"));
     }
+
+    [Fact]
+    public async Task Deleting_a_group_and_moving_a_category_to_another_group_each_run_serialisable()
+    {
+        // The race between them is a Postgres test (below); on sqlite the isolation each asks for is what can be seen.
+        var levels = new Undo.TransactionLevels();
+        using var app = new FixedDateApp("2026-12-10", levels);
+        var from = await app.Api.CreateGroup("From");
+        var to = await app.Api.CreateGroup("To");
+        var seeds = await app.Api.CreateCategory(from, "Seeds");
+        var empty = await app.Api.CreateGroup("Empty");
+
+        levels.Clear();
+        await app.Api.Ok(app.Api.Patch($"/api/categories/{seeds}", new { groupId = to }));
+        Assert.Contains(System.Data.IsolationLevel.Serializable, levels.Seen);
+
+        levels.Clear();
+        Assert.Equal(HttpStatusCode.NoContent, (await app.Api.Delete($"/api/category-groups/{empty}")).StatusCode);
+        Assert.Contains(System.Data.IsolationLevel.Serializable, levels.Seen);
+    }
+
+    [PostgresFact]
+    public async Task A_group_deleted_while_a_category_is_moved_into_it_answers_409_not_500_and_leaves_the_category_somewhere()
+    {
+        TestApi? api = null;
+        Guid seeds = default, empty = default;
+        HttpResponseMessage? moved = null;
+        var hook = new Auth.SaveHook(db => db.ChangeTracker.Entries<CategoryGroup>().Any(e => e.State == EntityState.Deleted),
+            async () => moved = await api!.Patch($"/api/categories/{seeds}", new { groupId = empty }));
+        using var app = new FixedDateApp("2026-12-10", hook);
+        api = app.Api;
+        var from = await app.Api.CreateGroup("From");
+        seeds = await app.Api.CreateCategory(from, "Seeds");
+        empty = await app.Api.CreateGroup("Empty");
+
+        var deleted = await app.Api.Delete($"/api/category-groups/{empty}");
+
+        Assert.True(hook.Ran);
+        var statuses = new[] { deleted.StatusCode, must(moved).StatusCode };
+        Assert.Contains(HttpStatusCode.Conflict, statuses);
+        Assert.DoesNotContain(HttpStatusCode.InternalServerError, statuses);
+        await app.WithDbAsync(async db =>
+        {
+            var groupId = await db.Set<Category>().Where(c => c.Id == seeds).Select(c => c.GroupId).SingleAsync();
+            Assert.True(await db.Set<CategoryGroup>().AnyAsync(g => g.Id == groupId));
+        });
+    }
+
+    [PostgresFact]
+    public async Task A_group_deleted_while_a_category_is_created_in_it_answers_409_not_500()
+    {
+        TestApi? api = null;
+        Guid empty = default;
+        HttpResponseMessage? created = null;
+        var hook = new Auth.SaveHook(db => db.ChangeTracker.Entries<CategoryGroup>().Any(e => e.State == EntityState.Deleted),
+            async () => created = await api!.Post("/api/categories", new { groupId = empty, name = "Late arrival" }));
+        using var app = new FixedDateApp("2026-12-10", hook);
+        api = app.Api;
+        empty = await app.Api.CreateGroup("Empty");
+
+        var deleted = await app.Api.Delete($"/api/category-groups/{empty}");
+
+        Assert.True(hook.Ran);
+        var statuses = new[] { deleted.StatusCode, must(created).StatusCode };
+        Assert.Contains(HttpStatusCode.Conflict, statuses);
+        Assert.DoesNotContain(HttpStatusCode.InternalServerError, statuses);
+    }
+
+    [Fact]
+    public async Task Groups_and_categories_that_tie_on_order_and_name_are_listed_by_id_on_every_database()
+    {
+        using var app = new FixedDateApp("2026-12-10");
+        var high = Guid.Parse("ffffffff-0000-0000-0000-000000000001");
+        var low = Guid.Parse("00000000-0000-0000-0000-000000000002");
+        var group = await app.Api.CreateGroup("Holder");
+        // Twins stored directly (the one-name rule is a write rule; data from before it can hold them), the higher id first.
+        await app.WithDbAsync(async db =>
+        {
+            db.Add(new CategoryGroup { Id = high, Name = "Twin", SortOrder = 50 });
+            db.Add(new Category { Id = high, GroupId = group, Name = "Twin", SortOrder = 7 });
+            await db.SaveChangesAsync();
+            db.Add(new CategoryGroup { Id = low, Name = "Twin", SortOrder = 50 });
+            db.Add(new Category { Id = low, GroupId = group, Name = "Twin", SortOrder = 7 });
+            await db.SaveChangesAsync();
+        });
+
+        var tree = (await app.Api.Get("/api/categories")).EnumerateArray().ToList();
+
+        Assert.Equal([low, high], tree.Where(g => g.Str("name") == "Twin").Select(g => g.Id()));
+        Assert.Equal([low, high], tree.Single(g => g.Id() == group).GetProperty("categories").EnumerateArray().Select(c => c.Id()));
+        var month = (await app.Month("2026-12")).GetProperty("groups").EnumerateArray().ToList();
+        Assert.Equal([low, high], month.Where(g => g.Str("name") == "Twin").Select(g => g.Id()));
+        Assert.Equal([low, high], month.Single(g => g.Id() == group).GetProperty("categories").EnumerateArray().Select(c => c.Id()));
+    }
+
+    private static T must<T>(T? v) where T : class => v ?? throw new InvalidOperationException("missing");
 
     [Fact]
     public async Task A_group_with_no_categories_is_in_the_budget_read()

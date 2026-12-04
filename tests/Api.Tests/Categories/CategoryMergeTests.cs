@@ -303,6 +303,88 @@ public class CategoryMergeTests
     }
 
     [Fact]
+    public async Task A_line_item_of_a_hidden_category_is_refused_as_a_target()
+    {
+        var (app, _, group, takeaway, _) = await HouseholdAsync();
+        using var _ = app;
+        var drinks = await app.Api.CreateCategory(group, "Drinks");
+        var coffee = await app.Api.CreateCategory(group, "Coffee", parentId: drinks);
+        await app.Api.Ok(app.Api.Patch($"/api/categories/{drinks}", new { isHidden = true }));
+
+        Assert.Equal("Coffee is hidden. Show it before merging into it.", await TestApi.Problem(await Merge(app.Api, takeaway, new { intoId = coffee }), HttpStatusCode.Conflict));
+        Assert.True(await ExistsAsync(app, takeaway));
+    }
+
+    [Fact]
+    public async Task An_allocation_sum_beyond_the_largest_amount_is_refused_and_nothing_moves()
+    {
+        var (app, _, _, takeaway, dining) = await HouseholdAsync();
+        using var _ = app;
+        await app.Allocate("2026-12", takeaway, 600_000_000_000);
+        await app.Allocate("2026-12", dining, 600_000_000_000);
+
+        Assert.Equal("This would take an allocation beyond the largest amount the app can hold.",
+            await TestApi.Problem(await Merge(app.Api, takeaway, new { intoId = dining }), HttpStatusCode.BadRequest));
+        Assert.Equal("202612=600000000000", await AllocationsAsync(app, dining));
+        Assert.True(await ExistsAsync(app, takeaway));
+    }
+
+    [Fact]
+    public async Task The_target_is_written_with_the_items_version_it_was_read_with_so_a_line_item_gained_meanwhile_fails_the_save()
+    {
+        // The race itself runs only on Postgres (A_line_item_added_under_the_target_while_the_merge_runs...); here the hold is
+        // seen in the statement the save sends: the target's row is updated on the condition of the version it was read with.
+        var commands = new CommandLog();
+        var (app, _, _, takeaway, dining) = await HouseholdAsync(commands);
+        using var _ = app;
+        commands.Clear();
+
+        await app.Api.Ok(Merge(app.Api, takeaway, new { intoId = dining }));
+
+        Assert.Contains(commands.Seen, c => c.StartsWith("UPDATE \"Categories\" SET \"ItemsVersion\"", StringComparison.Ordinal)
+            && c.Contains("\"ItemsVersion\" = @", StringComparison.Ordinal) && c.Contains("WHERE", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task Merging_a_line_item_away_raises_its_categorys_items_version()
+    {
+        var (app, _, group, _, dining) = await HouseholdAsync();
+        using var _ = app;
+        var drinks = await app.Api.CreateCategory(group, "Drinks");
+        var coffee = await app.Api.CreateCategory(group, "Coffee", parentId: drinks);
+        int Version(Category c) => c.ItemsVersion;
+        var before = 0;
+        await app.WithDbAsync(async db => before = Version(await db.Set<Category>().AsNoTracking().SingleAsync(c => c.Id == drinks)));
+
+        await app.Api.Ok(Merge(app.Api, coffee, new { intoId = dining }));
+
+        var after = 0;
+        await app.WithDbAsync(async db => after = Version(await db.Set<Category>().AsNoTracking().SingleAsync(c => c.Id == drinks)));
+        Assert.Equal(before + 1, after);
+    }
+
+    [Fact]
+    public async Task The_targets_moves_list_shows_an_opening_line_in_a_month_with_no_rows_and_a_gap_in_a_month_with_some()
+    {
+        var (app, _, _, takeaway, dining) = await HouseholdAsync();
+        using var _ = app;
+        await app.Allocate("2027-01", takeaway, 700);
+        await app.Allocate("2027-02", takeaway, 300);
+        // Dining's own February allocation, set by hand, is a moves row there.
+        await app.Allocate("2027-02", dining, -300);
+
+        await app.Api.Ok(Merge(app.Api, takeaway, new { intoId = dining }));
+
+        var january = (await app.Api.Get($"/api/budget/2027-01/categories/{dining}/moves")).GetProperty("lines").EnumerateArray().ToList();
+        Assert.Equal(("opening", 0L, 700L), (Assert.Single(january).Str("line"), january[0].Cents("beforeCents"), january[0].Cents("afterCents")));
+        var february = (await app.Api.Get($"/api/budget/2027-02/categories/{dining}/moves")).GetProperty("lines").EnumerateArray().ToList();
+        // The allocation summed to zero (its row removed): the newest row's after figure (-300) is not the stored 0, so a gap.
+        Assert.Equal(("gap", -300L, 0L), (february[0].Str("line"), february[0].Cents("beforeCents"), february[0].Cents("afterCents")));
+        var march = (await app.Api.Get($"/api/budget/2027-03/categories/{dining}/moves")).GetProperty("lines").EnumerateArray().ToList();
+        Assert.Empty(march);
+    }
+
+    [Fact]
     public async Task The_monthly_buffer_may_be_merged_away_and_its_flag_goes_with_it()
     {
         var (app, _, _, takeaway, dining) = await HouseholdAsync();
@@ -406,6 +488,54 @@ public class CategoryMergeTests
             .Where(f => !f.Contains($"{Path.DirectorySeparatorChar}obj{Path.DirectorySeparatorChar}") && File.ReadAllText(f).Contains("new CategoryAlias", StringComparison.Ordinal))
             .Select(Path.GetFileName).ToList();
         Assert.Equal(["CategoryMerge.cs"], writers);
+    }
+
+    /// <summary>A line item added under the target between the merge's read and its save makes the merge answer 409, never 500.</summary>
+    [PostgresFact]
+    public async Task A_line_item_added_under_the_target_while_the_merge_runs_makes_it_answer_409_and_saves_nothing()
+    {
+        TestApi? api = null;
+        Guid group = default, dining = default;
+        HttpResponseMessage? raced = null;
+        var hook = new SaveHook(db => db.ChangeTracker.Entries<Category>().Any(e => e.State == EntityState.Deleted),
+            async () => raced = await api!.Post("/api/categories", new { groupId = group, parentId = dining, name = "Late suppers" }));
+        var (app, _, g, takeaway, d) = await HouseholdAsync(hook);
+        using var _ = app;
+        (api, group, dining) = (app.Api, g, d);
+
+        var response = await Merge(app.Api, takeaway, new { intoId = dining });
+
+        Assert.True(hook.Ran);
+        Assert.NotNull(raced);
+        Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
+        Assert.True(await ExistsAsync(app, takeaway));
+    }
+
+    /// <summary>Every command text the app sends.</summary>
+    private sealed class CommandLog : DbCommandInterceptor
+    {
+        private readonly System.Collections.Concurrent.ConcurrentQueue<string> _seen = new();
+
+        public IReadOnlyList<string> Seen => [.. _seen];
+
+        public void Clear() => _seen.Clear();
+
+        public override ValueTask<InterceptionResult<int>> NonQueryExecutingAsync(System.Data.Common.DbCommand command, CommandEventData eventData, InterceptionResult<int> result, CancellationToken cancellationToken = default)
+        {
+            Record(command);
+            return ValueTask.FromResult(result);
+        }
+
+        public override ValueTask<InterceptionResult<System.Data.Common.DbDataReader>> ReaderExecutingAsync(System.Data.Common.DbCommand command, CommandEventData eventData, InterceptionResult<System.Data.Common.DbDataReader> result, CancellationToken cancellationToken = default)
+        {
+            Record(command);
+            return ValueTask.FromResult(result);
+        }
+
+        private void Record(System.Data.Common.DbCommand command)
+        {
+            foreach (var statement in command.CommandText.Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)) _seen.Enqueue(statement);
+        }
     }
 
     private sealed class SaveCount : SaveChangesInterceptor

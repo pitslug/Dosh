@@ -294,7 +294,7 @@ public static class BudgetMonthShaper
 public static class BudgetOrder
 {
     public static IEnumerable<CategoryGroup> Groups(BudgetSnapshot s) =>
-        s.Groups.OrderBy(g => g.SortOrder).ThenBy(g => g.Name, StringComparer.OrdinalIgnoreCase);
+        s.Groups.OrderBy(g => g.SortOrder).ThenBy(g => g.Name, StringComparer.OrdinalIgnoreCase).ThenBy(g => g.Id);
 
     public static IEnumerable<Category> TopLevel(BudgetSnapshot s, Guid groupId) =>
         Ordered(s.Categories.Where(c => c.GroupId == groupId && c.ParentId is null));
@@ -312,5 +312,5 @@ public static class BudgetOrder
             : Items(s, top.Id).Select(i => (i, top.IsHidden || i.IsHidden)));
 
     private static IEnumerable<Category> Ordered(IEnumerable<Category> categories) =>
-        categories.OrderBy(c => c.SortOrder).ThenBy(c => c.Name, StringComparer.OrdinalIgnoreCase);
+        categories.OrderBy(c => c.SortOrder).ThenBy(c => c.Name, StringComparer.OrdinalIgnoreCase).ThenBy(c => c.Id);
 }

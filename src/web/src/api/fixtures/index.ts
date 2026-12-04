@@ -419,10 +419,30 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
       get: () => budgets.find((x) => x.id === budgetId)?.importSourceId ?? null,
       set: (planId) => { const b = budgets.find((x) => x.id === budgetId); if (b) b.importSourceId = planId; },
     });
+    // Stored sort orders, as the server keeps SortOrder (CategoryService): a number on every group, category and line item,
+    // set by a PATCH, last + 1 on a create or a move to a new place without one, and every list drawn sorted by (sortOrder,
+    // name with case ignored as the server's OrdinalIgnoreCase does, id).
+    const orders = new Map<string, number>();
+    groups.forEach((g, gi) => {
+      orders.set(g.id, gi);
+      g.categories.forEach((c, ci) => { orders.set(c.id, ci); (c.items ?? []).forEach((i, ii) => orders.set(i.id, ii)); });
+    });
+    const orderOf = (id: string) => orders.get(id) ?? Number.MAX_SAFE_INTEGER;
+    const ordinal = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
+    const byOrder = (a: { id: string; name: string }, b: { id: string; name: string }) =>
+      orderOf(a.id) - orderOf(b.id) || ordinal(a.name.toUpperCase(), b.name.toUpperCase()) || ordinal(a.id, b.id);
+    /** Sorts every list as the server orders it. Called after every write that can change a name, a number or a place. */
+    const resort = () => {
+      groups.sort(byOrder);
+      for (const g of groups) { g.categories.sort(byOrder); for (const c of g.categories) c.items?.sort(byOrder); }
+    };
+    /** One more than the highest number beside `self` in a list (CategoryService.LastOrderAsync), 0 in an empty one. */
+    const nextOrder = (list: readonly { id: string }[], self?: string) => Math.max(-1, ...list.filter((x) => x.id !== self).map((x) => orderOf(x.id))) + 1;
     const debtGroup = (): SeedGroup => {
       const found = groups.find((g) => g.id === seed.debtGroupId);
       if (found) return found;
       const g: SeedGroup = { id: newId('g'), name: 'Loans and cards', categories: [] };
+      orders.set(g.id, nextOrder(groups));
       groups.push(g);
       seed.debtGroupId = g.id;
       return g;
@@ -1385,17 +1405,16 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
       return { periods, rows, fundedUntil: toIso(addDays(parseIso(FIXTURE_TODAY), FIXTURE_FUNDED_WEEKS * 7)) };
     };
 
-    const item = (l: SeedLeaf, i: number): CategoryItem => ({ id: l.id, budgetId, name: l.name, kind: l.kind, sortOrder: i, isHidden: hidden.has(l.id), priority: priorityOf(l.id), need: needOf(l), isMonthlyBuffer: buffers.has(l.id) });
-    const categoriesView = (): CategoryGroup[] => groups.map((g, gi) => ({
-      id: g.id, name: g.name, sortOrder: gi, systemKind: g.systemKind ?? null,
-      categories: g.categories.map((c, ci) => c.leaf ? { ...item(c.leaf, ci), items: [] }
-        : { id: c.id, budgetId, name: c.name, kind: 'normal' as const, sortOrder: ci, isHidden: hidden.has(c.id), priority: priorityOf(c.id), need: null, isMonthlyBuffer: buffers.has(c.id), items: (c.items ?? []).map(item) }),
+    const item = (l: SeedLeaf): CategoryItem => ({ id: l.id, budgetId, name: l.name, kind: l.kind, sortOrder: orderOf(l.id), isHidden: hidden.has(l.id), priority: priorityOf(l.id), need: needOf(l), isMonthlyBuffer: buffers.has(l.id) });
+    const categoriesView = (): CategoryGroup[] => groups.map((g) => ({
+      id: g.id, name: g.name, sortOrder: orderOf(g.id), systemKind: g.systemKind ?? null,
+      categories: g.categories.map((c) => c.leaf ? { ...item(c.leaf), items: [] }
+        : { id: c.id, budgetId, name: c.name, kind: 'normal' as const, sortOrder: orderOf(c.id), isHidden: hidden.has(c.id), priority: priorityOf(c.id), need: null, isMonthlyBuffer: buffers.has(c.id), items: (c.items ?? []).map(item) }),
     }));
     const summary = (id: string): CategorySummary => {
       const f = findCat(id);
       if (!f) throw new ApiError(404, 'There is no such category.');
-      const list = f.parent ? f.parent.items ?? [] : f.g.categories;
-      const sortOrder = list.findIndex((x) => x.id === id);
+      const sortOrder = orderOf(id);
       const leaf = f.c.leaf;
       return {
         id, budgetId, groupId: f.g.id, parentId: f.parent?.id ?? null, name: f.c.name, kind: leaf?.kind ?? 'normal', sortOrder,
@@ -1455,6 +1474,9 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
       const leaf = p.c.leaf as SeedLeaf;
       const parent: SeedCategory = { id: newId('cat'), name: p.c.name, items: [leaf] };
       if (priorities.has(p.c.id)) priorities.set(parent.id, priorityOf(p.c.id));
+      // The new category takes the place and number; the category with the history is its first line item (0).
+      orders.set(parent.id, orderOf(p.c.id));
+      orders.set(leaf.id, 0);
       leaf.name = name;
       p.g.categories.splice(p.g.categories.indexOf(p.c), 1, parent);
       return parent;
@@ -1511,15 +1533,12 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
       }
       const g = groups.find((x) => x.id === groupId);
       if (!g) throw new ApiError(400, `There is no category group with id ${groupId}.`);
-      // As the server: a move that names the place it already has keeps its place (and its number); a move to a new place
-      // puts it last there unless the PATCH sends its own sortOrder, which places it at that position there instead.
+      // As the server: a move that names the place it already has keeps its place and its number (a sortOrder sent sets it);
+      // a move to a new place takes one more than the highest number there, unless the PATCH sends its own.
       const samePlace = !held && groupId === f.g.id && (parentId ?? null) === (f.parent?.id ?? null);
       return (sortOrder?: number) => {
         if (samePlace) {
-          if (sortOrder !== undefined) {
-            const list: { id: string }[] = f.parent?.items ?? f.g.categories;
-            move(list, list.findIndex((x) => x.id === id), sortOrder);
-          }
+          if (sortOrder !== undefined) orders.set(id, sortOrder);
           return;
         }
         if (held) target = holdExisting(held.p, held.name);
@@ -1533,13 +1552,9 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
         if (target && leaf) takeItem(target, leaf);
         else if (f.parent && leaf) g.categories.push({ id, name: f.c.name, leaf });
         else g.categories.push(f.c);
-        if (sortOrder !== undefined) {
-          const list: { id: string }[] = target?.items ?? g.categories;
-          move(list, list.findIndex((x) => x.id === id), sortOrder);
-        }
+        orders.set(id, sortOrder ?? nextOrder(target?.items ?? g.categories, id));
       };
     };
-    const move = <T>(list: T[], from: number, to: number) => { const [x] = list.splice(from, 1); if (x !== undefined) list.splice(Math.max(0, Math.min(list.length, to)), 0, x); };
     /**
      * As CategoryMerge.PlanAsync (SPEC 4.9, "Merging a category"): every rule in the server's order and words, what would move,
      * and the change to make. Simplified as the invented server's allocations are: December and the later months it keeps.
@@ -1906,6 +1921,7 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
     };
     const addPaymentCategory = (name: string, group: string): string => {
       const id = newId('cat');
+      orders.set(id, nextOrder(debtGroup().categories));
       debtGroup().categories.push({ id, name, leaf: {
         id, name, kind: group === 'credit' ? 'cardPayment' : 'loanPayment', need: null, monthNeed: 0, allocated: 0, spent: 0, available: 0, cover: 0,
       } });
@@ -2053,16 +2069,18 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
       createCategoryGroup: (body) => requireSignIn(() => {
         if (!body.name.trim()) throw new ApiError(400, 'A name is required.');
         const g: SeedGroup = { id: newId('g'), name: body.name.trim(), categories: [] };
+        orders.set(g.id, body.sortOrder ?? nextOrder(groups));
         groups.push(g);
-        return { id: g.id, name: g.name, sortOrder: groups.length - 1, systemKind: null };
+        resort();
+        return { id: g.id, name: g.name, sortOrder: orderOf(g.id), systemKind: null };
       }),
       updateCategoryGroup: (id, body) => requireSignIn(() => {
-        const at = groups.findIndex((x) => x.id === id);
-        const g = groups[at];
+        const g = groups.find((x) => x.id === id);
         if (!g) throw new ApiError(404, 'There is no such group.');
         if (body.name !== undefined) g.name = body.name;
-        if (body.sortOrder !== undefined) move(groups, at, body.sortOrder);
-        return { id: g.id, name: g.name, sortOrder: groups.indexOf(g), systemKind: g.systemKind ?? null };
+        if (body.sortOrder !== undefined) orders.set(id, body.sortOrder);
+        resort();
+        return { id: g.id, name: g.name, sortOrder: orderOf(g.id), systemKind: g.systemKind ?? null };
       }),
       // As CategoryService.DeleteGroupAsync (SPEC 4.9, "Deleting a group"): the same checks, order and words.
       deleteCategoryGroup: (id) => requireSignIn(() => {
@@ -2098,8 +2116,14 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
           refuseItemsUnderBuffer(found.c);
           requireCanHoldItems(found, hold != null);
           if (found.g !== g) throw new ApiError(400, 'A line item must be in the same group as the category that holds it.');
-          takeItem(hold != null ? holdExisting(found, refuseHoldName(hold, body.name)) : found.c, leaf);
-        } else g.categories.push({ id: leaf.id, name: leaf.name, leaf });
+          const parent = hold != null ? holdExisting(found, refuseHoldName(hold, body.name)) : found.c;
+          orders.set(leaf.id, body.sortOrder ?? nextOrder(parent.items ?? []));
+          takeItem(parent, leaf);
+        } else {
+          orders.set(leaf.id, body.sortOrder ?? nextOrder(g.categories));
+          g.categories.push({ id: leaf.id, name: leaf.name, leaf });
+        }
+        resort();
         return summary(leaf.id);
       }),
       updateCategory: (id, body) => requireSignIn(() => {
@@ -2127,12 +2151,10 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
           if (body.isHidden && !hidden.has(id) && f.c.leaf && f.c.leaf.kind !== 'normal') refusePaymentHide(f.c.name, f.c.leaf);
           if (body.isHidden) hidden.add(id); else hidden.delete(id);
         }
-        // A sortOrder sent with a move is the position in the place it moves to (CategoryService.MoveAsync).
-        if (body.sortOrder !== undefined && !moving) {
-          if (f.parent?.items) move(f.parent.items, f.parent.items.findIndex((x) => x.id === id), body.sortOrder);
-          else move(f.g.categories, f.g.categories.findIndex((x) => x.id === id), body.sortOrder);
-        }
+        // A sortOrder is stored as sent; with a move it is the number in the new place (CategoryService.MoveAsync).
+        if (body.sortOrder !== undefined && !moving) orders.set(id, body.sortOrder);
         if (moving) moving(body.sortOrder);
+        resort();
         // Nominating one clears every other; nothing about it is an undo step.
         if (body.isMonthlyBuffer === true) { buffers.clear(); buffers.add(id); } else if (body.isMonthlyBuffer === false) buffers.delete(id);
         return summary(id);

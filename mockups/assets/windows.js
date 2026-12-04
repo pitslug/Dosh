@@ -145,7 +145,8 @@
   function mergeWords(it, into, p) {
     const moves = [p.transactions && plural(p.transactions, 'transaction', 'transactions'), p.months && `the allocations of ${plural(p.months, 'month', 'months')}`].filter(Boolean);
     const joined = moves.join(' and ');
-    const what = moves.length ? `${joined.charAt(0).toUpperCase()}${joined.slice(1)} move to ${esc(into.name)}.` : `${esc(it.name)} holds no transactions or allocations.`;
+    const verb = moves.length === 1 && p.transactions === 1 ? 'moves' : 'move';
+    const what = moves.length ? `${joined.charAt(0).toUpperCase()}${joined.slice(1)} ${verb} to ${esc(into.name)}.` : `${esc(it.name)} holds no transactions or allocations.`;
     const rec = p.reconciled ? ` ${p.reconciled === 1 ? '1 of the transactions is reconciled and stays' : `${p.reconciled} of the transactions are reconciled and stay`} reconciled.` : '';
     const need = p.need === 'moves' ? ` Its need moves to ${esc(into.name)}.` : p.need === 'targetKeepsOwn' ? ` Its need is removed: ${esc(into.name)} keeps its own.` : p.need === 'targetTakesNone' ? ` Its need is removed: ${esc(into.name)} takes no need.` : '';
     return `Merge ${esc(it.name)} into ${esc(into.name)}? ${what}${rec}${need} ${esc(it.name)} is then deleted. This cannot be undone.`;

@@ -24,6 +24,7 @@ function open(layout: 'list' | 'runway' = 'list') {
   localStorage.setItem(budgetViewKey(FIXTURE_BUDGET_ID), JSON.stringify({ scale: 'month', mode: 'now', layout }));
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(<QueryClientProvider client={qc}><MemoryRouter initialEntries={[`/b/${FIXTURE_BUDGET_ID}/budget?month=${FIXTURE_MONTH}`]}><App /></MemoryRouter></QueryClientProvider>);
+  return qc;
 }
 const home = () => server.api.forBudget(FIXTURE_BUDGET_ID);
 const region = () => screen.findByRole('region', { name: /^(Categories|Runway)$/ });
@@ -111,6 +112,18 @@ describe('the group panel', () => {
     const list = await screen.findByRole('dialog', { name: 'Hidden' });
     expect(within(list).getByText('Hobbies')).toBeTruthy();
     expect(within(list).getByRole('button', { name: /^Show Paint/ })).toBeTruthy();
+  });
+
+  it('puts the focus on the Hidden control when its group leaves the page with the panel open', async () => {
+    const { paint, clay } = await hobbies();
+    const qc = open();
+    fireEvent.click(await groupButton('Hobbies'));
+    await waitFor(() => expect(document.activeElement).toBe(within(panel('Hobbies')).getByLabelText('Group name')));
+    await home().updateCategory(paint.id, { isHidden: true });
+    await home().updateCategory(clay.id, { isHidden: true });
+    await qc.invalidateQueries();
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Group Hobbies' })).toBeNull());
+    await waitFor(() => expect(document.activeElement?.textContent).toMatch(/^Hidden \(\d+\)$/));
   });
 
   it('is on the Runway too', async () => {

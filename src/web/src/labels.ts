@@ -325,7 +325,9 @@ export const MERGE_TEXT = {
   moves: (name: string, into: string, transactions: number, months: number) => {
     const parts = [transactions && `${transactions} ${transactions === 1 ? 'transaction' : 'transactions'}`, months && `the allocations of ${months} ${months === 1 ? 'month' : 'months'}`].filter(Boolean);
     const words = parts.join(' and ');
-    return parts.length ? `${words.charAt(0).toUpperCase()}${words.slice(1)} move to ${into}.` : `${name} holds no transactions or allocations.`;
+    // One transaction alone is one thing that moves; anything else is several.
+    const verb = parts.length === 1 && transactions === 1 ? 'moves' : 'move';
+    return parts.length ? `${words.charAt(0).toUpperCase()}${words.slice(1)} ${verb} to ${into}.` : `${name} holds no transactions or allocations.`;
   },
   done: (name: string, into: string) => `${name} merged into ${into}`,
 } as const;

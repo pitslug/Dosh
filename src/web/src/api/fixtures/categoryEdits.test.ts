@@ -125,11 +125,32 @@ describe('moving a category in the fixtures, as the server does', () => {
     expect(must((await tree(h)).find((g) => g.id === 'living')).ids).toEqual(before);
   });
 
-  it('puts a moved category last in its new place, or where sortOrder sent with the move says', async () => {
+  it('stores sortOrder as a number: a move without one goes last, one sent with a move is that number there, a tie broken by name', async () => {
     const h = home();
     await h.updateCategory('fuel', { groupId: 'later' });
-    expect(must((await tree(h)).find((g) => g.id === 'later')).ids.at(-1)).toBe('fuel');
-    await h.updateCategory('household', { groupId: 'later', sortOrder: 0 });
-    expect(must((await tree(h)).find((g) => g.id === 'later')).ids[0]).toBe('household');
+    const later = must((await h.listCategories()).find((g) => g.id === 'later')).categories;
+    expect(later.at(-1)?.id).toBe('fuel');
+    expect(later.at(-1)?.sortOrder).toBe(Math.max(...later.slice(0, -1).map((c) => c.sortOrder)) + 1);
+    // Zebra arrives with 0, the number Holiday already has: the two are ordered by name (Holiday first), not by id.
+    const zebra = await h.createCategory({ groupId: 'living', name: 'Zebra' });
+    expect(zebra.id < 'holiday').toBe(true);
+    await h.updateCategory(zebra.id, { groupId: 'later', sortOrder: 0 });
+    const after = must((await h.listCategories()).find((g) => g.id === 'later')).categories;
+    expect(after.slice(0, 2).map((c) => [c.name, c.sortOrder])).toEqual([['Holiday', 0], ['Zebra', 0]]);
+  });
+
+  it('orders by sortOrder, then name with case ignored, then id, and a PATCH of sortOrder sets the number without moving anything else', async () => {
+    const h = home();
+    const a = await h.createCategoryGroup({ name: 'twin' });
+    const b = await h.createCategoryGroup({ name: 'Twin' });
+    await h.updateCategoryGroup(a.id, { sortOrder: 90 });
+    await h.updateCategoryGroup(b.id, { sortOrder: 90 });
+    const twins = (await h.listCategories()).filter((g) => g.sortOrder === 90).map((g) => g.id);
+    expect(twins).toEqual([a.id, b.id].sort());
+    const living = must((await h.listCategories()).find((g) => g.id === 'living')).categories;
+    await h.updateCategory(living[0]?.id ?? '', { sortOrder: 99 });
+    const moved = must((await h.listCategories()).find((g) => g.id === 'living')).categories;
+    expect(moved.at(-1)?.id).toBe(living[0]?.id);
+    expect(moved.slice(0, -1).map((c) => c.sortOrder)).toEqual(living.slice(1).map((c) => c.sortOrder));
   });
 });

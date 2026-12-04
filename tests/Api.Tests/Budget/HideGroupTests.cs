@@ -3,6 +3,7 @@ using System.Text.Json;
 using Budgeting.Api.Categories;
 using Budgeting.Api.Tests.Undo;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace Budgeting.Api.Tests.Budget;
 
@@ -244,6 +245,54 @@ public class HideGroupTests
         var hidden = new List<bool>();
         await app.WithDbAsync(async db => hidden = await db.Set<Category>().Where(c => c.Id == food || c.Id == drinks).Select(c => c.IsHidden).ToListAsync());
         Assert.All(hidden, h => Assert.True(h));
+    }
+
+    [Fact]
+    public async Task A_group_holding_a_closed_cards_payment_category_beside_a_category_with_money_is_hidden_in_one_undo_step()
+    {
+        using var app = new UndoApp();
+        var (cash, _) = await app.HouseholdAsync();
+        var card = await app.Api.CreateAccount("Kite Card", group: "credit");
+        var payment = (await app.Api.Account(card)).GetProperty("paymentCategoryId").GetGuid();
+        await app.Api.Ok(app.Api.Post($"/api/accounts/{card}/close", null));
+        await app.Api.Ok(app.Api.Patch($"/api/categories/{payment}", new { isHidden = false }));
+        Guid payments = default;
+        await app.WithDbAsync(async db => payments = await db.Set<Category>().Where(c => c.Id == payment).Select(c => c.GroupId).SingleAsync());
+        var spare = await app.Api.CreateCategory(payments, $"Spare {Guid.NewGuid():N}"[..14]);
+        await app.Api.Ok(app.Api.Put($"/api/budget/2026-11/categories/{spare}", new { allocatedCents = 2_500 }));
+        _ = cash;
+
+        var answer = await app.Api.Ok(HideGroup(app.Api, "2026-11", payments));
+
+        Assert.Equal((2_500L, 2), (answer.Cents("returnedCents"), answer.GetProperty("hiddenCount").GetInt32()));
+        await app.Undo(UndoApp.StepOf(answer));
+        long restored = 0;
+        var hidden = new List<bool>();
+        await app.WithDbAsync(async db =>
+        {
+            restored = await db.Set<Allocation>().Where(a => a.CategoryId == spare).SumAsync(a => a.AmountCents);
+            hidden = await db.Set<Category>().Where(c => c.Id == spare || c.Id == payment).Select(c => c.IsHidden).ToListAsync();
+        });
+        Assert.Equal(2_500, restored);
+        Assert.All(hidden, h => Assert.True(h));
+    }
+
+    [Fact]
+    public async Task An_allocation_step_accepts_an_account_held_at_its_closed_state_and_refuses_one_whose_closed_state_changes()
+    {
+        using var app = new FixedDateApp(Today);
+        var card = await app.Api.CreateAccount("Kite Card", group: "credit");
+        await using var scope = app.Services.CreateAsyncScope();
+        scope.ServiceProvider.GetRequiredService<Budgeting.Api.Data.CurrentBudget>().Set(TestHost.DefaultBudgetId);
+        var db = scope.ServiceProvider.GetRequiredService<Budgeting.Api.Data.AppDbContext>();
+        var journal = scope.ServiceProvider.GetRequiredService<Budgeting.Api.Undo.UndoJournal>();
+        var account = await db.Set<Budgeting.Api.Accounts.Account>().SingleAsync(a => a.Id == card);
+
+        db.Entry(account).Property(a => a.IsClosed).IsModified = true;
+        await journal.RecordAsync(Budgeting.Api.Undo.UndoKind.Allocation);
+
+        account.IsClosed = !account.IsClosed;
+        await Assert.ThrowsAsync<InvalidOperationException>(() => journal.RecordAsync(Budgeting.Api.Undo.UndoKind.Allocation));
     }
 
     [Fact]

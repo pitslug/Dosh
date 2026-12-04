@@ -94,6 +94,18 @@ describe('Merge into… in the Categories window', () => {
     expect(screen.getByRole('dialog', { name: 'Categories' })).toBeTruthy();
   });
 
+  it('says "1 transaction moves" when one transaction is all that moves', async () => {
+    const { paint } = await hobbies();
+    await home().setAllocation(FIXTURE_MONTH, paint.id, 0);
+    const cash = must((await home().listAccounts()).find((a) => a.group === 'cash'));
+    await home().createTransaction({ accountId: cash.id, date: '2026-12-02', amountCents: -800, categoryId: paint.id });
+    await categories();
+    fireEvent.click(row('Paint').getByRole('button', { name: 'Merge Paint into another category' }));
+    choose('Hobbies: Clay');
+    const question = await row('Paint').findByText(/^Merge Paint into/);
+    expect(question.textContent).toBe('Merge Paint into Hobbies: Clay? 1 transaction moves to Hobbies: Clay. Paint is then deleted. This cannot be undone.');
+  });
+
   it('shows the server\'s refusal under the row when the preview refuses, and offers no Merge into… on a payment category', async () => {
     await hobbies();
     await home().updateCategory(must((await home().listCategories()).flatMap((g) => g.categories).find((c) => c.name === 'Clay')).id, { isHidden: true });

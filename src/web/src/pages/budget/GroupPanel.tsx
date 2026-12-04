@@ -40,9 +40,15 @@ export function useGroupPanel({ data, target }: { data: BudgetMonth | undefined;
   const groupOf = (id: string) => dataRef.current?.groups.find((g) => g.id === id);
   const group = state ? groupOf(state.id) : undefined;
   const row = state ? groupRowOf(state.id) : null;
-  // A panel whose group left the page (deleted, all hidden, another budget) is gone.
-  const gone = state !== null && (!group || !row);
-  useEffect(() => { if (gone) setState(null); }, [gone]);
+  // A panel whose group left the page (deleted, every category hidden, another budget) is gone, judged from the data, as
+  // `visibleGroups` draws it; the focus, which was in the panel, goes on to the group's button or the Hidden control.
+  const gone = state !== null && (!group || (group.categories.length > 0 && group.categories.every((c) => c.isHidden)));
+  const goneId = gone ? state.id : null;
+  useEffect(() => {
+    if (!goneId) return;
+    setState(null);
+    setRefocus({ id: goneId });
+  }, [goneId]);
   // Where the focus goes once the panel has gone: the group's button, or the table when the group left the page.
   const [refocus, setRefocus] = useState<{ id: string } | null>(null);
   useEffect(() => {

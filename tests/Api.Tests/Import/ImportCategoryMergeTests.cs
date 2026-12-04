@@ -147,6 +147,23 @@ public class ImportCategoryMergeTests
     }
 
     [Fact]
+    public async Task A_row_edited_here_before_the_merge_stays_edited_so_a_rerun_leaves_it_alone()
+    {
+        using var app = await ImportedAsync();
+        var fun = await CategoryAsync(app, "cat-fun");
+        var groceries = await CategoryAsync(app, "cat-groceries");
+        var cinema = await RowAsync(app, "tx-cinema");
+        await app.Api.Ok(app.Api.Patch($"/api/transactions/{cinema.Id}", new { memo = "edited here" }));
+
+        await MergeAsync(app, fun, groceries);
+        var report = await app.ImportOk();
+
+        Assert.Equal((0, 1), (report.Count("transactions", "updated"), report.Count("transactions", "leftAlone")));
+        var after = await RowAsync(app, "tx-cinema");
+        Assert.Equal(("edited here", (Guid?)groceries), (after.Memo, after.CategoryId));
+    }
+
+    [Fact]
     public async Task Merging_the_target_on_again_carries_every_import_id_it_answers_to()
     {
         using var app = await ImportedAsync();

@@ -61,7 +61,7 @@ public sealed class CategoryService(AppDbContext db, BudgetSnapshotLoader budget
             withItems ? Ordered(itemsByParent[c.Id]).Select(i => Node(i, false)).ToList() : [], c.IsMonthlyBuffer);
 
         return groups
-            .OrderBy(g => g.SortOrder).ThenBy(g => g.Name, StringComparer.OrdinalIgnoreCase)
+            .OrderBy(g => g.SortOrder).ThenBy(g => g.Name, StringComparer.OrdinalIgnoreCase).ThenBy(g => g.Id)
             .Select(g => new CategoryGroupTree(g.Id, g.Name, g.SortOrder,
                 Ordered(categories.Where(c => c.GroupId == g.Id && c.ParentId is null)).Select(c => Node(c, true)).ToList(), g.SystemKind))
             .ToList();
@@ -136,14 +136,15 @@ public sealed class CategoryService(AppDbContext db, BudgetSnapshotLoader budget
     }
 
     /// <summary>
-    /// A patch that renames, nominates the monthly buffer, moves under a parent (or to the top level) or hides a payment
-    /// category runs in one serialisable transaction, from the check to the save: two names or two buffers cannot both pass, a
-    /// category gaining a line item cannot race a row or an import landing on it, and a payment category cannot be hidden
+    /// A patch that renames, nominates the monthly buffer, moves under a parent (or to the top level), moves to another group
+    /// or hides a payment category runs in one serialisable transaction, from the check to the save: two names or two buffers
+    /// cannot both pass, a category gaining a line item cannot race a row or an import landing on it, a category moved into a
+    /// group cannot race that group's delete into a refused save, and a payment category cannot be hidden
     /// while a write puts money into it or its account reopens. Any other patch runs as before.
     /// </summary>
     public async Task<CategoryView> UpdateAsync(Guid id, PatchBody<PatchCategoryInput> patch)
     {
-        var serialisable = patch.Has("name") || patch.Has("isMonthlyBuffer") || patch.Has("parentId") || patch.Value.HoldExistingAs is not null
+        var serialisable = patch.Has("name") || patch.Has("isMonthlyBuffer") || patch.Has("parentId") || patch.Has("groupId") || patch.Value.HoldExistingAs is not null
             || (patch.Has("isHidden") && patch.Value.IsHidden == true
                 && await db.Set<Category>().AnyAsync(c => c.Id == id && c.Kind != CategoryKind.Normal));
         return serialisable ? await SerialisableAsync(() => UpdateInTransactionAsync(id, patch)) : await UpdateInTransactionAsync(id, patch);
@@ -406,7 +407,7 @@ public sealed class CategoryService(AppDbContext db, BudgetSnapshotLoader budget
     }
 
     private static IEnumerable<Category> Ordered(IEnumerable<Category> categories) =>
-        categories.OrderBy(c => c.SortOrder).ThenBy(c => c.Name, StringComparer.OrdinalIgnoreCase);
+        categories.OrderBy(c => c.SortOrder).ThenBy(c => c.Name, StringComparer.OrdinalIgnoreCase).ThenBy(c => c.Id);
 
     private static string RequireName(string? name) =>
         string.IsNullOrWhiteSpace(name) ? throw ApiProblem.BadInput("A name is required.") : FieldLimits.Check(name.Trim(), FieldLimits.Name, "name")!;
