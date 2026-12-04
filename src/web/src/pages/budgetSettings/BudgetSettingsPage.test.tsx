@@ -75,6 +75,36 @@ describe('Budget settings', () => {
     expect((await server.api.listBudgets()).find((b) => b.id === FIXTURE_BUDGET_ID)?.weekCountWeekday).toBe('friday');
   });
 
+  it('never lands a read of the month begun before a weekday change as current', async () => {
+    const { today } = await import('../../clock');
+    const { toIsoMonth } = await import('../../dates');
+    const month = toIsoMonth(today());
+    const trial = server.api.forBudget(FIXTURE_SECOND_BUDGET_ID);
+    const real = trial.getBudget.bind(trial);
+    // The first read of the month takes the server's answer (weeks counted by Thursday), then is held.
+    let reads = 0;
+    let release: (() => void) | null = null;
+    vi.spyOn(trial, 'getBudget').mockImplementation(async (...args: Parameters<typeof real>) => {
+      const answer = await real(...args);
+      if (args[0] === month && ++reads === 1) await new Promise<void>((resolve) => { release = resolve; });
+      return answer;
+    });
+    const qc = open(`/b/${FIXTURE_SECOND_BUDGET_ID}/settings`);
+    await page();
+    await waitFor(() => expect(reads).toBe(1));
+    const key = keys.budget(FIXTURE_SECOND_BUDGET_ID, month, 'month', 'now');
+    try {
+      fireEvent.change(weekday(), { target: { value: 'monday' } });
+      // Released only once the refresh has reached the held read.
+      await waitFor(() => expect(reads > 1 || qc.getQueryState(key)?.isInvalidated).toBe(true));
+    } finally {
+      (release as (() => void) | null)?.();
+    }
+    await waitFor(() => expect(qc.getQueryState(key)?.fetchStatus).toBe('idle'));
+    expect(qc.getQueryData<{ weekCountWeekday: string }>(key)?.weekCountWeekday).toBe('monday');
+    expect(await screen.findByText(/has \d of them\./)).toBeTruthy();
+  });
+
   it('lets an administrator rename the budget, and the budget menu shows the new name', async () => {
     const rename = vi.spyOn(server.api, 'renameBudget');
     open(`/b/${FIXTURE_BUDGET_ID}/settings`);

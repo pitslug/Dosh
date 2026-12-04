@@ -6,7 +6,7 @@ import { useBudgetId } from '../../budgets/scope';
 import { today } from '../../clock';
 import { monthTitle, toIsoMonth, WEEKDAY_NAME, WEEKDAYS } from '../../dates';
 import { L } from '../../labels';
-import { keys, useBudget, useBudgets, useMe } from '../../queries';
+import { keys, refreshAfterWrite, useBudget, useBudgets, useMe } from '../../queries';
 import { reportBudgetGone } from '../../api/budgetGone';
 import { useToast } from '../../ui/Toast';
 import { BufferSetting } from './BufferSetting';
@@ -115,9 +115,8 @@ function WeekdaySetting({ budget: b }: { budget: Budget }) {
     try {
       // The budget comes from the list on screen, not the address.
       await api.forBudget(b.id).updateSettings({ weekCountWeekday: w });
-      await Promise.all([
-        qc.invalidateQueries({ queryKey: keys.budgets }), qc.invalidateQueries({ queryKey: keys.settings(b.id) }), qc.invalidateQueries({ queryKey: keys.budgetAll(b.id) }),
-      ]);
+      // Every budget figure may move: refreshed so no read begun before the change lands as current.
+      await Promise.all([qc.invalidateQueries({ queryKey: keys.budgets }), refreshAfterWrite(qc, b.id, [keys.settings(b.id), keys.budgetAll(b.id)])]);
       toast(`${b.name}: weeks are now counted by ${WEEKDAY_NAME[w]}s`);
     } catch (e) {
       setProblem(errorText(e));

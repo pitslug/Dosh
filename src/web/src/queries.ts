@@ -2,7 +2,7 @@ import { useEffect } from 'react';
 import { useQuery, useQueryClient, type Query, type QueryClient, type QueryKey } from '@tanstack/react-query';
 import { api } from './api';
 import { useUndoHistory } from './shell/UndoProvider';
-import type { AllAccountsQuery, IsoMonth, Mode, RegisterQuery, Scale } from './api/types';
+import type { AllAccountsQuery, BudgetMonth, IsoMonth, Mode, RegisterQuery, Scale } from './api/types';
 
 /**
  * Query keys. Instance data has short keys; every key of one budget's data starts `['b', budgetId, ...]` (SPEC 4.10),
@@ -90,24 +90,26 @@ export const useValuations = (b: string, accountId: string) =>
 const refreshes = new WeakMap<QueryClient, Map<string, { generation: number; done: Promise<unknown> }>>();
 
 /**
- * The one way register data is refreshed after a write (owner, 3 December 2026). First every register read still running
- * for the budget is cancelled (both registers' lists), and every moves list read (the budget page's allocation writes and
- * undo come through here too), so a read begun before the write can neither be joined by the refresh nor land afterwards
- * as if current: a cancelled read goes back to its state before it began (`revert`: its data,
- * or none, never an error), and the invalidation that follows reads an active list again from the start. Then `stale`
- * is invalidated and its active reads awaited.
+ * The one way data is refreshed after a write (owner, 3 December 2026), for the registers, the moves list and the budget
+ * page alike. First every read still running under a key in `stale` is cancelled, so a read begun before the write can
+ * neither be joined by the refresh nor land afterwards as if current: a cancelled read goes back to its state before it
+ * began (`revert`: its data, or none, never an error), and the invalidation that follows reads an active key again from
+ * the start. (TanStack joins, never restarts, a read in flight that has no data yet, such as a month never shown before.)
+ * Then `answer` runs, if given: a write that answers with what now stands (the budget page's month, `useAllocate`,
+ * `useMove`, `useFundPeriod`) puts it into the cache there, after the cancel, so no revert can put back figures from
+ * before the write. Then `stale` is invalidated and its active reads awaited; the answer stays on screen meanwhile.
  *
  * The wait ends only when the LATEST refresh for the budget has landed: a later write's refresh cancels this one's reads
  * part way, so this one then waits for that one (a per-budget refresh generation), and a row never opens on rows from
- * before a write. Only register and moves list reads are cancelled: the budget page writes its month into the cache before it
- * refreshes (`useAllocate`, `useMove`), and a cancel's revert there would put back figures from before that write.
+ * before a write.
  */
-export async function refreshAfterWrite(qc: QueryClient, budgetId: string, stale: readonly QueryKey[]): Promise<void> {
+export async function refreshAfterWrite(qc: QueryClient, budgetId: string, stale: readonly QueryKey[], answer?: () => void): Promise<void> {
   const byBudget = refreshes.get(qc) ?? new Map<string, { generation: number; done: Promise<unknown> }>();
   refreshes.set(qc, byBudget);
   const generation = (byBudget.get(budgetId)?.generation ?? 0) + 1;
   const done = (async () => {
-    await Promise.all([qc.cancelQueries({ queryKey: keys.registerAll(budgetId) }), qc.cancelQueries({ queryKey: keys.movesAll(budgetId) })]);
+    await Promise.all(stale.map((queryKey) => qc.cancelQueries({ queryKey })));
+    answer?.();
     await Promise.all(stale.map((queryKey) => qc.invalidateQueries({ queryKey })));
   })();
   byBudget.set(budgetId, { generation, done });
@@ -120,14 +122,19 @@ export async function refreshAfterWrite(qc: QueryClient, budgetId: string, stale
   }
 }
 
-/** After a change to money in a budget: balances, the register, the budget and category spending may all move. */
+/**
+ * After a change to money in a budget: balances, the register, the budget and category spending may all move. A write
+ * that answers with the month as it now stands passes `month`: it goes into the cache after the cancel and before the
+ * refresh (`refreshAfterWrite`), with its undo step id kept out, as a GET's would be (undo history lives only in
+ * UndoProvider).
+ */
 export function useInvalidateMoney() {
   const qc = useQueryClient();
-  return (budgetId: string) => refreshAfterWrite(qc, budgetId, [
+  return (budgetId: string, month?: BudgetMonth) => refreshAfterWrite(qc, budgetId, [
     keys.accounts(budgetId), keys.registerAll(budgetId), keys.budgetAll(budgetId), keys.categoryTransactionsAll(budgetId),
     // A transaction may have used, made or stopped using a payee: its count and suggestion change.
     keys.payeeList(budgetId), keys.payeesAll(budgetId),
-  ]);
+  ], month && (() => qc.setQueryData(keys.budget(month.budgetId, month.month, month.scale, month.mode), { ...month, undoStepId: null })));
 }
 
 /** After a change to categories, needs, bills or pay in a budget: the tree, the items and every budget figure. */

@@ -1,5 +1,4 @@
 import { useState } from 'react';
-import { useQueryClient } from '@tanstack/react-query';
 import { api, errorText } from '../../api';
 import type { BudgetCategory } from '../../api/types';
 import { canAllocate } from '../../budget/logic';
@@ -7,7 +6,7 @@ import type { WriteTarget } from '../../budget/target';
 import { monthName } from '../../dates';
 import { UNDO_TEXT } from '../../labels';
 import { formatMoney, parseAmountEntry } from '../../money';
-import { keys, useInvalidateMoney } from '../../queries';
+import { useInvalidateMoney } from '../../queries';
 import { budgetUndoPage } from '../../register/undo';
 import { useUndoHistory } from '../../shell/UndoProvider';
 import { useToast } from '../../ui/Toast';
@@ -29,7 +28,6 @@ export interface Allocate {
 export function useAllocate(target: WriteTarget | null, mayAllocate: (category: BudgetCategory) => boolean = canAllocate): Allocate {
   const [editing, setEditing] = useState<string | null>(null);
   const toast = useToast();
-  const qc = useQueryClient();
   const invalidate = useInvalidateMoney();
   const history = useUndoHistory();
 
@@ -53,11 +51,10 @@ export function useAllocate(target: WriteTarget | null, mayAllocate: (category: 
     history.track(budgetUndoPage(budgetId), () => api.forBudget(budgetId).setAllocation(month, c.id, next, scale, mode),
       (updated) => ({ id: updated.undoStepId, label: UNDO_TEXT.setTo(c.name, formatMoney(next), monthName(month)) }))
       .then((updated) => {
-        // The answer is the month as it now stands: show it at once, so a second quick edit starts from the new figure.
-        // Its step id stays out of the cache, as a GET's would (undo history lives only in UndoProvider).
-        qc.setQueryData(keys.budget(updated.budgetId, updated.month, updated.scale, updated.mode), { ...updated, undoStepId: null });
         toast(`${c.name}: ${delta > 0 ? 'added ' + formatMoney(delta) : 'took back ' + formatMoney(-delta)}, now ${formatMoney(next)}`);
-        return invalidate(updated.budgetId);
+        // The answer is the month as it now stands: the refresh shows it at once, once reads begun before the write are
+        // cancelled, so a second quick edit starts from the new figure.
+        return invalidate(updated.budgetId, updated);
       })
       .catch((e: unknown) => toast(errorText(e)));
   }
