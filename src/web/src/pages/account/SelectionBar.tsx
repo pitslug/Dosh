@@ -1,12 +1,12 @@
 import { forwardRef, useEffect, useState, type ForwardedRef, type MouseEvent, type ReactElement, type Ref } from 'react';
 import type { CategoryGroup, TransactionBase } from '../../api/types';
 import { formatMoney } from '../../money';
-import { findOption, lineOptions, type EntryOption } from '../../register/entry';
+import { findOption, type EntryOption } from '../../register/entry';
 import { categorySections } from '../../register/lists';
 import { CloseIcon, PadlockIcon } from '../../ui/icons';
 import type { CategoryOption } from './categoryOptions';
 import { EntryCombo } from './EntryCombo';
-import type { useRegisterActions } from './useRegisterActions';
+import { UNALLOCATED_OPTION, type useRegisterActions } from './useRegisterActions';
 import { KEPT } from './useRegisterList';
 
 type Mode = 'idle' | 'category';
@@ -53,7 +53,7 @@ export function SelectionBar<T extends TransactionBase>({ picked, onClear, onDel
           <select className="catpick" aria-label="New category for the selected transactions" value={categoryId} autoFocus
             onChange={(e) => setCategoryId(e.target.value)}>
             <option value="">Choose a category</option>
-            {categories.filter((c) => !c.unallocated).map((c) => <option key={c.value} value={c.value}>{c.label}</option>)}
+            {categories.map((c) => <option key={c.value} value={c.value}>{c.label}</option>)}
           </select>
           <button type="button" className="btn" disabled={!categoryId}
             aria-disabled={inert || undefined} onClick={() => {
@@ -73,7 +73,8 @@ export function SelectionBar<T extends TransactionBase>({ picked, onClear, onDel
  * button, the Category box (the register's list: choosing an answer sets it on every ticked row in one bulk call, reconciled
  * rows included, since only their category changes, after asking when any is reconciled (`onSetCategory`; owner, 4 December
  * 2026); the server leaves alone what takes none), Approve, Mark cleared, Mark
- * not cleared and Delete, and a note of how many are reconciled. Income is not offered: bulk setCategory takes a category.
+ * not cleared and Delete, and a note of how many are reconciled. The Category box offers Unallocated (income) as the row's own
+ * does, and categories; never Split (owner, 4 December 2026). The server leaves alone, and counts, rows that take no income.
  *
  * `matching` (owner, 3 December 2026; SPEC 4.4): when every loaded row is ticked and the server counts more, the bar offers
  * them all ("Select all N that match"). With everything matching selected it says so, offers the way back to the loaded
@@ -93,15 +94,17 @@ export const ManySelectionBar = forwardRef(function ManySelectionBar<T extends T
   const rec = picked.filter((t) => t.state === 'reconciled').length;
   const waiting = picked.some((t) => t.needsApproval);
   const leave = rec ? `Leaves the ${rec} reconciled alone` : undefined;
-  const categories = lineOptions(options);
+  // Categories and Unallocated (income), as the row's Category box offers them; never Split.
+  const categories = options.filter((o) => o.choice.kind === 'category' || o.choice.kind === 'income');
   async function choose(label: string) {
     if (inert) return;
     setText(label);
     const o = findOption(categories, label);
-    if (o?.choice.kind !== 'category') return;
-    if (all) { all.onChooseMatching(o.choice.id, label); setText(''); return; }
+    const value = o?.choice.kind === 'category' ? o.choice.id : o?.choice.kind === 'income' ? UNALLOCATED_OPTION : null;
+    if (value === null) return;
+    if (all) { all.onChooseMatching(value, label); setText(''); return; }
     // Asks first, in the bar above the list, when a ticked row it reaches is reconciled (owner, 4 December 2026).
-    if (await onSetCategory(picked, o.choice.id, label) !== KEPT) setText('');
+    if (await onSetCategory(picked, value, label) !== KEPT) setText('');
   }
   // With everything matching selected, the actions below work on ticked rows only.
   const held = all ? HELD_MANY : undefined;
@@ -120,7 +123,7 @@ export const ManySelectionBar = forwardRef(function ManySelectionBar<T extends T
       )}
       <span className="bcat">
         <EntryCombo ref={ref} placeholder="Change category to…" aria-label="Change the category of the selected transactions" listLabel="Categories" minWidth={300}
-          value={text} onType={setText} onChoose={(label) => void choose(label)} sections={(q) => categorySections({ groups, options: categories, q, line: true })} />
+          value={text} onType={setText} onChoose={(label) => void choose(label)} sections={(q) => categorySections({ groups, options: categories, q })} />
       </span>
       <button type="button" className="btn ghost" aria-disabled={waiting && !inert && !held ? undefined : true} title={held ?? (waiting ? undefined : 'Nothing selected needs approving')}
         onClick={() => { if (inert || held) return; if (waiting) actions.approve(picked); else actions.toast('Nothing selected needs approving'); }}>Approve</button>
@@ -165,15 +168,18 @@ const onlyFirstClick = (go: () => void) => (e: MouseEvent) => { if (e.detail > 1
  * What changing the category of everything matching asks, once, in the bar above the list (the page's confirm, as Delete
  * asks). Its words say only what is known before the press: the server's count of rows matching, how many of them are
  * reconciled rows the change reaches (the server's `reconciledCount`, owner 4 December 2026), and that transfers, splits and
- * starting balances keep theirs (the answer counts them). Its keys are the register's, as Delete's are (`useRegisterList`'s
- * `asking`).
+ * starting balances keep theirs (the answer counts them), and for Unallocated (`income`) that only cash rows take income. Its
+ * keys are the register's, as Delete's are (`useRegisterList`'s `asking`).
  */
-export function ChangeMatchingBar({ count, reconciled, label, onYes, onKeep }: { count: number; reconciled: number; label: string; onYes: () => void; onKeep: () => void }) {
+export function ChangeMatchingBar({ count, reconciled, label, income = false, onYes, onKeep }: {
+  count: number; reconciled: number; label: string; income?: boolean; onYes: () => void; onKeep: () => void;
+}) {
   return (
     <div className="selbar" role="alertdialog" aria-labelledby="change-matching-question">
       <b id="change-matching-question">Change the category of up to {count.toLocaleString('en-AU')} transaction{count === 1 ? '' : 's'} to {label}?</b>
       {reconciled > 0 && <span>{reconciledWords(reconciled, null)}</span>}
       <span>Transfers, splits and starting balances are left as they are.</span>
+      {income && <span>{ONLY_CASH_TAKES_INCOME}</span>}
       <button type="button" className="btn" autoFocus onClick={onlyFirstClick(onYes)}>Yes, change</button>
       <button type="button" className="btn ghost" onClick={onKeep}>Keep</button>
     </div>
@@ -181,7 +187,10 @@ export function ChangeMatchingBar({ count, reconciled, label, onYes, onKeep }: {
 }
 
 /** A change of category that asks first because it reaches reconciled rows (`useRegisterList`'s `changeCategoryOf`). */
-export interface CategoryQuestion { count: number; reconciled: number; leftAlone: boolean; label: string }
+export interface CategoryQuestion { count: number; reconciled: number; leftAlone: boolean; label: string; income?: boolean }
+
+/** What a change to Unallocated says of the rows it leaves alone (SPEC 4.4: income only on a cash account). */
+export const ONLY_CASH_TAKES_INCOME = 'Only rows on a cash account take income; the rest are left as they are.';
 
 /**
  * What a change of category asks, in the bar above the list, when it reaches a reconciled row (owner, 4 December 2026): the
@@ -191,7 +200,7 @@ export interface CategoryQuestion { count: number; reconciled: number; leftAlone
  * (`useRegisterList`).
  */
 export function CategoryAskBar({ question, onYes, onKeep }: { question: CategoryQuestion; onYes: () => void; onKeep: () => void }) {
-  const { count, reconciled, leftAlone, label } = question;
+  const { count, reconciled, leftAlone, label, income = false } = question;
   const one = count === 1;
   return (
     <div className="selbar" role="alertdialog" aria-labelledby="change-category-question">
@@ -200,6 +209,7 @@ export function CategoryAskBar({ question, onYes, onKeep }: { question: Category
         : `Change the category of ${count.toLocaleString('en-AU')} transactions to ${label}?`}</b>
       <span>{one ? 'It stays reconciled. Nothing else on it changes.' : reconciledWords(reconciled, count)}</span>
       {leftAlone && <span>Transfers, splits and starting balances are left as they are.</span>}
+      {income && <span>{ONLY_CASH_TAKES_INCOME}</span>}
       <button type="button" className="btn" autoFocus onClick={onlyFirstClick(onYes)}>Yes, change</button>
       <button type="button" className="btn ghost" onClick={onKeep}>Keep</button>
     </div>

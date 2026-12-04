@@ -1,6 +1,6 @@
 import { api, errorText } from '../../api';
 import type { Account, Id } from '../../api/types';
-import type { BulkAction, BulkFilter, BulkResult, TransactionBase } from '../../api/types';
+import type { BulkAction, BulkFilter, BulkResult, BulkTarget, TransactionBase } from '../../api/types';
 import { UNDO_TEXT } from '../../labels';
 import { tickCheck } from '../../register/logic';
 import { aboutTransaction, registerUndoPage, type UndoPage } from '../../register/undo';
@@ -10,8 +10,11 @@ import { useToast } from '../../ui/Toast';
 
 export const UNALLOCATED_OPTION = '__unallocated__';
 
-function bulkMessage(action: BulkAction, r: BulkResult): string {
-  const verb = { clear: 'marked cleared', unclear: 'marked not cleared', setCategory: 'given the category', delete: 'deleted' }[action];
+/** What a change of category sends (SPEC 4.4): a category by its id, or Unallocated (`UNALLOCATED_OPTION`) as income. */
+export const bulkTarget = (value: string): BulkTarget => (value === UNALLOCATED_OPTION ? { isIncome: true } : { categoryId: value });
+
+function bulkMessage(action: BulkAction, r: BulkResult, income = false): string {
+  const verb = { clear: 'marked cleared', unclear: 'marked not cleared', setCategory: income ? 'marked as income' : 'given the category', delete: 'deleted' }[action];
   const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
   // What setCategory left alone, in the server's counts (SPEC 4.4).
   const alone = [
@@ -19,6 +22,7 @@ function bulkMessage(action: BulkAction, r: BulkResult): string {
     r.skippedTransfers ? plural(r.skippedTransfers, 'transfer', 'transfers') : '',
     r.skippedSplits ? plural(r.skippedSplits, 'split', 'splits') : '',
     r.skippedStartingBalances ? plural(r.skippedStartingBalances, 'starting balance', 'starting balances') : '',
+    r.skippedNoIncome ? plural(r.skippedNoIncome, 'on an account that takes no income', 'on accounts that take no income') : '',
   ].filter(Boolean);
   return `${r.changed} ${verb}` +
     (r.skippedReconciled ? `, ${r.skippedReconciled} reconciled left alone` : '') +
@@ -96,10 +100,12 @@ export function useRegisterActions(
      * rest reconciled or gone), its step names that row as a single delete does, from the ids the server says it deleted.
      */
     bulk(ids: string[], action: BulkAction, categoryId?: string, rows: TransactionBase[] = []) {
-      return run(() => b.bulkTransactions({ ids, action, ...(categoryId ? { categoryId } : {}) }), (r) => bulkMessage(action, r), undefined,
+      // A change of category names a category, or Unallocated as income (SPEC 4.4).
+      const income = categoryId === UNALLOCATED_OPTION;
+      return run(() => b.bulkTransactions({ ids, action, ...(categoryId ? bulkTarget(categoryId) : {}) }), (r) => bulkMessage(action, r, income), undefined,
         stepNamed((r) => {
           const only = action === 'delete' && r.deletedIds.length === 1 ? rows.find((t) => t.id === r.deletedIds[0]) : undefined;
-          return only ? UNDO_TEXT.deleted(about(only)) : BULK_STEP[action](r.changed);
+          return only ? UNDO_TEXT.deleted(about(only)) : income ? UNDO_TEXT.bulkIncome(r.changed) : BULK_STEP[action](r.changed);
         }));
     },
     /**
@@ -107,8 +113,9 @@ export function useRegisterActions(
      * (a changed count above all) shows the server's words and reads the list and its count again.
      */
     bulkMatching(filter: BulkFilter, expectedCount: number, categoryId: string) {
-      return run(() => b.bulkTransactions({ filter, expectedCount, action: 'setCategory', categoryId }), (r) => bulkMessage('setCategory', r),
-        (text) => { toast(text); void invalidate(budgetId); }, stepNamed((r) => UNDO_TEXT.bulkCategory(r.changed)));
+      const income = categoryId === UNALLOCATED_OPTION;
+      return run(() => b.bulkTransactions({ filter, expectedCount, action: 'setCategory', ...bulkTarget(categoryId) }), (r) => bulkMessage('setCategory', r, income),
+        (text) => { toast(text); void invalidate(budgetId); }, stepNamed((r) => (income ? UNDO_TEXT.bulkIncome : UNDO_TEXT.bulkCategory)(r.changed)));
     },
     setCategory(t: TransactionBase, value: string, label: string) {
       const income = value === UNALLOCATED_OPTION;
@@ -121,6 +128,8 @@ export function useRegisterActions(
     toast,
     /** Names a transaction for an undo step, as the page shows it. */
     about,
+    /** An account's group by its id, from the page's accounts (undefined when not known). */
+    groupOf: accountGroup,
     stepNamed,
     /** The account's budget's endpoints, for writes made from the register. */
     api: b,

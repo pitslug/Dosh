@@ -441,7 +441,10 @@ export interface AllAccountsQuery {
 export interface AllAccountsList {
   transactions: AllAccountsRow[]; totalCount: number;
   /** How many matched rows are reconciled rows a change of category reaches (not a transfer, split or starting balance). */
-  reconciledCount: number; outCents: Cents; inCents: Cents; toApproveCount: number; toCategoriseCount: number;
+  reconciledCount: number;
+  /** Of `reconciledCount`, the rows a change to Unallocated reaches: those on a cash account (SPEC 4.4). */
+  reconciledIncomeCount: number;
+  outCents: Cents; inCents: Cents; toApproveCount: number; toCategoriseCount: number;
   nextOffset: number | null;
 }
 
@@ -497,19 +500,22 @@ export interface BulkFilter {
 }
 /**
  * The rows by `ids`, or, for setCategory only, every row the filter matches when the write is made, refused (409
- * `bulk_count_changed`) unless there are still `expectedCount` of them: the count the person was shown.
+ * `bulk_count_changed`) unless there are still `expectedCount` of them: the count the person was shown. setCategory takes a
+ * `categoryId`, or `isIncome: true` for Unallocated (SPEC 4.4), never both.
  */
+export type BulkTarget = { categoryId: Id; isIncome?: never } | { isIncome: true; categoryId?: never };
 export type BulkRequest =
-  | { ids: Id[]; action: BulkAction; categoryId?: Id }
-  | { filter: BulkFilter; expectedCount: number; action: 'setCategory'; categoryId: Id };
+  | ({ ids: Id[]; action: BulkAction } & Partial<BulkTarget>)
+  | ({ filter: BulkFilter; expectedCount: number; action: 'setCategory' } & BulkTarget);
 /**
  * `undoStepId` is null when `changed` is 0. setCategory counts what it leaves alone: `unchanged` (already in that
- * category), transfers, splits and starting balances. `deletedIds`: for delete, the ids sent that were deleted (a
+ * category), transfers, splits and starting balances, and to Unallocated `skippedNoIncome`: rows off a cash account, which take
+ * no income. `deletedIds`: for delete, the ids sent that were deleted (a
  * transfer's other leg is not listed); empty for every other action.
  */
 export interface BulkResult {
   changed: number; skippedReconciled: number; skippedNoCategory: number; undoStepId: Id | null; deletedIds: Id[];
-  unchanged: number; skippedTransfers: number; skippedSplits: number; skippedStartingBalances: number;
+  unchanged: number; skippedTransfers: number; skippedSplits: number; skippedStartingBalances: number; skippedNoIncome: number;
 }
 /** DELETE /transactions/{id} (SPEC 4.14). */
 export interface DeleteResult { undoStepId: Id | null }

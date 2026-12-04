@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { categoryOnly, categoryText, fieldAtColumn, isTodo, lineFieldAtColumn, matchesSearch, orderRegister, payeeText, rangeBetween, reconciledReached, bulkCategorySkip, takesBulkCategory, tickCheck } from './logic';
-import type { Transaction } from '../api/types';
+import { categoryOnly, categoryText, fieldAtColumn, isTodo, lineFieldAtColumn, matchesSearch, orderRegister, payeeText, rangeBetween, reconciledReached, bulkCategorySkip, takesBulkCategory, takesBulkIncome, tickCheck } from './logic';
+import type { Account, Transaction } from '../api/types';
 
 const tx = (over: Partial<Transaction>): Transaction => ({
   id: 'x', budgetId: 'b1', accountId: 'a', date: '2026-12-01', amountCents: -100, payeeId: null, payeeName: 'Shop', categoryId: 'groceries', categoryName: 'Groceries',
@@ -193,6 +193,25 @@ describe('reconciledReached: what the change of category on ticked rows warns ab
   ];
   for (const [name, t, want] of cases) it(`${want ? 'counts' : 'does not count'} ${name}`, () => expect(reconciledReached([t])).toBe(want ? 1 : 0));
   it('adds them up', () => expect(reconciledReached([rec({}), rec({}), tx({}), rec({ isStartingBalance: true })])).toBe(2));
+});
+
+describe('takesBulkIncome and reconciledReached for a change to Unallocated', () => {
+  // Mirrors TransactionShape.AcceptsIncome over the rows bulk setCategory reaches: income only on a cash account.
+  const rec = (over: Partial<Transaction>) => tx({ state: 'reconciled', ...over });
+  const groups: Record<string, Account['group']> = { everyday: 'cash', card: 'credit', loan: 'loan', super: 'tracking' };
+  const groupOf = (id: string) => groups[id];
+  const cases: [string, Transaction, boolean][] = [
+    ['a plain row on a cash account', tx({ accountId: 'everyday' }), true],
+    ['a plain row on a card', tx({ accountId: 'card' }), false],
+    ['a plain row on a loan', tx({ accountId: 'loan' }), false],
+    ['a plain row on a tracking account', tx({ accountId: 'super' }), false],
+    ['a row on an account not known', tx({ accountId: 'nowhere' }), false],
+    ['a transfer on a cash account', tx({ accountId: 'everyday', transferAccountId: 'card' }), false],
+    ['a starting balance on a cash account', tx({ accountId: 'everyday', isStartingBalance: true }), false],
+  ];
+  for (const [name, t, want] of cases) it(`${want ? 'takes' : 'does not take'} income: ${name}`, () => expect(takesBulkIncome(t, groupOf(t.accountId))).toBe(want));
+  it('counts only the reconciled rows that may take income', () =>
+    expect(reconciledReached([rec({ accountId: 'card' }), rec({ accountId: 'card' }), rec({ accountId: 'everyday' }), tx({ accountId: 'everyday' })], groupOf)).toBe(1));
 });
 
 describe('lineFieldAtColumn', () => {

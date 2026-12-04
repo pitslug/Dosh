@@ -10,6 +10,7 @@ public sealed class AccountsFeature : IFeature
         services.TryAddSingleton(TimeProvider.System);
         services.AddScoped<AccountService>();
         services.AddScoped<Reconciler>();
+        services.AddHostedService<BalancingStartup>();
     }
 
     public void MapEndpoints(IEndpointRouteBuilder api)

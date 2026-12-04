@@ -150,6 +150,7 @@ export const UNDO_TEXT = {
   bulkNotCleared: (n: number) => `marked ${n} not cleared`,
   bulkApproved: (n: number) => `approved ${n}`,
   bulkCategory: (n: number) => `gave ${n} a category`,
+  bulkIncome: (n: number) => `marked ${n} as income`,
   bulkDeleted: (n: number) => `deleted ${n}`,
   reconciled: (account: string) => `reconciled ${account}`,
   reconciledBalancing: (account: string) => `reconciled ${account} with a balancing transaction`,

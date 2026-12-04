@@ -10,7 +10,7 @@ import type {
 } from '../types';
 import { fixtureYnabImport } from './ynabImport';
 import { datesFrom, isOccurrence, needEndpoints } from './needs';
-import { bulkCategorySkip, orderRegister, takesBulkCategory } from '../../register/logic';
+import { bulkCategorySkip, orderRegister, takesBulkCategory, takesBulkIncome } from '../../register/logic';
 import { addDays, countWeekday, parseIso, shortDate, startOfWeek, toIso } from '../../dates';
 import { formatMoney } from '../../money';
 import {
@@ -571,6 +571,8 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
         totalCount: matched.length,
         // As TransactionQueries.ReconciledAndReachedByChangeOfCategory: matched reconciled rows that setCategory changes.
         reconciledCount: matched.filter((t) => t.state === 'reconciled' && takesBulkCategory(t)).length,
+        // As the server's reconciledIncomeCount (TransactionShape.AcceptsIncome): of those, the rows that take income.
+        reconciledIncomeCount: matched.filter((t) => t.state === 'reconciled' && takesBulkIncome(t, seedAccount(t.accountId).group)).length,
         outCents, inCents,
         toApproveCount: open.filter((t) => t.needsApproval && needsAttention(t)).length,
         toCategoriseCount: open.filter(countsToCategorise).length,
@@ -1505,6 +1507,15 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
     };
     const move = <T>(list: T[], from: number, to: number) => { const [x] = list.splice(from, 1); if (x !== undefined) list.splice(Math.max(0, Math.min(list.length, to)), 0, x); };
 
+    /**
+     * A scheduled item's amount, bounded as ScheduledItemService.CheckAsync bounds it (the largest amount the app holds,
+     * `ImportPlanner.MaxCents`), with its words.
+     */
+    const refuseScheduledAmount = (amountCents: number | undefined) => {
+      if (amountCents === undefined) return;
+      if (amountCents < 0) throw new ApiError(400, 'amountCents cannot be negative. A need by a date is money out and a pay money in by its kind.');
+      if (amountCents > MAX_CENTS) throw new ApiError(400, 'The amount is larger than the app can hold.');
+    };
     const reconcileNow = (accountId: string) => {
       let locked = 0;
       for (const t of topLevel(accountId)) if (t.state === 'cleared') { t.state = 'reconciled'; locked++; }
@@ -1917,16 +1928,24 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
         return accountView(id);
       }),
       reconcileAccount: (id, body) => requireSignIn(() => {
-        if (seedAccount(id).group === 'tracking') throw new ApiError(409, 'A tracking account is not reconciled.');
+        // Reconciler's words and status.
+        { const a = seedAccount(id); if (a.group === 'tracking') throw new ApiError(409, `${a.name} is a tracking account; it is valued, not reconciled.`); }
         const { result, undoStepId } = recordRegister(() => {
           let cleared = accountView(id).clearedBalanceCents;
           let balanced = 0;
-          if (cleared !== body.bankBalanceCents && body.addBalancingTransaction) {
+          if (cleared !== body.bankBalanceCents && !body.addBalancingTransaction) return { reconciled: false, differenceCents: body.bankBalanceCents - cleared, lockedCount: 0 };
+          // As Reconciler: a cleared row that still needs a category is never locked; refused before anything is added.
+          const needing = topLevel(id).filter((t) => t.state === 'cleared' && needsCategory(t)).length;
+          if (needing) {
+            throw new ApiError(409, needing === 1
+              ? '1 cleared transaction needs a category. Give it one, or mark it not cleared, before reconciling.'
+              : `${needing.toLocaleString('en-US')} cleared transactions need a category. Give them one, or mark them not cleared, before reconciling.`, null, 'reconcile_needs_category');
+          }
+          if (cleared !== body.bankBalanceCents) {
             balanced = body.bankBalanceCents - cleared;
             txns.push({ ...blankTx(id, FIXTURE_TODAY, balanced), memo: 'Balancing transaction', state: 'cleared', isIncome: seedAccount(id).group === 'cash', isBalancing: true });
             cleared = body.bankBalanceCents;
           }
-          if (cleared !== body.bankBalanceCents) return { reconciled: false, differenceCents: body.bankBalanceCents - cleared, lockedCount: 0 };
           return { reconciled: true, differenceCents: balanced, lockedCount: reconcileNow(id) };
         });
         return { ...result, undoStepId: result.reconciled ? undoStepId : null };
@@ -2048,6 +2067,7 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
       createScheduledItem: (body) => requireSignIn(() => {
         if (!body.name.trim()) throw new ApiError(400, 'A name is required.');
         if (body.kind === 'pay' && body.mode !== null && body.mode !== undefined) throw new ApiError(400, 'A pay has no mode.');
+        refuseScheduledAmount(body.amountCents);
         if (body.kind === 'bill' && !body.categoryId) throw new ApiError(400, 'A need by a date needs a categoryId: the category whose need it is.');
         if (body.kind === 'bill' && body.categoryId) refuseBillOnBuffer(body.categoryId);
         if (body.kind === 'bill' && scheduled.some((s) => s.categoryId === body.categoryId)) {
@@ -2071,6 +2091,7 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
           if (kind === 'pay' && body.mode !== null) throw new ApiError(400, 'A pay has no mode.');
           if (kind === 'bill' && body.mode === null) throw new ApiError(400, 'mode cannot be empty: topUp or setAside.');
         }
+        if ('amountCents' in body) refuseScheduledAmount(body.amountCents);
         const categoryId = 'categoryId' in body ? body.categoryId : found.categoryId;
         if (kind === 'bill' && categoryId && (categoryId !== found.categoryId || was !== 'bill')) refuseBillOnBuffer(categoryId);
         Object.assign(found, body);
@@ -2279,17 +2300,20 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
       }).then((undoStepId) => ({ undoStepId })),
       bulkTransactions: (body) => requireSignIn(() => {
         // The rows by ids, or for setCategory by a filter (SPEC 4.4): checked in the server's order, with its codes and words.
-        const named = body as { ids?: string[]; filter?: BulkFilter; expectedCount?: number; action: string; categoryId?: string };
+        const named = body as { ids?: string[]; filter?: BulkFilter; expectedCount?: number; action: string; categoryId?: string; isIncome?: boolean };
         if (named.ids && named.filter) throw new ApiError(400, 'Send ids or filter, not both.');
         if (!named.ids && !named.filter) throw new ApiError(400, 'ids is required, or for setCategory a filter.');
         if (named.filter && named.action !== 'setCategory') {
           throw new ApiError(400, 'Only setCategory can act on everything a filter matches. Tick the rows instead.', null, 'bulk_filter_action');
         }
         if (named.filter && named.expectedCount === undefined) throw new ApiError(400, 'expectedCount is required with filter: the number of transactions the list showed.');
-        if (named.action === 'setCategory' && !named.categoryId) throw new ApiError(400, 'categoryId is required for setCategory.');
+        // To Unallocated (SPEC 4.4): isIncome in place of a category, never both (TransactionWriter.BulkAsync's words).
+        const toIncome = named.action === 'setCategory' && named.isIncome === true;
+        if (toIncome && named.categoryId) throw new ApiError(400, 'Income goes to Unallocated, so it takes no category.');
+        if (named.action === 'setCategory' && !toIncome && !named.categoryId) throw new ApiError(400, 'setCategory needs a categoryId, or isIncome: true for Unallocated.');
         const ids = named.filter ? matchingNow(named.filter, named.expectedCount ?? 0) : (named.ids ?? []);
         const { result, undoStepId } = recordRegister((): Omit<BulkResult, 'undoStepId'> => {
-        let changed = 0, skippedReconciled = 0, skippedNoCategory = 0, unchanged = 0, skippedTransfers = 0, skippedSplits = 0, skippedStartingBalances = 0;
+        let changed = 0, skippedReconciled = 0, skippedNoCategory = 0, unchanged = 0, skippedTransfers = 0, skippedSplits = 0, skippedStartingBalances = 0, skippedNoIncome = 0;
         const remove = new Set<string>();
         const deletedIds: string[] = [];
         for (const id of ids) {
@@ -2312,6 +2336,12 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
                 if (skip === 'transfer') { skippedTransfers++; continue; }
                 if (skip === 'startingBalance') { skippedStartingBalances++; continue; }
                 if (skip === 'split') { skippedSplits++; continue; } }
+              if (toIncome) {
+                if (t.isIncome && !t.categoryId) { unchanged++; continue; }
+                // As TransactionShape.AcceptsIncome: only a cash account receives income.
+                if (!takesBulkIncome(t, seedAccount(t.accountId).group)) { skippedNoIncome++; continue; }
+                t.categoryId = null; t.isIncome = true; break;
+              }
               if (t.categoryId === body.categoryId) { unchanged++; continue; }
               t.categoryId = body.categoryId ?? null; t.isIncome = false; break;
             case 'delete': remove.add(id); deletedIds.push(id); break;
@@ -2319,7 +2349,7 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
           changed++;
         }
         txns = txns.filter((x) => !remove.has(x.id));
-        return { changed, skippedReconciled, skippedNoCategory, deletedIds, unchanged, skippedTransfers, skippedSplits, skippedStartingBalances };
+        return { changed, skippedReconciled, skippedNoCategory, deletedIds, unchanged, skippedTransfers, skippedSplits, skippedStartingBalances, skippedNoIncome };
         });
         return { ...result, undoStepId: result.changed ? undoStepId : null };
       }),

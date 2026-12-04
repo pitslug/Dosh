@@ -185,6 +185,8 @@ public static class TransactionShape
 {
     public const string StartingBalanceRefusal = "A starting balance has only a date, an amount and a memo, so its {0} cannot be set.";
 
+    public const string IncomeWithCategoryRefusal = "Income goes to Unallocated, so it takes no category.";
+
     public const string LoanPaymentRefusal = "A payment to or from a loan always uses the loan's payment category, so it takes no other category or income.";
     public const string LoanPaymentCode = "loan_payment_category";
 
@@ -213,6 +215,18 @@ public static class TransactionShape
         var cashLegState = kept is null ? (TransactionState?)null : account.Group == AccountGroup.Cash ? existing!.State : kept.OtherLegState;
         return new LoanPaymentWrite(payment, !loan.IsClosed && cashLegState != TransactionState.Reconciled, kept);
     }
+
+    /// <summary>
+    /// Whether bulk setCategory to Unallocated may make this stored plain row income (docs/SPEC.md 4.4): <see cref="Check"/> on
+    /// the row as it would be (income, no category, its own state), as a hand edit of the stored row. The bulk write skips a
+    /// row it refuses, and the All accounts read's <c>reconciledIncomeCount</c> counts the reconciled rows it accepts, so the
+    /// question and the write agree. Call it only for a row bulk setCategory reaches (<see cref="TransactionRules.SkipForBulkCategory"/>).
+    /// </summary>
+    public static bool AcceptsIncome(Transaction row, IReadOnlyDictionary<Guid, ShapeAccount> accounts) =>
+        Check(new ShapeDraft(row.AccountId, null, row.AmountCents, null, IsIncome: true, row.State, null) { OtherLeg = OtherLeg.None },
+            ShapeMode.HandEdit, accounts, NoCategories, ShapeExisting.From(row)) is null;
+
+    private static readonly IReadOnlyDictionary<Guid, ShapeCategory> NoCategories = new Dictionary<Guid, ShapeCategory>();
 
     /// <summary>Checks the draft in the order the write paths always have; returns the first refusal, or null.</summary>
     /// <param name="existing">The stored row being replaced, or null for a new row.</param>
@@ -245,7 +259,7 @@ public static class TransactionShape
 
         if (draft.CategoryId is Guid categoryId)
         {
-            if (draft.IsIncome) return Bad(ShapeRule.IncomeWithCategory, "Income goes to Unallocated, so it takes no category.");
+            if (draft.IsIncome) return Bad(ShapeRule.IncomeWithCategory, IncomeWithCategoryRefusal);
             if (CheckCategory(categoryId, account, categories) is { } categoryRefusal) return categoryRefusal;
         }
 

@@ -22,7 +22,7 @@ import { KeysLegend, TransactionRow, UnlockRow } from '../account/RegisterRows';
 import { RowMenu } from '../account/RowMenu';
 import { CategoryAskBar, ChangeMatchingBar, DeleteBar, HELD_MANY, ManySelectionBar } from '../account/SelectionBar';
 import { useColumnWidths } from '../account/useColumnWidths';
-import { useRegisterActions } from '../account/useRegisterActions';
+import { UNALLOCATED_OPTION, useRegisterActions } from '../account/useRegisterActions';
 import { useRegisterList } from '../account/useRegisterList';
 import { FilterBar } from './FilterBar';
 
@@ -176,8 +176,10 @@ function AllAccounts({ budgetId, accounts }: { budgetId: string; accounts: Accou
     if (everything.filterKey !== filterKey || inert || rows.length !== everything.loaded) { setEverything(null); setConfirming(null); clearPicks(); }
     else if (total !== everything.total || !allPicked) { setEverything(null); setConfirming(null); }
   }, [everything, filterKey, inert, rows.length, total, allPicked]); // eslint-disable-line react-hooks/exhaustive-deps
-  // The question names the server's count of reconciled rows: when a read brings another count it closes, to be asked again.
-  const reconciledNow = head?.reconciledCount ?? 0;
+  // The question names the server's count of reconciled rows the chosen change reaches (a change to Unallocated reaches only
+  // those that take income): when a read brings another count it closes, to be asked again.
+  const reconciledFor = (categoryId: string) => (categoryId === UNALLOCATED_OPTION ? head?.reconciledIncomeCount : head?.reconciledCount) ?? 0;
+  const reconciledNow = confirming ? reconciledFor(confirming.categoryId) : 0;
   useEffect(() => {
     if (confirming && confirming.reconciled !== reconciledNow) setConfirming(null);
   }, [confirming, reconciledNow]);
@@ -210,7 +212,7 @@ function AllAccounts({ budgetId, accounts }: { budgetId: string; accounts: Accou
     onLoadedOnly: () => { setEverything(null); setConfirming(null); },
     // How many of them are reconciled rows the change reaches: the server's count, from the read on screen, as the total is.
     onChooseMatching: (categoryId: string, label: string) => {
-      if (everything) setConfirming({ categoryId, label, count: everything.total, reconciled: head?.reconciledCount ?? 0 });
+      if (everything) setConfirming({ categoryId, label, count: everything.total, reconciled: reconciledFor(categoryId) });
     },
   };
   const openAccount = accounts.find((a) => a.id === filters.accountId && !a.isClosed)?.id ?? '';
@@ -250,7 +252,7 @@ function AllAccounts({ budgetId, accounts }: { budgetId: string; accounts: Accou
           ? <DeleteBar list={deleting.list} skipped={deleting.skipped} payeeOf={(t) => payeeText(t, accountName, accountGroup)}
             onYes={() => void reg.confirmDelete()} onKeep={reg.keepDelete} />
           : confirming
-            ? <ChangeMatchingBar count={confirming.count} reconciled={confirming.reconciled} label={confirming.label} onYes={() => void changeMatching()} onKeep={() => setConfirming(null)} />
+            ? <ChangeMatchingBar count={confirming.count} reconciled={confirming.reconciled} label={confirming.label} income={confirming.categoryId === UNALLOCATED_OPTION} onYes={() => void changeMatching()} onKeep={() => setConfirming(null)} />
             : <>
               {reg.categoryAsk && <CategoryAskBar question={reg.categoryAsk} onYes={reg.confirmCategory} onKeep={reg.keepCategory} />}
               {/* Kept, out of sight, while the category question asks, so its chosen category survives Keep. */}
