@@ -45,7 +45,8 @@ function recPanel() {
 const STATE_NAME = { u: 'Entered, not at the bank yet', c: 'Cleared by the bank', r: 'Reconciled' };
 /* What a row waiting for approval still needs: the description of its state control and its hover text, never in the Note column,
    which shows the row's own note only (owner, 1 December 2026). The bold row, the circle, the legend and the banner say the rest. */
-const approvalHint = t => t.cat ? 'From the bank. Tick to approve.' : 'From the bank. Choose a category, then tick to approve.';
+/* A loan payment's tick gives it the loan's payment category (tickGivesCategory, owner 4 December 2026), so it only asks for the tick. */
+const approvalHint = t => t.cat || tickGives(t) ? 'From the bank. Tick to approve.' : 'From the bank. Choose a category, then tick to approve.';
 /* The register's dates are dd/mm/yyyy, as the date box shows them, so a row keeps its shape on entering edit (owner, 1 December 2026). */
 const numDate = d => d.split('-').reverse().join('/');
 /* An idle row is one line: a cell's text that does not fit ends in an ellipsis, and the cell keeps the whole text as its title. */
@@ -146,6 +147,21 @@ const TRANSFER_TO = [
 const isPayment = a => a.group === 'credit' || a.group === 'loan';
 const pairLabel = a => (isPayment(a) ? 'Payment: ' : 'Transfer: ') + a.name;
 const accountIn = payee => TRANSFER_TO.find(a => a.name === payee.replace(/^(Transfer|Payment) (to|from) /, ''));
+/* A loan payment's row (Everyday's side holds its category): its category is the loan's payment category (owner, 4 December 2026).
+   As the server's LoanPaymentOnWrite, a hand write gives it that category unless the row is reconciled (the mock-up's loan is open);
+   tickGives: it waits for a category that a tick gives it. */
+const loanRow = t => !!t.transfer && (accountIn(t.payee) || {}).group === 'loan';
+const tickGives = t => loanRow(t) && !t.cat && t.state !== 'r';
+/* A tick or an approve is a hand write: a loan payment it may give takes the loan's payment category first. */
+const giveOnTick = t => { if (tickGives(t)) t.cat = accountIn(t.payee).payCat; };
+/* "Was X. Save gives it Y." when a save changes a stored loan payment's category; '' when it already holds it. */
+const changeLine = t => { const to = accountIn(t.payee).payCat; if (t.cat === to) return '';
+  return `${t.cat ? `Was ${fullCat(t.cat)}.` : 'Had no category.'} Save gives it ${to}.`; };
+/* Two loan payments for the mock-up (invented, round amounts, netting to nothing): a redraw entered before 4 December 2026 and
+   reconciled, still in Unallocated (Change category gives it the loan's payment category), and a repayment from the bank with no
+   category yet (its quick pick offers the loan's payment category alone, and the tick gives it). */
+TXNS.push({ d: '2026-11-24', payee: 'Payment from Home loan', cat: 'Unallocated', amt: 50000, state: 'r', transfer: true },
+  { d: '2026-12-09', payee: 'Payment to Home loan', cat: '', amt: -50000, state: 'u', transfer: true, fresh: true });
 const isSplitText = s => lc(s) === 'split';
 /* The Payee box's answers: payments, then transfers, then remembered payees, every label unique (case ignored). */
 function payeeOptions() {
@@ -200,7 +216,10 @@ function entryHtml(e) {
   const LIST = 'role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="pop"';
   /* One line (owner, 1 December 2026): Save and Cancel side by side; Delete is in the row menu. A refusal is a thin row beneath, so the row keeps its height. */
   const acts = `<span class="acts"><button class="btn" data-go="save">Save</button><button class="btn ghost" data-go="cancel">Cancel</button></span>`;
-  const problem = e.problem ? `<tr class="editing problem cur"><td></td><td colspan="8"><span class="neg" role="alert" id="entry-problem">${esc(e.problem)}</span></td></tr>` : '';
+  /* A stored loan payment still paid from the same account: a line beneath says what Save changes (onWriteCategoryId on the server). */
+  const line = t && loanRow(t) && transferOf(e) === accountIn(t.payee) ? changeLine(t) : '';
+  const problem = e.problem ? `<tr class="editing problem cur"><td></td><td colspan="8"><span class="neg" role="alert" id="entry-problem">${esc(e.problem)}</span></td></tr>`
+    : line ? `<tr class="editing problem cur"><td></td><td colspan="8"><small>${esc(line)}</small></td></tr>` : '';
   const words = (html, text) => `<span class="words"${titled(text)}>${html}</span>`;
   let h = `<tr class="editing cur"><td></td><td>${inp('id="nd" data-e="date" role="combobox" aria-haspopup="dialog" aria-expanded="false" aria-controls="pop"', e.date, 'dd/mm/yyyy', 'Date')}</td>
     <td>${inp(`id="np" data-e="payee" ${LIST}`, e.payee, 'Payee or transfer', 'Payee')}</td>
@@ -285,9 +304,11 @@ function openEdit(i, box) {
    the row with only its category to change (the mock-up opens the whole row) and leaves it reconciled; Unlock and edit puts it back to
    cleared first. The focus starts on the first choice. */
 let lockAsk = null;
-/* As categoryOnly: a plain row, a split, or a transfer carrying a category of its own (to a loan or tracking account: its category is
-   neither "Transfer" nor a card's payment category); not a starting balance. */
-const catOnly = t => t.state === 'r' && !t.start && (!t.transfer || (!!t.cat && t.cat !== 'Transfer' && !TRANSFER_TO.some(a => a.group === 'credit' && a.payCat === t.cat)));
+/* As categoryOnly: a plain row, a split, a transfer carrying a category of its own, or a loan payment holding anything but the
+   loan's payment category (its one change is to that category; review A3); not a starting balance, a card payment or a loan
+   payment already holding its own. */
+const catOnly = t => t.state === 'r' && !t.start && (!t.transfer || (loanRow(t) ? t.cat !== accountIn(t.payee).payCat
+  : !!t.cat && t.cat !== 'Transfer' && !TRANSFER_TO.some(a => a.group === 'credit' && a.payCat === t.cat)));
 function lockRow(t) {
   const cat = catOnly(t);
   const words = cat ? 'This transaction is reconciled with the bank. Its category can change and it stays reconciled. To change anything else, unlock it: it goes back to cleared, and the account will need reconciling again.'
@@ -453,7 +474,10 @@ function render() {
     const hint = t.fresh ? approvalHint(t) : '';
     const st = `<button class="st ${t.state}" data-st="${i}" title="${STATE_NAME[t.state]}${hint ? '. ' + hint : ''}" aria-label="${STATE_NAME[t.state]}. ${esc(t.payee)}"${hint ? ` aria-describedby="hint-${i}"` : ''}>${t.state === 'r' ? PADLOCK : '&#10003;'}</button>${hint ? `<span id="hint-${i}" hidden>${hint}</span>` : ''}`;
     const memo = esc(t.memo || '');
-    const cat = needsCat(t) ? `<select class="catpick" data-cat="${i}" aria-label="Category for ${esc(t.payee)}"><option value="">Choose a category</option>${CAT_NAMES.map(c => `<option value="${esc(c)}">${esc(fullCat(c))}</option>`).join('')}</select>` : esc(fullCat(t.cat));
+    /* A loan payment takes only the loan's payment category: the pick offers that one answer (owner, 4 December 2026). */
+    const picks = loanRow(t) ? `<option value="${esc(accountIn(t.payee).payCat)}">Use ${esc(accountIn(t.payee).payCat)}</option>`
+      : CAT_NAMES.map(c => `<option value="${esc(c)}">${esc(fullCat(c))}</option>`).join('');
+    const cat = needsCat(t) ? `<select class="catpick" data-cat="${i}" aria-label="Category for ${esc(t.payee)}"><option value="">Choose a category</option>${picks}</select>` : esc(fullCat(t.cat));
     let h = `<tr class="${t.fresh ? 'fresh' : ''}${picked.has(t) ? ' picked' : ''}${i === cur ? ' cur' : ''}" data-row="${i}">
       <td>${pick}</td><td>${numDate(t.d)}</td><td${titled(t.payee)}>${esc(t.payee)}</td><td${needsCat(t) ? '' : titled(fullCat(t.cat))}>${cat}</td><td class="hide-s"${titled(t.memo)}>${memo}</td>
       ${moneyCell(t.amt < 0 ? fmt(-t.amt) : '')}${moneyCell(t.amt > 0 ? fmt(t.amt) : '')}${moneyCell(fmt(bal), 'num hide-s')}<td>${st}</td></tr>`;
@@ -498,17 +522,17 @@ function afterChange() { if (rec === 'dig' && bank === clearedBal()) { lockAll()
 function toggle(i) {
   const t = TXNS[i]; if (!t) return;
   if (t.state === 'r') return toast('Reconciled. Unlock it first to change it.');
-  if (t.state === 'u' && !t.cat) return toast('Choose a category first. It cannot be approved without one.');
+  if (t.state === 'u' && !t.cat && !tickGives(t)) return toast('Choose a category first. It cannot be approved without one.');
   remember(`marked ${about(t)} ${t.state === 'u' ? 'cleared' : 'not cleared'}`);
-  t.state = t.state === 'u' ? 'c' : 'u'; if (t.state === 'c') t.fresh = false;
+  giveOnTick(t); t.state = t.state === 'u' ? 'c' : 'u'; if (t.state === 'c') t.fresh = false;
   afterChange();
 }
 function approve(list) {
   const fresh = list.filter(t => t && t.fresh); if (!fresh.length) return toast('Nothing here needs approving');
   /* A row needs a category before it can be approved. */
-  const todo = fresh.filter(t => t.cat); if (!todo.length) return toast('Choose a category first. It cannot be approved without one.');
+  const todo = fresh.filter(t => t.cat || tickGives(t)); if (!todo.length) return toast('Choose a category first. It cannot be approved without one.');
   remember(todo.length === 1 ? 'approved ' + about(todo[0]) : `approved ${todo.length} transactions`);
-  todo.forEach(t => { t.fresh = false; t.state = 'c'; });
+  todo.forEach(t => { giveOnTick(t); t.fresh = false; t.state = 'c'; });
   toast(todo.length === 1 ? 'Approved and cleared' : `Approved and cleared ${todo.length}`); afterChange();
 }
 function pick(i, shift) {
@@ -799,7 +823,7 @@ function ctxItems() {
   const ts = ctx.list, one = ts.length === 1, open = ts.filter(t => t.state !== 'r'), items = [];
   items.push({ go: 'edit', label: 'Edit', key: 'E', off: one ? '' : 'Edit one transaction at a time' });
   items.push({ go: 'split', label: 'Split', key: 'S', off: splitOff(ts) });
-  if (ts.some(t => t.fresh)) items.push({ go: 'approve', label: 'Approve', key: 'A', off: ts.some(t => t.fresh && t.cat) ? '' : 'Choose a category first' });
+  if (ts.some(t => t.fresh)) items.push({ go: 'approve', label: 'Approve', key: 'A', off: ts.some(t => t.fresh && (t.cat || tickGives(t))) ? '' : 'Choose a category first' });
   const toClear = open.some(t => t.state === 'u'), toUnclear = open.some(t => t.state === 'c');
   /* C does what the register's C key does for these rows: cleared while any is left to clear, else not cleared. */
   if (toClear) items.push({ go: 'clear', label: 'Mark cleared', key: 'C' });

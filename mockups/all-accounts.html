@@ -28,7 +28,8 @@
    ?fopen=category|account|payee|from (a filter's list or calendar open). */
 const PADLOCK = '<svg viewBox="0 0 12 12" width="11" height="11" aria-hidden="true"><rect x="2.5" y="5.5" width="7" height="5" rx="1" fill="currentColor"/><path d="M4 5.5V4a2 2 0 0 1 4 0v1.5" fill="none" stroke="currentColor" stroke-width="1.4"/></svg>';
 const STATE_NAME = { u: 'Entered, not at the bank yet', c: 'Cleared by the bank', r: 'Reconciled' };
-const approvalHint = t => t.cat ? 'From the bank. Tick to approve.' : 'From the bank. Choose a category, then tick to approve.';
+/* A loan payment's tick gives it the loan's payment category (tickGivesCategory, owner 4 December 2026), so it only asks for the tick. */
+const approvalHint = t => t.cat || tickGives(t) ? 'From the bank. Tick to approve.' : 'From the bank. Choose a category, then tick to approve.';
 const numDate = d => d.split('-').reverse().join('/');
 const titled = text => (text ? ` title="${esc(text)}"` : '');
 const TODAY_ISO = '2026-12-10';
@@ -76,12 +77,16 @@ const stateOn = (acct, d) => d <= (REC_TO[acct] || '') ? 'r' : d >= '2026-12-08'
 /* Which pairs may transfer (as the engine allows): a card only with cash or another card; otherwise one side is cash. */
 const pairOk = (x, y) => x.group === 'credit' || y.group === 'credit' ? ['cash', 'credit'].includes(x.group) && ['cash', 'credit'].includes(y.group) : x.group === 'cash' || y.group === 'cash';
 const pairEffect = (x, y) => (x.group === 'cash' && (y.group === 'loan' || y.group === 'tracking')) || (y.group === 'cash' && (x.group === 'loan' || x.group === 'tracking'));
-const pairShape = (x, y) => pairEffect(x, y) ? 'transfer-cat' : (x.group === 'credit') !== (y.group === 'credit') ? 'card-payment' : 'transfer';
+/* A loan payment: cash with a loan, either way (owner, 4 December 2026). Its category is the loan's payment category, fixed. */
+const loanPair = (x, y) => (x.group === 'cash' && y.group === 'loan') || (x.group === 'loan' && y.group === 'cash');
+/* payment: a card or loan payment, whose category is the account's payment category, shown greyed as words and never chosen. */
+const pairShape = (x, y) => loanPair(x, y) ? 'payment' : pairEffect(x, y) ? 'transfer-cat' : (x.group === 'credit') !== (y.group === 'credit') ? 'payment' : 'transfer';
 const payCatOf = (x, y) => PAYCAT[x.id] || PAYCAT[y.id] || null;
 const pairLabel = (own, other) => (isPayment(own) || isPayment(other) ? 'Payment: ' : 'Transfer: ') + other.name;
-/* A leg's words, seen from its own account: money into a card or loan is a payment; money out of one is a transfer. */
-const legWords = (own, other, amt) => amt < 0 ? (isPayment(other) ? 'Payment to ' : 'Transfer to ') + other.name
-  : (isPayment(own) && other.group === 'cash' ? 'Payment from ' : 'Transfer from ') + other.name;
+/* A leg's words, seen from its own account: any transfer between cash and a card or loan is a payment, either way (owner,
+   3 December 2026: a redraw or a refund reads "Payment from Home loan"), as the register's `isPaymentPair`; every other pair is a transfer. */
+const paymentPair = (x, y) => (x.group === 'cash' && isPayment(y)) || (y.group === 'cash' && isPayment(x));
+const legWords = (own, other, amt) => (paymentPair(own, other) ? 'Payment ' : 'Transfer ') + (amt < 0 ? 'to ' : 'from ') + other.name;
 /* A transfer's category sits on its cash leg only. */
 const legCat = (own, other, cat) => own.group === 'cash' && other.group !== 'cash' ? cat : 'Transfer';
 let seq = 0;
@@ -105,6 +110,12 @@ const monthly = (dates, fn) => dates.forEach(fn);
   monthly(['2026-07-15', '2026-08-15', '2026-09-15', '2026-10-15', '2026-11-15'], (d, k) => move('everyday', 'card', d, vary(98000, k + 2, 30000), PAYCAT.card));
   monthly(['2026-07-21', '2026-08-21', '2026-09-21', '2026-10-21', '2026-11-21'], d => move('everyday', 'mortgage', d, 320000, PAYCAT.mortgage));
   monthly(['2026-07-30', '2026-08-30', '2026-09-30', '2026-10-30'], d => move('everyday', 'bills', d, 60000, 'Transfer'));
+  /* Redraws entered before 4 December 2026 went to Unallocated: a reconciled one (Change category gives it the loan's payment
+     category) and a cleared one (any save gives it). And a repayment from the bank with no category yet: its quick pick offers
+     the loan's payment category alone, and the tick gives it. */
+  move('mortgage', 'everyday', '2026-10-06', 50000, UNALLOC);
+  move('mortgage', 'everyday', '2026-12-03', 40000, UNALLOC);
+  move('everyday', 'mortgage', '2026-12-09', 320000, '', { fresh: true });
   move('everyday', 'offset', '2026-07-31', 150000, 'Transfer');
   /* Everyday: the register's own rows. Its transfers get their other side. */
   TXNS.forEach(t => {
@@ -134,7 +145,21 @@ const pairOf = t => t && t.transfer ? byId(t.pair) : null;
 /* A loan's own rows and anything on a tracking account take no category (TransactionRules.TakesNoCategory). */
 const takesNoCat = t => ACCT(t.acct).group === 'tracking' || (ACCT(t.acct).group === 'loan' && !t.transfer);
 const needsCat = t => !t.cat && !takesNoCat(t);
+/* A transfer's cash leg, and whether the transfer is a loan payment (cash with a loan). */
+const cashLegOf = t => (t.transfer && ACCT(t.acct).group !== 'cash' ? pairOf(t) : t);
+const isLoanPayment = t => !!t.transfer && loanPair(ACCT(t.acct), ACCT(pairOf(t).acct));
+const loanPayCat = t => payCatOf(ACCT(t.acct), ACCT(pairOf(t).acct));
+/* As the server's LoanPaymentOnWrite: a hand write gives a loan payment its payment category unless its cash leg is reconciled
+   (or the loan is closed; the mock-up's loan is open). tickGives: it waits for a category that a tick gives it. */
+const writeGives = t => isLoanPayment(t) && cashLegOf(t).state !== 'r';
+const tickGives = t => needsCat(t) && writeGives(t);
+/* "Was X. Save gives it Y." when a save changes a stored loan payment's category; '' when it already holds it. */
+const changeLine = t => { const was = cashLegOf(t).cat, to = loanPayCat(t); if (was === to) return '';
+  return `${was ? `Was ${fullCat(was)}.` : 'Had no category.'} Save gives it ${to}.`; };
 const todo = t => t.fresh || needsCat(t);
+/* A tick, an approve or Mark cleared is a hand write: a loan payment it may give takes the loan's payment category first. */
+const giveOnTick = t => { if (tickGives(t)) cashLegOf(t).cat = loanPayCat(t); };
+const blocksTick = t => needsCat(t) && !tickGives(t);
 function suggestions(payee) {
   const n = new Map(), last = new Map();
   ROWS.forEach(t => { if (t.transfer || t.payee !== payee) return;
@@ -212,9 +237,6 @@ const findPayee = (e, s) => payeeOptions(e).find(o => lc(o.label) === lc(s));
 const transferOf = e => (findPayee(e, e.payee) || {}).to || null;
 const isSplitText = s => lc(s) === 'split';
 const shapeOf = e => { const to = transferOf(e); return to ? pairShape(ACCT(e.acct), to) : isSplitText(e.cat) ? 'split' : 'plain'; };
-/* A loan payment's category until the person chooses one: the loan's, or Unallocated for money into cash from the loan (a redraw). */
-const loanDefault = e => { const to = transferOf(e), own = ACCT(e.acct); if (!to || (to.group !== 'loan' && own.group !== 'loan')) return null;
-  const redraw = own.group === 'cash' ? e.inn.trim() && !e.out.trim() : e.out.trim() && !e.inn.trim(); return redraw ? UNALLOC : payCatOf(own, to); };
 const blankLine = (cat = '') => ({ cat, memo: '', out: '', inn: '' });
 const lineBlank = l => !l.cat.trim() && !l.memo.trim() && !l.out.trim() && !l.inn.trim();
 const entryText = c => (c ? (Math.abs(c) / 100).toFixed(2) : '');
@@ -227,7 +249,7 @@ function amt(out, inn) {
   return o === null || i === null || (out.trim() && inn.trim()) ? null : i - o;
 }
 function newEntry() { const a = F.acct ? ACCT(F.acct) : null;
-  return { at: null, acct: a ? a.id : '', acctText: a ? a.name : '', date: numDate(TODAY_ISO), payee: '', cat: '', memo: '', out: '', inn: '', lines: [], lastCat: '', problem: '', autoCat: null, sugCat: null, chosen: false, own: null, rec: false }; }
+  return { at: null, acct: a ? a.id : '', acctText: a ? a.name : '', date: numDate(TODAY_ISO), payee: '', cat: '', memo: '', out: '', inn: '', lines: [], lastCat: '', problem: '', sugCat: null, chosen: false, own: null, rec: false }; }
 function editEntry(t) {
   const own = ACCT(t.acct), other = t.transfer ? ACCT(pairOf(t).acct) : null, shape = other ? pairShape(own, other) : null;
   const cashLeg = other && own.group !== 'cash' ? pairOf(t) : t;
@@ -236,7 +258,7 @@ function editEntry(t) {
     at: t.id, acct: t.acct, acctText: own.name, date: numDate(t.d), payee: other ? pairLabel(own, other) : t.payee, cat, memo: t.memo || '',
     out: t.amt < 0 ? entryText(t.amt) : '', inn: t.amt > 0 ? entryText(t.amt) : '',
     lines: (t.splits || []).map(s => ({ cat: boxCat(s[0]), memo: s[2] || '', out: s[1] < 0 ? entryText(s[1]) : '', inn: s[1] > 0 ? entryText(s[1]) : '' })),
-    lastCat: LEAF_CATS.includes(cat) ? cat : '', problem: '', autoCat: null, sugCat: null, chosen: !!cat, own: catRow(t.cat)?.hidden ? t.cat : null, rec: t.state === 'r',
+    lastCat: LEAF_CATS.includes(cat) ? cat : '', problem: '', sugCat: null, chosen: !!cat, own: catRow(t.cat)?.hidden ? t.cat : null, rec: t.state === 'r',
   };
 }
 function stillText(e) {
@@ -253,12 +275,15 @@ function entryHtml(e) {
   if (e.rec) return recEntryHtml(e);
   const shape = shapeOf(e), split = shape === 'split', to = transferOf(e);
   const acts = `<span class="acts"><button class="btn" data-go="save">Save</button><button class="btn ghost" data-go="cancel">Cancel</button></span>`;
-  const problem = e.problem ? `<tr class="editing problem cur"><td></td><td colspan="8"><span class="neg" role="alert" id="entry-problem">${esc(e.problem)}</span></td></tr>` : '';
+  /* A stored loan payment still paid from the same account: the line says what Save changes (onWriteCategoryId on the server). */
+  const was = e.at ? byId(e.at) : null, line = was && isLoanPayment(was) && to && to.id === pairOf(was).acct ? changeLine(was) : '';
+  const problem = e.problem ? `<tr class="editing problem cur"><td></td><td colspan="8"><span class="neg" role="alert" id="entry-problem">${esc(e.problem)}</span></td></tr>`
+    : line ? `<tr class="editing problem cur"><td></td><td colspan="8"><small>${esc(line)}</small></td></tr>` : '';
   const acctCell = e.at ? words(esc(e.acctText), e.acctText) : inp(`id="nac" data-e="acctText" ${LIST}`, e.acctText, 'Account', 'Account');
   let h = `<tr class="editing cur"><td></td><td>${inp('id="nd" data-e="date" role="combobox" aria-haspopup="dialog" aria-expanded="false" aria-controls="pop"', e.date, 'dd/mm/yyyy', 'Date')}</td>
     <td>${acctCell}</td>
     <td>${inp(`id="np" data-e="payee" ${LIST}`, e.payee, 'Payee or transfer', 'Payee')}</td>
-    <td>${shape === 'transfer' ? words('<small>No category on a transfer</small>', 'No category on a transfer') : shape === 'card-payment' ? words(esc(payCatOf(ACCT(e.acct), to)), payCatOf(ACCT(e.acct), to))
+    <td>${shape === 'transfer' ? words('<small>No category on a transfer</small>', 'No category on a transfer') : shape === 'payment' ? words(esc(payCatOf(ACCT(e.acct), to)), payCatOf(ACCT(e.acct), to))
       : inp(`id="nc" data-e="cat" ${LIST}`, e.cat, 'Category', 'Category')}</td>
     <td class="hide-s">${inp('class="ring" data-e="memo"', e.memo, 'Note', 'Note')}</td>
     <td>${inp('class="ring" id="na" data-e="out" inputmode="decimal"', e.out, '0.00', 'Amount out')}</td>
@@ -278,14 +303,15 @@ function entryHtml(e) {
 function recEntryHtml(e) {
   const t = byId(e.at), acts = `<span class="acts"><button class="btn" data-go="save">Save</button><button class="btn ghost" data-go="cancel">Cancel</button></span>`;
   const w = text => words(esc(text), text), outT = t.amt < 0 ? fmt(-t.amt) : '', inT = t.amt > 0 ? fmt(t.amt) : '';
-  const split = !!t.splits;
+  const split = !!t.splits, loan = isLoanPayment(t);
+  /* A reconciled loan payment: its one change is to the loan's payment category, shown as words, with the line beneath. */
   let h = `<tr class="editing cur locked"><td></td><td>${w(numDate(t.d))}</td><td>${w(e.acctText)}</td><td>${w(t.payee)}</td>
-    <td>${split ? w('Split') : inp(`id="nc" data-e="cat" ${LIST}`, e.cat, 'Category', 'Category')}</td><td class="hide-s">${w(t.memo || '')}</td>
+    <td>${split ? w('Split') : loan ? w(loanPayCat(t)) : inp(`id="nc" data-e="cat" ${LIST}`, e.cat, 'Category', 'Category')}</td><td class="hide-s">${w(t.memo || '')}</td>
     <td class="num">${w(outT)}</td><td class="num">${w(inT)}</td><td>${split ? '' : acts}</td></tr>`;
   if (split) h += e.lines.map((l, k) => `<tr class="editing split cur locked"><td></td><td></td><td></td><td></td>
     <td>${inp(`data-l="${k}" data-f="cat" ${LIST}`, l.cat, 'Category', `Category, line ${k + 1}`)}</td><td class="hide-s">${w(l.memo)}</td>
     <td class="num">${w(l.out ? fmt(applyEntry(l.out, 0)) : '')}</td><td class="num">${w(l.inn ? fmt(applyEntry(l.inn, 0)) : '')}</td><td>${k === e.lines.length - 1 ? acts : ''}</td></tr>`).join('');
-  const say = e.problem ? `<span class="neg" role="alert" id="entry-problem">${esc(e.problem)}</span>` : `<small class="lockline">${PADLOCK} Reconciled: only the category can change. Unlock it to change the rest.</small>`;
+  const say = e.problem ? `<span class="neg" role="alert" id="entry-problem">${esc(e.problem)}</span>` : `${loan ? `<small>${esc(changeLine(t))}</small> ` : ''}<small class="lockline">${PADLOCK} Reconciled: only the category can change. Unlock it to change the rest.</small>`;
   return h + `<tr class="editing problem cur"><td></td><td colspan="8">${say}</td></tr>`;
 }
 function saveRec() {
@@ -294,6 +320,8 @@ function saveRec() {
     const names = e.lines.map(l => catNamed(l.cat));
     const bad = names.findIndex(n => !n || n === UNALLOC); if (bad >= 0) return (e.problem = `Line ${bad + 1}: Choose a category from the list.`);
     remember('changed the categories of ' + about(t)); t.splits.forEach((s, k) => { s[0] = names[k]; });
+  } else if (isLoanPayment(t)) {
+    remember('changed the category of ' + about(t)); cashLegOf(t).cat = loanPayCat(t);
   } else {
     const name = catNamed(e.cat, e.own); if (!name) return (e.problem = 'Choose a category from the list.');
     remember('changed the category of ' + about(t)); t.cat = name;
@@ -302,7 +330,7 @@ function saveRec() {
 }
 function saveEntry() {
   const e = entry; if (e.rec) return saveRec();
-  const own = ACCT(e.acct), to = transferOf(e), shape = shapeOf(e), split = shape === 'split', transfer = !!to, wantsCat = shape !== 'transfer' && shape !== 'card-payment';
+  const own = ACCT(e.acct), to = transferOf(e), shape = shapeOf(e), split = shape === 'split', transfer = !!to, wantsCat = shape !== 'transfer' && shape !== 'payment';
   e.problem = ''; e.problemLine = null;
   if (!own) return (e.problem = 'Choose an account from the list.');
   const day = parseDate(e.date);
@@ -313,7 +341,7 @@ function saveEntry() {
   const was = e.at ? byId(e.at) : null;
   if (!was && !transfer && !e.payee.trim()) return (e.problem = 'Enter a payee.');
   if (!transfer && (/^(payment|transfer):/i.test(e.payee.trim()) || (was && was.transfer))) return (e.problem = 'Choose a payment or transfer from the list.');
-  if (wantsCat && !takesNoCat({ acct: own.id, transfer }) && !e.cat.trim()) return (e.problem = transfer ? `Choose a category for this ${to.group === 'loan' || own.group === 'loan' ? 'repayment' : 'transfer'}.`
+  if (wantsCat && !takesNoCat({ acct: own.id, transfer }) && !e.cat.trim()) return (e.problem = transfer ? 'Choose a category for this transfer.'
     : 'Choose a category. Use Unallocated for income. For a transfer, choose the account in Payee.');
   if (transfer && wantsCat && isSplitText(e.cat)) return (e.problem = 'A transfer cannot be split.');
   const catName = wantsCat && !split && e.cat.trim() ? catNamed(e.cat, e.own) : null;
@@ -340,7 +368,8 @@ function saveEntry() {
   if (oldPair) ROWS.splice(ROWS.indexOf(oldPair), 1);
   const base = { d: isoOf(day), memo: e.memo.trim() };
   if (transfer) {
-    const cat = shape === 'card-payment' ? payCatOf(own, to) : shape === 'transfer' ? 'Transfer' : catName;
+    /* A payment takes the account's payment category: a loan payment's on its cash leg, a card payment's shown on both. */
+    const cat = shape === 'payment' ? payCatOf(own, to) : shape === 'transfer' ? 'Transfer' : catName;
     const x = { ...base, id: was ? was.id : ++seq, acct: own.id, payee: legWords(own, to, total), cat: legCat(own, to, cat), amt: total, state: st, transfer: true };
     const y = { d: base.d, memo: '', id: oldPair ? oldPair.id : ++seq, acct: to.id, payee: legWords(to, own, -total), cat: legCat(to, own, cat), amt: -total, state: oldPair && oldPair.acct === to.id ? oldPair.state : 'u', transfer: true };
     x.pair = y.id; y.pair = x.id; ROWS.push(x, y); cur = x.id;
@@ -359,11 +388,13 @@ function openEdit(id, box) {
   entry = editEntry(t); cur = id; focusAfter = box || '#np'; selectAfter = true;
 }
 /* The prompt beneath a reconciled row: lockAsk: null | { id, box: the box asked for }. Where its category may change (a plain row, a
-   split's lines, a transfer carrying a category of its own; not a card payment, whose category is the card's, or a starting balance)
+   split's lines, a transfer with a tracking account, a loan payment holding anything but its payment category; not a card
+   payment, whose category is the card's, a loan payment already holding its own, or a starting balance)
    it offers Change category, which opens the row on its category alone and leaves it reconciled; Unlock and edit puts it back to
    cleared first. The focus starts on the first choice; a held key or a double click's second click presses nothing. */
 let lockAsk = null;
-const catOnly = t => t.state === 'r' && !t.start && (!t.transfer || pairShape(ACCT(t.acct), ACCT(pairOf(t).acct)) === 'transfer-cat');
+const catOnly = t => t.state === 'r' && !t.start && (!t.transfer || pairShape(ACCT(t.acct), ACCT(pairOf(t).acct)) === 'transfer-cat'
+  || (isLoanPayment(t) && cashLegOf(t).cat !== loanPayCat(t)));
 function lockRow(t) {
   const cat = catOnly(t);
   const words = cat ? 'This transaction is reconciled with the bank. Its category can change and it stays reconciled. To change anything else, unlock it: it goes back to cleared, and the account will need reconciling again.'
@@ -505,7 +536,7 @@ function selBar() {
   if (delAsk) return delBar();
   if (catAsk) return catBar();
   if (!picked.size) return '';
-  const sel = [...picked], net = sel.reduce((s, t) => s + t.amt, 0), fresh = sel.filter(t => t.fresh && t.cat).length, rec = sel.filter(t => t.state === 'r').length;
+  const sel = [...picked], net = sel.reduce((s, t) => s + t.amt, 0), fresh = sel.filter(t => t.fresh && !blocksTick(t)).length, rec = sel.filter(t => t.state === 'r').length;
   const shown = list().length, all = picked.size === shown && shown > drawn;
   const leave = rec ? ` title="Leaves the ${rec} reconciled alone"` : '';
   return `<div class="selbar many" role="toolbar" aria-label="Actions for selected transactions"><b${all ? ' title="Every transaction the filters show, drawn or not"' : ''}>${picked.size} selected</b><button class="btn ghost ic xsel" data-bulk="none" aria-label="Clear selection" title="Clear selection (Esc)">${ICON.x}</button><span>adds up to ${fmt(net)}</span>
@@ -517,26 +548,26 @@ function selBar() {
 }
 function approve(ts) {
   const fresh = ts.filter(t => t && t.fresh); if (!fresh.length) return toast('Nothing here needs approving');
-  const ready = fresh.filter(t => t.cat); if (!ready.length) return toast('Choose a category first. It cannot be approved without one.');
+  const ready = fresh.filter(t => !blocksTick(t)); if (!ready.length) return toast('Choose a category first. It cannot be approved without one.');
   remember(ready.length === 1 ? 'approved ' + about(ready[0]) : `approved ${ready.length} transactions`);
-  ready.forEach(t => { t.fresh = false; t.state = 'c'; });
+  ready.forEach(t => { giveOnTick(t); t.fresh = false; t.state = 'c'; });
   toast(ready.length === 1 ? 'Approved and cleared' : `Approved and cleared ${ready.length}`);
 }
 function toggle(id) {
   const t = byId(id); if (!t) return;
   if (t.state === 'r') return toast('Reconciled. Unlock it first to change it.');
-  if (t.state === 'u' && needsCat(t)) return toast('Choose a category first. It cannot be approved without one.');
+  if (t.state === 'u' && blocksTick(t)) return toast('Choose a category first. It cannot be approved without one.');
   remember(`marked ${about(t)} ${t.state === 'u' ? 'cleared' : 'not cleared'}`);
-  t.state = t.state === 'u' ? 'c' : 'u'; if (t.state === 'c') t.fresh = false;
+  giveOnTick(t); t.state = t.state === 'u' ? 'c' : 'u'; if (t.state === 'c') t.fresh = false;
 }
 function bulk(what, ts = [...picked]) {
   if (what === 'none') picked.clear();
   else if (what === 'approve') approve(ts);
   else if (what === 'delete') askDelete(ts);
   else if (what === 'clear' || what === 'unclear') {
-    const nocat = what === 'clear' ? ts.filter(t => t.state === 'u' && needsCat(t)).length : 0;
-    const open = ts.filter(t => t.state !== 'r' && !(what === 'clear' && needsCat(t))), skipped = ts.length - open.length - nocat;
-    remember(`marked ${open.length} ${what === 'clear' ? 'cleared' : 'not cleared'}`); open.forEach(t => { t.state = what === 'clear' ? 'c' : 'u'; if (what === 'clear') t.fresh = false; });
+    const nocat = what === 'clear' ? ts.filter(t => t.state === 'u' && blocksTick(t)).length : 0;
+    const open = ts.filter(t => t.state !== 'r' && !(what === 'clear' && blocksTick(t))), skipped = ts.length - open.length - nocat;
+    remember(`marked ${open.length} ${what === 'clear' ? 'cleared' : 'not cleared'}`); open.forEach(t => { giveOnTick(t); t.state = what === 'clear' ? 'c' : 'u'; if (what === 'clear') t.fresh = false; });
     toast(`${open.length} marked ${what === 'clear' ? 'cleared' : 'not cleared'}${skipped ? `, ${skipped} reconciled left alone` : ''}${nocat ? `, ${nocat} still need a category` : ''}`);
   }
 }
@@ -569,9 +600,14 @@ function rowHtml(t) {
   const box = `<input type="checkbox" data-pick="${i}" ${picked.has(t) ? 'checked' : ''} aria-label="Select ${esc(t.payee)}, ${fmt(t.amt)}">`;
   const hint = t.fresh ? approvalHint(t) : '';
   const st = `<button class="st ${t.state}" data-st="${i}" title="${STATE_NAME[t.state]}${hint ? '. ' + hint : ''}" aria-label="${STATE_NAME[t.state]}. ${esc(t.payee)}"${hint ? ` aria-describedby="hint-${i}"` : ''}>${t.state === 'r' ? PADLOCK : '&#10003;'}</button>${hint ? `<span id="hint-${i}" hidden>${hint}</span>` : ''}`;
-  const cat = needsCat(t) ? `<select class="catpick" data-cat="${i}" aria-label="Category for ${esc(t.payee)}"><option value="">Choose a category</option>${CAT_NAMES.map(c => `<option value="${esc(c)}">${esc(fullCat(c))}</option>`).join('')}</select>` : esc(fullCat(t.cat));
+  /* A loan payment takes only the loan's payment category: the pick offers that one answer (owner, 4 December 2026). */
+  const picks = needsCat(t) && isLoanPayment(t) ? `<option value="${esc(loanPayCat(t))}">Use ${esc(loanPayCat(t))}</option>`
+    : CAT_NAMES.map(c => `<option value="${esc(c)}">${esc(fullCat(c))}</option>`).join('');
+  /* A transfer's category shows on both legs (the app's transferCategory): a payment's or a tracking transfer's, read from its cash leg. */
+  const shownCat = t.transfer && t.cat === 'Transfer' && pairShape(a, ACCT(pairOf(t).acct)) !== 'transfer' ? cashLegOf(t).cat || 'Transfer' : t.cat;
+  const cat = needsCat(t) ? `<select class="catpick" data-cat="${i}" aria-label="Category for ${esc(t.payee)}"><option value="">Choose a category</option>${picks}</select>` : esc(fullCat(shownCat));
   let h = `<tr class="${t.fresh ? 'fresh' : ''}${picked.has(t) ? ' picked' : ''}${i === cur ? ' cur' : ''}" data-row="${i}">
-    <td>${box}</td><td>${numDate(t.d)}</td><td${titled(a.name)}>${esc(a.name)}</td><td${titled(t.payee)}>${esc(t.payee)}</td><td${needsCat(t) ? '' : titled(fullCat(t.cat))}>${cat}</td><td class="hide-s"${titled(t.memo)}>${esc(t.memo || '')}</td>
+    <td>${box}</td><td>${numDate(t.d)}</td><td${titled(a.name)}>${esc(a.name)}</td><td${titled(t.payee)}>${esc(t.payee)}</td><td${needsCat(t) ? '' : titled(fullCat(shownCat))}>${cat}</td><td class="hide-s"${titled(t.memo)}>${esc(t.memo || '')}</td>
     ${moneyCell(t.amt < 0 ? fmt(-t.amt) : '')}${moneyCell(t.amt > 0 ? fmt(t.amt) : '')}<td>${st}</td></tr>`;
   if (lockAsk && lockAsk.id === i) h += lockRow(t);
   if (t.splits) h += t.splits.map((s, k) => `<tr class="split${picked.has(t) ? ' picked' : ''}" data-row="${i}" data-line="${k}"><td></td><td></td><td></td><td></td><td${titled(fullCat(s[0]))}>${esc(fullCat(s[0]))}</td><td class="hide-s"${titled(s[2])}>${esc(s[2] || '')}</td>${moneyCell(s[1] < 0 ? fmt(-s[1]) : '')}${moneyCell(s[1] > 0 ? fmt(s[1]) : '')}<td></td></tr>`).join('');
@@ -798,17 +834,15 @@ function choosePayee(o) {
   const to = transferOf(entry);
   let fill = null;
   if (!to) { const p = findPayee(entry, entry.payee), s = p && p.name ? suggestions(p.name) : []; fill = s.length ? boxCat(s[0]) : ''; }
-  else if (pairEffect(ACCT(entry.acct), to)) fill = loanDefault(entry) || '';
-  if (fill !== null && !entry.chosen) { entry.cat = fill; entry.sugCat = fill || null; entry.autoCat = to && fill ? fill : null; if (LEAF_CATS.includes(fill)) entry.lastCat = fill; }
+  if (fill !== null && !entry.chosen) { entry.cat = fill; entry.sugCat = fill || null; if (LEAF_CATS.includes(fill)) entry.lastCat = fill; }
   const shape = shapeOf(entry);
   if (shape === 'split' && !entry.lines.length) entry.lines = [blankLine(entry.lastCat), blankLine()];
-  focusAfter = shape === 'transfer' || shape === 'card-payment' ? '[data-e="memo"]' : '#nc'; selectAfter = true; render();
+  focusAfter = shape === 'transfer' || shape === 'payment' ? '[data-e="memo"]' : '#nc'; selectAfter = true; render();
 }
 function chooseCat(o) {
   const line = pop.kind === 'line' ? +pop.el.dataset.l : null; closePop();
   if (line !== null) { entry.lines[line].cat = o.label; render(); return entry.rec ? $('[data-go="save"]').focus() : advance($(`[data-l="${line}"][data-f="cat"]`)); }
-  if (o.label !== entry.sugCat && o.label !== entry.autoCat) entry.chosen = true;
-  if (o.label !== entry.autoCat) entry.autoCat = null;
+  if (o.label !== entry.sugCat) entry.chosen = true;
   entry.cat = o.label; if (LEAF_CATS.includes(o.label)) entry.lastCat = o.label;
   const split = isSplitText(o.label);
   if (split && !entry.lines.length) entry.lines = [blankLine(entry.lastCat), blankLine()];
@@ -898,7 +932,7 @@ function ctxItems() {
   items.push({ go: 'edit', label: recOne ? 'Edit category' : 'Edit', key: 'E', off: one ? (recOne && noBulkCat(ts[0]) ? LOCKED : '') : 'Edit one transaction at a time' });
   items.push({ go: 'category', label: 'Change category', key: 'G', off: ts.some(t => !noBulkCat(t)) ? '' : 'None of these can take a category here' });
   items.push({ go: 'split', label: 'Split', key: 'S', off: splitOff(ts) });
-  if (ts.some(t => t.fresh)) items.push({ go: 'approve', label: 'Approve', key: 'A', off: ts.some(t => t.fresh && t.cat) ? '' : 'Choose a category first' });
+  if (ts.some(t => t.fresh)) items.push({ go: 'approve', label: 'Approve', key: 'A', off: ts.some(t => t.fresh && !blocksTick(t)) ? '' : 'Choose a category first' });
   const toClear = open.some(t => t.state === 'u'), toUnclear = open.some(t => t.state === 'c');
   if (toClear) items.push({ go: 'clear', label: 'Mark cleared', key: 'C' });
   if (toUnclear || !toClear) items.push({ go: 'unclear', label: 'Mark not cleared', key: toClear ? '' : 'C', off: toUnclear ? '' : LOCKED });
@@ -916,7 +950,7 @@ function openSplit(id) {
   const t = byId(id); if (!t || splitOff([t])) return toast(splitOff([t]));
   entry = editEntry(t); cur = id;
   entry.lines = [{ ...blankLine(entry.lastCat), out: entry.out, inn: entry.inn }, blankLine()];
-  entry.cat = 'Split'; entry.chosen = true; entry.autoCat = null; entry.sugCat = null;
+  entry.cat = 'Split'; entry.chosen = true; entry.sugCat = null;
   focusAfter = '[data-l="1"][data-f="cat"]'; selectAfter = true;
 }
 /* G, or Change category: for several ticked rows the selection bar's Category box; for one row, that row opened on its Category. */
@@ -1050,9 +1084,8 @@ document.addEventListener('input', e => {
   else if (f) {
     const was = shapeOf(entry);
     entry[f] = el.value;
-    if (f === 'cat') { entry.chosen = true; entry.autoCat = null; entry.sugCat = null; if (LEAF_CATS.includes(entry.cat)) entry.lastCat = entry.cat; }
-    const auto = f === 'out' || f === 'inn' ? loanDefault(entry) : null;
-    if (auto && auto !== entry.cat && (!entry.cat.trim() || entry.cat === entry.autoCat)) { entry.cat = auto; entry.autoCat = auto; focusAfter = focusKey(el); return render(); }
+    /* Changing the amount never changes the category: a loan payment's is the loan's either way (owner, 4 December 2026). */
+    if (f === 'cat') { entry.chosen = true; entry.sugCat = null; if (LEAF_CATS.includes(entry.cat)) entry.lastCat = entry.cat; }
     if (shapeOf(entry) !== was) {
       if (shapeOf(entry) === 'split' && !entry.lines.length) entry.lines = [blankLine(entry.lastCat), blankLine()];
       render(); const c = $(f === 'payee' ? '#np' : '#nc'); c.focus(); c.setSelectionRange(c.value.length, c.value.length); return;
