@@ -1,5 +1,5 @@
 // Pure account-register rules (brief 5.2).
-import type { Account, TransactionBase } from '../api/types';
+import type { Account, TransactionBase, TransferCategory } from '../api/types';
 import type { RegisterLayout } from './columns';
 import { L } from '../labels';
 import { isPaymentPair } from './entry';
@@ -15,7 +15,8 @@ export type TickCheck = 'ok' | 'reconciled' | 'needsCategory';
 /** Whether a row's tick can be toggled. A transaction cannot be ticked without a category. */
 export function tickCheck(t: TransactionBase): TickCheck {
   if (t.state === 'reconciled') return 'reconciled';
-  if (t.state === 'uncleared' && t.needsCategory) return 'needsCategory';
+  // A loan payment that a tick gives its payment category may be ticked (the server's `tickGivesCategory`, review A2).
+  if (t.state === 'uncleared' && t.needsCategory && !t.tickGivesCategory) return 'needsCategory';
   return 'ok';
 }
 
@@ -116,12 +117,45 @@ export const lineFieldAtColumn = (index: number, layout: RegisterLayout = 'accou
 
 /**
  * Whether a reconciled row opens with only its category to change (owner, 2 December 2026; SPEC 4.4, ReconciledLock): a
- * plain row or a split (its lines' categories), or a transfer that carries a category of its own (cash with a loan or
- * tracking account). Not a starting balance, a card payment (its category is the card's) or a transfer with no budget
- * effect: those ask to unlock. Only chooses which boxes the edit row offers; the server judges the write.
+ * plain row or a split (its lines' categories), a transfer with a tracking account, or a loan payment holding anything but
+ * the loan's payment category (`reconciledPaymentChanges`: it may take only that one, review A3). Not a starting balance, a
+ * card payment (its category is the card's), a loan payment already holding its payment category or a transfer with no
+ * budget effect: those ask to unlock. Edit on a reconciled row always asks first (owner, 4 December 2026); this chooses whether
+ * that prompt offers Change category and which boxes the edit row then offers; the server judges the write.
  */
 export const categoryOnly = (t: TransactionBase): boolean =>
-  t.state === 'reconciled' && !t.isStartingBalance && (!t.transferAccountId || (!!t.transferCategory && !t.transferCategory.fixed));
+  t.state === 'reconciled' && !t.isStartingBalance && (!t.transferAccountId || (!!t.transferCategory && (!t.transferCategory.fixed || reconciledPaymentChanges(t.transferCategory))));
+
+/**
+ * A reconciled loan payment whose stored effect is not the loan's payment category (review A3): the one change its lock takes
+ * (ReconciledLock with TransactionShape.LoanPaymentOnWrite) is to name that category, which Change category offers. One
+ * already holding it, and a card payment (no `paymentCategoryId`), can only be unlocked.
+ */
+export const reconciledPaymentChanges = (c: TransferCategory): boolean =>
+  !!c.paymentCategoryId && !(c.categoryId === c.paymentCategoryId && !c.isIncome);
+
+/**
+ * How many of these rows are reconciled rows the change of category on ticked rows reaches (owner, 4 December 2026): bulk
+ * setCategory leaves a transfer, a split and a starting balance alone whatever their state, so only a reconciled plain row
+ * changes. The same rule as the server's `reconciledCount` on All accounts (TransactionQueries); the bar asks first when
+ * this is above zero.
+ */
+export const reconciledReached = (rows: TransactionBase[]): number =>
+  rows.filter((t) => t.state === 'reconciled' && takesBulkCategory(t)).length;
+
+/** The fields the bulk category rule reads, so the fixtures' stored rows can be judged by it too. */
+type BulkCategoryFacts = Pick<TransactionBase, 'transferAccountId' | 'isStartingBalance'> & { splits: readonly unknown[] };
+
+/**
+ * Why bulk setCategory leaves a row alone, whatever its state, or null for a row it reaches: a transfer, a starting balance,
+ * a split, in that order. The client's copy of the server's one rule (`TransactionRules.SkipForBulkCategory`), used by
+ * `reconciledReached`, the category question's note and the fixtures' bulk write and `reconciledCount`.
+ */
+export const bulkCategorySkip = (t: BulkCategoryFacts): 'transfer' | 'startingBalance' | 'split' | null =>
+  t.transferAccountId ? 'transfer' : t.isStartingBalance ? 'startingBalance' : t.splits.length ? 'split' : null;
+
+/** Whether bulk setCategory reaches the row (`bulkCategorySkip` is null). */
+export const takesBulkCategory = (t: BulkCategoryFacts): boolean => bulkCategorySkip(t) === null;
 
 export function matchesSearch(t: TransactionBase, query: string, accountName: (id: string) => string | undefined, groupOf?: GroupOf, nameOf?: CategoryNameOf): boolean {
   if (!query) return true;

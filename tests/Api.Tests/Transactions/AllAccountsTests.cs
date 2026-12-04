@@ -143,7 +143,7 @@ public class AllAccountsTests(TestHost host) : IClassFixture<TestHost>
         await api.Ok(api.Patch($"/api/transactions/{waiting}", new { categoryId = food }));
         var bare = await Imported(api, cash, "flag-2", "2026-11-11", -900, "Odd Shop");
         await Add(api, cash, "2026-11-12", -800, food, "Fine Shop", cleared: true);
-        var repay = (await api.CreateTransaction(new { accountId = cash, date = "2026-11-13", amountCents = -30000, transferAccountId = loan, categoryId = food })).Id();
+        var repay = (await api.CreateTransaction(new { accountId = cash, date = "2026-11-13", amountCents = -30000, transferAccountId = loan })).Id();
         await Imported(api, loan, "flag-3", "2026-11-14", -2000, "Loan Fee");
         // A tracking leg waiting for approval, as only the importer writes one: it never counts.
         await ImportKit.AddAsync(host.Services,
@@ -397,11 +397,12 @@ public class AllAccountsTests(TestHost host) : IClassFixture<TestHost>
     public async Task A_transfer_whose_cash_leg_is_on_a_closed_account_is_found_by_its_open_leg()
     {
         var api = await NewBudget();
-        var food = await api.NewCategory("Closed Leg Food");
         var cash = await api.CreateAccount("Closing Cash");
         var loan = await api.CreateAccount("Kept Loan", group: "loan", openingCents: -500000, loan: Loan);
+        // A loan payment always takes the loan's payment category (owner, 4 December 2026).
+        var food = (await api.Account(loan)).GetProperty("paymentCategoryId").GetGuid();
         await api.CreateTransaction(new { accountId = cash, date = "2026-11-03", amountCents = 30000, payeeName = "Top Up", isIncome = true });
-        var cashLeg = (await api.CreateTransaction(new { accountId = cash, date = "2026-11-04", amountCents = -30000, transferAccountId = loan, categoryId = food })).Id();
+        var cashLeg = (await api.CreateTransaction(new { accountId = cash, date = "2026-11-04", amountCents = -30000, transferAccountId = loan })).Id();
         var loanLeg = (await api.Transactions(loan)).EnumerateArray().Single(t => t.GetProperty("transferAccountId").ValueKind != JsonValueKind.Null).Id();
 
         // Both legs open: the cash leg alone carries the category.
@@ -527,7 +528,7 @@ public class AllAccountsTests(TestHost host) : IClassFixture<TestHost>
         var loan = await api.CreateAccount("Hide Loan", group: "loan", openingCents: -500000, loan: Loan);
         var shop = await Add(api, cash, "2026-11-08", -1200, food, "Hide Shop");
         await api.CreateTransaction(new { accountId = cash, date = "2026-11-09", amountCents = -4000, transferAccountId = savings });
-        await api.CreateTransaction(new { accountId = cash, date = "2026-11-10", amountCents = -30000, transferAccountId = loan, categoryId = food });
+        await api.CreateTransaction(new { accountId = cash, date = "2026-11-10", amountCents = -30000, transferAccountId = loan });
         var loanStart = (await api.Transactions(loan)).EnumerateArray().Single(t => t.GetProperty("isStartingBalance").GetBoolean()).Id();
 
         var hidden = await List(api, "?transfers=hide");

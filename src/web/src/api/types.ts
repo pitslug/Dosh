@@ -359,7 +359,18 @@ export type TransactionState = 'uncleared' | 'cleared' | 'reconciled';
 
 export interface SplitLine { id: Id; categoryId: Id | null; categoryName: string | null; amountCents: Cents; memo: string }
 
-export interface TransferCategory { categoryId: Id | null; categoryName: string | null; isIncome: boolean; fixed: boolean }
+/**
+ * `onWriteCategoryId` and its name (review B2, 4 December 2026): for a loan payment, the loan's payment category when a hand
+ * write would store it (TransactionShape.LoanPaymentOnWrite); null when a write keeps what is stored (a reconciled cash leg, a
+ * closed loan) and on anything but a loan payment.
+ */
+export interface TransferCategory {
+  categoryId: Id | null; categoryName: string | null; isIncome: boolean; fixed: boolean; onWriteCategoryId: Id | null; onWriteCategoryName: string | null;
+  /** For a loan payment, the loan's payment category: the one category a person may name for it (review A2, A3); null otherwise. */
+  paymentCategoryId: Id | null; paymentCategoryName: string | null;
+  /** That category is hidden (a closed loan's): the register names it "Use {name} (hidden)" (owner, 4 December 2026). */
+  paymentCategoryHidden: boolean;
+}
 
 /** A register row as both registers show it (SPEC 4.4): everything but the running total, which belongs to one account. */
 export interface TransactionBase {
@@ -387,13 +398,19 @@ export interface TransactionBase {
   countsToCategorise: boolean;
   /** Counted as waiting for the person (SPEC 4.4): the to-do filter shows these and `attentionCount` counts them. */
   countsForAttention: boolean;
+  /**
+   * A tick gives the row the category it waits for (review A2, 4 December 2026): a loan payment that a hand write gives the
+   * loan's payment category. `tickCheck` reads it, and the row says "Tick to approve".
+   */
+  tickGivesCategory: boolean;
   isIncome: boolean;
   isStartingBalance: boolean;
   transferAccountId: Id | null;
   /**
    * A transfer's budget effect, the same on both legs whichever leg stores it (SPEC 4.4): between cash and a loan or
-   * tracking account the cash leg's category or income (both empty when none is set); between cash and a card the
-   * card's payment category, `fixed`. Null on a transfer with no budget effect and on a row that is not a transfer.
+   * tracking account the cash leg's category or income (both empty when none is set), `fixed` between cash and a loan
+   * (its category is the loan's payment category, which every hand write gives it; owner, 4 December 2026); between cash and
+   * a card the card's payment category, `fixed`. Null on a transfer with no budget effect and on a row that is not a transfer.
    */
   transferCategory: TransferCategory | null;
   splits: SplitLine[];
@@ -422,7 +439,9 @@ export interface AllAccountsQuery {
 }
 /** One page; the totals cover every row the filters match, the two banner counts every open account whatever the filters. */
 export interface AllAccountsList {
-  transactions: AllAccountsRow[]; totalCount: number; outCents: Cents; inCents: Cents; toApproveCount: number; toCategoriseCount: number;
+  transactions: AllAccountsRow[]; totalCount: number;
+  /** How many matched rows are reconciled rows a change of category reaches (not a transfer, split or starting balance). */
+  reconciledCount: number; outCents: Cents; inCents: Cents; toApproveCount: number; toCategoriseCount: number;
   nextOffset: number | null;
 }
 
@@ -611,6 +630,8 @@ export interface Funding {
    * fortnightly need the Plan rounded up to the cent, otherwise the Plan; 0 with no need. The Plan column keeps `planCents`.
    */
   planFundCents: Cents;
+  /** What Return and hide may move to Unallocated without overspending a later month (SPEC 4.9): the lowest Available from the month on, never below zero. */
+  returnableCents: Cents;
 }
 
 /** What funding a period adds to one month. */
@@ -729,7 +750,11 @@ export interface MoveLine {
 export interface CategoryMoves { month: IsoMonth; categoryId: Id; allocatedCents: Cents; lines: MoveLine[] }
 
 /** POST /budget/{month}/moves (SPEC 4.6): a null side is Unallocated. */
-export interface MoveRequest { fromCategoryId: Id | null; toCategoryId: Id | null; amountCents: Cents }
+/**
+ * A move (SPEC 4.6). `expectReturnableCents`, sent by Return and hide only: the source's `funding.returnableCents` as read;
+ * the server refuses 409 `return_changed` when its figure for the month is no longer that.
+ */
+export interface MoveRequest { fromCategoryId: Id | null; toCategoryId: Id | null; amountCents: Cents; expectReturnableCents?: Cents }
 
 export interface FundUnderfundedResult {
   /** Null when nothing was allocated (SPEC 4.14). */

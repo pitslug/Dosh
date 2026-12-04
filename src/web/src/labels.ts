@@ -235,6 +235,38 @@ export const MOVES_TEXT = {
   opening: (held: string) => `${held} before this list began`,
 } as const;
 
+/**
+ * Hide on a category that holds money (owner, 3 December 2026; mockups/budget.html `hideBox`, windows.js `cat-return`).
+ * Amounts are the server's Available, already formatted.
+ */
+export const HIDE_TEXT = {
+  title: (name: string) => `Hide ${name}`,
+  holds: (name: string, amount: string) => `${name} holds ${amount}. Return it to Unallocated and hide it?`,
+  holdsPart: (name: string, amount: string, returnable: string) =>
+    `${name} holds ${amount}, of which ${returnable} can be returned without overspending a later month. Return that and hide it?`,
+  needed: (name: string, amount: string) => `${name} holds ${amount}, but returning any of it would overspend a later month, so none can be returned. It stays shown.`,
+  /** Escape or Cancel on a question whose Return and hide is on its way: the box closes, the Return completes. */
+  stillOnWay: 'Return and hide is still on its way.',
+  /** This month could not be read when Hide was pressed (every read was overtaken by another). */
+  notRead: 'Wait for this month to load, then try again.',
+  /** The server's refusal code when the returnable figure changed since it was read (SPEC 4.6). */
+  changedCode: 'return_changed',
+  overspent: (name: string, amount: string) => `${name} is overspent by ${amount}. Cover it first.`,
+  items: (name: string) => `${name} has line items holding money. Hide each line item first.`,
+  /** A line item already hidden still holds money (`holds`) or is overspent: show it and deal with its money first. */
+  hiddenItem: (item: string, parent: string, amount: string, holds: boolean) => holds
+    ? `${item}, a hidden line item of ${parent}, still holds ${amount}. Show it and return its money first.`
+    : `${item}, a hidden line item of ${parent}, is overspent by ${amount}. Show it and cover it first.`,
+  /** Undo and Redo while Hide's question is open. */
+  questionOpen: 'Answer the question first',
+  go: 'Return and hide',
+  cover: 'Cover overspending',
+  /** The mark beside a hidden category's name while the budget page still shows it. */
+  mark: 'hidden',
+  hidden: (name: string) => `${name} hidden. Show it again in Categories.`,
+  shown: (name: string) => `${name} shown`,
+} as const;
+
 /** The Now and Plan boxes as funding buttons (owner, 2 December 2026); the table is the month only (3 December). */
 export const FUND_BOX = {
   nowLabel: `${L.now}, this month`,

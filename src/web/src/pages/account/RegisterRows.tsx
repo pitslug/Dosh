@@ -1,4 +1,4 @@
-import { useId, type MouseEvent, type ReactNode } from 'react';
+import { useId, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react';
 import type { Account, TransactionBase } from '../../api/types';
 import type { RegisterLayout } from '../../register/columns';
 import { STATE_TEXT, UNDO_TEXT } from '../../labels';
@@ -33,7 +33,8 @@ const clickedLineField = (e: MouseEvent, line: number, layout: RegisterLayout): 
  * the Note column: Note shows the row's own memo only (owner, 1 December 2026). The bold row, the state circle, the
  * legend and the banner above the table say the rest.
  */
-const approvalHint = (t: TransactionBase) => (t.needsCategory ? 'From the bank. Choose a category, then tick to approve.' : 'From the bank. Tick to approve.');
+const approvalHint = (t: TransactionBase) =>
+  (t.needsCategory && !t.tickGivesCategory ? 'From the bank. Choose a category, then tick to approve.' : 'From the bank. Tick to approve.');
 
 /**
  * A click on the row (or one of a split's lines) goes to onRowClick, which selects it or, on the current row, opens it
@@ -57,6 +58,12 @@ export function TransactionRow({ t, current, picked, accountName, accountGroup, 
   const category = t.needsCategory ? '' : categoryText(t, nameOf);
   const hintId = useId();
   const hint = t.needsApproval ? approvalHint(t) : null;
+  // A loan payment takes only the loan's payment category (review A2): the pick offers that one answer, "Use {name}", the
+  // server's own (`transferCategory.paymentCategoryId`), even when the category is hidden on a closed loan, where it reads
+  // "Use {name} (hidden)" from the server's `paymentCategoryHidden` (owner, 4 December 2026).
+  const paymentId = t.transferCategory?.fixed ? t.transferCategory.paymentCategoryId : null;
+  const loanPayment = paymentId ? { value: paymentId, label: t.transferCategory?.paymentCategoryName ?? nameOf(paymentId) ?? '' } : null;
+  const pickable = loanPayment ? [loanPayment] : categories;
   const click = (e: MouseEvent) => onRowClick(clickedField(e, layout));
   const all = layout === 'all';
   const account = t.accountName ?? accountName(t.accountId) ?? '';
@@ -80,9 +87,9 @@ export function TransactionRow({ t, current, picked, accountName, accountGroup, 
         <td title={titled(category)}>
           {t.needsCategory ? (
             <select className="catpick" aria-label={`Category for ${payee}`} value="" onClick={(e) => e.stopPropagation()} aria-disabled={inert || undefined}
-              onChange={(e) => { if (inert) return; const o = categories.find((c) => c.value === e.target.value); if (o) onCategory(o.value, o.label); }}>
+              onChange={(e) => { if (inert) return; const o = pickable.find((c) => c.value === e.target.value); if (o) onCategory(o.value, o.label); }}>
               <option value="">Choose a category</option>
-              {categories.map((c) => <option key={c.value} value={c.value}>{c.label}</option>)}
+              {pickable.map((c) => <option key={c.value} value={c.value}>{c.value === loanPayment?.value ? `Use ${c.label}${t.transferCategory?.paymentCategoryHidden ? ' (hidden)' : ''}` : c.label}</option>)}
             </select>
           ) : category}
         </td>
@@ -115,16 +122,28 @@ export function TransactionRow({ t, current, picked, accountName, accountGroup, 
   );
 }
 
-/** Asked before editing a reconciled row: reconciliation is a lock (brief 5.3). */
-export function UnlockRow({ onUnlock, onKeep, showNote }: { onUnlock: () => void; onKeep: () => void; showNote: boolean }) {
+/** A key still held from whatever opened the prompt (E or Enter on the row) must not press the button the focus lands on. */
+const heldKey = (e: KeyboardEvent<HTMLButtonElement>) => { if (e.repeat && (e.key === 'Enter' || e.key === ' ')) e.preventDefault(); };
+
+/**
+ * Asked before editing a reconciled row: reconciliation is a lock (brief 5.3). Where its category may change (`onCategory`,
+ * `categoryOnly`; owner, 4 December 2026) it offers Change category first, which opens the edit row on the category alone and
+ * keeps the row reconciled; Unlock and edit unlocks it; Keep it locked closes the prompt. The focus starts on the first
+ * choice. A click that is the second of a double click presses nothing, and a held key nothing either.
+ */
+export function UnlockRow({ onUnlock, onKeep, onCategory, showNote }: { onUnlock: () => void; onKeep: () => void; onCategory?: () => void; showNote: boolean }) {
   // Spans every column after the first, as the header has them: with notes hidden there is one fewer (`no-note`).
+  const once = (go: () => void) => (e: MouseEvent) => { if (e.detail > 1) return; go(); };
   return (
     <tr className="unlock">
       <td></td>
       <td colSpan={showNote ? 8 : 7}>
-        <span role="alert">This transaction is reconciled with the bank. Unlock it to change it? It goes back to cleared, and the account will need reconciling again.</span>
+        <span role="alert">{onCategory
+          ? 'This transaction is reconciled with the bank. Its category can change and it stays reconciled. To change anything else, unlock it: it goes back to cleared, and the account will need reconciling again.'
+          : 'This transaction is reconciled with the bank. Unlock it to change it? It goes back to cleared, and the account will need reconciling again.'}</span>
         {' '}
-        <button type="button" className="btn ghost" autoFocus onClick={onUnlock}>Unlock and edit</button>
+        {onCategory && <><button type="button" className="btn ghost" autoFocus onKeyDown={heldKey} onClick={once(onCategory)}>Change category</button>{' '}</>}
+        <button type="button" className="btn ghost" autoFocus={!onCategory} onKeyDown={heldKey} onClick={once(onUnlock)}>Unlock and edit</button>
         {' '}
         <button type="button" className="btn ghost" onClick={onKeep}>Keep it locked</button>
       </td>

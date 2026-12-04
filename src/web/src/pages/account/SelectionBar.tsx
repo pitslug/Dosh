@@ -1,4 +1,4 @@
-import { forwardRef, useState, type ForwardedRef, type ReactElement, type Ref } from 'react';
+import { forwardRef, useEffect, useState, type ForwardedRef, type MouseEvent, type ReactElement, type Ref } from 'react';
 import type { CategoryGroup, TransactionBase } from '../../api/types';
 import { formatMoney } from '../../money';
 import { findOption, lineOptions, type EntryOption } from '../../register/entry';
@@ -7,24 +7,37 @@ import { CloseIcon, PadlockIcon } from '../../ui/icons';
 import type { CategoryOption } from './categoryOptions';
 import { EntryCombo } from './EntryCombo';
 import type { useRegisterActions } from './useRegisterActions';
+import { KEPT } from './useRegisterList';
 
 type Mode = 'idle' | 'category';
 
-/** Actions for the selected transactions, whatever their state (brief 5.2). Delete asks in the bar above the list (`DeleteBar`). */
-export function SelectionBar<T extends TransactionBase>({ picked, onClear, onDelete, actions, categories, inert = false }: {
+/**
+ * Actions for the selected transactions, whatever their state (brief 5.2). Delete asks in the bar above the list (`DeleteBar`),
+ * and so does Change category when a ticked row it reaches is reconciled (`onSetCategory`, `useRegisterList`'s
+ * `changeCategoryOf`; owner, 4 December 2026).
+ */
+export function SelectionBar<T extends TransactionBase>({ picked, onClear, onDelete, onSetCategory, actions, categories, inert = false, hidden = false }: {
   picked: T[]; onClear: () => void; onDelete: (list: T[]) => void; actions: ReturnType<typeof useRegisterActions>; categories: CategoryOption[];
+  /** Change category on the ticked rows: sends at once, or asks first; resolves truthy once a change was sent and accepted. */
+  onSetCategory: (list: T[], categoryId: string, label: string) => Promise<unknown>;
   /** The rows on screen are borrowed while a new read loads: its actions do nothing until they land (`aria-disabled`). */
   inert?: boolean;
+  /** Out of sight while a question about its change of category is asked, so what was chosen survives Keep. */
+  hidden?: boolean;
 }) {
   const [mode, setMode] = useState<Mode>('idle');
   const [categoryId, setCategoryId] = useState('');
-  if (!picked.length) return null;
+  // A selection emptied (cleared, or a new search or filter) starts the next one on the bar's buttons.
+  const none = !picked.length;
+  useEffect(() => { if (none) setMode('idle'); }, [none]);
+  if (none) return null;
   const ids = picked.map((t) => t.id);
   const net = picked.reduce((s, t) => s + t.amountCents, 0);
-  const done = (r: unknown) => { if (r) setMode('idle'); };
+  // Back to its buttons once a change was sent and accepted; after Keep the chosen category stays.
+  const done = (r: unknown) => { if (r && r !== KEPT) setMode('idle'); };
 
   return (
-    <div className="selbar" role="toolbar" aria-label="Actions for selected transactions">
+    <div className="selbar" role="toolbar" aria-label="Actions for selected transactions" hidden={hidden || undefined}>
       <b>{picked.length} selected</b><span>adds up to {formatMoney(net)}</span>
       {mode === 'idle' && (
         <>
@@ -43,7 +56,11 @@ export function SelectionBar<T extends TransactionBase>({ picked, onClear, onDel
             {categories.filter((c) => !c.unallocated).map((c) => <option key={c.value} value={c.value}>{c.label}</option>)}
           </select>
           <button type="button" className="btn" disabled={!categoryId}
-            aria-disabled={inert || undefined} onClick={() => { if (!inert) void actions.bulk(ids, 'setCategory', categoryId).then(done); }}>Apply</button>
+            aria-disabled={inert || undefined} onClick={() => {
+              if (inert) return;
+              const label = categories.find((c) => c.value === categoryId)?.label ?? '';
+              void onSetCategory(picked, categoryId, label).then(done);
+            }}>Apply</button>
           <button type="button" className="btn ghost" onClick={() => setMode('idle')}>Cancel</button>
         </>
       )}
@@ -54,7 +71,8 @@ export function SelectionBar<T extends TransactionBase>({ picked, onClear, onDel
 /**
  * All accounts' selection bar (mockups/all-accounts.html), one line: how many are ticked and what they add up to, a clear
  * button, the Category box (the register's list: choosing an answer sets it on every ticked row in one bulk call, reconciled
- * rows included, since only their category changes; the server leaves alone what takes none), Approve, Mark cleared, Mark
+ * rows included, since only their category changes, after asking when any is reconciled (`onSetCategory`; owner, 4 December
+ * 2026); the server leaves alone what takes none), Approve, Mark cleared, Mark
  * not cleared and Delete, and a note of how many are reconciled. Income is not offered: bulk setCategory takes a category.
  *
  * `matching` (owner, 3 December 2026; SPEC 4.4): when every loaded row is ticked and the server counts more, the bar offers
@@ -62,9 +80,11 @@ export function SelectionBar<T extends TransactionBase>({ picked, onClear, onDel
  * rows, and only its Category box acts, through `onChooseMatching` (the page asks first); the other actions work on ticked
  * rows only and are `aria-disabled`. Every count is the server's.
  */
-export const ManySelectionBar = forwardRef(function ManySelectionBar<T extends TransactionBase>({ picked, onClear, onDelete, actions, groups, options, inert = false, matching }: {
-  picked: T[]; onClear: () => void; onDelete: (list: T[]) => void; actions: ReturnType<typeof useRegisterActions>;
-  groups: CategoryGroup[]; options: EntryOption[]; inert?: boolean; matching?: MatchingSelection;
+export const ManySelectionBar = forwardRef(function ManySelectionBar<T extends TransactionBase>({ picked, onClear, onDelete, onSetCategory, actions, groups, options, inert = false, matching, hidden = false }: {
+  picked: T[]; onClear: () => void; onDelete: (list: T[]) => void; onSetCategory: (list: T[], categoryId: string, label: string) => Promise<unknown>;
+  actions: ReturnType<typeof useRegisterActions>; groups: CategoryGroup[]; options: EntryOption[]; inert?: boolean; matching?: MatchingSelection;
+  /** Out of sight while a question about its change of category is asked, so the chosen category survives Keep. */
+  hidden?: boolean;
 }, ref: ForwardedRef<HTMLInputElement>) {
   const [text, setText] = useState('');
   if (!picked.length) return null;
@@ -80,13 +100,13 @@ export const ManySelectionBar = forwardRef(function ManySelectionBar<T extends T
     const o = findOption(categories, label);
     if (o?.choice.kind !== 'category') return;
     if (all) { all.onChooseMatching(o.choice.id, label); setText(''); return; }
-    await actions.bulk(picked.map((t) => t.id), 'setCategory', o.choice.id);
-    setText('');
+    // Asks first, in the bar above the list, when a ticked row it reaches is reconciled (owner, 4 December 2026).
+    if (await onSetCategory(picked, o.choice.id, label) !== KEPT) setText('');
   }
   // With everything matching selected, the actions below work on ticked rows only.
   const held = all ? HELD_MANY : undefined;
   return (
-    <div className="selbar many" role="toolbar" aria-label="Actions for selected transactions">
+    <div className="selbar many" role="toolbar" aria-label="Actions for selected transactions" hidden={hidden || undefined}>
       {all
         ? <b title="Every transaction the filters match, loaded or not">All {all.total.toLocaleString('en-AU')} matching selected</b>
         : <b>{picked.length} selected</b>}
@@ -111,8 +131,9 @@ export const ManySelectionBar = forwardRef(function ManySelectionBar<T extends T
     </div>
   );
 }) as <T extends TransactionBase>(props: {
-  picked: T[]; onClear: () => void; onDelete: (list: T[]) => void; actions: ReturnType<typeof useRegisterActions>;
-  groups: CategoryGroup[]; options: EntryOption[]; inert?: boolean; matching?: MatchingSelection; ref?: Ref<HTMLInputElement>;
+  picked: T[]; onClear: () => void; onDelete: (list: T[]) => void; onSetCategory: (list: T[], categoryId: string, label: string) => Promise<unknown>;
+  actions: ReturnType<typeof useRegisterActions>;
+  groups: CategoryGroup[]; options: EntryOption[]; inert?: boolean; matching?: MatchingSelection; hidden?: boolean; ref?: Ref<HTMLInputElement>;
 }) => ReactElement | null;
 
 /** Why an action other than Change category does nothing while everything matching is selected. */
@@ -128,17 +149,58 @@ export interface MatchingSelection {
 }
 
 /**
- * What changing the category of everything matching asks, once, in the bar above the list (the page's confirm, as Delete
- * asks). Its words say only what is known before the press: the server's count of rows matching, and that transfers, splits
- * and starting balances keep theirs (the answer counts them). How many are reconciled is not said: the page knows it only
- * for the rows loaded. Its keys are the register's, as Delete's are (`useRegisterList`'s `asking`).
+ * What the bar says about the reconciled rows a change of category reaches (owner, 4 December 2026): "1 of these 3 is
+ * reconciled: its category changes and it stays reconciled.", or "of them" where the whole is "up to" a count.
  */
-export function ChangeMatchingBar({ count, label, onYes, onKeep }: { count: number; label: string; onYes: () => void; onKeep: () => void }) {
+function reconciledWords(reconciled: number, of: number | null): string {
+  const one = reconciled === 1;
+  return `${reconciled.toLocaleString('en-AU')} of ${of === null ? 'them' : `these ${of.toLocaleString('en-AU')}`} ${one ? 'is' : 'are'} reconciled: `
+    + `${one ? 'its' : 'their'} category changes and ${one ? 'it stays' : 'they stay'} reconciled.`;
+}
+
+/** Yes on a question asked after a warning: a click that is the second of a double click answers nothing. */
+const onlyFirstClick = (go: () => void) => (e: MouseEvent) => { if (e.detail > 1) return; go(); };
+
+/**
+ * What changing the category of everything matching asks, once, in the bar above the list (the page's confirm, as Delete
+ * asks). Its words say only what is known before the press: the server's count of rows matching, how many of them are
+ * reconciled rows the change reaches (the server's `reconciledCount`, owner 4 December 2026), and that transfers, splits and
+ * starting balances keep theirs (the answer counts them). Its keys are the register's, as Delete's are (`useRegisterList`'s
+ * `asking`).
+ */
+export function ChangeMatchingBar({ count, reconciled, label, onYes, onKeep }: { count: number; reconciled: number; label: string; onYes: () => void; onKeep: () => void }) {
   return (
     <div className="selbar" role="alertdialog" aria-labelledby="change-matching-question">
       <b id="change-matching-question">Change the category of up to {count.toLocaleString('en-AU')} transaction{count === 1 ? '' : 's'} to {label}?</b>
+      {reconciled > 0 && <span>{reconciledWords(reconciled, null)}</span>}
       <span>Transfers, splits and starting balances are left as they are.</span>
-      <button type="button" className="btn" autoFocus onClick={onYes}>Yes, change</button>
+      <button type="button" className="btn" autoFocus onClick={onlyFirstClick(onYes)}>Yes, change</button>
+      <button type="button" className="btn ghost" onClick={onKeep}>Keep</button>
+    </div>
+  );
+}
+
+/** A change of category that asks first because it reaches reconciled rows (`useRegisterList`'s `changeCategoryOf`). */
+export interface CategoryQuestion { count: number; reconciled: number; leftAlone: boolean; label: string }
+
+/**
+ * What a change of category asks, in the bar above the list, when it reaches a reconciled row (owner, 4 December 2026): the
+ * quick category pick on a reconciled row, or Change category on ticked rows of which one it reaches is reconciled. One row:
+ * "Change the category of this reconciled transaction to Living: Household?"; several by count, saying how many are
+ * reconciled. The rows stay reconciled. Yes, change and Keep; the focus starts on Yes; its keys are Delete's
+ * (`useRegisterList`).
+ */
+export function CategoryAskBar({ question, onYes, onKeep }: { question: CategoryQuestion; onYes: () => void; onKeep: () => void }) {
+  const { count, reconciled, leftAlone, label } = question;
+  const one = count === 1;
+  return (
+    <div className="selbar" role="alertdialog" aria-labelledby="change-category-question">
+      <b id="change-category-question">{one
+        ? `Change the category of this reconciled transaction to ${label}?`
+        : `Change the category of ${count.toLocaleString('en-AU')} transactions to ${label}?`}</b>
+      <span>{one ? 'It stays reconciled. Nothing else on it changes.' : reconciledWords(reconciled, count)}</span>
+      {leftAlone && <span>Transfers, splits and starting balances are left as they are.</span>}
+      <button type="button" className="btn" autoFocus onClick={onlyFirstClick(onYes)}>Yes, change</button>
       <button type="button" className="btn ghost" onClick={onKeep}>Keep</button>
     </div>
   );

@@ -72,11 +72,24 @@ public sealed record SplitView(Guid Id, Guid? CategoryId, string? CategoryName, 
 
 /// <summary>
 /// A transfer's budget effect, the same on both legs whichever leg stores it (SPEC 2.4, 4.4). Between cash and a loan or
-/// tracking account it is the cash leg's category or income (both empty when none is set); between cash and a card it is
-/// the card's payment category, <see cref="Fixed"/>, since the card leg's payment activity is not a stored category. Null
+/// tracking account it is the cash leg's category or income (both empty when none is set), <see cref="Fixed"/> between cash
+/// and a loan (a hand write always gives a loan payment the loan's payment category, owner 4 December 2026; a stored one
+/// shows what it holds); between cash and a card it is the card's payment category, <see cref="Fixed"/>, since the card
+/// leg's payment activity is not a stored category. Null
 /// on a transfer with no budget effect and on a row that is not a transfer. Display only: nothing is stored for it.
 /// </summary>
-public sealed record TransferCategoryView(Guid? CategoryId, string? CategoryName, bool IsIncome, bool Fixed);
+/// <remarks>
+/// <see cref="OnWriteCategoryId"/> and its name (review B2, 4 December 2026): for a loan payment, the category a hand write
+/// would store, the loan's payment category, when <see cref="TransactionShape.LoanPaymentOnWrite"/> says a write gives it;
+/// null when a write keeps what is stored (a reconciled cash leg, a closed loan) and on anything but a loan payment.
+/// <see cref="PaymentCategoryId"/> and its name (review A2): for a loan payment, the loan's payment category, the one category
+/// a person may name for it whatever the rule says (the register's single quick-pick answer and Change category on a
+/// reconciled row); null on anything else. <see cref="PaymentCategoryHidden"/>: that category is hidden (a closed loan's),
+/// so the register names its answer "Use {name} (hidden)" (owner, 4 December 2026); false on anything else.
+/// </remarks>
+public sealed record TransferCategoryView(
+    Guid? CategoryId, string? CategoryName, bool IsIncome, bool Fixed, Guid? OnWriteCategoryId = null, string? OnWriteCategoryName = null,
+    Guid? PaymentCategoryId = null, string? PaymentCategoryName = null, bool PaymentCategoryHidden = false);
 
 public sealed record TransactionView(
     Guid Id,
@@ -118,6 +131,12 @@ public sealed record TransactionView(
 
     /// <summary>Whether the row is counted as waiting for the person (<see cref="TransactionRules.CountsForAttention"/>); the to-do filter shows these.</summary>
     public bool CountsForAttention { get; init; }
+
+    /// <summary>
+    /// Whether a tick gives the row the category it waits for (review A2, 4 December 2026): it needs a category and is a loan
+    /// payment that a hand write gives the loan's payment category (<see cref="TransferCategoryView.OnWriteCategoryId"/>).
+    /// </summary>
+    public bool TickGivesCategory { get; init; }
 }
 
 /// <summary>What a delete answers: the undo step it recorded.</summary>
@@ -167,18 +186,23 @@ public sealed record AllAccountsRow(
     /// <summary>As on <see cref="TransactionView"/>.</summary>
     public bool CountsForAttention { get; init; }
 
+    /// <summary>As on <see cref="TransactionView"/>.</summary>
+    public bool TickGivesCategory { get; init; }
+
     public static AllAccountsRow From(TransactionView v, string accountName) => new(
         v.Id, v.BudgetId, v.AccountId, accountName, v.Date, v.AmountCents, v.PayeeId, v.PayeeName, v.CategoryId, v.CategoryName, v.Memo, v.State,
         v.NeedsApproval, v.NeedsAttention, v.NeedsCategory, v.IsIncome, v.IsStartingBalance, v.TransferAccountId, v.TransferCategory, v.Splits)
     {
-        CountsToCategorise = v.CountsToCategorise, CountsForAttention = v.CountsForAttention,
+        CountsToCategorise = v.CountsToCategorise, CountsForAttention = v.CountsForAttention, TickGivesCategory = v.TickGivesCategory,
     };
 }
 
 /// <summary>
 /// One page of All accounts. <c>TotalCount</c>, <c>OutCents</c> and <c>InCents</c> cover every row the filters match, not
 /// the page; <c>ToApproveCount</c> and <c>ToCategoriseCount</c> cover every open account whatever the filters.
-/// <c>NextOffset</c> is the offset of the next page, or null after the last.
+/// <c>ReconciledCount</c> is how many of the rows the filters match are reconciled rows a change of category reaches (owner,
+/// 4 December 2026), for the confirm before changing everything matching. <c>NextOffset</c> is the offset of the next page,
+/// or null after the last.
 /// </summary>
 public sealed record AllAccountsList(
-    IReadOnlyList<AllAccountsRow> Transactions, int TotalCount, long OutCents, long InCents, int ToApproveCount, int ToCategoriseCount, int? NextOffset);
+    IReadOnlyList<AllAccountsRow> Transactions, int TotalCount, int ReconciledCount, long OutCents, long InCents, int ToApproveCount, int ToCategoriseCount, int? NextOffset);

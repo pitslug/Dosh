@@ -69,7 +69,8 @@ describe('the register\'s to-do banner and filter', () => {
     open(`/b/${FIXTURE_BUDGET_ID}/accounts/mortgage`);
 
     expect(await screen.findByRole('combobox', { name: /^Category for Payment from Bills account/ })).toBeTruthy();
-    expect(screen.getByText('From the bank. Choose a category, then tick to approve.')).toBeTruthy();
+    // A tick gives a loan payment its payment category (review A2, tickGivesCategory), so the row only asks for the tick.
+    expect(screen.getByText('From the bank. Tick to approve.')).toBeTruthy();
     const todo = await todoBanner();
     expect(todo.textContent).toContain('1 to approve');
     expect(todo.textContent).not.toContain('to categorise');

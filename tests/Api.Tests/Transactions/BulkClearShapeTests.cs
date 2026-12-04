@@ -36,13 +36,13 @@ public class BulkClearShapeTests(TestHost host) : IClassFixture<TestHost>
     [Fact]
     public async Task A_transfer_leg_is_cleared_on_the_category_its_other_leg_carries_and_skipped_without_one()
     {
+        // A tracking transfer: a loan payment is given its payment category by the tick (LoanPaymentCategoryTests).
         var cash = await _api.CreateAccount("Shape Clear Cash", openingCents: 100_000);
-        var loan = await _api.CreateAccount("Shape Clear Loan", group: "loan", openingCents: -500_000,
-            loan: new { rateBasisPoints = 600, repaymentCents = 15_000, frequency = "monthly", nextDue = "2026-12-01" });
+        var loan = await _api.CreateAccount("Shape Clear Super", group: "tracking", openingCents: 500_000, trackingKind: "super");
         var category = await _api.Spending();
         await _api.CreateTransaction(new { accountId = cash, date = "2026-11-07", amountCents = -15_000, transferAccountId = loan, categoryId = category });
         var loanLeg = (await _api.Transactions(loan)).EnumerateArray().Single(t => t.GetProperty("transferAccountId").ValueKind != System.Text.Json.JsonValueKind.Null).Id();
-        // An uncategorised cash-to-loan transfer, stored directly as an uncleared import of both legs might leave it.
+        // An uncategorised cash-to-tracking transfer, stored directly as an uncleared import of both legs might leave it.
         Guid bareCash = Guid.NewGuid(), bareLoan = Guid.NewGuid(), pair = Guid.NewGuid();
         await host.WithDbAsync(async db =>
         {
@@ -109,14 +109,13 @@ public class BulkClearShapeTests(TestHost host) : IClassFixture<TestHost>
         var savings = await api.CreateAccount("Bulk Legs Savings");
         var loan = await api.CreateAccount("Bulk Legs Loan", group: "loan", openingCents: -500_000,
             loan: new { rateBasisPoints = 600, repaymentCents = 15_000, frequency = "monthly", nextDue = "2026-12-01" });
-        var category = await api.Spending();
 
         async Task<int> SelectsToClear(int transfers)
         {
             for (var i = 0; i < transfers; i++)
             {
                 await api.CreateTransaction(new { accountId = cash, date = "2026-11-20", amountCents = -100 - i, transferAccountId = savings });
-                await api.CreateTransaction(new { accountId = cash, date = "2026-11-21", amountCents = -200 - i, transferAccountId = loan, categoryId = category });
+                await api.CreateTransaction(new { accountId = cash, date = "2026-11-21", amountCents = -200 - i, transferAccountId = loan });
             }
             var ids = new List<Guid>();
             foreach (var account in new[] { savings, loan })

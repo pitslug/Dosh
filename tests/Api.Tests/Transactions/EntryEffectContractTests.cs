@@ -91,7 +91,7 @@ public class EntryEffectContractTests(TestHost host) : IClassFixture<TestHost>
         var cash = await _api.CreateAccount("Move Leg Cash");
         var card = await Card("Move Leg Card");
         var loan = await Loan("Move Leg Loan");
-        var row = await _api.CreateTransaction(new { accountId = cash, date = "2026-11-05", amountCents = -100, transferAccountId = loan, categoryId = await _api.Spending() });
+        var row = await _api.CreateTransaction(new { accountId = cash, date = "2026-11-05", amountCents = -100, transferAccountId = loan });
         await Refused(await _api.Patch($"/api/transactions/{row.Id()}", new { accountId = card }));
     }
 

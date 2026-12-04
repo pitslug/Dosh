@@ -38,14 +38,16 @@ public class CategoryRequiredTests(TestHost host) : IClassFixture<TestHost>
     }
 
     [Fact]
-    public async Task A_transfer_between_cash_and_a_loan_needs_a_category_or_income()
+    public async Task A_transfer_between_cash_and_a_tracking_account_needs_a_category_and_a_loan_payment_takes_the_loans_own()
     {
         var cash = await _api.CreateAccount("Loan Transfer Cash");
+        var super = await _api.CreateAccount("Loan Transfer Super", group: "tracking", openingCents: 100000, trackingKind: "super");
         var loan = await _api.CreateAccount("Loan Transfer Loan", group: "loan", openingCents: -100000, loan: Loan);
         var repayment = (await _api.Account(loan)).GetProperty("paymentCategoryId").GetGuid();
 
-        await TestApi.Problem(await _api.Post("/api/transactions", new { accountId = cash, date = "2026-11-05", amountCents = -10000, transferAccountId = loan }), HttpStatusCode.BadRequest);
-        var ok = await _api.CreateTransaction(new { accountId = cash, date = "2026-11-05", amountCents = -10000, transferAccountId = loan, categoryId = repayment });
+        await TestApi.Problem(await _api.Post("/api/transactions", new { accountId = cash, date = "2026-11-05", amountCents = -10000, transferAccountId = super }), HttpStatusCode.BadRequest);
+        // A loan payment needs none sent: it always takes the loan's payment category (owner, 4 December 2026).
+        var ok = await _api.CreateTransaction(new { accountId = cash, date = "2026-11-05", amountCents = -10000, transferAccountId = loan });
         Assert.Equal(repayment, ok.GetProperty("categoryId").GetGuid());
     }
 

@@ -57,7 +57,7 @@ public class BulkFilterTests(TestHost host) : IClassFixture<TestHost>
 
     /// <summary>
     /// A budget with one of every kind of row a filter can reach: plain rows on cash and a card, income, a split, a card payment,
-    /// a loan repayment carrying a category, an uncategorised import, and starting balances.
+    /// a transfer to a tracking account carrying a category (a loan payment's is always its own), an uncategorised import, and starting balances.
     /// </summary>
     private async Task<(TestApi Api, Guid Cash, Guid Card, Guid Food, Guid Fun)> Household()
     {
@@ -66,7 +66,7 @@ public class BulkFilterTests(TestHost host) : IClassFixture<TestHost>
         var fun = await api.NewCategory("Bf Fun");
         var cash = await api.CreateAccount("Bf Cash", openingCents: 200000, asAt: "2026-11-01");
         var card = await api.CreateAccount("Bf Card", group: "credit");
-        var loan = await api.CreateAccount("Bf Loan", group: "loan", openingCents: -500000, asAt: "2026-11-01", loan: Loan);
+        var loan = await api.CreateAccount("Bf Super", group: "tracking", openingCents: 500000, asAt: "2026-11-01", trackingKind: "super");
 
         await Add(api, cash, "2026-11-05", -1200, food, "Fresh Market", cleared: true);
         await Add(api, cash, "2026-11-12", -800, food, "Fresh Market");
@@ -153,7 +153,7 @@ public class BulkFilterTests(TestHost host) : IClassFixture<TestHost>
 
         var result = await api.Ok(Bulk(api, new { action = "setCategory", categoryId = target, filter = new { category = food.ToString() }, expectedCount = read.GetProperty("totalCount").GetInt32() }));
 
-        // Three plain rows changed; the split (its line is Food) and the loan repayment (its cash leg's category) were skipped.
+        // Three plain rows changed; the split (its line is Food) and the tracking transfer (its cash leg's category) were skipped.
         Assert.Equal((3, 1, 1), (result.GetProperty("changed").GetInt32(), result.GetProperty("skippedSplits").GetInt32(), result.GetProperty("skippedTransfers").GetInt32()));
         var again = await api.Get($"/api/transactions?category={food}");
         Assert.Equal(2, again.GetProperty("totalCount").GetInt32());
@@ -171,7 +171,7 @@ public class BulkFilterTests(TestHost host) : IClassFixture<TestHost>
         var result = await api.Ok(Bulk(api, new { action = "setCategory", categoryId = food, filter = new { accountId = cash.ToString() }, expectedCount = shown }));
 
         // On the cash account: two Fresh Market rows already Food, the pay and the uncategorised import change, a split, a card
-        // payment and a loan repayment, and the starting balance.
+        // payment and a tracking transfer, and the starting balance.
         Assert.Equal(2, result.GetProperty("changed").GetInt32());
         Assert.Equal(2, result.GetProperty("unchanged").GetInt32());
         Assert.Equal(2, result.GetProperty("skippedTransfers").GetInt32());

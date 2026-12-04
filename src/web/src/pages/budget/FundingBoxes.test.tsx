@@ -96,6 +96,46 @@ describe('the Now box', () => {
     expect(spy).toHaveBeenCalledTimes(1);
   });
 
+  /** Groceries as the server would send it with the month's allocation and the Now box's add set to these figures. */
+  function groceriesNow(allocatedCents: number, periodAddCents: number) {
+    const original = home().getBudget.bind(home());
+    const change = (c: BudgetCategory): BudgetCategory => (c.id !== 'groceries' || !c.funding ? { ...c, items: c.items.map(change) }
+      : { ...c, figures: { ...c.figures, allocatedCents }, funding: { ...c.funding, periodAddCents, periodParts: [] } });
+    vi.spyOn(home(), 'getBudget').mockImplementation(async (m, s, mode) => {
+      const b = await original(m, s, mode);
+      return { ...b, groups: b.groups.map((g) => ({ ...g, categories: g.categories.map(change) })) };
+    });
+  }
+
+  it('reads Covered, not Funded, when nothing is left to add and nothing is allocated this month (owner, 4 December 2026)', async () => {
+    groceriesNow(0, 0);
+    const spy = vi.spyOn(home(), 'fundPeriod');
+    open();
+    const panel = await select('Groceries');
+    const box = await within(panel).findByRole('button', { name: 'Fund this month: $1,600.00, covered' });
+    expect(box.getAttribute('aria-disabled')).toBe('true');
+    expect(box.querySelector('.act')?.textContent).toBe('Covered');
+    expect(box.textContent).not.toContain('✓');
+    fireEvent.click(box);
+    expect(spy).not.toHaveBeenCalled();
+  });
+
+  it('reads Covered when the allocation this month is below zero and nothing is left to add', async () => {
+    groceriesNow(-5000, 0);
+    open();
+    const panel = await select('Groceries');
+    const box = await within(panel).findByRole('button', { name: 'Fund this month: $1,600.00, covered' });
+    expect(box.querySelector('.act')?.textContent).toBe('Covered');
+  });
+
+  it('keeps the Funded tick only when an allocation did it', async () => {
+    groceriesNow(1, 0);
+    open();
+    const panel = await select('Groceries');
+    const box = await within(panel).findByRole('button', { name: 'Fund this month: $1,600.00, funded' });
+    expect(box.querySelector('.act')?.textContent).toBe('✓ Funded');
+  });
+
   it('goes to the budget and month of the figures on screen, not the address', async () => {
     const original = home().getBudget.bind(home());
     vi.spyOn(home(), 'getBudget').mockImplementation(async (m, s, mode) => ({ ...(await original(m, s, mode)), budgetId: FIXTURE_SECOND_BUDGET_ID }));

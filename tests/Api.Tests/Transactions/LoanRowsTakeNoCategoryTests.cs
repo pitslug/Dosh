@@ -79,22 +79,26 @@ public class LoanRowsTakeNoCategoryTests(TestHost host) : IClassFixture<TestHost
     }
 
     [Fact]
-    public async Task A_transfer_between_cash_and_a_loan_with_no_category_is_still_refused_from_either_side_and_still_needs_one()
+    public async Task A_transfer_between_cash_and_a_loan_sent_with_no_category_takes_the_payment_category_and_a_stored_one_without_still_needs_one()
     {
         var cash = await _api.CreateAccount("Loan Rule Cash", openingCents: 500000);
         var loan = await NewLoan("Loan Rule Loan");
+        var payment = (await _api.Account(loan)).GetProperty("paymentCategoryId").GetGuid();
 
+        // By hand it is never without one: it takes the loan's payment category from either side (owner, 4 December 2026).
         foreach (var (from, to, amount) in new[] { (cash, loan, -100000L), (loan, cash, 100000L) })
         {
-            var detail = await TestApi.Problem(
-                await _api.Post("/api/transactions", new { accountId = from, date = "2026-11-15", amountCents = amount, transferAccountId = to }), HttpStatusCode.BadRequest);
-            Assert.Equal(TransactionRules.ChooseCategory, detail);
+            var row = await _api.CreateTransaction(new { accountId = from, date = "2026-11-15", amountCents = amount, transferAccountId = to });
+            Assert.Equal(payment, row.GetProperty("transferCategory").GetProperty("categoryId").GetGuid());
+            Assert.False(row.GetProperty("needsCategory").GetBoolean());
         }
 
-        await AddAsync(host.Services, Transfer(cash, "loan-rule:repay", loan, "loan-rule:repay-loan", state: TransactionState.Uncleared, otherNeedsApproval: false));
-        var cashLeg = (await _api.Transactions(cash)).EnumerateArray().Single(t => t.GetProperty("transferAccountId").ValueKind != JsonValueKind.Null);
+        // An imported one stored with none still asks for one.
+        var cash2 = await _api.CreateAccount("Loan Rule Cash 2", openingCents: 500000);
+        await AddAsync(host.Services, Transfer(cash2, "loan-rule:repay", loan, "loan-rule:repay-loan", state: TransactionState.Uncleared, otherNeedsApproval: false));
+        var cashLeg = (await _api.Transactions(cash2)).EnumerateArray().Single(t => t.GetProperty("transferAccountId").ValueKind != JsonValueKind.Null);
         Assert.True(cashLeg.GetProperty("needsCategory").GetBoolean());
-        Assert.Equal(1, await AttentionCount(cash));
+        Assert.Equal(1, await AttentionCount(cash2));
     }
 
     [Fact]

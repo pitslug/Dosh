@@ -60,7 +60,9 @@ public sealed record BillView(
 /// (SPEC 2.2, "Spare"; <c>fromCategoryId</c>, 4.6): zero for a category that is not a source. <c>PlanFundCents</c> is
 /// the month figure Fund to Plan funds to (<c>PeriodFunding.PlanMonthForFunding</c>: for a weekly or fortnightly need the
 /// Plan rounded up, 108.34 where <c>planCents</c> shows 108.33; for any other need its Plan; zero with no need), which the
-/// panel's Plan box shows (owner, 3 December 2026); the Plan column keeps <c>planCents</c>.
+/// panel's Plan box shows (owner, 3 December 2026); the Plan column keeps <c>planCents</c>. <c>ReturnableCents</c> is what
+/// the category can return to Unallocated in the month without overspending a later month (its lowest Available from the
+/// month on, never below zero; <c>BudgetComputation.Returnable</c>), what Hide's Return and hide moves (SPEC 4.9).
 /// </summary>
 public sealed record FundingView(
     long ToNeededCents,
@@ -76,7 +78,8 @@ public sealed record FundingView(
     long PlanAddCents,
     IReadOnlyList<PeriodPartView> PlanParts,
     long SpareCents,
-    long PlanFundCents);
+    long PlanFundCents,
+    long ReturnableCents);
 
 /// <summary>What funding a period adds to one month: the month written yyyy-MM and an amount more than zero.</summary>
 public sealed record PeriodPartView(string Month, long AddCents);
@@ -183,8 +186,12 @@ public sealed record AllocationInput(long? AllocatedCents);
 /// </summary>
 public sealed record FundUnderfundedInput(List<Guid>? CategoryIds, bool? BelowZero = null, Guid? FromCategoryId = null);
 
-/// <summary>A move in one month (SPEC 4.6): a null side is Unallocated; never both, never the same category twice.</summary>
-public sealed record MoveInput(Guid? FromCategoryId, Guid? ToCategoryId, long? AmountCents);
+/// <summary>
+/// A move in one month (SPEC 4.6): a null side is Unallocated; never both, never the same category twice.
+/// <c>ExpectReturnableCents</c>, optional: the source's <c>funding.returnableCents</c> the client read; when sent, the move
+/// is refused with <c>return_changed</c> unless the server's figure for that month is still the same.
+/// </summary>
+public sealed record MoveInput(Guid? FromCategoryId, Guid? ToCategoryId, long? AmountCents, long? ExpectReturnableCents = null);
 
 public sealed record FundedCategory(Guid CategoryId, long AmountCents);
 
