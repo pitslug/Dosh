@@ -465,3 +465,42 @@ describe('a question in the bar above the list (review, 4 December 2026)', () =>
     await waitFor(() => expect(screen.queryByRole('combobox', { name: 'New category for the selected transactions' })).toBeNull());
   });
 });
+
+// Unallocated in the selection bar (owner, 4 December 2026; SPEC 4.4): offered as the row's own Category box offers it, sent
+// as `isIncome: true`, and asked about under the same rule when a ticked row it reaches is reconciled.
+describe('the selection bar’s Change category to Unallocated', () => {
+  const tick = async (name: RegExp) => fireEvent.click(await screen.findByRole('checkbox', { name }));
+  const toUnallocated = async () => {
+    fireEvent.click(screen.getByRole('button', { name: 'Change category' }));
+    const pick = await screen.findByRole('combobox', { name: 'New category for the selected transactions' });
+    await within(pick).findByRole('option', { name: 'Unallocated' });
+    fireEvent.change(pick, { target: { value: '__unallocated__' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Apply' }));
+  };
+
+  it('sends isIncome and no category for the ticked rows', async () => {
+    open();
+    await tick(/^Select Coastline Fuel/);
+    await tick(/^Select Pier Fish and Chips/);
+    await toUnallocated();
+    await waitFor(() => expect(writes).toHaveLength(1));
+    const body = writes[0]?.args[0] as { ids: string[]; action: string; isIncome?: boolean; categoryId?: string };
+    expect({ method: writes[0]?.method, action: body.action, isIncome: body.isIncome, has: 'categoryId' in body, count: body.ids.length })
+      .toEqual({ method: 'bulkTransactions', action: 'setCategory', isIncome: true, has: false, count: 2 });
+    await waitFor(() => expect(document.getElementById('toast')?.textContent).toBe('2 marked as income'));
+  });
+
+  it('asks first when a ticked row is reconciled, naming Unallocated and that only cash rows take income', async () => {
+    open();
+    await tick(/^Select Harvest Lane Grocer, −\$184\.20/);
+    await tick(/^Select Coastline Fuel/);
+    await toUnallocated();
+    const q = ask();
+    expect(q.textContent).toContain('Change the category of 2 transactions to Unallocated?');
+    expect(q.textContent).toContain('Only rows on a cash account take income; the rest are left as they are.');
+    expect(writes).toHaveLength(0);
+    fireEvent.click(within(q).getByRole('button', { name: 'Yes, change' }));
+    await waitFor(() => expect(writes).toHaveLength(1));
+    expect(writes[0]?.args[0]).toMatchObject({ action: 'setCategory', isIncome: true });
+  });
+});

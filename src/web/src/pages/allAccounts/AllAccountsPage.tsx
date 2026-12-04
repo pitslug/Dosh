@@ -22,7 +22,7 @@ import { KeysLegend, TransactionRow, UnlockRow } from '../account/RegisterRows';
 import { RowMenu } from '../account/RowMenu';
 import { CategoryAskBar, ChangeMatchingBar, DeleteBar, HELD_MANY, ManySelectionBar } from '../account/SelectionBar';
 import { useColumnWidths } from '../account/useColumnWidths';
-import { useRegisterActions } from '../account/useRegisterActions';
+import { UNALLOCATED_OPTION, useRegisterActions } from '../account/useRegisterActions';
 import { useRegisterList } from '../account/useRegisterList';
 import { FilterBar } from './FilterBar';
 
@@ -250,7 +250,7 @@ function AllAccounts({ budgetId, accounts }: { budgetId: string; accounts: Accou
           ? <DeleteBar list={deleting.list} skipped={deleting.skipped} payeeOf={(t) => payeeText(t, accountName, accountGroup)}
             onYes={() => void reg.confirmDelete()} onKeep={reg.keepDelete} />
           : confirming
-            ? <ChangeMatchingBar count={confirming.count} reconciled={confirming.reconciled} label={confirming.label} onYes={() => void changeMatching()} onKeep={() => setConfirming(null)} />
+            ? <ChangeMatchingBar count={confirming.count} reconciled={confirming.reconciled} label={confirming.label} income={confirming.categoryId === UNALLOCATED_OPTION} onYes={() => void changeMatching()} onKeep={() => setConfirming(null)} />
             : <>
               {reg.categoryAsk && <CategoryAskBar question={reg.categoryAsk} onYes={reg.confirmCategory} onKeep={reg.keepCategory} />}
               {/* Kept, out of sight, while the category question asks, so its chosen category survives Keep. */}

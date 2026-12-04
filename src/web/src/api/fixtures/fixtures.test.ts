@@ -63,7 +63,7 @@ describe('fixture api', () => {
     const result = await api.bulkTransactions({ ids: [nocat.id, reconciled.id, evergas.id], action: 'clear' });
     expect(result).toEqual({
       changed: 1, skippedReconciled: 1, skippedNoCategory: 1, undoStepId: expect.any(String), deletedIds: [],
-      unchanged: 0, skippedTransfers: 0, skippedSplits: 0, skippedStartingBalances: 0,
+      unchanged: 0, skippedTransfers: 0, skippedSplits: 0, skippedStartingBalances: 0, skippedNoIncome: 0,
     });
   });
 
@@ -762,6 +762,23 @@ describe('fixture runway', () => {
     expect((await api.updateScheduledItem(rates.id, { mode: 'setAside' })).mode).toBe('setAside');
   });
 
+  it('bounds a scheduled item’s amount as the server does, with its status and words, on create and on update', async () => {
+    const api = home();
+    const schedule = { pattern: 'monthlyOnDay' as const, anchor: null, everyN: 1, dayOfMonth: 3, secondDayOfMonth: null, nth: null, weekday: null, offsetDays: 0, weekendRule: 'none' as const };
+    const pay = (amountCents: number) => ({ kind: 'pay' as const, name: 'Pay, Sam', amountCents, categoryId: null, startDate: '2026-12-03', schedule, isActive: true, mode: null });
+    const largest = 1_000_000_000_000;
+    await expect(api.createScheduledItem(pay(largest + 1))).rejects.toMatchObject({ status: 400, message: 'The amount is larger than the app can hold.' });
+    await expect(api.createScheduledItem(pay(-1)))
+      .rejects.toMatchObject({ status: 400, message: 'amountCents cannot be negative. A need by a date is money out and a pay money in by its kind.' });
+    expect((await api.listScheduledItems()).some((s) => s.name === 'Pay, Sam')).toBe(false);
+    const made = await api.createScheduledItem(pay(largest));
+    expect(made.amountCents).toBe(largest);
+    await expect(api.updateScheduledItem(made.id, { amountCents: largest + 1 })).rejects.toMatchObject({ status: 400, message: 'The amount is larger than the app can hold.' });
+    await expect(api.updateScheduledItem(made.id, { amountCents: -5 }))
+      .rejects.toMatchObject({ status: 400, message: 'amountCents cannot be negative. A need by a date is money out and a pay money in by its kind.' });
+    expect((await api.listScheduledItems()).find((s) => s.id === made.id)?.amountCents).toBe(largest);
+  });
+
   it('labels month columns like the server', async () => {
     const r = await home().getRunway('2026-12', 'year');
     expect(r.periods).toHaveLength(12);
@@ -848,5 +865,20 @@ describe('fixture payees (SPEC 4.12)', () => {
     expect(refused?.message).toBe(
       `The unused payees changed since the list was read: ${count} are unused now, not ${count + 1}. Nothing was deleted; check the list and try again.`);
     expect((await api.listAllPayees()).map((p) => p.id)).toEqual(before.map((p) => p.id));
+  });
+});
+
+// A reconcile never locks a cleared row that still needs a category (SPEC 4.2): refused as the server refuses it.
+describe('the fixtures reconcile', () => {
+  it('refuses while a cleared row needs a category, with the server’s status, code and words, and locks nothing', async () => {
+    const api = createFixtureApi({
+      signedIn: true,
+      importedTransfers: [{ budgetId: FIXTURE_BUDGET_ID, accountId: 'bills', transferAccountId: 'mortgage', date: '2026-12-02', amountCents: -40000, state: 'cleared' }],
+    }).forBudget(FIXTURE_BUDGET_ID);
+    const bills = (await api.listAccounts()).find((a) => a.id === 'bills');
+    const before = (await api.getRegister('bills', {})).transactions.map((t) => t.state);
+    await expect(api.reconcileAccount('bills', { bankBalanceCents: bills?.clearedBalanceCents ?? 0, addBalancingTransaction: true }))
+      .rejects.toMatchObject({ status: 409, code: 'reconcile_needs_category', message: '1 cleared transaction needs a category. Give it one, or mark it not cleared, before reconciling.' });
+    expect((await api.getRegister('bills', {})).transactions.map((t) => t.state)).toEqual(before);
   });
 });

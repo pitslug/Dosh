@@ -180,6 +180,30 @@ describe('a reconciled row’s category in the fixtures', () => {
     const cleared = await api.bulkTransactions({ ids: rec.map((t) => t.id), action: 'unclear' });
     expect(cleared.skippedReconciled).toBe(rec.length);
   });
+
+  it('bulk setCategory to Unallocated makes cash rows income and leaves rows off a cash account alone, counted, as the server', async () => {
+    const api = home();
+    const all = (await api.listAllTransactions({ limit: 5000 })).transactions;
+    const plain = all.filter((t) => !t.transferAccountId && !t.isStartingBalance && !t.splits.length);
+    const cash = plain.filter((t) => t.accountId === 'everyday' && !t.isIncome).slice(0, 2);
+    const card = plain.filter((t) => t.accountId === 'card').slice(0, 1);
+    const income = plain.filter((t) => t.isIncome).slice(0, 1);
+    expect([cash.length, card.length, income.length]).toEqual([2, 1, 1]);
+    const r = await api.bulkTransactions({ ids: [...cash, ...card, ...income].map((t) => t.id), action: 'setCategory', isIncome: true });
+    expect([r.changed, r.skippedNoIncome, r.unchanged]).toEqual([2, 1, 1]);
+    const after = new Map((await api.listAllTransactions({ limit: 5000 })).transactions.map((t) => [t.id, t]));
+    for (const t of cash) expect([after.get(t.id)?.isIncome, after.get(t.id)?.categoryId]).toEqual([true, null]);
+    expect(after.get(card[0]?.id ?? '')?.categoryId).toBe(card[0]?.categoryId);
+  });
+
+  it('refuses a category and income together, and neither, with the server’s words', async () => {
+    const api = home();
+    const row = (await api.listAllTransactions({ accountId: 'everyday', limit: 1 })).transactions[0]?.id ?? '';
+    await expect(api.bulkTransactions({ ids: [row], action: 'setCategory', categoryId: 'fuel', isIncome: true } as never))
+      .rejects.toMatchObject({ status: 400, message: 'Income goes to Unallocated, so it takes no category.' });
+    await expect(api.bulkTransactions({ ids: [row], action: 'setCategory' }))
+      .rejects.toMatchObject({ status: 400, message: 'setCategory needs a categoryId, or isIncome: true for Unallocated.' });
+  });
 });
 
 // POST /transactions/bulk naming its rows by a filter (SPEC 4.4): as the server, the same matching as the list, the same

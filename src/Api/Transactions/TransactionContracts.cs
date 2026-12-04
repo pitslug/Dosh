@@ -39,9 +39,10 @@ public enum BulkAction { Clear, Unclear, SetCategory, Delete }
 /// <summary>
 /// The rows are named by <c>ids</c>, or, for setCategory only, by <c>filter</c>: every row <c>GET /transactions</c> matches with
 /// those filters at the moment of the write, provided their number is still <c>expectedCount</c>, the count the person was
-/// shown (docs/SPEC.md 4.4). Exactly one of the two.
+/// shown (docs/SPEC.md 4.4). Exactly one of the two. setCategory takes a <c>categoryId</c>, or <c>isIncome: true</c> for
+/// Unallocated (income), never both.
 /// </summary>
-public sealed record BulkInput(List<Guid>? Ids, BulkAction? Action, Guid? CategoryId, BulkFilter? Filter = null, int? ExpectedCount = null);
+public sealed record BulkInput(List<Guid>? Ids, BulkAction? Action, Guid? CategoryId, BulkFilter? Filter = null, int? ExpectedCount = null, bool? IsIncome = null);
 
 /// <summary>
 /// The All accounts filters in a bulk body: the same fields and words as the read's query (<see cref="AllAccountsQuery"/>,
@@ -55,7 +56,8 @@ public sealed record BulkFilter(string? Category, string? PayeeId, string? Accou
 /// <summary>
 /// What a bulk action did. <c>Unchanged</c>: rows setCategory found already in that category. setCategory leaves alone, and
 /// counts, transfers (<c>SkippedTransfers</c>), split parents (<c>SkippedSplits</c>) and starting balances
-/// (<c>SkippedStartingBalances</c>). <c>UndoStepId</c>: the undo step the action recorded (docs/SPEC.md 4.14), null when it
+/// (<c>SkippedStartingBalances</c>); to Unallocated it also leaves alone, and counts, rows that cannot take income
+/// (<c>SkippedNoIncome</c>: refused by <see cref="TransactionShape.Check"/>, which is anything off a cash account). <c>UndoStepId</c>: the undo step the action recorded (docs/SPEC.md 4.14), null when it
 /// changed nothing. <c>DeletedIds</c>: for delete, the ids the request named that were deleted (a transfer's other leg,
 /// deleted with it, is not listed), so the client can name a single one; empty for every other action.
 /// </summary>
@@ -66,6 +68,7 @@ public sealed record BulkResult(int Changed, int SkippedReconciled, int SkippedN
     public int SkippedTransfers { get; init; }
     public int SkippedSplits { get; init; }
     public int SkippedStartingBalances { get; init; }
+    public int SkippedNoIncome { get; init; }
 }
 
 public sealed record SplitView(Guid Id, Guid? CategoryId, string? CategoryName, long AmountCents, string Memo);

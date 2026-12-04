@@ -969,3 +969,61 @@ describe('All accounts, everything matching', () => {
     await waitFor(() => expect(screen.queryByRole('toolbar', { name: 'Actions for selected transactions' })).toBeNull());
   });
 });
+
+// Unallocated in the selection bar (owner, 4 December 2026; SPEC 4.4): the bar's Category box offers income as the row's own
+// Category box does, sent as `isIncome: true`; rows off a cash account are left alone and counted by the server.
+describe('All accounts, changing ticked rows to Unallocated', () => {
+  const bar = () => screen.getByRole('toolbar', { name: 'Actions for selected transactions' });
+  const box = () => within(bar()).getByRole('combobox', { name: 'Change the category of the selected transactions' });
+  async function everythingMatching() {
+    answer = (q, real) => real({ ...q, limit: Math.min(q.limit ?? 100, 3) });
+    open('?accountId=everyday');
+    await waitFor(() => expect(rowsShown()).toHaveLength(3));
+    fireEvent.click(screen.getByRole('checkbox', { name: /^(Select all|Clear the selection)/ }));
+    const total = (await unrecorded.forBudget(FIXTURE_BUDGET_ID).listAllTransactions({ accountId: 'everyday' })).totalCount;
+    fireEvent.click(within(bar()).getByRole('button', { name: `Select all ${total} that match` }));
+    await waitFor(() => expect(within(bar()).getByText(`All ${total} matching selected`)).toBeTruthy());
+    return total;
+  }
+
+  it('offers Unallocated, and never Split, in the bar’s Category box', async () => {
+    open();
+    fireEvent.click(await screen.findByRole('checkbox', { name: /^Select Coastline Fuel/ }));
+    const answers = listOf(box());
+    expect(answers).toContain('Unallocated');
+    expect(answers).not.toContain('Split');
+  });
+
+  it('sends isIncome for the ticked rows and says how many took no income', async () => {
+    open();
+    fireEvent.click(await screen.findByRole('checkbox', { name: /^Select Coastline Fuel/ }));
+    fireEvent.click(screen.getAllByRole('checkbox', { name: /^Select Saltbush Kitchen/ })[0] as HTMLElement);
+    choose(box(), 'Unallocated');
+    await waitFor(() => expect(writes('bulkTransactions')).toHaveLength(1));
+    const body = writes('bulkTransactions')[0]?.args[0] as { ids: string[]; action: string; isIncome?: boolean; categoryId?: string };
+    expect({ action: body.action, isIncome: body.isIncome, categoryId: body.categoryId, count: body.ids.length })
+      .toEqual({ action: 'setCategory', isIncome: true, categoryId: undefined, count: 2 });
+    await waitFor(() => expect(document.getElementById('toast')?.textContent).toBe('1 marked as income; left alone: 1 on an account that takes no income'));
+    await waitFor(() => expect(rowOf(/^Select Coastline Fuel/).cells[4]?.textContent).toBe('Unallocated'));
+    const undo = screen.getByRole('button', { name: 'Undo' });
+    await waitFor(() => expect(undo.getAttribute('title')).toMatch(/^Undo marked 1 as income/));
+  });
+
+  it('asks before changing everything matching to Unallocated, saying only cash rows take income, then sends the filter', async () => {
+    const total = await everythingMatching();
+    choose(box(), 'Unallocated');
+    const ask = await screen.findByRole('alertdialog');
+    expect(ask.textContent).toContain(`Change the category of up to ${total} transactions to Unallocated?`);
+    expect(ask.textContent).toContain('Only rows on a cash account take income; the rest are left as they are.');
+    fireEvent.click(within(ask).getByRole('button', { name: 'Yes, change' }));
+    await waitFor(() => expect(writes('bulkTransactions')).toHaveLength(1));
+    expect(writes('bulkTransactions')[0]?.args[0]).toEqual({ action: 'setCategory', isIncome: true, filter: { accountId: 'everyday' }, expectedCount: total });
+    await waitFor(() => expect(document.getElementById('toast')?.textContent).toMatch(/marked as income/));
+  });
+
+  it('a change of everything matching to a category says nothing about income', async () => {
+    await everythingMatching();
+    choose(box(), 'Living: Groceries');
+    expect((await screen.findByRole('alertdialog')).textContent).not.toContain('income');
+  });
+});

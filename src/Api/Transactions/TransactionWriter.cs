@@ -252,7 +252,8 @@ public sealed class TransactionWriter(AppDbContext db, PayeeDirectory payees, Un
     /// Applies one action to many transactions. Reconciled rows are counted as skipped and left alone, except by
     /// setCategory, which changes only what <see cref="ReconciledLock"/> leaves open; rows waiting for approval that have
     /// no category are skipped when the action is clear. Transfers and split parents take no category, so setCategory
-    /// leaves them alone, as it does starting balances, and counts each. The rows are named by ids, or for setCategory by a
+    /// leaves them alone, as it does starting balances, and counts each; setCategory to Unallocated (<c>isIncome</c>) also
+    /// leaves alone, and counts, a row <see cref="TransactionShape.Check"/> refuses income on. The rows are named by ids, or for setCategory by a
     /// filter (<see cref="MatchingNowAsync"/>); either way they are loaded through the budget filter, saved once and recorded
     /// as one undo step.
     /// </summary>
@@ -266,9 +267,11 @@ public sealed class TransactionWriter(AppDbContext db, PayeeDirectory payees, Un
         if (input.Filter is not null && input.ExpectedCount is null)
             throw ApiProblem.BadInput("expectedCount is required with filter: the number of transactions the list showed.");
         Category? category = null;
-        if (action == BulkAction.SetCategory)
+        var toIncome = action == BulkAction.SetCategory && input.IsIncome == true;
+        if (toIncome && input.CategoryId is not null) throw ApiProblem.BadInput(TransactionShape.IncomeWithCategoryRefusal);
+        if (action == BulkAction.SetCategory && !toIncome)
         {
-            category = await CategoryRules.RequireLeafAsync(db, input.CategoryId ?? throw ApiProblem.BadInput("categoryId is required for setCategory."));
+            category = await CategoryRules.RequireLeafAsync(db, input.CategoryId ?? throw ApiProblem.BadInput(SetCategoryNeedsTarget));
             // Judged a leaf here, so held for the save: a line item it gains before then fails the save.
             CategoryRules.HoldAsLeaf(db, category);
         }
@@ -278,6 +281,8 @@ public sealed class TransactionWriter(AppDbContext db, PayeeDirectory payees, Un
         var rows = await db.Set<Transaction>().Where(t => t.SplitParentId == null && wanted.Contains(t.Id)).ToListAsync();
         if (matched is not null) HoldAsMatched(rows, matched);
         if (category is not null) await RequireUsableOnEveryRowAsync(category, rows);
+        // What TransactionShape.Check reads to judge income on a row: its account, for every wanted row at once.
+        var incomeAccounts = toIncome ? await ShapeAccountsOfAsync(rows) : null;
 
         // Every split line of every wanted row in one query: a query per row made an action on thousands of rows
         // take minutes. Sorted in memory, since sqlite cannot sort DateTimeOffset in SQL.
@@ -287,7 +292,7 @@ public sealed class TransactionWriter(AppDbContext db, PayeeDirectory payees, Un
         // What TransactionShape.Check reads for the clear rule, and the accounts and legs a loan payment's category is given
         // from, for every wanted row at once (a query per row is slow).
         var facts = action is BulkAction.Clear or BulkAction.Unclear ? await BulkShapeFactsAsync(rows) : null;
-        int changed = 0, skippedReconciled = 0, skippedNoCategory = 0, unchanged = 0, skippedTransfers = 0, skippedSplits = 0, skippedStarts = 0;
+        int changed = 0, skippedReconciled = 0, skippedNoCategory = 0, unchanged = 0, skippedTransfers = 0, skippedSplits = 0, skippedStarts = 0, skippedNoIncome = 0;
         var removed = new HashSet<Guid>();
         var deletedIds = new List<Guid>();
 
@@ -334,6 +339,17 @@ public sealed class TransactionWriter(AppDbContext db, PayeeDirectory payees, Un
                         case BulkCategorySkip.StartingBalance: skippedStarts++; continue;
                         case BulkCategorySkip.Split: skippedSplits++; continue;
                     }
+                    if (toIncome)
+                    {
+                        if (row.IsIncome && row.CategoryId is null) { unchanged++; continue; }
+                        // Income is judged by the one shape rule, on the row as it would be: anything it refuses (income off a
+                        // cash account) is left alone and counted, as the other skips are.
+                        if (!MayTakeIncome(row, incomeAccounts!)) { skippedNoIncome++; continue; }
+                        row.CategoryId = null;
+                        row.IsIncome = true;
+                        changed++;
+                        break;
+                    }
                     if (row.CategoryId == category!.Id) { unchanged++; continue; }
                     // Only the category and income flag change, which ReconciledLock leaves open. The shape rules are covered by
                     // RequireLeafAsync (a leaf), RequireUsableOnEveryRowAsync (no payment category on a card) and the skips above.
@@ -376,8 +392,29 @@ public sealed class TransactionWriter(AppDbContext db, PayeeDirectory payees, Un
         return new BulkResult(changed, skippedReconciled, skippedNoCategory, journal.LastStepId)
         {
             DeletedIds = deletedIds, Unchanged = unchanged, SkippedTransfers = skippedTransfers, SkippedSplits = skippedSplits, SkippedStartingBalances = skippedStarts,
+            SkippedNoIncome = skippedNoIncome,
         };
     }
+
+    public const string SetCategoryNeedsTarget = "setCategory needs a categoryId, or isIncome: true for Unallocated.";
+
+    /// <summary>The accounts of these rows as <see cref="TransactionShape.Check"/> reads them, in one query.</summary>
+    private async Task<Dictionary<Guid, ShapeAccount>> ShapeAccountsOfAsync(IReadOnlyList<Transaction> rows)
+    {
+        var ids = rows.Select(r => r.AccountId).Distinct().ToList();
+        return await db.Set<Account>().Where(a => ids.Contains(a.Id)).ToDictionaryAsync(a => a.Id, ShapeAccount.From);
+    }
+
+    /// <summary>
+    /// Whether bulk setCategory may make this plain row income: <see cref="TransactionShape.Check"/> on the row as it would be
+    /// (income, no category, its own state), as a hand edit of the stored row. Only the category and income flag change.
+    /// </summary>
+    private static bool MayTakeIncome(Transaction row, IReadOnlyDictionary<Guid, ShapeAccount> accounts) =>
+        TransactionShape.Check(
+            new ShapeDraft(row.AccountId, null, row.AmountCents, null, IsIncome: true, row.State, null) { OtherLeg = OtherLeg.None },
+            ShapeMode.HandEdit, accounts, NoCategories, ShapeExisting.From(row)) is null;
+
+    private static readonly IReadOnlyDictionary<Guid, ShapeCategory> NoCategories = new Dictionary<Guid, ShapeCategory>();
 
     public const string BulkFilterActionCode = "bulk_filter_action";
     public const string BulkTooManyCode = "bulk_too_many";

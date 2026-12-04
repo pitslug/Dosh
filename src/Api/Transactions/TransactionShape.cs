@@ -185,6 +185,8 @@ public static class TransactionShape
 {
     public const string StartingBalanceRefusal = "A starting balance has only a date, an amount and a memo, so its {0} cannot be set.";
 
+    public const string IncomeWithCategoryRefusal = "Income goes to Unallocated, so it takes no category.";
+
     public const string LoanPaymentRefusal = "A payment to or from a loan always uses the loan's payment category, so it takes no other category or income.";
     public const string LoanPaymentCode = "loan_payment_category";
 
@@ -245,7 +247,7 @@ public static class TransactionShape
 
         if (draft.CategoryId is Guid categoryId)
         {
-            if (draft.IsIncome) return Bad(ShapeRule.IncomeWithCategory, "Income goes to Unallocated, so it takes no category.");
+            if (draft.IsIncome) return Bad(ShapeRule.IncomeWithCategory, IncomeWithCategoryRefusal);
             if (CheckCategory(categoryId, account, categories) is { } categoryRefusal) return categoryRefusal;
         }
 
