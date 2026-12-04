@@ -381,13 +381,16 @@ function saveEntry() {
   remember((was ? 'changed ' : 'added ') + (transfer ? legWords(own, to, total) : e.payee.trim()) + ', ' + money(total));
   /* Saving replaces the row (and a transfer's other side) in place, keeping their ids. */
   const oldPair = pairOf(was);
+  /* Read before the rows are removed: a stored loan payment still paid to the same loan keeps what it holds where a save gives
+     nothing (a closed loan's or a reconciled cash leg's). */
+  const keeps = !!(transfer && was && oldPair && to.id === oldPair.acct && loanPair(ACCT(was.acct), ACCT(oldPair.acct)) && !writeGives(was));
+  const keptCat = keeps ? (ACCT(was.acct).group === 'cash' ? was : oldPair).cat : null;
   if (was) ROWS.splice(ROWS.indexOf(was), 1);
   if (oldPair) ROWS.splice(ROWS.indexOf(oldPair), 1);
   const base = { d: isoOf(day), memo: e.memo.trim() };
   if (transfer) {
     /* A payment takes the account's payment category: a loan payment's on its cash leg, a card payment's shown on both. */
-    const keeps = was && isLoanPayment(was) && to.id === pairOf(was).acct && !writeGives(was);   /* a closed loan's or reconciled: kept */
-    const cat = shape === 'payment' ? (keeps ? cashLegOf(was).cat : payCatOf(own, to)) : shape === 'transfer' ? 'Transfer' : catName;
+    const cat = shape === 'payment' ? (keeps ? keptCat : payCatOf(own, to)) : shape === 'transfer' ? 'Transfer' : catName;
     const x = { ...base, id: was ? was.id : ++seq, acct: own.id, payee: legWords(own, to, total), cat: legCat(own, to, cat), amt: total, state: st, transfer: true };
     const y = { d: base.d, memo: '', id: oldPair ? oldPair.id : ++seq, acct: to.id, payee: legWords(to, own, -total), cat: legCat(to, own, cat), amt: -total, state: oldPair && oldPair.acct === to.id ? oldPair.state : 'u', transfer: true };
     x.pair = y.id; y.pair = x.id; ROWS.push(x, y); cur = x.id;
