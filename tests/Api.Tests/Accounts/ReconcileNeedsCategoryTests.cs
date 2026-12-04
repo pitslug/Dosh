@@ -1,4 +1,5 @@
 using System.Net;
+using System.Text.Json;
 using System.Text.Json.Nodes;
 using Budgeting.Api.Accounts;
 using Budgeting.Api.Transactions;
@@ -116,6 +117,72 @@ public class ReconcileNeedsCategoryTests(TestHost host) : IClassFixture<TestHost
 
         Assert.False(result.GetProperty("reconciled").GetBoolean());
         Assert.Equal(-700, result.GetProperty("differenceCents").GetInt64());
+    }
+
+    private async Task<JsonElement> Reconciled(Guid account)
+    {
+        var result = await _api.Ok(Reconcile(account, (await _api.Account(account)).Cents("clearedBalanceCents")));
+        Assert.True(result.GetProperty("reconciled").GetBoolean());
+        return result;
+    }
+
+    [Fact]
+    public async Task A_cleared_transfer_between_cash_and_a_card_takes_no_category_so_it_is_locked()
+    {
+        var cash = await _api.CreateAccount("Rn Pay Cash", openingCents: 100000);
+        var card = await _api.CreateAccount("Rn Pay Card", group: "credit");
+        var leg = (await _api.CreateTransaction(new { accountId = cash, date = "2026-11-06", amountCents = -3000, transferAccountId = card, cleared = true })).Id();
+
+        await Reconciled(cash);
+
+        Assert.Equal(TransactionState.Reconciled, await StateOf(leg));
+    }
+
+    [Fact]
+    public async Task A_cleared_loan_payment_with_no_category_refuses_from_either_side_until_its_cash_leg_has_one()
+    {
+        var cash = await _api.CreateAccount("Rn Loan Pay Cash", openingCents: 100000);
+        var loan = await _api.CreateAccount("Rn Loan Pay Loan", group: "loan", openingCents: -500000, loan: Loan);
+        var payment = (await _api.Account(loan)).GetProperty("paymentCategoryId").GetGuid();
+        var cashLeg = (await _api.CreateTransaction(new { accountId = cash, date = "2026-11-06", amountCents = -30000, transferAccountId = loan, cleared = true })).Id();
+        // As a payment stored before the category rule: no category on either leg, both cleared.
+        await host.WithDbAsync(async db =>
+        {
+            var pair = (await db.Set<Transaction>().SingleAsync(t => t.Id == cashLeg)).TransferPairId;
+            var legs = await db.Set<Transaction>().Where(t => t.TransferPairId == pair).ToListAsync();
+            foreach (var leg in legs) { leg.CategoryId = null; leg.IsIncome = false; leg.State = TransactionState.Cleared; }
+            await db.SaveChangesAsync();
+        });
+        const string one = "1 cleared transaction needs a category. Give it one, or mark it not cleared, before reconciling.";
+
+        Assert.Equal(one, await TestApi.Problem(await Reconcile(cash, (await _api.Account(cash)).Cents("clearedBalanceCents")), HttpStatusCode.Conflict));
+        Assert.Equal(one, await TestApi.Problem(await Reconcile(loan, (await _api.Account(loan)).Cents("clearedBalanceCents")), HttpStatusCode.Conflict));
+
+        await host.WithDbAsync(async db =>
+        {
+            (await db.Set<Transaction>().SingleAsync(t => t.Id == cashLeg)).CategoryId = payment;
+            await db.SaveChangesAsync();
+        });
+        await Reconciled(loan);
+        await Reconciled(cash);
+        Assert.Equal(TransactionState.Reconciled, await StateOf(cashLeg));
+    }
+
+    [Fact]
+    public async Task A_cleared_split_whose_lines_carry_categories_is_locked()
+    {
+        var food = await _api.NewCategory("Rn Split Food");
+        var fuel = await _api.NewCategory("Rn Split Fuel");
+        var card = await _api.CreateAccount("Rn Split Card", group: "credit");
+        var split = (await _api.CreateTransaction(new
+        {
+            accountId = card, date = "2026-11-06", amountCents = -5000, payeeName = "Rn Split Shop", cleared = true,
+            splits = new[] { new { categoryId = food, amountCents = -3000 }, new { categoryId = fuel, amountCents = -2000 } },
+        })).Id();
+
+        await Reconciled(card);
+
+        Assert.Equal(TransactionState.Reconciled, await StateOf(split));
     }
 
     private async Task<TransactionState> StateOf(Guid id)

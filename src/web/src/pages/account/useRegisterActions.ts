@@ -128,6 +128,8 @@ export function useRegisterActions(
     toast,
     /** Names a transaction for an undo step, as the page shows it. */
     about,
+    /** An account's group by its id, from the page's accounts (undefined when not known). */
+    groupOf: accountGroup,
     stepNamed,
     /** The account's budget's endpoints, for writes made from the register. */
     api: b,

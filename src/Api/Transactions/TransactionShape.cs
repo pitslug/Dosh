@@ -216,6 +216,18 @@ public static class TransactionShape
         return new LoanPaymentWrite(payment, !loan.IsClosed && cashLegState != TransactionState.Reconciled, kept);
     }
 
+    /// <summary>
+    /// Whether bulk setCategory to Unallocated may make this stored plain row income (docs/SPEC.md 4.4): <see cref="Check"/> on
+    /// the row as it would be (income, no category, its own state), as a hand edit of the stored row. The bulk write skips a
+    /// row it refuses, and the All accounts read's <c>reconciledIncomeCount</c> counts the reconciled rows it accepts, so the
+    /// question and the write agree. Call it only for a row bulk setCategory reaches (<see cref="TransactionRules.SkipForBulkCategory"/>).
+    /// </summary>
+    public static bool AcceptsIncome(Transaction row, IReadOnlyDictionary<Guid, ShapeAccount> accounts) =>
+        Check(new ShapeDraft(row.AccountId, null, row.AmountCents, null, IsIncome: true, row.State, null) { OtherLeg = OtherLeg.None },
+            ShapeMode.HandEdit, accounts, NoCategories, ShapeExisting.From(row)) is null;
+
+    private static readonly IReadOnlyDictionary<Guid, ShapeCategory> NoCategories = new Dictionary<Guid, ShapeCategory>();
+
     /// <summary>Checks the draft in the order the write paths always have; returns the first refusal, or null.</summary>
     /// <param name="existing">The stored row being replaced, or null for a new row.</param>
     public static ShapeRefusal? Check(

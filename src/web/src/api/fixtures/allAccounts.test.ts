@@ -8,7 +8,7 @@ const home = () => createFixtureApi({ signedIn: true }).forBudget(FIXTURE_BUDGET
 describe('the fixtures All accounts list', () => {
   it('lists every open account’s rows newest first, each with its account’s name and no running total', async () => {
     const r = await home().listAllTransactions({});
-    expect(Object.keys(r).sort()).toEqual(['inCents', 'nextOffset', 'outCents', 'reconciledCount', 'toApproveCount', 'toCategoriseCount', 'totalCount', 'transactions']);
+    expect(Object.keys(r).sort()).toEqual(['inCents', 'nextOffset', 'outCents', 'reconciledCount', 'reconciledIncomeCount', 'toApproveCount', 'toCategoriseCount', 'totalCount', 'transactions']);
     const dates = r.transactions.map((t) => t.date);
     expect(dates).toEqual([...dates].sort().reverse());
     expect(new Set(r.transactions.map((t) => t.accountName))).toEqual(new Set(['Everyday', 'Bills account', 'Offset', 'Credit card', 'Home loan']));

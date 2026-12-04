@@ -71,11 +71,16 @@ public sealed class TransactionQueries(AppDbContext db)
 
         var page = matched.Skip(query.Offset).Take(query.Limit).Select(t => rowsOf.LedgerRow(t)).ToList();
         var next = query.Offset + query.Limit < matched.Count ? query.Offset + query.Limit : (int?)null;
+        var reached = matched.Where(t => ReconciledAndReachedByChangeOfCategory(t, rowsOf)).ToList();
         return new AllAccountsList(
-            page, matched.Count, matched.Count(t => ReconciledAndReachedByChangeOfCategory(t, rowsOf)), outCents, inCents,
+            page, matched.Count, reached.Count, outCents, inCents,
             open.Count(t => t.NeedsApproval && rowsOf.NeedsAttention(t)),
             open.Count(rowsOf.CountsToCategorise),
-            next);
+            next)
+        {
+            // Of those, the ones a change to Unallocated reaches: the bulk write's own income rule.
+            ReconciledIncomeCount = reached.Count(t => TransactionShape.AcceptsIncome(t, rowsOf.ShapeAccounts)),
+        };
     }
 
     /// <summary>
@@ -229,6 +234,12 @@ public sealed class TransactionQueries(AppDbContext db)
         private readonly Dictionary<Guid, string>? _fullCategoryNames;
         private readonly ILookup<Guid, Transaction> _linesByParent;
         private readonly Func<Transaction, Transaction?> _otherLeg;
+
+        private IReadOnlyDictionary<Guid, ShapeAccount>? _shapeAccounts;
+
+        /// <summary>Every account of the budget as <see cref="TransactionShape.Check"/> reads it.</summary>
+        public IReadOnlyDictionary<Guid, ShapeAccount> ShapeAccounts => _shapeAccounts ??=
+            _accounts.ToDictionary(a => a.Key, a => new ShapeAccount(a.Key, a.Value.Name, a.Value.Group, a.Value.IsClosed, a.Value.PaymentCategoryId));
 
         private RegisterRows(Dictionary<Guid, AccountFacts> accounts, Dictionary<Guid, string> payeeNames, Dictionary<Guid, string> categoryNames,
             HashSet<Guid> hiddenCategories, Dictionary<Guid, string>? fullCategoryNames, ILookup<Guid, Transaction> linesByParent, Func<Transaction, Transaction?> otherLeg)

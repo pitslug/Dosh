@@ -10,7 +10,7 @@ import type {
 } from '../types';
 import { fixtureYnabImport } from './ynabImport';
 import { datesFrom, isOccurrence, needEndpoints } from './needs';
-import { bulkCategorySkip, orderRegister, takesBulkCategory } from '../../register/logic';
+import { bulkCategorySkip, orderRegister, takesBulkCategory, takesBulkIncome } from '../../register/logic';
 import { addDays, countWeekday, parseIso, shortDate, startOfWeek, toIso } from '../../dates';
 import { formatMoney } from '../../money';
 import {
@@ -571,6 +571,8 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
         totalCount: matched.length,
         // As TransactionQueries.ReconciledAndReachedByChangeOfCategory: matched reconciled rows that setCategory changes.
         reconciledCount: matched.filter((t) => t.state === 'reconciled' && takesBulkCategory(t)).length,
+        // As the server's reconciledIncomeCount (TransactionShape.AcceptsIncome): of those, the rows that take income.
+        reconciledIncomeCount: matched.filter((t) => t.state === 'reconciled' && takesBulkIncome(t, seedAccount(t.accountId).group)).length,
         outCents, inCents,
         toApproveCount: open.filter((t) => t.needsApproval && needsAttention(t)).length,
         toCategoriseCount: open.filter(countsToCategorise).length,
@@ -2336,8 +2338,8 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
                 if (skip === 'split') { skippedSplits++; continue; } }
               if (toIncome) {
                 if (t.isIncome && !t.categoryId) { unchanged++; continue; }
-                // As TransactionShape.Check on the row made income: only a cash account receives income.
-                if (seedAccount(t.accountId).group !== 'cash') { skippedNoIncome++; continue; }
+                // As TransactionShape.AcceptsIncome: only a cash account receives income.
+                if (!takesBulkIncome(t, seedAccount(t.accountId).group)) { skippedNoIncome++; continue; }
                 t.categoryId = null; t.isIncome = true; break;
               }
               if (t.categoryId === body.categoryId) { unchanged++; continue; }

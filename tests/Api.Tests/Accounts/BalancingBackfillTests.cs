@@ -67,6 +67,22 @@ public class BalancingBackfillTests
     }
 
     [Fact]
+    public async Task An_old_balancing_row_unlocked_since_and_never_edited_is_marked_and_no_longer_blocks_a_reconcile()
+    {
+        using var app = new FixedDateApp("2026-11-30");
+        var card = await app.Api.CreateAccount("Bb Unlocked Card", group: "credit");
+        var row = await OldBalancingRow(app, card, t => t.State = TransactionState.Cleared);
+        var cleared = (await app.Api.Account(card)).Cents("clearedBalanceCents");
+        await TestApi.Problem(await app.Api.Post($"/api/accounts/{card}/reconcile", new { bankBalanceCents = cleared, addBalancingTransaction = false }),
+            System.Net.HttpStatusCode.Conflict);
+
+        Assert.Equal(1, await BalancingBackfill.RunAsync(app.Services, NullLogger.Instance));
+
+        Assert.True(await Marked(app, row));
+        await app.Api.Ok(app.Api.Post($"/api/accounts/{card}/reconcile", new { bankBalanceCents = cleared, addBalancingTransaction = false }));
+    }
+
+    [Fact]
     public async Task Rows_that_differ_from_the_reconciles_shape_in_any_way_are_left_alone()
     {
         using var app = new FixedDateApp("2026-11-30");
@@ -85,7 +101,7 @@ public class BalancingBackfillTests
             ["a category"] = await OldBalancingRow(app, card, t => t.CategoryId = food),
             ["income"] = await OldBalancingRow(app, card, t => t.IsIncome = true),
             ["a payee"] = await OldBalancingRow(app, card, t => t.PayeeId = payee),
-            ["only cleared"] = await OldBalancingRow(app, card, t => t.State = TransactionState.Cleared),
+            ["uncleared"] = await OldBalancingRow(app, card, t => t.State = TransactionState.Uncleared),
             ["an import id"] = await OldBalancingRow(app, card, t => t.ImportId = "bb-import-1"),
             ["a starting balance"] = await OldBalancingRow(app, card, t => t.IsStartingBalance = true),
             ["waiting for approval"] = await OldBalancingRow(app, card, t => t.NeedsApproval = true),

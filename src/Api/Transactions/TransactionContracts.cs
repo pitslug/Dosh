@@ -208,4 +208,11 @@ public sealed record AllAccountsRow(
 /// or null after the last.
 /// </summary>
 public sealed record AllAccountsList(
-    IReadOnlyList<AllAccountsRow> Transactions, int TotalCount, int ReconciledCount, long OutCents, long InCents, int ToApproveCount, int ToCategoriseCount, int? NextOffset);
+    IReadOnlyList<AllAccountsRow> Transactions, int TotalCount, int ReconciledCount, long OutCents, long InCents, int ToApproveCount, int ToCategoriseCount, int? NextOffset)
+{
+    /// <summary>
+    /// Of the <c>ReconciledCount</c> rows, those a change to Unallocated reaches (<see cref="TransactionShape.AcceptsIncome"/>):
+    /// what the confirm says when the chosen target is income (docs/SPEC.md 4.4).
+    /// </summary>
+    public int ReconciledIncomeCount { get; init; }
+}

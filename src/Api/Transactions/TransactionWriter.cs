@@ -344,7 +344,7 @@ public sealed class TransactionWriter(AppDbContext db, PayeeDirectory payees, Un
                         if (row.IsIncome && row.CategoryId is null) { unchanged++; continue; }
                         // Income is judged by the one shape rule, on the row as it would be: anything it refuses (income off a
                         // cash account) is left alone and counted, as the other skips are.
-                        if (!MayTakeIncome(row, incomeAccounts!)) { skippedNoIncome++; continue; }
+                        if (!TransactionShape.AcceptsIncome(row, incomeAccounts!)) { skippedNoIncome++; continue; }
                         row.CategoryId = null;
                         row.IsIncome = true;
                         changed++;
@@ -405,16 +405,6 @@ public sealed class TransactionWriter(AppDbContext db, PayeeDirectory payees, Un
         return await db.Set<Account>().Where(a => ids.Contains(a.Id)).ToDictionaryAsync(a => a.Id, ShapeAccount.From);
     }
 
-    /// <summary>
-    /// Whether bulk setCategory may make this plain row income: <see cref="TransactionShape.Check"/> on the row as it would be
-    /// (income, no category, its own state), as a hand edit of the stored row. Only the category and income flag change.
-    /// </summary>
-    private static bool MayTakeIncome(Transaction row, IReadOnlyDictionary<Guid, ShapeAccount> accounts) =>
-        TransactionShape.Check(
-            new ShapeDraft(row.AccountId, null, row.AmountCents, null, IsIncome: true, row.State, null) { OtherLeg = OtherLeg.None },
-            ShapeMode.HandEdit, accounts, NoCategories, ShapeExisting.From(row)) is null;
-
-    private static readonly IReadOnlyDictionary<Guid, ShapeCategory> NoCategories = new Dictionary<Guid, ShapeCategory>();
 
     public const string BulkFilterActionCode = "bulk_filter_action";
     public const string BulkTooManyCode = "bulk_too_many";

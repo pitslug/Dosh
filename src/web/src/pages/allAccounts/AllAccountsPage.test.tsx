@@ -1027,3 +1027,52 @@ describe('All accounts, changing ticked rows to Unallocated', () => {
     expect((await screen.findByRole('alertdialog')).textContent).not.toContain('income');
   });
 });
+
+// A change to Unallocated counts only the reconciled rows it reaches (review, 4 December 2026): the ticked rows by the
+// client's copy of the rule (`takesBulkIncome`), everything matching by the server's `reconciledIncomeCount`.
+describe('All accounts, the reconciled rows a change to Unallocated reaches', () => {
+  const bar = () => screen.getByRole('toolbar', { name: 'Actions for selected transactions' });
+  const box = () => within(bar()).getByRole('combobox', { name: 'Change the category of the selected transactions' });
+
+  it('counts a reconciled cash row ticked beside a reconciled card row, and not the card row', async () => {
+    open();
+    fireEvent.click((await screen.findAllByRole('checkbox', { name: /^Select Harvest Lane Grocer, −\$184\.20/ }))[0] as HTMLElement);
+    const card = rowsShown().find((r) => r.querySelector('.st.r') && r.textContent?.includes('Bayside Aquatic Centre')) as HTMLTableRowElement;
+    fireEvent.click(card.querySelector('input[type=checkbox]') as HTMLElement);
+    fireEvent.click(screen.getByRole('checkbox', { name: /^Select Coastline Fuel/ }));
+    choose(box(), 'Unallocated');
+    const ask = await screen.findByRole('alertdialog');
+    expect(ask.textContent).toContain('Change the category of 3 transactions to Unallocated?');
+    expect(ask.textContent).toContain('1 of these 3 is reconciled');
+    expect(writes('bulkTransactions')).toHaveLength(0);
+  });
+
+  it('asks nothing when the only reconciled row ticked is on a card', async () => {
+    open();
+    await screen.findAllByRole('checkbox', { name: /^Select Bayside Aquatic Centre/ });
+    const card = rowsShown().find((r) => r.querySelector('.st.r') && r.textContent?.includes('Bayside Aquatic Centre')) as HTMLTableRowElement;
+    fireEvent.click(card.querySelector('input[type=checkbox]') as HTMLElement);
+    fireEvent.click(screen.getByRole('checkbox', { name: /^Select Coastline Fuel/ }));
+    choose(box(), 'Unallocated');
+    await waitFor(() => expect(writes('bulkTransactions')).toHaveLength(1));
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+  });
+
+  it('says nothing about reconciled rows when everything matching is on a card, where a category would say how many', async () => {
+    answer = (q, real) => real({ ...q, limit: Math.min(q.limit ?? 100, 3) });
+    open('?accountId=card');
+    await waitFor(() => expect(rowsShown()).toHaveLength(3));
+    fireEvent.click(screen.getByRole('checkbox', { name: /^(Select all|Clear the selection)/ }));
+    const head = await unrecorded.forBudget(FIXTURE_BUDGET_ID).listAllTransactions({ accountId: 'card' });
+    expect([head.reconciledCount, head.reconciledIncomeCount]).toEqual([2, 0]);
+    fireEvent.click(within(bar()).getByRole('button', { name: `Select all ${head.totalCount} that match` }));
+    choose(box(), 'Living: Groceries');
+    expect((await screen.findByRole('alertdialog')).textContent).toContain('2 of them are reconciled');
+    fireEvent.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Keep' }));
+    choose(box(), 'Unallocated');
+    const ask = await screen.findByRole('alertdialog');
+    expect(ask.textContent).not.toContain('reconciled');
+    fireEvent.click(within(ask).getByRole('button', { name: 'Yes, change' }));
+    await waitFor(() => expect(writes('bulkTransactions')).toHaveLength(1));
+  });
+});

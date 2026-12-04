@@ -441,7 +441,10 @@ export interface AllAccountsQuery {
 export interface AllAccountsList {
   transactions: AllAccountsRow[]; totalCount: number;
   /** How many matched rows are reconciled rows a change of category reaches (not a transfer, split or starting balance). */
-  reconciledCount: number; outCents: Cents; inCents: Cents; toApproveCount: number; toCategoriseCount: number;
+  reconciledCount: number;
+  /** Of `reconciledCount`, the rows a change to Unallocated reaches: those on a cash account (SPEC 4.4). */
+  reconciledIncomeCount: number;
+  outCents: Cents; inCents: Cents; toApproveCount: number; toCategoriseCount: number;
   nextOffset: number | null;
 }
 

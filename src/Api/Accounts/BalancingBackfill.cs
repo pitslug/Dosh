@@ -10,7 +10,8 @@ namespace Budgeting.Api.Accounts;
 /// The one-off start-up step for the balancing rows a reconcile added on a card or loan before <see cref="Transaction.IsBalancing"/>
 /// existed: they are marked, so they are system rows that may stay uncategorised (<see cref="TransactionRules.MayBeUncategorised(Transaction)"/>)
 /// and no longer ask for a category. A row is marked only when it has exactly the shape that reconcile gave it and nothing
-/// since has changed that: the memo <see cref="Reconciler.BalancingMemo"/>, on a card or loan, top level, reconciled, no
+/// since has changed that: the memo <see cref="Reconciler.BalancingMemo"/>, on a card or loan, top level, reconciled (or
+/// cleared, as an unlock leaves it: the shape and the record still prove where it came from), no
 /// category, income, payee, transfer, split lines, import id or approval, not a starting balance, and a reconcile record on its
 /// account made within a minute after the row (the reconcile wrote both in one request). Idempotent: a marked row is never
 /// read again. Each budget is worked in its own scope, under its own current budget, with one <c>SaveChanges</c>; a budget
@@ -56,7 +57,7 @@ public static class BalancingBackfill
 
         var candidates = await transactions
             .Where(t => debtAccounts.Contains(t.AccountId) && t.SplitParentId == null && !t.IsBalancing && t.Memo == Reconciler.BalancingMemo
-                && t.State == TransactionState.Reconciled && t.CategoryId == null && !t.IsIncome && t.PayeeId == null
+                && t.State != TransactionState.Uncleared && t.CategoryId == null && !t.IsIncome && t.PayeeId == null
                 && t.TransferAccountId == null && t.TransferPairId == null && !t.IsStartingBalance && t.ImportId == null && !t.NeedsApproval
                 && !transactions.Any(c => c.SplitParentId == t.Id))
             .ToListAsync(cancellationToken);

@@ -504,3 +504,37 @@ describe('the selection bar’s Change category to Unallocated', () => {
     expect(writes[0]?.args[0]).toMatchObject({ action: 'setCategory', isIncome: true });
   });
 });
+
+// A change to Unallocated counts only the reconciled rows it reaches (review, 4 December 2026): a row off a cash account takes
+// no income, so a reconciled card row is never counted, and alone it asks nothing.
+describe('the selection bar’s Change category to Unallocated counts what it reaches', () => {
+  const toUnallocated = async () => {
+    fireEvent.click(screen.getByRole('button', { name: 'Change category' }));
+    const pick = await screen.findByRole('combobox', { name: 'New category for the selected transactions' });
+    await within(pick).findByRole('option', { name: 'Unallocated' });
+    fireEvent.change(pick, { target: { value: '__unallocated__' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Apply' }));
+  };
+
+  it('asks nothing when the only reconciled rows ticked are on a card, and sends at once', async () => {
+    open('card');
+    for (const box of await screen.findAllByRole('checkbox', { name: /^Select Bayside Aquatic Centre/ })) fireEvent.click(box);
+    fireEvent.click(await screen.findByRole('checkbox', { name: /^Select Saltbush Kitchen/ }));
+    await toUnallocated();
+    await waitFor(() => expect(writes).toHaveLength(1));
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+    expect(writes[0]?.args[0]).toMatchObject({ action: 'setCategory', isIncome: true });
+  });
+
+  it('a change to a category still asks about the same reconciled card rows', async () => {
+    open('card');
+    for (const box of await screen.findAllByRole('checkbox', { name: /^Select Bayside Aquatic Centre/ })) fireEvent.click(box);
+    fireEvent.click(screen.getByRole('button', { name: 'Change category' }));
+    const pick = await screen.findByRole('combobox', { name: 'New category for the selected transactions' });
+    await within(pick).findByRole('option', { name: 'Living: Household' });
+    fireEvent.change(pick, { target: { value: 'household' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Apply' }));
+    expect(ask().textContent).toContain('2 of these 3 are reconciled');
+    expect(writes).toHaveLength(0);
+  });
+});
