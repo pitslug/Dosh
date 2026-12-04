@@ -366,6 +366,7 @@ public class LoanPaymentCategoryTests(TestHost host) : IClassFixture<TestHost>
             Assert.True(view.GetProperty("tickGivesCategory").GetBoolean());
             Assert.Equal(payment, view.GetProperty("transferCategory").GetProperty("paymentCategoryId").GetGuid());
             Assert.Equal("Lp Tick Flag Loan", view.GetProperty("transferCategory").Str("paymentCategoryName"));
+            Assert.False(view.GetProperty("transferCategory").GetProperty("paymentCategoryHidden").GetBoolean());
         }
         // All accounts reads the same rows.
         var listed = (await _api.Get($"/api/transactions?accountId={cash}")).GetProperty("transactions").EnumerateArray().Single(t => t.Id() == id);
@@ -406,11 +407,41 @@ public class LoanPaymentCategoryTests(TestHost host) : IClassFixture<TestHost>
         Assert.True(view.GetProperty("needsCategory").GetBoolean());
         Assert.False(view.GetProperty("tickGivesCategory").GetBoolean());
         Assert.Equal(payment, view.GetProperty("transferCategory").GetProperty("paymentCategoryId").GetGuid());
+        // Owner, 4 December 2026: the read says the category is hidden, so the register names it "Use {name} (hidden)".
+        Assert.True(view.GetProperty("transferCategory").GetProperty("paymentCategoryHidden").GetBoolean());
 
         await TestApi.Problem(await Patch(id, new { state = "cleared" }), HttpStatusCode.Conflict);
         // The answer the register offers ("Use {name}") is accepted.
         await _api.Ok(Patch(id, new { categoryId = payment }));
         Assert.Equal(payment, (await Stored(id)).CategoryId);
+    }
+
+    // Owner, 4 December 2026: only the cash leg's state decides; a reconciled loan leg does not stop a cash-leg edit giving the
+    // payment category, and the loan leg's balance and state are untouched.
+    [Fact]
+    public async Task A_cash_leg_edit_gives_the_payment_category_while_the_loan_leg_is_reconciled()
+    {
+        var (cash, loan, payment) = await Accounts("Lp Loan Rec");
+        var food = await _api.NewCategory("Lp Loan Rec Food");
+        var loanLeg = (await _api.CreateTransaction(new { accountId = loan, date = "2026-11-12", amountCents = 5000, transferAccountId = cash, cleared = true })).Id();
+        var cleared = (await _api.Account(loan)).Cents("clearedBalanceCents");
+        await _api.Ok(_api.Post($"/api/accounts/{loan}/reconcile", new { bankBalanceCents = cleared, addBalancingTransaction = false }));
+        var cashLeg = await LegOn(cash, loanLeg);
+        await host.WithDbAsync(async db =>
+        {
+            (await db.Set<Transaction>().SingleAsync(t => t.Id == cashLeg.Id)).CategoryId = food;
+            await db.SaveChangesAsync();
+        });
+        var loanBefore = await _api.Account(loan);
+        var legBefore = await Stored(loanLeg);
+
+        await _api.Ok(Patch(cashLeg.Id, new { memo = "repayment" }));
+
+        Assert.Equal(payment, (await Stored(cashLeg.Id)).CategoryId);
+        var legAfter = await Stored(loanLeg);
+        Assert.Equal((TransactionState.Reconciled, legBefore.AmountCents, legBefore.Date), (legAfter.State, legAfter.AmountCents, legAfter.Date));
+        var loanAfter = await _api.Account(loan);
+        Assert.Equal((loanBefore.Cents("balanceCents"), loanBefore.Cents("clearedBalanceCents")), (loanAfter.Cents("balanceCents"), loanAfter.Cents("clearedBalanceCents")));
     }
 
     [Fact]

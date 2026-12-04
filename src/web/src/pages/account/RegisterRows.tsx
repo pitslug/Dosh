@@ -59,7 +59,8 @@ export function TransactionRow({ t, current, picked, accountName, accountGroup, 
   const hintId = useId();
   const hint = t.needsApproval ? approvalHint(t) : null;
   // A loan payment takes only the loan's payment category (review A2): the pick offers that one answer, "Use {name}", the
-  // server's own (`transferCategory.paymentCategoryId`), even when the category is hidden on a closed loan.
+  // server's own (`transferCategory.paymentCategoryId`), even when the category is hidden on a closed loan, where it reads
+  // "Use {name} (hidden)" from the server's `paymentCategoryHidden` (owner, 4 December 2026).
   const paymentId = t.transferCategory?.fixed ? t.transferCategory.paymentCategoryId : null;
   const loanPayment = paymentId ? { value: paymentId, label: t.transferCategory?.paymentCategoryName ?? nameOf(paymentId) ?? '' } : null;
   const pickable = loanPayment ? [loanPayment] : categories;
@@ -88,7 +89,7 @@ export function TransactionRow({ t, current, picked, accountName, accountGroup, 
             <select className="catpick" aria-label={`Category for ${payee}`} value="" onClick={(e) => e.stopPropagation()} aria-disabled={inert || undefined}
               onChange={(e) => { if (inert) return; const o = pickable.find((c) => c.value === e.target.value); if (o) onCategory(o.value, o.label); }}>
               <option value="">Choose a category</option>
-              {pickable.map((c) => <option key={c.value} value={c.value}>{c.value === loanPayment?.value ? `Use ${c.label}` : c.label}</option>)}
+              {pickable.map((c) => <option key={c.value} value={c.value}>{c.value === loanPayment?.value ? `Use ${c.label}${t.transferCategory?.paymentCategoryHidden ? ' (hidden)' : ''}` : c.label}</option>)}
             </select>
           ) : category}
         </td>

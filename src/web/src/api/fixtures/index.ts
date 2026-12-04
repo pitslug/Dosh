@@ -727,7 +727,7 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
       const here = accounts.find((a) => a.id === t.accountId), there = accounts.find((a) => a.id === t.transferAccountId);
       if (!here || !there) return null;
       const card = here.group === 'cash' && there.group === 'credit' ? there : here.group === 'credit' && there.group === 'cash' ? here : undefined;
-      if (card) return { categoryId: card.paymentCategoryId, categoryName: categoryName(card.paymentCategoryId), isIncome: false, fixed: true, onWriteCategoryId: null, onWriteCategoryName: null, paymentCategoryId: null, paymentCategoryName: null };
+      if (card) return { categoryId: card.paymentCategoryId, categoryName: categoryName(card.paymentCategoryId), isIncome: false, fixed: true, onWriteCategoryId: null, onWriteCategoryName: null, paymentCategoryId: null, paymentCategoryName: null, paymentCategoryHidden: false };
       if (withoutEffect(here.group, there.group)) return null;
       const o = otherLeg(t);
       const categoryId = t.categoryId ?? o?.categoryId ?? null;
@@ -738,6 +738,7 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
         categoryId, categoryName: categoryName(categoryId), isIncome: t.isIncome || !!o?.isIncome, fixed: !!loanPaymentCategory(t.accountId, there.id),
         onWriteCategoryId, onWriteCategoryName: categoryName(onWriteCategoryId),
         paymentCategoryId: rule?.payment ?? null, paymentCategoryName: categoryName(rule?.payment ?? null),
+        paymentCategoryHidden: !!rule && hidden.has(rule.payment),
       };
     };
     /** Cents as the server's refusals write them (CentsText): "-$1,234.50". */

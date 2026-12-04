@@ -141,6 +141,8 @@ const LEAF_CATS = CATS.slice(1);
 const TRANSFER_TO = [
   { name: 'Credit card', group: 'credit', effect: false, payCat: 'Credit card payment' },
   { name: 'Home loan', group: 'loan', effect: true, payCat: 'Home loan repayment' },
+  /* Paid off and closed: its payment category is hidden. Offered in Payee only for its own stored rows (here, never). */
+  { name: 'Car loan', group: 'loan', effect: true, payCat: 'Car loan', closed: true, hidden: true },
   { name: 'Bills account', group: 'cash', effect: false },
   { name: 'Offset', group: 'cash', effect: false },
 ];
@@ -151,7 +153,7 @@ const accountIn = payee => TRANSFER_TO.find(a => a.name === payee.replace(/^(Tra
    As the server's LoanPaymentOnWrite, a hand write gives it that category unless the row is reconciled (the mock-up's loan is open);
    tickGives: it waits for a category that a tick gives it. */
 const loanRow = t => !!t.transfer && (accountIn(t.payee) || {}).group === 'loan';
-const tickGives = t => loanRow(t) && !t.cat && t.state !== 'r';
+const tickGives = t => loanRow(t) && !t.cat && t.state !== 'r' && !accountIn(t.payee).closed;
 /* A tick or an approve is a hand write: a loan payment it may give takes the loan's payment category first. */
 const giveOnTick = t => { if (tickGives(t)) t.cat = accountIn(t.payee).payCat; };
 /* "Was X. Save gives it Y." when a save changes a stored loan payment's category; '' when it already holds it. */
@@ -161,11 +163,14 @@ const changeLine = t => { const to = accountIn(t.payee).payCat; if (t.cat === to
    reconciled, still in Unallocated (Change category gives it the loan's payment category), and a repayment from the bank with no
    category yet (its quick pick offers the loan's payment category alone, and the tick gives it). */
 TXNS.push({ d: '2026-11-24', payee: 'Payment from Home loan', cat: 'Unallocated', amt: 50000, state: 'r', transfer: true },
-  { d: '2026-12-09', payee: 'Payment to Home loan', cat: '', amt: -50000, state: 'u', transfer: true, fresh: true });
+  { d: '2026-12-09', payee: 'Payment to Home loan', cat: '', amt: -50000, state: 'u', transfer: true, fresh: true },
+  /* A repayment to the closed car loan the bank sent after it closed: its answer reads "Use Car loan (hidden)" (owner, 4 December
+     2026), and a tick gives it nothing, since a closed loan's payment keeps what it holds. */
+  { d: '2026-12-10', payee: 'Payment to Car loan', cat: '', amt: -25000, state: 'u', transfer: true, fresh: true });
 const isSplitText = s => lc(s) === 'split';
 /* The Payee box's answers: payments, then transfers, then remembered payees, every label unique (case ignored). */
 function payeeOptions() {
-  const transfers = TRANSFER_TO.map(a => ({ label: pairLabel(a), to: a })), taken = new Set(transfers.map(o => lc(o.label)));
+  const transfers = TRANSFER_TO.filter(a => !a.closed).map(a => ({ label: pairLabel(a), to: a })), taken = new Set(transfers.map(o => lc(o.label)));
   return transfers.concat([...payees().keys()].map(n => ({ label: taken.has(lc(n)) ? n + ' (payee)' : n, name: n })));
 }
 const findPayee = s => payeeOptions().find(o => lc(o.label) === lc(s));
@@ -475,7 +480,7 @@ function render() {
     const st = `<button class="st ${t.state}" data-st="${i}" title="${STATE_NAME[t.state]}${hint ? '. ' + hint : ''}" aria-label="${STATE_NAME[t.state]}. ${esc(t.payee)}"${hint ? ` aria-describedby="hint-${i}"` : ''}>${t.state === 'r' ? PADLOCK : '&#10003;'}</button>${hint ? `<span id="hint-${i}" hidden>${hint}</span>` : ''}`;
     const memo = esc(t.memo || '');
     /* A loan payment takes only the loan's payment category: the pick offers that one answer (owner, 4 December 2026). */
-    const picks = loanRow(t) ? `<option value="${esc(accountIn(t.payee).payCat)}">Use ${esc(accountIn(t.payee).payCat)}</option>`
+    const picks = loanRow(t) ? `<option value="${esc(accountIn(t.payee).payCat)}">Use ${esc(accountIn(t.payee).payCat)}${accountIn(t.payee).hidden ? ' (hidden)' : ''}</option>`
       : CAT_NAMES.map(c => `<option value="${esc(c)}">${esc(fullCat(c))}</option>`).join('');
     const cat = needsCat(t) ? `<select class="catpick" data-cat="${i}" aria-label="Category for ${esc(t.payee)}"><option value="">Choose a category</option>${picks}</select>` : esc(fullCat(t.cat));
     let h = `<tr class="${t.fresh ? 'fresh' : ''}${picked.has(t) ? ' picked' : ''}${i === cur ? ' cur' : ''}" data-row="${i}">

@@ -368,6 +368,8 @@ export interface TransferCategory {
   categoryId: Id | null; categoryName: string | null; isIncome: boolean; fixed: boolean; onWriteCategoryId: Id | null; onWriteCategoryName: string | null;
   /** For a loan payment, the loan's payment category: the one category a person may name for it (review A2, A3); null otherwise. */
   paymentCategoryId: Id | null; paymentCategoryName: string | null;
+  /** That category is hidden (a closed loan's): the register names it "Use {name} (hidden)" (owner, 4 December 2026). */
+  paymentCategoryHidden: boolean;
 }
 
 /** A register row as both registers show it (SPEC 4.4): everything but the running total, which belongs to one account. */

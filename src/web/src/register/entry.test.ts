@@ -432,7 +432,7 @@ describe('a transfer chosen in Payee and its category', () => {
     if ('error' in r) throw new Error(r.error);
     return r;
   };
-  const effect = (categoryId: string | null, isIncome = false, fixed = false) => ({ categoryId, categoryName: null, isIncome, fixed, onWriteCategoryId: null, onWriteCategoryName: null, paymentCategoryId: null, paymentCategoryName: null });
+  const effect = (categoryId: string | null, isIncome = false, fixed = false) => ({ categoryId, categoryName: null, isIncome, fixed, onWriteCategoryId: null, onWriteCategoryName: null, paymentCategoryId: null, paymentCategoryName: null, paymentCategoryHidden: false });
   // A transfer with a tracking account: its category is chosen and sits on the cash leg.
   const cashLeg = tx({ amountCents: -3000, transferAccountId: 'h', categoryId: 'g', payeeName: null, transferCategory: effect('g') });
   // The tracking leg stores no category: the server says on it what the cash leg holds.
@@ -616,7 +616,7 @@ describe('payments', () => {
     const nameOf = (c: Parameters<typeof labelFor>[1]) => labelFor(cats, c);
     // `gives`: the server says a hand write stores the loan's payment category (onWriteCategoryId, TransactionShape.LoanPaymentOnWrite).
     const fixedEffect = (categoryId: string | null, categoryName: string | null, isIncome = false, gives = false) =>
-      ({ categoryId, categoryName, isIncome, fixed: true, onWriteCategoryId: gives ? 'rp' : null, onWriteCategoryName: gives ? 'Home loan repayment' : null, paymentCategoryId: null, paymentCategoryName: null });
+      ({ categoryId, categoryName, isIncome, fixed: true, onWriteCategoryId: gives ? 'rp' : null, onWriteCategoryName: gives ? 'Home loan repayment' : null, paymentCategoryId: null, paymentCategoryName: null, paymentCategoryHidden: false });
     const storedTo = (accountId: string, effect: ReturnType<typeof fixedEffect> | null) => ({ transferAccountId: accountId, transferCategory: effect });
     // [what, Payee answer, the stored row, the words, the line]
     const cases: [string, string, Parameters<typeof fixedCategoryText>[1], string | null, string | null][] = [
@@ -656,7 +656,7 @@ describe('a stored row on a hidden category', () => {
   const plain = tx({ categoryId: 'old', categoryName: 'Old fuel' });
   const accounts = [acct('e', 'Everyday'), acct('l', 'Car loan', { group: 'loan', paymentCategoryId: 'rp', isClosed: true })];
   // A closed loan: a hand write keeps what is stored, so the server sends no category a write would give it.
-  const effect = { categoryId: 'rp', categoryName: 'Car loan', isIncome: false, fixed: true, onWriteCategoryId: null, onWriteCategoryName: null, paymentCategoryId: null, paymentCategoryName: null };
+  const effect = { categoryId: 'rp', categoryName: 'Car loan', isIncome: false, fixed: true, onWriteCategoryId: null, onWriteCategoryName: null, paymentCategoryId: null, paymentCategoryName: null, paymentCategoryHidden: false };
   const cashLeg = tx({ amountCents: -50000, transferAccountId: 'l', categoryId: 'rp', categoryName: 'Car loan', payeeName: null, transferCategory: effect });
   const loanLeg = tx({ accountId: 'l', amountCents: 50000, transferAccountId: 'e', categoryId: null, categoryName: null, payeeName: null, transferCategory: effect });
   const ctx = (t: Transaction): RowContext => ({ payees: payeeOptions(accounts, t.accountId, [{ name: 'Corner shop' }], { include: t.transferAccountId }), payeeMustExist: !!t.transferAccountId });
@@ -687,7 +687,7 @@ describe('a stored row on a hidden category', () => {
     expect(hiddenRowOptions(stored({}), options)).toEqual([]);
     expect(hiddenRowOptions(tx({ categoryId: null, isIncome: true }), options)).toEqual([]);
     expect(hiddenRowOptions(tx({ categoryId: null }), options)).toEqual([]);
-    expect(hiddenRowOptions(tx({ transferAccountId: 'c', categoryId: null, transferCategory: { categoryId: 'cp', categoryName: 'Visa', isIncome: false, fixed: true, onWriteCategoryId: null, onWriteCategoryName: null, paymentCategoryId: null, paymentCategoryName: null } }), options)).toEqual([]);
+    expect(hiddenRowOptions(tx({ transferAccountId: 'c', categoryId: null, transferCategory: { categoryId: 'cp', categoryName: 'Visa', isIncome: false, fixed: true, onWriteCategoryId: null, onWriteCategoryName: null, paymentCategoryId: null, paymentCategoryName: null, paymentCategoryHidden: false } }), options)).toEqual([]);
   });
   it('gives the extra answer a label no other answer has', () => {
     const clash = entryOptions([{ value: '__u', label: 'Unallocated', unallocated: true }, { value: 'x', label: 'Old fuel (hidden)' }]);

@@ -38,7 +38,7 @@ describe('the fixtures answer as the server does', () => {
     const made = await api.createTransaction({ accountId, date: '2026-12-10', amountCents, transferAccountId });
     expect(made.transferCategory).toEqual({
       categoryId: 'homeloan', categoryName: 'Home loan repayment', isIncome: false, fixed: true, onWriteCategoryId: 'homeloan', onWriteCategoryName: 'Home loan repayment',
-      paymentCategoryId: 'homeloan', paymentCategoryName: 'Home loan repayment',
+      paymentCategoryId: 'homeloan', paymentCategoryName: 'Home loan repayment', paymentCategoryHidden: false,
     });
     const before = (await api.getRegister(accountId, {})).transactions.length;
     for (const extra of [{ categoryId: 'groceries' }, { isIncome: true }]) {

@@ -84,11 +84,12 @@ public sealed record SplitView(Guid Id, Guid? CategoryId, string? CategoryName, 
 /// null when a write keeps what is stored (a reconciled cash leg, a closed loan) and on anything but a loan payment.
 /// <see cref="PaymentCategoryId"/> and its name (review A2): for a loan payment, the loan's payment category, the one category
 /// a person may name for it whatever the rule says (the register's single quick-pick answer and Change category on a
-/// reconciled row); null on anything else.
+/// reconciled row); null on anything else. <see cref="PaymentCategoryHidden"/>: that category is hidden (a closed loan's),
+/// so the register names its answer "Use {name} (hidden)" (owner, 4 December 2026); false on anything else.
 /// </remarks>
 public sealed record TransferCategoryView(
     Guid? CategoryId, string? CategoryName, bool IsIncome, bool Fixed, Guid? OnWriteCategoryId = null, string? OnWriteCategoryName = null,
-    Guid? PaymentCategoryId = null, string? PaymentCategoryName = null);
+    Guid? PaymentCategoryId = null, string? PaymentCategoryName = null, bool PaymentCategoryHidden = false);
 
 public sealed record TransactionView(
     Guid Id,

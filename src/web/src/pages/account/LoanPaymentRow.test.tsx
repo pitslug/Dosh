@@ -16,6 +16,7 @@ vi.mock('../../api', async (importOriginal) => {
 });
 
 const { createFixtureApi, FIXTURE_BUDGET_ID } = await import('../../api/fixtures');
+const { FIXTURE_MONTH } = await import('../../api/fixtures/seed');
 const { App } = await import('../../App');
 
 interface Write { method: string; args: unknown[] }
@@ -77,15 +78,18 @@ describe('the category pick on a loan payment waiting for one (review A2)', () =
     expect(await cashLeg('2026-12-10')).toMatchObject({ categoryId: 'homeloan' });
   });
 
-  it('offers the same answer on a closed loan, where a tick gives none, and the server accepts it', async () => {
+  it('offers the same answer on a closed loan, named hidden while its category is hidden, where a tick gives none, and the server accepts it', async () => {
     serve([{ budgetId: FIXTURE_BUDGET_ID, accountId: 'bills', transferAccountId: 'mortgage', date: '2026-12-10', amountCents: -40000 }]);
     const owing = (await budget().listAccounts()).find((a) => a.id === 'mortgage')?.balanceCents ?? 0;
     await budget().createTransaction({ accountId: 'mortgage', date: '2026-12-11', amountCents: -owing, payeeName: 'Paid off' });
     await budget().closeAccount('mortgage');
-    expect((await cashLeg('2026-12-10'))).toMatchObject({ needsCategory: true, tickGivesCategory: false });
+    // Its money moved away, the closed loan's payment category is hidden (owner, 4 December 2026: "Use {name} (hidden)").
+    await budget().setAllocation(FIXTURE_MONTH, 'homeloan', 0);
+    await budget().updateCategory('homeloan', { isHidden: true });
+    expect((await cashLeg('2026-12-10'))).toMatchObject({ needsCategory: true, tickGivesCategory: false, transferCategory: { paymentCategoryHidden: true } });
     open('bills');
     const pick = await screen.findByRole('combobox', { name: /^Category for Payment to Home loan/ });
-    await waitFor(() => expect(optionsOf(pick)).toEqual(['Choose a category', 'Use Home loan repayment']));
+    await waitFor(() => expect(optionsOf(pick)).toEqual(['Choose a category', 'Use Home loan repayment (hidden)']));
     fireEvent.change(pick, { target: { value: 'homeloan' } });
     await waitFor(() => expect(writes).toHaveLength(1));
     await waitFor(async () => expect(await cashLeg('2026-12-10')).toMatchObject({ categoryId: 'homeloan' }));
