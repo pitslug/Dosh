@@ -173,6 +173,77 @@ public sealed class BudgetService(AppDbContext db, BudgetSnapshotLoader loader, 
     }
 
     /// <summary>
+    /// Hide a group (owner, 4 December 2026; SPEC 4.6 "Hide a group"): hides every shown category of the group, clearing out
+    /// each leaf <see cref="GroupHide.Cleared"/> names as a single hide would (the viewed month's Available above zero back to
+    /// Unallocated, every later month's allocation to zero), in one serialisable transaction and one save; the allocation
+    /// changes are one undo step and are listed as <see cref="AllocationChangeKind.ReturnedOnHide"/>, the hides are not undone.
+    /// Refused, with nothing saved, when any category in it could not be hidden on its own: the monthly buffer (shown in it), a
+    /// payment category its own guard refuses, a hidden line item of a shown category still holding money; and when any cleared
+    /// leaf is overspent in the viewed month (all of them named). Categories already hidden are left as they are.
+    /// </summary>
+    public async Task<(long Returned, long Later, int Hidden)> HideGroupAsync(YearMonth month, HideGroupInput input)
+    {
+        var groupId = input.GroupId ?? throw ApiProblem.BadInput("groupId is required.");
+        var result = await SerialisableAsync(async () =>
+        {
+            var group = await db.Set<CategoryGroup>().FindAsync(groupId) ?? throw ApiProblem.NotFound($"There is no category group with id {groupId}.");
+            var computation = BudgetComputation.Run(await loader.LoadAsync(), month);
+            var s = computation.Snapshot;
+            var shownIds = GroupHide.Shown(s, groupId).Select(c => c.Id).ToList();
+            if (shownIds.Count == 0) return (0L, 0L, 0);
+            var tracked = (await db.Set<Category>().Where(c => c.GroupId == groupId).ToListAsync()).ToDictionary(c => c.Id);
+            var shown = shownIds.Select(id => tracked[id]).ToList();
+
+            // The buffer stays shown: in the group, or a shown line item of a shown category in it.
+            var shownItems = shown.SelectMany(c => BudgetOrder.Items(s, c.Id).Where(i => !i.IsHidden)).Select(i => tracked[i.Id]).ToList();
+            if (shown.Concat(shownItems).FirstOrDefault(c => c.IsMonthlyBuffer) is { } buffer)
+                throw ApiProblem.Conflict($"{group.Name} holds {buffer.Name}, the monthly buffer. Choose another category as the buffer, or none, before hiding the group.",
+                    MonthlyBufferRule.StaysShownCode);
+            foreach (var payment in shown.Where(c => c.Kind != CategoryKind.Normal)) await PaymentCategories.RequireCanHideAsync(db, payment, loader);
+            foreach (var parent in shown.Where(c => !s.IsLeaf(c.Id)))
+            {
+                var held = BudgetOrder.Items(s, parent.Id).Where(i => i.IsHidden && (computation.Row(i.Id).Available.Cents != 0 || computation.HasLaterAllocations(i.Id))).ToList();
+                if (held.Count > 0) throw ItemsHoldMoney(parent, held, computation);
+            }
+            var cleared = GroupHide.Cleared(s, groupId);
+            var overspent = cleared.Where(l => computation.Row(l.Id).Available.Cents < 0).ToList();
+            if (overspent.Count == 1)
+                throw ApiProblem.Conflict($"{overspent[0].Name} is overspent by {CentsText.Format(-computation.Row(overspent[0].Id).Available.Cents)}. Cover it first.", HideOverspent);
+            if (overspent.Count > 1)
+                throw ApiProblem.Conflict($"{string.Join(", ", overspent.SkipLast(1).Select(l => l.Name))} and {overspent[^1].Name} are overspent. Cover them first.", HideOverspent);
+
+            var ids = cleared.Select(l => l.Id).ToList();
+            var rows = await db.Set<Allocation>().Where(a => ids.Contains(a.CategoryId) && a.Month >= month.Key).ToListAsync();
+            long returned = 0, later = 0;
+            foreach (var leaf in cleared)
+            {
+                var available = computation.Row(leaf.Id).Available.Cents;
+                if (available > 0)
+                {
+                    var row = rows.FirstOrDefault(a => a.CategoryId == leaf.Id && a.Month == month.Key);
+                    Put(row, month, leaf.Id, checked((row?.AmountCents ?? 0) - available));
+                    returned += available;
+                }
+                foreach (var row in rows.Where(a => a.CategoryId == leaf.Id && a.Month > month.Key))
+                {
+                    later += row.AmountCents;
+                    db.Remove(row);
+                }
+            }
+            foreach (var category in shown) category.IsHidden = true;
+            if (journal.PendingAllocations().Count > 0)
+            {
+                await log.WriteForSaveAsync(AllocationChangeKind.ReturnedOnHide);
+                await journal.RecordAsync(UndoKind.Allocation);
+            }
+            await db.SaveChangesAsync();
+            return (returned, later, shown.Count);
+        });
+        await journal.PruneAsync();
+        return result;
+    }
+
+    /// <summary>
     /// The refusal of a hide of a category whose line items hold money: when one holding money is already hidden, the first such
     /// in display order is named, since hiding it again means nothing (the web client's `hideAsk` words for the same case);
     /// otherwise the general words.

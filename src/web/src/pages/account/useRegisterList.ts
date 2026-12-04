@@ -6,7 +6,7 @@ import type { UndoPage } from '../../register/undo';
 import { useUndoControls } from '../../shell/useUndoControls';
 import type { MenuAction } from './RowMenu';
 import type { CategoryQuestion } from './SelectionBar';
-import type { useRegisterActions } from './useRegisterActions';
+import { UNALLOCATED_OPTION, type useRegisterActions } from './useRegisterActions';
 
 /** What a change of category answers when its question was answered Keep (or closed unanswered): nothing was sent. */
 export const KEPT = 'kept';
@@ -130,15 +130,17 @@ export function useRegisterList<T extends TransactionBase>({ rows, inert = false
    * unless it reaches a reconciled row (`reconciledReached`), when it asks first in the bar above the list (owner,
    * 4 December 2026) and sends only on yes; `asks` says whether it asks (by default when it reaches a reconciled row). Resolves
    * when the change is settled: to the write's answer (undefined if refused), or `KEPT` when Keep was the answer, the
-   * question closed unanswered, or another question was already open (nothing opens under one).
+   * question closed unanswered, or another question was already open (nothing opens under one). `income`: the change is to
+   * Unallocated, which reaches only rows on a cash account (`takesBulkIncome`): the count, and so whether it asks, is of those,
+   * and the question says only cash rows take income.
    */
-  function changeCategoryOf(list: T[], label: string, send: () => Promise<unknown>, asks = reconciledReached(list) > 0, current?: string): Promise<unknown> {
+  function changeCategoryOf(list: T[], label: string, send: () => Promise<unknown>, { asks, current, income = false }: { asks?: boolean; current?: string; income?: boolean } = {}): Promise<unknown> {
     if (inertRef.current || askingNow()) return Promise.resolve(KEPT);
     if (current) select(current);
-    if (!asks) return send();
-    const reconciled = reconciledReached(list);
+    const reconciled = reconciledReached(list, income ? actions.groupOf : undefined);
+    if (!(asks ?? reconciled > 0)) return send();
     const leftAlone = list.some((t) => !takesBulkCategory(t));
-    return new Promise((resolve) => setCategoryAsk({ count: list.length, reconciled, leftAlone, label, ids: list.map((t) => t.id), send, resolve }));
+    return new Promise((resolve) => setCategoryAsk({ count: list.length, reconciled, leftAlone, label, income, ids: list.map((t) => t.id), send, resolve }));
   }
   /**
    * The quick category pick on an idle row (a category id, or `UNALLOCATED_OPTION` for income). It asks on any reconciled
@@ -146,11 +148,11 @@ export function useRegisterList<T extends TransactionBase>({ rows, inert = false
    * to it when the question closes.
    */
   function pickCategory(t: T, value: string, label: string) {
-    void changeCategoryOf([t], label, async () => actions.setCategory(t, value, label), t.state === 'reconciled', t.id);
+    void changeCategoryOf([t], label, async () => actions.setCategory(t, value, label), { asks: t.state === 'reconciled', current: t.id });
   }
-  /** Change category on ticked rows, by the selection bar. */
+  /** Change category on ticked rows, by the selection bar: a category id, or `UNALLOCATED_OPTION` for income. */
   function setCategoryOf(list: T[], categoryId: string, label: string) {
-    return changeCategoryOf(list, label, () => actions.bulk(list.map((t) => t.id), 'setCategory', categoryId));
+    return changeCategoryOf(list, label, () => actions.bulk(list.map((t) => t.id), 'setCategory', categoryId), { income: categoryId === UNALLOCATED_OPTION });
   }
   /** Closes the category question unanswered (Keep, or its rows gone), telling its caller nothing was sent. */
   function closeCategory(focusBack: boolean) {

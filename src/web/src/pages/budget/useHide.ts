@@ -1,6 +1,6 @@
 import { useCallback } from 'react';
 import { api } from '../../api';
-import type { HideResult, Id, IsoMonth, Mode, Scale } from '../../api/types';
+import type { HideGroupResult, HideResult, Id, IsoMonth, Mode, Scale } from '../../api/types';
 import { monthName } from '../../dates';
 import { UNDO_TEXT } from '../../labels';
 import { useInvalidateHidden } from '../../queries';
@@ -26,6 +26,27 @@ export function useHide() {
     try {
       answer = await history.track(budgetUndoPage(t.budgetId), () => api.forBudget(t.budgetId).hideCategory(t.month, c.id, t.scale, t.mode),
         (a) => ({ id: a.undoStepId, label: UNDO_TEXT.returnedOnHide(c.name, monthName(t.month)) }));
+    } catch (e) {
+      void invalidate(t.budgetId);
+      throw e;
+    }
+    return { answer, refreshed: invalidate(t.budgetId, answer.month) };
+  }, [history, invalidate]);
+}
+
+/**
+ * Hiding a whole group (SPEC 4.6, "Hide a group"; the group panel): one request that clears every shown category of the group
+ * out from the month on and hides them all, tracked as one undo step on the budget page's history when it changed an
+ * allocation, its answer going in through the same money refresh as a hide. A refusal throws, after starting a refresh.
+ */
+export function useHideGroup() {
+  const history = useUndoHistory();
+  const invalidate = useInvalidateHidden();
+  return useCallback(async (t: HideTarget, g: { id: Id; name: string }): Promise<{ answer: HideGroupResult; refreshed: Promise<void> }> => {
+    let answer: HideGroupResult;
+    try {
+      answer = await history.track(budgetUndoPage(t.budgetId), () => api.forBudget(t.budgetId).hideCategoryGroup(t.month, g.id, t.scale, t.mode),
+        (a) => ({ id: a.undoStepId, label: UNDO_TEXT.returnedOnHide(g.name, monthName(t.month)) }));
     } catch (e) {
       void invalidate(t.budgetId);
       throw e;

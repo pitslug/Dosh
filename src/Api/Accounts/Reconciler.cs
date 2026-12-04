@@ -8,7 +8,8 @@ namespace Budgeting.Api.Accounts;
 /// <summary>
 /// Reconciling is done to the account (brief 5.3). If the cleared balance agrees with the bank, every cleared
 /// transaction is locked as reconciled. If not, either a cleared balancing transaction for the difference is
-/// added first and then everything is locked, or nothing changes and the difference is reported.
+/// added first and then everything is locked, or nothing changes and the difference is reported. A cleared row that still
+/// needs a category is never locked: the reconcile is refused before anything is added or changed (docs/SPEC.md 4.2).
 /// </summary>
 public sealed class Reconciler(AppDbContext db, TimeProvider time, UndoJournal journal)
 {
@@ -27,16 +28,22 @@ public sealed class Reconciler(AppDbContext db, TimeProvider time, UndoJournal j
         var difference = bankBalance - settled.Sum(t => t.AmountCents);
 
         var toLock = settled.Where(t => t.State == TransactionState.Cleared).ToList();
+        if (difference != 0 && input.AddBalancingTransaction != true) return new ReconcileResult(false, difference, 0);
+
+        var splitLines = await db.Set<Transaction>().Where(t => t.AccountId == accountId && t.SplitParentId != null).ToListAsync();
+        // A cleared row that still needs a category can only be one stored before the category rule; locked, it could not be
+        // given one without asking. The reconcile is refused before anything is added or changed.
+        var needing = await NeedingCategoryAsync(account, toLock, splitLines);
+        if (needing > 0) throw ApiProblem.Conflict(NeedsCategoryRefusal(needing), NeedsCategoryCode);
+
         if (difference != 0)
         {
-            if (input.AddBalancingTransaction != true) return new ReconcileResult(false, difference, 0);
             var balancing = BalancingTransaction(account, difference);
             db.Add(balancing);
             toLock.Add(balancing);
         }
 
         var lockedIds = toLock.Select(t => t.Id).ToList();
-        var splitLines = await db.Set<Transaction>().Where(t => t.AccountId == accountId && t.SplitParentId != null).ToListAsync();
         foreach (var row in toLock.Concat(splitLines.Where(l => lockedIds.Contains(l.SplitParentId!.Value))))
             row.State = TransactionState.Reconciled;
 
@@ -46,6 +53,39 @@ public sealed class Reconciler(AppDbContext db, TimeProvider time, UndoJournal j
         await db.SaveChangesAsync();
         await journal.PruneAsync();
         return new ReconcileResult(true, difference, toLock.Count, journal.LastStepId);
+    }
+
+    public const string NeedsCategoryCode = "reconcile_needs_category";
+
+    /// <summary>The words of the refusal: "1 cleared transaction needs a category. Give it one, ..." or the plural.</summary>
+    public static string NeedsCategoryRefusal(int count) => count == 1
+        ? "1 cleared transaction needs a category. Give it one, or mark it not cleared, before reconciling."
+        : $"{count.ToString("N0", System.Globalization.CultureInfo.InvariantCulture)} cleared transactions need a category. Give them one, or mark them not cleared, before reconciling.";
+
+    /// <summary>
+    /// How many of the cleared rows a reconcile would lock still need a category, by the one rule for stored rows
+    /// (<see cref="TransactionRules.NeedsCategory"/>): a transfer leg reads its other leg's category and that leg's account.
+    /// </summary>
+    private async Task<int> NeedingCategoryAsync(Account account, List<Transaction> rows, List<Transaction> splitLines)
+    {
+        var splitParents = splitLines.Select(l => l.SplitParentId!.Value).ToHashSet();
+        var pairIds = rows.Where(t => t.TransferPairId is not null).Select(t => t.TransferPairId!.Value).Distinct().ToList();
+        var rowIds = rows.Select(t => t.Id).ToList();
+        var otherLegs = pairIds.Count == 0 ? []
+            : await db.Set<Transaction>().AsNoTracking()
+                .Where(t => t.TransferPairId != null && pairIds.Contains(t.TransferPairId.Value) && !rowIds.Contains(t.Id)).ToListAsync();
+        var legByPair = otherLegs.GroupBy(t => t.TransferPairId!.Value).ToDictionary(g => g.Key, g => g.First());
+        var otherAccountIds = rows.Where(t => t.TransferAccountId is not null).Select(t => t.TransferAccountId!.Value).Distinct().ToList();
+        var otherAccounts = otherAccountIds.Count == 0 ? new Dictionary<Guid, Account>()
+            : await db.Set<Account>().AsNoTracking().Where(a => otherAccountIds.Contains(a.Id)).ToDictionaryAsync(a => a.Id);
+        return rows.Count(t =>
+        {
+            var other = t.TransferAccountId is Guid otherId && otherAccounts.TryGetValue(otherId, out var found) ? found : null;
+            var leg = t.TransferPairId is Guid pair && legByPair.TryGetValue(pair, out var l) ? l : null;
+            return TransactionRules.NeedsCategory(new StoredCategoryFacts(
+                t.CategoryId, t.IsIncome, splitParents.Contains(t.Id), TransactionRules.MayBeUncategorised(t), account.Group, other?.Group,
+                leg?.CategoryId, leg?.IsIncome ?? false, other?.IsClosed ?? false));
+        });
     }
 
     /// <summary>

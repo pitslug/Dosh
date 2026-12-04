@@ -98,6 +98,7 @@ public class BudgetDeletionTests
             await Check<ImportTombstone>();
             await Check<Budgeting.Api.Undo.UndoStep>();
             await Check<Budgeting.Api.Budget.AllocationChange>();
+            await Check<CategoryAlias>();
         });
         return any;
     }
@@ -120,8 +121,15 @@ public class BudgetDeletionTests
             db.Add(new InviteBudget { InviteId = invite.Id, BudgetId = doomed });
             await db.SaveChangesAsync();
         });
+        // An import id a merge kept on a category (docs/SPEC.md 4.9, "Merging a category"): only a merge writes one.
+        await app.WithDbAsync(async db =>
+        {
+            db.Add(new CategoryAlias { CategoryId = (await db.Set<Category>().FirstAsync()).Id, ExternalId = "del-alias" });
+            await db.SaveChangesAsync();
+        }, doomed);
         var before = await FiguresAsync(app.Api, keepEveryday);
         Assert.True(await AnyRowOfAsync(app, doomed));
+        await app.WithDbAsync(async db => Assert.True(await db.Set<CategoryAlias>().IgnoreQueryFilters().AnyAsync(a => a.BudgetId == doomed)));
         // The allocation made a row of the moves list, so its removal below is tested, not assumed.
         await app.WithDbAsync(async db =>
             Assert.True(await db.Set<Budgeting.Api.Budget.AllocationChange>().IgnoreQueryFilters().AnyAsync(c => c.BudgetId == doomed)));

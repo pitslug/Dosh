@@ -10,6 +10,7 @@ public sealed class CategoriesFeature : IFeature
     {
         services.AddScoped<CategoryService>();
         services.AddScoped<CategoryNeedService>();
+        services.AddScoped<CategoryMerge>();
     }
 
     public void MapEndpoints(IEndpointRouteBuilder api)
@@ -24,6 +25,11 @@ public sealed class CategoriesFeature : IFeature
 
         group.MapPost("/category-groups", (CategoryGroupInput input, CategoryService categories) => categories.CreateGroupAsync(input));
         group.MapPatch("/category-groups/{id:guid}", (Guid id, CategoryGroupInput input, CategoryService categories) => categories.UpdateGroupAsync(id, input));
+        group.MapDelete("/category-groups/{id:guid}", async (Guid id, CategoryService categories) =>
+        {
+            await categories.DeleteGroupAsync(id);
+            return Results.NoContent();
+        });
 
         group.MapPost("/categories", (CreateCategoryInput input, CategoryService categories) => categories.CreateAsync(input));
         group.MapPatch("/categories/{id:guid}", async (Guid id, HttpRequest request, CategoryService categories) =>
@@ -33,6 +39,10 @@ public sealed class CategoriesFeature : IFeature
             await categories.DeleteAsync(id);
             return Results.NoContent();
         });
+
+        // Merging one category into another (docs/SPEC.md 4.9, "Merging a category"): the preview runs the merge's rules and saves nothing.
+        group.MapPost("/categories/{id:guid}/merge", (Guid id, MergeCategoryInput input, CategoryMerge merge) => merge.MergeAsync(id, input));
+        group.MapPost("/categories/{id:guid}/merge/preview", (Guid id, MergeCategoryInput input, CategoryMerge merge) => merge.PreviewAsync(id, input));
 
         // A category's need, one read and one write in the need window's words (docs/SPEC.md 4.9, "A category's need").
         group.MapGet("/categories/{id:guid}/need", (Guid id, CategoryNeedService needs) => needs.GetAsync(id));

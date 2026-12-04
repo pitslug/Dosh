@@ -28,7 +28,7 @@ const PAYS = [
   { who: 'Alex', amount: 790000, rule: 'Wednesday after the last Friday of the month', perYear: 12, next: '2026-12-30', dates: ['2026-12-30', '2027-02-03', '2027-03-03'] },
 ];
 
-/* kind: weekly | fortnightly (half perFortnight for each Friday in the month, rounded up) | monthly | bill (a need by a date) | system. assigned and monthsLeft: a need by a date's cycle, from the server. need/allocated/spent/available are December figures. cover = weeks funded from today. */
+/* kind: weekly | fortnightly (half perFortnight for each Friday in the month, rounded up) | monthly | bill (a need by a date) | system. assigned and monthsLeft: a need by a date's cycle, from the server. need/allocated/spent/available are December figures. cover = weeks funded from today. A group with system: true is the card and loan payment group (the server's SystemKind), never deleted. */
 const GROUPS = [
   { id: 'bills', name: 'Bills', items: [
     { id: 'utilities', name: 'Utilities', children: [
@@ -50,7 +50,7 @@ const GROUPS = [
     { id: 'household', name: 'Household', kind: 'monthly', perMonth: 15000, need: 15000, allocated: 10000, spent: 3900, available: 6100, cover: 2 },
     { id: 'gym', name: 'Gym', kind: 'monthly', perMonth: 0, need: 0, allocated: 0, spent: 0, available: 0, cover: 0, hidden: true },
   ] },
-  { id: 'debt', name: 'Loans and cards', items: [
+  { id: 'debt', name: 'Loans and cards', system: true, items: [
     { id: 'homeloan', name: 'Home loan repayment', kind: 'system', perMonth: 320000, due: '2026-12-21', need: 320000, allocated: 320000, spent: 0, available: 320000, cover: 6, note: 'Owned by the Home loan account. Splits into about $1,890 interest and $1,310 principal at 5.5%.' },
     { id: 'cardpay', name: 'Credit card payment', kind: 'system', perMonth: 0, need: 0, allocated: 0, spent: 0, available: 123905, cover: 6, note: 'Owned by the Credit card account. Fills itself when you spend on the card from a funded category. $45.50 of the card balance is not covered: Eating out went over.' },
   ] },

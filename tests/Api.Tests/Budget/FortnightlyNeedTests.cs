@@ -170,9 +170,25 @@ public class FortnightlyNeedTests
             Assert.True((await app.Month("2027-01", query)).Figures(rent).Cents("planCents") > 0);
         foreach (var scale in new[] { "week", "fortnight", "month", "year" })
             await app.Api.Get($"/api/budget/2026-11/runway?scale={scale}");
-        // Fund a period works the figure out too; adding it may be refused as beyond the largest allocation, never a 500.
-        foreach (var scale in new[] { "week", "fortnight", "month" })
-            Assert.Contains((await app.Api.Post("/api/budget/2027-01/fund-period", new { categoryId = rent, scale })).StatusCode,
-                new[] { HttpStatusCode.OK, HttpStatusCode.BadRequest });
+        // Fund a period works the figure out too. January 2027 has five Fridays, so the month asks 5 x, 2.5 x and 1 x the largest
+        // amount; the presses run one after another, so each adds what is left of its period. Each press adds exactly its
+        // figure, or is refused in words as beyond the largest allocation (null below); never a 500.
+        var expected = new Dictionary<string, long?[]>
+        {
+            // week, fortnight, month
+            ["weekly"] = [ImportPlanner.MaxCents, null, null],
+            ["fortnightly"] = [ImportPlanner.MaxCents / 2, ImportPlanner.MaxCents / 2, null],
+            ["monthly"] = [ImportPlanner.MaxCents / 5, ImportPlanner.MaxCents / 5, ImportPlanner.MaxCents * 3 / 5],
+        }[kind];
+        var scales = new[] { "week", "fortnight", "month" };
+        for (var i = 0; i < scales.Length; i++)
+        {
+            var response = await app.Api.Post("/api/budget/2027-01/fund-period", new { categoryId = rent, scale = scales[i] });
+            if (expected[i] is long add)
+                Assert.Equal(add, (await app.Api.Ok(Task.FromResult(response))).Cents("allocatedCents"));
+            else
+                Assert.Equal("This would take an allocation beyond the largest amount the app can hold.",
+                    await TestApi.Problem(response, HttpStatusCode.BadRequest));
+        }
     }
 }

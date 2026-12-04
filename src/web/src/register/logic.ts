@@ -1,5 +1,5 @@
 // Pure account-register rules (brief 5.2).
-import type { Account, TransactionBase, TransferCategory } from '../api/types';
+import type { Account, AccountGroup, TransactionBase, TransferCategory } from '../api/types';
 import type { RegisterLayout } from './columns';
 import { L } from '../labels';
 import { isPaymentPair } from './entry';
@@ -138,10 +138,11 @@ export const reconciledPaymentChanges = (c: TransferCategory): boolean =>
  * How many of these rows are reconciled rows the change of category on ticked rows reaches (owner, 4 December 2026): bulk
  * setCategory leaves a transfer, a split and a starting balance alone whatever their state, so only a reconciled plain row
  * changes. The same rule as the server's `reconciledCount` on All accounts (TransactionQueries); the bar asks first when
- * this is above zero.
+ * this is above zero. For a change to Unallocated (`incomeGroupOf`, each row's account group) it counts only the rows that
+ * take income (`takesBulkIncome`), as the server's `reconciledIncomeCount` does.
  */
-export const reconciledReached = (rows: TransactionBase[]): number =>
-  rows.filter((t) => t.state === 'reconciled' && takesBulkCategory(t)).length;
+export const reconciledReached = (rows: TransactionBase[], incomeGroupOf?: (accountId: string) => AccountGroup | undefined): number =>
+  rows.filter((t) => t.state === 'reconciled' && (incomeGroupOf ? takesBulkIncome(t, incomeGroupOf(t.accountId)) : takesBulkCategory(t))).length;
 
 /** The fields the bulk category rule reads, so the fixtures' stored rows can be judged by it too. */
 type BulkCategoryFacts = Pick<TransactionBase, 'transferAccountId' | 'isStartingBalance'> & { splits: readonly unknown[] };
@@ -156,6 +157,14 @@ export const bulkCategorySkip = (t: BulkCategoryFacts): 'transfer' | 'startingBa
 
 /** Whether bulk setCategory reaches the row (`bulkCategorySkip` is null). */
 export const takesBulkCategory = (t: BulkCategoryFacts): boolean => bulkCategorySkip(t) === null;
+
+/**
+ * Whether bulk setCategory to Unallocated makes the row income (SPEC 4.4): a row it reaches (`takesBulkCategory`) on a cash
+ * account, `group` being the row's account's. The client's copy of the server's `TransactionShape.AcceptsIncome` (only a cash
+ * account receives income), used by `reconciledReached` for an income target and by the fixtures' bulk write and
+ * `reconciledIncomeCount`.
+ */
+export const takesBulkIncome = (t: BulkCategoryFacts, group: AccountGroup | undefined): boolean => takesBulkCategory(t) && group === 'cash';
 
 export function matchesSearch(t: TransactionBase, query: string, accountName: (id: string) => string | undefined, groupOf?: GroupOf, nameOf?: CategoryNameOf): boolean {
   if (!query) return true;

@@ -1,4 +1,4 @@
-import type { CSSProperties } from 'react';
+import type { CSSProperties, ReactNode } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { api } from '../../api';
 import type { BudgetCategory, BudgetGroup, BudgetMonth, Runway, Scale } from '../../api/types';
@@ -90,11 +90,13 @@ const swatch = (style: CSSProperties) => <i style={style} />;
  * cell is what falls due then and whether the category's money already covers it; in Plan every column is the
  * server's averaged figure. Nothing here works out a date or a figure. `data.groups` is `visibleGroups`: hidden categories out (the server gives those no runway row either).
  */
-export function RunwayLayout({ data, empty, view, today, selectedId, onSelect, collapsed, onToggle, shutGroups, onToggleGroup, rowMenu, allGroups }: GroupFolding & {
+export function RunwayLayout({ data, empty, view, today, selectedId, onSelect, collapsed, onToggle, shutGroups, onToggleGroup, rowMenu, allGroups, groupName }: GroupFolding & {
   data: BudgetMonth; empty: EmptyReason | null; view: BudgetView; today: Date; selectedId: string | null; onSelect: (id: string) => void;
   collapsed: Set<string>; onToggle: (id: string) => void; rowMenu: RowMenuHooks;
   /** The budget as the server sent it: Hidden ({n}) under the last row lists its hidden categories (owner, 4 December 2026). */
   allGroups: BudgetGroup[];
+  /** A group's name on its heading: the group panel's button (owner, 4 December 2026). */
+  groupName?: (g: BudgetGroup) => ReactNode;
 }) {
   // Its own reads at its own scale, under keys of their own: the table's month read is never its placeholder.
   const runwayQuery = useRunway(data.budgetId, data.month, RUNWAY_SCALE);
@@ -117,7 +119,8 @@ export function RunwayLayout({ data, empty, view, today, selectedId, onSelect, c
   const shared: Shared = {
     view, runway, planMonth, rowsById: new Map(runway.rows.map((r) => [r.categoryId, r])), selectedId, onSelect, collapsed, onToggle, rowMenu,
   };
-  const groups = data.groups.filter((g) => g.categories.length > 0);
+  // Every group `visibleGroups` keeps: one with a shown category, or one with no categories at all (owner, 4 December 2026).
+  const groups = data.groups;
   // While another month loads, the old columns stay on screen: dim them and say so, so they are never read as the new month's.
   const stale = runwayQuery.isPlaceholderData;
 
@@ -145,7 +148,7 @@ export function RunwayLayout({ data, empty, view, today, selectedId, onSelect, c
             })}
           </tr>
           {groups.map((g) => (
-            <GroupRows key={g.id} name={g.name} span={periods.length + 2} categories={g.categories} shared={shared}
+            <GroupRows key={g.id} id={g.id} name={g.name} label={groupName?.(allGroups.find((x) => x.id === g.id) ?? g)} span={periods.length + 2} categories={g.categories} shared={shared}
               open={!shutGroups.has(g.id)} onFold={() => onToggleGroup(g.id)} />
           ))}
         </tbody>
@@ -169,12 +172,12 @@ export function RunwayLayout({ data, empty, view, today, selectedId, onSelect, c
   );
 }
 
-function GroupRows({ name, span, categories, shared, open, onFold }: {
-  name: string; span: number; categories: BudgetCategory[]; shared: Shared; open: boolean; onFold: () => void;
+function GroupRows({ id, name, label, span, categories, shared, open, onFold }: {
+  id: string; name: string; label?: ReactNode; span: number; categories: BudgetCategory[]; shared: Shared; open: boolean; onFold: () => void;
 }) {
   return (
     <>
-      <tr className="group"><td colSpan={span}><GroupTwist name={name} open={open} onToggle={onFold} />{name}</td></tr>
+      <tr className="group" data-group={id}><td colSpan={span}><GroupTwist name={name} open={open} onToggle={onFold} />{label ?? name}</td></tr>
       {open && categories.map((c) => <Row key={c.id} c={c} {...shared} />)}
     </>
   );

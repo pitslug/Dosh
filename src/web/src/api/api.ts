@@ -10,7 +10,7 @@ import type {
   Settings, SetupRequest, Transaction, UpdateAccountRequest, UpdateCategoryRequest, UpdateTransactionRequest,
   UpdateUserRequest, UserSummary, Valuation, ValuationRequest,
   FundPeriodRequest, FundPeriodResult, CategoryMoves,
-  CategoryNeed, NeedPreview,
+  CategoryNeed, NeedPreview, HideGroupResult, MergeRequest, MergeView,
   FreshSignIn, ImportApplyRequest, ImportPlanChoice, ImportPreviewRequest, ImportReport, ProblemDetails, AcceptInviteRequest, CreateInviteRequest, Invite, InviteLookup, InviteOidcStartRequest, InviteWithToken, UpdateMeRequest,
 } from './types';
 
@@ -92,6 +92,12 @@ export interface BudgetApi {
   createCategory(body: CreateCategoryRequest): Promise<CategorySummary>;
   updateCategory(id: Id, body: UpdateCategoryRequest): Promise<CategorySummary>;
   deleteCategory(id: Id): Promise<void>;
+  /** Deletes a group with no categories at all (SPEC 4.9); a payment group never. */
+  deleteCategoryGroup(id: Id): Promise<void>;
+  /** Runs the merge's rules and saves nothing: what would move, or the refusal the merge would give. */
+  previewMergeCategory(id: Id, intoId: Id): Promise<MergeView>;
+  /** Merges `id` into `body.intoId` (SPEC 4.9, "Merging a category"): one write, not undone. */
+  mergeCategory(id: Id, body: MergeRequest): Promise<MergeView>;
   /** A category's need, read and written as one (SPEC 4.9). The PUT answers with the need as stored. */
   getNeed(categoryId: Id): Promise<CategoryNeed>;
   setNeed(categoryId: Id, body: NeedRequest): Promise<CategoryNeed>;
@@ -145,6 +151,8 @@ export interface BudgetApi {
    * month's allocation go back to Unallocated (one undo step), in one write with the hide.
    */
   hideCategory(month: IsoMonth, categoryId: Id, scale?: Scale, mode?: Mode): Promise<HideResult>;
+  /** Hides every shown category of a group, clearing each out from the month named on as a hide does: one write (SPEC 4.6). */
+  hideCategoryGroup(month: IsoMonth, groupId: Id, scale?: Scale, mode?: Mode): Promise<HideGroupResult>;
   /**
    * `belowZero` funds every target in full and lets Unallocated go below zero, by the person's choice; `fromCategoryId`
    * takes the money from that category's spare instead of Unallocated (SPEC 4.6). Never both.

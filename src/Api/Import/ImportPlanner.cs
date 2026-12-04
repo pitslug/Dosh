@@ -125,6 +125,9 @@ public static class ImportPlanner
     private sealed class Run(YnabPlan x, ImportSnapshot s, ImportOptions o)
     {
         private readonly BudgetSnapshot _b = s.Budget;
+
+        /// <summary>The category each kept source id answers to (a merge's aliases, docs/SPEC.md 4.9 "Merging a category").</summary>
+        private readonly Dictionary<string, Guid> _aliasOf = s.CategoryAliases.ToDictionary(a => a.ExternalId, a => a.CategoryId, StringComparer.Ordinal);
         private ImportPlan _plan = null!;
         private bool _first;
 
@@ -635,7 +638,7 @@ public static class ImportPlanner
                 }
 
                 // Every other category is an ordinary one, whatever its flags.
-                var here = _b.Categories.FirstOrDefault(e => e.ExternalId == c.Id);
+                var here = CategoryHere(c.Id!);
                 if (here is not null)
                 {
                     _catMap[c.Id!] = new CatMap(MapKind.Category, CategoryRef.Existing(here.Id));
@@ -695,7 +698,7 @@ public static class ImportPlanner
             var number = _b.Categories.Select(c => RemovedNumber(c.Name)).DefaultIfEmpty(System.Numerics.BigInteger.Zero).Max();
             foreach (var id in missing)
             {
-                var here = _b.Categories.FirstOrDefault(e => e.ExternalId == id);
+                var here = CategoryHere(id);
                 if (here is not null)
                 {
                     _catMap[id] = new CatMap(MapKind.Category, CategoryRef.Existing(here.Id));
@@ -729,6 +732,15 @@ public static class ImportPlanner
         }
 
         private const string RemovedCategoryPrefix = "Removed category ";
+
+        /// <summary>
+        /// The category here for a source category id: the one whose <c>ExternalId</c> it is, or the one it was merged into, which
+        /// keeps it as an alias (docs/SPEC.md 4.9 "Merging a category"). Null when neither, so a re-run never creates a merged
+        /// category again.
+        /// </summary>
+        private Category? CategoryHere(string sourceId) =>
+            _b.Categories.FirstOrDefault(e => e.ExternalId == sourceId)
+            ?? (_aliasOf.TryGetValue(sourceId, out var id) ? _b.Categories.FirstOrDefault(e => e.Id == id) : null);
 
         /// <summary>
         /// N for a name "Removed category N" (N any whole number, however many digits), otherwise 0. No cap, so a number the
@@ -808,7 +820,7 @@ public static class ImportPlanner
         /// </summary>
         private bool InEffect(string accountId, string categoryId) =>
             _accts.TryGetValue(accountId, out var a) && a.Here?.PaymentCategoryId is Guid pay
-            && _b.Categories.Any(c => c.Id == pay && c.ExternalId == categoryId);
+            && CategoryHere(categoryId)?.Id == pay;
 
         /// <summary>Said once, by the run that creates the accounts: every pairing made (by name or chosen by the owner), and every card nothing matched.</summary>
         private void ListPayments(List<(YnabCategory Category, Acct Account, bool Chosen)> pairings)

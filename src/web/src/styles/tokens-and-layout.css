@@ -941,6 +941,10 @@ tr.row.sel .nm:hover, tr.row.sel .nm.hov, tr.row.sel .nm[aria-expanded="true"] {
 .name-box input[aria-invalid="true"] { border-color: var(--over); box-shadow: 0 0 0 1px var(--over); }
 .name-box .renameerr { display: block; margin-top: 4px; color: var(--over); font-size: 12.5px; }
 .name-box .sub + .sub { margin-top: 6px; }
+/* A group's name on its heading row is a button (owner, 4 December 2026): it opens the group panel, in the name panel's frame. */
+tr.group .gnm { border: 0; background: none; padding: 0; margin: 0; font: inherit; color: inherit; text-align: left; cursor: pointer; border-radius: 3px; }
+tr.group .gnm:hover, tr.group .gnm[aria-expanded="true"] { text-decoration: underline; text-underline-offset: 3px; }
+tr.group .gnm:focus-visible { outline: 3px solid var(--mode); outline-offset: 2px; }
 /* Hidden ({n}), a quiet control under the last group, and its list in the move box's frame. */
 .hidbar { padding: 8px 12px 10px; border-top: 1px solid var(--line); }
 .hidbar button { border: 0; background: none; padding: 2px 4px; margin-left: -4px; font: inherit; font-size: 13.5px; color: var(--muted); border-radius: 4px; cursor: pointer; }

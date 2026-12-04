@@ -682,7 +682,8 @@ describe('Hidden, under the table', () => {
     expect(within(region).queryByText('Household', { selector: 'td.name, td.name *' })).toBeNull();
     expect(await rowOf('Electricity')).toBeTruthy();
     expect(within(region).queryByText('Water', { selector: 'td.name, td.name *' })).toBeNull();
-    const living = must(within(region).getByText('Living', { selector: 'tr.group td' }).closest('tr'));
+    // The group's name is the group panel's button (owner, 4 December 2026).
+    const living = must(within(region).getByText('Living', { selector: 'tr.group td .gnm' }).closest('tr'));
     const read = await home().getBudget('2026-12', 'month', 'now');
     expect(living.querySelectorAll('td')[4]?.textContent).toBe(formatMoney(must(read.groups.find((g) => g.id === 'living')).totals.availableCents));
     expect(must(read.groups.find((g) => g.id === 'living')).totals.availableCents)

@@ -30,9 +30,10 @@ public sealed record CategoryNode(
     Guid Id, Guid BudgetId, string Name, CategoryKind Kind, int SortOrder, bool IsHidden, CategoryPriority Priority, NeedView? Need, IReadOnlyList<CategoryNode> Items,
     bool IsMonthlyBuffer);
 
-public sealed record CategoryGroupTree(Guid Id, string Name, int SortOrder, IReadOnlyList<CategoryNode> Categories);
+/// <summary>A group in the tree. <see cref="SystemKind"/>: the card or loan payment group, which is never deleted; null for any other.</summary>
+public sealed record CategoryGroupTree(Guid Id, string Name, int SortOrder, IReadOnlyList<CategoryNode> Categories, PaymentGroupKind? SystemKind);
 
-public sealed record CategoryGroupView(Guid Id, string Name, int SortOrder);
+public sealed record CategoryGroupView(Guid Id, string Name, int SortOrder, PaymentGroupKind? SystemKind);
 
 public sealed record CategoryView(
     Guid Id, Guid BudgetId, Guid GroupId, Guid? ParentId, string Name, CategoryKind Kind, int SortOrder, bool IsHidden, CategoryPriority Priority, NeedView? Need,
@@ -60,9 +61,9 @@ public sealed class CategoryService(AppDbContext db, BudgetSnapshotLoader budget
             withItems ? Ordered(itemsByParent[c.Id]).Select(i => Node(i, false)).ToList() : [], c.IsMonthlyBuffer);
 
         return groups
-            .OrderBy(g => g.SortOrder).ThenBy(g => g.Name, StringComparer.OrdinalIgnoreCase)
+            .OrderBy(g => g.SortOrder).ThenBy(g => g.Name, StringComparer.OrdinalIgnoreCase).ThenBy(g => g.Id)
             .Select(g => new CategoryGroupTree(g.Id, g.Name, g.SortOrder,
-                Ordered(categories.Where(c => c.GroupId == g.Id && c.ParentId is null)).Select(c => Node(c, true)).ToList()))
+                Ordered(categories.Where(c => c.GroupId == g.Id && c.ParentId is null)).Select(c => Node(c, true)).ToList(), g.SystemKind))
             .ToList();
     }
 
@@ -73,7 +74,7 @@ public sealed class CategoryService(AppDbContext db, BudgetSnapshotLoader budget
         var group = new CategoryGroup { Name = name, SortOrder = sortOrder };
         db.Add(group);
         await db.SaveChangesAsync();
-        return new CategoryGroupView(group.Id, group.Name, group.SortOrder);
+        return new CategoryGroupView(group.Id, group.Name, group.SortOrder, group.SystemKind);
     }
 
     public async Task<CategoryGroupView> UpdateGroupAsync(Guid id, CategoryGroupInput input)
@@ -82,8 +83,25 @@ public sealed class CategoryService(AppDbContext db, BudgetSnapshotLoader budget
         if (input.Name is not null) group.Name = RequireName(input.Name);
         if (input.SortOrder is int sortOrder) group.SortOrder = sortOrder;
         await db.SaveChangesAsync();
-        return new CategoryGroupView(group.Id, group.Name, group.SortOrder);
+        return new CategoryGroupView(group.Id, group.Name, group.SortOrder, group.SystemKind);
     }
+
+    /// <summary>
+    /// Deletes a group with no categories at all, hidden ones included (owner, 4 December 2026; docs/SPEC.md 4.9, "Deleting a
+    /// group"). The card and loan payment groups are never deleted, even empty: the next card or loan lands there. Runs in one
+    /// serialisable transaction, so a category added or moved into the group meanwhile makes one of the two answer 409.
+    /// </summary>
+    public Task DeleteGroupAsync(Guid id) => SerialisableAsync(async () =>
+    {
+        var group = await db.Set<CategoryGroup>().FindAsync(id) ?? throw ApiProblem.NotFound($"There is no category group with id {id}.");
+        if (group.SystemKind is PaymentGroupKind kind)
+            throw ApiProblem.Conflict($"{group.Name} is where {(kind == PaymentGroupKind.CardPayments ? "card payment" : "loan repayment")} categories are kept, so it cannot be deleted.");
+        if (await db.Set<Category>().AnyAsync(c => c.GroupId == id))
+            throw ApiProblem.Conflict($"{group.Name} still holds categories. Move or delete them first.");
+        db.Remove(group);
+        await db.SaveChangesAsync();
+        return true;
+    });
 
     public Task<CategoryView> CreateAsync(CreateCategoryInput input) => SerialisableAsync(() => CreateInTransactionAsync(input));
 
@@ -118,14 +136,15 @@ public sealed class CategoryService(AppDbContext db, BudgetSnapshotLoader budget
     }
 
     /// <summary>
-    /// A patch that renames, nominates the monthly buffer, moves under a parent (or to the top level) or hides a payment
-    /// category runs in one serialisable transaction, from the check to the save: two names or two buffers cannot both pass, a
-    /// category gaining a line item cannot race a row or an import landing on it, and a payment category cannot be hidden
+    /// A patch that renames, nominates the monthly buffer, moves under a parent (or to the top level), moves to another group
+    /// or hides a payment category runs in one serialisable transaction, from the check to the save: two names or two buffers
+    /// cannot both pass, a category gaining a line item cannot race a row or an import landing on it, a category moved into a
+    /// group cannot race that group's delete into a refused save, and a payment category cannot be hidden
     /// while a write puts money into it or its account reopens. Any other patch runs as before.
     /// </summary>
     public async Task<CategoryView> UpdateAsync(Guid id, PatchBody<PatchCategoryInput> patch)
     {
-        var serialisable = patch.Has("name") || patch.Has("isMonthlyBuffer") || patch.Has("parentId") || patch.Value.HoldExistingAs is not null
+        var serialisable = patch.Has("name") || patch.Has("isMonthlyBuffer") || patch.Has("parentId") || patch.Has("groupId") || patch.Value.HoldExistingAs is not null
             || (patch.Has("isHidden") && patch.Value.IsHidden == true
                 && await db.Set<Category>().AnyAsync(c => c.Id == id && c.Kind != CategoryKind.Normal));
         return serialisable ? await SerialisableAsync(() => UpdateInTransactionAsync(id, patch)) : await UpdateInTransactionAsync(id, patch);
@@ -388,7 +407,7 @@ public sealed class CategoryService(AppDbContext db, BudgetSnapshotLoader budget
     }
 
     private static IEnumerable<Category> Ordered(IEnumerable<Category> categories) =>
-        categories.OrderBy(c => c.SortOrder).ThenBy(c => c.Name, StringComparer.OrdinalIgnoreCase);
+        categories.OrderBy(c => c.SortOrder).ThenBy(c => c.Name, StringComparer.OrdinalIgnoreCase).ThenBy(c => c.Id);
 
     private static string RequireName(string? name) =>
         string.IsNullOrWhiteSpace(name) ? throw ApiProblem.BadInput("A name is required.") : FieldLimits.Check(name.Trim(), FieldLimits.Name, "name")!;
