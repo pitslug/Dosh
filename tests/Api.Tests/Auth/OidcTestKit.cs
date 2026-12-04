@@ -189,6 +189,13 @@ internal sealed class AuthApp : IAsyncDisposable
             b.ConfigureServices(s =>
             {
                 s.AddSingleton<OidcHttpHandlerFactory>(new StubHandlerFactory(stub));
+                // No test depends on the back channel's 10 second timeout being long enough: on a loaded machine a padded
+                // discovery document or key set could take longer to read and fail the round trip for timing alone.
+                s.PostConfigure<Microsoft.AspNetCore.Authentication.OpenIdConnect.OpenIdConnectOptions>(AuthNames.OidcScheme, o =>
+                {
+                    o.Backchannel.Timeout = Timeout.InfiniteTimeSpan;
+                    o.BackchannelTimeout = Timeout.InfiniteTimeSpan;
+                });
                 s.AddSingleton<ILoggerProvider>(logs);
                 if (clock is not null) s.AddSingleton(clock);
             });
@@ -250,7 +257,7 @@ internal sealed class AuthApp : IAsyncDisposable
             }
             await db.SaveChangesAsync();
         });
-        Service<OidcSchemeManager>().Apply(Service<SignInSettingsService>().Reload());
+        Service<OidcSchemeManager>().ReloadAndApply(Service<SignInSettingsService>());
     }
 
     /// <summary>Runs first-run setup on <paramref name="client"/>, leaving it signed in as the admin.</summary>

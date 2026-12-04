@@ -12,7 +12,7 @@ namespace Budgeting.Api.Tests.Auth;
 /// <summary>The no-lock-out rules, and what changing the issuer does to secrets, links and sessions.</summary>
 public class SignInLockOutTests
 {
-    private static Task<HttpResponseMessage> Put(HttpClient client, object body) => client.PutAsJsonAsync("/api/auth/settings", body);
+    private static Task<HttpResponseMessage> Put(HttpClient client, object body) => AuthTestKit.PutSettings(client, body);
 
     private static async Task<Guid> AdminIdAsync(HttpClient admin) =>
         (await admin.GetFromJsonAsync<AuthEndpoints.MeResponse>("/api/auth/me"))!.Id;

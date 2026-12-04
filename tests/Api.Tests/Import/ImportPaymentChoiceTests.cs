@@ -236,6 +236,29 @@ public class ImportPaymentChoiceTests
     }
 
     /// <summary>
+    /// A category id that transactions use but the export does not list is created as a hidden "Removed category"; it is
+    /// offered as a payment category as every other category that would be created is, under the name it would have, and
+    /// once chosen its rows go to the card's payment category and no Removed category is made for it.
+    /// </summary>
+    [Fact]
+    public void A_category_id_the_transactions_use_but_the_export_does_not_list_is_offered_and_may_be_chosen()
+    {
+        var x = LoanAndCard();
+        x.Tx("acct-everyday", -2_000, "2026-10-21", payee: "Card Company", categoryId: "cat-vanished", id: "tx-vanished");
+
+        var offered = Plan(x);
+        Assert.Equal(new PaymentCandidate("cat-vanished", "Removed category 1", ImportPlanner.RemovedGroupName, true),
+            offered.PaymentCandidates.Single(c => c.CategoryId == "cat-vanished"));
+        Assert.Equal(("Removed category 1", true), offered.Categories.Single(c => c.SourceId == "cat-vanished") is var made ? (made.Name, made.Hidden) : default);
+
+        var chosen = Plan(x, choices: Choose(("acct-bluecard", "cat-vanished")));
+        Assert.Equal("cat-vanished", chosen.Accounts.Single(a => a.SourceId == "acct-bluecard").PaymentCategorySourceId);
+        Assert.DoesNotContain(chosen.Categories, c => c.SourceId == "cat-vanished");
+        Assert.Equal(CategoryRef.PaymentOf("acct-bluecard"), Created(chosen, "tx-vanished").Category);
+        Assert.Contains(chosen.PaymentChoices, c => c.AccountId == "acct-bluecard" && c.CategoryId == "cat-vanished");
+    }
+
+    /// <summary>
     /// Guards the plan hash of an export with no choice: a choice is added to an account's line only when one is made, so
     /// with none the hash must stay what it was before choices existed. If this literal changes, every preview made before
     /// the change would be answered plan-changed: change it only on purpose, with the importer's version.

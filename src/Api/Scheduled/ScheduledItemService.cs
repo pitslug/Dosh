@@ -46,7 +46,9 @@ public static class SchedulePreviewer
         var item = new ScheduledItem { Name = "preview", StartDate = start };
         ScheduleMapping.Apply(item, input.Schedule);
         var count = Math.Clamp(input.Count ?? DefaultCount, 1, MaxCount);
-        return new SchedulePreview(ScheduleMapping.ToEngine(item).Occurrences(start, DateOnly.MaxValue).Take(count).ToList());
+        // Apply checked the schedule, so it reads.
+        var schedule = ScheduleMapping.TryToEngine(item) ?? throw new InvalidOperationException("A schedule Apply accepted could not be read.");
+        return new SchedulePreview(schedule.Occurrences(start, DateOnly.MaxValue).Take(count).ToList());
     }
 }
 
@@ -56,11 +58,12 @@ public static class SchedulePreviewer
 /// <c>PUT /categories/{id}/need</c> cannot leave a category with two needs. A need by a date is named after its category
 /// when read; its stored name is never shown.
 /// </summary>
-public sealed class ScheduledItemService(AppDbContext db, TimeProvider clock)
+public sealed class ScheduledItemService(AppDbContext db, TimeProvider clock, ILoggerFactory loggers)
 {
+    /// <summary>Every stored item, but one holding a word the app does not know, which is left out and logged by type and id (<see cref="StoredShapes"/>).</summary>
     public async Task<List<ScheduledItemView>> ListAsync()
     {
-        var items = await db.Set<ScheduledItem>().AsNoTracking().ToListAsync();
+        var items = StoredShapes.Readable(await db.Set<ScheduledItem>().AsNoTracking().ToListAsync(), loggers.CreateLogger(Logging.AppEvents.BudgetCategory));
         var names = await CategoryNamesAsync();
         var today = clock.Today();
         return items

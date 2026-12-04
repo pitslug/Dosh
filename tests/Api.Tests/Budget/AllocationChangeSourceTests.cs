@@ -25,7 +25,7 @@ public partial class AllocationChangeSourceTests
             .ToList();
     }
 
-    [GeneratedRegex(@"\.WriteFor(?:Save|Move|FundFrom|Step)\(")]
+    [GeneratedRegex(@"\.WriteFor(?:Save|Move|FundFrom|Step)Async\(")]
     private static partial Regex WriteCall();
 
     [Fact]
@@ -40,8 +40,8 @@ public partial class AllocationChangeSourceTests
         // Only those two take the writer.
         Assert.Equal(["Budget/BudgetService.cs", "Undo/UndoService.cs"],
             files.Where(f => f.Text.Contains("AllocationLog log", StringComparison.Ordinal)).Select(f => f.Relative).Order(StringComparer.Ordinal));
-        // Rows are added by the writer, read by the read, and removed only with the whole budget (or with their category).
-        Assert.Equal(["Budget/AllocationMoves.cs", "Budgets/BudgetRemoval.cs"],
+        // Rows are added by the writer (which reads the last sequence), read by the read, and removed only with the whole budget (or with their category).
+        Assert.Equal(["Budget/AllocationLog.cs", "Budget/AllocationMoves.cs", "Budgets/BudgetRemoval.cs"],
             files.Where(f => f.Text.Contains("Set<AllocationChange>", StringComparison.Ordinal)).Select(f => f.Relative).Order(StringComparer.Ordinal));
     }
 

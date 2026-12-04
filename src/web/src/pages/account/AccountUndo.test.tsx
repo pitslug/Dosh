@@ -244,6 +244,28 @@ describe('undo and redo on the account page', () => {
     expect(await fruitTick()).toBeTruthy();
   });
 
+  it('name a bulk delete that deleted one row as a single delete does, from the ids the server deleted', async () => {
+    open();
+    await fruitTick();
+    // Two rows ticked, the current row one of them, so Delete acts on both.
+    const fruit = screen.getByRole('checkbox', { name: /^Select Corner Fruit Shop/ });
+    fireEvent.click(fruit.closest('tr') as HTMLElement);
+    fireEvent.click(fruit);
+    fireEvent.click(screen.getByRole('checkbox', { name: /^Select Pier Fish and Chips/ }));
+    // Another device deletes Pier Fish and Chips meanwhile: the page still lists it, so both ids are sent and the server
+    // deletes only Corner Fruit Shop.
+    const rows = (await server.api.forBudget(FIXTURE_BUDGET_ID).getRegister('everyday', {})).transactions;
+    const pier = rows.find((t) => t.payeeName === 'Pier Fish and Chips');
+    if (!pier) throw new Error('no Pier Fish and Chips in the fixtures');
+    await server.api.forBudget(FIXTURE_BUDGET_ID).deleteTransaction(pier.id);
+    fireEvent.keyDown(document.body, { key: 'Delete' });
+    fireEvent.click(await screen.findByRole('button', { name: 'Yes, delete' }));
+    // The bulk answer's own words: one deleted.
+    await waitFor(() => expect(toastText()).toBe('1 deleted'));
+
+    await waitFor(() => expect(undoButton().title).toBe('Undo deleted Corner Fruit Shop, $34.60 (Ctrl+Z)'));
+  });
+
   it('write nothing to storage', async () => {
     open();
     await fruitTick();

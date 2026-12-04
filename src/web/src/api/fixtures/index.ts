@@ -192,7 +192,7 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
 
   // ---------- invites (SPEC 4.1b) ----------
   // Only a token's owner ever sees it; the invented server keeps token -> invite id, standing in for the stored hash.
-  type FixtureInvite = Omit<Invite, 'isExpired'> & { createdBy: string };
+  type FixtureInvite = Omit<Invite, 'isExpired' | 'creatorLapsed'> & { createdBy: string };
   const INVITE_DAYS = 7;
   let invites: FixtureInvite[] = [
     { id: 'inv1', displayName: 'Sam', isAdmin: false, createdAt: daysFromNow(-2), expiresAt: daysFromNow(INVITE_DAYS - 2), createdBy: 'u1', budgetIds: [FIXTURE_BUDGET_ID] },
@@ -200,7 +200,11 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
   ];
   const tokens = new Map<string, string>([[FIXTURE_INVITE_TOKEN, 'inv1'], [FIXTURE_EXPIRED_INVITE_TOKEN, 'inv2']]);
   const DEAD_INVITE = 'This invite link is not valid. Ask for a new one.';
-  const inviteView = ({ createdBy: _by, ...i }: FixtureInvite): Invite => { void _by; return { ...i, isExpired: new Date(i.expiresAt) <= fixtureNow() }; };
+  // As the server: an invite whose creator is no longer an enabled administrator is listed as no longer working. The
+  // fixtures model only that clause of the rule; they keep no administrator terms, so the epoch clause never applies here.
+  const inviteView = ({ createdBy, ...i }: FixtureInvite): Invite => ({
+    ...i, isExpired: new Date(i.expiresAt) <= fixtureNow(), creatorLapsed: !users.some((u) => u.id === createdBy && u.isAdmin && !u.isDisabled),
+  });
   const newToken = (): string => {
     const bytes = new Uint8Array(32);
     crypto.getRandomValues(bytes);
@@ -251,6 +255,8 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
   const signIn = { passwordEnabled: true, issuer: null as string | null, clientId: null as string | null, scopes: null as string | null,
     label: null as string | null, autoCreate: false, secretSet: false };
   const ENV = { passwordEnabled: true, issuer: 'https://id.example.test', clientId: 'household-budget', secretSet: true };
+  // The settings version, moved on by every save that changes something, as on the server.
+  let signInVersion = 0;
   let reauthed = false;
   const me = (): UserSummary => {
     const u = users.find((x) => x.id === currentUserId);
@@ -274,6 +280,7 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
       keysInDataDir: !env,
       warnings: signIn.autoCreate ? ['Automatic account creation is on: anyone the provider lets use this client will get an account here.'] : [],
       iconUrl: storedIcon(),
+      version: signInVersion,
     };
   };
   /** The fresh sign-in rule: the current password while it is usable, otherwise a recent single-sign-on round trip. */
@@ -287,7 +294,18 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
     if (!reauthed) throw new ApiError(403, 'Sign in again with single sign-on to make this change.', 'oidc');
   };
   const updateSignIn = (body: SignInSettingsUpdate): SignInSettings => {
+    // The server's words and order: a version that is not a whole number is unreadable; one that is not current is stale.
+    if (typeof body.version !== 'number' || !Number.isInteger(body.version) || body.version < 0) {
+      throw new ApiError(400, 'The field version must be the whole number the settings were read with.');
+    }
+    if (body.version !== signInVersion) {
+      throw new ApiError(409, 'The sign-in settings were changed by someone else while you were editing them. Reload and try again.', null, 'settings_changed');
+    }
     const cur = signInView();
+    // As the server judges it: by the values in effect (a cleared field is its default), and a secret sent always counts.
+    const effective = (s: SignInSettings) => JSON.stringify([s.passwordEnabled.value, s.oidc.issuer.value, s.oidc.clientId.value, s.oidc.scopes.value,
+      s.oidc.label.value, s.oidc.autoCreate.value, s.oidc.secretSet]);
+    const before = effective(cur);
     const o = body.oidc ?? {};
     const fixed: [boolean, boolean, string][] = [
       ['passwordEnabled' in body, cur.passwordEnabled.fromEnvironment, 'Password sign-in'], ['issuer' in o, cur.oidc.issuer.fromEnvironment, 'The issuer'],
@@ -317,6 +335,7 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
     if ('scopes' in o) signIn.scopes = o.scopes ?? null;
     if ('label' in o) signIn.label = o.label ?? null;
     if (o.autoCreate !== undefined) signIn.autoCreate = o.autoCreate;
+    if (effective(signInView()) !== before || !!o.clientSecret) signInVersion++;
     reauthed = false;
     return signInView();
   };
@@ -511,9 +530,13 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
       };
       const nameOfAccount = (id: string | null) => accounts.find((a) => a.id === id)?.name ?? '';
       const onCash = (t: SeedTransaction) => groupOf(t.accountId) === 'cash';
+      // As RegisterRows.ShowsTransferEffect: the cash leg stands for a transfer's budget effect, or the open other leg when
+      // the cash account is closed.
+      const standsForEffect = (t: SeedTransaction) => onCash(t)
+        || (!!t.transferAccountId && groupOf(t.transferAccountId) === 'cash' && !!accounts.find((a) => a.id === t.transferAccountId)?.isClosed);
       const inCategory = (t: SeedTransaction, id: string) =>
-        t.categoryId === id || t.splits.some((l) => l.categoryId === id) || (onCash(t) && transferCategory(t)?.categoryId === id);
-      const isIncomeRow = (t: SeedTransaction) => (t.transferAccountId ? onCash(t) && !!transferCategory(t)?.isIncome : t.isIncome);
+        t.categoryId === id || t.splits.some((l) => l.categoryId === id) || (standsForEffect(t) && transferCategory(t)?.categoryId === id);
+      const isIncomeRow = (t: SeedTransaction) => (t.transferAccountId ? standsForEffect(t) && !!transferCategory(t)?.isIncome : t.isIncome);
       const searchText = (t: SeedTransaction) => [t.payeeName, t.transferAccountId ? nameOfAccount(t.transferAccountId) : null, nameOfAccount(t.accountId), t.memo,
         fullName(t.categoryId), fullName(transferCategory(t)?.categoryId), ...t.splits.map((l) => fullName(l.categoryId))].filter((x): x is string => !!x);
       const order = new Map(txns.map((t, i) => [t, i]));
@@ -525,7 +548,9 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
         && (!search || searchText(t).some((x) => x.toLowerCase().includes(search.toLowerCase()))));
       let outCents = 0, inCents = 0;
       for (const t of matched) {
-        const amounts = categoryId && t.splits.length ? t.splits.filter((l) => l.categoryId === categoryId).map((l) => l.amountCents) : [t.amountCents];
+        // As RegisterRows.TransferEffectCents: with a category or income filter a transfer adds the cash leg's amount, whichever leg stands for it.
+        const amounts = t.transferAccountId && (categoryId || income) ? [onCash(t) ? t.amountCents : -t.amountCents]
+          : categoryId && t.splits.length ? t.splits.filter((l) => l.categoryId === categoryId).map((l) => l.amountCents) : [t.amountCents];
         for (const a of amounts) { if (a < 0) outCents -= a; else inCents += a; }
       }
       const list: AllAccountsList = {
@@ -1020,7 +1045,13 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
       const bill = billOf(l);
       const figures = leafFigures(l, month, planDivisor);
       // A buffer in effect has the read's own need word, never stored (SPEC 4.9).
-      const need: Need = bufferInEffect() === l.id ? { kind: 'buffer', amountCents: figures.monthNeededCents, mode: null, scheduledItemId: null } : needOf(l);
+      const stored = needOf(l);
+      // As BudgetMonthShaper.NeedDetails: a weekly, fortnightly or monthly need says its month figure before money left over.
+      const weeks = weeksIn(month);
+      const withFigure: Need = stored && (stored.kind === 'weekly' || stored.kind === 'fortnightly' || stored.kind === 'monthly')
+        ? { ...stored, monthFigureCents: stored.kind === 'weekly' ? stored.amountCents * weeks : stored.kind === 'fortnightly' ? fortnightMonthFigure(stored.amountCents, weeks) : stored.amountCents }
+        : stored;
+      const need: Need = bufferInEffect() === l.id ? { kind: 'buffer', amountCents: figures.monthNeededCents, mode: null, scheduledItemId: null } : withFigure;
       return {
         id: l.id, name: l.name, kind: l.kind, isHidden: hidden.has(l.id), priority: priorityOf(l.id), need,
         bill: bill ? billView(l, bill, month) : null,
@@ -2141,6 +2172,7 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
         const { result, undoStepId } = recordRegister((): Omit<BulkResult, 'undoStepId'> => {
         let changed = 0, skippedReconciled = 0, skippedNoCategory = 0, unchanged = 0, skippedTransfers = 0, skippedSplits = 0, skippedStartingBalances = 0;
         const remove = new Set<string>();
+        const deletedIds: string[] = [];
         for (const id of ids) {
           const t = txns.find((x) => x.id === id);
           if (!t) continue;
@@ -2159,12 +2191,12 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
               if (t.splits.length) { skippedSplits++; continue; }
               if (t.categoryId === body.categoryId) { unchanged++; continue; }
               t.categoryId = body.categoryId ?? null; t.isIncome = false; break;
-            case 'delete': remove.add(id); break;
+            case 'delete': remove.add(id); deletedIds.push(id); break;
           }
           changed++;
         }
         txns = txns.filter((x) => !remove.has(x.id));
-        return { changed, skippedReconciled, skippedNoCategory, unchanged, skippedTransfers, skippedSplits, skippedStartingBalances };
+        return { changed, skippedReconciled, skippedNoCategory, deletedIds, unchanged, skippedTransfers, skippedSplits, skippedStartingBalances };
         });
         return { ...result, undoStepId: result.changed ? undoStepId : null };
       }),
@@ -2213,10 +2245,15 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
         if (!payeeUnused(p)) throw new ApiError(409, `${p.name} is used by transactions, so it cannot be deleted. Merge it into another payee instead.`);
         payees = payees.filter((x) => x !== p);
       }),
-      deleteUnusedPayees: () => requireSignIn(() => {
-        const before = payees.length;
+      deleteUnusedPayees: (expectedCount) => requireSignIn(() => {
+        // As PayeeService.DeleteUnusedAsync: the question named the list's count, so a different number unused now deletes nothing.
+        const unused = payees.filter(payeeUnused).length;
+        if (unused !== expectedCount) {
+          throw new ApiError(409, `The unused payees changed since the list was read: ${unused} are unused now, not ${expectedCount}. Nothing was deleted; check the list and try again.`,
+            null, 'unused_count_changed');
+        }
         payees = payees.filter((p) => !payeeUnused(p));
-        return { deletedCount: before - payees.length };
+        return { deletedCount: unused };
       }),
       removePayeeName: (id, nameId) => requireSignIn(() => {
         const p = findPayee(id);

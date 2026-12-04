@@ -12,6 +12,23 @@ namespace Budgeting.Api.Categories;
 public static class CategoryRules
 {
     /// <summary>
+    /// Holds a category a write judged to be a leaf, at the <see cref="Category.ItemsVersion"/> it was read with: the coming
+    /// save writes the category with that version as its condition (and as its value, so nothing changes), so a line item it
+    /// gained since makes the save fail with nothing saved. Call with the tracked row the leaf check read.
+    /// </summary>
+    public static void HoldAsLeaf(AppDbContext db, Category category) =>
+        db.Entry(category).Property(c => c.ItemsVersion).IsModified = true;
+
+    /// <summary>
+    /// Raises <see cref="Category.ItemsVersion"/> on every change to which line items <paramref name="parent"/> holds: one
+    /// created under it, moved under it or away from it, or deleted. A write holding it as a leaf then fails whatever it read
+    /// about its line items, and two such changes at once write the same row, so one of them fails too. Only
+    /// <c>CategoryService</c> calls it. A category made by Name what is there is new, and the category with the history
+    /// becomes a line item, so that path raises nothing.
+    /// </summary>
+    public static void RaiseItemsVersion(Category parent) => parent.ItemsVersion++;
+
+    /// <summary>
     /// Money is allocated and spent only on leaves. Returns the category, or refuses one that is missing or
     /// that holds line items.
     /// </summary>
@@ -165,7 +182,9 @@ public static class PaymentCategories
     /// <summary>
     /// Refuses to hide a payment category while its account is open, or while it holds money (or is overspent) in any month
     /// from today's to the last month with data: a hidden category leaves the budget page, so its money would be out of
-    /// sight. A category with no account is ordinary in this respect.
+    /// sight. A category with no account is ordinary in this respect. The decision rests on the account being closed, so the
+    /// account is held for the coming save (written with <see cref="Account.IsClosed"/> as its condition): a reopen landing
+    /// before the save makes it fail, and an open account's payment category never ends hidden.
     /// </summary>
     public static async Task RequireCanHideAsync(AppDbContext db, Category category, BudgetSnapshotLoader budget)
     {
@@ -173,6 +192,7 @@ public static class PaymentCategories
         if (account is null) return;
         if (!account.IsClosed)
             throw ApiProblem.Conflict($"{category.Name} is the payment category of {account.Name}. Close the account to hide it.");
+        db.Entry(account).Property(a => a.IsClosed).IsModified = true;
         var money = await budget.MoneyAheadAsync();
         if (money.FirstHeld(category.Id) is not var (month, cents)) return;
         var when = month == money.CurrentMonth ? "this month" : "in " + month.First.ToString("MMMM yyyy", CultureInfo.InvariantCulture);
@@ -193,9 +213,15 @@ public static class PaymentCategories
         category.IsHidden = true;
     }
 
-    /// <summary>Reopening a card or loan shows its payment category: an open account's must be in sight. Changes the unit of work only.</summary>
+    /// <summary>
+    /// Reopening a card or loan shows its payment category: an open account's must be in sight. The flag is written even when
+    /// it reads as shown, so a hide that lands after this read and before the save is overwritten, not kept. Changes the unit
+    /// of work only.
+    /// </summary>
     public static async Task ShowOnReopenAsync(AppDbContext db, Account account)
     {
-        if (account.PaymentCategoryId is Guid id && await db.Set<Category>().FindAsync(id) is { } category) category.IsHidden = false;
+        if (account.PaymentCategoryId is not Guid id || await db.Set<Category>().FindAsync(id) is not { } category) return;
+        category.IsHidden = false;
+        db.Entry(category).Property(c => c.IsHidden).IsModified = true;
     }
 }

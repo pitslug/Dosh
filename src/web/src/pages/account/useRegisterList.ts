@@ -152,7 +152,7 @@ export function useRegisterList<T extends TransactionBase>({ rows, inert = false
     const one = list.length === 1 ? list[0] : undefined;
     const done = one
       ? await actions.run(() => actions.api.deleteTransaction(one.id), () => 'Deleted', undefined, actions.stepNamed(() => UNDO_TEXT.deleted(actions.about(one))))
-      : await actions.bulk(list.map((t) => t.id), 'delete');
+      : await actions.bulk(list.map((t) => t.id), 'delete', undefined, list);
     if (!done) return;
     setPicked((prev) => new Set([...prev].filter((id) => !gone.has(id))));
     if (cur && gone.has(cur)) setCur(next);
@@ -331,12 +331,10 @@ export function useRegisterList<T extends TransactionBase>({ rows, inert = false
         e.preventDefault();
         return;
       }
-      // From a tick box the focus moves with the current row, onto its box, so Space ticks the row that is highlighted. A
-      // box reached by Tab need not be the current row's: the arrow moves from the focused box's row.
+      // From a tick box the focus moves with the current row, onto its box, so Space ticks the row that is highlighted.
+      // Focusing a box makes its row current (TransactionRow), so every key here, the arrows included, acts on that row.
       if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
-        const boxRow = tick && e.target instanceof HTMLElement ? e.target.dataset.row : undefined;
-        const from = boxRow !== undefined && s.order.includes(boxRow) ? s.order.indexOf(boxRow) : at;
-        setCur(s.order[e.key === 'ArrowDown' ? Math.min(s.order.length - 1, from + 1) : Math.max(0, from - 1)] ?? null);
+        setCur(s.order[e.key === 'ArrowDown' ? Math.min(s.order.length - 1, at + 1) : Math.max(0, at - 1)] ?? null);
         if (tick) setTickToCur((n) => n + 1);
       }
       else if (e.key === ' ') { const t = s.byId(s.cur); if (t) s.pick(t.id, e.shiftKey); }

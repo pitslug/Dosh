@@ -28,8 +28,13 @@ public static class ScheduleMapping
     /// <summary>The largest <c>everyN</c> an edit may send for the monthly patterns (ten years).</summary>
     public const int MaxEveryNMonths = 120;
 
-    /// <summary>The engine schedule for a stored item. Stored items were checked when saved, so this does not throw.</summary>
-    public static Schedule ToEngine(ScheduledItem item) => Build(item);
+    /// <summary>
+    /// The engine schedule for an item, or null when it holds a word the app does not know (<see cref="StoredShapes"/>): a row
+    /// stored before choices had to be words, or written by a later version. It is the only way code outside this class
+    /// builds a schedule from an item (<c>ScheduleMappingSourceTests</c> checks that nothing calls a raw conversion), so an
+    /// unreadable row is skipped and never throws. A readable item was checked when it was saved, so this does not throw.
+    /// </summary>
+    public static Schedule? TryToEngine(ScheduledItem item) => StoredShapes.IsReadable(item) ? Build(item) : null;
 
     /// <summary>
     /// Copies the request's schedule onto the item, keeping only the fields its pattern uses, then builds the

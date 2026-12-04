@@ -73,15 +73,17 @@ export function scheduleUntouched(read: CategoryNeed, v: NeedFormValues, today: 
  * (the preview sends 0 while the box cannot be read).
  */
 export function needBody(read: CategoryNeed, v: NeedFormValues, today: Date, amountCents?: number): NeedWrite | { error: string } {
+  // Every body carries the read's stamp of what was stored, so one decided on a need changed since is refused (need_changed).
+  const revision = read.revision;
   // No priority with Nothing: its box is hidden, and sending one would write over a priority changed elsewhere.
-  if (v.kind === 'none') return { kind: 'none', amountCents: 0, mode: 'topUp', byDate: null };
+  if (v.kind === 'none') return { kind: 'none', amountCents: 0, mode: 'topUp', byDate: null, revision };
   const cents = amountCents ?? parseAmountEntry(v.amount, read.amountCents);
   if (cents === null || cents < 0) return { error: 'Enter the amount, such as 80 or 400.00.' };
-  if (v.kind !== 'byDate') return { kind: v.kind, amountCents: cents, mode: v.mode, priority: v.priority, byDate: null };
+  if (v.kind !== 'byDate') return { kind: v.kind, amountCents: cents, mode: v.mode, priority: v.priority, byDate: null, revision };
   const b = read.byDate;
   // Unedited: the stored schedule is kept exactly, whatever its pattern.
   if (b && scheduleUntouched(read, v, today)) {
-    return { kind: 'byDate', amountCents: cents, mode: v.mode, priority: v.priority, byDate: { scheduledItemId: b.scheduledItemId, repeat: 'keep', isActive: v.active } };
+    return { kind: 'byDate', amountCents: cents, mode: v.mode, priority: v.priority, byDate: { scheduledItemId: b.scheduledItemId, repeat: 'keep', isActive: v.active }, revision };
   }
   const date = parseDateEntry(v.due, today);
   if (!date) return { error: DATE_ENTRY_HELP };
@@ -94,6 +96,7 @@ export function needBody(read: CategoryNeed, v: NeedFormValues, today: Date, amo
   return {
     kind: 'byDate', amountCents: cents, mode: v.mode, priority: v.priority,
     byDate: { ...(b ? { scheduledItemId: b.scheduledItemId } : {}), nextDue: date, repeat: 'months', everyMonths, ...day, isActive: v.active },
+    revision,
   };
 }
 

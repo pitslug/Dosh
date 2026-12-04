@@ -16,7 +16,7 @@ namespace Budgeting.Api.Tests.Auth;
 /// </summary>
 public class OidcRoundTripTests
 {
-    private static Task<HttpResponseMessage> Put(HttpClient client, object body) => client.PutAsJsonAsync("/api/auth/settings", body);
+    private static Task<HttpResponseMessage> Put(HttpClient client, object body) => AuthTestKit.PutSettings(client, body);
 
     [Fact]
     public async Task The_first_sign_in_through_a_provider_set_in_the_environment_works_end_to_end()

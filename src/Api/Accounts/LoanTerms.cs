@@ -18,6 +18,13 @@ public sealed class LoanTerms : IBudgetOwned
 
     /// <summary>A cash account whose balance offsets the loan for interest.</summary>
     public Guid? OffsetAccountId { get; set; }
+
+    /// <summary>
+    /// True once the loan's payment category has had a need (its repayment, or one the owner set), so a loan with terms and
+    /// no need tells "never had one" (false: <c>LoanRepaymentBill.SyncAsync</c> creates the repayment) from "the owner
+    /// removed it" (true: it stays removed, owner, 3 December 2026). Set only by <c>LoanRepaymentBill.SyncAsync</c>.
+    /// </summary>
+    public bool RepaymentNeedMade { get; set; }
 }
 
 /// <summary>

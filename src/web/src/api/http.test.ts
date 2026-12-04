@@ -146,7 +146,7 @@ describe('http api client', () => {
 
   it('reads what proof a 403 asks for, and nothing else', async () => {
     const asked = createHttpApi({ fetch: fakeFetch(403, { detail: 'Enter your current password to make this change.', freshSignIn: 'password' }) });
-    await expect(asked.updateSignInSettings({ passwordEnabled: false })).rejects.toMatchObject({ status: 403, freshSignIn: 'password' });
+    await expect(asked.updateSignInSettings({ version: 0, passwordEnabled: false })).rejects.toMatchObject({ status: 403, freshSignIn: 'password' });
     const odd = createHttpApi({ fetch: fakeFetch(403, { detail: 'No.', freshSignIn: 'something-else' }) });
     await expect(odd.unlinkOidc({})).rejects.toMatchObject({ status: 403, freshSignIn: null });
   });

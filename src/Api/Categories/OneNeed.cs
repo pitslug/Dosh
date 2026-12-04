@@ -29,6 +29,9 @@ public static class OneNeed
     /// <summary>A need by a date named by an id that is not the category's stored one, or kept when none is stored.</summary>
     public const string StaleCode = "need_by_date_stale";
 
+    /// <summary>A need write whose <c>revision</c> is not the stamp of what is stored now: another window changed it after the read.</summary>
+    public const string ChangedCode = "need_changed";
+
     public const string ClashWords = "This change clashed with another change made at the same time. Nothing was saved; try again.";
 
     /// <summary>

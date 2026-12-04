@@ -41,6 +41,7 @@ namespace Budgeting.Api.Data.Migrations
                         .HasColumnType("character varying(20)");
 
                     b.Property<bool>("IsClosed")
+                        .IsConcurrencyToken()
                         .HasColumnType("boolean");
 
                     b.Property<string>("Name")
@@ -127,6 +128,9 @@ namespace Budgeting.Api.Data.Migrations
 
                     b.Property<long>("RepaymentCents")
                         .HasColumnType("bigint");
+
+                    b.Property<bool>("RepaymentNeedMade")
+                        .HasColumnType("boolean");
 
                     b.HasKey("Id");
 
@@ -227,6 +231,9 @@ namespace Budgeting.Api.Data.Migrations
                     b.Property<Guid>("CreatedByUserId")
                         .HasColumnType("uuid");
 
+                    b.Property<int>("CreatorEpoch")
+                        .HasColumnType("integer");
+
                     b.Property<string>("DisplayName")
                         .IsRequired()
                         .HasMaxLength(100)
@@ -324,6 +331,9 @@ namespace Budgeting.Api.Data.Migrations
                         .HasMaxLength(100)
                         .HasColumnType("character varying(100)");
 
+                    b.Property<int>("InviteEpoch")
+                        .HasColumnType("integer");
+
                     b.Property<bool>("IsAdmin")
                         .HasColumnType("boolean");
 
@@ -349,6 +359,10 @@ namespace Budgeting.Api.Data.Migrations
                     b.Property<string>("PasswordHash")
                         .HasMaxLength(200)
                         .HasColumnType("character varying(200)");
+
+                    b.Property<int>("PasswordRevision")
+                        .IsConcurrencyToken()
+                        .HasColumnType("integer");
 
                     b.Property<string>("SessionStamp")
                         .IsRequired()
@@ -403,11 +417,18 @@ namespace Budgeting.Api.Data.Migrations
                     b.Property<Guid?>("OtherCategoryId")
                         .HasColumnType("uuid");
 
+                    b.Property<long>("Sequence")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<long>("Sequence"));
+
                     b.HasKey("Id");
 
                     b.HasIndex("BudgetId");
 
-                    b.HasIndex("CategoryId", "Month", "AtTicks");
+                    b.HasIndex("CategoryId", "Month", "Sequence")
+                        .IsUnique();
 
                     b.ToTable("AllocationChanges", (string)null);
                 });
@@ -548,6 +569,10 @@ namespace Budgeting.Api.Data.Migrations
                     b.Property<bool>("IsMonthlyBuffer")
                         .HasColumnType("boolean");
 
+                    b.Property<int>("ItemsVersion")
+                        .IsConcurrencyToken()
+                        .HasColumnType("integer");
+
                     b.Property<string>("Kind")
                         .IsRequired()
                         .HasMaxLength(20)
@@ -665,6 +690,7 @@ namespace Budgeting.Api.Data.Migrations
                         .HasColumnType("character varying(100)");
 
                     b.Property<string>("Value")
+                        .IsConcurrencyToken()
                         .IsRequired()
                         .HasMaxLength(4000)
                         .HasColumnType("character varying(4000)");
@@ -957,7 +983,6 @@ namespace Budgeting.Api.Data.Migrations
                         .HasColumnType("integer");
 
                     b.Property<bool>("IsUndone")
-                        .IsConcurrencyToken()
                         .HasColumnType("boolean");
 
                     b.Property<string>("Kind")
@@ -971,6 +996,10 @@ namespace Budgeting.Api.Data.Migrations
 
                     b.Property<Guid>("UserId")
                         .HasColumnType("uuid");
+
+                    b.Property<int>("Version")
+                        .IsConcurrencyToken()
+                        .HasColumnType("integer");
 
                     b.HasKey("Id");
 

@@ -157,7 +157,7 @@ public sealed class UndoService(AppDbContext db, UndoJournal journal, BudgetServ
             if (undo) e.AfterRevision = removedRevisions[e.Id];
             else e.BeforeRevision = removedRevisions[e.Id];
         }
-        step.IsUndone = undo;
+        Flip(step, undo);
         journal.Rewrite(step, rows);
         await db.SaveChangesAsync();
         return Answer(step, rows, undo);
@@ -221,10 +221,13 @@ public sealed class UndoService(AppDbContext db, UndoJournal journal, BudgetServ
         var payeeIds = writtenTargets.Select(i => i.PayeeId).OfType<Guid>().Distinct().ToList();
         var accounts = (await db.Set<Account>().AsNoTracking().Where(a => accountIds.Contains(a.Id)).ToListAsync())
             .ToDictionary(a => a.Id, ShapeAccount.From);
+        // The categories first, then which hold line items: each is held for the save at the version read before that check,
+        // so a line item gained after it fails the undo or redo (Category.ItemsVersion).
+        var categoryRows = await db.Set<Category>().Where(c => categoryIds.Contains(c.Id)).ToListAsync();
+        foreach (var c in categoryRows) CategoryRules.HoldAsLeaf(db, c);
         var withItems = (await db.Set<Category>().AsNoTracking().Where(c => c.ParentId != null && categoryIds.Contains(c.ParentId.Value))
             .Select(c => c.ParentId!.Value).Distinct().ToListAsync()).ToHashSet();
-        var categories = (await db.Set<Category>().AsNoTracking().Where(c => categoryIds.Contains(c.Id)).ToListAsync())
-            .ToDictionary(c => c.Id, c => ShapeCategory.From(c, withItems.Contains(c.Id)));
+        var categories = categoryRows.ToDictionary(c => c.Id, c => ShapeCategory.From(c, withItems.Contains(c.Id)));
         if (writtenTargets.Any(i => !accounts.ContainsKey(i.AccountId) || (i.TransferAccountId is Guid other && !accounts.ContainsKey(other))
                 || (i.CategoryId is Guid category && !categories.ContainsKey(category)))
             || await db.Set<Payee>().CountAsync(p => payeeIds.Contains(p.Id)) != payeeIds.Count)
@@ -286,10 +289,20 @@ public sealed class UndoService(AppDbContext db, UndoJournal journal, BudgetServ
         foreach (var ((_, row), t) in stored.Zip(targets))
             budget.Put(row, t.Month, t.CategoryId, t.AmountCents);
         // The moves list, from the step's own entries: written only when the step changes state, so a repeat adds none.
-        log.WriteForStep(rows.Allocations, undo);
-        step.IsUndone = undo;
+        await log.WriteForStepAsync(rows.Allocations, undo);
+        Flip(step, undo);
         await db.SaveChangesAsync();
         return Answer(step, rows, undo);
+    }
+
+    /// <summary>
+    /// Sets the step's state and raises its <see cref="UndoStep.Version"/>, the token its save is checked with: an undo or redo
+    /// of the same step that landed after this one read it makes this save fail (409, nothing saved).
+    /// </summary>
+    private static void Flip(UndoStep step, bool undo)
+    {
+        step.IsUndone = undo;
+        step.Version++;
     }
 
     private static UndoAnswer Answer(UndoStep step, StepRows rows, bool undo)

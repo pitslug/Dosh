@@ -137,6 +137,8 @@ public sealed class UndoJournal(AppDbContext db, TimeProvider time, IHttpContext
                 Payee or PayeeName when entry.State == EntityState.Added => kind == UndoKind.Register,
                 Payee when OnlyModified(entry, nameof(Payee.LastCategoryId)) => kind == UndoKind.Register,
                 Account when OnlyModified(entry, nameof(Account.ReconcileRevision)) => kind == UndoKind.Register,
+                // A category a register write gives a row, held as a leaf at its ItemsVersion (CategoryRules.HoldAsLeaf).
+                Category when OnlyModified(entry, nameof(Category.ItemsVersion)) => kind == UndoKind.Register,
                 _ => false,
             };
             if (!allowed)
@@ -252,7 +254,7 @@ public sealed class UndoJournal(AppDbContext db, TimeProvider time, IHttpContext
         };
     }
 
-    private static Imaged FromTracker(EntityEntry<Transaction> entry)
+    private Imaged FromTracker(EntityEntry<Transaction> entry)
     {
         var revision = entry.Property(t => t.Revision);
         TransactionImage? before = null;
@@ -267,8 +269,9 @@ public sealed class UndoJournal(AppDbContext db, TimeProvider time, IHttpContext
         if (entry.State != EntityState.Deleted)
         {
             after = TransactionImage.From(entry.Entity);
-            // What the save will store: a changed row goes up by one from the revision it was read at; a new row starts at 0.
-            afterRevision = entry.State == EntityState.Modified ? revision.OriginalValue + 1
+            // What the save will store: a changed row goes up by one from the revision it was read at, a row only held keeps
+            // its revision (AppDbContext.RevisionAfterSave); a new row starts at 0.
+            afterRevision = entry.State == EntityState.Modified ? db.RevisionAfterSave(entry)
                 : entry.State == EntityState.Added ? 0
                 : revision.CurrentValue;
         }

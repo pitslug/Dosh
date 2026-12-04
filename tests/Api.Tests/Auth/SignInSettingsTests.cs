@@ -15,7 +15,7 @@ namespace Budgeting.Api.Tests.Auth;
 /// <summary>Where sign-in settings come from, the admin endpoints, the write-only secret and the fresh sign-in rule.</summary>
 public class SignInSettingsTests
 {
-    private static Task<HttpResponseMessage> Put(HttpClient client, object body) => client.PutAsJsonAsync("/api/auth/settings", body);
+    private static Task<HttpResponseMessage> Put(HttpClient client, object body) => AuthTestKit.PutSettings(client, body);
 
     private static async Task<JsonObject> GetSettings(HttpClient client)
     {
@@ -196,6 +196,102 @@ public class SignInSettingsTests
         Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
         Assert.Contains("Reload and try again", await response.Content.ReadAsStringAsync());
         await app.Db(async db => Assert.Equal("First", (await db.Set<Setting>().SingleAsync(s => s.Key == AuthSettingKeys.OidcLabel)).Value));
+    }
+
+    [Fact]
+    public async Task The_settings_read_carries_their_version_and_a_save_answers_with_the_next_one()
+    {
+        await using var app = AuthApp.Start();
+        var admin = app.Client();
+        await AuthApp.SetUpAdminAsync(admin);
+        var version = (int)(await GetSettings(admin))["version"]!;
+
+        var saved = await admin.PutAsJsonAsync("/api/auth/settings", new { version, oidc = new { label = "Family sign-in" } });
+
+        Assert.Equal(HttpStatusCode.OK, saved.StatusCode);
+        Assert.Equal(version + 1, (int)JsonNode.Parse(await saved.Content.ReadAsStringAsync())!["version"]!);
+        Assert.Equal(version + 1, (int)(await GetSettings(admin))["version"]!);
+    }
+
+    [Fact]
+    public async Task A_form_left_open_while_another_admin_saves_is_refused_with_a_code_and_their_change_stands()
+    {
+        await using var app = AuthApp.Start();
+        var admin = app.Client();
+        await AuthApp.SetUpAdminAsync(admin);
+        await CreateUserAsync(admin, "admin.two", "admin-two-password", isAdmin: true);
+        var two = app.Client();
+        await Login(two, "admin.two", "admin-two-password");
+        var openedWith = (int)(await GetSettings(admin))["version"]!;
+        Assert.Equal(HttpStatusCode.OK, (await two.PutAsJsonAsync("/api/auth/settings", new { version = openedWith, oidc = new { label = "Two's label" } })).StatusCode);
+
+        var stale = await admin.PutAsJsonAsync("/api/auth/settings", new { version = openedWith, oidc = new { scopes = "openid email" } });
+
+        Assert.Equal(HttpStatusCode.Conflict, stale.StatusCode);
+        var body = JsonNode.Parse(await stale.Content.ReadAsStringAsync())!;
+        Assert.Equal("settings_changed", (string?)body["code"]);
+        Assert.Equal("The sign-in settings were changed by someone else while you were editing them. Reload and try again.", (string?)body["detail"]);
+        var now = app.Service<SignInSettingsService>().Current;
+        Assert.Equal("Two's label", now.Label.Value);
+        Assert.Equal(SignInSnapshot.DefaultScopes, now.Scopes.Value);
+        Assert.Equal(openedWith + 1, now.Version);
+    }
+
+    [Fact]
+    public async Task A_save_refused_because_the_settings_in_memory_are_stale_reloads_them_so_the_next_save_works()
+    {
+        await using var app = AuthApp.Start();
+        var admin = app.Client();
+        await AuthApp.SetUpAdminAsync(admin);
+        // A save committed its version and then failed to reload: the row moved, the snapshot did not.
+        await app.Db(async db =>
+        {
+            var row = await db.Set<Setting>().SingleAsync(s => s.Key == AuthSettingKeys.SettingsVersion); // seeded at start-up
+            row.Value = (int.Parse(row.Value, System.Globalization.CultureInfo.InvariantCulture) + 1).ToString(System.Globalization.CultureInfo.InvariantCulture);
+            await db.SaveChangesAsync();
+        });
+
+        var refused = await Put(admin, new { oidc = new { label = "First try" } });
+        Assert.Equal(HttpStatusCode.Conflict, refused.StatusCode);
+        Assert.Equal("settings_changed", (string?)JsonNode.Parse(await refused.Content.ReadAsStringAsync())!["code"]);
+
+        Assert.Equal(HttpStatusCode.OK, (await Put(admin, new { oidc = new { label = "Second try" } })).StatusCode);
+        Assert.Equal("Second try", app.Service<SignInSettingsService>().Current.Label.Value);
+    }
+
+    [Fact]
+    public async Task A_stale_save_that_would_change_nothing_is_refused_too()
+    {
+        await using var app = AuthApp.Start();
+        var admin = app.Client();
+        await AuthApp.SetUpAdminAsync(admin);
+        var openedWith = (int)(await GetSettings(admin))["version"]!;
+        Assert.Equal(HttpStatusCode.OK, (await Put(admin, new { oidc = new { label = "Moved on" } })).StatusCode);
+
+        var stale = await admin.PutAsJsonAsync("/api/auth/settings", new { version = openedWith, oidc = new { label = "Moved on" } });
+
+        Assert.Equal(HttpStatusCode.Conflict, stale.StatusCode);
+        Assert.Equal("settings_changed", (string?)JsonNode.Parse(await stale.Content.ReadAsStringAsync())!["code"]);
+    }
+
+    [Theory]
+    [InlineData("{\"oidc\":{\"label\":\"x\"}}")]
+    [InlineData("{\"version\":null,\"oidc\":{\"label\":\"x\"}}")]
+    [InlineData("{\"version\":\"1\",\"oidc\":{\"label\":\"x\"}}")]
+    [InlineData("{\"version\":-1,\"oidc\":{\"label\":\"x\"}}")]
+    [InlineData("{\"version\":1.5,\"oidc\":{\"label\":\"x\"}}")]
+    public async Task A_save_without_a_whole_version_number_is_refused_and_writes_nothing(string json)
+    {
+        await using var app = AuthApp.Start();
+        var admin = app.Client();
+        await AuthApp.SetUpAdminAsync(admin);
+        var before = app.Service<SignInSettingsService>().Current.Version;
+
+        var response = await admin.PutAsync("/api/auth/settings", new StringContent(json, System.Text.Encoding.UTF8, "application/json"));
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        Assert.Equal("The field version must be the whole number the settings were read with.", (string?)JsonNode.Parse(await response.Content.ReadAsStringAsync())!["detail"]);
+        Assert.Equal(before, app.Service<SignInSettingsService>().Current.Version);
     }
 
     [Fact]

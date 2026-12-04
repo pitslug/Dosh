@@ -12,7 +12,7 @@ namespace Budgeting.Api.Auth;
 /// user, so of two concurrent attempts only one can commit. The cheap <see cref="IsCompleteAsync"/> check is
 /// only for a friendly early answer; correctness never depends on it.
 /// </summary>
-public sealed class FirstUserSetup(AppDbContext db)
+public sealed class FirstUserSetup(AppDbContext db, SettingsVersionHold hold)
 {
     public async Task<bool> IsCompleteAsync(CancellationToken ct = default) =>
         await db.Set<Setting>().AnyAsync(s => s.Key == SettingKeys.SetupComplete, ct)
@@ -24,8 +24,7 @@ public sealed class FirstUserSetup(AppDbContext db)
     /// </summary>
     public async Task<bool> TryCreateFirstAdminAsync(User user, CancellationToken ct = default)
     {
-        user.IsAdmin = true;
-        user.IsDisabled = false;
+        user.ChangeAdminStanding(isAdmin: true, isDisabled: false); // the first administrator's first term
 
         DbUpdateException failure;
         await using (var tx = await db.Database.BeginTransactionAsync(ct))
@@ -36,7 +35,7 @@ public sealed class FirstUserSetup(AppDbContext db)
             if (!await db.Set<BudgetRow>().AnyAsync(ct)) db.Add(BudgetRow.Create(BudgetRow.FirstBudgetName, DateTimeOffset.UtcNow));
             try
             {
-                await db.SaveChangesAsync(ct);
+                await hold.SaveAsync(db, ct); // conditional on the settings version when this is a single-sign-on callback
                 await tx.CommitAsync(ct);
                 return true;
             }
@@ -48,7 +47,9 @@ public sealed class FirstUserSetup(AppDbContext db)
             }
         }
 
-        // The insert failed. If that is because another attempt completed setup, say so; otherwise it is a real fault.
+        // The insert failed. If that is because the settings moved under a single-sign-on callback, or another attempt
+        // completed setup, say so; otherwise it is a real fault.
+        if (await hold.MovedAsync(db, ct)) throw new SettingsChangedDuringCallbackException(failure);
         if (await db.Set<Setting>().AnyAsync(s => s.Key == SettingKeys.SetupComplete, ct)) return false;
         throw new InvalidOperationException("Creating the first user failed for a reason other than setup already being complete.", failure);
     }

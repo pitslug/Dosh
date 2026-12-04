@@ -21,9 +21,10 @@ public static class LoanRepaymentBill
     /// <summary>
     /// Brings the loan's bill in step with its terms.
     /// <list type="bullet">
-    /// <item>No bill and no other need on the category, with the loan's first terms (<paramref name="before"/> null): the
-    /// bill is created from the terms. Later, a missing bill is one the owner deleted, and it is never made again here
-    /// (owner, 3 December 2026); the need window can add a need back.</item>
+    /// <item>No bill and no other need on the category, and the category never had one (<see cref="LoanTerms.RepaymentNeedMade"/>
+    /// false: the loan's first terms, or a loan saved before repayments were made, <see cref="LoanRepaymentBackfill"/>): the
+    /// bill is created from the terms. Once the category has had a need, a missing bill is one the owner deleted, and it is
+    /// never made again here (owner, 3 December 2026); the need window can add a need back.</item>
     /// <item>The owner gave the category a weekly, fortnightly or monthly need instead: nothing is done.</item>
     /// <item>A bill exists: its schedule follows the terms only while it is still the plain schedule of the old
     /// frequency and the terms really changed (the same frequency with a next-due date that is one of the bill's
@@ -42,13 +43,25 @@ public static class LoanRepaymentBill
         if (account.PaymentCategoryId is not Guid categoryId) return;
         // The owner gave the category a weekly, fortnightly or monthly need: it wins over any need by a date left beside it
         // (OneNeed.ShownByCategory), so nothing is created or followed.
-        if (await db.Set<Budgeting.Api.Categories.Need>().AnyAsync(n => n.CategoryId == categoryId)) return;
+        if (await db.Set<Budgeting.Api.Categories.Need>().AnyAsync(n => n.CategoryId == categoryId))
+        {
+            now.RepaymentNeedMade = true;
+            return;
+        }
         var bill = await FindAsync(db, categoryId);
+        // A repayment holding a word the app does not know (StoredShapes) is the owner's to set again in the need window;
+        // nothing here reads or follows it.
+        if (bill is not null && !StoredShapes.IsReadable(bill))
+        {
+            now.RepaymentNeedMade = true;
+            return;
+        }
         if (bill is null)
         {
-            // Made only with the loan's first terms. A loan with terms and no need had it deleted, or replaced and then
-            // removed, by the owner, and that sticks (owner, 3 December 2026): the need window can add one back.
-            if (before is not null) return;
+            // Made only while the category never had a need. A loan that had one and has none now had it deleted, or
+            // replaced and then removed, by the owner, and that sticks (owner, 3 December 2026): the need window can add one back.
+            if (now.RepaymentNeedMade) return;
+            now.RepaymentNeedMade = true;
             bill = new ScheduledItem
             {
                 Kind = ScheduledKind.Bill,
@@ -60,11 +73,14 @@ public static class LoanRepaymentBill
                 // Off only because the loan is closed, so reopening it switches the repayment on.
                 SwitchedOffByClose = account.IsClosed,
             };
-            // The owner has just given these first terms, so the date is taken as given.
-            ApplySchedule(bill, now, rollForward: false, today);
+            // A date the owner has just given (first terms, or a changed date) is taken as given. A stored date this edit did
+            // not change (a loan saved before repayments were made) starts at its first occurrence on or after today, never
+            // with a run of repayments that were not owed.
+            ApplySchedule(bill, now, rollForward: before is { } given && given.NextDue == now.NextDue, today);
             db.Add(bill);
             return;
         }
+        now.RepaymentNeedMade = true;
         if (before is not { } old) return;
         var stale = old.NextDue == now.NextDue && !bill.IsActive;
 
@@ -86,7 +102,7 @@ public static class LoanRepaymentBill
     public static async Task SetActiveAsync(AppDbContext db, Account account, bool active, DateOnly today)
     {
         if (account.Group != AccountGroup.Loan || account.PaymentCategoryId is not Guid categoryId) return;
-        if (await FindAsync(db, categoryId) is not { } bill) return;
+        if (await FindAsync(db, categoryId) is not { } bill || !StoredShapes.IsReadable(bill)) return;
         if (!active)
         {
             if (!bill.IsActive) return;
@@ -104,7 +120,7 @@ public static class LoanRepaymentBill
     private static void StartNoEarlierThan(ScheduledItem bill, DateOnly today)
     {
         if (bill.StartDate >= today) return;
-        bill.StartDate = ScheduleMapping.ToEngine(bill).Occurrences(today, DateBounds.Max).Cast<DateOnly?>().FirstOrDefault() ?? bill.StartDate;
+        bill.StartDate = ScheduleMapping.TryToEngine(bill)?.Occurrences(today, DateBounds.Max).Cast<DateOnly?>().FirstOrDefault() ?? bill.StartDate;
     }
 
     /// <summary>

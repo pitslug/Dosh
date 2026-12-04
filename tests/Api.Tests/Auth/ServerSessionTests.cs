@@ -369,9 +369,11 @@ public class ServerSessionTests
 
         var signIn = await Login(app, "member.one", MemberPassword);
 
-        Assert.Equal(HttpStatusCode.NoContent, signIn.StatusCode);
+        // The sign-in's save lands only on the password it checked, so it is refused and starts no session.
+        Assert.Equal(HttpStatusCode.Unauthorized, signIn.StatusCode);
         Assert.True(hook.Ran);
-        Assert.Equal(HttpStatusCode.Unauthorized, (await Get(app, CookieFrom(signIn)!)).StatusCode);
+        Assert.Null(CookieFrom(signIn));
+        Assert.Empty(await SessionIdsOfAsync(app, memberId));
     }
 
     [Fact]

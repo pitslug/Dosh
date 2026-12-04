@@ -14,6 +14,13 @@ namespace Budgeting.Api.Categories;
 /// </summary>
 public sealed record NeedView(NeedKind Kind, long AmountCents, NeedMode? Mode, Guid? ScheduledItemId)
 {
+    /// <summary>
+    /// On the budget read only, for a weekly, fortnightly or monthly need: the viewed month's figure before money left over
+    /// (the amount for each nominated weekday, half of it for a fortnightly need with a half cent rounded up, or the monthly
+    /// amount), so the explain panel's sentence works out nothing. Null for any other need, and on every other read.
+    /// </summary>
+    public long? MonthFigureCents { get; init; }
+
     public static NeedView From(Need need) => new(need.Kind, need.AmountCents, need.Mode, null);
 
     public static NeedView ForBill(long amountCents, NeedMode mode, Guid scheduledItemId) => new(NeedKind.Bill, amountCents, mode, scheduledItemId);
@@ -99,6 +106,7 @@ public sealed class CategoryService(AppDbContext db, BudgetSnapshotLoader budget
                 parentIdToUse = (await HoldExistingAsync(parent, input.HoldExistingAs, name)).Id;
                 holdingOrder = HeldItemOrder + 1;
             }
+            else CategoryRules.RaiseItemsVersion(parent);
         }
 
         var sortOrder = input.SortOrder ?? holdingOrder
@@ -110,12 +118,18 @@ public sealed class CategoryService(AppDbContext db, BudgetSnapshotLoader budget
     }
 
     /// <summary>
-    /// A patch that renames or nominates the monthly buffer runs in one serialisable transaction, from the check to the save
-    /// (two names, or two buffers, cannot both pass); any other patch runs as before.
+    /// A patch that renames, nominates the monthly buffer, moves under a parent (or to the top level) or hides a payment
+    /// category runs in one serialisable transaction, from the check to the save: two names or two buffers cannot both pass, a
+    /// category gaining a line item cannot race a row or an import landing on it, and a payment category cannot be hidden
+    /// while a write puts money into it or its account reopens. Any other patch runs as before.
     /// </summary>
-    public Task<CategoryView> UpdateAsync(Guid id, PatchBody<PatchCategoryInput> patch) =>
-        patch.Has("name") || patch.Has("isMonthlyBuffer") || patch.Value.HoldExistingAs is not null
-            ? SerialisableAsync(() => UpdateInTransactionAsync(id, patch)) : UpdateInTransactionAsync(id, patch);
+    public async Task<CategoryView> UpdateAsync(Guid id, PatchBody<PatchCategoryInput> patch)
+    {
+        var serialisable = patch.Has("name") || patch.Has("isMonthlyBuffer") || patch.Has("parentId") || patch.Value.HoldExistingAs is not null
+            || (patch.Has("isHidden") && patch.Value.IsHidden == true
+                && await db.Set<Category>().AnyAsync(c => c.Id == id && c.Kind != CategoryKind.Normal));
+        return serialisable ? await SerialisableAsync(() => UpdateInTransactionAsync(id, patch)) : await UpdateInTransactionAsync(id, patch);
+    }
 
     private async Task<CategoryView> UpdateInTransactionAsync(Guid id, PatchBody<PatchCategoryInput> patch)
     {
@@ -166,6 +180,10 @@ public sealed class CategoryService(AppDbContext db, BudgetSnapshotLoader budget
         foreach (var payee in await db.Set<Payee>().Where(p => p.LastCategoryId == id).ToListAsync()) payee.LastCategoryId = null;
         var need = await db.Set<Need>().FirstOrDefaultAsync(n => n.CategoryId == id);
         if (need is not null) db.Remove(need);
+        // A line item's parent loses it: the parent's version rises in the same save, so a line item created or moved under
+        // that parent at the same moment, or a write that judged the parent, cannot pass on what it read (Category.ItemsVersion).
+        if (category.ParentId is Guid parentId && await db.Set<Category>().FindAsync(parentId) is { } parent)
+            CategoryRules.RaiseItemsVersion(parent);
         db.Remove(category);
         await db.SaveChangesAsync();
     }
@@ -227,9 +245,13 @@ public sealed class CategoryService(AppDbContext db, BudgetSnapshotLoader budget
                 throw ApiProblem.BadInput("A line item must be in the same group as the category that holds it.");
             groupId = parent.GroupId;
             if (hold is not null) parentId = (await HoldExistingAsync(parent, hold, category.Name)).Id;
+            else if (parent.Id != category.ParentId) CategoryRules.RaiseItemsVersion(parent);
         }
 
         await RequireGroupAsync(groupId);
+        // The parent it leaves loses a line item: its version rises too, so a change racing this on that parent fails.
+        if (category.ParentId is Guid leaving && leaving != parentId && await db.Set<Category>().FindAsync(leaving) is { } former)
+            CategoryRules.RaiseItemsVersion(former);
         var moved = parentId != category.ParentId || groupId != category.GroupId;
         category.ParentId = parentId;
         category.GroupId = groupId;
@@ -353,11 +375,12 @@ public sealed class CategoryService(AppDbContext db, BudgetSnapshotLoader budget
     /// <summary>Each category's need: its Need row or its need by a date (at most one of the two). All categories when the id is null.</summary>
     private async Task<Dictionary<Guid, NeedView>> NeedsAsync(Guid? categoryId)
     {
-        var needs = await db.Set<Need>().Where(n => categoryId == null || n.CategoryId == categoryId)
-            .ToDictionaryAsync(n => n.CategoryId, NeedView.From);
-        var bills = await db.Set<ScheduledItem>()
+        // A row holding a word the app does not know is left out, as the budget read leaves it out (StoredShapes).
+        var needs = (await db.Set<Need>().Where(n => categoryId == null || n.CategoryId == categoryId).ToListAsync())
+            .Where(StoredShapes.IsReadable).ToDictionary(n => n.CategoryId, NeedView.From);
+        var bills = (await db.Set<ScheduledItem>()
             .Where(s => s.Kind == ScheduledKind.Bill && s.CategoryId != null && (categoryId == null || s.CategoryId == categoryId))
-            .ToListAsync();
+            .ToListAsync()).Where(StoredShapes.IsReadable).ToList();
         // One need per category: the need by a date the reads show (OneNeed.ShownByCategory), never beside a Need row.
         foreach (var (id, bill) in OneNeed.ShownByCategory(bills, needs.Keys))
             needs.Add(id, NeedView.ForBill(bill.AmountCents, bill.Mode, bill.Id));

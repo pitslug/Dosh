@@ -13,6 +13,20 @@ public sealed class OidcSchemeManager(IAuthenticationSchemeProvider schemes, IOp
 {
     private readonly object _lock = new();
 
+    /// <summary>
+    /// Reads the settings again and applies them, as one step under this manager's lock, so two of these at once can
+    /// never leave the scheme built from an older snapshot than the one in use. Every reload after a change uses this.
+    /// </summary>
+    public SignInSnapshot ReloadAndApply(SignInSettingsService settings)
+    {
+        lock (_lock)
+        {
+            var current = settings.Reload();
+            Apply(current);
+            return current;
+        }
+    }
+
     public void Apply(SignInSnapshot settings)
     {
         lock (_lock)

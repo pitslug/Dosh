@@ -109,9 +109,12 @@ public class UndoStepAccessTests
         var stepA = await a.Set<UndoStep>().SingleAsync(s => s.Id == step);
         var stepB = await b.Set<UndoStep>().SingleAsync(s => s.Id == step);
 
+        // A flip raises the step's Version, its concurrency token, as UndoService does.
         stepA.IsUndone = true;
+        stepA.Version++;
         await a.SaveChangesAsync();
         stepB.IsUndone = true;
+        stepB.Version++;
         await Assert.ThrowsAsync<DbUpdateConcurrencyException>(() => b.SaveChangesAsync());
     }
 

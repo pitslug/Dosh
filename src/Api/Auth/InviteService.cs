@@ -35,7 +35,7 @@ public sealed record InviteAccountResult(User? User, InviteOutcome Outcome, Guid
 /// Every date comes from the injected <see cref="TimeProvider"/> and is compared in memory, never in SQL.
 /// Nothing here logs the token, its hash or a chosen username.
 /// </summary>
-public sealed class InviteService(AppDbContext db, TimeProvider time, ILogger<InviteService> logger)
+public sealed class InviteService(AppDbContext db, TimeProvider time, ILogger<InviteService> logger, SettingsVersionHold hold)
 {
     public static readonly TimeSpan Lifetime = TimeSpan.FromDays(7);
 
@@ -82,13 +82,20 @@ public sealed class InviteService(AppDbContext db, TimeProvider time, ILogger<In
     public async Task<Invite?> FindUsableAsync(Guid id, string tokenHash, CancellationToken ct) =>
         await CheckAsync(await db.Set<Invite>().SingleOrDefaultAsync(i => i.Id == id && i.TokenHash == tokenHash, ct), ct);
 
-    /// <summary>Not expired (in memory), and its creator still exists, is an administrator and is not disabled.</summary>
+    /// <summary>
+    /// Not expired (in memory), and its creator still exists, is an administrator, is not disabled and is in the same term
+    /// as an administrator as when the link was made or renewed (<see cref="User.InviteEpoch"/>).
+    /// </summary>
     private async Task<Invite?> CheckAsync(Invite? invite, CancellationToken ct)
     {
         if (invite is null || IsExpired(invite)) return null;
-        var creatorOk = await db.Set<User>().AnyAsync(u => u.Id == invite.CreatedByUserId && u.IsAdmin && !u.IsDisabled, ct);
+        var creatorOk = await db.Set<User>().AnyAsync(u => u.Id == invite.CreatedByUserId && u.IsAdmin && !u.IsDisabled && u.InviteEpoch == invite.CreatorEpoch, ct);
         return creatorOk ? invite : null;
     }
+
+    /// <summary>The epoch an invite made or renewed now by <paramref name="userId"/> records, read from their row; null if they are gone.</summary>
+    public async Task<int?> CreatorEpochAsync(Guid userId, CancellationToken ct) =>
+        await db.Set<User>().Where(u => u.Id == userId).Select(u => (int?)u.InviteEpoch).SingleOrDefaultAsync(ct);
 
     public Task<bool> UsernameTakenAsync(string username, CancellationToken ct)
     {
@@ -140,7 +147,7 @@ public sealed class InviteService(AppDbContext db, TimeProvider time, ILogger<In
         db.AddRange(budgetIds.Select(budgetId => new BudgetAccess { UserId = user.Id, BudgetId = budgetId }));
         try
         {
-            await db.SaveChangesAsync(ct);
+            await hold.SaveAsync(db, ct); // conditional on the settings version when this is a join's callback
         }
         catch (DbUpdateConcurrencyException)
         {

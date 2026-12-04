@@ -34,6 +34,9 @@ public sealed class AllocationMoves(AppDbContext db)
     /// <summary>The most rows one read returns, newest first.</summary>
     public const int MaxRows = 200;
 
+    /// <summary>Tags the read of the stored allocation, after the rows were read, so a test can land a write between the two.</summary>
+    public const string StoredTag = "moves: read the stored allocation";
+
     /// <summary>
     /// The newest <see cref="MaxRows"/> rows, newest first, with a gap line wherever two rows do not join (a row's before
     /// figure is not the after figure of the row beneath it), a gap line on top when the newest row does not end at the stored
@@ -50,17 +53,16 @@ public sealed class AllocationMoves(AppDbContext db)
         await using var transaction = await db.Database.BeginTransactionAsync(IsolationLevel.RepeatableRead);
         if (!await db.Set<Category>().AnyAsync(c => c.Id == categoryId))
             throw ApiProblem.NotFound($"There is no category with id {categoryId}.");
-        // Rows of one write share a tick, and their order within it is arbitrary; one write changes a category's allocation
-        // in a month at most once, so that never reorders one category's list.
+        // In the order the writes were saved (the sequence), never by the clock's ticks, which are for display.
         var rows = await db.Set<AllocationChange>().AsNoTracking()
             .Where(c => c.CategoryId == categoryId && c.Month == month.Key)
-            .OrderByDescending(c => c.AtTicks).ThenByDescending(c => c.Id)
+            .OrderByDescending(c => c.Sequence)
             .Take(MaxRows + 1)
             .ToListAsync();
         // The row past the cap is read only to learn that older rows exist, and what it ended at.
         var beyond = rows.Count > MaxRows ? rows[MaxRows] : null;
         if (beyond is not null) rows.RemoveAt(MaxRows);
-        var stored = await db.Set<Allocation>().Where(a => a.CategoryId == categoryId && a.Month == month.Key)
+        var stored = await db.Set<Allocation>().TagWith(StoredTag).Where(a => a.CategoryId == categoryId && a.Month == month.Key)
             .Select(a => (long?)a.AmountCents).SingleOrDefaultAsync() ?? 0;
         var otherIds = rows.Select(r => r.OtherCategoryId).OfType<Guid>().Distinct().ToList();
         var names = await db.Set<Category>().Where(c => otherIds.Contains(c.Id)).ToDictionaryAsync(c => c.Id, c => c.Name);

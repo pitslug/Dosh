@@ -23,4 +23,18 @@ public static class Revisions
     /// </summary>
     public static void Hold(DbContext db, IRevisioned entity, int revision) =>
         db.Entry(entity).Property(nameof(IRevisioned.Revision)).OriginalValue = revision;
+
+    /// <summary>
+    /// Holds <paramref name="entity"/> at <paramref name="revision"/> for the next save even if nothing on it changes: the
+    /// save writes the row with that revision as its condition, so a writer that changed or removed it since makes the save
+    /// fail, and the write takes the row's lock. A hold that changes nothing but the revision is not a change to the row, so
+    /// the revision stays where it was (<see cref="AppDbContext"/>'s save override); if the unit of work changes the row as
+    /// well, it rises by one as any change does. The hold lasts for the next successful save only.
+    /// </summary>
+    public static void HoldUnchanged(AppDbContext db, IRevisioned entity, int revision)
+    {
+        Hold(db, entity, revision);
+        db.Entry(entity).Property(nameof(IRevisioned.Revision)).IsModified = true;
+        db.HeldUnchanged.Add(entity);
+    }
 }

@@ -15,8 +15,9 @@ public static class InviteEndpoints
     public const string InvalidDetail = "This invite link is not valid. Ask for a new one.";
     public const string SignOutFirstDetail = "Sign out first, then open the invite link again.";
 
+    /// <summary><c>creatorLapsed</c>: whoever made (or last renewed) the link is no longer an enabled administrator in the term it was made in, so it cannot be used; renewing it makes it the renewer's.</summary>
     public sealed record InviteResponse(Guid Id, string DisplayName, bool IsAdmin, DateTimeOffset ExpiresAt, DateTimeOffset CreatedAt, bool IsExpired,
-        IReadOnlyList<Guid> BudgetIds);
+        IReadOnlyList<Guid> BudgetIds, bool CreatorLapsed);
     public sealed record CreatedInviteResponse(InviteResponse Invite, string Token);
     /// <summary><c>budgetIds</c>: the budgets the new user will be given when they accept (docs/SPEC.md 4.10); none if absent.</summary>
     public sealed record CreateInviteRequest(string? DisplayName, bool IsAdmin, string? CurrentPassword, List<Guid>? BudgetIds);
@@ -43,17 +44,24 @@ public static class InviteEndpoints
         anonymous.MapPost("/oidc/start", JoinStartAsync).AllowAnonymous();
     }
 
-    private static InviteResponse ToResponse(Invite i, InviteService invites, IReadOnlyList<Guid> budgetIds) =>
-        new(i.Id, i.DisplayName, i.IsAdmin, i.ExpiresAt, i.CreatedAt, invites.IsExpired(i), budgetIds);
+    private static InviteResponse ToResponse(Invite i, InviteService invites, IReadOnlyList<Guid> budgetIds, bool creatorLapsed = false) =>
+        new(i.Id, i.DisplayName, i.IsAdmin, i.ExpiresAt, i.CreatedAt, invites.IsExpired(i), budgetIds, creatorLapsed);
 
     // ---- Admin ----
 
-    /// <summary>Newest first, sorted in memory. Reading writes nothing.</summary>
+    /// <summary>
+    /// Newest first, sorted in memory. Reading writes nothing. An invite whose creator fails the check accepting makes (no
+    /// longer an enabled administrator, or in another term) is listed with <c>creatorLapsed</c>, so it is not shown as
+    /// waiting to be used; renewing it is unchanged and makes it the renewer's.
+    /// </summary>
     private static async Task<List<InviteResponse>> ListAsync(AppDbContext db, InviteService invites, CancellationToken ct)
     {
         var all = await db.Set<Invite>().AsNoTracking().ToListAsync(ct);
         var budgets = (await db.Set<InviteBudget>().AsNoTracking().ToListAsync(ct)).ToLookup(b => b.InviteId, b => b.BudgetId);
-        return all.OrderByDescending(i => i.CreatedAt).ThenBy(i => i.Id).Select(i => ToResponse(i, invites, budgets[i.Id].Order().ToList())).ToList();
+        var admins = await db.Set<User>().AsNoTracking().Where(u => u.IsAdmin && !u.IsDisabled).Select(u => new { u.Id, u.InviteEpoch }).ToDictionaryAsync(u => u.Id, u => u.InviteEpoch, ct);
+        return all.OrderByDescending(i => i.CreatedAt).ThenBy(i => i.Id)
+            .Select(i => ToResponse(i, invites, budgets[i.Id].Order().ToList(), creatorLapsed: !(admins.TryGetValue(i.CreatedByUserId, out var epoch) && epoch == i.CreatorEpoch)))
+            .ToList();
     }
 
     /// <summary>A new way in (and perhaps a new administrator), so it needs a fresh sign-in. The token is returned this once.</summary>
@@ -66,6 +74,8 @@ public static class InviteEndpoints
         if (await Budgets.BudgetsFeature.UnknownBudgetAsync(db, budgetIds, ct) is { } unknown) return unknown;
         if (await UserEndpoints.RequireFreshSignInAsync(http, db, settings, fresh, body.CurrentPassword, ct) is { } refused) return refused;
         if (AuthPrincipal.UserId(http.User) is not { } actingId) return Results.Unauthorized();
+        // Read from the row now, so an invite made in the instant of a demotion records the term that demotion ends.
+        if (await invites.CreatorEpochAsync(actingId, ct) is not { } epoch) return Results.Unauthorized();
 
         var token = InviteService.NewToken();
         var now = invites.Now();
@@ -77,6 +87,7 @@ public static class InviteEndpoints
             CreatedAt = now,
             ExpiresAt = now + InviteService.Lifetime,
             CreatedByUserId = actingId,
+            CreatorEpoch = epoch,
         };
         await invites.RemoveLongExpiredAsync(keep: null, ct);
         db.Add(invite);
@@ -105,13 +116,15 @@ public static class InviteEndpoints
         if (invite is null) return NoSuchInvite();
         if (await UserEndpoints.RequireFreshSignInAsync(http, db, settings, fresh, body?.CurrentPassword, ct) is { } refused) return refused;
         if (AuthPrincipal.UserId(http.User) is not { } actingId) return Results.Unauthorized();
+        if (await invites.CreatorEpochAsync(actingId, ct) is not { } epoch) return Results.Unauthorized();
 
         var token = InviteService.NewToken();
         var now = invites.Now();
         invite.TokenHash = InviteService.HashToken(token)!;
         invite.ExpiresAt = now + InviteService.Lifetime;
-        // The renewing admin now holds the only live link, so the invite is as good as they are.
+        // The renewing admin now holds the only live link, so the invite is as good as they are, in their current term.
         invite.CreatedByUserId = actingId;
+        invite.CreatorEpoch = epoch;
         await invites.RemoveLongExpiredAsync(keep: invite.Id, ct);
         var cutoff = now - InviteService.KeepAfterExpiry;
         try

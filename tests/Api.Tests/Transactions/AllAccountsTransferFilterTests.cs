@@ -45,11 +45,12 @@ public class AllAccountsTransferFilterTests(TestHost host) : IClassFixture<TestH
 
         await api.Ok(api.Post($"/api/accounts/{cash}/close", null));
 
-        // The cash leg's account is closed, so its row is left out: the tracking leg, whose effect is income, is found.
+        // The cash leg's account is closed, so its row is left out: the tracking leg, whose effect is income, is found, and
+        // it adds what the effect adds, the cash leg's amount: 8,000.00 in, as before the close, not the tracking leg's out.
         var closed = await List(api, "?category=income");
         Assert.Equal([carLeg], Ids(closed));
         Assert.Equal(1, closed.GetProperty("totalCount").GetInt32());
-        Assert.Equal((800000L, 0L), (closed.Cents("outCents"), closed.Cents("inCents")));
+        Assert.Equal((0L, 800000L), (closed.Cents("outCents"), closed.Cents("inCents")));
     }
 
     [Fact]
@@ -67,9 +68,10 @@ public class AllAccountsTransferFilterTests(TestHost host) : IClassFixture<TestH
 
         await api.Ok(api.Post($"/api/accounts/{cash}/close", null));
 
+        // Found on the card leg, it adds the payment's own sign: 60.00 out, as on the cash leg before the close.
         var list = await List(api, $"?category={paymentCategory}");
         Assert.Equal([cardLeg], Ids(list));
-        Assert.Equal((0L, 6000L), (list.Cents("outCents"), list.Cents("inCents")));
+        Assert.Equal((6000L, 0L), (list.Cents("outCents"), list.Cents("inCents")));
     }
 
     [Fact]

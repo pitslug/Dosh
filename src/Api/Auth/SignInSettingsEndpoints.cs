@@ -21,8 +21,16 @@ public static class SignInSettingsEndpoints
         SettingValue<string?> Issuer, SettingValue<string?> ClientId, SettingValue<string> Scopes, SettingValue<string> Label,
         SettingValue<bool> AutoCreate, bool SecretSet, bool SecretFromEnvironment, string CallbackUrl, int LinkedUsers);
 
-    /// <summary><c>iconUrl</c> is the single sign-on button's icon address (4.1c), as in <c>GET /auth/config</c>.</summary>
-    public sealed record SettingsResponse(SettingValue<bool> PasswordEnabled, OidcSettingsResponse Oidc, bool KeysInDataDir, IReadOnlyList<string> Warnings, string? IconUrl);
+    /// <summary>
+    /// <c>iconUrl</c> is the single sign-on button's icon address (4.1c), as in <c>GET /auth/config</c>. <c>version</c> is the
+    /// settings version these values were read at; a <c>PUT</c> must send it back, and is refused with
+    /// <see cref="SettingsChangedCode"/> if another save has moved it on since.
+    /// </summary>
+    public sealed record SettingsResponse(SettingValue<bool> PasswordEnabled, OidcSettingsResponse Oidc, bool KeysInDataDir, IReadOnlyList<string> Warnings, string? IconUrl,
+        int Version);
+
+    /// <summary>The problem code of a save made from settings someone else has saved over since they were read.</summary>
+    public const string SettingsChangedCode = "settings_changed";
 
     public sealed record TestRequest(string? Issuer);
 
@@ -64,6 +72,10 @@ public static class SignInSettingsEndpoints
         if (acting is null) return Results.Unauthorized();
 
         var current = settings.Current;
+
+        // 0. The form must have been read at the version in force: a form left open while another admin saved would
+        // otherwise overwrite their change. Checked first, so a stale form is told to reload whatever it sends.
+        if (change.Version != current.Version) return SettingsChangedMeanwhile();
 
         // 1. A field fixed by the environment cannot be changed here.
         foreach (var (name, present, fromEnvironment) in new[]
@@ -161,6 +173,9 @@ public static class SignInSettingsEndpoints
             if (!await ClaimNextVersionAsync(db, current.Version, ct))
             {
                 await tx.RollbackAsync(ct);
+                // The settings in memory may be stale (a save committed and its reload failed): read them again and
+                // re-apply the scheme, as the callback does, so the next read gives the version in force.
+                OidcSetup.ReloadSettings(http.RequestServices);
                 return SettingsChangedMeanwhile();
             }
 
@@ -193,16 +208,20 @@ public static class SignInSettingsEndpoints
             {
                 await db.SaveChangesAsync(ct);
             }
+            catch (DbUpdateConcurrencyException ex) when (User.ClashedOnAUser(ex))
+            {
+                await tx.RollbackAsync(ct);
+                return Conflict("Someone's password was changed while you were saving. Nothing was saved; try again.");
+            }
             catch (DbUpdateException)
             {
                 await tx.RollbackAsync(ct);
-                return SettingsChangedMeanwhile(); // a concurrent first save inserted the version row
+                return SettingsChangedMeanwhile();
             }
             await tx.CommitAsync(ct);
         }
 
-        var updated = settings.Reload();
-        schemes.Apply(updated);
+        var updated = schemes.ReloadAndApply(settings);
         logger.LogInformation("Sign-in settings changed by user {UserId}: {Fields}. Sessions ended: {SessionsEnded}.",
             acting.Id, string.Join(", ", changed), sessionsEnded);
 
@@ -219,7 +238,7 @@ public static class SignInSettingsEndpoints
         if (OidcSetup.NeedsHttps(http.Request)) warnings.Add(OidcSetup.NeedsHttpsDetail);
         return new SettingsResponse(s.PasswordEnabled,
             new OidcSettingsResponse(s.Issuer, s.ClientId, s.Scopes, s.Label, s.AutoCreate, s.SecretSet, s.SecretFromEnvironment, callback, linked),
-            keys.KeysInDataDir, warnings, await SignInIconEndpoints.UrlAsync(db, ct));
+            keys.KeysInDataDir, warnings, await SignInIconEndpoints.UrlAsync(db, ct), s.Version);
     }
 
     private static async Task SetRowAsync(AppDbContext db, string key, string? value, CancellationToken ct)
@@ -241,11 +260,7 @@ public static class SignInSettingsEndpoints
     {
         var inv = System.Globalization.CultureInfo.InvariantCulture;
         var next = (expected + 1).ToString(inv);
-        if (expected == 0 && !await db.Set<Setting>().AnyAsync(s => s.Key == AuthSettingKeys.SettingsVersion, ct))
-        {
-            db.Add(new Setting { Key = AuthSettingKeys.SettingsVersion, Value = next }); // a concurrent insert fails on the unique key
-            return true;
-        }
+        // The row always exists (the migration and start-up seed it), so this is the one write: a conditional update.
         var old = expected.ToString(inv);
         var updated = await db.Set<Setting>()
             .Where(s => s.Key == AuthSettingKeys.SettingsVersion && s.Value == old)
@@ -254,7 +269,9 @@ public static class SignInSettingsEndpoints
     }
 
     private static IResult SettingsChangedMeanwhile() =>
-        Conflict("The sign-in settings were changed by someone else while you were editing them. Reload and try again.");
+        Results.Problem(title: "Cannot change that", statusCode: StatusCodes.Status409Conflict,
+            detail: "The sign-in settings were changed by someone else while you were editing them. Reload and try again.",
+            extensions: new Dictionary<string, object?> { ["code"] = SettingsChangedCode });
 
     private static string Bool(bool value) => value ? "true" : "false";
 
@@ -273,6 +290,10 @@ public readonly record struct Sent<T>(bool Present, T? Value);
 public sealed class SettingsChange
 {
     public string? CurrentPassword { get; private init; }
+
+    /// <summary>The settings version the form was read at (<c>GET /auth/settings</c>'s <c>version</c>). Required.</summary>
+    public int Version { get; private init; }
+
     public Sent<bool?> PasswordEnabled { get; private init; }
     public Sent<string?> Issuer { get; private init; }
     public Sent<string?> ClientId { get; private init; }
@@ -303,6 +324,7 @@ public sealed class SettingsChange
             return (new SettingsChange
             {
                 CurrentPassword = body.TryGetPropertyValue("currentPassword", out var pw) ? AsString(pw, "currentPassword", trim: false) : null,
+                Version = VersionOf(body),
                 PasswordEnabled = Bool(body, "passwordEnabled"),
                 Issuer = Text(o, "issuer"),
                 ClientId = Text(o, "clientId"),
@@ -324,6 +346,13 @@ public sealed class SettingsChange
         var value = AsString(node, name, trim);
         return new(true, string.IsNullOrWhiteSpace(value) ? null : value);
     }
+
+    public const string VersionDetail = "The field version must be the whole number the settings were read with.";
+
+    private static int VersionOf(JsonObject body) =>
+        body["version"] is JsonValue v && v.GetValueKind() == JsonValueKind.Number && v.TryGetValue<int>(out var version) && version >= 0
+            ? version
+            : throw new FormatException(VersionDetail);
 
     private static Sent<bool?> Bool(JsonObject? obj, string name)
     {

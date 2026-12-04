@@ -71,6 +71,108 @@ public class ImportRerunTests
         AssertNothingPlannedOrListed(await app.PreviewOk());
     }
 
+    /// <summary>
+    /// A later run numbers a new "Removed category" above the highest number any category in the budget already has, not by
+    /// how many the group holds: one moved out of the group must not let the next run repeat a number still in use.
+    /// </summary>
+    [Fact]
+    public async Task A_removed_category_made_on_a_later_run_takes_a_number_above_the_highest_in_the_budget()
+    {
+        using var app = await ImportedAsync(x => x.Tx("acct-everyday", -700, "2026-11-13", payee: "Kiosk", categoryId: "cat-gone-two", id: "tx-gone-two"));
+        Guid spending = Guid.Empty, first = Guid.Empty;
+        await app.WithDbAsync(async db =>
+        {
+            var removed = await db.Set<Category>().Where(c => c.Name.StartsWith("Removed category")).ToListAsync();
+            Assert.Equal(["Removed category 1", "Removed category 2"], removed.Select(c => c.Name).Order(StringComparer.Ordinal));
+            // The highest one moved out of the group: the number is taken over the whole budget, not the group.
+            first = removed.Single(c => c.Name == "Removed category 2").Id;
+            spending = (await db.Set<Category>().SingleAsync(c => c.ExternalId == "cat-groceries")).GroupId;
+        });
+        await app.Api.Ok(app.Api.Patch($"/api/categories/{first}", new { groupId = spending }));
+        app.X.Tx("acct-everyday", -800, "2026-11-14", payee: "Kiosk", categoryId: "cat-gone-three", id: "tx-gone-three");
+
+        await app.ImportOk();
+
+        await app.WithDbAsync(async db => Assert.Equal("Removed category 3",
+            (await db.Set<Category>().SingleAsync(c => c.ExternalId == "cat-gone-three")).Name));
+    }
+
+    /// <summary>A category a person named "Removed category" with the largest whole number does not overflow the next one.</summary>
+    [Fact]
+    public async Task A_removed_category_after_one_named_with_the_largest_number_takes_the_next_number_without_overflowing()
+    {
+        using var app = await ImportedAsync();
+        Guid removed = Guid.Empty;
+        await app.WithDbAsync(async db => removed = (await db.Set<Category>().SingleAsync(c => c.ExternalId == "cat-gone")).Id);
+        await app.Api.Ok(app.Api.Patch($"/api/categories/{removed}", new { name = "Removed category 2147483647" }));
+        app.X.Tx("acct-everyday", -800, "2026-11-14", payee: "Kiosk", categoryId: "cat-gone-big", id: "tx-gone-big");
+
+        await app.ImportOk();
+
+        await app.WithDbAsync(async db => Assert.Equal("Removed category 2147483648",
+            (await db.Set<Category>().SingleAsync(c => c.ExternalId == "cat-gone-big")).Name));
+    }
+
+    /// <summary>A number far beyond any whole-number type is still counted, so the next run never makes a name twice.</summary>
+    [Fact]
+    public async Task A_removed_category_after_one_named_with_a_very_long_number_takes_the_next_and_a_later_run_counts_it()
+    {
+        using var app = await ImportedAsync();
+        Guid removed = Guid.Empty;
+        await app.WithDbAsync(async db => removed = (await db.Set<Category>().SingleAsync(c => c.ExternalId == "cat-gone")).Id);
+        await app.Api.Ok(app.Api.Patch($"/api/categories/{removed}", new { name = "Removed category 99999999999999999999999" }));
+        app.X.Tx("acct-everyday", -800, "2026-11-14", payee: "Kiosk", categoryId: "cat-gone-long", id: "tx-gone-long");
+        await app.ImportOk();
+        app.X.Tx("acct-everyday", -900, "2026-11-15", payee: "Kiosk", categoryId: "cat-gone-longer", id: "tx-gone-longer");
+        await app.ImportOk();
+
+        await app.WithDbAsync(async db =>
+        {
+            Assert.Equal("Removed category 100000000000000000000000", (await db.Set<Category>().SingleAsync(c => c.ExternalId == "cat-gone-long")).Name);
+            Assert.Equal("Removed category 100000000000000000000001", (await db.Set<Category>().SingleAsync(c => c.ExternalId == "cat-gone-longer")).Name);
+        });
+    }
+
+    /// <summary>Closes the loan straight in the database: its balance is not zero, which a close by hand refuses.</summary>
+    private static Task CloseLoanHereAsync(ImportApp app) => app.WithDbAsync(async db =>
+    {
+        var loan = await db.Set<Account>().SingleAsync(a => a.ExternalId == "acct-loan");
+        loan.IsClosed = true;
+        await db.SaveChangesAsync();
+    });
+
+    /// <summary>
+    /// A loan closed here keeps a row an older import left waiting for a category it no longer needs. Nothing is written to
+    /// a closed account, so a re-run neither plans nor lists it, rather than listing it as skipped on every run.
+    /// </summary>
+    [Fact]
+    public async Task A_loan_row_an_older_import_left_waiting_on_a_loan_closed_here_is_neither_written_nor_listed_on_a_rerun()
+    {
+        using var app = await ImportedAsync(WithLoanInterest);
+        await AsAnOlderImportLeftItAsync(app, "tx-loan-interest");
+        await CloseLoanHereAsync(app);
+        var before = (await RowAsync(app, "tx-loan-interest"))!;
+
+        AssertNothingPlannedOrListed(await app.PreviewOk());
+        AssertNothingPlannedOrListed(await app.ImportOk());
+        var after = (await RowAsync(app, "tx-loan-interest"))!;
+        Assert.Equal((TransactionState.Uncleared, true, before.Revision), (after.State, after.NeedsApproval, after.Revision));
+    }
+
+    /// <summary>The exemption is for that difference alone: a closed loan's row the source changed in another field is still listed as skipped.</summary>
+    [Fact]
+    public async Task A_waiting_loan_row_on_a_loan_closed_here_that_the_source_changed_otherwise_is_still_listed_as_skipped()
+    {
+        using var app = await ImportedAsync(WithLoanInterest);
+        await AsAnOlderImportLeftItAsync(app, "tx-loan-interest");
+        await CloseLoanHereAsync(app);
+        app.X.Set("tx-loan-interest", nameof(YnabTransaction.Memo), "changed in the source");
+
+        var report = await app.PreviewOk();
+
+        Assert.Contains(report.Items("skipped-account-closed-here"), i => i.Str("sourceId") == "tx-loan-interest");
+    }
+
     [Fact]
     public async Task A_reconciled_loan_row_with_no_category_is_left_untouched_and_unlisted()
     {

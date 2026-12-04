@@ -78,12 +78,12 @@ public sealed class ScheduledItemConfiguration : IEntityTypeConfiguration<Schedu
         builder.ToTable("ScheduledItems");
         builder.HasKey(s => s.Id);
         builder.Property(s => s.Name).HasMaxLength(FieldLimits.Name);
-        builder.Property(s => s.Kind).HasConversion<string>().HasMaxLength(20);
-        builder.Property(s => s.Pattern).HasConversion<string>().HasMaxLength(30);
-        builder.Property(s => s.Nth).HasConversion<string>().HasMaxLength(20);
-        builder.Property(s => s.Weekday).HasConversion<string>().HasMaxLength(20);
-        builder.Property(s => s.WeekendRule).HasConversion<string>().HasMaxLength(30);
-        builder.Property(s => s.Mode).HasConversion<string>().HasMaxLength(20);
+        builder.Property(s => s.Kind).HasConversion(new StoredWordConverter<ScheduledKind>()).HasMaxLength(20);
+        builder.Property(s => s.Pattern).HasConversion(new StoredWordConverter<SchedulePatternKind>()).HasMaxLength(30);
+        builder.Property(s => s.Nth).HasConversion(new StoredWordConverter<WeekOfMonth>()).HasMaxLength(20);
+        builder.Property(s => s.Weekday).HasConversion(new StoredWordConverter<DayOfWeek>()).HasMaxLength(20);
+        builder.Property(s => s.WeekendRule).HasConversion(new StoredWordConverter<WeekendRule>()).HasMaxLength(30);
+        builder.Property(s => s.Mode).HasConversion(new StoredWordConverter<NeedMode>()).HasMaxLength(20);
         // One need by a date per category, backing OneNeed in the database. A pay has no category, and the filter leaves
         // pays out whatever they hold.
         builder.HasIndex(s => s.CategoryId).IsUnique().HasFilter(@"""Kind"" = 'Bill'");

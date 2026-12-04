@@ -322,20 +322,79 @@ describe('Delete', () => {
     expect(box.closest('tr')?.className).toContain('cur');
   });
 
-  it('moves from the focused tick box\'s row, not the current row, when the box is not the current row\'s', async () => {
+  it('makes a tick box\'s row current when the box is reached by Tab, so the arrows move from that row', async () => {
     open();
     fireEvent.click(await rowOf(/^Select Coastline Fuel/));
     const ticked = () => [...document.querySelectorAll<HTMLTableRowElement>('.reg tbody tr')].filter((r) => r.querySelector('input[type=checkbox]'));
     await waitFor(() => expect(ticked().length).toBeGreaterThan(5));
     const cur = ticked().findIndex((r) => r.className.includes('cur'));
-    // A box three rows away, reached by Tab: focusing it does not make its row current.
-    const away = cur + 3 < ticked().length ? cur + 3 : cur - 3;
+    // A box three rows away, reached by Tab: focusing it makes its row the current row.
+    const away = cur + 3 < ticked().length - 1 ? cur + 3 : cur - 3;
     const box = ticked()[away]?.querySelector('input[type=checkbox]') as HTMLInputElement;
-    box.focus();
-    expect(ticked()[away]?.className).not.toContain('cur');
+    act(() => box.focus());
+    await waitFor(() => expect(ticked()[away]?.className).toContain('cur'));
+    expect(ticked()[cur]?.className).not.toContain('cur');
     expect(fireEvent.keyDown(box, { key: 'ArrowDown' })).toBe(false);
     await waitFor(() => expect(ticked().findIndex((r) => r.className.includes('cur'))).toBe(away + 1));
     await waitFor(() => expect(document.activeElement).toBe(ticked()[away + 1]?.querySelector('input[type=checkbox]')));
+    expect(fireEvent.keyDown(document.activeElement as HTMLElement, { key: 'ArrowUp' })).toBe(false);
+    await waitFor(() => expect(ticked().findIndex((r) => r.className.includes('cur'))).toBe(away));
+  });
+
+  /** Makes Coastline Fuel current with a click, then reaches another row's tick box as Tab would, without a click. */
+  async function tabToBox(label: RegExp) {
+    open();
+    fireEvent.click(await rowOf(/^Select Coastline Fuel/));
+    const row = await rowOf(label);
+    const box = within(row).getByRole('checkbox');
+    act(() => box.focus());
+    await waitFor(() => expect(row.className).toContain('cur'));
+    expect((await rowOf(/^Select Coastline Fuel/)).className).not.toContain('cur');
+    return box;
+  }
+  const idOf = async (payee: string) => {
+    const found = (await plain.forBudget(FIXTURE_BUDGET_ID).getRegister('everyday', {})).transactions.filter((t) => t.payeeName === payee);
+    expect(found).toHaveLength(1);
+    return found[0]?.id ?? '';
+  };
+
+  it('approves the row of a tick box reached by Tab with A, not the row that was current', async () => {
+    const box = await tabToBox(/^Select Evergas/);
+    const id = await idOf('Evergas');
+    expect(fireEvent.keyDown(box, { key: 'a' })).toBe(false);
+    await waitFor(() => expect(writes).toHaveLength(1));
+    expect(writes[0]).toMatchObject({ method: 'bulkTransactions', args: [{ action: 'clear', ids: [id] }] });
+  });
+
+  it('marks the row of a tick box reached by Tab cleared or not with C, not the row that was current', async () => {
+    const box = await tabToBox(/^Select Corner Fruit Shop/);
+    const id = await idOf('Corner Fruit Shop');
+    expect(fireEvent.keyDown(box, { key: 'c' })).toBe(false);
+    await waitFor(() => expect(writes).toHaveLength(1));
+    expect(writes[0]?.args[0]).toBe(id);
+  });
+
+  it('duplicates the row of a tick box reached by Tab with D, not the row that was current', async () => {
+    const box = await tabToBox(/^Select Corner Fruit Shop/);
+    expect(fireEvent.keyDown(box, { key: 'd' })).toBe(false);
+    const payee = await screen.findByRole('combobox', { name: /^Payee, new transaction/ });
+    expect((payee as HTMLInputElement).value).toBe('Corner Fruit Shop');
+  });
+
+  it.each(['e', 'Enter'])('opens the row of a tick box reached by Tab with %s, not the row that was current', async (k) => {
+    const box = await tabToBox(/^Select Corner Fruit Shop/);
+    expect(fireEvent.keyDown(box, { key: k })).toBe(false);
+    await screen.findByRole('combobox', { name: /^Payee, Corner Fruit Shop/ });
+    expect(screen.queryByRole('combobox', { name: /^Payee, Coastline Fuel/ })).toBeNull();
+  });
+
+  it('asks to delete the row of a tick box reached by Tab with Delete, not the row that was current', async () => {
+    const box = await tabToBox(/^Select Corner Fruit Shop/);
+    const id = await idOf('Corner Fruit Shop');
+    expect(fireEvent.keyDown(box, { key: 'Delete' })).toBe(false);
+    expect(screen.getByRole('alertdialog')).toBeTruthy();
+    fireEvent.keyDown(document.body, { key: 'Enter' });
+    await waitFor(() => expect(writes).toEqual([{ method: 'deleteTransaction', args: [id] }]));
   });
 
   it('leaves every key on a tick box alone while a row is open, so Tab out of the open row cannot act on the list', async () => {

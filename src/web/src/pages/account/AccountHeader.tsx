@@ -2,21 +2,13 @@ import type { RefObject } from 'react';
 import type { Account } from '../../api/types';
 import { ACCOUNT_KIND_TEXT, COMING_LATER, L } from '../../labels';
 import { formatMoney } from '../../money';
-import { parseIso, shortDate, toIso } from '../../dates';
 import { today } from '../../clock';
 import { AddIcon, FilterIcon, ImportIcon } from '../../ui/icons';
 import { UndoButtons } from '../../ui/UndoButtons';
 import type { UndoControls } from '../../shell/useUndoControls';
 import { FilterPanel } from './FilterPanel';
+import { lastReconciledText } from './lastReconciled';
 import { isFiltered, viewLabel, type RegisterView } from './useRegisterView';
-
-function lastReconciledText(at: string | null): string {
-  if (!at) return 'Not reconciled yet';
-  // A timestamp, often in UTC: the local calendar day is the one to show.
-  const parsed = new Date(at);
-  const day = Number.isNaN(parsed.getTime()) ? at.slice(0, 10) : toIso(parsed);
-  return `Last reconciled ${day === toIso(today()) ? 'today' : shortDate(parseIso(day))}`;
-}
 
 /** The account page header in the approved arrangement (brief 5.2). */
 export function AccountHeader({ account, view, onView, query, onQuery, searchRef, onAdd, onReconcile, filterOpen, setFilterOpen, undo, columnsChanged, onResetColumns }: {
@@ -32,7 +24,7 @@ export function AccountHeader({ account, view, onView, query, onQuery, searchRef
   return (
     <header className="acct-head">
       <div className="titlerow">
-        <div><h1>{account.name}</h1><small>{ACCOUNT_KIND_TEXT[account.group]}. {lastReconciledText(account.lastReconciledAt)}</small></div>
+        <div><h1>{account.name}</h1><small>{ACCOUNT_KIND_TEXT[account.group]}. {lastReconciledText(account.lastReconciledAt, today())}</small></div>
         <button type="button" className="btn blue" onClick={onReconcile}>{L.reconcile}</button>
       </div>
       <div className="sum" role="group" aria-label="Cleared plus not cleared equals balance">

@@ -20,10 +20,8 @@ public class OidcHardeningTests
         // A save that committed its new version and then failed to reload: the row moved, the snapshot did not.
         app.Stub.BeforeToken = () => app.Db(async db =>
         {
-            var row = await db.Set<Setting>().SingleOrDefaultAsync(s => s.Key == AuthSettingKeys.SettingsVersion);
-            var next = (int.Parse(row?.Value ?? "0", CultureInfo.InvariantCulture) + 1).ToString(CultureInfo.InvariantCulture);
-            if (row is null) db.Add(new Setting { Key = AuthSettingKeys.SettingsVersion, Value = next });
-            else row.Value = next;
+            var row = await db.Set<Setting>().SingleAsync(s => s.Key == AuthSettingKeys.SettingsVersion); // seeded at start-up
+            row.Value = (int.Parse(row.Value, CultureInfo.InvariantCulture) + 1).ToString(CultureInfo.InvariantCulture);
             await db.SaveChangesAsync();
         });
         var first = app.Client();
