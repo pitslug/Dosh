@@ -20,16 +20,15 @@ export interface CategoryChoiceSource { value: string; label: string; unallocate
 
 /**
  * The account a transfer goes to. `carriesEffect`: it has a budget effect (cash with a loan or tracking account,
- * SPEC 2.4), so it takes a category. `repayment`: one side is a loan, so the refusal calls it a repayment.
- * `payment`: cash with a card or a loan, from either side, listed as "Payment: {account}" (owner, 1 December 2026).
- * `fixedCategoryId`: a card payment's category, the card's payment category, shown as words and never sent.
- * `loanDefault`: a loan payment's auto-fill, the loan's payment category, and the column on this register ('in' on the
- * cash side, 'out' on the loan's) that makes it a redraw, for which the auto-fill is Unallocated.
+ * SPEC 2.4). `payment`: cash with a card or a loan, from either side, listed as "Payment: {account}" (owner, 1 December
+ * 2026). A payment's category is fixed (owner, 4 December 2026): `fixedCategoryId` is the card's or loan's payment
+ * category, shown greyed as words and never sent (a card leg carries it; the server sets a loan payment's, a payment into
+ * the loan and a redraw alike). Only a transfer with a tracking account takes a category chosen in the box.
  */
-export interface TransferTarget {
-  accountId: string; carriesEffect: boolean; repayment: boolean; payment: boolean; fixedCategoryId: string | null;
-  loanDefault: { categoryId: string; redrawColumn: 'in' | 'out' } | null;
-}
+export interface TransferTarget { accountId: string; carriesEffect: boolean; payment: boolean; fixedCategoryId: string | null }
+
+/** Whether a transfer's Category box is shown and read: it carries a budget effect and is not a payment (a tracking account's). */
+export const choosesCategory = (t: TransferTarget): boolean => t.carriesEffect && !t.payment;
 
 /**
  * An answer in the Payee box: a transfer to another account, or a saved payee (by its own name) with the categories used
@@ -115,15 +114,11 @@ export function payeeOptions(
   const paid = (a: Account) => isPaymentPair(here?.group, a.group);
   const transfers = [...others.filter(paid), ...others.filter((a) => !paid(a))].map((a): PayeeOption => {
     const payment = paid(a);
-    const card = !payment ? undefined : a.group === 'credit' ? a : here?.group === 'credit' ? here : undefined;
-    const loan = !payment ? undefined : a.group === 'loan' ? a : here?.group === 'loan' ? here : undefined;
+    // The card or loan of a payment: whichever side is not the cash account.
+    const paidAccount = !payment ? undefined : here?.group === 'cash' ? a : here;
     return {
       label: claimLabel(used, payment ? paymentLabel(a.name) : transferLabel(a.name), undefined, false),
-      transfer: {
-        accountId: a.id, carriesEffect: transferCarriesEffect(here?.group, a.group), repayment: here?.group === 'loan' || a.group === 'loan', payment,
-        fixedCategoryId: card?.paymentCategoryId ?? null,
-        loanDefault: loan?.paymentCategoryId ? { categoryId: loan.paymentCategoryId, redrawColumn: here?.group === 'cash' ? 'in' : 'out' } : null,
-      },
+      transfer: { accountId: a.id, carriesEffect: transferCarriesEffect(here?.group, a.group), payment, fixedCategoryId: paidAccount?.paymentCategoryId ?? null },
     };
   });
   const transferLabels = new Set(used);
@@ -212,16 +207,19 @@ export const transferLabel = (accountName: string): string => `${L.transfer}: ${
 export const paymentLabel = (accountName: string): string => `${L.payment}: ${accountName}`;
 
 /**
- * What a loan payment's Category box is filled in with while the person has not chosen one (owner, 1 December 2026):
- * the loan's payment category, or Unallocated when only the column that makes it a redraw (money out of the loan into
- * cash) has an amount. Null for anything but a loan payment, or when the box does not offer the category (hidden).
+ * The greyed words in a payment's Category cell (owner, 4 December 2026), or null for anything else. A stored payment to
+ * the same account shows what the server reports it holds (`transferCategory`, fixed): its category's name, Unallocated for
+ * income (a loan payment stored before 4 December 2026, or imported). Otherwise, and for a stored loan payment that holds
+ * nothing, the card's or loan's payment category, which a loan payment takes on Save. `nameOf` gives a category's label.
  */
-export function loanPaymentDefault(transfer: TransferTarget | undefined, f: Pick<EntryForm, 'out' | 'in'>, options: EntryOption[]): string | null {
-  const loan = transfer?.loanDefault;
-  if (!loan) return null;
-  const redrawText = (loan.redrawColumn === 'in' ? f.in : f.out).trim(), paymentText = (loan.redrawColumn === 'in' ? f.out : f.in).trim();
-  const label = labelFor(options, redrawText && !paymentText ? { kind: 'income' } : { kind: 'category', id: loan.categoryId });
-  return label || null;
+export function fixedCategoryText(
+  transfer: TransferTarget | undefined, stored: Pick<TransactionBase, 'transferAccountId' | 'transferCategory'> | undefined, nameOf: (c: Choice) => string,
+): string | null {
+  if (!transfer?.payment) return null;
+  const effect = stored?.transferAccountId === transfer.accountId && stored.transferCategory?.fixed ? stored.transferCategory : null;
+  if (effect?.categoryId) return effect.categoryName ?? (nameOf({ kind: 'category', id: effect.categoryId }) || null);
+  if (effect?.isIncome) return nameOf({ kind: 'income' }) || null;
+  return transfer.fixedCategoryId ? nameOf({ kind: 'category', id: transfer.fixedCategoryId }) || null : null;
 }
 
 /** What a line held when the row opened, to tell whether it was changed. */
@@ -305,7 +303,7 @@ export const MISSING_CATEGORY = 'Choose a category. Use Unallocated for income. 
 export const CHOOSE_TRANSFER_ACCOUNT = 'Choose the account from the list.';
 export const CHOOSE_EXISTING_PAYEE = 'Choose a payee or an account from the list.';
 export const TRANSFER_NOT_SPLIT = 'A transfer cannot be split.';
-const missingTransferCategory = (t: TransferTarget) => `Choose a category for this ${t.repayment ? 'repayment' : 'transfer'}.`;
+export const MISSING_TRANSFER_CATEGORY = 'Choose a category for this transfer.';
 
 /**
  * What the row knows beyond the Category box: the Payee box's answers (`payeeOptions`). `payeeMustExist` is set on a
@@ -353,6 +351,7 @@ function readLines(lines: LineForm[], allowed: EntryOption[]): LineEntry[] | Ent
  * with no budget effect takes none and its box is ignored; one that carries an
  * effect needs one from either side (the server puts it on the cash leg), stored
  * or new, and is never a split.
+ * A payment (cash with a card or a loan) takes no category from the box: its category is fixed.
  * Nothing is saved when this returns an error.
  * `lineExtras` are answers only a line may take (a stored line's hidden category). A stored split whose lines and
  * amount were left as they were sends no lines, so its lines are not read at all.
@@ -374,14 +373,14 @@ export function readEntry(
   if (payeeText && !named && row.payeeMustExist) return { error: CHOOSE_EXISTING_PAYEE, field: 'payee' };
   const transfer = named?.transfer ?? null;
   let found: EntryOption | undefined;
-  if ((!transfer || transfer.carriesEffect) && f.category.trim()) {
+  if ((!transfer || choosesCategory(transfer)) && f.category.trim()) {
     found = findOption(options, f.category);
     if (!found) return { error: 'Choose a category from the list.' };
   }
   const choice: Choice = found?.choice ?? { kind: 'none' };
   if (transfer && choice.kind === 'split') return { error: TRANSFER_NOT_SPLIT, field: 'category' };
-  if (transfer ? transfer.carriesEffect && choice.kind === 'none' : requireCategory && choice.kind === 'none') {
-    return { error: transfer ? missingTransferCategory(transfer) : MISSING_CATEGORY, field: 'category' };
+  if (transfer ? choosesCategory(transfer) && choice.kind === 'none' : requireCategory && choice.kind === 'none') {
+    return { error: transfer ? MISSING_TRANSFER_CATEGORY : MISSING_CATEGORY, field: 'category' };
   }
   const payee = named?.payee?.name ?? payeeText;
   if (requirePayee && !transfer && !payee) return { error: 'Enter a payee.', field: 'payee' };
@@ -445,7 +444,8 @@ export function createBody(accountId: string, e: Entry): CreateTransactionReques
 
 /**
  * What the Category box says for a stored row. A transfer's budget effect is read from `transferCategory`, which the
- * server sends on both legs whichever leg stores it (SPEC 4.4); a card payment's fixed category is not a choice.
+ * server sends on both legs whichever leg stores it (SPEC 4.4); a payment's fixed category (a card's or a loan's) is not a
+ * choice.
  */
 const choiceOf = (t: TransactionBase): Choice => {
   if (t.splits.length) return { kind: 'split' };
@@ -472,7 +472,8 @@ const sameLines = (t: TransactionBase, lines: LineEntry[]): boolean =>
  * category, income or transfer it had; leaving one sends an empty list of lines. A transfer's category and income
  * is compared against `transferCategory`, the same on both legs, and a change sent from either leg lands on the cash
  * leg. Leaving a transfer (for a split, a transfer with no budget effect, or an ordinary row with an empty box) clears
- * both legs' fields. Becoming a transfer with no budget effect clears the category or income the row had.
+ * both legs' fields. Becoming a transfer with no budget effect clears the category or income the row had. A loan payment
+ * sends nothing about its category: the server gives it the loan's payment category.
  */
 export function editBody(t: TransactionBase, e: Entry): EditTransactionRequest {
   const body: EditTransactionRequest = {};
@@ -499,6 +500,8 @@ export function editBody(t: TransactionBase, e: Entry): EditTransactionRequest {
     return body;
   }
   if (e.choice.kind === 'none') {
+    // A loan payment's box is not read, so its choice is none: nothing is sent for its category, which the server sets to
+    // the loan's payment category (owner, 4 December 2026), a stored one with another category or income included.
     if (e.transfer) return body;
     if (!sameChoice(before, e.choice) || wasTransfer) {
       body.categoryId = null;

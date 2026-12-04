@@ -51,12 +51,16 @@ public enum ShapeRule
     IngestNotUncleared,
     CategoryRequired,
     ClearedNeedsCategory,
+    LoanPaymentCategory,
 }
 
 /// <summary>A refusal: the rule, the HTTP status the write paths answer with, and the words they show.</summary>
-public sealed record ShapeRefusal(ShapeRule Rule, int Status, string Detail)
+public sealed record ShapeRefusal(ShapeRule Rule, int Status, string Detail, string? Code = null)
 {
-    public ApiProblem ToProblem() => Status == StatusCodes.Status409Conflict ? ApiProblem.Conflict(Detail) : ApiProblem.BadInput(Detail);
+    public ApiProblem ToProblem() =>
+        Status == StatusCodes.Status409Conflict ? ApiProblem.Conflict(Detail)
+        : Code is null ? ApiProblem.BadInput(Detail)
+        : ApiProblem.BadInput(Detail, Code);
 }
 
 /// <summary>What a transaction would be once written. For a transfer the category and income flag are the whole
@@ -122,10 +126,10 @@ public readonly record struct OtherLeg
     internal bool IsNone => _kind == Kind.None;
 }
 
-/// <summary>The facts about an account the rules need.</summary>
-public sealed record ShapeAccount(Guid Id, string Name, AccountGroup Group, bool IsClosed)
+/// <summary>The facts about an account the rules need. <see cref="PaymentCategoryId"/>: a card's or loan's payment category.</summary>
+public sealed record ShapeAccount(Guid Id, string Name, AccountGroup Group, bool IsClosed, Guid? PaymentCategoryId = null)
 {
-    public static ShapeAccount From(Account a) => new(a.Id, a.Name, a.Group, a.IsClosed);
+    public static ShapeAccount From(Account a) => new(a.Id, a.Name, a.Group, a.IsClosed, a.PaymentCategoryId);
 }
 
 /// <summary>The facts about a category the rules need. <see cref="HasItems"/>: it holds line items, so it is not a leaf.</summary>
@@ -151,6 +155,18 @@ public sealed record ShapeExisting(Guid AccountId, Guid? TransferAccountId, Tran
 public static class TransactionShape
 {
     public const string StartingBalanceRefusal = "A starting balance has only a date, an amount and a memo, so its {0} cannot be set.";
+
+    public const string LoanPaymentRefusal = "A payment to or from a loan always uses the loan's payment category, so it takes no other category or income.";
+    public const string LoanPaymentCode = "loan_payment_category";
+
+    /// <summary>
+    /// The category a loan payment (<see cref="TransactionRules.IsLoanPayment"/>) between these accounts takes when written by
+    /// hand: the loan's payment category (owner, 4 December 2026). Null for any other pair, or a loan with none.
+    /// </summary>
+    public static Guid? LoanPaymentCategory(ShapeAccount account, ShapeAccount other) =>
+        !TransactionRules.IsLoanPayment(account.Group, other.Group) ? null
+        : account.Group == AccountGroup.Loan ? account.PaymentCategoryId
+        : other.PaymentCategoryId;
 
     /// <summary>Checks the draft in the order the write paths always have; returns the first refusal, or null.</summary>
     /// <param name="existing">The stored row being replaced, or null for a new row.</param>
@@ -194,6 +210,11 @@ public static class TransactionShape
             if ((draft.CategoryId is not null || draft.IsIncome) && transferWithoutEffect)
                 return Bad(ShapeRule.TransferWithoutEffectCategorised,
                     "This transfer takes no category or income. Only the cash side of a transfer with a loan or tracking account does.");
+            // By hand a loan payment, either way, carries exactly the loan's payment category (owner, 4 December 2026); the
+            // writer sets it when the request names none. Imports, ingest and undo keep what the source or the image has.
+            if (mode is ShapeMode.HandNew or ShapeMode.HandEdit && LoanPaymentCategory(account, other) is Guid payment
+                && (draft.IsIncome || draft.CategoryId != payment))
+                return new ShapeRefusal(ShapeRule.LoanPaymentCategory, StatusCodes.Status400BadRequest, LoanPaymentRefusal, LoanPaymentCode);
         }
         else if (draft.IsIncome && account.Group != AccountGroup.Cash)
         {

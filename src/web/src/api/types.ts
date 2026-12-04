@@ -392,8 +392,9 @@ export interface TransactionBase {
   transferAccountId: Id | null;
   /**
    * A transfer's budget effect, the same on both legs whichever leg stores it (SPEC 4.4): between cash and a loan or
-   * tracking account the cash leg's category or income (both empty when none is set); between cash and a card the
-   * card's payment category, `fixed`. Null on a transfer with no budget effect and on a row that is not a transfer.
+   * tracking account the cash leg's category or income (both empty when none is set), `fixed` between cash and a loan
+   * (its category is the loan's payment category, which every hand write gives it; owner, 4 December 2026); between cash and
+   * a card the card's payment category, `fixed`. Null on a transfer with no budget effect and on a row that is not a transfer.
    */
   transferCategory: TransferCategory | null;
   splits: SplitLine[];

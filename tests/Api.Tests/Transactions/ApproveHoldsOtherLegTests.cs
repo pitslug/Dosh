@@ -21,18 +21,20 @@ public sealed class ApproveHoldsOtherLegTests : IDisposable
     public void Dispose() => _app.Dispose();
 
     /// <summary>
-    /// A repayment imported waiting on both legs, with the cash leg then categorised by hand without approving it; returns
-    /// the loan leg, the cash leg and the step that categorised it.
+    /// A repayment imported waiting on both legs, with the cash leg then given the loan's payment category by hand (the one
+    /// category a loan payment takes, owner 4 December 2026) without approving it; returns the loan leg, the cash leg and the
+    /// step that categorised it.
     /// </summary>
     private async Task<(Guid LoanLeg, Guid CashLeg, Guid Step)> RepaymentAsync()
     {
-        var (cash, food) = await _app.HouseholdAsync();
+        var (cash, _) = await _app.HouseholdAsync();
         var loan = await Api.CreateAccount("Car loan", group: "loan", openingCents: -1500000,
             loan: new { rateBasisPoints = 700, repaymentCents = 40000, frequency = "monthly", nextDue = "2026-12-01" });
         var added = await AddAsync(_app.Services,
             Transfer(cash, "bank:hold-out", loan, "bank:hold-in", -40000, state: TransactionState.Uncleared) with { NeedsApproval = true });
         var cashLeg = added.TransactionId!.Value;
-        var step = UndoApp.StepOf(await Api.Ok(Api.Patch($"/api/transactions/{cashLeg}", new { categoryId = food })));
+        var payment = (await Api.Account(loan)).GetProperty("paymentCategoryId").GetGuid();
+        var step = UndoApp.StepOf(await Api.Ok(Api.Patch($"/api/transactions/{cashLeg}", new { categoryId = payment })));
         return (added.OtherTransactionId!.Value, cashLeg, step);
     }
 

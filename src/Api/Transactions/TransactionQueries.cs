@@ -309,7 +309,10 @@ public sealed class TransactionQueries(AppDbContext db)
             if (TransactionRules.IsTransferWithoutBudgetEffect(here.Group, otherAccount.Group)) return null;
             var other = _otherLeg(t);
             var categoryId = t.CategoryId ?? other?.CategoryId;
-            return new TransferCategoryView(categoryId, CategoryName(categoryId), t.IsIncome || (other?.IsIncome ?? false), false);
+            // A loan payment's category is fixed (owner, 4 December 2026): whatever is stored is shown, and a hand write gives it
+            // the loan's payment category.
+            return new TransferCategoryView(categoryId, CategoryName(categoryId), t.IsIncome || (other?.IsIncome ?? false),
+                TransactionRules.IsLoanPayment(here.Group, otherAccount.Group));
         }
 
         /// <summary>

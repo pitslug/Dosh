@@ -177,18 +177,37 @@ public sealed class SaveApprovesTests : IDisposable
     }
 
     [Fact]
-    public async Task An_imported_transfer_between_cash_and_a_loan_with_no_category_stays_waiting_until_it_has_one()
+    public async Task An_imported_transfer_between_cash_and_a_tracking_account_with_no_category_stays_waiting_until_it_has_one()
     {
         var (cash, food) = await _app.HouseholdAsync();
+        var super = await Api.CreateAccount("Super", group: "tracking", openingCents: 1500000, trackingKind: "super");
+        var added = await AddAsync(_app.Services,
+            Transfer(cash, "bank:super-out", super, "bank:super-in", -40000, state: TransactionState.Uncleared) with { NeedsApproval = true });
+        var cashLeg = added.TransactionId!.Value;
+
+        AssertWaiting(await Save(cashLeg, new { memo = "top up", approveIfReady = true }));
+
+        AssertApproved(await Save(cashLeg, new { categoryId = food, approveIfReady = true }));
+        var superLeg = await _app.RowAsync(added.OtherTransactionId!.Value);
+        Assert.Equal(TransactionState.Uncleared, superLeg!.State);
+    }
+
+    [Fact]
+    public async Task An_imported_transfer_between_cash_and_a_loan_with_no_category_is_approved_by_save_with_the_loans_payment_category()
+    {
+        var (cash, _) = await _app.HouseholdAsync();
         var loan = await Api.CreateAccount("Car loan", group: "loan", openingCents: -1500000,
             loan: new { rateBasisPoints = 700, repaymentCents = 40000, frequency = "monthly", nextDue = "2026-12-01" });
+        var payment = (await Api.Account(loan)).GetProperty("paymentCategoryId").GetGuid();
         var added = await AddAsync(_app.Services,
             Transfer(cash, "bank:loan-out", loan, "bank:loan-in", -40000, state: TransactionState.Uncleared) with { NeedsApproval = true });
         var cashLeg = added.TransactionId!.Value;
 
-        AssertWaiting(await Save(cashLeg, new { memo = "repayment", approveIfReady = true }));
+        // Save is a hand write, so the loan payment takes its payment category (owner, 4 December 2026) and may be cleared.
+        var saved = await Save(cashLeg, new { memo = "repayment", approveIfReady = true });
 
-        AssertApproved(await Save(cashLeg, new { categoryId = food, approveIfReady = true }));
+        AssertApproved(saved);
+        Assert.Equal(payment, saved.GetProperty("categoryId").GetGuid());
         var loanLeg = await _app.RowAsync(added.OtherTransactionId!.Value);
         Assert.Equal(TransactionState.Uncleared, loanLeg!.State);
     }

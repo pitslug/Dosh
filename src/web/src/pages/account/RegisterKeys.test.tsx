@@ -171,15 +171,26 @@ describe('a new row from the keyboard', () => {
     await waitFor(() => expect(name()).toMatch(/^Note, new transaction/));
   });
 
-  it('a loan payment moves to Category, filled with the loan\'s payment category', async () => {
+  it('a loan payment moves to Note, its category the loan\'s payment category shown as words (owner, 4 December 2026)', async () => {
     open();
     await ready();
     key('n');
     await waitFor(() => expect(name()).toMatch(/^Payee, new transaction/));
     typeHere('Payment: Home loan');
     key('Enter');
+    await waitFor(() => expect(name()).toMatch(/^Note, new transaction/));
+    expect(screen.queryByRole('combobox', { name: /^Category, new transaction/ })).toBeNull();
+    expect(document.querySelector('.reg tr.editing .words')?.textContent).toBe('Home loan repayment');
+  });
+
+  it('a transfer with a tracking account moves to Category', async () => {
+    open();
+    await ready();
+    key('n');
+    await waitFor(() => expect(name()).toMatch(/^Payee, new transaction/));
+    typeHere('Transfer: Super, Alex');
+    key('Enter');
     await waitFor(() => expect(name()).toMatch(/^Category, new transaction/));
-    expect(focused().value).toBe('Home loan repayment');
   });
 
   it('never replaces a category the person chose', async () => {

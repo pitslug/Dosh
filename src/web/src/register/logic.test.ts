@@ -75,7 +75,7 @@ describe('row text', () => {
     expect(payeeText(tx({ payeeName: null, transferAccountId: 'bills', amountCents: 60000 }), names)).toBe('Transfer from Bills account');
   });
   it('shows a transfer\'s category from transferCategory on either leg, Unallocated for its income, and Transfer where there is none', () => {
-    const repay = { categoryId: 'rp', categoryName: 'Home loan repayment', isIncome: false, fixed: false };
+    const repay = { categoryId: 'rp', categoryName: 'Home loan repayment', isIncome: false, fixed: true };
     expect(categoryText(tx({ transferAccountId: 'loan', categoryId: 'rp', categoryName: 'Home loan repayment', transferCategory: repay }))).toBe('Home loan repayment');
     // The loan's own leg stores none: the server says what the cash leg holds.
     expect(categoryText(tx({ accountId: 'loan', transferAccountId: 'a', categoryId: null, categoryName: null, transferCategory: repay }))).toBe('Home loan repayment');
@@ -129,15 +129,18 @@ describe('fieldAtColumn on All accounts', () => {
 /**
  * Which reconciled rows open with only their category to change. This mirrors the server's ReconciledLock (SPEC 4.4,
  * src/Api/Transactions/ReconciledLock.cs): a row's category or income, its existing split lines' categories, and a
- * transfer's category where the transfer carries one (cash with a loan or tracking account), change without an unlock;
- * a card payment's category is the card's, a transfer with no budget effect has none, and a starting balance takes none.
+ * transfer's category where the transfer carries one chosen in the box (cash with a tracking account), change without an
+ * unlock; a card payment's category is the card's and a loan payment's the loan's (fixed, owner 4 December 2026: the lock
+ * would take only that one, which a hand write already gives it), a transfer with no budget effect has none, and a starting
+ * balance takes none.
  */
 describe('categoryOnly', () => {
   const rec = (over: Partial<Transaction>) => tx({ state: 'reconciled', ...over });
   const cases: [string, Transaction, boolean][] = [
     ['a plain row', rec({}), true],
     ['a split', rec({ categoryId: null, splits: [{ id: 's1', categoryId: 'groceries', categoryName: 'Groceries', amountCents: -100, memo: '' }] }), true],
-    ['a loan transfer with a category', rec({ transferAccountId: 'loan', categoryId: 'homeloan', transferCategory: { categoryId: 'homeloan', categoryName: 'Home loan repayment', isIncome: false, fixed: false } }), true],
+    ['a loan payment', rec({ transferAccountId: 'loan', categoryId: 'homeloan', transferCategory: { categoryId: 'homeloan', categoryName: 'Home loan repayment', isIncome: false, fixed: true } }), false],
+    ['a loan payment stored in another category', rec({ transferAccountId: 'loan', categoryId: 'holiday', transferCategory: { categoryId: 'holiday', categoryName: 'Holiday', isIncome: false, fixed: true } }), false],
     ['a tracking transfer with a category', rec({ transferAccountId: 'home', categoryId: 'holiday', transferCategory: { categoryId: 'holiday', categoryName: 'Holiday', isIncome: false, fixed: false } }), true],
     ['a card payment', rec({ transferAccountId: 'card', categoryId: null, transferCategory: { categoryId: 'cardpay', categoryName: 'Credit card payment', isIncome: false, fixed: true } }), false],
     ['a transfer with no budget effect', rec({ transferAccountId: 'bills', categoryId: null, transferCategory: null }), false],

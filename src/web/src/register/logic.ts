@@ -116,9 +116,10 @@ export const lineFieldAtColumn = (index: number, layout: RegisterLayout = 'accou
 
 /**
  * Whether a reconciled row opens with only its category to change (owner, 2 December 2026; SPEC 4.4, ReconciledLock): a
- * plain row or a split (its lines' categories), or a transfer that carries a category of its own (cash with a loan or
- * tracking account). Not a starting balance, a card payment (its category is the card's) or a transfer with no budget
- * effect: those ask to unlock. Only chooses which boxes the edit row offers; the server judges the write.
+ * plain row or a split (its lines' categories), or a transfer whose category is chosen (cash with a tracking account). Not
+ * a starting balance, a payment (its category is fixed, `transferCategory.fixed`: the card's, or the loan's, owner
+ * 4 December 2026) or a transfer with no budget effect: those ask to unlock. Only chooses which boxes the edit row offers;
+ * the server judges the write.
  */
 export const categoryOnly = (t: TransactionBase): boolean =>
   t.state === 'reconciled' && !t.isStartingBalance && (!t.transferAccountId || (!!t.transferCategory && !t.transferCategory.fixed));

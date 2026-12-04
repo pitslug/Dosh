@@ -130,14 +130,14 @@ public class TransferTests(TestHost host) : IClassFixture<TestHost>
     }
 
     [Fact]
-    public async Task Category_on_a_cash_and_loan_transfer_lands_on_the_cash_leg()
+    public async Task Category_on_a_cash_and_tracking_transfer_lands_on_the_cash_leg()
     {
         var cash = await _api.CreateAccount("Repay Cash", openingCents: 100000);
-        var loan = await _api.CreateAccount("Repay Loan", group: "loan", openingCents: -500000,
-            loan: new { rateBasisPoints = 650, repaymentCents = 20000, frequency = "monthly", nextDue = "2026-12-01" });
-        var category = await _api.NewCategory("Loan interest");
+        var loan = await _api.CreateAccount("Repay Super", group: "tracking", openingCents: 500000, trackingKind: "super");
+        var category = await _api.NewCategory("Super top up");
 
-        // Posted on the loan side; the category belongs on the cash side.
+        // Posted on the tracking side; the category belongs on the cash side. (A loan payment's is always the loan's payment
+        // category: LoanPaymentCategoryTests.)
         var row = await _api.CreateTransaction(new { accountId = loan, date = "2026-11-08", amountCents = 20000, transferAccountId = cash, categoryId = category });
 
         Assert.Equal(JsonValueKind.Null, row.GetProperty("categoryId").ValueKind);
