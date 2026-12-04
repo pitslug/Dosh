@@ -328,9 +328,12 @@ public sealed class TransactionWriter(AppDbContext db, PayeeDirectory payees, Un
                     break;
 
                 case BulkAction.SetCategory:
-                    if (row.IsTransfer) { skippedTransfers++; continue; }
-                    if (row.IsStartingBalance) { skippedStarts++; continue; }
-                    if (children.Count > 0) { skippedSplits++; continue; }
+                    switch (TransactionRules.SkipForBulkCategory(row, children.Count > 0))
+                    {
+                        case BulkCategorySkip.Transfer: skippedTransfers++; continue;
+                        case BulkCategorySkip.StartingBalance: skippedStarts++; continue;
+                        case BulkCategorySkip.Split: skippedSplits++; continue;
+                    }
                     if (row.CategoryId == category!.Id) { unchanged++; continue; }
                     // Only the category and income flag change, which ReconciledLock leaves open. The shape rules are covered by
                     // RequireLeafAsync (a leaf), RequireUsableOnEveryRowAsync (no payment category on a card) and the skips above.

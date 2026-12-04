@@ -139,11 +139,11 @@ export function EntryRow({ accountId: givenAccountId, accounts, groups, options:
   const inRef = useRef<HTMLInputElement>(null);
   const accountRef = useRef<HTMLInputElement>(null);
   // The box to focus when the row opens, as it was asked for then: read once, so nothing later moves the focus again.
-  // Opened as a split, that is the second line's Category box; a reconciled row's, its Category (its first line's on a
-  // split); a new row on All accounts with no account yet, its Account box.
+  // Opened as a split, that is the second line's Category box; a reconciled row's, its Category (on a split, the clicked
+  // line's, else its first line's); a new row on All accounts with no account yet, its Account box.
   const openWith = useRef<EntryFocus | null>(
     openAsSplit ? { line: 1, field: 'category' }
-      : locked ? (transaction?.splits.length ? { line: 0, field: 'category' } : 'category')
+      : locked ? (transaction?.splits.length ? (typeof focusField === 'object' && focusField?.field === 'category' ? focusField : { line: 0, field: 'category' }) : 'category')
         : choosesAccount && !givenAccountId ? 'account' : focusField);
   const saving = useRef(false);
   // The row's own category as the Category box holds it: none for a payment, whose category is fixed words (a loan payment's

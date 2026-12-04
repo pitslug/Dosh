@@ -430,7 +430,9 @@ export interface AllAccountsQuery {
 }
 /** One page; the totals cover every row the filters match, the two banner counts every open account whatever the filters. */
 export interface AllAccountsList {
-  transactions: AllAccountsRow[]; totalCount: number; outCents: Cents; inCents: Cents; toApproveCount: number; toCategoriseCount: number;
+  transactions: AllAccountsRow[]; totalCount: number;
+  /** How many matched rows are reconciled rows a change of category reaches (not a transfer, split or starting balance). */
+  reconciledCount: number; outCents: Cents; inCents: Cents; toApproveCount: number; toCategoriseCount: number;
   nextOffset: number | null;
 }
 

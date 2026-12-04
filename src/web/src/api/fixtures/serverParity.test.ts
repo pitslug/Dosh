@@ -59,7 +59,7 @@ describe('the fixtures answer as the server does', () => {
         { budgetId: FIXTURE_BUDGET_ID, accountId: 'bills', transferAccountId: 'mortgage', date: '2026-12-13', amountCents: -1000 },
         { budgetId: FIXTURE_BUDGET_ID, accountId: 'bills', transferAccountId: 'mortgage', date: '2026-12-14', amountCents: 2000, isIncome: true },
         { budgetId: FIXTURE_BUDGET_ID, accountId: 'bills', transferAccountId: 'mortgage', date: '2026-12-15', amountCents: -3000, categoryId: 'groceries' },
-        { budgetId: FIXTURE_BUDGET_ID, accountId: 'bills', transferAccountId: 'mortgage', date: '2026-12-16', amountCents: -4000, categoryId: 'groceries', cleared: true },
+        { budgetId: FIXTURE_BUDGET_ID, accountId: 'bills', transferAccountId: 'mortgage', date: '2026-12-16', amountCents: -4000, categoryId: 'groceries', state: 'cleared' },
       ],
     }).forBudget(FIXTURE_BUDGET_ID);
     const legOn = async (accountId: string, date: string) => {
@@ -79,7 +79,7 @@ describe('the fixtures answer as the server does', () => {
   it.each([['tick'], ['approve'], ['memo'], ['bulkClear'], ['bulkUnclear']])('keeps the income on a reconciled cash leg on a %s from the loan leg', async (action) => {
     const api = createFixtureApi({
       signedIn: true,
-      importedTransfers: [{ budgetId: FIXTURE_BUDGET_ID, accountId: 'bills', transferAccountId: 'mortgage', date: '2026-12-17', amountCents: 6000, isIncome: true, cleared: true,
+      importedTransfers: [{ budgetId: FIXTURE_BUDGET_ID, accountId: 'bills', transferAccountId: 'mortgage', date: '2026-12-17', amountCents: 6000, isIncome: true, state: 'cleared',
         otherNeedsApproval: action === 'approve' }],
     }).forBudget(FIXTURE_BUDGET_ID);
     const legOn = async (accountId: string) => {
@@ -136,7 +136,7 @@ describe('the fixtures answer as the server does', () => {
     const api = home();
     const grocer = (await api.getRegister('everyday', {})).transactions.find((t) => t.payeeName === 'Harvest Lane Grocer');
     if (!grocer) throw new Error('missing');
-    const body = { categoryId: 'groceries', cleared: true, approveIfReady: true } as unknown as UpdateTransactionRequest;
+    const body = { categoryId: 'groceries', state: 'cleared', approveIfReady: true } as unknown as UpdateTransactionRequest;
     await expect(api.updateTransaction(grocer.id, body))
       .rejects.toMatchObject({ status: 400, message: 'Send approveIfReady without cleared or state: it decides the state itself.' });
     const after = (await api.getRegister('everyday', {})).transactions.find((t) => t.id === grocer.id);

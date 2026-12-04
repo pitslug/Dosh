@@ -96,6 +96,8 @@ const filterBar = () => screen.getByRole('group', { name: 'Filter transactions' 
 const rowsShown = () => [...document.querySelectorAll<HTMLTableRowElement>('.reg tbody tr')].filter((r) => r.querySelector('input[type=checkbox]'));
 const rowOf = (name: RegExp, n = 0) => (screen.getAllByRole('checkbox', { name })[n] as HTMLElement).closest('tr') as HTMLTableRowElement;
 const countLine = () => screen.getByText(/transactions? ·/, { selector: '.countline' }).textContent;
+/** Nothing left to land: React's pending work flushed and no read running. A write is sent as the click happens. */
+const idle = async () => { await act(async () => {}); await waitFor(() => expect(qc.isFetching()).toBe(0)); };
 
 describe('All accounts', () => {
   it('lists rows from several accounts, with an Account column after Date and no running total', async () => {
@@ -597,12 +599,14 @@ describe('All accounts', () => {
     expect(new Set(rows.map((t) => t.accountId))).toEqual(new Set(['card', 'everyday']));
   });
 
-  it('changes a reconciled row’s category without asking to unlock it; anything else on it still asks', async () => {
+  it('changes a reconciled row’s category without an unlock after Change category; anything else on it still asks', async () => {
     open();
     await screen.findAllByRole('checkbox', { name: /^Select Bayside Aquatic Centre/ });
     const recRow = () => rowsShown().find((r) => r.querySelector('.st.r') && r.textContent?.includes('Bayside Aquatic Centre')) as HTMLTableRowElement;
     const category = recRow().cells[4] as HTMLElement;
     act(() => { fireEvent.click(category); fireEvent.click(category); });
+    // Edit asks first (owner, 4 December 2026): Change category, Unlock and edit, Keep it locked.
+    fireEvent.click(await screen.findByRole('button', { name: 'Change category' }));
     const box = await screen.findByRole('combobox', { name: /^Category, Bayside Aquatic Centre/ });
     expect(screen.queryByRole('button', { name: 'Unlock and edit' })).toBeNull();
     // Only Category can be typed in: the row's other fields are words.
@@ -617,6 +621,80 @@ describe('All accounts', () => {
     const payee = recRow().cells[3] as HTMLElement;
     act(() => { fireEvent.click(payee); fireEvent.click(payee); });
     expect(await screen.findByRole('button', { name: 'Unlock and edit' })).toBeTruthy();
+  });
+
+  it('asks before changing ticked rows of which one is reconciled, and sends nothing on Keep', async () => {
+    open();
+    await screen.findAllByRole('checkbox', { name: /^Select Bayside Aquatic Centre/ });
+    const recTick = rowsShown().find((r) => r.querySelector('.st.r') && r.textContent?.includes('Bayside Aquatic Centre'))?.querySelector('input[type=checkbox]') as HTMLElement;
+    fireEvent.click(recTick);
+    fireEvent.click(screen.getByRole('checkbox', { name: /^Select Pier Fish and Chips/ }));
+    choose(screen.getByRole('combobox', { name: 'Change the category of the selected transactions' }), 'Living: Groceries');
+    const q = await screen.findByRole('alertdialog');
+    expect(q.textContent).toContain('Change the category of 2 transactions to Living: Groceries?');
+    expect(q.textContent).toContain('1 of these 2 is reconciled: its category changes and it stays reconciled.');
+    expect(writes('bulkTransactions')).toHaveLength(0);
+    fireEvent.click(within(q).getByRole('button', { name: 'Keep' }));
+    await idle();
+    expect(writes('bulkTransactions')).toHaveLength(0);
+    // Asked again, Yes sends the ticked ids.
+    choose(screen.getByRole('combobox', { name: 'Change the category of the selected transactions' }), 'Living: Groceries');
+    fireEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Yes, change' }));
+    await waitFor(() => expect(writes('bulkTransactions')).toHaveLength(1));
+    expect((writes('bulkTransactions')[0]?.args[0] as { ids: string[] }).ids).toHaveLength(2);
+  });
+
+  it('drops the question about ticked rows, sending nothing, when a filter changes, though the rows still show; Keep keeps the chosen category', async () => {
+    open();
+    await screen.findAllByRole('checkbox', { name: /^Select Bayside Aquatic Centre/ });
+    const recTick = rowsShown().find((r) => r.querySelector('.st.r') && r.textContent?.includes('Bayside Aquatic Centre'))?.querySelector('input[type=checkbox]') as HTMLElement;
+    fireEvent.click(recTick);
+    fireEvent.click(screen.getByRole('checkbox', { name: /^Select Pier Fish and Chips/ }));
+    const box = () => screen.getByRole('combobox', { name: 'Change the category of the selected transactions' }) as HTMLInputElement;
+    choose(box(), 'Living: Groceries');
+    fireEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Keep' }));
+    await idle();
+    expect(box().value).toBe('Living: Groceries');
+    choose(box(), 'Living: Groceries');
+    await screen.findByRole('alertdialog');
+    choose(within(filterBar()).getByRole('combobox', { name: 'Account' }), 'Everyday');
+    await waitFor(() => expect(lastList()).toEqual({ accountId: 'everyday', offset: 0, limit: 100 }));
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+    await idle();
+    expect(writes('bulkTransactions')).toHaveLength(0);
+  });
+
+  it('drops the question when the filters change back to a list already read, the same rows showing at once', async () => {
+    open();
+    await screen.findAllByRole('checkbox', { name: /^Select Bayside Aquatic Centre/ });
+    choose(within(filterBar()).getByRole('combobox', { name: 'Account' }), 'Everyday');
+    await waitFor(() => expect(lastList()).toEqual({ accountId: 'everyday', offset: 0, limit: 100 }));
+    await idle();
+    // Back to every account: the first read is cached, so its rows show at once, never borrowed.
+    fireEvent.click(within(filterBar()).getByRole('button', { name: /^Clear filters/ }));
+    await waitFor(() => expect(rowsShown().some((r) => r.cells[2]?.textContent !== 'Everyday')).toBe(true));
+    await idle();
+    // Both ticked rows are on Everyday, so they still show under its filter.
+    fireEvent.click(screen.getByRole('checkbox', { name: /^Select Pier Fish and Chips/ }));
+    fireEvent.click(screen.getByRole('checkbox', { name: /^Select Harvest Lane Grocer, −\$184\.20/ }));
+    choose(screen.getByRole('combobox', { name: 'Change the category of the selected transactions' }), 'Living: Groceries');
+    await screen.findByRole('alertdialog');
+    choose(within(filterBar()).getByRole('combobox', { name: 'Account' }), 'Everyday');
+    expect(document.querySelector('.reg table')?.classList.contains('inert')).toBe(false);
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+    await idle();
+    expect(writes('bulkTransactions')).toHaveLength(0);
+  });
+
+  it('G on one reconciled row asks first, offering Change category', async () => {
+    open();
+    await screen.findAllByRole('checkbox', { name: /^Select Bayside Aquatic Centre/ });
+    const rec = rowsShown().find((r) => r.querySelector('.st.r') && r.textContent?.includes('Bayside Aquatic Centre')) as HTMLTableRowElement;
+    fireEvent.click(rec.cells[1] as HTMLElement);
+    fireEvent.keyDown(window, { key: 'g' });
+    fireEvent.click(await screen.findByRole('button', { name: 'Change category' }));
+    expect(await screen.findByRole('combobox', { name: /^Category, Bayside Aquatic Centre/ })).toBeTruthy();
+    expect(writes('updateTransaction')).toHaveLength(0);
   });
 
   it('undoes a bulk change through the page’s own history', async () => {
@@ -698,6 +776,59 @@ describe('All accounts, everything matching', () => {
     await waitFor(() => expect(screen.queryByRole('toolbar', { name: 'Actions for selected transactions' })).toBeNull());
     const after = await unrecorded.forBudget(FIXTURE_BUDGET_ID).listAllTransactions({ accountId: 'everyday', category: 'groceries' });
     expect(after.totalCount).toBeGreaterThan(3);
+  });
+
+  it('says how many of the matching rows are reconciled, from the server’s count of the read on screen', async () => {
+    const real = (await unrecorded.forBudget(FIXTURE_BUDGET_ID).listAllTransactions({ accountId: 'everyday' })).reconciledCount;
+    expect(real).toBe(1);
+    await openLoaded(3);
+    const total = await selectEverything();
+    choose(within(bar()).getByRole('combobox', { name: 'Change the category of the selected transactions' }), 'Living: Groceries');
+    expect((await screen.findByRole('alertdialog')).textContent).toContain('1 of them is reconciled: its category changes and it stays reconciled.');
+    fireEvent.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Keep' }));
+    // The figure is the server's, never counted from the rows loaded.
+    answer = async (q, r) => ({ ...(await r({ ...q, limit: Math.min(q.limit ?? 100, 3) })), reconciledCount: 7 });
+    await act(async () => { await qc.invalidateQueries(); });
+    await waitFor(() => expect(within(bar()).getByText(`All ${total} matching selected`)).toBeTruthy());
+    choose(within(bar()).getByRole('combobox', { name: 'Change the category of the selected transactions' }), 'Living: Groceries');
+    expect((await screen.findByRole('alertdialog')).textContent).toContain('7 of them are reconciled: their category changes and they stay reconciled.');
+  });
+
+  it('asks again rather than send when the server’s reconciled count changes under the question', async () => {
+    let reconciled = 1;
+    answer = async (q, r) => ({ ...(await r({ ...q, limit: Math.min(q.limit ?? 100, 3) })), reconciledCount: reconciled });
+    open(EVERYDAY);
+    await waitFor(() => expect(rowsShown()).toHaveLength(3));
+    await selectEverything();
+    choose(within(bar()).getByRole('combobox', { name: 'Change the category of the selected transactions' }), 'Living: Groceries');
+    expect((await screen.findByRole('alertdialog')).textContent).toContain('1 of them is reconciled');
+    reconciled = 2;
+    await act(async () => { await qc.invalidateQueries(); });
+    await idle();
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+    expect(writes('bulkTransactions')).toHaveLength(0);
+    // Asked again, it shows the new count.
+    choose(within(bar()).getByRole('combobox', { name: 'Change the category of the selected transactions' }), 'Living: Groceries');
+    expect((await screen.findByRole('alertdialog')).textContent).toContain('2 of them are reconciled');
+  });
+
+  it('says nothing about reconciled rows when the server counts none', async () => {
+    answer = async (q, r) => ({ ...(await r({ ...q, limit: Math.min(q.limit ?? 100, 3) })), reconciledCount: 0 });
+    open(EVERYDAY);
+    await waitFor(() => expect(rowsShown()).toHaveLength(3));
+    await selectEverything();
+    choose(within(bar()).getByRole('combobox', { name: 'Change the category of the selected transactions' }), 'Living: Groceries');
+    expect((await screen.findByRole('alertdialog')).textContent).not.toContain('reconciled');
+  });
+
+  it('ignores the second click of a double click on Yes, change', async () => {
+    await openLoaded(3);
+    await selectEverything();
+    choose(within(bar()).getByRole('combobox', { name: 'Change the category of the selected transactions' }), 'Living: Groceries');
+    fireEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Yes, change' }), { detail: 2 });
+    await idle();
+    expect(writes('bulkTransactions')).toHaveLength(0);
+    expect(screen.getByRole('alertdialog')).toBeTruthy();
   });
 
   it('shows the server’s words when the list changed since it was shown, and reads the list and count again', async () => {

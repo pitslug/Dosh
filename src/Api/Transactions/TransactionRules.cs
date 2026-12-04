@@ -2,9 +2,24 @@ using Budgeting.Api.Accounts;
 
 namespace Budgeting.Api.Transactions;
 
+/// <summary>Why bulk <c>setCategory</c> leaves a row alone (<see cref="TransactionRules.SkipForBulkCategory"/>).</summary>
+public enum BulkCategorySkip { Transfer, StartingBalance, Split }
+
 /// <summary>Small, named rules about transactions, kept apart from the code that saves them.</summary>
 public static class TransactionRules
 {
+    /// <summary>
+    /// The one rule for what bulk <c>setCategory</c> leaves alone, whatever the row's state (docs/SPEC.md 4.4): a transfer, a
+    /// starting balance or a split (a top-level row with lines, <paramref name="hasLines"/>), judged in that order; null for a
+    /// row it reaches. The bulk write counts its skips by it and the All accounts read's <c>reconciledCount</c> counts the
+    /// reconciled rows it reaches, so the confirm's figure and the write agree.
+    /// </summary>
+    public static BulkCategorySkip? SkipForBulkCategory(Transaction row, bool hasLines) =>
+        row.IsTransfer ? BulkCategorySkip.Transfer
+        : row.IsStartingBalance ? BulkCategorySkip.StartingBalance
+        : hasLines ? BulkCategorySkip.Split
+        : null;
+
     /// <summary>
     /// SPEC 3, "everything needs a category": a category, the income flag, a split (whose lines each carry one),
     /// or a transfer with no budget effect. A transfer between cash and a loan or tracking account has a budget

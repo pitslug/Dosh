@@ -10,7 +10,7 @@ import type {
 } from '../types';
 import { fixtureYnabImport } from './ynabImport';
 import { datesFrom, isOccurrence, needEndpoints } from './needs';
-import { orderRegister } from '../../register/logic';
+import { bulkCategorySkip, orderRegister, takesBulkCategory } from '../../register/logic';
 import { addDays, countWeekday, parseIso, shortDate, startOfWeek, toIso } from '../../dates';
 import { formatMoney } from '../../money';
 import {
@@ -138,12 +138,13 @@ export interface FixtureOptions {
   viewer?: FixtureViewer;
   /**
    * Tests only: transfers already brought across by an import, with no category on either leg. Hand entry refuses a
-   * transfer that needs a category; an import is the only way such a row arrives, so a test seeds it here.
+   * transfer that needs a category; an import is the only way such a row arrives, so a test seeds it here. `state` is the
+   * first leg's (default uncleared): a reconciled one stands for a row reconciled before the category rule.
    */
   importedTransfers?: {
-    budgetId: string; accountId: string; transferAccountId: string; date: string; amountCents: number; otherNeedsApproval?: boolean;
+    budgetId: string; accountId: string; transferAccountId: string; date: string; amountCents: number; otherNeedsApproval?: boolean; state?: TransactionState;
     /** The category or income an import stored on the first leg (the cash side), as a loan payment from before 4 December 2026 may hold. */
-    categoryId?: string | null; isIncome?: boolean; cleared?: boolean;
+    categoryId?: string | null; isIncome?: boolean;
   }[];
   /**
    * Tests only: rows already in a category's moves list (SPEC 4.6, "Changes this month"), oldest first, each a set from
@@ -559,7 +560,10 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
       }
       const list: AllAccountsList = {
         transactions: matched.slice(offset, offset + limit).map((t) => ({ ...txView(t), accountName: nameOfAccount(t.accountId) })),
-        totalCount: matched.length, outCents, inCents,
+        totalCount: matched.length,
+        // As TransactionQueries.ReconciledAndReachedByChangeOfCategory: matched reconciled rows that setCategory changes.
+        reconciledCount: matched.filter((t) => t.state === 'reconciled' && takesBulkCategory(t)).length,
+        outCents, inCents,
         toApproveCount: open.filter((t) => t.needsApproval && needsAttention(t)).length,
         toCategoriseCount: open.filter(countsToCategorise).length,
         nextOffset: offset + limit < matched.length ? offset + limit : null,
@@ -1483,8 +1487,8 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
     // Transfers an import brought across with no category (FixtureOptions.importedTransfers): both legs, as one pair.
     for (const t of options.importedTransfers ?? []) {
       if (t.budgetId !== budgetId) continue;
-      txns.push({ ...blankTx(t.accountId, t.date, t.amountCents), transferAccountId: t.transferAccountId, categoryId: t.categoryId ?? null, isIncome: t.isIncome ?? false,
-        ...(t.cleared ? { state: 'cleared' as const } : {}) },
+      txns.push({ ...blankTx(t.accountId, t.date, t.amountCents), transferAccountId: t.transferAccountId, state: t.state ?? 'uncleared',
+        categoryId: t.categoryId ?? null, isIncome: t.isIncome ?? false },
         { ...blankTx(t.transferAccountId, t.date, -t.amountCents), transferAccountId: t.accountId, needsApproval: t.otherNeedsApproval ?? false });
     }
 
@@ -2251,9 +2255,11 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
               t.state = 'cleared'; t.needsApproval = false; break;
             case 'unclear': if (t.state === 'uncleared') continue; giveLoanPaymentCategory(t); t.state = 'uncleared'; break;
             case 'setCategory':
-              if (t.transferAccountId) { skippedTransfers++; continue; }
-              if (t.isStartingBalance) { skippedStartingBalances++; continue; }
-              if (t.splits.length) { skippedSplits++; continue; }
+              // As TransactionRules.SkipForBulkCategory, through the client's copy of it.
+              { const skip = bulkCategorySkip(t);
+                if (skip === 'transfer') { skippedTransfers++; continue; }
+                if (skip === 'startingBalance') { skippedStartingBalances++; continue; }
+                if (skip === 'split') { skippedSplits++; continue; } }
               if (t.categoryId === body.categoryId) { unchanged++; continue; }
               t.categoryId = body.categoryId ?? null; t.isIncome = false; break;
             case 'delete': remove.add(id); deletedIds.push(id); break;

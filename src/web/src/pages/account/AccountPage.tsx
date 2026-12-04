@@ -22,7 +22,7 @@ import { categoryOptions } from './categoryOptions';
 import { ReconcilePanel, type ReconcileStep } from './ReconcilePanel';
 import { KeysLegend, TransactionRow, UnlockRow } from './RegisterRows';
 import { RowMenu } from './RowMenu';
-import { DeleteBar, SelectionBar } from './SelectionBar';
+import { CategoryAskBar, DeleteBar, SelectionBar } from './SelectionBar';
 import { TrackingAccount } from './TrackingAccount';
 import { useRegisterActions } from './useRegisterActions';
 import { useRegisterView } from './useRegisterView';
@@ -135,7 +135,12 @@ function Register({ account, accounts }: { account: Account; accounts: Account[]
         {deleting
           ? <DeleteBar list={deleting.list} skipped={deleting.skipped} payeeOf={(t) => payeeText(t, accountName, accountGroup)}
             onYes={() => void list.confirmDelete()} onKeep={list.keepDelete} />
-          : <SelectionBar picked={list.pickedRows} onClear={() => list.setPicked(new Set())} onDelete={list.askDelete} actions={actions} categories={categories} inert={inert} />}
+          : <>
+            {list.categoryAsk && <CategoryAskBar question={list.categoryAsk} onYes={list.confirmCategory} onKeep={list.keepCategory} />}
+            {/* Kept, out of sight, while the category question asks, so its chosen category survives Keep. */}
+            <SelectionBar picked={list.pickedRows} onClear={() => list.setPicked(new Set())} onDelete={list.askDelete} onSetCategory={list.setCategoryOf}
+              actions={actions} categories={categories} inert={inert} hidden={!!list.categoryAsk} />
+          </>}
         <div className="scroll" ref={scrollRef} aria-busy={register.isFetching || undefined}>
           <table className={[!view.showRun && 'no-run', !view.showNote && 'no-note', inert && 'inert'].filter(Boolean).join(' ')} style={columnStyle(columns.widths, view.showRun) as CSSProperties}>
             <thead>
@@ -156,10 +161,11 @@ function Register({ account, accounts }: { account: Account; accounts: Account[]
                 <EntryRow key={t.id} accountId={account.id} accounts={accounts} groups={categoryGroups} options={options} actions={actions} transaction={list.openedRow(t)} showNote={view.showNote} inert={inert}
                   focusField={list.editField} startSplit={list.editSplit} onDone={() => { list.setEditing(null); list.setCur(t.id); }} onUnlock={() => list.askUnlock(t)} />
               ) : (
-                <RowWithUnlock key={t.id} unlocking={unlocking === t.id} onUnlock={() => void list.unlockAndEdit(t)} onKeep={() => list.setUnlocking(null)} showNote={view.showNote}>
+                <RowWithUnlock key={t.id} unlocking={unlocking === t.id} onUnlock={() => void list.unlockAndEdit(t)} onKeep={() => list.setUnlocking(null)} showNote={view.showNote}
+                  onCategory={list.unlockOffersCategory ? () => list.editCategory(t) : undefined}>
                   <TransactionRow inert={inert} t={t} current={cur === t.id} picked={picked.has(t.id)} accountName={accountName} accountGroup={accountGroup} categories={categories} nameOf={nameOf}
                     onRow={() => list.select(t.id)} onRowClick={(field) => list.rowClick(t, field)} onPick={(shift) => list.pick(t.id, shift)} onTick={() => actions.toggle(t)}
-                    onCategory={(value, label) => actions.setCategory(t, value, label)} onEdit={() => list.edit(t)} onMenu={(e) => list.rowMenu(t, e)} />
+                    onCategory={(value, label) => list.pickCategory(t, value, label)} onEdit={() => list.edit(t)} onMenu={(e) => list.rowMenu(t, e)} />
                 </RowWithUnlock>
               ))}
             </tbody>
@@ -176,10 +182,10 @@ function Register({ account, accounts }: { account: Account; accounts: Account[]
   );
 }
 
-function RowWithUnlock({ unlocking, onUnlock, onKeep, showNote, children }: {
-  unlocking: boolean; onUnlock: () => void; onKeep: () => void; showNote: boolean; children: ReactNode;
+function RowWithUnlock({ unlocking, onUnlock, onKeep, onCategory, showNote, children }: {
+  unlocking: boolean; onUnlock: () => void; onKeep: () => void; onCategory?: () => void; showNote: boolean; children: ReactNode;
 }) {
-  return <>{children}{unlocking && <UnlockRow onUnlock={onUnlock} onKeep={onKeep} showNote={showNote} />}</>;
+  return <>{children}{unlocking && <UnlockRow onUnlock={onUnlock} onKeep={onKeep} onCategory={onCategory} showNote={showNote} />}</>;
 }
 
 function TodoBanner({ toApprove, toCategorise, onlyTodo, onToggle }: { toApprove: number; toCategorise: number; onlyTodo: boolean; onToggle: () => void }) {

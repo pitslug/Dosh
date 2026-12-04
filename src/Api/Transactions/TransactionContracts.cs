@@ -185,7 +185,9 @@ public sealed record AllAccountsRow(
 /// <summary>
 /// One page of All accounts. <c>TotalCount</c>, <c>OutCents</c> and <c>InCents</c> cover every row the filters match, not
 /// the page; <c>ToApproveCount</c> and <c>ToCategoriseCount</c> cover every open account whatever the filters.
-/// <c>NextOffset</c> is the offset of the next page, or null after the last.
+/// <c>ReconciledCount</c> is how many of the rows the filters match are reconciled rows a change of category reaches (owner,
+/// 4 December 2026), for the confirm before changing everything matching. <c>NextOffset</c> is the offset of the next page,
+/// or null after the last.
 /// </summary>
 public sealed record AllAccountsList(
-    IReadOnlyList<AllAccountsRow> Transactions, int TotalCount, long OutCents, long InCents, int ToApproveCount, int ToCategoriseCount, int? NextOffset);
+    IReadOnlyList<AllAccountsRow> Transactions, int TotalCount, int ReconciledCount, long OutCents, long InCents, int ToApproveCount, int ToCategoriseCount, int? NextOffset);

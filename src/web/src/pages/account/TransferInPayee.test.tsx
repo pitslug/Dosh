@@ -469,7 +469,7 @@ describe('the Category box beside a stored transfer', () => {
   it('shows what a reconciled cash leg holds, from the loan\'s register, with no line, and Save keeps it', async () => {
     unrecorded = createFixtureApi({
       signedIn: true,
-      importedTransfers: [{ budgetId: FIXTURE_BUDGET_ID, accountId: 'bills', transferAccountId: 'mortgage', date: '2026-12-02', amountCents: 20000, isIncome: true, cleared: true }],
+      importedTransfers: [{ budgetId: FIXTURE_BUDGET_ID, accountId: 'bills', transferAccountId: 'mortgage', date: '2026-12-02', amountCents: 20000, isIncome: true, state: 'cleared' }],
     });
     server.api = recording(unrecorded);
     const bills = (await budget().listAccounts()).find((a) => a.id === 'bills');
