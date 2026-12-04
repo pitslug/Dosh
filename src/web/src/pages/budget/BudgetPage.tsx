@@ -8,7 +8,7 @@ import { emptyReason, findCategory, leaves, visibleGroups } from '../../budget/l
 import { writeTarget } from '../../budget/target';
 import type { TextContext } from '../../budget/text';
 import { useAccounts, useBudget, useScheduledItems } from '../../queries';
-import { UNDO_TEXT } from '../../labels';
+import { HIDE_TEXT, UNDO_TEXT } from '../../labels';
 import { budgetUndoPage } from '../../register/undo';
 import { useUndoControls } from '../../shell/useUndoControls';
 import { useBudgetId } from '../../budgets/scope';
@@ -68,7 +68,7 @@ export function BudgetPage() {
   const shownData = useMemo(() => (data ? { ...data, groups: visibleGroups(data.groups) } : undefined), [data]);
   const rowMenu = useBudgetRowMenu({ data: shownData, mayAllocate, mover, onSelect: setSelected, onNeed: (id) => setOpen({ kind: 'need', categoryId: id }), layout });
   // Undo and redo for this budget's allocations (SPEC 4.14), on the budget whose figures are shown.
-  const undo = useUndoControls(data ? budgetUndoPage(data.budgetId) : null, allocate.editing || mover.open ? UNDO_TEXT.amountOpen : null);
+  const undo = useUndoControls(data ? budgetUndoPage(data.budgetId) : null, allocate.editing || mover.open ? UNDO_TEXT.amountOpen : rowMenu.asking ? HIDE_TEXT.questionOpen : null);
   // Why nothing shows, if nothing does: from every group and category, hidden ones included.
   const empty = useMemo(() => (data ? emptyReason(data.groups) : null), [data]);
   const shown = shownData;

@@ -1,8 +1,14 @@
 import { useEffect, useLayoutEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
 import { api, ApiError, errorText } from '../api';
-import type { Category, CategoryGroup, CategoryItem } from '../api/types';
+import type { Category, CategoryGroup, CategoryItem, IsoMonth } from '../api/types';
+import { findCategory, hideAsk, hideWords, type HideAsk } from '../budget/logic';
 import { reorderChanges } from '../budget/reorder';
-import { L } from '../labels';
+import { today } from '../clock';
+import { monthName, toIsoMonth } from '../dates';
+import { HIDE_TEXT, L, UNDO_TEXT } from '../labels';
+import { formatMoney } from '../money';
+import { budgetUndoPage } from '../register/undo';
+import { useUndoHistory } from '../shell/UndoProvider';
 import { useCategories, useInvalidatePlan } from '../queries';
 import { useToast } from '../ui/Toast';
 import { useWindowClosing } from './BudgetWindows';
@@ -64,6 +70,12 @@ export function CategoriesWindow({ budgetId, at }: { budgetId: string; at: strin
   const askRef = useRef<Ask | null>(null);
   askRef.current = ask;
   const askSending = useRef(false);
+  // Hide's question in a row: the category, the Available asked about and the month it was read for (this month).
+  const [hiding, setHidingState] = useState<{ id: string; ask: Extract<HideAsk, { kind: 'return' }>; month: IsoMonth } | null>(null);
+  const hidingRef = useRef<typeof hiding>(null);
+  const setHiding = (h: typeof hiding) => { hidingRef.current = h; setHidingState(h); };
+  const hideSending = useRef(new Set<string>());
+  const history = useUndoHistory();
   // Draws again after a refresh, so a focus asked for then is placed on what the refresh drew.
   const [, redraw] = useState(0);
 
@@ -293,6 +305,84 @@ export function CategoriesWindow({ budgetId, at }: { budgetId: string; at: strin
     );
   }
 
+  // ---------- hide (owner, 3 December 2026) ----------
+  /**
+   * Hide on a category that is shown. The window shows no figures and no month, so it reads this month's budget from the
+   * server when Hide is pressed and judges by that (`hideAsk`): Available zero hides at once; money held asks in the row
+   * to return it to Unallocated first; an overspent category, or one whose line items hold money, gets the words under its
+   * row and is not hidden. A payment category and the monthly buffer are sent straight on; the server answers as before.
+   */
+  async function startHide(item: CategoryItem, changed?: string) {
+    // After a refused return (`changed`, the server's words), those words stay under the row until this answer replaces them.
+    setErr(changed ? { at: item.id, text: changed } : null);
+    setFound(null);
+    setConfirm(null);
+    const month = toIsoMonth(today());
+    let read;
+    try {
+      read = await b.getBudget(month, 'month', 'now');
+    } catch (e) {
+      setErr({ at: item.id, text: errorText(e) });
+      return;
+    }
+    const c = findCategory(read.groups, item.id);
+    const ask = c ? hideAsk(c, read.buffer?.categoryId === c.id) : { kind: 'now' as const };
+    // A return refused because the money changed never turns into a hide: with nothing left to return, the words stay and
+    // the row stays shown, as on the budget page; Hide again hides it at once.
+    if (ask.kind === 'now') { if (!changed) await run(() => b.updateCategory(item.id, { isHidden: true }), `${item.name} hidden`, item.id); return; }
+    if (ask.kind !== 'return') { setErr({ at: item.id, text: hideWords(item.name, ask) }); return; }
+    setHiding({ id: item.id, ask, month: read.month });
+    focusLater(sel('cat-return', item.id));
+  }
+  /**
+   * Closes the question in row `id` only, with the focus on its Hide (or Show) button: a Return still on its way for one
+   * row never closes another row's question or moves the focus there.
+   */
+  function closeHide(id: string) {
+    if (hidingRef.current?.id !== id) return;
+    setHiding(null);
+    focusLater(sel('cat-hide', id));
+  }
+  function hideKeys(e: KeyboardEvent<HTMLElement>) {
+    // Escape puts the row back with the focus on Hide; the window closes on the next one. A held Enter sends nothing.
+    if (e.key === 'Escape') { e.preventDefault(); if (hidingRef.current) closeHide(hidingRef.current.id); } else if (e.key === 'Enter' && e.repeat) e.preventDefault();
+  }
+  /**
+   * Return and hide: an ordinary move of exactly the returnable figure asked about (what can come out without overspending a later month) from the category to Unallocated in that month
+   * (`POST /budget/{month}/moves`, one undo step on the budget page's history), then the hide (never an undo step). Two
+   * requests: a refused move hides nothing and its words show under the row; if the move lands and the hide is then
+   * refused, the money stays returned and the hide's refusal shows under the row.
+   */
+  async function returnAndHide(item: CategoryItem) {
+    const h = hidingRef.current;
+    // One send per row: a second press on this row's question sends nothing; another row's question is its own.
+    if (!h || h.id !== item.id || hideSending.current.has(item.id)) return;
+    hideSending.current.add(item.id);
+    const cents = h.ask.cents;
+    const money = formatMoney(cents);
+    try {
+      await history.track(budgetUndoPage(budgetId),
+        // The server checks the returnable figure again in its transaction (return_changed when it moved meanwhile).
+        () => b.moveMoney(h.month, { fromCategoryId: item.id, toCategoryId: null, amountCents: cents, expectReturnableCents: cents }, 'month', 'now'),
+        (answer) => ({ id: answer.undoStepId, label: UNDO_TEXT.moved(money, item.name, L.unallocated, monthName(h.month)) }));
+    } catch (e) {
+      hideSending.current.delete(item.id);
+      closeHide(item.id);
+      // The server's words first. If the figure changed since it was read, read this month again and let that answer take
+      // over the row: an explanation (overspent, nothing returnable) replaces the words, a new question keeps them beside it.
+      const text = errorText(e);
+      setErr({ at: item.id, text });
+      // Another row's question opened meanwhile keeps its place: this row only gets the words.
+      if (e instanceof ApiError && e.code === HIDE_TEXT.changedCode && !hidingRef.current) await startHide(item, text);
+      await invalidate(budgetId);
+      return;
+    }
+    hideSending.current.delete(item.id);
+    closeHide(item.id);
+    // The refusal line and the found mark belong to the row last acted on; a later question elsewhere keeps its own.
+    await run(() => b.updateCategory(item.id, { isHidden: true }), `${item.name} hidden`, item.id);
+  }
+
   // ---------- move ----------
   async function moveTo(item: CategoryItem, d: Destination) {
     setMoving(null);
@@ -318,8 +408,15 @@ export function CategoriesWindow({ budgetId, at }: { budgetId: string; at: strin
         {renaming?.id === item.id ? nameBox(`New name for ${item.name}`) : <span className="mname">{item.name}</span>}
         {item.isHidden && <small>hidden</small>}
         {payment && <small>payment category</small>}
-        <span className="acts">
-          {confirm === item.id ? (
+        <span className="acts" onKeyDown={hiding?.id === item.id ? hideKeys : undefined}>
+          {hiding?.id === item.id ? (
+            <>
+              <span role="alert">{hideWords(item.name, hiding.ask)}</span>
+              <button type="button" className="btn sm" data-w="cat-return" data-id={item.id}
+                onClick={(e) => { if (e.detail > 1) return; void returnAndHide(item); }}>{HIDE_TEXT.go}</button>
+              <button type="button" className="btn ghost sm" onClick={() => closeHide(item.id)}>Cancel</button>
+            </>
+          ) : confirm === item.id ? (
             <>
               <span role="alert">Delete {item.name}?</span>
               <button type="button" className="btn sm" onClick={() => {
@@ -334,8 +431,11 @@ export function CategoriesWindow({ budgetId, at }: { budgetId: string; at: strin
               <button type="button" className="btn ghost sm" aria-label={`Move ${item.name} up`} disabled={index === 0} onClick={() => void reorder(-1)}>↑</button>
               <button type="button" className="btn ghost sm" aria-label={`Move ${item.name} down`} disabled={index === siblings.length - 1} onClick={() => void reorder(1)}>↓</button>
               <button type="button" className="btn ghost sm" aria-label={`Rename ${item.name}`} data-w="rename" data-id={item.id} onClick={() => startRename(item.id, item.name, false)}>Rename</button>
-              <button type="button" className="btn ghost sm" aria-label={`${item.isHidden ? 'Show' : 'Hide'} ${item.name}`}
-                onClick={() => void run(() => b.updateCategory(item.id, { isHidden: !item.isHidden }), `${item.name} ${item.isHidden ? 'shown' : 'hidden'}`, item.id)}>
+              <button type="button" className="btn ghost sm" aria-label={`${item.isHidden ? 'Show' : 'Hide'} ${item.name}`} data-w="cat-hide" data-id={item.id}
+                onClick={() => {
+                  if (item.isHidden) void run(() => b.updateCategory(item.id, { isHidden: false }), `${item.name} shown`, item.id);
+                  else void startHide(item);
+                }}>
                 {item.isHidden ? 'Show' : 'Hide'}
               </button>
               {!child && !payment && (
@@ -408,7 +508,7 @@ export function CategoriesWindow({ budgetId, at }: { budgetId: string; at: strin
   return (
     <>
       <p className="note">
-        The groups and categories money is allocated to. Money goes to a category, or to its line items when it has some. Hidden categories stay in the totals but leave the budget page. Each name is used once, by one category or line item.
+        The groups and categories money is allocated to. Money goes to a category, or to its line items when it has some. Hidden categories stay in the totals, and leave the budget page once their month is all zero. Each name is used once, by one category or line item.
       </p>
       {loadError && <p className="err" role="alert">{loadError.message}</p>}
       {!groups && !loadError && <p aria-busy="true">Loading</p>}
