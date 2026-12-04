@@ -135,12 +135,12 @@ describe('the All accounts row', () => {
     expect(link('Everyday').getAttribute('aria-current')).toBeNull();
   });
 
-  it('is not current on another page, and carries a dot without a number while any open account has something waiting', () => {
+  it('is not current on another page, and never carries a dot: each account that waits has its own (owner, 4 December 2026)', () => {
     show([account('a1', 'Everyday', 2), account('a2', 'Old', 3, { isClosed: true })]);
-    const all = screen.getByRole('link', { name: 'All accounts', description: ATTENTION });
+    const all = screen.getByRole('link', { name: 'All accounts' });
     expect(all.getAttribute('aria-current')).toBeNull();
-    cleanup();
-    show([account('a1', 'Everyday', 0), account('a2', 'Old', 3, { isClosed: true })]);
-    expect(screen.getByRole('link', { name: 'All accounts' }).hasAttribute('aria-describedby')).toBe(false);
+    expect(all.hasAttribute('aria-describedby')).toBe(false);
+    expect(all.querySelector('.att')).toBeNull();
+    expect(link('Everyday').getAttribute('aria-describedby')).not.toBeNull();
   });
 });

@@ -42,7 +42,6 @@ Open items found during the build that were not fixed in the slice that found th
 ## Left after All accounts (screen side)
 
 - **The bulk bar offers no Unallocated** as a category to change ticked rows to.
-- **The side-panel dot on All accounts has no number**, because the client adds up no counts; the server could send one.
 
 ## Left after the budget table became month only (owner, 3 December 2026)
 
