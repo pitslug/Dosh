@@ -160,87 +160,49 @@ describe('a transfer with no budget effect', () => {
 });
 
 describe('a loan payment from cash', () => {
-  it('fills in the loan\'s payment category and saves it on the cash side; the loan side shows it too', async () => {
+  // A loan payment always uses the loan's payment category, a payment into the loan and a redraw alike (owner, 4 December
+  // 2026): shown greyed as words, never a box, and set by the server.
+  it('shows the loan\'s payment category as words, never a box, sends none, and the server puts it on the cash side; the loan side shows it too', async () => {
     const { payee, out } = await startAdding();
     type(payee, 'Payment: Home loan');
-    const category = categoryBox();
-    if (!category) throw new Error('the Category box should stay for a loan payment');
-    expect((category as HTMLInputElement).value).toBe('Home loan repayment');
-    expect(listOf(category)).not.toContain('Split');
+    expect(categoryBox()).toBeNull();
+    expect(payee.closest('tr')?.textContent).toContain('Home loan repayment');
     type(out, '1500');
     save();
     await waitFor(() => expect(writes).toHaveLength(1));
-    expect(at(writes, 0).args[0]).toMatchObject({ accountId: 'everyday', amountCents: -150000, transferAccountId: 'mortgage', categoryId: 'homeloan' });
+    expect(at(writes, 0).args[0]).toEqual({ accountId: 'everyday', date: expect.any(String), amountCents: -150000, transferAccountId: 'mortgage' });
     const cashLeg = (await budget().getRegister('everyday', {})).transactions.find((t) => t.transferAccountId === 'mortgage');
     const loanLeg = (await budget().getRegister('mortgage', {})).transactions.find((t) => t.transferAccountId === 'everyday');
     expect(cashLeg).toMatchObject({ categoryId: 'homeloan', payeeName: null });
-    expect(loanLeg).toMatchObject({ categoryId: null, amountCents: 150000, transferCategory: { categoryId: 'homeloan', categoryName: 'Home loan repayment', isIncome: false, fixed: false } });
+    expect(loanLeg).toMatchObject({ categoryId: null, amountCents: 150000, transferCategory: { categoryId: 'homeloan', categoryName: 'Home loan repayment', isIncome: false, fixed: true, onWriteCategoryId: 'homeloan' } });
     await waitFor(() => expect(registerRows().some((r) => r.includes('Payment to Home loan') && r.includes('Home loan repayment'))).toBe(true));
     cleanup();
     open('mortgage');
     await waitFor(() => expect(registerRows().some((r) => r.includes('Payment from Everyday') && r.includes('Home loan repayment'))).toBe(true));
   });
 
-  it('is refused when the filled-in category is taken away', async () => {
-    const { payee, out } = await startAdding();
+  it('gives a redraw the loan\'s payment category too, never Unallocated, whatever the box held before', async () => {
+    const { payee, category, inn } = await startAdding();
+    type(category, 'Unallocated');
     type(payee, 'Payment: Home loan');
-    type(categoryBox() as HTMLElement, '');
-    type(out, '1500');
-    save();
-    expect((await screen.findByRole('alert')).textContent).toBe('Choose a category for this repayment.');
-    expect(categoryBox()?.getAttribute('aria-invalid')).toBe('true');
-    expect(writes).toHaveLength(0);
-  });
-
-  it('switches the untouched fill to Unallocated for a redraw and back, and reads as a payment from the loan (owner, 3 December 2026)', async () => {
-    const { payee, out, inn } = await startAdding();
-    type(payee, 'Payment: Home loan');
-    const value = () => (categoryBox() as HTMLInputElement).value;
+    expect(categoryBox()).toBeNull();
     type(inn, '200');
-    expect(value()).toBe('Unallocated');
-    type(inn, '');
-    expect(value()).toBe('Home loan repayment');
-    type(out, '50');
-    expect(value()).toBe('Home loan repayment');
-    type(out, '');
-    type(inn, '200');
+    expect(payee.closest('tr')?.textContent).toContain('Home loan repayment');
     save();
     await waitFor(() => expect(writes).toHaveLength(1));
-    expect(at(writes, 0).args[0]).toMatchObject({ amountCents: 20000, transferAccountId: 'mortgage', isIncome: true });
-    expect(at(writes, 0).args[0]).not.toHaveProperty('categoryId');
-    await waitFor(() => expect(registerRows().some((r) => r.includes('Payment from Home loan') && r.includes('Unallocated'))).toBe(true));
+    expect(at(writes, 0).args[0]).toEqual({ accountId: 'everyday', date: expect.any(String), amountCents: 20000, transferAccountId: 'mortgage' });
+    const cashLeg = (await budget().getRegister('everyday', {})).transactions.find((t) => t.transferAccountId === 'mortgage');
+    expect(cashLeg).toMatchObject({ categoryId: 'homeloan', isIncome: false, amountCents: 20000 });
+    await waitFor(() => expect(registerRows().some((r) => r.includes('Payment from Home loan') && r.includes('Home loan repayment'))).toBe(true));
   });
 
-  it('never changes a category the person chose', async () => {
-    const { payee, inn } = await startAdding();
+  it('keeps a category the person chose for when Payee becomes a transfer that takes one', async () => {
+    const { payee, category } = await startAdding();
+    type(category, 'Living: Groceries');
     type(payee, 'Payment: Home loan');
-    type(categoryBox() as HTMLElement, 'Living: Groceries');
-    type(inn, '200');
-    expect((categoryBox() as HTMLInputElement).value).toBe('Living: Groceries');
+    expect(categoryBox()).toBeNull();
     type(payee, 'Transfer: Super, Alex');
     expect((categoryBox() as HTMLInputElement).value).toBe('Living: Groceries');
-  });
-
-  it('accepts Unallocated, as money in from a redraw', async () => {
-    const { payee, inn } = await startAdding();
-    type(payee, 'Payment: Home loan');
-    type(categoryBox() as HTMLElement, 'Unallocated');
-    type(inn, '200');
-    save();
-    await waitFor(() => expect(writes).toHaveLength(1));
-    expect(at(writes, 0).args[0]).toMatchObject({ amountCents: 20000, transferAccountId: 'mortgage', isIncome: true });
-    expect(at(writes, 0).args[0]).not.toHaveProperty('categoryId');
-  });
-
-  it('refuses Split, and opens no lines', async () => {
-    const { payee, out } = await startAdding();
-    type(payee, 'Payment: Home loan');
-    type(categoryBox() as HTMLElement, 'Split');
-    expect(screen.queryAllByRole('combobox', { name: /^Category, line \d+$/ })).toHaveLength(0);
-    type(out, '30');
-    save();
-    expect((await screen.findByRole('alert')).textContent).toBe('A transfer cannot be split.');
-    expect(writes).toHaveLength(0);
   });
 });
 
@@ -278,14 +240,15 @@ describe('editing a transfer', () => {
 });
 
 describe('a saved payee named like a payment', () => {
-  it('is listed as "(payee)", fills in its own category only when chosen as the payee, and the loan\'s for the payment', async () => {
+  it('is listed as "(payee)", fills in its own category only when chosen as the payee, and shows the loan\'s for the payment', async () => {
     await budget().createTransaction({ accountId: 'everyday', date: '2026-12-01', amountCents: -1000, payeeName: 'Payment: Home loan', categoryId: 'groceries' });
     const { payee } = await startAdding();
     await waitFor(() => expect(listOf(payee)).toContain('Payment: Home loan (payee)'));
     expect(listOf(payee).filter((o) => o.toLowerCase() === 'payment: home loan')).toHaveLength(1);
 
     type(payee, 'Payment: Home loan');
-    expect((categoryBox() as HTMLInputElement).value).toBe('Home loan repayment');
+    expect(categoryBox()).toBeNull();
+    expect(payee.closest('tr')?.textContent).toContain('Home loan repayment');
 
     type(payee, 'Payment: Home loan (payee)');
     await waitFor(() => expect((categoryBox() as HTMLInputElement).value).toBe('Living: Groceries'));
@@ -321,20 +284,17 @@ describe('text that starts like a transfer', () => {
 });
 
 describe('a payment on a loan\'s own register', () => {
-  it('fills in the loan\'s category, Unallocated for a redraw, and puts it on the cash side', async () => {
-    const { payee, out, inn } = await startAdding('mortgage');
+  it('shows the loan\'s category as words and the server puts it on the cash side, for a payment or a redraw', async () => {
+    const { payee, out } = await startAdding('mortgage');
     type(payee, 'Payment: Everyday');
-    expect((categoryBox() as HTMLInputElement).value).toBe('Home loan repayment');
+    expect(categoryBox()).toBeNull();
+    expect(payee.closest('tr')?.textContent).toContain('Home loan repayment');
     type(out, '500');
-    expect((categoryBox() as HTMLInputElement).value).toBe('Unallocated');
-    type(out, '');
-    type(inn, '500');
-    expect((categoryBox() as HTMLInputElement).value).toBe('Home loan repayment');
     save();
     await waitFor(() => expect(writes).toHaveLength(1));
-    expect(at(writes, 0).args[0]).toMatchObject({ accountId: 'mortgage', amountCents: 50000, transferAccountId: 'everyday', categoryId: 'homeloan' });
+    expect(at(writes, 0).args[0]).toEqual({ accountId: 'mortgage', date: expect.any(String), amountCents: -50000, transferAccountId: 'everyday' });
     const cashLeg = (await budget().getRegister('everyday', {})).transactions.find((t) => t.transferAccountId === 'mortgage');
-    expect(cashLeg).toMatchObject({ categoryId: 'homeloan', amountCents: -50000 });
+    expect(cashLeg).toMatchObject({ categoryId: 'homeloan', amountCents: 50000 });
   });
 
   it('keeps the cash side\'s category when only the note changes, and refuses an emptied Payee box', async () => {
@@ -343,7 +303,8 @@ describe('a payment on a loan\'s own register', () => {
     fireEvent.click(await screen.findByRole('button', { name: /^Edit Payment from Everyday, \$1,500\.00$/ }));
     const payee = await screen.findByRole('combobox', { name: /^Payee, / });
     expect((payee as HTMLInputElement).value).toBe('Payment: Everyday');
-    expect((screen.getByRole('combobox', { name: /^Category, / }) as HTMLInputElement).value).toBe('Home loan repayment');
+    expect(screen.queryByRole('combobox', { name: /^Category, / })).toBeNull();
+    expect(payee.closest('tr')?.textContent).toContain('Home loan repayment');
 
     type(payee, '');
     save();
@@ -375,9 +336,11 @@ describe('a stored transfer\'s Payee box', () => {
     type(payee, 'Corner');
     await waitFor(() => expect(listOf(payee)).toContain('Corner Fruit Shop'));
     type(payee, 'Corner Fruit Shop');
+    // A loan payment's category was words, not a box, so the remembered payee fills in its own.
+    await waitFor(() => expect((screen.getByRole('combobox', { name: /^Category, / }) as HTMLInputElement).value).toBe('Living: Groceries'));
     save();
     await waitFor(() => expect(writes).toHaveLength(1));
-    expect(at(writes, 0).args[1]).toEqual({ transferAccountId: null, payeeName: 'Corner Fruit Shop' });
+    expect(at(writes, 0).args[1]).toEqual({ transferAccountId: null, payeeName: 'Corner Fruit Shop', categoryId: 'groceries' });
   });
 
   it('clears the stored category when a repayment becomes a transfer with no budget effect', async () => {
@@ -455,10 +418,25 @@ describe('the Category box beside a stored transfer', () => {
     cleanup();
   }
 
-  it('is empty and required on both registers of an imported loan payment with no category', async () => {
+  it('shows an imported loan payment with no category as the loan\'s payment category in words on both registers, and Save gives it that category', async () => {
     imported();
-    await expectEmptyAndRequired('mortgage', /^Edit Payment from Bills account, \$400\.00$/, 'Choose a category for this repayment.');
-    await expectEmptyAndRequired('bills', /^Edit Payment to Home loan, −\$400\.00$/, 'Choose a category for this repayment.');
+    for (const [account, row] of [['mortgage', /^Edit Payment from Bills account, \$400\.00$/], ['bills', /^Edit Payment to Home loan, −\$400\.00$/]] as const) {
+      open(account);
+      fireEvent.click(await screen.findByRole('button', { name: row }));
+      const payee = await screen.findByRole('combobox', { name: /^Payee, / });
+      expect(screen.queryByRole('combobox', { name: /^Category, / })).toBeNull();
+      expect(payee.closest('tr')?.textContent).toContain('Home loan repayment');
+      cleanup();
+    }
+    open('mortgage');
+    fireEvent.click(await screen.findByRole('button', { name: /^Edit Payment from Bills account, \$400\.00$/ }));
+    type(await screen.findByRole('textbox', { name: /^Note, / }), 'December');
+    save();
+    await waitFor(() => expect(writes).toHaveLength(1));
+    expect(at(writes, 0).args[1]).toMatchObject({ memo: 'December' });
+    expect(at(writes, 0).args[1]).not.toHaveProperty('categoryId');
+    const cashLeg = (await budget().getRegister('bills', {})).transactions.find((t) => t.transferAccountId === 'mortgage' && t.date === '2026-12-10');
+    expect(cashLeg).toMatchObject({ categoryId: 'homeloan', isIncome: false });
   });
 
   // Tracking accounts have no register in the web client, so the tracking leg is checked only in entry.test.ts.
@@ -467,49 +445,69 @@ describe('the Category box beside a stored transfer', () => {
     await expectEmptyAndRequired('bills', /^Edit Transfer to Super, Alex, −\$300\.00$/, 'Choose a category for this transfer.');
   });
 
-  it('shows a stored repayment\'s real category on the loan\'s register, and changes it to another or to income from there', async () => {
-    await budget().createTransaction({ accountId: 'everyday', date: '2026-12-02', amountCents: -150000, transferAccountId: 'mortgage', categoryId: 'homeloan' });
-    open('mortgage');
-    fireEvent.click(await screen.findByRole('button', { name: /^Edit Payment from Everyday, \$1,500\.00$/ }));
-    const category = await screen.findByRole('combobox', { name: /^Category, / });
-    expect((category as HTMLInputElement).value).toBe('Home loan repayment');
-    type(category, 'Living: Groceries');
+  it('shows a stored income redraw as the payment category Save gives it, with a line saying what it was', async () => {
+    // Review B2: the server says what a hand write stores (onWriteCategoryId), so the words never differ from what Save keeps.
+    unrecorded = createFixtureApi({
+      signedIn: true,
+      importedTransfers: [{ budgetId: FIXTURE_BUDGET_ID, accountId: 'everyday', transferAccountId: 'mortgage', date: '2026-12-02', amountCents: 20000, isIncome: true }],
+    });
+    server.api = recording(unrecorded);
+    open('everyday');
+    fireEvent.click(await screen.findByRole('button', { name: /^Edit Payment from Home loan, \$200\.00$/ }));
+    const payee = await screen.findByRole('combobox', { name: /^Payee, / });
+    expect(screen.queryByRole('combobox', { name: /^Category, / })).toBeNull();
+    expect(payee.closest('tr')?.querySelector('.words')?.textContent).toBe('Home loan repayment');
+    expect(screen.getByText('Was Unallocated. Save gives it Home loan repayment.')).toBeTruthy();
+    type(screen.getByRole('textbox', { name: /^Note, / }), 'redraw');
     save();
     await waitFor(() => expect(writes).toHaveLength(1));
-    expect(at(writes, 0).args[1]).toEqual({ categoryId: 'groceries' });
-    const cashLeg = () => budget().getRegister('everyday', {}).then((r) => r.transactions.find((t) => t.transferAccountId === 'mortgage'));
-    expect(await cashLeg()).toMatchObject({ categoryId: 'groceries', isIncome: false });
-
-    fireEvent.click(await screen.findByRole('button', { name: /^Edit Payment from Everyday, \$1,500\.00$/ }));
-    const again = await screen.findByRole('combobox', { name: /^Category, / });
-    await waitFor(() => expect((again as HTMLInputElement).value).toBe('Living: Groceries'));
-    type(again, 'Unallocated');
-    save();
-    await waitFor(() => expect(writes).toHaveLength(2));
-    expect(at(writes, 1).args[1]).toEqual({ isIncome: true });
-    expect(await cashLeg()).toMatchObject({ categoryId: null, isIncome: true });
+    expect(at(writes, 0).args[1]).toMatchObject({ memo: 'redraw' });
+    const cashLeg = (await budget().getRegister('everyday', {})).transactions.find((t) => t.transferAccountId === 'mortgage' && t.date === '2026-12-02');
+    expect(cashLeg).toMatchObject({ categoryId: 'homeloan', isIncome: false });
   });
 
-  it('takes a category filled in from a remembered payee away when Payee becomes a transfer, puts the loan\'s in for a loan payment, and keeps one the person chose', async () => {
+  it('shows what a reconciled cash leg holds, from the loan\'s register, with no line, and Save keeps it', async () => {
+    unrecorded = createFixtureApi({
+      signedIn: true,
+      importedTransfers: [{ budgetId: FIXTURE_BUDGET_ID, accountId: 'bills', transferAccountId: 'mortgage', date: '2026-12-02', amountCents: 20000, isIncome: true, state: 'cleared' }],
+    });
+    server.api = recording(unrecorded);
+    const bills = (await budget().listAccounts()).find((a) => a.id === 'bills');
+    await budget().reconcileAccount('bills', { bankBalanceCents: bills?.clearedBalanceCents ?? 0, addBalancingTransaction: false });
+    open('mortgage');
+    fireEvent.click(await screen.findByRole('button', { name: /^Edit Payment to Bills account, −\$200\.00$/ }));
+    const payee = await screen.findByRole('combobox', { name: /^Payee, / });
+    expect(payee.closest('tr')?.querySelector('.words')?.textContent).toBe('Unallocated');
+    expect(screen.queryByText(/Save gives it/)).toBeNull();
+    type(screen.getByRole('textbox', { name: /^Note, / }), 'redraw');
+    save();
+    await waitFor(() => expect(writes).toHaveLength(1));
+    const cashLeg = (await budget().getRegister('bills', {})).transactions.find((t) => t.transferAccountId === 'mortgage' && t.date === '2026-12-02');
+    expect(cashLeg).toMatchObject({ categoryId: null, isIncome: true, state: 'reconciled' });
+  });
+
+  it('takes a category filled in from a remembered payee away when Payee becomes a transfer, and keeps one the person chose', async () => {
     const { payee, category } = await startAdding();
     type(payee, 'Corner');
     await waitFor(() => expect(listOf(payee)).toContain('Corner Fruit Shop'));
     type(payee, 'Corner Fruit Shop');
     await waitFor(() => expect((category as HTMLInputElement).value).toBe('Living: Groceries'));
     type(payee, 'Payment: Home loan');
-    expect((categoryBox() as HTMLInputElement).value).toBe('Home loan repayment');
+    expect(categoryBox()).toBeNull();
     type(payee, 'Transfer: Super, Alex');
     expect((categoryBox() as HTMLInputElement).value).toBe('');
 
     type(categoryBox() as HTMLElement, 'Living: Groceries');
     type(payee, 'Payment: Home loan');
+    expect(categoryBox()).toBeNull();
+    type(payee, 'Transfer: Super, Alex');
     expect((categoryBox() as HTMLInputElement).value).toBe('Living: Groceries');
   });
 
   it('takes an untouched fill away when Payee is overtyped with a new payee, and a remembered payee still fills its own', async () => {
-    const { payee, category, out } = await startAdding();
+    const { payee, out } = await startAdding();
     type(payee, 'Payment: Home loan');
-    expect((category as HTMLInputElement).value).toBe('Home loan repayment');
+    expect(categoryBox()).toBeNull();
     type(payee, 'Hardware store');
     expect((categoryBox() as HTMLInputElement).value).toBe('');
 
@@ -556,10 +554,21 @@ describe('a stored row on a hidden category', () => {
     await noteOnly('everyday', /^Edit Corner Fruit Shop, −\$34\.60$/, 'Living: Groceries (hidden)');
   });
 
-  it('opens a payment to a closed loan showing its hidden payment category, from the cash register and from the loan\'s', async () => {
+  it('opens a payment to a closed loan showing its hidden payment category as words, from the cash register and from the loan\'s, and saves a note alone', async () => {
     const loan = await closedLoan();
-    await noteOnly('everyday', /^Edit Payment to Car loan, −\$500\.00$/, 'Car loan (hidden)');
-    await noteOnly(loan, /^Edit Payment from Everyday, \$500\.00$/, 'Car loan (hidden)');
+    for (const [account, row] of [['everyday', /^Edit Payment to Car loan, −\$500\.00$/], [loan, /^Edit Payment from Everyday, \$500\.00$/]] as const) {
+      open(account);
+      fireEvent.click(await screen.findByRole('button', { name: row }));
+      const payee = await screen.findByRole('combobox', { name: /^Payee, / });
+      expect(screen.queryByRole('combobox', { name: /^Category, / })).toBeNull();
+      expect(payee.closest('tr')?.textContent).toContain('Car loan');
+      type(screen.getByRole('textbox', { name: /^Note, / }), 'tidy up');
+      save();
+      await waitFor(() => expect(writes).toHaveLength(1));
+      expect(at(writes, 0).args[1]).toEqual({ memo: 'tidy up' });
+      writes = [];
+      cleanup();
+    }
   });
 
   it('is not offered on a new row', async () => {
@@ -569,27 +578,5 @@ describe('a stored row on a hidden category', () => {
     const box = await screen.findByRole('combobox', { name: /^Category, new transaction/ });
     await waitFor(() => expect(listOf(box)).toContain('Home loan repayment'));
     expect(listOf(box).filter((o) => o.toLowerCase().startsWith('groceries'))).toEqual([]);
-  });
-
-  it('clears an untouched Unallocated fill when the money goes out and the loan\'s payment category is hidden', async () => {
-    await closedLoan();
-    open('everyday');
-    fireEvent.click(await screen.findByRole('button', { name: /^Edit Payment to Car loan, −\$500\.00$/ }));
-    const payee = await screen.findByRole('combobox', { name: /^Payee, / });
-    const category = () => screen.getByRole('combobox', { name: /^Category, / }) as HTMLInputElement;
-    const out = screen.getByRole('textbox', { name: /^Amount out, / }), inn = screen.getByRole('textbox', { name: /^Amount in, / });
-    type(category(), '');
-    type(out, '');
-    type(inn, '200');
-    type(payee, 'Payment: Car');
-    type(payee, 'Payment: Car loan');
-    expect(category().value).toBe('Unallocated');
-    type(inn, '');
-    expect(category().value).toBe('');
-    type(out, '200');
-    expect(category().value).toBe('');
-    save();
-    expect((await screen.findByRole('alert')).textContent).toBe('Choose a category for this repayment.');
-    expect(writes).toHaveLength(0);
   });
 });

@@ -359,7 +359,18 @@ export type TransactionState = 'uncleared' | 'cleared' | 'reconciled';
 
 export interface SplitLine { id: Id; categoryId: Id | null; categoryName: string | null; amountCents: Cents; memo: string }
 
-export interface TransferCategory { categoryId: Id | null; categoryName: string | null; isIncome: boolean; fixed: boolean }
+/**
+ * `onWriteCategoryId` and its name (review B2, 4 December 2026): for a loan payment, the loan's payment category when a hand
+ * write would store it (TransactionShape.LoanPaymentOnWrite); null when a write keeps what is stored (a reconciled cash leg, a
+ * closed loan) and on anything but a loan payment.
+ */
+export interface TransferCategory {
+  categoryId: Id | null; categoryName: string | null; isIncome: boolean; fixed: boolean; onWriteCategoryId: Id | null; onWriteCategoryName: string | null;
+  /** For a loan payment, the loan's payment category: the one category a person may name for it (review A2, A3); null otherwise. */
+  paymentCategoryId: Id | null; paymentCategoryName: string | null;
+  /** That category is hidden (a closed loan's): the register names it "Use {name} (hidden)" (owner, 4 December 2026). */
+  paymentCategoryHidden: boolean;
+}
 
 /** A register row as both registers show it (SPEC 4.4): everything but the running total, which belongs to one account. */
 export interface TransactionBase {
@@ -387,13 +398,19 @@ export interface TransactionBase {
   countsToCategorise: boolean;
   /** Counted as waiting for the person (SPEC 4.4): the to-do filter shows these and `attentionCount` counts them. */
   countsForAttention: boolean;
+  /**
+   * A tick gives the row the category it waits for (review A2, 4 December 2026): a loan payment that a hand write gives the
+   * loan's payment category. `tickCheck` reads it, and the row says "Tick to approve".
+   */
+  tickGivesCategory: boolean;
   isIncome: boolean;
   isStartingBalance: boolean;
   transferAccountId: Id | null;
   /**
    * A transfer's budget effect, the same on both legs whichever leg stores it (SPEC 4.4): between cash and a loan or
-   * tracking account the cash leg's category or income (both empty when none is set); between cash and a card the
-   * card's payment category, `fixed`. Null on a transfer with no budget effect and on a row that is not a transfer.
+   * tracking account the cash leg's category or income (both empty when none is set), `fixed` between cash and a loan
+   * (its category is the loan's payment category, which every hand write gives it; owner, 4 December 2026); between cash and
+   * a card the card's payment category, `fixed`. Null on a transfer with no budget effect and on a row that is not a transfer.
    */
   transferCategory: TransferCategory | null;
   splits: SplitLine[];

@@ -225,16 +225,18 @@ public sealed class TransactionQueries(AppDbContext db)
         private readonly Dictionary<Guid, AccountFacts> _accounts;
         private readonly Dictionary<Guid, string> _payeeNames;
         private readonly Dictionary<Guid, string> _categoryNames;
+        private readonly HashSet<Guid> _hiddenCategories;
         private readonly Dictionary<Guid, string>? _fullCategoryNames;
         private readonly ILookup<Guid, Transaction> _linesByParent;
         private readonly Func<Transaction, Transaction?> _otherLeg;
 
         private RegisterRows(Dictionary<Guid, AccountFacts> accounts, Dictionary<Guid, string> payeeNames, Dictionary<Guid, string> categoryNames,
-            Dictionary<Guid, string>? fullCategoryNames, ILookup<Guid, Transaction> linesByParent, Func<Transaction, Transaction?> otherLeg)
+            HashSet<Guid> hiddenCategories, Dictionary<Guid, string>? fullCategoryNames, ILookup<Guid, Transaction> linesByParent, Func<Transaction, Transaction?> otherLeg)
         {
             _accounts = accounts;
             _payeeNames = payeeNames;
             _categoryNames = categoryNames;
+            _hiddenCategories = hiddenCategories;
             _fullCategoryNames = fullCategoryNames;
             _linesByParent = linesByParent;
             _otherLeg = otherLeg;
@@ -255,8 +257,11 @@ public sealed class TransactionQueries(AppDbContext db)
                 .ToDictionaryAsync(a => a.Id, a => new AccountFacts(a.Name, a.Group, a.PaymentCategoryId, a.IsClosed));
             var payeeNames = await db.Set<Payee>().ToDictionaryAsync(p => p.Id, p => p.Name);
             if (!forSearch)
-                return new RegisterRows(accounts, payeeNames,
-                    await db.Set<Category>().AsNoTracking().Select(c => new { c.Id, c.Name }).ToDictionaryAsync(c => c.Id, c => c.Name), null, lines, otherLeg);
+            {
+                var named = await db.Set<Category>().AsNoTracking().Select(c => new { c.Id, c.Name, c.IsHidden }).ToListAsync();
+                return new RegisterRows(accounts, payeeNames, named.ToDictionary(c => c.Id, c => c.Name),
+                    named.Where(c => c.IsHidden).Select(c => c.Id).ToHashSet(), null, lines, otherLeg);
+            }
 
             var categories = await db.Set<Category>().AsNoTracking().ToDictionaryAsync(c => c.Id);
             var groupNames = await db.Set<CategoryGroup>().ToDictionaryAsync(g => g.Id, g => g.Name);
@@ -265,7 +270,7 @@ public sealed class TransactionQueries(AppDbContext db)
                 : string.Join(": ", new[] { groupNames.GetValueOrDefault(c.GroupId), c.ParentId is Guid p ? categories.GetValueOrDefault(p)?.Name : null, c.Name }
                     .Where(s => !string.IsNullOrEmpty(s)));
             return new RegisterRows(accounts, payeeNames, categories.ToDictionary(c => c.Key, c => c.Value.Name),
-                categories.ToDictionary(c => c.Key, c => FullName(c.Value)), lines, otherLeg);
+                categories.Values.Where(c => c.IsHidden).Select(c => c.Id).ToHashSet(), categories.ToDictionary(c => c.Key, c => FullName(c.Value)), lines, otherLeg);
         }
 
         public bool IsOpen(Guid accountId) => _accounts.TryGetValue(accountId, out var a) && !a.IsClosed;
@@ -318,7 +323,17 @@ public sealed class TransactionQueries(AppDbContext db)
             if (TransactionRules.IsTransferWithoutBudgetEffect(here.Group, otherAccount.Group)) return null;
             var other = _otherLeg(t);
             var categoryId = t.CategoryId ?? other?.CategoryId;
-            return new TransferCategoryView(categoryId, CategoryName(categoryId), t.IsIncome || (other?.IsIncome ?? false), false);
+            // A loan payment's category is fixed (owner, 4 December 2026): whatever is stored is shown, with the category a hand
+            // write would store by the one rule (TransactionShape.LoanPaymentOnWrite), so the client works nothing out.
+            var isIncome = t.IsIncome || (other?.IsIncome ?? false);
+            var rule = TransactionShape.LoanPaymentOnWrite(
+                new ShapeAccount(t.AccountId, here.Name, here.Group, here.IsClosed, here.PaymentCategoryId),
+                new ShapeAccount(otherId, otherAccount.Name, otherAccount.Group, otherAccount.IsClosed, otherAccount.PaymentCategoryId),
+                ShapeExisting.From(t, other));
+            var onWrite = rule is { Gives: true } ? rule.Payment : (Guid?)null;
+            return new TransferCategoryView(categoryId, CategoryName(categoryId), isIncome,
+                TransactionRules.IsLoanPayment(here.Group, otherAccount.Group), onWrite, CategoryName(onWrite), rule?.Payment, CategoryName(rule?.Payment),
+                rule is not null && _hiddenCategories.Contains(rule.Payment));
         }
 
         /// <summary>
@@ -370,16 +385,19 @@ public sealed class TransactionQueries(AppDbContext db)
         public TransactionView View(Transaction t, long runningBalanceCents)
         {
             var facts = Facts(t);
+            var transferCategory = TransferCategory(t);
+            var needsCategory = TransactionRules.NeedsCategory(facts);
             return new TransactionView(
                 t.Id, t.BudgetId, t.AccountId, t.Date, t.AmountCents, t.PayeeId, PayeeName(t.PayeeId), t.CategoryId, CategoryName(t.CategoryId),
-                t.Memo, t.State, t.NeedsApproval, TransactionRules.NeedsAttention(t.NeedsApproval, facts), TransactionRules.NeedsCategory(facts),
+                t.Memo, t.State, t.NeedsApproval, TransactionRules.NeedsAttention(t.NeedsApproval, facts), needsCategory,
                 t.IsIncome, t.IsStartingBalance, t.TransferAccountId,
-                TransferCategory(t),
+                transferCategory,
                 _linesByParent[t.Id].Select(l => new SplitView(l.Id, l.CategoryId, CategoryName(l.CategoryId), l.AmountCents, l.Memo)).ToList(),
                 runningBalanceCents)
             {
                 CountsToCategorise = TransactionRules.CountsToCategorise(facts),
                 CountsForAttention = TransactionRules.CountsForAttention(t.NeedsApproval, facts),
+                TickGivesCategory = needsCategory && transferCategory?.OnWriteCategoryId is not null,
             };
         }
 

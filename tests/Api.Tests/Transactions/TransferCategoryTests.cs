@@ -42,14 +42,14 @@ public class TransferCategoryTests(TestHost host) : IClassFixture<TestHost>
         (await _api.CreateTransaction(new { accountId = from, date = "2026-11-12", amountCents = cents, transferAccountId = to, categoryId, isIncome })).Id();
 
     [Fact]
-    public async Task A_repayment_shows_the_cash_legs_category_on_both_legs()
+    public async Task A_repayment_shows_the_loans_payment_category_on_both_legs_as_fixed()
     {
         var cash = await _api.CreateAccount("Tc Repay Cash");
         var loan = await _api.CreateAccount("Tc Repay Loan", group: "loan", openingCents: -1000000, loan: Loan);
-        var food = await _api.NewCategory("Tc Repay Food");
-        var (cashLeg, loanLeg) = await Legs(cash, loan, await Transfer(cash, loan, -5000, food));
+        var payment = (await _api.Account(loan)).GetProperty("paymentCategoryId").GetGuid();
+        var (cashLeg, loanLeg) = await Legs(cash, loan, await Transfer(cash, loan, -5000));
 
-        var expected = new Effect(food, "Tc Repay Food", false, false);
+        var expected = new Effect(payment, "Tc Repay Loan", false, true);
         Assert.Equal(expected, await EffectOn(cash, cashLeg));
         Assert.Equal(expected, await EffectOn(loan, loanLeg));
         // The stored fields keep their meaning: the category sits on the cash leg only.
@@ -57,13 +57,14 @@ public class TransferCategoryTests(TestHost host) : IClassFixture<TestHost>
     }
 
     [Fact]
-    public async Task A_redraw_entered_from_the_loan_shows_income_on_both_legs()
+    public async Task A_redraw_entered_from_the_loan_shows_the_loans_payment_category_on_both_legs()
     {
         var cash = await _api.CreateAccount("Tc Redraw Cash");
         var loan = await _api.CreateAccount("Tc Redraw Loan", group: "loan", openingCents: -1000000, loan: Loan);
-        var (loanLeg, cashLeg) = await Legs(loan, cash, await Transfer(loan, cash, -20000, isIncome: true));
+        var payment = (await _api.Account(loan)).GetProperty("paymentCategoryId").GetGuid();
+        var (loanLeg, cashLeg) = await Legs(loan, cash, await Transfer(loan, cash, -20000));
 
-        var expected = new Effect(null, null, true, false);
+        var expected = new Effect(payment, "Tc Redraw Loan", false, true);
         Assert.Equal(expected, await EffectOn(cash, cashLeg));
         Assert.Equal(expected, await EffectOn(loan, loanLeg));
     }
@@ -78,8 +79,9 @@ public class TransferCategoryTests(TestHost host) : IClassFixture<TestHost>
         var (toSuper, superLeg) = await Legs(cash, tracking, (await AddAsync(host.Services, ImportKit.Transfer(cash, "tc:none:super", tracking, "tc:none:super-2", state: TransactionState.Uncleared))).TransactionId!.Value);
 
         var none = new Effect(null, null, false, false);
-        Assert.Equal(none, await EffectOn(cash, toLoan));
-        Assert.Equal(none, await EffectOn(loan, loanLeg));
+        // A loan payment's category is fixed: what is stored (none) is shown, and a hand write gives it the payment category.
+        Assert.Equal(none with { Fixed = true }, await EffectOn(cash, toLoan));
+        Assert.Equal(none with { Fixed = true }, await EffectOn(loan, loanLeg));
         Assert.Equal(none, await EffectOn(cash, toSuper));
         Assert.Equal(none, await EffectOn(tracking, superLeg));
     }
@@ -141,24 +143,24 @@ public class TransferCategoryTests(TestHost host) : IClassFixture<TestHost>
         var cash = await _api.CreateAccount("Tc Closed Cash", openingCents: 100000);
         var card = await _api.CreateAccount("Tc Closed Card", group: "credit", openingCents: -3000);
         var loan = await _api.CreateAccount("Tc Closed Loan", group: "loan", openingCents: -6000, loan: Loan);
-        var food = await _api.NewCategory("Tc Closed Food");
         var paymentId = (await _api.Account(card)).GetProperty("paymentCategoryId").GetGuid();
         var (cardPay, cardLeg) = await Legs(cash, card, await Transfer(cash, card, -3000));
-        var (loanPay, loanLeg) = await Legs(cash, loan, await Transfer(cash, loan, -6000, food));
+        var loanPayment = (await _api.Account(loan)).GetProperty("paymentCategoryId").GetGuid();
+        var (loanPay, loanLeg) = await Legs(cash, loan, await Transfer(cash, loan, -6000));
         await _api.Ok(_api.Post($"/api/accounts/{card}/close", null));
         await _api.Ok(_api.Post($"/api/accounts/{loan}/close", null));
 
         Assert.Equal(new Effect(paymentId, "Tc Closed Card", false, true), await EffectOn(cash, cardPay));
         Assert.Equal(new Effect(paymentId, "Tc Closed Card", false, true), await EffectOn(card, cardLeg));
-        Assert.Equal(new Effect(food, "Tc Closed Food", false, false), await EffectOn(cash, loanPay));
-        Assert.Equal(new Effect(food, "Tc Closed Food", false, false), await EffectOn(loan, loanLeg));
+        Assert.Equal(new Effect(loanPayment, "Tc Closed Loan", false, true), await EffectOn(cash, loanPay));
+        Assert.Equal(new Effect(loanPayment, "Tc Closed Loan", false, true), await EffectOn(loan, loanLeg));
     }
 
     [Fact]
-    public async Task The_loan_leg_shows_the_category_of_a_reconciled_cash_leg_and_can_change_it_but_not_the_amount()
+    public async Task The_tracking_leg_shows_the_category_of_a_reconciled_cash_leg_and_can_change_it_but_not_the_amount()
     {
         var cash = await _api.CreateAccount("Tc Locked Cash", openingCents: 100000);
-        var loan = await _api.CreateAccount("Tc Locked Loan", group: "loan", openingCents: -1000000, loan: Loan);
+        var loan = await _api.CreateAccount("Tc Locked Super", group: "tracking", openingCents: 500000, trackingKind: "super");
         var food = await _api.NewCategory("Tc Locked Food");
         var fuel = await _api.NewCategory("Tc Locked Fuel");
         var (cashLeg, loanLeg) = await Legs(cash, loan, await Transfer(cash, loan, -5000, food));
@@ -194,9 +196,8 @@ public class TransferCategoryTests(TestHost host) : IClassFixture<TestHost>
         return (c.ValueKind == JsonValueKind.Null ? null : c.GetGuid(), row.GetProperty("isIncome").GetBoolean());
     }
 
+    // A loan payment's category is fixed (LoanPaymentCategoryTests); a tracking transfer's is chosen and changed freely.
     [Theory]
-    [InlineData("loan", true)]
-    [InlineData("loan", false)]
     [InlineData("tracking", true)]
     [InlineData("tracking", false)]
     public async Task A_patch_from_either_leg_sets_changes_and_clears_the_category_on_the_cash_leg(string group, bool fromCashLeg)
@@ -252,7 +253,6 @@ public class TransferCategoryQueryCostTests
         host.Interceptors.Add(counter);
         var api = new TestApi(host.CreateClient());
         var loan = new { rateBasisPoints = 600, repaymentCents = 150000, frequency = "monthly", nextDue = "2026-12-01" };
-        var food = await api.NewCategory("Cost Food");
 
         async Task<int> CommandsFor(Guid accountId)
         {
@@ -274,7 +274,7 @@ public class TransferCategoryQueryCostTests
             foreach (var (from, count) in new[] { (one, 1), (five, 5) })
             {
                 if (n > count) continue;
-                await api.CreateTransaction(new { accountId = from, date = "2026-11-12", amountCents = -1000, transferAccountId = target, categoryId = food });
+                await api.CreateTransaction(new { accountId = from, date = "2026-11-12", amountCents = -1000, transferAccountId = target });
                 await api.CreateTransaction(new { accountId = from, date = "2026-11-12", amountCents = -1000, transferAccountId = card });
             }
         }

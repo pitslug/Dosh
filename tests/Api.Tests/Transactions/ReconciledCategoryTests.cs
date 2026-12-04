@@ -72,6 +72,25 @@ public class ReconciledCategoryTests(TestHost host) : IClassFixture<TestHost>
         return lines;
     }
 
+    /// <summary>
+    /// A loan payment stored with another category (as an import or a row from before 4 December 2026 has it): entered by
+    /// hand, so it takes the loan's payment category, then re-pointed in the database. Returns the cash leg and the payment
+    /// category.
+    /// </summary>
+    private async Task<(Guid CashLeg, Guid Payment)> LoanPaymentStoredIn(Guid cash, Guid loan, Guid category, bool cleared)
+    {
+        var cashLeg = (await _api.CreateTransaction(new { accountId = cash, date = "2026-11-12", amountCents = -5000, transferAccountId = loan, cleared })).Id();
+        await StoreCategory(cashLeg, category);
+        return (cashLeg, (await _api.Account(loan)).GetProperty("paymentCategoryId").GetGuid());
+    }
+
+    /// <summary>Points a stored row at a category by a direct write, as an import or older data may have it.</summary>
+    private Task StoreCategory(Guid row, Guid? category) => host.WithDbAsync(async db =>
+    {
+        (await db.Set<Transaction>().SingleAsync(t => t.Id == row)).CategoryId = category;
+        await db.SaveChangesAsync();
+    });
+
     // ---- Allowed ----
 
     [Fact]
@@ -174,12 +193,12 @@ public class ReconciledCategoryTests(TestHost host) : IClassFixture<TestHost>
     }
 
     [Fact]
-    public async Task A_reconciled_cash_leg_of_a_loan_repayment_changes_its_category_from_the_cash_leg()
+    public async Task A_reconciled_cash_leg_of_a_tracking_transfer_changes_its_category_from_the_cash_leg()
     {
         var food = await _api.NewCategory("Rc Cash Leg Food");
         var fuel = await _api.NewCategory("Rc Cash Leg Fuel");
         var cash = await _api.CreateAccount("Rc Cash Leg Cash", openingCents: 100000);
-        var loan = await _api.CreateAccount("Rc Cash Leg Loan", group: "loan", openingCents: -1000000, loan: Loan);
+        var loan = await _api.CreateAccount("Rc Cash Leg Super", group: "tracking", openingCents: 500000, trackingKind: "super");
         var cashLeg = (await _api.CreateTransaction(new { accountId = cash, date = "2026-11-12", amountCents = -5000, transferAccountId = loan, categoryId = food, cleared = true })).Id();
         await Reconcile(_api, cash);
         var lockBefore = await Lock(cash);
@@ -191,12 +210,12 @@ public class ReconciledCategoryTests(TestHost host) : IClassFixture<TestHost>
     }
 
     [Fact]
-    public async Task A_loan_repayments_category_on_a_reconciled_cash_leg_changes_from_the_open_loan_leg()
+    public async Task A_tracking_transfers_category_on_a_reconciled_cash_leg_changes_from_the_open_tracking_leg()
     {
         var food = await _api.NewCategory("Rc Open Leg Food");
         var fuel = await _api.NewCategory("Rc Open Leg Fuel");
         var cash = await _api.CreateAccount("Rc Open Leg Cash", openingCents: 100000);
-        var loan = await _api.CreateAccount("Rc Open Leg Loan", group: "loan", openingCents: -1000000, loan: Loan);
+        var loan = await _api.CreateAccount("Rc Open Leg Super", group: "tracking", openingCents: 500000, trackingKind: "super");
         var cashLeg = (await _api.CreateTransaction(new { accountId = cash, date = "2026-11-12", amountCents = -5000, transferAccountId = loan, categoryId = food, cleared = true })).Id();
         var loanLeg = (await _api.Transactions(loan)).EnumerateArray().Single(t => t.Cents("amountCents") == 5000).Id();
         await Reconcile(_api, cash);
@@ -209,23 +228,24 @@ public class ReconciledCategoryTests(TestHost host) : IClassFixture<TestHost>
     }
 
     [Fact]
-    public async Task A_loan_repayments_category_changes_from_a_reconciled_loan_leg_whose_cash_leg_is_open()
+    public async Task A_loan_payments_category_changes_to_the_payment_category_from_a_reconciled_loan_leg_whose_cash_leg_is_open()
     {
         var food = await _api.NewCategory("Rc Loan Leg Food");
-        var fuel = await _api.NewCategory("Rc Loan Leg Fuel");
         var cash = await _api.CreateAccount("Rc Loan Leg Cash", openingCents: 100000);
         var loan = await _api.CreateAccount("Rc Loan Leg Loan", group: "loan", openingCents: -1000000, loan: Loan);
-        var cashLeg = (await _api.CreateTransaction(new { accountId = cash, date = "2026-11-12", amountCents = -5000, transferAccountId = loan, categoryId = food })).Id();
+        var (cashLeg, payment) = await LoanPaymentStoredIn(cash, loan, food, cleared: false);
         var loanLeg = (await _api.Transactions(loan)).EnumerateArray().Single(t => t.Cents("amountCents") == 5000).Id();
         await _api.Ok(Patch(loanLeg, new { cleared = true }));
         await Reconcile(_api, loan);
+        // Ticking the loan leg was a hand write, so it took the payment category; store another one again.
+        await StoreCategory(cashLeg, food);
         Assert.Equal("uncleared", (await _api.Transaction(cash, cashLeg)).Str("state"));
         var lockBefore = await Lock(loan);
 
-        var edited = await _api.Ok(Patch(loanLeg, new { categoryId = fuel }));
+        var edited = await _api.Ok(Patch(loanLeg, new { categoryId = payment }));
 
         Assert.Equal("reconciled", edited.Str("state"));
-        Assert.Equal(fuel, (await _api.Transaction(cash, cashLeg)).GetProperty("categoryId").GetGuid());
+        Assert.Equal(payment, (await _api.Transaction(cash, cashLeg)).GetProperty("categoryId").GetGuid());
         Assert.Equal(lockBefore, await Lock(loan));
     }
 
@@ -329,10 +349,10 @@ public class ReconciledCategoryTests(TestHost host) : IClassFixture<TestHost>
         var food = await _api.NewCategory("Rc Out Of Transfer Food");
         var cash = await _api.CreateAccount("Rc Out Of Transfer Cash", openingCents: 100000);
         var loan = await _api.CreateAccount("Rc Out Of Transfer Loan", group: "loan", openingCents: -1000000, loan: Loan);
-        var cashLeg = (await _api.CreateTransaction(new { accountId = cash, date = "2026-11-12", amountCents = -5000, transferAccountId = loan, categoryId = food, cleared = true })).Id();
+        var cashLeg = (await _api.CreateTransaction(new { accountId = cash, date = "2026-11-12", amountCents = -5000, transferAccountId = loan, cleared = true })).Id();
         await Reconcile(_api, cash);
 
-        Assert.Equal(Locked, await TestApi.Problem(await Patch(cashLeg, new { transferAccountId = (Guid?)null }), HttpStatusCode.Conflict));
+        Assert.Equal(Locked, await TestApi.Problem(await Patch(cashLeg, new { transferAccountId = (Guid?)null, categoryId = food }), HttpStatusCode.Conflict));
         Assert.Equal(loan, (await Stored(cashLeg)).TransferAccountId);
     }
 
@@ -519,9 +539,8 @@ public class ReconciledCategoryTests(TestHost host) : IClassFixture<TestHost>
         return (cash, cashLeg, other, otherLeg);
     }
 
+    // A loan payment never loses its category by hand (LoanPaymentCategoryTests), so this is a tracking transfer's rule.
     [Theory]
-    [InlineData("reconciled", "loan", "This transaction is reconciled, so it needs a category.")]
-    [InlineData("cleared", "loan", "This transaction is cleared, so it needs a category. Un-clear it before removing its category.")]
     [InlineData("reconciled", "tracking", "This transaction is reconciled, so it needs a category.")]
     [InlineData("cleared", "tracking", "This transaction is cleared, so it needs a category. Un-clear it before removing its category.")]
     public async Task A_settled_cash_leg_cannot_lose_its_category_through_its_open_other_leg(string state, string group, string words)
@@ -540,28 +559,31 @@ public class ReconciledCategoryTests(TestHost host) : IClassFixture<TestHost>
     }
 
     [Fact]
-    public async Task A_transfer_with_both_legs_reconciled_changes_its_category_from_either_leg_and_nothing_else()
+    public async Task A_loan_payment_with_both_legs_reconciled_takes_the_payment_category_from_either_leg_and_nothing_else()
     {
         var food = await _api.NewCategory("Rc Both Food");
-        var fuel = await _api.NewCategory("Rc Both Fuel");
         var cash = await _api.CreateAccount("Rc Both Cash", openingCents: 100000);
         var loan = await _api.CreateAccount("Rc Both Loan", group: "loan", openingCents: -1000000, loan: Loan);
-        var cashLeg = (await _api.CreateTransaction(new { accountId = cash, date = "2026-11-12", amountCents = -5000, transferAccountId = loan, categoryId = food, cleared = true })).Id();
+        var (cashLeg, payment) = await LoanPaymentStoredIn(cash, loan, food, cleared: true);
         var loanLeg = (await _api.Transactions(loan)).EnumerateArray().Single(t => t.Cents("amountCents") == 5000).Id();
         await _api.Ok(Patch(loanLeg, new { cleared = true }));
+        // Ticking the loan leg was a hand write, so it took the payment category; store another one again.
+        await StoreCategory(cashLeg, food);
         await Reconcile(_api, cash);
         await Reconcile(_api, loan);
         var locks = (await Lock(cash), await Lock(loan));
         static object Fixed(Transaction t) => (t.AccountId, t.Date, t.AmountCents, t.Memo, t.State, t.PayeeId, t.TransferAccountId, t.TransferPairId, t.IsIncome);
         var before = (Fixed(await Stored(cashLeg)), Fixed(await Stored(loanLeg)));
 
-        await _api.Ok(Patch(cashLeg, new { categoryId = fuel }));
-        Assert.Equal(fuel, (await Stored(cashLeg)).CategoryId);
-        await _api.Ok(Patch(loanLeg, new { categoryId = food }));
-        Assert.Equal(food, (await Stored(cashLeg)).CategoryId);
+        await _api.Ok(Patch(cashLeg, new { categoryId = payment }));
+        Assert.Equal(payment, (await Stored(cashLeg)).CategoryId);
+        await StoreCategory(cashLeg, food);
+        await _api.Ok(Patch(loanLeg, new { categoryId = payment }));
+        Assert.Equal(payment, (await Stored(cashLeg)).CategoryId);
         Assert.Null((await Stored(loanLeg)).CategoryId);
-        await TestApi.Problem(await Patch(loanLeg, new { categoryId = fuel, date = "2026-11-13" }), HttpStatusCode.Conflict);
-        await TestApi.Problem(await Patch(cashLeg, new { categoryId = fuel, amountCents = -6000 }), HttpStatusCode.Conflict);
+        await StoreCategory(cashLeg, food);
+        await TestApi.Problem(await Patch(loanLeg, new { categoryId = payment, date = "2026-11-13" }), HttpStatusCode.Conflict);
+        await TestApi.Problem(await Patch(cashLeg, new { categoryId = payment, amountCents = -6000 }), HttpStatusCode.Conflict);
 
         Assert.Equal(food, (await Stored(cashLeg)).CategoryId);
         Assert.Equal(before, (Fixed(await Stored(cashLeg)), Fixed(await Stored(loanLeg))));
@@ -576,12 +598,12 @@ public class ReconciledCategoryTests(TestHost host) : IClassFixture<TestHost>
         // Not reachable with valid data: a transfer leg has no payee. One is stored by hand here, so a save that names only
         // the category would also clear the payee, which the lock protects.
         var food = await _api.NewCategory("Rc Result Food");
-        var fuel = await _api.NewCategory("Rc Result Fuel");
         var cash = await _api.CreateAccount("Rc Result Cash", openingCents: 100000);
         var loan = await _api.CreateAccount("Rc Result Loan", group: "loan", openingCents: -1000000, loan: Loan);
         var payee = (await _api.CreateTransaction(new { accountId = cash, date = "2026-11-01", amountCents = -100, payeeName = "Rc Result Shop", categoryId = food, cleared = true }))
             .GetProperty("payeeId").GetGuid();
-        var cashLeg = (await _api.CreateTransaction(new { accountId = cash, date = "2026-11-12", amountCents = -5000, transferAccountId = loan, categoryId = food, cleared = true })).Id();
+        // The loan payment is stored in food, so the payment category is the one change its category may take.
+        var (cashLeg, fuel) = await LoanPaymentStoredIn(cash, loan, food, cleared: true);
         await Reconcile(_api, cash);
         await host.WithDbAsync(async db =>
         {
@@ -644,13 +666,18 @@ public class ReconciledCategoryTests(TestHost host) : IClassFixture<TestHost>
         Assert.Equal(food, (await Stored(row)).CategoryId);
     }
 
-    /// <summary>A repayment from cash to a loan in food, both legs open, whose cash leg then loses its category by a direct write: a row from before the stricter-leg rule.</summary>
-    private async Task<(Guid CashLeg, Guid LoanLeg, Guid Loan)> RepaymentInTheOldHole(string name, string loanState)
+    /// <summary>
+    /// A transfer from cash to a loan (taking its payment category) or a tracking account (in food), both legs open, whose other
+    /// leg is then settled and whose cash leg loses its category by a direct write: a row from before the stricter-leg rule.
+    /// </summary>
+    private async Task<(Guid CashLeg, Guid LoanLeg, Guid Loan)> RepaymentInTheOldHole(string name, string loanState, string group = "loan")
     {
         var food = await _api.NewCategory($"{name} Food");
         var cash = await _api.CreateAccount($"{name} Cash", openingCents: 100000);
-        var loan = await _api.CreateAccount($"{name} Loan", group: "loan", openingCents: -1000000, loan: Loan);
-        var cashLeg = (await _api.CreateTransaction(new { accountId = cash, date = "2026-11-12", amountCents = -5000, transferAccountId = loan, categoryId = food })).Id();
+        var loan = group == "loan"
+            ? await _api.CreateAccount($"{name} Loan", group: "loan", openingCents: -1000000, loan: Loan)
+            : await _api.CreateAccount($"{name} Super", group: "tracking", openingCents: 500000, trackingKind: "super");
+        var cashLeg = (await _api.CreateTransaction(new { accountId = cash, date = "2026-11-12", amountCents = -5000, transferAccountId = loan, categoryId = group == "loan" ? (Guid?)null : food })).Id();
         var loanLeg = (await _api.Transactions(loan)).EnumerateArray().Single(t => t.Cents("amountCents") == 5000).Id();
         await _api.Ok(Patch(loanLeg, new { cleared = true }));
         if (loanState == "reconciled") await Reconcile(_api, loan);
@@ -662,17 +689,28 @@ public class ReconciledCategoryTests(TestHost host) : IClassFixture<TestHost>
         return (cashLeg, loanLeg, loan);
     }
 
-    [Theory]
-    [InlineData("cleared")]
-    [InlineData("reconciled")]
-    public async Task An_edit_of_the_open_leg_of_a_transfer_without_a_category_names_its_settled_other_side(string loanState)
+    [Fact]
+    public async Task An_edit_of_the_open_leg_of_a_tracking_transfer_without_a_category_names_its_cleared_other_side()
     {
-        var (cashLeg, _, _) = await RepaymentInTheOldHole($"Rc Hole {loanState}", loanState);
+        var (cashLeg, _, _) = await RepaymentInTheOldHole("Rc Hole tracking", "cleared", "tracking");
 
         var detail = await TestApi.Problem(await Patch(cashLeg, new { memo = "repayment" }), HttpStatusCode.Conflict);
 
-        Assert.Equal($"The other side of this transfer is {loanState}, so it needs a category.", detail);
+        Assert.Equal("The other side of this transfer is cleared, so it needs a category.", detail);
         Assert.Equal("", (await Stored(cashLeg)).Memo);
+    }
+
+    [Theory]
+    [InlineData("cleared")]
+    [InlineData("reconciled")]
+    public async Task An_edit_of_the_open_leg_of_a_loan_payment_without_a_category_gives_it_the_payment_category(string loanState)
+    {
+        var (cashLeg, _, loan) = await RepaymentInTheOldHole($"Rc Hole {loanState}", loanState);
+
+        await _api.Ok(Patch(cashLeg, new { memo = "repayment" }));
+
+        var stored = await Stored(cashLeg);
+        Assert.Equal(((await _api.Account(loan)).GetProperty("paymentCategoryId").GetGuid(), "repayment"), (stored.CategoryId!.Value, stored.Memo));
     }
 
     [Fact]
@@ -680,7 +718,8 @@ public class ReconciledCategoryTests(TestHost host) : IClassFixture<TestHost>
     {
         var (app, cash, food, _) = await UndoHousehold();
         using var _ = app;
-        var loan = await app.Api.CreateAccount("Car Loan", group: "loan", openingCents: -1000000, loan: Loan);
+        // A tracking transfer: a loan payment never loses its category by hand.
+        var loan = await app.Api.CreateAccount("Super", group: "tracking", openingCents: 500000, trackingKind: "super");
         var cashLeg = (await app.Api.CreateTransaction(new { accountId = cash, date = "2026-11-12", amountCents = -5000, transferAccountId = loan, categoryId = food })).Id();
         var loanLeg = (await app.Api.Transactions(loan)).EnumerateArray().Single(t => t.Cents("amountCents") == 5000).Id();
         var step = UndoApp.StepOf(await app.Api.Ok(app.Api.Patch($"/api/transactions/{cashLeg}", new { categoryId = (Guid?)null })));

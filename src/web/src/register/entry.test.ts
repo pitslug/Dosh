@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
-  columnsOf, transferCarriesEffect, createBody, editBody, entryOptions, findOption, formFromTransaction, hiddenLineOptions, hiddenRowOptions, labelFor, loanPaymentDefault, MISSING_CATEGORY, newLine,
+  choosesCategory, columnsOf, transferCarriesEffect, createBody, editBody, entryOptions, findOption, fixedCategoryNote, fixedCategoryText, formFromTransaction, hiddenLineOptions, hiddenRowOptions, labelFor,
+  MISSING_CATEGORY, newLine,
   payeeOptions, payeeTextFor, plainRowTakesNoCategory, readEntry, leftToSplit, leftToSplitText,
   type Entry, type EntryForm, type LineForm, type RowContext,
 } from './entry';
@@ -29,11 +30,11 @@ const read2 = (f: EntryForm, existing: { outCents: number; inCents: number }): E
 };
 const tx = (over: Partial<Transaction>): Transaction => ({
   id: 't', budgetId: 'b1', accountId: 'e', date: '2026-12-10', amountCents: -1250, payeeId: 'p', payeeName: 'Corner shop', categoryId: 'g', categoryName: 'Groceries',
-  memo: '', state: 'uncleared', needsApproval: false, needsAttention: false, needsCategory: false, countsToCategorise: false, countsForAttention: false, isIncome: false, isStartingBalance: false, transferAccountId: null, splits: [], runningBalanceCents: 0,
+  memo: '', state: 'uncleared', needsApproval: false, needsAttention: false, needsCategory: false, countsToCategorise: false, countsForAttention: false, tickGivesCategory: false, isIncome: false, isStartingBalance: false, transferAccountId: null, splits: [], runningBalanceCents: 0,
   undoStepId: null, transferCategory: null, ...over,
 });
 /** A plain transfer to another cash account, as payeeOptions describes it. */
-const cashTransfer = (accountId: string) => ({ accountId, carriesEffect: false, repayment: false, payment: false, fixedCategoryId: null, loanDefault: null });
+const cashTransfer = (accountId: string) => ({ accountId, carriesEffect: false, payment: false, fixedCategoryId: null });
 
 describe('entryOptions', () => {
   it('offers categories, Unallocated and Split, and never a transfer', () => {
@@ -398,10 +399,11 @@ describe('which transfers carry a budget effect', () => {
     'loan-cash': true, 'loan-credit': false, 'loan-loan': false, 'loan-tracking': false,
     'tracking-cash': true, 'tracking-credit': false, 'tracking-loan': false, 'tracking-tracking': false,
   };
-  // A payment is the client's own word (owner, 1 December 2026): cash with a card or a loan, from either side. A card
-  // payment's category is the card's, shown and never sent.
+  // A payment is the client's own word (owner, 1 December 2026): cash with a card or a loan, from either side. Its
+  // category is fixed (owner, 4 December 2026), the card's or loan's payment category, shown and never sent; only a
+  // transfer with a tracking account takes a category chosen in the box (TransactionShape.LoanPaymentCategory).
   const payment = new Set(['cash-credit', 'credit-cash', 'cash-loan', 'loan-cash']);
-  const fixed = new Set(['cash-credit', 'credit-cash']);
+  const chosen = new Set(['cash-tracking', 'tracking-cash']);
   for (const a of groups) for (const b of groups) {
     it(`${a} to ${b}: ${serverSaysEffect[`${a}-${b}`] ? 'carries one' : 'carries none'}`, () => {
       expect(transferCarriesEffect(a, b)).toBe(serverSaysEffect[`${a}-${b}`]);
@@ -409,7 +411,8 @@ describe('which transfers carry a budget effect', () => {
       const target = payeeOptions(accts, 'x', []).find((o) => o.transfer);
       expect(target?.transfer?.carriesEffect).toBe(serverSaysEffect[`${a}-${b}`]);
       expect(target?.label).toBe(`${payment.has(`${a}-${b}`) ? 'Payment' : 'Transfer'}: That`);
-      expect(target?.transfer?.fixedCategoryId).toBe(fixed.has(`${a}-${b}`) ? (a === 'credit' ? 'px' : 'py') : null);
+      expect(target?.transfer?.fixedCategoryId).toBe(payment.has(`${a}-${b}`) ? (a === 'cash' ? 'py' : 'px') : null);
+      expect(target?.transfer && choosesCategory(target.transfer)).toBe(chosen.has(`${a}-${b}`));
     });
   }
   it('may carry one when the row\'s own account is not known, so nothing is cleared on a guess', () => {
@@ -422,84 +425,108 @@ describe('a transfer chosen in Payee and its category', () => {
   const accounts = [acct('e', 'Everyday'), acct('s', 'Savings'), acct('l', 'Home loan', { group: 'loan', paymentCategoryId: 'rp' }), acct('h', 'Home', { group: 'tracking' })];
   const cashSide: RowContext = { payees: payeeOptions(accounts, 'e', [{ name: 'Corner shop', lastCategoryId: 'g' }]) };
   const loanSide: RowContext = { payees: payeeOptions(accounts, 'l', []) };
+  const trackingSide: RowContext = { payees: payeeOptions(accounts, 'h', []) };
   /** Reads a row as the register would: a new row needs a payee; `requireCategory` is false for a plain row on a loan. */
   const readWith = (ctx: RowContext, over: Partial<EntryForm>, from: Transaction | null, requireCategory = true): Entry => {
     const r = readEntry(form(over), cats, from === null, from ? columnsOf(from) : null, requireCategory, [], ctx);
     if ('error' in r) throw new Error(r.error);
     return r;
   };
-  const effect = (categoryId: string | null, isIncome = false) => ({ categoryId, categoryName: null, isIncome, fixed: false });
-  const cashLeg = tx({ amountCents: -3000, transferAccountId: 'l', categoryId: 'g', payeeName: null, transferCategory: effect('g') });
-  // The loan leg stores no category: the server says on it what the cash leg holds.
-  const loanLeg = tx({ accountId: 'l', amountCents: 3000, transferAccountId: 'e', categoryId: null, categoryName: null, payeeName: null, transferCategory: effect('g') });
+  const effect = (categoryId: string | null, isIncome = false, fixed = false) => ({ categoryId, categoryName: null, isIncome, fixed, onWriteCategoryId: null, onWriteCategoryName: null, paymentCategoryId: null, paymentCategoryName: null, paymentCategoryHidden: false });
+  // A transfer with a tracking account: its category is chosen and sits on the cash leg.
+  const cashLeg = tx({ amountCents: -3000, transferAccountId: 'h', categoryId: 'g', payeeName: null, transferCategory: effect('g') });
+  // The tracking leg stores no category: the server says on it what the cash leg holds.
+  const trackingLeg = tx({ accountId: 'h', amountCents: 3000, transferAccountId: 'e', categoryId: null, categoryName: null, payeeName: null, transferCategory: effect('g') });
+  // A loan payment: its category is fixed (owner, 4 December 2026), the loan's payment category, which the server sets.
+  const loanCashLeg = tx({ amountCents: -3000, transferAccountId: 'l', categoryId: 'rp', payeeName: null, transferCategory: effect('rp', false, true) });
+  const loanLeg = tx({ accountId: 'l', amountCents: 3000, transferAccountId: 'e', categoryId: null, categoryName: null, payeeName: null, transferCategory: effect('rp', false, true) });
 
-  it('marks a transfer between cash and a loan as a repayment, and one with a tracking account as a transfer, both carrying an effect', () => {
-    expect(findOption(cashSide.payees ?? [], 'Payment: Home loan')?.transfer).toEqual(
-      { accountId: 'l', carriesEffect: true, repayment: true, payment: true, fixedCategoryId: null, loanDefault: { categoryId: 'rp', redrawColumn: 'in' } });
-    expect(findOption(cashSide.payees ?? [], 'Transfer: Home')?.transfer).toEqual(
-      { accountId: 'h', carriesEffect: true, repayment: false, payment: false, fixedCategoryId: null, loanDefault: null });
-    expect(findOption(loanSide.payees ?? [], 'Payment: Everyday')?.transfer).toEqual(
-      { accountId: 'e', carriesEffect: true, repayment: true, payment: true, fixedCategoryId: null, loanDefault: { categoryId: 'rp', redrawColumn: 'out' } });
+  it('marks a loan payment as a payment with its fixed category, and a transfer with a tracking account as one whose category is chosen', () => {
+    expect(findOption(cashSide.payees ?? [], 'Payment: Home loan')?.transfer).toEqual({ accountId: 'l', carriesEffect: true, payment: true, fixedCategoryId: 'rp' });
+    expect(findOption(cashSide.payees ?? [], 'Transfer: Home')?.transfer).toEqual({ accountId: 'h', carriesEffect: true, payment: false, fixedCategoryId: null });
+    expect(findOption(loanSide.payees ?? [], 'Payment: Everyday')?.transfer).toEqual({ accountId: 'e', carriesEffect: true, payment: true, fixedCategoryId: 'rp' });
   });
-  it('refuses a cash-to-loan repayment with no category, and sends the one chosen', () => {
-    expect(readEntry(form({ payee: 'Payment: Home loan', category: '' }), cats, true, null, true, [], cashSide))
-      .toEqual({ error: 'Choose a category for this repayment.', field: 'category' });
+  it('sends no category for a new loan payment from either side, a payment into the loan or a redraw, whatever the box held', () => {
+    expect(createBody('e', readWith(cashSide, { payee: 'Payment: Home loan', category: '' }, null)))
+      .toEqual({ accountId: 'e', date: '2026-12-10', amountCents: -1250, transferAccountId: 'l' });
+    expect(createBody('e', readWith(cashSide, { payee: 'Payment: Home loan', category: 'Groceries' }, null)))
+      .toEqual({ accountId: 'e', date: '2026-12-10', amountCents: -1250, transferAccountId: 'l' });
+    expect(createBody('e', readWith(cashSide, { payee: 'Payment: Home loan', category: 'Unallocated', out: '', in: '500' }, null)))
+      .toEqual({ accountId: 'e', date: '2026-12-10', amountCents: 50000, transferAccountId: 'l' });
+    expect(createBody('l', readWith(loanSide, { payee: 'Payment: Everyday', category: '', out: '200' }, null, false)))
+      .toEqual({ accountId: 'l', date: '2026-12-10', amountCents: -20000, transferAccountId: 'e' });
+    // Text that names nothing is not read either: the box is not there.
+    expect(readEntry(form({ payee: 'Payment: Home loan', category: 'Nothing like it' }), cats, true, null, true, [], cashSide)).not.toHaveProperty('error');
+  });
+  it('refuses a transfer with a tracking account with no category, and sends the one chosen', () => {
     expect(readEntry(form({ payee: 'Transfer: Home', category: '' }), cats, true, null, true, [], cashSide))
       .toEqual({ error: 'Choose a category for this transfer.', field: 'category' });
-    expect(createBody('e', readWith(cashSide, { payee: 'Payment: Home loan', category: 'Home loan repayment' }, null)))
-      .toEqual({ accountId: 'e', date: '2026-12-10', amountCents: -1250, transferAccountId: 'l', categoryId: 'rp' });
+    expect(createBody('e', readWith(cashSide, { payee: 'Transfer: Home', category: 'Groceries' }, null)))
+      .toEqual({ accountId: 'e', date: '2026-12-10', amountCents: -1250, transferAccountId: 'h', categoryId: 'g' });
   });
-  it('accepts Unallocated on a transfer with a loan, as money in from a redraw', () => {
-    expect(createBody('e', readWith(cashSide, { payee: 'Payment: Home loan', category: 'Unallocated', out: '', in: '500' }, null)))
-      .toEqual({ accountId: 'e', date: '2026-12-10', amountCents: 50000, transferAccountId: 'l', isIncome: true });
+  it('accepts Unallocated on a transfer with a tracking account, as money in from a sale', () => {
+    expect(createBody('e', readWith(cashSide, { payee: 'Transfer: Home', category: 'Unallocated', out: '', in: '500' }, null)))
+      .toEqual({ accountId: 'e', date: '2026-12-10', amountCents: 50000, transferAccountId: 'h', isIncome: true });
   });
   it('refuses Split on a transfer', () => {
-    expect(readEntry(form({ payee: 'Payment: Home loan', category: 'Split', lines: [line({ category: 'Groceries', out: '12.50' })] }), cats, true, null, true, [], cashSide))
+    expect(readEntry(form({ payee: 'Transfer: Home', category: 'Split', lines: [line({ category: 'Groceries', out: '12.50' })] }), cats, true, null, true, [], cashSide))
       .toEqual({ error: 'A transfer cannot be split.', field: 'category' });
   });
-  it('still asks for the category of a stored repayment edited on the cash side, which holds it', () => {
-    expect(readEntry(form({ payee: 'Payment: Home loan', category: '', out: '30' }), cats, false, columnsOf(cashLeg), true, [], cashSide))
-      .toEqual({ error: 'Choose a category for this repayment.', field: 'category' });
+  it('still asks for the category of a stored tracking transfer edited on the cash side, which holds it', () => {
+    expect(readEntry(form({ payee: 'Transfer: Home', category: '', out: '30' }), cats, false, columnsOf(cashLeg), true, [], cashSide))
+      .toEqual({ error: 'Choose a category for this transfer.', field: 'category' });
   });
-  it('asks for the category on the loan\'s own register too, where a plain row needs none: the server puts it on the cash side', () => {
-    expect(readEntry(form({ payee: 'Payment: Everyday', category: '' }), cats, true, null, false, [], loanSide))
-      .toEqual({ error: 'Choose a category for this repayment.', field: 'category' });
-    expect(createBody('l', readWith(loanSide, { payee: 'Payment: Everyday', category: 'Home loan repayment', out: '', in: '500' }, null, false)))
-      .toEqual({ accountId: 'l', date: '2026-12-10', amountCents: 50000, transferAccountId: 'e', categoryId: 'rp' });
+  it('asks for the category on the tracking account\'s side too: the server puts it on the cash side', () => {
+    expect(readEntry(form({ payee: 'Transfer: Everyday', category: '' }), cats, true, null, false, [], trackingSide))
+      .toEqual({ error: 'Choose a category for this transfer.', field: 'category' });
+    expect(createBody('h', readWith(trackingSide, { payee: 'Transfer: Everyday', category: 'Groceries', out: '', in: '500' }, null, false)))
+      .toEqual({ accountId: 'h', date: '2026-12-10', amountCents: 50000, transferAccountId: 'e', categoryId: 'g' });
     expect(readWith(loanSide, { payee: 'Interest added', category: '' }, null, false).choice).toEqual({ kind: 'none' });
   });
-  it('opens a stored repayment showing the category the server reports, on either leg', () => {
+  it('opens a stored tracking transfer showing the category the server reports, on either leg', () => {
     const labelOf = (c: Parameters<typeof labelFor>[1]) => labelFor(cats, c);
     expect(formFromTransaction(cashLeg, labelOf).category).toBe('Groceries');
-    expect(formFromTransaction(loanLeg, labelOf).category).toBe('Groceries');
-    expect(formFromTransaction({ ...loanLeg, transferCategory: effect(null, true) }, labelOf).category).toBe('Unallocated');
-    expect(formFromTransaction({ ...loanLeg, transferCategory: effect(null) }, labelOf).category).toBe('');
+    expect(formFromTransaction(trackingLeg, labelOf).category).toBe('Groceries');
+    expect(formFromTransaction({ ...trackingLeg, transferCategory: effect(null, true) }, labelOf).category).toBe('Unallocated');
+    expect(formFromTransaction({ ...trackingLeg, transferCategory: effect(null) }, labelOf).category).toBe('');
   });
-  it('sends from the loan side only what changed against the category the server reports, and changes it to another or to income', () => {
-    expect(editBody(loanLeg, readWith(loanSide, { payee: 'Payment: Everyday', category: 'Groceries', out: '', in: '30', memo: 'extra' }, loanLeg, false))).toEqual({ memo: 'extra' });
-    expect(editBody(loanLeg, readWith(loanSide, { payee: 'Payment: Everyday', category: 'Home loan repayment', out: '', in: '30' }, loanLeg, false))).toEqual({ categoryId: 'rp' });
-    expect(editBody(loanLeg, readWith(loanSide, { payee: 'Payment: Everyday', category: 'Unallocated', out: '', in: '30' }, loanLeg, false))).toEqual({ isIncome: true });
-    const income = { ...loanLeg, transferCategory: effect(null, true) };
-    expect(editBody(income, readWith(loanSide, { payee: 'Payment: Everyday', category: 'Groceries', out: '', in: '30' }, income, false))).toEqual({ categoryId: 'g' });
+  it('sends from the tracking side only what changed against the category the server reports, and changes it to another or to income', () => {
+    const edited = (over: Partial<EntryForm>, from = trackingLeg) => editBody(from, readWith(trackingSide, { payee: 'Transfer: Everyday', out: '', in: '30', ...over }, from, false));
+    expect(edited({ category: 'Groceries', memo: 'extra' })).toEqual({ memo: 'extra' });
+    expect(edited({ category: 'Home loan repayment' })).toEqual({ categoryId: 'rp' });
+    expect(edited({ category: 'Unallocated' })).toEqual({ isIncome: true });
+    expect(edited({ category: 'Groceries' }, { ...trackingLeg, transferCategory: effect(null, true) })).toEqual({ categoryId: 'g' });
   });
-  it('asks for the category of a stored repayment that has none, on either leg: an empty box is never read as "keep"', () => {
-    const none = { ...loanLeg, transferCategory: effect(null) };
-    expect(readEntry(form({ payee: 'Payment: Everyday', category: '', out: '', in: '30' }), cats, true, columnsOf(none), false, [], { ...loanSide, payeeMustExist: true }))
-      .toEqual({ error: 'Choose a category for this repayment.', field: 'category' });
-    const tracking: RowContext = { payees: payeeOptions(accounts, 'h', []), payeeMustExist: true };
-    expect(readEntry(form({ payee: 'Transfer: Everyday', category: '', out: '', in: '30' }), cats, true, columnsOf(none), false, [], tracking))
+  it('opens a stored loan payment with no box and sends nothing about its category from either leg, whatever it holds', () => {
+    const labelOf = (c: Parameters<typeof labelFor>[1]) => labelFor(cats, c);
+    expect(formFromTransaction(loanLeg, labelOf).category).toBe('');
+    const ctx = { ...loanSide, payeeMustExist: true };
+    const save = (from: Transaction) => {
+      const e = readEntry(form({ payee: 'Payment: Everyday', category: '', out: '', in: '30', memo: 'extra' }), cats, true, columnsOf(from), false, [], ctx);
+      if ('error' in e) throw new Error(e.error);
+      return editBody(from, e);
+    };
+    expect(save(loanLeg)).toEqual({ memo: 'extra' });
+    // Stored before 4 December 2026 with income or nothing: the server gives it the payment category on this save.
+    expect(save({ ...loanLeg, transferCategory: effect(null, true, true) })).toEqual({ memo: 'extra' });
+    expect(save({ ...loanLeg, transferCategory: effect(null, false, true) })).toEqual({ memo: 'extra' });
+    expect(editBody(loanCashLeg, readWith(cashSide, { payee: 'Payment: Home loan', category: '', out: '45' }, loanCashLeg))).toEqual({ amountCents: -4500 });
+  });
+  it('asks for the category of a stored tracking transfer that has none: an empty box is never read as "keep"', () => {
+    const none = { ...trackingLeg, transferCategory: effect(null) };
+    expect(readEntry(form({ payee: 'Transfer: Everyday', category: '', out: '', in: '30' }), cats, true, columnsOf(none), false, [], { ...trackingSide, payeeMustExist: true }))
       .toEqual({ error: 'Choose a category for this transfer.', field: 'category' });
   });
   it('opens the tracking leg of an imported transfer with no category empty, and asks for one (tracking accounts have no register in the web client, so it is checked only here)', () => {
-    const trackingLeg = tx({ accountId: 'h', amountCents: 3000, transferAccountId: 'e', categoryId: null, categoryName: null, payeeName: null, transferCategory: effect(null) });
+    const imported = tx({ accountId: 'h', amountCents: 3000, transferAccountId: 'e', categoryId: null, categoryName: null, payeeName: null, transferCategory: effect(null) });
     const tracking: RowContext = { payees: payeeOptions(accounts, 'h', []), payeeMustExist: true };
-    const f = formFromTransaction(trackingLeg, (c) => labelFor(cats, c), payeeTextFor(tracking.payees ?? [], trackingLeg));
+    const f = formFromTransaction(imported, (c) => labelFor(cats, c), payeeTextFor(tracking.payees ?? [], imported));
     expect(f.payee).toBe('Transfer: Everyday');
     expect(f.category).toBe('');
-    expect(readEntry({ ...f, memo: 'note' }, cats, true, columnsOf(trackingLeg), false, [], tracking))
+    expect(readEntry({ ...f, memo: 'note' }, cats, true, columnsOf(imported), false, [], tracking))
       .toEqual({ error: 'Choose a category for this transfer.', field: 'category' });
   });
-  it('turns the loan side of a repayment into a plain loan row, clearing the category or income the cash side held', () => {
+  it('turns the loan side of a loan payment into a plain loan row, clearing the category or income the cash side held', () => {
     expect(editBody(loanLeg, readWith(loanSide, { payee: 'Interest added', category: '', out: '', in: '30' }, loanLeg, false)))
       .toEqual({ transferAccountId: null, payeeName: 'Interest added', categoryId: null, isIncome: false });
   });
@@ -529,9 +556,18 @@ describe('a transfer chosen in Payee and its category', () => {
     const row = tx({ accountId: 'gone', amountCents: -3000 });
     expect(editBody(row, readWith(unknown, { payee: 'Transfer: Savings', out: '30' }, row))).toEqual({ transferAccountId: 's' });
   });
-  it('keeps the category of a row that becomes a transfer to a loan, which carries it', () => {
+  it('sends nothing about the category when a row becomes a loan payment: the server gives it the payment category', () => {
     const row = tx({ amountCents: -3000 });
     expect(editBody(row, readWith(cashSide, { payee: 'Payment: Home loan', out: '30' }, row))).toEqual({ transferAccountId: 'l' });
+    const income = tx({ amountCents: 3000, categoryId: null, isIncome: true });
+    expect(editBody(income, readWith(cashSide, { payee: 'Payment: Home loan', category: 'Unallocated', out: '', in: '30' }, income))).toEqual({ transferAccountId: 'l' });
+    expect(editBody(cashLeg, readWith(cashSide, { payee: 'Payment: Home loan', category: 'Groceries', out: '30' }, cashLeg))).toEqual({ transferAccountId: 'l' });
+  });
+  it('asks for a category when a loan payment becomes a transfer with a tracking account, its box starting empty', () => {
+    expect(formFromTransaction(loanCashLeg, (c) => labelFor(cats, c)).category).toBe('');
+    expect(readEntry(form({ payee: 'Transfer: Home', category: '', out: '30' }), cats, false, columnsOf(loanCashLeg), true, [], { ...cashSide, payeeMustExist: true }))
+      .toEqual({ error: 'Choose a category for this transfer.', field: 'category' });
+    expect(editBody(loanCashLeg, readWith(cashSide, { payee: 'Transfer: Home', category: 'Groceries', out: '30' }, loanCashLeg))).toEqual({ transferAccountId: 'h', categoryId: 'g' });
   });
 });
 
@@ -563,28 +599,55 @@ describe('payments', () => {
   });
   it('gives a card payment its card\'s payment category to show, and sends none', () => {
     const ctx: RowContext = { payees: payeeOptions(accounts, 'e', []) };
-    expect(findOption(ctx.payees ?? [], 'Payment: Visa')?.transfer).toEqual(
-      { accountId: 'c', carriesEffect: false, repayment: false, payment: true, fixedCategoryId: 'cp', loanDefault: null });
+    expect(findOption(ctx.payees ?? [], 'Payment: Visa')?.transfer).toEqual({ accountId: 'c', carriesEffect: false, payment: true, fixedCategoryId: 'cp' });
     expect(findOption(payeeOptions(accounts, 'c', []), 'Payment: Everyday')?.transfer?.fixedCategoryId).toBe('cp');
     const e = readEntry(form({ payee: 'Payment: Visa', category: 'Groceries' }), cats, true, null, true, [], ctx);
     if ('error' in e) throw new Error(e.error);
     expect(createBody('e', e)).toEqual({ accountId: 'e', date: '2026-12-10', amountCents: -1250, transferAccountId: 'c' });
   });
-  it('fills a loan payment with the loan\'s payment category, and Unallocated for a redraw, from either side', () => {
+  it('gives a loan payment the loan\'s payment category to show, from either side', () => {
+    expect(findOption(payeeOptions(accounts, 'e', []), 'Payment: Home loan')?.transfer?.fixedCategoryId).toBe('rp');
+    expect(findOption(payeeOptions(accounts, 'l', []), 'Payment: Everyday')?.transfer?.fixedCategoryId).toBe('rp');
+  });
+
+  describe('the greyed words in a payment\'s Category cell, and the line saying what Save changes (fixedCategoryText, fixedCategoryNote)', () => {
     const cashSide = payeeOptions(accounts, 'e', []);
-    const loanSide = payeeOptions(accounts, 'l', []);
-    const fill = (opts: typeof cashSide, payee: string, out: string, inn: string) =>
-      loanPaymentDefault(findOption(opts, payee)?.transfer, form({ payee, out, in: inn }), cats);
-    expect(fill(cashSide, 'Payment: Home loan', '1500', '')).toBe('Home loan repayment');
-    expect(fill(cashSide, 'Payment: Home loan', '', '')).toBe('Home loan repayment');
-    expect(fill(cashSide, 'Payment: Home loan', '', '200')).toBe('Unallocated');
-    expect(fill(loanSide, 'Payment: Everyday', '', '1500')).toBe('Home loan repayment');
-    expect(fill(loanSide, 'Payment: Everyday', '200', '')).toBe('Unallocated');
-    expect(fill(cashSide, 'Payment: Visa', '10', '')).toBeNull();
-    expect(fill(cashSide, 'Transfer: Home', '10', '')).toBeNull();
-    expect(loanPaymentDefault(undefined, form({}), cats)).toBeNull();
-    // A loan whose payment category is not offered (hidden) fills nothing.
-    expect(loanPaymentDefault(findOption(cashSide, 'Payment: Home loan')?.transfer, form({}), options)).toBeNull();
+    const target = (label: string) => findOption(cashSide, label)?.transfer;
+    const nameOf = (c: Parameters<typeof labelFor>[1]) => labelFor(cats, c);
+    // `gives`: the server says a hand write stores the loan's payment category (onWriteCategoryId, TransactionShape.LoanPaymentOnWrite).
+    const fixedEffect = (categoryId: string | null, categoryName: string | null, isIncome = false, gives = false) =>
+      ({ categoryId, categoryName, isIncome, fixed: true, onWriteCategoryId: gives ? 'rp' : null, onWriteCategoryName: gives ? 'Home loan repayment' : null, paymentCategoryId: null, paymentCategoryName: null, paymentCategoryHidden: false });
+    const storedTo = (accountId: string, effect: ReturnType<typeof fixedEffect> | null) => ({ transferAccountId: accountId, transferCategory: effect });
+    // [what, Payee answer, the stored row, the words, the line]
+    const cases: [string, string, Parameters<typeof fixedCategoryText>[1], string | null, string | null][] = [
+      ['a new card payment', 'Payment: Visa', undefined, 'Card payment', null],
+      ['a new loan payment', 'Payment: Home loan', undefined, 'Home loan repayment', null],
+      ['a stored loan payment in its payment category', 'Payment: Home loan', storedTo('l', fixedEffect('rp', 'Home loan repayment', false, true)), 'Home loan repayment', null],
+      ['a stored loan payment in another category that a write gives the payment category', 'Payment: Home loan', storedTo('l', fixedEffect('g', 'Groceries', false, true)),
+        'Home loan repayment', 'Was Groceries. Save gives it Home loan repayment.'],
+      ['a stored income redraw that a write gives the payment category', 'Payment: Home loan', storedTo('l', fixedEffect(null, null, true, true)),
+        'Home loan repayment', 'Was Unallocated. Save gives it Home loan repayment.'],
+      ['a stored loan payment holding nothing that a write gives the payment category', 'Payment: Home loan', storedTo('l', fixedEffect(null, null, false, true)),
+        'Home loan repayment', 'Had no category. Save gives it Home loan repayment.'],
+      ['a reconciled loan payment in another category, which a write keeps', 'Payment: Home loan', storedTo('l', fixedEffect('g', 'Groceries')), 'Groceries', null],
+      ['a kept category the server names not', 'Payment: Home loan', storedTo('l', fixedEffect('g', null)), 'Groceries', null],
+      ['a reconciled income redraw, which a write keeps', 'Payment: Home loan', storedTo('l', fixedEffect(null, null, true)), 'Unallocated', null],
+      ['a closed loan\'s payment holding nothing, which a write keeps', 'Payment: Home loan', storedTo('l', fixedEffect(null, null)), '', null],
+      ['a stored payment to another account', 'Payment: Home loan', storedTo('c', fixedEffect('cp', 'Visa')), 'Home loan repayment', null],
+      ['a stored card payment', 'Payment: Visa', storedTo('c', fixedEffect('cp', 'Visa')), 'Visa', null],
+      ['a transfer with a tracking account', 'Transfer: Home', undefined, null, null],
+      ['a transfer with no budget effect', 'Transfer: Savings', undefined, null, null],
+    ];
+    for (const [what, payee, stored, words, line] of cases) {
+      it(what, () => {
+        expect(fixedCategoryText(target(payee), stored, nameOf)).toBe(words);
+        expect(fixedCategoryNote(target(payee), stored, nameOf)).toBe(line);
+      });
+    }
+    it('says nothing for an ordinary row', () => {
+      expect(fixedCategoryText(undefined, undefined, nameOf)).toBeNull();
+      expect(fixedCategoryNote(undefined, undefined, nameOf)).toBeNull();
+    });
   });
 });
 
@@ -592,7 +655,8 @@ describe('a stored row on a hidden category', () => {
   // `options` offers Unallocated, Groceries and Fuel; 'old' and 'rp' are hidden, so the box does not offer them.
   const plain = tx({ categoryId: 'old', categoryName: 'Old fuel' });
   const accounts = [acct('e', 'Everyday'), acct('l', 'Car loan', { group: 'loan', paymentCategoryId: 'rp', isClosed: true })];
-  const effect = { categoryId: 'rp', categoryName: 'Car loan', isIncome: false, fixed: false };
+  // A closed loan: a hand write keeps what is stored, so the server sends no category a write would give it.
+  const effect = { categoryId: 'rp', categoryName: 'Car loan', isIncome: false, fixed: true, onWriteCategoryId: null, onWriteCategoryName: null, paymentCategoryId: null, paymentCategoryName: null, paymentCategoryHidden: false };
   const cashLeg = tx({ amountCents: -50000, transferAccountId: 'l', categoryId: 'rp', categoryName: 'Car loan', payeeName: null, transferCategory: effect });
   const loanLeg = tx({ accountId: 'l', amountCents: 50000, transferAccountId: 'e', categoryId: null, categoryName: null, payeeName: null, transferCategory: effect });
   const ctx = (t: Transaction): RowContext => ({ payees: payeeOptions(accounts, t.accountId, [{ name: 'Corner shop' }], { include: t.transferAccountId }), payeeMustExist: !!t.transferAccountId });
@@ -610,16 +674,20 @@ describe('a stored row on a hidden category', () => {
     expect(hiddenRowOptions(plain, options)).toEqual([{ label: 'Old fuel (hidden)', choice: { kind: 'category', id: 'old' } }]);
     expect(noteOnly(plain)).toEqual({ category: 'Old fuel (hidden)', body: { memo: 'note' } });
   });
-  it('offers a payment to a closed loan its hidden payment category, from the cash leg and from the loan\'s', () => {
-    expect(noteOnly(cashLeg)).toEqual({ category: 'Car loan (hidden)', body: { memo: 'note' } });
-    expect(noteOnly(loanLeg, false)).toEqual({ category: 'Car loan (hidden)', body: { memo: 'note' } });
+  it('shows a payment to a closed loan its hidden payment category as words, with no box, from the cash leg and from the loan\'s', () => {
+    // A loan payment's category is fixed (owner, 4 December 2026): no extra answer, and a note-only save sends only the note.
+    expect(hiddenRowOptions(cashLeg, options)).toEqual([]);
+    expect(noteOnly(cashLeg)).toEqual({ category: '', body: { memo: 'note' } });
+    expect(noteOnly(loanLeg, false)).toEqual({ category: '', body: { memo: 'note' } });
+    const transfer = findOption(ctx(loanLeg).payees ?? [], 'Payment: Everyday')?.transfer;
+    expect(fixedCategoryText(transfer, loanLeg, (c) => labelFor(options, c))).toBe('Car loan');
   });
   it('offers nothing extra for a category the box offers, a split, income, a row with none, or a card payment', () => {
     expect(hiddenRowOptions(tx({}), options)).toEqual([]);
     expect(hiddenRowOptions(stored({}), options)).toEqual([]);
     expect(hiddenRowOptions(tx({ categoryId: null, isIncome: true }), options)).toEqual([]);
     expect(hiddenRowOptions(tx({ categoryId: null }), options)).toEqual([]);
-    expect(hiddenRowOptions(tx({ transferAccountId: 'c', categoryId: null, transferCategory: { categoryId: 'cp', categoryName: 'Visa', isIncome: false, fixed: true } }), options)).toEqual([]);
+    expect(hiddenRowOptions(tx({ transferAccountId: 'c', categoryId: null, transferCategory: { categoryId: 'cp', categoryName: 'Visa', isIncome: false, fixed: true, onWriteCategoryId: null, onWriteCategoryName: null, paymentCategoryId: null, paymentCategoryName: null, paymentCategoryHidden: false } }), options)).toEqual([]);
   });
   it('gives the extra answer a label no other answer has', () => {
     const clash = entryOptions([{ value: '__u', label: 'Unallocated', unallocated: true }, { value: 'x', label: 'Old fuel (hidden)' }]);

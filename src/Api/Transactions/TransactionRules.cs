@@ -114,6 +114,13 @@ public static class TransactionRules
         leg == AccountGroup.Cash && otherLeg is AccountGroup.Loan or AccountGroup.Tracking;
 
     /// <summary>
+    /// A loan payment: a transfer between a cash account and a loan, either way (a payment into the loan or a redraw out of
+    /// it). By hand it always uses the loan's payment category on its cash leg (owner, 4 December 2026; SPEC 4.4).
+    /// </summary>
+    public static bool IsLoanPayment(AccountGroup leg, AccountGroup otherLeg) =>
+        (leg, otherLeg) is (AccountGroup.Cash, AccountGroup.Loan) or (AccountGroup.Loan, AccountGroup.Cash);
+
+    /// <summary>
     /// A card may transfer only to or from a cash account or another card. A card-to-loan or card-to-tracking
     /// transfer would add payment money no cash backs, so the budget engine refuses it (SPEC 2.4).
     /// </summary>

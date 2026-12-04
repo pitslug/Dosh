@@ -141,7 +141,11 @@ export interface FixtureOptions {
    * transfer that needs a category; an import is the only way such a row arrives, so a test seeds it here. `state` is the
    * first leg's (default uncleared): a reconciled one stands for a row reconciled before the category rule.
    */
-  importedTransfers?: { budgetId: string; accountId: string; transferAccountId: string; date: string; amountCents: number; otherNeedsApproval?: boolean; state?: TransactionState }[];
+  importedTransfers?: {
+    budgetId: string; accountId: string; transferAccountId: string; date: string; amountCents: number; otherNeedsApproval?: boolean; state?: TransactionState;
+    /** The category or income an import stored on the first leg (the cash side), as a loan payment from before 4 December 2026 may hold. */
+    categoryId?: string | null; isIncome?: boolean;
+  }[];
   /**
    * Tests only: rows already in a category's moves list (SPEC 4.6, "Changes this month"), oldest first, each a set from
    * `before` to `after`, so a test of the list's cap need not make hundreds of writes.
@@ -470,6 +474,8 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
         ...t, budgetId, categoryName: categoryName(t.categoryId), needsAttention: needsAttention(stored), needsCategory: needsCategory(stored),
         countsToCategorise: countsToCategorise(stored), countsForAttention: countsForAttention(stored), undoStepId: null,
         transferCategory: transferCategory(stored),
+        // As the server's TickGivesCategory (review A2): waits for a category that a tick gives it.
+        tickGivesCategory: needsCategory(stored) && !!transferCategory(stored)?.onWriteCategoryId,
         splits: t.splits.map((s) => ({ ...s, categoryName: categoryName(s.categoryId) ?? s.categoryName })),
       };
     };
@@ -673,19 +679,67 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
         : 'Choose a category before clearing this transaction.');
     };
     /**
+     * As TransactionShape.LoanPaymentCategory: a transfer between cash and a loan, either way, is a loan payment, which by
+     * hand always takes the loan's payment category (owner, 4 December 2026). Null for any other pair.
+     */
+    const loanPaymentCategory = (aId: string, bId: string | null | undefined): string | null => {
+      const a = accounts.find((x) => x.id === aId), b = accounts.find((x) => x.id === bId);
+      const loan = a?.group === 'cash' && b?.group === 'loan' ? b : a?.group === 'loan' && b?.group === 'cash' ? a : undefined;
+      return loan?.paymentCategoryId ?? null;
+    };
+    /**
+     * As TransactionShape.LoanPaymentOnWrite, the one rule (owner, 4 December 2026; review B1 and A1): null when the pair is not
+     * a loan payment. A hand write gives the loan's payment category only while the loan is open and the stored transfer's cash
+     * leg is not reconciled (a new or moved transfer has none stored); otherwise it keeps the stored effect. `stored` is the
+     * row the write replaces, if any; its transfer counts only while it joins the same two accounts.
+     */
+    const loanPaymentOnWrite = (accountId: string, transferAccountId: string | null | undefined, stored?: SeedTransaction) => {
+      const payment = loanPaymentCategory(accountId, transferAccountId);
+      if (!payment) return null;
+      const loan = accounts.find((a) => a.id === (groupOf(accountId) === 'loan' ? accountId : transferAccountId));
+      const same = stored && stored.accountId === accountId && stored.transferAccountId === transferAccountId ? stored : undefined;
+      const pair = same ? otherLeg(same) : undefined;
+      const kept = same ? { categoryId: same.categoryId ?? pair?.categoryId ?? null, isIncome: same.isIncome || !!pair?.isIncome } : null;
+      const cashLegState = !same ? null : groupOf(accountId) === 'cash' ? same.state : pair?.state ?? null;
+      const gives = !loan?.isClosed && cashLegState !== 'reconciled';
+      const accepts = (categoryId: string | null | undefined, isIncome: boolean | undefined) =>
+        ((categoryId ?? null) === payment && !isIncome) || (!gives && !!kept && kept.categoryId === (categoryId ?? null) && kept.isIncome === !!isIncome);
+      return { payment, gives, accepts };
+    };
+    /** TransactionShape's refusal of a loan payment's effect that a hand write may not store, in its words and code. */
+    const refuseOtherLoanPaymentCategory = (fromId: string, toId: string | undefined, categoryId: string | null | undefined, isIncome: boolean | undefined, stored?: SeedTransaction) => {
+      if (loanPaymentOnWrite(fromId, toId, stored)?.accepts(categoryId, isIncome) === false) {
+        throw new ApiError(400, "A payment to or from a loan always uses the loan's payment category, so it takes no other category or income.", null, 'loan_payment_category');
+      }
+    };
+    /** As TransactionWriter.GiveLoanPaymentCategory: a hand write to a stored loan payment gives its cash leg the payment category, where the rule says so. */
+    const giveLoanPaymentCategory = (t: SeedTransaction) => {
+      const rule = loanPaymentOnWrite(t.accountId, t.transferAccountId, t);
+      const cashLeg = !rule?.gives ? undefined : groupOf(t.accountId) === 'cash' ? t : otherLeg(t);
+      if (rule && cashLeg) { cashLeg.categoryId = rule.payment; cashLeg.isIncome = false; }
+    };
+    /**
      * Like the server's TransactionQueries (SPEC 4.4): a transfer's budget effect on both legs. A card payment shows the
      * card's payment category, fixed; a transfer between cash and a loan or tracking account the category or income on
-     * whichever leg holds it; any other transfer, and a plain row, none.
+     * whichever leg holds it, fixed for a loan payment (owner, 4 December 2026); any other transfer, and a plain row, none.
      */
     const transferCategory = (t: SeedTransaction): Transaction['transferCategory'] => {
       const here = accounts.find((a) => a.id === t.accountId), there = accounts.find((a) => a.id === t.transferAccountId);
       if (!here || !there) return null;
       const card = here.group === 'cash' && there.group === 'credit' ? there : here.group === 'credit' && there.group === 'cash' ? here : undefined;
-      if (card) return { categoryId: card.paymentCategoryId, categoryName: categoryName(card.paymentCategoryId), isIncome: false, fixed: true };
+      if (card) return { categoryId: card.paymentCategoryId, categoryName: categoryName(card.paymentCategoryId), isIncome: false, fixed: true, onWriteCategoryId: null, onWriteCategoryName: null, paymentCategoryId: null, paymentCategoryName: null, paymentCategoryHidden: false };
       if (withoutEffect(here.group, there.group)) return null;
       const o = otherLeg(t);
       const categoryId = t.categoryId ?? o?.categoryId ?? null;
-      return { categoryId, categoryName: categoryName(categoryId), isIncome: t.isIncome || !!o?.isIncome, fixed: false };
+      // The category a hand write would store (review B2): from the one rule, so the client works nothing out.
+      const rule = loanPaymentOnWrite(t.accountId, there.id, t);
+      const onWriteCategoryId = rule?.gives ? rule.payment : null;
+      return {
+        categoryId, categoryName: categoryName(categoryId), isIncome: t.isIncome || !!o?.isIncome, fixed: !!loanPaymentCategory(t.accountId, there.id),
+        onWriteCategoryId, onWriteCategoryName: categoryName(onWriteCategoryId),
+        paymentCategoryId: rule?.payment ?? null, paymentCategoryName: categoryName(rule?.payment ?? null),
+        paymentCategoryHidden: !!rule && hidden.has(rule.payment),
+      };
     };
     /** Cents as the server's refusals write them (CentsText): "-$1,234.50". */
     const centsText = (c: number) => {
@@ -704,14 +758,16 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
     /**
      * Like the server's TransactionShape.Check after the splits, in its order and words: income takes no category, the
      * category itself (checkCategory), then, after the transfer rule (refuseCategoryWithoutEffect), only a cash account
-     * receives income. `to` is the transfer's other account, or null.
+     * receives income. A loan payment takes only the loan's payment category (refuseOtherLoanPaymentCategory), after the
+     * transfer rule as on the server. `to` is the transfer's other account, or null.
      */
-    const checkCategoryAndIncome = (accountId: string, to: { group: string } | null, categoryId: string | null | undefined, isIncome: boolean | undefined) => {
+    const checkCategoryAndIncome = (accountId: string, to: { id: string; group: string } | null, categoryId: string | null | undefined, isIncome: boolean | undefined, stored?: SeedTransaction) => {
       if (categoryId) {
         if (isIncome) throw new ApiError(400, 'Income goes to Unallocated, so it takes no category.');
         checkCategory(categoryId, accountId);
       }
       refuseCategoryWithoutEffect(accountId, to, categoryId, isIncome);
+      refuseOtherLoanPaymentCategory(accountId, to?.id, categoryId, isIncome, stored);
       if (!to && isIncome && groupOf(accountId) !== 'cash') throw new ApiError(400, 'Only a cash account receives income.');
     };
     /** Like the server's TransactionShape.CheckSplits: the same checks in the same order, with its status and words. */
@@ -1435,7 +1491,8 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
     // Transfers an import brought across with no category (FixtureOptions.importedTransfers): both legs, as one pair.
     for (const t of options.importedTransfers ?? []) {
       if (t.budgetId !== budgetId) continue;
-      txns.push({ ...blankTx(t.accountId, t.date, t.amountCents), transferAccountId: t.transferAccountId, state: t.state ?? 'uncleared' },
+      txns.push({ ...blankTx(t.accountId, t.date, t.amountCents), transferAccountId: t.transferAccountId, state: t.state ?? 'uncleared',
+        categoryId: t.categoryId ?? null, isIncome: t.isIncome ?? false },
         { ...blankTx(t.transferAccountId, t.date, -t.amountCents), transferAccountId: t.accountId, needsApproval: t.otherNeedsApproval ?? false });
     }
 
@@ -2011,6 +2068,9 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
         const from = seedAccount(body.accountId);
         // The server's order: the transfer (same account, then the other account) before the split lines.
         const to = transferTarget(from.id, body.transferAccountId, null);
+        // As TransactionWriter.CreateAsync: a loan payment takes the loan's payment category unless the body names one.
+        const payment = !body.categoryId && !body.isIncome ? loanPaymentCategory(from.id, to?.id) : null;
+        if (payment) body = { ...body, categoryId: payment, isIncome: false };
         checkSplits({
           accountId: body.accountId, transferAccountId: body.transferAccountId ?? null, amountCents: body.amountCents,
           categoryId: body.categoryId ?? null, isIncome: body.isIncome ?? false, splits: body.splits ?? [],
@@ -2076,6 +2136,9 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
         } else if ('state' in body) {
           // The state asked for is judged with the stored other leg, as for any other edit, by the shape rule on the stored
           // row (TransactionShape), never by the flag: a plain tracking row needs a category to clear.
+          // A tick is a hand write: a loan payment takes its payment category first (TransactionWriter.EditAsync). The fixture
+          // gives it before the check, which then judges it; nothing else the check refuses can stop a loan payment.
+          giveLoanPaymentCategory(t);
           refuseUncategorised(t, body.state, t.transferAccountId ? otherLeg(t) : undefined, storedShapeHasCategory(t));
           t.state = body.state;
           if (body.state !== 'uncleared') t.needsApproval = false;
@@ -2089,9 +2152,13 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
           if (body.categoryId && body.isIncome === undefined) isIncome = false;
           if (body.isIncome !== undefined) { isIncome = body.isIncome; if (isIncome && body.categoryId === undefined) categoryId = null; }
           const to = transferTarget(t.accountId, transferAccountId, t.transferAccountId);
+          // As TransactionWriter.EditAsync: any hand write to a loan payment gives it the loan's payment category, unless the
+          // body names a category or income itself (which the check then judges).
+          const rule = body.categoryId === undefined && body.isIncome !== true ? loanPaymentOnWrite(t.accountId, to?.id, t) : null;
+          if (rule?.gives) { categoryId = rule.payment; isIncome = false; }
           const splits = body.splits ?? t.splits;
           checkSplits({ accountId: t.accountId, transferAccountId, amountCents: body.amountCents ?? t.amountCents, categoryId, isIncome, splits });
-          checkCategoryAndIncome(t.accountId, to, categoryId, isIncome);
+          checkCategoryAndIncome(t.accountId, to, categoryId, isIncome, t);
           // A hand edit never leaves a cleared row without a category, unless it is a system row or a plain row on a
           // loan (TransactionShape).
           const hasCategory = shapeHasCategory(t.accountId, to, categoryId, isIncome, splits.length);
@@ -2186,9 +2253,11 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
             case 'clear':
               // As the server: a row with nothing to do first, then the shape rule on the stored row (review of 3 December 2026).
               if (t.state === 'cleared' && !t.needsApproval) continue;
+              // A tick is a hand write: a loan payment takes its payment category first (TransactionWriter.BulkAsync).
+              giveLoanPaymentCategory(t);
               if (!storedShapeHasCategory(t) && !t.isStartingBalance && !t.isBalancing) { skippedNoCategory++; continue; }
               t.state = 'cleared'; t.needsApproval = false; break;
-            case 'unclear': if (t.state === 'uncleared') continue; t.state = 'uncleared'; break;
+            case 'unclear': if (t.state === 'uncleared') continue; giveLoanPaymentCategory(t); t.state = 'uncleared'; break;
             case 'setCategory':
               // As TransactionRules.SkipForBulkCategory, through the client's copy of it.
               { const skip = bulkCategorySkip(t);

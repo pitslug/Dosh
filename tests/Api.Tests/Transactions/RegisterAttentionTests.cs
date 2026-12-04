@@ -80,8 +80,10 @@ public class RegisterAttentionTests(TestHost host) : IClassFixture<TestHost>
         Assert.Equal(fromTheCashSide ? 1 : 0, (await _api.Account(loan)).GetProperty("attentionCount").GetInt32());
         Assert.Equal(1, (await _api.Account(cash)).GetProperty("attentionCount").GetInt32());
 
-        // A category chosen on the loan leg lands on the cash leg, and neither leg asks for one any more.
-        await _api.Ok(_api.Patch($"/api/transactions/{loanLeg.Id()}", new { categoryId = await _api.Spending() }));
+        // The category given on the loan leg (a loan payment's is always the loan's payment category) lands on the cash leg,
+        // and neither leg asks for one any more.
+        var payment = (await _api.Account(loan)).GetProperty("paymentCategoryId").GetGuid();
+        await _api.Ok(_api.Patch($"/api/transactions/{loanLeg.Id()}", new { categoryId = payment }));
         Assert.False(Leg(await _api.Transactions(loan)).GetProperty("needsCategory").GetBoolean());
         Assert.False(Leg(await _api.Transactions(cash)).GetProperty("needsCategory").GetBoolean());
         Assert.Equal(fromTheCashSide ? 1 : 0, (await _api.Account(loan)).GetProperty("attentionCount").GetInt32());
@@ -111,7 +113,8 @@ public class RegisterAttentionTests(TestHost host) : IClassFixture<TestHost>
         Assert.Equal((true, true), Counts(await Row(cash, cashLeg)));
         Assert.Equal((false, false), Counts(await Row(loan, loanLeg)));
 
-        await _api.Ok(_api.Patch($"/api/transactions/{cashLeg}", new { categoryId = await _api.Spending() }));
+        var payment = (await _api.Account(loan)).GetProperty("paymentCategoryId").GetGuid();
+        await _api.Ok(_api.Patch($"/api/transactions/{cashLeg}", new { categoryId = payment }));
 
         Assert.Equal((false, false), Flags(await Row(cash, cashLeg)));
         Assert.Equal((false, false), Flags(await Row(loan, loanLeg)));

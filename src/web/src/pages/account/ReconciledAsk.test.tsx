@@ -303,14 +303,15 @@ describe('the quick category pick on any reconciled row (review, 4 December 2026
     const box = await screen.findByRole('combobox', { name: /^Category for Payment to / });
     const row = box.closest('tr') as HTMLTableRowElement;
     expect(row.querySelector('.st.r')).toBeTruthy();
-    await waitFor(() => expect(within(box).getAllByRole('option').length).toBeGreaterThan(2));
-    fireEvent.change(box, { target: { value: 'household' } });
-    expect(ask().textContent).toContain('Change the category of this reconciled transaction to Living: Household?');
+    // A loan payment offers its one answer, the loan's payment category (review A2), and still asks first on a reconciled row.
+    await waitFor(() => expect(within(box).getAllByRole('option').map((o) => o.textContent)).toEqual(['Choose a category', 'Use Home loan repayment']));
+    fireEvent.change(box, { target: { value: 'homeloan' } });
+    expect(ask().textContent).toContain('Change the category of this reconciled transaction to Home loan repayment?');
     await idle();
     expect(writes).toHaveLength(0);
     fireEvent.click(within(ask()).getByRole('button', { name: 'Yes, change' }));
     await waitFor(() => expect(writes).toHaveLength(1));
-    expect(writes[0]).toMatchObject({ method: 'updateTransaction', args: [expect.any(String), { categoryId: 'household' }] });
+    expect(writes[0]).toMatchObject({ method: 'updateTransaction', args: [expect.any(String), { categoryId: 'homeloan' }] });
   });
 });
 

@@ -21,19 +21,67 @@ public sealed class ApproveHoldsOtherLegTests : IDisposable
     public void Dispose() => _app.Dispose();
 
     /// <summary>
-    /// A repayment imported waiting on both legs, with the cash leg then categorised by hand without approving it; returns
-    /// the loan leg, the cash leg and the step that categorised it.
+    /// A repayment imported waiting on both legs, with the cash leg then given the loan's payment category by hand (the one
+    /// category a loan payment takes, owner 4 December 2026) without approving it; returns the loan leg, the cash leg and the
+    /// step that categorised it.
     /// </summary>
     private async Task<(Guid LoanLeg, Guid CashLeg, Guid Step)> RepaymentAsync()
     {
-        var (cash, food) = await _app.HouseholdAsync();
+        var (cash, _) = await _app.HouseholdAsync();
         var loan = await Api.CreateAccount("Car loan", group: "loan", openingCents: -1500000,
             loan: new { rateBasisPoints = 700, repaymentCents = 40000, frequency = "monthly", nextDue = "2026-12-01" });
         var added = await AddAsync(_app.Services,
             Transfer(cash, "bank:hold-out", loan, "bank:hold-in", -40000, state: TransactionState.Uncleared) with { NeedsApproval = true });
         var cashLeg = added.TransactionId!.Value;
+        var payment = (await Api.Account(loan)).GetProperty("paymentCategoryId").GetGuid();
+        var step = UndoApp.StepOf(await Api.Ok(Api.Patch($"/api/transactions/{cashLeg}", new { categoryId = payment })));
+        return (added.OtherTransactionId!.Value, cashLeg, step);
+    }
+
+    /// <summary>
+    /// A transfer to a tracking account imported waiting on both legs, the cash leg then categorised by hand without approving
+    /// it; returns the tracking leg, the cash leg and the step. A tracking transfer's category is chosen, so approval rests on
+    /// the other leg's category as a loan payment's did before 4 December 2026 (review A5).
+    /// </summary>
+    private async Task<(Guid TrackingLeg, Guid CashLeg, Guid Step)> TrackingTransferAsync()
+    {
+        var (cash, food) = await _app.HouseholdAsync();
+        var super = await Api.CreateAccount("Super", group: "tracking", openingCents: 1500000, trackingKind: "super");
+        var added = await AddAsync(_app.Services,
+            Transfer(cash, "bank:hold-super-out", super, "bank:hold-super-in", -40000, state: TransactionState.Uncleared) with { NeedsApproval = true });
+        var cashLeg = added.TransactionId!.Value;
         var step = UndoApp.StepOf(await Api.Ok(Api.Patch($"/api/transactions/{cashLeg}", new { categoryId = food })));
         return (added.OtherTransactionId!.Value, cashLeg, step);
+    }
+
+    [Fact]
+    public async Task Saving_a_tracking_leg_to_approve_it_fails_when_the_cash_legs_category_is_taken_away_before_it_saves()
+    {
+        var (trackingLeg, cashLeg, step) = await TrackingTransferAsync();
+        HttpStatusCode? raced = null;
+        UndoAtTheLoanLegsSave(trackingLeg, step, s => raced = s);
+
+        var response = await Api.Patch($"/api/transactions/{trackingLeg}", new { approveIfReady = true });
+
+        Assert.True(_app.Race.Ran);
+        Assert.Equal(HttpStatusCode.OK, raced);
+        await TestApi.Problem(response, HttpStatusCode.Conflict);
+        await AssertTheLoanLegStillWaitsAndTheCashLegHasNoCategoryAsync(trackingLeg, cashLeg);
+    }
+
+    [Fact]
+    public async Task Ticking_a_tracking_leg_fails_when_the_cash_legs_category_is_taken_away_before_it_saves()
+    {
+        var (trackingLeg, cashLeg, step) = await TrackingTransferAsync();
+        HttpStatusCode? raced = null;
+        UndoAtTheLoanLegsSave(trackingLeg, step, s => raced = s);
+
+        var response = await Api.Post("/api/transactions/bulk", new { action = "clear", ids = new[] { trackingLeg } });
+
+        Assert.True(_app.Race.Ran);
+        Assert.Equal(HttpStatusCode.OK, raced);
+        await TestApi.Problem(response, HttpStatusCode.Conflict);
+        await AssertTheLoanLegStillWaitsAndTheCashLegHasNoCategoryAsync(trackingLeg, cashLeg);
     }
 
     /// <summary>Races the undo of the categorising step at the first save that changes the loan leg's state.</summary>

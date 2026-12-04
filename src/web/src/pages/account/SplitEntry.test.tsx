@@ -120,7 +120,7 @@ describe('the Split button pinned under the Category list', () => {
     expect(category.value).toBe('Split');
   });
 
-  it('is not under the Payee list, a split line\'s list, a loan payment\'s Category list or a starting balance\'s', async () => {
+  it('is not under the Payee list, a split line\'s list, a transfer\'s Category list or a starting balance\'s', async () => {
     const category = await addRowCategory();
     const payee = screen.getByRole('combobox', { name: /^Payee, new transaction/ });
     payee.focus();
@@ -132,7 +132,8 @@ describe('the Split button pinned under the Category list', () => {
     line.focus();
     await waitFor(() => expect(line.getAttribute('aria-expanded')).toBe('true'));
     expect(listOf(line).querySelector('.pfoot')).toBeNull();
-    type(payee, 'Payment: Home loan');
+    // A transfer with a tracking account keeps its Category box (a payment's category is fixed words).
+    type(payee, 'Transfer: Super, Alex');
     category.focus();
     await waitFor(() => expect(category.getAttribute('aria-expanded')).toBe('true'));
     expect(listOf(category).querySelector('.pfoot')).toBeNull();
