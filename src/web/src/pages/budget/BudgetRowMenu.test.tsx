@@ -24,6 +24,7 @@ const { centsToEntry, formatMoney } = await import('../../money');
 const { today } = await import('../../clock');
 const { toIsoMonth } = await import('../../dates');
 const { keys } = await import('../../queries');
+const { anyReturnSending } = await import('../../budget/hideSending');
 
 function open(layout: 'list' | 'runway' | 'board' = 'list', month = '2026-12') {
   localStorage.setItem(budgetViewKey(FIXTURE_BUDGET_ID), JSON.stringify({ scale: 'month', mode: 'now', layout }));
@@ -164,6 +165,8 @@ describe('the budget row menu', () => {
 // Owner, 3 December 2026: hiding a category that holds money asks to return its Available to Unallocated (an ordinary
 // move, one undo step), then hides it; an overspent one is covered first; a hidden one still shows while its month is not zero.
 describe('Hide on a category that holds money', () => {
+  // Every Return a test sent has answered by its end: none is left on its way for the next.
+  afterEach(async () => { await waitFor(() => expect(anyReturnSending()).toBe(false)); });
   const ask = () => screen.getByRole('dialog', { name: /^Hide / });
   // The month on screen is today's month, so the figures are read from the invented server for it, never written in.
   const thisMonth = () => toIsoMonth(today());
@@ -390,13 +393,15 @@ describe('Hide on a category that holds money', () => {
   it('a Return on its way from the Categories window stops Hide on that row of the budget page, and the other way round', async () => {
     const first = holdMove();
     open('list', thisMonth());
-    // From the page: Return on Fuel, then Escape (still on its way).
+    // From the page: Return on Fuel, then the question is taken away by opening another row's menu (still on its way).
     const box = await hide('Fuel');
     fireEvent.click(within(box).getByRole('button', { name: 'Return and hide' }), { detail: 1 });
     try {
       await waitFor(() => expect(first.move).toHaveBeenCalledTimes(1));
-      fireEvent.keyDown(within(box).getByRole('button', { name: 'Return and hide' }), { key: 'Escape' });
+      fireEvent.contextMenu(await rowOf('Groceries'), { clientX: 10, clientY: 10 });
+      fireEvent.keyDown(document.activeElement as Element, { key: 'Escape' });
       await waitFor(() => expect(screen.queryByRole('dialog', { name: /^Hide / })).toBeNull());
+      expect(toast()).not.toBe('Return and hide is still on its way.');
       // The Categories window: Hide on Fuel does nothing.
       fireEvent.click(await screen.findByRole('button', { name: 'Household: budget menu' }));
       fireEvent.click(screen.getByRole('button', { name: 'Categories' }));
@@ -405,6 +410,7 @@ describe('Hide on a category that holds money', () => {
       const reads = read.mock.calls.length;
       fireEvent.click(await within(win).findByRole('button', { name: 'Hide Fuel' }));
       expect(read.mock.calls.length).toBe(reads);
+      await waitFor(() => expect(toast()).toBe('Return and hide is still on its way.'));
       expect(within(win).queryByRole('button', { name: 'Return and hide' })).toBeNull();
       fireEvent.click(within(win).getByRole('button', { name: 'Done' }));
       await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Categories' })).toBeNull());
@@ -426,9 +432,11 @@ describe('Hide on a category that holds money', () => {
       expect(second.move).toHaveBeenCalledTimes(2);
       fireEvent.click(within(win).getByRole('button', { name: 'Done' }));
       await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Categories' })).toBeNull());
+      expect(toast()).not.toBe('Return and hide is still on its way.');
       fireEvent.contextMenu(await rowOf('Household'), { clientX: 10, clientY: 10 });
       fireEvent.keyDown(document.activeElement as Element, { key: 'h' });
       expect(screen.queryByRole('dialog', { name: /^Hide / })).toBeNull();
+      await waitFor(() => expect(toast()).toBe('Return and hide is still on its way.'));
     } finally {
       second.release();
     }

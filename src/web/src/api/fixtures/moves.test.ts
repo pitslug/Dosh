@@ -85,6 +85,24 @@ describe('moves in the fixtures', () => {
     await expect(h.moveMoney(FIXTURE_MONTH, { fromCategoryId: null, toCategoryId: 'gifts', amountCents: 500 })).resolves.toBeTruthy();
   });
 
+  it('refuse funding a period of a hidden payment category as the server does', async () => {
+    const h = home();
+    const loan = await h.createAccount({
+      name: 'Old car loan', group: 'loan', openingCents: 0, asAt: '2026-11-01',
+      loan: { rateBasisPoints: 750, repaymentCents: 45000, frequency: 'monthly', nextDue: '2026-12-20', offsetAccountId: null },
+    });
+    await h.closeAccount(loan.id);
+    const payment = must((await h.listCategories()).flatMap((g) => g.categories).find((c) => c.name === 'Old car loan'));
+    expect(payment.isHidden).toBe(true);
+    // A need of its own, so funding the month would add money.
+    await h.setNeed(payment.id, { kind: 'monthly', amountCents: 20000, mode: 'topUp' });
+    await expect(h.fundPeriod(FIXTURE_MONTH, { categoryId: payment.id, scale: 'month', to: 'needed' }))
+      .rejects.toMatchObject({ status: 409, message: 'Old car loan is hidden. Show it before putting money into it.' });
+    // Shown again, the same press funds it.
+    await h.updateCategory(payment.id, { isHidden: false });
+    expect((await h.fundPeriod(FIXTURE_MONTH, { categoryId: payment.id, scale: 'month', to: 'needed' })).allocatedCents).toBeGreaterThan(0);
+  });
+
   it('cover an overspend from Unallocated, and undo it as one step', async () => {
     const h = home();
     const before = await figuresOf(h, 'eating');

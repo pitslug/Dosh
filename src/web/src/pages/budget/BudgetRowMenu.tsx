@@ -222,8 +222,8 @@ export function useBudgetRowMenu({ data, mayAllocate, mover, onSelect, onNeed, l
     else if (go === 'rename') setRenaming({ id: c.id, draft: c.name, err: '', select: true });
     else if (go === 'show') void setHidden(c.isHidden ? c : hiddenParentOf(c.id) ?? c, false, data.budgetId);
     else if (ask) {
-      // Nothing while this row's Return and hide is on its way: it completes first.
-      if (isReturnSending(data.budgetId, c.id)) return;
+      // Nothing while this row's Return and hide is on its way, and a toast says so: it completes first.
+      if (isReturnSending(data.budgetId, c.id)) { toast(HIDE_TEXT.stillOnWay); return; }
       if (ask.kind === 'now') void setHidden(c, true, data.budgetId);
       else setHiding({ id: c.id, back: o.back, key: targetKey, error: '', n: ++asked.current });
     } else openWindow({ kind: 'categories', at: c.id, back: o.back });

@@ -42,6 +42,18 @@ function subscribe(listener: () => void) {
   return () => { listeners.delete(listener); };
 }
 
+/** Whether any Return and hide is on its way in any budget (tests check that none is left behind). */
+export function anyReturnSending(): boolean {
+  return sending.size > 0;
+}
+
+/** Tests only (`testSetup.ts`): forgets every entry, so nothing one test left behind reaches the next. */
+export function resetReturnsSending(): void {
+  if (!sending.size) return;
+  sending.clear();
+  for (const l of listeners) l();
+}
+
 /** The categories of a budget with a Return and hide on its way, for drawing (busy buttons). */
 export function useReturnsSending(budgetId: string | null | undefined): ReadonlySet<string> {
   return useSyncExternalStore(subscribe, () => (budgetId ? sending.get(budgetId) ?? EMPTY : EMPTY));

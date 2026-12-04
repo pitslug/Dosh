@@ -395,7 +395,8 @@ export function CategoriesWindow({ budgetId, at }: { budgetId: string; at: strin
    * row's Return and hide is on its way, and a read for an earlier press opens nothing once Hide was pressed again.
    */
   async function startHide(item: CategoryItem) {
-    if (sending(item.id)) return;
+    // Nothing while this row's Return and hide is on its way, and a toast says so.
+    if (sending(item.id)) { toast(HIDE_TEXT.stillOnWay); return; }
     setErr(null);
     setFound(null);
     setConfirm(null);
