@@ -126,10 +126,14 @@ export function useBudgetRowMenu({ data, mayAllocate, mover, onSelect, onNeed, l
 
   // ---------- Hide's question (owner, 3 December 2026) ----------
   /**
-   * The open question: which category and its row. The category and what is asked are read from the data on screen each
-   * render, so the figure asked about and sent is always the server's current Available.
+   * The open question: which category and its row, the write target it was asked on, and a refusal of its Return and hide
+   * in the server's words (`error`). The words live only in the question, so whatever drops the question (Cancel, Escape,
+   * a click elsewhere, Cover overspending, opening the row menu for Show or another Hide) drops them with it, and they never
+   * show under another question. `n` tells this question from a later one on the same row. The category and what is
+   * asked are read from the data on screen each render, so the figure asked about and sent is always the server's current one.
    */
-  const [hiding, setHiding] = useState<{ id: string; back: HTMLElement; key: string | null } | null>(null);
+  const [hiding, setHiding] = useState<{ id: string; back: HTMLElement; key: string | null; error: string; n: number } | null>(null);
+  const asked = useRef(0);
   const targetKey = mover.target ? `${mover.target.budgetId}|${mover.target.month}|${mover.target.mode}` : null;
   const hidingCat = hiding ? category(hiding.id) : undefined;
   const hidingAsk = hidingCat && data ? hideAsk(hidingCat, data.buffer?.categoryId === hidingCat.id) : null;
@@ -137,23 +141,21 @@ export function useBudgetRowMenu({ data, mayAllocate, mover, onSelect, onNeed, l
   // left to ask (its Available became zero meanwhile).
   const hidingLive = hiding && hidingAsk && hidingAsk.kind !== 'now' && hiding.key === targetKey ? { ...hiding, ask: hidingAsk } : null;
   /**
-   * A refusal of Return and hide, shown in the box. A box that goes before the person reads it (a refresh after
-   * `return_changed` leaves nothing to return, or a click elsewhere closed it while the move was on its way) hands the words
-   * to a toast, so a refusal is never lost; nothing is hidden either way.
+   * A question that goes by itself (a refresh after `return_changed` leaves nothing to return, or the month or the category
+   * left the screen) hands its refusal to a toast, so a refusal is never lost; nothing is hidden either way. A refusal that
+   * arrives after its question was closed is a toast too (`returnAndHide`).
    */
-  const [hideError, setHideError] = useState('');
-  const hidingOpenId = useRef<string | null>(null);
-  hidingOpenId.current = hidingLive?.id ?? null;
-  const hidingGone = !!hiding && !hidingLive;
+  const hidingGone = hiding !== null && !hidingLive;
+  const goneError = hidingGone ? hiding.error : '';
   useEffect(() => {
     if (!hidingGone) return;
-    if (hideError) toast(hideError);
-    setHideError('');
+    if (goneError) toast(goneError);
     setHiding(null);
-  }, [hidingGone, hideError, toast]);
+  }, [hidingGone, goneError, toast]);
+  const hidingNow = useRef(hiding);
+  hidingNow.current = hidingLive;
   function closeHiding(keepFocus?: boolean) {
     const h = hiding;
-    setHideError('');
     setHiding(null);
     if (h && !keepFocus && h.back.isConnected) h.back.focus();
   }
@@ -163,17 +165,19 @@ export function useBudgetRowMenu({ data, mayAllocate, mover, onSelect, onNeed, l
    * without overspending a later month) from the category to Unallocated in the month on screen (one undo step), then the hide. Two requests: a refused move hides nothing (its words show in the box); if the
    * move lands and the hide is then refused, the money stays returned (undo puts it back) and the refusal is shown.
    */
-  async function returnAndHide(c: BudgetCategory, cents: number): Promise<string | null> {
+  async function returnAndHide(c: BudgetCategory, cents: number, n: number): Promise<string | null> {
     const budgetId = mover.target?.budgetId;
     if (!budgetId) return 'Wait for the month to load, then try again.';
     // The server checks the figure again in its transaction: changed since it was read, nothing moves (return_changed).
-    setHideError('');
+    setHiding((cur) => (cur?.n === n ? { ...cur, error: '' } : cur));
     const refused = await mover.moveOnly({ id: c.id, name: c.name }, UNALLOCATED_SIDE, cents, cents);
     if (refused) {
-      if (hidingOpenId.current === c.id) setHideError(refused); else toast(refused);
+      // Into the question that sent it, while it is still open; otherwise the words are a toast.
+      if (hidingNow.current?.n === n) setHiding((cur) => (cur?.n === n ? { ...cur, error: refused } : cur));
+      else toast(refused);
       return refused;
     }
-    setHiding(null);
+    setHiding((cur) => (cur?.n === n ? null : cur));
     await setHidden(c, true, budgetId);
     return null;
   }
@@ -194,7 +198,7 @@ export function useBudgetRowMenu({ data, mayAllocate, mover, onSelect, onNeed, l
     else if (go === 'show') void setHidden(c, false, data.budgetId);
     else if (ask) {
       if (ask.kind === 'now') void setHidden(c, true, data.budgetId);
-      else setHiding({ id: c.id, back: o.back, key: targetKey });
+      else setHiding({ id: c.id, back: o.back, key: targetKey, error: '', n: ++asked.current });
     } else openWindow({ kind: 'categories', at: c.id, back: o.back });
   }
 
@@ -262,10 +266,10 @@ export function useBudgetRowMenu({ data, mayAllocate, mover, onSelect, onNeed, l
           onAction={act} onRefused={(why) => toast(why)} onClose={close} />
       )}
       {hidingLive && hidingCat && (
-        <HideBox key={hidingLive.id} name={hidingCat.name} ask={hidingLive.ask} error={hideError} anchor={hidingLive.back} onClose={closeHiding}
+        <HideBox key={hidingLive.n} name={hidingCat.name} ask={hidingLive.ask} error={hidingLive.error} anchor={hidingLive.back} onClose={closeHiding}
           onReturn={() => {
             const ask = hidingLive.ask;
-            return ask.kind === 'return' ? returnAndHide(hidingCat, ask.cents) : Promise.resolve(null);
+            return ask.kind === 'return' ? returnAndHide(hidingCat, ask.cents, hidingLive.n) : Promise.resolve(null);
           }}
           onCover={() => { setHiding(null); mover.toggle(hidingCat, moveAnchor(hidingLive.back)); }} />
       )}

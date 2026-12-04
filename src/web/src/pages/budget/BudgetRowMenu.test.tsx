@@ -253,6 +253,77 @@ describe('Hide on a category that holds money', () => {
     expect(update).not.toHaveBeenCalled();
   });
 
+  // A refusal's words belong to the question they answer: whatever drops that question drops them with it, so they never
+  // show under another category's question.
+  async function refusedInFuel() {
+    vi.spyOn(home(), 'moveMoney').mockRejectedValueOnce(new ApiError(409, 'Someone else changed this month. Try again.'));
+    const box = await hide('Fuel');
+    fireEvent.click(within(box).getByRole('button', { name: 'Return and hide' }), { detail: 1 });
+    expect((await within(box).findByRole('alert')).textContent).toBe('Someone else changed this month. Try again.');
+  }
+  const noWords = () => expect(within(ask()).queryByRole('alert')).toBeNull();
+
+  it('a refusal’s words go with its question when another Hide replaces it', async () => {
+    open('list', thisMonth());
+    await refusedInFuel();
+    await hide('Utilities');
+    expect(within(ask()).getByRole('heading').textContent).toBe('Hide Utilities');
+    noWords();
+  });
+
+  it('a refusal’s words go with its question when Show is chosen on another row', async () => {
+    await home().updateCategory('household', { isHidden: true });
+    const update = vi.spyOn(home(), 'updateCategory');
+    open('list', thisMonth());
+    await refusedInFuel();
+    fireEvent.contextMenu(await rowOf('Household'), { clientX: 10, clientY: 10 });
+    fireEvent.click(item('Show'));
+    await waitFor(() => expect(update).toHaveBeenCalledWith('household', { isHidden: false }));
+    await waitFor(async () => expect((await rowOf('Household')).querySelector('.tag.hid')).toBeNull());
+    await hide('Utilities');
+    noWords();
+  });
+
+  it('a refusal’s words go with its question when Cover overspending takes the question’s place', async () => {
+    open('list', thisMonth());
+    await refusedInFuel();
+    await hide('Eating out');
+    noWords();
+    fireEvent.click(within(ask()).getByRole('button', { name: 'Cover overspending' }));
+    const cover = await screen.findByRole('dialog', { name: 'Cover' });
+    fireEvent.keyDown(cover, { key: 'Escape' });
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Cover' })).toBeNull());
+    await hide('Utilities');
+    noWords();
+  });
+
+  it('a refusal’s words go with Cancel', async () => {
+    open('list', thisMonth());
+    await refusedInFuel();
+    fireEvent.click(within(ask()).getByRole('button', { name: 'Cancel' }));
+    await hide('Fuel');
+    noWords();
+  });
+
+  it('a refusal for a question since closed is a toast, never words in a later question on the same row', async () => {
+    const h = home();
+    let release: () => void = () => undefined;
+    const held = new Promise<void>((r) => { release = r; });
+    vi.spyOn(h, 'moveMoney').mockImplementationOnce(async () => { await held; throw new ApiError(409, 'Someone else changed this month. Try again.'); });
+    open('list', thisMonth());
+    try {
+      const box = await hide('Fuel');
+      fireEvent.click(within(box).getByRole('button', { name: 'Return and hide' }), { detail: 1 });
+      fireEvent.mouseDown(document.body);
+      await waitFor(() => expect(screen.queryByRole('dialog', { name: /^Hide / })).toBeNull());
+      await hide('Fuel');
+    } finally {
+      release();
+    }
+    await waitFor(() => expect(toast()).toBe('Someone else changed this month. Try again.'));
+    noWords();
+  });
+
   it('a refused hide after the move leaves the money returned and shows the refusal', async () => {
     vi.spyOn(home(), 'updateCategory').mockRejectedValue(new ApiError(409, 'Fuel cannot be hidden just now.'));
     const move = vi.spyOn(home(), 'moveMoney');

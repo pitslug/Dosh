@@ -23,6 +23,7 @@ const { findCategory } = await import('../budget/logic');
 const { formatMoney } = await import('../money');
 const { today } = await import('../clock');
 const { toIsoMonth } = await import('../dates');
+const { keys } = await import('../queries');
 
 function open(url: string) {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -44,11 +45,12 @@ const row = (name: string) => within(must([...screen.getByRole('dialog', { name:
 
 /** Opens the budget page of `budgetId` and the Categories window from its budget menu, and waits for the groups. */
 async function categories(budgetId = FIXTURE_BUDGET_ID, firstGroup = 'Bills') {
-  open(`/b/${budgetId}/budget`);
+  const qc = open(`/b/${budgetId}/budget`);
   const name = budgetId === FIXTURE_BUDGET_ID ? 'Household' : 'Trying things out';
   fireEvent.click(await screen.findByRole('button', { name: `${name}: budget menu` }));
   fireEvent.click(screen.getByRole('button', { name: 'Categories' }));
   await win().findByRole('group', { name: `Group ${firstGroup}` });
+  return qc;
 }
 function add(box: HTMLElement, text: string) {
   fireEvent.change(box, { target: { value: text } });
@@ -699,6 +701,15 @@ describe('Name what is there (a line item under a category with history)', () =>
 describe('Hide in the window', () => {
   const thisMonth = () => toIsoMonth(today());
   const available = async (id: string) => must(findCategory((await home().getBudget(thisMonth(), 'month', 'now')).groups, id)).figures.availableCents;
+  /**
+   * A refused Return ends with the money refresh, its last step: once this month's budget has been read again after
+   * `updates` (its count when the Return was pressed) and nothing is being read, the window has finished with it.
+   */
+  const refreshed = async (qc: QueryClient, updates: number) => {
+    const state = () => qc.getQueryState(keys.budget(FIXTURE_BUDGET_ID, thisMonth(), 'month', 'now'));
+    await waitFor(() => expect((state()?.dataUpdateCount ?? 0) > updates && qc.isFetching() === 0).toBe(true));
+  };
+  const updatesNow = (qc: QueryClient) => qc.getQueryState(keys.budget(FIXTURE_BUDGET_ID, thisMonth(), 'month', 'now'))?.dataUpdateCount ?? 0;
 
   it('asks in the row, with this month’s Available from the server; Return and hide moves it to Unallocated, then hides', async () => {
     const holds = await available('fuel');
@@ -776,29 +787,30 @@ describe('Hide in the window', () => {
 
   it('when the money changed and Fuel now holds nothing, the server’s words stay under the row and nothing is hidden', async () => {
     const update = vi.spyOn(home(), 'updateCategory');
-    await categories();
+    const qc = await categories();
     fireEvent.click(win().getByRole('button', { name: 'Hide Fuel' }));
     const go = await row('Fuel').findByRole('button', { name: 'Return and hide' });
     const f = must(findCategory((await home().getBudget(thisMonth(), 'month', 'now')).groups, 'fuel')).figures;
     await home().setAllocation(thisMonth(), 'fuel', f.allocatedCents - f.availableCents);
+    const updates = updatesNow(qc);
     fireEvent.click(go, { detail: 1 });
-    await waitFor(() => expect(row('Fuel').getByRole('alert').textContent).toBe('The money in Fuel has changed. Look again before returning it.'));
-    await new Promise((r) => setTimeout(r, 50));
+    await refreshed(qc, updates);
+    expect(row('Fuel').getByRole('alert').textContent).toBe('The money in Fuel has changed. Look again before returning it.');
     expect(win().getByRole('button', { name: 'Hide Fuel' })).toBeTruthy();
     expect(update).not.toHaveBeenCalled();
   });
 
   it('when the money changed and Fuel is now overspent, the row says to cover it first, not to look again', async () => {
     const update = vi.spyOn(home(), 'updateCategory');
-    await categories();
+    const qc = await categories();
     fireEvent.click(win().getByRole('button', { name: 'Hide Fuel' }));
     const go = await row('Fuel').findByRole('button', { name: 'Return and hide' });
     const f = must(findCategory((await home().getBudget(thisMonth(), 'month', 'now')).groups, 'fuel')).figures;
     await home().setAllocation(thisMonth(), 'fuel', f.allocatedCents - f.availableCents - 1000);
+    const updates = updatesNow(qc);
     fireEvent.click(go, { detail: 1 });
-    await waitFor(() => expect(row('Fuel').getByRole('alert').textContent).toBe('Fuel is overspent by $10.00. Cover it first.'));
-    // It stays: nothing arriving after it puts the server's words back over it.
-    await new Promise((r) => setTimeout(r, 100));
+    // It stays once the window has finished: nothing arriving after it puts the server's words back over it.
+    await refreshed(qc, updates);
     expect(row('Fuel').getByRole('alert').textContent).toBe('Fuel is overspent by $10.00. Cover it first.');
     expect(update).not.toHaveBeenCalled();
   });
@@ -845,22 +857,100 @@ describe('Hide in the window', () => {
     const held = new Promise<void>((r) => { release = r; });
     const move = vi.spyOn(h, 'moveMoney').mockImplementation(async (...args) => { await held; return original(...args); });
     const update = vi.spyOn(h, 'updateCategory');
-    await categories();
+    const qc = await categories();
     fireEvent.click(win().getByRole('button', { name: 'Hide Fuel' }));
     fireEvent.click(await row('Fuel').findByRole('button', { name: 'Return and hide' }), { detail: 1 });
-    await waitFor(() => expect(move).toHaveBeenCalledTimes(1));
-    fireEvent.click(win().getByRole('button', { name: 'Hide Household' }));
-    const goB = await row('Household').findByRole('button', { name: 'Return and hide' });
-    await waitFor(() => expect(document.activeElement).toBe(goB));
-    release();
+    try {
+      await waitFor(() => expect(move).toHaveBeenCalledTimes(1));
+      fireEvent.click(win().getByRole('button', { name: 'Hide Household' }));
+      const goB = await row('Household').findByRole('button', { name: 'Return and hide' });
+      await waitFor(() => expect(document.activeElement).toBe(goB));
+    } finally {
+      release();
+    }
     await waitFor(() => expect(update).toHaveBeenCalledWith('fuel', { isHidden: true }));
     expect(await win().findByRole('button', { name: 'Show Fuel' })).toBeTruthy();
-    await new Promise((r) => setTimeout(r, 50));
+    // Once every refresh after A's hide has landed, B's question still has the focus.
+    await waitFor(() => expect(qc.isFetching()).toBe(0));
     const stillB = row('Household').getByRole('button', { name: 'Return and hide' });
     expect(document.activeElement).toBe(stillB);
     // B's own Return is not held up by A's having been sent.
     fireEvent.click(stillB, { detail: 1 });
     await waitFor(() => expect(update).toHaveBeenCalledWith('household', { isHidden: true }));
+  });
+
+  it('Cancel on the question asked again after a changed figure takes the server’s words with it', async () => {
+    const holds = await available('fuel');
+    await categories();
+    fireEvent.click(win().getByRole('button', { name: 'Hide Fuel' }));
+    const go = await row('Fuel').findByRole('button', { name: 'Return and hide' });
+    const allocated = must(findCategory((await home().getBudget(thisMonth(), 'month', 'now')).groups, 'fuel')).figures.allocatedCents;
+    await home().setAllocation(thisMonth(), 'fuel', allocated + 1000);
+    fireEvent.click(go, { detail: 1 });
+    expect(await row('Fuel').findByText(`Fuel holds ${formatMoney(holds + 1000)}. Return it to Unallocated and hide it?`)).toBeTruthy();
+    expect(row('Fuel').getByText('The money in Fuel has changed. Look again before returning it.')).toBeTruthy();
+    fireEvent.click(row('Fuel').getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(document.activeElement).toBe(win().getByRole('button', { name: 'Hide Fuel' })));
+    expect(row('Fuel').queryByRole('alert')).toBeNull();
+  });
+
+  it('after a changed figure, the question open on another row is judged again from the window’s new read, and the refused row’s words are a toast', async () => {
+    const h = home();
+    const original = h.moveMoney.bind(h);
+    let release: () => void = () => undefined;
+    const held = new Promise<void>((r) => { release = r; });
+    vi.spyOn(h, 'moveMoney').mockImplementationOnce(async (...args) => { await held; return original(...args); });
+    const update = vi.spyOn(h, 'updateCategory');
+    const qc = await categories();
+    const household = await available('household');
+    fireEvent.click(win().getByRole('button', { name: 'Hide Fuel' }));
+    fireEvent.click(await row('Fuel').findByRole('button', { name: 'Return and hide' }), { detail: 1 });
+    let updates = 0;
+    try {
+      fireEvent.click(win().getByRole('button', { name: 'Hide Household' }));
+      expect(await row('Household').findByText(`Household holds ${formatMoney(household)}. Return it to Unallocated and hide it?`)).toBeTruthy();
+      // Elsewhere, before Fuel's Return reaches the server, more is allocated to both.
+      const read = (await h.getBudget(thisMonth(), 'month', 'now')).groups;
+      await h.setAllocation(thisMonth(), 'fuel', must(findCategory(read, 'fuel')).figures.allocatedCents + 1000);
+      await h.setAllocation(thisMonth(), 'household', must(findCategory(read, 'household')).figures.allocatedCents + 500);
+      updates = updatesNow(qc);
+    } finally {
+      release();
+    }
+    await waitFor(() => expect(document.getElementById('toast')?.textContent).toBe('The money in Fuel has changed. Look again before returning it.'));
+    expect(await row('Household').findByText(`Household holds ${formatMoney(household + 500)}. Return it to Unallocated and hide it?`)).toBeTruthy();
+    await refreshed(qc, updates);
+    expect(row('Fuel').queryByRole('alert')).toBeNull();
+    expect(row('Household').queryByText('The money in Fuel has changed. Look again before returning it.')).toBeNull();
+    expect(update).not.toHaveBeenCalled();
+  });
+
+  it('after a changed figure, a question open on another row that now has nothing to return closes, hiding nothing', async () => {
+    const h = home();
+    const original = h.moveMoney.bind(h);
+    let release: () => void = () => undefined;
+    const held = new Promise<void>((r) => { release = r; });
+    vi.spyOn(h, 'moveMoney').mockImplementationOnce(async (...args) => { await held; return original(...args); });
+    const update = vi.spyOn(h, 'updateCategory');
+    const qc = await categories();
+    fireEvent.click(win().getByRole('button', { name: 'Hide Fuel' }));
+    fireEvent.click(await row('Fuel').findByRole('button', { name: 'Return and hide' }), { detail: 1 });
+    let updates = 0;
+    try {
+      fireEvent.click(win().getByRole('button', { name: 'Hide Household' }));
+      await row('Household').findByRole('button', { name: 'Return and hide' });
+      const read = (await h.getBudget(thisMonth(), 'month', 'now')).groups;
+      await h.setAllocation(thisMonth(), 'fuel', must(findCategory(read, 'fuel')).figures.allocatedCents + 1000);
+      const hh = must(findCategory(read, 'household')).figures;
+      await h.setAllocation(thisMonth(), 'household', hh.allocatedCents - hh.availableCents);
+      updates = updatesNow(qc);
+    } finally {
+      release();
+    }
+    await refreshed(qc, updates);
+    expect(row('Household').queryByRole('button', { name: 'Return and hide' })).toBeNull();
+    expect(win().getByRole('button', { name: 'Hide Household' })).toBeTruthy();
+    expect(update).not.toHaveBeenCalled();
   });
 
   it('a refused move hides nothing and shows the server’s words under the row', async () => {
