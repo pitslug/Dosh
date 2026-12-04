@@ -10,7 +10,7 @@
 <style>
 /* ---------- Hidden categories and the name panel: a proposal (owner, 4 December 2026) ----------
    Every rule for the proposal is here, in this page's own style block, not yet in assets/dosh.css. Once the owner
-   accepts it, the rules marked "for dosh.css" move there (and are then ported line for line to tokens-and-layout.css);
+   accepts it, the rules marked "For dosh.css" move there (and are then ported line for line to tokens-and-layout.css);
    the state bar and the notes are this page's alone. */
 
 /* This page only: the state bar and the notes. */
@@ -19,12 +19,11 @@
 .statebar a { color: var(--ink); padding: 3px 8px; border-radius: 6px; }
 .statebar a[aria-current] { background: var(--ink); color: #fff; text-decoration: none; }
 .statebar .notesbtn { margin-left: auto; }
-.mocknotes { position: absolute; z-index: 50; top: 100%; right: 12px; width: min(560px, calc(100vw - 24px)); max-height: 70vh; overflow: auto; padding: 14px 18px; background: #fffdf5; border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 10px 30px rgba(20, 38, 45, .18); font-size: 13.5px; }
+.mocknotes { position: absolute; z-index: 50; top: 100%; right: 12px; width: min(540px, calc(100vw - 24px)); max-height: 70vh; overflow: auto; padding: 14px 18px; background: #fffdf5; border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 10px 30px rgba(20, 38, 45, .18); font-size: 13.5px; }
 .mocknotes h2 { font-size: 16px; margin: 8px 0 4px; }
 .mocknotes h2:first-child { margin-top: 0; }
-.mocknotes ol, .mocknotes ul { margin: 4px 0 8px; padding-left: 20px; }
+.mocknotes ol { margin: 4px 0 8px; padding-left: 20px; }
 .mocknotes li { margin: 3px 0; }
-.mocknotes .prop { border-left: 4px solid var(--short); padding: 4px 10px; background: var(--short-bg); border-radius: 0 6px 6px 0; }
 
 /* For dosh.css: the name words of the selected row are a button; they underline on hover (only on the selected row). */
 .name .nm { border: 0; background: none; padding: 0; margin: 0; font: inherit; font-weight: inherit; color: inherit; text-align: left; cursor: pointer; border-radius: 3px; }
@@ -41,17 +40,23 @@ tr.row.sel .nm:hover, tr.row.sel .nm.hov, tr.row.sel .nm[aria-expanded="true"] {
 .name-box .nplink a { color: var(--muted); }
 .name-box input[aria-invalid="true"] { border-color: var(--over); box-shadow: 0 0 0 1px var(--over); }
 .name-box .renameerr { display: block; margin-top: 4px; color: var(--over); font-size: 12.5px; }
-.name-box.asking .btnrow { flex-direction: column; align-items: stretch; }
+.name-box .sub + .sub { margin-top: 6px; }
 
-/* For dosh.css: the Hidden group, always the last group. Its heading is a group heading; inside, each category sits under
-   the name of the group it came from, and a hidden line item under its category's name. */
-tr.group.hiddengrp td { color: var(--muted); }
-tr.group.hiddengrp td.num { color: var(--ink); }
-tr.group.hiddengrp .hcount { margin-left: 8px; font: 500 12.5px var(--body); color: var(--muted); }
-tr.hsub td { background: var(--surface); padding: 10px 12px 3px 34px; font: 700 12.5px var(--display); color: var(--muted); border-bottom: 0; }
-tr.hparent td { padding: 6px 12px 2px 46px; font-size: 13.5px; color: var(--muted); border-bottom: 0; }
-tr.row.inhid td:first-child { padding-left: 34px; }
-tr.row.inhid.child td:first-child { padding-left: 60px; }
+/* For dosh.css: Hidden ({n}), a quiet control under the last group, and its list in the move box's frame. */
+.hidbar { padding: 8px 12px 10px; border-top: 1px solid var(--line); }
+.hidbar button { border: 0; background: none; padding: 2px 4px; margin-left: -4px; font: inherit; font-size: 13.5px; color: var(--muted); border-radius: 4px; cursor: pointer; }
+.hidbar button:hover, .hidbar button[aria-expanded="true"] { color: var(--ink); text-decoration: underline; text-underline-offset: 3px; }
+.hidbar button:focus-visible { outline: 3px solid var(--mode); outline-offset: 2px; }
+.hid-list { width: 300px; }
+.hid-list .move-list { max-height: min(50vh, 320px); }
+.hid-list .move-list li { padding: 0; }
+.hid-list .move-list li.mhead { padding: 8px 8px 2px; }
+.hid-list .move-list li.mhead.parent { padding-left: 16px; }
+.hid-list .hopt { display: flex; justify-content: space-between; gap: 10px; width: 100%; padding: 5px 8px; border: 0; border-radius: 6px; background: none; font: inherit; font-size: 14px; color: inherit; text-align: left; cursor: pointer; }
+.hid-list li.item .hopt { padding-left: 26px; }
+.hid-list .hopt:hover { background: var(--paper); }
+.hid-list .hopt:focus-visible { outline: 0; background: var(--mode-bg); box-shadow: inset 3px 0 0 var(--mode); }
+.hid-list .hopt b { font-weight: 600; }
 </style>
 </head>
 <body class="app">
@@ -59,102 +64,82 @@ tr.row.inhid.child td:first-child { padding-left: 60px; }
 <script src="assets/common.js"></script>
 <script src="assets/windows.js"></script>
 <script>
-/* Hidden categories in one Hidden group, and the name panel (owner, 4 December 2026). A proposal: the List layout only,
-   Now only. Every figure is invented.
-   States: hidden.html?state=collapsed | collapsed-money | open | hover | panel | hide-money | hide-part | hide-none
-   | hide-over | show. Add &totals=off to see the Hidden heading without its totals (the proposal rejected). */
-const STATES = [['collapsed', '1. Hidden, collapsed'], ['collapsed-money', '1b. Collapsed, money inside'], ['open', '2. Hidden, open'],
-  ['hover', '3. Name underlined'], ['panel', '4. Name panel'], ['hide-money', '5. Hide: holds money'], ['hide-part', '5b. Hide: part returnable'],
-  ['hide-none', '5c. Hide: none returnable'], ['hide-over', '5d. Hide: overspent'], ['show', '6. Panel on a hidden one']];
+/* Hidden categories and the name panel (owner, 4 December 2026). A proposal: the List layout only, Now only. Every
+   figure is invented.
+   States: hidden.html?state=closed | open | panel | hide-later | hide-money | hide-over | just-hidden. */
+const STATES = [['closed', '1. Hidden, closed'], ['open', '2. Hidden list open'], ['panel', '3. Name panel'],
+  ['hide-later', '4. Hide: money and later allocations'], ['hide-money', '4b. Hide: money, none later'], ['hide-over', '4c. Hide: overspent'],
+  ['just-hidden', '5. Just hidden']];
 const Q = new URLSearchParams(location.search);
-let S = Q.get('state') || 'collapsed';
-if (!STATES.some(s => s[0] === S)) S = 'collapsed';
-const TOTALS = Q.get('totals') !== 'off';
+let S = Q.get('state') || 'closed';
+if (!STATES.some(s => s[0] === S)) S = 'closed';
 
 /* ---------- invented data, on top of assets/common.js ---------- */
-const zero = (id, name) => ({ id, name, kind: 'monthly', perMonth: 0, need: 0, allocated: 0, spent: 0, available: 0, cover: 0, hidden: true });
+/* later: what is allocated to a category in months after this one, added up (the server would give it). */
+const zero = (id, name, extra) => ({ id, name, kind: 'monthly', perMonth: 0, need: 0, allocated: 0, spent: 0, available: 0, cover: 0, hidden: true, ...extra });
 GROUPS.find(g => g.id === 'bills').items.push(zero('oldphone', 'Old phone plan'));
 find('utilities').children.push(zero('bottled', 'Bottled gas'));
 find('gym').hidden = true;
-if (S !== 'collapsed') Object.assign(find('holiday'), { hidden: true, allocated: 0, available: 154000 });
-if (S === 'hide-part') find('fuel').returnable = 5000;
-if (S === 'hide-none') find('fuel').returnable = 0;
+GROUPS.find(g => g.id === 'later').items.push(zero('concert', 'Concert tickets', { available: 4000 }));
+find('holiday').later = 60000;   /* $300 allocated in each of January and February */
 
 /* ---------- what is shown where ---------- */
 const parentOf = it => allItems().find(c => (c.children || []).includes(it));
+const groupOf = it => GROUPS.find(g => g.items.includes(it) || g.items.includes(parentOf(it)));
 const hiddenHere = it => it.hidden || !!(parentOf(it) && parentOf(it).hidden);
 const shownKids = it => it.children.filter(k => !k.hidden);
-/* For each group, what has left it for the Hidden group: hidden categories (with all their line items), and for a
-   category that is shown, its hidden line items under its name. */
+/* What Hidden lists, by the group each came from: hidden categories, and a shown category's hidden line items under its name. */
 function hiddenByGroup() {
   return GROUPS.map(g => ({ g, rows: g.items.flatMap(it => it.hidden ? [{ it }]
     : it.children && it.children.some(k => k.hidden) ? [{ parent: it, kids: it.children.filter(k => k.hidden) }] : []) })).filter(x => x.rows.length);
 }
-const hiddenLeaves = () => hiddenByGroup().flatMap(x => x.rows.flatMap(r => r.it ? leaves(r.it) : r.kids));
-const hiddenCount = () => { const rows = hiddenByGroup().flatMap(x => x.rows); return { cats: rows.filter(r => r.it).length, items: rows.reduce((m, r) => m + (r.it ? 0 : r.kids.length), 0) }; };
-const countWords = ({ cats, items }) => [cats ? `${cats} ${cats === 1 ? 'category' : 'categories'}` : '', items ? `${items} line ${items === 1 ? 'item' : 'items'}` : ''].filter(Boolean).join(', ');
-/* December figures, added over the leaves given. */
+const hiddenEntries = () => hiddenByGroup().flatMap(x => x.rows.flatMap(r => r.it ? [r.it] : r.kids));
 const sumOf = ls => ({ need: ls.reduce((t, l) => t + l.need, 0), allocated: ls.reduce((t, l) => t + l.allocated, 0), spent: ls.reduce((t, l) => t + l.spent, 0), available: ls.reduce((t, l) => t + l.available, 0) });
-/* A row's leaves: a category shown in its group adds up its shown line items; one in Hidden adds up all of its own. */
-const rowLeaves = (it, inHid) => it.children ? (inHid ? it.children : shownKids(it)).flatMap(leaves) : [it];
+const rowLeaves = it => it.children ? (it.hidden ? it.children : shownKids(it)).flatMap(leaves) : [it];
 function pillOf(f) { return f.available < 0 ? 'over' : f.allocated < f.need ? 'short' : !f.available && !f.need ? 'zero' : 'ok'; }
 
 /* ---------- page state ---------- */
-let hidOpen = ['open', 'show'].includes(S);   /* the Hidden group starts collapsed on every load; it never opens itself */
-let hov = S === 'hover';                       /* the mock-up shows the hover underline without a pointer */
+let hov = false;
 /* panel: null, or { id, draft, err, step: 'name' | 'ask', ask }: the name panel under the selected row. */
 let panel = null;
-let move = null;                               /* the move box, opened from the money question */
-state.sel = S === 'show' ? 'holiday' : S === 'hide-over' ? 'eating' : S === 'hide-part' || S === 'hide-none' ? 'fuel' : 'groceries';
+let listOpen = S === 'open';
+state.sel = S === 'hide-over' ? 'eating' : S === 'hide-later' ? 'holiday' : S === 'just-hidden' ? 'phones' : 'groceries';
 
 /* ---------- the table ---------- */
 function nameHtml(it) {
   if (state.sel !== it.id) return `<span>${esc(it.name)}</span>`;
   const open = !!panel && panel.id === it.id;
-  return `<button class="nm${hov ? ' hov' : ''}" data-name="${it.id}" aria-haspopup="dialog" aria-expanded="${open}" title="Rename, ${hiddenHere(it) ? 'show' : 'hide'} or edit">${esc(it.name)}</button>`;
+  return `<button class="nm${hov ? ' hov' : ''}" data-name="${it.id}" aria-haspopup="dialog" aria-expanded="${open}" title="Rename, hide or edit">${esc(it.name)}</button>`;
 }
-function rowHtml(it, o = {}) {
-  const ls = rowLeaves(it, o.inHid), f = sumOf(ls), kids = it.children ? (o.inHid ? it.children : shownKids(it)) : null;
+function rowHtml(it, child) {
+  const f = sumOf(rowLeaves(it)), kids = it.children ? shownKids(it) : null;
   const twist = kids ? `<button class="twist" data-twist="${it.id}" aria-expanded="${!!state.open[it.id]}" aria-label="Show line items">${state.open[it.id] ? '▾' : '▸'}</button>` : '';
   const sub = kids ? `${kids.length} line items` : cadence(it) + (it.due ? ', ' + dueText(it).replace(/^./, c => c.toLowerCase()) : '');
-  let h = `<tr class="row${o.child ? ' child' : ''}${o.inHid ? ' inhid' : ''}${state.sel === it.id ? ' sel' : ''}" data-sel="${it.id}" tabindex="0">
+  let h = `<tr class="row${child ? ' child' : ''}${state.sel === it.id ? ' sel' : ''}" data-sel="${it.id}" tabindex="0">
     <td class="name">${twist}${nameHtml(it)}<small>${sub}</small></td><td class="num">${fmt(f.need)}</td><td class="num hide-s">${fmt(f.allocated)}</td><td class="num hide-s">${fmt(f.spent)}</td>
     <td class="num"><span class="pill ${pillOf(f)}">${fmt(f.available)}</span></td></tr>`;
-  if (kids && state.open[it.id]) h += kids.map(k => rowHtml(k, { child: true, inHid: o.inHid })).join('');
-  return h;
-}
-function hiddenGroupHtml() {
-  const by = hiddenByGroup(); if (!by.length) return '';   /* only while something is hidden */
-  const t = sumOf(hiddenLeaves()), n = hiddenCount();
-  const tot = TOTALS ? `<td class="num"></td><td class="num hide-s">${fmt(t.allocated)}</td><td class="num hide-s">${fmt(t.spent)}</td><td class="num">${fmt(t.available)}</td>`
-    : '<td></td><td class="hide-s"></td><td class="hide-s"></td><td></td>';
-  let h = `<tr class="group hiddengrp"><td><button class="twist" data-hidtwist="1" aria-expanded="${hidOpen}" aria-label="${hidOpen ? 'Hide' : 'Show'} hidden categories">${hidOpen ? '▾' : '▸'}</button>Hidden<span class="hcount">${countWords(n)}</span></td>${tot}</tr>`;
-  if (!hidOpen) return h;
-  for (const { g, rows } of by) {
-    h += `<tr class="hsub"><td colspan="5">${esc(g.name)}</td></tr>`;
-    for (const r of rows) {
-      if (r.it) h += rowHtml(r.it, { inHid: true });
-      else h += `<tr class="hparent"><td colspan="5">${esc(r.parent.name)}</td></tr>` + r.kids.map(k => rowHtml(k, { child: true, inHid: true })).join('');
-    }
-  }
+  if (kids && state.open[it.id]) h += kids.map(k => rowHtml(k, true)).join('');
   return h;
 }
 function tableHtml() {
-  /* A group's heading adds up only what is shown in it; what is hidden is added up on the Hidden heading. */
+  /* Hidden categories have no rows; a group's heading adds up only what is shown in it. */
   const body = GROUPS.map(g => {
-    const items = g.items.filter(i => !i.hidden), t = sumOf(items.flatMap(i => rowLeaves(i, false)));
+    const items = g.items.filter(i => !i.hidden), t = sumOf(items.flatMap(rowLeaves));
     return `<tr class="group"><td>${groupTwist(g)}${esc(g.name)}</td><td class="num">${fmt(t.need)}</td><td class="num hide-s">${fmt(t.allocated)}</td><td class="num hide-s">${fmt(t.spent)}</td><td class="num">${fmt(t.available)}</td></tr>`
       + (groupShut(g.id) ? '' : items.map(i => rowHtml(i)).join(''));
-  }).join('') + hiddenGroupHtml();
-  return `<section class="pane" style="overflow:auto"><table><thead><tr><th>Category</th><th class="num">${LABELS.needed}</th><th class="num hide-s">${LABELS.allocated}</th><th class="num hide-s">${LABELS.spent}</th><th class="num">${LABELS.available}</th></tr></thead><tbody>${body}</tbody></table></section>`;
+  }).join('');
+  const n = hiddenEntries().length;
+  const bar = n ? `<div class="hidbar"><button data-hidlist="1" aria-haspopup="dialog" aria-expanded="${listOpen}">Hidden (${n})</button></div>` : '';
+  return `<section class="pane" style="overflow:auto"><table><thead><tr><th>Category</th><th class="num">${LABELS.needed}</th><th class="num hide-s">${LABELS.allocated}</th><th class="num hide-s">${LABELS.spent}</th><th class="num">${LABELS.available}</th></tr></thead><tbody>${body}</tbody></table>${bar}</section>`;
 }
 function detailHtml() {
   const it = find(state.sel); if (!it) return '';
-  const f = sumOf(rowLeaves(it, hiddenHere(it))), from = GROUPS.find(g => g.items.includes(it) || g.items.includes(parentOf(it)));
+  const f = sumOf(rowLeaves(it));
   return `<aside class="pane pad detail"><h2>${esc(it.name)}</h2><p class="sub">${it.children ? it.children.length + ' line items' : cadence(it)}</p>
-    ${hiddenHere(it) ? `<p class="why">Hidden. It is in the Hidden group, under ${esc(from.name)}${parentOf(it) ? ': ' + esc(parentOf(it).name) : ''}.</p>` : ''}
+    ${hiddenHere(it) ? `<p class="why">Hidden. Show it again from Hidden, under the table.</p>` : ''}
     <dl><dt>${LABELS.allocated} in December</dt><dd>${fmt(f.allocated)}</dd><dt>${LABELS.needed} in December</dt><dd>${fmt(f.need)}</dd>
-      <dt>${LABELS.available} now</dt><dd class="${f.available < 0 ? 'neg' : ''}">${fmt(f.available)}</dd></dl>
+      <dt>${LABELS.available} now</dt><dd class="${f.available < 0 ? 'neg' : ''}">${fmt(f.available)}</dd>
+      ${it.later ? `<dt>Allocated in later months</dt><dd>${fmt(it.later)}</dd>` : ''}</dl>
     <p class="sub">The rest of this panel is as on the budget page; not drawn here.</p></aside>`;
 }
 function headline() {
@@ -163,58 +148,81 @@ function headline() {
     <div class="fact"><span>Funded ahead</span><b>${FUNDED_WEEKS} weeks</b><span>to ${day(fundedUntil())}</span></div></section>`;
 }
 
+/* ---------- the Hidden list ---------- */
+function listHtml() {
+  const by = hiddenByGroup();
+  const entry = (it, item) => { const a = sumOf(it.children ? it.children.flatMap(leaves) : [it]).available;
+    return `<li${item ? ' class="item"' : ''}><button class="hopt" data-show="${it.id}" aria-label="Show ${esc(it.name)}${a ? ', ' + fmt(a) + ' ' + LABELS.available.toLowerCase() : ''}"><span>${esc(it.name)}</span>${a ? `<b${a < 0 ? ' class="neg"' : ''}>${fmt(a)}</b>` : ''}</button></li>`; };
+  return `<div class="move-box hid-list" role="dialog" aria-modal="true" aria-labelledby="hl-t" style="visibility:hidden">
+    <h2 id="hl-t">Hidden</h2><p class="sub">Choose one to show it again.</p>
+    <ul class="move-list">${by.map(({ g, rows }) => `<li class="mhead" role="presentation">${esc(g.name)}</li>` + rows.map(r => r.it ? entry(r.it)
+      : `<li class="mhead parent" role="presentation">${esc(r.parent.name)}</li>` + r.kids.map(k => entry(k, true)).join('')).join('')).join('')}</ul></div>`;
+}
+function placeList() {
+  const box = $('.hid-list'), btn = $('[data-hidlist]'); if (!box || !btn) { listOpen = false; if (box) box.remove(); return; }
+  btn.scrollIntoView({ block: 'nearest' });
+  const r = btn.getBoundingClientRect(), b = box.getBoundingClientRect();
+  box.style.top = (r.bottom + 6 + b.height > innerHeight ? Math.max(8, r.top - 6 - b.height) : r.bottom + 6) + 'px';
+  box.style.left = Math.max(8, Math.min(r.left, innerWidth - b.width - 8)) + 'px';
+  box.style.visibility = '';
+  const want = listOpen.focus ? box.querySelector(`[data-show="${listOpen.focus}"]`) : null;
+  const f = want || box.querySelector('.hopt');
+  if (!box.contains(document.activeElement)) f.focus();
+}
+/* Show from the list: at once, with a toast. The list stays open on the next entry while any are left. */
+function showFromList(id) {
+  const entries = hiddenEntries(), i = entries.findIndex(e => e.id === id), it = find(id);
+  it.hidden = false;
+  toast(`${it.name} shown, back in ${groupOf(it).name}.`);
+  const left = hiddenEntries();
+  if (!left.length) { listOpen = false; state.refocus = '.inner > section'; return; }
+  listOpen = { focus: (left[Math.min(i, left.length - 1)]).id };
+}
+
 /* ---------- the name panel ---------- */
-/* Hide's question, as the budget page asks it today (budget.html hideAskOf), plus a move to another category. */
+/* Hide asks only about money. Holding money (this month, or allocated in later months): return it all, then hide.
+   Overspent: cover it first. A category with line items is judged by them, as today. */
 function hideAskOf(it) {
   if (it.kind === 'system') return { kind: 'now' };
   if (it.children) {
-    const held = it.children.filter(k => k.available), hid = held.find(k => k.hidden);
+    const held = it.children.filter(k => k.available || k.later), hid = held.find(k => k.hidden);
     return hid ? { kind: 'hiddenItem', item: hid, cents: hid.available } : held.length ? { kind: 'items' } : { kind: 'now' };
   }
   if (it.available < 0) return { kind: 'over', cents: -it.available };
-  if (!it.available) return { kind: 'now' };
-  const r = Math.max(0, Math.min(it.available, it.returnable ?? it.available));
-  return r > 0 ? { kind: 'return', cents: r, available: it.available } : { kind: 'needed', available: it.available };
+  if (it.available || it.later) return { kind: 'return', cents: it.available, later: it.later || 0 };
+  return { kind: 'now' };
 }
 function panelHtml() {
   const p = panel, it = find(p.id);
   if (p.step === 'ask') {
     const h = p.ask, nm = esc(it.name);
-    const q = h.kind === 'return' ? (h.cents === h.available ? `${nm} holds ${fmt(h.cents)}. Return it to ${LABELS.unallocated} and hide it, or move it to another category first?`
-        : `${nm} holds ${fmt(h.available)}, of which ${fmt(h.cents)} can be returned without overspending a later month. Return that and hide it, or move it to another category first?`)
-      : h.kind === 'needed' ? `${nm} holds ${fmt(h.available)}, but returning any of it would overspend a later month, so none can be returned. Move it to another category first, or keep it shown.`
-      : h.kind === 'over' ? `${nm} is overspent by ${fmt(h.cents)}. Cover it first.`
-      : h.kind === 'hiddenItem' ? (h.cents > 0 ? `${esc(h.item.name)}, a hidden line item of ${nm}, still holds ${fmt(h.cents)}. Show it and return its money first.`
-        : `${esc(h.item.name)}, a hidden line item of ${nm}, is overspent by ${fmt(-h.cents)}. Show it and cover it first.`)
-      : `${nm} has line items holding money. Hide each line item first.`;
-    const btns = (h.kind === 'return' ? '<button class="btn" data-np="return">Return and hide</button>' : '')
-      + (h.kind === 'return' || h.kind === 'needed' ? '<button class="btn ghost" data-np="moveto">Move to another category</button>' : '')
-      + (h.kind === 'over' ? '<button class="btn" data-np="cover">Cover overspending</button>' : '')
-      + '<button class="btn ghost" data-np="back">Cancel</button>';
-    return `<div class="move-box name-box asking" role="dialog" aria-modal="true" aria-labelledby="np-t" aria-describedby="np-q" style="visibility:hidden">
-      <h2 id="np-t">Hide ${nm}</h2><p class="sub" id="np-q">${q}</p><div class="btnrow">${btns}</div></div>`;
+    const q = h.kind === 'return' ? (h.cents ? `<p class="sub" id="np-q">${nm} holds ${fmt(h.cents)}.</p>` : `<p class="sub" id="np-q">${nm} holds nothing this month.</p>`)
+        + (h.later ? `<p class="sub">Its allocations in later months, ${fmt(h.later)} in all, go back to ${LABELS.unallocated} as well.</p>` : '')
+      : `<p class="sub" id="np-q">${h.kind === 'over' ? `${nm} is overspent by ${fmt(h.cents)}. Cover it first.`
+        : h.kind === 'hiddenItem' ? (h.cents > 0 ? `${esc(h.item.name)}, a hidden line item of ${nm}, still holds ${fmt(h.cents)}. Show it and return its money first.`
+          : `${esc(h.item.name)}, a hidden line item of ${nm}, is overspent by ${fmt(-h.cents)}. Show it and cover it first.`)
+        : `${nm} has line items holding money. Hide each line item first.`}</p>`;
+    const go = h.kind === 'return' ? `<button class="btn" data-np="return">Return to ${LABELS.unallocated}, then hide</button>`
+      : h.kind === 'over' ? '<button class="btn" data-np="cover">Cover overspending</button>' : '';
+    return `<div class="move-box name-box" role="dialog" aria-modal="true" aria-labelledby="np-t" aria-describedby="np-q" style="visibility:hidden">
+      <h2 id="np-t">Hide ${nm}</h2>${q}<div class="btnrow">${go}<button class="btn ghost" data-np="back">Cancel</button></div></div>`;
   }
-  const hidParent = !it.hidden && parentOf(it) && parentOf(it).hidden ? parentOf(it) : null;
-  const toggle = it.hidden ? 'Show' : hidParent ? `Show ${esc(hidParent.name)}` : 'Hide';
   return `<div class="move-box name-box" role="dialog" aria-modal="true" aria-label="${esc(it.name)}" style="visibility:hidden">
     <label for="np-name">Name</label>
     <input id="np-name" value="${esc(p.draft)}" autocomplete="off"${p.err ? ' aria-invalid="true" aria-describedby="np-err"' : ' aria-describedby="np-hint"'}>
     ${p.err ? `<span class="renameerr" id="np-err" role="alert">${esc(p.err)}</span>` : '<small class="hint" id="np-hint">Enter saves, Escape cancels.</small>'}
     <div class="btnrow"><button class="btn" data-np="ok">OK</button><button class="btn ghost" data-np="cancel">Cancel</button>
-      <button class="btn ghost end" data-np="${it.hidden || hidParent ? 'show' : 'hide'}">${toggle}</button></div>
+      <button class="btn ghost end" data-np="hide">Hide</button></div>
     <p class="nplink"><a href="hidden.html?window=categories&amp;at=${it.id}" data-np="cats">Edit categories…</a></p></div>`;
 }
-function openPanel(id, step = 'name') {
-  const it = find(id);
-  panel = { id, draft: it.name, err: '', step, ask: step === 'ask' ? hideAskOf(it) : null, select: true };
-}
+function openPanel(id) { panel = { id, draft: find(id).name, err: '', step: 'name', ask: null, select: true }; }
 function closePanel(refocus = true) { const p = panel; panel = null; if (p && refocus) state.refocus = `[data-name="${p.id}"]`; }
-/* OK, Enter, Hide and Show all save a changed name first; a refusal stays under the box and nothing else happens. */
+/* OK, Enter and Hide save a changed name first; a refusal stays under the box and nothing else happens. */
 function saveName() {
   const p = panel, it = find(p.id), v = p.draft.trim().replace(/ +/g, ' ');
   if (!v || v === it.name) return true;
   const why = window.categoryNameRefusal(v, p.id);
-  if (why) { p.err = why; p.focus = 'name'; return false; }
+  if (why) { p.err = why; return false; }
   it.name = v; toast(`Renamed to ${v}`); return true;
 }
 function pressHide() {
@@ -223,38 +231,26 @@ function pressHide() {
   if (ask.kind === 'now') return hideNow(it);
   panel.step = 'ask'; panel.ask = ask;
 }
-function hideNow(it) {
+function hideNow(it, words) {
   /* The server's answer: a payment category is hidden only by closing its account. */
   if (it.kind === 'system') { panel.err = `${it.name} is the payment category of ${it.id === 'cardpay' ? 'Credit card' : 'Home loan'}. Close the account to hide it.`; panel.step = 'name'; return; }
-  it.hidden = true; panel = null;
-  /* It leaves its group for Hidden, which stays as it was (collapsed unless the person opened it). */
-  state.refocus = hidOpen ? `[data-name="${it.id}"]` : '[data-hidtwist]';
-  toast(`${it.name} hidden. It is in Hidden, the last group.`);
+  it.hidden = true; panel = null; state.refocus = '[data-hidlist]';
+  toast(`${words || ''}${it.name} hidden. Show it again from Hidden (${hiddenEntries().length}), under the table.`);
 }
-function pressShow() {
-  if (!saveName()) return;
-  const it = find(panel.id), t = it.hidden ? it : parentOf(it), from = GROUPS.find(g => g.items.includes(t));
-  t.hidden = false; panel = null; state.sel = t.id; state.refocus = `[data-name="${t.id}"]`;
-  toast(`${t.name} shown, back in ${from.name}.`);
-}
+/* Clears the category out: this month's Available to Unallocated, and every later month's allocation set to zero
+   (back to Unallocated in those months). Ordinary allocation changes, one undo step; then the hide. */
 function doReturn() {
-  const it = find(panel.id), c = panel.ask.cents;
-  it.allocated -= c; it.available -= c; state.unallocated += c;
-  hideNow(it);
-  toast(`Returned ${fmt(c)} to ${LABELS.unallocated}; ${it.name} hidden. It is in Hidden, the last group.`);
+  const it = find(panel.id), c = panel.ask.cents, later = panel.ask.later;
+  it.allocated -= c; it.available -= c; state.unallocated += c; it.later = 0;
+  hideNow(it, `Returned ${fmt(c)}${later ? ` and ${fmt(later)} from later months` : ''} to ${LABELS.unallocated}. `);
 }
-function placeUnderRow(sel, id) {
-  const box = $(sel); if (!box) return null;
-  const row = $(`[data-sel="${id}"]`); if (!row) { box.remove(); return null; }
+function placePanel() {
+  const box = $('.name-box'), row = $(`[data-sel="${panel.id}"]`); if (!box || !row) { panel = null; if (box) box.remove(); return; }
   row.scrollIntoView({ block: 'nearest' });
   const r = (row.querySelector('td.name') || row).getBoundingClientRect(), b = box.getBoundingClientRect();
   box.style.top = (r.bottom + 6 + b.height > innerHeight ? Math.max(8, r.top - 6 - b.height) : r.bottom + 6) + 'px';
   box.style.left = Math.max(8, Math.min(r.left + 16, innerWidth - b.width - 8)) + 'px';
   box.style.visibility = '';
-  return box;
-}
-function placePanel() {
-  const box = placeUnderRow('.name-box', panel.id); if (!box) { panel = null; return; }
   if (panel.step === 'ask') { const f = box.querySelector('.btn'); if (document.activeElement !== f) f.focus(); return; }
   if (panel.focus === 'hide') { panel.focus = null; box.querySelector('.btn.end').focus(); return; }
   const inp = $('#np-name');
@@ -262,97 +258,36 @@ function placePanel() {
   panel.select = false;
 }
 
-/* ---------- the move box, opened from the money question (as budget.html's, without its search) ---------- */
-function moveChoices(it, cover) {
-  const out = [{ head: false, id: null, name: LABELS.unallocated, available: state.unallocated }];
-  for (const g of GROUPS) {
-    const items = g.items.filter(i => !i.hidden && i.kind !== 'system');
-    if (!items.length) continue;
-    out.push({ head: 'group', name: g.name });
-    for (const i of items) {
-      if (i.children) { out.push({ head: 'parent', name: i.name }); shownKids(i).forEach(k => { if (k.id !== it.id) out.push({ head: false, id: k.id, name: k.name, available: k.available, item: true }); }); }
-      else if (i.id !== it.id) out.push({ head: false, id: i.id, name: i.name, available: i.available });
-    }
-  }
-  return out;
-}
-function moveHtml() {
-  const it = find(move.id), cover = it.available < 0, title = cover ? 'Cover' : 'Move', side = cover ? 'From' : 'To';
-  const list = moveChoices(it, cover), opts = list.filter(x => !x.head), active = opts[Math.min(move.active, opts.length - 1)];
-  return `<div class="move-box mv" role="dialog" aria-modal="true" aria-labelledby="mv-t" style="visibility:hidden">
-    <h2 id="mv-t">${title}</h2><p class="sub">${esc(it.name)}, December</p>
-    <label for="mv-a">Amount</label><input id="mv-a" class="move-amt" inputmode="decimal" value="${esc(move.amount)}">
-    <label for="mv-l">${side}</label>
-    <ul id="mv-l" class="move-list" role="listbox" tabindex="0" aria-label="${side}">${list.map(x => x.head
-      ? `<li role="presentation" class="mhead${x.head === 'parent' ? ' parent' : ''}">${esc(x.name)}</li>`
-      : `<li role="option" data-mchoose="${opts.indexOf(x)}" aria-selected="${x === active}"${x.item ? ' class="item"' : ''}><span>${esc(x.name)}</span><span${x.available < 0 ? ' class="neg"' : ''}>${fmt(x.available)}</span></li>`).join('')}</ul>
-    <div class="btnrow"><button class="btn" data-mv="go">${title}</button><button class="btn ghost" data-mv="cancel">Cancel</button></div></div>`;
-}
-function openMoveFor(id) {
-  /* The amount starts at what can come out without overspending a later month, when that is less than Available. */
-  const it = find(id), cents = it.available > 0 && it.returnable > 0 ? Math.min(it.available, it.returnable) : Math.abs(it.available);
-  move = { id, amount: (cents / 100).toFixed(2), active: it.available < 0 ? 0 : 1 };
-  panel = null;
-}
-function doMove() {
-  const it = find(move.id), cover = it.available < 0, cents = applyEntry(move.amount, Math.abs(it.available));
-  if (cents === null || cents <= 0) return toast('Enter an amount more than zero.');
-  const pick = moveChoices(it, cover).filter(x => !x.head)[move.active];
-  const from = cover ? pick : it, to = cover ? it : pick;
-  for (const [side, change] of [[from, -cents], [to, cents]]) {
-    if (side.id === null) { state.unallocated -= change; continue; }
-    const l = find(side.id); l.allocated += change; l.available += change; state.unallocated -= change;
-  }
-  const id = move.id; move = null;
-  /* Back to the name panel with Hide in focus: the person hides after, and is asked again if money is still there. */
-  openPanel(id); panel.focus = 'hide';
-  toast(`Moved ${fmt(cents)} from ${from.name} to ${to.name}. Hide is next.`);
-}
-function placeMove() {
-  const box = placeUnderRow('.mv', move.id); if (!box) { move = null; return; }
-  const a = $('#mv-a'); if (!placeMove.done) { a.focus(); a.select(); placeMove.done = true; }
-}
-
 /* ---------- the notes ---------- */
-let notesOpen = S === 'collapsed' && !Q.has('nonotes');
+let notesOpen = S === 'closed' && !Q.has('nonotes');
 function notesHtml() {
   return `<div class="mocknotes" id="mocknotes" role="region" aria-label="Notes for the owner">
-  <h2>Decisions drawn (owner, 4 December 2026)</h2>
+  <h2>Drawn (owner, 4 December 2026)</h2>
   <ol>
-    <li><b>One Hidden group.</b> Every hidden category leaves its group for Hidden, always the last group, collapsed on every load and never opened by the page, even with money inside. Inside, each sits under the name of the group it came from; a hidden line item sits under its category's name (a plain label when the category itself is shown). The group exists only while something is hidden. A group's own heading now adds up only what is shown in it.</li>
-    <li><b>Name panel.</b> On the selected row only, the name's words underline on hover; clicking them (or Enter on them) opens a panel under the row: the name in a box, OK, Cancel, Hide (Show on a hidden one) and Edit categories…, which opens the Categories window at that category (Delete stays there). Enter saves, Escape cancels.</li>
-    <li><b>Hide with money.</b> Hide asks in the same panel: return and hide (with the "of which … can be returned" words when only part can), move to another category first (the move box opens; afterwards the panel comes back with Hide in focus), or Cancel. Overspent: Cover overspending or Cancel. Zero hides at once (try Phones or Household after moving its money).</li>
-    <li><b>Show</b> puts the category back in its own group, in its old place.</li>
-    <li>This replaces the safety net of SPEC 4.9: a hidden category holding money no longer shows in its old group marked hidden; it is in Hidden.</li>
+    <li><b>Name panel</b>, as approved: on the selected row the name underlines on hover; clicking it opens the name box, OK, Cancel, Hide and Edit categories…. Hide saves a typed name first. The row menu is unchanged.</li>
+    <li><b>Hide with money is one action</b>: Return to ${LABELS.unallocated}, then hide. It clears the category out: this month's Available and every later month's allocation go back to ${LABELS.unallocated}. A later month that then goes short is fixed then. Overspent: Cover overspending first. Nothing held and nothing later: hides at once (try Phones). Cancel goes back to the panel.</li>
+    <li><b>Hidden categories have no rows.</b> Under the last group, Hidden (n) opens a list of them under the group each came from (a line item under its category). Choosing one shows it at once, with a toast. An entry shows its Available only when it is not zero. Arrow keys move; Escape or a click elsewhere closes it.</li>
   </ol>
-  <h2>Proposal, for you to accept or reject</h2>
-  <p class="prop">The collapsed Hidden heading shows its totals like any group heading (${LABELS.allocated}, ${LABELS.spent}, ${LABELS.available}; ${LABELS.needed} left blank), so money in a hidden category is in sight without opening it. Opened, a hidden category holding money shows its figures as any row does. <a href="hidden.html?state=${S}${TOTALS ? '&amp;totals=off' : ''}">${TOTALS ? 'See it without the totals' : 'See it with the totals'}</a>.</p>
-  <h2>Questions</h2>
+  <h2>Open question</h2>
   <ol>
-    <li>Should Hidden remember being open, as the other groups do for each budget, or close again on every visit? Drawn: closed on every load.</li>
-    <li>With a changed name in the box, Hide and Show save the name too, then act. Right, or should they leave a typed name unsaved?</li>
-    <li>Cancel on the money question goes back to the name panel (a typed name kept), not closing both. Right?</li>
-    <li>The row menu keeps Rename: should it now open this panel instead of the box in place of the name? Not drawn.</li>
+    <li>Viewing a past month, does Hide clear from the viewed month on, or from this month on? Expected: from the viewed month on.</li>
   </ol>
   <p>Only the List layout and Now are drawn. The new rules are in this page's own style block, to move to dosh.css once accepted.</p></div>`;
 }
 function stateBar() {
-  const extra = TOTALS ? '' : '&amp;totals=off';
-  return `<div class="statebar"><b>Hidden categories, proposal:</b>${STATES.map(([v, t]) => `<a href="hidden.html?state=${v}${extra}"${v === S ? ' aria-current="page"' : ''}>${t}</a>`).join('')}
+  return `<div class="statebar"><b>Hidden categories, proposal:</b>${STATES.map(([v, t]) => `<a href="hidden.html?state=${v}"${v === S ? ' aria-current="page"' : ''}>${t}</a>`).join('')}
     <button class="btn ghost sm notesbtn" data-notes="1" aria-expanded="${notesOpen}" aria-controls="mocknotes">Notes</button>${notesOpen ? notesHtml() : ''}</div>`;
 }
 
 /* ---------- wiring ---------- */
 function render() {
   const sc = $('.inner > section'), pos = sc ? sc.scrollTop : 0;
-  render.busy = true;
   $('#app').innerHTML = stateBar() + navHtml('Budget') + `<main class="shell side top budget"><aside class="pane accounts">${accountsHtml()}</aside>${budgetBarHtml()}<div class="col">${headline()}
-    <p class="modebar"><b>Now: actual figures.</b> December 2026. Hidden categories are in the last group, Hidden.</p><div class="inner">${tableHtml()}${detailHtml()}</div></div></main>`;
-  render.busy = false;
+    <p class="modebar"><b>Now: actual figures.</b> December 2026.</p><div class="inner">${tableHtml()}${detailHtml()}</div></div></main>`;
   if ($('.inner > section')) $('.inner > section').scrollTop = pos;
   if (panel) { $('#app').insertAdjacentHTML('beforeend', panelHtml()); placePanel(); }
-  if (move) { $('#app').insertAdjacentHTML('beforeend', moveHtml()); placeMove(); } else placeMove.done = false;
-  if (state.refocus) { const b = $(state.refocus); state.refocus = null; if (b && !panel && !move) b.focus(); }
+  if (listOpen) { $('#app').insertAdjacentHTML('beforeend', listHtml()); placeList(); }
+  if (state.refocus) { const b = $(state.refocus); state.refocus = null; if (b && !panel && !listOpen) { if (b.matches('section')) b.tabIndex = -1; b.focus(); } }
 }
 window.pageRefresh = () => { const a = document.activeElement; render(); if (a && a.isConnected) a.focus({ preventScroll: true }); };
 
@@ -360,13 +295,13 @@ function npAct(go) {
   if (go === 'ok') { if (saveName()) closePanel(); }
   else if (go === 'cancel') closePanel();
   else if (go === 'hide') pressHide();
-  else if (go === 'show') pressShow();
   else if (go === 'back') { panel.step = 'name'; panel.ask = null; panel.focus = 'hide'; }
   else if (go === 'return') doReturn();
-  else if (go === 'moveto' || go === 'cover') openMoveFor(panel.id);
+  else if (go === 'cover') { const it = find(panel.id); panel = null; state.refocus = `[data-name="${it.id}"]`; toast(`The Cover box opens here for ${it.name}, as on the budget page. Not drawn in this mock-up.`); }
   else if (go === 'cats') { const id = panel.id; panel = null; render(); return openWin('categories', { at: id, back: `[data-name="${id}"]` }); }
   render();
 }
+function closeList(refocus) { listOpen = false; if (refocus) state.refocus = '[data-hidlist]'; }
 document.addEventListener('click', e => {
   if (window.winIsOpen && window.winIsOpen()) return;
   if (e.target.closest('[data-notes]')) { notesOpen = !notesOpen; return render(); }
@@ -377,53 +312,48 @@ document.addEventListener('click', e => {
     if (e.detail > 1 && b.dataset.np === 'return') return;   /* a second click of a double click does nothing */
     return npAct(b.dataset.np);
   }
-  if (e.target.closest('.mv')) {
-    const m = e.target.closest('[data-mchoose],[data-mv]'); if (!m) return;
-    if (m.dataset.mchoose) move.active = Number(m.dataset.mchoose);
-    else if (m.dataset.mv === 'go') { if (e.detail > 1) return; doMove(); }
-    else { const id = move.id; move = null; state.refocus = `[data-sel="${id}"]`; }
-    return render();
+  if (e.target.closest('.hid-list')) {
+    const b = e.target.closest('[data-show]'); if (!b) return;
+    if (e.detail > 1) return;
+    showFromList(b.dataset.show); return render();
   }
+  if (e.target.closest('[data-hidlist]')) { panel = null; if (listOpen) closeList(true); else listOpen = {}; return render(); }
   const nm = e.target.closest('[data-name]');
-  if (nm) { if (panel && panel.id === nm.dataset.name) closePanel(); else { move = null; openPanel(nm.dataset.name); } hov = false; return render(); }
-  /* Anywhere else closes an open panel or move box, and the click still does its own thing. */
-  const hadBox = !!(panel || move); panel = null; move = null;
-  const t = e.target.closest('[data-hidtwist],[data-gtwist],[data-twist],[data-sel]');
+  if (nm) { listOpen = false; if (panel && panel.id === nm.dataset.name) closePanel(); else openPanel(nm.dataset.name); hov = false; return render(); }
+  /* Anywhere else closes an open panel or list, and the click still does its own thing. */
+  const hadBox = !!(panel || listOpen); panel = null; listOpen = false;
+  const t = e.target.closest('[data-gtwist],[data-twist],[data-sel]');
   if (!t) return hadBox ? render() : undefined;
   const d = t.dataset;
-  if (d.hidtwist) hidOpen = !hidOpen;
-  else if (d.gtwist) toggleGroup(d.gtwist);
+  if (d.gtwist) toggleGroup(d.gtwist);
   else if (d.twist) state.open[d.twist] = !state.open[d.twist];
-  else if (d.sel) { if (state.sel !== d.sel) hov = false; state.sel = d.sel; }
+  else if (d.sel) state.sel = d.sel;
   render();
 });
 document.addEventListener('contextmenu', e => {
   if (!e.target.closest('tr.row')) return;
-  e.preventDefault(); toast('The row menu is as on the budget page (Rename, Hide or Show, Edit categories). Not drawn here.');
+  e.preventDefault(); toast('The row menu is as on the budget page. Not drawn here.');
 });
 document.addEventListener('input', e => {
   if (e.target.id === 'np-name') { panel.draft = e.target.value; if (panel.err) { panel.err = ''; render(); } }
-  else if (e.target.id === 'mv-a') move.amount = e.target.value;
 });
 document.addEventListener('keydown', e => {
   if (window.winIsOpen && window.winIsOpen()) return;
-  const box = e.target.closest('.name-box, .mv');
+  if (e.target.closest('.hid-list')) {
+    const opts = [...$('.hid-list').querySelectorAll('.hopt')], i = opts.indexOf(e.target);
+    if (e.key === 'Escape' || e.key === 'Tab') { e.preventDefault(); closeList(true); return render(); }
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); opts[Math.min(opts.length - 1, Math.max(0, i + (e.key === 'ArrowDown' ? 1 : -1)))].focus(); return; }
+    if (e.key === 'Home' || e.key === 'End') { e.preventDefault(); opts[e.key === 'Home' ? 0 : opts.length - 1].focus(); return; }
+    if ((e.key === 'Enter' || e.key === ' ') && e.repeat) { e.preventDefault(); return; }
+    return;
+  }
+  const box = e.target.closest('.name-box');
   if (box) {
-    if (e.key === 'Escape') {
-      e.preventDefault();
-      if (move) { const id = move.id; move = null; state.refocus = `[data-sel="${id}"]`; }
-      else if (panel.step === 'ask') return npAct('back'); else closePanel();
-      return render();
-    }
+    if (e.key === 'Escape') { e.preventDefault(); if (panel.step === 'ask') return npAct('back'); closePanel(); return render(); }
     if (e.repeat && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); return; }
     if (e.key === 'Enter' && e.target.id === 'np-name') { e.preventDefault(); return npAct('ok'); }
-    if (e.key === 'Enter' && (e.target.id === 'mv-a' || e.target.id === 'mv-l')) { e.preventDefault(); doMove(); return render(); }
-    if (e.target.id === 'mv-l' && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) {
-      e.preventDefault(); const n = moveChoices(find(move.id), find(move.id).available < 0).filter(x => !x.head).length;
-      move.active = Math.min(n - 1, Math.max(0, move.active + (e.key === 'ArrowDown' ? 1 : -1))); render(); $('#mv-l').focus(); return;
-    }
     if (e.key === 'Tab') {   /* focus stays inside the box */
-      const stops = [...box.querySelectorAll('input, button, a, [tabindex="0"]')], i = stops.indexOf(e.target);
+      const stops = [...box.querySelectorAll('input, button, a')], i = stops.indexOf(e.target);
       if (e.shiftKey && i === 0) { e.preventDefault(); stops[stops.length - 1].focus(); }
       else if (!e.shiftKey && i === stops.length - 1) { e.preventDefault(); stops[0].focus(); }
     }
@@ -433,10 +363,10 @@ document.addEventListener('keydown', e => {
   if (e.key === 'Enter' && e.target.matches('tr[data-sel]')) { state.sel = e.target.dataset.sel; state.refocus = `[data-sel="${state.sel}"]`; render(); }
 });
 render();
-if (S === 'panel' || S === 'show') { openPanel(state.sel); render(); }
-else if (S.startsWith('hide-')) { openPanel(state.sel); pressHide(); render(); }
-else if (S === 'hover') { const b = $('[data-name="groceries"]'); if (b) b.focus(); }
-else if (S === 'open') $('tr.hiddengrp').scrollIntoView({ block: 'start' });   /* the Hidden group is at the end */
+if (S === 'panel') { openPanel(state.sel); render(); }
+else if (S.startsWith('hide-') || S === 'just-hidden') { openPanel(state.sel); pressHide(); render(); }
+else if (S === 'closed') $('[data-hidlist]').scrollIntoView({ block: 'nearest' });   /* the control is under the last group */
+if (S === 'just-hidden') clearTimeout(toast.h);   /* the mock-up keeps the toast on screen in this state */
 </script>
 </body>
 </html>
