@@ -116,14 +116,16 @@ describe('the row menu', () => {
     expect((writes[0]?.args[0] as { ids: string[] }).ids).toHaveLength(2);
   });
 
-  it('on a reconciled row offers Edit category, which opens on its category alone, and no state change or Delete', async () => {
+  it('on a reconciled row offers Edit, which asks first and opens on its category alone after Change category, and no state change or Delete', async () => {
     open();
     fireEvent.contextMenu((await rowOf(/^Select Harvest Lane Grocer, −\$184\.20/)).cells[2] as HTMLElement);
-    expect(items()).toEqual(['Edit category', 'Split (off)', 'Mark not cleared (off)', 'Duplicate', 'Delete (off)']);
+    expect(items()).toEqual(['Edit', 'Split (off)', 'Mark not cleared (off)', 'Duplicate', 'Delete (off)']);
     fireEvent.click(within(menu()).getByRole('menuitem', { name: /Delete/ }));
     expect(writes).toHaveLength(0);
     fireEvent.contextMenu((await rowOf(/^Select Harvest Lane Grocer, −\$184\.20/)).cells[2] as HTMLElement);
     key('e');
+    expect(await screen.findByRole('button', { name: 'Unlock and edit' })).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Change category' }));
     expect(await screen.findByRole('combobox', { name: /^Category, Harvest Lane Grocer/ })).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Unlock and edit' })).toBeNull();
   });

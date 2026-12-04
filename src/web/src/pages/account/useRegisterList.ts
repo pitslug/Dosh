@@ -1,11 +1,15 @@
 import { useEffect, useRef, useState, type MouseEvent as ReactMouseEvent, type RefObject } from 'react';
 import type { TransactionBase } from '../../api/types';
 import { UNDO_TEXT } from '../../labels';
-import { categoryOnly, rangeBetween, type EntryFocus } from '../../register/logic';
+import { categoryOnly, rangeBetween, reconciledReached, takesBulkCategory, type EntryFocus } from '../../register/logic';
 import type { UndoPage } from '../../register/undo';
 import { useUndoControls } from '../../shell/useUndoControls';
 import type { MenuAction } from './RowMenu';
+import type { CategoryQuestion } from './SelectionBar';
 import type { useRegisterActions } from './useRegisterActions';
+
+/** What a change of category answers when its question was answered Keep (or closed unanswered): nothing was sent. */
+export const KEPT = 'kept';
 
 const isTyping = (el: EventTarget | null) => el instanceof HTMLElement && (el.matches('input, select, textarea') || el.isContentEditable);
 
@@ -49,6 +53,16 @@ export function useRegisterList<T extends TransactionBase>({ rows, inert = false
   // The edit row opens already turned into a split (the row menu's Split).
   const [editSplit, setEditSplit] = useState(false);
   const [unlocking, setUnlocking] = useState<string | null>(null);
+  // The unlock prompt also offers Change category (Edit on a reconciled row whose category may change; owner, 4 December 2026).
+  const [unlockOffersCategory, setUnlockOffersCategory] = useState(false);
+  // A change of category that reaches reconciled rows, asking in the bar above the list first (owner, 4 December 2026).
+  // `ids`: the rows it names, so it closes when one leaves the list; `resolve` answers the caller (`KEPT` on Keep).
+  const [categoryAsk, setCategoryAsk] = useState<(CategoryQuestion & { ids: string[]; send: () => Promise<unknown>; resolve: (r: unknown) => void }) | null>(null);
+  /**
+   * Whether a question is asked in the bar above the list (Delete's, the page's, the category question): nothing opens an
+   * edit or add row, a duplicate or another question under it (review, 4 December 2026).
+   */
+  function askingNow() { return deleting !== null || asking !== null || categoryAsk !== null; }
   const [cur, setCur] = useState<string | null>(null);
   const [picked, setPicked] = useState<Set<string>>(new Set());
   const [lastPick, setLastPick] = useState<string | null>(null);
@@ -85,21 +99,83 @@ export function useRegisterList<T extends TransactionBase>({ rows, inert = false
 
   /**
    * Opens the edit row on a row, with `field`'s box (or Payee) ready to type in; `split`: already a split (the row menu's
-   * Split, which a reconciled row does not offer). A reconciled row whose category may change opens on its category alone
-   * when it is opened from the keyboard, the Edit control, the menu or its Category cell (owner, 2 December 2026); from any
-   * other cell, and any reconciled row whose category cannot change, it asks to unlock first.
+   * Split, which a reconciled row does not offer). A reconciled row always asks first, however it was opened (owner,
+   * 4 December 2026): where its category may change (`categoryOnly`) the prompt offers Change category (`editCategory`),
+   * which opens the edit row on the category alone and keeps the row reconciled, beside Unlock and edit; otherwise only
+   * Unlock and edit.
    */
   function edit(t: T, field: EntryFocus | null = null, split = false) {
-    if (inertRef.current) return;
+    if (inertRef.current || askingNow()) return;
     setAdding(false);
     setEditField(field);
     setEditSplit(split);
-    const categoryEdit = categoryOnly(t) && !split && (field === null || isCategoryBox(field));
-    if (t.state === 'reconciled' && !categoryEdit) { setEditing(null); setUnlocking(t.id); }
+    if (t.state === 'reconciled') { setEditing(null); setUnlockOffersCategory(categoryOnly(t) && !split); setUnlocking(t.id); }
     else { setUnlocking(null); setEditing(t.id); }
   }
-  /** From the category-only edit row: ask to unlock the row instead. */
-  function askUnlock(t: T) { setEditing(null); setUnlocking(t.id); }
+  /**
+   * Change category in the unlock prompt: the edit row on the category alone, on the box that was asked for when it is a
+   * category box (the row's, or a split line's), otherwise the row's Category. The row stays reconciled.
+   */
+  function editCategory(t: T) {
+    if (inertRef.current || !categoryOnly(t)) return;
+    setEditField((f) => (isCategoryBox(f) ? f : 'category'));
+    setEditSplit(false);
+    setUnlocking(null);
+    setEditing(t.id);
+  }
+  /** From the category-only edit row: ask to unlock the row instead (the prompt then offers only the unlock). */
+  function askUnlock(t: T) { setEditing(null); setUnlockOffersCategory(false); setUnlocking(t.id); }
+  /**
+   * A change of category on `list` (the quick category pick on one row, or Change category on ticked rows): sent at once
+   * unless it reaches a reconciled row (`reconciledReached`), when it asks first in the bar above the list (owner,
+   * 4 December 2026) and sends only on yes; `asks` says whether it asks (by default when it reaches a reconciled row). Resolves
+   * when the change is settled: to the write's answer (undefined if refused), or `KEPT` when Keep was the answer, the
+   * question closed unanswered, or another question was already open (nothing opens under one).
+   */
+  function changeCategoryOf(list: T[], label: string, send: () => Promise<unknown>, asks = reconciledReached(list) > 0, current?: string): Promise<unknown> {
+    if (inertRef.current || askingNow()) return Promise.resolve(KEPT);
+    if (current) select(current);
+    if (!asks) return send();
+    const reconciled = reconciledReached(list);
+    const leftAlone = list.some((t) => !takesBulkCategory(t));
+    return new Promise((resolve) => setCategoryAsk({ count: list.length, reconciled, leftAlone, label, ids: list.map((t) => t.id), send, resolve }));
+  }
+  /**
+   * The quick category pick on an idle row (a category id, or `UNALLOCATED_OPTION` for income). It asks on any reconciled
+   * row, a transfer or split included (review, 4 December 2026), and makes the row current first, so the focus comes back
+   * to it when the question closes.
+   */
+  function pickCategory(t: T, value: string, label: string) {
+    void changeCategoryOf([t], label, async () => actions.setCategory(t, value, label), t.state === 'reconciled', t.id);
+  }
+  /** Change category on ticked rows, by the selection bar. */
+  function setCategoryOf(list: T[], categoryId: string, label: string) {
+    return changeCategoryOf(list, label, () => actions.bulk(list.map((t) => t.id), 'setCategory', categoryId));
+  }
+  /** Closes the category question unanswered (Keep, or its rows gone), telling its caller nothing was sent. */
+  function closeCategory(focusBack: boolean) {
+    const ask = categoryAsk;
+    if (!ask) return;
+    setCategoryAsk(null);
+    ask.resolve(KEPT);
+    if (focusBack) setBackToRow((n) => n + 1);
+  }
+  function keepCategory() { closeCategory(true); }
+  function confirmCategory() {
+    const ask = categoryAsk;
+    if (!ask || inertRef.current) return;
+    setCategoryAsk(null);
+    setBackToRow((n) => n + 1);
+    void ask.send().then(ask.resolve, () => ask.resolve(undefined));
+  }
+  /**
+   * Closes any question in the bar above the list unanswered (Delete's and the category question): a page calls it when its
+   * filters or search change, so a question never outlives the list it was asked about.
+   */
+  function dropQuestions() {
+    setDeleting(null);
+    closeCategory(false);
+  }
   // The current row as of the last click, read by the next click before React has drawn the first (a double click's
   // second click arrives before the re-render in some browsers and in tests). Kept in step with cur on every render.
   const clickedCur = useRef<string | null>(null);
@@ -169,12 +245,12 @@ export function useRegisterList<T extends TransactionBase>({ rows, inert = false
   }
   /** Duplicate opens an unsaved copy of the row in the add row, on its Date with the calendar open. */
   function duplicate(t: T) {
-    if (adding || editing || inertRef.current) return;
+    if (adding || editing || inertRef.current || askingNow()) return;
     setUnlocking(null);
     setTemplate(t);
     setAdding(true);
   }
-  function startAdding() { setEditing(null); setTemplate(null); setAdding(true); }
+  function startAdding() { if (askingNow()) return; setEditing(null); setTemplate(null); setAdding(true); }
   /** Opens the row menu for a row at a point; a row that is not one of several ticked becomes the current row. */
   function openMenu(t: T, x: number, y: number) {
     if (inertRef.current) return;
@@ -184,8 +260,8 @@ export function useRegisterList<T extends TransactionBase>({ rows, inert = false
     setMenu({ list, x, y, back: document.activeElement instanceof HTMLElement ? document.activeElement : null });
   }
   function rowMenu(t: T, e: ReactMouseEvent) {
-    // No menu while a row is being edited or Delete is asking: the browser's own menu.
-    if (adding || editing || deleting || inertRef.current) return;
+    // No menu while a row is being edited or a question is asked in the bar above the list: the browser's own menu.
+    if (adding || editing || deleting || asking || categoryAsk || inertRef.current) return;
     e.preventDefault();
     openMenu(t, e.clientX, e.clientY);
   }
@@ -195,7 +271,7 @@ export function useRegisterList<T extends TransactionBase>({ rows, inert = false
     setMenu(null);
     const one = list[0];
     if (!one || inertRef.current) return;
-    if (go === 'edit') edit(one, categoryOnly(one) ? 'category' : null);
+    if (go === 'edit') edit(one);
     else if (go === 'category') onCategory?.(list);
     else if (go === 'split') edit(one, null, true);
     else if (go === 'approve') actions.approve(list);
@@ -251,12 +327,22 @@ export function useRegisterList<T extends TransactionBase>({ rows, inert = false
     if (editing && !shown.has(editing)) setEditing(null);
     if (unlocking && !shown.has(unlocking)) setUnlocking(null);
   }, [rowIds, inert, editing, unlocking]);
+  // A question in the bar above the list is about rows on screen: it closes unanswered when one of them leaves the list or
+  // the rows become borrowed (a new read loading), so Yes never reaches rows the person no longer sees (review, 4 December 2026).
+  const closeCategoryRef = useRef(closeCategory);
+  closeCategoryRef.current = closeCategory;
+  useEffect(() => {
+    const shown = new Set(rowIds.split(' '));
+    const gone = (ids: string[]) => inert || ids.some((id) => !shown.has(id));
+    if (deleting && gone(deleting.list.map((t) => t.id))) setDeleting(null);
+    if (categoryAsk && gone(categoryAsk.ids)) closeCategoryRef.current(false);
+  }, [rowIds, inert, deleting, categoryAsk]);
 
   // Undo and redo (SPEC 4.14). After one, the first of its rows on screen becomes the current row once the list has been
   // read again; the selection clears. Focus is left where it was.
   const [currentAfterUndo, setCurrentAfterUndo] = useState<string[] | null>(null);
   // While Delete or the page asks in the bar above the list, undo and redo wait (buttons and keys) for the answer.
-  const undo = useUndoControls(undoPage, adding || editing !== null ? UNDO_TEXT.rowOpen : deleting || asking ? UNDO_TEXT.answerFirst : null, (r) => {
+  const undo = useUndoControls(undoPage, adding || editing !== null ? UNDO_TEXT.rowOpen : deleting || asking || categoryAsk ? UNDO_TEXT.answerFirst : null, (r) => {
     setPicked(new Set());
     onUndone?.();
     setCurrentAfterUndo(r.transactionIds);
@@ -270,8 +356,10 @@ export function useRegisterList<T extends TransactionBase>({ rows, inert = false
   }, [currentAfterUndo, rowIds]);
 
   // Keyboard shortcuts from the mock-up. Keys typed into a box are left alone.
-  const latest = useRef({ order, cur, byId, pick, edit, targetsFor, askDelete, keepDelete, confirmDelete, toggleRows, duplicate, openMenu, menu, deleting, asking, adding, editing, pageKey, onEscape });
-  latest.current = { order, cur, byId, pick, edit, targetsFor, askDelete, keepDelete, confirmDelete, toggleRows, duplicate, openMenu, menu, deleting, asking, adding, editing, pageKey, onEscape };
+  // The page's question (All accounts' change of everything matching) or the list's own change of category, under one rule.
+  const question = asking ?? (categoryAsk ? { onYes: confirmCategory, onKeep: keepCategory } : null);
+  const latest = useRef({ order, cur, byId, pick, edit, targetsFor, askDelete, keepDelete, confirmDelete, toggleRows, duplicate, openMenu, menu, deleting, asking: question, adding, editing, pageKey, onEscape });
+  latest.current = { order, cur, byId, pick, edit, targetsFor, askDelete, keepDelete, confirmDelete, toggleRows, duplicate, openMenu, menu, deleting, asking: question, adding, editing, pageKey, onEscape };
   useEffect(() => {
     const isRowTick = (el: EventTarget | null) =>
       el instanceof HTMLInputElement && el.type === 'checkbox' && !!el.closest('tbody') && !!scrollRef.current?.contains(el);
@@ -282,12 +370,15 @@ export function useRegisterList<T extends TransactionBase>({ rows, inert = false
       // While Delete asks, only Enter (yes), Escape (keep) and Tab act; Enter or Space on one of its buttons presses it.
       // The page's own question in the bar above the list (All accounts), under the same rule as Delete's.
       if (s.asking) {
+        // A key a control already handled (an open list's Enter, a box's Escape) never answers it.
+        if (e.defaultPrevented) return;
         if (e.repeat && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); return; }
         if (e.key === 'Escape') { e.preventDefault(); s.asking.onKeep(); }
         else if (e.key === 'Enter' && !(e.target instanceof HTMLButtonElement) && !e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey) { e.preventDefault(); s.asking.onYes(); }
         return;
       }
       if (s.deleting) {
+        if (e.defaultPrevented) return;
         // A key still held from whatever opened the question must not answer it: a repeating Enter or Space does nothing.
         if (e.repeat && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); return; }
         if (e.key === 'Escape') { e.preventDefault(); s.keepDelete(); }
@@ -360,6 +451,7 @@ export function useRegisterList<T extends TransactionBase>({ rows, inert = false
 
   return {
     adding, setAdding, editing, setEditing, editField, editSplit, unlocking, setUnlocking, cur, setCur, select, picked, setPicked, pickedRows, allPicked,
+    unlockOffersCategory, editCategory, categoryAsk, pickCategory, setCategoryOf, keepCategory, confirmCategory, dropQuestions,
     pick, pickAll, clearPicks, edit, askUnlock, rowClick, targetsFor, askDelete, keepDelete, confirmDelete, deleting, toggleRows, duplicate, template, setTemplate,
     startAdding, menu, openMenu, rowMenu, menuAction, closeMenu, unlockAndEdit, openedRow, undo,
   };

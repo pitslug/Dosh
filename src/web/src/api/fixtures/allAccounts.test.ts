@@ -8,7 +8,7 @@ const home = () => createFixtureApi({ signedIn: true }).forBudget(FIXTURE_BUDGET
 describe('the fixtures All accounts list', () => {
   it('lists every open account’s rows newest first, each with its account’s name and no running total', async () => {
     const r = await home().listAllTransactions({});
-    expect(Object.keys(r).sort()).toEqual(['inCents', 'nextOffset', 'outCents', 'toApproveCount', 'toCategoriseCount', 'totalCount', 'transactions']);
+    expect(Object.keys(r).sort()).toEqual(['inCents', 'nextOffset', 'outCents', 'reconciledCount', 'toApproveCount', 'toCategoriseCount', 'totalCount', 'transactions']);
     const dates = r.transactions.map((t) => t.date);
     expect(dates).toEqual([...dates].sort().reverse());
     expect(new Set(r.transactions.map((t) => t.accountName))).toEqual(new Set(['Everyday', 'Bills account', 'Offset', 'Credit card', 'Home loan']));
@@ -110,6 +110,38 @@ describe('the fixtures All accounts list', () => {
       .rejects.toMatchObject({ status: 400, code: 'bad_query', message: 'from must be a date written yyyy-MM-dd.' });
     await expect(home().getRegister('everyday', { to: '1899-12-31' }))
       .rejects.toMatchObject({ status: 400, code: 'bad_query', message: 'to must be between 1900-01-01 and 2999-12-31.' });
+  });
+});
+
+describe('the fixtures count of matched reconciled rows', () => {
+  // As TransactionQueries.ReconciledAndReachedByChangeOfCategory (owner, 4 December 2026): reconciled rows among those
+  // matched that a change of category reaches (not a transfer, a split or a starting balance), whatever the page.
+  const reached = (t: { state: string; transferAccountId: string | null; isStartingBalance: boolean; splits: unknown[] }) =>
+    t.state === 'reconciled' && !t.transferAccountId && !t.isStartingBalance && !t.splits.length;
+  it('counts by the rule applied to every matched row, for every filter and page', async () => {
+    const api = home();
+    let some = 0;
+    for (const q of [{}, { accountId: 'everyday' }, { accountId: 'card' }, { category: 'groceries' }, { search: 'harvest' }, { transfers: 'hide' as const }, { limit: 1 }]) {
+      const page = await api.listAllTransactions(q);
+      const whole = await api.listAllTransactions({ ...q, limit: 5000 });
+      expect(whole.transactions).toHaveLength(page.totalCount);
+      const expected = whole.transactions.filter(reached).length;
+      expect(page.reconciledCount).toBe(expected);
+      if (expected) some++;
+    }
+    expect(some).toBeGreaterThan(2);
+    // The seed holds reconciled rows this rule leaves out: a transfer and a starting balance.
+    const all = (await api.listAllTransactions({ limit: 5000 })).transactions;
+    expect(all.some((t) => t.state === 'reconciled' && t.transferAccountId)).toBe(true);
+    expect(all.some((t) => t.state === 'reconciled' && t.isStartingBalance)).toBe(true);
+  });
+  it('leaves a reconciled split out of the count', async () => {
+    const api = home();
+    const cleared = (await api.listAccounts()).find((a) => a.id === 'everyday')?.clearedBalanceCents ?? 0;
+    await api.reconcileAccount('everyday', { bankBalanceCents: cleared, addBalancingTransaction: false });
+    const whole = await api.listAllTransactions({ accountId: 'everyday', limit: 5000 });
+    expect(whole.transactions.some((t) => t.state === 'reconciled' && t.splits.length)).toBe(true);
+    expect((await api.listAllTransactions({ accountId: 'everyday', limit: 1 })).reconciledCount).toBe(whole.transactions.filter(reached).length);
   });
 });
 
