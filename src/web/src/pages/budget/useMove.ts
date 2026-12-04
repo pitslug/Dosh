@@ -1,12 +1,11 @@
 import { useEffect, useState } from 'react';
-import { useQueryClient } from '@tanstack/react-query';
 import { api, errorText } from '../../api';
 import type { BudgetCategory, Id } from '../../api/types';
 import type { WriteTarget } from '../../budget/target';
 import { monthName } from '../../dates';
 import { L, UNDO_TEXT } from '../../labels';
 import { formatMoney } from '../../money';
-import { keys, useInvalidateMoney } from '../../queries';
+import { useInvalidateMoney } from '../../queries';
 import { budgetUndoPage } from '../../register/undo';
 import { useUndoHistory } from '../../shell/UndoProvider';
 import { useToast } from '../../ui/Toast';
@@ -47,7 +46,6 @@ const targetKey = (t: WriteTarget | null) => (t ? `${t.budgetId}|${t.month}|${t.
 export function useMove(target: WriteTarget | null, mayMove: (category: BudgetCategory) => boolean): Mover {
   const [state, setState] = useState<(MoveOpen & { key: string | null }) | null>(null);
   const toast = useToast();
-  const qc = useQueryClient();
   const invalidate = useInvalidateMoney();
   const history = useUndoHistory();
   const key = targetKey(target);
@@ -74,11 +72,10 @@ export function useMove(target: WriteTarget | null, mayMove: (category: BudgetCa
       const updated = await history.track(budgetUndoPage(budgetId),
         () => api.forBudget(budgetId).moveMoney(month, { fromCategoryId: from.id, toCategoryId: to.id, amountCents }, scale, mode),
         (answer) => ({ id: answer.undoStepId, label: UNDO_TEXT.moved(money, from.name, to.name, monthName(month)) }));
-      // As after an allocation: show the month as it now stands, its step id kept out of the cache.
-      qc.setQueryData(keys.budget(updated.budgetId, updated.month, updated.scale, updated.mode), { ...updated, undoStepId: null });
       close();
       toast(`Moved ${money} from ${from.name} to ${to.name}`);
-      void invalidate(updated.budgetId);
+      // As after an allocation: the refresh shows the month as it now stands.
+      void invalidate(updated.budgetId, updated);
       return null;
     } catch (e) {
       return errorText(e);
