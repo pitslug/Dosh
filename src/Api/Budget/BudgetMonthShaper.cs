@@ -19,12 +19,13 @@ public static class BudgetMonthShaper
         // The read is at the month or the week (BudgetQuery.ReadScale). The week's Now figure is for the week holding today
         // when today is in the month being viewed, otherwise the week holding the month's first day (BudgetComputation.Reference).
         var leafFigures = c.Leaves.ToDictionary(id => id, id => LeafFigures(c, id, scale));
-        var parentOf = s.Categories.ToDictionary(cat => cat.Id, cat => cat.ParentId ?? cat.GroupId);
-        var rolled = CategoryRollup.Rollup(c.Leaves.Select(c.Row), parentOf);
 
+        // A group's heading and a category's row add up only what is shown in them (owner, 4 December 2026): a hidden
+        // category or line item has no row on the budget page, so it is left out of the figures above it. A hidden category
+        // holding line items hides them all, so its own row (its entry in the page's Hidden list) adds up every one.
         FiguresView Combined(Guid id, IReadOnlyList<Guid> leafIds)
         {
-            var money = rolled.GetValueOrDefault(id) ?? CategoryMonth.Empty(id);
+            var money = CategoryRollup.Rollup(leafIds.Select(c.Row), leafIds.ToDictionary(l => l, _ => id)).GetValueOrDefault(id) ?? CategoryMonth.Empty(id);
             var parts = leafIds.Select(l => leafFigures[l]).ToList();
             var weeks = parts.Where(p => p.FundedWeeks is not null).Select(p => p.FundedWeeks).Min();
             return new FiguresView(
@@ -39,7 +40,7 @@ public static class BudgetMonthShaper
             var items = BudgetOrder.Items(s, cat.Id).Select(Node).ToList();
             if (items.Count > 0)
             {
-                var leafIds = BudgetOrder.Items(s, cat.Id).Select(i => i.Id).ToList();
+                var leafIds = BudgetOrder.Items(s, cat.Id).Where(i => cat.IsHidden || !i.IsHidden).Select(i => i.Id).ToList();
                 return new BudgetCategoryView(cat.Id, cat.Name, cat.Kind, cat.IsHidden, cat.Priority, null, null, Combined(cat.Id, leafIds), null, items);
             }
             var (need, bill) = NeedDetails(c, cat.Id);
@@ -49,7 +50,8 @@ public static class BudgetMonthShaper
         var groups = BudgetOrder.Groups(s).Select(g =>
         {
             var top = BudgetOrder.TopLevel(s, g.Id).ToList();
-            var leafIds = top.SelectMany(t => s.IsLeaf(t.Id) ? [t.Id] : BudgetOrder.Items(s, t.Id).Select(i => i.Id)).ToList();
+            var leafIds = top.Where(t => !t.IsHidden)
+                .SelectMany(t => s.IsLeaf(t.Id) ? [t.Id] : BudgetOrder.Items(s, t.Id).Where(i => !i.IsHidden).Select(i => i.Id)).ToList();
             return new BudgetGroupView(g.Id, g.Name, Combined(g.Id, leafIds), top.Select(Node).ToList());
         }).ToList();
 
@@ -232,8 +234,8 @@ public static class BudgetMonthShaper
             c.Spare(id).Cents,
             // The month figure Fund to Plan funds to, which the Plan box shows (owner, 3 December 2026).
             c.Needs.GetValueOrDefault(id) is { } need ? PeriodFunding.PlanMonthForFunding(need).Cents : 0,
-            // What Return and hide may move to Unallocated without overspending a later month (SPEC 4.9).
-            c.Returnable(id).Cents);
+            // What is allocated to it in the months after the one viewed, added up: what Hide also returns (SPEC 4.9).
+            c.LaterAllocated(id).Cents);
     }
 
     private static (NeedView? Need, BillView? Bill) NeedDetails(BudgetComputation c, Guid categoryId)

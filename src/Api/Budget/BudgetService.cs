@@ -50,31 +50,16 @@ public sealed class BudgetService(AppDbContext db, BudgetSnapshotLoader loader, 
         if (amount > MaxMoveCents) throw ApiProblem.BadInput(BeyondLargest);
         if (input.FromCategoryId is null && input.ToCategoryId is null) throw ApiProblem.BadInput("Choose a category to move money from or to.");
         if (input.FromCategoryId == input.ToCategoryId) throw ApiProblem.BadInput("Money cannot be moved from a category to itself.");
-        if (input.ExpectReturnableCents is not null && input.FromCategoryId is null)
-            throw ApiProblem.BadInput("expectReturnableCents needs a category to return money from.");
-        // A return moves exactly the figure it expects, so the guarantee that no later month is overspent holds here.
-        if (input.ExpectReturnableCents is long expect && expect != amount)
-            throw ApiProblem.BadInput("The amount to return must be the amount that can be returned.");
 
         await SerialisableAsync(async () =>
         {
             var sides = new List<(Guid Id, long Change)>();
             if (input.FromCategoryId is Guid from) sides.Add((from, -amount));
             if (input.ToCategoryId is Guid to) sides.Add((to, amount));
-            var categories = new Dictionary<Guid, Category>();
             foreach (var (id, change) in sides)
             {
                 var category = await LeafForAllocationAsync(id);
-                categories[id] = category;
                 if (change > 0) RequireInSightToReceive(category);
-            }
-            // Return and hide (SPEC 4.9): the figure the client asked about is checked again here, inside the transaction,
-            // so a stale one (spending elsewhere since it was read) moves nothing.
-            if (input.ExpectReturnableCents is long expected && input.FromCategoryId is Guid source)
-            {
-                var returnable = BudgetComputation.Run(await loader.LoadAsync(), month).Returnable(source).Cents;
-                if (returnable != expected)
-                    throw ApiProblem.Conflict($"The money in {categories[source].Name} has changed. Look again before returning it.", ReturnChanged);
             }
             foreach (var (id, change) in sides)
             {
@@ -127,13 +112,76 @@ public sealed class BudgetService(AppDbContext db, BudgetSnapshotLoader loader, 
     }
 
     /// <summary>
+    /// Hide (owner, 4 December 2026; SPEC 4.6 "Hide", 4.9 "Hiding a category"): clears the category out from the viewed month
+    /// on and hides it, in one serialisable transaction and one save. The viewed month's Available, when above zero, goes back
+    /// to Unallocated (that month's allocation is lowered by it) and every later month's allocation is set to zero; a later
+    /// month that then goes short or overspent is accepted. The figures are whatever is stored when it runs. The allocation
+    /// changes are one undo step and are listed in the moves list (<see cref="AllocationChangeKind.ReturnedOnHide"/>); the hide
+    /// itself is not an undo step. Refused, with nothing saved: a category overspent in the viewed month; a category holding
+    /// line items while any of them holds money (Available not zero in the viewed month, or anything allocated later), which
+    /// clears nothing; the monthly buffer; and a payment category by its own guard, which clears nothing either. A category
+    /// already hidden changes nothing.
+    /// </summary>
+    public async Task<(long Returned, long Later)> HideAsync(YearMonth month, HideInput input)
+    {
+        var categoryId = input.CategoryId ?? throw ApiProblem.BadInput("categoryId is required.");
+        var result = await SerialisableAsync(async () =>
+        {
+            var category = await db.Set<Category>().FindAsync(categoryId) ?? throw ApiProblem.NotFound($"There is no category with id {categoryId}.");
+            if (category.IsHidden) return (0L, 0L);
+            if (category.IsMonthlyBuffer)
+                throw ApiProblem.Conflict($"{category.Name} is nominated as the monthly buffer. Choose another category as the buffer, or none, before hiding it.", MonthlyBufferRule.StaysShownCode);
+            if (category.Kind != CategoryKind.Normal)
+            {
+                await PaymentCategories.RequireCanHideAsync(db, category, loader);
+                category.IsHidden = true;
+                await db.SaveChangesAsync();
+                return (0L, 0L);
+            }
+
+            var computation = BudgetComputation.Run(await loader.LoadAsync(), month);
+            var items = await db.Set<Category>().Where(c => c.ParentId == categoryId).Select(c => c.Id).ToListAsync();
+            if (items.Count > 0)
+            {
+                if (items.Any(i => computation.Row(i).Available.Cents != 0 || computation.LaterAllocated(i).Cents != 0))
+                    throw ApiProblem.Conflict($"{category.Name} has line items holding money. Hide each line item first.", HideItemsHoldMoney);
+                category.IsHidden = true;
+                await db.SaveChangesAsync();
+                return (0L, 0L);
+            }
+
+            var available = computation.Row(categoryId).Available.Cents;
+            if (available < 0)
+                throw ApiProblem.Conflict($"{category.Name} is overspent by {CentsText.Format(-available)}. Cover it first.", HideOverspent);
+            var rows = await db.Set<Allocation>().Where(a => a.CategoryId == categoryId && a.Month >= month.Key).ToListAsync();
+            var later = rows.Where(a => a.Month > month.Key).Sum(a => a.AmountCents);
+            if (available > 0)
+            {
+                var row = rows.FirstOrDefault(a => a.Month == month.Key);
+                Put(row, month, categoryId, checked((row?.AmountCents ?? 0) - available));
+            }
+            foreach (var row in rows.Where(a => a.Month > month.Key)) db.Remove(row);
+            category.IsHidden = true;
+            await log.WriteForSaveAsync(AllocationChangeKind.ReturnedOnHide);
+            await journal.RecordAsync(UndoKind.Allocation);
+            await db.SaveChangesAsync();
+            return (available, later);
+        });
+        await journal.PruneAsync();
+        return result;
+    }
+
+    /// <summary>
     /// The largest single move, and the largest allocation either way, as the importer bounds an amount from outside
     /// (10,000,000,000.00). Undo and redo restore stored figures and are not checked against it.
     /// </summary>
     public const long MaxMoveCents = Import.ImportPlanner.MaxCents;
 
-    /// <summary>The refusal code of a return whose returnable figure changed since the client read it (SPEC 4.6).</summary>
-    public const string ReturnChanged = "return_changed";
+    /// <summary>The refusal code of a hide of a category overspent in the viewed month (SPEC 4.6).</summary>
+    public const string HideOverspent = "category_overspent";
+
+    /// <summary>The refusal code of a hide of a category one of whose line items holds money (SPEC 4.6).</summary>
+    public const string HideItemsHoldMoney = "line_items_hold_money";
 
     private const string BeyondLargest = "That amount is beyond the largest amount the app can hold.";
 
