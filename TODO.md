@@ -75,9 +75,7 @@ Open items found during the build that were not fixed in the slice that found th
 - **Cost with a far-future date**: the run now always reaches the last data month, so one transaction dated decades ahead makes every read walk those months for each need.
 - **The fixtures' spare reads December's figures in every month** and only the buffer has later months, so no web test sees a forward cap on another category.
 
-## Owner decisions, 3 December 2026 (being built)
 
-- **Hiding a category that holds money asks to return its Available to Unallocated** (owner decision): built on branch `r4-hide-returns` (b6ae078, not merged) and backed out after its third blocked review, as agreed with the owner (two blocked reviews on the same package: stop patching). What it holds: a server `returnableCents` (the lowest Available from the month on, the buffer release's cap), a move refused with `return_changed` when that figure changed, the question and its words on the budget page and in the Categories window, the safety net showing hidden rows whose month is not zero, no funding on a hidden row's panel. The last review's blocker: a refusal's words live apart from the question's state, so a path that drops the question (Cover overspending, Show, another Hide) leaves them to appear under another category's box. Deeper fix before merging: keep the refusal inside the question's own state (`{ id, back, key, error }`). Its other notes: the window rechecks no other row's question after its re-read; Cancel leaves the words; window tests use fixed sleeps.
 
 ## Owner decisions, 3 December 2026 (settled, nothing to build)
 
@@ -126,4 +124,4 @@ Open items found during the build that were not fixed in the slice that found th
 
 ## Owner decisions, 4 December 2026 (to build)
 
-- **Return and hide, next session**: finish branch `r4-hide-returns` with the deeper fix (the refusal kept inside the question's own state), review, merge. Then the Hidden categories group.
+- **The Hidden categories group** is next (see "Hidden categories, kept out of the way" above): Return and hide is built (4 December 2026).
