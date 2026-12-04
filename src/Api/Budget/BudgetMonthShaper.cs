@@ -52,7 +52,14 @@ public static class BudgetMonthShaper
             var top = BudgetOrder.TopLevel(s, g.Id).ToList();
             var leafIds = top.Where(t => !t.IsHidden)
                 .SelectMany(t => s.IsLeaf(t.Id) ? [t.Id] : BudgetOrder.Items(s, t.Id).Where(i => !i.IsHidden).Select(i => i.Id)).ToList();
-            return new BudgetGroupView(g.Id, g.Name, Combined(g.Id, leafIds), top.Select(Node).ToList());
+            var (returnCents, laterCents, hasLater) = GroupHide.Figures(c, g.Id);
+            return new BudgetGroupView(g.Id, g.Name, Combined(g.Id, leafIds), top.Select(Node).ToList())
+            {
+                SystemKind = g.SystemKind,
+                ReturnOnHideCents = returnCents,
+                LaterAllocatedCents = laterCents,
+                HasLaterAllocations = hasLater,
+            };
         }).ToList();
 
         var pays = s.ActivePays

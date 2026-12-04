@@ -30,9 +30,10 @@ public sealed record CategoryNode(
     Guid Id, Guid BudgetId, string Name, CategoryKind Kind, int SortOrder, bool IsHidden, CategoryPriority Priority, NeedView? Need, IReadOnlyList<CategoryNode> Items,
     bool IsMonthlyBuffer);
 
-public sealed record CategoryGroupTree(Guid Id, string Name, int SortOrder, IReadOnlyList<CategoryNode> Categories);
+/// <summary>A group in the tree. <see cref="SystemKind"/>: the card or loan payment group, which is never deleted; null for any other.</summary>
+public sealed record CategoryGroupTree(Guid Id, string Name, int SortOrder, IReadOnlyList<CategoryNode> Categories, PaymentGroupKind? SystemKind);
 
-public sealed record CategoryGroupView(Guid Id, string Name, int SortOrder);
+public sealed record CategoryGroupView(Guid Id, string Name, int SortOrder, PaymentGroupKind? SystemKind);
 
 public sealed record CategoryView(
     Guid Id, Guid BudgetId, Guid GroupId, Guid? ParentId, string Name, CategoryKind Kind, int SortOrder, bool IsHidden, CategoryPriority Priority, NeedView? Need,
@@ -62,7 +63,7 @@ public sealed class CategoryService(AppDbContext db, BudgetSnapshotLoader budget
         return groups
             .OrderBy(g => g.SortOrder).ThenBy(g => g.Name, StringComparer.OrdinalIgnoreCase)
             .Select(g => new CategoryGroupTree(g.Id, g.Name, g.SortOrder,
-                Ordered(categories.Where(c => c.GroupId == g.Id && c.ParentId is null)).Select(c => Node(c, true)).ToList()))
+                Ordered(categories.Where(c => c.GroupId == g.Id && c.ParentId is null)).Select(c => Node(c, true)).ToList(), g.SystemKind))
             .ToList();
     }
 
@@ -73,7 +74,7 @@ public sealed class CategoryService(AppDbContext db, BudgetSnapshotLoader budget
         var group = new CategoryGroup { Name = name, SortOrder = sortOrder };
         db.Add(group);
         await db.SaveChangesAsync();
-        return new CategoryGroupView(group.Id, group.Name, group.SortOrder);
+        return new CategoryGroupView(group.Id, group.Name, group.SortOrder, group.SystemKind);
     }
 
     public async Task<CategoryGroupView> UpdateGroupAsync(Guid id, CategoryGroupInput input)
@@ -82,8 +83,25 @@ public sealed class CategoryService(AppDbContext db, BudgetSnapshotLoader budget
         if (input.Name is not null) group.Name = RequireName(input.Name);
         if (input.SortOrder is int sortOrder) group.SortOrder = sortOrder;
         await db.SaveChangesAsync();
-        return new CategoryGroupView(group.Id, group.Name, group.SortOrder);
+        return new CategoryGroupView(group.Id, group.Name, group.SortOrder, group.SystemKind);
     }
+
+    /// <summary>
+    /// Deletes a group with no categories at all, hidden ones included (owner, 4 December 2026; docs/SPEC.md 4.9, "Deleting a
+    /// group"). The card and loan payment groups are never deleted, even empty: the next card or loan lands there. Runs in one
+    /// serialisable transaction, so a category added or moved into the group meanwhile makes one of the two answer 409.
+    /// </summary>
+    public Task DeleteGroupAsync(Guid id) => SerialisableAsync(async () =>
+    {
+        var group = await db.Set<CategoryGroup>().FindAsync(id) ?? throw ApiProblem.NotFound($"There is no category group with id {id}.");
+        if (group.SystemKind is PaymentGroupKind kind)
+            throw ApiProblem.Conflict($"{group.Name} is where {(kind == PaymentGroupKind.CardPayments ? "card payment" : "loan repayment")} categories are kept, so it cannot be deleted.");
+        if (await db.Set<Category>().AnyAsync(c => c.GroupId == id))
+            throw ApiProblem.Conflict($"{group.Name} still holds categories. Move or delete them first.");
+        db.Remove(group);
+        await db.SaveChangesAsync();
+        return true;
+    });
 
     public Task<CategoryView> CreateAsync(CreateCategoryInput input) => SerialisableAsync(() => CreateInTransactionAsync(input));
 

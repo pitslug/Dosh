@@ -10,6 +10,8 @@
      &wide                                   the 70% width
      &at=<category id>                       Categories scrolled to that category, marked (the row menu's Edit categories)
      &move=<category id>                     Categories with Move to open for that category or line item
+     &merge=<category id>[&into=<id>]        Categories with Merge into… open for that category, or its question with into
+     &emptygroup                             Categories with an empty group, whose Delete is offered
      &refused=items | money | name | hidden  Categories showing a refusal (see refusedState below)
      &ask=add | move | refused               Categories asking for a name for what is there (see askState below)
      &payee=<payee id>                       Payees with that payee chosen (p1 to p8)
@@ -25,8 +27,11 @@
      or 'add:<group id>', 'additem:<category id>', 'grp-add'). adds: what is typed in each add box. found: the row the
      budget page's Edit categories came to. move: Move to, open for a category: { id, q, active }. ask: Name what is there,
      asked in place of a refusal: { at, parent, draft, item } (at: the add box's key or the moved row's id; item: the
-     category being moved, or null when a line item is being added). */
-  const C = { rename: null, draft: '', confirm: null, addingTo: null, err: null, adds: {}, found: null, move: null, ask: null, hide: null };
+     category being moved, or null when a line item is being added). merge: Merge into…, open for a category: { id, q, active }.
+     mergeAsk: the merge's question in the row, { id, into, preview } (the invented server's counts). gconfirm: the empty group whose
+     Delete is asking. */
+  const C = { rename: null, draft: '', confirm: null, addingTo: null, err: null, adds: {}, found: null, move: null, ask: null, hide: null,
+    merge: null, mergeAsk: null, gconfirm: null };
   const groupOf = id => GROUPS.find(g => g.items.some(c => c.id === id || (c.children || []).some(k => k.id === id)));
   const parentOf = id => { for (const g of GROUPS) for (const c of g.items) if ((c.children || []).some(k => k.id === id)) return c; return null; };
   function place(id) {
@@ -46,6 +51,8 @@
     const name = C.rename === it.id ? nameBox(it, `New name for ${it.name}`) : `<span class="mname">${esc(it.name)}</span>`;
     const acts = C.confirm === it.id
       ? `<span role="alert">Delete ${esc(it.name)}?</span><button type="button" class="btn sm" data-w="cat-delete" data-id="${it.id}">Yes, delete</button><button type="button" class="btn ghost sm" data-w="cat-keep" data-id="${it.id}">Keep</button>`
+      : C.mergeAsk && C.mergeAsk.id === it.id
+      ? `<span role="alert">${mergeWords(it, find(C.mergeAsk.into), C.mergeAsk.preview)}</span><button type="button" class="btn sm" data-w="cat-merge" data-id="${it.id}">Merge</button><button type="button" class="btn ghost sm" data-w="cat-mergekeep" data-id="${it.id}">Keep</button>`
       : C.hide && C.hide.id === it.id
       ? `<span role="alert">${C.hide.cents ? `${esc(it.name)} holds ${fmt(C.hide.cents)}.` : `${esc(it.name)} holds nothing this month.`}${C.hide.later ? ` Its allocations in later months, ${fmt(C.hide.later)} in all, go back to Unallocated as well.` : ''}</span><button type="button" class="btn sm" data-w="cat-return" data-id="${it.id}">Return to Unallocated, then hide</button><button type="button" class="btn ghost sm" data-w="cat-hidekeep" data-id="${it.id}">Cancel</button>`
       : `<button type="button" class="btn ghost sm" aria-label="Move ${esc(it.name)} up" data-w="cat-up" data-id="${it.id}" ${i === 0 ? 'disabled' : ''}>↑</button>
@@ -54,6 +61,7 @@
          <button type="button" class="btn ghost sm" aria-label="${it.hidden ? 'Show' : 'Hide'} ${esc(it.name)}" data-w="cat-hide" data-id="${it.id}">${it.hidden ? 'Show' : 'Hide'}</button>
          ${!child && !payment ? `<button type="button" class="btn ghost sm" aria-label="Add a line item to ${esc(it.name)}" data-w="cat-additem" data-id="${it.id}">+ Line item</button>` : ''}
          <button type="button" class="btn ghost sm" aria-label="Move ${esc(it.name)} to another group or category" aria-haspopup="dialog" aria-expanded="${C.move?.id === it.id}" data-w="moveto" data-id="${it.id}">Move to…</button>
+         ${!payment && !(it.children && it.children.length) ? `<button type="button" class="btn ghost sm" aria-label="Merge ${esc(it.name)} into another category" aria-haspopup="dialog" aria-expanded="${C.merge?.id === it.id}" data-w="mergeinto" data-id="${it.id}">Merge into…</button>` : ''}
          <button type="button" class="btn ghost sm" aria-label="Delete ${esc(it.name)}" data-w="cat-ask" data-id="${it.id}">Delete</button>`;
     return `<li class="mrow${child ? ' child' : ''}${it.hidden ? ' hidden' : ''}${C.found === it.id ? ' found' : ''}" id="cw-row-${it.id}" tabindex="-1">${name}${it.hidden ? '<small>hidden</small>' : ''}${payment ? '<small>payment category</small>' : ''}<span class="acts">${acts}</span>${C.ask && C.ask.at === it.id ? askLine() : errHtml(it.id)}</li>`;
   }
@@ -75,12 +83,87 @@
       <div class="mrow head">${C.rename === g.id ? nameBox(g, `New name for ${g.name}`) : `<span class="mname">${esc(g.name)}</span>`}
         <span class="acts"><button type="button" class="btn ghost sm" aria-label="Move group ${esc(g.name)} up" data-w="grp-up" data-id="${g.id}" ${gi === 0 ? 'disabled' : ''}>↑</button>
           <button type="button" class="btn ghost sm" aria-label="Move group ${esc(g.name)} down" data-w="grp-down" data-id="${g.id}" ${gi === GROUPS.length - 1 ? 'disabled' : ''}>↓</button>
-          <button type="button" class="btn ghost sm" aria-label="Rename group ${esc(g.name)}" data-w="rename" data-id="${g.id}">Rename</button></span>${errHtml(g.id)}</div>
+          <button type="button" class="btn ghost sm" aria-label="Rename group ${esc(g.name)}" data-w="rename" data-id="${g.id}">Rename</button>${groupDeleteHtml(g)}</span>${errHtml(g.id)}</div>
       <ul>${g.items.map((c, ci) => `<li class="mcat"><ul>${catLine(c, g.items, ci)}${(c.children || []).map((k, ki) => catLine(k, c.children, ki, true)).join('')}</ul>
         ${C.ask && C.ask.at === 'additem:' + c.id ? askLine() : C.addingTo === c.id ? addLine('additem:' + c.id, `New line item in ${c.name}`, 'cat-additem', c.id, true) : ''}</li>`).join('')}</ul>
       ${addLine('add:' + g.id, `New category in ${g.name}`, 'cat-add', g.id)}</div>`).join('');
     return `<p class="note">The groups and categories money is allocated to. Money goes to a category, or to its line items when it has some. Hidden categories leave the budget page and its group totals; Show brings one back, as does Hidden under the budget table. Each name is used once, by one category or line item.</p>
       ${groups}${addLine('grp-add', 'New group, such as Bills or Living', 'grp-add')}`;
+  }
+
+  /* Delete on a group (owner, 4 December 2026): offered only while it holds no category at all, hidden ones included, and never
+     on the card and loan payment group; it asks first, as a category's Delete does. */
+  function groupDeleteHtml(g) {
+    if (g.items.length || g.system) return '';
+    return C.gconfirm === g.id
+      ? `<span role="alert">Delete ${esc(g.name)}?</span><button type="button" class="btn sm" data-w="grp-delete" data-id="${g.id}">Yes, delete</button><button type="button" class="btn ghost sm" data-w="grp-keep" data-id="${g.id}">Keep</button>`
+      : `<button type="button" class="btn ghost sm" aria-label="Delete group ${esc(g.name)}" data-w="grp-ask" data-id="${g.id}">Delete</button>`;
+  }
+
+  /* Merge into… (owner, 4 December 2026): every category that takes money (a category with no line items, or a line item) by its
+     full name, the category itself left out; a hidden one is marked, and the server says why it cannot be chosen. Choosing one
+     asks first in the row with the server's counts (its preview): what moves, how much of it is reconciled (it stays reconciled),
+     what becomes of the need, and that it cannot be undone. Merge sends it; Keep or Escape puts the row back. */
+  const fullName = (g, c, parent) => c.kind === 'system' ? c.name : [g.name, parent && parent.name, c.name].filter(Boolean).join(': ');
+  function mergeChoices(id) {
+    const out = [];
+    for (const g of GROUPS) for (const c of g.items) {
+      if (c.children && c.children.length) { for (const k of c.children) if (k.id !== id) out.push({ g, c: k, label: fullName(g, k, c) }); }
+      else if (c.id !== id) out.push({ g, c, label: fullName(g, c) });
+    }
+    const q = C.merge.q.trim().toLowerCase();
+    return q ? out.filter(x => x.label.toLowerCase().includes(q)) : out;
+  }
+  function mergeToHtml() {
+    if (!C.merge) return '';
+    const it = find(C.merge.id), list = mergeChoices(it.id), active = Math.min(C.merge.active, list.length - 1);
+    return `<div class="pop list moveto mergeto" role="dialog" aria-label="Merge ${esc(it.name)} into" style="visibility:hidden">
+      <div class="pfind"><input id="mg-q" role="combobox" aria-expanded="true" aria-controls="mg-l" aria-activedescendant="${active >= 0 ? 'mg-o' + active : ''}" aria-label="Merge ${esc(it.name)} into" placeholder="Type to find a category" value="${esc(C.merge.q)}" autocomplete="off"></div>
+      <div class="pscroll"><div class="pnote" role="presentation">Its transactions and allocations move to the category you choose; then it is deleted.</div>
+        <div id="mg-l" role="listbox" aria-label="Categories">${list.map((x, i) => `<div class="opt in1" role="option" id="mg-o${i}" data-mg="${i}" aria-selected="${i === active}"><span>${esc(x.label)}</span>${x.c.hidden ? '<span class="pwhat">hidden</span>' : ''}</div>`).join('')
+          || '<div class="pnote" role="presentation">Nothing matches.</div>'}</div></div></div>`;
+  }
+  function placeMergeTo(m) {
+    const box = $('.mergeto', m); if (!box) return;
+    const b = $(`[data-w="mergeinto"][data-id="${C.merge.id}"]`, m); if (!b) { C.merge = null; box.remove(); return; }
+    const r = b.getBoundingClientRect(), h = box.offsetHeight, w = box.offsetWidth;
+    box.style.left = Math.max(8, Math.min(r.right - w, innerWidth - w - 8)) + 'px';
+    box.style.top = (r.bottom + 4 + h > innerHeight - 8 ? Math.max(8, r.top - 4 - h) : r.bottom + 4) + 'px';
+    box.style.visibility = '';
+    const sel = $('.mergeto [aria-selected="true"]', m); if (sel) sel.scrollIntoView({ block: 'nearest' });
+  }
+  /* The invented server's preview: the counts it gives and what becomes of the need, or its refusal (CategoryMerge's order). */
+  function mergePreview(it, into) {
+    if (into.hidden) return { refused: `${into.name} is hidden. Show it before merging into it.` };
+    if (into.kind === 'system' && it.cardSpent) return { refused: `${it.cardSpent} transactions in ${it.name} cannot move to ${into.name}: ${into.name} is a payment category. Spending on a card must use a normal category.` };
+    const transactions = it.txns ?? (it.spent ? 4 : 0), reconciled = it.reconciled ?? (it.spent ? 1 : 0), months = it.allocated || it.available ? 3 : 0;
+    const need = !it.need ? 'none' : into.kind === 'system' && into.id === 'cardpay' ? 'targetTakesNone' : into.need ? 'targetKeepsOwn' : 'moves';
+    return { transactions, reconciled, months, need };
+  }
+  const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
+  /* The question, from the server's counts only. */
+  function mergeWords(it, into, p) {
+    const moves = [p.transactions && plural(p.transactions, 'transaction', 'transactions'), p.months && `the allocations of ${plural(p.months, 'month', 'months')}`].filter(Boolean);
+    const what = moves.length ? `${moves.join(' and ')} move to ${esc(into.name)}.` : `${esc(it.name)} holds no transactions or allocations.`;
+    const rec = p.reconciled ? ` ${p.reconciled === 1 ? '1 of the transactions is reconciled and stays' : `${p.reconciled} of the transactions are reconciled and stay`} reconciled.` : '';
+    const need = p.need === 'moves' ? ` Its need moves to ${esc(into.name)}.` : p.need === 'targetKeepsOwn' ? ` Its need is removed: ${esc(into.name)} keeps its own.` : p.need === 'targetTakesNone' ? ` Its need is removed: ${esc(into.name)} takes no need.` : '';
+    return `Merge ${esc(it.name)} into ${esc(into.name)}? ${what}${rec}${need} ${esc(it.name)} is then deleted. This cannot be undone.`;
+  }
+  function doMergeChoice(i) {
+    const it = find(C.merge.id), x = mergeChoices(it.id)[i]; if (!x) return '#mg-q';
+    C.merge = null;
+    const p = mergePreview(it, x.c);
+    if (p.refused) { C.err = { at: it.id, text: p.refused }; return `[data-w="mergeinto"][data-id="${it.id}"]`; }
+    C.err = null; C.mergeAsk = { id: it.id, into: x.c.id, preview: p };
+    return `[data-w="cat-merge"][data-id="${it.id}"]`;
+  }
+  /* The merge: everything moves to the target, and the category is deleted. */
+  function doMerge(id) {
+    const it = find(id), into = find(C.mergeAsk.into), p = place(id), parent = parentOf(id); C.mergeAsk = null;
+    into.allocated += it.allocated; into.spent += it.spent; into.available += it.available;
+    p.list.splice(p.i, 1); if (parent && !parent.children.length) delete parent.children;
+    C.found = into.id; toast(`${it.name} merged into ${into.name}`); pageRefresh();
+    return `#cw-row-${into.id}`;
   }
 
   /* Move to: every group, then each of its categories as "Group: Category", in the budget's order. The category itself and
@@ -106,13 +189,13 @@
           || '<div class="pnote" role="presentation">Nothing matches.</div>'}</div></div></div>`;
   }
   function placeMoveTo(m) {
-    const box = $('.moveto', m); if (!box) return;
+    const box = $('.moveto:not(.mergeto)', m); if (!box) return;
     const b = $(`[data-w="moveto"][data-id="${C.move.id}"]`, m); if (!b) { C.move = null; box.remove(); return; }
     const r = b.getBoundingClientRect(), h = box.offsetHeight, w = box.offsetWidth;
     box.style.left = Math.max(8, Math.min(r.right - w, innerWidth - w - 8)) + 'px';
     box.style.top = (r.bottom + 4 + h > innerHeight - 8 ? Math.max(8, r.top - 4 - h) : r.bottom + 4) + 'px';
     box.style.visibility = '';
-    const sel = $('.moveto [aria-selected="true"]', m); if (sel) sel.scrollIntoView({ block: 'nearest' });
+    const sel = $('.moveto:not(.mergeto) [aria-selected="true"]', m); if (sel) sel.scrollIntoView({ block: 'nearest' });
   }
   /* The invented server's answers to a move, in the order the real one checks (CategoryService.MoveAsync and
      CategoryRules.RequireCanHoldItemsAsync). */
@@ -405,7 +488,7 @@
         <button type="button" class="winx" data-w="close" aria-label="Close ${t}" title="Close (Esc)">${XICON}</button></header>
       <div class="winbody${W.open === 'payees' ? ' split' : ''}">${body}</div>
       <footer class="winfoot"><p class="note">Every change is saved as you make it.</p><button type="button" class="btn blue" data-w="close">Done</button></footer>
-      ${W.open === 'categories' ? moveToHtml() : ''}</div></div>`;
+      ${W.open === 'categories' ? moveToHtml() + mergeToHtml() : ''}</div></div>`;
   }
   /* What has the focus, as a selector that finds the same control after a redraw. */
   function focusKey(el) {
@@ -424,6 +507,7 @@
     draw.busy = true; m.innerHTML = winHtml(); draw.busy = false;
     ['.winbody', '#py-listwrap', '#py-panel'].forEach((q, i) => { const e = $(q, m); if (e) e.scrollTop = scrolls[i]; });
     placeMoveTo(m);
+    if (C.merge) placeMergeTo(m);
     const auto = $('[data-autofocus]', m);
     const el = (keep && $(keep, m)) || auto;
     if (el) {
@@ -434,7 +518,7 @@
   }
   function openWin(name, opts = {}) {
     W.open = name; W.back = opts.back || document.activeElement;
-    if (name === 'categories') { Object.assign(C, { rename: null, confirm: null, addingTo: null, err: null, move: null, ask: null, hide: null, found: opts.at || null }); }
+    if (name === 'categories') { Object.assign(C, { rename: null, confirm: null, addingTo: null, err: null, move: null, ask: null, hide: null, merge: null, mergeAsk: null, gconfirm: null, found: opts.at || null }); }
     draw(opts.at ? `#cw-row-${opts.at}` : '#win-title');
     if (opts.at) { const r = $(`#cw-row-${opts.at}`); if (r) r.scrollIntoView({ block: 'center' }); }
   }
@@ -463,6 +547,12 @@
       case 'ask-cancel': focus = cancelAsk(); break;
       case 'moveto': C.move = C.move?.id === id ? null : { id, q: '', active: 0 }; if (C.move) C.move.active = firstFree(); C.err = null; focus = C.move ? '#mt-q' : `[data-w="moveto"][data-id="${id}"]`; break;
       case 'cat-hidekeep': C.hide = null; focus = `[data-w="cat-hide"][data-id="${id}"]`; break;
+      case 'mergeinto': C.merge = C.merge?.id === id ? null : { id, q: '', active: 0 }; C.move = null; C.mergeAsk = null; C.err = null; focus = C.merge ? '#mg-q' : `[data-w="mergeinto"][data-id="${id}"]`; break;
+      case 'cat-mergekeep': C.mergeAsk = null; focus = `[data-w="mergeinto"][data-id="${id}"]`; break;
+      case 'cat-merge': focus = doMerge(id); break;
+      case 'grp-ask': C.gconfirm = id; C.err = null; focus = `[data-w="grp-keep"][data-id="${id}"]`; break;
+      case 'grp-keep': C.gconfirm = null; focus = `[data-w="grp-ask"][data-id="${id}"]`; break;
+      case 'grp-delete': { const g = GROUPS.find(x => x.id === id); C.gconfirm = null; GROUPS.splice(GROUPS.indexOf(g), 1); toast(`${g.name} deleted`); pageRefresh(); focus = '#win-title'; break; }
       case 'grp-up': case 'grp-down': case 'cat-up': case 'cat-down': case 'cat-hide': case 'cat-return': case 'cat-delete':
         catAct(d.w, id); if (d.w === 'cat-delete' && !find(id)) focus = '#win-title';
         else if (d.w === 'cat-hide' && C.hide) focus = `[data-w="cat-return"][data-id="${id}"]`;
@@ -510,9 +600,11 @@
     }, true);
     m.addEventListener('click', e => {
       const o = e.target.closest('[data-mt]'); if (o) { const f = doMove(Number(o.dataset.mt)); return draw(f); }
-      /* A click anywhere else in the window closes Move to; a click outside the window does nothing at all. */
+      const mo = e.target.closest('[data-mg]'); if (mo) { const f = doMergeChoice(Number(mo.dataset.mg)); return draw(f); }
+      /* A click anywhere else in the window closes Move to or Merge into; a click outside the window does nothing at all. */
       const t = e.target.closest('[data-w]');
       if (C.move && !e.target.closest('.moveto') && !(t && t.dataset.w === 'moveto')) { C.move = null; if (!t) return draw(); }
+      if (C.merge && !e.target.closest('.mergeto') && !(t && t.dataset.w === 'mergeinto')) { C.merge = null; if (!t) return draw(); }
       if (t && !t.disabled) act(t);
     });
     m.addEventListener('keydown', e => {
@@ -524,6 +616,17 @@
         if (e.key === 'Enter') { e.preventDefault(); if (e.repeat) return; return draw(doMove(C.move.active)); }
         if (e.key === 'Escape') { e.preventDefault(); const id = C.move.id; C.move = null; return draw(`[data-w="moveto"][data-id="${id}"]`); }
         if (e.key === 'Tab') { e.preventDefault(); const id = C.move.id; C.move = null; return draw(`[data-w="moveto"][data-id="${id}"]`); }
+      }
+      if (t.id === 'mg-q') {
+        const n = mergeChoices(C.merge.id).length;
+        if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); C.merge.active = Math.max(0, Math.min(n - 1, C.merge.active + (e.key === 'ArrowDown' ? 1 : -1))); return draw('#mg-q'); }
+        if (e.key === 'Enter') { e.preventDefault(); if (e.repeat) return; return draw(doMergeChoice(C.merge.active)); }
+        if (e.key === 'Escape' || e.key === 'Tab') { e.preventDefault(); const id = C.merge.id; C.merge = null; return draw(`[data-w="mergeinto"][data-id="${id}"]`); }
+      }
+      /* Escape on the merge's question puts the row back, focus on Merge into…; a held Enter on Merge sends nothing. */
+      if (C.mergeAsk && (t.dataset.w === 'cat-merge' || t.dataset.w === 'cat-mergekeep')) {
+        if (e.key === 'Escape') { e.preventDefault(); const id = C.mergeAsk.id; C.mergeAsk = null; return draw(`[data-w="mergeinto"][data-id="${id}"]`); }
+        if (e.key === 'Enter' && e.repeat) { e.preventDefault(); return; }
       }
       /* Escape on Hide's question puts the row back as it was, focus on Hide; the next Escape closes the window. A held
          Enter on Return and hide sends nothing. */
@@ -565,6 +668,7 @@
       else if (t.id === 'cw-hold') { C.ask.draft = t.value; if (C.err && C.err.at === 'ask') { C.err = null; draw('#cw-hold'); } }
       else if (t.dataset.cwAdd) { C.adds[t.dataset.cwAdd] = t.value; if (C.err && C.err.at === t.dataset.cwAdd) { C.err = null; draw(`[data-cw-add="${t.dataset.cwAdd}"]`); } }
       else if (t.id === 'mt-q') { C.move.q = t.value; C.move.active = firstFree(); draw('#mt-q'); }
+      else if (t.id === 'mg-q') { C.merge.q = t.value; C.merge.active = 0; draw('#mg-q'); }
       else if (t.dataset.pyFilter) { Y.filter = t.value; $('#py-listwrap').innerHTML = pyListHtml(); }
       else if (t.dataset.pyName) Y.draft = t.value;
       else if (t.dataset.pf) P.draft[t.dataset.pf] = t.value;
@@ -598,7 +702,7 @@
         P.edit = null; P.draft = {}; P.err = null; toast(who + ' added'); pageRefresh(); draw('[data-w="pay-new"]');
       }
     });
-    addEventListener('resize', () => { if (C.move) placeMoveTo(m); });
+    addEventListener('resize', () => { if (C.move) placeMoveTo(m); if (C.merge) placeMergeTo(m); });
   }
 
   /* The budget menu's three entries, and any other opener, carry data-win-open. */
@@ -638,6 +742,16 @@
     const at = q.get('at');
     openWin(name, { at });
     if (name !== 'categories') return;
+    if (q.has('emptygroup')) GROUPS.push({ id: 'gifts', name: 'Gifts', items: [] });
+    const mg = q.get('merge'), into = q.get('into');
+    if (mg && find(mg)) {
+      if (into && find(into)) { const p = mergePreview(find(mg), find(into)); if (p.refused) C.err = { at: mg, text: p.refused }; else C.mergeAsk = { id: mg, into, preview: p }; }
+      else C.merge = { id: mg, q: '', active: 0 };
+      draw(C.merge ? '#mg-q' : C.mergeAsk ? `[data-w="cat-merge"][data-id="${mg}"]` : `[data-w="mergeinto"][data-id="${mg}"]`);
+      $(`#cw-row-${mg}`)?.scrollIntoView({ block: 'center' }); if (C.merge) placeMergeTo($('#win'));
+      return;
+    }
+    if (q.has('emptygroup')) { draw('[data-w="grp-ask"][data-id="gifts"]'); $('#cw-grp-gifts')?.scrollIntoView({ block: 'center' }); return; }
     const focus = refusedState(q.get('refused')) || askState(q.get('ask')), mv = q.get('move');
     if (mv && find(mv)) { C.move = { id: mv, q: '', active: 0 }; C.move.active = firstFree(); C.found = null; }
     if (focus || mv) {

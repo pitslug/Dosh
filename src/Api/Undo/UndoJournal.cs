@@ -142,6 +142,9 @@ public sealed class UndoJournal(AppDbContext db, TimeProvider time, IHttpContext
                 // Hiding a category clears it out (BudgetService.HideAsync): its allocations are the step; the hide, saved
                 // with them, is not undone (docs/SPEC.md 4.14).
                 Category when OnlyModified(entry, nameof(Category.IsHidden)) => kind == UndoKind.Allocation,
+                // Hiding a group hides a closed account's payment category in it by that category's own guard, which holds the
+                // account at the closed state it read (PaymentCategories.RequireCanHideAsync); nothing on it changes.
+                Account when OnlyModified(entry, nameof(Account.IsClosed)) => kind == UndoKind.Allocation,
                 _ => false,
             };
             if (!allowed)
