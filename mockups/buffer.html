@@ -243,8 +243,8 @@ function bufferPanel(it) {
 
 /* ---------- side panel: an ordinary category ---------- */
 /* The Now and Plan boxes fund the category to their figure for the month (owner, 3 December 2026: the budget table is the month only).
-   A box already met is aria-disabled and shows a tick. The Plan box reads Covered instead when money held covers Plan with nothing
-   allocated this month (heldCovers): it claims money held, never a press (owner, 3 December 2026). */
+   A box already met is aria-disabled and shows a tick. Either box reads Covered instead when money held covers its figure with nothing
+   allocated this month (heldCovers): it claims money held, never a press (owner, 3 December 2026 for Plan, 4 December 2026 for Now). */
 function pairBox(cls, label, figure, it, what, adds, heldCovers = false) {
   const met = adds <= 0, covered = met && heldCovers;
   const name = `${what}: ${fmt(figure)}` + (covered ? ', covered' : met ? ', funded' : adds !== figure ? `, adds ${fmt(adds)}` : '');
@@ -264,7 +264,7 @@ function categoryPanel(it) {
     <p class="sub">${esc(cadenceOf(it))}</p>
     <span class="pill ${st}" style="text-align:left">${STATUS_TEXT[st]}</span>
     <div class="pair">
-      ${pairBox('n', 'Now, this month', need, it, 'Fund this month', short)}
+      ${pairBox('n', 'Now, this month', need, it, 'Fund this month', short, alloc <= 0)}
       ${pairBox('p', 'Plan, a month', plan, it, 'Fund to Plan', toPlan, alloc <= 0)}
     </div>
     ${wk ? `<small class="hint">Plan’s extra ${fmt(plan - need)} carries over in ${esc(it.name)} for the long months.</small>` : ''}

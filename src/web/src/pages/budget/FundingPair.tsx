@@ -34,7 +34,8 @@ function FundBox({ cls, label, figure, adds, what, ready, onFund, heldCovers = f
  * The Now and Plan boxes at the top of a category's panel (owner, 2 December 2026). The table is the month only (owner,
  * 3 December 2026). For a leaf with a need they are the funding buttons: Now funds the month to Needed, and Plan funds it
  * to Plan, but only for a weekly or fortnightly need (for any other, Plan and Needed funding are the same thing). Every
- * figure is the server's.
+ * figure is the server's. Both read Covered when they add nothing and nothing is allocated this month, or less (owner,
+ * 3 December 2026 for Plan, 4 December 2026 for Now); the Funded tick only when an allocation did it.
  */
 export function FundingPair({ category: c, ready, onFund }: {
   category: BudgetCategory; ready: boolean; onFund: ((to: 'needed' | 'plan') => void) | null;
@@ -47,7 +48,7 @@ export function FundingPair({ category: c, ready, onFund }: {
       <div className="pair">
         {funding && onFund ? (
           <FundBox cls="n" label={FUND_BOX.nowLabel} figure={f.monthNeededCents} adds={funding.periodAddCents}
-            what={FUND_BOX.nowWhat} ready={ready} onFund={() => onFund('needed')} />
+            what={FUND_BOX.nowWhat} ready={ready} onFund={() => onFund('needed')} heldCovers={f.allocatedCents <= 0} />
         ) : (
           <div className="n"><small>{FUND_BOX.nowLabel}</small><b>{formatMoney(f.monthNeededCents, true)}</b><small>{L.actual}</small></div>
         )}
