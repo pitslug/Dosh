@@ -1,6 +1,6 @@
 // The register's add and edit row: what the user typed, read into a request.
 // Pure, so the rules are tested without a browser.
-import type { Account, CreateTransactionRequest, EditTransactionRequest, IsoDate, SplitRequest, TransactionBase, UsedCategory } from '../api/types';
+import type { Account, CreateTransactionRequest, EditTransactionRequest, IsoDate, SplitRequest, TransactionBase, TransferCategory, UsedCategory } from '../api/types';
 import { DATE_ENTRY_HELP, numericDate, parseDateEntry } from '../dates';
 import { L } from '../labels';
 import { centsToEntry, formatMoney, parseAmountEntry } from '../money';
@@ -238,10 +238,23 @@ export function fixedCategoryText(transfer: TransferTarget | undefined, stored: 
  */
 export function fixedCategoryNote(transfer: TransferTarget | undefined, stored: StoredPayment | undefined, nameOf: (c: Choice) => string): string | null {
   const effect = transfer?.payment ? storedEffect(transfer, stored) : null;
-  if (!effect?.onWriteCategoryId || (effect.categoryId === effect.onWriteCategoryId && !effect.isIncome)) return null;
+  return effect?.onWriteCategoryId ? changeNote(effect, effect.onWriteCategoryId, effect.onWriteCategoryName, nameOf) : null;
+}
+
+/**
+ * The same line for a reconciled loan payment opened by Change category (review A3), whose Save names the loan's payment
+ * category (`transferCategory.paymentCategoryId`): null when it already holds it, and for anything but a loan payment.
+ */
+export function reconciledPaymentNote(stored: StoredPayment, nameOf: (c: Choice) => string): string | null {
+  const effect = stored.transferCategory?.fixed ? stored.transferCategory : null;
+  return effect?.paymentCategoryId ? changeNote(effect, effect.paymentCategoryId, effect.paymentCategoryName, nameOf) : null;
+}
+
+/** "Was X. Save gives it Y." for a stored effect that Save changes to category `to`; null when it already holds it. */
+function changeNote(effect: TransferCategory, to: string, toName: string | null, nameOf: (c: Choice) => string): string | null {
+  if (effect.categoryId === to && !effect.isIncome) return null;
   const was = effectText(effect, nameOf);
-  const gives = effect.onWriteCategoryName ?? nameOf({ kind: 'category', id: effect.onWriteCategoryId });
-  return `${was ? `Was ${was}.` : 'Had no category.'} Save gives it ${gives}.`;
+  return `${was ? `Was ${was}.` : 'Had no category.'} Save gives it ${toName ?? nameOf({ kind: 'category', id: to })}.`;
 }
 
 /** What a line held when the row opened, to tell whether it was changed. */

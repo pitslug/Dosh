@@ -474,6 +474,8 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
         ...t, budgetId, categoryName: categoryName(t.categoryId), needsAttention: needsAttention(stored), needsCategory: needsCategory(stored),
         countsToCategorise: countsToCategorise(stored), countsForAttention: countsForAttention(stored), undoStepId: null,
         transferCategory: transferCategory(stored),
+        // As the server's TickGivesCategory (review A2): waits for a category that a tick gives it.
+        tickGivesCategory: needsCategory(stored) && !!transferCategory(stored)?.onWriteCategoryId,
         splits: t.splits.map((s) => ({ ...s, categoryName: categoryName(s.categoryId) ?? s.categoryName })),
       };
     };
@@ -725,7 +727,7 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
       const here = accounts.find((a) => a.id === t.accountId), there = accounts.find((a) => a.id === t.transferAccountId);
       if (!here || !there) return null;
       const card = here.group === 'cash' && there.group === 'credit' ? there : here.group === 'credit' && there.group === 'cash' ? here : undefined;
-      if (card) return { categoryId: card.paymentCategoryId, categoryName: categoryName(card.paymentCategoryId), isIncome: false, fixed: true, onWriteCategoryId: null, onWriteCategoryName: null };
+      if (card) return { categoryId: card.paymentCategoryId, categoryName: categoryName(card.paymentCategoryId), isIncome: false, fixed: true, onWriteCategoryId: null, onWriteCategoryName: null, paymentCategoryId: null, paymentCategoryName: null };
       if (withoutEffect(here.group, there.group)) return null;
       const o = otherLeg(t);
       const categoryId = t.categoryId ?? o?.categoryId ?? null;
@@ -735,6 +737,7 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
       return {
         categoryId, categoryName: categoryName(categoryId), isIncome: t.isIncome || !!o?.isIncome, fixed: !!loanPaymentCategory(t.accountId, there.id),
         onWriteCategoryId, onWriteCategoryName: categoryName(onWriteCategoryId),
+        paymentCategoryId: rule?.payment ?? null, paymentCategoryName: categoryName(rule?.payment ?? null),
       };
     };
     /** Cents as the server's refusals write them (CentsText): "-$1,234.50". */

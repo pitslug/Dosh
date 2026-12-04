@@ -8,7 +8,7 @@ import { PadlockIcon } from '../../ui/icons';
 import { today } from '../../clock';
 import { DATE_ENTRY_HELP, numericDate, toIsoMonth } from '../../dates';
 import {
-  choosesCategory, columnsOf, createBody, editBody, findOption, fixedCategoryNote, fixedCategoryText, formFromTransaction, hiddenLineOptions, hiddenRowOptions, labelFor, leftToSplit, lineIsBlank, lineOptions,
+  choosesCategory, columnsOf, createBody, editBody, findOption, fixedCategoryNote, fixedCategoryText, formFromTransaction, reconciledPaymentNote, hiddenLineOptions, hiddenRowOptions, labelFor, leftToSplit, lineIsBlank, lineOptions,
   newLine, payeeOptions, payeeTextFor, plainRowTakesNoCategory, readEntry, suggestedOptions,
   type Choice, type EntryForm, type EntryOption,
 } from '../../register/entry';
@@ -93,6 +93,9 @@ export function EntryRow({ accountId: givenAccountId, accounts, groups, options:
   // Decided once, when the row opens: a row reconciled elsewhere meanwhile keeps the boxes that were typed in, and the
   // server refuses the save in its own words.
   const [locked] = useState(() => !!transaction && categoryOnly(transaction));
+  // A reconciled loan payment opened by Change category (review A3): its only change is to the loan's payment category, shown
+  // as words, and Save names it.
+  const lockedPayment = locked && transaction?.transferCategory?.fixed ? transaction.transferCategory : null;
   // A starting balance has only a date, an amount and a memo, so it is not offered Split or a transfer.
   const offered = useMemo(
     () => (transaction?.isStartingBalance ? allOptions.filter((o) => o.choice.kind !== 'split') : allOptions), [allOptions, transaction?.isStartingBalance]);
@@ -352,8 +355,9 @@ export function EntryRow({ accountId: givenAccountId, accounts, groups, options:
     // its answer says whether this request approved it (`approvedNow`): a row approved elsewhere first is only saved.
     const waiting = !!transaction?.needsApproval;
     const approved = (t: TransactionBase) => t.approvedNow === true;
+    const body = lockedPayment?.paymentCategoryId ? { categoryId: lockedPayment.paymentCategoryId } : transaction ? editBody(transaction, entry) : null;
     const saved = transaction
-      ? await actions.run(() => actions.api.updateTransaction(transaction.id, { ...editBody(transaction, entry), ...(waiting && { approveIfReady: true }) }),
+      ? await actions.run(() => actions.api.updateTransaction(transaction.id, { ...body, ...(waiting && { approveIfReady: true }) }),
         (t) => (locked ? 'Category changed. The row stays reconciled.' : approved(t) ? 'Saved and approved' : 'Saved'), refused,
         actions.stepNamed((t) => (approved(t) ? UNDO_TEXT.changedAndApproved : UNDO_TEXT.changed)(actions.about(t))))
       : await actions.run(() => actions.api.createTransaction(createBody(accountId, entry)), () => 'Saved', refused,
@@ -471,6 +475,7 @@ export function EntryRow({ accountId: givenAccountId, accounts, groups, options:
       aria-invalid={problem?.field === 'category' && problem.line === undefined ? true : undefined} aria-describedby={problem ? `${id}-problem` : undefined} />
   );
 
+  const paymentNote = lockedPayment && transaction ? reconciledPaymentNote(transaction, (c) => labelFor(options, c)) : null;
   if (locked && transaction) {
     // A reconciled row (owner, 2 December 2026; mockups/all-accounts.html): only its category, or its lines' categories,
     // can change; everything else is words. The line beneath says why, or gives the server's refusal.
@@ -480,7 +485,7 @@ export function EntryRow({ accountId: givenAccountId, accounts, groups, options:
       <>
         <tr className="editing cur locked" onKeyDown={keys}>
           <td></td><td>{wordsOf(numericDate(transaction.date))}</td>{accountCell}<td>{wordsOf(f.payee)}</td>
-          <td>{split ? wordsOf(L.split) : categoryBox}</td>
+          <td>{split ? wordsOf(L.split) : lockedPayment ? wordsOf(lockedPayment.paymentCategoryName ?? '') : categoryBox}</td>
           <td className="hide-s">{wordsOf(transaction.memo)}</td>
           <td className="num">{wordsOf(money(transaction.amountCents, 'out'))}</td><td className="num">{wordsOf(money(transaction.amountCents, 'in'))}</td>
           <td colSpan={lastSpan}>{!split && rowActions}</td>
@@ -511,10 +516,11 @@ export function EntryRow({ accountId: givenAccountId, accounts, groups, options:
         <tr className="editing problem cur">
           <td></td>
           <td colSpan={wide}>
-            {problem ? <span id={`${id}-problem`} className="neg" role="alert">{problem.text}</span> : (
+            {problem ? <span id={`${id}-problem`} className="neg" role="alert">{problem.text}</span> : (<>
+              {paymentNote && <><small>{paymentNote}</small>{' '}</>}
               <small className="lockline"><PadlockIcon /> Reconciled: only the category can change. Unlock it to change the rest.
                 {onUnlock && <> <button type="button" className="btn ghost" onClick={onUnlock}>Unlock</button></>}</small>
-            )}
+            </>)}
           </td>
         </tr>
       </>

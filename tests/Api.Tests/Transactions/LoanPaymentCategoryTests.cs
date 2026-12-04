@@ -350,6 +350,69 @@ public class LoanPaymentCategoryTests(TestHost host) : IClassFixture<TestHost>
         Assert.Equal(JsonValueKind.Null, (await _api.Transaction(cash, cardPay)).GetProperty("transferCategory").GetProperty("onWriteCategoryId").ValueKind);
     }
 
+    // Review A2: the row says the one category a person may name on a loan payment and whether a tick gives it one, so the
+    // register offers an answer the server accepts and works nothing out.
+    [Fact]
+    public async Task A_loan_payment_says_its_payment_category_and_whether_a_tick_gives_it_one()
+    {
+        var (cash, loan, payment) = await Accounts("Lp Tick Flag");
+        var id = (await AddAsync(host.Services, ImportKit.Transfer(cash, "lp:flag:1", loan, "lp:flag:2", state: TransactionState.Uncleared))).TransactionId!.Value;
+        var loanLeg = (await LegOn(loan, id)).Id;
+
+        foreach (var (account, row) in new[] { (cash, id), (loan, loanLeg) })
+        {
+            var view = await _api.Transaction(account, row);
+            Assert.True(view.GetProperty("needsCategory").GetBoolean());
+            Assert.True(view.GetProperty("tickGivesCategory").GetBoolean());
+            Assert.Equal(payment, view.GetProperty("transferCategory").GetProperty("paymentCategoryId").GetGuid());
+            Assert.Equal("Lp Tick Flag Loan", view.GetProperty("transferCategory").Str("paymentCategoryName"));
+        }
+        // All accounts reads the same rows.
+        var listed = (await _api.Get($"/api/transactions?accountId={cash}")).GetProperty("transactions").EnumerateArray().Single(t => t.Id() == id);
+        Assert.True(listed.GetProperty("tickGivesCategory").GetBoolean());
+
+        // Nothing else: a categorised loan payment, a plain row waiting for a category, a tracking transfer, a card payment.
+        var made = (await _api.CreateTransaction(new { accountId = cash, date = "2026-11-12", amountCents = -100, transferAccountId = loan })).Id();
+        Assert.False((await _api.Transaction(cash, made)).GetProperty("tickGivesCategory").GetBoolean());
+        var plain = (await _api.Ingest(cash, new { importId = "lp-flag-plain", date = "2026-11-12", amountCents = -700, payeeName = "Lp Flag Shop" }))
+            .GetProperty("results")[0].GetProperty("transactionId").GetGuid();
+        Assert.False((await _api.Transaction(cash, plain)).GetProperty("tickGivesCategory").GetBoolean());
+        var super = await _api.CreateAccount("Lp Flag Super", group: "tracking", openingCents: 500000, trackingKind: "super");
+        var toSuper = (await AddAsync(host.Services, ImportKit.Transfer(cash, "lp:flag:3", super, "lp:flag:4", state: TransactionState.Uncleared))).TransactionId!.Value;
+        var superView = await _api.Transaction(cash, toSuper);
+        Assert.False(superView.GetProperty("tickGivesCategory").GetBoolean());
+        Assert.Equal(JsonValueKind.Null, superView.GetProperty("transferCategory").GetProperty("paymentCategoryId").ValueKind);
+        var card = await _api.CreateAccount("Lp Flag Card", group: "credit");
+        var cardPay = (await _api.CreateTransaction(new { accountId = cash, date = "2026-11-12", amountCents = -100, transferAccountId = card })).Id();
+        Assert.Equal(JsonValueKind.Null, (await _api.Transaction(cash, cardPay)).GetProperty("transferCategory").GetProperty("paymentCategoryId").ValueKind);
+
+        // The flag is honest: the tick gives it the category.
+        await _api.Ok(Patch(loanLeg, new { state = "cleared" }));
+        Assert.Equal(payment, (await Stored(id)).CategoryId);
+    }
+
+    [Fact]
+    public async Task A_closed_loans_payment_with_no_category_takes_the_payment_category_when_named_and_a_tick_does_not_give_it()
+    {
+        var cash = await _api.CreateAccount("Lp Closed None Cash", openingCents: 100000);
+        var loan = await _api.CreateAccount("Lp Closed None Loan", group: "loan", openingCents: 0, loan: Loan);
+        var payment = (await _api.Account(loan)).GetProperty("paymentCategoryId").GetGuid();
+        var id = (await AddAsync(host.Services, ImportKit.Transfer(cash, "lp:closednone:1", loan, "lp:closednone:2", amountCents: -5000,
+            state: TransactionState.Uncleared))).TransactionId!.Value;
+        await _api.CreateTransaction(new { accountId = loan, date = "2026-11-13", amountCents = -5000, payeeName = "Lp Closed None Written off" });
+        await _api.Ok(_api.Post($"/api/accounts/{loan}/close", null));
+
+        var view = await _api.Transaction(cash, id);
+        Assert.True(view.GetProperty("needsCategory").GetBoolean());
+        Assert.False(view.GetProperty("tickGivesCategory").GetBoolean());
+        Assert.Equal(payment, view.GetProperty("transferCategory").GetProperty("paymentCategoryId").GetGuid());
+
+        await TestApi.Problem(await Patch(id, new { state = "cleared" }), HttpStatusCode.Conflict);
+        // The answer the register offers ("Use {name}") is accepted.
+        await _api.Ok(Patch(id, new { categoryId = payment }));
+        Assert.Equal(payment, (await Stored(id)).CategoryId);
+    }
+
     [Fact]
     public async Task An_import_keeps_the_sources_category_on_a_loan_payment()
     {

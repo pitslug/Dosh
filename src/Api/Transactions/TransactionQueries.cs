@@ -321,12 +321,13 @@ public sealed class TransactionQueries(AppDbContext db)
             // A loan payment's category is fixed (owner, 4 December 2026): whatever is stored is shown, with the category a hand
             // write would store by the one rule (TransactionShape.LoanPaymentOnWrite), so the client works nothing out.
             var isIncome = t.IsIncome || (other?.IsIncome ?? false);
-            var onWrite = TransactionShape.LoanPaymentOnWrite(
+            var rule = TransactionShape.LoanPaymentOnWrite(
                 new ShapeAccount(t.AccountId, here.Name, here.Group, here.IsClosed, here.PaymentCategoryId),
                 new ShapeAccount(otherId, otherAccount.Name, otherAccount.Group, otherAccount.IsClosed, otherAccount.PaymentCategoryId),
-                ShapeExisting.From(t, other)) is { Gives: true } rule ? rule.Payment : (Guid?)null;
+                ShapeExisting.From(t, other));
+            var onWrite = rule is { Gives: true } ? rule.Payment : (Guid?)null;
             return new TransferCategoryView(categoryId, CategoryName(categoryId), isIncome,
-                TransactionRules.IsLoanPayment(here.Group, otherAccount.Group), onWrite, CategoryName(onWrite));
+                TransactionRules.IsLoanPayment(here.Group, otherAccount.Group), onWrite, CategoryName(onWrite), rule?.Payment, CategoryName(rule?.Payment));
         }
 
         /// <summary>
@@ -378,16 +379,19 @@ public sealed class TransactionQueries(AppDbContext db)
         public TransactionView View(Transaction t, long runningBalanceCents)
         {
             var facts = Facts(t);
+            var transferCategory = TransferCategory(t);
+            var needsCategory = TransactionRules.NeedsCategory(facts);
             return new TransactionView(
                 t.Id, t.BudgetId, t.AccountId, t.Date, t.AmountCents, t.PayeeId, PayeeName(t.PayeeId), t.CategoryId, CategoryName(t.CategoryId),
-                t.Memo, t.State, t.NeedsApproval, TransactionRules.NeedsAttention(t.NeedsApproval, facts), TransactionRules.NeedsCategory(facts),
+                t.Memo, t.State, t.NeedsApproval, TransactionRules.NeedsAttention(t.NeedsApproval, facts), needsCategory,
                 t.IsIncome, t.IsStartingBalance, t.TransferAccountId,
-                TransferCategory(t),
+                transferCategory,
                 _linesByParent[t.Id].Select(l => new SplitView(l.Id, l.CategoryId, CategoryName(l.CategoryId), l.AmountCents, l.Memo)).ToList(),
                 runningBalanceCents)
             {
                 CountsToCategorise = TransactionRules.CountsToCategorise(facts),
                 CountsForAttention = TransactionRules.CountsForAttention(t.NeedsApproval, facts),
+                TickGivesCategory = needsCategory && transferCategory?.OnWriteCategoryId is not null,
             };
         }
 

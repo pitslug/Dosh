@@ -1,5 +1,5 @@
 // Pure account-register rules (brief 5.2).
-import type { Account, TransactionBase } from '../api/types';
+import type { Account, TransactionBase, TransferCategory } from '../api/types';
 import type { RegisterLayout } from './columns';
 import { L } from '../labels';
 import { isPaymentPair } from './entry';
@@ -15,7 +15,8 @@ export type TickCheck = 'ok' | 'reconciled' | 'needsCategory';
 /** Whether a row's tick can be toggled. A transaction cannot be ticked without a category. */
 export function tickCheck(t: TransactionBase): TickCheck {
   if (t.state === 'reconciled') return 'reconciled';
-  if (t.state === 'uncleared' && t.needsCategory) return 'needsCategory';
+  // A loan payment that a tick gives its payment category may be ticked (the server's `tickGivesCategory`, review A2).
+  if (t.state === 'uncleared' && t.needsCategory && !t.tickGivesCategory) return 'needsCategory';
   return 'ok';
 }
 
@@ -116,13 +117,22 @@ export const lineFieldAtColumn = (index: number, layout: RegisterLayout = 'accou
 
 /**
  * Whether a reconciled row opens with only its category to change (owner, 2 December 2026; SPEC 4.4, ReconciledLock): a
- * plain row or a split (its lines' categories), or a transfer that carries a category of its own (cash with a loan or
- * tracking account). Not a starting balance, a card payment (its category is the card's) or a transfer with no budget
- * effect: those ask to unlock. Edit on a reconciled row always asks first (owner, 4 December 2026); this chooses whether
+ * plain row or a split (its lines' categories), a transfer with a tracking account, or a loan payment holding anything but
+ * the loan's payment category (`reconciledPaymentChanges`: it may take only that one, review A3). Not a starting balance, a
+ * card payment (its category is the card's), a loan payment already holding its payment category or a transfer with no
+ * budget effect: those ask to unlock. Edit on a reconciled row always asks first (owner, 4 December 2026); this chooses whether
  * that prompt offers Change category and which boxes the edit row then offers; the server judges the write.
  */
 export const categoryOnly = (t: TransactionBase): boolean =>
-  t.state === 'reconciled' && !t.isStartingBalance && (!t.transferAccountId || (!!t.transferCategory && !t.transferCategory.fixed));
+  t.state === 'reconciled' && !t.isStartingBalance && (!t.transferAccountId || (!!t.transferCategory && (!t.transferCategory.fixed || reconciledPaymentChanges(t.transferCategory))));
+
+/**
+ * A reconciled loan payment whose stored effect is not the loan's payment category (review A3): the one change its lock takes
+ * (ReconciledLock with TransactionShape.LoanPaymentOnWrite) is to name that category, which Change category offers. One
+ * already holding it, and a card payment (no `paymentCategoryId`), can only be unlocked.
+ */
+export const reconciledPaymentChanges = (c: TransferCategory): boolean =>
+  !!c.paymentCategoryId && !(c.categoryId === c.paymentCategoryId && !c.isIncome);
 
 /**
  * How many of these rows are reconciled rows the change of category on ticked rows reaches (owner, 4 December 2026): bulk

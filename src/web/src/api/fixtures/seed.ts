@@ -126,7 +126,7 @@ export const SEED_ACCOUNTS: SeedAccount[] = [
 ];
 
 /** A stored row. The flags the server works out (needsAttention, needsCategory) are added when it is read; isBalancing marks reconcile's balancing row. */
-export type SeedTransaction = Omit<Transaction, 'runningBalanceCents' | 'budgetId' | 'needsAttention' | 'needsCategory' | 'countsToCategorise' | 'countsForAttention' | 'undoStepId' | 'transferCategory'> & { isBalancing?: boolean };
+export type SeedTransaction = Omit<Transaction, 'runningBalanceCents' | 'budgetId' | 'needsAttention' | 'needsCategory' | 'countsToCategorise' | 'countsForAttention' | 'tickGivesCategory' | 'undoStepId' | 'transferCategory'> & { isBalancing?: boolean };
 
 let n = 0;
 const t = (accountId: string, date: string, payeeName: string | null, amountCents: number, state: TransactionState, over: Partial<SeedTransaction> = {}): SeedTransaction => ({

@@ -33,7 +33,8 @@ const clickedLineField = (e: MouseEvent, line: number, layout: RegisterLayout): 
  * the Note column: Note shows the row's own memo only (owner, 1 December 2026). The bold row, the state circle, the
  * legend and the banner above the table say the rest.
  */
-const approvalHint = (t: TransactionBase) => (t.needsCategory ? 'From the bank. Choose a category, then tick to approve.' : 'From the bank. Tick to approve.');
+const approvalHint = (t: TransactionBase) =>
+  (t.needsCategory && !t.tickGivesCategory ? 'From the bank. Choose a category, then tick to approve.' : 'From the bank. Tick to approve.');
 
 /**
  * A click on the row (or one of a split's lines) goes to onRowClick, which selects it or, on the current row, opens it
@@ -57,6 +58,11 @@ export function TransactionRow({ t, current, picked, accountName, accountGroup, 
   const category = t.needsCategory ? '' : categoryText(t, nameOf);
   const hintId = useId();
   const hint = t.needsApproval ? approvalHint(t) : null;
+  // A loan payment takes only the loan's payment category (review A2): the pick offers that one answer, "Use {name}", the
+  // server's own (`transferCategory.paymentCategoryId`), even when the category is hidden on a closed loan.
+  const paymentId = t.transferCategory?.fixed ? t.transferCategory.paymentCategoryId : null;
+  const loanPayment = paymentId ? { value: paymentId, label: t.transferCategory?.paymentCategoryName ?? nameOf(paymentId) ?? '' } : null;
+  const pickable = loanPayment ? [loanPayment] : categories;
   const click = (e: MouseEvent) => onRowClick(clickedField(e, layout));
   const all = layout === 'all';
   const account = t.accountName ?? accountName(t.accountId) ?? '';
@@ -80,9 +86,9 @@ export function TransactionRow({ t, current, picked, accountName, accountGroup, 
         <td title={titled(category)}>
           {t.needsCategory ? (
             <select className="catpick" aria-label={`Category for ${payee}`} value="" onClick={(e) => e.stopPropagation()} aria-disabled={inert || undefined}
-              onChange={(e) => { if (inert) return; const o = categories.find((c) => c.value === e.target.value); if (o) onCategory(o.value, o.label); }}>
+              onChange={(e) => { if (inert) return; const o = pickable.find((c) => c.value === e.target.value); if (o) onCategory(o.value, o.label); }}>
               <option value="">Choose a category</option>
-              {categories.map((c) => <option key={c.value} value={c.value}>{c.label}</option>)}
+              {pickable.map((c) => <option key={c.value} value={c.value}>{c.value === loanPayment?.value ? `Use ${c.label}` : c.label}</option>)}
             </select>
           ) : category}
         </td>
