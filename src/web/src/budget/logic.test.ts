@@ -1,8 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import {
-  aboutDollars, canAllocate, emptyReason, fundingChoices, fundMessage, leaves, loanNeedWarnings, nextPay, scheduleText, shareOfPay, splitRepayment, uncategorisedSpend, visibleGroups,
+  aboutDollars, canAllocate, emptyReason, fundingChoices, fundMessage, hideAsk, leaves, loanNeedWarnings, nextPay, scheduleText, shareOfPay, splitRepayment, uncategorisedSpend, visibleGroups,
 } from './logic';
-import type { BudgetCategory, BudgetGroup, Figures, ScheduledItem } from '../api/types';
+import type { BudgetCategory, BudgetGroup, Figures, Funding, ScheduledItem } from '../api/types';
+import { HIDE_TEXT } from '../labels';
 
 const fig = (over: Partial<Figures> = {}): Figures => ({
   neededCents: 0, monthNeededCents: 0, planCents: 0, allocatedCents: 0, activityCents: 0, availableCents: 0, underfundedCents: 0,
@@ -51,6 +52,74 @@ describe('hidden categories', () => {
   ])];
   it('drops hidden categories and line items, and the line items of a hidden category', () => {
     expect(leaves(visibleGroups(groups)).map((c) => c.id)).toEqual(['power', 'rates']);
+  });
+
+  // Owner, 3 December 2026: a hidden category still shows while its month is not zero (the safety net).
+  for (const [figure, over] of [['Available', { availableCents: 5 }], ['Activity', { activityCents: -5 }], ['Allocated', { allocatedCents: 5 }]] as const) {
+    it(`keeps a hidden leaf whose ${figure} in the month is not zero, and only that clause`, () => {
+      const shown = visibleGroups([group('g', [cat('old', { isHidden: true, figures: fig(over) }), cat('gone', { isHidden: true })])]);
+      expect(leaves(shown).map((c) => c.id)).toEqual(['old']);
+    });
+  }
+  it('keeps a hidden line item whose month is not zero, under a shown parent', () => {
+    const shown = visibleGroups([group('g', [cat('utilities', { items: [cat('power'), cat('gas', { isHidden: true, figures: fig({ activityCents: -100 }) }), cat('water', { isHidden: true })] })])]);
+    expect(leaves(shown).map((c) => c.id)).toEqual(['power', 'gas']);
+  });
+  it('keeps a hidden parent with only those of its line items whose month is not zero; one with none is dropped', () => {
+    const shown = visibleGroups([group('g', [
+      cat('old', { isHidden: true, items: [cat('x', { figures: fig({ availableCents: -50 }) }), cat('y')] }),
+      cat('older', { isHidden: true, items: [cat('z')] }),
+    ])]);
+    expect(shown[0]?.categories.map((c) => c.id)).toEqual(['old']);
+    expect(leaves(shown).map((c) => c.id)).toEqual(['x']);
+  });
+  it('a budget whose only categories are hidden but not zero is not empty', () => {
+    expect(emptyReason([group('g', [cat('old', { isHidden: true, figures: fig({ availableCents: 1 }) })])])).toBeNull();
+    expect(emptyReason([group('g', [cat('old', { isHidden: true })])])).toBe('allHidden');
+  });
+});
+
+describe('hideAsk', () => {
+  it('hides at once a category whose Available is zero, whatever else it holds', () => {
+    expect(hideAsk(cat('a', { figures: fig({ allocatedCents: 500, activityCents: -500 }) }), false)).toEqual({ kind: 'now' });
+  });
+  // The figure returned is the server's `returnableCents`, never the month's Available alone (owner, 3 December 2026).
+  const holding = (available: number, returnable: number) =>
+    cat('a', { figures: fig({ availableCents: available }), funding: { returnableCents: returnable } as Funding });
+  it('asks to return what a category holds when returning all of it overspends no later month', () => {
+    expect(hideAsk(holding(1234, 1234), false)).toEqual({ kind: 'return', cents: 1234, availableCents: 1234 });
+  });
+  it('asks to return only what can come out without overspending a later month, which may be less than Available', () => {
+    expect(hideAsk(holding(1234, 500), false)).toEqual({ kind: 'return', cents: 500, availableCents: 1234 });
+    expect(HIDE_TEXT.holdsPart('Fuel', '$12.34', '$5.00'))
+      .toBe('Fuel holds $12.34, of which $5.00 can be returned without overspending a later month. Return that and hide it?');
+  });
+  it('explains and hides nothing when returning any of it would overspend a later month', () => {
+    expect(hideAsk(holding(1234, 0), false)).toEqual({ kind: 'needed', availableCents: 1234 });
+    expect(HIDE_TEXT.needed('Fuel', '$12.34')).toBe('Fuel holds $12.34, but returning any of it would overspend a later month, so none can be returned. It stays shown.');
+  });
+  it('asks to cover an overspent category first', () => {
+    expect(hideAsk(cat('a', { figures: fig({ availableCents: -4550 }) }), false)).toEqual({ kind: 'overspent', cents: 4550 });
+  });
+  it('judges a category holding line items by its line items, not their sum', () => {
+    const items = [cat('x', { figures: fig({ availableCents: 500 }) }), cat('y', { figures: fig({ availableCents: -500 }) })];
+    expect(hideAsk(cat('p', { items, figures: fig() }), false)).toEqual({ kind: 'items' });
+    expect(hideAsk(cat('p', { items: [cat('x'), cat('y', { figures: fig({ activityCents: -5 }) })] }), false)).toEqual({ kind: 'now' });
+  });
+  it('names a hidden line item that still holds money or is overspent, rather than asking to hide it', () => {
+    const held = cat('x', { isHidden: true, figures: fig({ availableCents: 700 }) });
+    expect(hideAsk(cat('p', { items: [cat('y', { figures: fig({ availableCents: 5 }) }), held] }), false)).toEqual({ kind: 'hiddenItem', name: 'x', cents: 700 });
+    const over = cat('x', { isHidden: true, figures: fig({ availableCents: -300 }) });
+    expect(hideAsk(cat('p', { items: [over] }), false)).toEqual({ kind: 'hiddenItem', name: 'x', cents: -300 });
+  });
+  it('words a hidden line item plainly, never asking to hide what is already hidden', () => {
+    expect(HIDE_TEXT.hiddenItem('Water', 'Utilities', '$7.00', true)).toBe('Water, a hidden line item of Utilities, still holds $7.00. Show it and return its money first.');
+    expect(HIDE_TEXT.hiddenItem('Water', 'Utilities', '$3.00', false)).toBe('Water, a hidden line item of Utilities, is overspent by $3.00. Show it and cover it first.');
+  });
+  it('sends a payment category and the monthly buffer straight to the server, which answers as before', () => {
+    expect(hideAsk(cat('a', { kind: 'cardPayment', figures: fig({ availableCents: 900 }) }), false)).toEqual({ kind: 'now' });
+    expect(hideAsk(cat('a', { kind: 'loanPayment', figures: fig({ availableCents: -900 }) }), false)).toEqual({ kind: 'now' });
+    expect(hideAsk(cat('a', { figures: fig({ availableCents: 900 }) }), true)).toEqual({ kind: 'now' });
   });
 });
 
@@ -159,7 +228,7 @@ describe('loanNeedWarnings', () => {
 
 describe('fundingChoices', () => {
   const need = { kind: 'monthly' as const, amountCents: 40000, mode: 'topUp' as const, scheduledItemId: null };
-  const funding = { toNeededCents: 40000, overfundedCents: 0, lastMonthAllocatedCents: 50000, lastMonthSpentCents: 60000, averageAllocatedCents: 40000, averageSpentCents: 30000, averageMonths: 3, toCoverShortfallCents: 40000, periodAddCents: 0, periodParts: [], planAddCents: 0, planParts: [], spareCents: 0, planFundCents: 0 };
+  const funding = { toNeededCents: 40000, overfundedCents: 0, lastMonthAllocatedCents: 50000, lastMonthSpentCents: 60000, averageAllocatedCents: 40000, averageSpentCents: 30000, averageMonths: 3, toCoverShortfallCents: 40000, periodAddCents: 0, periodParts: [], planAddCents: 0, planParts: [], spareCents: 0, planFundCents: 0, returnableCents: 0 };
   it('has no Fund to Needed choice: the Now box funds the period on screen (SPEC 2.3)', () =>
     expect(Object.keys(fundingChoices(cat('g', { need, funding, figures: fig({ allocatedCents: 10000, availableCents: 10000 }) })))).toEqual(['shortfall', 'earlier', 'takeBack']));
   it('copies earlier months as the new allocation', () => {
@@ -195,7 +264,7 @@ describe('fundingChoices', () => {
 });
 
 describe('fundingChoices without a need or with money carried in', () => {
-  const funding = { toNeededCents: 4000, overfundedCents: 0, lastMonthAllocatedCents: null, lastMonthSpentCents: null, averageAllocatedCents: null, averageSpentCents: null, averageMonths: 0, toCoverShortfallCents: 4000, periodAddCents: 0, periodParts: [], planAddCents: 0, planParts: [], spareCents: 0, planFundCents: 0 };
+  const funding = { toNeededCents: 4000, overfundedCents: 0, lastMonthAllocatedCents: null, lastMonthSpentCents: null, averageAllocatedCents: null, averageSpentCents: null, averageMonths: 0, toCoverShortfallCents: 4000, periodAddCents: 0, periodParts: [], planAddCents: 0, planParts: [], spareCents: 0, planFundCents: 0, returnableCents: 0 };
   it('offers no Needed choices for a category with no need', () => {
     const { takeBack } = fundingChoices(cat('g', { funding, figures: fig({ allocatedCents: 4000, availableCents: 4000 }) }));
     expect(takeBack.map((o) => o.key)).toEqual(['left', 'clear']);

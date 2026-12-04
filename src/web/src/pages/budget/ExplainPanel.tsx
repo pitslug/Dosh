@@ -1,6 +1,6 @@
 import { Link } from 'react-router-dom';
 import type { BudgetCategory, BudgetMonth } from '../../api/types';
-import { bufferInEffect } from '../../budget/logic';
+import { bufferInEffect, isHiddenIn } from '../../budget/logic';
 import { cadenceText, dueText, whyText, type TextContext } from '../../budget/text';
 import { monthName, shortDate } from '../../dates';
 import { BUFFER_TEXT, L, PRIORITY_LINE, STATUS_TEXT } from '../../labels';
@@ -61,14 +61,18 @@ function CategoryPanel({ category: c, data, ctx, allocate, mover, onEditNeed }: 
   const weekly = (c.need?.kind === 'weekly' || c.need?.kind === 'fortnightly') && f.availableCents > 0 && toPay && toPay.weeks > 0;
   // From the budget as sent: a category whose line items are all hidden shows none here but is still a parent.
   const leaf = allocate.mayAllocate(c);
+  // A hidden category the page still shows because its month is not zero (owner, 3 December 2026): money may come out of
+  // it (Move, from its Available) or cover it, never be funded into it, so no Fund box and no quick funding. Allocated stays
+  // editable: a typed allocation is the person's own choice.
+  const fundable = leaf && !isHiddenIn(data.groups, c.id);
 
   return (
     <aside className="pane pad detail" aria-live="polite" aria-label={`About ${c.name}`}>
       <h2>{c.name}</h2>
       <p className="sub">{cadenceText(c, ctx)}{due ? '. ' + due : ''}</p>
       <span className={'pill ' + PILL[f.status]} style={{ textAlign: 'left' }}>{STATUS_TEXT[f.status]}</span>
-      <FundingPair category={c} ready={allocate.target !== null} onFund={leaf ? (to) => fund(c, to) : null} />
-      {leaf && <FundingOptions category={c} allocate={allocate} />}
+      <FundingPair category={c} ready={allocate.target !== null} onFund={fundable ? (to) => fund(c, to) : null} />
+      {fundable && <FundingOptions category={c} allocate={allocate} />}
       {/* The nominated buffer when it is not in effect: why, in plain words, with no figures and no buttons. */}
       {data.buffer && !data.buffer.inEffect && data.buffer.notInEffect && data.buffer.categoryId === c.id && (
         <p className="why" role="note">{BUFFER_TEXT.notInEffect(data.buffer.notInEffect, c.name)}</p>

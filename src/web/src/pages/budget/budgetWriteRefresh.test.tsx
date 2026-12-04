@@ -105,6 +105,8 @@ const writers: [string, (h: Hook) => void][] = [
   ['an allocation', (h) => h.allocate.setTo(groceries, 5_000)],
   ['a move', (h) => void h.move.send(UNALLOCATED_SIDE, { id: 'groceries', name: 'Groceries' }, 4_000)],
   ['funding a period', (h) => h.fund(groceries, 'needed')],
+  // Hide's Return and hide (SPEC 4.9): the move with the figure it expects, sent without the move box.
+  ['a return before a hide', (h) => void h.move.moveOnly({ id: 'groceries', name: 'Groceries' }, UNALLOCATED_SIDE, 4_000, 4_000)],
 ];
 
 describe('a budget read begun before a write', () => {

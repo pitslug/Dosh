@@ -87,7 +87,7 @@ const swatch = (style: CSSProperties) => <i style={style} />;
 /**
  * The Runway layout: time across the page, a column per period from the server's runway (brief 9.2). In Now each
  * cell is what falls due then and whether the category's money already covers it; in Plan every column is the
- * server's averaged figure. Nothing here works out a date or a figure. `data.groups` has hidden categories taken out.
+ * server's averaged figure. Nothing here works out a date or a figure. `data.groups` is `visibleGroups`: hidden categories out, unless their month is not zero (the server gives those no runway row).
  */
 export function RunwayLayout({ data, empty, view, today, selectedId, onSelect, collapsed, onToggle, shutGroups, onToggleGroup, rowMenu }: GroupFolding & {
   data: BudgetMonth; empty: EmptyReason | null; view: BudgetView; today: Date; selectedId: string | null; onSelect: (id: string) => void;
