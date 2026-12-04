@@ -47,7 +47,8 @@ public static class SchedulePreviewer
         ScheduleMapping.Apply(item, input.Schedule);
         var count = Math.Clamp(input.Count ?? DefaultCount, 1, MaxCount);
         // Apply checked the schedule, so it reads.
-        return new SchedulePreview(ScheduleMapping.TryToEngine(item)?.Occurrences(start, DateOnly.MaxValue).Take(count).ToList() ?? []);
+        var schedule = ScheduleMapping.TryToEngine(item) ?? throw new InvalidOperationException("A schedule Apply accepted could not be read.");
+        return new SchedulePreview(schedule.Occurrences(start, DateOnly.MaxValue).Take(count).ToList());
     }
 }
 

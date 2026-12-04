@@ -336,6 +336,26 @@ public class NeedStampAndCoverTests
     }
 
     [Fact]
+    public async Task Setting_again_an_unreadable_need_with_its_own_start_date_still_rebuilds_it()
+    {
+        using var app = new FixedDateApp(Today);
+        var category = await app.Category(BudgetKit.Name("Odd nth start"));
+        var odd = await CategoryNeedTests.StoreBill(app, category, b => { b.Pattern = SchedulePatternKind.MonthlyOnDay; b.DayOfMonth = 5; b.EveryN = 1; b.StartDate = new DateOnly(2027, 2, 5); });
+        await app.WithDbAsync(db => db.Database.ExecuteSqlRawAsync("UPDATE \"ScheduledItems\" SET \"Nth\" = {0} WHERE \"Id\" = {1}", "Fifth", odd));
+
+        // The stored start date itself: the one case the echo rule judges without reading the schedule, so only the
+        // readability guard in IsEcho makes this a rebuild.
+        var answer = await app.Api.Ok(app.Api.Put(Path(category), new
+        {
+            kind = "byDate", amountCents = 5_000, mode = "topUp",
+            byDate = new { scheduledItemId = odd, repeat = "months", nextDue = "2027-02-05", everyMonths = 1, dayOfMonth = 5, isActive = true },
+        }));
+
+        Assert.False(answer.GetProperty("unreadable").GetBoolean());
+        Assert.Null(Assert.Single(await CategoryNeedTests.BillsAsync(app, category)).Nth);
+    }
+
+    [Fact]
     public async Task The_preview_says_no_weekend_rule_is_dropped_when_the_stored_rule_is_a_word_the_app_does_not_know()
     {
         using var app = new FixedDateApp(Today);
