@@ -183,7 +183,8 @@ describe('the budget menu', () => {
     fireEvent.blur(last, { relatedTarget: screen.getByRole('link', { name: 'Settings' }) });
     await waitFor(() => expect(screen.queryByRole('link', { name: 'Budget settings' })).toBeNull());
     await openMenu('Household');
-    fireEvent.mouseDown(screen.getByRole('region', { name: 'Headline figures' }));
+    // The budget page may still be loading when the menu opens: wait for the headline rather than assume it is drawn.
+    fireEvent.mouseDown(await screen.findByRole('region', { name: 'Headline figures' }));
     await waitFor(() => expect(screen.queryByRole('link', { name: 'Budget settings' })).toBeNull());
   });
 
