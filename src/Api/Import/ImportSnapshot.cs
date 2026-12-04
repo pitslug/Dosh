@@ -23,6 +23,12 @@ public sealed class ImportSnapshot
     /// <summary>Tracking accounts' valuations, to tell the owner when the source's balance has drifted from the latest one.</summary>
     public IReadOnlyList<Valuation> Valuations { get; init; } = [];
 
+    /// <summary>
+    /// The other source ids categories answer to, kept by a merge (docs/SPEC.md 4.9, "Merging a category"): a source category
+    /// is found here by its <c>ExternalId</c> or by one of these.
+    /// </summary>
+    public IReadOnlyList<Categories.CategoryAlias> CategoryAliases { get; init; } = [];
+
     /// <summary>No accounts, categories or transactions (SPEC 4.11, "Target").</summary>
     public bool IsEmpty => Budget.Accounts.Count == 0 && Budget.Categories.Count == 0 && Budget.Transactions.Count == 0;
 }
@@ -77,6 +83,7 @@ public sealed class ImportSnapshotLoader(AppDbContext db, BudgetSnapshotLoader b
             PayeeNames = await db.Set<PayeeName>().AsNoTracking().ToListAsync(ct),
             Tombstones = await db.Set<ImportTombstone>().AsNoTracking().ToListAsync(ct),
             Valuations = await db.Set<Valuation>().AsNoTracking().ToListAsync(ct),
+            CategoryAliases = await db.Set<Categories.CategoryAlias>().AsNoTracking().ToListAsync(ct),
         };
     }
 }

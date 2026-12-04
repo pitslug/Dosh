@@ -122,6 +122,9 @@ export function createHttpApi(options: HttpOptions = {}): Api {
       createCategory: (body) => post('/categories', body),
       updateCategory: (id, body) => patch(`/categories/${enc(id)}`, body),
       deleteCategory: (id) => del(`/categories/${enc(id)}`),
+      deleteCategoryGroup: (id) => del(`/category-groups/${enc(id)}`),
+      previewMergeCategory: (id, intoId) => post(`/categories/${enc(id)}/merge/preview`, { intoId }),
+      mergeCategory: (id, body) => post(`/categories/${enc(id)}/merge`, body),
       getNeed: (id) => get(`/categories/${enc(id)}/need`),
       setNeed: (id, body) => put(`/categories/${enc(id)}/need`, body),
       previewNeed: (id, body) => post(`/categories/${enc(id)}/need/preview`, body),
@@ -159,6 +162,7 @@ export function createHttpApi(options: HttpOptions = {}): Api {
         put(`/budget/${enc(month)}/categories/${enc(id)}` + qs({ scale, mode }), { allocatedCents }),
       moveMoney: (month, body, scale, mode) => post(`/budget/${enc(month)}/moves` + qs({ scale, mode }), body),
       hideCategory: (month, categoryId, scale, mode) => post(`/budget/${enc(month)}/hide` + qs({ scale, mode }), { categoryId }),
+      hideCategoryGroup: (month, groupId, scale, mode) => post(`/budget/${enc(month)}/hide-group` + qs({ scale, mode }), { groupId }),
       fundUnderfunded: (month, categoryIds, scale, mode, belowZero, fromCategoryId) =>
         post(`/budget/${enc(month)}/fund-underfunded` + qs({ scale, mode }), {
           ...(categoryIds ? { categoryIds } : {}), ...(belowZero ? { belowZero: true } : {}), ...(fromCategoryId ? { fromCategoryId } : {}),

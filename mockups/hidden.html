@@ -33,10 +33,12 @@
 <script>
 /* Hidden categories and the name panel (owner, 4 December 2026, approved; the reference for both, beside budget.html).
    The List layout only, Now only. Every figure is invented.
-   States: hidden.html?state=closed | open | panel | hide-later | hide-money | hide-over | just-hidden. */
+   States: hidden.html?state=closed | open | panel | hide-later | hide-money | hide-over | just-hidden | group-panel | group-hide |
+   group-over | group-empty. */
 const STATES = [['closed', '1. Hidden, closed'], ['open', '2. Hidden list open'], ['panel', '3. Name panel'],
   ['hide-later', '4. Hide: money and later allocations'], ['hide-money', '4b. Hide: money, none later'], ['hide-over', '4c. Hide: overspent'],
-  ['just-hidden', '5. Just hidden']];
+  ['just-hidden', '5. Just hidden'], ['group-panel', '6. Group panel'], ['group-hide', '6b. Hide a group: money'],
+  ['group-over', '6c. Hide a group: overspent'], ['group-empty', '6d. An empty group: Delete']];
 const Q = new URLSearchParams(location.search);
 let S = Q.get('state') || 'closed';
 if (!STATES.some(s => s[0] === S)) S = 'closed';
@@ -49,6 +51,10 @@ find('utilities').children.push(zero('bottled', 'Bottled gas'));
 find('gym').hidden = true;
 GROUPS.find(g => g.id === 'later').items.push(zero('concert', 'Concert tickets', { available: 4000 }));
 find('holiday').later = 60000;   /* $300 allocated in each of January and February */
+/* The card and loan payment group is never deleted (the server's SystemKind); an empty group can be; a group whose categories
+   are all hidden is not drawn, its categories listed under Hidden by its name. */
+GROUPS.push({ id: 'oldthings', name: 'Old things', items: [zero('fax', 'Fax line')] });
+GROUPS.push({ id: 'gifts', name: 'Gifts', items: [] });
 
 /* ---------- what is shown where ---------- */
 const parentOf = it => allItems().find(c => (c.children || []).includes(it));
@@ -67,8 +73,10 @@ function pillOf(f) { return f.available < 0 ? 'over' : f.allocated < f.need ? 's
 
 /* ---------- page state ---------- */
 let hov = false;
-/* panel: null, or { id, draft, err, step: 'name' | 'ask', ask }: the name panel under the selected row. */
+/* panel: null, or { id, draft, err, step: 'name' | 'ask', ask }: the name panel under the selected row.
+   gpanel: null, or { id, draft, err, step: 'name' | 'ask', ask }: the group panel under a group's heading. */
 let panel = null;
+let gpanel = null;
 let listOpen = S === 'open';
 state.sel = S === 'hide-over' ? 'eating' : S === 'hide-later' ? 'holiday' : S === 'just-hidden' ? 'phones' : 'groceries';
 
@@ -90,9 +98,12 @@ function rowHtml(it, child) {
 }
 function tableHtml() {
   /* Hidden categories have no rows; a group's heading adds up only what is shown in it. */
-  const body = GROUPS.map(g => {
+  /* A group whose categories are all hidden has no heading; an empty group keeps one, so it can be filled or deleted. Its name
+     is a button that opens the group panel. */
+  const body = GROUPS.filter(g => !g.items.length || g.items.some(i => !i.hidden)).map(g => {
     const items = g.items.filter(i => !i.hidden), t = sumOf(items.flatMap(rowLeaves));
-    return `<tr class="group"><td>${groupTwist(g)}${esc(g.name)}</td><td class="num">${fmt(t.need)}</td><td class="num hide-s">${fmt(t.allocated)}</td><td class="num hide-s">${fmt(t.spent)}</td><td class="num">${fmt(t.available)}</td></tr>`
+    const gname = `<button class="gnm" data-gname="${g.id}" aria-haspopup="dialog" aria-expanded="${!!gpanel && gpanel.id === g.id}" title="Rename, hide or delete">${esc(g.name)}</button>`;
+    return `<tr class="group" data-grow="${g.id}"><td>${groupTwist(g)}${gname}</td><td class="num">${fmt(t.need)}</td><td class="num hide-s">${fmt(t.allocated)}</td><td class="num hide-s">${fmt(t.spent)}</td><td class="num">${fmt(t.available)}</td></tr>`
       + (groupShut(g.id) ? '' : items.map(i => rowHtml(i)).join(''));
   }).join('');
   const n = hiddenEntries().length;
@@ -225,6 +236,98 @@ function placePanel() {
   panel.select = false;
 }
 
+/* ---------- the group panel (owner, 4 December 2026) ---------- */
+/* Its name in a box (rename), Hide while it shows any category, Delete only while it holds no category at all (never the payment
+   group), Cancel and OK. Hide hides every shown category in it with the money rules of hiding one: anything overspent is named
+   and nothing is sent; money this month or allocated later asks once, with the server's totals, and Return to Unallocated, then
+   hide clears every one of them out and hides them all in one write (one undo step). The buffer or a payment category the
+   server will not hide answers with its words. */
+const gfind = id => GROUPS.find(g => g.id === id);
+function groupLeaves(g) { return g.items.filter(i => !i.hidden).flatMap(i => i.children ? shownKids(i) : [i]).filter(l => l.kind !== 'system'); }
+function groupAskOf(g) {
+  const ls = groupLeaves(g), over = ls.filter(l => l.available < 0);
+  if (over.length) return { kind: 'over', over };
+  const cents = ls.reduce((t, l) => t + Math.max(0, l.available), 0), later = ls.reduce((t, l) => t + (l.later || 0), 0);
+  return cents || later ? { kind: 'return', cents, later } : { kind: 'now' };
+}
+const names = ls => ls.length === 1 ? esc(ls[0].name) : `${ls.slice(0, -1).map(l => esc(l.name)).join(', ')} and ${esc(ls[ls.length - 1].name)}`;
+function gpanelHtml() {
+  const p = gpanel, g = gfind(p.id), nm = esc(g.name);
+  if (p.step === 'ask') {
+    const h = p.ask;
+    const q = h.kind === 'over'
+      ? `<p class="sub" id="gp-q">${h.over.length === 1 ? `${names(h.over)} is overspent by ${fmt(-h.over[0].available)}. Cover it first.` : `${names(h.over)} are overspent. Cover them first.`}</p>`
+      : (h.cents ? `<p class="sub" id="gp-q">${nm} holds ${fmt(h.cents)}.</p>` : `<p class="sub" id="gp-q">${nm} holds nothing this month.</p>`)
+        + (h.later ? `<p class="sub">Its allocations in later months, ${fmt(h.later)} in all, go back to ${LABELS.unallocated} as well.</p>` : '');
+    const go = h.kind === 'return' ? `<button class="btn" data-gp="return">Return to ${LABELS.unallocated}, then hide</button>` : '';
+    return `<div class="move-box name-box group-box" role="dialog" aria-modal="true" aria-labelledby="gp-t" aria-describedby="gp-q" style="visibility:hidden">
+      <h2 id="gp-t">Hide ${nm}</h2>${q}<div class="btnrow">${go}<button class="btn ghost" data-gp="back">Cancel</button></div></div>`;
+  }
+  const canHide = g.items.some(i => !i.hidden), canDelete = !g.items.length && !g.system;
+  return `<div class="move-box name-box group-box" role="dialog" aria-modal="true" aria-label="Group ${nm}" style="visibility:hidden">
+    <label for="gp-name">Group name</label>
+    <input id="gp-name" value="${esc(p.draft)}" autocomplete="off"${p.err ? ' aria-invalid="true" aria-describedby="gp-err"' : ' aria-describedby="gp-hint"'}>
+    ${p.err ? `<span class="renameerr" id="gp-err" role="alert">${esc(p.err)}</span>` : '<small class="hint" id="gp-hint">Enter saves, Escape cancels.</small>'}
+    <div class="btnrow"><button class="btn" data-gp="ok">OK</button><button class="btn ghost" data-gp="cancel">Cancel</button>
+      ${canHide ? '<button class="btn ghost end" data-gp="hide">Hide</button>' : ''}${canDelete ? `<button class="btn ghost${canHide ? '' : ' end'}" data-gp="delete">Delete</button>` : ''}</div></div>`;
+}
+function openGroupPanel(id) { gpanel = { id, draft: gfind(id).name, err: '', step: 'name', ask: null, select: true }; }
+function closeGroupPanel(refocus = true) { const p = gpanel; gpanel = null; if (p && refocus) state.refocus = `[data-gname="${p.id}"]`; }
+/* Group names are not counted by the one-name rule; an empty name is refused. */
+function saveGroupName() {
+  const p = gpanel, g = gfind(p.id), v = p.draft.trim().replace(/ +/g, ' ');
+  if (!v) { p.err = 'A name is required.'; return false; }
+  if (v !== g.name) { g.name = v; toast(`Renamed to ${v}`); }
+  return true;
+}
+function pressGroupHide() {
+  if (!saveGroupName()) return;
+  const g = gfind(gpanel.id), ask = groupAskOf(g);
+  if (ask.kind === 'now') return hideGroupNow(g);
+  gpanel.step = 'ask'; gpanel.ask = ask;
+}
+function hideGroupNow(g, words) {
+  const shown = g.items.filter(i => !i.hidden);
+  /* The server's answer for a group holding a payment category whose account is open. */
+  if (shown.some(i => i.kind === 'system')) { gpanel.err = `${shown.find(i => i.kind === 'system').name} is the payment category of Home loan. Close the account to hide it.`; gpanel.step = 'name'; return; }
+  shown.forEach(i => { i.hidden = true; });
+  gpanel = null; state.refocus = '[data-hidlist]';
+  toast(`${words || ''}${g.name} hidden. Show its categories again from Hidden (${hiddenEntries().length}), under the table.`);
+}
+function doGroupReturn() {
+  const g = gfind(gpanel.id), { cents, later } = gpanel.ask;
+  for (const l of groupLeaves(g)) { const c = Math.max(0, l.available); l.allocated -= c; l.available -= c; l.later = 0; }
+  state.unallocated += cents;
+  hideGroupNow(g, `Returned ${fmt(cents)}${later ? ` and ${fmt(later)} from later months` : ''} to ${LABELS.unallocated}. `);
+}
+function deleteGroup() {
+  const g = gfind(gpanel.id);
+  GROUPS.splice(GROUPS.indexOf(g), 1); gpanel = null; state.refocus = '.inner > section';
+  toast(`${g.name} deleted`);
+}
+function placeGroupPanel() {
+  const box = $('.group-box'), row = $(`[data-grow="${gpanel.id}"]`); if (!box || !row) { gpanel = null; if (box) box.remove(); return; }
+  row.scrollIntoView({ block: 'nearest' });
+  const r = (row.querySelector('td') || row).getBoundingClientRect(), b = box.getBoundingClientRect();
+  box.style.top = (r.bottom + 6 + b.height > innerHeight ? Math.max(8, r.top - 6 - b.height) : r.bottom + 6) + 'px';
+  box.style.left = Math.max(8, Math.min(r.left + 16, innerWidth - b.width - 8)) + 'px';
+  box.style.visibility = '';
+  if (gpanel.step === 'ask') { const f = box.querySelector('.btn'); if (document.activeElement !== f) f.focus(); return; }
+  if (gpanel.focus === 'hide') { gpanel.focus = null; box.querySelector('[data-gp="hide"]').focus(); return; }
+  const inp = $('#gp-name');
+  if (document.activeElement !== inp) { inp.focus(); if (gpanel.select) inp.select(); else inp.setSelectionRange(inp.value.length, inp.value.length); }
+  gpanel.select = false;
+}
+function gpAct(go) {
+  if (go === 'ok') { if (saveGroupName()) closeGroupPanel(); }
+  else if (go === 'cancel') closeGroupPanel();
+  else if (go === 'hide') pressGroupHide();
+  else if (go === 'delete') deleteGroup();
+  else if (go === 'back') { gpanel.step = 'name'; gpanel.ask = null; gpanel.focus = 'hide'; }
+  else if (go === 'return') doGroupReturn();
+  render();
+}
+
 /* ---------- the notes ---------- */
 let notesOpen = S === 'closed' && !Q.has('nonotes');
 function notesHtml() {
@@ -233,6 +336,7 @@ function notesHtml() {
   <ol>
     <li><b>Name panel</b>, as approved: on the selected row the name underlines on hover; clicking it opens the name box, OK, Cancel, Hide and Edit categories…. Hide saves a typed name first. The row menu is unchanged.</li>
     <li><b>Hide with money is one action</b>: Return to ${LABELS.unallocated}, then hide. It clears the category out: this month's Available and every later month's allocation go back to ${LABELS.unallocated}. A later month that then goes short is fixed then. Overspent: Cover overspending first. Nothing held and nothing later: hides at once (try Phones). Cancel goes back to the panel.</li>
+    <li><b>Group panel</b> (owner, 4 December 2026): a group's name on its heading is a button; it opens a panel in the name panel's frame: the group's name in a box, OK, Cancel, Hide (while it shows a category) and Delete (only while it holds no category at all; never the card and loan group). Hide hides every shown category in it with the same money rules as one: overspent ones are named and nothing is sent (try Living); money this month or later asks once with the totals, and Return to ${LABELS.unallocated}, then hide clears them all out and hides them in one write (try Later). A group whose categories are all hidden is not drawn; its categories are under Hidden by its name (Old things). An empty group stays, to fill or delete (Gifts).</li>
     <li><b>Hidden categories have no rows.</b> Under the last group, Hidden (n) opens a list of them under the group each came from (a line item under its category). Choosing one shows it at once, with a toast. An entry shows its Available only when it is not zero. Arrow keys move; Escape or a click elsewhere closes it. The Runway has the same control under its last row; the Board has none (owner, 4 December 2026: phone width gets its own interface later, and the Categories window brings a category back there).</li>
   </ol>
   <h2>Decided</h2>
@@ -253,8 +357,9 @@ function render() {
     <p class="modebar"><b>Now: actual figures.</b> December 2026.</p><div class="inner">${tableHtml()}${detailHtml()}</div></div></main>`;
   if ($('.inner > section')) $('.inner > section').scrollTop = pos;
   if (panel) { $('#app').insertAdjacentHTML('beforeend', panelHtml()); placePanel(); }
+  if (gpanel) { $('#app').insertAdjacentHTML('beforeend', gpanelHtml()); placeGroupPanel(); }
   if (listOpen) { $('#app').insertAdjacentHTML('beforeend', listHtml()); placeList(); }
-  if (state.refocus) { const b = $(state.refocus); state.refocus = null; if (b && !panel && !listOpen) { if (b.matches('section')) b.tabIndex = -1; b.focus(); } }
+  if (state.refocus) { const b = $(state.refocus); state.refocus = null; if (b && !panel && !gpanel && !listOpen) { if (b.matches('section')) b.tabIndex = -1; b.focus(); } }
 }
 window.pageRefresh = () => { const a = document.activeElement; render(); if (a && a.isConnected) a.focus({ preventScroll: true }); };
 
@@ -273,6 +378,12 @@ document.addEventListener('click', e => {
   if (window.winIsOpen && window.winIsOpen()) return;
   if (e.target.closest('[data-notes]')) { notesOpen = !notesOpen; return render(); }
   if (e.target.closest('.mocknotes')) return;
+  if (e.target.closest('.group-box')) {
+    const b = e.target.closest('[data-gp]'); if (!b) return;
+    e.preventDefault();
+    if (e.detail > 1 && (b.dataset.gp === 'return' || b.dataset.gp === 'delete')) return;
+    return gpAct(b.dataset.gp);
+  }
   if (e.target.closest('.name-box')) {
     const b = e.target.closest('[data-np]'); if (!b) return;
     e.preventDefault();
@@ -285,10 +396,12 @@ document.addEventListener('click', e => {
     showFromList(b.dataset.show); return render();
   }
   if (e.target.closest('[data-hidlist]')) { panel = null; if (listOpen) closeList(true); else listOpen = {}; return render(); }
+  const gn = e.target.closest('[data-gname]');
+  if (gn) { listOpen = false; panel = null; if (gpanel && gpanel.id === gn.dataset.gname) closeGroupPanel(); else openGroupPanel(gn.dataset.gname); return render(); }
   const nm = e.target.closest('[data-name]');
-  if (nm) { listOpen = false; if (panel && panel.id === nm.dataset.name) closePanel(); else openPanel(nm.dataset.name); hov = false; return render(); }
+  if (nm) { listOpen = false; gpanel = null; if (panel && panel.id === nm.dataset.name) closePanel(); else openPanel(nm.dataset.name); hov = false; return render(); }
   /* Anywhere else closes an open panel or list, and the click still does its own thing. */
-  const hadBox = !!(panel || listOpen); panel = null; listOpen = false;
+  const hadBox = !!(panel || gpanel || listOpen); panel = null; gpanel = null; listOpen = false;
   const t = e.target.closest('[data-gtwist],[data-twist],[data-sel]');
   if (!t) return hadBox ? render() : undefined;
   const d = t.dataset;
@@ -303,6 +416,7 @@ document.addEventListener('contextmenu', e => {
 });
 document.addEventListener('input', e => {
   if (e.target.id === 'np-name') { panel.draft = e.target.value; if (panel.err) { panel.err = ''; render(); } }
+  if (e.target.id === 'gp-name') { gpanel.draft = e.target.value; if (gpanel.err) { gpanel.err = ''; render(); } }
 });
 document.addEventListener('keydown', e => {
   if (window.winIsOpen && window.winIsOpen()) return;
@@ -312,6 +426,18 @@ document.addEventListener('keydown', e => {
     if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); opts[Math.min(opts.length - 1, Math.max(0, i + (e.key === 'ArrowDown' ? 1 : -1)))].focus(); return; }
     if (e.key === 'Home' || e.key === 'End') { e.preventDefault(); opts[e.key === 'Home' ? 0 : opts.length - 1].focus(); return; }
     if ((e.key === 'Enter' || e.key === ' ') && e.repeat) { e.preventDefault(); return; }
+    return;
+  }
+  const gbox = e.target.closest('.group-box');
+  if (gbox) {
+    if (e.key === 'Escape') { e.preventDefault(); if (gpanel.step === 'ask') return gpAct('back'); closeGroupPanel(); return render(); }
+    if (e.repeat && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); return; }
+    if (e.key === 'Enter' && e.target.id === 'gp-name') { e.preventDefault(); return gpAct('ok'); }
+    if (e.key === 'Tab') {   /* focus stays inside the box */
+      const stops = [...gbox.querySelectorAll('input, button')], i = stops.indexOf(e.target);
+      if (e.shiftKey && i === 0) { e.preventDefault(); stops[stops.length - 1].focus(); }
+      else if (!e.shiftKey && i === stops.length - 1) { e.preventDefault(); stops[0].focus(); }
+    }
     return;
   }
   const box = e.target.closest('.name-box');
@@ -334,6 +460,9 @@ if (S === 'panel') { openPanel(state.sel); render(); }
 else if (S.startsWith('hide-') || S === 'just-hidden') { openPanel(state.sel); pressHide(); render(); }
 else if (S === 'closed') $('[data-hidlist]').scrollIntoView({ block: 'nearest' });   /* the control is under the last group */
 if (S === 'just-hidden') clearTimeout(toast.h);   /* the mock-up keeps the toast on screen in this state */
+if (S === 'group-panel' || S === 'group-hide') { openGroupPanel('later'); if (S === 'group-hide') pressGroupHide(); render(); }
+else if (S === 'group-over') { openGroupPanel('living'); pressGroupHide(); render(); }
+else if (S === 'group-empty') { openGroupPanel('gifts'); render(); }
 </script>
 </body>
 </html>

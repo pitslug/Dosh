@@ -99,7 +99,19 @@ public sealed record BudgetCategoryView(
     FundingView? Funding,
     IReadOnlyList<BudgetCategoryView> Items);
 
-public sealed record BudgetGroupView(Guid Id, string Name, FiguresView Totals, IReadOnlyList<BudgetCategoryView> Categories);
+/// <summary>
+/// A group of the month. <c>SystemKind</c>: the card or loan payment group (never deleted), null for any other. What hiding the
+/// whole group would do (owner, 4 December 2026; <see cref="GroupHide"/>, the write's own rule): <c>ReturnOnHideCents</c> is what
+/// the viewed month's Available of its cleared leaves would return, <c>LaterAllocatedCents</c> what is allocated to them in
+/// later months (signed) and <c>HasLaterAllocations</c> whether any later month holds an allocation for them (per allocation).
+/// </summary>
+public sealed record BudgetGroupView(Guid Id, string Name, FiguresView Totals, IReadOnlyList<BudgetCategoryView> Categories)
+{
+    public PaymentGroupKind? SystemKind { get; init; }
+    public long ReturnOnHideCents { get; init; }
+    public long LaterAllocatedCents { get; init; }
+    public bool HasLaterAllocations { get; init; }
+}
 
 public sealed record FundedAheadView(int Weeks, DateOnly Until);
 
@@ -203,6 +215,15 @@ public sealed record HideInput(Guid? CategoryId);
 /// it changed no allocation (a hide alone is not undone).
 /// </summary>
 public sealed record HideResult(long ReturnedCents, long LaterCents, BudgetMonthView Month, Guid? UndoStepId);
+
+/// <summary>Hide a group (SPEC 4.6): the group whose shown categories to clear out from the viewed month on and hide.</summary>
+public sealed record HideGroupInput(Guid? GroupId);
+
+/// <summary>
+/// What a group's hide did (SPEC 4.6): as <see cref="HideResult"/>, added up over every leaf it cleared, and how many categories
+/// it hid.
+/// </summary>
+public sealed record HideGroupResult(long ReturnedCents, long LaterCents, int HiddenCount, BudgetMonthView Month, Guid? UndoStepId);
 
 public sealed record FundedCategory(Guid CategoryId, long AmountCents);
 

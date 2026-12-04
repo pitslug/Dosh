@@ -52,7 +52,14 @@ public static class BudgetMonthShaper
             var top = BudgetOrder.TopLevel(s, g.Id).ToList();
             var leafIds = top.Where(t => !t.IsHidden)
                 .SelectMany(t => s.IsLeaf(t.Id) ? [t.Id] : BudgetOrder.Items(s, t.Id).Where(i => !i.IsHidden).Select(i => i.Id)).ToList();
-            return new BudgetGroupView(g.Id, g.Name, Combined(g.Id, leafIds), top.Select(Node).ToList());
+            var (returnCents, laterCents, hasLater) = GroupHide.Figures(c, g.Id);
+            return new BudgetGroupView(g.Id, g.Name, Combined(g.Id, leafIds), top.Select(Node).ToList())
+            {
+                SystemKind = g.SystemKind,
+                ReturnOnHideCents = returnCents,
+                LaterAllocatedCents = laterCents,
+                HasLaterAllocations = hasLater,
+            };
         }).ToList();
 
         var pays = s.ActivePays
@@ -287,7 +294,7 @@ public static class BudgetMonthShaper
 public static class BudgetOrder
 {
     public static IEnumerable<CategoryGroup> Groups(BudgetSnapshot s) =>
-        s.Groups.OrderBy(g => g.SortOrder).ThenBy(g => g.Name, StringComparer.OrdinalIgnoreCase);
+        s.Groups.OrderBy(g => g.SortOrder).ThenBy(g => g.Name, StringComparer.OrdinalIgnoreCase).ThenBy(g => g.Id);
 
     public static IEnumerable<Category> TopLevel(BudgetSnapshot s, Guid groupId) =>
         Ordered(s.Categories.Where(c => c.GroupId == groupId && c.ParentId is null));
@@ -305,5 +312,5 @@ public static class BudgetOrder
             : Items(s, top.Id).Select(i => (i, top.IsHidden || i.IsHidden)));
 
     private static IEnumerable<Category> Ordered(IEnumerable<Category> categories) =>
-        categories.OrderBy(c => c.SortOrder).ThenBy(c => c.Name, StringComparer.OrdinalIgnoreCase);
+        categories.OrderBy(c => c.SortOrder).ThenBy(c => c.Name, StringComparer.OrdinalIgnoreCase).ThenBy(c => c.Id);
 }

@@ -3,8 +3,8 @@ using System.Text.RegularExpressions;
 namespace Budgeting.Api.Tests.Budget;
 
 /// <summary>
-/// Source guards for the moves list (owner, 3 December 2026): only the five allocation writes (a hide included, 4 December
-/// 2026) and undo and redo of an allocation step write it, and no budget figure can read it.
+/// Source guards for the moves list (owner, 3 December 2026): only the six allocation writes (a hide and a group's hide included,
+/// 4 December 2026) and undo and redo of an allocation step write it, and no budget figure can read it.
 /// </summary>
 public partial class AllocationChangeSourceTests
 {
@@ -29,14 +29,14 @@ public partial class AllocationChangeSourceTests
     private static partial Regex WriteCall();
 
     [Fact]
-    public void Only_the_five_allocation_writes_and_undo_or_redo_reach_the_moves_list_writer()
+    public void Only_the_six_allocation_writes_and_undo_or_redo_reach_the_moves_list_writer()
     {
         var files = Code("src/Api").Where(f => !f.Relative.StartsWith("Data/Migrations/", StringComparison.Ordinal)).ToList();
         var calls = files.Select(f => (f.Relative, Count: WriteCall().Matches(f.Text).Count)).Where(f => f.Count > 0)
             .OrderBy(f => f.Relative, StringComparer.Ordinal).ToList();
         // BudgetService: set an allocation, a move, fund a period, fund underfunded (from Unallocated, or from a category), and
-        // a hide's clear-out. UndoService: an allocation step's undo and redo.
-        Assert.Equal([("Budget/BudgetService.cs", 6), ("Undo/UndoService.cs", 1)], calls);
+        // a hide's clear-out, and a group's hide's clear-out. UndoService: an allocation step's undo and redo.
+        Assert.Equal([("Budget/BudgetService.cs", 7), ("Undo/UndoService.cs", 1)], calls);
         // Only those two take the writer.
         Assert.Equal(["Budget/BudgetService.cs", "Undo/UndoService.cs"],
             files.Where(f => f.Text.Contains("AllocationLog log", StringComparison.Ordinal)).Select(f => f.Relative).Order(StringComparer.Ordinal));

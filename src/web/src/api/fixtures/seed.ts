@@ -23,7 +23,8 @@ export interface SeedLeaf {
   dueDate?: string;
 }
 export interface SeedCategory { id: string; name: string; leaf?: SeedLeaf; items?: SeedLeaf[] }
-export interface SeedGroup { id: string; name: string; categories: SeedCategory[] }
+/** `systemKind`: the card or loan payment group (never deleted), as the server's `CategoryGroup.SystemKind`. */
+export interface SeedGroup { id: string; name: string; categories: SeedCategory[]; systemKind?: 'cardPayments' | 'loanPayments' }
 
 const bill = (id: string, name: string, amount: number, everyMonths: number, due: string, monthNeed: number, allocated: number, available: number, cover: number, spent = 0): SeedLeaf =>
   ({ id, name, kind: 'normal', need: { kind: 'bill', amount, everyMonths, due }, monthNeed, allocated, spent, available, cover, dueDate: due });
@@ -57,7 +58,7 @@ const seedGroups = (): SeedGroup[] => [
     // A fortnightly need, so the monthly buffer counts both kinds (SPEC 2.2): 120.00 a fortnight is 240.00 in December.
     single({ id: 'cleaner', name: 'Cleaner', kind: 'normal', need: { kind: 'fortnightly', perFortnight: 12000 }, monthNeed: 24000, allocated: 24000, spent: 12000, available: 12000, cover: 3 }),
   ] },
-  { id: 'debt', name: 'Loans and cards', categories: [
+  { id: 'debt', name: 'Loans and cards', systemKind: 'cardPayments', categories: [
     single({ id: 'homeloan', name: 'Home loan repayment', kind: 'loanPayment', need: { kind: 'monthly', perMonth: 320000 }, monthNeed: 320000, allocated: 320000, spent: 0, available: 320000, cover: 6, dueDate: '2026-12-21' }),
     single({ id: 'cardpay', name: 'Credit card payment', kind: 'cardPayment', need: null, monthNeed: 0, allocated: 0, spent: 0, available: 123905, cover: 6 }),
   ] },
@@ -226,7 +227,7 @@ export function trialSeed(): BudgetSeed {
         // The mock-up's hidden Gym (mockups/assets/common.js): a name already used, by a category that is hidden.
         single({ id: 'tr-gym', name: 'Gym', kind: 'normal', need: null, monthNeed: 0, allocated: 0, spent: 0, available: 0, cover: 0 }),
       ] },
-      { id: 'tr-debt', name: 'Cards', categories: [
+      { id: 'tr-debt', name: 'Cards', systemKind: 'cardPayments', categories: [
         single({ id: 'tr-cardpay', name: 'Store card payment', kind: 'cardPayment', need: null, monthNeed: 0, allocated: 0, spent: 0, available: 2400, cover: 2 }),
       ] },
     ],

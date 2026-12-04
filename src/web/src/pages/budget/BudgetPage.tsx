@@ -27,6 +27,7 @@ import { useMove } from './useMove';
 import { useBudgetView } from './useBudgetView';
 import { useBudgetRowMenu } from './BudgetRowMenu';
 import { useCollapsedGroups } from './useCollapsedGroups';
+import { useGroupPanel } from './GroupPanel';
 
 /** The window open over the page. Categories are edited in the Categories window; the row menu offers Rename and Hide. */
 type Open = { kind: 'need'; categoryId: string } | null;
@@ -67,8 +68,11 @@ export function BudgetPage() {
   // The row menu (owner, 2 December 2026) acts on the shown categories of the budget on screen.
   const shownData = useMemo(() => (data ? { ...data, groups: visibleGroups(data.groups) } : undefined), [data]);
   const rowMenu = useBudgetRowMenu({ data: shownData, mayAllocate, mover, onSelect: setSelected, onNeed: (id) => setOpen({ kind: 'need', categoryId: id }), layout });
+  // The group panel (owner, 4 December 2026): a group's name renames, hides or deletes it, on the budget as sent.
+  const groupPanel = useGroupPanel({ data, target });
   // Undo and redo for this budget's allocations (SPEC 4.14), on the budget whose figures are shown.
-  const undo = useUndoControls(data ? budgetUndoPage(data.budgetId) : null, allocate.editing || mover.open ? UNDO_TEXT.amountOpen : rowMenu.asking ? HIDE_TEXT.questionOpen : null);
+  const undo = useUndoControls(data ? budgetUndoPage(data.budgetId) : null,
+    allocate.editing || mover.open ? UNDO_TEXT.amountOpen : rowMenu.asking || groupPanel.asking ? HIDE_TEXT.questionOpen : null);
   // Why nothing shows, if nothing does: from every group and category, hidden ones included.
   const empty = useMemo(() => (data ? emptyReason(data.groups) : null), [data]);
   const shown = shownData;
@@ -99,11 +103,11 @@ export function BudgetPage() {
         {layout === 'list' && (
           <ListLayout data={shown} empty={empty} view={view} ctx={ctx} selectedId={selectedId} onSelect={setSelected}
             collapsed={collapsed} onToggle={toggle} allocate={allocate} mover={mover} shutGroups={shutGroups} onToggleGroup={onToggleGroup} rowMenu={rowMenu.hooks}
-            allGroups={data?.groups ?? []} />
+            allGroups={data?.groups ?? []} groupName={groupPanel.name} />
         )}
         {layout === 'runway' && (
           <RunwayLayout data={shown} empty={empty} view={view} today={today()} selectedId={selectedId} onSelect={setSelected} collapsed={collapsed} onToggle={toggle}
-            shutGroups={shutGroups} onToggleGroup={onToggleGroup} rowMenu={rowMenu.hooks} allGroups={data?.groups ?? []} />
+            shutGroups={shutGroups} onToggleGroup={onToggleGroup} rowMenu={rowMenu.hooks} allGroups={data?.groups ?? []} groupName={groupPanel.name} />
         )}
         {layout === 'board' && (
           <BoardLayout data={shown} empty={empty} view={view} ctx={ctx} selectedId={selectedId} onSelect={setSelected}
@@ -117,6 +121,7 @@ export function BudgetPage() {
       {/* The budget as sent: the move box leaves hidden categories out itself, either way (SPEC 4.6). */}
       <MoveBox data={data ?? shown} mover={mover} />
       {rowMenu.menu}
+      {groupPanel.panel}
       {needCategory && open?.kind === 'need' && <NeedDialog key={open.categoryId} budgetId={shown.budgetId} category={needCategory} onClose={() => setOpen(null)} />}
     </div>
   );

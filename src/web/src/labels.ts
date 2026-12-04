@@ -290,6 +290,49 @@ export const HIDE_TEXT = {
   editCategories: 'Edit categories…',
 } as const;
 
+/**
+ * The group panel (owner, 4 December 2026; mockups/hidden.html "Group panel") and a group's Delete in the Categories window
+ * (mockups/assets/windows.js). Amounts are the server's, already formatted.
+ */
+export const GROUP_TEXT = {
+  nameButton: 'Rename, hide or delete',
+  nameLabel: 'Group name',
+  panelLabel: (name: string) => `${L.group} ${name}`,
+  /** Several overspent categories in the group, named. */
+  overspentMany: (names: string) => `${names} are overspent. Cover them first.`,
+  /** The toast once a group is hidden: `n` is the Hidden list's count afterwards. */
+  hidden: (name: string, n: number) => `${name} hidden. Show its categories again from Hidden (${n}), under the table.`,
+  deleted: (name: string) => `${name} deleted`,
+  deleteAsk: (name: string) => `Delete ${name}?`,
+} as const;
+
+/** Merge into… in the Categories window (owner, 4 December 2026; mockups/assets/windows.js). Counts are the server's. */
+export const MERGE_TEXT = {
+  button: 'Merge into…',
+  buttonLabel: (name: string) => `Merge ${name} into another category`,
+  pickerLabel: (name: string) => `Merge ${name} into`,
+  find: 'Type to find a category',
+  pickerNote: 'Its transactions and allocations move to the category you choose; then it is deleted.',
+  nothing: 'Nothing matches.',
+  go: 'Merge',
+  keep: 'Keep',
+  /** The question, from the preview's counts only. */
+  ask: (name: string, into: string, moves: string, reconciled: number, need: 'none' | 'moves' | 'targetKeepsOwn' | 'targetTakesNone') =>
+    `Merge ${name} into ${into}? ${moves}`
+    + (reconciled === 0 ? '' : reconciled === 1 ? ' 1 of the transactions is reconciled and stays reconciled.' : ` ${reconciled} of the transactions are reconciled and stay reconciled.`)
+    + (need === 'moves' ? ` Its need moves to ${into}.` : need === 'targetKeepsOwn' ? ` Its need is removed: ${into} keeps its own.` : need === 'targetTakesNone' ? ` Its need is removed: ${into} takes no need.` : '')
+    + ` ${name} is then deleted. This cannot be undone.`,
+  /** What moves: transactions and the months of allocations, or that there is nothing to move. */
+  moves: (name: string, into: string, transactions: number, months: number) => {
+    const parts = [transactions && `${transactions} ${transactions === 1 ? 'transaction' : 'transactions'}`, months && `the allocations of ${months} ${months === 1 ? 'month' : 'months'}`].filter(Boolean);
+    const words = parts.join(' and ');
+    // One transaction alone is one thing that moves; anything else is several.
+    const verb = parts.length === 1 && transactions === 1 ? 'moves' : 'move';
+    return parts.length ? `${words.charAt(0).toUpperCase()}${words.slice(1)} ${verb} to ${into}.` : `${name} holds no transactions or allocations.`;
+  },
+  done: (name: string, into: string) => `${name} merged into ${into}`,
+} as const;
+
 /** The Now and Plan boxes as funding buttons (owner, 2 December 2026); the table is the month only (3 December). */
 export const FUND_BOX = {
   nowLabel: `${L.now}, this month`,

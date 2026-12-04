@@ -20,15 +20,16 @@ namespace Budgeting.Api.Tests.Import;
 /// Every field of every row of budget data as text that does not depend on generated ids or on the database: each id is
 /// replaced by a label made from what the row is (an account by its external id, a transaction by its account and import id,
 /// a split line by its parent and position, a transfer pair by its first leg, any other row by its own fields), values are
-/// written the same way on sqlite and Postgres, and rows are sorted. Undo steps and the moves list's rows are left out: hand edits write them, the
-/// import never does. Two states print the same exactly when they hold the same rows with the same fields and revisions.
+/// written the same way on sqlite and Postgres, and rows are sorted. Undo steps, the moves list's rows and category aliases are left out: hand
+/// edits and merges write them, the import never does (it reads aliases only). Two states print the same exactly when they hold the same rows with the same fields and revisions.
 /// </summary>
 internal static partial class ImportStateText
 {
     public static async Task<(string Text, Dictionary<Guid, string> Labels)> DumpAsync(AppDbContext db)
     {
         var types = db.Model.GetEntityTypes()
-            .Where(e => typeof(IBudgetOwned).IsAssignableFrom(e.ClrType) && e.ClrType != typeof(UndoStep) && e.ClrType != typeof(Budgeting.Api.Budget.AllocationChange))
+            .Where(e => typeof(IBudgetOwned).IsAssignableFrom(e.ClrType) && e.ClrType != typeof(UndoStep) && e.ClrType != typeof(Budgeting.Api.Budget.AllocationChange)
+                && e.ClrType != typeof(Budgeting.Api.Categories.CategoryAlias))
             .ToList();
         var rows = new Dictionary<Type, List<object>>();
         foreach (var type in types)
