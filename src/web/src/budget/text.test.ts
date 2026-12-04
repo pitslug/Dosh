@@ -48,25 +48,39 @@ describe('cadenceText', () => {
 });
 
 describe('whyText', () => {
-  it('explains a weekly need in one line: the amount times the weeks', () => {
-    expect(whyText(cat({ need: { kind: 'weekly', amountCents: 40000, mode: 'topUp', scheduledItemId: null } }), ctx, 160000))
+  it('explains a weekly need in one line: the amount times the weeks, the month figure the server’s', () => {
+    expect(whyText(cat({ need: { kind: 'weekly', amountCents: 40000, mode: 'topUp', scheduledItemId: null, monthFigureCents: 160000 } }), ctx, 160000))
       .toBe('$400 a week × 4 Fridays = $1,600.');
   });
-  it('explains a fortnightly need as half its amount for each week', () => {
-    expect(whyText(cat({ need: { kind: 'fortnightly', amountCents: 40000, mode: 'topUp', scheduledItemId: null } }), ctx, 70000))
+  it('explains a fortnightly need as half its amount for each week, with the server’s rounded figure', () => {
+    expect(whyText(cat({ need: { kind: 'fortnightly', amountCents: 40000, mode: 'topUp', scheduledItemId: null, monthFigureCents: 80000 } }), ctx, 70000))
       .toBe('Half of $400 a fortnight × 4 Fridays = $800. $100.00 was left over, so it needs $700.00.');
-    // A half cent is rounded up, as the server does.
-    expect(whyText(cat({ need: { kind: 'fortnightly', amountCents: 1, mode: 'setAside', scheduledItemId: null } }), ctx, 2))
+    // A half cent is rounded up by the server; the sentence says its figure.
+    expect(whyText(cat({ need: { kind: 'fortnightly', amountCents: 1, mode: 'setAside', scheduledItemId: null, monthFigureCents: 2 } }), ctx, 2))
       .toBe('Half of $0.01 a fortnight × 4 Fridays = $0.02.');
   });
-  it('says how much was left over when topping up, from the server figures', () => {
+  it('works out no figure itself: the month figure and the left-over come from the server’s numbers alone', () => {
+    // A figure the client's own multiplication would never give: the sentence says the server's.
+    expect(whyText(cat({ need: { kind: 'weekly', amountCents: 40000, mode: 'topUp', scheduledItemId: null, monthFigureCents: 123456 } }), ctx, 123456))
+      .toBe('$400 a week × 4 Fridays = $1,234.56.');
+    expect(whyText(cat({ need: { kind: 'fortnightly', amountCents: 40000, mode: 'topUp', scheduledItemId: null, monthFigureCents: 77777 } }), ctx, 77777))
+      .toBe('Half of $400 a fortnight × 4 Fridays = $777.77.');
+  });
+  it('says no figure, never $0, when the read sends no month figure', () => {
     expect(whyText(cat({ need: { kind: 'weekly', amountCents: 40000, mode: 'topUp', scheduledItemId: null } }), ctx, 150000))
+      .toBe('$400 a week × 4 Fridays.');
+    expect(whyText(cat({ need: { kind: 'fortnightly', amountCents: 40000, mode: 'topUp', scheduledItemId: null, monthFigureCents: null } }), ctx, 70000))
+      .toBe('Half of $400 a fortnight × 4 Fridays.');
+    expect(whyText(cat({ need: { kind: 'monthly', amountCents: 15000, mode: 'topUp', scheduledItemId: null } }), ctx, 15000)).toBe('$150 every month.');
+  });
+  it('says how much was left over when topping up, from the server figures', () => {
+    expect(whyText(cat({ need: { kind: 'weekly', amountCents: 40000, mode: 'topUp', scheduledItemId: null, monthFigureCents: 160000 } }), ctx, 150000))
       .toBe('$400 a week × 4 Fridays = $1,600. $100.00 was left over, so it needs $1,500.00.');
-    expect(whyText(cat({ need: { kind: 'monthly', amountCents: 15000, mode: 'topUp', scheduledItemId: null } }), ctx, 0))
+    expect(whyText(cat({ need: { kind: 'monthly', amountCents: 15000, mode: 'topUp', scheduledItemId: null, monthFigureCents: 15000 } }), ctx, 0))
       .toBe('$150 every month. Enough was left over, so it needs nothing more.');
   });
   it('says nothing more for a set-aside amount', () => {
-    expect(whyText(cat({ need: { kind: 'monthly', amountCents: 15000, mode: 'setAside', scheduledItemId: null } }), ctx, 15000))
+    expect(whyText(cat({ need: { kind: 'monthly', amountCents: 15000, mode: 'setAside', scheduledItemId: null, monthFigureCents: 15000 } }), ctx, 15000))
       .toBe('$150 every month.');
   });
   it('says what has been assigned towards a need by a date, only from the server fields', () => {
@@ -102,7 +116,8 @@ describe('whyText', () => {
 });
 
 describe('a need with cents', () => {
-  const need = (kind: 'weekly' | 'fortnightly' | 'monthly', amountCents: number) => cat({ need: { kind, amountCents, mode: 'topUp', scheduledItemId: null } });
+  const need = (kind: 'weekly' | 'fortnightly' | 'monthly', amountCents: number, monthFigureCents?: number) =>
+    cat({ need: { kind, amountCents, mode: 'topUp', scheduledItemId: null, monthFigureCents: monthFigureCents ?? null } });
 
   it('shows them under the name: $25.20 a week is never shortened to $25 (owner, 3 December 2026)', () => {
     expect(cadenceText(need('weekly', 2520), ctx)).toBe('$25.20 a week');
@@ -116,8 +131,8 @@ describe('a need with cents', () => {
   });
 
   it('shows them in the explanation too, each figure on its own: $25.20 a week over 5 weeks is $126', () => {
-    expect(whyText(need('weekly', 2520), { ...ctx, weeksInMonth: 5 }, 12600)).toBe('$25.20 a week × 5 Fridays = $126.');
-    expect(whyText(need('weekly', 2515), ctx, 10060)).toBe('$25.15 a week × 4 Fridays = $100.60.');
-    expect(whyText(need('monthly', 12605), ctx, 12605)).toBe('$126.05 every month.');
+    expect(whyText(need('weekly', 2520, 12600), { ...ctx, weeksInMonth: 5 }, 12600)).toBe('$25.20 a week × 5 Fridays = $126.');
+    expect(whyText(need('weekly', 2515, 10060), ctx, 10060)).toBe('$25.15 a week × 4 Fridays = $100.60.');
+    expect(whyText(need('monthly', 12605, 12605), ctx, 12605)).toBe('$126.05 every month.');
   });
 });

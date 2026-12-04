@@ -161,7 +161,7 @@ function DeleteUnused({ budget, payees, onDeleted }: { budget: Budget; payees: P
     setBusy(true);
     setProblem('');
     try {
-      const r = await api.forBudget(budget.id).deleteUnusedPayees();
+      const r = await api.forBudget(budget.id).deleteUnusedPayees(count);
       // The list on screen loses them at once, as a single delete's does, so the count never invites a second press
       // while the refresh is on its way.
       qc.setQueryData<PayeeDetail[]>(keys.payeeList(budget.id), (old) => old?.filter((x) => !x.unused));

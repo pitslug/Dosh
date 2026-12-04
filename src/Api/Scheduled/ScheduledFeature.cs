@@ -9,6 +9,7 @@ public sealed class ScheduledFeature : IFeature
     {
         services.AddDefaultClock();
         services.AddScoped<ScheduledItemService>();
+        services.AddHostedService<LoanRepaymentStartup>();
     }
 
     public void MapEndpoints(IEndpointRouteBuilder api)

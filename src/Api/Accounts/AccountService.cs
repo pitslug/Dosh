@@ -213,8 +213,9 @@ public sealed class AccountService(AppDbContext db, TimeProvider time, Budget.Bu
         // A loan's next repayment is its repayment need's next due date (its first occurrence on or after today and its
         // start date) while that need is active, otherwise the stored date (docs/SPEC.md 4.2). A repayment moves neither.
         // The repayment need the reads show (OneNeed.ShownByCategory: a Need row wins), and only while it is active.
+        // A repayment holding a word the app does not know is left out (StoredShapes): the loan reads its stored date.
         var bills = OneNeed.ShownByCategory(
-                await db.Set<ScheduledItem>().AsNoTracking().Where(s => s.Kind == ScheduledKind.Bill).ToListAsync(),
+                (await db.Set<ScheduledItem>().AsNoTracking().Where(s => s.Kind == ScheduledKind.Bill).ToListAsync()).Where(StoredShapes.IsReadable),
                 await db.Set<Need>().AsNoTracking().Select(n => n.CategoryId).ToListAsync())
             .Where(x => x.Value.IsActive)
             .ToDictionary(x => x.Key, x => x.Value);

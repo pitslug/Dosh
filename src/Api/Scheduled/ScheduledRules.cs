@@ -36,7 +36,7 @@ public static class ScheduledRules
     /// and the budget can never give two answers.
     /// </summary>
     public static DateOnly? NextDue(ScheduledItem item, DateOnly today) =>
-        item.IsActive ? ScheduleMapping.ToEngine(item).NextOnOrAfter(ClipToStart(item, today)) : null;
+        item.IsActive ? ScheduleMapping.TryToEngine(item)?.NextOnOrAfter(ClipToStart(item, today)) : null;
 
     /// <summary>
     /// The one rule for which occurrences are still to come (the strip, <c>nextDate</c>, <c>nextDue</c>, the Runway's
@@ -46,12 +46,12 @@ public static class ScheduledRules
     public static IEnumerable<DateOnly> StillToCome(ScheduledItem item, DateOnly from, DateOnly through)
     {
         var start = ClipToStart(item, from);
-        return start > through ? [] : ScheduleMapping.ToEngine(item).Occurrences(start, through);
+        return start > through ? [] : ScheduleMapping.TryToEngine(item)?.Occurrences(start, through) ?? [];
     }
 
     /// <summary>True if the date is one of the item's occurrences on or after its start date.</summary>
     public static bool IsOccurrence(ScheduledItem item, DateOnly date) =>
-        date >= item.StartDate && ScheduleMapping.ToEngine(item).Occurrences(date, date).Any();
+        date >= item.StartDate && ScheduleMapping.TryToEngine(item)?.Occurrences(date, date).Any() == true;
 
     /// <summary>The first day an occurrence counts from in a period: the period start, or the item's start if later.</summary>
     public static DateOnly ClipToStart(ScheduledItem item, DateOnly periodStart) =>

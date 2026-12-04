@@ -47,6 +47,22 @@ describe('the fixtures All accounts list', () => {
     expect(income.transactions.map((t) => t.payeeName)).toEqual(['Pay, Jordan', 'Pay, Alex']);
   });
 
+  it('counts a loan repayment found through its loan leg, once its cash account is closed, as money out, as the server does', async () => {
+    const api = home();
+    const cash = await api.createAccount({ name: 'Closing Cash', group: 'cash', openingCents: 0, asAt: '2026-11-01' });
+    await api.createTransaction({ accountId: cash.id, date: '2026-11-03', amountCents: 30000, payeeName: 'Top Up', isIncome: true });
+    await api.createTransaction({ accountId: cash.id, date: '2026-11-04', amountCents: -30000, transferAccountId: 'mortgage', categoryId: 'homeloan' });
+    const open = await api.listAllTransactions({ category: 'homeloan' });
+
+    await api.closeAccount(cash.id);
+    const closed = await api.listAllTransactions({ category: 'homeloan' });
+
+    // The cash leg is gone from the list; the loan leg stands for the repayment, and its effect still reads 300.00 out.
+    expect(closed.transactions.some((t) => t.accountId === 'mortgage' && t.transferAccountId === cash.id)).toBe(true);
+    expect(closed.transactions.some((t) => t.accountId === cash.id)).toBe(false);
+    expect([closed.outCents, closed.inCents]).toEqual([open.outCents, open.inCents]);
+  });
+
   it('filters on none, attention, a payee, dates and the search; the banner counts ignore the filters', async () => {
     const none = await home().listAllTransactions({ category: 'none' });
     expect(none.transactions.every((t) => t.needsCategory)).toBe(true);

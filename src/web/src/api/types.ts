@@ -223,9 +223,10 @@ export type NeedMode = 'topUp' | 'setAside';
 
 /**
  * SPEC 4.9: `scheduledItemId` is set for a need by a date (`kind: bill`) and null otherwise; its amount is each
- * date's. `mode` is set for every kind.
+ * date's. `mode` is set for every kind. `monthFigureCents` (the budget read only, SPEC 4.6): for a weekly, fortnightly or
+ * monthly need, the viewed month's figure before money left over, which the explain panel says; null otherwise.
  */
-export interface NeedValue { kind: NeedKind; amountCents: Cents; mode: NeedMode | null; scheduledItemId: Id | null }
+export interface NeedValue { kind: NeedKind; amountCents: Cents; mode: NeedMode | null; scheduledItemId: Id | null; monthFigureCents?: Cents | null }
 export type Need = NeedValue | null;
 
 export interface CategoryItem {
@@ -280,11 +281,14 @@ export interface NeedLoan {
 }
 /**
  * GET and PUT /categories/{id}/need. `loan` and the `mayHold` fields are read only. `mayHold: false` says the category may
- * hold no need but `none`: `mayHoldCode` is the code a write of another kind gets, `mayHoldDetail` its words.
+ * hold no need but `none`: `mayHoldCode` is the code a write of another kind gets, `mayHoldDetail` its words. `revision` is
+ * the server's stamp of what is stored, sent back with every PUT (a stale one is refused, `need_changed`). `unreadable`:
+ * what is stored holds a word the app does not know; the read says `none` and a write replaces it.
  */
 export interface CategoryNeed {
   kind: NeedChoice; amountCents: Cents; mode: NeedMode; priority: Priority; byDate: NeedByDate | null; loan: NeedLoan;
   mayHold: boolean; mayHoldCode: 'buffer_takes_no_need' | 'need_on_card_payment' | 'need_on_parent' | null; mayHoldDetail: string | null;
+  revision: string; unreadable: boolean;
 }
 /**
  * The need by a date in a write: `keep` echoes `scheduledItemId`. `dayOfMonth` left out means the stored day for an echo,
@@ -293,12 +297,14 @@ export interface CategoryNeed {
 export interface NeedByDateWrite {
   scheduledItemId?: Id | null; nextDue?: IsoDate | null; repeat: NeedRepeat; everyMonths?: number | null; dayOfMonth?: number | null; isActive?: boolean;
 }
-export interface NeedWrite { kind: NeedChoice; amountCents?: Cents; mode?: NeedMode; priority?: Priority; byDate?: NeedByDateWrite | null }
+export interface NeedWrite { kind: NeedChoice; amountCents?: Cents; mode?: NeedMode; priority?: Priority; byDate?: NeedByDateWrite | null; revision?: string }
 /** The PUT's body; null is `none`. */
 export type NeedRequest = NeedWrite | null;
 /** POST /categories/{id}/need/preview: what the write would store, worked out by the server. */
 export interface NeedPreview {
   nextDates: IsoDate[]; schedule: { everyMonths: number; dayOfMonth: number } | null; rebuilds: boolean; dropsWeekendRule: boolean; dropsDaysAfter: boolean;
+  /** On a loan's payment category with terms: whether the need asks for at least the loan's repayments over a year; null elsewhere. */
+  coversLoan: boolean | null;
 }
 
 
@@ -479,10 +485,11 @@ export type BulkRequest =
   | { filter: BulkFilter; expectedCount: number; action: 'setCategory'; categoryId: Id };
 /**
  * `undoStepId` is null when `changed` is 0. setCategory counts what it leaves alone: `unchanged` (already in that
- * category), transfers, splits and starting balances.
+ * category), transfers, splits and starting balances. `deletedIds`: for delete, the ids sent that were deleted (a
+ * transfer's other leg is not listed); empty for every other action.
  */
 export interface BulkResult {
-  changed: number; skippedReconciled: number; skippedNoCategory: number; undoStepId: Id | null;
+  changed: number; skippedReconciled: number; skippedNoCategory: number; undoStepId: Id | null; deletedIds: Id[];
   unchanged: number; skippedTransfers: number; skippedSplits: number; skippedStartingBalances: number;
 }
 /** DELETE /transactions/{id} (SPEC 4.14). */

@@ -112,4 +112,34 @@ public class ApprovalAndBulkTests(TestHost host) : IClassFixture<TestHost>
         await host.WithDbAsync(async db =>
             Assert.True(await db.Set<ImportTombstone>().AnyAsync(t => t.AccountId == account && t.ImportId == "bulk-delete-1")));
     }
+
+    [Fact]
+    public async Task Bulk_delete_answers_the_ids_of_the_rows_it_deleted_and_not_those_it_left()
+    {
+        var account = await _api.CreateAccount("Bulk Deleted Ids Cash");
+        var other = await _api.CreateAccount("Bulk Deleted Ids Other");
+        var spending = await _api.Spending();
+        var plain = (await _api.CreateTransaction(new { accountId = account, date = "2026-11-05", amountCents = -100, categoryId = spending, cleared = true })).Id();
+        await _api.Ok(_api.Post($"/api/accounts/{account}/reconcile", new { bankBalanceCents = -100 }));
+        var transfer = (await _api.CreateTransaction(new { accountId = account, date = "2026-11-06", amountCents = -200, transferAccountId = other })).Id();
+        var gone = Guid.NewGuid();
+
+        var result = await _api.Ok(_api.Post("/api/transactions/bulk", new { ids = new[] { plain, transfer, gone }, action = "delete" }));
+
+        // The reconciled row is left and the unknown id was never there: only the transfer the request named is listed,
+        // not its other leg, which went with it.
+        Assert.Equal(1, result.GetProperty("changed").GetInt32());
+        Assert.Equal([transfer], result.GetProperty("deletedIds").EnumerateArray().Select(e => e.GetGuid()).ToList());
+    }
+
+    [Fact]
+    public async Task A_bulk_action_other_than_delete_answers_no_deleted_ids()
+    {
+        var account = await _api.CreateAccount("Bulk No Deleted Ids Cash");
+        var row = (await _api.CreateTransaction(new { accountId = account, date = "2026-11-05", amountCents = -100, categoryId = await _api.Spending() })).Id();
+
+        var result = await _api.Ok(_api.Post("/api/transactions/bulk", new { ids = new[] { row }, action = "clear" }));
+
+        Assert.Empty(result.GetProperty("deletedIds").EnumerateArray());
+    }
 }

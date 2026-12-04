@@ -127,8 +127,8 @@ export interface BudgetApi {
   mergePayee(id: Id, intoId: Id): Promise<PayeeDetail>;
   /** Refused (409) while any transaction uses it. */
   deletePayee(id: Id): Promise<void>;
-  /** Deletes every payee the server marks `unused`, with its names, in one save; a clash (409) deletes nothing. */
-  deleteUnusedPayees(): Promise<DeleteUnusedPayeesResult>;
+  /** Deletes every payee the server marks `unused`, with its names, in one save; a clash, or a number unused that is not `expectedCount` (409 `unused_count_changed`), deletes nothing. */
+  deleteUnusedPayees(expectedCount: number): Promise<DeleteUnusedPayeesResult>;
   /** Refused (409) for the payee's own name. */
   removePayeeName(id: Id, nameId: Id): Promise<PayeeDetail>;
 

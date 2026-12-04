@@ -17,6 +17,9 @@ public sealed record PayeeDetail(Guid Id, string Name, Guid? LastCategoryId, int
 /// <summary>What Delete unused removed: how many payees.</summary>
 public sealed record DeleteUnusedResult(int DeletedCount);
 
+/// <summary>Delete unused (docs/SPEC.md 4.12): <c>expectedCount</c> is the number of unused payees the list showed.</summary>
+public sealed record DeleteUnusedInput(int? ExpectedCount);
+
 public sealed record PatchPayeeInput(string? Name, Guid? LastCategoryId);
 
 public sealed record MergePayeeInput(Guid? IntoId);
@@ -89,11 +92,17 @@ public sealed class PayeeService(AppDbContext db, TransactionWriter writer)
     /// <summary>
     /// Deletes every payee nothing uses, with their names, in one save, by the rule the single delete uses. A row that
     /// names one of them meanwhile makes the save fail on the Restrict foreign key, and a rename or merge of one on its
-    /// <see cref="Payee.Revision"/>: either way a 409 and nothing is deleted.
+    /// <see cref="Payee.Revision"/>: either way a 409 and nothing is deleted. The person was asked about the list's count, so a
+    /// different number unused now (a row deleted on another device meanwhile) is refused before anything is deleted.
     /// </summary>
-    public async Task<DeleteUnusedResult> DeleteUnusedAsync()
+    public async Task<DeleteUnusedResult> DeleteUnusedAsync(DeleteUnusedInput? input)
     {
+        var expected = input?.ExpectedCount ?? throw ApiProblem.BadInput("Send the number of unused payees the list showed (expectedCount).");
         var payees = await Unused().ToListAsync();
+        if (payees.Count != expected)
+            throw ApiProblem.Conflict(
+                $"The unused payees changed since the list was read: {payees.Count} are unused now, not {expected}. Nothing was deleted; check the list and try again.",
+                UnusedCountChangedCode);
         if (payees.Count > 0)
         {
             await RemoveAsync(payees);
@@ -101,6 +110,8 @@ public sealed class PayeeService(AppDbContext db, TransactionWriter writer)
         }
         return new DeleteUnusedResult(payees.Count);
     }
+
+    public const string UnusedCountChangedCode = "unused_count_changed";
 
     /// <summary>Marks payees and their names deleted, raising each payee's token; the caller saves once.</summary>
     private async Task RemoveAsync(List<Payee> payees)

@@ -30,6 +30,9 @@ const MODES: readonly NeedMode[] = ['topUp', 'setAside'];
 
 const REPEATS: readonly [Repeat, string][] = [['m1', 'Every month'], ['m3', 'Every 3 months'], ['m6', 'Every 6 months'], ['m12', 'Every year'], ['custom', 'Custom…']];
 const STALE = 'need_by_date_stale';
+/** The need was changed after the window read it: the PUT carried a stamp that is no longer the stored need's. */
+const CHANGED = 'need_changed';
+const isStale = (e: unknown) => e instanceof ApiError && (e.code === STALE || e.code === CHANGED);
 
 const ordinal = (n: number) => `${n}${n % 100 >= 11 && n % 100 <= 13 ? 'th' : ['th', 'st', 'nd', 'rd'][n % 10] ?? 'th'}`;
 const daysWords = (n: number) => `${Math.abs(n)} ${Math.abs(n) === 1 ? 'day' : 'days'} ${n > 0 ? 'after' : 'before'}`;
@@ -125,32 +128,34 @@ function storedPhrase(words: string): string {
 type Preview = { state: 'checking' } | { state: 'refused'; message: string } | { state: 'ready'; preview: NeedPreview };
 
 /**
- * What the answer is about: the body without its amount, since the dates and schedule do not depend on the amount (the
- * sentence takes the amount from the form).
+ * What a ready answer is about: the body without its amount, since the dates and schedule do not depend on the amount (the
+ * sentence takes the amount from the form). A refusal can be about the amount, so it is kept with the whole body.
  */
-const answerKey = (body: NeedWrite | { error: string } | null): string => {
+const datesKey = (body: NeedWrite | { error: string } | null): string => {
   if (body === null || 'error' in body) return JSON.stringify(body);
   return JSON.stringify({ ...body, amountCents: null });
 };
 
 /**
  * The server's dates for the body the form would send: once on opening, then about 300 ms after the last change. An
- * answer is kept with the body it answered, and is returned only while the form would still send that body: otherwise the
- * window says it is checking, so nothing it says back mixes what is on screen now with an answer to something else.
+ * answer is kept with the body it answered, and is returned only while the form would still send that body (a ready one
+ * with its amount set aside, a refusal whole): otherwise the window says it is checking, so nothing it says back mixes what
+ * is on screen now with an answer to something else. `coversFor` is the server's word on whether a body covers a loan's
+ * repayments, only for an answer to exactly that body (undefined otherwise).
  */
-function useNeedPreview(budgetId: string, categoryId: string, body: NeedWrite | { error: string } | null): Preview {
-  const [answer, setAnswer] = useState<{ key: string; preview: Preview } | null>(null);
+function useNeedPreview(budgetId: string, categoryId: string, body: NeedWrite | { error: string } | null) {
+  const [answer, setAnswer] = useState<{ key: string; whole: string; preview: Preview } | null>(null);
   const first = useRef(true);
   const sentKey = JSON.stringify(body);
-  const key = answerKey(body);
+  const key = datesKey(body);
   useEffect(() => {
     if (body === null || 'error' in body) return;
     let live = true;
     const ask = () => {
       api.forBudget(budgetId).previewNeed(categoryId, body).then(
-        (p) => { if (live) setAnswer({ key, preview: { state: 'ready', preview: p } }); },
+        (p) => { if (live) setAnswer({ key, whole: sentKey, preview: { state: 'ready', preview: p } }); },
         (e: unknown) => {
-          if (live) setAnswer({ key, preview: { state: 'refused', message: e instanceof ApiError ? e.message : 'Could not reach the server to check the dates.' } });
+          if (live) setAnswer({ key, whole: sentKey, preview: { state: 'refused', message: e instanceof ApiError ? e.message : 'Could not reach the server to check the dates.' } });
         },
       );
     };
@@ -160,8 +165,13 @@ function useNeedPreview(budgetId: string, categoryId: string, body: NeedWrite | 
     // The key covers every input that changes the request.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [sentKey, budgetId, categoryId]);
-  if (body !== null && 'error' in body) return { state: 'refused', message: body.error };
-  return answer && answer.key === key ? answer.preview : { state: 'checking' };
+  const coversFor = (b: NeedWrite): boolean | null | undefined =>
+    answer && answer.whole === JSON.stringify(b) && answer.preview.state === 'ready' ? answer.preview.preview.coversLoan : undefined;
+  const shown: Preview = body !== null && 'error' in body ? { state: 'refused', message: body.error }
+    : !answer ? { state: 'checking' }
+    : answer.preview.state === 'refused' ? (answer.whole === sentKey ? answer.preview : { state: 'checking' })
+    : answer.key === key ? answer.preview : { state: 'checking' };
+  return { shown, coversFor };
 }
 
 function NeedForm({ budgetId, category: c, read, onClose, onReread }: {
@@ -193,8 +203,13 @@ function NeedForm({ budgetId, category: c, read, onClose, onReread }: {
   const body = needBody(read, v, today());
   // The body with the amount set aside: what the schedule would be whatever the amount box holds.
   const shape = needBody(read, v, today(), 0);
-  const previewBody = kind === 'byDate' ? ('error' in body ? shape : body) : null;
-  const preview = useNeedPreview(budgetId, c.id, previewBody);
+  // An amount kind is asked too on a loan's repayment, for the server's word on whether it covers the repayments.
+  const previewBody = kind === 'byDate' || (read.loan.isRepayment && kind !== 'none') ? ('error' in body ? shape : body) : null;
+  const { shown: preview, coversFor } = useNeedPreview(budgetId, c.id, previewBody);
+  // The body as the form would send it now, for a save that waited on the server to see whether the form moved meanwhile.
+  const current = useRef('');
+  current.current = JSON.stringify(body);
+  const checking = useRef(false);
   const sentRepeat = 'error' in shape ? undefined : shape.byDate?.repeat;
   const cents = kind === 'none' ? 0 : parseAmountEntry(v.amount, read.amountCents);
   const amountReadable = cents !== null && cents >= 0;
@@ -209,18 +224,39 @@ function NeedForm({ budgetId, category: c, read, onClose, onReread }: {
 
   /** `clicks` is the press's click count: the second click of a double-click is never a confirming press. */
   async function save(clicks = 1) {
-    if (sending.current) return;
+    if (sending.current || checking.current) return;
     setError('');
     setStale(false);
     if ('error' in body) return setError(body.error);
     // A loan's repayment can be lowered or removed, but only after a warning (brief 5.6). An unedited form warns of nothing.
     const changed = JSON.stringify(body) !== JSON.stringify(needBody(read, opened, today()));
-    const repayment = read.loan.repaymentCents;
-    const found = read.loan.isRepayment && repayment !== null && changed ? loanNeedWarnings({
-      kind: body.kind, amountCents: body.amountCents ?? 0, active: body.byDate?.isActive ?? true, priority: v.priority, scheduleChanged: scheduleChanged(body),
-    }, repayment) : [];
+    const { repaymentCents, frequency } = read.loan;
+    let found: string[] = [];
+    if (read.loan.isRepayment && repaymentCents !== null && frequency !== null && changed) {
+      // Whether it covers the repayments over a year is the server's word for exactly this body: the answer already in, or
+      // asked now. Nothing or an inactive need asks for nothing, so needs no word.
+      const asks = body.kind !== 'none' && body.byDate?.isActive !== false;
+      let covers = asks ? coversFor(body) : null;
+      if (covers === undefined) {
+        checking.current = true;
+        try {
+          covers = (await api.forBudget(budgetId).previewNeed(c.id, body)).coversLoan;
+        } catch (e) {
+          // The PUT would be refused the same way: its words, and Read it again when the need changed meanwhile.
+          setError(errorText(e));
+          setStale(isStale(e));
+          return;
+        } finally {
+          checking.current = false;
+        }
+        // The form moved while the server was asked: this answer is about a body no longer on screen, so nothing is saved.
+        if (current.current !== JSON.stringify(body)) return;
+      }
+      found = loanNeedWarnings({ kind: body.kind, active: body.byDate?.isActive ?? true, priority: v.priority, covers: covers ?? null }, { repaymentCents, frequency });
+    }
     setWarnings(found);
-    const shown = found.join(' | ');
+    // A warning confirms only the body it was drawn for: the same words after an edit are a new question.
+    const shown = `${JSON.stringify(body)}\n${found.join(' | ')}`;
     if (found.length && (shown !== armed.current || clicks > 1)) return setWarned(shown);
     sending.current = true;
     setBusy(true);
@@ -234,17 +270,10 @@ function NeedForm({ budgetId, category: c, read, onClose, onReread }: {
     } catch (e) {
       // The server's words; the form and everything typed stay, and nothing else is sent.
       setError(errorText(e));
-      setStale(e instanceof ApiError && e.code === STALE);
+      setStale(isStale(e));
       sending.current = false;
       setBusy(false);
     }
-  }
-
-  /** Whether the schedule sent is not the loan's own: a kept one as the read says, a new one unless monthly every month. */
-  function scheduleChanged(b: NeedWrite): boolean {
-    if (b.kind !== 'byDate' || !b.byDate) return false;
-    if (b.byDate.repeat === 'keep') return !read.loan.scheduleFollows;
-    return !(read.loan.frequency === 'monthly' && b.byDate.everyMonths === 1);
   }
 
   async function readAgain() {
@@ -295,6 +324,7 @@ function NeedForm({ budgetId, category: c, read, onClose, onReread }: {
       <div onKeyDown={keyDown} style={{ display: 'contents' }}>
         <h2>What {c.name} needs</h2>
         {!mayHold && <p className="warnbox">{read.mayHoldDetail ?? `${c.name} cannot hold a need. Choose Nothing to remove it.`}</p>}
+        {read.unreadable && <p className="warnbox">This need could not be read; set it again.</p>}
         <Field id="nd-kind" label={L.needed}>
           <select id="nd-kind" value={kind} onChange={(e) => set('kind', e.target.value as NeedChoice)}>
             {kinds.map((k) => <option key={k} value={k}>{KIND_TEXT[k]}</option>)}
@@ -379,6 +409,8 @@ function NeedForm({ budgetId, category: c, read, onClose, onReread }: {
         )}
         {dropWords && <p className="quiet">{dropWords}</p>}
         {removeWords && <p className="quiet">{removeWords}</p>}
+        {/* What cannot be read reads as Nothing, so an unedited Save removes it: said before Save, from the read and the form. */}
+        {read.unreadable && kind === 'none' && <p className="quiet">Saving Nothing removes the need that could not be read.</p>}
         {error && <p className="err" role="alert">{error}</p>}
         {warnings.length > 0 && (
           <div className="warnbox" role="alert">

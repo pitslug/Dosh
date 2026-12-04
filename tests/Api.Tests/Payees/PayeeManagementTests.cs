@@ -425,7 +425,7 @@ public class PayeeManagementTests(TestHost host) : IClassFixture<TestHost>
         var other = _api.ForBudget(await BudgetKit.CreateBudgetAsync(_api.Client, BudgetKit.Name("Unused Other")));
         var theirs = await UnusedPayeeAsync(other, await other.CreateAccount("Unused Other Cash"), "Gone Galah");
 
-        var answer = await api.Ok(api.Post("/api/payees/delete-unused", null));
+        var answer = await api.Ok(api.Post("/api/payees/delete-unused", new { expectedCount = 2 }));
 
         Assert.Equal(2, answer.GetProperty("deletedCount").GetInt32());
         var left = (await AllAsync(api)).EnumerateArray().Select(p => p.Str("name")).ToList();
@@ -466,7 +466,7 @@ public class PayeeManagementTests(TestHost host) : IClassFixture<TestHost>
         };
         watch.Race = () => Task.CompletedTask; // never run: When only watches
 
-        Assert.Equal(1, (await api.Ok(api.Post("/api/payees/delete-unused", null))).GetProperty("deletedCount").GetInt32());
+        Assert.Equal(1, (await api.Ok(api.Post("/api/payees/delete-unused", new { expectedCount = 1 }))).GetProperty("deletedCount").GetInt32());
 
         Assert.Equal(names.Order(), removed.Order());
     }
@@ -477,9 +477,38 @@ public class PayeeManagementTests(TestHost host) : IClassFixture<TestHost>
         var api = _api.ForBudget(await BudgetKit.CreateBudgetAsync(_api.Client, BudgetKit.Name("Nothing Unused")));
         await EntryAsync(api, await api.CreateAccount("Nothing Unused Cash"), "Busy Bowerbird");
 
-        var answer = await api.Ok(api.Post("/api/payees/delete-unused", null));
+        var answer = await api.Ok(api.Post("/api/payees/delete-unused", new { expectedCount = 0 }));
 
         Assert.Equal(0, answer.GetProperty("deletedCount").GetInt32());
+        Assert.Single((await AllAsync(api)).EnumerateArray());
+    }
+
+    [Fact]
+    public async Task Delete_unused_whose_count_is_not_the_lists_is_refused_and_deletes_nothing()
+    {
+        // The list said one; another device's delete of a transaction has made a second payee unused since.
+        var api = _api.ForBudget(await BudgetKit.CreateBudgetAsync(_api.Client, BudgetKit.Name("Unused Count")));
+        var cash = await api.CreateAccount("Unused Count Cash");
+        await UnusedPayeeAsync(api, cash, "Count Currawong");
+        await UnusedPayeeAsync(api, cash, "Count Cockatoo");
+
+        var response = await api.Post("/api/payees/delete-unused", new { expectedCount = 1 });
+
+        var detail = await TestApi.Problem(response, HttpStatusCode.Conflict);
+        Assert.Equal("The unused payees changed since the list was read: 2 are unused now, not 1. Nothing was deleted; check the list and try again.", detail);
+        Assert.Equal(PayeeService.UnusedCountChangedCode, JsonDocument.Parse(await response.Content.ReadAsStringAsync()).RootElement.GetProperty("code").GetString());
+        Assert.Equal(2, (await AllAsync(api)).EnumerateArray().Count());
+    }
+
+    [Fact]
+    public async Task Delete_unused_without_the_lists_count_is_refused()
+    {
+        var api = _api.ForBudget(await BudgetKit.CreateBudgetAsync(_api.Client, BudgetKit.Name("Unused No Count")));
+        await UnusedPayeeAsync(api, await api.CreateAccount("Unused No Count Cash"), "Countless Corella");
+
+        var detail = await TestApi.Problem(await api.Post("/api/payees/delete-unused", null), HttpStatusCode.BadRequest);
+
+        Assert.Equal("Send the number of unused payees the list showed (expectedCount).", detail);
         Assert.Single((await AllAsync(api)).EnumerateArray());
     }
 

@@ -107,13 +107,16 @@ public sealed record WeeklyNeed : Need
     /// <summary>Top up (carry-over counts) or set aside (it does not).</summary>
     public NeedMode Mode { get; }
 
+    /// <summary>The month's figure before the mode: the amount for each nominated weekday in the month.</summary>
+    public Money MonthFigure(YearMonth month, DayOfWeek nominatedWeekday) => PerWeek * Weekdays.CountInMonth(month, nominatedWeekday);
+
     /// <inheritdoc />
     public override Money NeededForMonth(YearMonth month, DayOfWeek nominatedWeekday, NeedHistory history) =>
-        ApplyMode(Mode, PerWeek * Weekdays.CountInMonth(month, nominatedWeekday), Required(history).CarryInto(month));
+        ApplyMode(Mode, MonthFigure(month, nominatedWeekday), Required(history).CarryInto(month));
 
     /// <inheritdoc />
     public override Money AllocationTarget(YearMonth month, DayOfWeek nominatedWeekday, NeedHistory history) =>
-        TargetForMode(Mode, PerWeek * Weekdays.CountInMonth(month, nominatedWeekday), Required(history).CarryInto(month));
+        TargetForMode(Mode, MonthFigure(month, nominatedWeekday), Required(history).CarryInto(month));
 
     /// <inheritdoc />
     public override Money PlanFigure(Scale scale) => ScaleMaths.PlanFigure(PerWeek, new Fraction(52, 1), scale);

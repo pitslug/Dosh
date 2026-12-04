@@ -27,7 +27,7 @@ describe('the fixture need read and write', () => {
     const read = await h.getNeed('phones');
     const body = { ...echoOf(read), byDate: { ...echoOf(read).byDate, repeat: 'months' as const, nextDue: '2027-02-09' } };
     const preview = await h.previewNeed('phones', body);
-    expect(preview).toEqual({ nextDates: ['2027-02-09', '2027-03-09', '2027-04-09', '2027-05-09'], schedule: { everyMonths: 1, dayOfMonth: 9 }, rebuilds: true, dropsWeekendRule: false, dropsDaysAfter: false });
+    expect(preview).toEqual({ nextDates: ['2027-02-09', '2027-03-09', '2027-04-09', '2027-05-09'], schedule: { everyMonths: 1, dayOfMonth: 9 }, rebuilds: true, dropsWeekendRule: false, dropsDaysAfter: false, coversLoan: null });
     const stored = await h.setNeed('phones', body);
     expect(stored.byDate?.nextDue).toBe(preview.nextDates[0]);
     expect((await storedOf(api, FIXTURE_BUDGET_ID, 'phones'))?.startDate).toBe('2027-02-09');

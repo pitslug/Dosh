@@ -98,19 +98,16 @@ export function whyText(c: BudgetCategory, ctx: TextContext, monthNeededCents: C
   const need = c.need;
   if (!need) return 'No need is set for this category, so it asks for nothing.';
   if (need.kind === 'buffer') return BUFFER_TEXT.about;
-  if (need.kind === 'weekly') {
-    const figure = need.amountCents * ctx.weeksInMonth;
-    return `${needMoney(need.amountCents)} a week × ${ctx.weeksInMonth} ${weekdayPlural(ctx.weekCountWeekday)} = ${needMoney(figure)}.` +
-      modeText(need.mode, figure, monthNeededCents);
-  }
-  if (need.kind === 'fortnightly') {
-    // Half the amount for each week, a half cent rounded up, as the server works it (SPEC 2.2). Cents are shown when
-    // there are any, since the rounding is part of the figure.
-    const figure = Math.ceil((need.amountCents * ctx.weeksInMonth) / 2);
-    return `Half of ${needMoney(need.amountCents)} a fortnight × ${ctx.weeksInMonth} ${weekdayPlural(ctx.weekCountWeekday)} = ${needMoney(figure)}.` +
-      modeText(need.mode, figure, monthNeededCents);
-  }
-  if (need.kind === 'monthly') return `${needMoney(need.amountCents)} every month.` + modeText(need.mode, need.amountCents, monthNeededCents);
+  // The month figure is the server's (`monthFigureCents`, SPEC 4.6), with its rounding; the weeks are the read's own count.
+  // Without one, the sentence says no figure and nothing about money left over, never $0.
+  const figure = need.monthFigureCents ?? null;
+  const equals = figure === null ? '.' : ` = ${needMoney(figure)}.`;
+  const left = figure === null ? '' : modeText(need.mode, figure, monthNeededCents);
+  if (need.kind === 'weekly') return `${needMoney(need.amountCents)} a week × ${ctx.weeksInMonth} ${weekdayPlural(ctx.weekCountWeekday)}${equals}` + left;
+  // Half the amount for each week, a half cent rounded up by the server (SPEC 2.2). Cents are shown when there are any,
+  // since the rounding is part of the figure.
+  if (need.kind === 'fortnightly') return `Half of ${needMoney(need.amountCents)} a fortnight × ${ctx.weeksInMonth} ${weekdayPlural(ctx.weekCountWeekday)}${equals}` + left;
+  if (need.kind === 'monthly') return `${needMoney(need.amountCents)} every month.` + left;
 
   return c.bill ? assignedText(c.bill, ctx.month) : 'Not active.';
 }

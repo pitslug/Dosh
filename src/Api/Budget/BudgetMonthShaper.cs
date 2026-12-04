@@ -57,7 +57,8 @@ public static class BudgetMonthShaper
             .Select(p => new PayView(p.Id, p.Name, p.AmountCents, ScheduledRules.NextDue(p, s.Today)))
             .OrderBy(p => p.NextDate ?? DateOnly.MaxValue).ThenBy(p => p.Name, StringComparer.OrdinalIgnoreCase).ThenBy(p => p.ScheduledItemId)
             .ToList();
-        var planPay = s.ActivePays.Aggregate(Money.Zero, (sum, p) => sum + new Pay(Money.FromCents(p.AmountCents), ScheduleMapping.ToEngine(p)).PlanFigure(scale));
+        var planPay = s.ActivePays.Aggregate(Money.Zero, (sum, p) =>
+            ScheduleMapping.TryToEngine(p) is { } schedule ? sum + new Pay(Money.FromCents(p.AmountCents), schedule).PlanFigure(scale) : sum);
 
         var r = c.MonthResult;
         return new BudgetMonthView(
@@ -237,7 +238,17 @@ public static class BudgetMonthShaper
     {
         var s = c.Snapshot;
         var row = s.NeedRows.FirstOrDefault(n => n.CategoryId == categoryId);
-        if (row is not null) return (NeedView.From(row), null);
+        if (row is not null)
+        {
+            var figure = c.Needs.GetValueOrDefault(categoryId) switch
+            {
+                WeeklyNeed weekly => weekly.MonthFigure(c.Month, c.Weekday),
+                FortnightlyNeed fortnightly => fortnightly.MonthFigure(c.Month, c.Weekday),
+                MonthlyNeed monthly => monthly.Amount,
+                _ => (Money?)null,
+            };
+            return (NeedView.From(row) with { MonthFigureCents = figure?.Cents }, null);
+        }
         // The monthly buffer's need is synthesised, never stored: kind buffer, the month's Needed, no mode.
         if (c.Needs.GetValueOrDefault(categoryId) is BufferNeed buffer)
             return (new NeedView(NeedKind.Buffer, buffer.NeededForMonth(c.Month, c.Weekday, c.History(categoryId)).Cents, null, null), null);

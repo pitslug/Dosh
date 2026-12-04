@@ -127,24 +127,33 @@ describe('text helpers', () => {
 });
 
 describe('loanNeedWarnings', () => {
-  const bill = { kind: 'byDate' as const, amountCents: 320000, active: true, priority: 'critical' as const };
-  it('says nothing when the bill covers the repayment at Critical', () => {
-    expect(loanNeedWarnings(bill, 320000)).toEqual([]);
-    expect(loanNeedWarnings({ ...bill, amountCents: 400000 }, 320000)).toEqual([]);
+  // Whether the need covers the loan's yearly repayments is the server's word (the preview's `coversLoan`): nothing is
+  // compared here.
+  const loan = { repaymentCents: 320000, frequency: 'monthly' as const };
+  const bill = { kind: 'byDate' as const, active: true, priority: 'critical' as const, covers: true };
+  it('says nothing when the server says the need covers the repayments, at Critical, whatever its schedule', () => {
+    expect(loanNeedWarnings(bill, loan)).toEqual([]);
   });
-  it('warns when the bill is less than the repayment', () =>
-    expect(loanNeedWarnings({ ...bill, amountCents: 300000 }, 320000)).toEqual(["$3,000.00 is less than the loan's repayment of $3,200.00."]));
-  it('asks for a check instead of comparing amounts when the schedule was changed', () =>
-    expect(loanNeedWarnings({ ...bill, amountCents: 80000, scheduleChanged: true }, 320000)).toEqual(["This schedule is not the loan's own. Check it still covers the repayment of $3,200.00."]));
+  it('warns, in the loan’s own terms, when the server says the need asks for less over a year', () => {
+    expect(loanNeedWarnings({ ...bill, covers: false }, loan)).toEqual(["Over a year this asks for less than the loan's repayments of $3,200.00 a month."]);
+    expect(loanNeedWarnings({ ...bill, covers: false }, { repaymentCents: 100000, frequency: 'fortnightly' }))
+      .toEqual(["Over a year this asks for less than the loan's repayments of $1,000.00 a fortnight."]);
+    expect(loanNeedWarnings({ ...bill, covers: false }, { repaymentCents: 50000, frequency: 'weekly' }))
+      .toEqual(["Over a year this asks for less than the loan's repayments of $500.00 a week."]);
+  });
   it('warns when the priority is lowered', () =>
-    expect(loanNeedWarnings({ ...bill, priority: 'flexible' }, 320000)).toHaveLength(1));
+    expect(loanNeedWarnings({ ...bill, priority: 'flexible' }, loan)).toHaveLength(1));
   it('warns once when the need is removed, whatever the priority', () =>
-    expect(loanNeedWarnings({ ...bill, kind: 'none', priority: 'flexible' }, 320000)).toEqual(['Nothing will be set aside for this loan. Its repayment is $3,200.00.']));
-  it('warns when the bill is inactive or swapped for a plain amount', () => {
-    expect(loanNeedWarnings({ ...bill, active: false }, 320000)).toEqual(["An inactive need asks for nothing. The loan's repayment is $3,200.00."]);
-    expect(loanNeedWarnings({ ...bill, kind: 'monthly' }, 320000)).toHaveLength(1);
-    expect(loanNeedWarnings({ ...bill, kind: 'fortnightly' }, 320000))
+    expect(loanNeedWarnings({ ...bill, kind: 'none', priority: 'flexible', covers: false }, loan)).toEqual(['Nothing will be set aside for this loan. Its repayment is $3,200.00.']));
+  it('warns when the bill is inactive or swapped for a plain amount, and says too when the amount falls short', () => {
+    expect(loanNeedWarnings({ ...bill, active: false, covers: false }, loan)).toEqual(["An inactive need asks for nothing. The loan's repayment is $3,200.00."]);
+    expect(loanNeedWarnings({ ...bill, kind: 'monthly' }, loan)).toHaveLength(1);
+    expect(loanNeedWarnings({ ...bill, kind: 'fortnightly' }, loan))
       .toEqual(["A weekly, fortnightly or monthly amount replaces the loan's repayment of $3,200.00, so its due dates are no longer tracked."]);
+    expect(loanNeedWarnings({ ...bill, kind: 'weekly', covers: false }, loan)).toEqual([
+      "A weekly, fortnightly or monthly amount replaces the loan's repayment of $3,200.00, so its due dates are no longer tracked.",
+      "Over a year this asks for less than the loan's repayments of $3,200.00 a month.",
+    ]);
   });
 });
 

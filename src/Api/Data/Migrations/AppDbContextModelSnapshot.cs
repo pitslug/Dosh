@@ -129,6 +129,9 @@ namespace Budgeting.Api.Data.Migrations
                     b.Property<long>("RepaymentCents")
                         .HasColumnType("bigint");
 
+                    b.Property<bool>("RepaymentNeedMade")
+                        .HasColumnType("boolean");
+
                     b.HasKey("Id");
 
                     b.HasIndex("AccountId")

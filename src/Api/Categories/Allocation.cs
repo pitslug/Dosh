@@ -60,8 +60,8 @@ public sealed class NeedConfiguration : IEntityTypeConfiguration<Need>
         builder.ToTable("Needs");
         builder.HasKey(n => n.Id);
         builder.HasIndex(n => n.CategoryId).IsUnique();
-        builder.Property(n => n.Kind).HasConversion<string>().HasMaxLength(20);
-        builder.Property(n => n.Mode).HasConversion<string>().HasMaxLength(20);
+        builder.Property(n => n.Kind).HasConversion(new StoredWordConverter<NeedKind>()).HasMaxLength(20);
+        builder.Property(n => n.Mode).HasConversion(new StoredWordConverter<NeedMode>()).HasMaxLength(20);
         builder.HasOne<Category>().WithMany().HasForeignKey(n => n.CategoryId).OnDelete(DeleteBehavior.Cascade);
     }
 }
