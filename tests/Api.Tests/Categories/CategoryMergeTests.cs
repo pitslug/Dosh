@@ -333,7 +333,8 @@ public class CategoryMergeTests
     public async Task The_target_is_written_with_the_items_version_it_was_read_with_so_a_line_item_gained_meanwhile_fails_the_save()
     {
         // The race itself runs only on Postgres (A_line_item_added_under_the_target_while_the_merge_runs...); here the hold is
-        // seen in the statement the save sends: the target's row is updated on the condition of the version it was read with.
+        // seen in the statement the save sends: the target's row is written with the version it was read with, as both its new
+        // value and its condition, so it changes nothing itself and fails if a line item raised it meanwhile.
         var commands = new CommandLog();
         var (app, _, _, takeaway, dining) = await HouseholdAsync(commands);
         using var _ = app;
@@ -341,8 +342,12 @@ public class CategoryMergeTests
 
         await app.Api.Ok(Merge(app.Api, takeaway, new { intoId = dining }));
 
-        Assert.Contains(commands.Seen, c => c.StartsWith("UPDATE \"Categories\" SET \"ItemsVersion\"", StringComparison.Ordinal)
-            && c.Contains("\"ItemsVersion\" = @", StringComparison.Ordinal) && c.Contains("WHERE", StringComparison.Ordinal));
+        var hold = Assert.Single(commands.Seen, c => c.Text.StartsWith("UPDATE \"Categories\" SET \"ItemsVersion\"", StringComparison.Ordinal)
+            && System.Text.RegularExpressions.Regex.Match(c.Text, "WHERE \"Id\" = (@\\w+)") is { Success: true } id && string.Equals(c.Parameters[id.Groups[1].Value]?.ToString(), dining.ToString(), StringComparison.OrdinalIgnoreCase));
+        var set = System.Text.RegularExpressions.Regex.Match(hold.Text, "SET \"ItemsVersion\" = (@\\w+)");
+        var where = System.Text.RegularExpressions.Regex.Match(hold.Text[hold.Text.IndexOf("WHERE", StringComparison.Ordinal)..], "\"ItemsVersion\" = (@\\w+)");
+        Assert.True(set.Success && where.Success, hold.Text);
+        Assert.Equal(hold.Parameters[where.Groups[1].Value], hold.Parameters[set.Groups[1].Value]);
     }
 
     [Fact]
@@ -514,9 +519,9 @@ public class CategoryMergeTests
     /// <summary>Every command text the app sends.</summary>
     private sealed class CommandLog : DbCommandInterceptor
     {
-        private readonly System.Collections.Concurrent.ConcurrentQueue<string> _seen = new();
+        private readonly System.Collections.Concurrent.ConcurrentQueue<(string Text, Dictionary<string, object?> Parameters)> _seen = new();
 
-        public IReadOnlyList<string> Seen => [.. _seen];
+        public IReadOnlyList<(string Text, Dictionary<string, object?> Parameters)> Seen => [.. _seen];
 
         public void Clear() => _seen.Clear();
 
@@ -534,7 +539,9 @@ public class CategoryMergeTests
 
         private void Record(System.Data.Common.DbCommand command)
         {
-            foreach (var statement in command.CommandText.Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)) _seen.Enqueue(statement);
+            var parameters = command.Parameters.Cast<System.Data.Common.DbParameter>()
+                .ToDictionary(p => p.ParameterName.StartsWith('@') ? p.ParameterName : "@" + p.ParameterName, p => p.Value is DBNull ? null : p.Value);
+            foreach (var statement in command.CommandText.Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)) _seen.Enqueue((statement, parameters));
         }
     }
 
