@@ -62,7 +62,9 @@ public sealed record BillView(
 /// Plan rounded up, 108.34 where <c>planCents</c> shows 108.33; for any other need its Plan; zero with no need), which the
 /// panel's Plan box shows (owner, 3 December 2026); the Plan column keeps <c>planCents</c>. <c>LaterAllocatedCents</c> is what
 /// is allocated to the category in every month after the one viewed, added up (<c>BudgetComputation.LaterAllocated</c>):
-/// hiding it sets each of those allocations to zero, so Hide's question names it (owner, 4 December 2026; SPEC 4.9).
+/// hiding it sets each of those allocations to zero, so Hide's question names it (owner, 4 December 2026; SPEC 4.9). It is
+/// signed: below zero, clearing the later months takes money from Unallocated. <c>HasLaterAllocations</c> is whether any
+/// month after the one viewed holds an allocation, judged per row, so allocations adding up to zero still count.
 /// </summary>
 public sealed record FundingView(
     long ToNeededCents,
@@ -79,7 +81,8 @@ public sealed record FundingView(
     IReadOnlyList<PeriodPartView> PlanParts,
     long SpareCents,
     long PlanFundCents,
-    long LaterAllocatedCents);
+    long LaterAllocatedCents,
+    bool HasLaterAllocations);
 
 /// <summary>What funding a period adds to one month: the month written yyyy-MM and an amount more than zero.</summary>
 public sealed record PeriodPartView(string Month, long AddCents);

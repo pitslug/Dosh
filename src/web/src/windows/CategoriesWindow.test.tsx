@@ -24,7 +24,7 @@ const { formatMoney } = await import('../money');
 const { today } = await import('../clock');
 const { toIsoMonth } = await import('../dates');
 const { keys } = await import('../queries');
-const { anyReturnSending } = await import('../budget/hideSending');
+const { anyHideSending } = await import('../budget/hideSending');
 
 function open(url: string) {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -705,7 +705,7 @@ describe('Name what is there (a line item under a category with history)', () =>
 // Owner, 3 December 2026: Hide on a category that holds money this month asks to return it to Unallocated first.
 describe('Hide in the window', () => {
   // Every hide a test sent has answered by its end: none is left on its way for the next.
-  afterEach(async () => { await waitFor(() => expect(anyReturnSending()).toBe(false)); });
+  afterEach(async () => { await waitFor(() => expect(anyHideSending()).toBe(false)); });
   const thisMonth = () => toIsoMonth(today());
   const available = async (id: string) => must(findCategory((await home().getBudget(thisMonth(), 'month', 'now')).groups, id)).figures.availableCents;
   const hidden = async (id: string) => must(findCategory((await home().getBudget(thisMonth(), 'month', 'now')).groups, id)).isHidden;
@@ -917,7 +917,7 @@ describe('Hide in the window', () => {
         if (how === 'Cancel') fireEvent.click(row('Fuel').getByRole('button', { name: 'Cancel' }));
         else expect(fireEvent.keyDown(go, { key: 'Escape' })).toBe(false);
         await waitFor(() => expect(row('Fuel').queryByRole('button', { name: GO })).toBeNull());
-        expect(document.getElementById('toast')?.textContent).toBe('Return and hide is still on its way.');
+        expect(document.getElementById('toast')?.textContent).toBe('Fuel is still being hidden.');
         expect(screen.getByRole('dialog', { name: 'Categories' })).toBeTruthy();
         await waitFor(() => expect(document.activeElement).toBe(win().getByRole('button', { name: 'Hide Fuel' })));
       } finally {
@@ -945,11 +945,11 @@ describe('Hide in the window', () => {
       await win().findByRole('group', { name: 'Group Bills' });
       const read = vi.spyOn(home(), 'getBudget');
       const reads = read.mock.calls.length;
-      expect(document.getElementById('toast')?.textContent).not.toBe('Return and hide is still on its way.');
+      expect(document.getElementById('toast')?.textContent).not.toBe('Fuel is still being hidden.');
       fireEvent.click(win().getByRole('button', { name: 'Hide Fuel' }));
       expect(read.mock.calls.length).toBe(reads);
       expect(win().queryByRole('button', { name: GO })).toBeNull();
-      await waitFor(() => expect(document.getElementById('toast')?.textContent).toBe('Return and hide is still on its way.'));
+      await waitFor(() => expect(document.getElementById('toast')?.textContent).toBe('Fuel is still being hidden.'));
     } finally {
       release();
     }

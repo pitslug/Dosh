@@ -1,7 +1,7 @@
 import type { CSSProperties } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { api } from '../../api';
-import type { BudgetCategory, BudgetMonth, Runway, Scale } from '../../api/types';
+import type { BudgetCategory, BudgetGroup, BudgetMonth, Runway, Scale } from '../../api/types';
 import { payFlag, periodHolding, runwayCellClass } from '../../budget/layouts';
 import { findCategory, type EmptyReason } from '../../budget/logic';
 import { dayText, toIso } from '../../dates';
@@ -11,6 +11,7 @@ import { keys, useRunway } from '../../queries';
 import type { RowMenuHooks } from './BudgetRowMenu';
 import { EmptyCategories } from './EmptyCategories';
 import { GroupTwist, type GroupFolding } from './GroupTwist';
+import { HiddenList } from './HiddenList';
 import { availableClass } from './pill';
 import type { BudgetView } from './useBudgetView';
 
@@ -89,9 +90,11 @@ const swatch = (style: CSSProperties) => <i style={style} />;
  * cell is what falls due then and whether the category's money already covers it; in Plan every column is the
  * server's averaged figure. Nothing here works out a date or a figure. `data.groups` is `visibleGroups`: hidden categories out (the server gives those no runway row either).
  */
-export function RunwayLayout({ data, empty, view, today, selectedId, onSelect, collapsed, onToggle, shutGroups, onToggleGroup, rowMenu }: GroupFolding & {
+export function RunwayLayout({ data, empty, view, today, selectedId, onSelect, collapsed, onToggle, shutGroups, onToggleGroup, rowMenu, allGroups }: GroupFolding & {
   data: BudgetMonth; empty: EmptyReason | null; view: BudgetView; today: Date; selectedId: string | null; onSelect: (id: string) => void;
   collapsed: Set<string>; onToggle: (id: string) => void; rowMenu: RowMenuHooks;
+  /** The budget as the server sent it: Hidden ({n}) under the last row lists its hidden categories (owner, 4 December 2026). */
+  allGroups: BudgetGroup[];
 }) {
   // Its own reads at its own scale, under keys of their own: the table's month read is never its placeholder.
   const runwayQuery = useRunway(data.budgetId, data.month, RUNWAY_SCALE);
@@ -147,6 +150,7 @@ export function RunwayLayout({ data, empty, view, today, selectedId, onSelect, c
           ))}
         </tbody>
       </table>
+      <HiddenList groups={allGroups} budgetId={data.budgetId} />
       {empty && <EmptyCategories reason={empty} />}
       <div className="legend">
         {now ? (

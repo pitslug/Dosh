@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type FormEvent, type Keyb
 import { useQueryClient } from '@tanstack/react-query';
 import { api, ApiError, errorText } from '../api';
 import type { BudgetMonth, Category, CategoryGroup, CategoryItem } from '../api/types';
-import { beginReturn, endReturn, isReturnSending, useReturnsSending } from '../budget/hideSending';
+import { beginHide, endHide, isHideSending, useHidesSending } from '../budget/hideSending';
 import { findCategory, hideAsk, hideReturnedWords, hideWords, type HideAsk } from '../budget/logic';
 import { reorderChanges } from '../budget/reorder';
 import { today } from '../clock';
@@ -93,8 +93,8 @@ export function CategoriesWindow({ budgetId, at }: { budgetId: string; at: strin
   // Rows whose hide is on its way, kept for the whole budget (`hideSending`, shared with the budget page and with this
   // window opened again): the question's button reads busy and Hide does nothing. Escape and Cancel close the question,
   // saying the hide is still on its way.
-  const sendingIds = useReturnsSending(budgetId);
-  const sending = (id: string) => isReturnSending(budgetId, id);
+  const sendingIds = useHidesSending(budgetId);
+  const sending = (id: string) => isHideSending(budgetId, id);
   // Whether the window is still open: an answer that lands after it closed only ever toasts.
   const mounted = useRef(true);
   useEffect(() => {
@@ -355,7 +355,7 @@ export function CategoriesWindow({ budgetId, at }: { budgetId: string; at: strin
     hidingRef.current = null;
     setHidingState(null);
   }, [goneId, goneError, toast]);
-  // A question that changes kind on a newer read (its Return button gone, or come) keeps the focus in it: when the
+  // A question that changes kind on a newer read (its button gone, or come) keeps the focus in it: when the
   // focus was in its row or lost with a removed button, it goes to the question's first button.
   const liveId = hidingLive?.id ?? null, liveKind = hidingLive?.ask.kind ?? null;
   useEffect(() => {
@@ -393,7 +393,7 @@ export function CategoriesWindow({ budgetId, at }: { budgetId: string; at: strin
    */
   async function startHide(item: CategoryItem) {
     // Nothing while this row's hide is on its way, and a toast says so.
-    if (sending(item.id)) { toast(HIDE_TEXT.stillOnWay); return; }
+    if (sending(item.id)) { toast(HIDE_TEXT.stillOnWay(item.name)); return; }
     setErr(null);
     setFound(null);
     setConfirm(null);
@@ -421,7 +421,7 @@ export function CategoriesWindow({ budgetId, at }: { budgetId: string; at: strin
   function closeHide(n: number) {
     const h = hidingRef.current;
     if (h?.n !== n) return;
-    if (sending(h.id)) toast(HIDE_TEXT.stillOnWay);
+    if (sending(h.id)) toast(HIDE_TEXT.stillOnWay(groups ? findItem(groups, h.id)?.name ?? '' : ''));
     setHiding(null);
     focusLater(sel('cat-hide', h.id));
   }
@@ -450,14 +450,14 @@ export function CategoriesWindow({ budgetId, at }: { budgetId: string; at: strin
    * once the window has closed. The month is then read again and every open question follows the new read.
    */
   async function sendHide(item: CategoryItem, n: number | null) {
-    if (!beginReturn(budgetId, item.id)) return;
+    if (!beginHide(budgetId, item.id)) return;
     setErr(null);
     setFound(null);
     let done;
     try {
       done = await hide({ budgetId, month: hideMonth, scale: 'month', mode: 'now' }, item);
     } catch (e) {
-      endReturn(budgetId, item.id);
+      endHide(budgetId, item.id);
       const text = errorText(e);
       const h = mounted.current ? hidingRef.current : null;
       // A hide at once shows its refusal under its row; a question's goes into it while it is open, otherwise a toast.
@@ -466,7 +466,7 @@ export function CategoriesWindow({ budgetId, at }: { budgetId: string; at: strin
       else toast(text);
       return;
     }
-    endReturn(budgetId, item.id);
+    endHide(budgetId, item.id);
     if (mounted.current) closeRow(item.id);
     toast(`${hideReturnedWords(done.answer.returnedCents, done.answer.laterCents)}${item.name} hidden`);
     await done.refreshed;

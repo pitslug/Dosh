@@ -92,24 +92,35 @@ describe('hiddenList', () => {
 });
 
 describe('hideAsk', () => {
-  const holding = (available: number, later: number) =>
-    cat('a', { figures: fig({ availableCents: available }), funding: { laterAllocatedCents: later } as Funding });
+  const holding = (available: number, later: number, hasLater = later !== 0) =>
+    cat('a', { figures: fig({ availableCents: available }), funding: { laterAllocatedCents: later, hasLaterAllocations: hasLater } as Funding });
   it('hides at once a category whose Available is zero with nothing allocated later, whatever else its month holds', () => {
     expect(hideAsk(cat('a', { figures: fig({ allocatedCents: 500, activityCents: -500 }) }), false)).toEqual({ kind: 'now' });
     expect(hideAsk(holding(0, 0), false)).toEqual({ kind: 'now' });
   });
   // Owner, 4 December 2026: the whole Available and every later allocation go back; the figures are the server's.
   it('asks to return everything a category holds this month', () => {
-    expect(hideAsk(holding(1234, 0), false)).toEqual({ kind: 'return', cents: 1234, laterCents: 0 });
+    expect(hideAsk(holding(1234, 0), false)).toEqual({ kind: 'return', cents: 1234, laterCents: 0, hasLater: false });
   });
   it('asks when only later months hold allocations, and only that clause is true', () => {
-    expect(hideAsk(holding(0, 60000), false)).toEqual({ kind: 'return', cents: 0, laterCents: 60000 });
+    expect(hideAsk(holding(0, 60000), false)).toEqual({ kind: 'return', cents: 0, laterCents: 60000, hasLater: true });
+  });
+  it('asks when later allocations add up to zero: any later allocation counts, judged per row', () => {
+    expect(hideAsk(holding(0, 0, true), false)).toEqual({ kind: 'return', cents: 0, laterCents: 0, hasLater: true });
+    expect(hideWords('Holiday', { kind: 'return', cents: 0, laterCents: 0, hasLater: true }).later)
+      .toBe('It has allocations in later months; they are cleared too.');
+  });
+  it('words later allocations below zero as money taken from Unallocated, in the question and the toast', () => {
+    expect(hideWords('Holiday', { kind: 'return', cents: 1234, laterCents: -500, hasLater: true }).later)
+      .toBe('Its later months take $5.00 from Unallocated when cleared.');
+    expect(hideReturnedWords(1234, -500)).toBe('Returned $12.34 to Unallocated; clearing later months took $5.00 from it. ');
+    expect(hideReturnedWords(0, -500)).toBe('Clearing later months took $5.00 from Unallocated. ');
   });
   it('words the question from the server\'s figures, the later sentence only when later months hold allocations', () => {
-    expect(hideWords('Holiday', { kind: 'return', cents: 23000, laterCents: 60000 }))
+    expect(hideWords('Holiday', { kind: 'return', cents: 23000, laterCents: 60000, hasLater: true }))
       .toEqual({ main: 'Holiday holds $230.00.', later: 'Its allocations in later months, $600.00 in all, go back to Unallocated as well.' });
-    expect(hideWords('Groceries', { kind: 'return', cents: 1234, laterCents: 0 })).toEqual({ main: 'Groceries holds $12.34.', later: null });
-    expect(hideWords('Holiday', { kind: 'return', cents: 0, laterCents: 500 }).main).toBe('Holiday holds nothing this month.');
+    expect(hideWords('Groceries', { kind: 'return', cents: 1234, laterCents: 0, hasLater: false })).toEqual({ main: 'Groceries holds $12.34.', later: null });
+    expect(hideWords('Holiday', { kind: 'return', cents: 0, laterCents: 500, hasLater: true }).main).toBe('Holiday holds nothing this month.');
     expect(HIDE_TEXT.go).toBe('Return to Unallocated, then hide');
   });
   it('says what the answer returned, and nothing when it returned nothing', () => {
@@ -126,8 +137,18 @@ describe('hideAsk', () => {
     expect(hideAsk(cat('p', { items: [cat('x'), cat('y', { figures: fig({ activityCents: -5 }) })] }), false)).toEqual({ kind: 'now' });
   });
   it('counts a line item with only a later allocation as holding money', () => {
-    const later = cat('y', { funding: { laterAllocatedCents: 100 } as Funding });
+    const later = cat('y', { funding: { laterAllocatedCents: 100, hasLaterAllocations: true } as Funding });
     expect(hideAsk(cat('p', { items: [cat('x'), later] }), false)).toEqual({ kind: 'items' });
+    // Later allocations that add up to zero are still allocations: judged per row, never by the sum.
+    const netZero = cat('y', { funding: { laterAllocatedCents: 0, hasLaterAllocations: true } as Funding });
+    expect(hideAsk(cat('p', { items: [cat('x'), netZero] }), false)).toEqual({ kind: 'items' });
+  });
+  it('names a hidden line item with only later allocations, saying how to clear them', () => {
+    const hid = cat('garden', { name: 'Garden', isHidden: true, funding: { laterAllocatedCents: 0, hasLaterAllocations: true } as Funding });
+    const ask = hideAsk(cat('house', { name: 'House', items: [cat('x'), hid] }), false);
+    expect(ask).toEqual({ kind: 'hiddenItem', name: 'Garden', cents: 0 });
+    expect(hideWords('House', ask as Exclude<typeof ask, { kind: 'now' }>).main)
+      .toBe('Garden, a hidden line item of House, has allocations in later months. Show it and hide it again to clear them.');
   });
   it('names a hidden line item that still holds money or is overspent, rather than asking to hide it', () => {
     const held = cat('x', { isHidden: true, figures: fig({ availableCents: 700 }) });
@@ -252,7 +273,7 @@ describe('loanNeedWarnings', () => {
 
 describe('fundingChoices', () => {
   const need = { kind: 'monthly' as const, amountCents: 40000, mode: 'topUp' as const, scheduledItemId: null };
-  const funding = { toNeededCents: 40000, overfundedCents: 0, lastMonthAllocatedCents: 50000, lastMonthSpentCents: 60000, averageAllocatedCents: 40000, averageSpentCents: 30000, averageMonths: 3, toCoverShortfallCents: 40000, periodAddCents: 0, periodParts: [], planAddCents: 0, planParts: [], spareCents: 0, planFundCents: 0, laterAllocatedCents: 0 };
+  const funding = { toNeededCents: 40000, overfundedCents: 0, lastMonthAllocatedCents: 50000, lastMonthSpentCents: 60000, averageAllocatedCents: 40000, averageSpentCents: 30000, averageMonths: 3, toCoverShortfallCents: 40000, periodAddCents: 0, periodParts: [], planAddCents: 0, planParts: [], spareCents: 0, planFundCents: 0, laterAllocatedCents: 0, hasLaterAllocations: false };
   it('has no Fund to Needed choice: the Now box funds the period on screen (SPEC 2.3)', () =>
     expect(Object.keys(fundingChoices(cat('g', { need, funding, figures: fig({ allocatedCents: 10000, availableCents: 10000 }) })))).toEqual(['shortfall', 'earlier', 'takeBack']));
   it('copies earlier months as the new allocation', () => {
@@ -288,7 +309,7 @@ describe('fundingChoices', () => {
 });
 
 describe('fundingChoices without a need or with money carried in', () => {
-  const funding = { toNeededCents: 4000, overfundedCents: 0, lastMonthAllocatedCents: null, lastMonthSpentCents: null, averageAllocatedCents: null, averageSpentCents: null, averageMonths: 0, toCoverShortfallCents: 4000, periodAddCents: 0, periodParts: [], planAddCents: 0, planParts: [], spareCents: 0, planFundCents: 0, laterAllocatedCents: 0 };
+  const funding = { toNeededCents: 4000, overfundedCents: 0, lastMonthAllocatedCents: null, lastMonthSpentCents: null, averageAllocatedCents: null, averageSpentCents: null, averageMonths: 0, toCoverShortfallCents: 4000, periodAddCents: 0, periodParts: [], planAddCents: 0, planParts: [], spareCents: 0, planFundCents: 0, laterAllocatedCents: 0, hasLaterAllocations: false };
   it('offers no Needed choices for a category with no need', () => {
     const { takeBack } = fundingChoices(cat('g', { funding, figures: fig({ allocatedCents: 4000, availableCents: 4000 }) }));
     expect(takeBack.map((o) => o.key)).toEqual(['left', 'clear']);

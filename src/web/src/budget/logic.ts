@@ -57,21 +57,27 @@ export function hiddenEntries(groups: BudgetGroup[]): HiddenEntry[] {
  */
 export type HideAsk = { kind: 'now' }
   /** Return `cents` (Available, zero or more) and `laterCents` (later months' allocations) to Unallocated, then hide. */
-  | { kind: 'return'; cents: Cents; laterCents: Cents }
+  | { kind: 'return'; cents: Cents; laterCents: Cents; hasLater: boolean }
   | { kind: 'overspent'; cents: Cents } | { kind: 'items' }
-  /** A line item already hidden still holds money (`cents` above zero) or is overspent (below): it is named, since asking to hide it means nothing. */
+  /**
+   * A line item already hidden still holds money (`cents` above zero), is overspent (below), or holds nothing this month but
+   * has allocations in later months (zero): it is named, since asking to hide it means nothing.
+   */
   | { kind: 'hiddenItem'; name: string; cents: Cents };
+/** Whether a leaf has any allocation in a later month, the server's per-row judgement (a sum of zero still counts). */
+const hasLater = (c: BudgetCategory) => c.funding?.hasLaterAllocations ?? false;
 export function hideAsk(c: BudgetCategory, isBuffer: boolean): HideAsk {
   if (c.kind !== 'normal' || isBuffer) return { kind: 'now' };
   if (c.items.length) {
-    const held = c.items.filter((i) => i.figures.availableCents !== 0 || (i.funding?.laterAllocatedCents ?? 0) !== 0);
-    const hidden = held.find((i) => i.isHidden && i.figures.availableCents !== 0);
+    // Per line item, and a later allocation per row, never by sums (owner, 4 December 2026).
+    const held = c.items.filter((i) => i.figures.availableCents !== 0 || hasLater(i));
+    const hidden = held.find((i) => i.isHidden);
     if (hidden) return { kind: 'hiddenItem', name: hidden.name, cents: hidden.figures.availableCents };
     return held.length ? { kind: 'items' } : { kind: 'now' };
   }
   const a = c.figures.availableCents, later = c.funding?.laterAllocatedCents ?? 0;
   if (a < 0) return { kind: 'overspent', cents: -a };
-  return a === 0 && later === 0 ? { kind: 'now' } : { kind: 'return', cents: a, laterCents: later };
+  return a === 0 && !hasLater(c) ? { kind: 'now' } : { kind: 'return', cents: a, laterCents: later, hasLater: hasLater(c) };
 }
 
 /** The words of Hide's question or answer for a category, by what `hideAsk` found: one sentence, and for a return a second about later months (or null). */
@@ -79,16 +85,25 @@ export function hideWords(name: string, ask: Exclude<HideAsk, { kind: 'now' }>):
   switch (ask.kind) {
     case 'return': return {
       main: ask.cents ? HIDE_TEXT.holds(name, formatMoney(ask.cents)) : HIDE_TEXT.holdsNothing(name),
-      later: ask.laterCents ? HIDE_TEXT.later(formatMoney(ask.laterCents)) : null,
+      // The later figure is signed: below zero, clearing those months takes money from Unallocated.
+      later: !ask.hasLater ? null : ask.laterCents > 0 ? HIDE_TEXT.later(formatMoney(ask.laterCents))
+        : ask.laterCents < 0 ? HIDE_TEXT.laterTakes(formatMoney(-ask.laterCents)) : HIDE_TEXT.laterNetZero,
     };
     case 'overspent': return { main: HIDE_TEXT.overspent(name, formatMoney(ask.cents)), later: null };
     case 'items': return { main: HIDE_TEXT.items(name), later: null };
-    case 'hiddenItem': return { main: HIDE_TEXT.hiddenItem(ask.name, name, formatMoney(Math.abs(ask.cents)), ask.cents > 0), later: null };
+    case 'hiddenItem': return {
+      main: ask.cents === 0 ? HIDE_TEXT.hiddenItemLater(ask.name, name) : HIDE_TEXT.hiddenItem(ask.name, name, formatMoney(Math.abs(ask.cents)), ask.cents > 0),
+      later: null,
+    };
   }
 }
 
-/** What a hide's answer returned, in words ("Returned … to Unallocated. "), or '' when it returned nothing. */
+/**
+ * What a hide's answer did to Unallocated, in words ("Returned … to Unallocated. "), or '' when it moved nothing. `laterCents`
+ * is signed: below zero, clearing the later months took that much from Unallocated, and the words say so.
+ */
 export function hideReturnedWords(returnedCents: Cents, laterCents: Cents): string {
+  if (laterCents < 0) return HIDE_TEXT.laterTook(returnedCents ? formatMoney(returnedCents) : null, formatMoney(-laterCents));
   return returnedCents || laterCents ? HIDE_TEXT.returned(formatMoney(returnedCents), laterCents ? formatMoney(laterCents) : null) : '';
 }
 

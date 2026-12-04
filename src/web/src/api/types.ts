@@ -635,6 +635,11 @@ export interface Funding {
    * a hide sets each of those allocations to zero, so Hide's question names it.
    */
   laterAllocatedCents: Cents;
+  /**
+   * Whether any month after the one viewed holds an allocation to this category, judged per row: allocations adding up to
+   * zero still count, and a hide still clears them.
+   */
+  hasLaterAllocations: boolean;
 }
 
 /** What funding a period adds to one month. */

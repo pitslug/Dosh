@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react';
 import { api, errorText } from '../../api';
 import type { BudgetCategory, BudgetMonth } from '../../api/types';
-import { beginReturn, endReturn, isReturnSending, useReturnsSending } from '../../budget/hideSending';
+import { beginHide, endHide, isHideSending, useHidesSending } from '../../budget/hideSending';
 import { findCategory, hiddenEntries, hideAsk, hideReturnedWords } from '../../budget/logic';
 import { BUFFER_TEXT, HIDE_TEXT } from '../../labels';
 import { useInvalidatePlan } from '../../queries';
@@ -82,7 +82,10 @@ export function useBudgetRowMenu({ data, mayAllocate, mover, onSelect, onNeed, l
   const invalidate = useInvalidatePlan();
   const hide = useHide();
   const openWindow = useOpenWindow();
-  const category = (id: string) => (data ? findCategory(data.groups, id) : undefined);
+  // The newest budget on screen, read when an answer lands (a rename's refresh), never the one a handler was made with.
+  const dataRef = useRef(data);
+  dataRef.current = data;
+  const category = (id: string) => (dataRef.current ? findCategory(dataRef.current.groups, id) : undefined);
   const rowOf = (id: string) => document.querySelector<HTMLElement>(`[data-cat="${id}"]`);
   // Where the focus goes back once a box has gone: a row (a Board tile is a button again only once Rename's box has gone),
   // a row's name button (the name panel closed), or the Hidden control (a hide took the row off the page; failing that, the
@@ -139,7 +142,7 @@ export function useBudgetRowMenu({ data, mayAllocate, mover, onSelect, onNeed, l
    * hide completes: its button reads busy, a click elsewhere leaves its box open, and Hide on that row does nothing. Escape
    * and Cancel close the box, saying the hide is still on its way; its outcome is then a toast.
    */
-  const sendingIds = useReturnsSending(data?.budgetId);
+  const sendingIds = useHidesSending(data?.budgetId);
   const targetKey = mover.target ? `${mover.target.budgetId}|${mover.target.month}|${mover.target.mode}` : null;
   const hidingCat = hiding ? category(hiding.id) : undefined;
   const hidingAsk = hidingCat && data ? hideAsk(hidingCat, data.buffer?.categoryId === hidingCat.id) : null;
@@ -162,8 +165,8 @@ export function useBudgetRowMenu({ data, mayAllocate, mover, onSelect, onNeed, l
   hidingNow.current = hidingLive;
   function closeHiding(keepFocus?: boolean) {
     const h = hiding;
-    const sending = !!(h && data && isReturnSending(data.budgetId, h.id));
-    if (sending) toast(HIDE_TEXT.stillOnWay);
+    const sending = !!(h && data && isHideSending(data.budgetId, h.id));
+    if (sending && h) toast(HIDE_TEXT.stillOnWay(category(h.id)?.name ?? ''));
     setHiding(null);
     // From the name panel, Cancel (or Escape) goes back to it with Hide in focus, unless the hide is already on its way.
     if (h?.fromPanel && !sending && !keepFocus) {
@@ -183,21 +186,21 @@ export function useBudgetRowMenu({ data, mayAllocate, mover, onSelect, onNeed, l
     const t = mover.target;
     if (!t) return 'Wait for the month to load, then try again.';
     const budgetId = t.budgetId;
-    if (!beginReturn(budgetId, c.id)) return null;
+    if (!beginHide(budgetId, c.id)) return null;
     setHiding((cur) => (n !== null && cur?.n === n ? { ...cur, error: '' } : cur));
     const group = data?.groups.find((g) => g.categories.some((x) => x.id === c.id || x.items.some((i) => i.id === c.id)))?.name;
     let done;
     try {
       done = await hide(t, c);
     } catch (e) {
-      endReturn(budgetId, c.id);
+      endHide(budgetId, c.id);
       const text = errorText(e);
       // Something changed since the month was read: the question (refreshed by the hide) follows the newest read.
       if (n !== null && hidingNow.current?.n === n) setHiding((cur) => (cur?.n === n ? { ...cur, error: text } : cur));
       else toast(text);
       return text;
     }
-    endReturn(budgetId, c.id);
+    endHide(budgetId, c.id);
     // A hide that lands closes any question on its row, whichever press opened it.
     setHiding((cur) => (cur?.id === c.id ? null : cur));
     const { answer } = done;
@@ -210,7 +213,7 @@ export function useBudgetRowMenu({ data, mayAllocate, mover, onSelect, onNeed, l
   /** Hide pressed (the row menu or the name panel): at once, or the question. Nothing while this row's hide is on its way. */
   function startHide(c: BudgetCategory, back: HTMLElement, fromPanel: boolean) {
     if (!data) return;
-    if (isReturnSending(data.budgetId, c.id)) { toast(HIDE_TEXT.stillOnWay); return; }
+    if (isHideSending(data.budgetId, c.id)) { toast(HIDE_TEXT.stillOnWay(c.name)); return; }
     const ask = hideAsk(c, data.buffer?.categoryId === c.id);
     if (ask.kind === 'now') void sendHide(c, null);
     else setHiding({ id: c.id, back, key: targetKey, error: '', n: ++asked.current, fromPanel });
@@ -279,23 +282,23 @@ export function useBudgetRowMenu({ data, mayAllocate, mover, onSelect, onNeed, l
     setPanel(null);
     if (p && !keepFocus) setRefocus({ id: p.id, name: true });
   }
-  /** Saves a typed name; true when there was nothing to save or it saved. A refusal stays under the box. */
-  async function savePanelName(): Promise<boolean> {
+  /** Saves a typed name; the name it now has when there was nothing to save or it saved, null on a refusal (which stays under the box). */
+  async function savePanelName(): Promise<string | null> {
     const p = panelRef.current;
     const c = p && category(p.id);
-    if (!p || !c || !data || panelSaving.current) return false;
+    if (!p || !c || !data || panelSaving.current) return null;
     const name = p.draft.trim().split(/\s+/).filter(Boolean).join(' ');
-    if (!name || name === c.name) return true;
+    if (!name || name === c.name) return c.name;
     panelSaving.current = true;
     const budgetId = data.budgetId;
     try {
       await api.forBudget(budgetId).updateCategory(c.id, { name });
       toast(`Renamed to ${name}`);
-      return true;
+      return name;
     } catch (e) {
       const err = errorText(e);
       if (panelRef.current?.id === p.id) setPanel({ ...panelRef.current, err });
-      return false;
+      return null;
     } finally {
       panelSaving.current = false;
       await invalidate(budgetId);
@@ -347,14 +350,15 @@ export function useBudgetRowMenu({ data, mayAllocate, mover, onSelect, onNeed, l
       {panel && panelCat && panelRow && (
         <NamePanel key={`${panel.id}|${panel.focusHide}`} name={panelCat.name} state={panel} anchor={panelRow} nameButton={nameButton}
           onDraft={(draft) => panelRef.current && setPanel({ ...panelRef.current, draft, err: '' })}
-          onOk={() => void savePanelName().then((ok) => { if (ok && panelRef.current?.id === panel.id) closePanel(); })}
+          onOk={() => void savePanelName().then((saved) => { if (saved !== null && panelRef.current?.id === panel.id) closePanel(); })}
           onCancel={closePanel}
-          onHide={() => void savePanelName().then((ok) => {
+          onHide={() => void savePanelName().then((saved) => {
             const p = panelRef.current;
-            if (!ok || p?.id !== panel.id) return;
+            if (saved === null || p?.id !== panel.id) return;
+            // The newest figures, under the name just saved (the read on screen may not have caught up with the rename).
             const c = category(p.id);
             setPanel(null);
-            if (c) startHide(c, rowOf(c.id) ?? panelRow, true);
+            if (c) startHide({ ...c, name: saved }, rowOf(c.id) ?? panelRow, true);
           })}
           onEditCategories={() => {
             const back = nameButtonOf(panel.id) ?? panelRow;

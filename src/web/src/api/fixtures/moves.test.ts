@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { createFixtureApi, FIXTURE_BUDGET_ID } from '.';
 import { FIXTURE_MONTH } from './seed';
+import { findCategory } from '../../budget/logic';
 
 function must<T>(v: T | null | undefined): T {
   if (v === null || v === undefined) throw new Error('missing');
@@ -49,6 +50,24 @@ describe('moves in the fixtures', () => {
     expect(undone.f.availableCents).toBe(before.f.availableCents);
     expect(laterOf(undone.month, 'fuel')).toBe(30000);
     expect(undone.month.groups.flatMap((g) => g.categories).find((c) => c.id === 'fuel')?.isHidden).toBe(true);
+  });
+
+  it('judge a category\'s line items per row as the server does: later allocations adding up to zero still hold money', async () => {
+    const h = createFixtureApi({ signedIn: true, laterAllocations: [
+      { budgetId: FIXTURE_BUDGET_ID, categoryId: 'power', month: '2027-01', cents: 100 },
+      { budgetId: FIXTURE_BUDGET_ID, categoryId: 'power', month: '2027-02', cents: -100 },
+    ] }).forBudget(FIXTURE_BUDGET_ID);
+    const m = await h.getBudget(FIXTURE_MONTH, 'month', 'now');
+    const utilities = must(m.groups.flatMap((g) => g.categories).find((c) => c.id === 'utilities'));
+    for (const i of utilities.items) await h.setAllocation(FIXTURE_MONTH, i.id, i.figures.allocatedCents - i.figures.availableCents);
+    const power = must(findCategory((await h.getBudget(FIXTURE_MONTH, 'month', 'now')).groups, 'power'));
+    expect([power.figures.availableCents, must(power.funding).laterAllocatedCents, must(power.funding).hasLaterAllocations]).toEqual([0, 0, true]);
+    await expect(h.hideCategory(FIXTURE_MONTH, 'utilities', 'month', 'now'))
+      .rejects.toMatchObject({ status: 409, code: 'line_items_hold_money', message: 'Utilities has line items holding money. Hide each line item first.' });
+    await h.updateCategory('power', { isHidden: true });
+    await expect(h.hideCategory(FIXTURE_MONTH, 'utilities', 'month', 'now')).rejects.toMatchObject({
+      status: 409, code: 'line_items_hold_money', message: 'Electricity, a hidden line item of Utilities, has allocations in later months. Show it and hide it again to clear them.',
+    });
   });
 
   it('refuse a hide as the server does, in its words and codes, hiding nothing', async () => {

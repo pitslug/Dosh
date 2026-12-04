@@ -103,7 +103,7 @@ export function BudgetPage() {
         )}
         {layout === 'runway' && (
           <RunwayLayout data={shown} empty={empty} view={view} today={today()} selectedId={selectedId} onSelect={setSelected} collapsed={collapsed} onToggle={toggle}
-            shutGroups={shutGroups} onToggleGroup={onToggleGroup} rowMenu={rowMenu.hooks} />
+            shutGroups={shutGroups} onToggleGroup={onToggleGroup} rowMenu={rowMenu.hooks} allGroups={data?.groups ?? []} />
         )}
         {layout === 'board' && (
           <BoardLayout data={shown} empty={empty} view={view} ctx={ctx} selectedId={selectedId} onSelect={setSelected}
@@ -114,7 +114,8 @@ export function BudgetPage() {
             onEditNeed={() => setOpen({ kind: 'need', categoryId: selectedCat.id })} />
         )}
       </div>
-      <MoveBox data={shown} mover={mover} />
+      {/* The budget as sent: the move box leaves hidden categories out itself, either way (SPEC 4.6). */}
+      <MoveBox data={data ?? shown} mover={mover} />
       {rowMenu.menu}
       {needCategory && open?.kind === 'need' && <NeedDialog key={open.categoryId} budgetId={shown.budgetId} category={needCategory} onClose={() => setOpen(null)} />}
     </div>

@@ -23,7 +23,7 @@ const { formatMoney } = await import('../../money');
 const { today } = await import('../../clock');
 const { toIsoMonth } = await import('../../dates');
 const { keys } = await import('../../queries');
-const { anyReturnSending } = await import('../../budget/hideSending');
+const { anyHideSending } = await import('../../budget/hideSending');
 
 function open(layout: 'list' | 'runway' | 'board' = 'list', month = '2026-12') {
   localStorage.setItem(budgetViewKey(FIXTURE_BUDGET_ID), JSON.stringify({ scale: 'month', mode: 'now', layout }));
@@ -166,7 +166,7 @@ describe('the budget row menu', () => {
 // hidden category has no row on the page and is shown again from Hidden, under the table.
 describe('Hide on a category that holds money', () => {
   // Every hide a test sent has answered by its end: none is left on its way for the next.
-  afterEach(async () => { await waitFor(() => expect(anyReturnSending()).toBe(false)); });
+  afterEach(async () => { await waitFor(() => expect(anyHideSending()).toBe(false)); });
   const ask = () => screen.getByRole('dialog', { name: /^Hide / });
   // The month on screen is today's month, so the figures are read from the invented server for it, never written in.
   const thisMonth = () => toIsoMonth(today());
@@ -211,6 +211,29 @@ describe('Hide on a category that holds money', () => {
     expect(within(next).getByText('Its allocations in later months, $50.00 in all, go back to Unallocated as well.')).toBeTruthy();
     fireEvent.click(go(next), { detail: 1 });
     await waitFor(() => expect(toast()).toBe('Returned $0.00 and $50.00 from later months to Unallocated. Phones hidden. Show it again from Hidden (1), under the table.'));
+  });
+
+  it('asks when later months hold allocations that add up to zero, saying they are cleared too', async () => {
+    server.api = createFixtureApi({ signedIn: true, laterAllocations: [
+      { budgetId: FIXTURE_BUDGET_ID, categoryId: 'phones', month: '2027-01', cents: 30000 },
+      { budgetId: FIXTURE_BUDGET_ID, categoryId: 'phones', month: '2027-02', cents: -30000 },
+    ] });
+    const hideSpy = vi.spyOn(home(), 'hideCategory');
+    open('list', thisMonth());
+    expect(await figure('phones')).toBe(0);
+    const box = await hide('Phones');
+    expect(within(box).getByText('Phones holds nothing this month.')).toBeTruthy();
+    expect(within(box).getByText('It has allocations in later months; they are cleared too.')).toBeTruthy();
+    expect(hideSpy).not.toHaveBeenCalled();
+  });
+
+  it('words later allocations below zero as money taken from Unallocated, in the question and the toast', async () => {
+    server.api = createFixtureApi({ signedIn: true, laterAllocations: [{ budgetId: FIXTURE_BUDGET_ID, categoryId: 'phones', month: '2027-01', cents: -500 }] });
+    open('list', thisMonth());
+    const box = await hide('Phones');
+    expect(within(box).getByText('Its later months take $5.00 from Unallocated when cleared.')).toBeTruthy();
+    fireEvent.click(go(box), { detail: 1 });
+    await waitFor(() => expect(toast()).toBe('Clearing later months took $5.00 from Unallocated. Phones hidden. Show it again from Hidden (1), under the table.'));
   });
 
   it('the press sends one hide to the month on screen, says what it returned, and the row leaves the page for Hidden, which takes the focus', async () => {
@@ -331,7 +354,7 @@ describe('Hide on a category that holds money', () => {
       fireEvent.contextMenu(await rowOf('Fuel'), { clientX: 10, clientY: 10 });
       fireEvent.keyDown(document.activeElement as Element, { key: 'h' });
       expect(screen.queryByRole('dialog', { name: /^Hide / })).toBeNull();
-      await waitFor(() => expect(toast()).toBe('Return and hide is still on its way.'));
+      await waitFor(() => expect(toast()).toBe('Fuel is still being hidden.'));
       await hide('Utilities');
     } finally {
       release();
@@ -381,7 +404,7 @@ describe('Hide on a category that holds money', () => {
         if (how === 'Escape') expect(fireEvent.keyDown(button, { key: 'Escape' })).toBe(false);
         else fireEvent.click(within(box).getByRole('button', { name: 'Cancel' }));
         await waitFor(() => expect(screen.queryByRole('dialog', { name: /^Hide / })).toBeNull());
-        expect(toast()).toBe('Return and hide is still on its way.');
+        expect(toast()).toBe('Fuel is still being hidden.');
         await waitFor(() => expect(screen.getByRole('button', { name: 'Undo' }).title).not.toBe('Answer the question first'));
       } finally {
         release();
@@ -407,7 +430,7 @@ describe('Hide on a category that holds money', () => {
       fireEvent.contextMenu(await rowOf('Household'), { clientX: 10, clientY: 10 });
       fireEvent.keyDown(document.activeElement as Element, { key: 'h' });
       expect(screen.queryByRole('dialog', { name: /^Hide / })).toBeNull();
-      await waitFor(() => expect(toast()).toBe('Return and hide is still on its way.'));
+      await waitFor(() => expect(toast()).toBe('Household is still being hidden.'));
     } finally {
       release();
     }
@@ -513,7 +536,7 @@ describe('Hide on a category that holds money', () => {
 // Owner, 4 December 2026 (mockups/hidden.html): on the selected row the name opens a small panel to rename it, hide it or
 // open Categories.
 describe('the name panel', () => {
-  afterEach(async () => { await waitFor(() => expect(anyReturnSending()).toBe(false)); });
+  afterEach(async () => { await waitFor(() => expect(anyHideSending()).toBe(false)); });
   const panel = () => screen.getByRole('dialog', { name: /^(?!Hide )/ });
   const nameBox = () => screen.getByRole('textbox', { name: 'Name' }) as HTMLInputElement;
   async function openPanel(name: string) {
@@ -591,6 +614,18 @@ describe('the name panel', () => {
     fireEvent.click(within(box).getByRole('button', { name: 'Cancel' }));
     await waitFor(() => expect(nameBox().value).toBe('Petrol'));
     expect(document.activeElement).toBe(within(panel()).getByRole('button', { name: 'Hide' }));
+  });
+
+  it('Hide after a typed name, on a category holding nothing, hides it under its new name', async () => {
+    const spare = await home().createCategory({ groupId: 'living', name: 'Spare' });
+    const hideSpy = vi.spyOn(home(), 'hideCategory');
+    open();
+    await openPanel('Spare');
+    fireEvent.change(nameBox(), { target: { value: 'Odds and ends' } });
+    fireEvent.click(within(panel()).getByRole('button', { name: 'Hide' }), { detail: 1 });
+    await waitFor(() => expect(toast()).toBe('Odds and ends hidden. Show it again from Hidden (1), under the table.'));
+    expect(hideSpy).toHaveBeenCalledWith('2026-12', spare.id, 'month', 'now');
+    expect(findCategory((await home().getBudget('2026-12', 'month', 'now')).groups, spare.id)?.name).toBe('Odds and ends');
   });
 
   it('a refused name stops Hide there', async () => {
@@ -716,6 +751,38 @@ describe('Hidden, under the table', () => {
     fireEvent.click(await control(1));
     expect(fireEvent.keyDown(must(entries()[0]), { key: 'Enter', repeat: true })).toBe(false);
     expect(update).not.toHaveBeenCalled();
+  });
+
+  it('a hidden category holding money is never offered in Cover either', async () => {
+    await home().updateCategory('household', { isHidden: true });
+    expect(must(findCategory((await home().getBudget('2026-12', 'month', 'now')).groups, 'household')).figures.availableCents).toBeGreaterThan(0);
+    open();
+    fireEvent.contextMenu(await rowOf('Eating out'), { clientX: 10, clientY: 10 });
+    fireEvent.click(item('Cover overspending'));
+    const cover = await screen.findByRole('dialog', { name: 'Cover' });
+    const listbox = within(cover).getByRole('listbox');
+    expect(within(listbox).queryByText('Household')).toBeNull();
+    expect(within(listbox).getByText('Groceries')).toBeTruthy();
+  });
+
+  it('the Runway has Hidden too, under its last row, and shows one again', async () => {
+    await home().updateCategory('household', { isHidden: true });
+    const update = vi.spyOn(home(), 'updateCategory');
+    open('runway');
+    const region = await categories();
+    expect(within(region).queryByText('Household', { selector: 'td.name, td.name *' })).toBeNull();
+    fireEvent.click(await within(region).findByRole('button', { name: 'Hidden (1)' }));
+    fireEvent.click(must(entries()[0]), { detail: 1 });
+    await waitFor(() => expect(update).toHaveBeenCalledWith('household', { isHidden: false }));
+    await waitFor(() => expect(toast()).toBe('Household shown, back in Living.'));
+    expect(await rowOf('Household')).toBeTruthy();
+  });
+
+  it('the Board has no Hidden control (the Categories window brings a category back there)', async () => {
+    await home().updateCategory('household', { isHidden: true });
+    open('board');
+    expect(await within(await categories()).findByText('Fuel')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: /^Hidden \(/ })).toBeNull();
   });
 
   it('a hidden category is never offered in the move box', async () => {

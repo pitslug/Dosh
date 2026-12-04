@@ -949,6 +949,10 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
       if (buffers.has(l.id)) for (const [m, byId] of laterBufferAlloc) if (m > month) t += byId.get(l.id) ?? 0;
       return t;
     };
+    /** As the server's `hasLaterAllocations`: any allocation after the month, judged per row (a sum of zero still counts). */
+    const hasLaterOf = (l: SeedLeaf, month: string): boolean =>
+      [...(laterAlloc.get(l.id) ?? [])].some(([m, cents]) => m > month && cents !== 0)
+      || (buffers.has(l.id) && [...laterBufferAlloc].some(([m, byId]) => m > month && (byId.get(l.id) ?? 0) !== 0));
     const spareOf = (l: SeedLeaf, month: string): number => {
       if (!shown(l.id) || l.kind !== 'normal') return 0;
       const forward = forwardOf(l, month);
@@ -1095,9 +1099,9 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
     // Invented history: last month a little under this month's need, averages either side of it.
     const fundingOf = (m: Figures, l: SeedLeaf, month: string): Funding => {
       const periodAddCents = periodAdd(l, month, 'month', 'needed'), planAddCents = periodAdd(l, month, 'month', 'plan');
-      return { ...monthFunding(m, l.kind !== 'normal'), periodAddCents, periodParts: partsOf(month, periodAddCents), planAddCents, planParts: partsOf(month, planAddCents), spareCents: spareOf(l, month), planFundCents: planFundOf(l), laterAllocatedCents: laterOf(l, month) };
+      return { ...monthFunding(m, l.kind !== 'normal'), periodAddCents, periodParts: partsOf(month, periodAddCents), planAddCents, planParts: partsOf(month, planAddCents), spareCents: spareOf(l, month), planFundCents: planFundOf(l), laterAllocatedCents: laterOf(l, month), hasLaterAllocations: hasLaterOf(l, month) };
     };
-    const monthFunding = (m: Figures, payment = false): Omit<Funding, 'periodAddCents' | 'periodParts' | 'planAddCents' | 'planParts' | 'spareCents' | 'planFundCents' | 'laterAllocatedCents'> => ({
+    const monthFunding = (m: Figures, payment = false): Omit<Funding, 'periodAddCents' | 'periodParts' | 'planAddCents' | 'planParts' | 'spareCents' | 'planFundCents' | 'laterAllocatedCents' | 'hasLaterAllocations'> => ({
       toNeededCents: m.allocatedCents + m.underfundedCents,
       overfundedCents: m.monthNeededCents > 0 ? Math.max(0, m.allocatedCents - m.monthNeededCents) : 0,
       // A payment category's money leaves it by paying the card or loan, which is not spending: no Spent, nor its average.
@@ -2459,9 +2463,16 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
         const leaf = f.c.leaf;
         if (leaf && leaf.kind !== 'normal') { refusePaymentHide(f.c.name, leaf); hidden.add(categoryId); return answer(0, 0, null); }
         if (!leaf) {
-          if ((f.c.items ?? []).some((i) => leafFigures(i, month).availableCents !== 0 || laterOf(i, month) !== 0)) {
-            throw new ApiError(409, `${f.c.name} has line items holding money. Hide each line item first.`, null, 'line_items_hold_money');
+          // As the server: per line item, a later allocation per row; a hidden one holding money is named.
+          const held = (f.c.items ?? []).filter((i) => leafFigures(i, month).availableCents !== 0 || hasLaterOf(i, month));
+          const hid = held.find((i) => hidden.has(i.id));
+          if (hid) {
+            const cents = leafFigures(hid, month).availableCents;
+            throw new ApiError(409, cents > 0 ? `${hid.name}, a hidden line item of ${f.c.name}, still holds ${formatMoney(cents)}. Show it and return its money first.`
+              : cents < 0 ? `${hid.name}, a hidden line item of ${f.c.name}, is overspent by ${formatMoney(-cents)}. Show it and cover it first.`
+              : `${hid.name}, a hidden line item of ${f.c.name}, has allocations in later months. Show it and hide it again to clear them.`, null, 'line_items_hold_money');
           }
+          if (held.length) throw new ApiError(409, `${f.c.name} has line items holding money. Hide each line item first.`, null, 'line_items_hold_money');
           hidden.add(categoryId);
           return answer(0, 0, null);
         }

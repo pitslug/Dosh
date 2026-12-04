@@ -247,19 +247,30 @@ export const HIDE_TEXT = {
   title: (name: string) => `Hide ${name}`,
   holds: (name: string, amount: string) => `${name} holds ${amount}.`,
   holdsNothing: (name: string) => `${name} holds nothing this month.`,
+  /** Later months' allocations add up to more than zero: clearing them gives that back. */
   later: (amount: string) => `Its allocations in later months, ${amount} in all, go back to ${L.unallocated} as well.`,
-  /** What a hide's answer returned, before the hidden toast. */
+  /** They add up to less than zero: clearing them takes that from Unallocated. `amount` is the size, without a sign. */
+  laterTakes: (amount: string) => `Its later months take ${amount} from ${L.unallocated} when cleared.`,
+  /** They add up to zero, but there are some. */
+  laterNetZero: 'It has allocations in later months; they are cleared too.',
+  /** What a hide's answer returned, before the hidden toast: later months that added up to more than zero. */
   returned: (amount: string, later: string | null) => `Returned ${amount}${later ? ` and ${later} from later months` : ''} to ${L.unallocated}. `,
-  /** Escape or Cancel on a question whose hide is on its way: the box closes, the hide completes. */
-  stillOnWay: 'Return and hide is still on its way.',
+  /** Later months that added up to less than zero (`taken` without a sign), with what this month returned, if anything. */
+  laterTook: (returned: string | null, taken: string) => (returned
+    ? `Returned ${returned} to ${L.unallocated}; clearing later months took ${taken} from it. `
+    : `Clearing later months took ${taken} from ${L.unallocated}. `),
+  /** Escape or Cancel on a question whose hide is on its way, or Hide pressed again: the hide completes. */
+  stillOnWay: (name: string) => `${name} is still being hidden.`,
   /** This month could not be read when Hide was pressed (every read was overtaken by another). */
   notRead: 'Wait for this month to load, then try again.',
   overspent: (name: string, amount: string) => `${name} is overspent by ${amount}. Cover it first.`,
   items: (name: string) => `${name} has line items holding money. Hide each line item first.`,
-  /** A line item already hidden still holds money (`holds`) or is overspent: show it and deal with its money first. */
+  /** A line item already hidden still holds money or is overspent: show it and deal with its money first. */
   hiddenItem: (item: string, parent: string, amount: string, holds: boolean) => holds
     ? `${item}, a hidden line item of ${parent}, still holds ${amount}. Show it and return its money first.`
     : `${item}, a hidden line item of ${parent}, is overspent by ${amount}. Show it and cover it first.`,
+  /** A line item already hidden holds nothing this month but has allocations in later months. */
+  hiddenItemLater: (item: string, parent: string) => `${item}, a hidden line item of ${parent}, has allocations in later months. Show it and hide it again to clear them.`,
   /** Undo and Redo while Hide's question is open. */
   questionOpen: 'Answer the question first',
   go: `Return to ${L.unallocated}, then hide`,

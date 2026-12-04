@@ -21,9 +21,9 @@ function holdRepeat(e: KeyboardEvent<HTMLElement>) {
  */
 export function HideBox({ name, ask, error, sending, anchor, onClose, onReturn, onCover }: {
   name: string;
-  /** Its Return and hide is on its way. */
+  /** Its hide is on its way. */
   sending: boolean;
-  /** A refusal of this question's Return and hide, in the server's words: part of the question's own state, so it goes with it. */
+  /** A refusal of this question's hide, in the server's words: part of the question's own state, so it goes with it. */
   error: string;
   ask: Exclude<HideAsk, { kind: 'now' }>;
   anchor: HTMLElement;

@@ -235,7 +235,9 @@ public static class BudgetMonthShaper
             // The month figure Fund to Plan funds to, which the Plan box shows (owner, 3 December 2026).
             c.Needs.GetValueOrDefault(id) is { } need ? PeriodFunding.PlanMonthForFunding(need).Cents : 0,
             // What is allocated to it in the months after the one viewed, added up: what Hide also returns (SPEC 4.9).
-            c.LaterAllocated(id).Cents);
+            c.LaterAllocated(id).Cents,
+            // Whether any later month holds an allocation, judged per row (a sum of zero still counts).
+            c.HasLaterAllocations(id));
     }
 
     private static (NeedView? Need, BillView? Bill) NeedDetails(BudgetComputation c, Guid categoryId)

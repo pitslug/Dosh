@@ -140,11 +140,12 @@ public sealed class BudgetService(AppDbContext db, BudgetSnapshotLoader loader, 
             }
 
             var computation = BudgetComputation.Run(await loader.LoadAsync(), month);
-            var items = await db.Set<Category>().Where(c => c.ParentId == categoryId).Select(c => c.Id).ToListAsync();
+            var items = BudgetOrder.Items(computation.Snapshot, categoryId).ToList();
             if (items.Count > 0)
             {
-                if (items.Any(i => computation.Row(i).Available.Cents != 0 || computation.LaterAllocated(i).Cents != 0))
-                    throw ApiProblem.Conflict($"{category.Name} has line items holding money. Hide each line item first.", HideItemsHoldMoney);
+                // Judged per line item, never by their sum, and a later allocation counts per row (owner, 4 December 2026).
+                var held = items.Where(i => computation.Row(i.Id).Available.Cents != 0 || computation.HasLaterAllocations(i.Id)).ToList();
+                if (held.Count > 0) throw ItemsHoldMoney(category, held, computation);
                 category.IsHidden = true;
                 await db.SaveChangesAsync();
                 return (0L, 0L);
@@ -169,6 +170,24 @@ public sealed class BudgetService(AppDbContext db, BudgetSnapshotLoader loader, 
         });
         await journal.PruneAsync();
         return result;
+    }
+
+    /// <summary>
+    /// The refusal of a hide of a category whose line items hold money: when one holding money is already hidden, the first such
+    /// in display order is named, since hiding it again means nothing (the web client's `hideAsk` words for the same case);
+    /// otherwise the general words.
+    /// </summary>
+    private static ApiProblem ItemsHoldMoney(Category category, List<Category> held, BudgetComputation computation)
+    {
+        if (held.FirstOrDefault(i => i.IsHidden) is { } hidden)
+        {
+            var cents = computation.Row(hidden.Id).Available.Cents;
+            var words = cents > 0 ? $"{hidden.Name}, a hidden line item of {category.Name}, still holds {CentsText.Format(cents)}. Show it and return its money first."
+                : cents < 0 ? $"{hidden.Name}, a hidden line item of {category.Name}, is overspent by {CentsText.Format(-cents)}. Show it and cover it first."
+                : $"{hidden.Name}, a hidden line item of {category.Name}, has allocations in later months. Show it and hide it again to clear them.";
+            return ApiProblem.Conflict(words, HideItemsHoldMoney);
+        }
+        return ApiProblem.Conflict($"{category.Name} has line items holding money. Hide each line item first.", HideItemsHoldMoney);
     }
 
     /// <summary>

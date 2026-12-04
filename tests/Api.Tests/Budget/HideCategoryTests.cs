@@ -328,6 +328,69 @@ public class HideCategoryTests
         Assert.Equal(500, month.Figures(oldPhone).Cents("allocatedCents"));
     }
 
+    [Fact]
+    public async Task A_line_item_whose_later_allocations_add_up_to_zero_still_holds_money_so_its_category_is_refused()
+    {
+        using var app = new FixedDateApp(Today);
+        await app.Api.CreateAccount("Everyday", openingCents: 100_000, asAt: "2026-10-01");
+        var group = await app.Api.CreateGroup("Home");
+        var house = await app.Api.CreateCategory(group, "House");
+        var repairs = await app.Api.CreateCategory(group, "Repairs", parentId: house);
+        await app.Allocate("2027-01", repairs, 100);
+        await app.Allocate("2027-02", repairs, -100);
+
+        var funding = (await app.Month("2026-12")).CategoryIn(repairs).GetProperty("funding");
+        Assert.Equal(0, funding.Cents("laterAllocatedCents"));
+        Assert.True(funding.GetProperty("hasLaterAllocations").GetBoolean());
+        Assert.False((await app.Month("2027-02")).CategoryIn(repairs).GetProperty("funding").GetProperty("hasLaterAllocations").GetBoolean());
+
+        var (code, detail) = await RefusalAsync(await Hide(app.Api, "2026-12", house), HttpStatusCode.Conflict);
+        Assert.Equal(("line_items_hold_money", "House has line items holding money. Hide each line item first."), (code, detail));
+        Assert.False(await IsHiddenAsync(app, house));
+    }
+
+    [Fact]
+    public async Task A_hidden_line_item_holding_money_or_allocated_later_is_named_in_the_refusal()
+    {
+        using var app = new FixedDateApp(Today);
+        await app.Api.CreateAccount("Everyday", openingCents: 100_000, asAt: "2026-10-01");
+        var group = await app.Api.CreateGroup("Home");
+        var house = await app.Api.CreateCategory(group, "House");
+        var repairs = await app.Api.CreateCategory(group, "Repairs", parentId: house);
+        var garden = await app.Api.CreateCategory(group, "Garden", parentId: house);
+        await app.Allocate("2027-03", garden, 500);
+        await app.Api.Ok(app.Api.Patch($"/api/categories/{garden}", new { isHidden = true }));
+
+        var refused = await RefusalAsync(await Hide(app.Api, "2026-12", house), HttpStatusCode.Conflict);
+        Assert.Equal(("line_items_hold_money", "Garden, a hidden line item of House, has allocations in later months. Show it and hide it again to clear them."), refused);
+
+        await app.Allocate("2026-12", garden, 700);
+        refused = await RefusalAsync(await Hide(app.Api, "2026-12", house), HttpStatusCode.Conflict);
+        Assert.Equal(("line_items_hold_money", "Garden, a hidden line item of House, still holds $7.00. Show it and return its money first."), refused);
+
+        // With only a shown line item holding money, the general words.
+        await app.Allocate("2026-12", garden, 0);
+        await app.Allocate("2027-03", garden, 0);
+        await app.Allocate("2026-12", repairs, 100);
+        refused = await RefusalAsync(await Hide(app.Api, "2026-12", house), HttpStatusCode.Conflict);
+        Assert.Equal(("line_items_hold_money", "House has line items holding money. Hide each line item first."), refused);
+    }
+
+    [Fact]
+    public async Task Later_allocations_below_zero_are_cleared_too_and_the_answer_says_so_with_its_sign()
+    {
+        var (app, _, fuel) = await HouseholdAsync();
+        using var _ = app;
+        await app.Allocate("2027-01", fuel, 300);
+        await app.Allocate("2027-02", fuel, -800);
+        Assert.Equal(-500, (await app.Month("2026-12")).CategoryIn(fuel).GetProperty("funding").Cents("laterAllocatedCents"));
+
+        var answer = await app.Api.Ok(Hide(app.Api, "2026-12", fuel));
+
+        Assert.Equal((0, -500), (answer.Cents("returnedCents"), answer.Cents("laterCents")));
+        Assert.Empty(await AllocationsAsync(app, fuel));
+    }
+
     [PostgresFact]
     public async Task A_hide_racing_an_allocation_to_the_same_category_saves_one_and_answers_the_other_409()
     {
